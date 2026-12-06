@@ -38,6 +38,8 @@ function defaults(): Record<string, () => Response> {
       Response.json({ artifacts: [{ id: "art-1", title: "Menu", kind: "html", bytes: 12, createdAt: 1, text: "<h1>Menu</h1>" }] }),
     "TENANT GET /chat/export": () => Response.json({ threads: [{ id: "cht-1", title: "Sales", messages: [{ id: "m1",
       from: "owner", text: "How did sales go?" }] }] }),
+    "TENANT GET /chat-links/export": () => Response.json({ links: [{ id: "chl-1", thread: "cht-1", title: "Sales",
+      includeDetails: false, messages: [{ from: "owner", text: "How did sales go?", at: 1 }] }] }),
     "TENANT POST /pilot/prune": () => Response.json({ messagesPruned: 0 }),
     "TENANT POST /tenant-wipe": () => Response.json({ deletedAt: "2026-09-24T00:00:00.000Z", tasksWiped: 2 }),
     "TASK GET /export": () => Response.json({ task: { id: "unnamed" }, events: [], actions: [], attempts: [] }),
@@ -219,6 +221,7 @@ describe("tenant export fan-out", () => {
       routines?: { routines?: unknown[]; runs?: unknown[] };
       artifacts?: unknown[];
       chat?: unknown;
+      chatLinks?: unknown[];
     };
     expect(body.tenant).toBe(TENANT);
     expect((body.tasks ?? []).map((entry) => entry.task?.id)).toEqual(TASK_IDS);
@@ -247,6 +250,9 @@ describe("tenant export fan-out", () => {
     // Buddy's chat with the owner: every thread with every message.
     expect(body.chat).toEqual({ threads: [{ id: "cht-1", title: "Sales", messages: [{ id: "m1", from: "owner",
       text: "How did sales go?" }] }] });
+    // The chats shared by link (gap-share-chat): each link's record with its copy, never its key.
+    expect(body.chatLinks).toEqual([{ id: "chl-1", thread: "cht-1", title: "Sales", includeDetails: false,
+      messages: [{ from: "owner", text: "How did sales go?", at: 1 }] }]);
   });
 
   for (const [route, part] of [
@@ -265,6 +271,7 @@ describe("tenant export fan-out", () => {
     ["TENANT GET /people/export", "people"],
     ["TENANT GET /artifacts/export", "artifacts"],
     ["TENANT GET /chat/export", "chat"],
+    ["TENANT GET /chat-links/export", "chatLinks"],
     ["TENANT GET /index", "index"],
   ] as const) {
     it(`answers export_incomplete when the ${part} read fails`, async () => {

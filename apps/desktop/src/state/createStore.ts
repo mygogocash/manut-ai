@@ -211,6 +211,11 @@ export interface Actions {
   artifactsRemoval(plan: OpMap["artifacts.removal"]["params"]["plan"]): Promise<OpMap["artifacts.removal"]["result"]>;
   artifactsRemovalDecision(approval: OpMap["artifacts.removal"]["result"], approve: boolean): Promise<Record<string, never>>;
   artifactsRemove(ask: string): Promise<OpMap["artifacts.remove"]["result"]>;
+  /** Chat links (gap-share-chat, src/runtime/chatLinks.ts). */
+  chatLinkTarget(bot: string, thread: string): Promise<OpMap["chatLinks.target"]["result"]>;
+  chatLinksList(): Promise<OpMap["chatLinks.list"]["result"]>;
+  chatLinksCreate(ask: string): Promise<OpMap["chatLinks.create"]["result"]>;
+  chatLinksStop(shop: string, id: string): Promise<OpMap["chatLinks.stop"]["result"]>;
   /** Tasks › Linear: whether `bot`'s config names a Linear MCP server (bridge `tasks.linear`, config only). */
   tasksLinear(bot: string): Promise<{ configured: boolean; server: string }>;
   /** Tasks › Start in thread: a new thread under `bot` titled `title`, opened, whose first message is `text`. */
@@ -1519,6 +1524,10 @@ export function createStore(bridge: BridgeLike, opts: StoreOptions = {}): Store 
     artifactsRemoval: (plan) => bridge.request("artifacts.removal", { plan }),
     artifactsRemovalDecision: (approval, approve) => bridge.request("artifacts.removalDecision", { approval, approve }),
     artifactsRemove: (ask) => bridge.request("artifacts.remove", { ask }),
+    chatLinkTarget: (bot, thread) => bridge.request("chatLinks.target", { bot, thread }),
+    chatLinksList: () => bridge.request("chatLinks.list", {}),
+    chatLinksCreate: (ask) => bridge.request("chatLinks.create", { ask }),
+    chatLinksStop: (shop, id) => bridge.request("chatLinks.stop", { shop, id }),
     tasksLinear: (bot) => (bridge.request as unknown as (op: string, p: unknown) => Promise<{ configured: boolean; server: string }>)("tasks.linear", { bot }),
     async startTaskThread(bot, title, text) {
       try {

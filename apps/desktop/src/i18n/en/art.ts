@@ -68,4 +68,7 @@ export const art = {
   "art.kind.skills": "Skills",
   "art.set.skills": "Allow sharing skills by link",
   "art.set.skillsHint": "Publish your own coding agent skills as a link anyone with the URL can read, and install skills from someone's link in Settings › MCP and Skills. You look at every file first, and each one is asked. While this is off, no skill is read, published or fetched.",
+  // the third switch: a chat with Manut shared as a read-only link for seven days (gap-share-chat)
+  "art.set.chats": "Allow sharing chats by link",
+  "art.set.chatsHint": "Share a chat with Manut as a read-only link anyone with the URL can open for 7 days, from Share… in its menu. Each one is asked first, and amounts, phone numbers, emails and handles are left out unless you include them, but a name written in plain words can still show. While this is off, Share… offers nothing and nothing is sent.",
 };

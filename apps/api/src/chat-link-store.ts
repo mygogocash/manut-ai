@@ -1,0 +1,357 @@
+/// A shop's chat links (docs/pilot-api.md, "Chat links"; docs/decisions/gap-share-chat.md): a read-only copy of one of
+/// Buddy's conversations as it was when the owner shared it, which anyone with the link can read for seven days. Kept in the
+/// shop's TenantObject (`t:${tenant}`) beside the chat itself, so the tenant export reads it and every tenant wipe removes it.
+/// The routes are chat-links.ts's.
+///
+/// Three kinds of key, each with the tenant in it as every other store here has:
+///
+/// - `chat-link:${tenant}:${id}`, the record the owner's list reads: its id, the conversation it copies, the conversation's
+///   title then, whether details were included, who made it, when it was made and when it stops, how often it was opened,
+///   how many messages it holds, and the SHA-256 of the link's secret. The id is minted here (`chl-…`), never the secret.
+/// - `chat-link-msg:${tenant}:${id}:${n}`, one message of the copy, numbered from 1, oldest first. A copy is many keys rather
+///   than one record because a Durable Object keeps a value of at most a couple of megabytes, and a copy can hold
+///   SNAPSHOT_MESSAGES of Buddy's longest answers.
+/// - `chat-link-key:${hash}`, the public read's way in, by the SHA-256 of the link's secret, naming the tenant and the id.
+///
+/// A link is `<web origin>/shared/<shop>.<secret>`, built exactly as an artifact link is (artifact-store.ts): `<shop>` is this
+/// object's own id in base64url, so the Worker reaches the object without a lookup anywhere global and without the tenant's
+/// name in a public URL, and `<secret>` is 24 random bytes (192 bits). Neither part holds the title or anything of the chat.
+/// Only the secret's hash is kept, so the link itself is shown once, when it is made, and is not in any list or export.
+///
+/// What a copy holds. The conversation's newest SNAPSHOT_MESSAGES messages at the moment it was made, the owner's and Buddy's,
+/// each masked again by the app's one masker (chat.ts masked them as they were kept). Nothing written later reaches it.
+/// Without "Include details" (`details: false`, the default the desktop shows) amounts of money and the people things go to
+/// are taken out of the words (`hideDetails`), and an attached file is left out entirely; with it, a file is named, never its
+/// words. A copy holds no ids of the shop's tasks or approvals, so nothing on the page can act.
+///
+/// When it ends. A link stops at `expiresAt`, seven days after it was made, when the owner stops sharing it, and when the
+/// conversation it copies is deleted (chat-store.ts calls `endThreadLinks` in the deletion's own transaction). Each takes the
+/// copy's messages away at once (an expired one at the first read, list or new link after its time), and leaves the record,
+/// without its messages, for TOMBSTONE_MS, so the page can say "This link was switched off" or that it expired rather than
+/// "not found". Then the record and its way in go too.
+///
+/// Opens. Unlike an artifact link, a chat link counts its opens, because the owner's list shows them (account.md,
+/// "Sharing a chat or an artifact"). The count is the one thing a visitor's read writes: one number on the record, in the
+/// read's own transaction, after the Worker counted the visit against the public read's rate limit.
+///
+/// Atomicity. Every write runs inside `transactionSync` with the synchronous KV API: the cap, the record, the copy, the way in
+/// and the audit entry are written together or not at all, so a link that was stopped never opens again.
+///
+/// Only the Worker reaches these paths, with its `x-chat-links` header, the same defence in depth as `x-artifacts`.
+
+import { maskSecrets } from "@manut/mask-secrets";
+import { actorOr, auditPutSync, type AuditActor } from "./audit-log";
+import { sha256Hex } from "./auth";
+import { readJsonBody } from "./body";
+import { shopPart } from "./artifact-store";
+import { THREAD_ID, threadSnapshot } from "./chat-store";
+import { isValidTenant } from "./companies";
+import { keyPages, sortableId } from "./pilot-store";
+import { base64url } from "./relay";
+
+/// How long a link opens: seven days from when it was made (account.md: "หมดอายุใน 7 วัน").
+export const CHAT_LINK_MS = 7 * 24 * 60 * 60 * 1000;
+/// The most links one shop has open at a time.
+export const MAX_LIVE_CHAT_LINKS = 50;
+/// The most records one shop keeps, open and ended together. Past it the oldest ended records go first.
+const MAX_KEPT = 200;
+/// The newest messages a copy holds. A conversation holds up to 1,000; the page says when a copy starts later than its first.
+export const SNAPSHOT_MESSAGES = 200;
+/// How long an ended link's record stays, without its messages, so its page can say why it does not open.
+export const TOMBSTONE_MS = 30 * 24 * 60 * 60 * 1000;
+/// The bytes a request to these paths may carry: ids and a flag only, since the copy is read here and never sent in.
+const MAX_BODY_BYTES = 4 * 1024;
+const SECRET = /^[A-Za-z0-9_-]{32}$/;
+/// A chat link's id, as `sortableId` mints it.
+export const CHAT_LINK_ID = /^chl-[0-9a-z]{9}-[0-9a-z]{3}-[0-9a-f]{8}$/;
+const SYSTEM: AuditActor = { kind: "system" };
+/// What stands in the words for an amount or a person when details are not included: the same mark in every language.
+export const HIDDEN = "•••";
+
+/// One message of a copy. `file` is an attached file's name, kept only when details were included.
+export type SnapshotMessage = { from: "owner" | "buddy"; text: string; at: number; file?: string };
+
+/// Why a link stopped before its time: the owner stopped it, or the conversation was deleted.
+type Ended = "stopped" | "deleted";
+
+type StoredChatLink = {
+  id: string;
+  thread: string;
+  title: string;
+  details: boolean;
+  /// Who made it, as the audit log names a person: an owner's account id or `owner-session`, or a helper's id.
+  by: string;
+  createdAt: number;
+  expiresAt: number;
+  endedAt?: number;
+  ended?: Ended;
+  /// Its messages are gone (it ended); only the record stays, until TOMBSTONE_MS after it ended.
+  cleared?: true;
+  opens: number;
+  messages: number;
+  /// The conversation held more than SNAPSHOT_MESSAGES messages, so the copy starts with a later one.
+  cut: boolean;
+  linkHash: string;
+};
+
+/// A link as the owner's list shows it: everything but the secret's hash, times in milliseconds.
+export type ChatLinkView = { id: string; thread: string; title: string; includeDetails: boolean; by: string; createdAt: number;
+  expiresAt: number; opens: number; messages: number };
+
+const enc = encodeURIComponent;
+const keys = {
+  records: (tenant: string) => `chat-link:${enc(tenant)}:`,
+  record: (tenant: string, id: string) => `chat-link:${enc(tenant)}:${id}`,
+  messages: (tenant: string, id: string) => `chat-link-msg:${enc(tenant)}:${id}:`,
+  message: (tenant: string, id: string, n: number) => `chat-link-msg:${enc(tenant)}:${id}:${String(n).padStart(6, "0")}`,
+  allMessages: (tenant: string) => `chat-link-msg:${enc(tenant)}:`,
+  link: (hash: string) => `chat-link-key:${hash}`,
+};
+
+function json(data: unknown, status = 200): Response {
+  return Response.json(data, { status });
+}
+
+function isRecord(value: unknown): value is Record<string, unknown> {
+  return value !== null && typeof value === "object" && !Array.isArray(value);
+}
+
+const view = (link: StoredChatLink): ChatLinkView => ({ id: link.id, thread: link.thread, title: link.title,
+  includeDetails: link.details, by: link.by, createdAt: link.createdAt, expiresAt: link.expiresAt, opens: link.opens,
+  messages: link.messages });
+
+const isLive = (link: StoredChatLink, nowMs: number) => link.ended === undefined && link.expiresAt > nowMs;
+/// When a link stopped opening: the moment it was ended, or its time.
+const endOf = (link: StoredChatLink) => link.endedAt ?? link.expiresAt;
+
+/// Amounts of money: a number with a currency before or after it (baht in Thai, English and its sign, satang, and the few
+/// other currencies a Thai shop meets), with any grouping or decimals.
+/// Up to eight spaces may sit between a number and its currency, and a number only starts where no digit or comma comes
+/// before it, so a long run of digits is read once and not again from each of its digits. A comma before a number only
+/// forbids a start when a digit comes before the comma too (a grouping comma, as in `1,250`): a comma after a word or a
+/// currency is a list separator, so `100 baht,500 baht` hides both.
+const AMOUNT = new RegExp(
+  "(?:฿|THB|USD|EUR|US\\$|\\$|€|£|¥)\\s{0,8}\\d[\\d,]*(?:\\.\\d+)?" +
+  "|(?<!\\d)(?<!\\d,)\\d[\\d,]*(?:\\.\\d+)?\\s{0,8}(?:บาท|สตางค์|฿|baht|THB|satang|USD|EUR|€|£|¥|US\\$|\\$|dollars?|ドル|円|원|元|块)",
+  "giu");
+/// The people a thing goes to, as far as their words show it: an email address, a phone number (Thai, or any with a `+`
+/// country code), a LINE id or handle written with `@`, and a long run of digits such as a bank account or PromptPay number.
+const RECIPIENT = new RegExp(
+  "(?<![\\p{L}\\p{N}._%+-])[\\p{L}\\p{N}._%+-]+@[\\p{L}\\p{N}.-]+\\.[\\p{L}]{2,}" +
+  "|\\+\\d{1,3}[\\s-]?\\d{1,4}(?:[\\s-]?\\d{2,4}){2,3}" +
+  "|(?<![\\p{L}\\p{N}])\\(0\\d{1,2}\\)[\\s-]?\\d{3}[\\s-]?\\d{3,4}\\b" +
+  "|\\b0\\d{1,2}[\\s-]?\\d{3}[\\s-]?\\d{3,4}\\b" +
+  "|(?<![\\p{L}\\p{N}])@[\\p{L}\\p{N}._-]{2,}" +
+  // A run of digits with decimals after it is an amount (`12345678.90`), which the amount pattern reads whole.
+  "|\\b\\d(?:-?\\d){7,}\\b(?!\\.\\d)",
+  "gu");
+/// Both in one pass over the original words, so each span is found in the text as written: the people first at any one
+/// place (an address with an amount-like piece inside it), and an amount that starts earlier (`USD 12345678.90`) is read
+/// whole and not cut by a recipient pattern first.
+const DETAILS = new RegExp(`${RECIPIENT.source}|${AMOUNT.source}`, "giu");
+
+/// The words with amounts of money and the people things go to taken out, each replaced by `HIDDEN`: what a copy keeps of a
+/// message when "Include details" is not ticked. It reads the words, not a record, so a name with nothing around it to
+/// mark it as one (a customer called by name alone) stays; docs/decisions/gap-share-chat.md says so.
+export function hideDetails(text: string): string {
+  return text.replace(DETAILS, HIDDEN);
+}
+
+/// A title for a copy without details. The title is the first message cut at a length, so its currency word may be cut away
+/// and leave a bare number, which `hideDetails` cannot know for an amount: a number at a cut end is hidden whatever follows it.
+function hideTitle(title: string): string {
+  const cut = title.endsWith("…") ? title.replace(/\d[\d,.\s]*\p{L}{0,8}…$/u, `${HIDDEN}…`) : title;
+  return hideDetails(cut);
+}
+
+function stored(kv: SyncKvStorage, tenant: string): StoredChatLink[] {
+  return [...kv.list<StoredChatLink>({ prefix: keys.records(tenant) })].map(([, value]) => value);
+}
+
+function clearMessages(kv: SyncKvStorage, tenant: string, id: string): void {
+  for (const [key] of [...kv.list({ prefix: keys.messages(tenant, id) })]) kv.delete(key);
+}
+
+/// Ends a link: its messages go at once, and its record stays to say why it does not open.
+function endLink(kv: SyncKvStorage, tenant: string, link: StoredChatLink, ended: Ended | null, nowMs: number): StoredChatLink {
+  clearMessages(kv, tenant, link.id);
+  const next: StoredChatLink = { ...link, cleared: true, ...(ended ? { ended, endedAt: nowMs } : {}) };
+  kv.put(keys.record(tenant, link.id), next);
+  return next;
+}
+
+/// What time has done to the shop's links, inside the caller's transaction: an expired link's messages go, and an ended
+/// link's record and way in go TOMBSTONE_MS after it ended. Answers the records that are left, oldest first.
+function sweep(kv: SyncKvStorage, tenant: string, nowMs: number): StoredChatLink[] {
+  const left: StoredChatLink[] = [];
+  for (const link of stored(kv, tenant)) {
+    if (!isLive(link, nowMs) && endOf(link) + TOMBSTONE_MS <= nowMs) {
+      clearMessages(kv, tenant, link.id);
+      kv.delete(keys.record(tenant, link.id));
+      kv.delete(keys.link(link.linkHash));
+      continue;
+    }
+    left.push(!isLive(link, nowMs) && !link.cleared ? endLink(kv, tenant, link, null, nowMs) : link);
+  }
+  return left;
+}
+
+/// Part of a conversation's deletion (chat-store.ts, `remove`), inside its transaction: every link of that conversation is
+/// switched off with it, and its copy goes.
+export function endThreadLinks(kv: SyncKvStorage, tenant: string, thread: string, nowMs: number): void {
+  for (const link of stored(kv, tenant)) {
+    if (link.thread !== thread) continue;
+    if (isLive(link, nowMs)) endLink(kv, tenant, link, "deleted", nowMs);
+    // An expired link whose copy no sweep has cleared yet loses it too, with no new reason: it still reads as expired.
+    else if (!link.cleared) endLink(kv, tenant, link, null, nowMs);
+  }
+}
+
+/// `/chat-links/*` on a TenantObject. `selfId` is the object's own id, which a new link names.
+/// - `GET /chat-links?tenant=&by=`: the open links, newest first, only those `by` made when it is given;
+/// - `GET /chat-links/export?tenant=`: every record with its copy, never the secret's hash;
+/// - `GET /chat-links/open` with `x-chat-link-secret`: the copy, counted as one open; 410 for a link that ended; 404 else;
+/// - `POST /chat-links/create` `{ tenant, thread, includeDetails, by, actor }` and `POST /chat-links/stop`
+///   `{ tenant, id, by?, actor }` (`by`: only a link that person made).
+export async function chatLinkTenantRoute(storage: DurableObjectStorage, request: Request, url: URL, selfId: string):
+  Promise<Response> {
+  if (request.headers.get("x-chat-links") !== "1") return json({ error: "forbidden" }, 403);
+  const route = `${request.method} ${url.pathname}`;
+  if (route === "GET /chat-links/open") return open(storage, request.headers.get("x-chat-link-secret") ?? "");
+  if (request.method === "GET") {
+    const tenant = url.searchParams.get("tenant") ?? "";
+    if (!isValidTenant(tenant)) return json({ error: "invalid_request" }, 400);
+    if (route === "GET /chat-links") {
+      const by = url.searchParams.get("by");
+      const nowMs = Date.now();
+      const links = storage.transactionSync(() => sweep(storage.kv, tenant, nowMs));
+      return json({ links: links.filter((link) => isLive(link, nowMs) && (by === null || link.by === by)).reverse().map(view) });
+    }
+    if (route === "GET /chat-links/export") return json({ links: exportLinks(storage.kv, tenant) });
+    return json({ error: "not_found" }, 404);
+  }
+  if (request.method !== "POST") return json({ error: "not_found" }, 404);
+  const parsed = await readJsonBody<unknown>(request, MAX_BODY_BYTES);
+  if (!parsed.ok) return json({ error: parsed.error }, parsed.status);
+  const body = parsed.value;
+  if (!isRecord(body) || !isValidTenant(body.tenant) || typeof body.by !== "string" && body.by !== undefined) {
+    return json({ error: "invalid_request" }, 400);
+  }
+  const actor = actorOr(body.actor, SYSTEM);
+  if (route === "POST /chat-links/create") {
+    if (typeof body.thread !== "string" || !THREAD_ID.test(body.thread) || typeof body.includeDetails !== "boolean" ||
+        typeof body.by !== "string" || body.by.length === 0) return json({ error: "invalid_request" }, 400);
+    return create(storage, body.tenant, body.thread, body.includeDetails, body.by, actor, selfId);
+  }
+  if (route === "POST /chat-links/stop") {
+    if (typeof body.id !== "string" || !CHAT_LINK_ID.test(body.id)) return json({ error: "invalid_request" }, 400);
+    const { tenant, id, by } = { tenant: body.tenant, id: body.id, by: body.by as string | undefined };
+    const answer = storage.transactionSync(() => {
+      const kv = storage.kv;
+      const nowMs = Date.now();
+      const link = kv.get<StoredChatLink>(keys.record(tenant, id));
+      // Someone else's link, one that ended and one that never was are one answer, so nothing tells them apart.
+      if (!link || !isLive(link, nowMs) || (by !== undefined && link.by !== by)) return { status: 404, body: { error: "not_found" } };
+      endLink(kv, tenant, link, "stopped", nowMs);
+      auditPutSync(kv, tenant, actor ? { actor, action: "chat.link_stopped", subject: { chatLinkId: id }, outcome: "ok" } : null,
+        "chat.link_stopped");
+      return { status: 200, body: { id } };
+    });
+    return json(answer.body, answer.status);
+  }
+  return json({ error: "not_found" }, 404);
+}
+
+/// A new link to a copy of `thread` as it is now. Refused 404 `thread_not_found` for a conversation the shop does not have,
+/// and 409 `too_many` once the shop has MAX_LIVE_CHAT_LINKS open.
+async function create(storage: DurableObjectStorage, tenant: string, thread: string, details: boolean, by: string,
+  actor: AuditActor | undefined, selfId: string): Promise<Response> {
+  if (!/^[0-9a-f]{64}$/.test(selfId)) return json({ error: "chat_links_unavailable" }, 500);
+  const secret = base64url(crypto.getRandomValues(new Uint8Array(24)));
+  // Hashed before the transaction, which cannot wait for anything.
+  const linkHash = await sha256Hex(secret);
+  const answer = storage.transactionSync(() => {
+    const kv = storage.kv;
+    const nowMs = Date.now();
+    let links = sweep(kv, tenant, nowMs);
+    if (links.filter((link) => isLive(link, nowMs)).length >= MAX_LIVE_CHAT_LINKS) {
+      return { status: 409, body: { error: "too_many", max: MAX_LIVE_CHAT_LINKS } as unknown };
+    }
+    // Room for one more record: the oldest ended ones go first. They are tombstones only, so nothing that opens is lost.
+    for (const old of links.filter((link) => !isLive(link, nowMs))) {
+      if (links.length < MAX_KEPT) break;
+      kv.delete(keys.record(tenant, old.id));
+      kv.delete(keys.link(old.linkHash));
+      links = links.filter((link) => link.id !== old.id);
+    }
+    const snapshot = threadSnapshot(kv, tenant, thread, SNAPSHOT_MESSAGES);
+    if (!snapshot) return { status: 404, body: { error: "thread_not_found" } as unknown };
+    const id = sortableId("chl", nowMs, 0);
+    snapshot.messages.forEach((message, i) => {
+      const text = maskSecrets(message.text);
+      const kept: SnapshotMessage = { from: message.from, text: details ? text : hideDetails(text), at: message.at,
+        ...(details && message.file ? { file: maskSecrets(message.file) } : {}) };
+      kv.put(keys.message(tenant, id, i + 1), kept);
+    });
+    const record: StoredChatLink = { id, thread, title: details ? maskSecrets(snapshot.title) : hideTitle(maskSecrets(snapshot.title)), details, by, createdAt: nowMs,
+      expiresAt: nowMs + CHAT_LINK_MS, opens: 0, messages: snapshot.messages.length,
+      cut: snapshot.count > snapshot.messages.length, linkHash };
+    kv.put(keys.record(tenant, id), record);
+    kv.put(keys.link(linkHash), { tenant, id });
+    auditPutSync(kv, tenant, actor ? { actor, action: "chat.link_created", subject: { chatLinkId: id, threadId: thread },
+      outcome: "ok" } : null, "chat.link_created");
+    return { status: 200, body: { link: view(record), key: `${shopPart(selfId)}.${secret}` } as unknown };
+  });
+  return json(answer.body, answer.status);
+}
+
+/// The public read's lookup, by the link's secret: the copy, counted as one open. 410 `switched_off` for a link stopped or
+/// whose conversation was deleted, 410 `expired` for one past its time, 404 for a secret that names no link.
+async function open(storage: DurableObjectStorage, secret: string): Promise<Response> {
+  if (!SECRET.test(secret)) return json({ error: "not_found" }, 404);
+  const hash = await sha256Hex(secret);
+  const answer = storage.transactionSync(() => {
+    const kv = storage.kv;
+    const nowMs = Date.now();
+    const way = kv.get<{ tenant: string; id: string }>(keys.link(hash));
+    const link = way ? kv.get<StoredChatLink>(keys.record(way.tenant, way.id)) : undefined;
+    if (!way || !link) return { status: 404, body: { error: "not_found" } as unknown };
+    // Retention holds on this read too, not only on the owner's next list: past it the record and its way in go, and the
+    // link is one that never was.
+    if (!isLive(link, nowMs) && endOf(link) + TOMBSTONE_MS <= nowMs) {
+      clearMessages(kv, way.tenant, link.id);
+      kv.delete(keys.record(way.tenant, link.id));
+      kv.delete(keys.link(hash));
+      return { status: 404, body: { error: "not_found" } as unknown };
+    }
+    if (link.ended !== undefined) return { status: 410, body: { error: "switched_off" } as unknown };
+    if (link.expiresAt <= nowMs) {
+      if (!link.cleared) endLink(kv, way.tenant, link, null, nowMs);
+      return { status: 410, body: { error: "expired" } as unknown };
+    }
+    const messages = [...kv.list<SnapshotMessage>({ prefix: keys.messages(way.tenant, link.id) })].map(([, message]) => message);
+    kv.put(keys.record(way.tenant, link.id), { ...link, opens: link.opens + 1 });
+    return { status: 200, body: { title: link.title, createdAt: link.createdAt, expiresAt: link.expiresAt, cut: link.cut,
+      messages } as unknown };
+  });
+  return json(answer.body, answer.status);
+}
+
+/// Every record, open or ended, with its copy (empty once ended), for the tenant export: never the secret's hash, so a
+/// live link is not in a file the owner keeps and may pass around.
+function exportLinks(kv: SyncKvStorage, tenant: string) {
+  return stored(kv, tenant).map((link) => ({ ...view(link),
+    ...(link.ended ? { ended: link.ended, endedAt: link.endedAt } : {}),
+    snapshot: [...kv.list<SnapshotMessage>({ prefix: keys.messages(tenant, link.id) })].map(([, message]) => message) }));
+}
+
+/// Part of the TenantObject's tenant wipe: every record, every copy's messages and every link's way in, so no chat link of
+/// the shop opens after its deletion.
+export async function wipeChatLinksTenant(storage: DurableObjectStorage, tenant: string): Promise<void> {
+  const records = await storage.list<StoredChatLink>({ prefix: keys.records(tenant) });
+  const doomed: string[] = [];
+  for (const [key, record] of records) doomed.push(key, keys.link(record.linkHash));
+  for await (const page of keyPages(storage, keys.allMessages(tenant))) doomed.push(...page);
+  // Durable Object storage takes at most 128 keys per delete call.
+  for (let i = 0; i < doomed.length; i += 128) await storage.delete(doomed.slice(i, i + 128));
+}

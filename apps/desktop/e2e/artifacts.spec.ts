@@ -159,3 +159,32 @@ test("sharing skills is a second switch, off by default, and Install skills from
   await expect(page.getByTestId("skl-install-ask")).toHaveCount(0);
   expect(sent).toEqual([]);
 });
+
+// gap-share-chat: Settings › Sharing lists nothing and says where to turn sharing on while both switches are off; Allow sharing chats
+// by link sits beside the artifacts' switch, off; turned on, Practice keeps no chat on the API, so the page says why it cannot read
+// the links. No request reaches an API path either way. What is shared, the ask before it and the list are tested against the
+// connected runtime in src/runtime/http/chatLinks.test.ts and in src/settings/SharingPage.test.tsx.
+test("Settings › Sharing says where to turn sharing on, and the chats' switch is off beside the artifacts' one, sending nothing", async ({ page }) => {
+  const api: string[] = [];
+  page.on("request", (r) => {
+    if (/\/v1\//.test(r.url())) api.push(`${r.method()} ${r.url()}`);
+  });
+  await page.goto("/");
+  await settingsFromMenu(page);
+  await page.getByTestId("settings-nav-sharing").click();
+  await expect(page.getByTestId("sharing-page")).toBeVisible();
+  await expect(page.getByTestId("sharing-off")).toContainText("Sharing chats and artifacts by link is off. Turn it on in Settings › Artifacts.");
+  await expect(page.getByTestId("sharing-list")).toHaveCount(0);
+
+  await page.getByTestId("sharing-settings").click();
+  await expect(page.getByTestId("artifact-links-page")).toBeVisible();
+  const chats = page.getByTestId("art-set-chats");
+  await expect(chats).toHaveAttribute("aria-checked", "false");
+  await chats.click();
+  await expect(chats).toHaveAttribute("aria-checked", "true");
+
+  await page.getByTestId("settings-nav-sharing").click();
+  await expect(page.getByTestId("sharing-off")).toHaveCount(0);
+  await expect(page.getByTestId("sharing-error")).toContainText("Public links can be made only once Manut AI is connected to your shop.");
+  expect(api).toEqual([]);
+});

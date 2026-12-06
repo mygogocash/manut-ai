@@ -88,6 +88,7 @@ import { RemovalRequests } from "./removal";
 import type { RemovalApproval } from "../removalIntent";
 import { parseQuestionRef, pendingQuestions, QUESTION_ANSWER_PATH, questionsLeft, questionWords } from "./questions";
 import { artifactHandlers } from "./artifacts";
+import { chatLinkHandlers } from "./chatLinks";
 import { isShopTemplateId, MADE_SHOPS_LIMIT, shopNameOf, type MakeShopRefusal } from "../makeShop";
 import type { OlderState, TeamState } from "../mission";
 import { MAX_ROUTINES, newRoutineRefusal, problemWords, triggerBody, type RoutineRow } from "../routines";
@@ -1930,6 +1931,9 @@ export class HttpHost {
       // The Artifacts page: the shop's public links, each publish and removal only after its ask settled with a yes, and nothing
       // at all while Settings › Artifacts is off (artifacts.ts).
       ...artifactHandlers(this.ownerLink()),
+      // A chat shared as a read-only link (gap-share-chat): only Buddy's conversations the API keeps, each link only after its ask
+      // settled with a yes, and nothing at all while Settings › Artifacts › Allow sharing chats by link is off (chatLinks.ts).
+      ...chatLinkHandlers(this.ownerLink(), (bot, thread) => (bot === TEAM ? this.chat.shareTarget(thread) : null)),
     };
   })();
 }

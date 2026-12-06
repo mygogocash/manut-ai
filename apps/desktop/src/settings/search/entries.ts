@@ -160,6 +160,12 @@ export const SEARCH_PAGES: Readonly<Record<string, SearchPage>> = {
     words: ["machines.intro", "machines.paired", "machines.pair", "machines.pairHint"],
     rows: () => [],
   },
+  // every live link of the shop (gap-share-chat): its rows are the shop's own links, so only the page's words are searched
+  sharing: {
+    label: "shr.page",
+    words: ["shr.intro", "shr.list", "shr.stop"],
+    rows: () => [],
+  },
   terminal: {
     label: "set.terminal",
     words: ["term.theme"],
@@ -228,7 +234,7 @@ export const SEARCH_PAGES: Readonly<Record<string, SearchPage>> = {
     label: "set.artifacts",
     words: ["art.set.intro"],
     rows: () => [
-      ...under(undefined, ["art.set.publish", "art.set.publishHint"], ["art.set.skills", "art.set.skillsHint"]),
+      ...under(undefined, ["art.set.publish", "art.set.publishHint"], ["art.set.skills", "art.set.skillsHint"], ["art.set.chats", "art.set.chatsHint"]),
       ...under("art.set.how", ["art.set.step1", "art.set.step1Hint"], ["art.set.step2", "art.set.step2Hint"], ["art.set.step3", "art.set.step3Hint"]),
     ],
   },

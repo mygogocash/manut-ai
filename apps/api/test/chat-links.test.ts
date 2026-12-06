@@ -1,0 +1,392 @@
+import { createExecutionContext, runInDurableObject, waitOnExecutionContext } from "cloudflare:test";
+import { afterEach, beforeEach, describe, expect, it } from "vitest";
+import { HIDDEN, hideDetails, MAX_LIVE_CHAT_LINKS, CHAT_LINK_MS } from "../src/chat-link-store";
+import { forgetChatLinkSwitch, PUBLIC_CHAT_HEADERS } from "../src/chat-links";
+import worker, { type Env } from "../src/index";
+import { tenantCall, tenantDelete, tenantExport, tenantStub } from "../src/tenant-data";
+import { auditEntries, bindings, joinHelper, linkedOwner, setFlags, setupShop, WEB, type Shop } from "./people-fixtures";
+
+/// Chat links (chat-links.ts, chat-link-store.ts; docs/pilot-api.md, "Chat links"): the owner's routes with a shop's session and
+/// a helper's, the switch, the copy made from the conversation the shop keeps (frozen, masked, details hidden by default),
+/// unguessable links, expiry, stopping, deleting the conversation, export and wipe, and the public read's rate limit and its
+/// promise to only read. Every session is minted through the real routes; conversations are kept through the shop's object
+/// as chat.ts keeps them, so no model is called.
+
+type Answer = { status: number; headers: Headers; body: Record<string, unknown> };
+type Link = { id: string; thread: string; title: string; includeDetails: boolean; createdAt: number; expiresAt: number;
+  opens: number; messages: number; url: string };
+
+const source = () => `2001:db8:${crypto.randomUUID().replaceAll("-", "").slice(0, 24).match(/.{4}/g)!.join(":")}`;
+
+async function send(path: string, init: RequestInit = {}, target: Env = bindings, ip = source()): Promise<Response> {
+  const request = new Request(`https://api.manut.test${path}`, init);
+  request.headers.set("cf-connecting-ip", ip);
+  const context = createExecutionContext();
+  const response = await worker.fetch(request, target, context);
+  await waitOnExecutionContext(context);
+  return response;
+}
+
+async function call(headers: { authorization?: string }, method: string, path: string, body?: unknown): Promise<Answer> {
+  const response = await send(path, { method, headers: { ...headers, "content-type": "application/json" },
+    ...(body === undefined ? {} : { body: JSON.stringify(body) }) });
+  return { status: response.status, headers: response.headers, body: (await response.json()) as Record<string, unknown> };
+}
+
+const create = (headers: { authorization?: string }, thread: string, includeDetails = false) =>
+  call(headers, "POST", "/v1/chat-links", { thread, includeDetails });
+const list = (headers: { authorization?: string }) => call(headers, "GET", "/v1/chat-links");
+const stop = (headers: { authorization?: string }, id: string) => call(headers, "POST", "/v1/chat-links/stop", { id });
+
+/// The public read a visitor's page makes, with the path a link names.
+async function visit(url: string, init: RequestInit = {}, target: Env = bindings): Promise<Answer> {
+  const key = new URL(url).pathname.replace(/^\/shared\//, "");
+  const response = await send(`/v1/public/chats/${key}`, init, target);
+  const text = await response.text();
+  return { status: response.status, headers: response.headers, body: text ? (JSON.parse(text) as Record<string, unknown>) : {} };
+}
+
+/// Keeps one exchange in `thread` (a new conversation when null), as chat.ts keeps it once the model answered.
+async function keep(shop: Shop, owner: string, answer: string, thread: string | null = null,
+  file?: { name: string; text: string }): Promise<string> {
+  const now = Date.now();
+  const kept = await tenantCall(bindings, shop.tenant, "/chat/commit", { method: "POST",
+    headers: { "content-type": "application/json", "x-chat": "1" },
+    body: JSON.stringify({ tenant: shop.tenant, thread, owner, sentAtMs: now, answer, stopReason: "end_turn", nowMs: now,
+      ...(file ? { file } : {}) }) });
+  expect(kept.status).toBe(200);
+  return ((await kept.json()) as { thread: { id: string } }).thread.id;
+}
+
+async function ownedShop() {
+  const shop = await setupShop();
+  const owner = await linkedOwner(shop);
+  return { shop, owner: owner.headers };
+}
+
+/// What the shop's object keeps under chat link keys.
+function storedKeys(shop: Shop): Promise<string[]> {
+  return runInDurableObject(tenantStub(bindings, shop.tenant), async (_instance, state) =>
+    [...(await state.storage.list()).keys()].filter((key) => key.startsWith("chat-link")));
+}
+
+/// Moves a link's end into the past, as seven days going by would.
+function expire(shop: Shop, id: string): Promise<void> {
+  return runInDurableObject(tenantStub(bindings, shop.tenant), async (_instance, state) => {
+    const key = [...(await state.storage.list({ prefix: "chat-link:" })).keys()].find((k) => k.endsWith(id))!;
+    const record = (await state.storage.get<Record<string, unknown>>(key))!;
+    await state.storage.put(key, { ...record, expiresAt: Date.now() - 1 });
+  });
+}
+
+/// Moves a link's end into the past by `ms` more than its time, as a long wait would, so its record is past its retention.
+function age(shop: Shop, id: string, ms: number): Promise<void> {
+  return runInDurableObject(tenantStub(bindings, shop.tenant), async (_instance, state) => {
+    const key = [...(await state.storage.list({ prefix: "chat-link:" })).keys()].find((k) => k.endsWith(id))!;
+    const record = (await state.storage.get<Record<string, unknown>>(key))!;
+    const past = Date.now() - ms;
+    await state.storage.put(key, { ...record, expiresAt: past, ...(record.endedAt ? { endedAt: past } : {}) });
+  });
+}
+
+beforeEach(async () => {
+  forgetChatLinkSwitch();
+  expect((await setFlags({ chatLinks: true })).status).toBe(200);
+});
+
+afterEach(async () => {
+  expect((await setFlags({ chatLinks: false })).status).toBe(200);
+  forgetChatLinkSwitch();
+});
+
+describe("hiding details", () => {
+  it("takes amounts of money and the people things go to out of the words, and leaves the rest", () => {
+    expect(hideDetails("Send ฿1,250.50 to somchai@example.com or 081-234-5678, LINE @baanmali, account 123-4-56789-0"))
+      .toBe(`Send ${HIDDEN} to ${HIDDEN} or ${HIDDEN}, LINE ${HIDDEN}, account ${HIDDEN}`);
+    expect(hideDetails("โอน 500 บาท ให้ +66 81 234 5678")).toBe(`โอน ${HIDDEN} ให้ ${HIDDEN}`);
+    expect(hideDetails("Pay 40 baht or THB 40 or 2,000 satang")).toBe(`Pay ${HIDDEN} or ${HIDDEN} or ${HIDDEN}`);
+    expect(hideDetails("Open at 9, 3 dishes, table 12, on 5 Dec")).toBe("Open at 9, 3 dishes, table 12, on 5 Dec");
+  });
+
+  it("hides an amount with several spaces between it and its currency", () => {
+    expect(hideDetails("Pay ฿  1,250 now")).toBe(`Pay ${HIDDEN} now`);
+    expect(hideDetails("Pay 500   baht now")).toBe(`Pay ${HIDDEN} now`);
+  });
+
+  it("hides euro, pound, yen and dollar signs after a number, and EUR before one", () => {
+    expect(hideDetails("Pay 500 € now")).toBe(`Pay ${HIDDEN} now`);
+    expect(hideDetails("Pay 500 $ now")).toBe(`Pay ${HIDDEN} now`);
+    expect(hideDetails("Pay EUR 500 now")).toBe(`Pay ${HIDDEN} now`);
+  });
+
+  it("hides an amount that follows a list comma, and still reads 1,250 as one amount", () => {
+    expect(hideDetails("Pay 100 baht,500 baht")).toBe(`Pay ${HIDDEN},${HIDDEN}`);
+    expect(hideDetails("Pay 1,250 baht")).toBe(`Pay ${HIDDEN}`);
+  });
+
+  it("hides a whole address even when it holds an amount-like piece", () => {
+    expect(hideDetails("Send to somchai.500USD@example.com")).toBe(`Send to ${HIDDEN}`);
+  });
+
+  it("hides a phone number written with a parenthesized area code", () => {
+    expect(hideDetails("Send to (081) 234-5678")).toBe(`Send to ${HIDDEN}`);
+    expect(hideDetails("Send to (02) 123 4567 now")).toBe(`Send to ${HIDDEN} now`);
+    expect(hideDetails("Send to 081-234-5678")).toBe(`Send to ${HIDDEN}`);
+  });
+
+  it("hides a long amount whole and not only the part a recipient pattern would take", () => {
+    expect(hideDetails("Pay USD 12345678.90 now")).toBe(`Pay ${HIDDEN} now`);
+    expect(hideDetails("Pay 12345678.90 baht now")).toBe(`Pay ${HIDDEN} now`);
+    expect(hideDetails("Account 12345678 now")).toBe(`Account ${HIDDEN} now`);
+  });
+
+  it("reads a long run of digits or letters in one pass, not again from each character", () => {
+    const started = performance.now();
+    hideDetails("1".repeat(8000) + " " + "a".repeat(8000));
+    expect(performance.now() - started).toBeLessThan(50);
+    expect(hideDetails("Pay 500 baht, mail user@example.com")).toBe(`Pay ${HIDDEN}, mail ${HIDDEN}`);
+  });
+});
+
+describe("making a link", () => {
+  it("is refused feature_disabled while the switch is off, which it is by default, and stores nothing", async () => {
+    expect((await setFlags({ chatLinks: false })).status).toBe(200);
+    const { shop, owner } = await ownedShop();
+    const thread = await keep(shop, "Our prices", "Somtam is 60 baht");
+    expect(await create(owner, thread)).toMatchObject({ status: 403, body: { error: "feature_disabled", feature: "chatLinks" } });
+    expect(await storedKeys(shop)).toEqual([]);
+    // The list stays open, so a link made before can always be stopped.
+    expect(await list(owner)).toMatchObject({ status: 200, body: { publishing: "feature_disabled", links: [] } });
+  });
+
+  it("copies the conversation as it is now, masked, with amounts and people hidden unless details are included", async () => {
+    const { shop, owner } = await ownedShop();
+    const thread = await keep(shop, "Pay ฿1,250 to 081-234-5678", "Done. My key is sk-ant-api03-abcdefghijklmnopqrstuvwxyz0123456789",
+      null, { name: "prices.txt", text: "Somtam 60" });
+    const made = await create(owner, thread);
+    expect(made.status).toBe(200);
+    expect(made.headers.get("cache-control")).toBe("no-store");
+    const link = made.body.link as Link;
+    expect(link).toMatchObject({ thread, includeDetails: false, opens: 0, messages: 2 });
+    expect(link.expiresAt - link.createdAt).toBe(CHAT_LINK_MS);
+    // A later message never reaches the copy.
+    await keep(shop, "Something later", "Later answer", thread);
+    const seen = await visit(link.url);
+    expect(seen.status).toBe(200);
+    const messages = seen.body.messages as { from: string; text: string; file?: string }[];
+    expect(messages.map((m) => m.from)).toEqual(["owner", "buddy"]);
+    expect(messages[0]!.text).toBe(`Pay ${HIDDEN} to ${HIDDEN}`);
+    expect(messages[1]!.text).not.toContain("sk-ant-api03");
+    expect(messages[0]!.file).toBeUndefined();
+    expect(JSON.stringify(seen.body)).not.toContain("Somtam 60");
+    expect(JSON.stringify(seen.body)).not.toContain("Something later");
+
+    const detailed = (await create(owner, thread, true)).body.link as Link;
+    const full = (await visit(detailed.url)).body.messages as { text: string; file?: string }[];
+    expect(full.map((m) => m.text).slice(0, 2)).toEqual(["Pay ฿1,250 to 081-234-5678", expect.not.stringContaining("sk-ant-api03")]);
+    expect(full[0]!.file).toBe("prices.txt");
+    expect(JSON.stringify(full)).not.toContain("Somtam 60");
+    expect((await auditEntries(shop.tenant)).filter((e) => e.action === "chat.link_created")).toHaveLength(2);
+  });
+
+  it("makes a link that cannot be guessed and never names the title, and keeps only its secret's hash", async () => {
+    const { shop, owner } = await ownedShop();
+    const thread = await keep(shop, "Christmas post", "A draft");
+    const one = (await create(owner, thread)).body.link as Link;
+    const two = (await create(owner, thread)).body.link as Link;
+    for (const link of [one, two]) {
+      expect(link.url).toMatch(new RegExp(`^${WEB}/shared/[A-Za-z0-9_-]{43}\\.[A-Za-z0-9_-]{32}$`));
+      expect(link.url.toLowerCase()).not.toContain("christmas");
+    }
+    expect(one.url.split(".").pop()).not.toBe(two.url.split(".").pop());
+    const secret = one.url.split(".").pop()!;
+    const kept = await runInDurableObject(tenantStub(bindings, shop.tenant), async (_instance, state) =>
+      JSON.stringify([...(await state.storage.list()).entries()]));
+    expect(kept).not.toContain(secret);
+    // The list never carries a link: it is shown once, when it is made.
+    expect(JSON.stringify((await list(owner)).body)).not.toContain(secret);
+    // A wrong secret of the right shape opens nothing, and says no more than a link that never was.
+    const guessed = await visit(one.url.replace(/\.[^.]+$/, `.${"A".repeat(32)}`));
+    expect(guessed).toMatchObject({ status: 404, body: { error: "not_found" } });
+  });
+
+  it("refuses a conversation the shop does not have, a body with any other field, and more than the cap", async () => {
+    const { shop, owner } = await ownedShop();
+    expect(await create(owner, "cht-000000000-000-00000000")).toMatchObject({ status: 404, body: { error: "thread_not_found" } });
+    expect(await call(owner, "POST", "/v1/chat-links", { thread: "cht-000000000-000-00000000", includeDetails: false, tenant: "x" }))
+      .toMatchObject({ status: 400 });
+    expect(await call(owner, "POST", "/v1/chat-links", { thread: "nope", includeDetails: false })).toMatchObject({ status: 400 });
+    const thread = await keep(shop, "Hi", "Hello");
+    for (let i = 0; i < MAX_LIVE_CHAT_LINKS; i++) expect((await create(owner, thread)).status).toBe(200);
+    expect(await create(owner, thread)).toMatchObject({ status: 409, body: { error: "too_many", max: MAX_LIVE_CHAT_LINKS } });
+  });
+
+  it("lets a helper share only what they made: none of Buddy's conversations, and no other person's links", async () => {
+    const { shop, owner } = await ownedShop();
+    const helper = await joinHelper(shop);
+    const thread = await keep(shop, "Hi", "Hello");
+    expect(await create(helper.headers, thread)).toMatchObject({ status: 403, body: { error: "not_yours" } });
+    const link = (await create(owner, thread)).body.link as Link;
+    expect(await list(helper.headers)).toMatchObject({ status: 200, body: { links: [] } });
+    expect(await stop(helper.headers, link.id)).toMatchObject({ status: 404, body: { error: "not_found" } });
+    expect((await visit(link.url)).status).toBe(200);
+  });
+});
+
+describe("when a link stops", () => {
+  it("lists open links with their opens, and stops one so it says it was switched off", async () => {
+    const { shop, owner } = await ownedShop();
+    const thread = await keep(shop, "Hi", "Hello");
+    const link = (await create(owner, thread)).body.link as Link;
+    await visit(link.url);
+    await visit(link.url);
+    expect((await list(owner)).body.links).toMatchObject([{ id: link.id, opens: 2, title: "Hi" }]);
+    expect(await stop(owner, link.id)).toMatchObject({ status: 200, body: { id: link.id } });
+    expect(await visit(link.url)).toMatchObject({ status: 410, body: { error: "switched_off" } });
+    expect((await list(owner)).body.links).toEqual([]);
+    expect(await stop(owner, link.id)).toMatchObject({ status: 404 });
+    expect((await storedKeys(shop)).filter((k) => k.startsWith("chat-link-msg:"))).toEqual([]);
+    expect((await auditEntries(shop.tenant)).filter((e) => e.action === "chat.link_stopped")).toHaveLength(1);
+  });
+
+  it("says a link expired after seven days, and takes its copy away", async () => {
+    const { shop, owner } = await ownedShop();
+    const thread = await keep(shop, "Hi", "Hello");
+    const link = (await create(owner, thread)).body.link as Link;
+    await expire(shop, link.id);
+    expect(await visit(link.url)).toMatchObject({ status: 410, body: { error: "expired" } });
+    expect((await storedKeys(shop)).filter((k) => k.startsWith("chat-link-msg:"))).toEqual([]);
+    expect((await list(owner)).body.links).toEqual([]);
+  });
+
+  it("switches a conversation's links off when the conversation is deleted", async () => {
+    const { shop, owner } = await ownedShop();
+    const thread = await keep(shop, "Hi", "Hello");
+    const other = await keep(shop, "Other", "Answer");
+    const link = (await create(owner, thread)).body.link as Link;
+    const kept = (await create(owner, other)).body.link as Link;
+    const opened = await call(owner, "POST", "/v1/chat/threads/removal", { id: thread, title: "Hi" });
+    const request = opened.body.request as { id: string; revision: number };
+    expect((await call(owner, "POST", "/v1/chat/threads/removal/decision",
+      { approval: request.id, seenRevision: request.revision, approve: true })).status).toBe(200);
+    expect((await call(owner, "POST", "/v1/chat/threads/remove", { id: thread, approval: request.id })).status).toBe(200);
+    expect(await visit(link.url)).toMatchObject({ status: 410, body: { error: "switched_off" } });
+    expect((await visit(kept.url)).status).toBe(200);
+  });
+
+  it("takes the copy of an expired link away when its conversation is deleted before any sweep", async () => {
+    const { shop, owner } = await ownedShop();
+    const thread = await keep(shop, "Hi", "Hello");
+    const link = (await create(owner, thread)).body.link as Link;
+    await expire(shop, link.id);
+    const opened = await call(owner, "POST", "/v1/chat/threads/removal", { id: thread, title: "Hi" });
+    const request = opened.body.request as { id: string; revision: number };
+    await call(owner, "POST", "/v1/chat/threads/removal/decision",
+      { approval: request.id, seenRevision: request.revision, approve: true });
+    expect((await call(owner, "POST", "/v1/chat/threads/remove", { id: thread, approval: request.id })).status).toBe(200);
+    expect((await storedKeys(shop)).filter((k) => k.startsWith("chat-link-msg:"))).toEqual([]);
+    // It stays an expired link, not a deleted one: nothing was switched off by hand.
+    expect(await visit(link.url)).toMatchObject({ status: 410, body: { error: "expired" } });
+  });
+
+  it("hides an amount whose currency word the title's cut removed", async () => {
+    const { shop, owner } = await ownedShop();
+    const thread = await keep(shop, "a".repeat(55) + " 500 baht", "Done");
+    const hidden = (await create(owner, thread, false)).body.link as Link;
+    expect(hidden.title).not.toMatch(/500/);
+    expect(hidden.title.endsWith("…")).toBe(true);
+  });
+
+  it("hides amounts and recipients in the title too when details are not included", async () => {
+    const { shop, owner } = await ownedShop();
+    const thread = await keep(shop, "Pay ฿1,250 to 081-234-5678", "Done");
+    const hidden = (await create(owner, thread, false)).body.link as Link;
+    expect(hidden.title).not.toMatch(/1,250|081-234-5678/);
+    expect(hidden.title).toContain(HIDDEN);
+    const shown = (await create(owner, thread, true)).body.link as Link;
+    expect(shown.title).toContain("1,250");
+    expect((await visit(hidden.url)).body.title).not.toMatch(/1,250|081-234-5678/);
+  });
+});
+
+describe("tombstone retention on the public read", () => {
+  it("answers 404 and removes the record and its way in once an ended link is past its retention, with no owner visit", async () => {
+    const { shop, owner } = await ownedShop();
+    const thread = await keep(shop, "Hi", "Hello");
+    const stopped = (await create(owner, thread)).body.link as Link;
+    const expired = (await create(owner, thread)).body.link as Link;
+    expect((await stop(owner, stopped.id)).status).toBe(200);
+    await expire(shop, expired.id);
+    expect(await visit(stopped.url)).toMatchObject({ status: 410, body: { error: "switched_off" } });
+    expect(await visit(expired.url)).toMatchObject({ status: 410, body: { error: "expired" } });
+    const month = 30 * 24 * 60 * 60 * 1000;
+    await age(shop, stopped.id, month + 1000);
+    await age(shop, expired.id, month + 1000);
+    expect((await visit(stopped.url)).status).toBe(404);
+    expect((await visit(expired.url)).status).toBe(404);
+    expect((await storedKeys(shop)).filter((k) => k.startsWith("chat-link:") || k.startsWith("chat-link-key:"))
+      .filter((k) => k.endsWith(stopped.id) || k.endsWith(expired.id))).toEqual([]);
+  });
+});
+
+describe("the public read", () => {
+  it("needs no sign-in, carries headers that keep it out of caches and indexes, and holds nothing that can act", async () => {
+    const { shop, owner } = await ownedShop();
+    const thread = await keep(shop, "Hi", "Hello");
+    const link = (await create(owner, thread)).body.link as Link;
+    const seen = await visit(link.url);
+    expect(seen.status).toBe(200);
+    for (const [name, value] of Object.entries(PUBLIC_CHAT_HEADERS)) expect(seen.headers.get(name), name).toBe(value);
+    expect(seen.headers.get("set-cookie")).toBeNull();
+    expect(Object.keys(seen.body).sort()).toEqual(["createdAt", "cut", "expiresAt", "messages", "title"]);
+    // No id of the shop, the conversation or the link is in it, so nothing on the page can name anything to change.
+    expect(JSON.stringify(seen.body)).not.toContain(thread);
+    expect(JSON.stringify(seen.body)).not.toContain(link.id);
+    expect(JSON.stringify(seen.body)).not.toContain(shop.tenant);
+    // Every other method is refused, and changes nothing.
+    for (const method of ["POST", "PUT", "DELETE", "PATCH"]) {
+      expect((await visit(link.url, { method, body: "{}", headers: { "content-type": "application/json" } })).status, method).toBe(405);
+    }
+    expect((await list(owner)).body.links).toMatchObject([{ id: link.id, opens: 1 }]);
+    // While the switch is off, every link is the same 404 as one that never was.
+    expect((await setFlags({ chatLinks: false })).status).toBe(200);
+    forgetChatLinkSwitch();
+    expect(await visit(link.url)).toMatchObject({ status: 404, body: { error: "not_found" } });
+    expect(await visit(`${WEB}/shared/not-a-link`)).toMatchObject({ status: 404 });
+  });
+
+  it("counts every request against the artifact page's own limit, per source address, before any object", async () => {
+    const keys: string[] = [];
+    let objects = 0;
+    const limited = {
+      ...bindings,
+      ARTIFACT_READ_LIMITER: { limit: async ({ key }: { key: string }) => { keys.push(key); return { success: false }; } },
+      TENANT: { ...bindings.TENANT, idFromString: () => { objects++; throw new Error("not reached"); },
+        get: () => { objects++; throw new Error("not reached"); } },
+    } as unknown as Env;
+    const answer = await send(`/v1/public/chats/${"A".repeat(43)}.${"B".repeat(32)}`, {}, limited, "203.0.113.9");
+    expect(answer.status).toBe(429);
+    expect(await answer.json()).toEqual({ error: "rate_limited" });
+    // Its denial is a public answer too: kept out of caches and indexes, with its retry-after kept.
+    expect(answer.headers.get("cache-control")).toBe("no-store");
+    expect(answer.headers.get("x-robots-tag")).toBe("noindex, nofollow");
+    expect(answer.headers.get("retry-after")).toBe("60");
+    expect(keys).toEqual(["203.0.113.9"]);
+    expect(objects).toBe(0);
+  });
+});
+
+describe("export and deletion", () => {
+  it("puts every copy in the tenant export without the link, and wipes every record with the shop", async () => {
+    const { shop, owner } = await ownedShop();
+    const thread = await keep(shop, "Hi", "Hello");
+    const link = (await create(owner, thread)).body.link as Link;
+    const exported = await tenantExport(bindings, shop.tenant);
+    const body = (await exported.json()) as { chatLinks: { id: string; snapshot: { text: string }[] }[] };
+    expect(body.chatLinks).toMatchObject([{ id: link.id, snapshot: [{ text: "Hi" }, { text: "Hello" }] }]);
+    expect(JSON.stringify(body)).not.toContain(link.url.split(".").pop()!);
+    expect((await tenantDelete(bindings, shop.tenant)).status).toBe(200);
+    expect(await storedKeys(shop)).toEqual([]);
+    expect((await visit(link.url)).status).toBe(404);
+  });
+});

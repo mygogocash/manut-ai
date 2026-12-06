@@ -305,6 +305,15 @@ export class BuddyChat {
     return typeof id === "string" && this.convs.has(id);
   }
 
+  /** A conversation the API keeps, for a chat link (gap-share-chat, src/runtime/http/chatLinks.ts): its shop, the API's id, its title
+   *  and how many messages it holds. Null for one this run does not know, and for one whose first message has not made it yet: the
+   *  API has nothing of it to copy. */
+  shareTarget(id: string): { shop: string; api: string; title: string; messages: number } | null {
+    const conv = this.convs.get(id);
+    if (!conv || conv.api === null) return null;
+    return { shop: conv.shop, api: conv.api, title: conv.title, messages: conv.count };
+  }
+
   /** Taken when `chat.open` of Buddy's main chat starts, and handed back to `opened` once the shop's read it waits for is done. */
   openingMark(): number {
     return this.mainSent;

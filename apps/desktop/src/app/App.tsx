@@ -46,6 +46,7 @@ import { Onboarding } from "../onboarding/Onboarding";
 import { isFirstRunOpen } from "../onboarding/flow";
 import { ImportPast, useImportOffer } from "../importPast/ImportPast";
 import { RemoveConversation } from "../threads/RemoveConversation";
+import { ShareChat } from "../sidebar/ShareChat";
 import { McpCards } from "../threadsMcp/Cards";
 import { LaneScriptCards } from "../code/LaneScriptCards";
 import { MachineChatSheet } from "../machines/MachineChat";
@@ -243,6 +244,7 @@ export function App() {
       <ImportPast />
       {/* the question before a conversation with Buddy is removed for good, over whatever is showing (item 102l-6) */}
       <RemoveConversation />
+      <ShareChat />
       {/* a program outside Manut AI asking to be let in, to read a chat or to send one a message, over whatever is showing (item 103) */}
       <McpCards />
       <LaneScriptCards />

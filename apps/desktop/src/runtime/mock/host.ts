@@ -1631,6 +1631,11 @@ export class MockHost {
     "artifacts.removal": () => this.practiceLinks(),
     "artifacts.removalDecision": () => this.practiceLinks(),
     "artifacts.remove": () => this.practiceLinks(),
+    // Practice keeps no chat on the API, so it shares none (gap-share-chat).
+    "chatLinks.target": () => this.practiceLinks(),
+    "chatLinks.list": () => this.practiceLinks(),
+    "chatLinks.create": () => this.practiceLinks(),
+    "chatLinks.stop": () => this.practiceLinks(),
 
     // ---- Settings › People: the sample owner, helper and invite, which only the person's own shop has. The list is the shop
     // being viewed; a change acts on the shop its list was read for, as on the connected runtime.
