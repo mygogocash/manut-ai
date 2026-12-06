@@ -119,3 +119,36 @@ it("adds each tool's version when the machine names one, and the plain name when
   const partly: MachineInfo = { ...info, status: { ...info.status, tools: { ios: true, android: true, versions: { xcode: "16.2" } } } };
   expect(renderToString(<MachineTelemetry info={partly} lastSeen={1} live />)).toContain("Phone simulator tools: Xcode 16.2, Android Studio<");
 });
+
+// Item 278g: what the machine is kept for, changed from afar. Offered only where the machine lets this connection send `set_role`, the new role
+// is named on screen before the passkey, and Apply hands the client exactly the role chosen, which the passkey's sheet names again.
+it("offers the role only where the machine serves set_role to this connection, names the new role, and sends exactly it", async () => {
+  const s = await fixture(true, [...info.requests, "projects", "set_role"]);
+  const setRole = vi.spyOn(s.remote, "setRole").mockResolvedValue({ t: "done" });
+  try {
+    const view = () => <MachineManagement remote={s.remote} machines={s.machines} id={HOST} />;
+    let nodes = draw(view);
+    expect(nodes.some((n) => typeof n.props.children === "string" && n.props.children.includes("Now: Takes any project"))).toBe(true);
+    expect(byId(nodes, "machine-role-apply").props.disabled).toBe(true);
+    byId(nodes, "machine-role-projects").props.onChange();
+    nodes = draw(view);
+    // None ticked yet: the new role takes nothing from afar, and says so before anything is sent.
+    expect(byId(nodes, "machine-role-next").props.children).toBe("Your passkey is asked to change it to: Kept for projects it does not list now");
+    byId(nodes, "machine-role-project-shop").props.onChange({ target: { checked: true } });
+    nodes = draw(view);
+    expect(byId(nodes, "machine-role-next").props.children).toBe("Your passkey is asked to change it to: Kept for Shop");
+    await byId(nodes, "machine-role-apply").props.onClick(); await settle();
+    expect(setRole).toHaveBeenCalledExactlyOnceWith({ kind: "projects", projects: ["shop"] });
+    nodes = draw(view);
+    byId(nodes, "machine-role-named").props.onChange();
+    await byId(draw(view), "machine-role-apply").props.onClick(); await settle();
+    expect(setRole).toHaveBeenLastCalledWith({ kind: "named" });
+  } finally { s.machines.dispose(); }
+});
+it("shows no role change to a connection without Manage, or on a machine that does not serve it", async () => {
+  for (const [manage, requests] of [[false, [...info.requests, "projects", "set_role"]], [true, [...info.requests, "projects"]]] as const) {
+    const s = await fixture(manage, [...requests]);
+    try { expect(draw(() => <MachineManagement remote={s.remote} machines={s.machines} id={HOST} />).some((n) => n.props["data-testid"] === "machine-role")).toBe(false); }
+    finally { s.machines.dispose(); hooks.values = []; }
+  }
+});
