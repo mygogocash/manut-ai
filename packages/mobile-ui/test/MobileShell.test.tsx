@@ -145,7 +145,7 @@ describe("Practice", () => {
 });
 
 describe("the tablet", () => {
-  function Tablet({ sheet }: { sheet: boolean }) {
+  function Tablet({ sheet, practice, sidebar = true }: { sheet: boolean; practice?: boolean; sidebar?: boolean }) {
     return (
       <MobileHostProvider host={host()}>
         <MobileShell
@@ -157,7 +157,8 @@ describe("the tablet", () => {
           wide
           modal={sheet}
           menu={null}
-          sidebar={<ShellDrawer words={{ menu: "Menu", closeMenu: "Close" }} brand="Manut AI" rows={[{ id: "today", label: "Home", icon: null, current: true, onClick: () => undefined }]} modal={false} open close={() => undefined} id="side" />}
+          practice={practice ? { note: "Practice only." } : null}
+          sidebar={!sidebar ? undefined : <ShellDrawer words={{ menu: "Menu", closeMenu: "Close" }} brand="Manut AI" rows={[{ id: "today", label: "Home", icon: null, current: true, onClick: () => undefined }]} modal={false} open close={() => undefined} id="side" />}
           drawer={<p data-testid="phone-only-drawer">over</p>}
           overlay={sheet ? <div role="dialog" data-testid="sheet" /> : null}
         >
@@ -174,6 +175,43 @@ describe("the tablet", () => {
     expect(screen.queryByTestId("phone-menu")).toBeNull();
     expect(screen.queryByTestId("phone-only-drawer")).toBeNull();
     expect(screen.getByTestId("shell-drawer").closest("[inert]")).toBeNull();
+  });
+
+  it("draws no tab bar where the sidebar is drawn, so there is one way to move between tabs", () => {
+    render(<Tablet sheet={false} />);
+    expect(screen.queryByTestId("shell-tabs")).toBeNull();
+    expect(screen.queryByRole("navigation", { name: "Tabs" })).toBeNull();
+    expect(screen.queryByTestId("shell-tab-home")).toBeNull();
+  });
+
+  it("keeps the tab bar and the Practice pill's own row at a narrow width, whatever the sidebar prop", () => {
+    draw({ practice: { note: "Practice only." }, sidebar: <nav data-testid="unused-side" /> });
+    expect(screen.getByTestId("shell-tabs")).toBeTruthy();
+    expect(screen.queryByTestId("unused-side")).toBeNull();
+    expect(screen.getByTestId("phone-title").closest(".ps-row")?.contains(screen.getByTestId("phone-practice-note"))).toBe(false);
+  });
+
+  it("brings the tab bar back when a wide shell has no sidebar to show", () => {
+    render(<Tablet sheet={false} sidebar={false} />);
+    expect(screen.getByTestId("shell-tabs")).toBeTruthy();
+  });
+
+  it("treats a sidebar of false as no sidebar, so the tab bar stays and nothing is left without a way round", () => {
+    render(
+      <MobileHostProvider host={host()}>
+        <MobileShell words={words} tab="home" onTab={() => undefined} title="Home" keyboard={0} wide modal={false} menu={null} sidebar={false}>
+          <p>page</p>
+        </MobileShell>
+      </MobileHostProvider>,
+    );
+    expect(screen.getByTestId("shell-tabs")).toBeTruthy();
+    expect(document.querySelector(".ps-side")).toBeNull();
+  });
+
+  it("puts the Practice pill in the title's row beside the sidebar", () => {
+    render(<Tablet sheet={false} practice />);
+    const row = screen.getByTestId("phone-title").closest(".ps-row");
+    expect(row?.contains(screen.getByTestId("phone-practice-note"))).toBe(true);
   });
 
   it("makes the sidebar inert, with the page, while a sheet or modal is up", () => {

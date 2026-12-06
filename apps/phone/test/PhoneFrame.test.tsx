@@ -10,8 +10,10 @@ import type { MacBackend, MacLink, Message } from "@manut/machine-client";
 import { act, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { practiceBackend, type PracticeBackend } from "../../web/src/app/mac/practice";
-import { answerOnly } from "../src/answerOnly";
-import { PhoneFrame, SETTLE_MS } from "../src/host";
+import { grantFloor } from "../src/grantFloor";
+import { haptics as makeHaptics, type PluginCall } from "../src/haptics";
+import { PhoneFrame, SETTLE_MS, type PhoneDevice } from "../src/host";
+import { pairingScanner } from "../src/scanner";
 import { fill, phoneStrings, phoneWords } from "../src/strings";
 import { openDrawer } from "../src/tour";
 
@@ -50,20 +52,34 @@ function recording(backend: MacBackend, sent: Message[], hold?: { when: (message
   };
 }
 
+/** A Mac that refuses every No with `reason` (when one is given), as a Mac does for an ask that changed or is late. */
+function refusing(backend: MacBackend, reason: string | undefined): MacBackend {
+  if (!reason) return backend;
+  return {
+    ...backend,
+    connect: async (mac) => {
+      const opened = await backend.connect(mac);
+      if (!opened.ok) return opened;
+      const link = opened.link;
+      return { ok: true, link: Object.assign(Object.create(link) as MacLink, { request: async (message: Message, ms?: number) => (message.t === "reply" ? ({ t: "refused", reason } as Message) : link.request(message, ms)) }) };
+    },
+  };
+}
+
 /** The requests that answer something or stop a member: the ones closing a sheet must never send. */
 const ANSWERING = new Set(["allow", "reply", "stop", "start", "send"]);
 const answers = (sent: readonly Message[]) => sent.filter((message) => ANSWERING.has(String(message.t)));
 
-function show(options: { machines?: number; relay?: "on" | "off"; unreachable?: boolean; hold?: { when: (message: Message) => boolean; until: Promise<void> } } = {}) {
+function show(options: { machines?: number; relay?: "on" | "off"; unreachable?: boolean; device?: PhoneDevice; refuse?: string; hold?: { when: (message: Message) => boolean; until: Promise<void> } } = {}) {
   // Only the date is faked: the pretend Mac's timers and the page's waits are real.
   vi.useFakeTimers({ toFake: ["Date"] });
   vi.setSystemTime(Date.parse("2026-12-05T03:00:00Z"));
   const pretend: PracticeBackend = practiceBackend({ paired: true, machines: options.machines ?? 1, ...(options.relay ? { relay: options.relay } : {}) });
   const sent: Message[] = [];
-  const reached = recording(answerOnly(pretend), sent, options.hold);
+  const reached = recording(refusing(grantFloor(pretend), options.refuse), sent, options.hold);
   // A phone that is online while its Mac does not answer: the connect itself ends "lost".
   const backend: MacBackend = options.unreachable ? { ...reached, connect: async () => ({ ok: false, end: { why: "lost" } }) } : reached;
-  const view = render(<PhoneFrame s={s} words={phoneWords} backend={backend} practice={pretend} />);
+  const view = render(<PhoneFrame s={s} words={phoneWords} backend={backend} practice={pretend} {...(options.device ? { device: options.device } : {})} />);
   return { sent, pretend, view };
 }
 
@@ -133,7 +149,7 @@ describe("opening", () => {
     expect(within(sheet).getByTestId("phone-sheet-command").textContent).toContain("October sale: 20% off everything");
   });
 
-  it("says in the bar that this is practice, and offers no New chat, since the app answers and watches only", async () => {
+  it("says in the bar that this is practice, and offers no New chat where the Mac gives this phone Answer", async () => {
     show();
     await sheetOf();
     expect(screen.getByTestId("phone-practice-tag").textContent).toBe(f["phone.practice"]);
@@ -141,7 +157,7 @@ describe("opening", () => {
     expect(screen.queryByTestId("phone-row-new")).toBeNull();
   });
 
-  it("puts the box at the foot with the words of a phone that cannot send, and nothing to type in", async () => {
+  it("puts the box at the foot with the words of a phone its Mac lets answer only, and nothing to type in", async () => {
     show();
     await sheetOf();
     const foot = document.querySelector("footer.pf-foot")!;
@@ -627,7 +643,7 @@ describe("the loading lines and the opening wait", () => {
     vi.useFakeTimers({ toFake: ["Date", "setTimeout", "clearTimeout"] });
     vi.setSystemTime(Date.parse("2026-12-05T03:00:00Z"));
     const pretend = practiceBackend({ paired: true });
-    const base = answerOnly(pretend);
+    const base = grantFloor(pretend);
     // The Mac answers everything but its list, which does not come: the link is up, and nothing is listed.
     const backend: MacBackend = {
       ...base,
@@ -671,5 +687,78 @@ describe("the loading lines and the opening wait", () => {
     expect(document.querySelector(".pf-hello")).toBeNull();
     expect(screen.queryByTestId("phone-needs-empty")).toBeNull();
     expect(document.querySelector(".k-skels")).not.toBeNull();
+  });
+});
+
+
+/** A phone whose haptics reach `played` through the real `haptics()` (so its quiet under reduced motion is the one under test). */
+function buzzing(played: string[], reduced?: () => boolean): PhoneDevice {
+  const call: PluginCall = async (command, args) => {
+    played.push(`${command.split("|")[1]}${args ? ":" + Object.values(args).join(",") : ""}`);
+  };
+  return { scanner: pairingScanner({ available: false, scan: async () => ({ cancelled: true }) }), haptics: makeHaptics(call, reduced ?? (() => false)) };
+}
+
+describe("haptics", () => {
+  it("taps success only after the Mac settles an answered ask, never on the press", async () => {
+    const played: string[] = [];
+    // The Mac's reply is held until this test lets it go, not for a fixed time, so the silence below is checked while the
+    // reply is certainly still pending whatever the request's latency.
+    let release!: () => void;
+    const until = new Promise<void>((resolve) => (release = resolve));
+    const { sent } = show({ device: buzzing(played), hold: { when: (message) => message.t === "allow" && message.answer !== undefined, until } });
+    const sheet = await sheetOf();
+    fireEvent.click(within(sheet).getByTestId("phone-sheet-allow"));
+    // The answer has left and the Mac has not replied: the press made no sound.
+    await waitFor(() => expect(sent.some((message) => message.t === "allow" && message.answer !== undefined)).toBe(true));
+    expect(played).toEqual([]);
+    release();
+    await waitFor(() => expect(screen.queryByTestId("phone-sheet")).toBeNull());
+    await waitFor(() => expect(played).toEqual(["notification:success"]));
+    // and once only
+    await act(async () => {
+      await new Promise((resolve) => setTimeout(resolve, 60));
+    });
+    expect(played).toEqual(["notification:success"]);
+  });
+
+  it("taps a warning when the Mac refuses the answer, and no success", async () => {
+    const played: string[] = [];
+    show({ device: buzzing(played), refuse: "changed" });
+    fireEvent.click(within(await sheetOf()).getByTestId("phone-sheet-no"));
+    await waitFor(() => expect(played).toEqual(["notification:warning"]));
+  });
+
+  it("ticks once on a change of page, and not on the same page pressed again", async () => {
+    const played: string[] = [];
+    show({ device: buzzing(played) });
+    await dismissSheet();
+    expect(played).toEqual([]);
+    fireEvent.click(screen.getByTestId("phone-menu"));
+    fireEvent.click(within(drawer()).getByText("Price list for October").closest("button")!);
+    await waitFor(() => expect(screen.getByTestId("phone-title").textContent).toBe("Price list for October"));
+    expect(played).toEqual(["selection"]);
+    fireEvent.click(screen.getByTestId("phone-menu"));
+    fireEvent.click(within(drawer()).getByText("Price list for October").closest("button")!);
+    expect(played).toEqual(["selection"]);
+  });
+
+  it("plays nothing under reduced motion", async () => {
+    const played: string[] = [];
+    const { sent } = show({ device: buzzing(played, () => true) });
+    fireEvent.click(within(await sheetOf()).getByTestId("phone-sheet-no"));
+    await waitFor(() => expect(sent.some((message) => message.t === "reply")).toBe(true));
+    await waitFor(() => expect(screen.queryByTestId("phone-sheet")).toBeNull());
+    fireEvent.click(screen.getByTestId("phone-menu"));
+    fireEvent.click(within(drawer()).getByText("Price list for October").closest("button")!);
+    await waitFor(() => expect(screen.getByTestId("phone-title").textContent).toBe("Price list for October"));
+    expect(played).toEqual([]);
+  });
+
+  it("plays nothing on the web's host, which gives none", async () => {
+    const { sent } = show({ device: { scanner: pairingScanner({ available: false, scan: async () => ({ cancelled: true }) }), haptics: undefined } });
+    fireEvent.click(within(await sheetOf()).getByTestId("phone-sheet-no"));
+    await waitFor(() => expect(sent.some((message) => message.t === "reply")).toBe(true));
+    await waitFor(() => expect(screen.queryByTestId("phone-sheet")).toBeNull());
   });
 });

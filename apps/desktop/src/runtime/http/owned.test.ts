@@ -460,11 +460,15 @@ describe("the owner's everyday writes", () => {
     const { api, req } = await opened();
     const before = writes(api).length;
     expect(await refusal(req("routine.pause", { shop: SHOP_A.id, routine: "rt-9999-none" }))).toMatchObject({ code: "not_found" });
-    expect(await refusal(req("automations.pause", { bot: "buddy", job: "sched-own" }))).toEqual({ code: "not_yet", message: t("rt.notYet") });
-    // Buddy's chat is the API's (chat.test.ts); a member has none there
+    // a schedule that is no routine says why it cannot change, for each of the three changes (item 238c)
+    for (const op of ["automations.pause", "automations.resume", "automations.remove"] as const)
+      expect(await refusal(req(op, { bot: "buddy", job: "sched-own" })), op).toEqual({ code: "not_yet", message: t("rt.notRoutine") });
+    // a routine's removal without the settled yes its question holds sends nothing
+    expect(await refusal(req("automations.remove", { bot: "ton", job: "rt-0001-brief" }))).toMatchObject({ code: "approval_required" });
+    // Buddy's chat is the API's (chat.test.ts); a member has none there, and Hermes' shape of a new job fits no routine
     for (const [op, params] of [
       ["chat.send", { bot: "nam", text: "Hello" }],
-      ["automations.remove", { bot: "ton", job: "rt-0001-brief" }],
+      ["automations.add", { bot: "ton", name: "Check", schedule: "every day", prompt: "Check" }],
     ] as const)
       expect(await refusal(req(op, params)), op).toEqual({ code: "not_yet", message: t("rt.notYet") });
     expect(writes(api).slice(before)).toEqual([]);

@@ -196,6 +196,38 @@ describe("a night reply under the allowance", () => {
     const log = await auditEntries(shop.tenant);
     expect(log.find((entry) => entry.action === "reply.allowed")).toMatchObject({ actor: { kind: "system" },
       subject: { routineId: routine.id, allowanceId, actionId: reply!.actionId, messageId }, outcome: "approved" });
+    // Manut's feed (item 333a) counts the night's reply on one line from Nam, and the routine's run on its own; neither
+    // carries the customer's words, the order or the reply. Read on today's clock, where the owner's session still works.
+    vi.spyOn(Date, "now").mockRestore();
+    const posts = await asSession<{ posts: { kind: string; member: string; params: Record<string, unknown> }[] }>(owner,
+      "GET", "/v1/feed");
+    expect(posts.body.posts.map((one) => [one.kind, one.member, one.params])).toEqual([
+      ["routine.done", "nam", { routineId: routine.id, taskId: expect.stringMatching(/^worker-task-/) }],
+      ["night.replied", "nam", { routineId: routine.id, count: 1 }],
+    ]);
+    const said = JSON.stringify(posts.body);
+    for (const words of ["ORD-1042", "Where is my order", reply!.replyText]) expect(said).not.toContain(words);
+  });
+
+  it("counts no reply in Manut's feed when LINE refused to send it", async () => {
+    const { shop, owner } = await nightShop();
+    await orderPaid(shop, "ORD-1042");
+    const routine = await replyRoutine(owner, windowAround(Date.now(), true));
+    await grant(owner, routine.id);
+    await customerWrites(shop, "Where is my order ORD-1042?");
+    // LINE refuses the push, so the settled reply is not confirmed as sent.
+    const real = globalThis.fetch;
+    vi.spyOn(globalThis, "fetch").mockImplementation(async (input, init) => {
+      const url = typeof input === "string" ? input : input instanceof URL ? input.href : input.url;
+      if (url === "https://api.line.me/v2/bot/message/push") return Response.json({ message: "refused" }, { status: 400 });
+      return real(input, init);
+    });
+    await runLater(shop, routine.id);
+    const [reply] = await replies(shop);
+    expect(reply?.state).not.toBe("confirmed");
+    vi.spyOn(Date, "now").mockRestore();
+    const posts = await asSession<{ posts: { kind: string }[] }>(owner, "GET", "/v1/feed");
+    expect(posts.body.posts.map((one) => one.kind)).not.toContain("night.replied");
   });
 
   it("sends nothing once the owner turned it off: the reply stays a draft, as before", async () => {
