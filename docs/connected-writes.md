@@ -188,7 +188,8 @@ and faces, and Buddy's model, are settings an owner may never touch.
     oldest turns still go first and never the newest message. A message read back carries `file: { name, chars }`, not the
     words. The export carries the file with its message, and every wipe removes it.
   - Pictures and PDFs are not in this slice: the gateway would have to carry the provider's image and document blocks and
-    hold their cost against the cap before the call (row 238j).
+    hold their cost against the cap before the call. Their design is `docs/buddy-files.md` (item 238j, 6 Dec 2026), with
+    the cost hold built and rows 238j1 to 238j4 to build the rest.
 - **Approval: none.** The file is the owner's own, given to Buddy, who only talks. It reaches the model under the shop's
   consent to cloud work as the owner's words do (403 `consent_required` without it), costs one message's call inside the
   cap, and sends, posts, pays and deletes nothing.
@@ -367,7 +368,8 @@ holding its requests (`docs/runtime-adapter.md:538-542`, `:1315-1316`).
 2. **For the owner.** May a shop pick a dearer model for Buddy (238i)? Sonnet costs twenty times what Haiku does a token and
    Opus forty, inside the same monthly cap.
 3. **For the owner.** Pictures and PDFs to Buddy (238j): each costs more than words, and whether the consent to cloud work
-   should name attached files is a question of its terms.
+   should name attached files is a question of its terms. Answered 6 Dec 2026: yes, with the worst cost held first
+   (`docs/buddy-files.md`).
 4. **For the owner.** Should a helper see the names the owner gave the team? A helper's session reads no team today, and
    would need a read of the names alone.
 
@@ -384,6 +386,6 @@ holding its requests (`docs/runtime-adapter.md:538-542`, `:1315-1316`).
 | next | 238g. Steer is "Do it again" with a note (5): `POST /v1/jobs/redo` with exactly `{ taskId, note }` runs the job again as a new attempt of its member on the same task, the note the owner's words in the request, refused while it runs, for Ton's append, while paused; `jobs.redo` on the job view, `chat.steer` answering `rejected` on Connected, and "Ask about this job" opening a conversation with Buddy. Tests: the note masked and never fenced as a customer's, a customer's instruction still fenced, each refusal | 238e | Opus |
 | next | 238h. A member's name and face (6): `POST /v1/team/name` (64 characters, one line, masked), `POST /v1/team/face` (PNG, JPEG or WebP by their first bytes, never SVG, 320 KiB), `GET /v1/team/face`, and `names` and `faceRevs` in `GET /v1/routines`' team; `bots.rename`, `bots.set_avatar` and `bots.avatar` through them; names in the kept read, faces not. Tests: a name in no prompt, an SVG and a mislabelled picture refused, Buddy refused | 238 | Sonnet |
 | next | 238i. Buddy's model for each shop (7): `GET /v1/chat/model` and `POST /v1/chat/model` with exactly `{ model }`, a model the gateway prices; the chat calls the shop's model inside the cap; Connected's `models` capability for Buddy at a shop the person owns, the menu with each model's price | the owner's yes to dearer models | Sonnet |
-| next | 238j. Pictures and PDFs to Buddy (3): first a short design of the gateway carrying the provider's image and document blocks and holding their worst cost against the cap before the call, then rows | 238d; the owner's yes | Opus |
+| built | 238j. Pictures and PDFs to Buddy (3): the design in `docs/buddy-files.md` and the gateway's cost hold; rows 238j1 to 238j4 there | 238d; the owner's yes | Opus |
 
 Row 239 waits on 238e (Row 239, above).
