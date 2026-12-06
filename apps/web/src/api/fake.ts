@@ -478,6 +478,12 @@ export function createFakeApi(options: FakeApiOptions = {}): PilotApi & { reset(
   // The owner's web app's sign-in (src/app): the address and the practice world made for it, in this closure only, as the
   // real one is in cookies the page cannot read. A reload forgets it.
   let webSession: { address: string; world: PracticeOwner } | null = null;
+  // Practice mode's workspace notification toggles, by workspace (item 349).
+  const practiceNotifyOn = new Map<string, boolean>();
+  const practiceNotify = (shop: string) => ({ on: practiceNotifyOn.get(shop) ?? true, quietHours: { start: "22:00", end: "08:00" },
+    timeZone: "Asia/Bangkok", device: { web: false, apns: false }, available: { webPush: null, apns: "off" },
+    kinds: PRACTICE_SHOPS.find((one) => one.id === shop)?.role === "helper" ? ["approval"]
+      : ["approval", "question", "job_failed", "routine_stopped"] });
   // The operator's switches (`GET` and `PUT /v1/admin/flags`), in this closure only, as practice mode starts them
   // (`practiceFlags`); a reload starts them again. A LINE delivery, a reply proposed and an owner's decision read them, as on
   // the API.
@@ -2131,6 +2137,21 @@ export function createFakeApi(options: FakeApiOptions = {}): PilotApi & { reset(
         webSession = null;
       });
     },
+    // Practice mode keeps the toggle in memory, and has no push key: nothing can reach a phone from a pretend workspace.
+    webNotify: async (shop) => {
+      await quiet(() => undefined);
+      return webSession ? { status: 200, body: practiceNotify(shop) } : { status: 401, body: { error: "session_ended", shop } };
+    },
+    webNotifyPrefs: async (shop, on) => {
+      await quiet(() => undefined);
+      if (!webSession) return { status: 401, body: { error: "session_ended", shop } };
+      practiceNotifyOn.set(shop, on);
+      return { status: 200, body: practiceNotify(shop) };
+    },
+    webNotifyDevice: async (shop) => {
+      await quiet(() => undefined);
+      return webSession ? { status: 200, body: practiceNotify(shop) } : { status: 401, body: { error: "session_ended", shop } };
+    },
 
     getOwnerLine: () =>
       run(() => {
@@ -2652,7 +2673,7 @@ function seed(at: number): FakeDb {
         orderRef: "SP-2301",
         amountSatang: 129000,
         promptPayId: "0812345678",
-        slipNote: "Slip time 14:02, seen in the shop's bank app",
+        slipNote: "Slip time 14:02, seen in the workspace's bank app",
         confirmedAt: ago(120),
       },
     ],
@@ -3280,7 +3301,7 @@ const SHOP_TEMPLATES: ShopTemplate[] = [
   {
     id: "fashion",
     name: "Clothes and accessories",
-    fits: "Shops selling clothes, bags and accessories in sizes.",
+    fits: "Workspaces selling clothes, bags and accessories in sizes.",
     team: ["nam", "pim", "ton"],
     routines: [
       { when: "Every day at 08:00", does: "Morning brief", asksFirst: false },
@@ -3298,7 +3319,7 @@ const SHOP_TEMPLATES: ShopTemplate[] = [
   {
     id: "food",
     name: "Packaged food and drinks",
-    fits: "Shops selling packaged food and drinks that keep for a limited time.",
+    fits: "Workspaces selling packaged food and drinks that keep for a limited time.",
     team: ["nam", "ton"],
     routines: [
       { when: "Every day at 08:00", does: "Morning brief", asksFirst: false },

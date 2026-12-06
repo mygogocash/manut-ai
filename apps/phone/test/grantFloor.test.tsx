@@ -160,7 +160,7 @@ describe("the pages under the floor, at each grant the Mac gives", () => {
     it(`offers no New chat where the Mac gives ${grant.level}: the Mac stays the authority below the floor`, async () => {
       const pretend = practiceBackend({ paired: true, grant, timers: quick });
       render(<MacTab s={s} backend={grantFloor(pretend)} practice={pretend} />);
-      expect(await screen.findByRole("button", { name: /October launch plan/ })).toBeTruthy();
+      expect(await screen.findByRole("button", { name: /December client update/ })).toBeTruthy();
       expect(screen.queryByRole("button", { name: s.mac.newThread })).toBeNull();
     });
   }

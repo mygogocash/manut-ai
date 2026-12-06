@@ -1,29 +1,28 @@
 import type { DeleteStrings } from "./strings";
 
 /// The deletion page in Thai. A draft for the owner's native read (item 334): the flow's own Thai is used where it has a line
-/// ("พิมพ์ชื่อร้านเพื่อยืนยัน"), the word list's "ลบ", "เก็บไว้" and "ลบแล้วเอาคืนไม่ได้", and Manut's voice: never ค่ะ or ครับ. The
-/// design system asks for "workspace" and never "shop" (docs/design/redesign/design-system/README.md), but the flow's own Thai
-/// line says ร้าน, so ร้าน is used here until the owner's read settles it.
+/// ("พิมพ์ชื่อพื้นที่ทำงานเพื่อยืนยัน"), the word list's "ลบ", "เก็บไว้" and "ลบแล้วเอาคืนไม่ได้", and Manut's voice: never ค่ะ or ครับ. The
+/// design system asks for "workspace" and never "shop" (docs/design/redesign/design-system/README.md), so the Thai says พื้นที่ทำงาน.
 const count = (n: number): string => n.toLocaleString("en-US");
 
 export const th: DeleteStrings = {
   locale: "th-TH",
-  documentTitle: "ลบข้อมูลร้านของคุณ",
+  documentTitle: "ลบข้อมูลพื้นที่ทำงานของคุณ",
   practiceMode: "โหมดทดลอง หน้านี้ใช้ข้อมูลตัวอย่างและไม่ลบอะไรจริง",
   loading: "กำลังโหลดคำขอ",
 
   kindTag: "ลบข้อมูล",
   title: (shop) => `ลบทุกอย่างที่ Manut AI เก็บไว้ของ ${shop} ไหม`,
-  intro: "ทีม Manut AI ขอลบข้อมูลร้านของคุณ ถ้าคุณไม่ตอบว่าลบที่นี่ จะไม่มีอะไรถูกลบ",
+  intro: "ทีม Manut AI ขอลบข้อมูลพื้นที่ทำงานของคุณ ถ้าคุณไม่ตอบว่าลบที่นี่ จะไม่มีอะไรถูกลบ",
   whatGoes: "สิ่งที่จะถูกลบ:",
-  goesDetails: "ข้อมูลร้านของคุณ",
+  goesDetails: "ข้อมูลพื้นที่ทำงานของคุณ",
   goesMessages: (n) => `ข้อความจากลูกค้า ${count(n)} ข้อความ`,
   goesReplies: (n) => `ข้อความตอบกลับ ${count(n)} ข้อความ`,
   goesPayments: (n) => `รายการชำระเงิน ${count(n)} รายการ`,
   goesLine: "การเชื่อมต่อกับบัญชี LINE ของคุณ ข้อความใหม่จะไม่ส่งมาที่ Manut AI อีก",
   cantUndo: "ลบแล้วเอาคืนไม่ได้ แชตใน LINE เองจะไม่ถูกแตะต้อง",
-  nameLabel: "พิมพ์ชื่อร้านเพื่อยืนยัน",
-  typeToEnable: "พิมพ์ชื่อร้านเพื่อเปิดปุ่มลบ",
+  nameLabel: "พิมพ์ชื่อพื้นที่ทำงานเพื่อยืนยัน",
+  typeToEnable: "พิมพ์ชื่อพื้นที่ทำงานเพื่อเปิดปุ่มลบ",
   nameMatches: "ชื่อตรงกันแล้ว ปุ่มลบถาวรพร้อมใช้",
   offline: "ออฟไลน์อยู่ เชื่อมต่ออินเทอร์เน็ตเพื่อตอบ",
   deleteAll: "ลบถาวร",
@@ -42,7 +41,7 @@ export const th: DeleteStrings = {
   deletedTag: "ลบแล้ว",
   deletedTitle: (shop) => `เรียบร้อย ข้อมูลของ ${shop} ถูกลบแล้ว`,
   deletedBody:
-    "Manut AI ไม่เก็บข้อความจากลูกค้า ข้อความตอบกลับ หรือรายการชำระเงินของร้านคุณอีกแล้ว แชตใน LINE เองไม่ถูกแตะต้อง",
+    "Manut AI ไม่เก็บข้อความจากลูกค้า ข้อความตอบกลับ หรือรายการชำระเงินของพื้นที่ทำงานคุณอีกแล้ว แชตใน LINE เองไม่ถูกแตะต้อง",
   answeredAt: (clock) => `ตอบเมื่อ ${clock}`,
   keptTag: "เก็บไว้",
   keptTitle: "คุณเลือกเก็บข้อมูลไว้ ยังไม่มีอะไรถูกลบ",

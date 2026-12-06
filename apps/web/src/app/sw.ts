@@ -9,7 +9,7 @@ import {
   staleFiles,
   swRoute,
 } from "./swRules";
-import { MAC_URL, PUSH_TITLE, pushNotice, windowToOpen } from "./swPush";
+import { noticeFor, urlForTag, windowToOpen } from "./swPush";
 
 /// The owner's web app's service worker, built to `/app/sw.js` as a classic script of its own (vite.config.ts) and
 /// registered with the scope `/app/` (main.tsx). Its rules are swRules.ts's; this file only wires them to the worker's
@@ -17,13 +17,16 @@ import { MAC_URL, PUSH_TITLE, pushNotice, windowToOpen } from "./swPush";
 /// goes to the network exactly as it would with no worker, which is what every request to the API does.
 ///
 /// Since item 78d it also shows "Your Mac needs you" when the relay wakes the phone with a push, never anything a push
-/// carries, and opening it opens the Your Mac tab (swPush.ts).
+/// carries, and opening it opens the Your Mac tab (swPush.ts). Since item 349 a workspace push shows "Manut AI needs you" with
+/// its count, the one thing it carries, and opening it opens the waiting asks.
 
 /// The worker's events and globals this file uses, typed here rather than with TypeScript's worker library, which cannot
 /// sit beside the DOM library the rest of the app is checked with.
 type Waits = Event & { waitUntil(work: Promise<unknown>): void };
 type Fetching = Waits & { request: Request; respondWith(answer: Promise<Response>): void };
-type Clicked = Waits & { notification: { close(): void } };
+type Clicked = Waits & { notification: { tag?: string; close(): void } };
+/// A push event: its data, when it carried any, as the browser opened it.
+type Pushed = Waits & { data?: { text(): string } | null };
 type WindowClient = { url: string; focus(): Promise<unknown>; navigate?(url: string): Promise<unknown> };
 type Worker = {
   location: Location;
@@ -34,7 +37,8 @@ type Worker = {
     matchAll(options: { type: "window"; includeUncontrolled: boolean }): Promise<readonly WindowClient[]>;
     openWindow(url: string): Promise<unknown>;
   };
-  addEventListener(type: "install" | "activate" | "push", listener: (event: Waits) => void): void;
+  addEventListener(type: "install" | "activate", listener: (event: Waits) => void): void;
+  addEventListener(type: "push", listener: (event: Pushed) => void): void;
   addEventListener(type: "fetch", listener: (event: Fetching) => void): void;
   addEventListener(type: "notificationclick", listener: (event: Clicked) => void): void;
 };
@@ -104,26 +108,36 @@ worker.addEventListener("fetch", (event) => {
   // Anything else is not answered here, so the browser asks the network as if there were no worker.
 });
 
-// A push from the relay: always the same words, and nothing the push carried. Every push shows one, as Safari and Chrome
-// require of a subscription made with `userVisibleOnly`.
+// A push from the relay or the workspace. Every push shows one notification, as Safari and Chrome require of a
+// subscription made with `userVisibleOnly`. Its text goes only to `noticeFor`, which reads the workspace's marker and count
+// and nothing else; any other push, an empty one included, shows the Mac's words (swPush.ts).
 worker.addEventListener("push", (event) => {
-  event.waitUntil(worker.registration.showNotification(PUSH_TITLE, pushNotice()));
+  let text: string | null = null;
+  try {
+    text = event.data?.text() ?? null;
+  } catch {
+    text = null;
+  }
+  const notice = noticeFor(text);
+  event.waitUntil(worker.registration.showNotification(notice.title, notice.options));
 });
 
-/// Brings the app forward on the Your Mac tab: an open window of it if there is one, else a new one.
-async function openMac(): Promise<void> {
+/// Brings the app forward at `url`: an open window of it if there is one, else a new one. The Your Mac tab for the
+/// relay's notification, the waiting asks for the workspace's.
+async function openAt(url: string): Promise<void> {
   const windows = await worker.clients.matchAll({ type: "window", includeUncontrolled: true });
   const at = windowToOpen(windows.map((w) => w.url), worker.location.origin);
   const open = at >= 0 ? windows[at] : undefined;
   if (!open) {
-    await worker.clients.openWindow(MAC_URL);
+    await worker.clients.openWindow(url);
     return;
   }
   await open.focus();
-  await open.navigate?.(new URL(MAC_URL, worker.location.origin).href).catch(() => undefined);
+  await open.navigate?.(new URL(url, worker.location.origin).href).catch(() => undefined);
 }
 
 worker.addEventListener("notificationclick", (event) => {
+  const url = urlForTag(event.notification.tag);
   event.notification.close();
-  event.waitUntil(openMac().catch(() => undefined));
+  event.waitUntil(openAt(url).catch(() => undefined));
 });
