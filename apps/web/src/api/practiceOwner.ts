@@ -218,6 +218,8 @@ export async function practiceOwner(now: () => number): Promise<PracticeOwner> {
       const record = await store.get(input.requestId);
       if (!record) return { status: 404, body: { error: "not_found" } };
       if (record.request.kind === "reply" || record.request.kind === "message") return { status: 409, body: { error: "decide_yourself" } };
+      // As the real route: a request passes on once, the first note stays, and a second pass is refused unchanged.
+      if (passed.has(`${input.shop}/${input.requestId}`)) return { status: 409, body: { error: "already_passed" } };
       const at = new Date(clock()).toISOString();
       passed.set(`${input.shop}/${input.requestId}`, { by: shop.you, name: "Noi", note, at });
       return { status: 200, body: { passedOn: { requestId: input.requestId, kind: record.request.kind, by: shop.you, note, at } } };

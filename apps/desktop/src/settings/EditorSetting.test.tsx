@@ -5,12 +5,13 @@ import { renderToString } from "react-dom/server";
 import { afterEach, describe, expect, it } from "vitest";
 import { setLang } from "../i18n";
 import { ProjectEditorView, type ProjectEditorViewProps } from "./EditorSetting";
+import { withoutTags } from "../withoutTags";
 
 const VS = { id: "vscode", label: "Visual Studio Code" };
 const ZED = { id: "zed", label: "Zed" };
 const base: ProjectEditorViewProps = { installed: [VS, ZED], projects: [], project: null, own: null, all: "auto", onProject: () => {}, onPick: () => {} };
 const draw = (over: Partial<ProjectEditorViewProps> = {}) => renderToString(createElement(ProjectEditorView, { ...base, ...over }));
-const text = (html: string) => html.replace(/<[^>]*>/g, " ").replace(/&#x27;/g, "'").replace(/\s+/g, " ").trim();
+const text = (html: string) => withoutTags(html).replace(/&#x27;/g, "'").replace(/\s+/g, " ").trim();
 
 afterEach(() => setLang("en"));
 

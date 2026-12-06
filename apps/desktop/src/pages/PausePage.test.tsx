@@ -12,6 +12,7 @@ import { LOADING, type Load } from "./load";
 import { PAUSE_START, pauseStep, type PauseUi } from "./pause";
 import { TeamView, teamRows, type TeamPauseProps, type TeamRow } from "./TeamPage";
 import { createStore } from "../state/store";
+import { withoutTags } from "../withoutTags";
 
 const BOOT = new Date(2026, 10, 22, 10, 0).getTime() / 1000;
 const NOW = BOOT * 1000;
@@ -19,8 +20,7 @@ const NAMES: Record<string, string> = { buddy: "Buddy", nam: "Nam", pim: "Pim", 
 const nameOf = (bot: string) => NAMES[bot] ?? bot;
 
 const words = (html: string) =>
-  html
-    .replace(/<[^>]*>/g, " ")
+  withoutTags(html)
     .replace(/&quot;/g, '"')
     .replace(/&#x27;/g, "'")
     .replace(/&gt;/g, ">")
@@ -62,6 +62,8 @@ describe("Pause everyone before it is asked", () => {
     expect(html).not.toContain("disabled");
     // the redesign's My team has the tiles and the people, not an explainer: an idle page draws no side panel at all
     expect(html).not.toContain('data-testid="pause-side"');
+    // the one-line hint sits on the button as its title (item 307), since no panel beside the tiles says it any more
+    expect(html).toContain('title="One button stops the whole team at the next safe point. Use it when something looks wrong and you want to look first."');
     for (const id of ["pause-dialog", "pause-banner", "pause-back", "pause-error"]) expect(html, id).not.toContain(`data-testid="${id}"`);
     // the team is still listed as it was
     expect(words(html)).toContain("Nam");

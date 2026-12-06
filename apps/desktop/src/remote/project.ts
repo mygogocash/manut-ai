@@ -16,6 +16,7 @@
 // an ask the card marks as needing an app update offers nothing. Each ask carries a revision, which goes up whenever what
 // it shows changes or anything it was built from changes, a key the masker hides included, so an Allow the phone sends
 // counts only for the very command the person saw (approval-core's `seenRevision`).
+import type { SearchText } from "@manut/machine-client";
 import { maskSecrets, revealHidden, showCommand } from "../lib/secrets";
 
 type ChatState = "working" | "needs_you" | "done";
@@ -253,6 +254,41 @@ function printOf(ask: Omit<AskView, "revision">, item: SourceApproval | SourceQu
   return JSON.stringify([shown, from]);
 }
 
+/** The messages a chat's view carries: its newest `MAX_MESSAGES` that show anything. */
+function shownMessages(source: ChatSource): SourceMessage[] {
+  return source.items.filter((i): i is SourceMessage => i.kind === "message" && (i.text.trim() !== "" || !!i.pictures?.length || !!i.files?.length)).slice(-MAX_MESSAGES);
+}
+
+/** The asks a chat's view carries: every open one, and its newest `MAX_SETTLED_ASKS` settled ones. */
+function shownAsks(source: ChatSource): (SourceApproval | SourceQuestion)[] {
+  const all = source.items.filter((i): i is SourceApproval | SourceQuestion => i.kind !== "message");
+  const settled = all.filter((i) => !i.open).slice(-MAX_SETTLED_ASKS);
+  return all.filter((i) => i.open || settled.includes(i));
+}
+
+/** The words of one ask as its card on a phone shows them, one field to a line. */
+function askWords(item: SourceApproval | SourceQuestion): string {
+  if (item.kind === "approval") {
+    const a = approvalView(item);
+    return [a.title, a.command, a.cwd, a.plan, a.from].filter((x) => !!x).join("\n");
+  }
+  const q = questionView(item);
+  return [q.question, ...(q.choices ?? []), ...(q.questions ?? []).flatMap((x) => [x.question, ...(x.choices ?? [])]), q.from].filter((x) => !!x).join("\n");
+}
+
+/** What a search may read of one chat (item 348b, search.ts): exactly the texts its view (`Projector.view`) would carry to a
+ *  phone, built by the same functions, so a search can find nothing `open` would not show the same connection: its masked
+ *  title (at the chat's time), the messages the view carries (their words; a picture's name is not searched), and each ask
+ *  the view carries, as its card shows it, a command the card keeps on the Mac (`keyed`) included as nothing. Each text is
+ *  built only when the search reaches it, so its bounds stop the masking as well. No revision is counted: a search shows
+ *  no ask, so it moves nothing an Allow is checked against. */
+export function searchTexts(source: ChatSource): SearchText[] {
+  const title: SearchText = { kind: "title", ref: null, ts: source.updatedAt, waiting: false, text: () => maskSecrets(source.title) };
+  const messages = shownMessages(source).map((m): SearchText => ({ kind: "message", ref: m.id, ts: m.ts, waiting: false, text: () => maskSecrets(m.text) }));
+  const asks = shownAsks(source).map((a): SearchText => ({ kind: "ask", ref: a.id, ts: a.ts, waiting: a.open, text: () => askWords(a) }));
+  return [title, ...messages, ...asks];
+}
+
 /** Builds chat views and keeps each ask's revision: 1 when first shown, one more each time what it shows changes. A
  *  revision is never given twice to one ask: it is kept while the ask is in the store, and past that, so an ask that
  *  comes back with the same id goes on counting. It also keeps, per device, the newest revision of each ask that device
@@ -281,9 +317,7 @@ export class Projector {
   }
 
   view(source: ChatSource): ChatView {
-    const messages = source.items
-      .filter((i): i is SourceMessage => i.kind === "message" && (i.text.trim() !== "" || !!i.pictures?.length || !!i.files?.length))
-      .slice(-MAX_MESSAGES)
+    const messages = shownMessages(source)
       .map((m) => ({
         id: m.id, role: m.role, text: maskSecrets(m.text), ts: m.ts,
         ...(m.pictures?.length ? { pictures: m.pictures.map((p) => ({ index: p.index, name: maskSecrets(p.name) })) } : {}),
@@ -291,10 +325,7 @@ export class Projector {
         // Only the person's own messages carry a receipt, and never both: a message the agent still holds is not yet seen.
         ...(m.role === "user" && m.queued ? { queued: true as const } : m.role === "user" && m.seenAt !== undefined ? { seenAt: m.seenAt } : {}),
       }));
-    const all = source.items.filter((i): i is SourceApproval | SourceQuestion => i.kind !== "message");
-    const settled = all.filter((i) => !i.open).slice(-MAX_SETTLED_ASKS);
-    const asks = all
-      .filter((i) => i.open || settled.includes(i))
+    const asks = shownAsks(source)
       .map((item): AskView => {
         const shown = item.kind === "approval" ? approvalView(item) : questionView(item);
         return { ...shown, revision: this.#revision(source.key, shown, item) } as AskView;

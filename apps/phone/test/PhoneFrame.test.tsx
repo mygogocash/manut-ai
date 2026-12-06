@@ -122,7 +122,7 @@ describe("opening", () => {
   it("opens on the chat that needs the person, its messages oldest to newest, its approval up as a sheet", async () => {
     show();
     const sheet = await sheetOf();
-    expect(screen.getByTestId("phone-title").textContent).toBe("Shop launch plan");
+    expect(screen.getByTestId("phone-title").textContent).toBe("October launch plan");
     const ids = [...thread().querySelectorAll("[data-message]")].map((el) => el.getAttribute("data-message"));
     expect(ids).toEqual(["l1", "l2"]);
     // the asks come after the messages that led to them, each in its own card
@@ -168,7 +168,7 @@ describe("the approval's sheet", () => {
     const detail = document.getElementById(sheet.getAttribute("aria-describedby") ?? "");
     expect(title?.textContent).toBe("Send a LINE broadcast");
     expect(detail?.textContent).toContain("line broadcast --to all-customers");
-    expect(detail?.textContent).toContain(m.inCwd("/Users/fon/shop"));
+    expect(detail?.textContent).toContain(m.inCwd("/Users/fon/website"));
     const buttons = [m.allowOnce, m.no, f["phone.answerLater"]].map((name) => within(sheet).getByRole("button", { name }));
     expect(within(sheet).getAllByRole("button")).toEqual(buttons);
     // the ask comes first in the sheet, the buttons last
@@ -364,8 +364,8 @@ describe("the drawer", () => {
     const { sent } = show();
     await dismissSheet();
     fireEvent.click(screen.getByTestId("phone-menu"));
-    fireEvent.click(within(drawer()).getByText("Tidy the shop's website").closest("button")!);
-    await waitFor(() => expect(screen.getByTestId("phone-title").textContent).toBe("Tidy the shop's website"));
+    fireEvent.click(within(drawer()).getByText("Tidy the website").closest("button")!);
+    await waitFor(() => expect(screen.getByTestId("phone-title").textContent).toBe("Tidy the website"));
     expect(answers(sent)).toEqual([]);
   });
 
@@ -407,11 +407,25 @@ describe("the swipe in from the edge", () => {
     const frame = screen.getByTestId("phone-frame");
     fireEvent.pointerDown(frame, { pointerId: 7, pointerType: "touch", clientX: 5, clientY: 300, button: 0 });
     // While the finger is down, the chat's approval is put up again from its card on Manut's page, a sheet over everything.
-    fireEvent.click(within(screen.getByRole("main")).getByText("Shop launch plan").closest("button")!);
+    fireEvent.click(within(screen.getByRole("main")).getByText("October launch plan").closest("button")!);
     await sheetOf();
     fireEvent.pointerUp(window, { pointerId: 7, pointerType: "touch", clientX: 120, clientY: 304 });
     expect(drawerOpen()).toBe(false);
     expect(screen.getByTestId("phone-sheet")).toBeTruthy();
+  });
+
+  it("hands the focus to Back when the drawer closes over a page that has Back and no menu button", async () => {
+    show();
+    await dismissSheet();
+    fireEvent.click(screen.getByTestId("shell-tab-home"));
+    fireEvent.click(await screen.findByTestId("phone-home-needs"));
+    const back = await screen.findByTestId("shell-back");
+    expect(screen.queryByTestId("phone-menu")).toBeNull();
+    swipe(screen.getByTestId("phone-frame"), [5, 300], [120, 304]);
+    await waitFor(() => expect(drawerOpen()).toBe(true));
+    fireEvent.keyDown(drawer(), { key: "Escape" });
+    expect(drawerOpen()).toBe(false);
+    await waitFor(() => expect(document.activeElement).toBe(back));
   });
 
   it("still opens it from the edge when nothing is in the way", async () => {
@@ -481,7 +495,7 @@ describe("the pages the drawer opens", () => {
     expect(screen.getByText(f["phone.waitingOne"])).toBeTruthy();
     const recent = screen.getByRole("heading", { name: f["phone.recent"] }).closest("section")!;
     const titles = [...recent.querySelectorAll(".pf-card-title")].map((el) => el.textContent);
-    expect(titles).toEqual(["Shop launch plan", "Price list for October", "Tidy the shop's website"]);
+    expect(titles).toEqual(["October launch plan", "Price list for October", "Tidy the website"]);
     // a card says its state in the kit's own words, and when it last changed
     expect(within(recent).getByText(m.states.needs_you)).toBeTruthy();
     expect(within(recent).getAllByText(/^Updated /)).toHaveLength(3);
@@ -493,10 +507,10 @@ describe("the pages the drawer opens", () => {
     expect(screen.getByTestId("phone-title").textContent).toBe(f["phone.needsYou"]);
     const list = screen.getByTestId("phone-needs-list");
     expect(within(list).getAllByRole("button")).toHaveLength(1);
-    fireEvent.click(within(list).getByText("Shop launch plan").closest("button")!);
+    fireEvent.click(within(list).getByText("October launch plan").closest("button")!);
     const sheet = await sheetOf();
     expect(within(sheet).getByRole("heading", { name: "Send a LINE broadcast" })).toBeTruthy();
-    expect(screen.getByTestId("phone-title").textContent).toBe("Shop launch plan");
+    expect(screen.getByTestId("phone-title").textContent).toBe("October launch plan");
   });
 
   it("More is a grid of tiles, and its Your Mac tile opens the Your Mac page as it was, with no list of chats of its own", async () => {
@@ -512,7 +526,7 @@ describe("the pages the drawer opens", () => {
     expect(page.querySelector(":scope > h1")).toBeTruthy();
     expect(page.querySelector(".machines-layout")).toBeTruthy();
     expect(page.querySelector("[data-chat]")).toBeNull();
-    expect(page.textContent).not.toContain("Shop launch plan");
+    expect(page.textContent).not.toContain("October launch plan");
   });
 });
 

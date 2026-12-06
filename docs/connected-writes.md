@@ -115,7 +115,7 @@ and faces, and Buddy's model, are settings an owner may never touch.
 
 - **Where the owner meets it.** The Automations page is the one page Connected's capability shows (`automations`,
   `docs/runtime-adapter.md:168`), and a template's routines are on it from the first day, paused. Pause and Resume work there
-  (`switchAutomation`, `host.ts:1215`); New and Delete answer "not yet", while Customize › Memory and routines makes and
+  (`switchAutomation`, `host.ts:1215`); before item 238c, New and Delete answered "not yet" (they are built now: see below), while Customize › Memory and routines makes and
   removes the same routines (`makeRoutine` and `removeRoutine`, `host.ts:1186` and `:1202`). The owner meets two pages that
   disagree.
 - **Making one: no new route.** `POST /v1/routines` is the one way (`docs/pilot-api.md`, "Routines"), through `makeRoutine`.
@@ -128,7 +128,7 @@ and faces, and Buddy's model, are settings an owner may never touch.
 - **Removing one.** `automations.remove` finds the row's routine as `switchAutomation` does (the row's `job` is the
   routine's id and its `bot` the routine's member, at the shop viewed) and calls `removeRoutine`: one path for both pages.
 - **Approval: `command`, for removing.** Removing deletes the routine, its runs and its clock (`docs/pilot-api.md:2621`).
-  Today it is `POST /v1/routines/remove` with exactly `{ routineId }`, behind the page's question and no approval (item 172's
+  Before 238b it was `POST /v1/routines/remove` with exactly `{ routineId }` (now refused, see below), behind the page's question and no approval (item 172's
   audit, `docs/decisions/172-thread-removal-approval.md:30`; item 175 kept it so for its own scope, "keep revocations,
   outpost/vault/Google/phone removal and routine-off immediate", `docs/decisions/175-removals-approval.md`). Before a second
   page reaches it, it takes the three server steps a conversation, a link and a fact take (row 238b), through
@@ -153,6 +153,17 @@ and faces, and Buddy's model, are settings an owner may never touch.
   open with its reason, and a lost answer to the last step reuses the same approval, never a new yes.
 - **Practice instead.** `automations.add` and `automations.remove` answer "The demo runtime does not do this yet."
   (`mock/host.ts:1224-1227`), and its routines are made and removed in Customize, over the demo.
+- **Built (item 238b, 4 Dec 2026): the removal approval.** The API half is `apps/api/src/routines.ts` (`ownerRemoval`, the exact
+  fields of each step) and `routine-store.ts` (`removal`, one transaction per step with the live owner check), with the `routine`
+  kind in `removal-approval.ts` and the workerd tests in `apps/api/test/routine-removal.test.ts`. The desktop half is the
+  `routine.removal` and `routine.removalDecision` ops beside `routine.remove`, which now takes the settled yes, on the connected
+  runtime (`src/runtime/http/host.ts`) and in Practice (`src/runtime/mock/host.ts`), driven from Customize's Remove question by
+  the shared `RemovalIntent`. 
+- **Built (item 238c, 4 Dec 2026): the Automations page on Connected.** `automations.remove` finds the row's routine
+  (`routineOfRow`) and goes through `removeRoutine` with the `approval` its Delete question settled (`src/pages/automationRemoval.ts`,
+  `Automations.tsx`); a row that is no routine (a schedule of the shop's own) is refused in words for pause, resume and remove
+  (`rt.notRoutine`). New draws Customize's `RoutineFormView` and sends `routine.create`; `automations.add` still answers `not_yet`.
+  The "Watch a channel" form is unchanged and still sends `automations.add`. Decisions: `docs/decisions/238c-automations-connected.md`.
 
 ### 3. Attach a file (`chat.attach`)
 
@@ -196,7 +207,7 @@ and faces, and Buddy's model, are settings an owner may never touch.
 ### 4. Stop a running job (`chat.interrupt`, and a new `jobs.stop`)
 
 - **Where the owner meets it.** Home's Working now, the Team page and History mark a member's job running (`taskRunning`,
-  `src/runtime/http/view.ts:60`), and its job view (`src/pages/JobPage.tsx`) has no Stop. A task's thread never shows a turn
+  `src/runtime/http/view.ts:60`), and its job view (`src/canvas/JobCanvas.tsx`, the canvas beside the chat since item 325) has no Stop. A task's thread never shows a turn
   (`view.ts:166-168`), so `chat.interrupt` is never sent for a job today. In Buddy's chat a message is one whole call,
   shown as a turn only once the API answered (`docs/connected-chat.md`, "What 102l-2 built"), so there is nothing to stop
   there either.
@@ -239,7 +250,7 @@ and faces, and Buddy's model, are settings an owner may never touch.
   `src/state/createStore.ts:1083-1109`), and on Connected none does (4). What an owner wants of a member's job is a better
   draft: shorter, about another product, kinder. A member's job is one model call and a draft, done in seconds
   (`apps/api/src/workers.ts:15-29`), so there is nothing to steer while it runs: the steer is the same job again, with the
-  owner's note. The job view's "Ask about this job" goes to a thread with the member (`JobPage.tsx:284`), and a member has
+  owner's note. The job view's "Ask about this job" goes to a thread with the member (`src/canvas/JobCanvas.tsx`, `submit`), and a member has
   no threads on Connected (`thread.create`, `host.ts:1426`).
 - **The API, new.** `POST /v1/jobs/redo` with exactly `{ taskId, note }`, the note 1 to 500 characters once trimmed, as a
   note passed on is. It runs the job again as a new attempt of its member on the same task: the job read back from its task

@@ -171,7 +171,7 @@ function chatWrite(env: Pick<ChatEnv, "TENANT">, tenant: string, path: string, b
 /// Whether the shop has the owner's consent to cloud work: the record job-flow.ts's `consented` reads, read here so the
 /// chat's imports name nothing of the job flow. What goes to the model holds the shop's facts and a customer's words, so it
 /// needs the consent the team's work needs.
-async function shopConsented(env: Pick<ChatEnv, "TENANT">, tenant: string): Promise<boolean | null> {
+export async function shopConsented(env: Pick<ChatEnv, "TENANT">, tenant: string): Promise<boolean | null> {
   const response = await tenantCall(env, tenant, `/consent?tenant=${encodeURIComponent(tenant)}`).catch(() => null);
   if (!response?.ok) {
     await response?.body?.cancel();

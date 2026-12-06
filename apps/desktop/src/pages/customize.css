@@ -308,6 +308,12 @@
   border-radius: var(--rad);
 }
 
+/* The same form on the Automations page (item 238c), which has no routines column around it. */
+.brain.au-routine-form {
+  display: block;
+  min-height: 0;
+}
+
 /* The New routine form: a boxed set of short fields, in the routines column. */
 .brain .rform {
   margin: 4px 0 10px;

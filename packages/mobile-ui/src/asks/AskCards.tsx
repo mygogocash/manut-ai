@@ -63,6 +63,8 @@ const NOTE_TONE: Readonly<Record<AskNote, "ok" | "info" | "warn" | "err">> = {
   no_lane: "info",
   path_refused: "warn",
   unread: "warn",
+  no_editor: "warn",
+  no_project: "warn",
   role: "warn",
   not_editable: "warn",
   too_large: "warn",

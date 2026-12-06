@@ -27,6 +27,7 @@ import { useMobileHost } from "../host";
 import { MemberFace } from "../frame/Face";
 import { BackIcon, HomeIcon, MenuIcon, MoreIcon } from "../frame/icons";
 import { pinTab, pinnedOf, tucked, type PinnedTab, type RootTab, type TabId } from "./model";
+import { AppliedLook } from "../settings/useLook";
 import "./shell.css";
 
 /** The shell's own words. Each host hands them from where its words live: the phone's from the desktop's `phone` area
@@ -80,6 +81,9 @@ export interface MobileShellProps {
   pinned?: readonly PinnedTab[];
   title: ReactNode;
   titleRef?: Ref<HTMLHeadingElement>;
+  /** The page has its own level-one heading, so a screen reader is told the page's and never this one as well. The title stays
+   *  visible. */
+  titleHidden?: boolean;
   /** Back to the page this one was opened from; none at a tab's root. */
   back?: (() => void) | null;
   /** The drawer's button, on a phone. A tablet has the sidebar instead, and no button. */
@@ -211,7 +215,7 @@ export function MobileShell(props: MobileShellProps) {
         <header ref={measured.top} className="ps-top">
           <div className="ps-row">
             <div className="ps-slot">{lead}</div>
-            <h1 ref={props.titleRef} tabIndex={-1} className="pf-title ps-title" data-testid="phone-title">
+            <h1 ref={props.titleRef} tabIndex={-1} className="pf-title ps-title" data-testid="phone-title" aria-hidden={props.titleHidden || undefined}>
               {props.title}
             </h1>
             <div className="ps-slot ps-slot-end">{props.action}</div>
@@ -243,6 +247,7 @@ export function MobileShell(props: MobileShellProps) {
       </main>
       {!wide && props.drawer}
       {props.overlay}
+      <AppliedLook />
     </div>
   );
 }

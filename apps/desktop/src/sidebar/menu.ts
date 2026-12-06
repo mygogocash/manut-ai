@@ -57,6 +57,9 @@ export function currentRow(ui: Pick<Ui, "view" | "thread">, selectedBot: string 
     case "team":
     case "code":
       return ui.view;
+    // Manut's update feed is part of the Manut page (item 333a), so it lights Manut's row.
+    case "updates":
+      return "manut";
     // More's pages light More, the row their menu opens from; Plugins is an entry of Customize.
     case "artifacts":
     case "customize":
@@ -64,10 +67,8 @@ export function currentRow(ui: Pick<Ui, "view" | "thread">, selectedBot: string 
     case "automations":
     case "plugins":
       return "more";
-    // History is found through Search now, and a job's page is, like a thread, a conversation's worth of work: neither is a
-    // row of the menu.
+    // History is found through Search now, and is not a row of the menu.
     case "history":
-    case "job":
       return null;
     // A terminal session and the Tasks page are the Code page's own places.
     case "session":

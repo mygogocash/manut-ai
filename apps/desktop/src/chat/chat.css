@@ -88,7 +88,7 @@
 }
 .chat-empty code {
   font-family: var(--mono);
-  font-size: var(--fs-11-5);
+  font-size: var(--fs-12);
   color: var(--body);
 }
 /* The name keeps its natural width and ellipsizes only below ~120px of button: `width` sets that floor
@@ -173,7 +173,7 @@
   margin: 10px auto 2px;
   text-align: center;
   color: var(--muted);
-  font-size: var(--fs-11);
+  font-size: var(--fs-12);
   letter-spacing: 0.01em;
 }
 /* a notice in the date dividers' place (the bot is not reachable, has no model): it carries information, so it
@@ -471,7 +471,7 @@
 }
 .msg-wait {
   margin-top: 3px;
-  font-size: var(--fs-11);
+  font-size: var(--fs-12);
   color: var(--muted);
 }
 /* a steer's reply: the bot's first words after it read it, one line under its bubble; long ones end in an
@@ -514,7 +514,7 @@
   bottom: -3px;
 }
 .msg-read {
-  font-size: var(--fs-11);
+  font-size: var(--fs-12);
   line-height: 1;
   color: var(--muted);
   white-space: nowrap;
@@ -670,7 +670,7 @@
   border-radius: 6px;
   padding: 9px 11px;
   overflow-x: auto;
-  font-size: var(--fs-11-5);
+  font-size: var(--fs-12);
   line-height: 1.55;
   scrollbar-width: thin;
 }
@@ -993,7 +993,7 @@
   width: 12px;
   text-align: center;
   color: var(--muted);
-  font-size: var(--fs-11);
+  font-size: var(--fs-12);
   flex: none;
 }
 .line-t {
@@ -1008,7 +1008,7 @@
 /* one quiet line from manut itself (account / model auto-switch) */
 .line.sys {
   justify-content: center;
-  font-size: var(--fs-11-5);
+  font-size: var(--fs-12);
   color: var(--muted);
 }
 .line.sys::before,
@@ -1043,7 +1043,7 @@
   max-height: 320px;
   overflow: auto;
   padding: 8px 10px;
-  font-size: var(--fs-11-5);
+  font-size: var(--fs-12);
   line-height: 1.5;
   white-space: pre-wrap;
   overflow-wrap: anywhere;
@@ -1057,7 +1057,7 @@
 }
 .line-tm {
   color: var(--muted);
-  font-size: var(--fs-11);
+  font-size: var(--fs-12);
   font-variant-numeric: tabular-nums;
   flex: none;
 }
@@ -1190,7 +1190,7 @@
   border-radius: var(--r);
   box-shadow: var(--pop-shadow);
   padding: 6px 9px;
-  font-size: var(--fs-11-5);
+  font-size: var(--fs-12);
   color: var(--muted);
 }
 .hint-k {
@@ -1209,7 +1209,7 @@
   padding: 3px 4px 3px 8px;
   border-radius: var(--r);
   background: var(--raise2);
-  font-size: var(--fs-11-5);
+  font-size: var(--fs-12);
   color: var(--body);
   animation: var(--anim-rise);
 }
@@ -1263,12 +1263,12 @@
   align-items: center;
   gap: 5px;
   margin: 0 0 1px 4px;
-  font-size: var(--fs-11);
+  font-size: var(--fs-12);
   color: var(--muted);
 }
 .msg-quote-n {
   margin-left: 4px;
-  font-size: var(--fs-11);
+  font-size: var(--fs-12);
   color: var(--muted);
 }
 /* the person's message, faded: their bubble colour at low strength, one line, smaller; it recedes behind the answer */
@@ -1282,7 +1282,7 @@
   color: var(--muted);
   opacity: 0.75;
   font: inherit;
-  font-size: var(--fs-11-5);
+  font-size: var(--fs-12);
   line-height: 1.4;
   text-align: left;
   text-overflow: ellipsis;
@@ -1317,12 +1317,20 @@
   align-items: center;
   gap: 5px;
   margin-top: 3px;
-  font-size: var(--fs-11);
+  font-size: var(--fs-12);
   color: var(--muted);
 }
 
 /* the right panel's button, right of the model control: borderless, gray while the panel is open, no accent; the
    live dot sits on its corner while subagents work. The model control gives way first (it can shrink, this cannot) */
+/* Manut's Updates button (item 333a) stands just left of the header's right side, so it takes the free space before it. */
+.head-updates {
+  margin-left: auto;
+  flex: none;
+}
+.head-updates + .head-right {
+  margin-left: 0;
+}
 .head-right > .head-pb {
   position: relative;
   flex: none;
@@ -1357,7 +1365,7 @@
   padding: 3px 9px 3px 7px;
   border-radius: var(--r);
   background: var(--raise2);
-  font-size: var(--fs-11-5);
+  font-size: var(--fs-12);
   color: var(--body);
 }
 .agent-chip:not(:disabled):hover {
@@ -1386,7 +1394,7 @@
   align-items: center;
   gap: 5px;
   margin-bottom: 3px;
-  font-size: var(--fs-11);
+  font-size: var(--fs-12);
   color: var(--muted);
 }
 
@@ -1394,7 +1402,7 @@
    says how to take it. */
 .cmp-sugg {
   padding: 4px 8px 0;
-  font-size: var(--fs-11-5);
+  font-size: var(--fs-12);
   color: var(--muted);
 }
 /* Item 95: while an answer runs and the box holds a message, what Enter does with it and what Cmd+Enter does instead.

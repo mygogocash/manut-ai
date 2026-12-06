@@ -28,6 +28,8 @@ const CELLS: [string, Form, string, Passkey][] = [
   ["list", {}, "111111", "none"],
   ["open", {}, "111111", "none"],
   ["catchup", {}, "111111", "none"],
+  // item 348b: finding words in the chats reads only what `open` shows
+  ["search", {}, "111111", "none"],
   ["reply", { no: true }, "111111", "none"],
   ["stop", {}, "111111", "none"],
   ["status", {}, "111111", "none"],
@@ -55,6 +57,8 @@ const CELLS: [string, Form, string, Passkey][] = [
   // item 278i: saving one needs Terminal as well, so Work alone and Work with Manage are refused
   ["file_save", {}, "000101", "session"],
   ["term_open", {}, "000101", "each"],
+  // item 278k: a lane or a listed project opened in an editor on the machine's own screen (part 15's table)
+  ["editor_open", {}, "000101", "each"],
   ["term_input", {}, "000101", "none"],
   ["term_resize", {}, "000101", "none"],
   ["term_close", {}, "000101", "none"],

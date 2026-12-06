@@ -71,12 +71,6 @@ export const CloseIcon = () => (
   </Icon>
 );
 
-// The composer's send button (item 338): an arrow up, the way a message leaves.
-export const SendIcon = () => (
-  <Icon>
-    <path d="M12 19V5M6 11l6-6 6 6" />
-  </Icon>
-);
 
 // The composer's + (item 343), which opens the sheet that attaches a text file.
 export const PlusIcon = () => (
@@ -133,5 +127,24 @@ export const DotsIcon = () => (
     <circle cx="6" cy="12" r="1.2" fill="currentColor" />
     <circle cx="12" cy="12" r="1.2" fill="currentColor" />
     <circle cx="18" cy="12" r="1.2" fill="currentColor" />
+  </Icon>
+);
+
+export const InfoIcon = () => (
+  <Icon>
+    <path d="M12 3a9 9 0 1 0 0 18 9 9 0 0 0 0-18ZM12 11v5M12 8h.01" />
+  </Icon>
+);
+
+export const ChevronIcon = () => (
+  <Icon size={16}>
+    <path d="m9 6 6 6-6 6" />
+  </Icon>
+);
+
+// The composer's send button (item 338): an arrow up, the way a message leaves.
+export const SendIcon = () => (
+  <Icon>
+    <path d="M12 19V5M6 11l6-6 6 6" />
   </Icon>
 );

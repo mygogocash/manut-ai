@@ -164,7 +164,7 @@ describe("making, reading and changing routines", () => {
 
     const read = await list(s.tenant);
     expect(read.status).toBe(200);
-    expect(read.body.team).toEqual({ paused: false, since: null, members: ["nam", "pim", "ton"] });
+    expect(read.body.team).toEqual({ paused: false, since: null, members: ["nam", "pim", "ton"], jobs: "safe_point" });
     expect(read.body.routines.map((r) => r.id)).toEqual([routine.id]);
     expect(read.body.routines[0]).toMatchObject({ when: "Every day at 08:00", paused: false, next: routine.next });
     // A daily routine runs on the lifted schedule object, through `toSchedule`.
@@ -358,7 +358,9 @@ describe("making, reading and changing routines", () => {
     const routine = { name: "Every minute", action: "brief", trigger: { kind: "daily", at: "08:00" } };
     for (const [method, path, body] of [["GET", "/v1/routines", undefined], ["POST", "/v1/routines", routine],
       ["POST", "/v1/routines/pause", { routineId: "routine-x" }], ["POST", "/v1/routines/resume", { routineId: "routine-x" }],
-      ["POST", "/v1/routines/remove", { routineId: "routine-x" }], ["POST", "/v1/team/pause", {}],
+      ["POST", "/v1/routines/removal", { routineId: "rt-x", name: "Every minute" }],
+      ["POST", "/v1/routines/removal/decision", { approval: "a1", seenRevision: 1, approve: true }],
+      ["POST", "/v1/routines/remove", { routineId: "rt-x", approval: "a1" }], ["POST", "/v1/team/pause", {}],
       ["POST", "/v1/team/resume", {}]] as const) {
       expect([path, await asSession(person.headers, method, path, body)]).toEqual([path,
         { status: 404, body: { error: "not_found" } }]);
@@ -495,13 +497,88 @@ describe("running routines", () => {
     expect(await taskIds(s.tenant)).toEqual([]);
 
     expect((await team(s.tenant, "resume")).body.team).toEqual({ paused: false, since: null,
-      members: ["nam", "pim", "ton"] });
+      members: ["nam", "pim", "ton"], jobs: "safe_point" });
     const second = nextRun(rulesOf(routine), first)!;
     await sweepAt(s.tenant, second + MINUTE);
     expect((await runsOf(s.tenant, routine.id)).map((run) => run.status)).toEqual(["done", "skipped"]);
     const actions = (await auditEntries(s.tenant)).map((entry) => entry.action);
     expect(actions).toContain("team.paused");
     expect(actions).toContain("team.resumed");
+  });
+
+  it("skips only the paused member's runs while one member is paused alone, and runs them again once resumed", async () => {
+    // The redesign's "Pause or remove one member": the owner's own session pauses Ton, the hold Pause everyone puts on the
+    // whole team (routine-store.ts, `heldFor`), for Ton alone.
+    const s = await shop();
+    const owner = await tenantSession(s.tenant);
+    const tons = await made(s.tenant, { name: "Month end", action: "brief", member: "ton",
+      trigger: { kind: "monthly", day: "last", at: "18:00" } });
+    const pims = await made(s.tenant, { name: "Month end post", action: "draft", member: "pim",
+      trigger: { kind: "monthly", day: "last", at: "18:00" } });
+    const pause = (verb: "pause" | "resume", member: unknown) =>
+      asSession<{ team: TeamView } & Partial<Refusal>>(owner, "POST", `/v1/team/member/${verb}`, { member });
+
+    const paused = await pause("pause", "ton");
+    expect(paused.status).toBe(200);
+    expect(paused.body.team).toMatchObject({ paused: false, since: null, members: ["nam", "pim", "ton"] });
+    const since = paused.body.team.pausedMembers?.ton;
+    expect(Date.parse(since!)).toBeGreaterThan(0);
+    expect(Object.keys(paused.body.team.pausedMembers!)).toEqual(["ton"]);
+    // Pausing again changes nothing and keeps when it began. A later read, from storage, says the same.
+    expect((await pause("pause", "ton")).body.team.pausedMembers).toEqual({ ton: since });
+    const read = await asSession<RoutinesView>(owner, "GET", "/v1/routines");
+    expect(read.body.team.pausedMembers).toEqual({ ton: since });
+    // Ton's routine has no next run; Pim's still has one.
+    const view = (id: string) => read.body.routines.find((routine) => routine.id === id)!;
+    expect(view(tons.id)).toMatchObject({ paused: false, next: null });
+    expect(view(pims.id).next).not.toBeNull();
+
+    const first = nextRun(rulesOf(tons), Date.now())!;
+    await sweepAt(s.tenant, first + MINUTE);
+    expect(await runsOf(s.tenant, tons.id)).toEqual([
+      expect.objectContaining({ status: "skipped", reason: "member_paused" }),
+    ]);
+    // Pim's run was claimed and its job started (Pim's post may fail here, where the global fetch answers 599), so it was
+    // not held.
+    const pimRuns = await runsOf(s.tenant, pims.id);
+    expect(pimRuns).toHaveLength(1);
+    expect(pimRuns[0]!.status).not.toBe("skipped");
+
+    // Pause everyone over a member paused alone says the wider pause; resuming everyone leaves Ton paused.
+    await team(s.tenant, "pause");
+    expect((await team(s.tenant, "resume")).body.team.pausedMembers).toEqual({ ton: since });
+
+    const resumed = await pause("resume", "ton");
+    expect(resumed.body.team).toEqual({ paused: false, since: null, members: ["nam", "pim", "ton"], jobs: "safe_point" });
+    expect((await pause("resume", "ton")).status).toBe(200);
+    const second = nextRun(rulesOf(tons), first)!;
+    await sweepAt(s.tenant, second + MINUTE);
+    expect((await runsOf(s.tenant, tons.id)).map((run) => run.status)).toEqual(["done", "skipped"]);
+
+    // One entry for each change, newest first, naming the member by its id, by the owner.
+    const changes = (await auditEntries(s.tenant)).filter((entry) => entry.action.startsWith("team.member_"));
+    expect(changes.map((entry) => [entry.action, entry.subject])).toEqual([
+      ["team.member_resumed", { memberId: "ton" }], ["team.member_paused", { memberId: "ton" }]]);
+    expect(changes[1]).toMatchObject({ actor: { kind: "owner" } });
+  });
+
+  it("lets only the owner pause one member, of the members on the team, with exactly the member named", async () => {
+    const s = await shop();
+    const owner = await tenantSession(s.tenant);
+    for (const member of ["kit", "buddy", "NAM", "", 1, null]) {
+      expect((await asSession(owner, "POST", "/v1/team/member/pause", { member })).status, JSON.stringify(member)).toBe(400);
+    }
+    expect((await asSession(owner, "POST", "/v1/team/member/pause", { member: "nam", extra: 1 })).status).toBe(400);
+    expect((await asSession(owner, "POST", "/v1/team/member/pause", { member: "nam", paused: false })).status).toBe(400);
+    const helper = await joinHelper(s);
+    for (const verb of ["pause", "resume"]) {
+      expect(await asSession(helper.headers, "POST", `/v1/team/member/${verb}`, { member: "nam" }))
+        .toEqual({ status: 403, body: { error: "owner_only" } });
+    }
+    // There is no operator route: pausing one member is the owner's call.
+    expect((await admin("POST", "/v1/admin/team/member/pause", { tenant: s.tenant, member: "nam" })).status).toBe(404);
+    expect((await asSession<RoutinesView>(owner, "GET", "/v1/routines")).body.team.pausedMembers).toBeUndefined();
+    expect((await auditEntries(s.tenant)).filter((entry) => entry.action.startsWith("team.member_"))).toEqual([]);
   });
 
   it("skips a run the owner has not consented to, and says why", async () => {
@@ -581,10 +658,10 @@ describe("running routines", () => {
     const s = await shop();
     const routine = await made(s.tenant, { name: "Month end", action: "brief",
       trigger: { kind: "monthly", day: 15, at: "09:00" } });
-    // The routine's record goes, as a remove would take it, but its timer is left behind.
+    // The routine's record goes, as the operator's remove would take it, but its timer is left behind.
     const removed = await tenantCall(bindings, s.tenant, "/routines/remove", { method: "POST",
       headers: { "content-type": "application/json", "x-routines": "1" },
-      body: JSON.stringify({ tenant: s.tenant, routineId: routine.id }) });
+      body: JSON.stringify({ tenant: s.tenant, routineId: routine.id, actor: { kind: "operator", email: null } }) });
     expect(removed.status).toBe(200);
     expect((await clockOf(s.tenant, routine.id)).timer).toBeDefined();
     await sweepAt(s.tenant, nextRun(rulesOf(routine), Date.now())! + MINUTE);

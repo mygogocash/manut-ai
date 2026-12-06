@@ -14,6 +14,8 @@
 ///   only if it has its shape.
 /// - One machine's state (`remote.ts`: the chats, an open chat, the grant it holds, each action only at its level) and
 ///   the list of them (`machines.ts`), with New thread's machine chip (`threads.ts`).
+/// - Finding words in a machine's chats (`search.ts`, item 348b): the one matching rule, order and bounds the Mac and Practice
+///   answer with, and the reader of their answer.
 /// - The request table and the freest-machine rule are `@manut/remote-channel`'s (`levels.ts`, `machinePick.ts`).
 export * from "./decision";
 export * from "./live";
@@ -25,6 +27,7 @@ export * from "./pair";
 export * from "./passkeys";
 export * from "./relay";
 export * from "./remote";
+export * from "./search";
 export * from "./session";
 export * from "./sendFile";
 export * from "./threads";

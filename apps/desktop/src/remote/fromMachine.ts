@@ -33,6 +33,8 @@ export interface MachineDeps {
   /** What this machine is kept for (part 14, item 278e), read at each use: from the machine's page storage in the app (role.ts `readRole`).
    *  Left out, the machine is for Anything. */
   role?(): MachineRole;
+  /** The ids of item 107's editors installed here, for `status` (item 278k, editorsHost.ts `installed`). Left out, status names none. */
+  editors?(): Promise<string[]>;
 }
 
 /** The update's idle rule reads every chat, including an empty one that has already started its first turn. */
@@ -131,7 +133,7 @@ export function fromMachine(d: MachineDeps, image = raster): MachineWork {
     projects: async () => (await projects()).map(({ cwd: _cwd, ...project }) => project),
     role,
     status: async () => {
-      const [memory, disk, ready] = await Promise.all([d.host.machineMemory?.() ?? null, d.host.diskWatch(diskWarn()), agents()]);
+      const [memory, disk, ready, editors] = await Promise.all([d.host.machineMemory?.() ?? null, d.host.diskWatch(diskWarn()), agents(), d.editors?.().catch(() => []) ?? null]);
       const activity = machineActivity(d);
       const telemetry = await d.telemetry?.();
       // A shell that cannot say leaves the field out, so a client reads "unknown" and not "has none".
@@ -142,7 +144,7 @@ export function fromMachine(d: MachineDeps, image = raster): MachineWork {
       const kept = role();
       const listed = kept.kind === "projects" ? (await knownProjects()).map((v) => v.id) : [];
       return { memory, atOnce: agentsAtOnce(memory), ...d.sessions.machineLoad(), disk: { level: disk.level, free: disk.free_bytes }, agents: ready,
-        asks: activity.asks, lanes: activity.turns, ...(tools ? { tools: { ios: tools.ios, android: tools.android, ...(versions ? { versions } : {}) } } : {}), ...telemetry, name: machineText(telemetry?.name ?? "") || t("rm.work.machine"), role: roleStatus(kept, listed) };
+        asks: activity.asks, lanes: activity.turns, ...(tools ? { tools: { ios: tools.ios, android: tools.android, ...(versions ? { versions } : {}) } } : {}), ...telemetry, name: machineText(telemetry?.name ?? "") || t("rm.work.machine"), role: roleStatus(kept, listed), ...(editors ? { editors } : {}) };
     },
     start: async (p, may) => {
       const project = (await knownProjects()).find((v) => v.id === p.project);

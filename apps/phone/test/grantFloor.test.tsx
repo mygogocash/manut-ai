@@ -46,10 +46,10 @@ describe("the app's floor: Work, never Terminal or Manage", () => {
     const { link, sent } = fakeLink();
     const capped = grantFloorLink(link, ME);
     const above = [...REQUEST_TABLE.keys()].filter((name) => !covers(PHONE_MOST, ruleFor(name, {})!));
-    // The table's requests past the floor: the terminal, saving a file, updates, the masked report, pairing others and
+    // The table's requests past the floor: the terminal, opening an editor on the machine (it needs Terminal), saving a file, updates, the masked report, pairing others and
     // changing another device's level.
     expect(above.toSorted()).toEqual(
-      ["file_save", "pair_allow", "pair_code", "report", "set_level", "term_close", "term_input", "term_open", "term_resize", "update"].toSorted(),
+      ["editor_open", "file_save", "pair_allow", "pair_code", "report", "set_level", "term_close", "term_input", "term_open", "term_resize", "update"].toSorted(),
     );
     for (const name of above) expect(await capped.request({ t: name, device: OTHER })).toEqual({ t: "refused", reason: "level" });
     expect(sent).toEqual([]);
@@ -108,6 +108,21 @@ describe("the app's floor: Work, never Terminal or Manage", () => {
     expect(heard).toEqual([status(WORK), status(ANSWER), { t: "event", chat: "c1" }]);
   });
 
+  it("holds a status whose grant this build cannot read as Watch, so a Work grant read before it does not stay standing", async () => {
+    const status = (grant: unknown): Message => ({ t: "status", grant, name: "Mac" });
+    const { link } = fakeLink();
+    const capped = grantFloorLink(link, ME);
+    const heard: Message[] = [];
+    capped.onEvent = (m) => heard.push(m);
+    link.onEvent?.(status(WORK));
+    link.onEvent?.(status({ level: "root", terminal: true, manage: true }));
+    link.onEvent?.(status("nonsense"));
+    expect(heard).toEqual([status(WORK), status(WATCH), status(WATCH)]);
+    // A status with no grant at all says nothing about the level, and passes as it is.
+    link.onEvent?.({ t: "status", name: "Mac" });
+    expect(heard.at(-1)).toEqual({ t: "status", name: "Mac" });
+  });
+
   it("passes the Mac's own refusal of a Work request back as it came, once, and sends it no other way", async () => {
     // A Mac that gave this phone Answer refuses a send for its level; one asking for a passkey the phone cannot give
     // refuses for that. Either way the page gets the Mac's answer, and the floor sent the request exactly once.
@@ -145,7 +160,7 @@ describe("the pages under the floor, at each grant the Mac gives", () => {
     it(`offers no New chat where the Mac gives ${grant.level}: the Mac stays the authority below the floor`, async () => {
       const pretend = practiceBackend({ paired: true, grant, timers: quick });
       render(<MacTab s={s} backend={grantFloor(pretend)} practice={pretend} />);
-      expect(await screen.findByRole("button", { name: /Shop launch plan/ })).toBeTruthy();
+      expect(await screen.findByRole("button", { name: /October launch plan/ })).toBeTruthy();
       expect(screen.queryByRole("button", { name: s.mac.newThread })).toBeNull();
     });
   }

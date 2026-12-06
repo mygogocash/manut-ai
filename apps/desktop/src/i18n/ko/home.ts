@@ -33,6 +33,7 @@ export const home: Record<keyof typeof en, string> = {
   "home.seeHistory": "기록 보기",
   "home.sendOpens": "보내고 채팅 열기 ({mod}Enter는 보내고 여기 머뭅니다)",
   "home.sendStays": "보내고 여기 머물기 ({mod}Enter는 보내고 채팅을 엽니다)",
+  "home.sendLane": "이 Mac의 {folder}에서 {agent}(으)로 레인을 시작하고 열기",
   "home.started": "{name}에게 보냈습니다: {words}",
   "home.open": "열기",
   "home.brand": "Manut AI",

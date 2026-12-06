@@ -21,6 +21,7 @@ export default defineConfig({
       "@manut/faces/faces.css": workspace("../../packages/faces/src/faces.css"),
       "@manut/faces": workspace("../../packages/faces/src/index.ts"),
       "@manut/format": workspace("../../packages/format/src/index.ts"),
+      "@manut/mask-secrets": workspace("../../packages/mask-secrets/src/index.ts"),
       "@manut/machine-client": workspace("../../packages/machine-client/src/index.ts"),
       // The shared mobile views (item 335b): the frame first, since a name is matched as the start of an import.
       "@manut/mobile-ui/frame": workspace("../../packages/mobile-ui/src/frame/index.ts"),
@@ -31,6 +32,7 @@ export default defineConfig({
       "@manut/remote-channel": workspace("../../packages/remote-channel/src/index.ts"),
       "@manut/routine-rules": workspace("../../packages/routine-rules/src/index.ts"),
       "@manut/ui-kit": workspace("../../packages/ui-kit"),
+      "@manut/voice": workspace("../../packages/voice/src/index.ts"),
     },
   },
   // The page is loaded from the app's own scheme (`tauri://localhost/` on iOS), so nothing is fetched from elsewhere: the

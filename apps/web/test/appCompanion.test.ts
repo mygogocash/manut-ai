@@ -184,3 +184,81 @@ describe("Seen and a file on a message (item 343)", () => {
     expect(finalCompanionRefusal("bad_file")).toBe(true);
   });
 });
+
+describe("opening the companion after the workspace session ended", () => {
+  it("opens the session again once by reading the person's workspaces, and reads the conversation again", async () => {
+    const { api } = world();
+    let reads = 0;
+    const shops = vi.fn(async () => ({ signedIn: true, shops: [] }) as never);
+    const flaky: PilotApi = {
+      ...api,
+      webShops: shops,
+      webCompanion: async (shop) => (++reads === 1 ? { status: 401, body: { error: "session_ended" } } : api.webCompanion(shop)),
+    };
+    const read = await openCompanion(flaky, OWNED, 3);
+    expect(read.ok).toBe(true);
+    expect(shops).toHaveBeenCalledTimes(1);
+    expect(reads).toBe(2);
+  });
+
+  it("stops after one more try, and says offline when the workspaces cannot be read", async () => {
+    const { api } = world();
+    const gone: PilotApi = { ...api, webShops: async () => ({ signedIn: true, shops: [] }) as never, webCompanion: async () => ({ status: 401, body: { error: "session_ended" } }) };
+    const read = await openCompanion(gone, OWNED, 3);
+    expect(read).toEqual({ ok: false, why: "session_ended" });
+    const down: PilotApi = { ...gone, webShops: async () => { throw new Error("offline"); } };
+    expect(await openCompanion(down, OWNED, 3)).toEqual({ ok: false, why: "offline" });
+  });
+});
+
+describe("paging after the workspace session ended", () => {
+  it("opens the session again once and reads the page again", async () => {
+    const { api } = world();
+    const first = await openCompanion(api, OWNED, 3);
+    if (!first.ok) throw new Error(first.why);
+    const shops = vi.fn(async () => ({ signedIn: true, shops: [] }) as never);
+    let tries = 0;
+    const flaky: PilotApi = { ...api, webShops: shops, webChatThread: async (shop, id, page) => (++tries === 1 ? { status: 401, body: { error: "session_ended" } } : api.webChatThread(shop, id, page)) };
+    const more = await readOlder(flaky, OWNED, first.value, 3);
+    expect(more.ok).toBe(true);
+    expect(shops).toHaveBeenCalledTimes(1);
+    expect(tries).toBeGreaterThan(1);
+  });
+
+  it("stops after one more try when the session stays ended", async () => {
+    const { api } = world();
+    const first = await openCompanion(api, OWNED, 3);
+    if (!first.ok) throw new Error(first.why);
+    const gone: PilotApi = { ...api, webShops: async () => ({ signedIn: true, shops: [] }) as never, webChatThread: async () => ({ status: 401, body: { error: "session_ended" } }) };
+    expect(await readOlder(gone, OWNED, first.value, 3)).toEqual({ ok: false, why: "session_ended" });
+  });
+});
+
+describe("sending after the workspace session ended", () => {
+  it("opens the session again once and sends again, since a refused send was not written", async () => {
+    const { api, sent } = world();
+    const shops = vi.fn(async () => ({ signedIn: true, shops: [] }) as never);
+    let tries = 0;
+    const flaky: PilotApi = {
+      ...api,
+      webShops: shops,
+      webCompanionSend: async (input) => (++tries === 1 ? { status: 401, body: { error: "session_ended" } } : api.webCompanionSend(input)),
+    };
+    const opened = await openCompanion(api, OWNED, 3);
+    if (!opened.ok) throw new Error("open");
+    const read = await sendToCompanion(flaky, OWNED, "hello", opened.value);
+    expect(read.ok).toBe(true);
+    expect(shops).toHaveBeenCalledTimes(1);
+    expect(sent).toHaveLength(1);
+  });
+
+  it("stops after one more try, and says offline when the workspaces cannot be read", async () => {
+    const { api } = world();
+    const opened = await openCompanion(api, OWNED, 3);
+    if (!opened.ok) throw new Error("open");
+    const gone: PilotApi = { ...api, webShops: async () => ({ signedIn: true, shops: [] }) as never, webCompanionSend: async () => ({ status: 401, body: { error: "session_ended" } }) };
+    expect(await sendToCompanion(gone, OWNED, "hello", opened.value)).toEqual({ ok: false, why: "session_ended" });
+    const down: PilotApi = { ...gone, webShops: async () => { throw new Error("offline"); } };
+    expect(await sendToCompanion(down, OWNED, "hello", opened.value)).toEqual({ ok: false, why: "offline" });
+  });
+});

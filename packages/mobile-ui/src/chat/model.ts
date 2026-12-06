@@ -70,8 +70,32 @@ export function landed(out: Outgoing, messages: readonly MessageView[]): boolean
 /** The receipts still to show: a message that has arrived is the chat's own now and carries none, even one this phone took
  *  for lost (the Mac took it and its answer did not come back), so Try again is never offered for a message that is there.
  *  A failed one that has not arrived stays, with Try again. */
-export function stillOutgoing(outgoing: readonly Outgoing[], messages: readonly MessageView[]): Outgoing[] {
-  return outgoing.filter((out) => !landed(out, messages));
+export function stillOutgoing(outgoing: readonly Outgoing[], messages: readonly MessageView[], claimed: ReadonlySet<string> = new Set()): Outgoing[] {
+  const gone = reconciledKeys(outgoing, messages, claimed);
+  return outgoing.filter((out) => !gone.has(out.key));
+}
+
+/** The keys of the sends whose message has arrived. Each arriving message answers at most one send: two sends of the same words
+ *  made before the first left the Mac's held queue share a `before` set, so without this the first message to arrive would clear
+ *  both and take Try again from the one that really failed. A send the Mac took (sending, queued) claims a message before a
+ *  failed one does, and the older before the newer. `claimed` holds the ids of messages that already answered a send which was then
+ *  dropped from `outgoing`: without it the next render would offer the same message to the failed twin and clear it too. */
+export function reconciledKeys(outgoing: readonly Outgoing[], messages: readonly MessageView[], claimed: ReadonlySet<string> = new Set()): ReadonlySet<number> {
+  return new Set(reconcile(outgoing, messages, claimed).keys());
+}
+
+/** Which message answered each send that has been answered: send key to message id. */
+export function reconcile(outgoing: readonly Outgoing[], messages: readonly MessageView[], claimed: ReadonlySet<string> = new Set()): ReadonlyMap<number, string> {
+  const taken = new Set<string>(claimed);
+  const gone = new Map<number, string>();
+  const order = [...outgoing].sort((a, b) => Number(a.receipt === "failed") - Number(b.receipt === "failed") || a.key - b.key);
+  for (const out of order) {
+    const hit = messages.find((m) => m.role === "user" && !out.before.has(m.id) && !taken.has(m.id) && m.text.trim() === out.text.trim());
+    if (!hit) continue;
+    taken.add(hit.id);
+    gone.set(out.key, hit.id);
+  }
+  return gone;
 }
 
 /** `outgoing` with the one keyed `key` given `receipt`. */

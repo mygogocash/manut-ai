@@ -5,7 +5,7 @@
 // answer at a time through for an ask: a phone that presses while the Mac's card, a notification or another window is answering
 // the same ask waits and hears what became of it (item 163e). An answer goes
 // through `respondClarify`, and Stop through `interrupt`, for that chat.
-import { settleApproval, respond } from "../chat/cards/respond";
+import { settleApproval, settleQuestionOutcome } from "../chat/cards/respond";
 import type { ClarifyAnswers } from "../lib/protocol";
 import { type AppState, type ApprovalItem, type ClarifyItem, type Store, askFrom, askOpen } from "../state/store";
 import type { ChatSource, SourceItem } from "./project";
@@ -115,7 +115,10 @@ export function storeActions(store: Pick<Store, "getState" | "actions">): MacAct
     answer: async (chat, ask, answer) => {
       const item = store.getState().chats[chat]?.items.find((i): i is ClarifyItem => i.kind === "clarify" && i.request_id === ask);
       if (!item) return "gone";
-      return respond(store, chat, item.id, () => store.actions.respondClarify(ask, answer as string | ClarifyAnswers, chat));
+      // through the question's one settlement (item 265), so the phone, the card and a lane's window never all send an answer. A question
+      // someone else answered or that ended reads as it did before: nothing more for the phone to do.
+      const settled = await settleQuestionOutcome(store, chat, item, answer as string | ClarifyAnswers, { from: "phone" });
+      return settled.kind === "accepted" || settled.kind === "elsewhere" ? null : settled.words;
     },
     stop: async (chat) => {
       if (!store.getState().chats[chat]?.turn) return "no_turn";

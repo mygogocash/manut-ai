@@ -4,11 +4,14 @@ Item 81, the owner's "record audio, voice mode" (25 Nov 2026). Both chats' box (
 thread, and Kit's coding chat) has a microphone and a voice mode before Send, with no key of ours: the Mac's own speech
 recognition and voices.
 
-Code: `apps/desktop/src-tauri/src/voice.rs` (listening, in the shell), `apps/desktop/src/voice/` (`voice.ts` what both
-share, `engine.ts` the shell's listening and the web view's reading aloud behind two interfaces, `mic.ts` the
-microphone, `mode.ts` voice mode), `apps/desktop/src/chat/box/Voice.tsx` (the buttons, the card, the line over the
-box) and `apps/desktop/src/settings/VoicePage.tsx` (Settings › Voice). Declared in `apps/desktop/src-tauri/Info.plist`
-and `Entitlements.plist`.
+Code: `apps/desktop/src-tauri/src/voice.rs` (listening, in the shell), `packages/voice` (`@manut/voice`, since item 346a:
+`rules.ts` what every app decides, `engine.ts` the two interfaces and the page's own reading aloud, `mic.ts` the
+microphone, `mode.ts` voice mode, `askRule.ts` the rule that voice never answers an ask, as cases each engine runs),
+`apps/desktop/src/voice/` (`voice.ts` the package under the desktop's names with its dictionaries' words, `engine.ts` the
+shell's listening), `apps/desktop/src/chat/box/Voice.tsx` (the buttons, the card, the line over the box) and
+`apps/desktop/src/settings/VoicePage.tsx` (Settings › Voice). Declared in `apps/desktop/src-tauri/Info.plist` and
+`Entitlements.plist`. The iPhone and the web app at `/app/` have engines of their own behind the same interfaces ("The
+phone and the web", below).
 
 ## What a person sees and does
 
@@ -112,6 +115,34 @@ show the first time the microphone or voice mode is pressed, never at launch.
 - When the person said yes to Apple, Apple's servers receive the audio of what is said while the box listens, to send
   the words back; the card and Settings › Voice say so. What Apple does with it is under Apple's terms.
 
+## The phone and the web
+
+Item 346a (Gate G6 in `docs/decisions/2026-12-05-mobile-redesign.md`: the platforms' own speech, free, behind an
+adapter a paid service could later sit behind with the owner's yes to its cost). The engines are built and tested; the
+screens that show a microphone, Home's voice mode and Call are items 337 and 338. Each app gives its engine to the shared
+views as `MobileHost.voice`, and none where the platform cannot listen, so no microphone shows there.
+
+- **The iPhone** (`apps/phone/src-tauri/voice`, `apps/phone/src/voice.ts`): the `manut-voice` plugin listens with
+  `SFSpeechRecognizer` fed from `AVAudioEngine`'s input tap, in memory, as the Mac's shell does, and reads aloud with
+  `AVSpeechSynthesizer`. A language the phone recognizes by itself (`supportsOnDeviceRecognition`) always runs on the
+  phone; one it cannot is started only with the person's yes, which the plugin checks again (`mayListen` in VoiceCore).
+  The words come on a channel the page makes for each recognition. iOS asks for speech recognition and the microphone
+  the first time voice listens, with the app's usage lines in `gen/apple/manut-phone_iOS/Info.plist` and `project.yml`.
+  VoiceCore's tests read the plugin and hold it to no recorder, no audio file and no log.
+- **The web app** (`packages/mobile-ui/src/voice/webSpeech.ts`, the `@manut/mobile-ui/voice` entry): the browser's
+  `SpeechRecognition` (or `webkitSpeechRecognition`) and `speechSynthesis`. A browser sends the audio to its maker's
+  service (Apple's in Safari, Google's in Chrome) and does not say for certain when a language stays on the device, so
+  the web reads every language as leaving it: the person's yes comes first, and a listen without it is refused. Where
+  the browser has no recognition there is no engine.
+- **The question before audio leaves the device** is asked once, as on the Mac: `planListen` in `@manut/voice` reads what
+  the device can do, asks through the card the screen draws (in the language the person speaks, Thai or English, with
+  the words in `words.ts`, which say where the audio goes on that platform and that nothing is kept), and keeps the yes.
+  "Not now" listens to nothing, keeps nothing, and asks again at the next press.
+- **An ask is never answered by voice**, on every engine: `askRule.ts` holds the cases (an ask that opens while it
+  listens, while it reads aloud, or between the pause and the last words; "yes", "allow", "approve", "ใช่", "อนุญาต"
+  heard at any time), and the iPhone's and the web's tests run each of them over their engine with the platform mocked.
+  The microphone must be off and the voice silent in the same turn the ask opens, and nothing heard is sent.
+
 ## What tests cover
 
 - Rust (`voice.rs`): the two languages and nothing else, the two permission orders (speech's and the microphone's
@@ -122,9 +153,19 @@ show the first time the microphone or voice mode is pressed, never at launch.
   event, keeps what comes before the shell's answer, takes only its own recognition's words, and hears nothing after the
   end, a cancel or a refusal.
 - `release-desktop.test.mjs`: the entitlement for both builds and nothing else, and the two usage lines.
-- `voice.test.ts`, `mic.test.ts`, `mode.test.ts`: the choices and where they are kept, the yes before Apple, the words
-  after what was typed, the microphone's start, stop, typing and refusals, voice mode step by step (the pause, the turn,
-  the answer, an ask, a hand-sent message, no answer, Stop) and run with stand-ins for the shell, the voice and the clock.
+- `packages/voice/test` (`rules.test.ts`, `mic.test.ts`, `mode.test.ts`, moved from the desktop with item 346a): the
+  choices and where they are kept, the yes before Apple, the words after what was typed, the microphone's start, stop,
+  typing and refusals, voice mode step by step (the pause, the turn, the answer, an ask, a hand-sent message, no answer,
+  Stop) and run with stand-ins for the shell, the voice and the clock. Beside them: `askRule.test.ts` (the ask rule's
+  cases pass a sound engine and catch a microphone or a voice that keeps going), `consent.test.ts`, `words.test.ts`,
+  `engine.test.ts` (the page's reading aloud) and `boundary.test.ts` (no app imported, nothing logged, three choices
+  kept). The desktop's `voice.test.ts` keeps the refusals' words in every language.
+- The iPhone: `apps/phone/test/voice.test.ts` (the plugin's commands, the channel, refusals as codes, reading aloud, and
+  the ask rule over this engine), `swift test` in `apps/phone/src-tauri/voice/core` (languages, permissions, route,
+  turns, the channel's shapes, and the plugin read for no recorder or log), and `cargo test` in `apps/phone/src-tauri`
+  (the plugin registered and allowed, its six commands, the usage lines).
+- The web: `packages/mobile-ui/test/webSpeech.test.ts` (absent without recognition, the yes first, the words, the
+  browser's errors as refusals, nothing after a cancel, and the ask rule over this engine).
 - `voice.test.tsx`, `VoicePage.test.tsx`: the buttons, the card, the line over the box and Settings › Voice, in every
   language.
 - `e2e/voice.spec.ts`: the box in a browser with the stand-in listening and voice: the microphone, the card and the yes,
@@ -166,3 +207,11 @@ On the Mac app built from this branch, in a quiet room:
   is asked again after each one).
 - **The Thai voice.** Only the compact Kanya voice is on this Mac; whether it is good enough to read answers is the
   owner's ear.
+- **The phone and the web (item 346a).** The iPhone's plugin has not been built or run on a phone: building it needs the
+  owner's Xcode setup. Its Swift was type-checked against the iOS 27.2 SDK on this Mac, and VoiceCore's rules ran in
+  `swift test`. On an iPhone built from this branch, once items 337 and 338 put the microphone on a screen: Thai asks
+  first, in Thai, and then reads "through Apple's servers"; English listens on the phone with flight mode on; an ask
+  that opens in voice mode stops the microphone and the voice at once. Whether iOS lists Thai for on-device recognition
+  on the owner's phone decides whether Thai ever stays on it. The consent's Thai words (`packages/voice/src/words.ts`)
+  are Claude's draft for the owner's writer. iOS's own permission prompts show the English usage lines until item 350
+  adds Thai to the app's `InfoPlist.strings`.

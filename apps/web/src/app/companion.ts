@@ -138,6 +138,7 @@ export async function readOlder(api: PilotApi, shop: string, pager: Pager, want 
   const held = new Set(pager.messages.map((one) => one.key));
   const messages = () => [...pages.toReversed().flat(), ...pager.messages];
   let gathered = 0;
+  let reopened = false;
   while (gathered < want) {
     if (cursor === null) {
       const [next, ...rest] = queue;
@@ -151,6 +152,17 @@ export async function readOlder(api: PilotApi, shop: string, pager: Pager, want 
       // The owner removed this segment since the companion was read (its removal approval): the conversation reads on
       // from the segment before it.
       cursor = null;
+      continue;
+    }
+    if (!read.ok && read.why === "session_ended" && !reopened) {
+      // The workspace session ended since the conversation was opened. It is opened again once, as openCompanion does, and
+      // this page is read again, so pressing Show earlier messages never repeats a read that cannot succeed.
+      reopened = true;
+      try {
+        await api.webShops();
+      } catch {
+        return { ok: false, why: "offline" };
+      }
       continue;
     }
     if (!read.ok) return { ok: false, why: read.why };
@@ -168,7 +180,17 @@ export async function readOlder(api: PilotApi, shop: string, pager: Pager, want 
 
 /// Opens the conversation: which segments there are, and the newest page of it.
 export async function openCompanion(api: PilotApi, shop: string, want = COMPANION_PAGE): Promise<Read<Pager>> {
-  const read = await ask(() => api.webCompanion(shop));
+  let read = await ask(() => api.webCompanion(shop));
+  // A person still signed in whose workspace session ended gets it opened again, once, by reading their workspaces (as
+  // needs.ts does), and the read is made again. Otherwise the conversation would stay shut until the tab was left and opened.
+  if (!read.ok && read.why === "session_ended") {
+    try {
+      await api.webShops();
+    } catch {
+      return { ok: false, why: "offline" };
+    }
+    read = await ask(() => api.webCompanion(shop));
+  }
   if (!read.ok) return { ok: false, why: read.why };
   const current = segmentOf(read.value.current);
   const earlier = (Array.isArray(read.value.earlier) ? read.value.earlier : []).map(segmentOf).filter((one): one is Segment => one !== null);
@@ -184,7 +206,17 @@ export async function openCompanion(api: PilotApi, shop: string, want = COMPANIO
 /// Sends the owner's words to the companion. On success the pager holds the message and Manut's answer at its end, and
 /// knows the segment they were written to (a new one at a rollover, which needs nothing else from the page).
 export async function sendToCompanion(api: PilotApi, shop: string, text: string, pager: Pager, file?: { name: string; text: string }): Promise<Read<Pager>> {
-  const read = await ask(() => api.webCompanionSend({ shop, text, ...(file ? { file } : {}) }));
+  let read = await ask(() => api.webCompanionSend({ shop, text, ...(file ? { file } : {}) }));
+  // As in openCompanion: an ended workspace session is opened again once and the send made again. A 401 means the message
+  // was not accepted, so sending it again cannot write it twice.
+  if (!read.ok && read.why === "session_ended") {
+    try {
+      await api.webShops();
+    } catch {
+      return { ok: false, why: "offline" };
+    }
+    read = await ask(() => api.webCompanionSend({ shop, text, ...(file ? { file } : {}) }));
+  }
   if (!read.ok) return { ok: false, why: read.why };
   const thread = segmentOf(read.value.thread);
   if (!thread) return { ok: false, why: "unavailable" };
