@@ -672,6 +672,8 @@ const AUDIT_ACTIONS: Readonly<Record<string, (entry: AuditEntry, context: AuditC
   // a word of the chat.
   "chat.message_sent": () => "talked with Manut in a chat thread",
   "chat.thread_deleted": () => "deleted a chat thread with Manut",
+  "chat.thread_pinned": () => "pinned a chat with Manut",
+  "chat.thread_unpinned": () => "unpinned a chat with Manut",
   // Stripe payment links (docs/pilot-api.md, "Stripe payment links"): a link made, which sends nothing, and a payment Stripe
   // reported that could not count. A payment Stripe confirmed is `subscription_payment.recorded`, by Manut AI.
   "subscription_checkout.created": (entry) => `made a Stripe payment link for the subscription${amountOf(entry)}`,

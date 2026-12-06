@@ -21,8 +21,10 @@ export interface LaneRecord {
   /** The test runs in flight, by step id, each with the command that runs it. */
   steps: Record<string, string>;
   /** The last test run that ended: what its output said, when it ended (ms), the command that ran it as one line with any key in
-   *  it hidden and the rest cut (`keptCommand`), and the end of what it printed (`keptOutput`), when the step handed on any. */
-  run?: { read: TestRead; at: number; command: string; output?: string };
+   *  it hidden and the rest cut (`keptCommand`), and the end of what it printed (`keptOutput`), when the step handed on any.
+   *  `replayed`: it was read from the terminal helper's replay of a kept lane (after a restart or a reconnect, item 267), which
+   *  keeps no time, so `at` is when it was read again and the Tests view does not give it as the time it finished. */
+  run?: { read: TestRead; at: number; command: string; output?: string; replayed?: true };
   /** A file changed after that run, so what it said is of older code. */
   changed: boolean;
   /** The test runs in flight (ids of `steps`) that a file began to change after, when there are any. What such a run says is of code
@@ -45,6 +47,12 @@ export interface LaneRecord {
   /** The last turn ended at this time (ms), however it ended. It is what "Finished at 14:32" says for a lane whose turn ended
    *  while its chat was off screen (laneMark.ts); whether the person has looked at it since is the sessions store's own mark. */
   endedAt?: number;
+  /** The last turn ended with an error. A prompt error ends the turn without ending the session, so the lane's status alone
+   *  cannot tell Manut's updates that the job stopped rather than finished. Set at each turn's end, and absent after a good one. */
+  endedInError?: true;
+  /** The last turn was stopped by the person before it finished. It is neither a finished job nor a failed one, so Manut's updates
+   *  post nothing for it. Set at each turn's end, and absent after any other ending. */
+  endedInterrupted?: true;
 }
 
 export const emptyLane = (): LaneRecord => ({ steps: {}, changed: false });
@@ -164,7 +172,8 @@ export function noteLane(lane: LaneRecord, ev: LaneEvent, now: number, where?: L
       // the run saw the code as it was when it began: a file that began to change after that is not what it ran, and the lane is
       // as stale as it would be for a change after the run's end
       const overtaken = lane.edited?.includes(id) === true;
-      return { ...rest, run: { read, at: now, command: keptCommand(command), ...(shown ? { output: shown } : {}) }, changed: overtaken };
+      const replayed = ev.replay === true ? { replayed: true as const } : {};
+      return { ...rest, run: { read, at: now, command: keptCommand(command), ...(shown ? { output: shown } : {}), ...replayed }, changed: overtaken };
     }
     case "turn.start":
       return lane.revertedAt === undefined && lane.backAt === undefined ? lane : { ...lane, revertedAt: undefined, revertedFiles: undefined, backAt: undefined };
@@ -173,11 +182,24 @@ export function noteLane(lane: LaneRecord, ev: LaneEvent, now: number, where?: L
       // cleared by the rewind and the files that came back are of no run, so it reads by its tests again (Not run yet); the
       // chat did not come back, and its line says so
       return lane.revertedAt === undefined ? lane : { ...lane, revertedAt: undefined, revertedFiles: undefined, backAt: now };
-    case "turn.end":
+    case "turn.end": {
+      // A replayed end has no time of its own (item 267), and the one the lane had belongs to an earlier turn, so it is made unknown:
+      // the row then says the last message's time, which is near it, and never that a turn from before the restart ended just now,
+      // nor an earlier turn's end beside this turn's state.
+      const endedAt = ev.replay === true ? undefined : now;
       // a run still in flight when its turn ended (Stop) has no end that counts, and no command is in flight after it
-      if (Object.keys(lane.steps).length === 0 && lane.shells === undefined && lane.edited === undefined) return { ...lane, endedAt: now };
-      const { edited: _edited, shells: _shells, ...rest } = lane;
-      return { ...rest, steps: {}, endedAt: now };
+      const { endedInError: _was, endedInterrupted: _stopped, ...kept } = lane;
+      const ending = { endedAt, ...(ev.outcome === "error" ? { endedInError: true as const } : {}),
+        ...(ev.outcome === "interrupted" ? { endedInterrupted: true as const } : {}) };
+      if (Object.keys(lane.steps).length === 0 && lane.shells === undefined && lane.edited === undefined) {
+        // a replayed end that changes nothing keeps the same record, so a reconnect does not redraw every lane
+        const same = lane.endedAt === endedAt && (lane.endedInError === true) === (ev.outcome === "error") &&
+          (lane.endedInterrupted === true) === (ev.outcome === "interrupted");
+        return same ? lane : { ...kept, ...ending };
+      }
+      const { edited: _edited, shells: _shells, ...rest } = kept;
+      return { ...rest, steps: {}, ...ending };
+    }
     case "rewound":
       // the work the turn did is taken back, so what its tests said is of nothing that is there now
       return text(ev.id) ? { steps: {}, changed: false, revertedAt: now, revertedFiles: true } : { steps: {}, changed: false, revertedAt: now };
@@ -375,6 +397,9 @@ export interface LaneTests {
     output?: string;
     /** When it finished (ms). */
     at: number;
+    /** It came back with the lane's replay (item 267), whose time is not known: the view says it finished before the lane was
+     *  taken up again, not at `at`. */
+    replayed?: true;
     command: string;
   } | null;
   /** A file changed after that run, so what it said is of older code. */
@@ -399,6 +424,7 @@ export function laneTests(lane: LaneRecord): LaneTests {
       ...(wrong.length > 0 ? { wrong } : {}),
       ...(run.output ? { output: run.output } : {}),
       at: run.at,
+      ...(run.replayed ? { replayed: true as const } : {}),
       command: run.command,
     },
     stale: lane.changed,

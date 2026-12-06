@@ -150,12 +150,12 @@ function accountOf(person: { email?: string }): Identity | null {
 }
 
 /// The kind of device a request came from, for the owner's Security page (item 237k), read from its User-Agent. A label
-/// to recognise a device by, never a check: nothing decides anything by it. The desktop app's shell sends no User-Agent at
-/// all (its Rust client sets none), so a request with none is listed as the app; anything else this does not know is
-/// `other`.
+/// to recognise a device by, never a check: nothing decides anything by it. The desktop app's shell sends `ManutAI-App`
+/// (apps/desktop/src-tauri/src/api_link.rs), and a request with no User-Agent at all is listed as the app too; anything
+/// else this does not know is `other`.
 export function deviceKindOf(request: Request): DeviceKind {
   const agent = request.headers.get("user-agent") ?? "";
-  if (!agent.trim()) return "app";
+  if (!agent.trim() || agent.startsWith("ManutAI-App")) return "app";
   if (/iPhone|iPod/.test(agent)) return "iphone";
   if (/iPad/.test(agent)) return "ipad";
   if (/Android/.test(agent)) return "android";

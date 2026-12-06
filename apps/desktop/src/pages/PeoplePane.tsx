@@ -18,7 +18,7 @@ import type { Op, OpParams, OpResult, ShopRow } from "../lib/protocol";
 import { MAX_HELPER_NAME, MAX_HELPERS, type HelperAccess, type HelperPlace, type ShopHelper, type ShopInvite, type ShopPeople } from "../runtime/people";
 import { Toggle } from "./kit";
 import { formKeys } from "./formKeys";
-import { LOADING, load, unavailable, type Load } from "./load";
+import { LOADING, load, newestOnly, unavailable, type Load } from "./load";
 import { Loading } from "./Loading";
 import { OwnerCodePane } from "./OwnerCodePane";
 import { linkOf } from "./ownerCode";
@@ -742,6 +742,8 @@ export function usePeople(shop: string | null, row: ShopRow | null, shopName: st
   const changes = useRef(0);
   /** Counts the visits to a shop's page, so a save that was on its way when the person left and came back does not write over this visit. */
   const visits = useRef(0);
+  /** Counts the reads of the person's own hours, so an older read that lands after a newer one is dropped. */
+  const mineReads = useRef(0);
   const again = useRef<() => void>(() => undefined);
   const timer = useRef<ReturnType<typeof setTimeout> | null>(null);
   const [state, setState] = useState<Load<ShopPeople>>(LOADING);
@@ -859,21 +861,28 @@ export function usePeople(shop: string | null, row: ShopRow | null, shopName: st
       // The owner took the grant away meanwhile: say so where the fields were, as the page now stands.
       if (failed.kind === "unavailable" && failed.code === "owner_only") setMine({ kind: "ready", value: { ...mine.value, mayHours: false, hours: null } });
       setMineForm((f) => ({ ...f, busy: false, error: failed.kind === "unavailable" ? refusalText(failed.code, failed.message) : t("people.err.failed") }));
+      // A save whose answer was lost may still have been written, so the page reads what is stored and shows that; the error stays.
+      if (!(failed.kind === "unavailable" && failed.code === "owner_only")) readMine(visit);
     }
   };
 
-  /** Reads the person's own hours and permission again. A read that did not work leaves what is shown; only a page that had nothing
-   *  to show goes back to "reading" while it tries. A read from an earlier visit to the shop is dropped. */
-  const reloadMine = () => {
-    if (!only || mineForm.busy) return;
-    const visit = visits.current;
-    if (mine.kind === "unavailable") setMine(LOADING);
+  /** Reads the person's own hours and permission, and keeps only the newest read's answer. A read that did not work leaves what is
+   *  shown. A read from an earlier visit to the shop is dropped. */
+  const readMine = (visit: number) => {
+    const newest = newestOnly(mineReads);
     void load(() => ask("people.mine", {})).then((r) => {
-      if (visits.current !== visit) return;
+      if (visits.current !== visit || !newest()) return;
       if (r.kind !== "ready" && mine.kind === "ready") return;
       setMine(r);
       if (r.kind === "ready" && r.value.hours) setMineForm((f) => ({ ...f, from: r.value.hours!.from, to: r.value.hours!.to }));
     });
+  };
+
+  /** Reads the person's own hours and permission again; only a page that had nothing to show goes back to "reading" while it tries. */
+  const reloadMine = () => {
+    if (!only || mineForm.busy) return;
+    if (mine.kind === "unavailable") setMine(LOADING);
+    readMine(visits.current);
   };
 
   /** Reads the list again without blanking it, so the owner sees how things stand after a refusal that says the list moved on. A

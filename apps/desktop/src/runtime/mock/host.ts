@@ -1535,6 +1535,32 @@ export class MockHost {
       }),
     "routine.pause": (p) => this.atTeam(p.shop, ROUTINES_WORDS, () => ({ routine: this.switchRoutine(p.routine, false) })),
     "routine.resume": (p) => this.atTeam(p.shop, ROUTINES_WORDS, () => ({ routine: this.switchRoutine(p.routine, true) })),
+    // Removing a routine takes the same exact ask as the connected runtime's (item 238b): opened by Customize's Remove question,
+    // settled once by its press, and consumed by the removal, with approval-core's own transitions over the demo.
+    "routine.removal": (p) =>
+      this.atTeam(p.shop, ROUTINES_WORDS, () => {
+        const stored = this.routines.find((r) => r.routine.id === p.routine);
+        if (!stored) throw new OpError("not_found", "No such routine.");
+        if (stored.routine.name !== p.name) throw new OpError("routine_changed", t("rt.change.refused"));
+        const id = this.nextId("routine-removal");
+        const { result, next } = openTransition(undefined, { id, kind: "command", expiresAt: this.nowMs() + 600_000,
+          detail: { action: "routine.remove", tenant: p.shop, routineId: stored.routine.id, name: stored.routine.name },
+          options: [{ id: "remove", label: "Remove routine", effect: "approve" }, { id: "keep", label: "Cancel", effect: "decline" }],
+        }, this.nowMs());
+        if (!result.ok || !next) throw new OpError("approval_required", t("rt.change.refused"));
+        this.removalAsks.set(id, next);
+        return { id, revision: result.request.revision };
+      }),
+    "routine.removalDecision": (p) => this.atTeam(p.shop, ROUTINES_WORDS, () => {
+      const record = this.removalAsks.get(p.approval.id);
+      const detail = record?.request.detail as { action?: string; tenant?: string } | undefined;
+      if (detail?.action !== "routine.remove" || detail.tenant !== p.shop) throw new OpError("approval_mismatch", t("rt.change.refused"));
+      const { result, next } = decideTransition(record, { requestId: p.approval.id, seenRevision: p.approval.revision,
+        optionId: p.approve ? "remove" : "keep", role: "owner", decidedBy: "practice-owner" }, { running: {}, now: this.nowMs() });
+      if (!result.ok) throw new OpError(result.refused === "expired" ? "approval_expired" : result.refused, t("rt.change.refused"));
+      if (next) this.removalAsks.set(p.approval.id, next);
+      return {};
+    }),
     "routine.allowNightReplies": (p) => this.atTeam(p.shop, ROUTINES_WORDS, () => ({ routine: this.setNightReplies(p.routine, true) })),
     "routine.stopNightReplies": (p) => this.atTeam(p.shop, ROUTINES_WORDS, () => ({ routine: this.setNightReplies(p.routine, false) })),
     "routine.remove": (p) =>
@@ -1542,6 +1568,15 @@ export class MockHost {
         const key = this.needText(p.routine, "routine");
         const at = this.routines.findIndex((r) => r.routine.id === key);
         if (at < 0) throw new OpError("not_found", "No such routine.");
+        const approval = typeof p.approval === "string" ? this.removalAsks.get(p.approval) : undefined;
+        const detail = approval?.request.detail as { action?: string; tenant?: string; routineId?: string; name?: string } | undefined;
+        if (!approval || approval.status !== "decided" || approval.decision.optionId !== "remove" ||
+            detail?.action !== "routine.remove" || detail.tenant !== p.shop || detail.routineId !== key ||
+            detail.name !== this.routines[at]!.routine.name || !approval.request.expiresAt ||
+            approval.request.expiresAt <= this.nowMs() || this.consumedRemovals.has(p.approval!)) {
+          throw new OpError("approval_required", t("rt.change.refused"));
+        }
+        this.consumedRemovals.add(p.approval!);
         this.routines.splice(at, 1);
         return { routine: key };
       }),
@@ -1600,6 +1635,15 @@ export class MockHost {
     "artifacts.removalDecision": () => this.practiceLinks(),
     "artifacts.remove": () => this.practiceLinks(),
 
+    // ---- Manut's update feed (item 333a): Practice has no shop in the cloud to post from, so its feed is empty, and the Manut page
+    // shows only Kit's coding jobs on this Mac.
+    "updates.list": () => ({ shop: this.shop, posts: [], next: null }),
+    // The daily summary (item 333b) spends from a shop's AI budget, which Practice has none of, so its switch is not shown.
+    "updates.summary": () => ({ shop: this.shop, summary: null }),
+    "updates.setSummary": () => {
+      throw new OpError("unavailable", t("mfeed.err.unavailable"));
+    },
+
     // ---- Settings › People: the sample owner, helper and invite, which only the person's own shop has. The list is the shop
     // being viewed; a change acts on the shop its list was read for, as on the connected runtime.
     "people.list": () => this.atPeople(this.shop, () => ({ ok: true, value: this.people.list(OWN_SHOP, this.now()) })),
@@ -1650,12 +1694,12 @@ export class MockHost {
    *  with their other shops and shown on every page, with the demo team, as the API's own shop would be. */
   private makeShop(p: OpMap["shops.make"]["params"]): OpMap["shops.make"]["result"] {
     const name = shopNameOf(p.name);
-    if (!name) throw new OpError("invalid_name", "A shop's name is 1 to 80 characters.");
+    if (!name) throw new OpError("invalid_name", "A workspace's name is 1 to 80 characters.");
     const ownerName = shopNameOf(p.ownerName);
     if (!ownerName) throw new OpError("invalid_owner_name", "Your name is 1 to 80 characters.");
-    if (p.template !== null && !isShopTemplateId(p.template)) throw new OpError("unknown_template", "There is no such kind of shop.");
+    if (p.template !== null && !isShopTemplateId(p.template)) throw new OpError("unknown_template", "There is no such kind of business.");
     if (this.made.length >= MADE_SHOPS_LIMIT) {
-      throw new OpError("too_many_shops", `One account can make ${MADE_SHOPS_LIMIT} shops, and this one has.`);
+      throw new OpError("too_many_shops", `One account can make ${MADE_SHOPS_LIMIT} workspaces, and this one has.`);
     }
     const shop: ShopRow = { id: `${MADE_SHOP}${this.made.length + 1}`, name, owner: ownerName, role: "owner" };
     this.made.push(shop);
@@ -1674,7 +1718,7 @@ export class MockHost {
   /** Runs a Connections op on `shop`'s sample vault: the person's own shop's. At Ran Pa Noi they are a helper, and only Noi,
    *  its owner, sees its sign-ins and outposts, as the API answers a helper's session; any other shop is not theirs. */
   private atVault<T>(shop: unknown, run: () => VaultResult<T>): T {
-    if (shop === HELPED_SHOP) throw new OpError("owner_only", "Only Noi, the shop's owner, sees its sign-ins and outposts.");
+    if (shop === HELPED_SHOP) throw new OpError("owner_only", "Only Noi, the workspace's owner, sees its sign-ins and outposts.");
     if (this.made.some((one) => one.id === shop)) throw new OpError("not_yet", MADE_IN_PRACTICE);
     if (shop !== OWN_SHOP) throw new OpError("not_found", "no such shop");
     const done = run();
@@ -1685,7 +1729,7 @@ export class MockHost {
   /** Runs a Google Sheets op on `shop`'s sample sheet: the person's own shop's. At Ran Pa Noi they are a helper, and only Noi, its
    *  owner, sees or changes its Google Sheets, as the API answers a helper's session; any other shop is not theirs. */
   private atGoogle<T>(shop: unknown, run: () => GoogleResult<T>): T {
-    if (shop === HELPED_SHOP) throw new OpError("owner_only", "Only Noi, the shop's owner, sees or changes its Google Sheets.");
+    if (shop === HELPED_SHOP) throw new OpError("owner_only", "Only Noi, the workspace's owner, sees or changes its Google Sheets.");
     if (this.made.some((one) => one.id === shop)) throw new OpError("not_yet", MADE_NO_SHEET);
     if (shop !== OWN_SHOP) throw new OpError("not_found", "no such shop");
     const done = run();
@@ -1696,7 +1740,7 @@ export class MockHost {
   /** Runs a People op on `shop`'s sample people: the person's own shop's. At Ran Pa Noi they are a helper, and only Noi, its owner,
    *  sees or changes who can help there, as the API answers a helper's session; any other shop is not theirs. */
   private atPeople<T>(shop: unknown, run: () => PeopleResult<T>): T {
-    if (shop === HELPED_SHOP) throw new OpError("owner_only", "Only Noi, the shop's owner, sees or changes who can help at Ran Pa Noi.");
+    if (shop === HELPED_SHOP) throw new OpError("owner_only", "Only Noi, the workspace's owner, sees or changes who can help at Ran Pa Noi.");
     if (this.made.some((one) => one.id === shop)) throw new OpError("not_yet", MADE_IN_PRACTICE);
     if (shop !== OWN_SHOP) throw new OpError("not_found", "no such shop");
     const done = run();
@@ -1718,7 +1762,7 @@ export class MockHost {
    *  demo team as every page shows it. At Ran Pa Noi they are a helper, and only Noi, its owner, sees or changes what its team knows
    *  and its routines, as the API answers a helper's session; any other shop is not theirs. `what` says which, for the words. */
   private atTeam<T>(shop: unknown, what: string, run: () => T): T {
-    if (shop === HELPED_SHOP) throw new OpError("owner_only", `Only Noi, the shop's owner, sees or changes ${what} at Ran Pa Noi.`);
+    if (shop === HELPED_SHOP) throw new OpError("owner_only", `Only Noi, the workspace's owner, sees or changes ${what} at Ran Pa Noi.`);
     if (shop !== OWN_SHOP && !this.made.some((one) => one.id === shop)) throw new OpError("not_found", "no such shop");
     return run();
   }
@@ -1739,8 +1783,8 @@ const ROUTINES_WORDS = "the team's routines";
 const CONSENT_WORDS = "whether the team may work in the cloud";
 
 /** What People and Connections say about a shop made in Practice, which has no sample people or sign-ins of its own. */
-const MADE_NO_SHEET = "A shop you made in Practice has no sample Google Sheet. Switch back to your own shop to try it.";
-const MADE_IN_PRACTICE = "A shop you made in Practice has no sample helpers or sign-ins. Switch back to your own shop to try them.";
+const MADE_NO_SHEET = "A workspace you made in Practice has no sample Google Sheet. Switch back to your own workspace to try it.";
+const MADE_IN_PRACTICE = "A workspace you made in Practice has no sample helpers or sign-ins. Switch back to your own workspace to try them.";
 
 let shared: MockHost | null = null;
 /** The one runtime every adapter in this page talks to, as every client of a real runtime would. */

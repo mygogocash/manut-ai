@@ -314,6 +314,7 @@ describe("the owner's Security page", () => {
     const at = (agent?: string) => deviceKindOf(new Request("https://api.manut.test/",
       agent === undefined ? {} : { headers: { "user-agent": agent } }));
     expect(at()).toBe("app");
+    expect(at("ManutAI-App")).toBe("app");
     expect(at("Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/605.1.15")).toBe("mac");
     expect(at("Mozilla/5.0 (iPad; CPU OS 18_0 like Mac OS X)")).toBe("ipad");
     expect(at("Mozilla/5.0 (Linux; Android 15; Pixel 9)")).toBe("android");

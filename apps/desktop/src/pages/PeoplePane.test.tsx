@@ -590,7 +590,7 @@ describe("making a change", () => {
 
   it("says the limit in words when an invite is refused for it, and reads the list again", async () => {
     const step = await peopleDo(calls({ invite: async () => Promise.reject(refused("helper_limit", "x")) }).fake, people(), { what: "invite", name: "Nok", contact: "nok@example.com" });
-    expect(step).toMatchObject({ action: { type: "failed", message: "A shop can have up to 3 helpers, and invites that wait count too. Remove a helper or cancel an invite first." }, reread: true });
+    expect(step).toMatchObject({ action: { type: "failed", message: "A workspace can have up to 3 helpers, and invites that wait count too. Remove a helper or cancel an invite first." }, reread: true });
   });
 });
 
@@ -653,7 +653,7 @@ describe("the page, drawn", () => {
   it("says the limit of three, and once every place is taken says so and offers no invite", () => {
     const helper = (id: string): ShopHelper => ({ ...mint, id, name: id });
     const full = props({ state: { kind: "ready", value: people({ helpers: [mint, helper("ice")], invites: [beam, old] }) } });
-    expect(words(view(full))).toContain("This shop has its 3 helpers. Remove a helper or cancel an invite to invite someone else.");
+    expect(words(view(full))).toContain("This workspace has its 3 helpers. Remove a helper or cancel an invite to invite someone else.");
     expect(byTestId(full, "people-invite")[0]!.props.disabled).toBe(true);
     // An invite that ran out holds no place.
     const open = props({ state: { kind: "ready", value: people({ helpers: [mint], invites: [beam, old] }) } });
@@ -666,8 +666,8 @@ describe("the page, drawn", () => {
     expect([placesFull(three, 999), placesFull(three, 1_000)]).toEqual([true, false]);
   });
 
-  it("names the shop in the heading, or says your shop when none names it", () => {
-    expect(words(view(props({ shop: "" })))).toContain("Who can use Manut AI for your shop");
+  it("names the workspace in the heading, or says your workspace when none names it", () => {
+    expect(words(view(props({ shop: "" })))).toContain("Who can use Manut AI for your workspace");
     expect(words(view(props({ shop: "Suan Dok Mai" })))).toContain("Who can use Manut AI for Suan Dok Mai");
   });
 
@@ -755,7 +755,7 @@ describe("the page, drawn", () => {
     const keep = byTestId(p, "people-remove-keep")[0]!;
     expect(keep.props.autoFocus).toBe(true);
     expect(byTestId(p, "people-remove-yes")[0]!.props.autoFocus).toBeUndefined();
-    expect(words(view(props({ ui: ui({ type: "askRemove", helper: "helper-mint" }), shop: "" })))).toContain("Mint can no longer sign in to this shop.");
+    expect(words(view(props({ ui: ui({ type: "askRemove", helper: "helper-mint" }), shop: "" })))).toContain("Mint can no longer sign in to this workspace.");
   });
 
   it("removes only when the owner says so, and Keep and Escape change nothing", () => {
@@ -882,9 +882,9 @@ describe("when the list cannot be shown", () => {
 
   it("says each refusal in words of its own, and offers Try again only where trying again can help", () => {
     const shown = (code: string, message = "the runtime's words") => view(props({ state: { kind: "unavailable", code, message } }));
-    expect(words(shown("owner_only"))).toContain("Only the shop's owner sees and changes who can use Manut AI for it.");
-    expect(words(shown("no_shop"))).toContain("No shop is linked to your account yet, so there is nobody to manage here.");
-    expect(words(shown("not_found"))).toContain("There is no list of people for this shop.");
+    expect(words(shown("owner_only"))).toContain("Only the workspace's owner sees and changes who can use Manut AI for it.");
+    expect(words(shown("no_shop"))).toContain("No workspace is linked to your account yet, so there is nobody to manage here.");
+    expect(words(shown("not_found"))).toContain("There is no list of people for this workspace.");
     expect(words(shown("offline", "Offline: the Manut AI API cannot be reached."))).toContain("Offline: the Manut AI API cannot be reached. Try again");
     expect(words(shown("unavailable", t("people.err.unavailable")))).toContain("The people list did not answer. Try again. Try again");
     for (const code of ["owner_only", "no_shop", "not_found"]) expect(shown(code), code).not.toContain("people-retry");
@@ -905,7 +905,7 @@ describe("when the list cannot be shown", () => {
     const p = props({ only, state: LOADING });
     const html = words(view(p));
     expect(html).toBe(`People ${only}`);
-    expect(helperShopWords({ name: "", owner: "" })).toContain("this shop");
+    expect(helperShopWords({ name: "", owner: "" })).toContain("this workspace");
     // even a list that had been read for another shop is not shown while this one is
     expect(words(view(props({ only })))).toBe(`People ${only}`);
   });

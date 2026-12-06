@@ -25,6 +25,14 @@ async function open(now: () => number = () => NOW) {
 }
 
 const refusal = (p: Promise<unknown>) => p.then(() => null, (e: BridgeError) => e);
+/** Customize's Remove question over the demo, start to end (item 238b): the ask opened with the name the list shows, the owner's
+ *  Remove settling it, then the removal consuming it. */
+async function removeWith(rt: MockRuntime, shop: string, routine: string): Promise<{ routine: string }> {
+  const name = (await rt.request("routine.list", {})).routines.find((r: RoutineRow) => r.id === routine)?.name ?? "";
+  const approval = await rt.request("routine.removal", { shop, routine, name });
+  await rt.request("routine.removalDecision", { shop, approval, approve: true });
+  return rt.request("routine.remove", { shop, routine, approval: approval.id });
+}
 
 describe("the staged routines", () => {
   it("lists the canvas's five, each as its timing and what it does, in the canvas's order", async () => {
@@ -278,7 +286,7 @@ describe("removing a routine", () => {
   it("takes the routine away, answers which one went, and holds none of it", async () => {
     const { rt, rows } = await open();
     const before = await rows();
-    const answer = await rt.request("routine.remove", { shop: OWN_SHOP, routine: "weekly-growth-brief" });
+    const answer = await removeWith(rt, OWN_SHOP, "weekly-growth-brief");
     expect(answer).toEqual({ routine: "weekly-growth-brief" });
     expect((await rows()).map((r) => r.id)).toEqual(before.filter((r) => r.id !== "weekly-growth-brief").map((r) => r.id));
     // it is gone for good: it cannot be paused, resumed or removed again
@@ -294,7 +302,7 @@ describe("removing a routine", () => {
   it("stops counting a routine it removed in what Pause everyone would hold", async () => {
     const { rt } = await open();
     expect((await rt.request("team.state", {})).routines).toBe(5);
-    await rt.request("routine.remove", { shop: OWN_SHOP, routine: "morning-brief" });
+    await removeWith(rt, OWN_SHOP, "morning-brief");
     expect((await rt.request("team.state", {})).routines).toBe(4);
   });
 
@@ -304,6 +312,25 @@ describe("removing a routine", () => {
     expect(await refusal(rt.request("routine.remove", { shop: OWN_SHOP, routine: "no-such-routine" }))).toMatchObject({ code: "not_found" });
     expect(await refusal(rt.request("routine.remove", { shop: OWN_SHOP } as { shop: string; routine: string }))).toMatchObject({ code: "bad_request" });
     expect(await rows()).toEqual(before);
+  });
+
+  it("removes nothing without the owner's settled yes for that routine, and uses a yes once", async () => {
+    const { rt, rows } = await open();
+    const before = await rows();
+    const [first, second] = before;
+    expect(await refusal(rt.request("routine.remove", { shop: OWN_SHOP, routine: first.id }))).toMatchObject({ code: "approval_required" });
+    expect(await refusal(rt.request("routine.removal", { shop: OWN_SHOP, routine: first.id, name: "Another name" }))).toMatchObject({ code: "routine_changed" });
+    const no = await rt.request("routine.removal", { shop: OWN_SHOP, routine: first.id, name: first.name });
+    await rt.request("routine.removalDecision", { shop: OWN_SHOP, approval: no, approve: false });
+    expect(await refusal(rt.request("routine.remove", { shop: OWN_SHOP, routine: first.id, approval: no.id }))).toMatchObject({ code: "approval_required" });
+    const yes = await rt.request("routine.removal", { shop: OWN_SHOP, routine: first.id, name: first.name });
+    // opening and settling remove nothing, and a yes for one routine is not one for another
+    await rt.request("routine.removalDecision", { shop: OWN_SHOP, approval: yes, approve: true });
+    expect(await rows()).toEqual(before);
+    expect(await refusal(rt.request("routine.remove", { shop: OWN_SHOP, routine: second.id, approval: yes.id }))).toMatchObject({ code: "approval_required" });
+    expect(await refusal(rt.request("routine.removalDecision", { shop: OWN_SHOP, approval: yes, approve: false }))).toMatchObject({ code: "already_decided" });
+    expect(await rt.request("routine.remove", { shop: OWN_SHOP, routine: first.id, approval: yes.id })).toEqual({ routine: first.id });
+    expect((await rows()).map((r) => r.id)).toEqual(before.slice(1).map((r) => r.id));
   });
 });
 
@@ -349,7 +376,7 @@ describe("a shop's own team", () => {
     const { shop } = await rt.request("shops.make", { name: "Baan Fon", ownerName: "Fon", template: null });
     expect((await rt.request("routine.list", {})).shop).toBe(shop.id);
     const made = (await rt.request("routine.create", { shop: shop.id, ...make })).routine;
-    expect((await rt.request("routine.remove", { shop: shop.id, routine: made.id })).routine).toBe(made.id);
+    expect((await removeWith(rt, shop.id, made.id)).routine).toBe(made.id);
   });
 });
 
@@ -360,7 +387,7 @@ describe("what the team keeps", () => {
     expect(await rows()).toHaveLength(MAX_ROUTINES);
     expect(await refusal(rt.request("routine.create", { shop: OWN_SHOP, name: "One too many", action: "brief", trigger: { kind: "daily", at: "08:00" } }))).toMatchObject({ code: "full" });
     expect(await rows()).toHaveLength(MAX_ROUTINES);
-    await rt.request("routine.remove", { shop: OWN_SHOP, routine: (await rows())[0].id });
+    await removeWith(rt, OWN_SHOP, (await rows())[0].id);
     await make("One more", "brief", { kind: "daily", at: "08:00" });
     expect(await rows()).toHaveLength(MAX_ROUTINES);
   });

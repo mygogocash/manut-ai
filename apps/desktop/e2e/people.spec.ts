@@ -166,13 +166,13 @@ test("lets the owner choose what Mint may see, each switch off until turned on, 
   await expect(chats).toHaveAttribute("aria-checked", "false");
 });
 
-test("a third place taken says the shop has its three helpers and offers no invite until one is freed", async ({ page }) => {
+test("a third place taken says the workspace has its three helpers and offers no invite until one is freed", async ({ page }) => {
   await openPeople(page);
   await page.getByTestId("people-invite").click();
   await page.getByTestId("people-name").fill("Tum");
   await page.getByTestId("people-contact").fill("tum@example.com");
   await page.getByTestId("people-make").click();
-  await expect(page.getByTestId("people-limit")).toHaveText("This shop has its 3 helpers. Remove a helper or cancel an invite to invite someone else.");
+  await expect(page.getByTestId("people-limit")).toHaveText("This workspace has its 3 helpers. Remove a helper or cancel an invite to invite someone else.");
   await expect(page.getByTestId("people-invite")).toBeDisabled();
   await page.getByTestId("people-link-done").click();
   await rows(page, "people-invite-row").first().getByTestId("people-cancel-invite").click();
@@ -310,16 +310,16 @@ test("a shop the person only helps at has no people to change: the page says who
   await expect(page.getByTestId("people-owner")).toContainText("Fon (you)");
 });
 
-test("People sits in the Shop group of the Settings list, after the team and before Permission, and Under the hood comes after every group", async ({ page }) => {
+test("People sits in the Workspace group of the Settings list, after the team and before Permission, and Under the hood comes after every group", async ({ page }) => {
   await page.goto("/");
   await settingsFromMenu(page);
-  // the window's list is You, Shop and App (item 326); the team and its people were two bands of the page's list before it
+  // the window's list is You, Workspace and App (item 326); the team and its people were two bands of the page's list before it
   const headings = await page.locator(".st-nav .st-gl").allTextContents();
-  expect(headings.map((h) => h.trim())).toEqual(["You", "Shop", "App"]);
+  expect(headings.map((h) => h.trim())).toEqual(["You", "Workspace", "App"]);
   const shop = await page.getByTestId("settings-group-shop").locator("[data-testid^=settings-nav-]").evaluateAll((els) => els.map((e) => e.getAttribute("data-testid")));
   expect(shop[0]).toBe("settings-nav-bots");
   expect(shop.slice(-3)).toEqual(["settings-nav-people", "settings-nav-consent", "settings-nav-security"]);
-  // the shop's Permission follows its People (item 232), and the developer pages' one entry comes after the groups (item 85h)
+  // the workspace's Permission follows its People (item 232), and the developer pages' one entry comes after the groups (item 85h)
   const order = await page.locator(".st-nav").evaluate((nav) => [...nav.querySelectorAll("[data-testid]")].map((e) => e.getAttribute("data-testid")));
   expect(order.indexOf("settings-nav-consent")).toBe(order.indexOf("settings-nav-people") + 1);
   // then Security, the helpers' devices (item 237k); the developer pages' one entry comes after every group (item 85h)
@@ -341,7 +341,7 @@ test("the owner turns Mint's usual hours off, and her hours go with it (item 237
 
 test("Security lists Mint's devices and signs one out after asking, leaving the other signed in (item 237k)", async ({ page }) => {
   await page.goto("/");
-  await page.getByTestId("nav-settings").click();
+  await settingsFromMenu(page);
   await page.getByTestId("settings-nav-security").click();
   await expect(page.getByTestId("security")).toBeVisible();
   const devices = page.getByTestId("security-device");
@@ -366,7 +366,7 @@ test("at a shop the person helps at, they set their own usual hours, and Securit
   await page.goto("/");
   await page.getByTestId("shop-switch").click();
   await page.getByTestId("shop-menu").getByRole("menuitemradio").nth(1).click();
-  await page.getByTestId("nav-settings").click();
+  await settingsFromMenu(page);
   await expect(page.getByTestId("settings-nav-security")).toHaveCount(0);
   await page.getByTestId("settings-nav-people").click();
   const mine = page.getByTestId("people-mine");

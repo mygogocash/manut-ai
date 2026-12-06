@@ -171,6 +171,9 @@ function useSecurity(shop: string | null): SecurityProps {
   viewing.current = shop;
   /** Counts the sign-outs that worked, so a read that began before the latest one is not put over the list it left. */
   const signedOut = useRef(0);
+  /** Counts the times the page was set up for a shop, so a sign-out that finishes after the owner left and came back to the same shop
+   *  does not write its older list or its busy state over the new visit. */
+  const visits = useRef(0);
   const [state, setState] = useState<Load<ShopSecurity>>(LOADING);
   const [ui, setUi] = useState<SecurityUi>(SECURITY_START);
 
@@ -192,6 +195,7 @@ function useSecurity(shop: string | null): SecurityProps {
   const read = () => load(() => ask("people.security", {}));
 
   useEffect(() => {
+    visits.current += 1;
     setState(LOADING);
     setUi(SECURITY_START);
     let live = true;
@@ -217,19 +221,21 @@ function useSecurity(shop: string | null): SecurityProps {
       const open = ui.ask;
       if (ui.busy || !open || state.kind !== "ready") return;
       const data = state.value;
+      const visit = visits.current;
       setUi({ ...ui, busy: true });
       void signOutStep((at, helper, device) => ask("people.signOutDevice", { shop: at, helper, device }), data, open).then((step) => {
-        if (viewing.current !== shop) return;
+        if (viewing.current !== shop || visits.current !== visit) return;
         if (step.data !== data) signedOut.current += 1;
         setState({ kind: "ready", value: step.data });
         setUi(step.ui);
         const began = signedOut.current;
-        if (step.reread) void read().then((r) => viewing.current === shop && signedOut.current === began && r.kind === "ready" && setState(r));
+        if (step.reread) void read().then((r) => viewing.current === shop && visits.current === visit && signedOut.current === began && r.kind === "ready" && setState(r));
       });
     },
     onRetry: () => {
+      const visit = visits.current;
       setState(LOADING);
-      void read().then((r) => viewing.current === shop && setState(r));
+      void read().then((r) => viewing.current === shop && visits.current === visit && setState(r));
     },
   };
 }
