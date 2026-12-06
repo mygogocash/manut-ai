@@ -82,10 +82,16 @@ export type Day = "today" | "yesterday" | "earlier";
 
 /** The drawer's days, on the shop's calendar, each with its chats newest first. A day with no chat is left out. */
 export function byDay(chats: readonly PhoneChat[], now: number): { day: Day; chats: PhoneChat[] }[] {
-  const days: Record<Day, PhoneChat[]> = { today: [], yesterday: [], earlier: [] };
-  for (const chat of chats) {
-    const offset = dayOffset(new Date(chat.row.updatedAt * 1000).toISOString(), now);
-    days[offset >= 0 ? "today" : offset === -1 ? "yesterday" : "earlier"].push(chat);
+  return daysOf(chats, (chat) => chat.row.updatedAt * 1000, now);
+}
+
+/** The same days for any list, each item placed by when it was last written (`msOf`, in milliseconds): the drawer puts a
+ *  workspace's chats (item 343) in them beside the Macs'. */
+export function daysOf<T>(items: readonly T[], msOf: (item: T) => number, now: number): { day: Day; chats: T[] }[] {
+  const days: Record<Day, T[]> = { today: [], yesterday: [], earlier: [] };
+  for (const item of items) {
+    const offset = dayOffset(new Date(msOf(item)).toISOString(), now);
+    days[offset >= 0 ? "today" : offset === -1 ? "yesterday" : "earlier"].push(item);
   }
   return (["today", "yesterday", "earlier"] as const).filter((day) => days[day].length > 0).map((day) => ({ day, chats: days[day] }));
 }

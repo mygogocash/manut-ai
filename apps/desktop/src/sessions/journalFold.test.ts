@@ -5,7 +5,7 @@ import { describe, expect, it } from "vitest";
 import replays from "../state/__fixtures__/real-agent-replay.json";
 import { initialState, reduce, type Action, type AppState } from "../state/store";
 import type { BridgeEvent } from "../lib/protocol";
-import { foldJournal, journalHeldIds, olderThan } from "./journalFold";
+import { foldJournal, journalHeldIds, newerThan, olderThan } from "./journalFold";
 import type { Entry } from "./journalProtocol.gen";
 
 type Replay = { name: string; agent: string; events: Record<string, unknown>[] };
@@ -50,6 +50,21 @@ describe("a journal folded into a chat", () => {
       ["assistant", "m2", "6"],
     ]);
     expect(got[0].ts).toBe((T0 + 100) / 1000);
+  });
+
+  it("keeps two answers apart that two process runs numbered alike, the newest under the id the chat holds", () => {
+    const got = foldJournal(entries([
+      { event: "turn.start" },
+      { event: "message", id: "pi-m1", text: "first run" },
+      { event: "message", id: "pi-m1", text: "first run, updated" },
+      { event: "turn.end", outcome: "done" },
+      { event: "exit", code: 0 },
+      { event: "turn.start" },
+      { event: "message", id: "pi-m1", text: "second run" },
+      { event: "turn.end", outcome: "done" },
+    ]));
+    expect(got.map((m) => [m.id, m.text])).toEqual([["pi-m1#1", "first run, updated"], ["pi-m1", "second run"]]);
+    expect(olderThan(got, ["pi-m1"]).map((m) => m.text)).toEqual(["first run, updated"]);
   });
 
   it("leaves out asks of a run that is over, the exit and the session's notes, and a person's message with no id", () => {
@@ -118,5 +133,19 @@ describe("a journal folded into a chat", () => {
       { event: "message", id: "y", text: "newer still" },
     ]));
     expect(olderThan(folded, ["not-here"])).toEqual([]);
+  });
+});
+
+describe("newerThan", () => {
+  it("gives what comes after the last message a chat shows, and nothing when none is shared", () => {
+    const folded = foldJournal(entries([
+      { event: "user.message", id: "a", text: "1" },
+      { event: "message", id: "b", text: "2" },
+      { event: "user.message", id: "c", text: "3" },
+      { event: "message", id: "d", text: "4" },
+    ]));
+    expect(newerThan(folded, ["a", "b", "c"]).map((m) => m.id)).toEqual(["d"]);
+    expect(newerThan(folded, ["a", "b", "c", "d"])).toEqual([]);
+    expect(newerThan(folded, [])).toEqual([]);
   });
 });

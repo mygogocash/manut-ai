@@ -957,6 +957,10 @@ export class MockHost implements SessionHost, BuddyHost, OwnKeyHost {
   // ---- chat: a scripted agent with the same events the Rust adapters emit -------------------
   private chats = new Map<number, MockChat>();
   private keptChats = new Map<number, (event: ChatEvent) => void>();
+  /** tests: a later event of kept chat `id` on its channel, as the shell sends one after the start, such as a reconnect's (item 267). */
+  keptEvent(id: number, event: ChatEvent): void {
+    this.keptChats.get(id)?.(event);
+  }
   async chatStart(agent: AgentId, cwd: string, onEvent: (ev: ChatEvent) => void, resume?: string, account?: string, session?: string, suggest?: boolean, mode?: string, fork?: boolean, adoptOnly?: boolean, savedKept?: boolean) {
     if (fork && (!["claude", "codex"].includes(agent) || !resume)) throw new Error("not a forkable conversation");
     // as the shell's `try_attach_lane`: a session the page saved as kept, or comes back to, starts nothing when the helper cannot be

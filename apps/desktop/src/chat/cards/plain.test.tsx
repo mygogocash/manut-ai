@@ -67,6 +67,8 @@ describe("an approval card's one sentence", () => {
     // names given only in the shell's words are shown as it wrote them
     expect(files({ title: "Allow Edit to change a.ts, b.ts?" })).toEqual(["a.ts, b.ts"]);
     expect(files({ title: "Allow Edit to change a.ts, b.ts?", tool: tool({ kind: "edit" }) })).toEqual(["a.ts, b.ts"]);
+    // a list the shell clipped (a step of over 200 paths carries none) is shown as clipped, its ellipsis kept, never completed
+    expect(files({ title: "Allow Codex to change a.ts, b.ts, …?", tool: tool({ kind: "edit" }) })).toEqual(["a.ts, b.ts, …"]);
     expect(files({ title: "Allow edit to change files?" })).toEqual([]);
     // a step with no path never hides its one file or its own words behind Details (CodeRabbit on #466)
     expect(files({ title: "Allow Write to change notes.txt?", tool: tool({ kind: "write", name: "Write" }) })).toEqual(["notes.txt"]);
@@ -201,7 +203,9 @@ describe("the card", () => {
       options: [
         { id: "deny", label: "Not now" },
         { id: "once", label: "Approve" },
+        { id: "session", label: "Allow for the rest of this chat" },
       ],
+      rule: null,
     });
     expect(askParts(ask({ title: "Allow Edit to change a, b?", command: "", tool: tool({ kind: "edit", paths: ["a", "b"] }) }))?.exactAction).toBe("a\nb\nIn the agent's words: Allow Edit to change a, b?");
   });

@@ -86,7 +86,7 @@ describe("Mission Control for the signed-in tenant", () => {
     const { req } = await connected();
     for (const op of ["team.pause", "team.resume"]) expect(await refusal(req(op, {})), op).toEqual({ code: "not_yet", message: t("rt.notYet") });
     expect(await refusal(req("routine.pause", { routine: "sched-1" })), "routine.pause").toEqual({ code: "not_yet", message: t("rt.notYet") });
-    expect(await refusal(req("automations.pause", { bot: "buddy", job: "sched-1" }))).toEqual({ code: "not_yet", message: t("rt.notYet") });
+    expect(await refusal(req("automations.pause", { bot: "buddy", job: "sched-1" }))).toEqual({ code: "not_yet", message: t("rt.notRoutine") });
   });
 
   it("sends nothing to the API for any of them, and lists no member, paused or not", async () => {

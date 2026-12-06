@@ -119,8 +119,8 @@ test("a secret the code reads is a sample until the owner adds one, and Add the 
   const row = page.getByTestId("kit-sample");
   await expect(row).toHaveCount(1);
   await expect(row.locator(".tag")).toHaveText("Sample");
-  await expect(row).toContainText("The preview has no shop ID yet, so the QR code is a sample.");
-  await expect(row.getByTestId("kit-sample-add")).toHaveText("Add the shop ID");
+  await expect(row).toContainText("The preview has no merchant ID yet, so the QR code is a sample.");
+  await expect(row.getByTestId("kit-sample-add")).toHaveText("Add the merchant ID");
   await expect(page.getByTestId("kit-sample-vault")).toHaveCount(0);
 
   await row.getByTestId("kit-sample-add").click();
@@ -139,5 +139,5 @@ test("the words are the person's language", async ({ page }) => {
   await openCode(page);
   await expect(page.getByTestId("kit-moved-merge")).toHaveText("Kit이 병합하게 하기");
   await expect(page.getByTestId("kit-moved-show")).toHaveText("양쪽 다 보기");
-  await expect(page.getByTestId("kit-sample-add")).toHaveText("가게 ID 추가");
+  await expect(page.getByTestId("kit-sample-add")).toHaveText("가맹점 ID 추가");
 });

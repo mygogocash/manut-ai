@@ -196,7 +196,8 @@ test("the lane in its window has one transcript, one box and one card: main's ch
   await expect(page.getByTestId("session-chat")).toHaveCount(0);
   await expect(composer(page)).toHaveCount(0);
   await expect(page.getByTestId("timeline")).toHaveCount(0);
-  // what the window was given is the lane: its words, and the one ask as one card with Deny and Approve, and the draft
+  // what the window was given is the lane: its words, and the one ask as one card with every button main's card shows for it, and the draft
+  // (item 265: a coding lane's card carries Always allow in this project beside Deny and Allow once)
   const { published } = await stood(page);
   const lastView = published.at(-1).view;
   expect(lastView.kind).toBe("lane");
@@ -205,7 +206,7 @@ test("the lane in its window has one transcript, one box and one card: main's ch
   const asks = lastView.items.filter((i: { kind: string }) => i.kind === "ask");
   expect(asks).toHaveLength(1);
   expect(asks[0]).toMatchObject({ askKind: "approval", state: "open" });
-  expect(asks[0].options.map((o: { id: string }) => o.id)).toEqual(["deny", "once"]);
+  expect(asks[0].options.map((o: { id: string }) => o.id)).toEqual(["deny", "once", "always"]);
   // the shell's registration was asked for once, for this lane
   expect((await stood(page)).opened).toEqual([{ kind: "lane", laneId: id }]);
   // a second lane cannot take the window while the first is in it
@@ -450,7 +451,7 @@ test("a switch of shop brings the lane back first, with what its window passed o
     await openSession(page, id);
     await expect(placeholder(page)).toHaveCount(0);
     await expect(composer(page)).toHaveValue("typed in the window before the switch");
-    await expect(page.getByTestId("session-moved-note")).toContainText("The shop or the connection changed, so the lane is back here.");
+    await expect(page.getByTestId("session-moved-note")).toContainText("The workspace or the connection changed, so the lane is back here.");
     expect((await stood(page)).closed).toBe(1);
     // nothing was sent by the move or by the switch
     expect(await sends(page)).toEqual(["Add a PromptPay QR to the checkout."]);

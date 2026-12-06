@@ -321,11 +321,11 @@ card, a browser write's sentence and an ask of one of several shops already say 
 
 The exact action is always on the card, above the answers, never folded (the lead's ruling on #466): the whole command
 block with its notes right under the sentence, and, when the sentence names no file or only counts them, every file name
-in a box one to a line, never cut, scrolling inside when long. Only the agent's own words ("In the agent's words: Allow
+in a box one to a line, never cut by the card, scrolling inside when long. A step that names more than 200 paths reaches the card with none (`ask_tool.rs`, `MAX_PATHS`), and then the card shows the shell's own list as it wrote it, clipped to 120 characters and ending in "…", so a list that ends that way is not every file. Only the agent's own words ("In the agent's words: Allow
 Write to change notes.txt?") and the folder go under Details, below the answers so Not now stays the card's first stop of
 Tab; Details opens by itself only when those words or the folder hold a character that does not show. A lane's own window
 says the same: the sentence as its title, then the files and the command, then the agent's words and the folder. The answers are Not now, Approve and Allow for the rest of this chat (the agent's session, which ends
-with its chat or sooner), with the same keys 1, 2, 3 and the same choices sent, so what Approve settles is byte for byte
+with its chat or sooner), with the same keys 1, 2, 3 and the same choices sent. Which third choice a card offers depends on the card: a Kit card for a coding session offers "Always allow in this project" on key 3, which saves a rule that outlives the chat; a lane's own window offers the same buttons as the card it stands for. What Approve settles is byte for byte
 what Allow once did.
 
 #### What a read or a check never is (item 88)
@@ -1480,7 +1480,8 @@ and everything the lane takes from it is taken from the masked text: the names a
 the end it keeps. A private key is lines of base64 that no one of them shows to be a key, so lines masked one at a time, after
 they were found, would show its body; and a cut can leave the front of a key too short for the masker to know. The command is
 kept as one line the same way, masked and then cut at 160 characters. Nothing of it reaches the chat, whose step keeps only when it ended and whether it worked,
-and none is written to disk: after a restart the lane starts again. The masker knows the shapes of keys, not a password that a
+and none is written to disk: after a restart the lane starts again, unless the terminal helper kept it, whose replay gives the run
+back to be read again (item 267). The masker knows the shapes of keys, not a password that a
 test printed in words, so the kept output can show one; that is why the Tests view calls it "the end of what the run printed"
 and keeps it behind a fold, shut until the person opens it and left as they left it through a run that printed nothing and a look at the Diff. A run is read as passed only when its output says tests ran, says none failed, and its command did
 not end in an error. Anything else the parser cannot read is Not confirmed. A failure is read from the output whatever the exit
@@ -1850,7 +1851,11 @@ thing it starts is the lane's preview, when the person presses Start.
   output, and the masker knows the shapes of keys, not a password in plain words (see [Left for later](#left-for-later)).
 - **Not drawn.** The board's last line ("A shop owner sees only the note on the left. A developer gets the diff, the preview and
   the tests.") says what the owner's own view is, which the app does not have (the row above says Lacks), so it is not drawn.
-- **What it does not know.** A lane's events are of this run: after a restart the lane starts again, and the pane with it.
+- **What it does not know.** A lane's events are of this run: after a restart the lane starts again, and the pane with it, unless
+  the terminal helper kept the lane (item 267): its replay brings the events back, the last test run with them, and Tests says that
+  run finished before the lane was taken up again, since the replay keeps no time (a replayed turn's end leaves the finish time
+  unknown, so the row shows the last message's time). The same holds after a reconnect in the same run. A lane whose history
+  passed the helper's 16 MiB limit is replayed without its history: it runs without history, and its Tests pane has no restored run.
   After the agent's own rewind of the last message (not Rewind), the chat drops that turn and its files stay where they were,
   so the list holds what the chat still holds. A subagent's own edits come as `subagent` events, not `tool.diff`, and are not
   listed.
@@ -4118,7 +4123,8 @@ and a closed lane's conversation in the + menu (Left for later).
   both, from a start guessed from commit dates), and a Diff of a folder that is no repository (it reads from the chat's events,
   as a lane's does where the shell cannot read). The chat's events give a file's total as the sum of its edits, not git's net.
 - A lane after a restart keeps its branch and its folder, but what its events showed (its test runs, Reverted) is of the run
-  before and starts again.
+  before and starts again, unless the terminal helper kept the lane: its replay brings them back (item 267), with the time a run
+  finished not known. A lane the app ran itself still starts again.
 - The main branch moving: the merge's result shown by the app as a diff after Kit merges (today Kit is asked to show it, and
   asked not to push), and a file both sides changed in the very same way is still counted as needing both changes. A lane
   whose folder Kit switched is read from its branch's commits only (item 253), so its uncommitted work and untracked files

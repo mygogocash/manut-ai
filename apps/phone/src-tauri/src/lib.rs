@@ -6,7 +6,8 @@
 //! preferences in UserDefaults so display choices survive the incognito web view without prompting for Face ID (the
 //! `prefs` plugin, item 335c); listening and reading aloud with the phone's own speech, for the microphone and voice
 //! mode (the `voice` plugin, item 346a); and the pipe to the API's `/v1/web/*` routes, which the page's own fetch cannot
-//! reach (no CORS), with the owner's session in cookies the page never sees (the `api` plugin, item 341a).
+//! reach (no CORS), with the owner's session in cookies the page never sees (the `api` plugin, item 341a); and, only once
+//! the person turns it on, a sealed copy of what the page read for reading offline (the `offline` plugin, item 345).
 
 /// The spike page's results (apps/phone/spike), one line at a time, on standard output, which Tauri's iOS entry point
 /// sends to the system log. Only in the spike build (feature `spike`): the app people install has no such command.
@@ -27,7 +28,8 @@ pub fn run() {
         .plugin(tauri_plugin_manut_prefs::init())
         .plugin(tauri_plugin_manut_haptics::init())
         .plugin(tauri_plugin_manut_scanner::init())
-        .plugin(tauri_plugin_manut_api::init());
+        .plugin(tauri_plugin_manut_api::init())
+        .plugin(tauri_plugin_manut_offline::init());
     #[cfg(feature = "spike")]
     let builder = builder.invoke_handler(tauri::generate_handler![spike_report]);
     builder.run(tauri::generate_context!()).expect("the app could not start");
@@ -123,5 +125,18 @@ mod tests {
         // The pipe is why the page needs no new address in its content policy: the API is reached natively.
         let config = include_str!("../tauri.conf.json");
         assert!(config.contains("\"incognito\": true"));
+    }
+
+    #[test]
+    fn registers_the_offline_plugin_and_its_permission_opens_its_six_commands_and_nothing_else() {
+        assert_eq!(tauri_plugin_manut_offline::init::<tauri::Wry>().name(), "manut-offline");
+        assert!(include_str!("lib.rs").contains(".plugin(tauri_plugin_manut_offline::init())"));
+        assert!(include_str!("../capabilities/default.json").contains("\"manut-offline:default\""));
+        let default = include_str!("../offline/permissions/default.toml");
+        let allowed: Vec<&str> = default.split('"').filter(|s| s.starts_with("allow-")).collect();
+        assert_eq!(allowed, ["allow-status", "allow-turn-on", "allow-turn-off", "allow-clear", "allow-put", "allow-read"]);
+        assert!(include_str!("../offline/build.rs").contains(r#"&["status", "turn_on", "turn_off", "clear", "put", "read"]"#));
+        // The copy is the only thing kept on purpose; the web view itself stays incognito (Gate G5).
+        assert!(include_str!("../tauri.conf.json").contains("\"incognito\": true"));
     }
 }

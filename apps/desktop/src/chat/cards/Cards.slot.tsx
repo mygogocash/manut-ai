@@ -20,15 +20,15 @@ import { askOpen, getStore, shopName, useStore, type ApprovalItem, type ClarifyI
 import { answerOf, EMPTY, type Pick } from "./answers";
 import { clearAskNote, useAskNote } from "./askNote";
 import { choiceIndexForKey, parseChoice } from "./choices";
-import { ALLOW_LABEL, ANSWER_BUTTONS, EXPIRED_LABEL, passOn, respond, settleApproval } from "./respond";
+import { ALLOW_LABEL, buttonId, EXPIRED_LABEL, passOn, settleApproval, settleQuestion, type CardButton } from "./respond";
 import { shopAskLines } from "../../lib/shops";
 import { riskOf } from "./risk";
 import { plainAsk } from "./plain";
-import { t, type Key } from "../../i18n";
+import { t } from "../../i18n";
 import { Markdown } from "../parts/Markdown";
 import { composing, holdImeEnter } from "../../lib/ime";
 import { maskCommand, maskSecrets, revealHidden, showCommand } from "../../lib/secrets";
-import { KitSays, kitButtons, kitDoneText, useKitCard } from "../../code/KitCardParts";
+import { cardButtons, KitSays, kitDoneText, useKitCard } from "../../code/KitCardParts";
 import { addRule, updateKitProjects } from "../../code/project";
 import { computerAsk } from "../../computer/computer";
 import { computerWords } from "./computerCard";
@@ -227,7 +227,8 @@ function Approval({ bot, item }: { bot: string; item: ApprovalItem }) {
     setErr(e);
     setBusy(null);
   };
-  const shown: { choice: ApprovalChoice; label: Key; key: string; keep?: true }[] = kit ? kitButtons(kit, item.choices) : ANSWER_BUTTONS.filter((b) => item.choices.includes(b.choice));
+  // the same buttons a lane's own window offers for this ask (item 265, windows/laneProjection.ts)
+  const shown: readonly CardButton[] = cardButtons(kit, item.choices);
   const { only, passed } = shopAskLines(item);
   const owner = item.shop?.owner ?? "";
   const sendNote = async () => {
@@ -365,7 +366,7 @@ function Approval({ bot, item }: { bot: string; item: ApprovalItem }) {
       )}
       <div className="card-acts">
         {(elsewhere ? [] : shown).map((b) => (
-          <button key={b.key} type="button" className={`card-btn soft ${b.keep ? "always" : b.choice}`} data-choice={b.keep ? "always" : b.choice} disabled={!!busy || kept} onClick={() => void pick(b.choice, !!b.keep)}>
+          <button key={b.key} type="button" className={`card-btn soft ${buttonId(b)}`} data-choice={buttonId(b)} disabled={!!busy || kept} onClick={() => void pick(b.choice, !!b.keep)}>
             {t(b.label)}
           </button>
         ))}
@@ -549,7 +550,6 @@ function QuestionInput({
 /** Several questions at once (Hermes' clarify with 2-5 questions): numbered, all answered with one Submit.
  *  Questions left blank go back as skipped. */
 function Interview({ bot, item, cardRef }: { bot: string; item: ClarifyItem; cardRef: RefObject<HTMLFormElement | null> }) {
-  const s = useStore();
   const qs = item.questions ?? [];
   const [picks, setPicks] = useState<Record<string, Pick>>({});
   const [busy, setBusy] = useState(false);
@@ -563,7 +563,7 @@ function Interview({ bot, item, cardRef }: { bot: string; item: ClarifyItem; car
     setBusy(true);
     setErr(null);
     const a = answers();
-    const e = await respond(getStore(), bot, item.id, () => s.respondClarify(item.request_id, a, bot));
+    const e = await settleQuestion(getStore(), bot, item, a, { from: "card" });
     setErr(e);
     setBusy(false);
   };
@@ -627,7 +627,6 @@ function AskedBy({ who }: { who?: AskSubagent }) {
 }
 
 function Clarify({ bot, item }: { bot: string; item: ClarifyItem }) {
-  const s = useStore();
   const open = useOpen(bot, item);
   const [busy, setBusy] = useState(false);
   const [err, setErr] = useState<string | null>(null);
@@ -650,7 +649,7 @@ function Clarify({ bot, item }: { bot: string; item: ClarifyItem }) {
     if (!a.trim() || busy) return;
     setBusy(true);
     setErr(null);
-    const e = await respond(getStore(), bot, item.id, () => s.respondClarify(item.request_id, a.trim(), bot));
+    const e = await settleQuestion(getStore(), bot, item, a.trim(), { from: "card" });
     setErr(e);
     setBusy(false);
   };
