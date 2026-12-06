@@ -8,7 +8,8 @@ import offlinePage from "../public/app/offline.html?raw";
 import { WORKER } from "../src/app/register";
 import workerSource from "../src/app/sw.ts?raw";
 import { en } from "../src/app/strings";
-import { MAC_URL, PUSH_TITLE, pushNotice, windowToOpen } from "../src/app/swPush";
+import { MAC_URL, noticeFor, PUSH_TITLE, pushNotice, urlForTag, windowToOpen, WORKSPACE_TAG, WORKSPACE_TITLE, WORKSPACE_URL,
+  workspaceBody, workspaceCount } from "../src/app/swPush";
 import {
   APP_FILES,
   builtFilesIn,
@@ -141,10 +142,43 @@ describe("what a push shows (item 78d)", () => {
     expect(windowToOpen([], ORIGIN)).toBe(-1);
   });
 
-  it("is wired in the worker to the push and the click, and reads nothing a push carries", () => {
+  it("is wired in the worker to the push and the click, and hands a push's text to `noticeFor` alone", () => {
     expect(workerSource).toContain('addEventListener("push"');
     expect(workerSource).toContain('addEventListener("notificationclick"');
-    expect(workerSource).toContain("showNotification(PUSH_TITLE, pushNotice())");
-    expect(workerSource).not.toMatch(/\.data\b/);
+    expect(workerSource).toContain("const notice = noticeFor(text);");
+    expect(workerSource).toContain("showNotification(notice.title, notice.options)");
+    expect(workerSource).toContain("urlForTag(event.notification.tag)");
+    // The push's data is read once, as text, and goes nowhere but `noticeFor`.
+    expect([...workerSource.matchAll(/\.data\b/g)]).toHaveLength(1);
+    expect(workerSource).toContain("event.data?.text()");
+  });
+});
+
+describe("what a workspace push shows (item 349)", () => {
+  it("reads exactly the marker and a count from 1 to 99, and shows the strings table's fixed words with it", () => {
+    expect(WORKSPACE_TITLE).toBe(en.notify.pushTitle);
+    expect(workspaceBody(1)).toBe(en.notify.pushOne);
+    expect(workspaceBody(7)).toBe(en.notify.pushMany(7));
+    expect(workspaceCount('{"v":1,"k":"workspace","n":3}')).toBe(3);
+    expect(noticeFor('{"v":1,"k":"workspace","n":3}')).toEqual({ title: "Manut AI needs you",
+      options: { tag: WORKSPACE_TAG, renotify: true, icon: "/app/icons/icon-192.png", body: "3 new things wait for you." } });
+    expect(noticeFor('{"v":1,"k":"workspace","n":1}').options.body).toBe("One new thing waits for you.");
+  });
+
+  it("shows the Mac's words for anything else: an empty push, extra fields and a count out of range included", () => {
+    const mac = { title: PUSH_TITLE, options: pushNotice() };
+    const padded = `{"v":1,"k":"workspace","n":3${" ".repeat(64)}}`;
+    for (const text of [null, undefined, "", "not json", "[]", "null", '{"v":1,"k":"workspace","n":0}',
+      '{"v":1,"k":"workspace","n":100}', '{"v":1,"k":"workspace","n":2.5}', '{"v":2,"k":"workspace","n":3}',
+      '{"v":1,"k":"mac","n":3}', '{"v":1,"k":"workspace","n":3,"name":"Baan Mali"}', '{"v":1,"k":"workspace","n":"3"}', padded]) {
+      expect(noticeFor(text)).toEqual(mac);
+    }
+  });
+
+  it("opens the waiting asks for the workspace's notification and the Your Mac tab for the relay's", () => {
+    expect(WORKSPACE_URL).toBe(`${SW_SCOPE}#needs`);
+    expect(urlForTag(WORKSPACE_TAG)).toBe(WORKSPACE_URL);
+    expect(urlForTag("manut-mac")).toBe(MAC_URL);
+    expect(urlForTag(undefined)).toBe(MAC_URL);
   });
 });
