@@ -365,9 +365,18 @@ export function CloudChatPage({ client, workspace, thread, title, w, s, manut, n
   );
 }
 
+/** The five newest posts, and the pinned one after them when it is older than those. */
+function shownPosts(posts: readonly FeedPost[], pinned?: string): FeedPost[] {
+  const top = posts.slice(0, 5);
+  const extra = pinned && !top.some((p) => p.id === pinned) ? posts.find((p) => p.id === pinned) : undefined;
+  return extra ? [...top, extra] : top;
+}
+
 /** Home's feed card: Manut's updates for the workspace, newest first, each its one sentence and when. */
-export function FeedCard({ feed, words, w, s, now, retry }: {
+export function FeedCard({ feed, words, w, s, now, retry, pinned }: {
   feed: Part<FeedPost[]>;
+  /** The post the brief card opens to: shown even when newer posts push it past the five lines, so opening the card lands on it. */
+  pinned?: string | undefined;
   words: FeedWords;
   w: CloudReadsWords;
   s: MobileStrings;
@@ -382,7 +391,7 @@ export function FeedCard({ feed, words, w, s, now, retry }: {
   else {
     body = (
       <ul className="pf-feed" data-testid="feed-list">
-        {feed.value.slice(0, 5).map((post) => (
+        {shownPosts(feed.value, pinned).map((post) => (
           <li key={post.id} className="pf-feed-post" data-kind={post.kind}>
             <MemberFace member={post.member} size={24} />
             <span className="pf-feed-text">

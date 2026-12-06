@@ -114,6 +114,26 @@ export interface WorkspaceReadsInput {
   clock?: () => number;
 }
 
+/** The most pages the feed read follows: the route's page is 50 posts, so ten reach back over 500, far more than a day, and
+ *  a long feed does not keep the phone reading (the web's brief read has the same bound). */
+export const FEED_MAX_PAGES = 10;
+
+/** The workspace's feed, newest first, following `next` so a daily summary a busy day pushed past the first page is still
+ *  read (item 350a). The first page failing fails the read; a later page failing keeps the posts already read, since
+ *  Retry reads from the top again and the newest posts are the ones the first pages hold. */
+async function readFeed(client: CloudClient, shop: string): Promise<ReadOf<FeedPost[]>> {
+  const posts: FeedPost[] = [];
+  let before: string | undefined;
+  for (let page = 0; page < FEED_MAX_PAGES; page++) {
+    const read = readAnswer(await client.feed(shop, before), feedOf);
+    if (!read.ok) return page === 0 || read.why === "ended" ? read : { ok: true, value: posts };
+    posts.push(...read.value.posts);
+    if (read.value.next === null) break;
+    before = read.value.next;
+  }
+  return { ok: true, value: posts };
+}
+
 export function useWorkspaceReads({ client, workspace, ended, offline, keepWords, feedWords, reason, clock = Date.now }: WorkspaceReadsInput) {
   const owner = workspace?.role === "owner";
   const [threads, setThreads] = useState<Part<CloudThread[]>>({ state: "none" });
@@ -240,12 +260,12 @@ export function useWorkspaceReads({ client, workspace, ended, offline, keepWords
     if (feedWords) {
       setFeed({ state: "loading" });
       reads.push(
-        client.feed(shop).then((result) => {
+        readFeed(client, shop).then((read) => {
           if (!still()) return;
-          const read = readAnswer(result, feedOf);
           if (!read.ok && read.why === "ended") over();
-          setFeed(read.ok ? { state: "ok", value: read.value.posts } : failedOf(read));
-          if (read.ok) keep({ feed: { words: feedWords, posts: read.value.posts } });
+          setFeed(read.ok ? { state: "ok", value: read.value } : failedOf(read));
+          // The offline copy keeps the newest page only, as before the walk: older pages are for the brief, not for offline.
+          if (read.ok) keep({ feed: { words: feedWords, posts: read.value.slice(0, 50) } });
         }),
       );
     }

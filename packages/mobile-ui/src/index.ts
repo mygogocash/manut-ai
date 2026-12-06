@@ -32,7 +32,7 @@ export {
   type CloudMessage, type CloudThread, type FeedKind, type FeedPost, type FeedWords, type ReadOf, type ThreadPage,
 } from "./cloud/reads";
 export {
-  COMPANION_THREAD, askKey, decideInCloud, mayAnswerHere, offlineReadOf, useWorkspaceReads, workspaceOf,
+  COMPANION_THREAD, FEED_MAX_PAGES, askKey, decideInCloud, mayAnswerHere, offlineReadOf, useWorkspaceReads, workspaceOf,
   type KeepWords, type Part, type WorkspaceReads, type WorkspaceReadsInput,
 } from "./cloud/useWorkspaceReads";
 export { CloudChatPage, CloudManutPage, FeedCard, ReadError } from "./cloud/CloudPages";
