@@ -6,8 +6,8 @@ copied. What the app adds is small: its frame, which opens on the chat with a dr
 approval as a bottom sheet (`src/frame`, item 330), Practice mode's door (`src/PhoneApp.tsx`), the paired Macs kept in
 the iOS Keychain behind Face ID (`src-tauri/vault`, `src/keychain.ts`), Apple's notifications and the Live Activity on
 the Lock Screen and in the Dynamic Island (`src-tauri/push`, `src/nativePush.ts`, the widget extension
-`src-tauri/gen/apple/ManutActivity`; items 241 and 242), and its floor of Watch and Answer under every session
-(`src/answerOnly.ts`). It is one project for the iPhone and the iPad now and for Android later (item 244), so
+`src-tauri/gen/apple/ManutActivity`; items 241 and 242), and its floor of Work at most, never Terminal or Manage, under every session
+(`src/grantFloor.ts`). It is one project for the iPhone and the iPad now and for Android later (item 244), so
 it is named for the device's role, not one platform.
 
 ## What is where
@@ -21,11 +21,11 @@ it is named for the device's role, not one platform.
 | `src/keychain.ts` | The vault the shared client asks for, over the plugin's one Keychain item, in the desktop's record format |
 | `src/prefs.ts` | Strictly allowlisted non-secret UI preferences over the `manut-prefs` UserDefaults plugin (item 335c), with an in-memory fallback in Practice mode and jsdom |
 | `src/nativePush.ts` | The shared client's `NativePush` over the push plugin: the device token and the Live Activity's tokens for the Mac, and the app's own activity on iOS 17.0 and 17.1 |
+| `src/grantFloor.ts` | Work at most (start a chat, send) where the Mac gives it, never Terminal, Manage or what stays on the machine (item 342, Gate G4), at the one road every request takes |
 | `src/voice.ts` | The phone's voice (item 346a): `@manut/voice`'s Ears and Mouth over the voice plugin, which the host hands the views as `MobileHost.voice` |
 | `src/haptics.ts` | The haptics the shell's screens will call (item 347): `impact`, `notification`, `selection`, none under reduced motion or while busy, never throwing and never awaited. A haptic follows what happened and never stands in for it |
 | `src/scanner.ts` | The camera QR reader (item 347): `nativeScanner()` (`available`, `scan(signal)`) and `pairingFromScan`, the one place a scanned text is read, by `readPairingLink`. Wired into no screen yet (items 336 and 339) |
-| `src/api.ts` | The page's side of the API plugin (item 341a): `request`, `clear` and `signedIn`, the web app's `/v1/web/*` contract with no host, header or cookie in the page; wired into the screens by items 336 and 342 |
-| `src/answerOnly.ts` | Watch and Answer only (the design's question 6), at the one road every request takes |
+| `src/api.ts` | The page's side of the API plugin (item 341a): `request`, `clear` and `signedIn`, the web app's `/v1/web/*` contract with no host, header or cookie in the page, and `phoneTransport`, the shared cloud client's transport over it (item 341c), through which the account card on the pairing screen and More signs in, lists the workspaces and signs out |
 | `src/passkeys.ts` | The passkey seam that item 243 fills |
 | `src/strings.ts` | The app's words, and the pages' few words about a browser or a tab said for the app |
 | `src/tour.ts` | The Simulator tour's taps (pairing, Practice, the sheet, the chat, the drawer, Needs you, More) and its Live Activity stops (a build made with `VITE_PHONE_TOUR=1` only) |
@@ -38,6 +38,7 @@ it is named for the device's role, not one platform.
 | `src-tauri/haptics/` | The haptics plugin (item 347), laid out as the push plugin is: UIKit's generators in `ios`, and HapticsCore (`core`), the choices and the Reduce Motion rule behind a protocol, tested with `swift test` |
 | `src-tauri/scanner/` | The camera reader plugin (item 347): an `AVCaptureSession` reader with Cancel in `ios`, and ScannerCore (`core`), the text rule (empty, longer than a pairing link, the first of several) and the answer shapes. `NSCameraUsageDescription` is in `gen/apple` |
 | `src-tauri/api/` | The API plugin (item 341a, `docs/decisions/341a-phone-api.md`), laid out as the vault is: the crate checks the build's `VITE_API_ORIGIN` and hands it to the Swift plugin (`ios`), and ApiCore (`core`) holds which requests may leave the phone, the cookie jar the page never sees, its Keychain item (`xyz.manut.ios.api`) and the URLSession that follows no redirect |
+| `src-tauri/offline/` | The sealed offline copy plugin (item 345, `docs/decisions/345-offline-cache.md`), off until the person turns it on in Settings › Storage, laid out as the vault is: the thin Swift plugin (`ios`) and OfflineCore (`core`): AES-256-GCM bound to the person and workspace, the key's Keychain item (`offline-copy-key`, this device only, Face ID), the 11 MiB cap that drops the oldest first, and the switch. The page's side is `src/offline.ts` |
 | `src-tauri/gen/apple/ManutActivity/` | The Live Activity's widget extension (`co.gogocash.gogocode.liveactivity`): its Lock Screen and Dynamic Island layouts |
 | `src-tauri/gen/apple/LiveWords/` | The activity's words in the app's four languages, written from the dictionaries by `test/liveWords.test.ts` (`UPDATE_LIVE_WORDS=1`) |
 | `scripts/ios-sim.mjs` | Builds for the Simulator, runs the app, the spikes or the tour there, and keeps screenshots |
@@ -53,6 +54,7 @@ pnpm --filter @manut/phone typecheck
 (cd apps/phone/src-tauri/push/core && swift test)           # the Live Activity's content, words and token forms
 (cd apps/phone/src-tauri/voice/core && swift test)          # voice's languages, route, turns, and that it records nothing
 (cd apps/phone/src-tauri/api/core && swift test)            # the API pipe's rules, cookie jar and URLSession, offline
+(cd apps/phone/src-tauri/offline/core && swift test)        # the offline copy's seal, key, cap and switch, against stand-ins
 node apps/phone/scripts/ios-sim.mjs --tour                   # build, run in the iPhone Simulator, screenshot each stop
 node apps/phone/scripts/ios-sim.mjs --tour --no-build --device "iPad Air 11-inch (M4)"
 node apps/phone/scripts/ios-sim.mjs --spike                  # the spikes, in the Simulator's web view

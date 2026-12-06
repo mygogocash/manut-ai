@@ -263,7 +263,7 @@ export interface RoutineCalls {
   routineCreate(params: NewRoutine): Promise<{ routine: RoutineRow }>;
   routinePause(routine: string): Promise<{ routine: RoutineRow }>;
   routineResume(routine: string): Promise<{ routine: RoutineRow }>;
-  routineRemove(routine: string): Promise<{ routine: string }>;
+  routineRemove(routine: string, approval: string): Promise<{ routine: string }>;
   routineAllowNightReplies(routine: string): Promise<{ routine: RoutineRow }>;
   routineStopNightReplies(routine: string): Promise<{ routine: RoutineRow }>;
 }
@@ -273,7 +273,7 @@ export interface RoutineActions {
   routineCreate(shop: string | null, params: NewRoutine): Promise<{ routine: RoutineRow }>;
   routinePause(shop: string | null, routine: string): Promise<{ routine: RoutineRow }>;
   routineResume(shop: string | null, routine: string): Promise<{ routine: RoutineRow }>;
-  routineRemove(shop: string | null, routine: string): Promise<{ routine: string }>;
+  routineRemove(shop: string | null, routine: string, approval?: string): Promise<{ routine: string }>;
   routineAllowNightReplies(shop: string | null, routine: string): Promise<{ routine: RoutineRow }>;
   routineStopNightReplies(shop: string | null, routine: string): Promise<{ routine: RoutineRow }>;
 }
@@ -285,18 +285,18 @@ export function routineCallsFor(actions: RoutineActions, shop: string | null): R
     routineCreate: (params) => actions.routineCreate(shop, params),
     routinePause: (routine) => actions.routinePause(shop, routine),
     routineResume: (routine) => actions.routineResume(shop, routine),
-    routineRemove: (routine) => actions.routineRemove(shop, routine),
+    routineRemove: (routine, approval) => actions.routineRemove(shop, routine, approval),
     routineAllowNightReplies: (routine) => actions.routineAllowNightReplies(shop, routine),
     routineStopNightReplies: (routine) => actions.routineStopNightReplies(shop, routine),
   };
 }
 
-/** What the owner did: added the routine the form describes, flipped a routine's switch, removed one, or turned its night replies on
- *  or off. */
+/** What the owner did: added the routine the form describes, flipped a routine's switch, removed one with the settled yes its
+ *  Remove question holds (`approval`, item 238b), or turned its night replies on or off. */
 export type RoutineDo =
   | { what: "save"; form: RoutineForm }
   | { what: "switch"; row: RoutineRow }
-  | { what: "remove"; row: RoutineRow }
+  | { what: "remove"; row: RoutineRow; approval: string }
   | { what: "night"; row: RoutineRow; on: boolean };
 
 export interface RoutineStep {
@@ -315,7 +315,7 @@ const MOVED_ON = new Set(["unavailable"]);
 export async function routineDo(calls: RoutineCalls, rows: readonly RoutineRow[], todo: RoutineDo): Promise<RoutineStep> {
   const done = await routineStep<RoutineRow | string>(async () => {
     if (todo.what === "save") return (await calls.routineCreate(formParams(todo.form))).routine;
-    if (todo.what === "remove") return (await calls.routineRemove(todo.row.id)).routine;
+    if (todo.what === "remove") return (await calls.routineRemove(todo.row.id, todo.approval)).routine;
     if (todo.what === "night") return (await (todo.on ? calls.routineAllowNightReplies(todo.row.id) : calls.routineStopNightReplies(todo.row.id))).routine;
     return (await (todo.row.enabled ? calls.routinePause(todo.row.id) : calls.routineResume(todo.row.id))).routine;
   });
