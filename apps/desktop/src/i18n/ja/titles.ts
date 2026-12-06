@@ -25,6 +25,7 @@ export const titles: Record<keyof typeof en, string> = {
   "titles.commit.label": "Proposed commit message",
   "titles.commit.copy": "Copy",
   "titles.commit.copied": "Copied",
+  "titles.commit.copyFailed": "Could not copy. Select the message and copy it yourself.",
   "titles.suggesting": "書いています...",
   "titles.why.off": "先に 設定 › 一般 › タイトルと文面 をオンにしてください。",
   "titles.why.busy": "別のタイトルを書いています。少ししてからもう一度お試しください。",

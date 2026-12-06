@@ -37,7 +37,7 @@ vi.mock("react", async (importOriginal) => {
   };
 });
 
-const { LanePaneView, openCodeSettings, ownFolderOf } = await import("./LanePane");
+const { LanePaneView, openCodeSettings, ownFolderOf, commitWordsFor } = await import("./LanePane");
 type LanePaneProps = Parameters<typeof LanePaneView>[0];
 
 const KEY = "sk-FAKE0000000000000000TEST";
@@ -1238,5 +1238,19 @@ describe("the folder a session with no lane is read in (item 249)", () => {
   it("is none for a lane with a folder of its own, which is read there, and for a session with no folder", () => {
     expect(ownFolderOf({ ...rec, lane: { name: "kit/fix", base: "main", dir: "/lanes/fix", worktree: "/lanes/fix" } })).toBeNull();
     expect(ownFolderOf({ cwd: "", startedAt: 1 })).toBeNull();
+  });
+});
+
+describe("the commit message's box (items 262 and 262b)", () => {
+  const host = { titleRun: async () => ({ title: "Add it", body: "" }) };
+  it("is drawn for a folder when titles are on, whether a lane's worktree or the developer's own folder", () => {
+    const make = commitWordsFor("/home/dev/shop", host, true);
+    const el = make?.([]) as ReactElement<{ worktree: string }>;
+    expect(el.props.worktree).toBe("/home/dev/shop");
+    expect(el.key).toBe("/home/dev/shop");
+  });
+  it("is not drawn when titles are off or the session has no folder", () => {
+    expect(commitWordsFor("/home/dev/shop", host, false)).toBeUndefined();
+    expect(commitWordsFor(null, host, true)).toBeUndefined();
   });
 });
