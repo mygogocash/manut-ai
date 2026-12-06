@@ -35,8 +35,8 @@ import { acceptTitle, chatMaterial, titleRequest, wantsTitle, whyKey } from "./t
 import { titleModel } from "../lib/titleModel";
 import { NAME_MAX, pickTitle, promptTitle, putTitle, TITLES_KEY } from "./titles";
 import { getDraft, setDraft as setUnsent } from "../app/drafts";
-import { foldJournal, journalHeldIds, olderThan } from "./journalFold";
-import { getHost, type ChatEvent, type ChatInput, type HeldChat, type PastChat, type SessionHost } from "./host";
+import { foldJournal, journalHeldIds, newerThan, olderThan } from "./journalFold";
+import { getHost, type ChatEvent, type ChatInput, type HeldChat, type OutboxEffect, type PastChat, type SessionHost } from "./host";
 import { heldByCore, noticeEvent } from "./turnNotice";
 import { DaemonLaneAsks } from "./daemonLaneAsks";
 import { answerInCore, LOCAL_OWNER } from "./coreAnswer";
@@ -90,6 +90,8 @@ import { appReader } from "../chat/box/contextReader";
 import { chatScope } from "../chat/box/scope";
 import type { ThreadRef } from "../chat/box/threadContext";
 import { windowWatched, type SessionNote } from "../lib/notify";
+import { secondaryWatchingTerminal } from "../windows/holder";
+import { sessionAway } from "../windows/termPlacement";
 import { createCloseGrace, graceMs, restoreSplitIn, type SplitWas } from "./closeGrace";
 import { watchOpenFolder } from "./revealOpen";
 import { getSplit, groupOf, leaveIn, setSplit } from "./splitState";
@@ -135,6 +137,13 @@ const SERVERS_NOTES = new Map<string, Key>([
 
 /** `pulls`: the Tasks host a chat's own pull request is read through (item 100, code/chatPull.ts); none reads nothing. `clock`: the
  *  time helper lanes' budgets count by (item 102h). */
+/** A phone's file refused after the rewind snapshot because its grant went meanwhile: carries the reason `routeFile` answers with. */
+class RefusedSend extends Error {
+  constructor(readonly reason: string) {
+    super(reason);
+  }
+}
+
 export function createSessions(host: SessionHost, store: () => Store = getStore, accounts: () => AccountGroup[] | null = () => null, pulls: () => Pick<TaskHost, "remote" | "view"> | null = () => null, clock: SessionClock = realClock) {
   let state: SessionsState = { agents: null, home: null, scratch: null, list: [], recent: readRecent(), opens: readOpens(), models: {}, notes: {}, live: {}, unseen: {} };
   const listeners = new Set<() => void>();
@@ -333,7 +342,8 @@ export function createSessions(host: SessionHost, store: () => Store = getStore,
   /** The person sees session `id` right now: the window has focus and shows it. */
   const watching = (id: string) => {
     const ui = store().getState().ui;
-    return windowWatched() && ui.view === "session" && ui.session === id;
+    // a terminal in the second window is looked at while the person is in that window (item 266, as a lane there is, store.ts)
+    return (windowWatched() && !sessionAway(id) && ui.view === "session" && ui.session === id) || secondaryWatchingTerminal(id);
   };
   /** A helper lane's name in Needs you and its notifications (item 102h): "Helper 1 of Add the PromptPay QR (Codex)", so an ask of
    *  it is never read as its lead's or another lane's. Null for any other session. */
@@ -780,13 +790,20 @@ export function createSessions(host: SessionHost, store: () => Store = getStore,
         patchRec(id, { historyMissing: ev.history_missing === true || undefined, paused: undefined });
         return;
       }
-      patchRec(id, { daemonKept: true, historyMissing: ev.history_missing === true || undefined, paused: undefined });
+      // A reconnect (item 267) says so first, and its replay's own `session.kept` then clears it, or a plain one if it failed.
+      // A replay that follows a reconnect keeps the row offline until its `session.live`: between the two the chat box would take a
+      // message that `input` refuses and marks as not sent. A reconnect that failed says history_missing again, which ends it here.
+      const holding = rec(id)?.reconnecting === true && ev.history_missing !== true;
+      const reconnecting = (ev.history_missing === true && ev.reconnecting === true) || holding;
+      patchRec(id, { daemonKept: true, historyMissing: ev.history_missing === true || holding || undefined, reconnecting: reconnecting || undefined, paused: undefined });
       // an issue lane taken up again that the helper says is idle has no first turn to end: its place is back (item 259)
       if (ev.idle === true) giveBack(id);
       return;
     }
     if (ev.event === "session.live") {
       proc.replaying = false;
+      // the replay of a reconnect is over: the row is live again and takes input (item 267)
+      if (rec(id)?.reconnecting) patchRec(id, { historyMissing: undefined, reconnecting: undefined });
       // Only asks that survived the replay belong in the bounded table. Historical asks must never evict a waiting ask.
       const key = keys.get(id);
       if (key) {
@@ -799,6 +816,9 @@ export function createSessions(host: SessionHost, store: () => Store = getStore,
       replayVerdicts.clear();
       // what the helper replayed may have ended the turn: nothing is left to end it, so its place is back (item 259)
       if (!working(id)) giveBack(id);
+      // a chat of the app's own process taken up: the work of each turn that ended while no page listened, or whose page went
+      // before it was done, waits in the core's outbox, and is taken once here, now that the replay has drawn the chat (item 219)
+      if (proc.local) void workOutbox(id, true);
       return;
     }
     if (proc.kept || ev.replay === true || typeof ev.daemon_event === "string") daemonAsks.observe(id, ev);
@@ -834,9 +854,12 @@ export function createSessions(host: SessionHost, store: () => Store = getStore,
           replayVerdicts.set(got.ask.request_id, dialVerdict(got.ask, got.ctx));
         }
         dispatchChat(id, ev, true);
-        // a turn that ended while no page had handled its end (item 213): what is safe late runs once, here
-        if (ev.event === "turn.end" && ev.unhandled === true && proc.local) lateTurnEnd(id, proc, ev);
-        // a turn end whose notification no page has given yet (item 216b): this page asks the core for it, which gives it once
+        // What the lane's work showed comes back with it (item 267): its test runs and whether a file changed since, read from the replayed
+        // events as from live ones, so after a restart or a reconnect its Tests view has the last run again. The lane store only
+        // reads; it runs nothing. Its time is not in the replay, so the run is marked as replayed and says so.
+        noteLaneEvent(keys.get(id) ?? "", ev, Date.now(), laneWhere(id));
+        // a turn end whose notification no page has given yet (item 216b): this page asks the core for it, which gives it once. Its
+        // work waits in the outbox, which this page takes once the chat is live (item 219), so nothing else runs for it here.
         if (ev.event === "turn.end" && ev.notice === true && proc.local) takeNotice(id, proc, ev);
       }
       return;
@@ -982,7 +1005,7 @@ export function createSessions(host: SessionHost, store: () => Store = getStore,
         // code 0 is an orderly close: whatever the program printed (a start-up warning) is not why it ended
         const error = proc.noChat ?? (code !== 0 && typeof ev.error === "string" ? signedOutSaid(ev.error.trim()) : "");
         // a kept lane that ended (while the app was away, or since) is simply ended: no Stop or Resume of a history
-        patchRec(id, { status: "exited", exitCode: code, historyMissing: undefined, daemonKept: undefined, ...(error ? { error } : {}) });
+        patchRec(id, { status: "exited", exitCode: code, historyMissing: undefined, reconnecting: undefined, daemonKept: undefined, ...(error ? { error } : {}) });
         // the turn the exit failed says "Failed after 0s"; its reason is the Ended line's, said once beside Restart
         const key = keys.get(id);
         if (key && error) store().dispatch({ type: "turn.reasonMoved", bot: key, error });
@@ -1044,8 +1067,10 @@ export function createSessions(host: SessionHost, store: () => Store = getStore,
         if (ev.event === "turn.end") afterTurn(id, ev.outcome === "interrupted");
         // a turn the agent answered says it is signed in, for the agents the app has no other way to ask (item 260b)
         if (ev.event === "turn.end") reportTurnSignin(rec(id)?.agent ?? "", ev, proc.signedOut === true);
+        // the end's work is in the core's outbox (item 219): the core kept the Rewind point itself, and the page takes the rest
+        const worked = ev.event === "turn.end" && Array.isArray(ev.outbox) && !!host.outboxTake;
         // the files as the turn left them: what changes before the next turn reads as changed by hand (rewind.ts)
-        if (ev.event === "turn.end") turns.afterTurn(id);
+        if (ev.event === "turn.end" && !worked) turns.afterTurn(id);
         // a turn began, the person's or the agent's own: the rewind before it can no longer be brought back
         if (ev.event === "turn.start") turns.turnStarted(id);
         if (ev.event === "turn.end" && proc.signedOut) {
@@ -1055,41 +1080,21 @@ export function createSessions(host: SessionHost, store: () => Store = getStore,
         // the agent may have titled the conversation during the turn
         // a new turn: the finished one its row still showed is behind it
         if (ev.event === "turn.start" && state.unseen[id] === "end") seen(id);
-        if (ev.event === "turn.end") {
+        if (worked) void workOutbox(id, false);
+        else if (ev.event === "turn.end") {
           // an answer the person did not watch arrive: the row says it finished until they open it
           if (ev.outcome === "done") flag(id, "end");
           void readAgentTitle(id);
           void readBranch(id);
           if (ev.outcome === "done") void writeTitle(id);
-          // its notification, from the core's notice, before it is acknowledged (item 216b)
-          takeNotice(id, proc, ev);
-          // handled: a page that loads after this one does not take it for a turn end no page handled (item 213)
-          ackTurn(proc, ev);
         }
+        // its notification, from the core's notice (item 216b), whether its work came from the outbox or ran here
+        if (ev.event === "turn.end") takeNotice(id, proc, ev);
     }
   };
 
-  /** Tell the shell this page has handled a turn's end (`chat_seq`, item 213), at once or as soon as the shell has given the
-   *  process's id: an adoption's replay comes before the id does. */
-  const ackTurn = (proc: ChatProc, ev: ChatEvent) => {
-    const seq = ev.chat_seq;
-    if (typeof seq !== "number" || !Number.isSafeInteger(seq) || seq <= 0 || !host.chatAck) return;
-    if (proc.hostId === undefined) (proc.acks ??= []).push(seq);
-    else sendAck(proc.hostId, seq);
-  };
-  /** One acknowledgment, tried again a few times when the shell refuses or does not answer: an end left unacknowledged comes back as
-   *  one no page handled, and its notification would repeat on the next adoption (CodeRabbit on #422). */
-  const ACK_RETRIES = 3;
-  const ACK_RETRY_MS = 250;
-  const sendAck = (hostId: number, seq: number, tried = 0) => {
-    void host.chatAck?.(hostId, seq).catch(() => {
-      if (tried < ACK_RETRIES) setTimeout(() => sendAck(hostId, seq, tried + 1), ACK_RETRY_MS * 2 ** tried);
-    });
-  };
-  const flushAcks = (proc: ChatProc, id: string) => {
-    const acks = proc.acks;
-    proc.acks = undefined;
-    if (acks?.length && proc.hostId !== undefined && host.chatAck) sendAck(proc.hostId, Math.max(...acks));
+  /** The notices met before the shell gave this process's id (an adoption's replay comes first), taken once it has (item 216b). */
+  const flushNotices = (proc: ChatProc, id: string) => {
     const notices = proc.notices;
     proc.notices = undefined;
     if (proc.hostId !== undefined) for (const seq of notices ?? []) void showNotice(id, proc.hostId, seq);
@@ -1111,20 +1116,39 @@ export function createSessions(host: SessionHost, store: () => Store = getStore,
     if (said && key) notify?.({ ...said, bot: key } as unknown as BridgeEvent);
   };
 
-  /** A turn of a chat taken up after a reload whose end no page handled (item 213, the study's section 4): it ended while Manut AI
-   *  reloaded, or its page went before saying it had handled it. The replay has marked it finished; what runs now is only what is
-   *  safe late and needs nothing the old page kept of the turn: the row's finished mark, the agent's title and the branch, and a title
-   *  run, which `wantsTitle` skips once the chat has a title. Its notification is the core's (item 216b, `takeNotice`). The turn says
-   *  that its other follow-ups may not have run. No held message is sent and no helper, reach or workflow hears it. */
-  const lateTurnEnd = (id: string, proc: ChatProc, ev: ChatEvent) => {
+  /** Take session `id`'s turn-end work from the core's outbox and run it (item 219, `session_core/outbox.rs`): each effect is marked
+   *  taken by this page before it is handed over, and done once it has run, so a page that goes in between leaves the core to say
+   *  what happens to it. `late`: the chat was just taken up after a reload, so what it is handed belongs to turns that ended while no
+   *  page listened, which say in one line that the follow-ups not yet in the outbox (Start helpers, a reach, a workflow's next step,
+   *  test lines, a pull request's link) may not have run. Their notification is the core's notice where the host keeps notices (item 216b, `takeNotice`), given
+   *  once, so none is sent from here then. Every effect run here only reads or records what is already so, so one handed over again after
+   *  a reload changes nothing. */
+  const workOutbox = async (id: string, late: boolean): Promise<void> => {
+    if (!host.outboxTake) return;
+    const effects = await host.outboxTake(id).catch(() => [] as OutboxEffect[]);
     const key = keys.get(id);
-    if (!key) return;
-    store().dispatch({ type: "system.note", bot: key, text: tr("ss.turnEndedReloading"), now: Date.now() });
-    if (ev.outcome === "done") flag(id, "end");
-    void readAgentTitle(id);
-    void readBranch(id);
-    if (ev.outcome === "done") void writeTitle(id);
-    ackTurn(proc, ev);
+    const done: string[] = [];
+    const runs: Promise<unknown>[] = [];
+    const ended = new Map<number, string>();
+    for (const e of effects) {
+      // what acts or asks the person is not raised by the core yet; the next slice offers it (`docs/decisions/219-core-turn-end.md`)
+      if (e.state !== "taken" || e.class !== "reads") continue;
+      ended.set(e.turn, e.outcome);
+      if (e.kind === "finished" && e.outcome === "done") flag(id, "end");
+      else if (e.kind === "agent_title") runs.push(readAgentTitle(id));
+      else if (e.kind === "branch") runs.push(readBranch(id));
+      else if (e.kind === "title_run") runs.push(writeTitle(id));
+      done.push(e.id);
+    }
+    if (late && key)
+      for (const outcome of ended.values()) {
+        store().dispatch({ type: "system.note", bot: key, text: tr("ss.turnEndedReloading"), now: Date.now() });
+        // a host that keeps no notices (item 216b) has none to give for it, so the end is told from here, as before
+        if (!host.chatNotice) notify?.({ event: "turn.end", outcome, bot: key } as unknown as BridgeEvent);
+      }
+    // done once each has run: a page that goes first leaves them to the next page, which reads the same things again
+    await Promise.allSettled(runs);
+    if (done.length) await host.outboxDone?.(done).catch(() => undefined);
   };
 
   /** Mark the session's chat loaded in the store (empty, or with the messages saved before a restart), so the
@@ -1149,7 +1173,7 @@ export function createSessions(host: SessionHost, store: () => Store = getStore,
     const kept = r.daemonKept === true;
     const proc: ChatProc = { kind: "agent" };
     procs.set(id, proc);
-    if (!adoptOnly) patchRec(id, { historyMissing: undefined });
+    if (!adoptOnly) patchRec(id, { historyMissing: undefined, reconnecting: undefined });
     // a new process can take back only what it was sent itself (its own rewind)
     if (state.live[id]?.rewind) patchLive(id, { rewind: false });
     // and so no turn kept before it can be rewound: their snapshots go
@@ -1169,7 +1193,7 @@ export function createSessions(host: SessionHost, store: () => Store = getStore,
             ? [true]
             : [];
       proc.hostId = await host.chatStart(r.agent, workDir(r), onAgentEvent(id, proc), r.forkFrom ?? resume, accountOf(r), id, suggestOn() && suggestWorks(r.agent), mode, ...tail);
-      flushAcks(proc, id);
+      flushNotices(proc, id);
       // it said it is not signed in before manut knew its id: it is ended already, so only the process goes
       if (proc.signedOut) {
         void host.chatClose(proc.hostId).catch(() => undefined);
@@ -1195,14 +1219,14 @@ export function createSessions(host: SessionHost, store: () => Store = getStore,
       // flag, saying why, for a Resume that asks again
       if (errText(e) === KEPT_UNREACHABLE) {
         // a place held for this issue lane stays held, as its flag does: nothing proves its agent ended (item 259)
-        patchRec(id, { status: "exited", paused: true, daemonKept: true, historyMissing: undefined, error: tr("daemon.kept.unreachable") });
+        patchRec(id, { status: "exited", paused: true, daemonKept: true, historyMissing: undefined, reconnecting: undefined, error: tr("daemon.kept.unreachable") });
         return;
       }
       if (adoptOnly) {
         // only a helper that was asked and keeps no lane of it lets the flag go; a list or an attach that failed partway proves
         // nothing of the agent it may still keep, and the shell's connection may be dead for the rest of this launch
         const gone = errText(e) === KEPT_GONE;
-        patchRec(id, { status: "exited", paused: true, historyMissing: undefined, ...(gone ? { daemonKept: undefined } : {}) });
+        patchRec(id, { status: "exited", paused: true, historyMissing: undefined, reconnecting: undefined, ...(gone ? { daemonKept: undefined } : {}) });
         // a place held for an issue lane goes back on the same word and on no other: with the flag kept the agent may still be working, so
         // the place waits for its turn to end, for the person to close the row, or for a Resume that asks the helper again (item 259)
         if (gone) giveBack(id);
@@ -1225,7 +1249,7 @@ export function createSessions(host: SessionHost, store: () => Store = getStore,
   const JOURNAL_PAGES = 50;
   /** The restored chats whose opening reads their sent files first (`openWithFiles`), by session id. */
   const opening = new Map<string, Promise<void>>();
-  const fillFromJournal = async (id: string) => {
+  const fillFromJournal = async (id: string, tail = false) => {
     if (!host.journalRead) return;
     const got = await host.journalRead(id).catch(() => null);
     if (!got?.entries.length) return;
@@ -1250,6 +1274,12 @@ export function createSessions(host: SessionHost, store: () => Store = getStore,
     const held = journalHeldIds(chat.messages.map((m) => m.id));
     const older = olderThan(foldJournal(entries), held);
     if (older.length) store().dispatch({ type: "chat.older", bot: key, messages: older.map((m) => ({ ...m, id: `r-${m.id}` })), older: null });
+    // Only where no live chat will bring the rest: what the agent kept after the snapshot was saved goes at the end, or the row
+    // stays paused with an incomplete conversation.
+    if (tail) {
+      const newer = newerThan(foldJournal(entries), held);
+      if (newer.length) store().dispatch({ type: "chat.newer", bot: key, messages: newer.map((m) => ({ ...m, id: `r-${m.id}` })) });
+    }
   };
 
   /** Take up chat `hostChat` of the app's own process, which the page before this one started for session `id` (item 213): its record
@@ -1266,7 +1296,7 @@ export function createSessions(host: SessionHost, store: () => Store = getStore,
       if (procs.get(id) === proc) procs.delete(id);
       return false;
     }
-    flushAcks(proc, id);
+      flushNotices(proc, id);
     if (procs.get(id) !== proc) {
       // closed while it was being taken up: it stops, as a chat closed while starting does
       void host.chatClose(proc.hostId).catch(() => undefined);
@@ -1363,7 +1393,7 @@ export function createSessions(host: SessionHost, store: () => Store = getStore,
   /** The local ids of messages the app itself sends (the helpers' report, item 102j), which are not the person speaking. */
   const fromApp = new Set<string>();
   /** `by`: who decided an answer, for the core's record (item 216); a press on this Mac unless a paired phone's device id. */
-  const input = async (id: string, i: ChatInput, by: string = LOCAL_OWNER) => {
+  const input = async (id: string, i: ChatInput, by: string = LOCAL_OWNER, still?: () => string | null) => {
     if (i.kind === "send" && machineUpdateHeld()) throw new Error(tr("rm.work.notStarted"));
     const proc = procs.get(id);
     const r = rec(id);
@@ -1380,6 +1410,13 @@ export function createSessions(host: SessionHost, store: () => Store = getStore,
       // (rewind.ts); a message that joins a running turn starts none
       const key = keys.get(id);
       if (i.kind === "send" && i.id && REWINDS.includes(r.agent) && !(key && store().getState().chats[key]?.turn)) await turns.beforeSend(id, workDir(r), i.id);
+      // The snapshot above awaits the shell, and a paired phone's Work grant can be taken away meanwhile; `still` (a phone's file) is asked
+      // again here, with nothing awaited between it and the hand-over, and a refusal sends nothing (CodeRabbit, PR 537).
+      const stopped = i.kind === "send" ? still?.() : null;
+      if (stopped) throw new RefusedSend(stopped);
+      // Closing the chat while the snapshot awaited removed this process from `procs` and started its close, so a message must not
+      // reach it: it is refused, as a lane gone to another owner is (CodeRabbit, PR 537).
+      if (i.kind === "send" && procs.get(id) !== proc) throw new RefusedSend("not_taken");
       let shareMessage: ReturnType<typeof share.wire> | undefined;
       let release: (() => void) | null = null;
       try {
@@ -1402,7 +1439,9 @@ export function createSessions(host: SessionHost, store: () => Store = getStore,
         // is decided there once and only then delivered. A lane the terminal helper keeps is answered under the page's own record
         // of its asks, as before, since the core does not read the helper's lanes.
         if ((i.kind === "approve" || i.kind === "clarify") && host.coreAnswer && !(proc.kept && !proc.local)) {
-          await answerInCore(host, proc.hostId, i, by);
+          const asked = i.request_id;
+          const shown = key ? store().getState().chats[key]?.items.find((c) => (c.kind === "approval" || c.kind === "clarify") && c.request_id === asked) : undefined;
+          await answerInCore(host, proc.hostId, i, by, shown && (shown.kind === "approval" || shown.kind === "clarify") ? shown.ask_gen : undefined);
         } else if (i.kind === "approve" && daemonAsks.has(id, i.request_id)) {
           const answer = i;
           await daemonAsks.settle(id, answer.request_id, answer.choice, () => host.chatInput(proc.hostId!, answer));
@@ -1601,6 +1640,74 @@ export function createSessions(host: SessionHost, store: () => Store = getStore,
       await input(id, { ...p.input, id: lid });
     } catch (e) {
       store().dispatch({ type: "send.failed", bot: key, id: lid, error: errText(e) });
+    }
+  };
+
+  /**
+   * Words and one text file from a paired phone into session `id`'s chat (item 343b, serve.ts `send_file`), already checked and
+   * masked. The file is saved under the session's own folder and named in the text, as the composer's own attach does
+   * (`sendFiles`, `sentFiles.prepare`), and the message is held as `route` holds one: while a turn runs, while messages wait ahead
+   * of it, or while an ask or a question of this chat waits on the person, and never steered in, so it answers nothing. Null when
+   * it was sent or held; otherwise the reason it was not: `not_taken` (no agent of the app's running there, the lane waits for
+   * another, or the copy could not be saved), or whatever `may` refused with. `may` is asked again after the copy is saved, since
+   * saving awaits the disk and the phone's Work grant can be taken away meanwhile; the copy then stays in the session's own folder,
+   * unnamed to the agent, as a copy of a message the person pressed Send on and then withdrew would (CodeRabbit, PR 537).
+   */
+  const routeFile = async (id: string, text: string, file: { readonly name: string; readonly text: string }, may: () => string | null = () => null): Promise<string | null> => {
+    const key = keys.get(id);
+    if (machineUpdateHeld() || !key || procs.get(id)?.kind !== "agent" || waitsFor(id)) return "not_taken";
+    const bytes = new TextEncoder().encode(file.text);
+    let b64 = "";
+    for (let i = 0; i < bytes.length; i += 0x8000) b64 += String.fromCharCode(...bytes.subarray(i, i + 0x8000));
+    const out: OutFile = { name: file.name, size: bytes.length, kind: "file", url: null, attach: "file", read: async () => btoa(b64) };
+    let p: Prepared;
+    try {
+      p = await prepare(id, text, [out]);
+    } catch {
+      return "not_taken";
+    }
+    // Everything above this line was checked before the copy was saved. The lane can have gained a turn, a linked chat's turn or a
+    // new owner, and the grant can have gone, while the disk was written, so each is looked at again, with nothing awaited between
+    // here and the hand-over below.
+    const denied = may();
+    if (denied) return denied;
+    // A session switched to its agent's terminal view takes no chat message from afar, though its chat agent and key go on (fromMachine
+    // refuses a new send there), so an attachment already saving is refused the same way (CodeRabbit, PR 537).
+    const gone = () => machineUpdateHeld() || keys.get(id) !== key || procs.get(id)?.kind !== "agent" || waitsFor(id) || rec(id)?.view === "terminal";
+    if (gone()) return "not_taken";
+    const t = text.trim();
+    const lid = `local-s${++localSeq}`;
+    if (mustHoldHere(id, key) || asksIn(store().getState(), key).length > 0) {
+      hold(
+        id,
+        key,
+        lid,
+        { ...p.input, id: lid },
+        () => store().dispatch({ type: "local.user", bot: key, id: lid, text: t, now: Date.now(), files: p.shown, held: true, posted: true }),
+        () => sentFiles.keep(id, t, p.saved),
+      );
+      return null;
+    }
+    const now = Date.now();
+    // The row is `preparing` until the hand-over: the rewind snapshot inside `input` awaits, and a turn that starts for another message
+    // meanwhile must not mark this row as read, since a refusal would leave that other message without its mark (CodeRabbit, PR 537).
+    store().dispatch({ type: "local.user", bot: key, id: lid, text: t, now, files: p.shown, posted: true, preparing: true });
+    const mid = sentFiles.keep(id, t, p.saved, now);
+    try {
+      // The rewind snapshot inside `input` awaits too, so a second file that passed the checks above beside the first can find the lane
+      // busy by now: a turn running, or an ask waiting, would let this message join it, which a file never does (CodeRabbit, PR 537).
+      await input(id, { ...p.input, id: lid }, LOCAL_OWNER, () => {
+        const refused = may() ?? (rec(id)?.view === "terminal" || waitsFor(id) || mustHoldHere(id, key) || asksIn(store().getState(), key).length > 0 ? "not_taken" : null);
+        // Nothing is awaited between this look and the hand-over, so a turn that starts from here on starts with this message.
+        if (!refused) store().dispatch({ type: "local.handoff", bot: key, id: lid });
+        return refused;
+      });
+      return null;
+    } catch (e) {
+      store().dispatch({ type: "send.failed", bot: key, id: lid, error: errText(e) });
+      // A message refused before the hand-over was never sent, so its book entry goes too and a restart does not show it as sent.
+      if (e instanceof RefusedSend) sentFiles.drop(id, mid);
+      return e instanceof RefusedSend ? e.reason : "not_taken";
     }
   };
 
@@ -2679,7 +2786,7 @@ export function createSessions(host: SessionHost, store: () => Store = getStore,
     catch (error) { proc.stopping = false; note(id, errText(error)); return false; }
     if (procs.get(id) === proc) procs.delete(id);
     endLiveTurn(id, "interrupted");
-    patchRec(id, { status: "exited", historyMissing: undefined, daemonKept: undefined, exitCode: null });
+    patchRec(id, { status: "exited", historyMissing: undefined, reconnecting: undefined, daemonKept: undefined, exitCode: null });
     // the process is closed, so the place an issue lane held for its first turn is free: the exit that would have returned it arrives
     // after the lane has stopped being current, and the queue is told of no exit that is not current (item 259)
     giveBack(id);
@@ -3022,7 +3129,7 @@ export function createSessions(host: SessionHost, store: () => Store = getStore,
         giveBack(id);
         chatNotContinuing(id);
         // its history then comes from the journal, as for any chat the app started again (item 217)
-        void fillFromJournal(id);
+        void fillFromJournal(id, true);
         await closeKept(id);
       }));
     });
@@ -3470,6 +3577,9 @@ export function createSessions(host: SessionHost, store: () => Store = getStore,
      *  while any ask or question of it waits, and never steered in, so its words never answer anything. For a message the person
      *  sent on from a card that showed it whole (item 102k's Send there, item 103c's); false when the chat's agent cannot take it. */
     route: (id: string, text: string): Promise<boolean> => route(id, text),
+    /** Words and one text file from a paired phone, held as `route` holds a message, the file saved and named as the composer's
+     *  attach does (item 343b). */
+    routeFile: (id: string, text: string, file: { readonly name: string; readonly text: string }, may?: () => string | null): Promise<string | null> => routeFile(id, text, file, may),
     /** Starts an ordinary lane at the person's Start lane on a card that showed its title, agent and brief whole (item 102k's, item
      *  103d's): in its agent's Ask mode, beside the person's drafts, not opened in front of them, the brief its first message. */
     openLane: (p: OpenLane, machineMay?: () => string | null): Promise<{ ok: true; id: string } | { ok: false; why: string }> => startOpenedLane(p, machineMay),

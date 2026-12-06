@@ -359,7 +359,9 @@ describe("making, reading and changing routines", () => {
     const routine = { name: "Every minute", action: "brief", trigger: { kind: "daily", at: "08:00" } };
     for (const [method, path, body] of [["GET", "/v1/routines", undefined], ["POST", "/v1/routines", routine],
       ["POST", "/v1/routines/pause", { routineId: "routine-x" }], ["POST", "/v1/routines/resume", { routineId: "routine-x" }],
-      ["POST", "/v1/routines/remove", { routineId: "routine-x" }], ["POST", "/v1/team/pause", {}],
+      ["POST", "/v1/routines/removal", { routineId: "rt-x", name: "Every minute" }],
+      ["POST", "/v1/routines/removal/decision", { approval: "a1", seenRevision: 1, approve: true }],
+      ["POST", "/v1/routines/remove", { routineId: "rt-x", approval: "a1" }], ["POST", "/v1/team/pause", {}],
       ["POST", "/v1/team/resume", {}]] as const) {
       expect([path, await asSession(person.headers, method, path, body)]).toEqual([path,
         { status: 404, body: { error: "not_found" } }]);
@@ -657,10 +659,10 @@ describe("running routines", () => {
     const s = await shop();
     const routine = await made(s.tenant, { name: "Month end", action: "brief",
       trigger: { kind: "monthly", day: 15, at: "09:00" } });
-    // The routine's record goes, as a remove would take it, but its timer is left behind.
+    // The routine's record goes, as the operator's remove would take it, but its timer is left behind.
     const removed = await tenantCall(bindings, s.tenant, "/routines/remove", { method: "POST",
       headers: { "content-type": "application/json", "x-routines": "1" },
-      body: JSON.stringify({ tenant: s.tenant, routineId: routine.id }) });
+      body: JSON.stringify({ tenant: s.tenant, routineId: routine.id, actor: { kind: "operator", email: null } }) });
     expect(removed.status).toBe(200);
     expect((await clockOf(s.tenant, routine.id)).timer).toBeDefined();
     await sweepAt(s.tenant, nextRun(rulesOf(routine), Date.now())! + MINUTE);

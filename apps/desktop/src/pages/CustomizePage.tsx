@@ -789,13 +789,91 @@ export function CustomizePage() {
     if (rows.kind !== "ready") return;
     const { shop, items } = rows.value;
     const at = viewingRef.current;
+    // The question held when this started: if the owner has moved on to another by the time it answers, the answer is not
+    // for the newer one.
+    const intentAt = removeIntent.current;
     changes.current += 1;
     routinesDispatch(todo.what === "save" ? { type: "begin", what: "save" } : { type: "begin", what: todo.what, routine: todo.row.id });
     const step = await routineDo(routineCallsFor(s, shop), items, todo);
     if (viewingRef.current !== at) return;
     setRows({ kind: "ready", value: { shop, items: step.rows } });
-    routinesDispatch(step.action);
+    // The rows above apply either way, since that removal really happened on the shop; only the question belongs to whoever holds it.
+    const replaced = todo.what === "remove" && removeIntent.current !== intentAt;
+    if (!replaced) routinesDispatch(step.action);
+    // A removal that went, or found the routine already gone, has used its question's ask. Any other refusal keeps it, so the
+    // owner's next press consumes the same approval rather than opening a new one.
+    if (!replaced && todo.what === "remove" && (step.action.type === "done" || !step.rows.some((r) => r.id === todo.row.id))) removeIntent.current = null;
     if (step.reread) void rereadRows(at);
+  };
+
+  // Remove a routine (item 238b): opening the question opens its exact ask, the destructive press settles yes and then consumes
+  // it, and Keep, Escape, another question or another shop settle no, as Forget does above.
+  const removeIntent = useRef<{ routine: string; intent: RemovalIntent } | null>(null);
+  useEffect(() => () => {
+    void removeIntent.current?.intent.cancel().catch(() => undefined);
+    removeIntent.current = null;
+  }, [viewing]);
+  const routinesBusy = routinesUi.saving || routinesUi.switching !== null || routinesUi.removing !== null;
+
+  const openRemoval = (shop: string | null, row: RoutineRow) => ({ routine: row.id, intent: new RemovalIntent({
+    open: () => s.routineRemoval(shop, row.id, row.name),
+    decide: (approval, approve) => s.routineRemovalDecision(shop, approval, approve).then(() => undefined),
+  }) });
+
+  const routineQuestion = (action: RoutinesAction) => {
+    if (action.type === "remove") {
+      if (routinesBusy || rows.kind !== "ready") return;
+      const { shop, items } = rows.value;
+      const row = items.find((one) => one.id === action.routine);
+      if (!row) return;
+      void removeIntent.current?.intent.cancel().catch(() => undefined);
+      removeIntent.current = openRemoval(shop, row);
+    } else if (action.type === "keep" && removeIntent.current) {
+      if (routinesBusy) return;
+      const held = removeIntent.current;
+      routinesDispatch({ type: "begin", what: "remove", routine: held.routine });
+      void held.intent.cancel().then(() => {
+        if (removeIntent.current !== held) return;
+        removeIntent.current = null;
+        routinesDispatch({ type: "done", what: "remove" });
+      }, (e) => {
+        if (removeIntent.current !== held) return;
+        routinesDispatch({ type: "failed", message: (e as Error)?.message || t("rt.change.refused") });
+      });
+      return;
+    } else if ((action.type === "open" || action.type === "reset" || action.type === "nightAsk") && removeIntent.current && !routinesBusy) {
+      // Opening the night-replies confirm closes the Remove question (routinesReduce), so it settles the ask no as another
+      // question does.
+      void removeIntent.current.intent.cancel().catch(() => undefined);
+      removeIntent.current = null;
+    }
+    routinesDispatch(action);
+  };
+
+  const removeRoutine = async (row: RoutineRow) => {
+    const held = removeIntent.current;
+    if (routinesUi.ask !== row.id || held?.routine !== row.id || routinesBusy) return;
+    routinesDispatch({ type: "begin", what: "remove", routine: row.id });
+    try {
+      const approval = await held.intent.approve();
+      if (removeIntent.current !== held) return;
+      await routine({ what: "remove", row, approval: approval.id });
+    } catch (e) {
+      if (removeIntent.current !== held) return;
+      // An opening that failed is cached by its intent, so the next Remove would only repeat it: the question stays open on a
+      // new intent. A failure after the yes was sent keeps its intent, so that press consumes the same approval.
+      // A routine that is gone (another window removed it before the question opened) is not asked about again: its row goes, as
+      // `routineDo` takes a row away on `not_found`, its question closes, and the list is read again (CodeRabbit, 6 Dec 2026).
+      if (held.intent.failedToOpen && (e as { code?: string })?.code === "not_found") {
+        removeIntent.current = null;
+        if (rows.kind === "ready") setRows({ kind: "ready", value: { shop: rows.value.shop, items: rows.value.items.filter((r) => r.id !== row.id) } });
+        routinesDispatch({ type: "done", what: "remove" });
+        void rereadRows(viewingRef.current);
+        return;
+      }
+      if (held.intent.failedToOpen && rows.kind === "ready") removeIntent.current = openRemoval(rows.value.shop, row);
+      routinesDispatch({ type: "failed", message: (e as Error)?.message || t("rt.change.refused") });
+    }
   };
 
   const memory: MemoryPaneProps = {
@@ -820,7 +898,7 @@ export function CustomizePage() {
     state: itemsOf(rows),
     ui: routinesUi,
     nowMs: Date.now(),
-    dispatch: routinesDispatch,
+    dispatch: routineQuestion,
     onAdd: () => {
       const form = routinesUi.form;
       if (!form) return;
@@ -830,9 +908,7 @@ export function CustomizePage() {
       else void routine({ what: "save", form });
     },
     onSwitch: (row) => void routine({ what: "switch", row }),
-    onRemove: (row) => {
-      if (routinesUi.ask === row.id) void routine({ what: "remove", row });
-    },
+    onRemove: (row) => void removeRoutine(row),
     // Turning it on needs the confirm to be open for this routine, so one press on the switch never sends anything; turning it off only narrows.
     onNight: (row, on) => {
       if (on && routinesUi.night !== row.id) return;

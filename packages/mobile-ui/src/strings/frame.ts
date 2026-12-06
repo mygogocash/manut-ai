@@ -5,6 +5,8 @@
 // package may not import the desktop app (test/boundaries.test.ts), so it names the keys it reads and the host hands the
 // words over (apps/phone/src/strings.ts); a dictionary that lost a key would fail the phone's type check there.
 import type { WhenWords } from "@manut/format";
+import type { FeedWords } from "../cloud/reads";
+import type { SettingsWords } from "../settings/words";
 import type { MacStrings } from "./mac";
 
 export const FRAME_WORD_KEYS = [
@@ -43,6 +45,11 @@ export const FRAME_WORD_KEYS = [
   "phone.showLess",
   "phone.backOnline",
   "phone.answerLater",
+  "phone.sending",
+  "phone.queued",
+  "phone.seen",
+  "phone.notSent",
+  "phone.tryAgain",
   "phone.yourMac",
   "phone.moreHint",
   "phone.pinTab",
@@ -60,6 +67,7 @@ export const FRAME_WORD_KEYS = [
   "phone.unpinChat",
   "phone.chatActions",
   "phone.pinsFull",
+  "phone.pinFailed",
   "phone.search",
   "phone.settings",
   "phone.account",
@@ -77,6 +85,11 @@ export type FrameWords = Readonly<Record<FrameWordKey, string>>;
 /** What the frame reads of the host's words: the frame's own, under `frame`. */
 export interface MobileWords {
   frame: FrameWords;
+  /** The update feed's words (item 341e), the desktop's `mfeed` area as the phone hands it over. With none, Home shows no
+   *  feed card. */
+  feed?: FeedWords;
+  /** Settings' and Search's words (item 340). A host that gives none has neither screen. */
+  settings?: SettingsWords;
 }
 
 /** What the shared views read of the app's strings table: the Mac pages' words, and the words for when something happened.

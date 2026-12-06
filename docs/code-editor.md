@@ -156,8 +156,9 @@ Has: the diff (`DiffView`, which the pane beside a lane draws again), the termin
 markdown), and (this branch) the lane row and its mono branch tag, and the pane's Tests box, which draws the command, the
 result that was read, the lines in which the runner said what was wrong and the end of the run's output, as the board's Tests box
 draws a run. The test results are the canvas's: one tag ("Checked: 14 tests passed", beside "Tests failed", "Not run yet" and
-"Running tests" in the working tag) and one line ("Edited 3 files and ran 14 tests", item 250). Lacks: the trace with tokens and
-baht per call.
+"Running tests" in the working tag) and one line ("Edited 3 files and ran 14 tests", item 250). Part (item 247): each turn's
+activity line ends with the tokens its agent reported (Claude Code), and its cost in baht when one was reported; one row per turn,
+not per model call, and Codex and Pi report none yet. Lacks: the trace with tokens and baht per call.
 
 ## Needs the owner
 
@@ -1055,8 +1056,12 @@ start, so a file changed by hand never starts what the page would refuse.
   - **Sign-in.** Settings › Providers reads Cursor's `status --format json` (only whether it is signed in, and the email)
     and Antigravity's `models` (signed in when it lists models; it has no status command), one at a time after the
     versions, and Report a problem reads them the same way.
-  - Not done: Antigravity's thinking level (`thought_level`) has no switch here, as for the other ACP agents. Cursor's ask
-    path was checked against its bundle, not a real tool call, since its account could not run one here.
+  - **Thinking level (item 263).** An agent whose `configOptions` hold one with `category` `thought_level` (Antigravity's
+    `thought_level`: Low, Medium, High, Extra; Grok's `reasoning_effort`; OpenCode's) gets the chat box's effort card with
+    exactly the values it lists, the one in force marked. A pick is `session/set_config_option` on that option, and only a
+    listed value is sent; one made before the conversation opens is set once it does. It changes how hard the model
+    thinks, never what it may do, so it needs no card.
+  - Not done: Cursor's ask path was checked against its bundle, not a real tool call, since its account could not run one here.
 - **Grok as a chat (item 101b).** Grok Build was a terminal only. It now opens as a chat too, through the same generic ACP
   adapter, as `grok --permission-mode default agent stdio` (its ACP server, "Run the agent over stdio"; the mode named before
   it as GoSpark's ACP adapter starts Grok supervised), and its chat continues with `session/resume`, which its `initialize`
@@ -1143,9 +1148,18 @@ start, so a file changed by hand never starts what the page would refuse.
     install line or archive, source and licence; Cancel, Change… (the Add agent form with the same values) and Add. Add is
     `custom_agent_confirm`, the one writer of `~/.manut/custom-agents.json`, which checks the entry again. The registry names
     no session modes (its schema has none), so an agent from it starts in its own default mode with no argument of manut's
-    changing it, and its asks come through `session/request_permission` as any person's own agent's do. Not done: holding a
-    registry agent to the modes in which it asks (item 101a's `asks_in`), which needs its own `session/new` read in a real
-    run; such an agent becomes a generic ACP row, and the registry then lists it as already there.
+    changing it, and its asks come through `session/request_permission` as any person's own agent's do.
+  - **Held to the mode it opened in (item 263).** An agent from the registry is a person's own agent once added, with the
+    same row (`custom_agents::adapter_row`), so it is held exactly as one added by hand: to the mode its conversation
+    opened in, the agent's own default (`AcpAgent::holds_opening`). Any other mode it reports later is set back as a row
+    with `asks_in` is (its `mode` option, else `session/set_mode`), the running turn stops, its cards expire, and nothing
+    is sent until it confirms; one that will not go back gets nothing more. One that opens in a mode named as skipping
+    asks (`acp_chat::SKIPS_ASKS`: `acceptEdits`, `auto`, `bypassPermissions`, `dontAsk`, `always-approve`,
+    `auto-review`, `yolo`, `danger-full-access`, in any case and spelling) is sent nothing, with the same sentence. An
+    agent that earns more after a real run still becomes a generic ACP row with its own `asks_in`, and the registry then
+    lists it as already there.
+  - Not done: entries that need an environment variable stay not offered until the owner decides where such secrets live
+    (row 293).
 
 `providers.rs`' tests pin each check, the order of a start's arguments and that a value never leaves; `agent_chat.rs`'
 `providers_settings_reach_a_chat_and_never_weaken_its_start` and `sessions.rs`' terminal twin start a stand-in program and
@@ -1462,7 +1476,8 @@ and everything the lane takes from it is taken from the masked text: the names a
 the end it keeps. A private key is lines of base64 that no one of them shows to be a key, so lines masked one at a time, after
 they were found, would show its body; and a cut can leave the front of a key too short for the masker to know. The command is
 kept as one line the same way, masked and then cut at 160 characters. Nothing of it reaches the chat, whose step keeps only when it ended and whether it worked,
-and none is written to disk: after a restart the lane starts again. The masker knows the shapes of keys, not a password that a
+and none is written to disk: after a restart the lane starts again, unless the terminal helper kept it, whose replay gives the run
+back to be read again (item 267). The masker knows the shapes of keys, not a password that a
 test printed in words, so the kept output can show one; that is why the Tests view calls it "the end of what the run printed"
 and keeps it behind a fold, shut until the person opens it and left as they left it through a run that printed nothing and a look at the Diff. A run is read as passed only when its output says tests ran, says none failed, and its command did
 not end in an error. Anything else the parser cannot read is Not confirmed. A failure is read from the output whatever the exit
@@ -1832,7 +1847,11 @@ thing it starts is the lane's preview, when the person presses Start.
   output, and the masker knows the shapes of keys, not a password in plain words (see [Left for later](#left-for-later)).
 - **Not drawn.** The board's last line ("A shop owner sees only the note on the left. A developer gets the diff, the preview and
   the tests.") says what the owner's own view is, which the app does not have (the row above says Lacks), so it is not drawn.
-- **What it does not know.** A lane's events are of this run: after a restart the lane starts again, and the pane with it.
+- **What it does not know.** A lane's events are of this run: after a restart the lane starts again, and the pane with it, unless
+  the terminal helper kept the lane (item 267): its replay brings the events back, the last test run with them, and Tests says that
+  run finished before the lane was taken up again, since the replay keeps no time (a replayed turn's end leaves the finish time
+  unknown, so the row shows the last message's time). The same holds after a reconnect in the same run. A lane whose history
+  passed the helper's 16 MiB limit is replayed without its history: it runs without history, and its Tests pane has no restored run.
   After the agent's own rewind of the last message (not Rewind), the chat drops that turn and its files stay where they were,
   so the list holds what the chat still holds. A subagent's own edits come as `subagent` events, not `tool.diff`, and are not
   listed.
@@ -4100,7 +4119,8 @@ and a closed lane's conversation in the + menu (Left for later).
   both, from a start guessed from commit dates), and a Diff of a folder that is no repository (it reads from the chat's events,
   as a lane's does where the shell cannot read). The chat's events give a file's total as the sum of its edits, not git's net.
 - A lane after a restart keeps its branch and its folder, but what its events showed (its test runs, Reverted) is of the run
-  before and starts again.
+  before and starts again, unless the terminal helper kept the lane: its replay brings them back (item 267), with the time a run
+  finished not known. A lane the app ran itself still starts again.
 - The main branch moving: the merge's result shown by the app as a diff after Kit merges (today Kit is asked to show it, and
   asked not to push), and a file both sides changed in the very same way is still counted as needing both changes. A lane
   whose folder Kit switched is read from its branch's commits only (item 253), so its uncommitted work and untracked files

@@ -29,8 +29,10 @@ import type {
   PassedOnNote,
   ShopLeft,
   ShopRow,
+  TurnUsage,
   MsgJob,
 } from "../lib/protocol";
+import type { ChatSpent } from "./usage";
 import type { ThreadRow } from "../threads/types";
 import type { HelpersAsk } from "../jobs/helperAsks";
 import type { BuddyAsk, ReachAsk } from "../jobs/reachAsks";
@@ -96,6 +98,8 @@ export interface Turn {
   /** A coding chat's turn that started while sharing a file was offered there (item 246, src/jobs/shareChats.ts): its share block is
    *  the app's to read, so the chat hides it while the answer streams and takes it out of the answer it keeps. */
   share?: true;
+  /** What the turn's model calls used, as its runtime reported on `turn.end` (item 247); absent when it reported nothing. */
+  usage?: TurnUsage;
 }
 
 /** One subagent of a fan-out, as its latest event left it. */
@@ -161,6 +165,9 @@ export type MessageItem = {
    *  working and takes it in). It reads as a plain sent message; a refused or unanswered steer drops this and the
    *  row waits with its ↵ ↓ × buttons, sent after the turn. */
   autoSteer?: boolean;
+  /** user rows only: shown, but not yet handed to the agent (a phone's file waiting on the rewind snapshot). A turn that starts
+   *  meanwhile did not start with it, so it is never chosen as the row the turn read; `local.handoff` clears it. */
+  preparing?: boolean;
   /** user rows only: steered into the running turn (Hermes' `session.steer`) instead of sent as a new turn. */
   steered?: boolean;
   /** user rows only: the bot has it (chat.send went through, its turn started, or Hermes queued the steer), at this
@@ -233,6 +240,8 @@ export type ApprovalItem = {
   outside?: boolean;
   /** This app cannot answer it (a kind or a state this version does not know): no answer is offered, and the card says
    *  to update the app. */
+  /** The core's stamp for this ask (`ask_gen`), sent back with each press so it never settles a later ask that reused the request id. */
+  ask_gen?: number;
   outdated?: boolean;
   resolved?: ApprovalChoice;
   /** Who settled it, when it was not the person at this Mac: a paired phone's device id (src/remote/serve.ts). */
@@ -261,6 +270,7 @@ export type ClarifyItem = {
   multi?: boolean;
   /** An interview: every question of the ask (2-5), answered in one card. */
   questions?: ClarifyQuestion[];
+  ask_gen?: number;
   subagent?: AskSubagent;
   outside?: boolean;
   answer?: string;
@@ -384,6 +394,9 @@ export interface Chat {
   messages: { id: string; role: "user" | "assistant"; text: string; ts: number }[];
   turn: Turn | null;
   lastTurn: Turn | null;
+  /** What this chat's turns used since it was opened in this app, from each turn's reported usage (item 247): the header's cost
+   *  line. Absent until a turn reports any. */
+  spent?: ChatSpent;
   model: string;
   provider: string;
   reasoning: string;
@@ -487,9 +500,9 @@ export interface Ui {
   look: Look;
   /** "session" = a terminal session (listed on the Code page) fills the main column; `session` names it.
    *  "automations" and "plugins" are entries of the Customize page; "activity" is the shop's activity log, opened from
-   *  History, Home or a member's page and returning to where it was opened from; the menu's own pages are `MenuPage`. A
+   *  History, Home or a member's page and returning to where it was opened from; "updates" is Manut's update feed (item 333a), opened from Manut's chat and returning there; the menu's own pages are `MenuPage`. A
    *  job is not a place: it opens as the canvas beside whichever of these shows (`canvas`, item 325). */
-  view: "chat" | "settings" | "session" | "automations" | "plugins" | "tasks" | "activity" | MenuPage;
+  view: "chat" | "settings" | "session" | "automations" | "plugins" | "tasks" | "activity" | "updates" | MenuPage;
   /** Where a page's back arrow (and Settings' ×) returns: the chat, the session or the menu page it was opened from. */
   back: "chat" | "session" | MenuPage;
   /** Bumped by the command palette's "Search History for ..." row: the History page's search box takes the focus on each new value. */

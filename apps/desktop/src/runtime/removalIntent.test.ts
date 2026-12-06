@@ -85,6 +85,37 @@ describe("a removal confirmation", () => {
     expect(consume).not.toHaveBeenCalled();
   });
 
+  it("a Cancel that came while opening was pending settles no and never sends a yes", async () => {
+    let finish!: (value: { id: string; revision: number }) => void;
+    const decide = vi.fn(async () => undefined);
+    const intent = new RemovalIntent({ open: () => new Promise(resolve => { finish = resolve; }), decide });
+    const pressed = intent.approve();
+    const refused = pressed.then(() => null, (e: Error) => e);
+    await intent.cancel();
+    finish(approval);
+    expect(await refused).toBeInstanceOf(Error);
+    expect(decide.mock.calls).toEqual([[approval, false]]);
+  });
+
+  it("a no that failed in transit after a Cancel during opening is retried by the press, then reported if it fails again", async () => {
+    const fail = async (): Promise<void> => { throw { code: "offline", message: "offline" }; };
+    for (const [again, settles] of [[async () => undefined, true], [fail, false]] as const) {
+      let finish!: (value: { id: string; revision: number }) => void;
+      const decide = vi.fn(again).mockImplementationOnce(fail);
+      const consume = vi.fn(async () => undefined);
+      const intent = new RemovalIntent({ open: () => new Promise(resolve => { finish = resolve; }), decide });
+      const pressed = intent.perform(() => true, consume);
+      const outcome = pressed.then(value => ({ value }), (error: unknown) => ({ error }));
+      await intent.cancel();
+      finish(approval);
+      const result = await outcome;
+      if (settles) expect(result).toEqual({ value: false });
+      else expect(result).toMatchObject({ error: { code: "offline" } });
+      expect(decide.mock.calls).toEqual([[approval, false], [approval, false]]);
+      expect(consume).not.toHaveBeenCalled();
+    }
+  });
+
   it("an uncertain yes followed by terminal Cancel closes without a consume", async () => {
     const decide = vi.fn().mockRejectedValueOnce({ code: "offline", message: "lost yes" }).mockRejectedValueOnce({ code: "already_decided", message: "settled" });
     const intent = new RemovalIntent({ open: async () => approval, decide });
@@ -109,6 +140,24 @@ describe("a removal confirmation", () => {
     await expect(intent.approve()).rejects.toThrow("no reply");
     expect(open).toHaveBeenCalledOnce();
     expect(decide.mock.calls).toEqual([[approval, true], [approval, true]]);
+  });
+
+  it("says an opening that failed needs a new intent, and a failure after the yes was sent does not", async () => {
+    const down = new RemovalIntent({ open: async () => { throw new Error("offline"); }, decide: async () => undefined });
+    expect(down.failedToOpen).toBe(false);
+    await expect(down.approve()).rejects.toThrow("offline");
+    expect(down.failedToOpen).toBe(true);
+    const lost = new RemovalIntent({ open: async () => approval, decide: async () => { throw new Error("no reply"); } });
+    await expect(lost.approve()).rejects.toThrow("no reply");
+    expect(lost.failedToOpen).toBe(false);
+  });
+
+  it("consumes nothing when the question was dropped while the yes was on its way", async () => {
+    let held = true;
+    const consume = vi.fn(async () => undefined);
+    const intent = new RemovalIntent({ open: async () => approval, decide: async () => { held = false; } });
+    expect(await intent.perform(() => held, consume)).toBe(false);
+    expect(consume).not.toHaveBeenCalled();
   });
 });
 

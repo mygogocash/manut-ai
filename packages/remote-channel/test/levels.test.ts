@@ -28,6 +28,8 @@ const CELLS: [string, Form, string, Passkey][] = [
   ["list", {}, "111111", "none"],
   ["open", {}, "111111", "none"],
   ["catchup", {}, "111111", "none"],
+  // item 348b: finding words in the chats reads only what `open` shows
+  ["search", {}, "111111", "none"],
   ["reply", { no: true }, "111111", "none"],
   ["stop", {}, "111111", "none"],
   ["status", {}, "111111", "none"],
@@ -38,6 +40,8 @@ const CELLS: [string, Form, string, Passkey][] = [
   ["projects", {}, "001111", "none"],
   ["start", {}, "001111", "session"],
   ["send", {}, "001111", "session"],
+  // item 343b: words with one text file, exactly where `send` is
+  ["send_file", {}, "001111", "session"],
   ["view_open", {}, "001111", "session"],
   ["view_input", {}, "001111", "session"],
   ["view_close", {}, "001111", "session"],

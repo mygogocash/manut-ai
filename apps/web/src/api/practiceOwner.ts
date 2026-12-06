@@ -1,5 +1,7 @@
 import { decodeRecord, encodeRecord, encodeStanding, InMemoryApprovalStore, requestStanding, type ApprovalKind, type ApprovalOption, type DecideResult, type Role } from "@manut/approval-core";
-import type { WebAnswer, WebApprovalsState, WebDecision, WebShop } from "./types";
+import { practiceCompanion, type PracticeCompanion } from "./practiceCompanion";
+import { practiceControls } from "./practiceControls";
+import type { WebAnswer, WebApprovalsState, WebDecision, WebPassOn, WebShop, WebShopCall } from "./types";
 
 /// The owner's web app in practice mode (src/app; docs/web-app.md): the shops a practice sign-in is in, and each shop's
 /// requests as approval-core records in approval-core's own in-memory store, so a decision here is settled or refused by
@@ -119,7 +121,35 @@ const REFUSAL_STATUS: Readonly<Record<string, number>> = {
 export type PracticeOwner = {
   approvals(shop: string, state: WebApprovalsState): Promise<WebAnswer>;
   decide(input: WebDecision): Promise<WebAnswer>;
+  /// The Scheduled, Customize, Budget, Sites and Data routes (practiceControls.ts, practiceSites.ts).
+  shop(call: WebShopCall): Promise<WebAnswer>;
+  /// `POST /v1/web/account/deletion` (item 344b), checked as the API checks it: `owned` names exactly the workspaces owned, each by
+  /// its name (outer spaces and how an accent was typed aside). A yes ends the practice sign-in; nothing else is touched.
+  deleteAccount(owned: unknown): Promise<WebAnswer>;
+  /// A helper passing a request on to the owner, as `POST /v1/approvals/{requestId}/pass-on` answers it.
+  passOn(input: WebPassOn): Promise<WebAnswer>;
+  /// The owned shop's lifelong conversation with Manut (item 342; practiceCompanion.ts).
+  companion: PracticeCompanion;
 };
+
+/// The account deletion's check of `{ owned }` against the workspaces a person owns (docs/pilot-api.md, "Deleting your own account").
+export function checkOwned(shops: readonly WebShop[], owned: unknown): WebAnswer {
+  const mine = shops.filter((one) => one.role === "owner");
+  const entries = Array.isArray(owned) ? owned : null;
+  if (!entries || !entries.every((e) => typeof e === "object" && e !== null && Object.keys(e).sort().join() === "name,shop" && typeof e.shop === "string" && typeof e.name === "string")) {
+    return { status: 400, body: { error: "invalid_request" } };
+  }
+  const named = entries as { shop: string; name: string }[];
+  const same = named.length === mine.length && mine.every((one) => named.filter((e) => e.shop === one.id).length === 1);
+  if (!same) return { status: 409, body: { error: "owned_changed", owned: mine.map((one) => ({ id: one.id, name: one.name })) } };
+  const plain = (text: string) => text.trim().normalize("NFC");
+  const wrong = named.find((e) => plain(e.name) !== plain(mine.find((one) => one.id === e.shop)?.name ?? ""));
+  if (wrong) return { status: 409, body: { error: "name_mismatch", shop: wrong.shop } };
+  return {
+    status: 200,
+    body: { deleted: true, shops: mine.map((one) => ({ id: one.id, name: one.name })), left: shops.filter((one) => one.role !== "owner").map((one) => ({ id: one.id, name: one.name })) },
+  };
+}
 
 /// A practice world as it stands at a sign-in at `now()`.
 export async function practiceOwner(now: () => number): Promise<PracticeOwner> {
@@ -129,6 +159,9 @@ export async function practiceOwner(now: () => number): Promise<PracticeOwner> {
   /// Where each approved request's send stands, as the action's state after a decision.
   const actions = new Map<string, string>();
   const signedInAt = now();
+  const controls = practiceControls(PRACTICE_SHOPS, clock);
+  /// The notes a helper passed on, by `<shop>/<request>`, shown with the request as the API's listing shows `passedOn`.
+  const passed = new Map<string, { by: string; name: string; note: string; at: string }>();
 
   for (const shop of PRACTICE_SHOPS) {
     const store = new InMemoryApprovalStore({ now: clock });
@@ -166,9 +199,17 @@ export async function practiceOwner(now: () => number): Promise<PracticeOwner> {
           createdAt: record.request.createdAt } as never);
       }
       // Newest asked first, as the API lists them.
-      const sorted = listed.sort((a, b) => order(b) - order(a)).map(({ taskId, record, standing }) => ({ taskId, record, standing }));
+      const sorted = listed.sort((a, b) => order(b) - order(a)).map(({ taskId, record, standing }) => {
+        const id = (record as { request: { id: string } }).request.id;
+        const note = passed.get(`${shop}/${id}`);
+        return { taskId, record, standing, ...(note ? { passedOn: note } : {}) };
+      });
       return { status: 200, body: { state, approvals: sorted } };
     },
+
+    shop: (call) => controls(call),
+
+    deleteAccount: async (owned) => checkOwned(PRACTICE_SHOPS, owned),
 
     async decide(input) {
       const store = stores.get(input.shop);
@@ -194,6 +235,27 @@ export async function practiceOwner(now: () => number): Promise<PracticeOwner> {
       const action = actions.get(input.requestId) ?? "proposed";
       return { status: REFUSAL_STATUS[result.refused] ?? 409, body: { error: result.refused, result, action } };
     },
+
+    // As the API's pass-on route (docs/pilot-api.md, "A helper's own routes"): a helper only, a request the shop holds and
+    // the helper may not decide, and a note of 1 to 500 characters. It decides nothing: the request keeps waiting.
+    async passOn(input) {
+      const store = stores.get(input.shop);
+      const shop = PRACTICE_SHOPS.find((one) => one.id === input.shop);
+      if (!store || !shop?.you) return { status: 401, body: { error: "session_ended", shop: input.shop } };
+      if (shop.role !== "helper") return { status: 403, body: { error: "not_a_helper" } };
+      const note = input.note.trim();
+      if (note === "" || [...note].length > 500) return { status: 400, body: { error: "bad_note" } };
+      const record = await store.get(input.requestId);
+      if (!record) return { status: 404, body: { error: "not_found" } };
+      if (record.request.kind === "reply" || record.request.kind === "message") return { status: 409, body: { error: "decide_yourself" } };
+      // As the real route: a request passes on once, the first note stays, and a second pass is refused unchanged.
+      if (passed.has(`${input.shop}/${input.requestId}`)) return { status: 409, body: { error: "already_passed" } };
+      const at = new Date(clock()).toISOString();
+      passed.set(`${input.shop}/${input.requestId}`, { by: shop.you, name: "Noi", note, at });
+      return { status: 200, body: { passedOn: { requestId: input.requestId, kind: record.request.kind, by: shop.you, note, at } } };
+    },
+
+    companion: practiceCompanion(now, PRACTICE_SHOPS),
   };
 }
 

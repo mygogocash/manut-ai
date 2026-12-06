@@ -115,7 +115,7 @@ and faces, and Buddy's model, are settings an owner may never touch.
 
 - **Where the owner meets it.** The Automations page is the one page Connected's capability shows (`automations`,
   `docs/runtime-adapter.md:168`), and a template's routines are on it from the first day, paused. Pause and Resume work there
-  (`switchAutomation`, `host.ts:1215`); New and Delete answer "not yet", while Customize › Memory and routines makes and
+  (`switchAutomation`, `host.ts:1215`); before item 238c, New and Delete answered "not yet" (they are built now: see below), while Customize › Memory and routines makes and
   removes the same routines (`makeRoutine` and `removeRoutine`, `host.ts:1186` and `:1202`). The owner meets two pages that
   disagree.
 - **Making one: no new route.** `POST /v1/routines` is the one way (`docs/pilot-api.md`, "Routines"), through `makeRoutine`.
@@ -128,7 +128,7 @@ and faces, and Buddy's model, are settings an owner may never touch.
 - **Removing one.** `automations.remove` finds the row's routine as `switchAutomation` does (the row's `job` is the
   routine's id and its `bot` the routine's member, at the shop viewed) and calls `removeRoutine`: one path for both pages.
 - **Approval: `command`, for removing.** Removing deletes the routine, its runs and its clock (`docs/pilot-api.md:2621`).
-  Today it is `POST /v1/routines/remove` with exactly `{ routineId }`, behind the page's question and no approval (item 172's
+  Before 238b it was `POST /v1/routines/remove` with exactly `{ routineId }` (now refused, see below), behind the page's question and no approval (item 172's
   audit, `docs/decisions/172-thread-removal-approval.md:30`; item 175 kept it so for its own scope, "keep revocations,
   outpost/vault/Google/phone removal and routine-off immediate", `docs/decisions/175-removals-approval.md`). Before a second
   page reaches it, it takes the three server steps a conversation, a link and a fact take (row 238b), through
@@ -150,9 +150,21 @@ and faces, and Buddy's model, are settings an owner may never touch.
 - **What the owner sees.** As the team's writes do now: the routine listed or gone at once, then the read. A refusal in
   words (the routines' own: `full`, and the package's reasons for a routine that is wrong); no answer: "No reply from the
   API. Checking whether it changed." A removal's question behaves as a conversation's does: a transient failure keeps it
-  open with its reason, and a lost answer to the last step reuses the same approval, never a new yes.
+  open with its reason, and a lost answer to the last step reuses the same approval, never a new yes. If the read after that lost answer no longer lists the routine, it was removed: the
+  held yes is dropped and the press says "not found", and the page takes the row away.
 - **Practice instead.** `automations.add` and `automations.remove` answer "The demo runtime does not do this yet."
   (`mock/host.ts:1224-1227`), and its routines are made and removed in Customize, over the demo.
+- **Built (item 238b, 4 Dec 2026): the removal approval.** The API half is `apps/api/src/routines.ts` (`ownerRemoval`, the exact
+  fields of each step) and `routine-store.ts` (`removal`, one transaction per step with the live owner check), with the `routine`
+  kind in `removal-approval.ts` and the workerd tests in `apps/api/test/routine-removal.test.ts`. The desktop half is the
+  `routine.removal` and `routine.removalDecision` ops beside `routine.remove`, which now takes the settled yes, on the connected
+  runtime (`src/runtime/http/host.ts`) and in Practice (`src/runtime/mock/host.ts`), driven from Customize's Remove question by
+  the shared `RemovalIntent`. 
+- **Built (item 238c, 4 Dec 2026): the Automations page on Connected.** `automations.remove` finds the row's routine
+  (`routineOfRow`) and goes through `removeRoutine` with the `approval` its Delete question settled (`src/pages/automationRemoval.ts`,
+  `Automations.tsx`); a row that is no routine (a schedule of the shop's own) is refused in words for pause, resume and remove
+  (`rt.notRoutine`). New draws Customize's `RoutineFormView` and sends `routine.create`; `automations.add` still answers `not_yet`.
+  The "Watch a channel" form is unchanged and still sends `automations.add`. Decisions: `docs/decisions/238c-automations-connected.md`.
 
 ### 3. Attach a file (`chat.attach`)
 

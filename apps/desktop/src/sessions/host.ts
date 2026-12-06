@@ -3,6 +3,7 @@
 // (src-tauri/src/agent_chat.rs). In a plain browser (dev, e2e against the mock bridge) there is no shell,
 // so a mock host echoes terminal typing and a mock agent answers chats with the same events.
 import type { Read } from "./journalProtocol.gen";
+import type { Effect } from "./outbox.gen";
 import type { LaneFiles, FileView, FileSearch, FileSaved } from "../code/fileRead";
 import type { HistoryHost } from "./term/history";
 import { type AgentId, type AgentInfo } from "./agents";
@@ -60,6 +61,9 @@ export type ChatEvent = { event: string; [k: string]: unknown };
 /** A page of a session's journal (item 217), its type generated from the core's Rust. */
 export type JournalRead = Read;
 
+/** A piece of a turn's end work the core holds in its outbox (item 219), its type generated from the core's Rust. */
+export type OutboxEffect = Effect;
+
 /** A chat the app's process still runs from an earlier page load (`chat_list`, item 213). */
 export interface HeldChat {
   id: number;
@@ -103,6 +107,8 @@ export interface CoreAnswer {
   answer?: string | ClarifyAnswers;
   /** an agent's ask is never revised, so every surface saw revision 1 */
   seen_revision: number;
+  /** The core's stamp on the ask the surface showed, when it was shown one: a press on an ask the core has since replaced is refused. */
+  ask_gen?: number;
   /** "local:owner" for a press on this Mac, or a paired phone's device id once its passkey answer checked out */
   by: string;
 }
@@ -162,8 +168,11 @@ export interface SessionHost extends HistoryHost {
   /** Take up chat `id`, started for SESSIONS id `session`: its record comes first on `onEvent` as a replay (153h's markers, each
    *  ask its agent still waits on among it), then it goes on live there. Nothing is written to the agent. */
   chatAdopt?(id: number, session: string, onEvent: (ev: ChatEvent) => void): Promise<number>;
-  /** This page handled chat `id`'s turn ends up to the one whose `chat_seq` is `seq` (item 213). */
-  chatAck?(id: number, seq: number): Promise<void>;
+  /** Take SESSIONS row `session`'s turn-end work from the core's outbox, each effect marked taken by this page first (item 219,
+   *  `session_core/outbox.rs`). A host without it has no outbox, and the page works each turn's end as it hears it. */
+  outboxTake?(session: string): Promise<OutboxEffect[]>;
+  /** The effects `ids` have run; the outbox forgets them (item 219). */
+  outboxDone?(ids: string[]): Promise<void>;
   /** One page of SESSIONS row `session`'s journal, oldest first: the newest entries before seq `before` (all, when none), as the
    *  app's process kept them, masked (item 217, `session_core/journal.rs`). A host without it keeps no journal. */
   journalRead?(session: string, before?: number): Promise<JournalRead>;

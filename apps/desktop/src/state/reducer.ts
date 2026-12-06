@@ -67,6 +67,7 @@ import {
   withSubagent,
   endTurn,
   lateStepEnd,
+  lateUsage,
   touchChat,
   bumpUnread,
   answerSlot,
@@ -75,6 +76,7 @@ import {
 import { folderKey, isSessionChat } from "./chatRoutes";
 import { liveBeside, unsteer, consumeSteers, lastSent, markRead, ackSteer, reduceQueue, type QueueAction } from "./queue";
 import { askOpen } from "./selectors";
+import { addUsage, readUsage } from "./usage";
 
 // ---- reducer --------------------------------------------------------------------------------
 
@@ -132,7 +134,11 @@ export type Action =
        *  brief a lane starts with), not typed by them: the row is drawn as any other and its chat can walk it, but the prompt
        *  log never learns it, because the card's scope and approval would not follow its words into another chat's box. */
       posted?: boolean;
+      /** Shown before it is handed to the agent: no turn that starts meanwhile has read it (see `local.handoff`). */
+      preparing?: boolean;
     }
+  /** Row `id` is being handed to the agent now: it can be the row a turn starts with. */
+  | { type: "local.handoff"; bot: string; id: string }
   | { type: "reply.set"; bot: string; chip: ReplyChip | null }
   | QueueAction
   | { type: "send.failed"; bot: string; id: string; error: string }
@@ -158,6 +164,8 @@ export type Action =
   /** The canvas beside the place shown: a job or its draft, or null to close it (item 325). The activity log, after it, is a page that returns to where it was opened from. */
   | { type: "ui.canvas"; canvas: CanvasRef | null }
   | { type: "ui.activity" }
+  /** Manut's update feed (item 333a), returning to where it was opened from. */
+  | { type: "ui.updates" }
   /** A page of the side menu fills the main column; `find` also asks History's search box for the focus. */
   | { type: "ui.page"; page: MenuPage; find?: boolean; query?: string }
   /** A history move restores navigation fields only. It never replays the action that opened the place. */
@@ -199,6 +207,8 @@ export type Action =
   /** A page of older messages read for a conversation (Show older, item 102l-6): its rows go above everything the chat holds, the
    *  ones it already holds skipped, and `older` is the cursor of the page before them (null: these reach the first message). */
   | { type: "chat.older"; bot: string; messages: { id: string; role: "user" | "assistant"; text: string; ts: number }[]; older: string | null }
+  /** Messages the journal kept after the last one a chat shows, put at its end (only where the chat could not be taken up live). */
+  | { type: "chat.newer"; bot: string; messages: { id: string; role: "user" | "assistant"; text: string; ts: number }[] }
   /** A bot's threads as `thread.list` read them (rows the app already holds keep their live title and time). */
   | { type: "threads"; bot: string; threads: ThreadRow[] }
   /** The start or a switch of shop begins (`on`) or has ended reading the members' lists (`State.threadsLoading`). */
@@ -431,6 +441,7 @@ function reduceEvent(state: AppState, ev: BridgeEvent, now: number): AppState {
             ...(ev.subagent?.id ? { subagent: ev.subagent } : {}),
             ...(c.turn || !bot.startsWith("agent:") ? {} : { outside: true }),
             ...(ev.outdated ? { outdated: true } : {}),
+            ...(typeof ev.ask_gen === "number" ? { ask_gen: ev.ask_gen } : {}),
           },
           ev,
         );
@@ -461,6 +472,7 @@ function reduceEvent(state: AppState, ev: BridgeEvent, now: number): AppState {
           question: ev.question || qs[0]?.question || "",
           choices: ev.choices,
           ...(ev.multi_select ? { multi: true } : {}),
+          ...(typeof ev.ask_gen === "number" ? { ask_gen: ev.ask_gen } : {}),
           ...(qs.length > 1 ? { questions: qs } : {}),
           ...(ev.subagent?.id ? { subagent: ev.subagent } : {}),
           ...(c.turn || !bot.startsWith("agent:") ? {} : { outside: true }),
@@ -505,8 +517,18 @@ function reduceEvent(state: AppState, ev: BridgeEvent, now: number): AppState {
         if (ev.outcome === "done" && c.turn && c.steerAck) base = ackSteer(base, c.turn.streaming.slice(c.steerAck.from));
         // stopped before the turn read what was steered in: Hermes dropped it, so it says so and waits for Send / Delete
         if (ev.outcome === "interrupted" && c.steeredUnread?.length) base = unsteer(base, c.steeredUnread);
+        // what the turn used, when its runtime said (item 247): kept on the turn for its activity line, and added to the chat's
+        // tally for the header's cost line; a turn that reported nothing adds nothing, and is never counted as free
+        const usage = c.turn ? readUsage(ev.usage) : null;
+        // A replayed turn (a chat taken up after a reload) keeps its usage on its line but is not added to the tally: the header
+        // calls that tally "since opened", and what was used before the reload is not that.
+        if (usage) base = { ...patchTurn(base, (t) => ({ ...t, usage })), ...(ev.replay === true ? {} : { spent: addUsage(base.spent, usage) }) };
         return { ...endTurn(base, now, ev.outcome, ev.error), early: null, pendingTurn: null, steeredUnread: undefined, steerAck: null };
       });
+    case "turn.usage": {
+      const usage = readUsage(ev.usage);
+      return usage && state.chats[bot] ? touchChat(state, bot, (c) => lateUsage(c, usage, ev.replay !== true)) : state;
+    }
     case "bot.status":
       return {
         ...state,
@@ -592,8 +614,14 @@ function reduceEvent(state: AppState, ev: BridgeEvent, now: number): AppState {
           c,
           c.items.map((i) => {
             if (i.kind !== "user" || i.id !== id) return i;
-            const { wait: _old, ...rest } = i;
-            return wait ? { ...rest, wait } : rest;
+            const { wait: old, ...rest } = i;
+            if (wait) return { ...rest, wait };
+            // The agent took from its own queue a message it had said it queued: its session has it now, and this is when (item
+            // 343b, the read acknowledgement a paired phone shows as Seen). Only after its own `message.queued`, since the app's
+            // steer queue also says `message.taken` when it hands a held message over, which the agent has not read yet; that
+            // one is marked by the turn it starts.
+            // A handover is marked `handover` by the steer queue itself, so it clears the wait and nothing more (CodeRabbit, PR 537).
+            return old === "queued" && rest.readAt === undefined && !(ev as { handover?: unknown }).handover ? { ...rest, readAt: now } : rest;
           }),
         ),
       );
@@ -731,6 +759,14 @@ export function reduce(state: AppState, a: Action): AppState {
         const { older: _older, ...rest } = withItems(c, [...rows, ...c.items]);
         return a.older === null ? rest : { ...rest, older: a.older };
       });
+    case "chat.newer":
+      // the same rules as `chat.older`, at the other end: messages the journal kept after the snapshot was saved
+      if (!state.chats[a.bot]) return state;
+      return touchChat(state, a.bot, (c) => {
+        const have = new Set(c.items.map((i) => i.id));
+        const rows: MessageItem[] = a.messages.filter((m) => !have.has(m.id)).map((m) => ({ kind: m.role, id: m.id, ts: m.ts, text: m.text }));
+        return withItems(c, [...c.items, ...rows]);
+      });
     case "thread.gone": {
       const list = state.threads[a.bot];
       const key = threadKey(a.bot, a.thread);
@@ -769,6 +805,7 @@ export function reduce(state: AppState, a: Action): AppState {
             ...(a.sent !== undefined && a.sent !== a.text ? { sent: a.sent } : {}),
             ...(a.skills?.length ? { skills: a.skills } : {}),
             ...(a.posted ? { posted: true } : {}),
+            ...(a.preparing ? { preparing: true } : {}),
             ...(a.held ? { held: true } : {}),
             ...(a.held && a.steer ? { autoSteer: true } : {}),
           },
@@ -776,6 +813,10 @@ export function reduce(state: AppState, a: Action): AppState {
         const queued = a.held ? { ...next, queue: [...(c.queue ?? []), a.id] } : next;
         return a.held && a.steer ? liveBeside(queued, a.id, 1) : queued;
       });
+    case "local.handoff":
+      return state.chats[a.bot]
+        ? touchChat(state, a.bot, (c) => withItems(c, c.items.map((i) => (i.kind === "user" && i.id === a.id && i.preparing ? (({ preparing: _p, ...m }) => m)(i) : i))))
+        : state;
     case "reply.set":
       return { ...state, replyTo: { ...state.replyTo, [a.bot]: a.chip } };
     case "send.ok":
@@ -886,6 +927,8 @@ export function reduce(state: AppState, a: Action): AppState {
       // The canvas and the side panel share the room right of the chat, and only one stands there (the redesign has no
       // standing right panel): opening the canvas closes the panel, and the panel closes the canvas (below).
       return { ...state, ui: { ...state.ui, canvas: a.canvas, ...(a.canvas ? { panelOpen: false, panelMax: false } : {}) } };
+    case "ui.updates":
+      return { ...state, ui: { ...state.ui, view: "updates", back: backOf(state.ui) } };
     case "ui.activity":
       return { ...state, ui: { ...state.ui, view: "activity", back: backOf(state.ui) } };
     case "ui.navigate":

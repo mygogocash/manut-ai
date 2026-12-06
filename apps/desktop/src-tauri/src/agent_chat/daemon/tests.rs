@@ -1162,3 +1162,228 @@ fn item_268_an_acp_agent_that_cannot_reopen_its_conversation_is_never_idle() {
     let (_, replayed, _) = prove(&seed, lines(&bare, 0..=1));
     assert!(!replayed.adapter.safe_idle(), "nothing could continue its conversation");
 }
+
+/// The stand-in of the S2 and S3 test, asking once before its connection ends and once while it is down, then recording every
+/// byte that reaches its standard input.
+fn two_asks() -> String {
+    format!(
+        "{STANDIN_START}{}",
+        r#"
+printf '%s\n' '{"type":"control_request","request_id":"standin-ask-a","request":{"subtype":"can_use_tool","tool_name":"Bash","input":{"command":"git push"},"tool_use_id":"tool-a"}}'
+: > asked-a
+while ! test -f go; do sleep 0.01; done
+printf '%s\n' '{"type":"control_request","request_id":"standin-ask-b","request":{"subtype":"can_use_tool","tool_name":"Bash","input":{"command":"rm -rf build"},"tool_use_id":"tool-b"}}'
+: > asked-b
+exec cat >> received
+"#
+    )
+}
+fn until(what: &str, mut done: impl FnMut() -> bool) {
+    // a minute: CI's Mac, three cores under the whole suite, is several times slower than a person's
+    let deadline = Instant::now() + Duration::from_secs(60);
+    while !done() {
+        assert!(Instant::now() < deadline, "timed out waiting for {what}");
+        thread::sleep(Duration::from_millis(5));
+    }
+}
+fn kept_events(seen: &Seen) -> Vec<Event> {
+    events(seen).into_iter().filter(|e| s(e, "event") == "session.kept").collect()
+}
+
+/// Item 267: a lane whose connection to the helper ends is taken up again in the same run, under the id the page has, through the
+/// same attach and replay as a page that comes back. The ask that came while the connection was down reaches the row once, the
+/// one it had already shown keeps its number (the page drops it as seen), not one byte reaches the agent until the person answers,
+/// and no second agent is started.
+#[test]
+fn item_267_a_lane_whose_connection_ends_is_reattached_and_replayed_without_a_byte_of_input() {
+    let _turn = crate::term_daemon::serial();
+    let home = Scratch::new("reconnect");
+    let helper = Arc::new(crate::term_daemon::terminals::TestHelper::new());
+    let first = helper.connect();
+    let chats = ChatSessions::new();
+    // The helper is reached again only once the agent has asked while the connection was down, so that ask is the replay's.
+    let (dial, asked) = (helper.clone(), home.0.join("asked-b"));
+    let dials = Arc::new(AtomicU32::new(0));
+    let counted = dials.clone();
+    *chats.daemon.lock().unwrap() = Some(crate::term_daemon::client::Backend::redialing(first.clone(), move || {
+        counted.fetch_add(1, Ordering::SeqCst);
+        asked.exists().then(|| dial.connect())
+    }));
+    let live: Seen = Arc::new(Mutex::new(vec![]));
+    let id = spawn(&chats, &first, &home.0, "s267", &two_asks(), live.clone());
+    home.wait("ready");
+    chats.input(id, Input::send("work")).unwrap();
+    home.wait("asked-a");
+    until("the live card", || !cards(&live).is_empty());
+    let shown_a = cards(&live)[0].clone();
+    assert!(shown_a.get("replay").is_none());
+    let daemon_id = chats.remote.lock().unwrap().get(&id).unwrap().record.id.clone();
+
+    helper.cut();
+    until("the reconnecting row", || kept_events(&live).iter().any(|e| e["reconnecting"] == true));
+    assert!(!first.alive());
+    assert!(
+        chats.input(id, Input::Approve { request_id: "standin-ask-a".into(), choice: "once".into() }).is_err(),
+        "a lane being reconnected takes no input"
+    );
+    std::fs::write(home.0.join("go"), b"go").unwrap();
+    home.wait("received");
+    until("the replay to end", || events(&live).iter().filter(|e| s(e, "event") == "session.live").count() >= 2);
+    assert!(dials.load(Ordering::SeqCst) >= 1);
+
+    let kept = kept_events(&live);
+    let back = kept.last().unwrap();
+    assert_eq!((back["history_missing"].clone(), back["adopted"].clone()), (json!(false), json!(true)), "{kept:?}");
+    assert!(back.get("reconnecting").is_none());
+    // the ask shown before has the number it had, so the page drops its replay as seen; the one from while it was down is new
+    let replayed: Vec<Event> = cards(&live).into_iter().filter(|c| c["replay"] == true).collect();
+    let ids: Vec<_> = replayed.iter().map(|c| s(c, "request_id")).collect();
+    assert_eq!(ids, ["standin-ask-a", "standin-ask-b"], "one card for each open request");
+    assert_eq!(replayed[0]["daemon_event"], shown_a["daemon_event"]);
+    thread::sleep(Duration::from_millis(200));
+    assert_eq!(home.len("received"), 0, "the reconnect sent the agent a byte");
+
+    // the same lane under the same id, on the new connection, and the helper still runs exactly one agent
+    let remote = chats.remote.lock().unwrap().get(&id).cloned().unwrap();
+    assert_eq!(remote.record.id, daemon_id);
+    assert!(!Arc::ptr_eq(&remote.client, &first) && remote.client.alive());
+    let records = remote.client.list().unwrap();
+    assert_eq!(records.iter().filter(|r| matches!(r.status, SessionState::Running {})).count(), 1, "{records:?}");
+    assert_eq!(chats.count(), 1);
+
+    // and it is live: the person's answers reach the agent once each
+    let allow = Input::Approve { request_id: "standin-ask-a".into(), choice: "once".into() };
+    chats.input(id, allow.clone()).unwrap();
+    assert!(chats.input(id, allow).is_err(), "a second answer to one request");
+    chats.input(id, Input::Approve { request_id: "standin-ask-b".into(), choice: "deny".into() }).unwrap();
+    until("the answers", || {
+        String::from_utf8_lossy(&std::fs::read(home.0.join("received")).unwrap()).lines().count() >= 2
+    });
+    thread::sleep(Duration::from_millis(200));
+    let received = String::from_utf8(std::fs::read(home.0.join("received")).unwrap()).unwrap();
+    let answers: Vec<Value> = received.lines().map(|l| serde_json::from_str(l).unwrap()).collect();
+    assert_eq!(answers.len(), 2, "each answer reaches the agent once: {received}");
+    assert_eq!(answers[0]["response"]["request_id"], "standin-ask-a");
+    assert_eq!(answers[1]["response"]["request_id"], "standin-ask-b");
+
+    // a second end is reconnected as the first was
+    helper.cut();
+    until("the second replay", || events(&live).iter().filter(|e| s(e, "event") == "session.live").count() >= 3);
+    assert!(chats.remote.lock().unwrap().get(&id).unwrap().client.alive());
+    chats.close_all();
+}
+
+/// Item 267: when the helper cannot be reached again within the reconnect's time, the lane says it runs without history, as every
+/// lane did before this item, keeps refusing input, and nothing is started: its agent still runs in the helper.
+#[test]
+fn item_267_a_helper_that_cannot_be_reached_again_leaves_the_lane_without_history_and_starts_nothing() {
+    let _turn = crate::term_daemon::serial();
+    let home = Scratch::new("redial-fails");
+    let helper = crate::term_daemon::terminals::TestHelper::new();
+    let first = helper.connect();
+    let chats = ChatSessions::new();
+    *chats.redial_window.lock().unwrap() = Some(Duration::from_millis(300));
+    *chats.daemon.lock().unwrap() = Some(crate::term_daemon::client::Backend::redialing(first.clone(), || None));
+    let live: Seen = Arc::new(Mutex::new(vec![]));
+    let id = spawn(&chats, &first, &home.0, "s268", "IFS= read -r init; : > ready; exec cat >> received", live.clone());
+    home.wait("ready");
+    helper.cut();
+    until("the lane to give up", || {
+        let kept = kept_events(&live);
+        kept.iter().any(|e| e["reconnecting"] == true) && kept.last().is_some_and(|e| e.get("reconnecting").is_none() && e["history_missing"] == true)
+    });
+    assert!(chats.input(id, Input::send("hello")).unwrap_err().contains("without history"));
+    assert_eq!(chats.count(), 1, "the row keeps its lane for the person's Stop or Resume");
+    let other = helper.connect();
+    let records = other.list().unwrap();
+    assert_eq!(records.iter().filter(|r| matches!(r.status, SessionState::Running {})).count(), 1, "nothing was started beside it");
+    assert_eq!(home.len("received"), 0);
+    for r in records {
+        other.close(&r.id);
+    }
+}
+
+/// Item 267: a ChatSessions not made by `ChatSessions::new` (no handle on itself) asks for no reconnect, so a lost connection says
+/// at once that its lane runs without history, as before; the one hook a connection takes is never asked for twice.
+#[test]
+fn item_267_without_a_reconnect_the_lane_says_at_once_that_it_runs_without_history() {
+    let _turn = crate::term_daemon::serial();
+    let home = Scratch::new("no-reconnect");
+    let helper = crate::term_daemon::terminals::TestHelper::new();
+    let first = helper.connect();
+    let chats = ChatSessions::default();
+    *chats.daemon.lock().unwrap() = Some(crate::term_daemon::client::Backend::connected(first.clone()));
+    let live: Seen = Arc::new(Mutex::new(vec![]));
+    spawn(&chats, &first, &home.0, "s269", "IFS= read -r init; : > ready; exec sleep 30", live.clone());
+    home.wait("ready");
+    assert!(!first.watched());
+    helper.cut();
+    until("without history", || kept_events(&live).last().is_some_and(|e| e["history_missing"] == true));
+    assert!(kept_events(&live).iter().all(|e| e.get("reconnecting").is_none()));
+    let other = helper.connect();
+    for r in other.list().unwrap() {
+        other.close(&r.id);
+    }
+}
+
+/// A client whose connection has already ended, as one the helper hung up on before the app used it.
+fn ended_client() -> Arc<Client> {
+    let (app, helper) = std::os::unix::net::UnixStream::pair().unwrap();
+    let client = Client::from_stream(app).unwrap();
+    drop(helper);
+    until("the connection to end", || !client.alive());
+    client
+}
+fn lost_state(home: &Path) -> Arc<Mutex<State>> {
+    let seed = Seed::new("claude", home, None, None, false, "s270").unwrap().with_account(&[]);
+    Arc::new(Mutex::new(State::new(seed, true).unwrap().0))
+}
+
+/// Item 267 review: a lane the helper released to another attach (a `detach` frame) is never one to reconnect, even when the
+/// connection also ends while that is delivered; a lane that merely lost its connection is.
+#[test]
+fn item_267_a_lane_the_helper_released_is_not_reconnected_when_the_connection_ends_too() {
+    let _turn = crate::term_daemon::serial();
+    let home = Scratch::new("released");
+    let client = ended_client();
+    client.on_end_once(|| {});
+    assert!(client.watched() && !client.alive());
+    for (output, lost) in [(LaneOut::Released, false), (LaneOut::Unavailable, true)] {
+        let seen: Seen = Arc::new(Mutex::new(vec![]));
+        let state = lost_state(&home.0);
+        receive(&state, &collect(seen.clone()), &client, "x", output);
+        assert_eq!(state.lock().unwrap().lost, lost);
+        let kept = kept_events(&seen);
+        assert_eq!(kept.last().unwrap()["reconnecting"] == true, lost, "{kept:?}");
+    }
+}
+
+/// Item 267 review: a connection that ends after a lane attaches and before the lane is listed has already run its one reconnect
+/// hook against an empty list. Listing the lane asks again, so the row does not say "reconnecting" with nothing ever coming.
+#[test]
+fn item_267_a_connection_that_ended_before_its_lane_was_listed_still_reconnects_it() {
+    let _turn = crate::term_daemon::serial();
+    let home = Scratch::new("unlisted");
+    let helper = crate::term_daemon::terminals::TestHelper::new();
+    let first = helper.connect();
+    let chats = ChatSessions::new();
+    *chats.redial_window.lock().unwrap() = Some(Duration::from_millis(100));
+    *chats.daemon.lock().unwrap() = Some(crate::term_daemon::client::Backend::redialing(first.clone(), || None));
+    let live: Seen = Arc::new(Mutex::new(vec![]));
+    let id = spawn(&chats, &first, &home.0, "s271", "IFS= read -r init; : > ready; exec sleep 30", live.clone());
+    home.wait("ready");
+    let record = chats.remote.lock().unwrap().get(&id).unwrap().record.clone();
+    // the lane's connection ended, and was told so, before the lane reached the list
+    let dead = ended_client();
+    let (state, seen) = (lost_state(&home.0), Arc::new(Mutex::new(vec![])));
+    state.lock().unwrap().lost = true;
+    *chats.daemon.lock().unwrap() = Some(crate::term_daemon::client::Backend::redialing(dead.clone(), || None));
+    chats.publish(77, Remote { record, client: dead, state: state.clone(), sink: collect(seen.clone()) });
+    until("the lane to be taken up or given up", || !state.lock().unwrap().lost);
+    until("the row to say it runs without history", || kept_events(&seen).last().is_some_and(|e| e["history_missing"] == true && e.get("reconnecting").is_none()));
+    chats.close_all();
+    let other = helper.connect();
+    for r in other.list().unwrap() {
+        other.close(&r.id);
+    }
+}

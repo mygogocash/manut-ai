@@ -246,6 +246,45 @@ impl Gate {
     }
 }
 
+/// The most characters (code points) a `send_file`'s words may hold (item 343b): the API's `MAX_FILE_CHARS`, so a file sent to a
+/// Mac's chat meets the same rule as one sent to the chat with Manut.
+pub const FILE_MAX_CHARS: usize = 20_000;
+/// The longest name of one, in characters: the API's `MAX_FILE_NAME_CHARS`.
+pub const FILE_NAME_MAX_CHARS: usize = 120;
+
+/// A `send_file`'s file as the agent is handed it: checked and masked here.
+#[derive(Serialize, Debug, PartialEq, Eq)]
+pub struct SentFile {
+    pub name: String,
+    pub text: String,
+}
+
+/// What a file's name may not hold, as the API's `FROM_REFUSED`: a control character (`Cc`), a line or paragraph separator, a
+/// double quote.
+fn refused_in_name(c: char) -> bool {
+    c.is_control() || c == '\u{2028}' || c == '\u{2029}' || c == '"'
+}
+
+/// A `send_file`'s file (item 343b), checked by the shell's own limits and masked by its own masker (`mask::mask_secrets`, the
+/// package's masker step for step), or the page's word for why not: `file_too_long` past the limit, `bad_file` for a name the
+/// API would not take or words that are empty or not text. The page checked the same before it challenged; this is the check
+/// that does not rest on the page, and what it hands back is what the agent is given. Nothing of the file is logged.
+///
+/// It is not a request of its own and admits nothing: `send_file` is admitted by [`Gate::admit`] from the table, at `send`'s
+/// level and passkey, and only then is its file read here.
+pub fn check_file(name: &str, text: &str) -> Result<SentFile, &'static str> {
+    if name.trim().is_empty() || name != name.trim() || name.chars().count() > FILE_NAME_MAX_CHARS || name.chars().any(refused_in_name) {
+        return Err("bad_file");
+    }
+    if text.trim().is_empty() || text.contains('\0') || text.contains('\u{FFFD}') {
+        return Err("bad_file");
+    }
+    if text.chars().count() > FILE_MAX_CHARS {
+        return Err("file_too_long");
+    }
+    Ok(SentFile { name: crate::mask::mask_secrets(name), text: crate::mask::mask_secrets(text) })
+}
+
 static GATE: Mutex<Option<Gate>> = Mutex::new(None);
 
 /// The app's one gate.
@@ -307,6 +346,12 @@ pub fn remote_gate_end(device: String, session: String) {
 #[tauri::command]
 pub fn remote_gate_reset() {
     reset();
+}
+
+/// A `send_file`'s file, checked and masked (item 343b, [`check_file`]); otherwise `bad_file` or `file_too_long`.
+#[tauri::command]
+pub fn remote_gate_file(name: String, text: String) -> Result<SentFile, String> {
+    check_file(&name, &text).map_err(String::from)
 }
 
 #[cfg(test)]
@@ -491,6 +536,109 @@ mod tests {
         assert_eq!(g.graces.len(), GRACES_MAX);
         assert!(!g.in_grace(A, "0", t0 + Duration::from_secs(1)));
         assert!(g.in_grace(A, &(GRACES_MAX + 2).to_string(), t0 + Duration::from_secs(1)));
+    }
+
+    /// A file goes with a message exactly where a message goes (item 343b): the same rule from the compiled table, and the same
+    /// answer for every grant a record could hold, the ones the keychain refuses to write included.
+    #[test]
+    fn send_file_is_admitted_exactly_where_send_is() {
+        assert_eq!(rule_for("send_file", Form::Full), rule_for("send", Form::Full));
+        assert_eq!(rule_for("send_file", Form::Full), Some(Rule { level: Level::Work, permission: None, passkey: Passkey::Session }));
+        for level in [Level::Watch, Level::Answer, Level::Work] {
+            for terminal in [false, true] {
+                for manage in [false, true] {
+                    let g = gate_with(vec![device(A, level, terminal, manage)]);
+                    assert_eq!(g.admit(A, "send_file", Form::Full), g.admit(A, "send", Form::Full), "{level:?} {terminal} {manage}");
+                    for form in [Form::No, Form::Own] {
+                        assert_eq!(g.admit(A, "send_file", form), g.admit(A, "send", form), "a narrower form it does not have");
+                    }
+                }
+            }
+        }
+        // A phone the shell has not learned is refused it, and it is no name that stays on the machine.
+        assert_eq!(gate_with(vec![]).admit(A, "send_file", Form::Full), Err("unknown_device"));
+        let t: Table = serde_json::from_str(TABLE_TEXT).unwrap();
+        assert!(!t.stays.iter().any(|s| s == "send_file"));
+    }
+
+    /// Where `send` asks for the session's passkey, so does a file: a Work phone is told `session`, and a channel outside Work's
+    /// grace is not in it, so the page challenges; one renewed by an act is in it, as for a message. Below Work it is refused
+    /// whole, with no passkey to give.
+    #[test]
+    fn send_file_needs_the_passkey_where_send_does() {
+        let mut g = gate_with(vec![device(A, Level::Work, false, false), device(B, Level::Answer, false, false)]);
+        let t0 = Instant::now();
+        assert_eq!(g.admit(A, "send_file", Form::Full), Ok(Passkey::Session));
+        assert!(!g.in_grace(A, "1", t0), "a fresh channel asks for the passkey");
+        assert!(g.renew(A, "1", g.epoch(), t0));
+        assert!(g.in_grace(A, "1", t0 + Duration::from_secs(1)));
+        assert!(!g.in_grace(A, "1", t0 + WORK_IDLE), "and again after 15 idle minutes");
+        assert_eq!(g.admit(B, "send_file", Form::Full), Err("level"));
+    }
+
+    /// The file's limits are the API's: 20,000 characters (not bytes) and a 120-character name on one line with no double
+    /// quote; past them, or with words that are empty or not text, it is refused, never cut.
+    #[test]
+    fn check_file_refuses_a_file_past_its_limits_and_never_cuts() {
+        let ok = check_file("notes.txt", &"a".repeat(FILE_MAX_CHARS)).unwrap();
+        assert_eq!(ok.text.chars().count(), FILE_MAX_CHARS);
+        // Characters, not bytes: 20,000 Thai letters are 60,000 bytes and are taken.
+        assert!(check_file("notes.txt", &"ก".repeat(FILE_MAX_CHARS)).is_ok());
+        assert_eq!(check_file("notes.txt", &"a".repeat(FILE_MAX_CHARS + 1)), Err("file_too_long"));
+        assert_eq!(check_file("notes.txt", &"ก".repeat(FILE_MAX_CHARS + 1)), Err("file_too_long"));
+        assert!(check_file(&"n".repeat(FILE_NAME_MAX_CHARS), "words").is_ok());
+        assert_eq!(check_file(&"n".repeat(FILE_NAME_MAX_CHARS + 1), "words"), Err("bad_file"));
+        for name in ["", "   ", " notes.txt", "notes.txt ", "two\nlines", "say \"hi\"", "tab\there", "line\u{2028}sep", "bell\u{7}"] {
+            assert_eq!(check_file(name, "words"), Err("bad_file"), "{name:?}");
+        }
+        for text in ["", "  \n ", "nul\0inside", "not text \u{FFFD}"] {
+            assert_eq!(check_file("notes.txt", text), Err("bad_file"), "{text:?}");
+        }
+    }
+
+    /// The agent is handed the file masked by the shell's own masker, its name too.
+    #[test]
+    fn check_file_masks_a_key_before_the_agent_sees_it() {
+        let key = format!("ghp_{}", "x".repeat(36));
+        let got = check_file(&format!("{key}.txt"), &format!("deploy with credential={key}\nthen restart")).unwrap();
+        assert!(!got.text.contains(&key) && !got.name.contains(&key), "{got:?}");
+        assert!(got.text.contains(crate::mask::mask_mark()) && got.text.ends_with("then restart"));
+    }
+
+    /// Finding words in the chats (item 348b) is a read at Watch with no passkey: every paired level may ask it, a phone the
+    /// shell does not hold may not, and no name that stays on the machine is reachable as, or through, a search.
+    #[test]
+    fn search_is_a_watch_read_with_no_passkey_and_reaches_nothing_that_stays() {
+        assert_eq!(rule_for("search", Form::Full), Some(Rule { level: Level::Watch, permission: None, passkey: Passkey::None }));
+        // A search has no narrower or wider form: whatever form the page names, the shell reads the same rule.
+        assert_eq!(rule_for("search", Form::No), rule_for("search", Form::Full));
+        assert_eq!(rule_for("search", Form::Own), rule_for("search", Form::Full));
+        let g = gate_with(vec![
+            device(A, Level::Watch, false, false),
+            device(B, Level::Answer, false, false),
+        ]);
+        assert_eq!(g.admit(A, "search", Form::Full), Ok(Passkey::None));
+        assert_eq!(g.admit(B, "search", Form::Full), Ok(Passkey::None));
+        let work = gate_with(vec![device(A, Level::Work, true, true)]);
+        assert_eq!(work.admit(A, "search", Form::Full), Ok(Passkey::None));
+        // Below Watch there is no level: a phone not learned, or no longer kept, is refused.
+        assert_eq!(Gate::new().admit(A, "search", Form::Full), Err("unknown_device"));
+        assert_eq!(g.admit("CCCCCCCC-CCCC-4CCC-8CCC-CCCCCCCCCCCC", "search", Form::Full), Err("unknown_device"));
+        let mut gone = gate_with(vec![device(A, Level::Watch, false, false)]);
+        gone.learn_none();
+        assert_eq!(gone.admit(A, "search", Form::Full), Err("unknown_device"));
+        // A record holding a permission below Work is no grant, so it cannot search either.
+        assert!(!covers(Grant { level: Level::Watch, terminal: false, manage: true }, rule_for("search", Form::Full).unwrap()));
+        // The table never holds `search` among what stays, and nothing that stays is a search by another spelling.
+        let t = table();
+        assert!(!t.stays.iter().any(|s| s == "search"));
+        for name in &t.stays {
+            assert_eq!(g.admit(A, name, Form::Full), Err("stays_on_mac"), "{name}");
+            assert!(!name.contains("search"), "{name}");
+        }
+        for name in ["Search", "search ", "search.vault", "search_settings"] {
+            assert_eq!(g.admit(A, name, Form::Full), Err("unknown_request"), "{name}");
+        }
     }
 
     #[test]

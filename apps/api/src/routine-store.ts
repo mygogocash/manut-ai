@@ -22,6 +22,10 @@
 /// here: they are the owner's fact in what the team knows (memory-store.ts), and a question keeps only that fact's id,
 /// so the owner's Forget removes the words everywhere.
 ///
+/// Removal. An owner removes a routine only through the shared removal approval (item 238b, removal-approval.ts): each ask is a
+/// record of its own, `routine-removal:${tenant}:${approvalId}`, and the yes is consumed in the transaction that removes the
+/// routine. The operator's relay alone still removes on the id (`routineTenantRoute`).
+///
 /// Only the Worker reaches these paths, and writes also need its `x-routines` header, the same defence in depth as
 /// `x-memory` and `x-pilot`.
 
@@ -35,8 +39,9 @@ import { rememberWithin } from "./memory-store";
 import { checkFace, cleanName, MAX_FACE_BODY_BYTES } from "./team-face";
 import { OWNER_SESSION } from "./people";
 import { shopSessionWorks } from "./people-store";
-import { memberRemoval } from "./removal-approval";
+import { memberRemoval, routineRemoval } from "./removal-approval";
 import { NOT_COUNTED_IN, teamWaits } from "./shop-waits";
+import { postSync } from "./update-store";
 import type { WorkerMember } from "./workers";
 
 const MAX_BODY_BYTES = 64 * 1024;
@@ -324,9 +329,17 @@ export async function routineTenantRoute(storage: DurableObjectStorage, request:
   const body = parsed.value;
   if (!isRecord(body) || !isValidTenant(body.tenant)) return json({ error: "invalid_request" }, 400);
   const tenant = body.tenant;
+  const actor = actorOr(body.actor, SYSTEM);
+  // Removing a routine is a delete, so it takes the owner's exact, settled approval (item 238b). Only the operator's
+  // relay, whose actor the Worker sets from the admin gate and no session body can name, still removes on the id alone,
+  // as item 175 kept the console's Forget.
+  if (route === "POST /routines/removal" || route === "POST /routines/removal/decision" ||
+      (route === "POST /routines/remove" && actor?.kind !== "operator")) {
+    const answer = storage.transactionSync(() => removal(storage.kv, route, tenant, body, actor));
+    return json(answer.body, answer.status);
+  }
   const write = WRITES[route];
   if (!write) return json({ error: "not_found" }, 404);
-  const actor = actorOr(body.actor, SYSTEM);
   const answer = storage.transactionSync(() => write(storage.kv, tenant, body, actor));
   return json(answer.body, answer.status);
 }
@@ -377,6 +390,56 @@ function withOwner(kv: SyncKvStorage, tenant: string, body: Record<string, unkno
 function pruneRuns(kv: SyncKvStorage, tenant: string, routineId: string): void {
   const all = [...kv.list({ prefix: keys.runs(tenant, routineId) })].map(([key]) => key);
   for (const key of all.slice(0, Math.max(0, all.length - RUNS_KEPT))) kv.delete(key);
+}
+
+/// The routine and its runs go, with the audit entry, inside the caller's transaction. Its clock goes after, from the
+/// Worker (routine-setup.ts, the module note).
+function deleteRoutine(kv: SyncKvStorage, tenant: string, routineId: string, actor: AuditActor | undefined): Answer {
+  const state = readState(kv, tenant);
+  if (!state.routines.some((routine) => routine.id === routineId)) return refuse(404, "not_found");
+  state.routines = state.routines.filter((routine) => routine.id !== routineId);
+  kv.put(keys.state(tenant), state);
+  for (const [key] of [...kv.list({ prefix: keys.runs(tenant, routineId) })]) kv.delete(key);
+  audit(kv, tenant, actor, { action: "routine.removed", subject: { routineId }, outcome: "ok" });
+  return ok({ removed: routineId });
+}
+
+/// The owner's three removal steps, each inside one transaction (item 238b, docs/connected-writes.md, 2): open the exact
+/// ask for one routine by its id and the name the owner saw (`/routines/removal`), settle the owner's press once
+/// (`/routines/removal/decision`), then consume the matching yes in the same write that removes the routine and its runs
+/// (`/routines/remove` with `{ routineId, approval }`). The owner the Worker names is checked here against a live session
+/// of the shop, so an unlink or a transfer between the Worker's read and this write cannot carry an old owner's yes.
+function removal(kv: SyncKvStorage, route: string, tenant: string, body: Record<string, unknown>,
+  actor: AuditActor | undefined): Answer {
+  const { owner } = body;
+  if (typeof owner !== "string") return refuse(400, "invalid_request");
+  const now = Date.now();
+  if (owner !== OWNER_SESSION && (typeof body.ownerSessionHash !== "string" ||
+      !shopSessionWorks(kv, tenant, body.ownerSessionHash, now))) return refuse(403, "approval_owner_mismatch");
+  if (route === "POST /routines/removal/decision") {
+    if (typeof body.approval !== "string" || typeof body.approve !== "boolean" || !Number.isSafeInteger(body.seenRevision)) {
+      return refuse(400, "invalid_request");
+    }
+    return routineRemoval.decide(kv, tenant, owner, body.approval, body.seenRevision as number, body.approve, now);
+  }
+  const { routineId } = body;
+  if (typeof routineId !== "string" || !ROUTINE_ID.test(routineId)) return refuse(400, "invalid_request");
+  const current = readState(kv, tenant).routines.find((routine) => routine.id === routineId);
+  if (route === "POST /routines/removal") {
+    if (typeof body.name !== "string" || typeof body.shopName !== "string") return refuse(400, "invalid_request");
+    if (!current) return refuse(404, "not_found");
+    // The ask names the routine the owner saw: a name that is no longer its own means the list they read was stale.
+    if (current.name !== body.name) return refuse(409, "routine_changed");
+    return routineRemoval.open(kv, owner, { tenant, shopName: body.shopName, routineId, name: current.name }, now);
+  }
+  // `{ routineId }` alone is refused before anything is read: there is no other way for an owner to remove a routine.
+  if (typeof body.approval !== "string") return refuse(400, "invalid_request");
+  const permission = routineRemoval.permission(kv, tenant, owner, routineId, body.approval, now);
+  if (!permission.ok) return permission.answer;
+  if (!current) return refuse(404, "not_found");
+  if (permission.detail.name !== current.name) return refuse(409, "routine_changed");
+  kv.put(routineRemoval.key(tenant, body.approval), routineRemoval.consumed(permission.stored, now));
+  return deleteRoutine(kv, tenant, routineId, actor);
 }
 
 const WRITES: Readonly<Record<string, Write>> = {
@@ -443,17 +506,11 @@ const WRITES: Readonly<Record<string, Write>> = {
     return changed(kv, tenant, state, after);
   },
 
-  /// `{ routineId }`: the routine and its runs go. The audit log keeps how each run ended.
+  /// `{ routineId }`, the operator's relay only (the route above sends every other actor to `removal`): the routine and
+  /// its runs go. The audit log keeps how each run ended.
   "POST /routines/remove": (kv, tenant, body, actor) => {
     if (typeof body.routineId !== "string" || !ROUTINE_ID.test(body.routineId)) return refuse(400, "invalid_request");
-    const routineId = body.routineId;
-    const state = readState(kv, tenant);
-    if (!state.routines.some((routine) => routine.id === routineId)) return refuse(404, "not_found");
-    state.routines = state.routines.filter((routine) => routine.id !== routineId);
-    kv.put(keys.state(tenant), state);
-    for (const [key] of [...kv.list({ prefix: keys.runs(tenant, routineId) })]) kv.delete(key);
-    audit(kv, tenant, actor, { action: "routine.removed", subject: { routineId }, outcome: "ok" });
-    return ok({ removed: routineId });
+    return deleteRoutine(kv, tenant, body.routineId, actor);
   },
 
   /// `{ paused, nowMs }`: Pause everyone, or resume. Pausing a paused team changes nothing, and keeps when it began.
@@ -461,7 +518,8 @@ const WRITES: Readonly<Record<string, Write>> = {
     if (typeof body.paused !== "boolean" || !isTime(body.nowMs)) return refuse(400, "invalid_request");
     const state = readState(kv, tenant);
     if (state.team.paused === body.paused) return ok({ team: state.team });
-    state.team = { ...state.team, paused: body.paused, since: body.paused ? iso(body.nowMs) : null };
+    if (!body.paused) remindPause(kv, tenant, state.team.since, body.nowMs);
+    state.team ={ ...state.team, paused: body.paused, since: body.paused ? iso(body.nowMs) : null };
     kv.put(keys.state(tenant), state);
     audit(kv, tenant, actor, { action: body.paused ? "team.paused" : "team.resumed", subject: {}, outcome: "ok" });
     return ok({ team: state.team });
@@ -657,6 +715,14 @@ const WRITES: Readonly<Record<string, Write>> = {
     kv.put(key, ended);
     auditPutSync(kv, tenant, { actor: SYSTEM, action: "routine.ran", subject: { routineId, ...(taskId ? { taskId } : {}) },
       outcome: status, ...(reason ? { reason } : {}) }, "routine.ran");
+    // Manut's feed says how a run that did its work ended, from the routine's member, by ids and a code only: never the
+    // routine's name, which the owner typed. A skipped run says nothing there, as it changed nothing. `postSync` never
+    // throws, so the run's own record above stands whatever happens to the post.
+    if (status === "done" || status === "failed") {
+      postSync(kv, tenant, { kind: status === "done" ? "routine.done" : "routine.failed", member: run.member, at: nowMs,
+        opens: { routine: routineId }, params: { routineId, ...(taskId ? { taskId } : {}),
+          ...(status === "failed" && reason ? { reason } : {}) } });
+    }
     return ok({ run: ended });
   },
 
@@ -681,10 +747,35 @@ const WRITES: Readonly<Record<string, Write>> = {
   },
 };
 
-/// Part of the TenantObject's tenant wipe: the setup and every run.
+/// How long everyone may be paused before Manut's feed reminds the owner (docs/design/redesign/flows/team.md, Pause
+/// everyone: "A paused team for over 24h reminds you once, quietly, on the Manut page").
+export const PAUSED_REMINDER_MS = 24 * 60 * 60 * 1000;
+
+/// The long pause's reminder, posted when the feed is read (update-store.ts calls it before each read): once for each pause,
+/// keyed by when it began, so a team paused for a week is reminded once, and paused again after a resume, once more. It is
+/// dated when the 24 hours were over, not when it was read, so it sits in the feed where it happened. A pause has no event
+/// at its 24th hour to post from, and the feed is where the reminder is read, so the read is when it is looked for.
+export function pausedReminder(kv: SyncKvStorage, tenant: string, nowMs: number): void {
+  const { team } = readState(kv, tenant);
+  if (team.paused) remindPause(kv, tenant, team.since, nowMs);
+}
+
+/// The reminder for a pause that began at `sinceIso`, if it has lasted 24 hours by `nowMs`. Resume calls it too, before it
+/// forgets when the pause began, so a long pause that ends before anyone reads the feed still leaves its one reminder.
+function remindPause(kv: SyncKvStorage, tenant: string, sinceIso: string | null, nowMs: number): void {
+  if (sinceIso === null) return;
+  const since = Date.parse(sinceIso);
+  if (Number.isNaN(since) || nowMs - since < PAUSED_REMINDER_MS) return;
+  postSync(kv, tenant, { kind: "team.paused_long", member: "manut", at: since + PAUSED_REMINDER_MS, opens: { page: "team" },
+    params: { since: new Date(since).toISOString(), hours: Math.floor((nowMs - since) / 3_600_000) },
+    once: `paused:${since}` });
+}
+
+/// Part of the TenantObject's tenant wipe: the setup, every run and every removal approval.
 export async function wipeRoutineTenant(storage: DurableObjectStorage, tenant: string): Promise<void> {
   const doomed = [keys.state(tenant), ...(await storage.list({ prefix: keys.allRuns(tenant) })).keys(),
     ...(await storage.list({ prefix: keys.allFaces(tenant) })).keys(),
+    ...(await storage.list({ prefix: `routine-removal:${enc(tenant)}:` })).keys(),
     ...(await storage.list({ prefix: `member-removal:${enc(tenant)}:` })).keys()];
   for (let i = 0; i < doomed.length; i += 128) await storage.delete(doomed.slice(i, i + 128));
 }
