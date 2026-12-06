@@ -121,7 +121,7 @@ test("the sidebar search filters sessions by name and folder, and says when none
   await start(page, "/home/you/code/web-app", "Fix the login redirect");
   await start(page, "/home/you/code/api", "Add rate limits");
   await expect(rows(page)).toHaveCount(2);
-  const search = page.getByRole("searchbox", { name: "Search bots and terminals" });
+  const search = page.getByRole("searchbox", { name: "Search team members and terminals" });
   await search.fill("login");
   await expect(rows(page)).toHaveCount(1);
   await expect(rows(page).first().getByTestId("session-name")).toHaveText("Fix the login redirect");
@@ -130,7 +130,7 @@ test("the sidebar search filters sessions by name and folder, and says when none
   await expect(rows(page).first().getByTestId("session-name")).toHaveText("Add rate limits");
   await search.fill("nothing-like-this");
   await expect(rows(page)).toHaveCount(0);
-  await expect(page.getByTestId("session-none-match")).toHaveText("No session matches “nothing-like-this”");
+  await expect(page.getByTestId("session-none-match")).toHaveText("No chat matches “nothing-like-this”");
   // Esc clears it: both come back
   await search.press("Escape");
   await expect(rows(page)).toHaveCount(2);
@@ -143,7 +143,7 @@ for (const theme of ["dark", "light"] as const) {
     await start(page, "/home/you/code/web-app", "Fix the login redirect");
     await page.getByTestId("bot-search").fill("web-app");
     const empty = page.getByTestId("side-bots").locator(".bot-empty");
-    await expect(empty).toHaveText("No bot named “web-app”");
+    await expect(empty).toHaveText("No team member named “web-app”");
     await expect(rows(page)).toHaveCount(1);
     const gap = await page.evaluate(() => {
       const line = document.querySelector("[data-testid=side-bots] .bot-empty")!.getBoundingClientRect();

@@ -83,8 +83,8 @@ test("bots and sessions each take the room their rows need and share what is lef
   expect(bots!.height).toBeGreaterThan(sess!.height); // three rows need more than the empty SESSIONS
   await expect(page.getByTestId("side-sessions")).toContainText("Sessions");
   await expect(page.getByTestId("session-none")).toBeVisible();
-  // the top + is still "Add a bot"; the sessions + is its own button
-  await expect(page.getByRole("button", { name: "Add a bot" })).toBeVisible();
+  // the top + is still "Add a team member"; the sessions + is its own button
+  await expect(page.getByRole("button", { name: "Add a team member" })).toBeVisible();
   await expect(page.getByTestId("session-new")).toHaveAttribute("aria-label", "New session");
   // each list scrolls on its own
   expect(await page.locator("[data-testid=side-bots] .bot-list").evaluate((el) => getComputedStyle(el).overflowY)).toBe("auto");
