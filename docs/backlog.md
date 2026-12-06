@@ -6,7 +6,7 @@ An item's row in the plan and the design document it names are its spec; `docs/b
 an item in flight. Each item is also a GitHub issue titled `[id]`, labelled `backlog: ...` and `area: ...`, on the
 project [Manut AI backlog](https://github.com/orgs/mygogocash/projects/20), kept in step by `github-backlog.py`.
 
-In flight 29, ready to build 25, waiting on another item 16, waiting on the owner 35, later 18, parked 4.
+In flight 29, ready to build 25, waiting on another item 16, waiting on the owner 34, later 18, parked 4.
 
 ## In flight (29)
 
@@ -41,7 +41,7 @@ Started on a branch and not merged; the lead reviews each before it merges.
 | 341 | `` | Dual Cloud Shop Bridge (mobile redesign Phase 2): Swift `URLSession` `manut-api` plugin (`apps/phone/src-tauri/api/`) mirroring `api_link.rs` allowlist, zero-redirect ... | Opus |
 | 342 | `feat/companion-thread` | Lift `answerOnly.ts`, companion rollover and unified timeline (mobile redesign Phase 2, Gate G4): replace watch-and-answer cap with grant-aware composer in ... | Opus |
 | 346 | `feat/mobile-voice` | Mobile voice dictation, Voice Mode and Call UI (mobile redesign Phase 3, Gate G6, `docs/voice.md`): Swift `manut-voice` (`SFSpeechRecognizer` and `AVSpeechSynthesizer` ... | Opus |
-| 347 | `feat/haptics-scanner` | Native iOS haptics and camera QR scanner (mobile redesign Phase 3): Swift `manut-haptics` (`UIImpactFeedbackGenerator`, respecting `prefers-reduced-motion`, zero haptics ... | Sonnet |
+| 347 | `` | Native iOS haptics and camera QR scanner (mobile redesign Phase 3): Swift `manut-haptics` (`UIImpactFeedbackGenerator`, respecting `prefers-reduced-motion`, zero haptics ... | Sonnet |
 | 348 | `feat/search-api` | Full-text global search API and Mac search RPC (mobile redesign Phase 3): `GET /v1/search` and `/v1/web/search` (rate-limited, tenant and role scoped, masked via ... | Opus |
 
 ## Ready to build (25)
@@ -97,7 +97,7 @@ Everything each depends on is done, and nothing waits on the owner.
 | 349 | Cloud shop push notifications and notification prefs (mobile redesign Phase 3): extend APNs and Web Push from `RelayObject` (Macs) to `TenantObject` shop events ... | 341, 243 | Opus |
 | 350 | Mobile roadmap convergence (mobile redesign Phase 3): wire proactive Morning Brief (333) into Home Card Deck and `Manut`; load approved Thai dictionary (334) and ... | 333, 334, 243, 206, 244, 346, 347, 348, 349 | Opus |
 
-## Waiting on the owner (35)
+## Waiting on the owner (34)
 
 | Item | What | Waits for |
 | --- | --- | --- |
@@ -120,7 +120,6 @@ Everything each depends on is done, and nothing waits on the owner.
 | 260c | The Codex usage meter on Settings › Accounts (row 260's last piece, `docs/decisions/260b-agent-signin-rest.md`): read Codex's limits in the shell once their shape is ... | 184 to see the shape |
 | 263 | The ACP agents, the rest (row 101c, `docs/t3code-parity.md:47`, `docs/code-editor.md:953`): registry entries that need environment variables offered with a card for ... | 293 for the variables |
 | 265 | The second window answers everything main's card does (`docs/second-window.md:255-256`, `:352`): an agent's question (today refused with no effect), Allow for the ... | 191 to try it |
-| 266 | A TERMINALS terminal shown in the second window (`docs/second-window.md:660-664`, "a later item"): a placeholder in main instead of a terminal whose keys are refused ... | 191 to try it |
 | 267 | The terminal daemon reconnecting in the same run (`docs/terminal-daemon.md:831`): after its connection to the helper dies, the app reconnects and replays instead of ... | 153j to turn it on |
 | 268b | The approved MCP servers of a kept ACP lane (left by #389, `docs/decisions/268-kept-lanes-acp.md`): they stay out of the seed, so the lane's first `session/new` carries ... | the owner |
 | 278g | Changing a role from afar (part 14, question 10): `set_role` with Work and Manage and a passkey each time naming the new role, added to `REQUEST_TABLE` with its ... | and the owner's yes to question 10 |

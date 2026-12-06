@@ -22,6 +22,7 @@ import { MobileShell, PracticePill, type PracticeNote } from "../shell/MobileShe
 import { pinTab, popOff, pushOnto, rootOf, topOf, type PinnedTab, type Stack, type TabId } from "../shell/model";
 import { fill, moreWordsOf, shellWordsOf, type MobileStrings, type MobileWords } from "../strings/frame";
 import { AskSheet } from "./AskSheet";
+import { useAskHaptics } from "./askHaptics";
 import { ChatPage } from "./ChatPage";
 import { Drawer, placeOf, type Page } from "./Drawer";
 import { useBackOnline, useKeyboardInset, useNow, useSwipe, useWide } from "./hooks";
@@ -119,7 +120,7 @@ export function PhoneFrame({ s, words, backend, practice, practiceNote, clock = 
   const f = words.frame;
   const shellWords = shellWordsOf(f);
   const machines = useMachines(backend);
-  const { YourMac, pinnedTabs: hostPins, start, onSearch } = useMobileHost();
+  const { YourMac, haptics, pinnedTabs: hostPins, start, onSearch } = useMobileHost();
   const { prefs } = usePrefs();
   const wide = useWide();
   const keyboard = useKeyboardInset();
@@ -158,6 +159,8 @@ export function PhoneFrame({ s, words, backend, practice, practiceNote, clock = 
   const pinnedIds = new Set(pinnedTabs.map((t) => t.id).filter((id) => Object.hasOwn(PINNABLE, id)));
 
   useBackOnline(machines, () => toasts.say(f["phone.backOnline"]));
+  // The chat on screen is where an answer is pressed, on its card or on its sheet: a haptic once the Mac settles or refuses it.
+  useAskHaptics(haptics, place ? `${place.host}\n${place.chat}` : null, view?.phase === "paired" && view.open ? view.open.asks : null);
 
   // The app opens on the last chat that needs the person, else the newest, else Manut's greeting, once every Mac has said
   // what it has (or the wait has gone on long enough). A starting place the host was given (a notification's tap) opens at
@@ -233,6 +236,9 @@ export function PhoneFrame({ s, words, backend, practice, practiceNote, clock = 
    *  the same Mac, which takes over. A sheet that was up is closed as Answer later closes it: remembered, never answered. */
   const moveTo = (next: Stack<Page>) => {
     const to = topOf(next);
+    // A tick for reaching another page; pressing the page already shown (a chat opened again for its sheet) moves nothing.
+    const moved = page === null || page.kind !== to.kind || (page.kind === "chat" && to.kind === "chat" && !samePlace(page.place, to.place));
+    if (moved) haptics?.selection();
     if (page?.kind === "chat" && !(to.kind === "chat" && to.place.host === page.place.host)) {
       entries.find((e) => e.id === page.place.host)?.remote.closeChat();
     }
