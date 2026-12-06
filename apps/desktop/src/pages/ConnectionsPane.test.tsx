@@ -308,7 +308,7 @@ describe("the typed password", () => {
       remove: () => Promise.reject({ code, message }),
     });
     const gone = await connectionsDo(refusing("sign_in_not_found"), DATA, { what: "password", signIn: "signin-carrier", password: PASSWORD });
-    expect(gone.action).toEqual({ type: "failed", message: "That sign-in is no longer in the vault.", close: true });
+    expect(gone.action).toEqual({ type: "failed", message: "That sign-in is no longer saved. Add it again to use it.", close: true });
     expect(gone.data.signIns.map((s) => s.id)).toEqual(["signin-shopee"]);
     const tooLong = await connectionsDo(refusing("invalid_password"), DATA, { what: "password", signIn: "signin-carrier", password: PASSWORD });
     expect(tooLong.action).toEqual({ type: "failed", message: "A password is 1 to 1024 characters.", close: false });
@@ -349,9 +349,9 @@ describe("renaming and removing, step by step", () => {
     const outpostsSaid = props({ ui: { ...CONN_START, at: "outposts", notice: "Renamed to Counter Mac." } });
     expect(outposts(outpostsSaid)).toContain("Renamed to Counter Mac.");
     expect(vault(outpostsSaid)).not.toContain("Renamed to Counter Mac.");
-    const vaultSaid = props({ ui: { ...CONN_START, at: "vault", error: "That sign-in is no longer in the vault." } });
+    const vaultSaid = props({ ui: { ...CONN_START, at: "vault", error: "That sign-in is no longer saved. Add it again to use it." } });
     expect(vault(vaultSaid)).toContain('role="alert"');
-    expect(outposts(vaultSaid)).not.toContain("no longer in the vault");
+    expect(outposts(vaultSaid)).not.toContain("That sign-in is no longer saved");
   });
 
   it("lets nothing new be asked while a change is on its way", () => {
@@ -750,7 +750,7 @@ describe("Rename a sign-in's site", () => {
     expect(step.data.signIns.map((s) => s.site)).toEqual(["Shopee", "Carrier portal"]);
     expect(step.action).toEqual({ type: "done", notice: "Renamed to Shopee." });
     const gone = await connectionsDo({ ...noCalls, renameSignIn: () => Promise.reject({ code: "sign_in_not_found", message: "x" }) }, DATA, { what: "renameSignIn", signIn: "signin-carrier", site: "Carrier" });
-    expect(gone.action).toEqual({ type: "failed", message: "That sign-in is no longer in the vault.", close: true });
+    expect(gone.action).toEqual({ type: "failed", message: "That sign-in is no longer saved. Add it again to use it.", close: true });
     expect(gone.data.signIns.map((s) => s.id)).toEqual(["signin-shopee"]);
     const long = await connectionsDo({ ...noCalls, renameSignIn: () => Promise.reject({ code: "invalid_site", message: "x" }) }, DATA, { what: "renameSignIn", signIn: "signin-carrier", site: "Carrier" });
     expect(long.action).toEqual({ type: "failed", message: "A site's name is 1 to 80 letters.", close: false });
@@ -823,7 +823,7 @@ describe("Who uses it", () => {
     expect(step.action).toEqual({ type: "done", notice: "Saved. Nam and Kit may use Shopee Seller Centre from now on." });
     const refusing = (code: string): ConnectionsCalls => ({ ...noCalls, members: () => Promise.reject({ code, message: "runtime words" }) });
     const gone = await connectionsDo(refusing("sign_in_not_found"), DATA, { what: "members", signIn: "signin-carrier", members: ["pim"] });
-    expect(gone.action).toEqual({ type: "failed", message: "That sign-in is no longer in the vault.", close: true });
+    expect(gone.action).toEqual({ type: "failed", message: "That sign-in is no longer saved. Add it again to use it.", close: true });
     expect(gone.data.signIns.map((s) => s.id)).toEqual(["signin-shopee"]);
     const invalid = await connectionsDo(refusing("invalid_members"), DATA, { what: "members", signIn: "signin-carrier", members: ["pim"] });
     expect(invalid).toEqual({ data: DATA, action: { type: "failed", message: "Choose who may use it: one or more of Nam, Pim, Ton and Kit.", close: false } });
@@ -984,12 +984,12 @@ describe("Change, with the sign-in's account and addresses", () => {
     const refusing = (code: string, message = "runtime words"): ConnectionsCalls => ({ ...noCalls, change: () => Promise.reject({ code, message }) });
     const todo = { what: "change" as const, signIn: "signin-shopee", change };
     expect((await connectionsDo(refusing("password_required"), DATA, todo)).action).toEqual({ type: "failed",
-      message: "Type the password again: a new account or a new address needs it, so the vault never types the saved one somewhere new.", close: false });
+      message: "Type the password again. A new account or a new address needs it, so a saved password is never typed somewhere new.", close: false });
     expect((await connectionsDo(refusing("no_change"), DATA, todo)).action).toEqual({ type: "failed",
       message: "Nothing changed: that is the account and the addresses it has now.", close: false });
     expect((await connectionsDo(refusing("refused", `kept ${PASSWORD}`), DATA, todo)).action).toEqual({ type: "failed", message: "That did not work. Try again.", close: false });
     const gone = await connectionsDo(refusing("sign_in_not_found"), DATA, todo);
-    expect(gone).toEqual({ data: { ...DATA, signIns: [carrier] }, action: { type: "failed", message: "That sign-in is no longer in the vault.", close: true } });
+    expect(gone).toEqual({ data: { ...DATA, signIns: [carrier] }, action: { type: "failed", message: "That sign-in is no longer saved. Add it again to use it.", close: true } });
   });
 });
 
@@ -1035,7 +1035,7 @@ describe("Removing a sign-in", () => {
     expect(done).toEqual({ data: { ...DATA, signIns: [shopee] }, action: { type: "done", notice: "Removed Carrier portal. Your team can no longer sign in there." } });
     const refusing = (code: string): ConnectionsCalls => ({ ...noCalls, removeSignIn: () => Promise.reject({ code, message: "runtime words" }) });
     const gone = await connectionsDo(refusing("sign_in_not_found"), DATA, { what: "removeSignIn", signIn: "signin-carrier" });
-    expect(gone).toEqual({ data: { ...DATA, signIns: [shopee] }, action: { type: "failed", message: "That sign-in is no longer in the vault.", close: true } });
+    expect(gone).toEqual({ data: { ...DATA, signIns: [shopee] }, action: { type: "failed", message: "That sign-in is no longer saved. Add it again to use it.", close: true } });
     const helper = await connectionsDo(refusing("owner_only"), DATA, { what: "removeSignIn", signIn: "signin-carrier" });
     expect(helper).toEqual({ data: DATA, action: { type: "failed", message: "Only the workspace's owner sees and changes its sign-ins and outposts.", close: false } });
   });

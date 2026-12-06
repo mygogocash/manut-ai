@@ -30,10 +30,10 @@ function ctx(over: Partial<PaletteCtx> = {}, places: Places = {}): PaletteCtx {
   return {
     lang: "en",
     bots: [
-      { name: "buddy", displayName: "Buddy" },
+      { name: "buddy", displayName: "Manut" },
       { name: "nam", displayName: "Nam" },
     ],
-    buddy: { name: "buddy", displayName: "Buddy" },
+    buddy: { name: "buddy", displayName: "Manut" },
     people: false,
     places,
     openPage: spy("openPage"),
@@ -213,7 +213,7 @@ describe("an action that needs a place that is not open is not listed", () => {
   it("offers no new chat when Buddy cannot be reached", () => {
     expect(doRows(ctx({ buddy: null })).map((r) => r.id)).not.toContain("do:new-chat");
     const row = doRows(ctx()).find((r) => r.id === "do:new-chat")!;
-    expect(row.label).toBe("New thread with Buddy");
+    expect(row.label).toBe("New chat with Manut");
     row.run();
     expect(calls).toEqual(["newThread(buddy)"]);
   });
