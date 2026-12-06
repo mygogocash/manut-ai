@@ -45,7 +45,14 @@ async function connected() {
     await clock.advance(200);
     return answer;
   };
-  return { link: got.link, clock, events, ask: (message: Message) => ask(got.link, message) };
+  const reconnect = async () => {
+    const again = practice.connect(mac!);
+    await clock.advance(300);
+    const next = await again;
+    if (!next.ok) throw new Error("not reconnected");
+    return { link: next.link, ask: (message: Message) => ask(next.link, message) };
+  };
+  return { link: got.link, clock, events, reconnect, ask: (message: Message) => ask(got.link, message) };
 }
 
 const passkey = { challengeId: "x", credentialId: "x", clientDataJSON: "x", authenticatorData: "x", signature: "x" };
@@ -75,5 +82,19 @@ describe("Practice's pretend Mac and a file with a message (item 343b)", () => {
     await s.clock.advance(400);
     expect(messages().at(-1)).toMatchObject({ text: "Use these prices", seenAt: expect.any(Number) });
     expect(messages().at(-1)!.queued).toBeUndefined();
+  });
+
+  it("takes a message left Queued by a link that closed first, on the reconnected link's own clock (CodeRabbit, PR 537)", async () => {
+    const s = await connected();
+    await s.ask({ t: "open", id: 1, chat: "launch" });
+    expect((await s.ask({ t: "send", id: 2, chat: "launch", message: "Hello", passkey }))?.t).toBe("done");
+    s.link.close();
+    // The first link's wait ends after it closed, so it marks nothing.
+    await s.clock.advance(PRACTICE_TAKES_MS + 100);
+    const again = await s.reconnect();
+    const view = async () => ((await again.ask({ t: "open", id: 3, chat: "launch" }))?.view as { messages: MessageView[] }).messages.find((m) => m.text === "Hello");
+    expect((await view())?.queued).toBe(true);
+    await s.clock.advance(PRACTICE_TAKES_MS + 100);
+    expect(await view()).toMatchObject({ seenAt: expect.any(Number) });
   });
 });

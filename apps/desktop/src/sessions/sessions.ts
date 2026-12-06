@@ -137,6 +137,13 @@ const SERVERS_NOTES = new Map<string, Key>([
 
 /** `pulls`: the Tasks host a chat's own pull request is read through (item 100, code/chatPull.ts); none reads nothing. `clock`: the
  *  time helper lanes' budgets count by (item 102h). */
+/** A phone's file refused after the rewind snapshot because its grant went meanwhile: carries the reason `routeFile` answers with. */
+class RefusedSend extends Error {
+  constructor(readonly reason: string) {
+    super(reason);
+  }
+}
+
 export function createSessions(host: SessionHost, store: () => Store = getStore, accounts: () => AccountGroup[] | null = () => null, pulls: () => Pick<TaskHost, "remote" | "view"> | null = () => null, clock: SessionClock = realClock) {
   let state: SessionsState = { agents: null, home: null, scratch: null, list: [], recent: readRecent(), opens: readOpens(), models: {}, notes: {}, live: {}, unseen: {} };
   const listeners = new Set<() => void>();
@@ -1375,7 +1382,7 @@ export function createSessions(host: SessionHost, store: () => Store = getStore,
   /** The local ids of messages the app itself sends (the helpers' report, item 102j), which are not the person speaking. */
   const fromApp = new Set<string>();
   /** `by`: who decided an answer, for the core's record (item 216); a press on this Mac unless a paired phone's device id. */
-  const input = async (id: string, i: ChatInput, by: string = LOCAL_OWNER) => {
+  const input = async (id: string, i: ChatInput, by: string = LOCAL_OWNER, still?: () => string | null) => {
     if (i.kind === "send" && machineUpdateHeld()) throw new Error(tr("rm.work.notStarted"));
     const proc = procs.get(id);
     const r = rec(id);
@@ -1392,6 +1399,10 @@ export function createSessions(host: SessionHost, store: () => Store = getStore,
       // (rewind.ts); a message that joins a running turn starts none
       const key = keys.get(id);
       if (i.kind === "send" && i.id && REWINDS.includes(r.agent) && !(key && store().getState().chats[key]?.turn)) await turns.beforeSend(id, workDir(r), i.id);
+      // The snapshot above awaits the shell, and a paired phone's Work grant can be taken away meanwhile; `still` (a phone's file) is asked
+      // again here, with nothing awaited between it and the hand-over, and a refusal sends nothing (CodeRabbit, PR 537).
+      const stopped = i.kind === "send" ? still?.() : null;
+      if (stopped) throw new RefusedSend(stopped);
       let shareMessage: ReturnType<typeof share.wire> | undefined;
       let release: (() => void) | null = null;
       try {
@@ -1646,7 +1657,10 @@ export function createSessions(host: SessionHost, store: () => Store = getStore,
     // here and the hand-over below.
     const denied = may();
     if (denied) return denied;
-    if (machineUpdateHeld() || keys.get(id) !== key || procs.get(id)?.kind !== "agent" || waitsFor(id)) return "not_taken";
+    // A session switched to its agent's terminal view takes no chat message from afar, though its chat agent and key go on (fromMachine
+    // refuses a new send there), so an attachment already saving is refused the same way (CodeRabbit, PR 537).
+    const gone = () => machineUpdateHeld() || keys.get(id) !== key || procs.get(id)?.kind !== "agent" || waitsFor(id) || rec(id)?.view === "terminal";
+    if (gone()) return "not_taken";
     const t = text.trim();
     const lid = `local-s${++localSeq}`;
     if (mustHoldHere(id, key) || asksIn(store().getState(), key).length > 0) {
@@ -1664,11 +1678,11 @@ export function createSessions(host: SessionHost, store: () => Store = getStore,
     store().dispatch({ type: "local.user", bot: key, id: lid, text: t, now, files: p.shown, posted: true });
     sentFiles.keep(id, t, p.saved, now);
     try {
-      await input(id, { ...p.input, id: lid });
+      await input(id, { ...p.input, id: lid }, LOCAL_OWNER, () => may() ?? (rec(id)?.view === "terminal" ? "not_taken" : null));
       return null;
     } catch (e) {
       store().dispatch({ type: "send.failed", bot: key, id: lid, error: errText(e) });
-      return "not_taken";
+      return e instanceof RefusedSend ? e.reason : "not_taken";
     }
   };
 

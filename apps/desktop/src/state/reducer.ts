@@ -604,7 +604,8 @@ function reduceEvent(state: AppState, ev: BridgeEvent, now: number): AppState {
             // 343b, the read acknowledgement a paired phone shows as Seen). Only after its own `message.queued`, since the app's
             // steer queue also says `message.taken` when it hands a held message over, which the agent has not read yet; that
             // one is marked by the turn it starts.
-            return old === "queued" && rest.readAt === undefined ? { ...rest, readAt: now } : rest;
+            // A handover is marked `handover` by the steer queue itself, so it clears the wait and nothing more (CodeRabbit, PR 537).
+            return old === "queued" && rest.readAt === undefined && !(ev as { handover?: unknown }).handover ? { ...rest, readAt: now } : rest;
           }),
         ),
       );

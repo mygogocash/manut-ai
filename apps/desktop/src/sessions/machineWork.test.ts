@@ -172,3 +172,48 @@ it("holds a file instead of steering it in when a turn began while it was being 
   expect(await s.sessions.routeFile(id, "Read this", { name: "notes.txt", text: "words" })).toBeNull();
   expect(s.chatInput).not.toHaveBeenCalled();
 });
+
+it("keeps a text file named like a picture as a named path, never an image block (item 343b, CodeRabbit PR 537)", async () => {
+  const s = await setup();
+  const opened = await s.open();
+  if (!opened.ok) throw new Error("not queued");
+  await vi.waitFor(() => expect(s.chatStart).toHaveBeenCalledTimes(1));
+  const id = opened.id;
+  s.sinks.get(id)!({ event: "turn.start" });
+  s.sinks.get(id)!({ event: "turn.end", reason: "done" } as unknown as ChatEvent);
+  s.chatInput.mockClear();
+  expect(await s.sessions.routeFile(id, "Read this", { name: "notes.png", text: "words" })).toBeNull();
+  const sent = (s.chatInput.mock.calls[0] as unknown as [string, { text: string; images?: string[] }])[1];
+  expect(sent.images).toBeUndefined();
+  expect(sent.text).toContain("/files/notes.png");
+});
+
+it("asks the phone's grant once more after the rewind snapshot, and sends nothing if it went meanwhile (item 343b, CodeRabbit PR 537)", async () => {
+  const s = await setup();
+  const opened = await s.open();
+  if (!opened.ok) throw new Error("not queued");
+  await vi.waitFor(() => expect(s.chatStart).toHaveBeenCalledTimes(1));
+  const id = opened.id;
+  s.sinks.get(id)!({ event: "turn.start" });
+  s.sinks.get(id)!({ event: "turn.end", reason: "done" } as unknown as ChatEvent);
+  s.chatInput.mockClear();
+  // The first look (after the copy is saved) passes; the second, just before the hand-over, finds the grant gone.
+  let looks = 0;
+  expect(await s.sessions.routeFile(id, "Read this", { name: "notes.txt", text: "words" }, () => (++looks > 1 ? "level" : null))).toBe("level");
+  expect(looks).toBe(2);
+  expect(s.chatInput).not.toHaveBeenCalled();
+});
+
+it("hands nothing to the agent when the session went to its terminal view while the file was saved (item 343b, CodeRabbit PR 537)", async () => {
+  const s = await setup();
+  const opened = await s.open();
+  if (!opened.ok) throw new Error("not queued");
+  await vi.waitFor(() => expect(s.chatStart).toHaveBeenCalledTimes(1));
+  const id = opened.id;
+  s.sinks.get(id)!({ event: "turn.start" });
+  s.sinks.get(id)!({ event: "turn.end", reason: "done" } as unknown as ChatEvent);
+  s.chatInput.mockClear();
+  s.saveFile.mockImplementationOnce(async (_session, name) => { s.sessions.getState().list[0].view = "terminal"; return `/files/${name}`; });
+  expect(await s.sessions.routeFile(id, "Read this", { name: "notes.txt", text: "words" })).toBe("not_taken");
+  expect(s.chatInput).not.toHaveBeenCalled();
+});

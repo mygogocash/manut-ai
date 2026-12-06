@@ -73,7 +73,7 @@ export function createSentFiles(d: SentFilesDeps) {
         } catch (e) {
           throw new Error(tr("att.failed", { name: f.name, error: errText(e) }), { cause: e });
         }
-        (inlinePicture(f.name, f.size) ? images : named).push(path);
+        (inlinePicture(f.name, f.size, f.kind) ? images : named).push(path);
         saved.push({ name: f.name, size: f.size, kind: f.kind, path });
         shown.push({ name: f.name, size: f.size, kind: f.kind, url: preview(id, f.name, f.kind, bytes) });
       }

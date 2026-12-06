@@ -50,7 +50,7 @@ export function createSteerQueue(d: SteerQueueDeps) {
     const h = heldInputs.get(head);
     heldInputs.delete(head);
     d.store().dispatch({ type: "queue.take", bot: key, id: head, now: Date.now() });
-    d.dispatchChat(id, { event: "message.taken", id: head });
+    d.dispatchChat(id, { event: "message.taken", id: head, handover: true });
     // no text kept for it, or the send fails: no turn starts, so no turn.end would ever send the next one
     if (!h) return later(() => void sendHead(id));
     h.sent?.();

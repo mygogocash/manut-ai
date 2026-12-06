@@ -158,6 +158,23 @@ class PracticeLink implements MacLink {
     this.#chats = chats;
     this.#timers = timers;
     if (typeof window !== "undefined") window.addEventListener("offline", this.#offline);
+    // A message a link before this one left Queued (it closed before the pretend agent took it) is taken by this link's own clock, so a
+    // reconnect never leaves it waiting for good (CodeRabbit, PR 537).
+    for (const c of chats) for (const m of c.messages) if (m.queued) this.#take(c.chat, m.id);
+  }
+
+  /** The pretend agent takes message `id` of `chat` a moment on: its Queued mark goes and a Seen time is put in its place. */
+  #take(chat: string, id: string): void {
+    this.#timers.set(() => {
+      if (this.#closed) return;
+      this.#change(chat, (v) => {
+        const was = v.messages.find((x) => x.id === id);
+        if (!was?.queued) return { view: v, events: [] };
+        const { queued: _queued, ...rest } = was;
+        const m: MessageView = { ...rest, seenAt: Date.now() };
+        return { view: { ...v, messages: v.messages.map((x) => (x.id === id ? m : x)) }, events: [{ k: "message", message: m }] };
+      });
+    }, PRACTICE_TAKES_MS);
   }
 
   #end(end: SessionEnd): void {
@@ -234,16 +251,7 @@ class PracticeLink implements MacLink {
         const id = `m-${chat.messages.length}`;
         const named = file?.ok ? { files: [{ name: file.file.name }] } : {};
         this.#change(chat.chat, (v) => { const m: MessageView = { id, role: "user", text: String(message.message), ts: Math.floor(Date.now() / 1000), ...named, queued: true }; return { view: { ...v, messages: [...v.messages, m] }, events: [{ k: "message", message: m }] }; });
-        this.#timers.set(() => {
-          if (this.#closed) return;
-          this.#change(chat.chat, (v) => {
-            const was = v.messages.find((x) => x.id === id);
-            if (!was) return { view: v, events: [] };
-            const { queued: _queued, ...rest } = was;
-            const m: MessageView = { ...rest, seenAt: Date.now() };
-            return { view: { ...v, messages: v.messages.map((x) => (x.id === id ? m : x)) }, events: [{ k: "message", message: m }] };
-          });
-        }, PRACTICE_TAKES_MS);
+        this.#take(chat.chat, id);
         return { t: "done" };
       }
       case "view_open":

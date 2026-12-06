@@ -151,8 +151,10 @@ describe("a message sent while a turn runs", () => {
     let s = opened();
     s = reduce(s, { type: "local.user", bot: key, id: "local-s1", text: "held", now: 1 });
     // The steer queue says `message.taken` as it sends a held message on, before the agent has it.
-    s = at(s, 1_000, { event: "message.taken", id: "local-s1" });
+    s = at(s, 900, { event: "message.queued", id: "local-s1" });
+    s = at(s, 1_000, { event: "message.taken", id: "local-s1", handover: true });
     expect(readAt(s, "local-s1")).toBeUndefined();
+    expect(user(s, "local-s1").wait).toBeUndefined();
     s = at(s, 1_200, { event: "turn.start" });
     expect(readAt(s, "local-s1")).toBe(1_200);
   });
