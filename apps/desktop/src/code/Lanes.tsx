@@ -133,6 +133,8 @@ export interface LaneRow {
   endedAt?: number;
   /** That last turn ended with an error, though the session goes on: Manut's updates say Kit stopped, not finished. */
   endedInError?: boolean;
+  /** That last turn was stopped by the person: Manut's updates post nothing for it. */
+  endedInterrupted?: boolean;
   /** The job (Ask several agents, item 102a) whose one message started the lane; the band groups a job's lanes under one row. */
   job?: string;
   /** When the lane was started (ms): the order of a job's lanes under its row. */
@@ -245,6 +247,7 @@ export function laneRowOf(i: LaneRowInput, time: (ms: number) => string = (ms) =
     ...(notLooked && finishedAt !== undefined ? { finishedAt } : {}),
     ...(lane.endedAt !== undefined ? { endedAt: lane.endedAt } : {}),
     ...(lane.endedInError ? { endedInError: true } : {}),
+    ...(lane.endedInterrupted ? { endedInterrupted: true } : {}),
     ...(rec.job ? { job: rec.job } : {}),
     ...(rec.helperOf ? { helper: { lead: rec.helperOf.lead, n: rec.helperOf.index + 1, leadTitle: i.leadTitle ?? "" } } : {}),
     ...(rec.startedAt !== undefined ? { startedAt: rec.startedAt } : {}),

@@ -50,6 +50,9 @@ export interface LaneRecord {
   /** The last turn ended with an error. A prompt error ends the turn without ending the session, so the lane's status alone
    *  cannot tell Manut's updates that the job stopped rather than finished. Set at each turn's end, and absent after a good one. */
   endedInError?: true;
+  /** The last turn was stopped by the person before it finished. It is neither a finished job nor a failed one, so Manut's updates
+   *  post nothing for it. Set at each turn's end, and absent after any other ending. */
+  endedInterrupted?: true;
 }
 
 export const emptyLane = (): LaneRecord => ({ steps: {}, changed: false });
@@ -185,11 +188,14 @@ export function noteLane(lane: LaneRecord, ev: LaneEvent, now: number, where?: L
       // nor an earlier turn's end beside this turn's state.
       const endedAt = ev.replay === true ? undefined : now;
       // a run still in flight when its turn ended (Stop) has no end that counts, and no command is in flight after it
-      const { endedInError: _was, ...kept } = lane;
-      const ending = { endedAt, ...(ev.outcome === "error" ? { endedInError: true as const } : {}) };
+      const { endedInError: _was, endedInterrupted: _stopped, ...kept } = lane;
+      const ending = { endedAt, ...(ev.outcome === "error" ? { endedInError: true as const } : {}),
+        ...(ev.outcome === "interrupted" ? { endedInterrupted: true as const } : {}) };
       if (Object.keys(lane.steps).length === 0 && lane.shells === undefined && lane.edited === undefined) {
         // a replayed end that changes nothing keeps the same record, so a reconnect does not redraw every lane
-        return lane.endedAt === endedAt && (lane.endedInError === true) === (ev.outcome === "error") ? lane : { ...kept, ...ending };
+        const same = lane.endedAt === endedAt && (lane.endedInError === true) === (ev.outcome === "error") &&
+          (lane.endedInterrupted === true) === (ev.outcome === "interrupted");
+        return same ? lane : { ...kept, ...ending };
       }
       const { edited: _edited, shells: _shells, ...rest } = kept;
       return { ...rest, steps: {}, ...ending };
