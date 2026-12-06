@@ -4290,7 +4290,7 @@ from 1 and, after the first, `continues` naming the segment before it (which may
 segment, the highest number, cannot take the next two messages, or the next file once it holds ten, the exchange is kept in a new
 segment instead, made in the same transaction as the write: at the commit, after Buddy answered, so two messages arriving at the
 boundary make one new segment between them and neither is lost. The answer's `thread` is the segment the exchange was written to.
-Earlier segments are never written again or trimmed. The model's history crosses the boundary: a segment holding fewer than the 100
+Earlier segments are not written while a later one is live, and are never trimmed; removing the live segment (its removal approval) makes the one before it live again, and the message and file caps still apply to it. The model's history crosses the boundary: a segment holding fewer than the 100
 turns read for the model is given the rest from the segment it continues. Companion segments do not count toward the 50 threads,
 so a busy companion never blocks a new task chat; they have their own cap of 10 (10,000 messages), and past it the next message is
 refused 409 `companion_full` with `maxSegments: 10`, before the model is asked, until the owner removes a segment through the

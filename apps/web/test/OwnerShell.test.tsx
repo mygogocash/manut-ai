@@ -2,8 +2,11 @@
 // test run (src/app/shellSwitch.ts), so OwnerApp.test.tsx keeps checking `/app/` exactly as it is without the shell. Here the
 // app's views sit in the shell's places: Today and Needs you under Home, Chat under Manut, Workspaces and Your machines
 // under More, with Back from a view opened from another, and the words name a workspace, never a shop.
-import { fireEvent, render, screen, waitFor, within } from "@testing-library/react";
+import { act, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { describe, expect, it } from "vitest";
+import { PRACTICE_SHOPS } from "../src/api/practiceOwner";
+import { readNeeds } from "../src/app/needs";
+import { stubApi } from "./helpers";
 import { practiceBackend } from "../src/app/mac/practice";
 import { shellViewOf, tabOf } from "../src/app/OwnerApp";
 import { OwnerShell, tabOfView, type ShellView } from "../src/app/OwnerShell";
@@ -33,8 +36,8 @@ describe("the switch", () => {
 });
 
 describe("the shell's places", () => {
-  it("puts Today and Needs you under Home, Chat under Manut, and Workspaces and Your machines under More", () => {
-    expect((["today", "needs", "chat", "shops", "mac", "more"] as const).map((v) => tabOfView(v))).toEqual(["home", "home", "manut", "more", "more", "more"]);
+  it("puts Today under Home, Needs you under no tab, Chat under Manut, and Workspaces and Your machines under More", () => {
+    expect((["today", "needs", "chat", "shops", "mac", "more"] as const).map((v) => tabOfView(v))).toEqual(["home", null, "manut", "more", "more", "more"]);
   });
 
   it("draws the view's own content under the shell's title and tab", () => {
@@ -61,6 +64,12 @@ describe("the shell's places", () => {
     expect(screen.getByTestId("chat-face").querySelector("[data-face='manut']")).not.toBeNull();
     expect(screen.getAllByTestId("shell-blur")).toHaveLength(1);
     expect(current()).toBe("manut");
+  });
+
+  it("highlights no tab on Needs you, which is not one of the tabs, and a pinned Needs you is its own tab", () => {
+    draw("needs");
+    expect(current()).toBeUndefined();
+    expect(screen.getByTestId("shell-tabs").querySelectorAll("[aria-current]")).toHaveLength(0);
   });
 
   it("floats no title and draws no blur on a page that is not the chat", () => {
@@ -220,5 +229,37 @@ describe("the page's heading", () => {
     drawWith(<p>no heading</p>, "more");
     expect(screen.getAllByRole("heading", { level: 1 }).map((h) => h.textContent)).toEqual([s.shell.more]);
     expect(screen.getByTestId("phone-title").getAttribute("aria-hidden")).toBeNull();
+  });
+});
+
+describe("the Manut tab's conversation across tabs", () => {
+  it("keeps a message that did not go, and its Try again, when the person opens Home and comes back", async () => {
+    const pretend = practiceBackend();
+    const mac = { backend: pretend, practice: pretend };
+    let calls = 0;
+    const api = stubApi({
+      webApprovals: async () => ({ status: 200, body: { asks: [] } }),
+      webCompanion: async () => ({ status: 200, body: { current: { id: "cht-1", segment: 1 }, earlier: [] } }),
+      webChatThread: async () => ({ status: 200, body: { messages: [], next: null } }),
+      // A send that fails for want of a connection, so it offers Try again.
+      webCompanionSend: async () => {
+        calls += 1;
+        return { status: 503, body: {} };
+      },
+    });
+    const needs = await readNeeds(api, PRACTICE_SHOPS);
+    const thread = { api, shops: PRACTICE_SHOPS, needs, answered: new Map(), busy: null, live: true, onAnswer: () => undefined, onPassedOn: () => undefined };
+    const at = (view: ShellView) => <OwnerShell s={s} view={view} signedIn waiting={0} practice={null} body={<p>page</p>} mac={mac} thread={thread} />;
+    const { rerender } = render(at("chat"));
+    fireEvent.change(await screen.findByRole("textbox", { name: s.companion.messageLabel }), { target: { value: "hello" } });
+    await act(async () => {
+      fireEvent.click(screen.getByRole("button", { name: s.companion.send }));
+    });
+    await waitFor(() => expect(calls).toBe(1));
+    rerender(at("today"));
+    expect(screen.getByTestId("companion-slot").style.display).toBe("none");
+    rerender(at("chat"));
+    expect(screen.getByTestId("companion-slot").style.display).toBe("contents");
+    expect((await screen.findByTestId("companion-receipt")).textContent).toContain(s.companion.notSent);
   });
 });

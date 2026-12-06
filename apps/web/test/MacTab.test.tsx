@@ -173,6 +173,8 @@ describe("the Your Mac tab", () => {
     await waitFor(() => expect(document.querySelector('[data-ask="broadcast"]')?.textContent).toContain(m.outcomes.allowed));
 
     const question = document.querySelector('[data-ask="day"]') as HTMLElement;
+    // The card's own action is as wide as the bottom sheet's (qafix3).
+    expect((within(question).getByRole("button", { name: m.sendAnswer }) as HTMLElement).style.width).toBe("100%");
     fireEvent.click(within(question).getByRole("button", { name: m.sendAnswer }));
     expect(await within(question).findByText(m.answerFirst)).toBeTruthy();
     fireEvent.click(within(question).getByRole("button", { name: "Friday" }));

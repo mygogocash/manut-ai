@@ -309,7 +309,7 @@ export function QuestionCard({ m, ask, state, live: connected, waiting, remote }
             </p>
           )}
           <div>
-            <button type="submit" className="btn dark" style={TAP} disabled={busy} aria-busy={busy || undefined}>
+            <button type="submit" className="btn dark" style={{ ...TAP, width: "100%" }} disabled={busy} aria-busy={busy || undefined}>
               {busy ? (
                 <>
                   <Pulse />
