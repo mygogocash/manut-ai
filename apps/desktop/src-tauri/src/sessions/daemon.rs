@@ -229,13 +229,17 @@ impl Sessions {
                         records.iter().filter(|r| !matches!(r.status, SessionState::Exited { .. })).map(|r| r.id.as_str()).collect();
                     let mut map = held.lock().unwrap_or_else(|e| e.into_inner());
                     release_ended(&mut map, &before, &running);
-                    let empty = map.is_empty();
-                    drop(map);
-                    if empty {
-                        break;
+                    // The emptiness check and the clearing of the flag are one step under the map's lock: a registration
+                    // blocks on that lock, so it either lands before the check (the sweep goes on) or after the clear
+                    // (its own detach starts a new watch). Clearing after the lock was dropped left a window for neither.
+                    if finish_if_empty(&map, &sweeping) {
+                        return;
                     }
+                    drop(map);
                     std::thread::sleep(HELD_SWEEP);
                 }
+                // The helper no longer answers: nothing can be released, so the next detach may try again.
+                let _held = held.lock().unwrap_or_else(|e| e.into_inner());
                 sweeping.store(false, Ordering::SeqCst);
             }
         });
@@ -416,9 +420,29 @@ fn release_ended<V>(map: &mut HashMap<String, V>, before: &std::collections::Has
     map.retain(|id, _| !before.contains(id) || running.contains(id.as_str()));
 }
 
+/// Ends the sweep when nothing is held, clearing `sweeping` while the caller still holds the map's lock (see the sweep loop).
+fn finish_if_empty<V>(map: &HashMap<String, V>, sweeping: &std::sync::atomic::AtomicBool) -> bool {
+    if map.is_empty() {
+        sweeping.store(false, Ordering::SeqCst);
+    }
+    map.is_empty()
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn the_sweep_clears_its_flag_only_when_nothing_is_held_and_under_the_lock() {
+        let flag = std::sync::atomic::AtomicBool::new(true);
+        let mut map: HashMap<String, ()> = HashMap::new();
+        map.insert("held".into(), ());
+        assert!(!finish_if_empty(&map, &flag));
+        assert!(flag.load(Ordering::SeqCst));
+        map.clear();
+        assert!(finish_if_empty(&map, &flag));
+        assert!(!flag.load(Ordering::SeqCst));
+    }
 
     #[test]
     fn a_terminal_held_after_the_list_was_asked_for_keeps_its_file() {
