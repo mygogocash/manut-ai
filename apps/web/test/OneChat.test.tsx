@@ -104,6 +104,18 @@ describe("one chat a link opens", () => {
     expect(texts[0]).toContain("First words");
   });
 
+  it("shows the refusal when an earlier page comes back 404 because the chat is gone", async () => {
+    openAt(appPath(CHAT), stubApi({
+      webShops: async () => ({ signedIn: true, shops: [OWNED] }),
+      webApprovals: async () => ({ status: 200, body: { requests: [] } }),
+      webChatByLink: async (_shop: string, _thread: string, before?: string) => before === "m3"
+        ? { status: 404, body: { error: "not_found" } }
+        : chatAnswer("m3"),
+    }));
+    fireEvent.click(await screen.findByRole("button", { name: w.earlier }));
+    expect(await screen.findByText(w.refusedBody)).toBeTruthy();
+  });
+
   it("says offline or a failure plainly, and reads again on Try again", async () => {
     const webChatByLink = vi.fn<PilotApi["webChatByLink"]>()
       .mockRejectedValueOnce(new ApiError(0, "network"))
@@ -223,7 +235,11 @@ describe("a 401 while the session is still valid", () => {
 describe("a read still in flight when the page goes", () => {
   it("does not sign the person out over a chat opened since, when its 401 comes late", async () => {
     let late: (answer: WebAnswer) => void = () => undefined;
-    const api = stubApi({ webChatByLink: () => new Promise<WebAnswer>((done) => { late = done; }) });
+    const api = stubApi({
+      // The stale 401 reaches the sign-out branch only when the session check also says signed out.
+      webShops: async () => ({ signedIn: false, emailSignIn: true }),
+      webChatByLink: () => new Promise<WebAnswer>((done) => { late = done; }),
+    });
     const onSignedOut = vi.fn();
     const shown = renderWithApi(<OneChat api={api} chat={CHAT} s={s} onSignedOut={onSignedOut} />, api);
     shown.unmount();

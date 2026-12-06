@@ -114,7 +114,9 @@ export function OneChat({ api, chat, s, onSignedOut, copy = copyText }: Props) {
     setOlder(false);
     if (mine !== seq.current) return;
     if (page === "signedOut") return signedOut.current();
-    // A page that does not come is left out: the messages already shown stay, and the button stays to try again.
+    // A chat that is gone or no longer shared answers 404 on an earlier page too: show the same refusal as the first read.
+    if (page.name === "refused") return setState(page);
+    // A page that fails in passing is left out: the messages already shown stay, and the button stays to try again.
     if (page.name !== "chat") return;
     setState({ name: "chat", read: { ...read, messages: [...page.read.messages, ...read.messages], next: page.read.next } });
   }
