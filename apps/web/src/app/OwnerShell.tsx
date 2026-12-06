@@ -57,6 +57,7 @@ import { accountOnlyDataApi, dataApi, hasHeldDeletion, sitesApi } from "./sites"
 import { MacTab } from "./mac/MacTab";
 import type { Ask } from "./needs";
 import { createWebPrefsStore } from "./prefs";
+import { isAppChatPath } from "../open/chatLink";
 import type { PracticeBackend } from "./mac/practice";
 import { isUnknown } from "@manut/approval-core";
 import type { AppStrings } from "./strings";
@@ -108,7 +109,16 @@ export function tabOfView(view: ShellView, pinned: ReadonlySet<string> = new Set
   return view === "today" || view === "needs" ? "home" : view === "chat" ? "manut" : "more";
 }
 
-const go = (view: ShellView) => {
+/// Opens a view. From a chat's own address (`/app/chat/...`) the path has to change too: the hash alone leaves the chat path
+/// matching, so the chat would stay on screen. A pushed path is announced as `popstate` (what `usePathname` listens to) and
+/// `hashchange` (what the shell's hash reader listens to), since `pushState` fires neither.
+export const go = (view: ShellView) => {
+  if (isAppChatPath(window.location.pathname)) {
+    window.history.pushState(null, "", `/app/#${view}`);
+    window.dispatchEvent(new PopStateEvent("popstate"));
+    window.dispatchEvent(new HashChangeEvent("hashchange"));
+    return;
+  }
   window.location.hash = view;
 };
 
@@ -130,6 +140,9 @@ export interface OwnerShellProps {
   /// The Manut tab's conversation and the requests in it (item 342), for a signed-in person; null otherwise, when the
   /// Chat view shows the app's Chat view as before.
   thread?: Omit<ManutThreadProps, "s"> | null;
+  /// The address is one chat's own (`/app/chat/...`): the Chat view then draws `body`, that chat, and keeps the companion
+  /// mounted but hidden, so a message still on its way is not lost. Without it the Chat view is the companion.
+  linkedChat?: boolean;
   /// Practice mode keeps what a person pins in memory only and writes nothing; the real app keeps it on this device.
   mode?: ApiMode;
   /// A store to keep the pins in, for a test; else this app's own (src/app/prefs.ts).
@@ -216,7 +229,7 @@ export function OwnerShell(props: OwnerShellProps) {
   );
 }
 
-function Shell({ s, view, signedIn, waiting, practice, notes, body, home, mac, asks = [], account, workspaces, onAccountDeleted, thread = null, top, setTop }: OwnerShellProps & { top: "settings" | "search" | null; setTop: (top: "settings" | "search" | null) => void }) {
+function Shell({ s, view, signedIn, waiting, practice, notes, body, home, mac, asks = [], account, workspaces, onAccountDeleted, thread = null, linkedChat = false, top, setTop }: OwnerShellProps & { top: "settings" | "search" | null; setTop: (top: "settings" | "search" | null) => void }) {
   const w = s.shell;
   // The workspace Scheduled, Customize and Budget work on (item 344a): the one the person chose in Settings, else the first they own.
   // It is this page's own state and sends nothing; a workspace the person is no longer in falls back to the default.
@@ -566,8 +579,8 @@ function Shell({ s, view, signedIn, waiting, practice, notes, body, home, mac, a
           // would otherwise be lost with the thread, and its failure would land on an instance nobody sees. Sign-out and a
           // changed workspace still clear it (`thread` goes null; ManutThread is keyed by workspace). A Call request made on Home
           // waits in `callFor` and reaches the thread only once Chat shows, so the microphone never opens on a hidden view.
-          <div style={{ display: view === "chat" ? "contents" : "none" }} data-testid="companion-slot">
-            <ManutThread s={s} {...thread} visible={view === "chat"} call={{ on: calling && view === "chat", set: setCalling }} onCanSend={onCanSend} />
+          <div style={{ display: view === "chat" && !linkedChat ? "contents" : "none" }} data-testid="companion-slot">
+            <ManutThread s={s} {...thread} visible={view === "chat" && !linkedChat} call={{ on: calling && view === "chat" && !linkedChat, set: setCalling }} onCanSend={onCanSend} />
           </div>
         )}
         {homeView ??
@@ -597,7 +610,7 @@ function Shell({ s, view, signedIn, waiting, practice, notes, body, home, mac, a
                 <CustomizePage key={activeId} words={s.controls} api={customize} />
               </div>
             </div>
-          ) : view === "chat" && thread ? null : (
+          ) : view === "chat" && thread && !linkedChat ? null : (
           <div className="pf-scroll">
             {/* As the owner's other pages (OWNER_MAIN): a word with nowhere to break breaks at its card's edge. */}
             <div ref={page} className="pf-page" aria-live="polite" style={{ overflowWrap: "anywhere" }}>
