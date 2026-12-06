@@ -419,6 +419,18 @@ fn a_quoted_value_resumed_from_a_ring_ends_at_its_closing_quote() {
     assert!(shown.ends_with("\" done\r\n"), "{shown}");
 }
 
+/// A handover that falls just after a backslash in a double-quoted value cannot tell from the ring that the last cell was
+/// one, so the next quote is read as escaped and the rest of the value stays masked.
+#[test]
+fn a_handover_after_a_backslash_in_a_quoted_value_keeps_masking_past_the_quote() {
+    let t0 = Instant::now();
+    let mut m = StreamMasker::resumed("say password=\"••••".as_bytes());
+    let mut out = m.feed(b"\"rest\" after\r\n", t0);
+    out.extend(m.flush());
+    let shown = String::from_utf8(out).unwrap();
+    assert!(!shown.contains("rest"), "{shown}");
+}
+
 /// A long double-quoted value with apostrophes in it ends at the closing double quote: the first trim reads the quote that
 /// opened the value (the character before its span), not an apostrophe inside it, so the text after the value is shown and
 /// every word inside it, before and after an apostrophe, stays masked. The value starts with no apostrophe or with one, so

@@ -638,29 +638,58 @@ fn an_inline_image_is_placed_where_the_program_drew_it() {
 }
 
 /// The dashes of a key block's header split across batches are still a header's: the pre-scroll reading runs, so a header
-/// that scrolls off before the first render leaves its body masked (a made-up body, no real key).
+/// that scrolls off before the first render leaves its body masked (a made-up body, no real key). Both dash runs are cut so
+/// that no batch holds three in a row: only the two bytes kept from the batch before can tell the run is a header's, and
+/// the body is drawn, and the header scrolled off, in the batch that ends the closing run.
 #[test]
 fn a_header_whose_dashes_are_split_across_batches_still_masks_its_body_after_it_scrolls_off() {
     let size = Size { rows: 6, cols: 40 };
     let body = ["YWJjZGVmZ2hpamtsbW5vcHFyc3R1dnd4eXo=", "bW5vcHFyc3R1dnd4eXphYmNkZWZnaGlqa2xt"];
-    for cut in [1, 2, 3, 4] {
-        let start = Instant::now();
-        let mut m = ScreenMasker::new(size);
-        let mut out = m.feed(b"\x1b[?1049h", start);
-        out.extend(m.flush());
-        let header = "-----BEGIN PRIVATE KEY-----";
-        // the first batch holds fewer than three dashes of the run, then the rest follows in the next
-        out.extend(m.feed(format!("{}{}", cup(0, 0), &header[..cut]).as_bytes(), start));
-        let rest = format!("{}{}{}{}{}{}\r\nplain text", &header[cut..], cup(1, 0), body[0], cup(2, 0), body[1], cup(5, 0));
-        out.extend(m.feed(rest.as_bytes(), start));
-        out.extend(m.flush());
-        let mut p = vt100::Parser::new(NonZeroU16::new(6).unwrap(), NonZeroU16::new(40).unwrap(), 0);
-        p.process(&out);
-        let shown = p.screen().rows(0, 40).collect::<Vec<_>>().join("\n");
-        assert!(!shown.contains("BEGIN"), "cut {cut}: the header should have scrolled off: {shown}");
-        for b in body {
-            assert!(!shown.contains(&b[..8]), "cut {cut}: a body row is shown: {shown}");
-        }
+    let start = Instant::now();
+    let mut m = ScreenMasker::new(size);
+    let mut out = m.feed(b"\x1b[?1049h", start);
+    out.extend(m.flush());
+    let batches = [format!("{}--", cup(0, 0)), "--".into(), "-BEGIN PRIVATE KEY--".into(), "--".into()];
+    for batch in &batches {
+        assert!(!batch.contains("---"), "{batch:?}");
+        out.extend(m.feed(batch.as_bytes(), start));
+    }
+    let last = format!("-{}{}{}{}{}\r\nplain text", cup(1, 0), body[0], cup(2, 0), body[1], cup(5, 0));
+    out.extend(m.feed(last.as_bytes(), start));
+    out.extend(m.flush());
+    let mut p = vt100::Parser::new(NonZeroU16::new(6).unwrap(), NonZeroU16::new(40).unwrap(), 0);
+    p.process(&out);
+    let rows = p.screen().rows(0, 40).collect::<Vec<_>>();
+    let shown = rows.join("\n");
+    assert!(!shown.contains("BEGIN"), "the header should have scrolled off: {shown}");
+    for b in body {
+        assert!(!shown.contains(&b[..8]), "a body row is shown: {shown}");
+    }
+    assert!(rows[0].starts_with('\u{2022}') && rows[1].starts_with('\u{2022}'), "the body rows stay as mask cells: {shown}");
+}
+
+/// A batch that ends on a complete header, read before the body comes, leaves the next batch (with no dashes of its own)
+/// reading the screen byte by byte, so the body that scrolls the header off in it is still found, with no render between.
+#[test]
+fn a_header_alone_in_a_batch_still_masks_the_body_that_scrolls_it_off_in_the_next() {
+    let size = Size { rows: 6, cols: 40 };
+    let body = ["YWJjZGVmZ2hpamtsbW5vcHFyc3R1dnd4eXo=", "bW5vcHFyc3R1dnd4eXphYmNkZWZnaGlqa2xt"];
+    let start = Instant::now();
+    let mut m = ScreenMasker::new(size);
+    let mut out = m.feed(b"\x1b[?1049h", start);
+    out.extend(m.flush());
+    out.extend(m.feed(format!("{}-----BEGIN PRIVATE KEY-----", cup(0, 0)).as_bytes(), start));
+    // the batch is read where it ends, as a drawing that asks for the cursor would have it read
+    m.process();
+    let next = format!("{}{}{}{}{}\r\nplain text", cup(1, 0), body[0], cup(2, 0), body[1], cup(5, 0));
+    out.extend(m.feed(next.as_bytes(), start));
+    out.extend(m.flush());
+    let mut p = vt100::Parser::new(NonZeroU16::new(6).unwrap(), NonZeroU16::new(40).unwrap(), 0);
+    p.process(&out);
+    let shown = p.screen().rows(0, 40).collect::<Vec<_>>().join("\n");
+    assert!(!shown.contains("BEGIN"), "the header should have scrolled off: {shown}");
+    for b in body {
+        assert!(!shown.contains(&b[..8]), "a body row is shown: {shown}");
     }
 }
 

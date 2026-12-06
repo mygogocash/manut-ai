@@ -124,6 +124,10 @@ impl StreamMasker {
         // The cells stand where the value was and its opening quote stays before them, so the successor knows where the
         // value ends without being handed any of its text.
         m.quote = last.trim_end_matches(mark).chars().next_back().filter(|c| matches!(c, '"' | '\''));
+        // A cell may stand for a backslash the ring cannot show, so the first `"` after a handover could be an escaped one: it
+        // is read as such. A value with no trailing backslash then also masks its real closing quote and the text up to the
+        // next one on the line, which hides more, never less.
+        m.esc = m.cont && m.quote == Some('"') && last.ends_with(mark);
         m
     }
 

@@ -488,6 +488,11 @@ impl ScreenMasker {
             scan.feed(&[b], |_| {});
             self.shadow.process(&[b]);
         }
+        // The batch's last byte may have completed a header that no later byte in this batch reads the screen after. Reading
+        // it now sets `watching`, so the next batch goes in one byte at a time even when it has no dashes of its own and its
+        // body scrolls the header off before any render.
+        let texts = self.row_texts();
+        self.classify(&texts);
     }
 
     /// Whether byte `b`, given to the shadow now, may scroll the screen or change a row other than by one cell: a line
