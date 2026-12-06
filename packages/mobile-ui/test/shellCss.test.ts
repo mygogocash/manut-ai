@@ -99,7 +99,7 @@ describe("a touch target is 44 points", () => {
 
 describe("the safe areas and the keyboard", () => {
   it("keeps clear of the status bar, the Home indicator and the camera", () => {
-    for (const edge of ["top", "bottom", "left", "right"]) expect(frameCss, edge).toContain(`env(safe-area-inset-${edge}`);
+    for (const edge of ["top", "bottom", "left", "right"]) expect(usesInset(frameCss, edge), edge).toBe(true);
     expect(rule(frame, ".pf-bar").padding).toContain("env(safe-area-inset-top");
   });
 
@@ -366,19 +366,29 @@ const tokenPx = (sheet: Sheet, value: string): number | null => {
  *  minimum beats a smaller maximum. Empty when the rule sets neither height nor min-height (a lone max-height gives no size); `null`
  *  when a value is not one the check can read, so it credits nothing. */
 const heightOf = (sheet: Sheet, r: CssRule): Array<number | null> => {
+  // The control's own text size, so an `em` height is worth what it is drawn at and no more (CodeRabbit, 6 Dec 2026, on #511): a
+  // `--fs-11` button's 3.7em is 40.7px, not 44.4. The kit's steps are read at the medium text size; a size the check cannot read
+  // leaves every `em` height of the rule unreadable, and an unreadable height credits nothing.
+  const fontPx = (() => {
+    const v = decls(r, /^font-size$/).at(-1)?.value.replace(/\s*!important/, "").trim();
+    if (v === undefined) return null;
+    const step = /^var\(--fs-(\d+(?:-\d)?)\)$/.exec(v)?.[1];
+    return step ? Number(step.replace("-", ".")) : px(v);
+  })();
   const read = (prop: string) => {
     const d = decls(r, new RegExp(`^${prop}$`)).at(-1);
     if (!d) return undefined;
     const v = d.value.replace(/\s*!important/, "").trim();
     if (TOUCH_TOKEN.test(v)) return tokenPx(sheet, v);
-    // A height in em (a textarea's cap of a few lines) is read at the smallest text the app draws, 12px to the em, so it is never
-    // credited with more than it has; a number the check cannot read at all still credits nothing.
     const em = /^(\d+(?:\.\d+)?)em$/.exec(v);
-    return em ? Number(em[1]) * 12 : px(v);
+    if (em) return fontPx === null ? null : Number(em[1]) * fontPx;
+    return px(v);
   };
   const [h, min, max] = [read("height"), read("min-height"), read("max-height")];
   if (h === undefined && min === undefined) return [];
-  if (h === null || min === null || max === null) return [null];
+  if (h === null || min === null) return [null];
+  // A cap the check cannot read still never goes below the minimum, which beats it: the minimum is all that is credited then.
+  if (max === null) return min === undefined ? [null] : [min];
   const raised = Math.max(h ?? 0, min ?? 0);
   return [max === undefined ? raised : Math.min(raised, Math.max(max, min ?? 0))];
 };
@@ -404,29 +414,62 @@ const touchTargets: Check = (sheet) => {
     const need = sel.includes(".pf-sheet") || COMPOSER_CLASSES.some((c) => sel.includes(c)) ? 48 : 44;
     const own = heightOf(sheet, r);
     if (own.length > 0) return own.every((h) => h !== null && h >= need) ? [] : [`${sheet.file}: rule 5 (touch targets), ${sel} sets a height under ${need}px`];
-    const covered = touch.some((o) => covers(o, t) && heightOf(sheet, o.r).some((h) => h !== null && h >= need));
+    // The donor's height and this rule's own declarations apply together when the target is pressed or focused, so they are read as one
+    // rule: a `:active { max-height: 20px }` caps the base's 44px, and a sufficient min-height still beats a smaller maximum
+    // (CodeRabbit, 6 Dec 2026, on #501).
+    const covered = touch.some((o) => {
+      if (!covers(o, t) || !heightOf(sheet, o.r).some((h) => h !== null && h >= need)) return false;
+      const together = heightOf(sheet, { ...o.r, decls: [...o.r.decls, ...r.decls] });
+      return together.length > 0 && together.every((h) => h !== null && h >= need);
+    });
     return covered ? [] : [`${sheet.file}: rule 5 (touch targets), ${sel} sets no height or min-height of at least ${need}px`];
   });
 };
 
 /** Rule 6: the four safe areas are each used, across the package's sheets (a leaf stylesheet is not where the frame meets an edge). */
 const EDGES = ["top", "right", "bottom", "left"] as const;
+/** Whether a stylesheet reads one safe-area inset: the whole first argument of `env()` is the name, so `safe-area-inset-right-extra`
+ *  (which CSS does not know, and so falls back to its 0px) is not the right edge (CodeRabbit, 6 Dec 2026, on #501). */
+const usesInset = (css: string, edge: string) => new RegExp(`env\\(\\s*safe-area-inset-${edge}\\s*[,)]`).test(css);
 const safeAreas = (all: Sheet[]): string[] =>
-  EDGES.filter((edge) => !all.some((s) => s.css.includes(`env(safe-area-inset-${edge}`))).map((edge) => `rule 6 (safe areas), no stylesheet uses env(safe-area-inset-${edge}) where the frame meets that edge`);
+  EDGES.filter((edge) => !all.some((s) => usesInset(s.css, edge))).map((edge) => `rule 6 (safe areas), no stylesheet uses env(safe-area-inset-${edge}) where the frame meets that edge`);
+
+/** The values of a shorthand, split on whitespace outside parentheses, so `calc(8px + var(--pf-kb))` stays one value. */
+const splitValues = (value: string): string[] => {
+  const out: string[] = [];
+  let depth = 0;
+  let start = 0;
+  for (let i = 0; i <= value.length; i++) {
+    const c = value[i];
+    if (c === "(") depth++;
+    else if (c === ")") depth--;
+    else if ((i === value.length || (depth === 0 && /\s/.test(c!)))) {
+      if (i > start) out.push(value.slice(start, i));
+      start = i + 1;
+    }
+  }
+  return out;
+};
 
 /** The top and bottom an `inset` shorthand sets: one value is all four edges, two are block then inline, three and four have the bottom third. */
 const insetEnds = (value: string) => {
-  const v = value.trim().split(/\s+/);
+  const v = splitValues(value);
   return { top: v[0]!, bottom: v[2] ?? v[0]! };
 };
 
 /** Rule 7: what is pinned to the bottom edge alone reads --pf-kb. A box that also sets a top, or an `inset` that spans the page, holds
  *  no input (the drawer, the scrims). The declarations of one selector are read together, wherever they are in the sheet, since
- *  `position` and `bottom` are often written apart. */
+ *  `position` and `bottom` are often written apart. They are read together only where their conditions apply together: a `top` that
+ *  only a wide-screen media query sets does not exempt the box at phone width, where the keyboard is (CodeRabbit, 6 Dec 2026, on
+ *  #501). Each rule's conditions are checked with the rules for the same selector whose conditions it is also under. */
 const readsKeyboard: Check = (sheet) => {
-  const bySelector = new Map<string, CssDecl[]>();
-  for (const r of sheet.rules) bySelector.set(r.selector, [...(bySelector.get(r.selector) ?? []), ...r.decls]);
-  return [...bySelector].flatMap(([selector, all]) => {
+  const groups = new Map<string, CssDecl[]>();
+  for (const r of sheet.rules) {
+    const together = sheet.rules.filter((o) => o.selector === r.selector && o.at.every((a) => r.at.includes(a)));
+    groups.set(`${r.at.join(" ")}\u0000${r.selector}`, together.flatMap((o) => o.decls));
+  }
+  const found = [...groups].flatMap(([key, all]) => {
+    const selector = key.slice(key.indexOf("\u0000") + 1);
     if (!all.some((d) => d.prop === "position" && /^(fixed|absolute|sticky)$/.test(d.value))) return [];
     let top: string | undefined;
     let bottom: { prop: string; value: string } | undefined;
@@ -443,6 +486,7 @@ const readsKeyboard: Check = (sheet) => {
     if (!bottom || bottom.value === "auto" || bottom.value.includes("--pf-kb")) return [];
     return [`${sheet.file}: rule 7 (the keyboard), ${selector} { ${bottom.prop}: ${bottom.value} } sits on the bottom edge and does not read --pf-kb`];
   });
+  return [...new Set(found)];
 };
 
 /** Rule 8: the type scale, and Thai's tall marks. */
@@ -492,10 +536,21 @@ const fallbacks =
       // A twin helps only where the glass rule applies: a fallback behind a condition the glass rule is not behind leaves it uncovered.
       const base = r.at.join(" ");
       const twin = reducedT.filter((t) => t.selector === r.selector && conditionsOf(t).every((c) => base.includes(c)));
-      const ground = twin.some((t) => decls(t, /^background(-color)?$/).some((d) => OPAQUE(d.value)));
+      // With reduced transparency on, the glass rule, the twin and any other plain rule of the selector match together, and the cascade
+      // picks: an important declaration, else the last (selectors are equal). A twin written before the glass rule, or a later
+      // `background: transparent` in it, loses, so what counts is the winner, not that an opaque value exists (CodeRabbit, 6 Dec
+      // 2026, on #501). `background` and `background-color` are one property here: the shorthand resets the longhand.
+      const applying = sheet.rules.filter((o) => o.selector === r.selector && (twin.includes(o) || (!reducedT.includes(o) && o.at.every((a) => r.at.includes(a)))));
+      const winner = (props: RegExp) => {
+        const all = applying.flatMap((o) => decls(o, props));
+        const important = all.filter((d) => /!important/.test(d.value));
+        return (important.length > 0 ? important : all).at(-1)?.value.replace(/\s*!important/, "").trim();
+      };
+      const ground = twin.length > 0 && OPAQUE(winner(/^background(-color)?$/) ?? "");
       if (!ground) out.push(`${sheet.file}: rule 9 (fallbacks), ${r.selector} uses glass and has no @media (prefers-reduced-transparency: reduce) rule giving it an opaque background`);
-      const blurs = r.decls.some((d) => d.prop.endsWith("backdrop-filter"));
-      if (blurs && !twin.some((t) => decls(t, /backdrop-filter$/).some((d) => d.value === "none"))) out.push(`${sheet.file}: rule 9 (fallbacks), ${r.selector} blurs and its reduced-transparency rule does not set backdrop-filter: none`);
+      for (const prop of new Set(r.decls.filter((d) => d.prop.endsWith("backdrop-filter")).map((d) => d.prop))) {
+        if (twin.length === 0 || winner(new RegExp(`^${prop}$`)) !== "none") out.push(`${sheet.file}: rule 9 (fallbacks), ${r.selector} blurs and its reduced-transparency rule does not set ${prop}: none`);
+      }
     }
     // An important move on a class beats the kit's important universal reset (more specific, same importance), so even with the kit's
     // block a sheet may not force one: only an important stop is allowed.
@@ -603,11 +658,25 @@ describe("every stylesheet under src/, as item 336's will be", () => {
     expect(touchTargets(sheetOf("button { height: 44px; min-height: 30px }"))).toEqual([]);
     expect(touchTargets(sheetOf(".footer button { min-height: 44px } .footer button:active { padding: 0 }"))).toEqual([]);
     expect(touchTargets(sheetOf("button { min-height: 44px } .footer button:active { padding: 0 }"))).toEqual([]);
+    // a pressed state's cap shrinks the base's height; a sufficient min-height still beats it (CodeRabbit on #501)
+    expect(touchTargets(sheetOf("button { height: 44px; padding: 0; border: 0 } button:active { max-height: 20px }"))).toHaveLength(1);
+    expect(touchTargets(sheetOf("button { min-height: 44px; padding: 0 } button:active { max-height: 20px }"))).toEqual([]);
+    // an em height is worth the control's own text size: --fs-11 at 3.7em is 40.7px, and a size nobody can read credits nothing (#511)
+    expect(touchTargets(sheetOf("button { font-size: var(--fs-11); min-height: 3.7em; padding: 0; border: 0 }"))).toHaveLength(1);
+    expect(touchTargets(sheetOf("button { font-size: var(--fs-14); min-height: 3.2em }"))).toEqual([]);
+    expect(touchTargets(sheetOf("button { min-height: 3.7em }"))).toHaveLength(1);
+    expect(touchTargets(sheetOf("button { font-size: var(--fs-11); height: 48px; max-height: 3.7em }"))).toHaveLength(1);
+    // the existing cap: a px minimum beats a cap in em whose text size is not known
+    expect(touchTargets(sheetOf(".pc-input { min-height: 48px; max-height: 9.5em }"))).toEqual([]);
   });
 
   it("rule 6: env(safe-area-inset-top, right, bottom and left) are each used where the frame meets that edge", () => {
     expect(safeAreas(sheets)).toEqual([]);
     expect(safeAreas([sheetOf(".a { padding-top: env(safe-area-inset-top, 0px) }")])).toHaveLength(3);
+    // the whole name counts: an unknown inset that begins with a known one is not that edge (CodeRabbit on #501)
+    expect(usesInset(".a { padding-right: env(safe-area-inset-right-extra, 0px) }", "right")).toBe(false);
+    expect(usesInset(".a { padding-right: env(safe-area-inset-right, 0px) }", "right")).toBe(true);
+    expect(usesInset(".a { padding-right: env( safe-area-inset-right ) }", "right")).toBe(true);
   });
 
   it("rule 7: what sits on the bottom edge reads --pf-kb", () => {
@@ -618,6 +687,13 @@ describe("every stylesheet under src/, as item 336's will be", () => {
     // an inset that leaves the top unset sits on the bottom; one that spans the page does not
     expect(readsKeyboard(sheetOf(".e { position: fixed; inset: auto 0 0 }"))).toHaveLength(1);
     expect(readsKeyboard(sheetOf(".f { position: fixed; inset: 0 } .g { position: fixed; inset: 0 0 var(--pf-kb, 0px) }"))).toEqual([]);
+    // a function stays one value, so the keyboard inside calc() is seen; the same inset without it is still refused (#501)
+    expect(readsKeyboard(sheetOf(".h { position: fixed; inset: auto 0 calc(8px + var(--pf-kb)) }"))).toEqual([]);
+    expect(readsKeyboard(sheetOf(".h { position: fixed; inset: auto 0 0 }"))).toHaveLength(1);
+    // a top set only at a wider screen does not exempt the box at phone width; one set everywhere does (#501)
+    expect(readsKeyboard(sheetOf(".composer { position: fixed; bottom: 0 } @media (min-width: 900px) { .composer { top: 0 } }"))).toHaveLength(1);
+    expect(readsKeyboard(sheetOf(".drawer { position: fixed; top: 0; bottom: 0 } @media (min-width: 900px) { .drawer { width: 300px } }"))).toEqual([]);
+    expect(readsKeyboard(sheetOf(".bar { position: fixed; bottom: 0 } @media (min-width: 900px) { .bar { bottom: var(--pf-kb, 0px) } }"))).toHaveLength(1);
   });
 
   it("rule 8: no literal font size from 9px to 17px, and every line-height is at least 1.45", () => {
@@ -637,6 +713,14 @@ describe("every stylesheet under src/, as item 336's will be", () => {
     expect(fallbacks(true)(sheetOf(`${glass} @media (prefers-reduced-transparency: reduce) { .bar { background: var(--glass-bg); backdrop-filter: none } }`))).toHaveLength(1);
     // no background is not an opaque one, and neither is a colour function
     expect(fallbacks(true)(sheetOf(`${glass} @media (prefers-reduced-transparency: reduce) { .bar { background: none; backdrop-filter: none } }`))).toHaveLength(1);
+    // the fallback has to win the cascade, not only exist (CodeRabbit on #501): before the glass rule it loses, and a later background
+    // of its own, or a transparent one after the opaque, wins; the same fallback after the glass rule, or an opaque-only one, is fine
+    const reduced = (body: string) => `@media (prefers-reduced-transparency: reduce) { .bar { ${body} } }`;
+    expect(fallbacks(true)(sheetOf(`${reduced("background: var(--aui-overlay); backdrop-filter: none")} ${glass}`))).toHaveLength(2);
+    expect(fallbacks(true)(sheetOf(`${glass} ${reduced("background: var(--aui-overlay); background: transparent; backdrop-filter: none")}`))).toHaveLength(1);
+    expect(fallbacks(true)(sheetOf(`${glass} ${reduced("background-color: transparent; background: var(--aui-overlay); backdrop-filter: none")}`))).toEqual([]);
+    expect(fallbacks(true)(sheetOf(`${glass} ${reduced("background: var(--aui-overlay); background-color: transparent; backdrop-filter: none")}`))).toHaveLength(1);
+    expect(fallbacks(true)(sheetOf(`${reduced("background: var(--aui-overlay) !important; backdrop-filter: none !important")} ${glass}`))).toEqual([]);
     // the fallback has to apply wherever the glass does
     const narrow = "@media (prefers-reduced-transparency: reduce) and (min-width: 900px) { .bar { background: var(--aui-overlay); backdrop-filter: none } }";
     expect(fallbacks(true)(sheetOf(`${glass} ${narrow}`))).toHaveLength(2);

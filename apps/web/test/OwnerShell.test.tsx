@@ -475,6 +475,38 @@ describe("the drawer's focus", () => {
     fireEvent.click(screen.getByTestId("shell-drawer-close"));
     expect(document.activeElement).toBe(menu);
   });
+
+  it("goes back to the menu button when the row of the page already on screen is chosen, with no view change to take it (CodeRabbit on #505)", () => {
+    draw("today");
+    const menu = screen.getByTestId("phone-menu");
+    fireEvent.click(menu);
+    const row = screen.getByTestId("shell-row-today");
+    row.focus();
+    fireEvent.click(row);
+    expect(screen.getByTestId("shell-drawer").hasAttribute("inert")).toBe(true);
+    expect(document.activeElement).toBe(menu);
+  });
+
+  it("gives the new view's title the focus once the drawer has closed, when the view changes under an open drawer (CodeRabbit on #505)", () => {
+    const pretend = practiceBackend();
+    const mac = { backend: pretend, practice: pretend };
+    const at = (view: ShellView) => <OwnerShell s={s} view={view} signedIn waiting={0} practice={null} body={<p>page</p>} mac={mac} />;
+    const { rerender } = render(at("today"));
+    fireEvent.click(screen.getByTestId("phone-menu"));
+    // jsdom does not keep focus out of an inert page, so what the test reads is the drawer at the moment the title is focused
+    const title = screen.getByTestId("phone-title");
+    const seen: boolean[] = [];
+    const real = title.focus.bind(title);
+    title.focus = () => {
+      seen.push(screen.getByTestId("shell-drawer").hasAttribute("inert"));
+      real();
+    };
+    // browser Back: the view changes while the drawer is open and the page is inert
+    rerender(at("more"));
+    expect(screen.getByTestId("shell-drawer").hasAttribute("inert")).toBe(true);
+    expect(seen).toEqual([true]);
+    expect(document.activeElement).toBe(title);
+  });
 });
 
 describe("the page's heading", () => {
