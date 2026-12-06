@@ -1,6 +1,7 @@
 import { describe, expect, it } from "vitest";
 import { confirm, emptyState, propose, remember, type MemoryState } from "@manut/shop-memory";
 import {
+  attachedLine,
   BUDDY_CHAT_LIMIT_TOKENS,
   BUDDY_PROMPT_CHARS,
   buddyPrompt,
@@ -630,6 +631,25 @@ describe("Manut's chat on the API", () => {
         history: [{ from: "owner", text: "ค".repeat(8_000) }, { from: "buddy", text: "ok" }] }));
       expect(tight.dropped.turns).toBe(1);
       expect(tight.request.messages).toHaveLength(1);
+    });
+
+    // Item 238j3: a picture or a PDF goes once, with its own message; a later turn names it in a line and sends no byte.
+    it("names an earlier picture or PDF in a line after the turn's words, masked and on one line", () => {
+      const key = "sk-abcdefghijklmnop";
+      const { request } = chatBuilt(chat({ history: [
+        { from: "owner", text: "This receipt", attached: { kind: "image", name: `receipt ${key}.jpg` } },
+        { from: "buddy", text: "It says 120 baht." },
+        { from: "owner", text: "And the quote", sentOnFrom: "Price list", attached: { kind: "pdf", name: 'quote "v2"\nfinal.pdf' } },
+        { from: "buddy", text: "Three items." },
+      ] }));
+      expect(request.messages[0]).toEqual({ role: "user", content:
+        `This receipt\n\n${attachedLine({ kind: "image", name: "receipt ••••.jpg" }, (text) => text)}` });
+      expect(request.messages[0]!.content).toContain('[Manut AI: the owner attached a picture, "receipt ••••.jpg", to this message.');
+      const second = request.messages[2]!.content;
+      expect(second.indexOf("[Manut AI: the words above")).toBeLessThan(second.indexOf("the owner attached a PDF"));
+      expect(second).toContain(`the owner attached a PDF, "quote 'v2' final.pdf", to this message.`);
+      expect(second.split("\n").filter((line) => line.startsWith("[Manut AI: the owner attached"))).toHaveLength(1);
+      expect(JSON.stringify(request)).not.toContain(key);
     });
 
     it("refuses a file that is not a name and words with something in them", () => {

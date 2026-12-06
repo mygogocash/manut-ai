@@ -59,7 +59,8 @@
 /// Only the Worker reaches these paths, and writes also need its `x-chat` header, the same defence in depth as
 /// `x-memory` and `x-model`.
 
-import { priceOf } from "./model-price";
+import { MAX_CHAT_FILE_BYTES } from "./chat-files";
+import { MAX_IMAGE_EDGE_PX, MAX_PDF_PAGES, priceOf } from "./model-price";
 import { OWNER_SESSION } from "./people";
 import { shopSessionWorks } from "./people-store";
 import { chatRemoval } from "./removal-approval";
@@ -130,7 +131,17 @@ export const MESSAGE_ID = /^m([1-9][0-9]{0,5})$/;
 export type ThreadRecord = { id: string; title: string; createdAt: number; updatedAt: number; count: number; next: number;
   files?: number; companion?: true; segment?: number; continues?: string; pinned?: true };
 /// A text file kept with the owner's message: its name and its words, both masked by the Worker.
-export type KeptFile = { name: string; text: string };
+export type KeptTextFile = { name: string; text: string };
+/// A picture or a PDF the owner attached (item 238j3, `docs/buddy-files.md`, "Masking and storage"): its masked name, its kind,
+/// how many bytes went to the model, and its measure. Never a byte of the file: those lived for the one call.
+export type KeptMediaFile =
+  | { name: string; kind: "image"; bytes: number; widthPx: number; heightPx: number }
+  | { name: string; kind: "pdf"; bytes: number; pages: number };
+export type KeptFile = KeptTextFile | KeptMediaFile;
+
+export function isMediaFile(file: KeptFile): file is KeptMediaFile {
+  return "kind" in file;
+}
 type MessageRecord = {
   id: string;
   from: "owner" | "buddy";
@@ -159,10 +170,11 @@ export type MessageView = {
   stopReason?: string;
   sentOnFrom?: string;
   noted?: true;
-  file?: { name: string; chars: number };
+  file?: { name: string; chars: number } | KeptMediaFile;
   seenAt?: string;
 };
-/// A message as the tenant export carries it: as it is read back, but with its file's words.
+/// A message as the tenant export carries it: as it is read back, but with a text file's words. A picture or a PDF is its
+/// name and measure, as it is read back, since nothing more of it was kept.
 export type ExportedMessage = Omit<MessageView, "file"> & { file?: KeptFile };
 
 const enc = encodeURIComponent;
@@ -205,13 +217,27 @@ function messageView(message: MessageRecord): MessageView {
     ...(message.stopReason !== undefined ? { stopReason: message.stopReason } : {}),
     ...(message.sentOnFrom !== undefined ? { sentOnFrom: message.sentOnFrom } : {}),
     ...(message.noted === true ? { noted: true as const } : {}),
-    ...(message.file !== undefined ? { file: { name: message.file.name, chars: [...message.file.text].length } } : {}),
+    ...(message.file !== undefined ? { file: fileView(message.file) } : {}),
     ...(message.seenAt !== undefined ? { seenAt: iso(message.seenAt) } : {}) };
+}
+
+/// A kept file as a message read back names it: a text file by its name and length, a picture or a PDF by all that was kept.
+function fileView(file: KeptFile): { name: string; chars: number } | KeptMediaFile {
+  return isMediaFile(file) ? keptMedia(file) : { name: file.name, chars: [...file.text].length };
+}
+
+/// A copy of a kept picture or PDF with exactly its own fields, so nothing else a record might hold is ever handed on.
+function keptMedia(file: KeptMediaFile): KeptMediaFile {
+  return file.kind === "pdf"
+    ? { name: file.name, kind: "pdf", bytes: file.bytes, pages: file.pages }
+    : { name: file.name, kind: "image", bytes: file.bytes, widthPx: file.widthPx, heightPx: file.heightPx };
 }
 
 function exportedMessage(message: MessageRecord): ExportedMessage {
   const { file: _file, ...view } = messageView(message);
-  return { ...view, ...(message.file !== undefined ? { file: { name: message.file.name, text: message.file.text } } : {}) };
+  const file = message.file;
+  if (file === undefined) return view;
+  return { ...view, file: isMediaFile(file) ? keptMedia(file) : { name: file.name, text: file.text } };
 }
 
 /// Whether `title` can be kept as the conversation a message was sent on from: text of 1 to MAX_FROM_CHARS characters with
@@ -229,10 +255,25 @@ export function isFileName(name: unknown): name is string {
 }
 
 /// Whether `file` can be kept with a message: exactly `{ name, text }`, a name `isFileName` takes and words of 1 to
-/// MAX_FILE_CHARS characters with something in them.
+/// MAX_FILE_CHARS characters with something in them; or a picture's or a PDF's name and measure (`isKeptMediaFile`).
 export function isKeptFile(file: unknown): file is KeptFile {
+  if (isKeptMediaFile(file)) return true;
   if (!isRecord(file) || Object.keys(file).length !== 2 || !isFileName(file.name) || typeof file.text !== "string") return false;
   return file.text.trim() !== "" && [...file.text].length <= MAX_FILE_CHARS;
+}
+
+const isWhole = (value: unknown, min: number, max: number): value is number =>
+  typeof value === "number" && Number.isSafeInteger(value) && value >= min && value <= max;
+
+/// Whether `file` is a picture's or a PDF's record as the Worker sends it (item 238j3): exactly the name, the kind, the bytes
+/// sent and the measure, each inside the limits the measuring holds. A record with any other field is refused, so a file's
+/// bytes (`data`) can never be written here, whoever writes.
+export function isKeptMediaFile(file: unknown): file is KeptMediaFile {
+  if (!isRecord(file) || !isFileName(file.name) || !isWhole(file.bytes, 1, MAX_CHAT_FILE_BYTES)) return false;
+  const keys = Object.keys(file).sort().join(",");
+  if (file.kind === "pdf") return keys === "bytes,kind,name,pages" && isWhole(file.pages, 1, MAX_PDF_PAGES);
+  return file.kind === "image" && keys === "bytes,heightPx,kind,name,widthPx" &&
+    isWhole(file.widthPx, 1, MAX_IMAGE_EDGE_PX) && isWhole(file.heightPx, 1, MAX_IMAGE_EDGE_PX);
 }
 
 /// A thread's title: the first words of the owner's first message, on one line, cut at TITLE_CHARS characters.
@@ -507,7 +548,7 @@ function keptExchange(body: Record<string, unknown>): Exchange | null {
   if (!isTime(sentAtMs) || !isTime(nowMs) || sentAtMs > nowMs) return null;
   if (seenAtMs !== undefined && (!isTime(seenAtMs) || seenAtMs < sentAtMs || seenAtMs > nowMs)) return null;
   return { owner, ...(sentOnFrom !== undefined ? { sentOnFrom } : {}), ...(noted === true ? { noted } : {}),
-    ...(file !== undefined ? { file: { name: file.name, text: file.text } } : {}), sentAtMs,
+    ...(file !== undefined ? { file: isMediaFile(file) ? keptMedia(file) : { name: file.name, text: file.text } } : {}), sentAtMs,
     ...(seenAtMs !== undefined ? { seenAtMs } : {}), answer, stopReason, nowMs };
 }
 
@@ -649,7 +690,9 @@ const SEARCH_PAGE = 25;
 const SEARCH_MAX_RECORD_CHARS = Math.max(MAX_TEXT_CHARS, MAX_ANSWER_CHARS) + MAX_FILE_CHARS + MAX_FILE_NAME_CHARS + 1;
 /// What a message record weighs in the scan's character count: its words, a file's name and its words.
 function recordChars(message: MessageRecord): number {
-  return message.text.length + (message.file ? 1 + message.file.name.length + message.file.text.length : 0);
+  const file = message.file;
+  if (!file) return message.text.length;
+  return message.text.length + 1 + file.name.length + (isMediaFile(file) ? 0 : file.text.length);
 }
 
 /// What the chat's search answers for one hit: a thread whose title matched, or one message. Only a snippet travels, never a

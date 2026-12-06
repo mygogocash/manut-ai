@@ -103,6 +103,16 @@ The bound above needs nothing but the file.
 - The stand-in provider counts a file as one token per 1,000 bytes, always below the hold, so its tests check the hold is
   never under what it reports.
 
+**How it is built (row 238j2).** `ChatAttachment` and the material line (`attachmentLine`) are in
+`apps/api/src/model-attachment.ts`. `sendable` checks the shape: exactly the three keys, one of the four types, a measure
+of that type's kind which `attachmentInputTokens` prices, base64 of at most 4 MiB, and only on the newest message, the
+owner's. Then `callModel` decodes the base64 (`chatFileBytes`, standard with padding only) and measures it again with
+`measureChatFile`: a measure that differs, bytes that are not the type named, or a picture that is not byte for byte its
+stripped self is refused 400 `invalid_request` before anything is held, so no caller can get a small hold for a large
+file or send a photo's place and time. The hold counts the line's bytes (199 for a picture, 195 for a PDF) and the file at
+its measure; `worstCaseMillisatang` reads the file from the request itself. The stand-in caps its count of a file at the
+file's own hold, as a real provider counts a large picture by its shrunk pixels.
+
 ## Masking and storage
 
 - **The bytes live for one call.** They are held in the Worker's memory while the message is answered, and dropped then,
@@ -136,6 +146,15 @@ before anything is counted or called: `invalid_file` (a shape, a name or base64 
 with `maxEdgePx`, `pdf_too_long` with `maxPages`, `unreadable_pdf` (no page count, a count that disagrees, or encrypted).
 The route's own body limit grows to 4 MiB of base64 plus 238d's 192 KiB (4,390,912 bytes) for a message only; removing a
 thread stays at 64 KiB.
+
+**How it is built (row 238j3).** `mediaFileOf` in `apps/api/src/chat.ts` reads the second shape (told from a text file by its
+`mediaType` or `data` key), answers `file_too_big` from the base64's length before decoding, measures the bytes with
+`measureChatFile`, and puts the measured bytes on the newest message as the gateway's `attachment`; all of it before the
+switch is read. The commit carries only `{ name, kind, bytes, widthPx, heightPx }` or `{ name, kind, bytes, pages }`
+(`KeptMediaFile`), and the shop's object refuses any other field (`isKeptMediaFile`), so `data` cannot be written there by
+anyone. The history hands a kept picture or PDF to the prompt builder as `attached`, which `attachedLine`
+(`packages/agent-prompts`) writes as the line in its place. The web's proxy (`/v1/web/chat/messages`) takes the same limit plus
+512 bytes for `shop`.
 
 ## What the build's tests must pin
 
@@ -176,6 +195,6 @@ a team switch; the chat box's spec.
 | --- | --- | --- | --- |
 | built | 238j. The design (this file) and the gateway's cost hold: `attachmentInputTokens` and `worstCaseMillisatang`'s `attachments` in `apps/api/src/model-price.ts`, with tests | 238d; the owner's yes | Opus |
 | built | 238j1. Measuring a picture or a PDF (`apps/api/src/chat-files.ts`, `apps/api/src/chat-pdf.ts`): type by first bytes, size, pixel size, page count, metadata stripped, each refusal; the tests above (`apps/api/test/chat-files.test.ts`). The four constants were not checked again (the pages were out of reach on 6 Dec), so they stay as set | 238j | Opus |
-| next | 238j2. The gateway and the Anthropic provider carry one file: `attachment` on the newest message, the hold with its measure, the content list with the material line | 238j1 | Sonnet |
-| next | 238j3. `POST /v1/chat/messages` takes a picture or a PDF: the second `file` shape, the route's limit, measures kept and bytes never, the line in later turns, export and wipe | 238j2 | Opus |
+| built | 238j2. The gateway and the Anthropic provider carry one file: `attachment` on the newest message, the hold with its measure, the content list with the material line; the file measured again from its bytes before the hold; the tests above (`apps/api/test/model-gateway-files.test.ts`) | 238j1 | Sonnet |
+| built | 238j3. `POST /v1/chat/messages` takes a picture or a PDF: the second `file` shape measured in the route, the route's limit, measures kept and bytes never, the line in later turns (`attachedLine`), export and wipe; the tests above (`apps/api/test/chat-media-files.test.ts`) | 238j2 | Opus |
 | next | 238j4. The desktop sends a picture or a PDF on Connected: `chat.attach` takes the four types, HEIC converted to JPEG, the line about masking, the held bytes' life | 238j3 | Sonnet |
