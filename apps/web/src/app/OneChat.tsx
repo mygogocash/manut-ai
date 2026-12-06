@@ -115,7 +115,7 @@ export function OneChat({ api, chat, s, onSignedOut, copy = copyText }: Props) {
   }
 
   const back = (
-    <Link className="lk" href="/app/" style={{ display: "inline-flex", alignItems: "center", minHeight: 44 }}>
+    <Link className="lk" href="/app/" style={{ display: "inline-flex", alignItems: "center", alignSelf: "flex-start", minHeight: 44, minWidth: 44 }}>
       {w.back}
     </Link>
   );
