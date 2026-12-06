@@ -374,7 +374,7 @@ export interface Actions {
   /** A new, empty thread under `bot`, opened in the main column (the composer takes focus). `away`: made and listed, but
    *  not opened, so the person stays where they are (Home's Cmd+Enter). */
   newThread(bot: string, away?: boolean): Promise<string | null>;
-  /** `./thread <text>`: a new thread under `bot`, opened, with `first` sent as its first message (it names the
+  /** `./chat <text>` (or `./thread <text>`): a new thread under `bot`, opened, with `first` sent as its first message (it names the
    *  thread); an empty `first` is the same as newThread. Nothing goes to the bot's main chat. `away`: the thread is not
    *  opened (Home's Cmd+Enter). `files`: attached first, so a file that cannot be sends nothing and makes no thread.
    *  `choice`: the model, effort and approval level the new thread starts with, set before its first message goes (Home's

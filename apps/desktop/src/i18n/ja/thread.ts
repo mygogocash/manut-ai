@@ -36,7 +36,8 @@ export const thread: Record<keyof typeof en, string> = {
   "thread.empty": "まだメッセージはありません",
   "thread.cmdList": "新しいチャットのコマンド",
   "thread.cmdHint": "{name}との新しいチャット",
-  "thread.cmdFiles": "ファイルではチャットを始められません。先に ./thread を送り、チャットで添付してください。",
+  "thread.cmdOld": "{name}の古い名前です。今も使えます",
+  "thread.cmdFiles": "ファイルではチャットを始められません。先に ./chat を送り、チャットで添付してください。",
   "thread.newWith": "{name}との新しいチャット",
   // a thread the connected runtime marks (item 102l-2): a conversation with Manut, or the team's work on a task
   "thread.kind.chat": "チャット",
