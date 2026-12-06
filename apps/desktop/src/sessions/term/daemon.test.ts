@@ -86,6 +86,11 @@ describe("readAdopted", () => {
     expect(readAdopted(answer(meta())).replay.byteLength).toBe(0);
   });
 
+  it("reads the foreground CLI an app-kept terminal already runs, and none when it names none or a non-name", () => {
+    expect(readAdopted(answer(meta({ fg: "claude" }))).fg).toBe("claude");
+    for (const fg of [undefined, "", 7, null]) expect("fg" in readAdopted(answer(meta({ fg })))).toBe(false);
+  });
+
   it("refuses an answer that is cut, too long for its own length, or not what was asked for", () => {
     expect(() => readAdopted(new Uint8Array([0, 0]))).toThrow();
     const whole = answer(meta());

@@ -4203,6 +4203,63 @@ installs is where it is enforced.
 Codex; installing from a link while signed out or as a helper (the origin comes with the owner's list); and sharing a project's
 skills.
 
+## Chat links
+
+A frozen, read-only copy of one of Buddy's chats with the shop's owner, shared as a link anyone with it can open for seven
+days (gap-share-chat; `apps/api/src/chat-links.ts`, `chat-link-store.ts`; docs/design/redesign/flows/account.md, "Sharing a
+chat or an artifact"). Built switched off: until the operator turns `chatLinks` on with `PUT /v1/admin/flags` (its default is
+the var `CHAT_LINKS`, which no environment sets), making a link is refused and no copy is served. A link is drawn on the web
+app's origin, so `WEB_ORIGIN` must be set too. On each Mac, Settings › Artifacts › Allow sharing chats by link is off by
+default, and while it is off the desktop sends nothing, a read included.
+
+**The owner's routes.** Each takes the shop's session as the owner's other routes do (`callerOf`). The order is who is asking
+(401 or 503), the method (405), the query (400 if it names `shop`, `tenant` or `role`), the body (exact fields, 400
+`invalid_request`), the role, then for a new link the switch and the origin, and only then the shop's record.
+
+- `GET /v1/chat-links` answers `{ publishing, links }` with `cache-control: no-store`. `publishing` is `"on"`,
+  `"feature_disabled"` or `"web_origin_not_configured"`. `links` are the shop's live links, newest first: `{ id, thread,
+  title, includeDetails, by, createdAt, expiresAt, opens, messages }`, times in Unix milliseconds. A helper's list holds only
+  the links that helper made, which today is none. Listing stays open while the switch is off.
+- `POST /v1/chat-links` with exactly `{ thread, includeDetails }`: `thread` a `cht-…` id of the shop's chat. A helper session
+  answers 403 `not_yours`, since Buddy's chats are the owner's. Then 403 `{ error: "feature_disabled", feature: "chatLinks" }`,
+  503 `web_origin_not_configured`, 404 `thread_not_found`, and 409 `{ error: "too_many", max: 50 }` once the shop has 50 live
+  links. Answers `{ link }` as listed, plus `url`, `<WEB_ORIGIN>/shared/<key>`, with `cache-control: no-store`. The URL is
+  answered this once: only the SHA-256 of its secret is kept, so it can never be shown again. The desktop sends this only
+  with an approval-core ask the owner settled with a yes, once, naming the exact chat and the details choice, as an artifact's
+  publish does.
+- `POST /v1/chat-links/stop` with exactly `{ id }` ends a link at once and answers `{ id }`; 404 `not_found` for a link that is
+  not the shop's or already ended. It needs no ask, since it only takes something away, and stays open with the switch off.
+
+Each make and stop writes an audit entry, `chat.link_created` or `chat.link_stopped`, naming the link by its id
+(`chatLinkId`, a `chl-…` id), never its title, a message or the link.
+
+**The copy.** Made inside one transaction from the chat as it is: its title and at most its newest 200 messages (`cut` says
+the chat had more), each passed through `@manut/mask-secrets`. Without "Include details", amounts of money and recipients
+(email addresses, phone numbers, @handles and long digit runs such as account numbers) are replaced by `•••`; names alone are
+not caught, which the dialog's hint says. A file's words are never copied, and its name only with details. Messages sent
+later are not in it.
+
+**A link** is `<shop>.<secret>`, as an artifact link's: `<shop>` is the shop's TenantObject id in base64url (43
+characters) and `<secret>` 24 random bytes (32 characters). It never carries the title or anything else of the chat.
+
+**The public read**, `GET /v1/public/chats/{key}`, needs no sign-in and counts first against `ARTIFACT_READ_LIMITER` (120 a
+minute per source address group, 429 `rate_limited` past it), as artifact links do. It answers `{ title, createdAt,
+expiresAt, cut, messages }`, each message `{ from, text, at, file? }`, and counts the open. A link that was stopped, or whose
+chat was deleted before it expired, answers 410 `{ error: "switched_off" }`; one past its seven days, or whose chat was deleted after it expired, answers 410 `{ error: "expired" }`; a stopped or
+ended link's record is kept 30 days so it can say so, then it too is the 404 (sooner when a shop holds 200 records: creating a link then removes the oldest ended records first). Every other key, a malformed path, and every
+link while the switch is off answer one 404 `not_found`. A method other than GET answers 405. Every answer carries
+`cache-control: no-store`, `x-robots-tag: noindex, nofollow`, `referrer-policy: no-referrer`, `x-content-type-options:
+nosniff` and a `sandbox` content security policy. The Worker keeps its read of the switch for 30 seconds. The web app's page
+at `/shared/{key}` (`apps/web/src/shared/SharedChatPage.tsx`) draws the copy as text, with nothing that can act, and the pages
+Worker never stores it.
+
+**Export and deletion.** The tenant export carries `chatLinks`, each link's record with its copy, never its key or the key's hash. Deleting a chat switches
+its links off. The tenant wipe removes every link, copy and way in. The export applies expiry and retention first, and carries at most 4,000,000
+characters of copies, newest link first; a link past that has `snapshot: []` and `snapshotOmitted: true`, its record and the chat itself still there.
+
+**Not built yet.** Sharing an artifact's or a chat's link from the phone's share sheet; a helper sharing a chat they made
+(they make none of Buddy's today); and a way for someone who is not the owner to report a link.
+
 ## Chat
 
 Buddy's chat with the shop's owner (item 102l-1; `docs/connected-chat.md`, A; `apps/api/src/chat.ts`, `chat-store.ts`). Each
@@ -4242,7 +4299,7 @@ is abuse control, not accounting. The binding is in every environment (`apps/api
 | --- | --- | --- |
 | `POST /v1/chat/messages` | `{ text }` (a new thread) or `{ thread, text }` (`thread` may be `null` for a new one, or `"companion"` for the companion below), each with `note` and `sentOnFrom` if it has them, and no other key | `{ thread: Thread, message: Message, answer: Message, costSatang }` |
 | `GET /v1/chat/threads` | none | `{ threads: Thread[] }`, newest written first; at most 50 task threads and 10 companion segments, so there is no page. A companion segment carries `companion: true`, so the drawer leaves it out of Chats |
-| `GET /v1/chat/companion` | none | `{ current: Thread \| null, earlier: Thread[] }`: the companion's live segment (null before its first message) and every earlier one, newest first. It makes nothing |
+| `GET /v1/chat/companion` | none | `{ current: Thread \| null, earlier: Thread[], canSend: boolean }`: `canSend` is whether the chat switch (`buddyChat`) is on, so Voice and Call are offered only where a send would be accepted; the companion's live segment (null before its first message) and every earlier one, newest first. It makes nothing |
 | `GET /v1/chat/threads/{id}` | `?limit=` (1 to 200, default 50) and `?before=` (a message id), nothing else | `{ thread: Thread, messages: Message[], next }`: the newest `limit` messages, or the `limit` before `before`, oldest first; `next` is the id to ask the page before with, null at the first message |
 | `POST /v1/chat/threads/removal` | exactly `{ id, title }`, the conversation id and the title the owner saw | `{ request: ApprovalRequest }`: a pending approval-core `command`, revision 1, lasting ten minutes; nothing deleted |
 | `POST /v1/chat/threads/removal/decision` | exactly `{ approval, seenRevision, approve }`, `approve` a boolean | `{ decision: SettledDecision }`: the requesting owner's yes or no, through approval-core's settle-once rules; nothing deleted |
