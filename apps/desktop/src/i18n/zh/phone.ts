@@ -110,6 +110,7 @@ export const phone: Record<keyof typeof en, string> = {
   "phone.unpinChat": "取消固定",
   "phone.chatActions": "{title} 的操作",
   "phone.pinsFull": "最多可固定 20 个对话。请先取消固定一个。",
+  "phone.pinFailed": "未能更改固定状态。请检查网络连接后重试。",
   "phone.search": "搜索",
   "phone.settings": "设置",
   "phone.account": "账户",

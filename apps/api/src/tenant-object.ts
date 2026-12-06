@@ -237,10 +237,11 @@ export class TenantObject extends DurableObject {
     // Buddy's chat with the owner: its threads, their messages and the hour's count (chat-store.ts). A kept exchange and a
     // removed thread ping the live feed (item 342a), so a phone shows Manut's answer, sent from another device, without
     // waiting for its minute's read. The chat lives in this object, so the ping is this object's own, costs no call, and
-    // happens only once the write committed: a refusal, an admit or an approval step pings nothing.
+    // happens only once the write committed: a refusal, an admit or an approval step pings nothing. A pin set or cleared
+    // pings too (item 343), so the person's other device moves the chat in or out of its Pinned section.
     if (url.pathname.startsWith("/chat/")) {
       const response = await chatTenantRoute(this.ctx.storage, request, url);
-      if (request.method === "POST" && response.ok && (url.pathname === "/chat/commit" || url.pathname === "/chat/delete")) {
+      if (request.method === "POST" && response.ok && ["/chat/commit", "/chat/delete", "/chat/pin"].includes(url.pathname)) {
         this.feed.touch();
       }
       return response;
