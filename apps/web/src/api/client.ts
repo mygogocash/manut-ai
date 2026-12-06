@@ -593,7 +593,11 @@ export function createHttpApi(options: HttpApiOptions): PilotApi {
         web: true,
       })),
     webCompanionSend: (input) =>
-      answerOf(send({ method: "POST", path: "/v1/web/chat/messages", body: { shop: input.shop, text: input.text, thread: "companion" }, web: true })),
+      answerOf(send({ method: "POST", path: "/v1/web/chat/messages", web: true,
+        // Exactly the keys the route allows: a file only when one is attached, and only its name and words.
+        body: { shop: input.shop, text: input.text, thread: "companion", ...(input.file ? { file: { name: input.file.name, text: input.file.text } } : {}) } })),
+    webChatPin: (input) =>
+      answerOf(send({ method: "POST", path: "/v1/web/chat/threads/pin", body: { shop: input.shop, id: input.id, pinned: input.pinned }, web: true })),
     webSignOut: async () => {
       await request<unknown>({ method: "POST", path: "/v1/web/sign-out", body: {}, web: true });
     },

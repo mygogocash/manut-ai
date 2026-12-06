@@ -7,6 +7,7 @@
 
 import { macEn, type ControlsWords, type MacStrings, type SettingsWords } from "@manut/mobile-ui";
 import type { CompanionRefusal } from "./companion";
+import type { AttachWords } from "@manut/mobile-ui";
 
 export type AppStrings = {
   locale: string;
@@ -101,6 +102,10 @@ export type AppStrings = {
     passedOn: (owner: string) => string;
     passOnBadNote: string;
     passOnFailed: string;
+    /// Under the person's message the server let through to the model (item 343): never on a timer, never assumed.
+    seen: string;
+    /// The composer's + and its sheet (item 343).
+    attach: AttachWords;
   };
 
   shopsTitle: string;
@@ -431,6 +436,7 @@ export const en: AppStrings = {
       companion_full: "Your chat with Manut is full. Remove an old part of it to go on.",
       not_configured: "Manut can't answer yet: the AI model isn't set up for this workspace.",
       too_long: "That message is too long. Send it in parts.",
+      bad_file: "That file can't be sent. Attach a text file of up to 20,000 characters.",
       unavailable: "Manut couldn't answer just now. Try again in a moment.",
     },
     passOnNote: (owner) => `A note for ${owner}`,
@@ -439,6 +445,25 @@ export const en: AppStrings = {
     passedOn: (owner) => `Passed on to ${owner}. It waits for them.`,
     passOnBadNote: "Write a note of up to 500 characters.",
     passOnFailed: "It could not be passed on just now. Try again in a moment.",
+    seen: "Seen",
+    attach: {
+      attach: "Attach a text file",
+      title: "Attach to your next message",
+      chooseFile: "Choose a text file",
+      pasteLabel: "Or paste text",
+      nameLabel: "Name it (optional)",
+      addPasted: "Attach the text",
+      cancel: "Cancel",
+      textOnly: "Text files only for now: pictures and other files can't be sent yet.",
+      remove: (name) => `Remove ${name}`,
+      chars: (count) => `${count.toLocaleString("en-GB")} characters`,
+      why: {
+        binary: "Only a text file can be attached. Pictures and other files can't be sent yet.",
+        too_long: "That's more than 20,000 characters. Attach a shorter part.",
+        empty: "There's nothing in it to attach.",
+        bad_name: "That name can't be used. Use up to 120 characters on one line, with no double quotes.",
+      },
+    },
   },
 
   shopsTitle: "Your shops",

@@ -203,6 +203,7 @@ describe("CSRF, origin, method, headers and rate limits across all new mobile ro
     ["POST", "/v1/web/chat/threads/removal", { shop: sampleShop, id: "th-1", title: "Hello" }],
     ["POST", "/v1/web/chat/threads/removal/decision", { shop: sampleShop, approval: "ap-1", seenRevision: 1, approve: true }],
     ["POST", "/v1/web/chat/threads/remove", { shop: sampleShop, id: "th-1", approval: "ap-1" }],
+    ["POST", "/v1/web/chat/threads/pin", { shop: sampleShop, id: "th-1", pinned: true }],
     ["GET", `/v1/web/routines?shop=${encodeURIComponent(sampleShop)}`],
     ["POST", "/v1/web/routines", { shop: sampleShop, name: "Morning", action: "brief", trigger: { kind: "daily", at: "08:00" } }],
     ["GET", `/v1/web/schedules?shop=${encodeURIComponent(sampleShop)}`],
@@ -279,6 +280,7 @@ describe("CSRF, origin, method, headers and rate limits across all new mobile ro
       ["GET", "/v1/web/chat/threads/removal?shop=pilot%3Ax"],
       ["GET", "/v1/web/chat/threads/removal/decision?shop=pilot%3Ax"],
       ["GET", "/v1/web/chat/threads/remove?shop=pilot%3Ax"],
+      ["GET", "/v1/web/chat/threads/pin?shop=pilot%3Ax"],
       ["DELETE", "/v1/web/routines", { shop: sampleShop }],
       ["POST", "/v1/web/schedules", { shop: sampleShop }],
       ["POST", "/v1/web/budget", { shop: sampleShop }],
@@ -519,6 +521,23 @@ describe("chat and three-step thread deletion through approval-core", () => {
     const read = await browser.send("GET", `/v1/web/chat/threads/${encodeURIComponent(thread.id)}?shop=${encodeURIComponent(owned.tenant)}&limit=10`);
     expect(read.status).toBe(200);
     expect((read.body.messages as unknown[]).length).toBe(2);
+    // Seen (item 343): the owner's message the model was given carries when it was let through; Manut's answer carries none.
+    const [mine, answer] = read.body.messages as { from: string; seenAt?: string }[];
+    expect(mine).toMatchObject({ from: "owner", seenAt: expect.stringMatching(/^\d{4}-\d{2}-\d{2}T/) });
+    expect(answer!.seenAt).toBeUndefined();
+
+    // A pin through the web route (item 343): exactly `id` and `pinned` besides `shop`, kept with the thread and listed.
+    const pinPath = "/v1/web/chat/threads/pin";
+    expect((await browser.send("POST", pinPath, { shop: owned.tenant, id: thread.id })).status).toBe(400);
+    expect((await browser.send("POST", pinPath, { shop: owned.tenant, id: thread.id, pinned: true, title: "x" })).status).toBe(400);
+    expect((await browser.send("POST", pinPath, { shop: owned.tenant, id: thread.id, pinned: "yes" })).status).toBe(400);
+    const pinned = await browser.send("POST", pinPath, { shop: owned.tenant, id: thread.id, pinned: true });
+    expect(pinned.status).toBe(200);
+    expect(pinned.body.thread).toMatchObject({ id: thread.id, pinned: true });
+    const pinnedList = await browser.send("GET", `/v1/web/chat/threads?shop=${encodeURIComponent(owned.tenant)}`);
+    expect((pinnedList.body.threads as { id: string; pinned?: true }[])[0]).toMatchObject({ id: thread.id, pinned: true });
+    const unpinned = await browser.send("POST", pinPath, { shop: owned.tenant, id: thread.id, pinned: false });
+    expect((unpinned.body.thread as { pinned?: true }).pinned).toBeUndefined();
 
     // The companion (item 342a): none yet, made by the first message to it, then read; the query takes `shop` alone.
     const companionPath = `/v1/web/chat/companion?shop=${encodeURIComponent(owned.tenant)}`;
@@ -613,6 +632,7 @@ describe("chat and three-step thread deletion through approval-core", () => {
       ["POST", "/v1/web/chat/threads/removal", { shop: helped.tenant, id: thread.id, title: "x" }],
       ["POST", "/v1/web/chat/threads/removal/decision", { shop: helped.tenant, approval: request.id, seenRevision: 1, approve: true }],
       ["POST", "/v1/web/chat/threads/remove", { shop: helped.tenant, id: thread.id, approval: request.id }],
+      ["POST", "/v1/web/chat/threads/pin", { shop: helped.tenant, id: thread.id, pinned: true }],
     ] as [string, string, unknown?][]) {
       const refused = await browser.send(method, path, body, { env: standInEnv });
       expect([method, path, refused.status, refused.body]).toEqual([method, path, 403, { error: "owner_only" }]);

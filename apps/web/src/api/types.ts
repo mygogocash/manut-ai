@@ -540,7 +540,8 @@ export type WebDecision = { shop: string; requestId: string; optionId: string; s
 export type WebPassOn = { shop: string; requestId: string; note: string };
 
 /// A message to the shop's lifelong conversation with Manut (item 342): the owner's words alone.
-export type WebCompanionSend = { shop: string; text: string };
+/// A text file may go with it (item 343): exactly `{ name, text }`, which the API masks and limits (docs/pilot-api.md, "Chat").
+export type WebCompanionSend = { shop: string; text: string; file?: { name: string; text: string } };
 
 /// A shop route's answer as the web routes pass it on: its status and its JSON body, which the app reads field by field
 /// (src/app/asks.ts), since every answer of the decision route's table is one to show.
@@ -1103,9 +1104,13 @@ export interface PilotApi {
   /// `GET /v1/web/chat/threads/{id}?shop=[&before=][&limit=]`: a page of one thread (a companion segment here), oldest first,
   /// with `next` for the page before. Resolves as `webApprovals` does.
   webChatThread(shop: string, id: string, page?: { before?: string; limit?: number }): Promise<WebAnswer>;
-  /// `POST /v1/web/chat/messages` with exactly `{ shop, text, thread: "companion" }`. Resolves as `webApprovals` does,
+  /// `POST /v1/web/chat/messages` with exactly `{ shop, text, thread: "companion" }`, and `file` when one is attached (item 343).
+  /// Resolves as `webApprovals` does,
   /// since every refusal of the chat's table is an answer to show.
   webCompanionSend(input: WebCompanionSend): Promise<WebAnswer>;
+  /// `POST /v1/web/chat/threads/pin` with exactly `{ shop, id, pinned }` (item 343): the owner pins a task thread, or unpins
+  /// it, on the server, so the pin follows them. Resolves as `webApprovals` does.
+  webChatPin(input: { shop: string; id: string; pinned: boolean }): Promise<WebAnswer>;
   /// `POST /v1/web/sign-out` with `{}`: ends every session the browser holds and clears its cookies.
   webSignOut(): Promise<void>;
   /// One of `WebShopRoute` for one shop (item 344a): a read as `GET ...?shop=`, a change as a `POST` of `{ shop, ...fields }`. As

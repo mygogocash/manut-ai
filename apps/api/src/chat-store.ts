@@ -45,6 +45,13 @@
 /// went with a note from Manut AI to Buddy, and nothing of the note: it is given to the model for that one message and kept
 /// nowhere. A thread's title is made from the words alone, so a conversation is named by what the owner wrote.
 ///
+/// Pins and Seen (item 343, docs/decisions/343-attach-pins-seen.md). A task thread may carry `pinned: true`, which the owner
+/// sets and clears (`/chat/pin`), so a chat pinned on one device is pinned on every device the owner signs in on; a companion
+/// segment is never pinned, since the companion is always the Manut tab. An owner's message carries `seenAt`, the moment the
+/// shop's object let it through to the model (`admit`), which the Worker hands to the commit. Only a message the model was
+/// given has one: a message refused at the admit, or one whose call failed, is never kept, so it never has a `seenAt`, and a
+/// message kept before this item has none, because no one recorded when it was let through.
+///
 /// What is never stored or logged. A message's words live only in its record and a thread's title in the thread's record;
 /// the audit entries name the thread and the owner's message by their ids (audit-log.ts). chat.ts masks keys before any
 /// text reaches here.
@@ -117,7 +124,7 @@ export const MESSAGE_ID = /^m([1-9][0-9]{0,5})$/;
 /// so (`companion`), its number from 1 (`segment`), and the segment it continues, if any (`continues`), which may name one
 /// the owner has since removed.
 export type ThreadRecord = { id: string; title: string; createdAt: number; updatedAt: number; count: number; next: number;
-  files?: number; companion?: true; segment?: number; continues?: string };
+  files?: number; companion?: true; segment?: number; continues?: string; pinned?: true };
 /// A text file kept with the owner's message: its name and its words, both masked by the Worker.
 export type KeptFile = { name: string; text: string };
 type MessageRecord = {
@@ -132,12 +139,14 @@ type MessageRecord = {
   noted?: true;
   /// An owner's message only: the text file the owner attached to it (item 238d).
   file?: KeptFile;
+  /// An owner's message only: when the shop's object let it through to the model (item 343).
+  seenAt?: number;
 };
 
 /// What a route answers for a thread and a message: ISO times, as the rest of the API answers them. A message read back names
 /// its file and how many characters it has, not its words, so a page of a thread stays small; the export carries the words.
 export type ThreadView = { id: string; title: string; createdAt: string; updatedAt: string; messageCount: number;
-  companion?: true; segment?: number; continues?: string };
+  companion?: true; segment?: number; continues?: string; pinned?: true };
 export type MessageView = {
   id: string;
   from: "owner" | "buddy";
@@ -147,6 +156,7 @@ export type MessageView = {
   sentOnFrom?: string;
   noted?: true;
   file?: { name: string; chars: number };
+  seenAt?: string;
 };
 /// A message as the tenant export carries it: as it is read back, but with its file's words.
 export type ExportedMessage = Omit<MessageView, "file"> & { file?: KeptFile };
@@ -180,7 +190,8 @@ function threadView(thread: ThreadRecord): ThreadView {
   return { id: thread.id, title: thread.title, createdAt: iso(thread.createdAt), updatedAt: iso(thread.updatedAt),
     messageCount: thread.count,
     ...(thread.companion ? { companion: true as const, segment: thread.segment ?? 1 } : {}),
-    ...(thread.continues !== undefined ? { continues: thread.continues } : {}) };
+    ...(thread.continues !== undefined ? { continues: thread.continues } : {}),
+    ...(thread.pinned === true ? { pinned: true as const } : {}) };
 }
 
 function messageView(message: MessageRecord): MessageView {
@@ -188,7 +199,8 @@ function messageView(message: MessageRecord): MessageView {
     ...(message.stopReason !== undefined ? { stopReason: message.stopReason } : {}),
     ...(message.sentOnFrom !== undefined ? { sentOnFrom: message.sentOnFrom } : {}),
     ...(message.noted === true ? { noted: true as const } : {}),
-    ...(message.file !== undefined ? { file: { name: message.file.name, chars: [...message.file.text].length } } : {}) };
+    ...(message.file !== undefined ? { file: { name: message.file.name, chars: [...message.file.text].length } } : {}),
+    ...(message.seenAt !== undefined ? { seenAt: iso(message.seenAt) } : {}) };
 }
 
 function exportedMessage(message: MessageRecord): ExportedMessage {
@@ -309,6 +321,7 @@ export function companionOf(kv: SyncKvStorage, tenant: string): { current: Threa
 /// - `GET /chat/thread?tenant=&id=&before=&limit=`: one thread and a page of its messages, oldest first, the newest page
 ///   unless `before` names the message the page ends before, with the id to ask the next page before (`next`);
 /// - `GET /chat/export?tenant=`: every thread with every message, for the tenant export;
+/// - `POST /chat/pin` with `{ thread, pinned }`: the owner's pin on a task thread (item 343);
 /// - `POST /chat/admit`, `POST /chat/commit` and the removal steps `/chat/removal`, `/chat/removal/decision`, `/chat/delete`,
 ///   the Worker's writes with its `x-chat` header. The last consumes an exact settled approval; there is no direct delete.
 export async function chatTenantRoute(storage: DurableObjectStorage, request: Request, url: URL): Promise<Response> {
@@ -368,6 +381,17 @@ export async function chatTenantRoute(storage: DurableObjectStorage, request: Re
       if (!kept) return json({ error: "invalid_request" }, 400);
       const actor = actorOr(body.actor, { kind: "owner" });
       answer = storage.transactionSync(() => commit(storage.kv, tenant, thread, kept, actor));
+      break;
+    }
+    case "/chat/pin": {
+      // Exactly the tenant, the thread, the pin and who asked: nothing else rides on a pin.
+      if (thread === null || typeof body.pinned !== "boolean" ||
+          !Object.keys(body).every((key) => ["tenant", "thread", "pinned", "actor"].includes(key))) {
+        return json({ error: "invalid_request" }, 400);
+      }
+      const actor = actorOr(body.actor, { kind: "owner" });
+      const pinned = body.pinned;
+      answer = storage.transactionSync(() => pin(storage.kv, tenant, thread, pinned, actor));
       break;
     }
     case "/chat/removal": {
@@ -433,6 +457,8 @@ type Exchange = {
   noted?: true;
   file?: KeptFile;
   sentAtMs: number;
+  /// When the admit let the message through to the model (item 343): never before it was sent, never after Buddy answered.
+  seenAtMs?: number;
   answer: string;
   stopReason: string;
   nowMs: number;
@@ -441,9 +467,10 @@ type Exchange = {
 /// The exchange a commit keeps, checked: the owner's words (1 to MAX_TEXT_CHARS characters), the title of the conversation
 /// they were sent on from if they were (`isSentOnFrom`), whether the message went with a note (only `true`, never the note),
 /// Buddy's words (empty for a refusal that said nothing, up to MAX_ANSWER_CHARS), the stop reason as a code, and the two
-/// times, and a file if the owner attached one (`isKeptFile`). Null for anything else.
+/// times, a file if the owner attached one (`isKeptFile`), and when the admit let the message through (`seenAtMs`, between the
+/// two times). Null for anything else.
 function keptExchange(body: Record<string, unknown>): Exchange | null {
-  const { owner, sentOnFrom, noted, file, sentAtMs, answer, stopReason, nowMs } = body;
+  const { owner, sentOnFrom, noted, file, sentAtMs, seenAtMs, answer, stopReason, nowMs } = body;
   if (typeof owner !== "string" || owner.trim() === "" || [...owner].length > MAX_TEXT_CHARS) return null;
   if (sentOnFrom !== undefined && !isSentOnFrom(sentOnFrom)) return null;
   if (noted !== undefined && noted !== true) return null;
@@ -451,8 +478,10 @@ function keptExchange(body: Record<string, unknown>): Exchange | null {
   if (typeof answer !== "string" || [...answer].length > MAX_ANSWER_CHARS) return null;
   if (typeof stopReason !== "string" || !STOP_REASON.test(stopReason)) return null;
   if (!isTime(sentAtMs) || !isTime(nowMs) || sentAtMs > nowMs) return null;
+  if (seenAtMs !== undefined && (!isTime(seenAtMs) || seenAtMs < sentAtMs || seenAtMs > nowMs)) return null;
   return { owner, ...(sentOnFrom !== undefined ? { sentOnFrom } : {}), ...(noted === true ? { noted } : {}),
-    ...(file !== undefined ? { file: { name: file.name, text: file.text } } : {}), sentAtMs, answer, stopReason, nowMs };
+    ...(file !== undefined ? { file: { name: file.name, text: file.text } } : {}), sentAtMs,
+    ...(seenAtMs !== undefined ? { seenAtMs } : {}), answer, stopReason, nowMs };
 }
 
 /// Keeps one exchange: the owner's message and Buddy's answer, in the thread named or a new one, with the thread's record
@@ -471,7 +500,7 @@ function commit(kv: SyncKvStorage, tenant: string, id: string | null, kept: Exch
   };
   const mine: MessageRecord = { id: `m${thread.next}`, from: "owner", text: kept.owner, at: kept.sentAtMs,
     ...(kept.sentOnFrom !== undefined ? { sentOnFrom: kept.sentOnFrom } : {}), ...(kept.noted ? { noted: true as const } : {}),
-    ...(kept.file ? { file: kept.file } : {}) };
+    ...(kept.file ? { file: kept.file } : {}), ...(kept.seenAtMs !== undefined ? { seenAt: kept.seenAtMs } : {}) };
   const buddys: MessageRecord = { id: `m${thread.next + 1}`, from: "buddy", text: kept.answer, at: kept.nowMs,
     stopReason: kept.stopReason };
   kv.put(keys.message(tenant, thread.id, thread.next), mine);
@@ -483,6 +512,24 @@ function commit(kv: SyncKvStorage, tenant: string, id: string | null, kept: Exch
   auditPutSync(kv, tenant, actor ? { actor, action: "chat.message_sent",
     subject: { threadId: updated.id, messageId: mine.id }, outcome: "ok" } : null, "chat.message_sent");
   return { status: 200, body: { thread: threadView(updated), message: messageView(mine), answer: messageView(buddys) } };
+}
+
+/// The owner's pin on one task thread, set or cleared, with the audit entry naming the thread by its id, in one transaction.
+/// A companion segment is refused (409 `not_pinnable`): the companion is always the Manut tab, so a pin would only list it
+/// twice. Setting a pin that is set, or clearing one that is not, changes nothing and writes no audit entry.
+function pin(kv: SyncKvStorage, tenant: string, id: string, pinned: boolean, actor: AuditActor | undefined): Answer {
+  const threads = readThreads(kv, tenant);
+  const current = threads.find((one) => one.id === id);
+  if (!current) return { status: 404, body: { error: "thread_not_found" } };
+  if (current.companion) return { status: 409, body: { error: "not_pinnable" } };
+  if ((current.pinned === true) === pinned) return { status: 200, body: { thread: threadView(current) } };
+  const { pinned: _was, ...rest } = current;
+  const updated: ThreadRecord = pinned ? { ...rest, pinned: true } : rest;
+  // The list keeps its order: a pin is not a write to the conversation, so it does not move the thread to the top.
+  kv.put(keys.threads(tenant), threads.map((one) => (one.id === id ? updated : one)));
+  const action = pinned ? "chat.thread_pinned" : "chat.thread_unpinned";
+  auditPutSync(kv, tenant, actor ? { actor, action, subject: { threadId: id }, outcome: "ok" } : null, action);
+  return { status: 200, body: { thread: threadView(updated) } };
 }
 
 /// The owner's deletion of one thread: its record and every message, with the audit entry, in one transaction. A thread
