@@ -255,7 +255,11 @@ export function SharingPage() {
     setBusy(asking.key);
     try {
       const done = await held.perform(() => intent.current === held, (approval) => getStore().actions.artifactsRemove(approval.id));
-      if (!done) return;
+      if (!done) {
+        // Keep pressed while the removal was in flight cannot undo it: the page is gone, so the list is read again.
+        if (held.consumed) await load();
+        return;
+      }
       sayToast(t("shr.stopped", { title: asking.title }));
       intent.current = null;
       setAsking(null);

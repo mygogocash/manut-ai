@@ -108,7 +108,7 @@ describe("the dialog", () => {
     expect(html).toContain('role="dialog"');
     const text = words(html);
     expect(text).toContain("Share “Christmas post”");
-    expect(text).toContain("What will be shared This chat as it is now, 6 messages. Messages sent later are not shared.");
+    expect(text).toContain("What will be shared A copy of this chat is taken when you create the link. It has 6 messages now. Messages sent later are not shared.");
     expect(text).toContain("Who can open it Anyone with the link");
     expect(text).toContain("When it stops In 7 days, or when you stop sharing it");
     expect(html).toMatch(/<input type="checkbox"(?![^>]*checked)[^>]*data-testid="share-details"/);
@@ -125,8 +125,8 @@ describe("the dialog", () => {
 
   it("says that only the newest 200 messages are shared when the chat holds more", () => {
     const text = words(draw(state({ target: { ...TARGET, messages: 202 } })));
-    expect(text).toContain("It has 202 messages, so only the newest 200 are shared.");
-    expect(text).not.toContain("202 messages. Messages sent later");
+    expect(text).toContain("It has 202 messages now, so only the newest 200 are shared.");
+    expect(text).not.toContain("It has 202 messages now. Messages sent later");
   });
 
   it("says Creating… on the button while the link is made, and the error when it was not", () => {

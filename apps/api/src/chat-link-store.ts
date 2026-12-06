@@ -131,7 +131,7 @@ const endOf = (link: StoredChatLink) => link.endedAt ?? link.expiresAt;
 /// forbids a start when a digit comes before the comma too (a grouping comma, as in `1,250`): a comma after a word or a
 /// currency is a list separator, so `100 baht,500 baht` hides both.
 const AMOUNT = new RegExp(
-  "(?:฿|THB|USD|EUR|US\\$|\\$|€|£|¥)\\s{0,8}\\d[\\d,]*(?:\\.\\d+)?" +
+  "(?:฿|THB|USD|EUR|US\\$|\\$|€|£|¥)\\s{0,8}-?\\d[\\d,]*(?:\\.\\d+)?" +
   "|(?<!\\d)(?<!\\d,)\\d[\\d,]*(?:\\.\\d+)?\\s{0,8}(?:บาท|สตางค์|฿|baht|THB|satang|USD|EUR|€|£|¥|US\\$|\\$|dollars?|ドル|円|원|元|块)",
   "giu");
 /// The people a thing goes to, as far as their words show it: an email address, a phone number (Thai, or any with a `+`

@@ -130,6 +130,22 @@ describe("a removal confirmation", () => {
   });
 });
 
+describe("a Keep pressed while the removal is in flight", () => {
+  it("still reports the removal as consumed so the page reads its list again (CodeRabbit, 6 Dec 2026)", async () => {
+    let current = true;
+    const intent = new RemovalIntent({ open: async () => approval, decide: async () => undefined });
+    const went = await intent.perform(() => current, async () => { current = false; });
+    expect(went).toBe(false);
+    expect(intent.consumed).toBe(true);
+  });
+
+  it("does not report a removal that never started as consumed", async () => {
+    const intent = new RemovalIntent({ open: async () => approval, decide: async () => undefined });
+    expect(await intent.perform(() => false, async () => undefined)).toBe(false);
+    expect(intent.consumed).toBe(false);
+  });
+});
+
 describe("the one removal a page has open", () => {
   const make = (decide = vi.fn(async (_approval: RemovalApproval, _yes: boolean): Promise<void> => undefined)) => ({ decide, intent: new RemovalIntent({ open: async () => approval, decide }) });
 

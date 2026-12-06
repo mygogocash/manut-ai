@@ -108,6 +108,11 @@ describe("hiding details", () => {
     expect(hideDetails("Open at 9, 3 dishes, table 12, on 5 Dec")).toBe("Open at 9, 3 dishes, table 12, on 5 Dec");
   });
 
+  it("hides a negative amount written after its currency (CodeRabbit, 6 Dec 2026)", () => {
+    expect(hideDetails("Balance THB -500")).toBe(`Balance ${HIDDEN}`);
+    expect(hideDetails("Owed ฿ -1,250.50 today")).toBe(`Owed ${HIDDEN} today`);
+  });
+
   it("hides an amount with several spaces between it and its currency", () => {
     expect(hideDetails("Pay ฿  1,250 now")).toBe(`Pay ${HIDDEN} now`);
     expect(hideDetails("Pay 500   baht now")).toBe(`Pay ${HIDDEN} now`);

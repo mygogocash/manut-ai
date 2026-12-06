@@ -11,6 +11,7 @@ export class RemovalIntent {
   private cancelled = false;
   private busy = false;
   private openFailed = false;
+  private consumedOnce = false;
 
   /** True once opening the request failed. Nothing was asked and nothing is approved, so the owner's next press needs a new
    *  intent rather than this one's cached failure. A failure after the yes was sent is not this: that intent keeps its approval. */
@@ -43,8 +44,14 @@ export class RemovalIntent {
     const approval = await this.approve();
     if (this.cancelled || !current()) return false;
     await consume(approval);
+    // Recorded before `current` is asked: a Keep pressed while the consume was in flight cannot undo it, so the page still
+    // has to read the list again (CodeRabbit, 6 Dec 2026).
+    this.consumedOnce = true;
     return current();
   }
+
+  /** True once the consume resolved, whether or not the question was still the open one by then. */
+  get consumed(): boolean { return this.consumedOnce; }
 
   async approve(): Promise<RemovalApproval> {
     if (this.busy || this.cancelled) throw new Error(t("rt.change.refused"));
