@@ -75,7 +75,7 @@ describe("History's filter chips", () => {
   it("keep the chips when a search finds nothing of the kind pressed, and say what was searched for", () => {
     setLang("en");
     const html = renderToString(<HistoryView days={[]} query="zzz" hasThreads onQuery={noop} lanes={["chat", "code"]} lane="code" onLane={noop} />);
-    expect(words(html)).toContain("No thread matches “zzz”");
+    expect(words(html)).toContain("No chat matches “zzz”");
     expect(html).toContain('data-testid="history-lane-code"');
   });
 });
@@ -196,7 +196,7 @@ describe("Remove on History's rows (item 102l-6)", () => {
     const store = await demoStore();
     store.dispatch({ type: "threads", bot: "buddy", threads: [thread("chat-new-1", "", "chat")] });
     const rows = historyDays(store.getSnapshot(), "", Date.now()).flatMap((d) => d.rows);
-    expect(rows[0].remove).toEqual({ bot: "buddy", thread: "chat-new-1", title: "New thread" });
+    expect(rows[0].remove).toEqual({ bot: "buddy", thread: "chat-new-1", title: "New chat" });
   });
 });
 
@@ -319,7 +319,7 @@ describe("the conversations brought over from Claude Code and Codex (item 101e)"
     expect(html).toMatch(/data-testid="history-folder"[^>]*>web-app</);
     expect(html).toContain('class="hist-agent"');
     expect(html).not.toContain("hist-more");
-    expect(words(html)).toContain("Showing the newest 30 conversations of each of Claude Code and Codex from the projects brought over.");
+    expect(words(html)).toContain("Showing the newest 30 chats of each of Claude Code and Codex from the projects brought over.");
     expect(renderToString(<HistoryView days={[day([r])]} query="" hasThreads onQuery={noop} />)).not.toContain("history-past-more");
   });
 

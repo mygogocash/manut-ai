@@ -67,7 +67,7 @@ describe("the page", () => {
   it("draws the team's nine, the scripts' nine and Stop as rows to set, a family with its note and no Add", () => {
     const html = draw();
     const member = rowOf(html, "member");
-    expect(text(member)).toContain("Open bot 1 to 9");
+    expect(text(member)).toContain("Open team member 1 to 9");
     expect(text(member)).toContain("⌘1 … ⌘9");
     // on a Mac the note says ⌥ alone will not do, as it types a character there (99c); elsewhere it is as it was
     expect(text(member)).toContain("Choose what to hold. It needs ⌘ or ⌃, since ⌥ alone types a character on a Mac. The numbers 1 to 9 stay as they are.");
@@ -233,7 +233,7 @@ describe("a key pressed while a row waits", () => {
   it("does not offer a family's key to another action, or any key to a family", () => {
     // ⌘3 is one of the team's nine: named, and not to be taken from the family
     const member = recordPress(change("details"), press("3", "Digit3", { metaKey: true }), true);
-    expect(member).toEqual({ to: "refused", note: { action: "details", kind: "refused", text: "⌘3 is already used for Open bot 1 to 9." } });
+    expect(member).toEqual({ to: "refused", note: { action: "details", kind: "refused", text: "⌘3 is already used for Open team member 1 to 9." } });
     // a family asking for a key another action has
     const family = recordPress(change("member"), press("k", "KeyK", { altKey: true, metaKey: true }), true);
     expect(family).toMatchObject({ to: "refused", note: { text: "Hold ⌘ or ⌃ and press a number from 1 to 9." } });
@@ -241,7 +241,7 @@ describe("a key pressed while a row waits", () => {
     expect(recordPress(change("member"), press("4", "Digit4", { altKey: true, metaKey: true }), true)).toEqual({ to: "done" });
     expect(currentKeys(true).member).toEqual([c("Digit1", { meta: true, alt: true })]);
     // and ⌥⌘4 is the family's now: a plain action cannot have it, nor offer to take it
-    expect(recordPress(change("details"), press("4", "Digit4", { altKey: true, metaKey: true }), true)).toEqual({ to: "refused", note: { action: "details", kind: "refused", text: "⌥⌘4 is already used for Open bot 1 to 9." } });
+    expect(recordPress(change("details"), press("4", "Digit4", { altKey: true, metaKey: true }), true)).toEqual({ to: "refused", note: { action: "details", kind: "refused", text: "⌥⌘4 is already used for Open team member 1 to 9." } });
   });
 
   it("refuses ⌥ with no ⌘ or ⌃ for the team's nine and the scripts' nine on a Mac, saying why, and keeps what they had (99c)", () => {

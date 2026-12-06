@@ -4,9 +4,9 @@ export const update: Record<keyof typeof en, string> = {
   // while it answers (Settings › General)
   // update (the sidebar's Update button and its confirm) and resume after a restart
   "update.title": "{version}(으)로 업데이트할까요?",
-  "update.body": "Manut AI가 다시 시작돼요. 채팅, 패널, 세션은 하던 곳에서 이어져요.",
-  "update.running1": "실행 중인 세션 1개: {list}.",
-  "update.runningN": "실행 중인 세션 {n}개: {list}.",
+  "update.body": "Manut AI가 다시 시작돼요. 채팅과 패널은 하던 곳에서 이어져요.",
+  "update.running1": "실행 중인 채팅 1개: {list}.",
+  "update.runningN": "실행 중인 채팅 {n}개: {list}.",
   "update.thenAuto1": "다시 시작한 뒤 이어서 실행돼요.",
   "update.thenAuto": "다시 시작한 뒤 이어서 실행돼요.",
   "update.thenManual1": "다시 시작한 뒤 이어하기 버튼으로 이어 갈 수 있어요.",
