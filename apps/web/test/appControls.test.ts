@@ -176,6 +176,30 @@ describe("Customize's reader and writer", () => {
     expect(await customize.confirm("nope")).toEqual({ ok: false, code: "not_found" });
   });
 
+  it("gives each remembered fact its own id even after a forget shrinks the list", async () => {
+    const api = await practice();
+    const customize = customizeApi(api, OWNER, WORDS);
+    const f1 = { id: "f1", text: "We close on the first Monday of every month.", status: "confirmed" as const, source: "", corrected: false };
+    await customize.remember("Fact A.");
+    const ask = await customize.openForget(f1);
+    const asked = ask.ok ? ask.value : (undefined as never);
+    const b = await customize.remember("Fact B.");
+    await customize.decideForget(asked, true);
+    await customize.forget(f1, asked);
+    const c = await customize.remember("Fact C.");
+    expect(b.ok && c.ok && b.value.id !== c.value.id).toBe(true);
+  });
+
+  it("refuses a forget whose fact was corrected after the approval named it", async () => {
+    const customize = customizeApi(await practice(), OWNER, WORDS);
+    const f1 = { id: "f1", text: "We close on the first Monday of every month.", status: "confirmed" as const, source: "", corrected: false };
+    const ask = await customize.openForget(f1);
+    const asked = ask.ok ? ask.value : (undefined as never);
+    await customize.decideForget(asked, true);
+    await customize.correct("f1", "We close on the second Monday.");
+    expect(await customize.forget(f1, asked)).toEqual({ ok: false, code: "fact_changed" });
+  });
+
   it("forgets a fact in the three steps, and the list no longer holds it", async () => {
     const api = await practice();
     const customize = customizeApi(api, OWNER, WORDS);

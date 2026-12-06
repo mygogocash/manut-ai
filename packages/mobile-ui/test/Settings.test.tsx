@@ -317,6 +317,19 @@ describe("the workspace switcher and the budget (item 344a)", () => {
     expect(screen.queryByTestId("settings-switch")).toBeNull();
   });
 
+  it("answers the arrow keys like a radio group: the next workspace is chosen and focused, the checked one alone takes Tab", () => {
+    const choose = vi.fn();
+    draw({ person: { name: "Fon", workspace: "Baan Mali" }, switchWorkspace: vi.fn(), workspaces: { current: "shop_a", options, choose } });
+    const radios = within(screen.getByTestId("settings-workspaces")).getAllByRole("radio");
+    expect(radios.map((r) => r.tabIndex)).toEqual([0, -1]);
+    radios[0]!.focus();
+    fireEvent.keyDown(radios[0]!, { key: "ArrowDown" });
+    expect(choose).toHaveBeenCalledWith("shop_b");
+    expect(document.activeElement).toBe(radios[1]);
+    fireEvent.keyDown(radios[0]!, { key: "ArrowUp" });
+    expect(choose).toHaveBeenLastCalledWith("shop_b");
+  });
+
   it("draws no list for one workspace, where there is nothing to switch to", () => {
     draw({ workspaces: { current: "shop_a", options: [options[0]!], choose: vi.fn() } });
     expect(screen.queryByTestId("settings-workspaces")).toBeNull();

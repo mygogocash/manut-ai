@@ -62,7 +62,7 @@ export function tabOf(hash: string): Tab {
 export function shellViewOf(hash: string, signedIn = true): ShellView {
   const name = hash.replace(/^#/, "");
   const view = name === "more" || name === "scheduled" || name === "customize" ? name : tabOf(hash);
-  return !signedIn && (view === "needs" || view === "shops") ? "today" : view;
+  return !signedIn && (view === "needs" || view === "shops" || view === "scheduled" || view === "customize") ? "today" : view;
 }
 
 /// The address's part after `#`, followed as it changes.

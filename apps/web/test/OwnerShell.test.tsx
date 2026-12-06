@@ -43,6 +43,13 @@ describe("the switch", () => {
     expect(shellViewOf("#more", false)).toBe("more");
     expect(shellViewOf("#shops", true)).toBe("shops");
   });
+
+  it("draws Scheduled and Customize as Home when signed out, and keeps them signed in", () => {
+    expect(shellViewOf("#scheduled", false)).toBe("today");
+    expect(shellViewOf("#customize", false)).toBe("today");
+    expect(shellViewOf("#scheduled", true)).toBe("scheduled");
+    expect(shellViewOf("#customize", true)).toBe("customize");
+  });
 });
 
 describe("the shell's places", () => {

@@ -302,7 +302,7 @@ export const en: AppStrings = {
     loading: "Loading…",
     loadFailed: "This did not load. Try again.",
     retry: "Try again",
-    changeFailed: "That did not work. Nothing was changed.",
+    changeFailed: "That did not work. Check the list to see where things stand now.",
     paused: "Paused",
     nextRun: "Next: {when}",
     pause: "Pause",
