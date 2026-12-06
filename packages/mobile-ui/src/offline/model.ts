@@ -103,7 +103,9 @@ function isRecord(value: unknown): value is Record<string, unknown> {
 }
 
 const text = (value: unknown): value is string => typeof value === "string";
-const id = (value: unknown): value is string => typeof value === "string" && value.length > 0 && value.length <= 200;
+// The native side counts UTF-8 bytes (OfflineEntry.valid), so this does too: a count of UTF-16 units would let through an id
+// the plugin refuses, and a refusal there drops the whole batch.
+const id = (value: unknown): value is string => typeof value === "string" && value.length > 0 && new TextEncoder().encode(value).length <= 200;
 const moment = (value: unknown): value is number => typeof value === "number" && Number.isFinite(value) && value >= 0;
 
 /** The entries to keep of what was read: only the fields the offline page draws, each checked, so whatever else a caller's

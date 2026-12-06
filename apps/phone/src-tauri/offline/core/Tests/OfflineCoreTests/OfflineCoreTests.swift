@@ -11,6 +11,13 @@ final class MemoryKeys: SealKeyStore {
   var held: SymmetricKey?
   var wipes = 0
   var refuse: OfflineError?
+  var confirms = 0
+  var denyConfirm: OfflineError?
+
+  func confirm() throws {
+    confirms += 1
+    if let denyConfirm { throw denyConfirm }
+  }
 
   func key(make: Bool) throws -> SymmetricKey? {
     if let refuse { throw refuse }
@@ -136,6 +143,21 @@ final class OfflineCopyTests: XCTestCase {
     XCTAssertNil(keys.held, "no key is made while off")
   }
 
+  func testTurningOnAsksForFaceIDBeforeMakingTheKeyAndADeniedAskLeavesItOffWithNoKey() throws {
+    let keys = MemoryKeys()
+    let toggle = MemorySwitch()
+    let c = makeCopy(keys: keys, toggle: toggle)
+    keys.denyConfirm = .cancelled
+    XCTAssertThrowsError(try c.turnOn()) { XCTAssertEqual($0 as? OfflineError, .cancelled) }
+    XCTAssertEqual(keys.confirms, 1)
+    XCTAssertFalse(toggle.on)
+    XCTAssertNil(keys.held, "no key is made before the person confirms")
+    keys.denyConfirm = nil
+    _ = try c.turnOn()
+    XCTAssertEqual(keys.confirms, 2)
+    XCTAssertTrue(toggle.on)
+  }
+
   func testTurningOnMakesTheKeyFirstAndACancelledSheetLeavesItOff() throws {
     let keys = MemoryKeys()
     let toggle = MemorySwitch()
@@ -255,6 +277,41 @@ final class OfflineCopyTests: XCTestCase {
     _ = try c.put(
       [entry("huge", at: 9, body: String(repeating: "y", count: 4096)), entry("small", at: 1)], scope: scope, now: 1)
     XCTAssertEqual(try c.read(scope: scope)?.snapshot.entries.map(\.id), ["small"])
+  }
+
+  func testAnEntryThatFitsAloneButNotBesideTheNewestEndsTheCopy() throws {
+    // The middle entry is exactly as big as the room, so it fits alone; beside the newest it does not, and the older one
+    // must then be dropped with it instead of being kept in its place.
+    let empty = try OfflineCopy.encoder.encode(OfflineSnapshot(v: OfflineCopy.version, savedAt: 1, entries: [])).count
+    let middle = entry("b", at: 2, body: String(repeating: "m", count: 300))
+    let room = try OfflineCopy.encoder.encode(middle).count
+    let c = makeCopy(cap: Seal.overhead + empty + room)
+    _ = try c.turnOn()
+    _ = try c.put([entry("a", at: 3), middle, entry("c", at: 1)], scope: scope, now: 1)
+    XCTAssertEqual(try c.read(scope: scope)?.snapshot.entries.map(\.id), ["a"])
+  }
+
+  func testAFailedReadKeepsTheCopyInsteadOfDeletingOrReplacingIt() throws {
+    let c = makeCopy()
+    _ = try c.turnOn()
+    _ = try c.put([entry("m1", at: 1)], scope: scope, now: 1)
+    // A directory where the file was cannot be read as data: the same shape as a temporary I/O error.
+    let held = try Data(contentsOf: c.file)
+    try FileManager.default.removeItem(at: c.file)
+    try FileManager.default.createDirectory(at: c.file, withIntermediateDirectories: false)
+    XCTAssertThrowsError(try c.read(scope: scope)) { XCTAssertEqual($0 as? OfflineError, .failed) }
+    XCTAssertThrowsError(try c.put([entry("m2", at: 2)], scope: scope, now: 2)) { XCTAssertEqual($0 as? OfflineError, .failed) }
+    XCTAssertTrue(FileManager.default.fileExists(atPath: c.file.path), "nothing was deleted on a guess")
+    try FileManager.default.removeItem(at: c.file)
+    try held.write(to: c.file)
+    XCTAssertEqual(try c.read(scope: scope)?.snapshot.entries.map(\.id), ["m1"], "the copy opens once the disk answers")
+  }
+
+  func testACapThatCannotHoldAnEmptyCopyWritesNothing() throws {
+    let c = makeCopy(cap: Seal.overhead)
+    _ = try c.turnOn()
+    XCTAssertThrowsError(try c.put([entry("m1", at: 1)], scope: scope, now: 1)) { XCTAssertEqual($0 as? OfflineError, .failed) }
+    XCTAssertFalse(FileManager.default.fileExists(atPath: c.file.path))
   }
 
   func testClearAndTurningOffDeleteTheCopyAndWipeTheKey() throws {

@@ -75,7 +75,7 @@ import { reduce, type Action } from "./reducer";
 import { AddUnsure, settledAdd } from "./teamAdd";
 import { createNavigation } from "./navigation";
 import { askDisplay } from "../windows/askDisplay";
-import { bringChatForward, bringLaneForward, laneAway, returnBeforeScopeChange } from "../windows/holder";
+import { bringChatForward, bringSessionForward, returnBeforeScopeChange, sessionAwayAnywhere } from "../windows/holder";
 
 // ---- store ----------------------------------------------------------------------------------
 
@@ -1740,12 +1740,14 @@ export function createStore(bridge: BridgeLike, opts: StoreOptions = {}): Store 
       else if (state.selectedBot !== bot || state.ui.view !== "chat") await selectBot(bot);
     },
     openSession(id, options) {
-      // Opening a lane that is in the second window takes the person to that window, and main stays where it is; main goes to the lane
+      // Opening a lane or a terminal that is in the second window takes the person to that window, and main stays where it is; main goes to the lane
       // only when the window cannot come forward (item 163l, windows/holder.ts). Any other session opens as it always did, and so does
       // one main opens by itself (`automatic`): that is not a person asking for the lane, and brings no window forward.
-      if (id && !options?.automatic && laneAway(id)) {
-        void bringLaneForward(id).then((forward) => {
-          if (!forward) dispatch({ type: "ui.session", id });
+      if (id && !options?.automatic && sessionAwayAnywhere(id)) {
+        // the person may open something else while the window is asked, so a late refusal must not replace what they chose since
+        const { view: viewThen, session: sessionThen } = state.ui;
+        void bringSessionForward(id).then((forward) => {
+          if (!forward && state.ui.view === viewThen && state.ui.session === sessionThen) dispatch({ type: "ui.session", id });
         });
         return;
       }

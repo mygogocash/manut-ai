@@ -27,24 +27,37 @@ export function useOfflineStorage(store: OfflineStore, w: OfflineWords) {
   const [busy, setBusy] = useState<Busy>(null);
   const [note, setNote] = useState<{ text: string; error: boolean } | null>(null);
   const [view, setView] = useState<OfflineView | null>(null);
+  const [unknown, setUnknown] = useState(false);
+  const [attempt, setAttempt] = useState(0);
   const live = useRef(true);
   // The first press wins: state lands after a render, and this closes the gap for a second press in the same moment.
   const inFlight = useRef(false);
 
+  // Counts each status read and each turn-on, turn-off or Clear; a status answer from before the latest of them is stale.
+  const generation = useRef(0);
+
   useEffect(() => {
     live.current = true;
+    const mine = ++generation.current;
     void store.status().then((result) => {
-      // A store that cannot say reads as off: the card never claims a copy it cannot see.
-      if (live.current) setStatus(result.ok ? result.value : { on: false, bytes: 0 });
+      if (!live.current || mine !== generation.current) return;
+      // A store that refuses to say is not a store that is off: the copy may still be on, so the card says it cannot tell
+      // and offers a retry and a turn-off, rather than the memory-only line that takes the turn-off away.
+      if (result.ok) {
+        setStatus(result.value);
+        setUnknown(false);
+      } else setUnknown(true);
     });
     return () => {
       live.current = false;
     };
-  }, [store]);
+  }, [store, attempt]);
 
   async function once(kind: Busy, work: () => Promise<void>): Promise<void> {
     if (inFlight.current) return;
     inFlight.current = true;
+    // A reading Retry started earlier no longer says what the store holds once this press changes it.
+    if (kind !== "read") generation.current++;
     setBusy(kind);
     setNote(null);
     try {
@@ -64,6 +77,7 @@ export function useOfflineStorage(store: OfflineStore, w: OfflineWords) {
         return;
       }
       setStatus(result.value);
+      setUnknown(false);
       // A copy turned off is gone, and so is any of it on the screen.
       if (!result.value.on) setView(null);
     });
@@ -81,6 +95,13 @@ export function useOfflineStorage(store: OfflineStore, w: OfflineWords) {
       setView(null);
       setNote({ text: w.cleared, error: false });
     });
+  }
+
+  // A status read started while a turn-on, turn-off or Clear is pending could see the store before that press lands and
+  // then answer after it, putting the old state back; so Retry waits until nothing is pending.
+  function retry(): void {
+    if (inFlight.current) return;
+    setAttempt((n) => n + 1);
   }
 
   function open(): Promise<void> {
@@ -102,7 +123,7 @@ export function useOfflineStorage(store: OfflineStore, w: OfflineWords) {
     });
   }
 
-  return { status, busy, note, view, toggle, clear, open, close: () => setView(null) };
+  return { status, unknown, busy, note, view, toggle, clear, open, close: () => setView(null), retry };
 }
 
 /** The card, from the host's store, or nothing when the host has none. */
@@ -119,7 +140,21 @@ function StorageCard({ store, w, clock }: { store: OfflineStore; w: OfflineWords
   return (
     <section className="pf-card-box pf-offline" aria-labelledby="pf-offline-title" data-testid="offline-storage">
       <h2 id="pf-offline-title">{w.title}</h2>
-      {on ? null : <p className="hint" data-testid="offline-memory-only">{w.memoryOnly}</p>}
+      {on || s.unknown ? null : <p className="hint" data-testid="offline-memory-only">{w.memoryOnly}</p>}
+      {s.unknown ? (
+        <div data-testid="offline-unknown">
+          <p role="alert">{w.statusUnknown}</p>
+          <div className="pf-offline-actions">
+            <Button kind="secondary" testId="offline-retry" disabled={busy !== null} onClick={s.retry}>
+              {w.retry}
+            </Button>
+            <Button kind="quiet" testId="offline-turn-off" busy={busy === "off"} busyLabel={w.turningOff} disabled={busy !== null && busy !== "off"}
+              onClick={() => void s.toggle(false)}>
+              {w.turnOff}
+            </Button>
+          </div>
+        </div>
+      ) : null}
       <Switch
         on={on}
         label={w.switchLabel}
@@ -138,7 +173,7 @@ function StorageCard({ store, w, clock }: { store: OfflineStore; w: OfflineWords
               {w.read}
             </Button>
             <Button kind="quiet" testId="offline-clear" busy={busy === "clear"} busyLabel={w.clearing}
-              disabled={status.bytes === 0 || (busy !== null && busy !== "clear")} onClick={() => void s.clear()}>
+              disabled={busy !== null && busy !== "clear"} onClick={() => void s.clear()}>
               {w.clear}
             </Button>
           </div>

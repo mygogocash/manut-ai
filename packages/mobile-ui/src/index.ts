@@ -34,7 +34,6 @@ export {
 export { CloudChatPage, CloudManutPage, FeedCard, ReadError } from "./cloud/CloudPages";
 export { cloudReadsEn, type CloudReadsWords } from "./strings/cloudReads";
 export { cloudEn, type CloudWords } from "./strings/cloud";
-export type { MobilePrefsStore } from "./prefsSchema";
 export {
   entriesOf, keepRead, OFFLINE_MAX_BYTES, scopeOf, sizeText, viewOf,
   type OfflineEntry, type OfflineFeedItem, type OfflineMessage, type OfflineOpened, type OfflineRead, type OfflineRefusal,
@@ -42,3 +41,4 @@ export {
 } from "./offline/model";
 export { OfflineCopyView, OfflineStorage, useOfflineStorage } from "./offline/OfflineStorage";
 export { offlineEn, type OfflineWords } from "./strings/offline";
+export type { MobilePrefsStore } from "./prefsSchema";

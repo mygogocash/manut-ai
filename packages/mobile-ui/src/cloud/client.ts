@@ -46,7 +46,8 @@ export interface CloudTransport {
 /** Why a call came to nothing: no network, no usable answer, or the API's own refusal with what the contract puts in it. */
 export type CloudRefusal =
   | { readonly kind: "offline" }
-  | { readonly kind: "failed" }
+  /** `sessionEnded` is set by a sign-out the server did end but whose device-side forgetting failed. */
+  | { readonly kind: "failed"; readonly sessionEnded?: true }
   | {
       readonly kind: "refused";
       readonly status: number;
@@ -248,7 +249,9 @@ export function cloudClient(transport: CloudTransport): CloudClient {
       } catch {
         forgotten = false;
       }
-      return forgotten ? ok(true as const) : no({ kind: "failed" });
+      // The server has ended the session even when this device could not forget it, and the caller needs to know that to
+      // delete what was read under it.
+      return forgotten ? ok(true as const) : no({ kind: "failed", sessionEnded: true });
     },
 
     approvals: (workspace, state) => answer({ method: "GET", path: "/v1/web/approvals", query: { shop: workspace, state } }),

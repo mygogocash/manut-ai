@@ -129,14 +129,15 @@ export function useCloudAccount(client: CloudClient, w: CloudWords, clock: () =>
     const mine = ++seq.current;
     setPhase({ name: "checking" });
     const result = await client.workspaces();
-    if (!live.current || mine !== seq.current) return;
+    // A newer check owns the answer; an old one must not wipe a copy the newer one may find signed in.
+    if (mine !== seq.current) return;
+    // Signed out on the API's word (a session it ended, or none on this device): no copy outlives it, and that holds
+    // whether or not the card is still on the screen to say so.
+    if (result.ok && !result.value.signedIn) void signedOut();
+    if (!live.current) return;
     if (!result.ok) setPhase({ name: "unreachable", offline: offline(result.refusal) });
     else if (result.value.signedIn) setPhase({ name: "in", workspaces: result.value.workspaces });
-    else {
-      // Signed out on the API's word (a session it ended, or none on this device): no copy outlives it.
-      void signedOut();
-      setPhase(result.value.emailSignIn ? { name: "out" } : { name: "off" });
-    }
+    else setPhase(result.value.emailSignIn ? { name: "out" } : { name: "off" });
   }
 
   // Reads who is signed in once, when the card first shows.
@@ -292,16 +293,18 @@ export function useCloudAccount(client: CloudClient, w: CloudWords, clock: () =>
       setSignOutError(null);
       const result = await client.signOut();
       // The copy goes with the session, whether or not the card is still on the screen to say so.
-      if (result.ok) await signedOut();
+      // The server ending the session is what ends the copy, even when this device could not forget its own cookie.
+      if (result.ok || (result.refusal.kind === "failed" && result.refusal.sessionEnded)) await signedOut();
+      // A connection that dropped after the server's answer can have emptied the jar already, so the card is made to match
+      // the jar and not left offering Sign out for a session that is gone. The copy goes with an empty jar even when the
+      // card has been closed meanwhile.
+      if (!result.ok && offline(result.refusal) && (await client.jarEmpty())) {
+        await signedOut();
+        if (live.current) setPhase({ name: "out" });
+        return;
+      }
       if (!live.current) return;
       if (!result.ok) {
-        // A connection that dropped after the server's answer can have emptied the jar already, so the card is made to match
-        // the jar and not left offering Sign out for a session that is gone.
-        if (offline(result.refusal) && (await client.jarEmpty())) {
-          await signedOut();
-          if (live.current) setPhase({ name: "out" });
-          return;
-        }
         setSignOutError(offline(result.refusal) ? w.signOutOffline : w.signOutFailed);
         return;
       }
