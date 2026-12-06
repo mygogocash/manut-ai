@@ -31,11 +31,13 @@ def git(*args):
 
 
 def changed(base):
-    """Files changed since the merge base with `base`, committed or not, that still exist."""
-    names = set(git("diff", "--name-only", f"{base}...HEAD").split())
-    names |= set(git("diff", "--name-only", "HEAD").split())
-    names |= set(git("ls-files", "--others", "--exclude-standard").split())
-    return sorted(n for n in names if os.path.isfile(n))
+    """Files changed since the merge base with `base`, committed or not, that still exist. The listings are read with
+    -z, so a name with a space or a character Git would quote stays whole."""
+    def names(*args):
+        return {n for n in git(*args, "-z").split("\0") if n}
+    found = names("diff", "--name-only", f"{base}...HEAD") | names("diff", "--name-only", "HEAD")
+    found |= names("ls-files", "--others", "--exclude-standard")
+    return sorted(n for n in found if os.path.isfile(n))
 
 
 def braces(pattern):
@@ -74,26 +76,52 @@ def rules_for(files):
 
 
 def cells(row):
-    """The cells of a Markdown table row; a pipe escaped with a backslash or inside a code span is text."""
-    row = re.sub(r"`[^`]*`", "x", row.replace("\\|", "x")).strip()
-    return len(row.strip("|").split("|"))
+    """The cells of a Markdown table row, as GitHub counts them: a pipe escaped with a backslash is text, even inside a
+    code span, and an unescaped one always separates cells, even inside one. One leading and one trailing pipe are the
+    row's edges, so `| left ||` has two cells, the second empty."""
+    row = row.replace("\\|", "x").strip()
+    if row.startswith("|"):
+        row = row[1:]
+    if row.endswith("|"):
+        row = row[:-1]
+    return len(row.split("|"))
 
 
-def table_problems(path):
+def touched_lines(base, path):
+    """The line numbers of `path`, as it is now, that differ from the merge base with `base`; None for a file Git does not
+    know, all of whose lines are new. Only these lines are checked, so a row that was broken before is not the change's."""
+    if not git("ls-files", "--", path).strip():
+        return None
+    since = git("merge-base", base, "HEAD").strip()
+    lines = set()
+    for m in re.finditer(r"^@@ -\S+ \+(\d+)(?:,(\d+))? @@", git("diff", "-U0", since, "--", path), re.M):
+        start, count = int(m.group(1)), int(m.group(2) or 1)
+        lines.update(range(start, start + count))
+    return lines
+
+
+def table_problems(path, only=None):
+    """Rows of `path` whose cell count differs from their table's header; with `only`, rows on those lines alone."""
     problems, header = [], None
     with open(path, encoding="utf-8", errors="replace") as f:
         lines = f.read().split("\n")
-    in_code = False
+    fence = None  # the open code fence's character and length, while inside one
     for i, line in enumerate(lines, 1):
-        if line.lstrip().startswith("```"):
-            in_code = not in_code
+        m = re.match(r"\s{0,3}(`{3,}|~{3,})", line)
+        if m:
+            mark = m.group(1)
+            if fence is None:
+                fence = (mark[0], len(mark))
+            elif mark[0] == fence[0] and len(mark) >= fence[1] and not line.strip().strip(mark[0]):
+                fence = None
+            header = None
             continue
-        if in_code or not line.lstrip().startswith("|"):
+        if fence or not line.lstrip().startswith("|"):
             header = None
             continue
         if header is None:
             header = cells(line)
-        elif cells(line) != header:
+        elif cells(line) != header and (only is None or i in only):
             problems.append(f"{path}:{i}: {cells(line)} cells, the header has {header}")
     return problems
 
@@ -136,7 +164,7 @@ def main():
     failed += tool("actionlint", [p for p in files if re.match(r"\.github/workflows/.+\.ya?ml$", p)])
     for p in files:
         if p.endswith(".md"):
-            failed += table_problems(p)
+            failed += table_problems(p, touched_lines(a.base, p))
     if "docs/plan.md" in files:
         r = subprocess.run([sys.executable, ".claude/skills/lead-merge/scripts/backlog.py", "--check"], capture_output=True, text=True)
         if r.returncode != 0:

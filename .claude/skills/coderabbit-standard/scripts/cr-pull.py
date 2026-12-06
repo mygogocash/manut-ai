@@ -3,7 +3,10 @@
 what CodeRabbit flags here and the rules in .claude/rules/ can follow it (the owner, 6 Dec 2026: learn how CodeRabbit
 reviews so the code is written to its standard).
 
-Usage: cr-pull.py <out.jsonl> [--repo owner/name] [--base alpha] [--max 400]
+Usage: cr-pull.py <out.jsonl> [--repo owner/name] [--base alpha] [--max 400] [--merged] [--since YYYY-MM-DD]
+
+--merged reads merged pull requests only, whose rounds are final, and --since stops at the first one created before
+that day: together they measure what was written after a change to the rules (`--merged --since <the day it merged>`).
 
 Each line is one finding: {"kind": "thread", ...} for an inline thread whose first comment is CodeRabbit's (with the
 replies that are not CodeRabbit's), or {"kind": "review", ...} for the body of one of CodeRabbit's reviews, which holds
@@ -23,9 +26,9 @@ PAGE = "pageInfo{hasNextPage endCursor}"
 THREAD = "id isResolved isOutdated path line comments(first:50){" + PAGE + " nodes{author{login} body}}"
 REVIEW = "author{login} body"
 QUERY = """query($owner:String!,$name:String!,$base:String!,$cursor:String){repository(owner:$owner,name:$name){
- pullRequests(baseRefName:$base,first:25,after:$cursor,orderBy:{field:CREATED_AT,direction:DESC}){
+ pullRequests(baseRefName:$base,first:25,after:$cursor,orderBy:{field:CREATED_AT,direction:DESC}@STATES@){
  %s
- nodes{number title state
+ nodes{number title state createdAt
   reviewThreads(first:100){%s nodes{%s}}
   reviews(first:60){%s nodes{%s}}}}}}""" % (PAGE, PAGE, THREAD, PAGE, REVIEW)
 # The rest of one pull request's threads or reviews, or of one thread's comments, after a cursor.
@@ -42,12 +45,24 @@ def gql(query, **fields):
     return json.loads(subprocess.check_output(args))["data"]
 
 
+def next_cursor(info, seen):
+    """The cursor of the next page, refusing one that is missing or was already read: a page that does not move on
+    would be read for ever, and the file never written (CodeRabbit on #603)."""
+    cur = info.get("endCursor")
+    if not cur or cur in seen:
+        print("a page said there was more but gave no new cursor: nothing written", file=sys.stderr)
+        sys.exit(1)
+    seen.add(cur)
+    return cur
+
+
 def rest(conn, fetch):
     """Every node of a connection: the ones given, then each page after them that `fetch(cursor)` reads."""
     nodes = list(conn["nodes"])
     info = conn.get("pageInfo") or {}
+    seen = set()
     while info.get("hasNextPage"):
-        page = fetch(info["endCursor"])
+        page = fetch(next_cursor(info, seen))
         nodes += page["nodes"]
         info = page.get("pageInfo") or {}
     return nodes
@@ -80,17 +95,24 @@ def main():
     ap.add_argument("--repo", default="mygogocash/manut-ai")
     ap.add_argument("--base", default="alpha")
     ap.add_argument("--max", type=int, default=400)
+    ap.add_argument("--merged", action="store_true")
+    ap.add_argument("--since", help="YYYY-MM-DD: stop at the first pull request created before this day")
     a = ap.parse_args()
     owner, name = a.repo.split("/", 1)
-    seen, cursor, lines = 0, None, []
-    while seen < a.max:
-        d = gql(QUERY, owner=owner, name=name, base=a.base, **({"cursor": cursor} if cursor else {}))["repository"]["pullRequests"]
+    query = QUERY.replace("@STATES@", ",states:[MERGED]" if a.merged else "")
+    seen, cursor, lines, cursors, done = 0, None, [], set(), False
+    while seen < a.max and not done:
+        d = gql(query, owner=owner, name=name, base=a.base, **({"cursor": cursor} if cursor else {}))["repository"]["pullRequests"]
         for pr in d["nodes"][: a.max - seen]:
+            # Newest first, so the first one created before --since ends the read.
+            if a.since and pr.get("createdAt", "") < a.since:
+                done = True
+                break
             seen += 1
             lines += [json.dumps(row) + "\n" for row in rows(pr, owner, name)]
-        if not d["pageInfo"]["hasNextPage"]:
+        if done or not d["pageInfo"]["hasNextPage"]:
             break
-        cursor = d["pageInfo"]["endCursor"]
+        cursor = next_cursor(d["pageInfo"], cursors)
     write_atomically(a.out, lines)
     print(f"{seen} pull requests read into {a.out}", file=sys.stderr)
 

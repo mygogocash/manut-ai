@@ -109,7 +109,8 @@ list names only.
   5. Name in your report the rules that applied and what you did for each.
 - When those checks are green, merge the lead's branch in (`git fetch origin && git merge --no-edit origin/alpha`,
   since the lead pushes each merge to alpha, the working branch since 2 Dec 2026, unless your brief names another), so
-  CI checks the very commit the lead will merge, and run your tests again if the merge brought anything in. Then push
+  CI checks the very commit the lead will merge, and run your tests again if the merge brought anything in. If the
+  merge needed conflicts settled, run `cr-prepush.py` again and check the settled lines against the rules too. Then push
   your branch: `git push -u origin <your branch>`. CI runs on every push of a `feat/`, `fix/`, `refactor/`, `test/`,
   `docs/`, `ci/` or `chore/` branch, measured from your branch's last green commit, or on its first push from the newest
   commit CI passed on `main` or a `pilot/` branch that it holds (`alpha`'s too once row 195 changes `changed-areas.mjs`).

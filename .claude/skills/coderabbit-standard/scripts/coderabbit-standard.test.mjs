@@ -3,7 +3,7 @@
 // Run alone: node --test <this file>
 import assert from "node:assert/strict";
 import { spawnSync } from "node:child_process";
-import { chmodSync, mkdirSync, mkdtempSync, readFileSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
+import { chmodSync, existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { after, describe, it } from "node:test";
@@ -24,8 +24,8 @@ const round = (n) => `<!-- coderabbit-ai-generated:v1 -->\n## Actionable comment
 const cr = { login: "coderabbitai" };
 const me = { login: "someone" };
 
-const pr = (number, threads, reviews) => ({
-  number, title: `PR ${number}`, state: "OPEN",
+const pr = (number, threads, reviews, createdAt = "2026-12-06T00:00:00Z") => ({
+  number, title: `PR ${number}`, state: "OPEN", createdAt,
   reviewThreads: { nodes: threads.map(([path, resolved, comments]) => ({ isResolved: resolved, isOutdated: false, path, line: 1, comments: { nodes: comments } })) },
   reviews: { nodes: reviews },
 });
@@ -128,6 +128,35 @@ describe("cr-pull.py", () => {
     assert.equal(readFileSync(target, "utf8"), "keep\n");
   });
 
+  it("refuses a page that says there is more but repeats its cursor, writing nothing", () => {
+    const dir = standInGh("pull-loop");
+    const p = structuredClone(page1);
+    p.data.repository.pullRequests.pageInfo = { hasNextPage: true, endCursor: "C1" };
+    writeFileSync(join(dir, "p1.json"), JSON.stringify(p));
+    writeFileSync(join(dir, "p2.json"), JSON.stringify(p)); // the "next" page says the same: more, after C1
+    const r = run([join(here, "cr-pull.py"), join(dir, "all.jsonl")], { ...process.env, PATH: `${dir}:${process.env.PATH}` });
+    assert.notEqual(r.status, 0);
+    assert.match(r.err, /gave no new cursor: nothing written/);
+    assert.ok(!existsSync(join(dir, "all.jsonl")));
+  });
+
+  it("reads merged pull requests only with --merged, and stops at one created before --since", () => {
+    const dir = standInGh("pull-since");
+    const p = structuredClone(page1);
+    p.data.repository.pullRequests.pageInfo = { hasNextPage: true, endCursor: "C1" };
+    p.data.repository.pullRequests.nodes.push(pr(9, [["apps/old.ts", true, [{ author: cr, body: inline("Minor", "Functional Correctness", "Before the rules.") }]]], [], "2026-12-01T00:00:00Z"));
+    writeFileSync(join(dir, "p1.json"), JSON.stringify(p));
+    const out = join(dir, "all.jsonl");
+    const r = run([join(here, "cr-pull.py"), out, "--merged", "--since", "2026-12-05"], { ...process.env, PATH: `${dir}:${process.env.PATH}` });
+    assert.equal(r.status, 0, r.err);
+    const text = readFileSync(out, "utf8");
+    assert.ok(text.includes('"pr": 10'));
+    assert.ok(!text.includes("apps/old.ts"), "a pull request created before --since is not read");
+    const args = readFileSync(join(dir, "args"), "utf8");
+    assert.match(args, /states:\[MERGED\]/);
+    assert.doesNotMatch(args, /^cursor=C1$/m, "no page is read after it");
+  });
+
   it("stops at --max pull requests", () => {
     const dir = standInGh("pull-max");
     const out = join(dir, "all.jsonl");
@@ -155,7 +184,13 @@ describe("cr-stats.py", () => {
     assert.match(r.out, /no reply 1/);
     assert.match(r.out, /^security: Sensitive Data Exposure 1$/m);
     // #10 had two rounds with findings and one clean; #11 had one.
-    assert.match(r.out, /^rounds with findings per pull request: median 1\.5, mean 1\.5, max 2, four or more 0 of 2$/m);
+    assert.match(r.out, /^rounds with findings per pull request: median 1\.5, mean 1\.5, max 2, four or more 0, none 0, of 2$/m);
+  });
+
+  it("counts a pull request CodeRabbit found clean as no round", () => {
+    const rows = join(dir, "with-clean.jsonl");
+    writeFileSync(rows, readFileSync(jsonl, "utf8") + JSON.stringify({ pr: 12, title: "PR 12", kind: "review", body: "No actionable comments were generated." }) + "\n");
+    assert.match(run([join(here, "cr-stats.py"), rows]).out, /^rounds with findings per pull request: median 1, mean 1\.0, max 2, four or more 0, none 1, of 3$/m);
   });
 
   it("counts an unresolved thread as open whatever its replies say", () => {
@@ -216,13 +251,33 @@ describe("cr-prepush.py", () => {
     assert.match(c.out, /clean: push once/);
   });
 
-  it("fails on a table row whose cells differ from its header, counting escaped pipes and code spans as text", () => {
+  it("counts cells as GitHub does: an escaped pipe is text, an unescaped one separates even in code, an empty last cell counts", () => {
     const r = repo("tables");
-    r.change({ "docs/d.md": "| a | b |\n| --- | --- |\n| x \\| y | `p|q` |\n| only one |\n" });
+    r.change({ "docs/d.md": "| a | b |\n| --- | --- |\n| x \\| y | `p\\|q` |\n| `a|b` | c |\n| left ||\n| only one |\n" });
     const c = r.check();
     assert.equal(c.status, 1);
-    assert.match(c.out, /docs\/d\.md:4: 1 cells, the header has 2/);
+    assert.match(c.out, /docs\/d\.md:4: 3 cells, the header has 2/);
+    assert.match(c.out, /docs\/d\.md:6: 1 cells, the header has 2/);
     assert.doesNotMatch(c.out, /docs\/d\.md:3/);
+    assert.doesNotMatch(c.out, /docs\/d\.md:5/);
+  });
+
+  it("skips code in backtick and tilde fences, and rows the change did not touch", () => {
+    const r = repo("tables-scope");
+    r.change({ "docs/old.md": "| a | b |\n| --- | --- |\n| broken before |\n\nfirst\n" });
+    r.git("add", "-A"); r.git("commit", "-qm", "an old broken row"); r.git("branch", "-f", "base");
+    r.change({ "docs/old.md": "| a | b |\n| --- | --- |\n| broken before |\n\nchanged\n",
+      "docs/fenced.md": "~~~markdown\n| a | b |\n| one |\n~~~\n\n````\n| a | b |\n```\n| one |\n````\n" });
+    const c = r.check();
+    assert.equal(c.status, 0, c.out);
+  });
+
+  it("reads a changed file whose name has a space", () => {
+    const r = repo("spaces");
+    r.change({ "docs/my plan.md": "| a | b |\n| --- | --- |\n| one |\n" });
+    const c = r.check();
+    assert.equal(c.status, 1);
+    assert.match(c.out, /docs\/my plan\.md:3: 1 cells/);
   });
 
   it("runs ShellCheck on changed shell scripts and fails with its words", () => {

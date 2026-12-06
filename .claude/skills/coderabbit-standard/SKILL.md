@@ -35,8 +35,8 @@ It is not a review: it reads CodeRabbit's past findings and turns them into rule
 
 There were 2,230 inline findings on 212 pull requests: 1,637 Minor, 592 Major and 1 Critical. 1,282 of them were in
 `apps/desktop`. Only 198 were answered without a change, so CodeRabbit is nearly always right here. A pull request took
-a median of **3 rounds** of findings before it was clean, and 90 of 212 took four or more. Ten pull requests held 23% of
-all findings, and those were the largest.
+a median of **3 rounds** of findings before it was clean, and 90 of the 222 it wrote on took four or more. Ten pull
+requests held 23% of all findings, and those were the largest.
 
 The 18 root causes and their counts are in `reference/study-2026-12-06.md`. The rules that answer them are in
 `.claude/rules/`. `coderabbit-standard.md` loads in every session. The area files load when their files are open: `-ui` for
@@ -52,8 +52,10 @@ the screens, `-rust`, `-api`, `-scripts` and `-docs`. The ten general rules cove
    ```
    Both write through `cr_safe.py`. It makes a missing folder private, refuses a folder or file that is a link or not
    yours, and replaces the file only when the read succeeded. A failed pull exits nonzero and leaves the previous file
-   whole, and the `&&` stops the count from running on it. `cr-pull.py --max 60` reads only the newest pull requests, which shows whether the rounds are coming down since the rules
-   landed. The baseline is a median of 3 and a mean of 3.4.
+   whole, and the `&&` stops the count from running on it. `cr-pull.py --merged --since <day> --max 60` reads only
+   merged pull requests created since that day, whose rounds are final, and shows whether the rounds are coming down
+   since the rules landed. The baseline, over the 222 pull requests CodeRabbit wrote on, is a median of 3 and a mean of
+   3.3.
 2. Sort the findings into root causes with one Sonnet helper, using `templates/classify-brief.md`. It reads the TSV and
    writes a taxonomy like the reference. The lead stays out of the 2,000 titles. Render the brief with the codex-review
    skill's renderer, which refuses a word left unfilled:

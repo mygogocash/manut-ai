@@ -74,12 +74,14 @@ def report(rows):
     sec = collections.Counter(f["security_kind"] for f in found if f["security_kind"])
     if sec:
         out.append("security: " + ", ".join(f"{k} {v}" for k, v in sec.most_common(8)))
+    # Every pull request CodeRabbit wrote on counts, a clean one as no round, since a clean first review is what the
+    # rules are for (CodeRabbit on #603).
     per = rounds(rows)
-    with_findings = sorted({f["pr"] for f in found})
-    if with_findings:
-        r = [per[p] for p in with_findings]
+    reviewed = sorted({r["pr"] for r in rows})
+    if reviewed:
+        r = [per[p] for p in reviewed]
         out.append(f"rounds with findings per pull request: median {statistics.median(r)}, mean {statistics.mean(r):.1f}, "
-                   f"max {max(r)}, four or more {sum(x >= 4 for x in r)} of {len(r)}")
+                   f"max {max(r)}, four or more {sum(x >= 4 for x in r)}, none {sum(x == 0 for x in r)}, of {len(r)}")
     return "\n".join(out), found
 
 
