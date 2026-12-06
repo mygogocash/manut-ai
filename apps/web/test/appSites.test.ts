@@ -9,6 +9,7 @@ import { type PilotApi, type WebAnswer } from "../src/api";
 import { createHttpApi } from "../src/api/client";
 import { createFakeApi, PRACTICE_SIGN_IN_CODE } from "../src/api/fake";
 import { checkOwned, PRACTICE_SHOPS } from "../src/api/practiceOwner";
+import { en as s } from "../src/app/strings";
 import { consentUrl, dataApi, exportName, forgetHeldDeletion, sitesApi } from "../src/app/sites";
 
 const OWNER = PRACTICE_SHOPS[0]!.id;
@@ -301,5 +302,18 @@ describe("a stopped account deletion", () => {
       expect(d.pending()).toBe(confirmation);
       expect(await d.deleteAccount(d.pending()!)).toEqual({ ok: true, value: null });
     }
+  });
+});
+
+describe("the words for a failed change on Data controls", () => {
+  it("do not claim nothing changed, since a chat removal whose answer could not be read may have gone through", () => {
+    expect(s.data.changeFailed).not.toMatch(/nothing was changed/i);
+  });
+});
+
+describe("a books run that Pause everyone stopped", () => {
+  it("is read as a failed run that keeps its reason, so Sites can say the team is paused", async () => {
+    const api = { webShop: vi.fn(async () => ({ status: 200, body: { outcome: "cancelled", reason: "team_paused" } })) } as unknown as PilotApi;
+    expect(await sitesApi(api, OWNER).books("2026-01")).toEqual({ ok: true, value: { outcome: "failed", reason: "team_paused" } });
   });
 });

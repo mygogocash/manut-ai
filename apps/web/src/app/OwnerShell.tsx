@@ -232,12 +232,15 @@ function Shell({ s, view, signedIn, waiting, practice, notes, body, home, mac, a
   deleted.current = onAccountDeleted;
   // A stopped account deletion has already removed the workspaces, so after signing in again there may be none owned. The retry
   // must stay reachable then, on a page of the account section alone: export, chats and Sites stay with an owned workspace.
+  // A boolean, not the `workspaces` object: OwnerApp hands a new object at every drawing, and a new adapter would lose the approval
+  // an open chat-removal question holds, so its Delete would fail for a redraw that changed nothing.
+  const hasWorkspaces = workspaces !== undefined;
   const data = useMemo(() => {
     if (!api || !signedIn) return null;
     const options = { onDeleted: () => deleted.current?.() };
     if (owns && activeId) return dataApi(api, activeId, shops, options);
-    return workspaces !== undefined && hasHeldDeletion() ? accountOnlyDataApi(api, options) : null;
-  }, [owns, api, activeId, shops, signedIn, workspaces]);
+    return hasWorkspaces && hasHeldDeletion() ? accountOnlyDataApi(api, options) : null;
+  }, [owns, api, activeId, shops, signedIn, hasWorkspaces]);
   // An address that names an owner's page, in a workspace that has none, goes to More instead of showing another page's body.
   useEffect(() => {
     if (signedIn && workspaces !== undefined && OWNER_VIEWS.has(view) && !owns && !(view === "data" && data)) go("more");

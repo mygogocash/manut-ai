@@ -415,6 +415,27 @@ describe("Sites and Data controls (item 344b)", () => {
     await waitFor(() => expect(onDeleted).toHaveBeenCalledTimes(1));
   });
 
+  it("keeps an open chat-removal question answerable through an unrelated redraw that hands over a new workspaces object", async () => {
+    const api = createFakeApi({ pagePath: () => "/app/", pageSearch: () => "" });
+    await api.requestEmailCode("fon@baanmali.example");
+    await api.webSignIn({ email: "fon@baanmali.example", code: PRACTICE_SIGN_IN_CODE });
+    const shops = [...PRACTICE_SHOPS];
+    const pretend = practiceBackend();
+    const element = () => (
+      <OwnerShell s={s} view="data" signedIn waiting={0} practice={null} mode="live" body={<p>the view</p>} mac={{ backend: pretend, practice: pretend }}
+        account={{ name: "Fon", workspace: shops[0]!.name }} workspaces={{ shops, api }} onAccountDeleted={() => {}} />
+    );
+    const { rerender } = render(element());
+    const removes = await screen.findAllByTestId("chat-delete");
+    const before = screen.getAllByTestId("chat").length;
+    fireEvent.click(removes[0]!);
+    const confirm = await screen.findByTestId("chat-delete-yes");
+    // A new `workspaces` object, as OwnerApp builds at every drawing, with the same workspaces and client.
+    rerender(element());
+    fireEvent.click(confirm);
+    await waitFor(() => expect(screen.getAllByTestId("chat").length).toBe(before - 1));
+  });
+
   it("keeps a stopped account deletion reachable for a person who now owns no workspace, with only the account section", async () => {
     // The stopped deletion already removed the workspaces; the retry still needs the confirmation held, so the page stays open.
     const confirmation = [{ shop: PRACTICE_SHOPS[0]!.id, name: PRACTICE_SHOPS[0]!.name }];

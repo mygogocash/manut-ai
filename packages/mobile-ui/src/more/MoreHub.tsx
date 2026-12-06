@@ -101,8 +101,11 @@ export function MoreHub({ words, tiles }: { words: MoreWords; tiles: readonly Mo
 
   const press = (tile: MoreTile) => ({
     onPointerDown: (e: React.PointerEvent) => {
-      if (e.button !== 0 || !e.isPrimary || !isPinnableTab(tile.id)) return;
+      if (e.button !== 0 || !e.isPrimary) return;
+      // Cleared before the pinnable check: a hold that ended in a pointercancel leaves it true, and the next tap on a tile that
+      // cannot be pinned (Sites) would then be swallowed as the end of a hold.
       fired.current = false;
+      if (!isPinnableTab(tile.id)) return;
       rest();
       const timer = setTimeout(() => {
         held.current = null;

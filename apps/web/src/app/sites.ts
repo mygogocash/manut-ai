@@ -65,7 +65,8 @@ function booksOf(raw: unknown): BooksRun | null {
     const draft = isRecord(raw.draft) ? text(raw.draft.text) : null;
     return draft === null ? null : { outcome: "done", text: draft };
   }
-  if (raw.outcome === "failed") return { outcome: "failed", reason: text(raw.reason) ?? "failed" };
+  // Pause everyone ends a running job as `cancelled` with its reason (`team_paused`), which reads as a failed run that says why.
+  if (raw.outcome === "failed" || raw.outcome === "cancelled") return { outcome: "failed", reason: text(raw.reason) ?? raw.outcome };
   return null;
 }
 
