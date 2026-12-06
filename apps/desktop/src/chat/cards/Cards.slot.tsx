@@ -128,7 +128,17 @@ function AgentWords({ item, cwd }: { item: ApprovalItem; cwd: ReactNode }) {
  *  keyboard can scroll it too: a name below the first rows must be readable before the person approves (CodeRabbit, #466). */
 function FileList({ files }: { files: string[] }) {
   return (
-    <ul className="card-files" data-testid="card-files" aria-label={t("card.files")} tabIndex={0}>
+    <ul
+      className="card-files"
+      data-testid="card-files"
+      aria-label={t("card.files")}
+      tabIndex={0}
+      // The chat timeline cancels Home and End to jump the chat; stopping them here, without cancelling, lets the list scroll
+      // to its last names as CommandBlock does.
+      onKeyDown={(e) => {
+        if (e.key === "Home" || e.key === "End" || ((e.metaKey || e.ctrlKey) && (e.key === "ArrowUp" || e.key === "ArrowDown"))) e.stopPropagation();
+      }}
+    >
       {files.map((f, i) => (
         <li key={i}>{revealHidden(f)}</li>
       ))}
@@ -250,7 +260,9 @@ function Approval({ bot, item }: { bot: string; item: ApprovalItem }) {
   };
 
   // a computer use card's lines are an app's words, not a command: no command risk is read in them
-  const risks = said ? [] : riskOf(item.command || "");
+  // The shell may send a command only in its step's `line`; it is then the command shown and read for risk, never hidden.
+  const commandText = item.command || (item.tool?.kind === "command" ? item.tool.line ?? "" : "");
+  const risks = said ? [] : riskOf(commandText);
   // plan mode's end asks one thing in plain words: start on the plan below; a coding agent's step is one plain sentence
   // (item 309, plain.ts), with the agent's own words and the exact action under Details
   const plain = plainAsk(item);
@@ -260,7 +272,7 @@ function Approval({ bot, item }: { bot: string; item: ApprovalItem }) {
       {t("card.inCwd", { cwd: revealHidden(item.cwd) })}
     </div>
   );
-  const commandBlock = item.command && !said && !item.whole && <ShownCommandBlock command={item.command} />;
+  const commandBlock = commandText && !said && !item.whole && <ShownCommandBlock command={commandText} />;
   return (
     <div
       ref={ref}
@@ -299,7 +311,7 @@ function Approval({ bot, item }: { bot: string; item: ApprovalItem }) {
           {comp?.picture && <img className="card-computer-picture" data-testid="card-computer-picture" src={`data:image/png;base64,${comp.picture}`} alt={t("computer.ask.picture", { app: comp.app })} />}
         </>
       ) : (
-        item.command &&
+        commandText &&
         (item.whole ? (
           <>
             <pre className="card-cmd whole">{revealHidden(item.command)}</pre>

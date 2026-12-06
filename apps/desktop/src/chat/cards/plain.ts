@@ -62,7 +62,11 @@ export function plainAsk(item: ApprovalItem): PlainAsk {
     // A file step with no path whose title is the agent's own words ("Delete `old.ts`") would lose both the action and
     // the file to a generic sentence, so those words stay above the buttons as written.
     if (paths.length === 0 && listed.length === 0 && FILE_KINDS.has(tool.kind) && title && !RUN.test(title) && !TOOL.test(title)) listed = [title];
-    const above = paths.length > 1 ? paths : paths.length === 0 ? listed : [];
+    // The agent's own action words ("Delete `old.ts`") stay above the buttons whenever the generic sentence replaces them,
+    // paths or not: the sentence says "Change", and what is approved is a deletion (CodeRabbit, #466). The shell's own fixed
+    // words say nothing the sentence does not, so they are not repeated.
+    const ownWords = paths.length > 0 && FILE_KINDS.has(tool.kind) && title && !RUN.test(title) && !TOOL.test(title) && !change ? [title] : [];
+    const above = paths.length > 1 ? [...ownWords, ...paths] : paths.length === 0 ? listed : ownWords;
     switch (tool.kind) {
       case "command":
         return said(t("card.plain.run"));

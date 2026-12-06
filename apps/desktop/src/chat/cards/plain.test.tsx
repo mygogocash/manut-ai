@@ -78,6 +78,9 @@ describe("an approval card's one sentence", () => {
     expect(files({ title: "https://example.com", tool: tool({ kind: "fetch" }) })).toEqual(["https://example.com"]);
     expect(files({ title: "https://example.com", command: "https://example.com", tool: tool({ kind: "fetch" }) })).toEqual([]);
     expect(files({ title: "Run this command?", tool: tool({ kind: "fetch" }) })).toEqual([]);
+    // a deletion the shell typed as an edit keeps its own words above the buttons, with one path or many (CodeRabbit, #466)
+    expect(files({ title: "Delete `old.ts`", tool: tool({ kind: "edit", paths: ["old.ts"] }) })).toEqual(["Delete `old.ts`"]);
+    expect(files({ title: "Delete old files", tool: tool({ kind: "write", paths: ["a", "b"] }) })).toEqual(["Delete old files", "a", "b"]);
   });
 
   it("reads the shell's own words for an ask that named no step, and says nothing it cannot read whole", () => {
@@ -124,6 +127,13 @@ const at = (html: string, needle: string) => html.indexOf(needle);
 const firstButton = (html: string) => at(html, "data-choice=");
 
 describe("the card", () => {
+  it("shows a command that came only in the step's line, above the buttons (CodeRabbit, #466)", () => {
+    setLang("en");
+    const html = renderToString(<Cards bot="agent:proj" item={ask({ command: "", tool: tool({ kind: "command", name: "Bash", line: "rm -rf build" }) })} />);
+    expect(textOf(html, "card-command")).toBe("rm -rf build");
+    expect(at(html, 'data-testid="card-command"')).toBeLessThan(firstButton(html));
+  });
+
   it("shows the whole command right under the sentence, above the buttons, with Details closed and holding only the agent's words and the folder", () => {
     setLang("en");
     const command = "git push origin feat/qr && pnpm build";
