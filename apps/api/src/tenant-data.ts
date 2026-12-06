@@ -155,6 +155,10 @@ async function assembleExport(env: TenantDataEnv, tenant: string): Promise<Respo
   const updatesResp = await tenantCall(env, tenant, `/updates/export?${query}`);
   if (!updatesResp.ok) failed.push("updates");
   const updates = (updatesResp.ok ? await updatesResp.json() : {}) as { posts?: unknown[] };
+  // The owner's switch for Manut's daily summary: on or off, its hour, zone and language (summary-store.ts).
+  const summaryResp = await tenantCall(env, tenant, `/summary?${query}`);
+  if (!summaryResp.ok) failed.push("dailySummary");
+  const dailySummary: unknown = summaryResp.ok ? await summaryResp.json() : null;
   const schedResp = await scheduleStub(env, tenant).fetch(new Request("https://schedules/schedules", { headers }));
   if (!schedResp.ok) failed.push("schedules");
   const schedules = (schedResp.ok ? await schedResp.json() : {}) as { schedules?: unknown[] };
@@ -189,6 +193,7 @@ async function assembleExport(env: TenantDataEnv, tenant: string): Promise<Respo
     chat: { threads: chat.threads ?? [] },
     chatLinks: chatLinks.links ?? [],
     updates: updates.posts ?? [],
+    dailySummary,
     ...(tomb.tombstone ? { deletedAt: tomb.tombstone.deletedAt } : {}),
   });
 }

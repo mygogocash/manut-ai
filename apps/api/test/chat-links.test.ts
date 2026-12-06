@@ -140,6 +140,14 @@ describe("hiding details", () => {
     expect(hideDetails("Account 12345678 now")).toBe(`Account ${HIDDEN} now`);
   });
 
+  it("still hides a long digit run that has decimals after it but no currency", () => {
+    expect(hideDetails("Account 12345678.90 now")).not.toContain("12345678");
+  });
+
+  it("keeps hiding that run when it is read in the same pass as an amount", () => {
+    expect(hideDetails("Account 12345678.90 and USD 5")).not.toContain("12345678");
+  });
+
   it("reads a long run of digits or letters in one pass, not again from each character", () => {
     const started = performance.now();
     hideDetails("1".repeat(8000) + " " + "a".repeat(8000));

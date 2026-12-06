@@ -135,20 +135,22 @@ const AMOUNT = new RegExp(
   "|(?<!\\d)(?<!\\d,)\\d[\\d,]*(?:\\.\\d+)?\\s{0,8}(?:บาท|สตางค์|฿|baht|THB|satang|USD|EUR|€|£|¥|US\\$|\\$|dollars?|ドル|円|원|元|块)",
   "giu");
 /// The people a thing goes to, as far as their words show it: an email address, a phone number (Thai, or any with a `+`
-/// country code), a LINE id or handle written with `@`, and a long run of digits such as a bank account or PromptPay number.
-const RECIPIENT = new RegExp(
+/// country code) and a LINE id or handle written with `@`.
+const PEOPLE = new RegExp(
   "(?<![\\p{L}\\p{N}._%+-])[\\p{L}\\p{N}._%+-]+@[\\p{L}\\p{N}.-]+\\.[\\p{L}]{2,}" +
   "|\\+\\d{1,3}[\\s-]?\\d{1,4}(?:[\\s-]?\\d{2,4}){2,3}" +
   "|(?<![\\p{L}\\p{N}])\\(0\\d{1,2}\\)[\\s-]?\\d{3}[\\s-]?\\d{3,4}\\b" +
   "|\\b0\\d{1,2}[\\s-]?\\d{3}[\\s-]?\\d{3,4}\\b" +
-  "|(?<![\\p{L}\\p{N}])@[\\p{L}\\p{N}._-]{2,}" +
-  // A run of digits with decimals after it is an amount (`12345678.90`), which the amount pattern reads whole.
-  "|\\b\\d(?:-?\\d){7,}\\b(?!\\.\\d)",
+  "|(?<![\\p{L}\\p{N}])@[\\p{L}\\p{N}._-]{2,}",
   "gu");
-/// Both in one pass over the original words, so each span is found in the text as written: the people first at any one
-/// place (an address with an amount-like piece inside it), and an amount that starts earlier (`USD 12345678.90`) is read
-/// whole and not cut by a recipient pattern first.
-const DETAILS = new RegExp(`${RECIPIENT.source}|${AMOUNT.source}`, "giu");
+/// A long run of digits such as a bank account or PromptPay number. It is tried last at each place, so an amount that
+/// starts at the same place (`12345678.90 baht`) is read whole, while the same digits with decimals and no currency
+/// (`Account 12345678.90`) are still hidden and not left in the copy.
+const DIGITS = "\\b\\d(?:-?\\d){7,}\\b";
+/// All three in one pass over the original words, so each span is found in the text as written: the people first at any
+/// one place (an address with an amount-like piece inside it), then an amount, then a bare digit run. An amount that
+/// starts earlier (`USD 12345678.90`) is read whole and not cut by a recipient pattern first.
+const DETAILS = new RegExp(`${PEOPLE.source}|${AMOUNT.source}|${DIGITS}`, "giu");
 
 /// The words with amounts of money and the people things go to taken out, each replaced by `HIDDEN`: what a copy keeps of a
 /// message when "Include details" is not ticked. It reads the words, not a record, so a name with nothing around it to

@@ -3,7 +3,7 @@
 // an artifact's Stop sharing asks first; and where to turn sharing on while both switches are off.
 import { createElement } from "react";
 import { renderToString } from "react-dom/server";
-import { beforeEach, describe, expect, it } from "vitest";
+import { beforeEach, describe, expect, it, vi } from "vitest";
 import { LANGS, setLang, t } from "../i18n";
 import { APP_PAGES } from "./pages";
 import { RemovalIntent } from "../runtime/removalIntent";
@@ -56,6 +56,9 @@ describe("Settings › Sharing", () => {
     const fresh = new RemovalIntent({ open: async () => ({ id: "a", revision: 1 }), decide: async () => undefined });
     expect(intentAfterFailure(failed, () => fresh)).toBe(fresh);
     expect(intentAfterFailure(fresh, () => failed)).toBe(fresh);
+    const make = vi.fn(() => fresh);
+    expect(intentAfterFailure(fresh, make)).toBe(fresh);
+    expect(make).not.toHaveBeenCalled();
   });
 
   it("takes a question back only when its row is gone from the list read again", () => {

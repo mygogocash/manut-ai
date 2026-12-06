@@ -247,8 +247,11 @@ export function SharingPage() {
   };
 
   const confirm = async () => {
-    const held = intent.current;
-    if (!asking || !held || busy || offline) return;
+    if (!asking || !intent.current || busy || offline) return;
+    // An opening that failed is replaced here, on the press that retries, and not in the catch below: a replacement made
+    // there would start opening while the connection is still down and store that failure for the next press.
+    const held = intentAfterFailure(intent.current, () => openRemoval(asking));
+    intent.current = held;
     setBusy(asking.key);
     try {
       const done = await held.perform(() => intent.current === held, (approval) => getStore().actions.artifactsRemove(approval.id));
@@ -258,7 +261,6 @@ export function SharingPage() {
       setAsking(null);
       await load();
     } catch (e) {
-      if (intent.current === held && asking) intent.current = intentAfterFailure(held, () => openRemoval(asking));
       setError(message(e, t("shr.err.stop")));
     } finally {
       setBusy(null);

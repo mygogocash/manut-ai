@@ -15,6 +15,7 @@ import { ownerLineTenantRoute } from "./owner-line-store";
 import { peopleTenantRoute, wipePeopleTenant } from "./people-store";
 import { pilotTenantRoute, wipePilotTenant } from "./pilot-store";
 import { pausedReminder, routineTenantRoute, wipeRoutineTenant } from "./routine-store";
+import { summaryTenantRoute, wipeSummaryTenant } from "./summary-store";
 import { takeUnheard, updatesTenantRoute, wipeUpdatesTenant } from "./update-store";
 import type { TenantDataEnv } from "./tenant-data";
 import { errorCode } from "./log-safe";
@@ -229,6 +230,10 @@ export class TenantObject extends DurableObject {
     // long pause's reminder (routine-store.ts).
     if (url.pathname === "/updates" || url.pathname.startsWith("/updates/")) {
       return updatesTenantRoute(this.ctx.storage, request, url, pausedReminder);
+    }
+    // The owner's switch for Manut's daily summary, which posts to the feed above (summary-store.ts).
+    if (url.pathname === "/summary") {
+      return summaryTenantRoute(this.ctx.storage, request, url);
     }
     // Buddy's chat with the owner: its threads, their messages and the hour's count (chat-store.ts). A kept exchange and a
     // removed thread ping the live feed (item 342a), so a phone shows Manut's answer, sent from another device, without
@@ -469,9 +474,9 @@ export class TenantObject extends DurableObject {
   /// forgotten texts), people (helpers, invites and every helper
   /// session, so no helper can open a deleted shop), artifact links (every
   /// page and its way in, so no link of the shop opens again), Buddy's chat
-  /// (every thread, every message and the hour's count), its chat links (every copy and its way in) and Manut's update
-  /// feed (every post and the keys of those posted once), then writes a
-  /// tombstone.
+  /// (every thread, every message and the hour's count), its chat links (every copy and its way in), Manut's update
+  /// feed (every post and the keys of those posted once) and the daily
+  /// summary's switch, then writes a tombstone.
   /// Sessions are wiped by AuthObject through the worker; the tombstone
   /// proves the deletion happened and marks any data that reappears
   /// afterwards as new, never restored.
@@ -500,6 +505,7 @@ export class TenantObject extends DurableObject {
     await wipeChatTenant(this.ctx.storage, body.tenant);
     await wipeChatLinksTenant(this.ctx.storage, body.tenant);
     await wipeUpdatesTenant(this.ctx.storage, body.tenant);
+    await wipeSummaryTenant(this.ctx.storage, body.tenant);
     const tombstone = { deletedAt: new Date().toISOString(), tasksWiped: ids.length };
     await this.ctx.storage.put(`tomb:${body.tenant}`, tombstone);
     // The shop is gone, and so is every session that followed it: its sockets close, and each desktop learns why from
