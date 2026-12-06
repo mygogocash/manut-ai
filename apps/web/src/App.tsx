@@ -1,6 +1,6 @@
 import { useEffect, useMemo } from "react";
 import { ApiProvider, createApi, type ApiSetup } from "./api";
-import { APP_SIGN_IN_OFF, DEMO_DELETION_TOKENS, DEMO_JOIN_TOKENS, DEMO_TOKENS, PRACTICE_OWNER_CODES } from "./api/fake";
+import { APP_SIGN_IN_OFF, DEMO_DELETION_TOKENS, DEMO_JOIN_TOKENS, DEMO_SHARED_TOKENS, DEMO_TOKENS, PRACTICE_OWNER_CODES } from "./api/fake";
 import { OwnerApp } from "./app/OwnerApp";
 import { ApprovePage } from "./approve/ApprovePage";
 import { DeletePage } from "./delete/DeletePage";
@@ -13,6 +13,7 @@ import { PaidPage } from "./paid/PaidPage";
 import { DEMO_RECEIPT_TOKENS } from "./receipt/demo";
 import { ReceiptPage } from "./receipt/ReceiptPage";
 import { Link, matchRoute, usePathname } from "./router";
+import { SharedChatPage } from "./shared/SharedChatPage";
 import { BrandMark, useColorScheme } from "./ui/marks";
 
 export function App({ setup }: { setup?: ApiSetup }) {
@@ -31,6 +32,8 @@ export function App({ setup }: { setup?: ApiSetup }) {
         <DeletePage key={route.token} token={route.token} />
       ) : route.name === "join" ? (
         <JoinPage key={route.token} token={route.token} />
+      ) : route.name === "shared" ? (
+        <SharedChatPage key={route.token} token={route.token} />
       ) : route.name === "ops" ? (
         <OpsConsole />
       ) : route.name === "app" ? (
@@ -90,6 +93,11 @@ const DEMO_LINKS: { href: string; label: string }[] = [
   { href: `/open/${DEMO_OPEN_TOKENS.chat}`, label: "A link to a chat: opening Manut AI" },
   { href: `/open/${DEMO_OPEN_TOKENS.missing}`, label: "A link to a chat: it does not exist or is not yours" },
   { href: `/open/${DEMO_OPEN_TOKENS.mac}`, label: "A link to a terminal: open on your Mac" },
+  { href: `/shared/${DEMO_SHARED_TOKENS.live}`, label: "A shared chat: read only" },
+  { href: `/shared/${DEMO_SHARED_TOKENS.stopped}`, label: "A shared chat: the link was switched off" },
+  { href: `/shared/${DEMO_SHARED_TOKENS.expired}`, label: "A shared chat: the link expired" },
+  { href: "/shared/not-a-real-link", label: "A shared chat: a link that does not work" },
+  { href: `/shared/${DEMO_SHARED_TOKENS.offline}`, label: "A shared chat: no connection, it cannot be loaded" },
 ];
 
 /// The codes an owner's app might show, for linking an owner's account on a workspace's People page in practice mode: what each one does.
