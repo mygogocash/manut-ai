@@ -192,6 +192,22 @@ export function pendingSignOuts() {
   };
 }
 
+/** Keeps a failed recovery read that came back while a sign-out was still on its way. That sign-out keeps its busy state, but its
+ *  answer does not replace the failed read, so the failure is shown when the last sign-out of the visit ends, with a retry. A
+ *  newer read or a retry (a different turn) or another visit makes the held failure out of date, and it is dropped. */
+export function heldReadFailure<T>() {
+  let held: { visit: number; turn: number; failure: T } | null = null;
+  return {
+    hold: (visit: number, turn: number, failure: T) => void (held = { visit, turn, failure }),
+    clear: () => void (held = null),
+    release: (visit: number, turn: number): T | null => {
+      const now = held;
+      held = null;
+      return now && now.visit === visit && now.turn === turn ? now.failure : null;
+    },
+  };
+}
+
 /** The page's state and handlers, read when it is shown and again when the switcher shows another shop. */
 export function useSecurity(shop: string | null): SecurityProps {
   const client = useRef<RuntimeAdapter | null>(null);
@@ -206,6 +222,8 @@ export function useSecurity(shop: string | null): SecurityProps {
   const rereads = useRef(0);
   /** Counts the sign-outs on their way, so a recovery read that fails does not clear the busy state or confirmation of one of them. */
   const signing = useRef(pendingSignOuts());
+  /** The recovery read's failure that arrived while a sign-out was still on its way, shown once that sign-out ends. */
+  const held = useRef(heldReadFailure<Load<ShopSecurity>>());
   const [state, setState] = useState<Load<ShopSecurity>>(LOADING);
   const [ui, setUi] = useState<SecurityUi>(SECURITY_START);
 
@@ -263,19 +281,32 @@ export function useSecurity(shop: string | null): SecurityProps {
         if (worked) signedOut.current += 1;
         setState((now) => afterSignOut(now, worked, open));
         setUi(step.ui);
+        // The recovery read that failed while this sign-out was pending is still the latest word on the list, and this sign-out
+        // finishing does not mend it, so the failure and its retry are shown now.
+        if (signing.current.count(visit) === 0) {
+          const failure = held.current.release(visit, rereads.current);
+          if (failure) {
+            setState(failure);
+            setUi(SECURITY_START);
+          }
+        }
         const began = signedOut.current;
         if (step.reread) {
           const turn = ++rereads.current;
           void read().then((r) => {
             if (viewing.current !== shop || visits.current !== visit || signedOut.current !== began || rereads.current !== turn) return;
             if (r.kind === "ready") {
+              held.current.clear();
               setState(r);
               // A confirmation for a device the new list no longer has would leave every other sign-out button disabled with no way to close it.
               setUi((u) => (u.ask && !u.busy && !r.value.helpers.some((h) => h.id === u.ask!.helper && h.devices.some((d) => d.id === u.ask!.device)) ? SECURITY_START : u));
               return;
             }
             // A sign-out that began meanwhile keeps the list and its own busy state; its answer settles the page.
-            if (signing.current.count(visit) > 0) return;
+            if (signing.current.count(visit) > 0) {
+              held.current.hold(visit, turn, r);
+              return;
+            }
             // The list could not be read again, so it may still be out of date: say so with a retry, and drop the sentence that
             // claims it was refreshed.
             setState(r);
@@ -286,6 +317,9 @@ export function useSecurity(shop: string | null): SecurityProps {
     },
     onRetry: () => {
       const visit = visits.current;
+      // A retry is newer than any failure held for a sign-out to show, so that failure is out of date.
+      rereads.current += 1;
+      held.current.clear();
       setState(LOADING);
       void read().then((r) => viewing.current === shop && visits.current === visit && setState(r));
     },

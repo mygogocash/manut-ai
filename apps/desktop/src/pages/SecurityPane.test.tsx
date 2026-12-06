@@ -8,7 +8,7 @@ import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import { setLang } from "../i18n";
 import type { ShopSecurity } from "../runtime/people";
 import { LOADING } from "./load";
-import { SECURITY_START, SecurityView, pendingSignOuts, securityOffered, signOutStep, type SecurityProps } from "./SecurityPane";
+import { SECURITY_START, SecurityView, heldReadFailure, pendingSignOuts, securityOffered, signOutStep, type SecurityProps } from "./SecurityPane";
 
 const NOW = new Date(2026, 11, 4, 10, 0).getTime();
 const at = (month: number, day: number, hour = 0, minute = 0) => new Date(2026, month - 1, day, hour, minute).getTime() / 1000;
@@ -108,6 +108,26 @@ describe("the sign-outs on their way", () => {
     expect(p.count(2)).toBe(1);
     p.end(2);
     expect(p.count(2)).toBe(0);
+  });
+});
+
+describe("a failed recovery read while a sign-out is on its way", () => {
+  it("is held for that visit and turn, and shown once, when the sign-out ends", () => {
+    const h = heldReadFailure<string>();
+    h.hold(1, 3, "could not read");
+    expect(h.release(1, 3)).toBe("could not read");
+    expect(h.release(1, 3)).toBeNull();
+  });
+
+  it("is dropped when a newer read, a retry or another visit has come since", () => {
+    const h = heldReadFailure<string>();
+    h.hold(1, 3, "x");
+    expect(h.release(1, 4)).toBeNull();
+    h.hold(1, 3, "x");
+    expect(h.release(2, 3)).toBeNull();
+    h.hold(1, 3, "x");
+    h.clear();
+    expect(h.release(1, 3)).toBeNull();
   });
 });
 
