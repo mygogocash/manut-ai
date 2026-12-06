@@ -107,6 +107,8 @@ fn spawn(chats: &ChatSessions, client: &Arc<Client>, home: &Path, key: &str, scr
 /// Claude Code's start as a stand-in: answer `initialize`, take the context query it causes, then the person's message.
 const STANDIN_START: &str = r#"
 IFS= read -r initialize
+# Ultracode off, which every Claude Code chat asks for at its start (item 287)
+IFS= read -r ultracode
 printf '%s\n' '{"type":"control_response","response":{"subtype":"success","request_id":"manut-init-1","response":{"models":[]}}}'
 IFS= read -r context
 : > ready
@@ -1285,7 +1287,7 @@ fn item_267_a_helper_that_cannot_be_reached_again_leaves_the_lane_without_histor
     *chats.redial_window.lock().unwrap() = Some(Duration::from_millis(300));
     *chats.daemon.lock().unwrap() = Some(crate::term_daemon::client::Backend::redialing(first.clone(), || None));
     let live: Seen = Arc::new(Mutex::new(vec![]));
-    let id = spawn(&chats, &first, &home.0, "s268", "IFS= read -r init; : > ready; exec cat >> received", live.clone());
+    let id = spawn(&chats, &first, &home.0, "s268", "IFS= read -r init; IFS= read -r ultracode; : > ready; exec cat >> received", live.clone());
     home.wait("ready");
     helper.cut();
     until("the lane to give up", || {
