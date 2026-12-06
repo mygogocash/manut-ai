@@ -1,0 +1,83 @@
+/* The workspace's reads on the phone (item 341e): Show earlier messages at the top of a cloud conversation, the read error's
+   line with Try again, a request in the conversation, and Home's feed card. Kit tokens only, held to the stylesheet rules in
+   packages/mobile-ui/README.md by test/shellCss.test.ts. The messages reuse the chat's `.pf-you` and `.pc-bubble`, and the
+   card reuses the frame's `.pf-card-box`, so their sizes and contrast are the ones already tested. */
+.pc-earlier {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 4px;
+  padding: 4px 0 8px;
+}
+.pc-earlier p {
+  margin: 0;
+  color: var(--mut);
+  font-size: var(--fs-14);
+}
+.pf-thread > .pf-line[role="alert"] {
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 8px;
+  padding: 12px 0;
+}
+.pf-thread > .pf-line[role="alert"] p {
+  margin: 0;
+}
+/* A request in the conversation: a card of its own, its words at the reading size, its answers under them. */
+.pf-thread > .pf-ask {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 10px;
+  padding: 14px 16px;
+}
+.pf-ask-text {
+  margin: 0;
+  font-size: var(--fs-16);
+  font-weight: 600;
+  line-height: 1.5;
+  overflow-wrap: anywhere;
+}
+.pf-ask .chips {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+.pf-feed {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+.pf-feed-post {
+  display: flex;
+  align-items: flex-start;
+  gap: 10px;
+}
+.pf-feed-text {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  min-width: 0;
+  font-size: var(--fs-15);
+  line-height: 1.5;
+  overflow-wrap: anywhere;
+}
+.pf-feed-text .pf-card-when {
+  color: var(--mut);
+  font-size: var(--fs-13);
+}
+.pf-feed-box > .pf-day {
+  margin: 0 0 10px;
+  padding: 0;
+}
+.pf-feed-box .pf-line[role="alert"] {
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 8px;
+}
+.pf-feed-box .pf-line[role="alert"] p {
+  margin: 0;
+}

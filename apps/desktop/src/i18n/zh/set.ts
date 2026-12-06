@@ -9,7 +9,7 @@ export const set: Record<keyof typeof en, string> = {
   "set.bots": "团队成员",
   "set.allBots": "全部团队成员",
   "set.app": "应用",
-  "set.shop": "店铺",
+  "set.shop": "工作区",
   "set.hood": "高级设置",
   "set.people": "人员",
   "set.general": "通用",

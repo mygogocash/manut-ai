@@ -33,8 +33,8 @@ export const memory: Record<keyof typeof en, string> = {
   "memory.forgetYes": "잊기",
   "memory.keep": "그대로 두기",
   "memory.loading": "팀이 알고 있는 것을 불러오는 중…",
-  "memory.err.ownerOnly": "팀이 알고 있는 것은 가게 주인만 보고 바꿀 수 있어요.",
-  "memory.err.noShop": "내 계정에 연결된 가게가 아직 없어서, 여기에 보여 줄 팀이 알고 있는 것이 없어요.",
+  "memory.err.ownerOnly": "팀이 알고 있는 것은 워크스페이스 주인만 보고 바꿀 수 있어요.",
+  "memory.err.noShop": "내 계정에 연결된 워크스페이스가 아직 없어서, 여기에 보여 줄 팀이 알고 있는 것이 없어요.",
   "memory.err.unavailable": "팀이 알고 있는 것을 불러오지 못했어요. 다시 시도하세요.",
   "memory.err.unreadable": "이 앱 버전이 읽을 수 없는 응답이어서 아무것도 보여 줄 수 없어요.",
 };

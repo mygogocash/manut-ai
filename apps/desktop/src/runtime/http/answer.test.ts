@@ -42,7 +42,7 @@ describe("a role that may not decide the kind", () => {
     expect(forKind("money")).toEqual({ ok: false, code: "not_permitted", words: "Only the owner can approve money" });
     expect(forKind("public_post")).toMatchObject({ words: "Only the owner can approve public posts" });
     expect(forKind("payment_confirmation")).toMatchObject({ words: "Only the owner can confirm that a payment arrived" });
-    expect(forKind("command")).toMatchObject({ words: "Only the owner can approve changes to the shop's own records" });
+    expect(forKind("command")).toMatchObject({ words: "Only the owner can approve changes to the workspace's own records" });
     expect(forKind("reply")).toMatchObject({ words: "Only the owner can decide this" });
     // the ask still waits for the owner, so its card stays open
     expect(forKind("money")).not.toHaveProperty("closing");
@@ -113,8 +113,8 @@ describe("a request that moved on", () => {
     expect(outcomeOf(refused(404, { error: "not_found" }), ctx())).toEqual({
       ok: false,
       code: "not_found",
-      words: "That is not in this shop any more.",
-      closing: { reason: "cancelled", note: "That is not in this shop any more." },
+      words: "That is not in this workspace any more.",
+      closing: { reason: "cancelled", note: "That is not in this workspace any more." },
     });
   });
 });
@@ -122,7 +122,7 @@ describe("a request that moved on", () => {
 describe("a refusal before anything was decided", () => {
   it("says what stands in the way, and leaves the ask waiting", () => {
     const cases: [Answer, string, string][] = [
-      [refused(403, { error: "consent_required" }), "consent_required", "The shop has not agreed yet to let Manut AI send for it"],
+      [refused(403, { error: "consent_required" }), "consent_required", "The workspace has not agreed yet to let Manut AI send for it"],
       [refused(403, { error: "feature_disabled", feature: "officeExternalWrites" }), "feature_disabled", "Answering is switched off on this API for now"],
       [refused(400, { error: "invalid_request" }), "invalid_request", "The API could not read the answer, so nothing was decided"],
       [refused(400, { error: "not_offered", result: { ok: false, refused: "not_offered" } }), "not_offered", "That answer is not offered here"],
@@ -137,7 +137,7 @@ describe("a refusal before anything was decided", () => {
     const out = outcomeOf(refused(401, { error: "removed", removedAt }), ctx());
     expect(out).toEqual({ ok: false, code: "removed", words: `The owner removed you on ${new Date(removedAt).toLocaleDateString("en", { weekday: "long", month: "long", day: "numeric" })}. Ask them if this is a mistake` });
     expect(words(out)).toContain("Sunday");
-    expect(outcomeOf(refused(401, { error: "removed" }), ctx())).toMatchObject({ words: "The owner removed you from this shop. Ask them if this is a mistake" });
+    expect(outcomeOf(refused(401, { error: "removed" }), ctx())).toMatchObject({ words: "The owner removed you from this workspace. Ask them if this is a mistake" });
   });
 });
 

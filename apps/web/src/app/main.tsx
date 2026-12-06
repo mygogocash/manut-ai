@@ -1,5 +1,6 @@
 import "@manut/ui-kit/app.css";
 import "../app.css";
+import { webTransport } from "@manut/mobile-ui";
 import { StrictMode } from "react";
 import { createRoot } from "react-dom/client";
 import { ApiProvider, createApi } from "../api";
@@ -16,10 +17,15 @@ if (!root) throw new Error("app/index.html has no #root");
 
 loadBrandFonts();
 
+const setup = createApi();
+// The live app signs in, signs out and lists its workspaces through the shared cloud client on the browser's fetch (item
+// 341c); practice mode has no API to fetch, and the app answers those calls from its practice world.
+const cloud = setup.mode === "live" && setup.origin ? webTransport({ origin: setup.origin }) : undefined;
+
 createRoot(root).render(
   <StrictMode>
-    <ApiProvider value={createApi()}>
-      <OwnerApp />
+    <ApiProvider value={setup}>
+      <OwnerApp {...(cloud ? { cloud } : {})} />
     </ApiProvider>
   </StrictMode>,
 );

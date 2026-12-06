@@ -177,6 +177,7 @@ function lane(name, { lookahead = 3 } = {}) {
   const env = {
     ...base, PATH: `${bin}:${process.env.PATH}`, MERGE_QUEUE_DIR: join(home, "q"), MERGE_QUEUE_SOURCED: "1",
     LEAD_WORKTREE: lead, CI_WAIT_REMOTE: origin, CI_WAIT_TRIES: "1", CI_WAIT_POLL: "0", LOOKAHEAD: String(lookahead),
+    BACKLOG_FAIL: join(bin, "backlog.fail"), BACKLOG_FAIL_AFTER: join(bin, "backlog.fail-after"),
   };
   git(base, home, "init", "-q", "--bare", origin);
   const seed = join(home, "seed");
@@ -184,6 +185,20 @@ function lane(name, { lookahead = 3 } = {}) {
   git(base, seed, "init", "-q");
   writeFileSync(join(seed, "a.txt"), TEN_LINES);
   writeFileSync(join(seed, "b.txt"), "b\n");
+  // The plan and the backlog written from it (item 299d), with a stand-in backlog.py where the real one lives: it writes the
+  // backlog from the plan, and fails while the lane's backlog.fail exists (before writing) or backlog.fail-after (after).
+  mkdirSync(join(seed, "docs"));
+  writeFileSync(join(seed, "docs", "plan.md"), "plan\n");
+  writeFileSync(join(seed, "docs", "backlog.md"), "backlog of: plan\n");
+  mkdirSync(join(seed, ".claude", "skills", "lead-merge", "scripts"), { recursive: true });
+  writeFileSync(join(seed, ".claude", "skills", "lead-merge", "scripts", "backlog.py"), [
+    "import os, pathlib, sys",
+    "if os.path.exists(os.environ.get('BACKLOG_FAIL', '')): sys.exit(1)",
+    "root = pathlib.Path(__file__).resolve().parents[4]",
+    "(root / 'docs' / 'backlog.md').write_text('backlog of: ' + (root / 'docs' / 'plan.md').read_text())",
+    "if os.path.exists(os.environ.get('BACKLOG_FAIL_AFTER', '')): sys.exit(1)",
+    "",
+  ].join("\n"));
   git(base, seed, "add", ".");
   git(base, seed, "commit", "-q", "-m", "seed");
   git(base, seed, "push", "-q", origin, "HEAD:main", "HEAD:alpha");
@@ -386,5 +401,55 @@ describe("the merge queue's lookahead and disjoint merges (item 299c)", () => {
     assert.match(green.log, /merging #41 \(299z\): green on its head [0-9a-f]{8}, alpha's changes since are disjoint/);
     assert.equal(l.remote("alpha^2"), head);
     assert.equal(l.file("merge-alpha-red.txt"), "");
+  });
+});
+
+describe("a conflict in docs/backlog.md alone (item 299d)", () => {
+  /** Item 1 and alpha each change the backlog (and the plan, cleanly), and item 1 is green on its head. */
+  const both = (name, itemFiles = {}) => {
+    const l = lane(name);
+    const head = l.item(1, { "docs/backlog.md": "backlog of: item\n", "item-1.txt": "1\n", ...itemFiles });
+    const before = l.alpha({ "docs/backlog.md": "backlog of: alpha\n", "docs/plan.md": "plan\nalpha's row\n", "a.txt": TEN_LINES.replace("line 10\n", "line ten\n") });
+    l.queue(1);
+    l.runs([ghRun({ id: 21, branch: "feat/1", sha: head })]);
+    return { l, before };
+  };
+
+  it("writes the backlog again from the merged plan and takes alpha in, instead of holding", () => {
+    const { l, before } = both("backlog-only");
+    const p = l.pass();
+    assert.equal(p.rc, 0, p.err);
+    assert.match(p.log, /#41 took alpha [0-9a-f]{8} \([0-9a-f]+\); docs\/backlog\.md rebuilt; CI again/);
+    assert.ok(l.holds(before, "feat/1"), "alpha is in the item's branch");
+    assert.equal(l.git("show", `${l.remote("feat/1")}:docs/backlog.md`), "backlog of: plan\nalpha's row");
+    assert.equal(l.file("merge-held.txt"), "", "nothing held");
+  });
+
+  it("still holds when another file conflicts too", () => {
+    const { l } = both("backlog-and-more", { "a.txt": TEN_LINES.replace("line 10\n", "line 10 on the item\n") });
+    const p = l.pass();
+    assert.equal(p.rc, 0, p.err);
+    assert.match(l.file("merge-held.txt"), /conflict taking alpha in: a\.txt docs\/backlog\.md/);
+    assert.doesNotMatch(p.log, /rebuilt/);
+  });
+
+  it("still holds when backlog.py fails, with the merge aborted", () => {
+    const { l } = both("backlog-fails");
+    writeFileSync(join(l.bin, "backlog.fail"), "");
+    const p = l.pass();
+    assert.equal(p.rc, 0, p.err);
+    assert.match(l.file("merge-held.txt"), /conflict taking alpha in: docs\/backlog\.md/);
+    assert.equal(spawnSync("git", ["-C", l.wt(1), "status", "--porcelain"], { encoding: "utf8" }).stdout, "", "the item's worktree is clean");
+  });
+
+  it("still aborts the merge cleanly when backlog.py fails after writing the file", () => {
+    const { l } = both("backlog-fails-after");
+    writeFileSync(join(l.bin, "backlog.fail-after"), "");
+    const p = l.pass();
+    assert.equal(p.rc, 0, p.err);
+    assert.match(l.file("merge-held.txt"), /conflict taking alpha in: docs\/backlog\.md/);
+    assert.doesNotMatch(l.file("merge-held.txt"), /still in progress/);
+    assert.equal(spawnSync("git", ["-C", l.wt(1), "rev-parse", "-q", "--verify", "MERGE_HEAD"]).status, 1, "no merge left going");
+    assert.equal(spawnSync("git", ["-C", l.wt(1), "status", "--porcelain"], { encoding: "utf8" }).stdout, "", "the item's worktree is clean");
   });
 });
