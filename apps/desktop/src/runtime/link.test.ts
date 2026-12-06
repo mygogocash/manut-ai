@@ -26,9 +26,9 @@ describe("the mode line", () => {
   it("names the host it is connected to, and says plainly when it is not", () => {
     expect(text(modeLine(CONNECTED, "http", "open"))).toBe("Connected to dev.manut.xyz");
     expect(text(modeLine(CONNECTED, "http", "connecting"))).toBe("Connecting to dev.manut.xyz…");
-    expect(text(modeLine(CONNECTED, "http", "signed_out"))).toBe("Signed out · dev.manut.xyz");
-    expect(text(modeLine(CONNECTED, "http", "offline"))).toBe("Offline · dev.manut.xyz");
-    expect(text(modeLine(CONNECTED, "http", "unavailable"))).toBe("Not answering · dev.manut.xyz");
+    expect(text(modeLine(CONNECTED, "http", "signed_out"))).toBe("Signed out of dev.manut.xyz. Sign in again to go on.");
+    expect(text(modeLine(CONNECTED, "http", "offline"))).toBe("Offline. Check your internet, then try again.");
+    expect(text(modeLine(CONNECTED, "http", "unavailable"))).toBe("dev.manut.xyz is not answering. Try again in a moment.");
     expect(text(modeLine({ mode: "connected", origin: "http://localhost:8787" }, "http", "open"))).toBe("Connected to localhost:8787");
   });
 
@@ -40,7 +40,7 @@ describe("the mode line", () => {
   it("speaks the app's language", () => {
     setLang("ja");
     expect(text(modeLine({ mode: "practice" }, "mock", null))).toBe("練習モード");
-    expect(text(modeLine(CONNECTED, "http", "offline"))).toBe("オフライン · dev.manut.xyz");
+    expect(text(modeLine(CONNECTED, "http", "offline"))).toBe("オフラインです。インターネットの接続を確認して、もう一度お試しください。");
   });
 });
 
@@ -96,8 +96,8 @@ describe("the mode line while the API cannot be reached", () => {
   });
 
   it("says what it said before when nothing was kept, or the cache is not in play", () => {
-    expect(line("offline", { kind: "none" })).toBe("Offline · dev.manut.xyz");
-    expect(line("unavailable", null)).toBe("Not answering · dev.manut.xyz");
+    expect(line("offline", { kind: "none" })).toBe("Offline. Check your internet, then try again.");
+    expect(line("unavailable", null)).toBe("dev.manut.xyz is not answering. Try again in a moment.");
     for (const link of ["open", "connecting", "signed_out"] as const) {
       expect(text(modeLine(CONNECTED, "http", link, { kind: "showing", at }, later)), link).toBe(text(modeLine(CONNECTED, "http", link)));
     }

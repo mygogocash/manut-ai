@@ -42,7 +42,7 @@ test("a search with no bot shows its one line between the search and TERMINALS, 
   await open(page);
   await page.getByTestId("bot-search").fill("zzzz");
   const empty = page.getByTestId("side-bots").locator(".bot-empty");
-  await expect(empty).toHaveText("No bot named “zzzz”");
+  await expect(empty).toHaveText("No team member named “zzzz”");
   await expect(empty).toBeInViewport();
   const box = await page.evaluate(() => {
     const line = document.querySelector("[data-testid=side-bots] .bot-empty")!.getBoundingClientRect();

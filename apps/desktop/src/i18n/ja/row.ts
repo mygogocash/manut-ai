@@ -2,12 +2,12 @@ import type { row as en } from "../en/row";
 
 export const row: Record<keyof typeof en, string> = {
   "row.remove": "リストから外す",
-  "row.removeLast": "リストの最後のボットは外せません",
+  "row.removeLast": "リストの最後のチームメンバーは外せません",
   "row.offline": "未接続",
   "row.thinking": "考え中…",
   "row.unpin": "固定を解除",
   "row.pin": "先頭に固定",
-  "row.edit": "ボットを編集",
+  "row.edit": "チームメンバーを編集",
   "row.actions": "{name} の操作",
   "row.answering": "回答中",
   "row.pinned": "固定済み",
