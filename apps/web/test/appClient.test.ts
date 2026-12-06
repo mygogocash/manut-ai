@@ -108,6 +108,15 @@ describe("the web app's routes", () => {
     expectWebRequest(sent[0]!, "POST", "/v1/web/chat/messages", { shop: "pilot:a", text: "สวัสดี", thread: "companion" });
   });
 
+  it("sends an attached file as exactly its name and words, and pins with exactly the shop, the id and the pin (item 343)", async () => {
+    const { api, sent } = client(() => json({}));
+    await api.webCompanionSend({ shop: "pilot:a", text: "What changed?", file: { name: "prices.csv", text: "rice,48", size: 7 } as never });
+    expectWebRequest(sent[0]!, "POST", "/v1/web/chat/messages",
+      { shop: "pilot:a", text: "What changed?", thread: "companion", file: { name: "prices.csv", text: "rice,48" } });
+    await api.webChatPin({ shop: "pilot:a", id: "cht-1", pinned: true, title: "x" } as never);
+    expectWebRequest(sent[1]!, "POST", "/v1/web/chat/threads/pin", { shop: "pilot:a", id: "cht-1", pinned: true });
+  });
+
   it("rejects only no answer, or an answer that is not JSON", async () => {
     const offline = createHttpApi({ origin: ORIGIN, operatorKey: () => null, fetch: async () => Promise.reject(new TypeError("offline")) });
     await expect(offline.webDecide({ shop: "pilot:a", requestId: "r", optionId: "approve", seenRevision: 1 }))

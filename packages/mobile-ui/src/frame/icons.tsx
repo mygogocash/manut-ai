@@ -71,6 +71,14 @@ export const CloseIcon = () => (
   </Icon>
 );
 
+
+// The composer's + (item 343), which opens the sheet that attaches a text file.
+export const PlusIcon = () => (
+  <Icon>
+    <path d="M12 5v14M5 12h14" />
+  </Icon>
+);
+
 /** Your Mac, a tile of More (item 339). */
 export const MacIcon = () => (
   <Icon size={26}>

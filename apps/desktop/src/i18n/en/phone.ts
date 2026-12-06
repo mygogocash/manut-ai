@@ -113,6 +113,7 @@ export const phone = {
   "phone.unpinChat": "Unpin",
   "phone.chatActions": "Actions for {title}",
   "phone.pinsFull": "You can pin up to 20 chats. Unpin one first.",
+  "phone.pinFailed": "That pin didn't change. Check your connection and try again.",
   "phone.search": "Search",
   "phone.settings": "Settings",
   "phone.account": "Account",
