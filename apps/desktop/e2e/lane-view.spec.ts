@@ -387,7 +387,10 @@ test("answers a question with a choice or with the person's own words, each carr
   await expect.poll(async () => (await kinds(page, "clarification-response")).length, { timeout: 10_000 }).toBe(1);
   expect((await kinds(page, "clarification-response"))[0].action).toEqual({ kind: "clarification-response", itemId: "clarify-q1", requestId: "q1", renderReceipt: "receipt-1", presentationVersion: 1, choiceId: "other", text: "Red, please" });
   // a fresh question: a choice goes as its id, with no words
-  await publish(page, lane([text("a1", "hello"), question({ renderReceipt: "receipt-2", presentationVersion: 2 })]));
+  await publish(page, lane([text("a1", "hello"), question({ renderReceipt: "receipt-2", presentationVersion: 2, title: "Which size for the banner?" })]));
+  // the window has drawn the fresh question only when its own title is up; the old card's buttons are still on screen until then, so a
+  // click before it would carry receipt-1
+  await expect(page.getByText("Which size for the banner?")).toBeVisible();
   await page.getByTestId("second-ask-c1").click();
   await expect.poll(async () => (await kinds(page, "clarification-response")).length, { timeout: 10_000 }).toBe(2);
   expect((await kinds(page, "clarification-response"))[1].action).toMatchObject({ choiceId: "c1", text: "", renderReceipt: "receipt-2", presentationVersion: 2 });
