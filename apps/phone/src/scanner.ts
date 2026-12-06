@@ -70,3 +70,35 @@ export async function pairingFromScan(scanner: NativeScanner, signal?: AbortSign
     return { unreadable: true };
   }
 }
+
+/** What the pairing screen asks of a reader (apps/web `Scanner`), said here so this file imports nothing from the web app: Scan with a picture element
+ *  the browser's reader fills and the native one has no use for, and an answer of the text, null (stopped), or one of two words the screen
+ *  says in its own voice: "refused" (the camera) and "unreadable" (a code that is not a pairing link). */
+export interface PairingScanner {
+  readonly available: boolean;
+  scan(video: unknown, signal: AbortSignal): Promise<string | null>;
+}
+
+/** The phone's reader for the pairing screen. A code reaches the screen only after `pairingFromScan` has had `readPairingLink` accept it, so the
+ *  screen never meets a poster's text; the screen then pairs with the text as it was read, as it does for the browser's reader. */
+export function pairingScanner(native: NativeScanner = nativeScanner()): PairingScanner {
+  return {
+    available: native.available,
+    async scan(_video, signal) {
+      const read: { text: string | null } = { text: null };
+      const tap: NativeScanner = {
+        available: native.available,
+        scan: async (s) => {
+          const result = await native.scan(s);
+          if ("text" in result) read.text = result.text;
+          return result;
+        },
+      };
+      const scanned = await pairingFromScan(tap, signal);
+      if ("offer" in scanned && read.text !== null) return read.text;
+      if ("refused" in scanned) return "refused";
+      if ("unreadable" in scanned) return "unreadable";
+      return null;
+    },
+  };
+}

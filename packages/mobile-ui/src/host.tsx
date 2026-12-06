@@ -23,6 +23,14 @@ export interface YourMacProps {
   now: () => number;
 }
 
+/** The haptics a host may give (item 347b): the three the frame calls. The phone's `haptics()` fits it as it is; it already stays quiet under
+ *  reduced motion and never throws or waits, so the views call it plainly and never check either. */
+export interface HostHaptics {
+  impact(style: "light" | "medium" | "heavy"): void;
+  notification(kind: "success" | "warning" | "error"): void;
+  selection(): void;
+}
+
 /** Where the shell opens instead of where it would by itself (item 336): a chat, with its waiting approval up as a sheet, as a
  *  tap on a notification or the Live Activity asks (apps/phone/src/nativePush.ts). `host` is the Mac's id in `Machines`. A
  *  chat on a Mac the phone no longer holds is not opened, and the shell opens as it would have. */
@@ -69,6 +77,9 @@ export interface MobileHost {
    *  nothing until the person turns it on in Settings › Storage. None, or null, where chats live in memory only: the web at
    *  `/app/`, practice, and a build with no plugin. Signing out clears it. */
   offline?: OfflineStore | null;
+  /** Haptics, where the platform has them (the iPhone app); the web's host gives none and the views then play nothing. A haptic
+   *  follows what the screen already shows in words: the frame calls it after an ask is settled or a page is reached, never instead. */
+  haptics?: HostHaptics;
   /** The tabs the person pinned beside Home, Manut and More, at most two (Gate G2). None by default: item 335c's store
    *  keeps them and item 339's long-press sets them. */
   pinnedTabs?: readonly PinnedTab[];
