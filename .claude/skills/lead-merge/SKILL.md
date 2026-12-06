@@ -186,6 +186,11 @@ to it; the tests are `scripts/merge-queue.test.mjs`.
   entries only, once a pass.
 - **Alpha's health** reads every finished run of alpha's newest head, push or dispatch: alpha is green when any of them
   succeeded, so a red push run beside a green re-run no longer holds the queue (5 Dec, head 5cea5ab7).
+- **CodeRabbit's review is read before every merge**, with `scripts/cr-state.sh <pr>`, because `requeue.sh` puts held
+  entries back without asking it and CodeRabbit posts new findings on the heads the queue makes by taking alpha in. The
+  queue merges only on `clean`. On `open N` the entry moves from `merge-queue.txt` to `cr-wait.txt` in the queue's folder
+  ("#N has N open CodeRabbit findings: back to cr-wait"), for `cr-sweep.sh` to hand on. On anything else (`pending`,
+  `none`, GitHub not readable) it stays queued and nothing merges that pass.
 
 ## 3. Merge, mark, push, clean up
 

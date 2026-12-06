@@ -15,7 +15,7 @@ import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { after, describe, it } from "node:test";
 import { fileURLToPath } from "node:url";
-import { ghCalls, pullState, setPull, standInGh } from "./stand-in-gh.mjs";
+import { ghCalls, pullState, setPull, setReview, standInGh } from "./stand-in-gh.mjs";
 
 const queue = join(dirname(fileURLToPath(import.meta.url)), "pipeline-q.sh");
 const scratch = mkdtempSync(join(tmpdir(), "merge-queue-"));
@@ -626,5 +626,72 @@ describe("alpha's health on its newest head (item 299e)", () => {
     w.runs([alphaRun(64, "push", "failure"), alphaRun(63, "workflow_dispatch", "failure"), alphaRun(60, "push", "success", "b".repeat(40))]);
     w.jobs(64, ["failure"]);
     assert.match(health(w), /^alpha red after 5cea5ab7 \(run 64\)/);
+  });
+});
+
+describe("CodeRabbit's review before a merge (item 299e)", () => {
+  /** Item 1 green on its head, with alpha moved on a file it does not touch: the front merges with no new run if allowed. */
+  const greenFront = (name) => {
+    const l = lane(name);
+    const head = l.item(1);
+    const before = l.alpha({ "b.txt": "b changed on alpha\n" });
+    l.queue(1);
+    l.runs([ghRun({ id: 41, branch: "feat/1", sha: head })]);
+    return { l, head, before };
+  };
+  const crReads = (l) => l.calls().filter((c) => c[0] === "api" && c[1] === "graphql" && c.includes("pr=41")).length;
+
+  it("merges when the review is clean", () => {
+    const { l, head } = greenFront("cr-clean");
+    setReview(l.bin, 41, { open: 0 });
+    const p = l.pass();
+    assert.equal(p.rc, 0, p.err);
+    assert.match(p.log, /merging #41 \(299z\)/);
+    assert.equal(l.remote("alpha^2"), head);
+    assert.equal(crReads(l), 1);
+    assert.equal(l.file("cr-wait.txt"), "");
+  });
+
+  it("moves an entry with open findings back to cr-wait and merges nothing, on either way of merging", () => {
+    const { l, before } = greenFront("cr-open");
+    setReview(l.bin, 41, { open: 2 });
+    const p = l.pass();
+    assert.equal(p.rc, 0, p.err);
+    assert.match(p.log, /#41 has 2 open CodeRabbit findings: back to cr-wait/);
+    assert.equal(l.remote("alpha"), before, "nothing merged");
+    assert.equal(l.file("merge-queue.txt"), "");
+    assert.equal(l.file("cr-wait.txt"), "cc-item-1:41:299z:Item 1\n");
+    assert.deepEqual(l.typeChecks(), [], "refused before merge-disjoint.sh ran");
+
+    // green on the current alpha: finish-item.sh is never reached
+    const c = lane("cr-open-checked");
+    const head = c.item(1);
+    c.queue(1);
+    c.runs([ghRun({ id: 42, branch: "feat/1", sha: head })]);
+    setReview(c.bin, 41, { open: 1 });
+    const q = c.pass();
+    assert.equal(q.rc, 0, q.err);
+    assert.match(q.log, /#41 has 1 open CodeRabbit findings: back to cr-wait/);
+    assert.doesNotMatch(q.log, /merging #41/);
+    assert.equal(c.file("cr-wait.txt"), "cc-item-1:41:299z:Item 1\n");
+    assert.ok(!existsSync(join(c.home, "q", "finish-41.log")));
+  });
+
+  it("merges nothing, and keeps the entry queued, while the review cannot be read or is still going", () => {
+    const { l, before } = greenFront("cr-unread");
+    writeFileSync(join(l.bin, "cr-41.fail"), "");
+    const p = l.pass();
+    assert.equal(p.rc, 0, p.err);
+    assert.match(p.log, /#41: green, but CodeRabbit's review reads "not readable": not merging it this pass/);
+    assert.equal(l.remote("alpha"), before);
+    assert.equal(l.file("merge-queue.txt"), "cc-item-1:41:299z:Item 1\n");
+    assert.equal(l.file("cr-wait.txt"), "");
+
+    rmSync(join(l.bin, "cr-41.fail"));
+    setReview(l.bin, 41, { pending: true });
+    assert.match(l.pass().log, /CodeRabbit's review reads "pending": not merging it this pass/);
+    assert.equal(l.remote("alpha"), before);
+    setReview(l.bin, 41, { open: 0 });
+    assert.match(l.pass().log, /merging #41/);
   });
 });

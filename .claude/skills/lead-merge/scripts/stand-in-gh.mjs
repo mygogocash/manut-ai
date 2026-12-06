@@ -19,6 +19,9 @@
 //                                              happens while GitHub is asked, such as the lead's worktree changing branch
 //   pr view <N> --json state ...              answers MERGED, CLOSED or OPEN from pr-<N>.json (as setPull writes it),
 //                                              or fails when there is none (the merge queue, 299e)
+//   api graphql ... -F pr=<N> ...              cr-state.sh's read of CodeRabbit on N: answers cr-<N>.json (setReview),
+//                                              else one review of the head and no thread (clean); fails when cr-<N>.fail
+//                                              exists (the merge queue, 299e)
 //   auth token                                 fails, so the scripts keep the made-up GH_TOKEN the tests give
 //   run list [--branch B] [--commit S] [--event E] ...   answers the runs in runs.json (each with databaseId, attempt,
 //                                              event, status, conclusion, headBranch, headSha and optional jobs) that
@@ -50,6 +53,12 @@ case "$1 $2" in
     [ -f "$d/pr-$3.json" ] || exit 1
     jq '{state: (if .merged then "MERGED" elif .state == "open" then "OPEN" else "CLOSED" end)}' "$d/pr-$3.json" > "$d/pr-viewed.json"
     answer "$d/pr-viewed.json" ;;
+  "api graphql")
+    num=$(printf '%s\n' "$@" | sed -n 's/^pr=//p')
+    [ -f "$d/cr-$num.fail" ] && { echo "gh: Something went wrong (HTTP 502)" >&2; exit 1; }
+    f="$d/cr-$num.json"
+    [ -f "$f" ] || { f="$d/cr-clean.json"; printf '%s' '{"data":{"repository":{"pullRequest":{"headRefOid":"h","reviews":{"nodes":[{"author":{"login":"coderabbitai"},"commit":{"oid":"h"}}]},"comments":{"nodes":[]},"first":{"nodes":[]},"reviewThreads":{"nodes":[]}}}}}' > "$f"; }
+    answer "$f" ;;
   "api user")
     [ -f "$d/user.fail" ] && { echo "gh: Bad credentials (HTTP 401)" >&2; exit 1; }
     answer "$d/user.json" ;;
@@ -128,6 +137,20 @@ export const setOpen = (dir, list, read) => writeFileSync(join(dir, read ? `open
 /** What the read of one pull request answers (only its `read`-th time, when given). */
 export const setPull = (dir, number, pr, read) =>
   writeFileSync(join(dir, read ? `pr-${number}-${read}.json` : `pr-${number}.json`), JSON.stringify(pr));
+
+/** What cr-state.sh reads of CodeRabbit on pull request `number`: reviewed with `open` threads of its still open, or,
+ *  with `pending`, still reviewing a head it has not reviewed. */
+export const setReview = (dir, number, { open = 0, pending = false } = {}) => {
+  const bot = { login: "coderabbitai" };
+  const pr = {
+    headRefOid: "h",
+    reviews: { nodes: pending ? [] : [{ author: bot, commit: { oid: "h" } }] },
+    comments: { nodes: pending ? [{ author: bot, body: "Currently processing new changes in this PR." }] : [] },
+    first: { nodes: [] },
+    reviewThreads: { nodes: Array.from({ length: open }, () => ({ isResolved: false, isOutdated: false, comments: { nodes: [{ author: bot }] } })) },
+  };
+  writeFileSync(join(dir, `cr-${number}.json`), JSON.stringify({ data: { repository: { pullRequest: pr } } }));
+};
 
 /** Every call so far, each as its list of arguments; a stand-in ci-wait.sh may add its own as ["ci-wait", ...]. */
 export const ghCalls = (dir) =>

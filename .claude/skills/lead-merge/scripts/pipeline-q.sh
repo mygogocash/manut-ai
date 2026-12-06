@@ -46,6 +46,8 @@ here=$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)
 qd=${MERGE_QUEUE_DIR:-/tmp/lead-cc}
 q=$qd/merge-queue.txt; held=$qd/merge-held.txt; lock=$qd/merge-queue.lock
 dispatched=$qd/merge-dispatched.txt; rerun=$qd/merge-rerun.txt
+# Entries waiting on CodeRabbit, in the queue's own form; cr-sweep.sh queues them again once their review is clean.
+cr_wait=$qd/cr-wait.txt
 # <alpha sha> <pr> <checked|disjoint> for each merge the queue pushed, so a red alpha names its pull request and a
 # second merge with no run of its own waits for the first one's check.
 merged_log=$qd/merge-merged.txt
@@ -56,7 +58,7 @@ LOOKAHEAD=${LOOKAHEAD:-3}
 case "$LOOKAHEAD" in ''|*[!0-9]*|0) echo "LOOKAHEAD must be a whole number of at least 1"; exit 1 ;; esac
 # The clone whose worktrees the items are, as finish-item.sh names it, for removing an item's worktree after it merges.
 main_clone=${MERGE_MAIN_CLONE:-$HOME/Developer/manut-ai}
-touch "$q" "$held" "$dispatched" "$rerun" "$merged_log" "$seen"
+touch "$q" "$held" "$dispatched" "$rerun" "$merged_log" "$seen" "$cr_wait"
 # Each entry's merge message lives here; a missing folder held #317 on 4 Dec 2026 instead of merging it.
 mkdir -p -m 700 "$qd/merge-msgs"
 export CI_WAIT_MINUTES=30   # finish-item and merge-disjoint are called only on a head whose run is already green
@@ -313,9 +315,28 @@ merged_as() {
   log "#$ready_pr merged; alpha now ${sha:0:8}"
 }
 
+# 0 when CodeRabbit's review of the ready entry is clean, read with cr-state.sh beside this script. requeue.sh puts held
+# entries back without asking it, and CodeRabbit posts new findings on the heads the queue makes by taking alpha in, so
+# an entry can reach the front with findings open (item 299e). Findings open: it goes back to cr-wait.txt, where
+# cr-sweep.sh hands it on when they are settled. Anything else (still reviewing, not reviewed, GitHub not readable): it
+# stays queued, and nothing merges this pass.
+to_cr_wait() { drop "$1"; printf '%s\n' "$1" >> "$cr_wait"; }
+cr_clear() {
+  local st
+  st=$(bash "$here/cr-state.sh" "$ready_pr" 2>/dev/null) || st=""
+  case "$st" in
+    clean) return 0 ;;
+    "open "*)
+      locked to_cr_wait "$ready" && log "#$ready_pr has ${st#open } open CodeRabbit findings: back to cr-wait" ;;
+    *) note "#$ready_pr: green, but CodeRabbit's review reads \"${st:-not readable}\": not merging it this pass" ;;
+  esac
+  return 1
+}
+
 # Merges the ready entry, whose head holds the current alpha and is green, with finish-item.sh --ci. 2 to stop the queue.
 merge_checked() {
   local msg
+  cr_clear || return 0
   msg=$(msg_for "$ready_pr" "$ready_item" "$ready_title" checked)
   log "merging #$ready_pr ($ready_item): green on the current alpha"
   if ! (cd "$lw" && LEAD_WORKTREE="$lw" bash "$scripts/finish-item.sh" --ci "$ready_d" "$msg" > "$qd/finish-$ready_pr.log" 2>&1); then
@@ -416,7 +437,7 @@ pass() {
   if [ -n "$ready" ]; then
     if ! alpha_checked; then
       note "#$ready_pr: green on its head ${ready_head:0:8}; waiting for alpha's own run on ${alpha:0:8}, itself merged with no run of its own, before merging another that way"
-    else
+    elif cr_clear; then
       merge_disjoint; r=$?
       [ "$r" = 2 ] && return 2
       [ "$r" = 0 ] && return 0
