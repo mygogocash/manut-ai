@@ -33,7 +33,7 @@ export function useVoiceHost(): { engines: VoiceEngines; platform: Platform } | 
 }
 
 /** The one question before audio leaves the device, drawn as a card over the box. `ask` resolves with the answer. */
-function useConsent(): { card: ReactNode; ask: (words: ConsentWords) => Promise<boolean> } {
+function useConsent(): { card: ReactNode; ask: (words: ConsentWords) => Promise<boolean>; dismiss: () => void } {
   const [pending, setPending] = useState<{ words: ConsentWords; done: (yes: boolean) => void } | null>(null);
   const ask = useCallback((words: ConsentWords) => new Promise<boolean>((done) => setPending({ words, done })), []);
   const answer = (yes: boolean) => {
@@ -44,7 +44,12 @@ function useConsent(): { card: ReactNode; ask: (words: ConsentWords) => Promise<
   const hold = useRef(pending);
   hold.current = pending;
   useEffect(() => () => hold.current?.done(false), []);
-  return { card: pending ? <ConsentCard words={pending.words} answer={answer} /> : null, ask };
+  // The question is withdrawn as "not now": a start that was waiting on it was cancelled meanwhile, so a late "yes" starts nothing.
+  const dismiss = () => {
+    hold.current?.done(false);
+    setPending(null);
+  };
+  return { card: pending ? <ConsentCard words={pending.words} answer={answer} /> : null, ask, dismiss };
 }
 
 export interface Mic {
@@ -94,14 +99,32 @@ export function useMic({ enabled, text, setText, asking }: { enabled: boolean; t
         : null,
     [engines],
   );
-  useEffect(() => () => mic?.cancel(), [mic]);
+  // Each press that is still waiting (on the status read or on the consent card) holds a number; leaving the screen, an ask
+  // opening or the box being typed in moves the counter on, and a start whose number is old begins nothing.
+  const attempt = useRef(0);
+  const dismiss = useRef(consent.dismiss);
+  dismiss.current = consent.dismiss;
+  const drop = () => {
+    attempt.current += 1;
+    dismiss.current();
+  };
+  useEffect(
+    () => () => {
+      attempt.current += 1;
+      mic?.cancel();
+    },
+    [mic],
+  );
 
-  // An ask opened while it listened: stop at once and say the one sentence. Nothing was ever going to be sent.
+  // An ask opened while it listened: stop at once and say the one sentence. Nothing was ever going to be sent. One that opens
+  // while the question before audio leaves is still open withdraws the question too, so a "yes" after it starts nothing.
   const was = useRef(false);
   useEffect(() => {
     const opened = asking && !was.current;
     was.current = asking;
-    if (!opened || !mic || mic.view.kind === "off") return;
+    if (!opened) return;
+    drop();
+    if (!mic || mic.view.kind === "off") return;
     mic.cancel();
     const lang = readPrefs().lang;
     engines?.mouth?.speak(consentWords(lang).askSpoken, lang, undefined, () => undefined);
@@ -112,7 +135,9 @@ export function useMic({ enabled, text, setText, asking }: { enabled: boolean; t
     if (mic.view.kind !== "off") return mic.stop();
     setNote(null);
     const lang = readPrefs().lang;
+    const mine = ++attempt.current;
     void planListen(engines.ears, lang, platform, consent.ask).then((plan) => {
+      if (attempt.current !== mine) return;
       if (plan.kind === "listen") void mic.start(lang, plan.apple);
       else if (plan.kind === "refuse") setNote(plan.why);
     });
@@ -125,13 +150,19 @@ export function useMic({ enabled, text, setText, asking }: { enabled: boolean; t
     ) : view.kind !== "off" ? (
       <VoiceLine testId="voice-mic-line" text={where ? voiceWords.listening(langName(readPrefs().lang), where) : voiceWords.starting} />
     ) : null;
-  return { available: mic !== null && !asking, view, note, press, stop: () => mic?.stop(), cancel: () => mic?.cancel(), line, card: consent.card, on };
+  return { available: mic !== null && !asking, view, note, press, stop: () => mic?.stop(), cancel: () => {
+      drop();
+      mic?.cancel();
+    }, line, card: consent.card, on };
 }
 
 /** What voice mode needs of the conversation it is bound to. */
 export interface VoiceChat {
-  /** A turn runs, or a message is on its way. */
+  /** A turn runs on the Mac. */
   running: boolean;
+  /** A message is on its way to the Mac and has not been answered yet. It is not a turn: the turn it starts may be shown
+   *  after the send answers, so voice mode never takes a send's end for a turn that ended. */
+  sending?: boolean;
   /** An ask waits (an approval or a question). */
   asking: boolean;
   /** The answers now, oldest first. */
@@ -146,6 +177,7 @@ export interface Mode {
   on: boolean;
   /** Resolves true once voice mode is on, false when it did not start (a refusal, "not now", an ask waiting). */
   start: () => Promise<boolean>;
+  /** Ends voice mode, and cancels a start still waiting on the question before audio leaves, so none begins later. */
   stop: () => void;
   line: ReactNode;
   card: ReactNode;
@@ -180,12 +212,37 @@ export function useVoiceMode(chat: VoiceChat): Mode {
         : null,
     [engines],
   );
-  useEffect(() => () => mode?.stop(), [mode]);
+  // A start is waiting from the press until the status read and the question have been answered. Stopping, leaving the screen
+  // or an ask opening ends that wait: its number is old when it comes back, and then it starts nothing.
+  const attempt = useRef(0);
+  const dismiss = useRef(consent.dismiss);
+  dismiss.current = consent.dismiss;
+  const cancel = () => {
+    attempt.current += 1;
+    dismiss.current();
+  };
+  const stop = () => {
+    cancel();
+    mode?.stop();
+  };
+  useEffect(
+    () => () => {
+      attempt.current += 1;
+      mode?.stop();
+    },
+    [mode],
+  );
   // The chat's state reaches voice mode on every change: an ask that opens stops it listening and reading in this commit.
   const last = chat.answers.at(-1)?.id ?? "";
   useEffect(() => {
-    mode?.chat(chat.running, chat.asking);
-  }, [mode, chat.running, chat.asking, last, chat.answers.length]);
+    mode?.chat(chat.running, chat.asking, chat.sending ?? false);
+  }, [mode, chat.running, chat.asking, chat.sending, last, chat.answers.length]);
+  useEffect(() => {
+    if (chat.asking) {
+      attempt.current += 1;
+      dismiss.current();
+    }
+  }, [chat.asking]);
 
   // Voice was asked for while an ask waited: it says so, in the line and aloud, and listens to nothing, until the ask is decided.
   const [refused, setRefused] = useState(false);
@@ -202,8 +259,11 @@ export function useVoiceMode(chat: VoiceChat): Mode {
     }
     if (mode.state.phase !== "off") return false;
     const lang = readPrefs().lang;
+    const mine = ++attempt.current;
     const plan = await planListen(engines.ears, lang, platform, consent.ask);
-    // The ask may have opened while the person was answering the question: it still stops here.
+    // The ask may have opened while the person was answering the question, and the person may have stopped, left or turned
+    // Call off meanwhile: any of these makes this start an old one, and it stops here.
+    if (attempt.current !== mine) return false;
     if (plan.kind === "listen" && !live.current.asking) {
       mode.start();
       return true;
@@ -214,8 +274,8 @@ export function useVoiceMode(chat: VoiceChat): Mode {
   const on = state.phase !== "off";
   const waiting = refused && chat.asking && !on;
   const text = waiting ? voiceWords.asked : lineOf(state, platform);
-  const line = text ? <VoiceLine testId="voice-mode-line" text={text} heard={state.phase === "listening" ? state.heard : ""} stop={on ? { label: voiceWords.stop, onStop: () => mode?.stop() } : null} /> : null;
-  return { available: mode !== null && !chat.asking, state, on, start, stop: () => mode?.stop(), line, card: consent.card };
+  const line = text ? <VoiceLine testId="voice-mode-line" text={text} heard={state.phase === "listening" ? state.heard : ""} stop={on ? { label: voiceWords.stop, onStop: stop } : null} /> : null;
+  return { available: mode !== null && !chat.asking, state, on, start, stop, line, card: consent.card };
 }
 
 function lineOf(s: ModeState, platform: Platform): string {

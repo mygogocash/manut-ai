@@ -18,14 +18,22 @@ export function useCall(call: Call | undefined, chat: VoiceChat, ready: boolean)
   const modeRef = useRef(mode);
   modeRef.current = mode;
   const asked = useRef(false);
-  // The flag asks for voice mode; it starts once the conversation is ready, and stops with the flag.
+  // The flag asks for voice mode; it starts once the conversation is ready, and stops with the flag. Stopping also cancels a
+  // start still waiting on the question before audio leaves, whether or not voice mode is on yet, so a "yes" given after Call
+  // went off starts nothing.
   useEffect(() => {
     if (!on) {
       asked.current = false;
-      if (modeRef.current.on) modeRef.current.stop();
+      modeRef.current.stop();
       return;
     }
-    if (!ready || asked.current) return;
+    // Readiness lost while Call is on (the Mac or the connection went away, the chat can no longer be answered): what is heard
+    // must not be sent, so voice mode stops. Before it was first asked for, the wait for the chat to load goes on instead.
+    if (!ready) {
+      if (asked.current) modeRef.current.stop();
+      return;
+    }
+    if (asked.current) return;
     asked.current = true;
     void modeRef.current.start().then((started) => {
       if (!started) set.current?.(false);

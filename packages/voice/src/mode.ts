@@ -36,13 +36,13 @@ export interface ModeState {
 export const OFF: ModeState = { phase: "off", heard: "", wordsAt: 0, route: null, since: 0, sawRun: false, note: null };
 
 export type ModeEvent =
-  | { type: "start"; running: boolean; asking: boolean; at: number }
+  | { type: "start"; running: boolean; asking: boolean; sending?: boolean; at: number }
   | { type: "listening"; route: Route }
   | { type: "heard"; text: string; at: number }
   | { type: "tick"; at: number }
   | { type: "ended"; error?: string | undefined; at: number }
   /** The chat now: a turn runs, an ask waits, and the answer that came since the mark (null: none yet). */
-  | { type: "chat"; running: boolean; asking: boolean; answer: string | null; at: number }
+  | { type: "chat"; running: boolean; asking: boolean; sending?: boolean; answer: string | null; at: number }
   | { type: "spoken" }
   | { type: "stop" }
   | { type: "failed"; why: Refusal };
@@ -76,6 +76,8 @@ export function step(s: ModeState, e: ModeEvent): Step {
     if (e.asking) return { state: { ...OFF, phase: "paused", sawRun: true }, effects: [{ type: "mark" }, { type: "announceAsk" }] };
     // a turn already runs: its answer is read when it lands, then voice mode listens
     if (e.running) return { state: waiting(OFF, e.at, true), effects: [{ type: "mark" }] };
+    // a message is still on its way: no turn has been seen yet, so its end alone is never read as an answer that did not come
+    if (e.sending) return { state: waiting(OFF, e.at, false), effects: [{ type: "mark" }] };
     return listenAgain();
   }
   if (e.type === "start") return { state: s, effects: [] };
@@ -93,12 +95,15 @@ export function step(s: ModeState, e: ModeEvent): Step {
       // decided: the agent goes on, and its answer is read when the turn ends
       return { state: waiting(s, e.at, true), effects: [] };
     }
-    if (hearing && e.running) {
+    if (hearing && (e.running || e.sending)) {
       // a message went from the box by hand (or a queued one): its answer is read, then voice mode listens again
       return { state: waiting(s, e.at, true), effects: [{ type: "drop" }, { type: "mark" }] };
     }
     if (s.phase === "waiting") {
       if (e.running) return { state: s.sawRun ? s : { ...s, sawRun: true }, effects: [] };
+      // The send is still travelling to the Mac. The turn it starts may be published after this send answers, so the wait for
+      // that turn is counted from the send, and a send in flight is never taken for a turn that ran.
+      if (e.sending) return { state: s.sawRun ? s : { ...s, since: e.at }, effects: [] };
       if (!s.sawRun && e.answer === null) return { state: s, effects: [] };
       const words = e.answer ? speakable(e.answer) : "";
       if (!words) return listenAgain(e.answer === null ? "noAnswer" : null);
@@ -160,7 +165,7 @@ export function createVoiceMode(d: ModeDeps) {
   let speech = 0;
   let mark: Set<string> | null = null;
   let clock: (() => void) | null = null;
-  let chatNow = { running: false, asking: false };
+  let chatNow = { running: false, asking: false, sending: false };
 
   const answer = (): string | null => {
     if (!mark) return null;
@@ -244,15 +249,15 @@ export function createVoiceMode(d: ModeDeps) {
     start(): void {
       if (state.phase !== "off") return;
       clock ??= every(() => dispatch({ type: "tick", at: now() }), TICK_MS);
-      dispatch({ type: "start", running: chatNow.running, asking: chatNow.asking, at: now() });
+      dispatch({ type: "start", running: chatNow.running, asking: chatNow.asking, sending: chatNow.sending, at: now() });
     },
     stop(): void {
       dispatch({ type: "stop" });
     },
     /** What the chat shows now; called whenever it changes. */
-    chat(running: boolean, asking: boolean): void {
-      chatNow = { running, asking };
-      if (state.phase !== "off") dispatch({ type: "chat", running, asking, answer: answer(), at: now() });
+    chat(running: boolean, asking: boolean, sending = false): void {
+      chatNow = { running, asking, sending };
+      if (state.phase !== "off") dispatch({ type: "chat", running, asking, sending, answer: answer(), at: now() });
     },
   };
 }

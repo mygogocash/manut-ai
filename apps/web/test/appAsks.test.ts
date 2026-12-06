@@ -10,6 +10,7 @@ import {
   decodeApprovals,
   detailOf,
   isAsk,
+  outcomeSettles,
   optionFor,
   parseAskId,
   readDecision,
@@ -227,5 +228,15 @@ describe("every answer of the decision route", () => {
       { status: 500, body: null }, { status: 418, body: { error: "teapot" } }]) {
       expect(readDecision(answer, true), JSON.stringify(answer)).toEqual({ kind: "unclear" });
     }
+  });
+});
+
+describe("outcomeSettles", () => {
+  it("counts only an answer that took the request off this person as settled; the rest keep voice silent (CodeRabbit, #531)", () => {
+    expect(outcomeSettles(null)).toBe(false);
+    for (const kind of ["unclear", "not_offered", "consent_required", "switched_off", "session_ended"] as const) expect(outcomeSettles({ kind })).toBe(false);
+    expect(outcomeSettles({ kind: "decided", approved: true, action: null })).toBe(true);
+    expect(outcomeSettles({ kind: "changed" })).toBe(true);
+    expect(outcomeSettles({ kind: "gone" })).toBe(true);
   });
 });

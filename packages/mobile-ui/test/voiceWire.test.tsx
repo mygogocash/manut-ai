@@ -12,6 +12,7 @@ import { MobileHostProvider, type MobileHost } from "../src/host";
 import { HomeComposer } from "../src/screens/home";
 import { useVoiceMode, type VoiceChat } from "../src/voiceui";
 import { standIn } from "./voiceStandIn";
+import { voiceWords as screenWords } from "../src/voiceui/words";
 import { phoneStrings, phoneWords } from "./words";
 
 const s = phoneStrings();
@@ -129,6 +130,19 @@ describe("the composer's microphone", () => {
     await press();
     expect(screen.queryByTestId("voice-consent")).toBeNull();
     expect(engine.log.listens).toHaveLength(2);
+  });
+
+  it("an ask that opens while the question before audio leaves is open withdraws it: a late yes starts nothing (CodeRabbit, #531)", async () => {
+    localStorage.setItem(PREF_KEYS.lang, "th-TH");
+    const engine = standIn({ onDevice: false });
+    const { ask } = box(engine);
+    await press();
+    expect(screen.getByTestId("voice-consent")).not.toBeNull();
+    ask(true);
+    await settle();
+    await settle();
+    expect(screen.queryByTestId("voice-consent")).toBeNull();
+    expect(engine.log.listens).toEqual([]);
   });
 
   it("says why when it cannot listen, in words", async () => {
@@ -338,6 +352,20 @@ describe("voice mode", () => {
     expect(engine.log.spoken).toEqual([consentWords("en-US").askSpoken]);
   });
 
+  it("an ask that opens while the question before audio leaves is open withdraws it, and a late yes starts nothing (CodeRabbit, #531)", async () => {
+    localStorage.setItem(PREF_KEYS.lang, "th-TH");
+    const engine = standIn({ onDevice: false });
+    const { go, change } = mode(engine);
+    await begin();
+    expect(screen.getByTestId("voice-consent")).not.toBeNull();
+    change({ asking: true });
+    await settle();
+    await settle();
+    expect(screen.queryByTestId("voice-consent")).toBeNull();
+    expect(go.started).toBe(false);
+    expect(engine.log.listens).toEqual([]);
+  });
+
   it("does not start when the question before audio leaves is answered 'Not now'", async () => {
     localStorage.setItem(PREF_KEYS.lang, "th-TH");
     const engine = standIn({ onDevice: false });
@@ -376,7 +404,7 @@ describe("Call, on a chat", () => {
       </MobileHostProvider>
     );
     const view = render(ui(chatView(), false));
-    return { spies, set, show: (v: MacView, on = true) => view.rerender(ui(v, on)) };
+    return { spies, set, show: (v: MacView, on = true) => view.rerender(ui(v, on)), unmount: view.unmount };
   }
 
   it("runs voice mode on this chat: what is said goes through the chat's own send, with its receipt", async () => {
@@ -427,6 +455,81 @@ describe("Call, on a chat", () => {
     await settle();
     fireEvent.click(screen.getByTestId("voice-stop"));
     expect(set).toHaveBeenCalledWith(false);
+  });
+
+  it("turning Call off while the question before audio leaves is open withdraws it: a late yes starts nothing (CodeRabbit, #531)", async () => {
+    localStorage.setItem(PREF_KEYS.lang, "th-TH");
+    const engine = standIn({ onDevice: false });
+    const { show } = call(engine);
+    show(chatView());
+    await settle();
+    await settle();
+    expect(screen.getByTestId("voice-consent")).not.toBeNull();
+    show(chatView(), false);
+    await settle();
+    await settle();
+    expect(screen.queryByTestId("voice-consent")).toBeNull();
+    expect(engine.log.listens).toEqual([]);
+  });
+
+  it("stops when the chat can no longer be answered, and what was heard is not sent (CodeRabbit, #531)", async () => {
+    vi.useFakeTimers({ toFake: ["setInterval", "clearInterval", "Date"] });
+    const engine = standIn();
+    const { spies, set, show } = call(engine);
+    show(chatView());
+    await settle();
+    await settle();
+    await settle();
+    act(() => engine.hear("any news"));
+    const down = chatView();
+    (down as unknown as { link: string }).link = "down";
+    show(down);
+    expect(engine.listening()).toBe(false);
+    expect(set).toHaveBeenCalledWith(false);
+    act(() => void vi.advanceTimersByTime(PAUSE_MS * 3));
+    expect(spies.sendMessage).not.toHaveBeenCalled();
+  });
+
+  it("leaving the screen while the status is read starts nothing afterwards (CodeRabbit, #531)", async () => {
+    const engine = standIn();
+    const status = engine.engines.ears.status;
+    let release: () => void = () => undefined;
+    const gate = new Promise<void>((open) => void (release = open));
+    engine.engines.ears.status = async (lang) => {
+      await gate;
+      return status(lang);
+    };
+    const { show, unmount } = call(engine);
+    show(chatView());
+    await settle();
+    unmount();
+    release();
+    await settle();
+    await settle();
+    await settle();
+    expect(engine.log.listens).toEqual([]);
+  });
+
+  it("a send answered before the Mac shows the turn is not read as a turn that ended, so it keeps waiting for the answer (CodeRabbit, #531)", async () => {
+    vi.useFakeTimers({ toFake: ["setInterval", "clearInterval", "Date"] });
+    const engine = standIn();
+    const { spies, show } = call(engine);
+    let answer: (a: { t: string }) => void = () => undefined;
+    spies.sendMessage.mockImplementation(() => new Promise<{ t: string }>((done) => void (answer = done)));
+    show(chatView());
+    await settle();
+    await settle();
+    await settle();
+    act(() => engine.hear("any news"));
+    act(() => void vi.advanceTimersByTime(PAUSE_MS + 300));
+    act(() => engine.end());
+    await settle();
+    // the send is on its way; the Mac then answers it `done` with the chat not yet showing a turn
+    answer({ t: "done" });
+    await settle();
+    await settle();
+    expect(engine.log.listens).toHaveLength(1);
+    expect(screen.getByTestId("voice-mode-line").textContent).toContain(screenWords.waiting);
   });
 
   it("does not start until the chat has loaded and can be answered", async () => {

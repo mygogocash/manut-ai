@@ -230,7 +230,9 @@ export function ChatPage({ s, words, remote, place, now, companion = false, call
   const voice = useCall(
     call,
     {
-      running: open?.view.state === "working" || pending.some((o) => o.receipt === "sending"),
+      // The turn, and apart from it the send still travelling: a send answered before the Mac shows the turn is not a turn that ended.
+      running: open?.view.state === "working",
+      sending: pending.some((o) => o.receipt === "sending"),
       asking,
       answers: heard.filter((msg) => msg.role !== "user").map((msg) => ({ id: msg.id, text: msg.text })),
       send: (text) => send(text),

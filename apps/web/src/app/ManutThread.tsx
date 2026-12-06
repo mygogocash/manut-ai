@@ -5,7 +5,7 @@ import type { PilotApi, WebShop } from "../api";
 import { langOf } from "../format";
 import { Loading, OWNER_TOUCH as TOUCH, Pulse, whenText } from "../ui/owner";
 import { answeredWords, AskCard, NeedsNotices, type Tone } from "./AskCard";
-import { askId, type Outcome } from "./asks";
+import { askId, outcomeSettles, type Outcome } from "./asks";
 import {
   finalCompanionRefusal,
   openCompanion,
@@ -256,11 +256,14 @@ function Thread({ s, api, shops, needs, answered, busy, live, onAnswer, onPassed
   // decision (a card with buttons here, not yet answered) stops it listening and reading at once, and what it says goes through
   // `send`, the one road, with its receipts. A request only someone else may decide (a helper's, waiting for the owner) has no
   // buttons for this person, so it is not theirs to be told "there is something to approve" about.
-  const asking = items.some((item) => "ask" in item && !item.settled && !answered.has(askId(item.ask.approval)) && mayAnswer(item.ask));
+  const asking = items.some((item) => "ask" in item && !item.settled && !outcomeSettles(answered.get(askId(item.ask.approval))?.outcome) && mayAnswer(item.ask));
   const voice = useCall(
     call,
     {
-      running: pending.some((one) => one.state === "sending"),
+      // The companion shows no turn state, only its messages: a send in flight is the one thing it can tell, and an answer is read
+      // when it arrives.
+      running: false,
+      sending: pending.some((one) => one.state === "sending"),
       asking,
       answers: (pager?.messages ?? []).filter((one) => one.from !== "owner").map((one) => ({ id: one.key, text: one.text })),
       send: (text) => send(text),

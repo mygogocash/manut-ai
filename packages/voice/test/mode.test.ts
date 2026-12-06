@@ -110,6 +110,21 @@ describe("voice mode, step by step", () => {
     expect(s.phase).toBe("waiting");
   });
 
+  it("a send still on its way is not a turn that ran: its end before the turn shows does not read as no answer (CodeRabbit, #531)", () => {
+    const sent = walk([{ type: "start", running: false, asking: false, at: 0 }, { type: "listening", route: "onDevice" }, { type: "heard", text: "hi", at: 0 }, { type: "ended", at: 10 }]).s;
+    const sending = (on: boolean, at: number): ModeEvent => ({ type: "chat", running: false, asking: false, sending: on, answer: null, at });
+    // the send travels, answers `done`, and the Mac's chat shows no turn yet: it keeps waiting instead of listening again
+    const waited = walk([sending(true, 20), sending(false, 30)], sent);
+    expect(waited.types).toEqual([]);
+    expect(waited.s.phase).toBe("waiting");
+    expect(waited.s.sawRun).toBe(false);
+    // the turn then runs and ends with its answer, which is read
+    const read = walk([chat(true, false, null, 40), chat(false, false, "Done.", 50)], waited.s);
+    expect(read.types).toEqual(["speak"]);
+    // the wait for the turn to begin is counted from the send, not from the pause, so a slow send is not cut off
+    expect(walk([{ type: "tick", at: 10 + WAIT_START_MS }], waited.s).types).toEqual([]);
+  });
+
   it("listens again when no answer comes, and says so", () => {
     const sent = walk([{ type: "start", running: false, asking: false, at: 0 }, { type: "listening", route: "onDevice" }, { type: "heard", text: "hi", at: 0 }, { type: "ended", at: 10 }]).s;
     // the turn ran and ended with no answer to read
