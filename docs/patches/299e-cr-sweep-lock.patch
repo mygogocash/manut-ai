@@ -1,5 +1,5 @@
 diff --git a/.claude/skills/lead-merge/scripts/cr-sweep.sh b/.claude/skills/lead-merge/scripts/cr-sweep.sh
-index 38dc92b6b..8a0121dbf 100755
+index 38dc92b..e04d032 100755
 --- a/.claude/skills/lead-merge/scripts/cr-sweep.sh
 +++ b/.claude/skills/lead-merge/scripts/cr-sweep.sh
 @@ -6,14 +6,27 @@
@@ -21,7 +21,7 @@ index 38dc92b6b..8a0121dbf 100755
 +unwait() { local i got=""
 +  for i in $(seq 1 100); do mkdir "$lock" 2>/dev/null && { got=1; break; }; sleep 0.2; done
 +  [ -n "$got" ] || return 1
-+  grep -vxF -- "$1" "$W" > "$W.tmp"; mv "$W.tmp" "$W"; rmdir "$lock"
++  E="$1" awk 'BEGIN { e = ENVIRON["E"] } !done && $0 == e { done = 1; next } { print }' "$W" > "$W.tmp"; mv "$W.tmp" "$W"; rmdir "$lock"
 +}
  log() { echo "$(date -u +%H:%M:%S)Z $*"; }
  # A helper already in the worktree (claude-run.sh execs claude there, so its working folder names it) is left to finish.
@@ -32,20 +32,31 @@ index 38dc92b6b..8a0121dbf 100755
  for _ in $(seq 1 "${1:-400}"); do
    while IFS=: read -r wt pr item title; do
      [ -n "$pr" ] || continue
-@@ -23,7 +36,7 @@ for _ in $(seq 1 "${1:-400}"); do
+@@ -21,16 +34,16 @@ for _ in $(seq 1 "${1:-400}"); do
+     state=$(bash "$here/cr-state.sh" "$pr" --ask 2>/dev/null) || continue
+     case "$state" in
        clean)
-         msg="/tmp/lead-cc/merge-msgs/$pr.txt"
+-        msg="/tmp/lead-cc/merge-msgs/$pr.txt"
++        msg="$qd/merge-msgs/$pr.txt"
          [ -s "$msg" ] || printf 'Merge #%s (item %s): %s\n\nReviewed by CodeRabbit, its threads answered; CI green on the merged head.\n\nCo-Authored-By: Claude Sonnet 5.5 <noreply@anthropic.com>\nCo-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>\n' "$pr" "$item" "$title" > "$msg"
 -        bash "$here/q-add.sh" "$wt:$pr:$item:$title" > /dev/null && grep -vxF "$wt:$pr:$item:$title" "$W" > "$W.tmp"; mv "$W.tmp" "$W"
 +        bash "$here/q-add.sh" "$wt:$pr:$item:$title" > /dev/null && unwait "$wt:$pr:$item:$title"
          log "#$pr ($item): CodeRabbit clean, queued" ;;
        open*)
          head=$(git -C "$T/$wt" rev-parse HEAD 2>/dev/null) || continue
+         mark="/tmp/lead-cc/cr-fixed-$pr-$head"
+         if [ -e "$mark" ]; then continue; fi
+         touch "$mark"
+-        brief="/tmp/lead-cc/briefs/cr-$pr.md"
++        brief="$qd/briefs/cr-$pr.md"
+         sed "s/@PR@/$pr/g; s/@ITEM@/$item/g" "$here/cr-fix-brief.md" > "$brief"
+         acct=${accounts[$((turn % ${#accounts[@]}))]}; turn=$((turn + 1))
+         perl -MPOSIX=setsid -e 'fork and exit; setsid; open STDIN,"<","/dev/null"; open STDOUT,">>","/tmp/lead-cc/launch-cr.log"; open STDERR,">>&STDOUT"; exec @ARGV' \
 diff --git a/.claude/skills/lead-merge/scripts/merge-queue.test.mjs b/.claude/skills/lead-merge/scripts/merge-queue.test.mjs
-index a603a54b3..eba36b5ea 100644
+index a603a54..c0c8a09 100644
 --- a/.claude/skills/lead-merge/scripts/merge-queue.test.mjs
 +++ b/.claude/skills/lead-merge/scripts/merge-queue.test.mjs
-@@ -705,3 +705,27 @@ describe("CodeRabbit's review before a merge (item 299e)", () => {
+@@ -705,3 +705,39 @@ describe("CodeRabbit's review before a merge (item 299e)", () => {
      assert.match(l.pass().log, /merging #41/);
    });
  });
@@ -71,5 +82,17 @@ index a603a54b3..eba36b5ea 100644
 +    assert.equal(out.status, 0, out.stderr);
 +    assert.equal(readFileSync(wait, "utf8"), "b:2:y:B\nc:3:z:C\n");
 +    assert.ok(!existsSync(join(dir, "merge-queue.lock")), "the lock is released");
++  });
++});
++
++describe("cr-sweep.sh's unwait removes one copy (item 299e)", () => {
++  it("removes only the first matching line, so a copy the queue moved back in meanwhile is kept", () => {
++    const dir = mkdtempSync(join(scratch, "unwait-dup-"));
++    const wait = join(dir, "cr-wait.txt");
++    writeFileSync(wait, "a:1:x:A\nb:2:y:B\na:1:x:A\n");
++    const sweep = join(dirname(fileURLToPath(import.meta.url)), "cr-sweep.sh");
++    const out = spawnSync("bash", ["-c", '. "$0"; unwait "a:1:x:A"', sweep], { env: { ...process.env, MERGE_QUEUE_DIR: dir, CR_SWEEP_SOURCED: "1", HOME: dir }, encoding: "utf8" });
++    assert.equal(out.status, 0, out.stderr);
++    assert.equal(readFileSync(wait, "utf8"), "b:2:y:B\na:1:x:A\n");
 +  });
 +});
