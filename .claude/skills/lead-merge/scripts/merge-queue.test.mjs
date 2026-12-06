@@ -176,6 +176,7 @@ function lane(name, { lookahead = 3 } = {}) {
   const base = gitEnvOf(home);
   const env = {
     ...base, PATH: `${bin}:${process.env.PATH}`, MERGE_QUEUE_DIR: join(home, "q"), MERGE_QUEUE_SOURCED: "1",
+    CR_ASKED_DIR: join(home, "q"),
     LEAD_WORKTREE: lead, CI_WAIT_REMOTE: origin, CI_WAIT_TRIES: "1", CI_WAIT_POLL: "0", LOOKAHEAD: String(lookahead),
     BACKLOG_FAIL: join(bin, "backlog.fail"), BACKLOG_FAIL_AFTER: join(bin, "backlog.fail-after"),
   };
@@ -703,5 +704,81 @@ describe("CodeRabbit's review before a merge (item 299e)", () => {
     assert.equal(l.remote("alpha"), before);
     setReview(l.bin, 41, { open: 0 });
     assert.match(l.pass().log, /merging #41/);
+  });
+  it("asks CodeRabbit once a head about a real commit it has not reviewed, and merges nothing until it has", () => {
+    const { l, before } = greenFront("cr-ask");
+    const history = { commits: [{ oid: "c1" }, { oid: "c2" }], reviews: [{ oid: "c1", body: "## Actionable comments" }, { oid: "c2", body: "" }] };
+    setReview(l.bin, 41, history);
+    const asks = () => l.calls().filter((c) => c[0] === "pr" && c[1] === "comment" && c.includes("41")).length;
+    const p = l.pass();
+    assert.equal(p.rc, 0, p.err);
+    assert.match(p.log, /CodeRabbit's review reads "none": not merging it this pass/);
+    assert.equal(l.remote("alpha"), before);
+    assert.equal(asks(), 1);
+    l.pass();
+    assert.equal(asks(), 1, "asked once for this head");
+    setReview(l.bin, 41, { ...history, reviews: [...history.reviews, { oid: "c2", body: "## Actionable comments" }] });
+    assert.match(l.pass().log, /merging #41/);
+  });
+});
+
+// cr-state.sh's rule (6 Dec 2026): CodeRabbit has reviewed a pull request when a review of its, one with a body, covers
+// the newest commit that is not a merge. Its thread replies, "Rate Limit Exceeded" among them, are reviews with an empty
+// body on whatever was the head, and read as reviews before; #575 read clean with its last fix unreviewed.
+describe("cr-state.sh: a review must cover the newest commit that is not a merge", () => {
+  const crState = join(dirname(fileURLToPath(import.meta.url)), "cr-state.sh");
+  const read = (name, review, ...args) => {
+    const bin = standInGh(join(scratch, "cr-state", name));
+    setReview(bin, 7, review);
+    const o = spawnSync("bash", [crState, "7", ...args], { env: { ...process.env, PATH: `${bin}:${process.env.PATH}`, CR_ASKED_DIR: bin }, encoding: "utf8" });
+    const asks = ghCalls(bin).filter((c) => c[0] === "pr" && c[1] === "comment").length;
+    return { out: o.stdout.trim(), status: o.status, err: o.stderr, asks };
+  };
+  const real = (oid, at) => ({ oid, at });
+  const merge = (oid, at) => ({ oid, merge: true, at });
+  const review = (oid) => ({ oid, body: "## Actionable comments" });
+  const reply = (oid) => ({ oid, body: "" });
+
+  it("is clean when the newest real commit has a review and only merges from alpha came after it", () => {
+    assert.equal(read("merges-after", { commits: [real("c1"), merge("m1"), merge("m2")], reviews: [review("c1")] }).out, "clean");
+  });
+
+  it("is none when a real commit came after the last review, and a thread reply on it does not count", () => {
+    const r = read("reply-only", { commits: [real("c1"), real("c2")], reviews: [review("c1"), reply("c2")] });
+    assert.equal(r.out, "none");
+    assert.equal(r.asks, 0, "no ask without --ask");
+  });
+
+  it("asks with --ask, once a head", () => {
+    const history = { commits: [real("c1"), merge("m1"), real("c2")], reviews: [review("c1")] };
+    const bin = join(scratch, "cr-state", "ask");
+    const first = read("ask", history, "--ask");
+    assert.equal(first.out, "none");
+    assert.equal(first.asks, 1);
+    assert.ok(existsSync(join(bin, "cr-asked-7-c2")));
+    const o = spawnSync("bash", [crState, "7", "--ask"], { env: { ...process.env, PATH: `${bin}:${process.env.PATH}`, CR_ASKED_DIR: bin }, encoding: "utf8" });
+    assert.equal(o.stdout.trim(), "none");
+    assert.equal(ghCalls(bin).filter((c) => c[0] === "pr" && c[1] === "comment").length, 1);
+  });
+
+  it("takes the summary's \"Last reviewed commit\" as a review of that commit", () => {
+    const summary = { body: "<!-- This is an auto-generated comment: summarize by coderabbit.ai -->\n> - Last reviewed commit: c2c2c2c2c2c2\n" };
+    assert.equal(read("summary", { commits: [real("c1"), real("c2c2c2c2c2c2ffff")], reviews: [review("c1")], comments: [summary] }).out, "clean");
+  });
+
+  it("takes a \"No actionable comments\" comment written after the newest real commit, and not one written before it", () => {
+    const quiet = (at) => ({ body: "No actionable comments were generated in the recent review.", at });
+    const commits = [real("c1", "2026-12-06T07:00:00Z"), real("c2", "2026-12-06T08:00:00Z")];
+    assert.equal(read("quiet-after", { commits, reviews: [review("c1")], comments: [quiet("2026-12-06T08:05:00Z")] }).out, "clean");
+    assert.equal(read("quiet-before", { commits, reviews: [review("c1")], comments: [quiet("2026-12-06T07:30:00Z")] }).out, "none");
+  });
+
+  it("reads open threads only once the newest real commit is reviewed", () => {
+    assert.equal(read("open", { open: 2, commits: [real("c1"), merge("m1")], reviews: [review("c1")] }).out, "open 2");
+  });
+
+  it("counts any review with a body when there is no commit list, and never a thread reply", () => {
+    assert.equal(read("no-commits", {}).out, "clean");
+    assert.equal(read("no-commits-reply", { reviews: [reply("h")] }).out, "none");
   });
 });

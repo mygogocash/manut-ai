@@ -3,8 +3,8 @@
 # owner, 4 Dec 2026: "for code reviewer please use coderabbit to do it so we can focus on building").
 # Usage: cr-state.sh <pr> [--ask]
 # Prints one line:
-#   none        CodeRabbit has not reviewed the head yet (with --ask, a draft is asked to with "@coderabbitai review",
-#               since CodeRabbit skips drafts by itself; asked at most once a head)
+#   none        CodeRabbit has not reviewed the newest commit that is not a merge (with --ask, it is asked to with
+#               "@coderabbitai review", at most once a head)
 #   pending     CodeRabbit says it is still reviewing
 #   clean       reviewed, and no thread of CodeRabbit's is left open
 #   open <n>    reviewed, and n of CodeRabbit's threads are open: hand them to a helper to fix or answer, then ask again
@@ -15,33 +15,58 @@ owner=${repo%%/*}; name=${repo#*/}
 data=$(gh api graphql -F owner="$owner" -F name="$name" -F pr="$pr" -f query='
 query($owner:String!,$name:String!,$pr:Int!){repository(owner:$owner,name:$name){pullRequest(number:$pr){
   headRefOid
-  reviews(last:50){nodes{author{login} commit{oid}}}
-  comments(last:30){nodes{author{login} body}}
-  first: comments(first:50){nodes{author{login} body}}
+  commits(last:100){nodes{commit{oid committedDate parents{totalCount}}}}
+  reviews(last:50){nodes{author{login} commit{oid} body}}
+  comments(last:30){nodes{author{login} body createdAt}}
+  first: comments(first:50){nodes{author{login} body createdAt}}
   reviewThreads(first:100){nodes{isResolved isOutdated comments(first:1){nodes{author{login}}}}}}}}')
 head=$(jq -r '.data.repository.pullRequest.headRefOid' <<< "$data")
 # CodeRabbit's account, by its exact login: an account whose name only contains "coderabbit" is not CodeRabbit, and its
 # words never count as a review (CodeRabbit on #568).
 bot=${CODERABBIT_LOGIN:-coderabbitai}
-# A review of any earlier head counts once its threads are settled: CodeRabbit reviews only what is new, and a push of
-# nothing but fixes may draw no new review at all.
-# CodeRabbit sometimes answers with only a summary comment ("No actionable comments") and no review object, or says it
-# "already reviewed the last commit"; either counts as a review, so such a pull request is not left waiting forever. Its
-# summary is among the pull request's first comments, which are read as well as the last 30, so it stays counted however
-# many comments come after it (CodeRabbit on #568). A comment in both lists is counted twice, which only matters as > 0.
-reviewed=$(jq --arg bot "$bot" '([.data.repository.pullRequest.reviews.nodes[] | select(.author.login == $bot)] | length) +
-  ([.data.repository.pullRequest.first.nodes[], .data.repository.pullRequest.comments.nodes[] | select(.author.login == $bot) |
-    select(.body | test("No actionable comments|Already reviewed the last commit"; "i"))] | length)' <<< "$data")
+# Reviewed means CodeRabbit has reviewed the newest commit that is not a merge, or one after it. The merges the queue
+# makes by taking alpha in bring only code reviewed in its own pull request, so a head that has gained only merges since
+# the review still counts as reviewed. A real commit after the review does not, and is asked about. CodeRabbit reviews
+# only when it opens a pull request and when asked, once `auto_incremental_review` is off, which saves its hourly review
+# allowance for real changes. It also pauses by itself after five reviewed commits ("Latest commit, not reviewed" on
+# #575, 6 Dec 2026), so a review of an earlier head no longer counts.
+# Its replies in a thread, its "Rate Limit Exceeded" answers among them, are reviews with an empty body on whatever was
+# the head then, so only a review with a body counts (#575 read clean on such a reply, 6 Dec 2026).
+# What it reviewed comes from three places: its reviews' commits; its summary comment's "Last reviewed commit: <sha>"
+# and "coveredCommitId"; and a "No actionable comments" or "already reviewed the last commit" comment written after that
+# commit, for the times it answers with a comment and no review object (CodeRabbit on #568). Its summary is among the
+# first comments, which are read as well as the last 30, so it is seen however many comments follow it. With no commit
+# list to read, any review counts, as it did before.
+reviewed=$(jq --arg bot "$bot" '
+  .data.repository.pullRequest as $p
+  | [($p.first.nodes // [])[], ($p.comments.nodes // [])[] | select(.author.login == $bot)] as $said
+  | [($p.commits.nodes // [])[] | .commit] as $cs
+  | ([$said[] | select(.body | test("No actionable comments|Already reviewed the last commit"; "i"))]) as $quiet
+  | [$p.reviews.nodes[] | select(.author.login == $bot and ((.body // "") | length) > 0)] as $reviews
+  | if ($cs | length) == 0 then ($reviews | length) + ($quiet | length)
+    else
+      ([$cs | to_entries[] | select(.value.parents.totalCount < 2) | .key] | last) as $real
+      | if $real == null then 1
+        else
+          ([$reviews[] | .commit.oid // empty]
+           + [$said[] | .body | scan("Last reviewed commit: `?([0-9a-f]{7,40})") | .[0]]
+           + [$said[] | .body | scan("\"coveredCommitId\":\"([0-9a-f]{7,40})\"") | .[0]]) as $oids
+          | ([$cs | to_entries[] | .value.oid as $o | select(any($oids[]; . as $r | $o | startswith($r))) | .key] | max // -1) as $seen
+          | if $seen >= $real then 1
+            elif any($quiet[]; (.createdAt // "") >= $cs[$real].committedDate) then 1
+            else 0 end
+        end
+    end' <<< "$data")
 processing=$(jq --arg bot "$bot" '[.data.repository.pullRequest.comments.nodes[] | select(.author.login == $bot) |
   select(.body | test("Currently processing new changes|review in progress"; "i"))] | length' <<< "$data")
 open=$(jq --arg bot "$bot" '[.data.repository.pullRequest.reviewThreads.nodes[] | select(.isResolved | not) | select(.isOutdated | not) |
   select(.comments.nodes[0].author.login == $bot)] | length' <<< "$data")
 on_head=$(jq --arg h "$head" --arg bot "$bot" '[.data.repository.pullRequest.reviews.nodes[] | select(.author.login == $bot) |
-  select(.commit.oid == $h)] | length' <<< "$data")
+  select(((.body // "") | length) > 0) | select(.commit.oid == $h)] | length' <<< "$data")
 if [ "$on_head" -eq 0 ] && [ "$processing" -gt 0 ]; then echo pending
 elif [ "$reviewed" -eq 0 ]; then
   if [ "${2:-}" = "--ask" ]; then
-    mark="/tmp/lead-cc/cr-asked-$pr-$head"
+    mark="${CR_ASKED_DIR:-/tmp/lead-cc}/cr-asked-$pr-$head"
     # CodeRabbit drops an ask past its hourly limit of chat messages ("Rate Limit Exceeded ... Send it again after <time>
     # UTC") and never comes back to it, so an ask it refused is sent again once that time has passed.
     again=$(jq -r --arg bot "$bot" '[.data.repository.pullRequest.comments.nodes[] | select(.author.login == $bot)] | last |

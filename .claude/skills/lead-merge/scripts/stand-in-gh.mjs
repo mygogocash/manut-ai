@@ -22,6 +22,8 @@
 //   api graphql ... -F pr=<N> ...              cr-state.sh's read of CodeRabbit on N: answers cr-<N>.json (setReview),
 //                                              else one review of the head and no thread (clean); fails when cr-<N>.fail
 //                                              exists (the merge queue, 299e)
+//   pr comment <N> --repo <repo> --body ...    cr-state.sh --ask's "@coderabbitai review"; fails when comment.fail
+//                                              exists
 //   auth token                                 fails, so the scripts keep the made-up GH_TOKEN the tests give
 //   run list [--branch B] [--commit S] [--event E] ...   answers the runs in runs.json (each with databaseId, attempt,
 //                                              event, status, conclusion, headBranch, headSha and optional jobs) that
@@ -57,11 +59,14 @@ case "$1 $2" in
     num=$(printf '%s\n' "$@" | sed -n 's/^pr=//p')
     [ -f "$d/cr-$num.fail" ] && { echo "gh: Something went wrong (HTTP 502)" >&2; exit 1; }
     f="$d/cr-$num.json"
-    [ -f "$f" ] || { f="$d/cr-clean.json"; printf '%s' '{"data":{"repository":{"pullRequest":{"headRefOid":"h","reviews":{"nodes":[{"author":{"login":"coderabbitai"},"commit":{"oid":"h"}}]},"comments":{"nodes":[]},"first":{"nodes":[]},"reviewThreads":{"nodes":[]}}}}}' > "$f"; }
+    [ -f "$f" ] || { f="$d/cr-clean.json"; printf '%s' '{"data":{"repository":{"pullRequest":{"headRefOid":"h","reviews":{"nodes":[{"author":{"login":"coderabbitai"},"commit":{"oid":"h"},"body":"## Actionable comments"}]},"comments":{"nodes":[]},"first":{"nodes":[]},"reviewThreads":{"nodes":[]}}}}}' > "$f"; }
     answer "$f" ;;
   "api user")
     [ -f "$d/user.fail" ] && { echo "gh: Bad credentials (HTTP 401)" >&2; exit 1; }
     answer "$d/user.json" ;;
+  "pr comment")
+    [ -f "$d/comment.fail" ] && { echo "gh: Not Found (HTTP 404)" >&2; exit 1; }
+    exit 0 ;;
   "pr ready")
     [ -f "$d/lead" ] && git -C "$(cat "$d/lead")" rev-parse HEAD > "$d/lead-at-ready"
     [ -f "$d/on-ready" ] && bash "$d/on-ready"
@@ -139,13 +144,18 @@ export const setPull = (dir, number, pr, read) =>
   writeFileSync(join(dir, read ? `pr-${number}-${read}.json` : `pr-${number}.json`), JSON.stringify(pr));
 
 /** What cr-state.sh reads of CodeRabbit on pull request `number`: reviewed with `open` threads of its still open, or,
- *  with `pending`, still reviewing a head it has not reviewed. */
-export const setReview = (dir, number, { open = 0, pending = false } = {}) => {
+ *  with `pending`, still reviewing a head it has not reviewed. `commits` (oldest first, each { oid, merge, at }), `reviews`
+ *  (each { oid, body }, a thread reply having an empty body) and `comments` (each { body, at }) describe the head's history
+ *  for the rule that a review must cover the newest commit that is not a merge; without them the head "h" is reviewed. */
+export const setReview = (dir, number, { open = 0, pending = false, commits, reviews, comments } = {}) => {
   const bot = { login: "coderabbitai" };
+  const said = (comments ?? []).map((c) => ({ author: bot, body: c.body, createdAt: c.at ?? "2026-12-06T00:00:00Z" }));
   const pr = {
-    headRefOid: "h",
-    reviews: { nodes: pending ? [] : [{ author: bot, commit: { oid: "h" } }] },
-    comments: { nodes: pending ? [{ author: bot, body: "Currently processing new changes in this PR." }] : [] },
+    headRefOid: commits ? commits[commits.length - 1].oid : "h",
+    commits: { nodes: (commits ?? []).map((c) => ({ commit: { oid: c.oid, committedDate: c.at ?? "2026-12-06T00:00:00Z", parents: { totalCount: c.merge ? 2 : 1 } } })) },
+    reviews: { nodes: reviews ? reviews.map((r) => ({ author: bot, commit: { oid: r.oid }, body: r.body ?? "" }))
+      : pending ? [] : [{ author: bot, commit: { oid: "h" }, body: "## Actionable comments" }] },
+    comments: { nodes: [...said, ...(pending ? [{ author: bot, body: "Currently processing new changes in this PR.", createdAt: "2026-12-06T00:00:00Z" }] : [])] },
     first: { nodes: [] },
     reviewThreads: { nodes: Array.from({ length: open }, () => ({ isResolved: false, isOutdated: false, comments: { nodes: [{ author: bot }] } })) },
   };

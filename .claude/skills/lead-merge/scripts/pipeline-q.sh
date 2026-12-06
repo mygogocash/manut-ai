@@ -323,11 +323,13 @@ merged_as() {
 # entries back without asking it, and CodeRabbit posts new findings on the heads the queue makes by taking alpha in, so
 # an entry can reach the front with findings open (item 299e). Findings open: it goes back to cr-wait.txt, where
 # cr-sweep.sh hands it on when they are settled. Anything else (still reviewing, not reviewed, GitHub not readable): it
-# stays queued, and nothing merges this pass.
+# stays queued, and nothing merges this pass. A real commit CodeRabbit has not reviewed reads "none", and --ask asks it
+# once a head with "@coderabbitai review": with its automatic review of each push turned off, to save its hourly
+# allowance, nothing else would, and the entry would wait at the front for ever.
 to_cr_wait() { drop "$1"; printf '%s\n' "$1" >> "$cr_wait"; }
 cr_clear() {
   local st
-  st=$(bash "$here/cr-state.sh" "$ready_pr" 2>/dev/null) || st=""
+  st=$(bash "$here/cr-state.sh" "$ready_pr" --ask 2>/dev/null) || st=""
   case "$st" in
     clean) return 0 ;;
     "open "*)
