@@ -26,7 +26,7 @@ test("the Manut face is clear of the name pill, and the free-text ask's action i
 test("a question's Send answer spans its card", async ({ page }) => {
   await page.goto("/app/?demo=machines&shell=1#mac");
   await page.getByRole("button", { name: /Practice Mac(?! mini)/ }).first().click();
-  await page.getByRole("button", { name: /October launch plan/ }).click();
+  await page.getByRole("button", { name: /December client update/ }).click();
   const send = page.getByRole("button", { name: "Send answer", exact: true });
   const card = page.locator("[data-ask=day]");
   await expect(send).toBeVisible();
