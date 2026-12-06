@@ -37,6 +37,9 @@ export interface HostSettings {
   /** The person's workspaces and the one the controls (Scheduled, Customize, Budget) work on now, where the host can switch between
    *  them (item 344a). Drawn only when there are two or more; choosing one changes the workspace and nothing else, and sends nothing. */
   workspaces?: { current: string; options: readonly { id: string; name: string }[]; choose: (id: string) => void };
+  /** Data controls (item 344b): a row that opens the host's page for export, deleting a chat and deleting the account, with its
+   *  own label, given only where the person owns the workspace being worked on. Opening it sends nothing. */
+  data?: { label: string; open: () => void };
   prefs?: SettingsPrefs;
   /** The language the app is shown in, as the app names it. Read-only: no language is switchable yet. */
   language?: string;

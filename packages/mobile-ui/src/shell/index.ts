@@ -18,7 +18,7 @@ export { ChatTitle } from "../chat/ChatTitle";
 export { Composer, MESSAGE_MAX } from "../chat/Composer";
 export { MoreAction, MoreHub, MorePill, usePrefs, type Hue, type MoreTile } from "../more";
 export { moreWordsOf, type MoreWords } from "../strings/frame";
-export { CustomizeIcon, MacIcon, ScheduledIcon, SearchIcon, WorkspaceIcon } from "../frame/icons";
+export { CustomizeIcon, LockIcon, MacIcon, ScheduledIcon, SearchIcon, WorkspaceIcon } from "../frame/icons";
 // Live More and Settings controls (item 344a).
 export * from "../controls";
 // The composer's + and its sheet (item 343): a text file or pasted text sent with a message to the workspace's chat with Manut.

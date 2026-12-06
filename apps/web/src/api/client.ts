@@ -129,6 +129,25 @@ const WEB_SHOP_ROUTES: ReadonlySet<string> = new Set<WebShopRoute>([
   "POST /v1/web/memory/removal/decision",
   "POST /v1/web/memory/forget",
   "GET /v1/web/budget",
+  "GET /v1/web/vault/sign-ins",
+  "POST /v1/web/vault/sign-ins",
+  "POST /v1/web/vault/sign-ins/password",
+  "POST /v1/web/vault/sign-ins/members",
+  "POST /v1/web/vault/sign-ins/rename",
+  "POST /v1/web/vault/sign-ins/change",
+  "POST /v1/web/vault/sign-ins/remove",
+  "GET /v1/web/vault/outposts",
+  "POST /v1/web/vault/outposts/rename",
+  "POST /v1/web/vault/outposts/remove",
+  "GET /v1/web/google",
+  "POST /v1/web/google/connect",
+  "POST /v1/web/google/disconnect",
+  "POST /v1/web/google/books",
+  "GET /v1/web/tenant/export",
+  "GET /v1/web/chat/threads",
+  "POST /v1/web/chat/threads/removal",
+  "POST /v1/web/chat/threads/removal/decision",
+  "POST /v1/web/chat/threads/remove",
 ]);
 
 /// The real client. Admin routes carry `Authorization: Bearer <operator key>` and send cookies, so a
@@ -610,10 +629,14 @@ export function createHttpApi(options: HttpApiOptions): PilotApi {
       const [method, path] = call.route.split(" ") as ["GET" | "POST", string];
       return answerOf(
         method === "GET"
-          ? send({ method, path, query: { shop: call.shop }, web: true })
+          ? // The export holds customers' words, so the browser is told not to keep a copy of it either (item 344b).
+            send({ method, path, query: { shop: call.shop }, web: true, ...(call.route === "GET /v1/web/tenant/export" ? { noStore: true } : {}) })
           : send({ method, path, body: { ...call.fields, shop: call.shop }, web: true }),
       );
     },
+    // Exactly `{ owned }`, each entry exactly `{ shop, name }`: the API refuses anything more, and nothing else is copied in.
+    webAccountDeletion: (owned) =>
+      answerOf(send({ method: "POST", path: "/v1/web/account/deletion", body: { owned: owned.map(({ shop, name }) => ({ shop, name })) }, web: true })),
 
     getOwnerLine: () => request<OwnerLineStatus>({ method: "GET", path: "/v1/admin/pilot/owner-line", admin: true }),
     setOwnerLineAccount: (input: NewOwnerLineAccount) =>
