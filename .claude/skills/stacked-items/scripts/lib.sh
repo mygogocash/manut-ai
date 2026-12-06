@@ -42,6 +42,8 @@ launch_detached() {
 
 # Escapes a value for the replacement side of a sed `s|..|..|` (the delimiter, & and the backslash).
 sed_esc() { printf '%s' "$1" | sed 's/[&|\\]/\\&/g'; }
+# A value as one single-quoted shell word, for a command a brief shows (sed_esc protects sed, not the shell).
+shq() { printf "'%s'" "$(printf '%s' "$1" | sed "s/'/'\\\\''/g")"; }
 
 # Makes each folder this user's own, mode 700, or stops the script: `mkdir -p -m 700` sets the mode only on folders it
 # creates, and /tmp is shared, so a folder another account made first (with a symlink in it pointing at one of this

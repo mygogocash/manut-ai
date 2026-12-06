@@ -74,7 +74,7 @@ brief=$LEAD_STATE/briefs/$item-$name.md
   cat "$part"; echo
   awk -v f="$stack" '$0 == "@STACK@" { while ((getline l < f) > 0) print l; next } { print }' "$template" |
     sed -e "s|@WT@|$(sed_esc "$wt")|g; s|@BRANCH@|$(sed_esc "$branch")|g; s|@ITEM@|$(sed_esc "$item")|g" \
-        -e "s|@NAME@|$(sed_esc "$name")|g; s|@TITLE@|$(sed_esc "$title")|g; s|@STATE@|$(sed_esc "$LEAD_STATE")|g"
+        -e "s|@NAME@|$(sed_esc "$name")|g; s|@TITLE@|$(sed_esc "$(shq "$title")")|g; s|@STATE@|$(sed_esc "$LEAD_STATE")|g"
 } > "$brief"
 rm -f "$stack"; chmod 600 "$brief"
 launch_detached "$LEAD_STATE/launch.log" bash "$CLAUDE_RUN" "$wt" "$brief" "item$item" "$acct" "$model"

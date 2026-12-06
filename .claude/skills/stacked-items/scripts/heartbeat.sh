@@ -33,7 +33,8 @@ done
 bash "$here/pending-stacks.sh"
 echo "== held (mine)"; held | cut -c1-220
 echo "== my PRs"
-while read -r p; do
+# `|| [ -n "$p" ]` keeps a last line with no newline, as done-check.sh does.
+while read -r p || [ -n "$p" ]; do
   p=${p#\#}; [ -n "$p" ] || continue
   s=$(gh pr view "$p" --repo "$REPO" --json state,title --jq '"\(.state) \(.title)"' 2>/dev/null)
   echo "#$p $s" | cut -c1-110

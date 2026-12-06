@@ -81,6 +81,29 @@ describe("pending-stacks.sh, record edges", () => {
     assert.deepEqual(w.lines("pending-stacks.txt"), []);
   });
 
+  it("refuses a cr-wait.txt that is a link, writing through nothing", () => {
+    const w = world("pending-link");
+    w.setState(501, "MERGED");
+    w.put("pending-stacks.txt", "501|/wt/a:520:336:a\n");
+    const target = join(w.home, "elsewhere.txt"); writeFileSync(target, "");
+    symlinkSync(target, join(w.state, "cr-wait.txt"));
+    const r = run(script("pending-stacks.sh"), [], w.env);
+    assert.notEqual(r.status, 0);
+    assert.match(r.out, /is a link: nothing changed/);
+    assert.equal(readFileSync(target, "utf8"), "");
+    assert.deepEqual(w.lines("pending-stacks.txt"), ["501|/wt/a:520:336:a"]);
+  });
+
+  it("refuses a state folder that is a link", () => {
+    const w = world("pending-dirlink");
+    const real = join(w.home, "real-state"); mkdirSync(real, { mode: 0o700 });
+    writeFileSync(join(real, "pending-stacks.txt"), "501|/wt/a:520:336:a\n");
+    const linked = join(w.home, "linked-state"); symlinkSync(real, linked);
+    const r = run(script("pending-stacks.sh"), [], { ...w.env, LEAD_STATE: linked });
+    assert.notEqual(r.status, 0);
+    assert.equal(existsSync(join(real, "cr-wait.txt")), false);
+  });
+
   it("keeps the line, and does not say queued, when the append fails", () => {
     const w = world("pending-append");
     w.setState(501, "MERGED");
@@ -186,6 +209,15 @@ describe("heartbeat.sh", () => {
     assert.match(r.out, /== queue head\n503:12:queued first/);
   });
 
+  it("prints a last pull request line that has no newline", () => {
+    const w = world("heartbeat-nonl");
+    w.put("mine.txt", "501"); w.setState(501, "OPEN", "Mobile Home");
+    sh(join(w.bin, "sleep"), "exit 0");
+    const r = run(script("heartbeat.sh"), ["1"], w.env);
+    assert.equal(r.status, 0, r.out);
+    assert.match(r.out, /#501 OPEN Mobile Home/);
+  });
+
   it("matches the pull request field only, not an item id that equals another's number", () => {
     const w = world("heartbeat-field");
     w.put("mine.txt", "501\n"); w.setState(501, "OPEN");
@@ -276,7 +308,7 @@ echo "${w.home}/wt-$1-$2"`);
     assert.match(brief, /^# Item 7: a thing/);
     assert.match(brief, /Your worktree is `[^`]*wt-7-thing`, branch `feat\/thing`/);
     assert.match(brief, /stacked on: feat\/ok/);
-    assert.match(brief, /"\[7\] A thing & more"/);
+    assert.match(brief, /open-pr\.sh feat\/thing <issue number> '\[7\] A thing & more' <body file>/);
     assert.doesNotMatch(brief, /The merges|@[A-Z]+@/);
     const args = await started(w);
     assert.deepEqual(args.slice(0, 5), [w.wt, join(w.state, "briefs", "7-thing.md"), "item7", "/home/x/.claude-acct", "opus"]);
@@ -294,6 +326,18 @@ echo "${w.home}/wt-$1-$2"`);
     assert.match(brief, /## The merges/);
     assert.match(brief, /Merging `origin\/feat\/b` conflicted in these files:\n- `f.txt`/);
     assert.doesNotMatch(brief, /Merging `origin\/feat\/a`/);
+    await started(w);
+  });
+
+  it("renders a title with quotes as one shell argument", async () => {
+    const w = repo("launch-quotes");
+    const title = `[7] Add "Ask first" and it's done`;
+    const r = w.launch("--title", title);
+    assert.equal(r.status, 0, r.out);
+    const cmd = w.brief().match(/`\.claude\/skills\/lead-merge\/scripts\/open-pr\.sh ([^`]*)`/)[1]
+      .replace("<issue number>", "1").replace("<body file>", "body.md");
+    const argv = spawnSync("bash", ["-c", `printf '%s\\n' ${cmd}`], { encoding: "utf8" }).stdout.split("\n").filter(Boolean);
+    assert.deepEqual(argv, ["feat/thing", "1", title, "body.md"]);
     await started(w);
   });
 

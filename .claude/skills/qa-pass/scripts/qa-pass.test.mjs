@@ -37,7 +37,7 @@ describe("launch-qa.sh", () => {
     assert.match(brief, /branch `fix\/qa-ios`/);
     assert.match(brief, /- #509 Mobile Home\n- #513 More & the drawer\n/);
     assert.match(brief, new RegExp(`${w.state}/qa/ios\\.md`));
-    assert.match(brief, /"QA pass over alpha: ios fixes"/);
+    assert.match(brief, /open-pr\.sh fix\/qa-ios - 'QA pass over alpha: ios fixes' <body file>/);
     assert.doesNotMatch(brief, /@[A-Z_]+@/);
     for (let i = 0; i < 50 && !existsSync(join(w.home, "claude-run.args")); i++) await sleepMs(100);
     const args = readFileSync(join(w.home, "claude-run.args"), "utf8").split("\n");
@@ -45,10 +45,20 @@ describe("launch-qa.sh", () => {
     assert.match(readFileSync(join(w.bin, "gh.calls"), "utf8"), /pulls\?base=alpha&state=open/);
   });
 
-  it("says so in the brief when no pull request is open or the list cannot be read", () => {
+  it("says so in the brief when no pull request is open", () => {
     const w = world("none", "[]");
     assert.equal(w.launch("desktop", "/a/b").status, 0);
-    assert.match(readFileSync(join(w.state, "briefs", "qa-desktop.md"), "utf8"), /the list could not be read, or none are open/);
+    assert.match(readFileSync(join(w.state, "briefs", "qa-desktop.md"), "utf8"), /- \(none are open\)/);
+  });
+
+  it("warns instead of passing on a partial list when the read fails part way", () => {
+    const w = world("partial");
+    // A gh that prints the first page and then fails, as --paginate does when a later page errors.
+    sh(join(w.bin, "gh"), `echo "- #509 Mobile Home"; exit 1`);
+    assert.equal(w.launch("desktop", "/a/b").status, 0);
+    const brief = readFileSync(join(w.state, "briefs", "qa-desktop.md"), "utf8");
+    assert.match(brief, /the list could not be read/);
+    assert.doesNotMatch(brief, /#509 Mobile Home/);
   });
 
   it("refuses an unknown area or no account, starting nothing", () => {

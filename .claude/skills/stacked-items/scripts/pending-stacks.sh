@@ -6,9 +6,16 @@
 # build and test commits that are not on alpha yet.
 here=$(cd "$(dirname "$0")" && pwd)
 . "$here/lib.sh"
-f=$LEAD_STATE/pending-stacks.txt; [ -s "$f" ] || exit 0
-wait_file=$LEAD_STATE/cr-wait.txt
-keep=$(mktemp); merged=" "
+# The state folder must be this user's own, mode 700, and neither file a link: another account that made /tmp/lead-cc
+# first, or a link in it, could otherwise turn the append below into a write to any file this user can write.
+safe_dirs "$LEAD_STATE"
+f=$LEAD_STATE/pending-stacks.txt; wait_file=$LEAD_STATE/cr-wait.txt
+for x in "$f" "$wait_file"; do [ ! -L "$x" ] || { echo "pending-stacks: $x is a link: nothing changed" >&2; exit 1; }; done
+[ -s "$f" ] || exit 0
+keep=$(mktemp "$LEAD_STATE/.pending.XXXXXX") || exit 1; merged=" "
+# A record that cannot be kept stops the run before the file is replaced, so an OPEN base never loses its line; a line
+# already queued may stay in the old file, and the next run's duplicate check passes over it.
+retain() { printf '%s|%s\n' "$1" "$2" >> "$keep" || { rm -f "$keep"; echo "pending-stacks: could not keep a line: nothing changed" >&2; exit 1; }; }
 # `|| [ -n "$line" ]` keeps a last record with no newline: read fails on it but has still filled the variables.
 while IFS='|' read -r bases line || [ -n "$line" ]; do
   [ -n "$line" ] || continue
@@ -22,9 +29,9 @@ while IFS='|' read -r bases line || [ -n "$line" ]; do
   if [ $ok = 1 ]; then
     # A failed append keeps the line waiting, and "queued" is said only once it is in the file.
     if grep -qxF -- "$line" "$wait_file" 2>/dev/null || printf '%s\n' "$line" >> "$wait_file"; then echo "queued: $line"
-    else printf '%s|%s\n' "$bases" "$line" >> "$keep"; echo "could not queue: $line" >&2; fi
+    else retain "$bases" "$line"; echo "could not queue: $line" >&2; fi
   else
-    printf '%s|%s\n' "$bases" "$line" >> "$keep"
+    retain "$bases" "$line"
   fi
 done < "$f"
 mv "$keep" "$f"; chmod 600 "$f"

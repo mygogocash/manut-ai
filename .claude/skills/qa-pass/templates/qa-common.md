@@ -21,7 +21,7 @@ pull request and do not fix it here.
    an open pull request owns it.
 4. Fix only the clear bugs alpha has that no open pull request owns, each with a test, in small commits on your branch;
    leave design questions and anything large as report lines. Then `pnpm typecheck`, `pnpm lint`, the tests you touched;
-   `git fetch origin && git merge --no-edit origin/alpha`; push; `.claude/skills/lead-merge/scripts/open-pr.sh @BRANCH@ - "@TITLE@" <body file>`
+   `git fetch origin && git merge --no-edit origin/alpha`; push; `.claude/skills/lead-merge/scripts/open-pr.sh @BRANCH@ - @TITLE@ <body file>`
    (the body lists each fix and points at the report); start a full CI run, wait with `ci-wait.sh @BRANCH@`, fix any
    red, comment `@coderabbitai review`. Do not merge. If you fixed nothing, open no pull request.
 

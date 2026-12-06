@@ -26,20 +26,27 @@ safe_dirs() {
   done
 }
 esc() { printf '%s' "$1" | sed 's/[&|\\]/\\&/g'; }
+# A value as one single-quoted shell word, for a command the brief shows (a title with quotes stays one argument).
+shq() { printf "'%s'" "$(printf '%s' "$1" | sed "s/'/'\\\\''/g")"; }
 branch=fix/qa-$area; title="QA pass over alpha: $area fixes"
 wt=$(bash "$START_ITEM" "qa$area" "qa-$area" "$branch") || { echo "qa-$area: no worktree"; exit 1; }
 wt=$(printf '%s\n' "$wt" | tail -1)
 safe_dirs "$LEAD_STATE" "$LEAD_STATE/briefs" "$LEAD_STATE/qa" "$LEAD_STATE/shots/$area"
 # The open pull requests come through the REST API: every session shares the owner's hourly GraphQL limit.
 prs=$LEAD_STATE/briefs/.prs-$area.$$
-gh api "repos/$REPO/pulls?base=alpha&state=open&per_page=100" --paginate --jq '.[] | "- #\(.number) \(.title // "")"' > "$prs" 2>/dev/null
-[ -s "$prs" ] || echo "- (the list could not be read, or none are open: check \`gh api repos/$REPO/pulls?base=alpha\` yourself)" > "$prs"
+# A read that fails part way can leave the first pages written: a list missing a pull request would send the helper into
+# work someone else owns, so any failure replaces the list with the warning, whatever was written.
+if gh api "repos/$REPO/pulls?base=alpha&state=open&per_page=100" --paginate --jq '.[] | "- #\(.number) \(.title // "")"' > "$prs" 2>/dev/null; then
+  [ -s "$prs" ] || echo "- (none are open)" > "$prs"
+else
+  echo "- (the list could not be read: check \`gh api repos/$REPO/pulls?base=alpha\` yourself before you start)" > "$prs"
+fi
 brief=$LEAD_STATE/briefs/qa-$area.md
 {
   cat "$part"
   awk -v f="$prs" '$0 == "@OPEN_PRS@" { while ((getline l < f) > 0) print l; next } { print }' "$common" |
     sed -e "s|@WT@|$(esc "$wt")|g; s|@BRANCH@|$(esc "$branch")|g; s|@AREA@|$(esc "$area")|g" \
-        -e "s|@TITLE@|$(esc "$title")|g; s|@STATE@|$(esc "$LEAD_STATE")|g"
+        -e "s|@TITLE@|$(esc "$(shq "$title")")|g; s|@STATE@|$(esc "$LEAD_STATE")|g"
 } > "$brief" || { echo "launch-qa: could not write the brief $brief: nothing started" >&2; rm -f "$prs"; exit 1; }
 rm -f "$prs"; chmod 600 "$brief" || exit 1
 perl -MPOSIX=setsid -e 'fork and exit; setsid; open STDIN,"<","/dev/null"; open STDOUT,">>",shift; open STDERR,">>&STDOUT"; exec @ARGV' \

@@ -101,6 +101,12 @@ describe("render-brief.sh", () => {
     assert.match(r.out, /`\/state\/codex\/words-346a\.md`/);
     assert.match(r.out, /@coderabbitai review/);
   });
+  it("lets a STATE given win over $LEAD_STATE", () => {
+    const r = render(join(templates, "words-apply.md"), "PR=512", "ITEM=346a", "WT=/w", "BRANCH=feat/v", "BASE=origin/alpha", "STATE=/custom-state");
+    assert.equal(r.status, 0, r.err);
+    assert.match(r.out, /`\/custom-state\/codex\/words-346a\.md`/);
+    assert.doesNotMatch(r.out, /`\/state\/codex/);
+  });
   it("refuses words left unfilled", () => {
     const r = render(join(templates, "audit-plan.md"));
     assert.equal(r.status, 1);
