@@ -364,7 +364,7 @@ export const en: AppStrings = {
     empty: "Say hello to Manut. Anything public, costly or final still asks you first, here in this chat.",
     noOwned: "Chatting with Manut belongs to a workspace's owner. What waits for you is here.",
     why: {
-      offline: "You're offline, so nothing was sent. Try again once you're back online.",
+      offline: "Manut AI could not confirm this was sent, as the connection failed. Check your chat before you try again.",
       signed_out: "You're signed out. Sign in again to chat with Manut.",
       session_ended: "Manut AI could not open this workspace just now. Try again in a moment.",
       owner_only: "Only the workspace's owner chats with Manut.",
