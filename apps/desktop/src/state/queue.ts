@@ -71,11 +71,12 @@ export function consumeSteers(c: Chat, ids: string[]): Chat {
   return { ...c, steerAck: { id: read[read.length - 1].id, from: c.turn?.streaming.length ?? 0 } };
 }
 
-/** The person's last row that went out (not held, not failed, not a steer left waiting for Send / Delete). */
+/** The person's last row that went out (not held, not failed, not a steer left waiting for Send / Delete, not one still being
+ *  prepared for the agent). */
 export function lastSent(c: Chat): MessageItem | undefined {
   for (let k = c.items.length - 1; k >= 0; k--) {
     const i = c.items[k];
-    if (i.kind === "user" && !i.held && !i.error && !i.steerUnknown) return i;
+    if (i.kind === "user" && !i.held && !i.error && !i.steerUnknown && !i.preparing) return i;
   }
   return undefined;
 }

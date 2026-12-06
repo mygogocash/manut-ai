@@ -132,7 +132,11 @@ export type Action =
        *  brief a lane starts with), not typed by them: the row is drawn as any other and its chat can walk it, but the prompt
        *  log never learns it, because the card's scope and approval would not follow its words into another chat's box. */
       posted?: boolean;
+      /** Shown before it is handed to the agent: no turn that starts meanwhile has read it (see `local.handoff`). */
+      preparing?: boolean;
     }
+  /** Row `id` is being handed to the agent now: it can be the row a turn starts with. */
+  | { type: "local.handoff"; bot: string; id: string }
   | { type: "reply.set"; bot: string; chip: ReplyChip | null }
   | QueueAction
   | { type: "send.failed"; bot: string; id: string; error: string }
@@ -789,6 +793,7 @@ export function reduce(state: AppState, a: Action): AppState {
             ...(a.sent !== undefined && a.sent !== a.text ? { sent: a.sent } : {}),
             ...(a.skills?.length ? { skills: a.skills } : {}),
             ...(a.posted ? { posted: true } : {}),
+            ...(a.preparing ? { preparing: true } : {}),
             ...(a.held ? { held: true } : {}),
             ...(a.held && a.steer ? { autoSteer: true } : {}),
           },
@@ -796,6 +801,10 @@ export function reduce(state: AppState, a: Action): AppState {
         const queued = a.held ? { ...next, queue: [...(c.queue ?? []), a.id] } : next;
         return a.held && a.steer ? liveBeside(queued, a.id, 1) : queued;
       });
+    case "local.handoff":
+      return state.chats[a.bot]
+        ? touchChat(state, a.bot, (c) => withItems(c, c.items.map((i) => (i.kind === "user" && i.id === a.id && i.preparing ? (({ preparing: _p, ...m }) => m)(i) : i))))
+        : state;
     case "reply.set":
       return { ...state, replyTo: { ...state.replyTo, [a.bot]: a.chip } };
     case "send.ok":

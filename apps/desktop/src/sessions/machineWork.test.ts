@@ -236,6 +236,23 @@ it("hands nothing to the agent when the session went to its terminal view while 
   expect(s.chatInput).not.toHaveBeenCalled();
 });
 
+it("does not let a turn mark a file still being prepared as read, and lets it once handed over (item 343b, CodeRabbit PR 537)", async () => {
+  const s = await setup();
+  const opened = await s.open();
+  if (!opened.ok) throw new Error("not queued");
+  await vi.waitFor(() => expect(s.chatStart).toHaveBeenCalledTimes(1));
+  const id = opened.id, bot = `agent:${id}`;
+  const rows = () => s.store.getState().chats[bot].items.filter((i) => i.kind === "user") as { id: string; readAt?: number; preparing?: boolean }[];
+  // File A is already with the agent; file B still waits on its rewind snapshot, and is the newest row.
+  s.store.dispatch({ type: "local.user", bot, id: "a", text: "A", now: 1_000, posted: true });
+  s.store.dispatch({ type: "local.user", bot, id: "b", text: "B", now: 2_000, posted: true, preparing: true });
+  s.sinks.get(id)!({ event: "turn.start" });
+  expect(rows().find((r) => r.id === "a")?.readAt).toEqual(expect.any(Number));
+  expect(rows().find((r) => r.id === "b")?.readAt).toBeUndefined();
+  s.store.dispatch({ type: "local.handoff", bot, id: "b" });
+  expect(rows().find((r) => r.id === "b")?.preparing).toBeUndefined();
+});
+
 it("holds back a file when a turn began during the rewind snapshot, and forgets its book entry (item 343b, CodeRabbit PR 537)", async () => {
   const stored: string[] = [];
   const s = await setup();
