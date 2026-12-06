@@ -9,6 +9,7 @@ import { askId, outcomeSettles, type Outcome } from "./asks";
 import {
   finalCompanionRefusal,
   openCompanion,
+  readCanSend,
   readOlder,
   sendToCompanion,
   type CompanionMessage,
@@ -69,6 +70,8 @@ type Item =
 /// The most characters the companion's API takes in one message. The composer stops the box here, so a longer message is never
 /// cleared from it into a receipt that cannot be sent again.
 export const COMPANION_MESSAGE_MAX = 8000;
+/// How often an open conversation reads the chat switch again.
+const CAN_SEND_REFRESH_MS = 30_000;
 
 /// A message on its way, or one that did not go.
 type Pending = { key: number; text: string; file: Attachment | null; state: "sending" | "failed"; why: CompanionRefusal | null };
@@ -154,12 +157,16 @@ function Thread({ s, api, shops, needs, answered, busy, live, onAnswer, onPassed
   /// What Manut last answered, said aloud once. Earlier pages read as the person scrolls up are never announced as new.
   const [announce, setAnnounce] = useState("");
 
+  /// What the latest separate read of the chat switch said, or null before one (the opening read's value then stands).
+  const [switchNow, setSwitch] = useState<boolean | null>(null);
+
   // Opening the tab reads the conversation once; a workspace changing reads it again.
   useEffect(() => {
     if (!shopId) return;
     let gone = false;
     setPager(null);
     setProblem(null);
+    setSwitch(null);
     void openCompanion(api, shopId).then((read) => {
       if (gone) return;
       if (read.ok) setPager(read.value);
@@ -170,7 +177,26 @@ function Thread({ s, api, shops, needs, answered, busy, live, onAnswer, onPassed
     };
   }, [api, shopId, attempt]);
 
-  const canSend = pager === null ? null : pager.canSend;
+  // The chat switch is read again on its own, apart from the messages: the operator may turn it off (or back on) while the
+  // conversation is open, and Voice, Call and dictation follow it. The opening read's value stands until a later read says
+  // otherwise, and a failed read keeps what was known.
+  const opened = pager !== null;
+  useEffect(() => {
+    if (!shopId || !opened || !visible) return;
+    let gone = false;
+    const refresh = () => {
+      void readCanSend(api, shopId).then((can) => {
+        if (!gone && can !== null) setSwitch(can);
+      });
+    };
+    const timer = setInterval(refresh, CAN_SEND_REFRESH_MS);
+    return () => {
+      gone = true;
+      clearInterval(timer);
+    };
+  }, [api, shopId, opened, visible]);
+
+  const canSend = pager === null ? null : (switchNow ?? pager.canSend);
   useEffect(() => {
     if (shopId) onCanSend?.(shopId, canSend);
   }, [onCanSend, shopId, canSend]);
@@ -246,6 +272,9 @@ function Thread({ s, api, shops, needs, answered, busy, live, onAnswer, onPassed
     void sendToCompanion(api, shopId, text, was, withFile ?? undefined).then((read) => {
       if (!read.ok) {
         setPending((list) => list.map((one) => (one.key === key ? { ...one, state: "failed", why: read.why } : one)));
+        // The server has just said the switch is off, so Voice, Call and dictation stop being offered now; the periodic read
+        // brings them back when it is turned on again.
+        if (read.why === "switched_off") setSwitch(false);
         return;
       }
       setPending((list) => list.filter((one) => one.key !== key));
@@ -288,6 +317,13 @@ function Thread({ s, api, shops, needs, answered, busy, live, onAnswer, onPassed
   // decision (a card with buttons here, not yet answered) stops it listening and reading at once, and what it says goes through
   // `send`, the one road, with its receipts. A request only someone else may decide (a helper's, waiting for the owner) has no
   // buttons for this person, so it is not theirs to be told "there is something to approve" about.
+  // Whether Call may run, kept in a ref as well so the send boundary reads the latest value: voice mode stops in a passive
+  // effect, so a final result can arrive after readiness was lost and before that stop.
+  const ready = !!shop && !!pager && !!canSend && live && readInFull(needs);
+  const readyNow = useRef(ready);
+  readyNow.current = ready;
+  const callOnNow = useRef(call?.on ?? false);
+  callOnNow.current = call?.on ?? false;
   const asking = items.some((item) => "ask" in item && !item.settled && !outcomeSettles(answered.get(askId(item.ask.approval))?.outcome) && mayAnswer(item.ask));
   const voice = useCall(
     call,
@@ -301,13 +337,13 @@ function Thread({ s, api, shops, needs, answered, busy, live, onAnswer, onPassed
       // Policy: what is heard after Chat hides is dropped. Hiding turns Call off in the same render but voice mode stops only in a
       // passive effect, so a final result can arrive between the two; it must not post a message from a view nobody is looking at.
       send: (text) => {
-        if (visibleNow.current) send(text);
+        if (visibleNow.current && callOnNow.current && readyNow.current) send(text);
       },
       max: COMPANION_MESSAGE_MAX,
     },
     // Only after a complete read of the approvals: until it answers, or while a workspace's listing failed, an ask that already
     // waits would not show, and Call would send it what was heard as an ordinary message.
-    !!shop && !!pager && pager.canSend && live && readInFull(needs),
+    ready,
   );
 
   const when = (ms: number) => whenText(s, new Date(ms).toISOString(), now);
@@ -406,7 +442,7 @@ function Thread({ s, api, shops, needs, answered, busy, live, onAnswer, onPassed
           {file && <AttachedChip words={w.attach} file={file} onRemove={() => setFile(null)} />}
           <div className="pf-box">
             <div className="pf-send">
-              <Composer label={w.messageLabel} sendLabel={w.send} max={COMPANION_MESSAGE_MAX} locked={sending || !live} attach={plus} send={(text) => send(text)} mic={{ asking, off: voice.on || (call?.on ?? false), unsure: !readInFull(needs) || pager?.canSend === false }} />
+              <Composer label={w.messageLabel} sendLabel={w.send} max={COMPANION_MESSAGE_MAX} locked={sending || !live} attach={plus} send={(text) => send(text)} mic={{ asking, off: voice.on || (call?.on ?? false), unsure: !readInFull(needs) || canSend === false }} />
             </div>
           </div>
         </footer>

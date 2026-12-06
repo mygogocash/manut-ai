@@ -220,6 +220,13 @@ export async function openCompanion(api: CompanionApi, shop: string, want = COMP
   return queue.length === 0 ? { ok: true, value: empty } : readOlder(api, shop, empty, want);
 }
 
+/// Whether the owner's chat switch lets a message through now, read alone (no messages), so an open conversation learns of a
+/// switch turned off or back on without paging. Null when the read failed: the caller keeps what it knew.
+export async function readCanSend(api: CompanionApi, shop: string): Promise<boolean | null> {
+  const read = await ask(() => api.companion(shop));
+  return read.ok ? read.value.canSend !== false : null;
+}
+
 /// Sends the owner's words to the companion. On success the pager holds the message and Manut's answer at its end, and
 /// knows the segment they were written to (a new one at a rollover, which needs nothing else from the page).
 export async function sendToCompanion(api: CompanionApi, shop: string, text: string, pager: Pager, file?: { name: string; text: string }): Promise<Read<Pager>> {

@@ -142,10 +142,12 @@ describe("the Manut view's microphone", () => {
     const w = await world();
     // the practice world has requests waiting
     expect(w.needs.ok && w.needs.asks.filter(mayAnswer).length).toBeGreaterThan(0);
-    draw("chat", w);
+    const onAnswer = vi.fn();
+    draw("chat", w, onAnswer);
     await flush();
     expect(screen.queryByTestId("chat-mic")).toBeNull();
     for (const word of ["yes", "approve", "อนุมัติ"]) act(() => engine.hear(word, true));
+    expect(onAnswer).not.toHaveBeenCalled();
     expect(w.decide).not.toHaveBeenCalled();
     expect(w.send).not.toHaveBeenCalled();
   });
@@ -209,6 +211,7 @@ describe("Call", () => {
     expect(engine.listening()).toBe(true);
     // a request arrives: the app reads what waits again and draws the same view with it
     const pretend = practiceBackend();
+    const onAnswer = vi.fn();
     view.rerender(
       <OwnerShell
         s={s}
@@ -219,15 +222,101 @@ describe("Call", () => {
         body={<p>the view</p>}
         home={null}
         mac={{ backend: pretend, practice: pretend }}
-        thread={{ api: w.api, shops: PRACTICE_SHOPS, needs: w.needs, answered: new Map(), busy: null, live: true, onAnswer: vi.fn(), onPassedOn: vi.fn(), now: NOW }}
+        thread={{ api: w.api, shops: PRACTICE_SHOPS, needs: w.needs, answered: new Map(), busy: null, live: true, onAnswer, onPassedOn: vi.fn(), now: NOW }}
       />,
     );
     await flush();
     expect(engine.listening()).toBe(false);
     expect(engine.log.spoken).toEqual([consentWords("en-US").askSpoken]);
-    for (const word of ["yes", "allow", "approve"]) act(() => engine.hear(word, true));
+    // The ask cancelled the recognition, so words heard now arrive only as a late result of the cancelled one.
+    for (const word of ["yes", "allow", "approve"]) act(() => engine.late(word));
+    expect(onAnswer).not.toHaveBeenCalled();
     expect(w.send).not.toHaveBeenCalled();
     expect(w.decide).not.toHaveBeenCalled();
+  });
+});
+
+describe("the chat switch changing while the conversation is open (CodeRabbit, #531)", () => {
+  it("takes Voice, Call and the microphone away when a send is refused as switched off, and a later read brings them back", async () => {
+    vi.useFakeTimers({ toFake: ["setInterval", "clearInterval", "Date"] });
+    held.engines = standIn().engines;
+    const practice = await practiceOwner(() => NOW);
+    let on = true;
+    const api = stubApi({
+      webApprovals: (shop, state) => practice.approvals(shop, state),
+      webCompanion: async (shop) => {
+        const read = await practice.companion.read(shop);
+        return { ...read, body: { ...(read.body as object), canSend: on } };
+      },
+      webChatThread: async (shop, id, page) => practice.companion.page(shop, id, page),
+      webCompanionSend: async () => ({ status: 403, body: { error: "feature_disabled", feature: "buddyChat" } }),
+    });
+    const w = quiet({ api, needs: await readNeeds(api, PRACTICE_SHOPS), send: vi.fn(), decide: vi.fn() });
+    draw("chat", w);
+    await flush();
+    expect(screen.getByTestId("chat-call")).not.toBeNull();
+    // The operator turns the switch off; the person's next message is refused for it.
+    on = false;
+    fireEvent.change(screen.getByLabelText(s.companion.messageLabel), { target: { value: "hello" } });
+    await act(async () => {
+      fireEvent.click(screen.getByRole("button", { name: s.companion.send }));
+    });
+    await flush();
+    expect(screen.queryByTestId("chat-call")).toBeNull();
+    expect(screen.queryByTestId("chat-mic")).toBeNull();
+    // The operator turns it back on; the open conversation finds out without being reopened.
+    on = true;
+    await act(async () => void vi.advanceTimersByTime(31_000));
+    await flush();
+    expect(screen.getByTestId("chat-call")).not.toBeNull();
+  });
+
+  it("finds out on its own, with no send, that the switch was turned off", async () => {
+    vi.useFakeTimers({ toFake: ["setInterval", "clearInterval", "Date"] });
+    held.engines = standIn().engines;
+    const practice = await practiceOwner(() => NOW);
+    let on = true;
+    const api = stubApi({
+      webApprovals: (shop, state) => practice.approvals(shop, state),
+      webCompanion: async (shop) => {
+        const read = await practice.companion.read(shop);
+        return { ...read, body: { ...(read.body as object), canSend: on } };
+      },
+      webChatThread: async (shop, id, page) => practice.companion.page(shop, id, page),
+    });
+    const w = quiet({ api, needs: await readNeeds(api, PRACTICE_SHOPS), send: vi.fn(), decide: vi.fn() });
+    draw("chat", w);
+    await flush();
+    expect(screen.getByTestId("chat-call")).not.toBeNull();
+    on = false;
+    await act(async () => void vi.advanceTimersByTime(31_000));
+    await flush();
+    expect(screen.queryByTestId("chat-call")).toBeNull();
+  });
+});
+
+describe("what is heard once Call's readiness is lost (CodeRabbit, #531)", () => {
+  it("is dropped: a final result that arrives after an incomplete approvals read sends nothing", async () => {
+    vi.useFakeTimers({ toFake: ["setInterval", "clearInterval", "Date"] });
+    const engine = standIn();
+    held.engines = engine.engines;
+    const w = quiet(await world());
+    const partial = { ...w, needs: w.needs.ok ? { ...w.needs, problems: [{ shop: "x", why: "unavailable" }] } : w.needs } as typeof w;
+    const host = { YourMac: () => null, voice: engine.engines, voicePlatform: "web" as const };
+    const draws = (needs: typeof w.needs) => (
+      <MobileHostProvider host={host}><ManutThread s={s} api={w.api} shops={PRACTICE_SHOPS} needs={needs} answered={new Map()} busy={null} live onAnswer={vi.fn()} onPassedOn={vi.fn()} now={NOW} call={{ on: true, set: vi.fn() }} /></MobileHostProvider>
+    );
+    const view = render(draws(w.needs));
+    await flush();
+    expect(engine.log.listens).toHaveLength(1);
+    act(() => engine.hear("how is the shop"));
+    view.rerender(draws(partial.needs));
+    await flush();
+    act(() => void vi.advanceTimersByTime(PAUSE_MS + 300));
+    act(() => engine.end());
+    act(() => engine.late("how is the shop"));
+    await flush();
+    expect(w.send).not.toHaveBeenCalled();
   });
 });
 
