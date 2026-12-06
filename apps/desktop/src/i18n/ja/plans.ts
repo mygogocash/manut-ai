@@ -6,7 +6,7 @@ export const plans: Record<keyof typeof en, string> = {
   "plans.of": "{bot}の計画",
   "plans.all": "全{n}件の計画",
   "plans.none": "計画はまだありません。",
-  "plans.noneHint": "このボットが作業をサブエージェントに分けて任せると、各パートと進み具合がここにリアルタイムで表示されます。",
+  "plans.noneHint": "このチームメンバーが作業をサブエージェントに分けて任せると、各パートと進み具合がここにリアルタイムで表示されます。",
   "plans.noneHow": "始めるには、作業を並列に分けるよう頼むか、作業内容と一緒に {cmd} を送ってください。",
   "plans.noneHowHermes": "ボットが大きな仕事を部分に分けて計画するには oh-my-hermes が必要ですが、このコンピューターにはありません。ターミナルの + から追加できます。",
   "plans.stale": "{t}更新なし",
