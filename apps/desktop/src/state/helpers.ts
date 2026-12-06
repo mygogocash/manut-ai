@@ -183,10 +183,12 @@ export function lateStepEnd(chat: Chat, ev: EventOf<"tool.end">, now: number): C
 
 /** A stopped turn's usage, reported after its end: it joins that turn's activity line and the chat's tally. Only the newest turn
  *  takes it, and only when it was stopped, has no usage yet and no later turn has started; anything else is dropped. */
-export function lateUsage(chat: Chat, usage: TurnUsage): Chat {
+export function lateUsage(chat: Chat, usage: TurnUsage, tally = true): Chat {
   const last = chat.lastTurn;
   if (chat.turn || !last || last.outcome !== "interrupted" || last.usage) return chat;
-  return { ...patchTurnById(chat, last.id, (t) => ({ ...t, usage })), spent: addUsage(chat.spent, usage) };
+  const patched = patchTurnById(chat, last.id, (t) => ({ ...t, usage }));
+  // a replayed report stays on the line but is not part of what was used since the page opened
+  return tally ? { ...patched, spent: addUsage(chat.spent, usage) } : patched;
 }
 
 export function touchChat(state: AppState, bot: string, fn: (c: Chat) => Chat): AppState {

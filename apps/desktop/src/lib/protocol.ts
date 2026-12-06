@@ -730,6 +730,9 @@ interface EventBase {
   bot: string;
   /** Set on events of a folder chat (`folder.open`); absent for the bot's main chat. */
   session?: string;
+  /** Set on an event a chat taken up after a reload replays from its stored history: it rebuilds the page, but it is not
+   *  something that happened since the page opened. */
+  replay?: boolean;
 }
 
 export type SubagentState = "queued" | "running" | "thinking" | "done" | "failed" | "cancelled";

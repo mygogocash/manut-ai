@@ -86,6 +86,26 @@ describe("a chat's turns and what they used", () => {
     expect(run(initialState(), [...turn("buddy"), { event: "turn.usage", bot: "buddy", usage: { cost_satang: 4 } }]).chats.buddy.spent).toBeUndefined();
   });
 
+  it("a replayed turn keeps its usage on its line but is not in the since-opened tally, and a live one still is (review of #382)", () => {
+    const replayed: BridgeEvent[] = [
+      { event: "turn.start", bot: "buddy", replay: true },
+      { event: "turn.end", bot: "buddy", outcome: "done", usage: { cost_satang: 6 }, replay: true },
+    ];
+    let s = run(initialState(), replayed);
+    expect(s.chats.buddy.spent).toBeUndefined();
+    expect(s.chats.buddy.lastTurn?.usage).toEqual({ cost_satang: 6 });
+    s = run(s, turn("buddy", { usage: { cost_satang: 2 } }));
+    expect(s.chats.buddy.spent).toEqual({ turns: 1, costSatang: 2 });
+    // a replayed late report of a stopped turn is kept on the line and left out of the tally too
+    const stopped = run(initialState(), [
+      { event: "turn.start", bot: "buddy", replay: true },
+      { event: "turn.end", bot: "buddy", outcome: "interrupted", replay: true },
+      { event: "turn.usage", bot: "buddy", usage: { cost_satang: 5 }, replay: true },
+    ]);
+    expect(stopped.chats.buddy.spent).toBeUndefined();
+    expect(stopped.chats.buddy.lastTurn?.usage).toEqual({ cost_satang: 5 });
+  });
+
   it("a folder chat keeps its own tally, apart from its member's main chat", () => {
     const s = run(initialState(), [
       { event: "turn.start", bot: "kit", session: "lane-1" },
