@@ -719,15 +719,117 @@ fn typing_along_the_bottom_row_reads_the_screen_once_per_batch() {
     let (mut m, _) = on_alt(start);
     m.feed(format!("{}-----BEGIN PRIVATE KEY-----", cup(0, 0)).as_bytes(), start);
     let bottom = SIZE.rows - 1;
-    assert!(m.may_change_rows(b'a', true) || m.shadow.screen().cursor_position().0 < bottom);
+    assert!(m.may_change_rows(b'a', true, m.drawing.margins) || m.shadow.screen().cursor_position().0 < bottom);
     m.feed(format!("{}", cup(bottom, 0)).as_bytes(), start);
     m.process();
-    assert!(!m.may_change_rows(b'a', true), "a character in the middle of the row cannot scroll");
-    assert!(!m.may_change_rows(b'a', false), "a control's payload cannot scroll");
+    assert!(!m.may_change_rows(b'a', true, m.drawing.margins), "a character in the middle of the row cannot scroll");
+    assert!(!m.may_change_rows(b'a', false, m.drawing.margins), "a control's payload cannot scroll");
     m.feed(format!("{}", cup(bottom, SIZE.cols - 1)).as_bytes(), start);
     m.process();
-    assert!(!m.may_change_rows(b'a', true), "the last cell is written without wrapping");
+    assert!(!m.may_change_rows(b'a', true, m.drawing.margins), "the last cell is written without wrapping");
     m.feed(b"b", start);
     m.process();
-    assert!(m.may_change_rows(b'a', true), "with the wrap pending the next character scrolls");
+    assert!(m.may_change_rows(b'a', true, m.drawing.margins), "with the wrap pending the next character scrolls");
+}
+
+/// A tail drawn first and an image bigger than the control queue's cap queued before the head comes: the queue is let out
+/// on its own, so the page is not drawn the tail before the hold is up, and the head within it masks the whole key.
+#[test]
+fn a_full_control_queue_does_not_draw_a_pending_tail() {
+    let key = &keys()[2];
+    let (head, tail) = key.split_at(key.len() / 2);
+    let start = Instant::now();
+    let (mut m, _) = on_alt(start);
+    let mut batch = format!("{}{tail}", cup(9, 10 + head.len() as u16)).into_bytes();
+    batch.extend(b"\x1b]1337;File=inline=1:");
+    batch.resize(batch.len() + CONTROLS_MAX + 8, b'A');
+    batch.push(0x07);
+    let mut out = m.feed(&batch, start);
+    assert!(shows_no_part_of(&out, key) && !String::from_utf8_lossy(&out).contains(&tail[4..12]), "the tail was drawn early");
+    assert!(out.windows(CONTROLS_MAX).any(|w| w.iter().all(|&b| b == b'A')), "the image did not reach the page");
+    out.extend(m.feed(format!("{}{head}", cup(9, 10)).as_bytes(), start + HOLD_TIME / 2));
+    out.extend(m.flush());
+    assert!(shows_no_part_of(&out, key));
+    assert_eq!(row(&page(&out), 9).chars().filter(|&c| c == '•').count(), key.chars().count());
+}
+
+/// The classification of an image prefix is read once for a sequence: a long sixel's parameter field is not scanned again
+/// for every payload byte (and a sequence after it, that is no image, is not taken for one).
+#[test]
+fn the_image_classification_is_read_once_and_does_not_outlive_its_sequence() {
+    let start = Instant::now();
+    let (mut m, _) = on_alt(start);
+    let mut sixel = b"\x1bP0;1;".to_vec();
+    sixel.extend(b"1".repeat(64));
+    sixel.push(b'q');
+    sixel.resize(RUN_MAX + 8, b'~');
+    m.feed(&sixel, start);
+    assert!(m.image && !m.overflow, "a sixel past the cap is kept as an image");
+    m.feed(b"\x07\x1b\\", start);
+    let mut unknown = b"\x1b]52;".to_vec();
+    unknown.resize(RUN_MAX + 8, b'x');
+    m.feed(&unknown, start);
+    assert!(!m.image && m.overflow, "an unknown control was taken for an image");
+}
+
+/// A program that chose DEC line drawing before entering mode 47 and leaves it without choosing again still draws boxes:
+/// the page was reset to ASCII by the redraw, so the program's own sets are selected again on leaving.
+#[test]
+fn the_program_s_character_sets_come_back_when_it_leaves_the_alternate_screen() {
+    let start = Instant::now();
+    let mut m = ScreenMasker::new(SIZE);
+    let mut out = m.feed(b"\x1b(0\x1b[?47h\x1b[Hdrawing", start);
+    let before = out.len();
+    out.extend(m.feed(b"\x1b[?47lqqq", start));
+    out.extend(m.flush());
+    // the page's own vt100 keeps no character sets, so the codes the masker writes are read as bytes
+    let after = String::from_utf8_lossy(&out[before..]).into_owned();
+    assert!(after.ends_with("\x1b(0\x1b)B\x0fqqq"), "{after:?}");
+}
+
+/// Mode 1049 gives back the sets the program entered with, not the ones it chose while on the alternate screen.
+#[test]
+fn mode_1049_gives_back_the_sets_it_was_entered_with() {
+    let start = Instant::now();
+    let mut m = ScreenMasker::new(SIZE);
+    let mut out = m.feed(b"\x1b[?1049h\x1b(0\x1b[Hdrawing", start);
+    let before = out.len();
+    out.extend(m.feed(b"\x1b[?1049lqqq", start));
+    out.extend(m.flush());
+    let after = String::from_utf8_lossy(&out[before..]).into_owned();
+    assert!(after.ends_with("\x1b(B\x1b)B\x0fqqq"), "{after:?}");
+}
+
+/// A scroll region reset later in the same batch changes nothing about a wrap earlier in it: the body that wraps off the
+/// region's last row is read before the header leaves the region, so the rows after it stay masked. The body is two
+/// screen rows written in one run, so no line feed or escape gives the screen a read between the header and the wrap.
+#[test]
+fn a_margin_reset_later_in_a_batch_does_not_change_an_earlier_wrap() {
+    let size = Size { rows: 6, cols: 27 };
+    let start = Instant::now();
+    let mut m = ScreenMasker::new(size);
+    let mut out = m.feed(b"\x1b[?1049h", start);
+    // the last character is a space, so the row that wraps is read as the body alone before and after the scroll
+    let draw = format!(
+        "\x1b[1;3r{}-----BEGIN PRIVATE KEY-----\r\nYWJjZGVmZ2hpamtsbW5vcHFyc3RAbCdEfGhIjKlMnOpQrStUvWxYzK \x1b[r",
+        cup(0, 0)
+    );
+    out.extend(m.feed(draw.as_bytes(), start));
+    out.extend(m.flush());
+    let mut p = vt100::Parser::new(NonZeroU16::new(6).unwrap(), NonZeroU16::new(27).unwrap(), 0);
+    p.process(&out);
+    let shown = p.screen().rows(0, 27).collect::<Vec<_>>().join("\n");
+    assert!(!shown.contains("YWJj") && !shown.contains("AbCd") && !shown.contains("bCdE"), "{shown}");
+    assert!(shown.contains('•'), "{shown}");
+}
+
+/// Apostrophes inside an unfinished double-quoted value do not push its opening quote out of the probe.
+#[test]
+fn apostrophes_inside_an_open_quoted_value_do_not_hide_its_opening_quote() {
+    let start = Instant::now();
+    let (mut m, mut out) = on_alt(start);
+    out.extend(m.feed(format!("{}password=\"รหัสลับ{}", cup(1, 0), "'".repeat(10)).as_bytes(), start));
+    out.extend(m.poll(start + HOLD_TIME * 2));
+    let shown = row(&page(&out), 1);
+    assert!(!shown.contains("รหัส") && !shown.contains("ลับ"), "{shown}");
 }

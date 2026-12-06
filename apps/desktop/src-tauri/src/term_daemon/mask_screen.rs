@@ -59,6 +59,9 @@ pub struct ScreenMasker {
     run: Vec<u8>,
     /// Whether the sequence being read passed [`RUN_MAX`] and is being skipped to its end.
     overflow: bool,
+    /// Whether the sequence being read opens as an inline image, read once when it reaches [`RUN_MAX`] (its opening bytes
+    /// no longer change), so a long payload is not classified again for each of its bytes.
+    image: bool,
     events: Vec<ControlSequence>,
     /// A UTF-8 character begun in text and not yet ended.
     ch: Vec<u8>,
@@ -70,6 +73,8 @@ pub struct ScreenMasker {
     /// in that set is given to the shadow as the box characters the page would show.
     graphics: [bool; 2],
     shifted: bool,
+    /// The character sets as they stood when the program entered the alternate screen, which mode 1049 puts back on leaving.
+    entry_sets: ([bool; 2], bool),
     /// Whether the program is on the alternate screen, as the shadow sees it.
     alt: bool,
     /// The masked screen the page has now; none when the page must be drawn whole (the screen was entered or resized).
@@ -81,6 +86,9 @@ pub struct ScreenMasker {
     /// What the shadow holds that its cells and the ring do not: origin mode and the scroll region, mirrored from the
     /// controls it was given, because vt100 keeps them private. Carried across a handover by [`Self::drawing`].
     drawing: Drawing,
+    /// The margins the shadow had before each change of them still waiting in `input`, with the offset in `input` where
+    /// the change takes effect, so the pre-scroll read of a byte uses the region the shadow has at that byte.
+    margin_marks: Vec<(usize, Option<(u16, u16)>)>,
     rows: HashMap<String, Vec<Range<usize>>>,
     /// The texts of the rows the last scan read as a private key's body. When the header scrolls off the top, the body
     /// rows left on screen are still a body: a row stays one while its text is in this set and is base64 as before.
@@ -100,18 +108,21 @@ impl ScreenMasker {
             scanner: ControlSequenceScanner::default(),
             run: Vec::new(),
             overflow: false,
+            image: false,
             events: Vec::new(),
             ch: Vec::new(),
             shadow: vt100::Parser::new(rows, cols, 0),
             input: Vec::new(),
             graphics: [false; 2],
             shifted: false,
+            entry_sets: ([false; 2], false),
             alt: false,
             sent: None,
             controls: Vec::new(),
             dirty: false,
             since: None,
             drawing: Drawing::default(),
+            margin_marks: Vec::new(),
             rows: HashMap::new(),
             bodies: HashSet::new(),
             watching: false,
@@ -176,6 +187,7 @@ impl ScreenMasker {
     /// Origin mode and the scroll region as the controls just given to the shadow leave them, as vt100 reads them.
     fn note_drawing(&mut self, events: &[ControlSequence]) {
         let rows = self.shadow.screen().size().0.get();
+        let at = self.input.len();
         for e in events {
             match e {
                 ControlSequence::Csi(s, f @ (b'h' | b'l')) if s.starts_with('?') && params(s).any(|p| p == "6") => {
@@ -185,6 +197,7 @@ impl ScreenMasker {
                     let mut it = s.split(';').map(|p| p.parse::<u16>().ok().filter(|n| *n != 0));
                     let top = it.next().flatten().unwrap_or(1);
                     let bottom = it.next().flatten().unwrap_or(rows).min(rows);
+                    self.margin_marks.push((at, self.drawing.margins));
                     self.drawing.margins = (top < bottom).then_some((top, bottom));
                 }
                 ControlSequence::Escape(i, b'c') if i.is_empty() => self.drawing = Drawing::default(),
@@ -238,7 +251,10 @@ impl ScreenMasker {
             }
             if !self.run.is_empty() {
                 self.run.push(b);
-                if self.run.len() > RUN_MAX && !(is_image(&self.run) && self.run.len() <= IMAGE_RUN_MAX) {
+                if self.run.len() == RUN_MAX + 1 {
+                    self.image = is_image(&self.run);
+                }
+                if self.run.len() > RUN_MAX && !(self.image && self.run.len() <= IMAGE_RUN_MAX) {
                     self.run.clear();
                     self.events.clear();
                     // A byte that already ended the sequence leaves nothing to skip: setting the flag in Ground would
@@ -285,7 +301,9 @@ impl ScreenMasker {
                 self.since.get_or_insert(now);
             }
             if self.controls.len() > CONTROLS_MAX {
-                self.render(&mut out);
+                // Only the controls go out: drawing the screen now would publish a key's tail the hold is keeping until its
+                // head can come, and the controls (a title, a query, an image placed by its own cursor move) need no drawing.
+                out.append(&mut self.controls);
             }
         }
         out
@@ -375,6 +393,7 @@ impl ScreenMasker {
                     out.extend(self.stream.feed(upto, now));
                     out.extend(self.stream.flush());
                     self.alt = true;
+                    self.entry_sets = (self.graphics, self.shifted);
                     self.drawing = Drawing::default();
                     self.sent = None;
                     self.dirty = true;
@@ -397,6 +416,12 @@ impl ScreenMasker {
                 self.input.extend(shadow);
                 self.process();
                 out.extend(&run);
+                // The whole draw put the page's sets back to ASCII, so the program's own are selected again for what it
+                // writes next (mode 1049 gives back the ones it entered with, as the page does).
+                if events.iter().any(|e| matches!(e, ControlSequence::Csi(s, b'l') if s.starts_with('?') && params(s).any(|p| p == "1049"))) {
+                    (self.graphics, self.shifted) = self.entry_sets;
+                }
+                out.extend(self.sets());
                 self.alt = false;
                 self.drawing = Drawing::default();
                 self.sent = None;
@@ -445,6 +470,17 @@ impl ScreenMasker {
         Some(at)
     }
 
+    /// The escape codes that select the character sets the program has chosen, for a page that was reset to ASCII.
+    fn sets(&self) -> Vec<u8> {
+        let mut b = Vec::new();
+        for (i, g) in self.graphics.iter().enumerate() {
+            b.extend_from_slice(if i == 0 { b"\x1b(" } else { b"\x1b)" });
+            b.push(if *g { b'0' } else { b'B' });
+        }
+        b.push(if self.shifted { 0x0e } else { 0x0f });
+        b
+    }
+
     /// The bytes the shadow is given for a sequence: as written, but for the character sets, which are noted here, and
     /// mode 1047, which vt100 does not know and is given as the 47 it is plus the clearing xterm does on leaving it.
     fn for_shadow(&mut self, run: &[u8], events: &[ControlSequence]) -> Vec<u8> {
@@ -468,6 +504,7 @@ impl ScreenMasker {
             return;
         }
         let input = std::mem::take(&mut self.input);
+        let marks = std::mem::take(&mut self.margin_marks);
         // The dashes of a header may be split across batches, so the last two bytes of the batch before are read with this.
         let mut seen = std::mem::take(&mut self.tail);
         seen.extend_from_slice(&input);
@@ -480,8 +517,10 @@ impl ScreenMasker {
         // The bytes of one sequence are told from text by a scanner of their own: what a sequence's payload holds moves
         // nothing, so only its start (read below) and its end are where the screen may change.
         let mut scan = ControlSequenceScanner::default();
-        for &b in &input {
-            if self.may_change_rows(b, scan.is_ground()) {
+        for (i, &b) in input.iter().enumerate() {
+            // the region in force at this byte: the one before the first change that comes after it
+            let margins = marks.iter().find(|(at, _)| *at > i).map_or(self.drawing.margins, |(_, m)| *m);
+            if self.may_change_rows(b, scan.is_ground(), margins) {
                 let texts = self.row_texts();
                 self.classify(&texts);
             }
@@ -499,7 +538,7 @@ impl ScreenMasker {
     /// feed or its kin, the start of any escape sequence (the sequence's effect comes at its end, so the screen is read
     /// before it begins), the start of a C1 control written in UTF-8, or a printed character with the cursor on the last
     /// row of the screen or of the scroll region, where wrapping scrolls.
-    fn may_change_rows(&self, b: u8, ground: bool) -> bool {
+    fn may_change_rows(&self, b: u8, ground: bool, margins: Option<(u16, u16)>) -> bool {
         if matches!(b, 0x0a..=0x0c | 0x1b | 0xc2) {
             return true;
         }
@@ -511,7 +550,7 @@ impl ScreenMasker {
         let (row, col) = screen.cursor_position();
         let (rows, cols) = screen.size();
         let last = rows.get().saturating_sub(1);
-        let bottom = self.drawing.margins.map_or(last, |(_, bottom)| bottom.saturating_sub(1).min(last));
+        let bottom = margins.map_or(last, |(_, bottom)| bottom.saturating_sub(1).min(last));
         // Wrapping scrolls only from the last column (past it, with a wrap pending), or from the one before it for a
         // character that may take two cells; a character in the middle of the row cannot.
         let reach = if b >= 0xc0 { col.saturating_add(1) } else { col };
@@ -696,7 +735,14 @@ pub(super) fn row_spans(text: &str) -> Vec<Range<usize>> {
     // tried as the opener of the value, closed with its own character; a quote that opens nothing adds no span.
     let shown = text.trim_end();
     let quotes: Vec<(usize, char)> = shown.char_indices().filter(|(_, c)| matches!(c, '"' | '\'')).collect();
-    for &(at, q) in quotes.iter().rev().take(QUOTES_PROBED) {
+    // The quote of a named assignment (`password="`) is always tried, however many apostrophes follow it in the value: a
+    // fixed count of the last quotes would let a value full of them push its opener out of the probe.
+    let assigned = |at: usize| shown[..at].trim_end().ends_with(['=', ':']);
+    let mut tried: Vec<(usize, char)> = quotes.iter().rev().take(QUOTES_PROBED).copied().collect();
+    tried.extend(quotes.iter().rev().filter(|&&(at, _)| assigned(at)).take(QUOTES_PROBED).copied());
+    tried.sort_unstable();
+    tried.dedup();
+    for (at, q) in tried {
         // read from before the quote, so the secret's name and its `=` stand in the text
         let from = window_or_floor(shown, at);
         let closed = format!("{}{q}", &shown[from..]);

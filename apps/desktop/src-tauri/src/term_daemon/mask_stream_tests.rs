@@ -509,3 +509,43 @@ fn a_trimmed_quoted_value_does_not_end_at_an_escaped_quote() {
         }
     }
 }
+
+/// A handover right after a value's name has the value's opening quote as its first byte: the quote is the value's
+/// delimiter, not the end of an empty bare value, so a quoted value with a space in it stays masked to its closing quote.
+#[test]
+fn a_handover_before_the_opening_quote_keeps_the_value_pending() {
+    let t0 = Instant::now();
+    let mut m = StreamMasker::resumed(b"export password=");
+    let mut out = m.feed(b"\"zzqq wxyzv\" done\r\n", t0);
+    out.extend(m.flush());
+    let shown = String::from_utf8(out).unwrap();
+    assert!(!shown.contains("zzqq") && !shown.contains("wxyzv"), "{shown}");
+    assert!(shown.ends_with("\" done\r\n"), "{shown}");
+    // the value that begins with no quote is a bare one, ending at its first space
+    let mut m = StreamMasker::resumed(b"export password=");
+    let mut out = m.feed(b"zzqqwxyzv done\r\n", t0);
+    out.extend(m.flush());
+    let shown = String::from_utf8(out).unwrap();
+    assert!(!shown.contains("zzqq") && shown.ends_with(" done\r\n"), "{shown}");
+    // and the first byte may arrive in a batch of its own, after an empty one
+    let mut m = StreamMasker::resumed(b"export password=");
+    let mut out = m.feed(b"", t0);
+    out.extend(m.feed(b"\"zzqq", t0));
+    out.extend(m.feed(b" wxyzv\" done\r\n", t0));
+    out.extend(m.flush());
+    let shown = String::from_utf8(out).unwrap();
+    assert!(!shown.contains("zzqq") && !shown.contains("wxyzv"), "{shown}");
+}
+
+/// A handover cannot tell whether the cell before it stood for a backslash, so an escaped quote that arrives whole after it
+/// (`\"`) is followed both ways and the value's rest stays masked to its real closing quote.
+#[test]
+fn an_escape_pair_arriving_whole_after_a_handover_does_not_end_the_value() {
+    let t0 = Instant::now();
+    let mut m = StreamMasker::resumed("say password=\"••••".as_bytes());
+    let mut out = m.feed(b"\\\"rest\" after\r\n", t0);
+    out.extend(m.flush());
+    let shown = String::from_utf8(out).unwrap();
+    assert!(!shown.contains("rest"), "{shown}");
+    assert!(shown.ends_with("\" after\r\n"), "{shown}");
+}

@@ -72,7 +72,13 @@ pub struct StreamMasker {
     quote: Option<char>,
     /// Whether the text handed on so far ends inside a backslash escape of a double-quoted value (an odd run of backslashes
     /// at its end), so a `"` that comes first in what follows is part of the value and not its end. Read only while `cont`.
-    esc: bool,
+    /// Two readings are kept side by side: a handover cannot tell whether the cell before it stood for a backslash, so the
+    /// value is followed both ways and ends only where both have ended. Equal everywhere else.
+    esc: (bool, bool),
+    /// Whether the value `cont` stands for has not started: a handover came straight after its name (`password=`), so the
+    /// first byte that follows decides the delimiter (an opening quote makes it a quoted value, any other byte a bare one).
+    /// Read only while `cont`, and cleared once text of the value has been handed on.
+    pending: bool,
     /// When the oldest byte still held arrived.
     since: Option<Instant>,
 }
@@ -98,7 +104,8 @@ impl StreamMasker {
             block: false,
             cont: false,
             quote: None,
-            esc: false,
+            esc: (false, false),
+            pending: false,
             since: None,
         }
     }
@@ -127,7 +134,10 @@ impl StreamMasker {
         // A cell may stand for a backslash the ring cannot show, so the first `"` after a handover could be an escaped one: it
         // is read as such. A value with no trailing backslash then also masks its real closing quote and the text up to the
         // next one on the line, which hides more, never less.
-        m.esc = m.cont && m.quote == Some('"') && last.ends_with(mark);
+        // The other reading is that no backslash was there, so a `\"` pair that arrives whole after the handover is one escape.
+        m.esc = (m.cont && m.quote == Some('"') && last.ends_with(mark), false);
+        // The name came last and no quote has: the value's first byte is still to come and may be its opening quote.
+        m.pending = m.cont && m.quote.is_none() && !last.ends_with(mark);
         m
     }
 
@@ -318,12 +328,25 @@ impl StreamMasker {
         let mut spans = mask::mask_spans(&self.line);
         if self.cont {
             let from = self.sent.min(self.line.len());
-            let end = quote_end(&self.line[from..], self.quote, self.esc).0.map(|k| from + k);
+            let (quote, skip) = self.value_start(from);
+            let end = quote_end(&self.line[from + skip..], quote, self.esc).0.map(|k| from + skip + k);
             self.cont = end.is_none();
             spans.push(0..end.unwrap_or(self.line.len()));
             spans = merged(spans);
         }
         spans
+    }
+
+    /// The delimiter of the value `cont` stands for, and how many bytes at `from` are its opening quote and no part of the
+    /// value, read without changing anything: a value that has not started is decided by its first byte, if it is here.
+    fn value_start(&self, from: usize) -> (Option<char>, usize) {
+        if !self.pending {
+            return (self.quote, 0);
+        }
+        match self.line[from..].chars().next() {
+            Some(c @ ('"' | '\'')) => (Some(c), 1),
+            _ => (None, 0),
+        }
     }
 
     /// Where to stop handing on the current line at a batch's end: the start of what is held.
@@ -384,7 +407,12 @@ impl StreamMasker {
     fn emit(&mut self, spans: &[Range<usize>], end: usize, out: &mut Vec<u8>) {
         if self.cont && end > self.sent {
             // the escape state moves on with what is handed on, so the next read of the value starts from the right one
-            self.esc = quote_end(&self.line[self.sent..end], self.quote, self.esc).1;
+            let (quote, skip) = self.value_start(self.sent);
+            if self.pending {
+                self.pending = false;
+                self.quote = quote;
+            }
+            self.esc = quote_end(&self.line[self.sent + skip..end], self.quote, self.esc).1;
         }
         let mut cell = [0; 4];
         let cell = mask::mask_mark().chars().next().unwrap_or('*').encode_utf8(&mut cell).as_bytes().to_vec();
@@ -471,9 +499,10 @@ impl StreamMasker {
         // A fresh value's escape state is read over the value's own text up to the cut; a continuation already carries it.
         if let (false, Some(s)) = (self.cont, open) {
             let from = s.start.min(sent);
-            self.esc = quote_end(&self.line[from..sent], quote, false).1;
+            self.esc = quote_end(&self.line[from..sent], quote, (false, false)).1;
         }
         self.cont = open.is_some();
+        self.pending = false;
         self.quote = quote;
         let mut cut = self.sent - CONTEXT_KEEP;
         while !self.line.is_char_boundary(cut) {
@@ -490,8 +519,23 @@ impl StreamMasker {
 /// Where a value that began after `quote` ends in `text`: at the first unescaped matching quote, or at the first space or
 /// quote of either kind when it began with none. A double-quoted value takes a backslash as escaping the character after
 /// it, as the shared patterns do, so an escaped quote is part of the value. `esc` says `text` starts just after a
-/// backslash; the second item is whether it ends just after one, for the batch that follows.
-fn quote_end(text: &str, quote: Option<char>, esc: bool) -> (Option<usize>, bool) {
+/// backslash; the second item is whether it ends just after one, for the batch that follows. Both readings of `esc` are
+/// followed, and the value ends at the later of the two ends (never at one while the other goes on), so a reading that
+/// cannot be told from the other never lets a value's rest out.
+fn quote_end(text: &str, quote: Option<char>, esc: (bool, bool)) -> (Option<usize>, (bool, bool)) {
+    let a = quote_end_one(text, quote, esc.0);
+    if esc.0 == esc.1 {
+        return (a.0, (a.1, a.1));
+    }
+    let b = quote_end_one(text, quote, esc.1);
+    let end = match (a.0, b.0) {
+        (Some(x), Some(y)) => Some(x.max(y)),
+        _ => None,
+    };
+    (end, (a.1, b.1))
+}
+
+fn quote_end_one(text: &str, quote: Option<char>, esc: bool) -> (Option<usize>, bool) {
     let mut escaped = esc;
     for (k, c) in text.char_indices() {
         if escaped {
