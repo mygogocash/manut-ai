@@ -192,6 +192,34 @@ describe("a link opened while signed out", () => {
   });
 });
 
+describe("a 401 while the session is still valid", () => {
+  it("reopens the session and reads the chat again instead of showing the sign-in", async () => {
+    let reads = 0;
+    openAt(appPath(CHAT), stubApi({
+      webShops: async () => ({ signedIn: true, shops: [OWNED] }),
+      webApprovals: async () => ({ status: 200, body: { requests: [] } }),
+      webChatByLink: async () => {
+        reads += 1;
+        return reads === 1 ? { status: 401, body: { error: "signed_out", emailSignIn: true } } : chatAnswer();
+      },
+    }));
+    expect(await screen.findByText("Draft the LINE note")).toBeTruthy();
+    expect(reads).toBe(2);
+    expect(screen.queryByLabelText("Email")).toBeNull();
+  });
+
+  it("does not sign out on a second 401 once the session was confirmed", async () => {
+    const onSignedOut = vi.fn();
+    const api = stubApi({
+      webShops: async () => ({ signedIn: true, shops: [OWNED] }),
+      webChatByLink: async () => ({ status: 401, body: { error: "signed_out", emailSignIn: true } }),
+    });
+    renderWithApi(<OneChat api={api} chat={CHAT} s={s} onSignedOut={onSignedOut} />, api);
+    expect(await screen.findByText(w.failedTitle)).toBeTruthy();
+    expect(onSignedOut).not.toHaveBeenCalled();
+  });
+});
+
 describe("a read still in flight when the page goes", () => {
   it("does not sign the person out over a chat opened since, when its 401 comes late", async () => {
     let late: (answer: WebAnswer) => void = () => undefined;

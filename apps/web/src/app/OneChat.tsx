@@ -64,12 +64,21 @@ export function OneChat({ api, chat, s, onSignedOut, copy = copyText }: Props) {
   /// One read of the chat (`before`: the page before that message), as the state it comes to.
   const readOnce = useCallback(async (ref: ChatRef, before?: string): Promise<State | "signedOut"> => {
     try {
-      const answer = await api.webChatByLink(ref.workspace, ref.chat, before);
+      let answer = await api.webChatByLink(ref.workspace, ref.chat, before);
+      if (answer.status === 401) {
+        // A 401 can come from overlapping with another request that refreshed the same cookie, while the session is still
+        // valid. As `readNeeds` does, read the person's shops again (which reopens the session) and sign out only when that
+        // also says so; otherwise read the chat once more.
+        const session = await api.webShops();
+        if (!session.signedIn) return "signedOut";
+        answer = await api.webChatByLink(ref.workspace, ref.chat, before);
+        // The session was just confirmed, so a second 401 is a failed read and not a sign-out.
+        if (answer.status === 401) return { name: "failed", offline: false };
+      }
       if (answer.status === 200) {
         const read = chatReadOf(answer.body);
         return read ? { name: "chat", read } : { name: "failed", offline: false };
       }
-      if (answer.status === 401) return "signedOut";
       if (answer.status === 404) return { name: "refused" };
       return { name: "failed", offline: false };
     } catch (err) {
