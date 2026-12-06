@@ -33,5 +33,5 @@ export const mfeed: Record<keyof typeof en, string> = {
   "mfeed.summary.costUnknown": "从你的 AI 预算中支出。",
   "mfeed.summary.off": "关闭：不写任何内容，也不花钱。",
   "mfeed.summary.failed": "无法更改每日总结，请重试。",
-  "mfeed.summary.ownerOnly": "只有店主可以更改每日总结。",
+  "mfeed.summary.ownerOnly": "只有工作区的所有者可以更改每日总结。",
 };

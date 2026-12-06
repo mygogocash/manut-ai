@@ -33,5 +33,5 @@ export const mfeed: Record<keyof typeof en, string> = {
   "mfeed.summary.costUnknown": "AI 예산에서 써요.",
   "mfeed.summary.off": "꺼짐: 아무것도 쓰지 않고 쓰는 돈도 없어요.",
   "mfeed.summary.failed": "매일 요약을 바꾸지 못했어요. 다시 시도해 주세요.",
-  "mfeed.summary.ownerOnly": "매일 요약은 가게 주인만 바꿀 수 있어요.",
+  "mfeed.summary.ownerOnly": "매일 요약은 워크스페이스 주인만 바꿀 수 있어요.",
 };
