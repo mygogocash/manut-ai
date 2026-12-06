@@ -13,7 +13,7 @@ export const auto: Record<keyof typeof en, string> = {
   "auto.nPaused": "停止中 {n}",
   "auto.new": "新規作成",
   "auto.empty": "オートメーションはまだありません。",
-  "auto.emptyHint": "上でボットに頼んでみてください。例:「平日 9 時に開いている PR をまとめて」",
+  "auto.emptyHint": "上でチームメンバーに頼んでみてください。例:「平日 9 時に開いている PR をまとめて」",
   "auto.emptyBot": "{bot} のオートメーションはありません。",
   "auto.next": "次回: {when}",
   "auto.nextNone": "予定なし",

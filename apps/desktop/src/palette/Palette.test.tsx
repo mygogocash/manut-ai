@@ -135,7 +135,7 @@ describe("the keys the palette teaches", () => {
 
   const keyed = (id: string, label: string, keyAction: KeyAction) => ({ ...row(id, label), keyAction });
   const withKeys: Group[] = [
-    { key: "do", heading: "pal.do", rows: [keyed("do:new-session", "New chat or terminal", "new-session"), row("do:new-chat", "New thread with Buddy")], icon: "chevron-right" },
+    { key: "do", heading: "pal.do", rows: [keyed("do:new-session", "New chat or terminal", "new-session"), row("do:new-chat", "New chat with Manut")], icon: "chevron-right" },
   ];
   const rowHtml = (html: string, id: string) => new RegExp(`<li[^>]*data-row="${id}"[^>]*>.*?</li>`).exec(html)![0];
 

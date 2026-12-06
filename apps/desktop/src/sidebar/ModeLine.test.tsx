@@ -28,7 +28,7 @@ describe("the mode line", () => {
     setLang("en");
     const html = renderToString(<ModeLine onOpen={noop} />);
     expect(words(html)).toBe("Practice mode");
-    expect(html).toMatch(/<button type="button" class="sb-mode" title="Runtime settings" data-testid="mode-line">/);
+    expect(html).toMatch(/<button type="button" class="sb-mode" title="Connection settings" data-testid="mode-line">/);
   });
 
   it("names the host when connected, connecting until the shop has been read", () => {
@@ -53,7 +53,7 @@ describe("the mode line", () => {
     Object.assign(host, { link: "offline", cache: { kind: "unkept" } });
     expect(words(renderToString(<ModeLine onOpen={noop} />))).toBe("Offline. This computer cannot keep a saved copy yet, so none is shown");
     Object.assign(host, { link: "offline", cache: { kind: "none" } });
-    expect(words(renderToString(<ModeLine onOpen={noop} />))).toBe("Offline · mode-offline.manut.xyz");
+    expect(words(renderToString(<ModeLine onOpen={noop} />))).toBe("Offline. Check your internet, then try again.");
     Object.assign(host, { link: "open", cache: { kind: "none" } });
     expect(words(renderToString(<ModeLine onOpen={noop} />))).toBe("Connected to mode-offline.manut.xyz");
   });

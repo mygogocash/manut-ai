@@ -123,7 +123,7 @@ describe("i18n", () => {
     // purpose: it is also the word for "tight", which a line about fit may need.
     for (const l of LANGS) for (const k of keys) expect(DICT[l][k], `${l} ${k}`).not.toMatch(/(ค่ะ|คะ|ครับ)(?![฀-๿])/);
     // and the brand is in Latin letters in every language: each language names Manut as "Manut" where it names it at all
-    expect(DICT.en["history.emptyText"]).toBe("Threads with Manut and the team show here, newest first.");
+    expect(DICT.en["history.emptyText"]).toBe("Chats with Manut and the team show here, newest first.");
     for (const l of LANGS) expect(DICT[l]["history.emptyText"], l).toContain("Manut");
   });
 

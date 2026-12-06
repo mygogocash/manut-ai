@@ -204,7 +204,7 @@ export function sealedCacheCases(): void {
     });
     await stubShell(page, { disk: { [FILE]: five }, offline: true });
     await page.goto("/");
-    await expect(page.getByTestId("mode-line")).toHaveText("Offline · dev.manut.xyz");
+    await expect(page.getByTestId("mode-line")).toHaveText("Offline. Check your internet, then try again.");
     await expect.poll(async () => (await held(page)).disk).toEqual({});
     const { key, log } = await held(page);
     // there was no key, so nothing on disk could be opened: it went unread, and no key was made for a look
