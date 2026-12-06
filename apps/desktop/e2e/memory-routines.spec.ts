@@ -513,7 +513,7 @@ test.describe("connected to an API", () => {
   test("says what the API refused in the owner's words: the team already knows it, and the fact is gone", async ({ page }) => {
     await stubShell(page);
     await openCustomize(page);
-    await page.getByTestId("remember-input").fill("free SHIPPING on orders over ฿800");
+    await page.getByTestId("remember-input").fill("RUSH work costs 25% MORE");
     await page.getByTestId("remember-submit").click();
     await expect(page.getByTestId("memory-error")).toHaveText("Your team already knows this.");
     // words the package would refuse are said before anything is sent
