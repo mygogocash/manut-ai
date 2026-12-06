@@ -82,7 +82,7 @@ test("typing goes to a Settings page and starts a new chat, and an ask is never 
   await expect(page.getByTestId("settings-page-voice")).toBeVisible();
 
   await page.keyboard.press(`${key}+k`);
-  await page.getByTestId("palette-input").fill("new thread with");
+  await page.getByTestId("palette-input").fill("new chat with");
   await page.getByTestId("palette-row").first().click();
   await expect.poll(async () => (await calls("thread.create")).length).toBe(1);
   await expect(page.getByTestId("thread-chat")).toBeVisible();
