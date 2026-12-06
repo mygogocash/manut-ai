@@ -5,7 +5,7 @@ use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
 use super::messages::{CloseSignal, ErrorCode, Message, OpenRequest};
 use super::records::*;
-use super::{history::History, os};
+use super::{history::History, mask_stream::StreamMasker, os};
 
 pub const ACK_WAIT: Duration = Duration::from_secs(30);
 const INPUT_BYTES: usize = 256 * 1024;
@@ -51,8 +51,15 @@ struct Terminal {
     blocked: bool,
     progress: Instant,
     closing: Option<Instant>,
+    /// Masks a terminal's output; none for a lane, whose stdout the core parses (see [`Terminal::output`]).
+    masker: Option<StreamMasker>,
+    /// Masks a pipe lane's stderr; idle for a terminal, which has no second stream.
+    stderr_masker: StreamMasker,
 }
 impl Terminal {
+    fn masker_for(kind: SessionKind) -> Option<StreamMasker> {
+        (kind == SessionKind::Terminal).then(StreamMasker::new)
+    }
     fn detach(&mut self) {
         self.attached = None;
         self.record.attached = false;
@@ -78,7 +85,68 @@ impl Terminal {
         self.signal(signal);
         self.closing = Some(now + Duration::from_secs(2));
     }
+    /// A terminal's output as the program wrote it. It is masked here (item 205c, `docs/terminal-masking.md`) before it
+    /// reaches the ring, the flow-control count or the page, so only masked bytes are ever kept, replayed, counted or
+    /// handed over. A lane's stdout is not masked here: the core parses it, and masks what it shows.
     fn output(&mut self, bytes: Vec<u8>, now: Instant, deliveries: &mut Vec<Delivery>) {
+        let bytes = match &mut self.masker {
+            Some(masker) => masker.feed(&bytes, now),
+            None => bytes,
+        };
+        self.emit(bytes, now, deliveries);
+    }
+    /// A pipe lane's stderr, masked by a masker of its own: it is a second stream, so a key cut across the two streams'
+    /// reads is never one text.
+    fn error_output(&mut self, bytes: Vec<u8>, now: Instant, deliveries: &mut Vec<Delivery>) {
+        let bytes = self.stderr_masker.feed(&bytes, now);
+        self.emit_error(bytes, now, deliveries);
+    }
+    /// Hands on what the maskers held back once their time is up, or at once when `all` (the program ended, or a
+    /// handover is about to freeze the loop). A flush hides more, never less.
+    fn release_held(&mut self, now: Instant, all: bool, deliveries: &mut Vec<Delivery>) {
+        let (out, error) = if all {
+            (
+                self.masker.as_mut().map(|m| m.flush()),
+                Some(self.stderr_masker.flush()),
+            )
+        } else {
+            (
+                self.masker.as_mut().map(|m| m.poll(now)),
+                Some(self.stderr_masker.poll(now)),
+            )
+        };
+        if let Some(bytes) = out {
+            self.emit(bytes, now, deliveries);
+        }
+        if let Some(bytes) = error {
+            self.emit_error(bytes, now, deliveries);
+        }
+    }
+    fn emit_error(&mut self, bytes: Vec<u8>, now: Instant, deliveries: &mut Vec<Delivery>) {
+        if bytes.is_empty() {
+            return;
+        }
+        self.ring.stderr(&bytes);
+        if let Some(peer) = self.attached {
+            if self.unacked == 0 {
+                self.progress = now;
+            }
+            self.unacked = self.unacked.saturating_add(bytes.len() as u64);
+            self.blocked |= self.unacked >= crate::sessions::FLOW_HIGH;
+            deliveries.push(Delivery {
+                peer,
+                message: Message::Output {
+                    id: self.record.id.clone(),
+                    stream: Stream::Stderr,
+                },
+                tail: bytes,
+            });
+        }
+    }
+    fn emit(&mut self, bytes: Vec<u8>, now: Instant, deliveries: &mut Vec<Delivery>) {
+        if bytes.is_empty() {
+            return;
+        }
         self.ring.push(&bytes);
         if let Some(peer) = self.attached {
             if self.unacked == 0 {
@@ -102,6 +170,9 @@ impl Terminal {
 pub struct Terminals {
     live: HashMap<String, Terminal>,
     ended: VecDeque<String>,
+    /// Masked text a handover's flush put in the rings, for the next tick to deliver if the handover fails and this loop
+    /// goes on; a handover that succeeds drops it, and the page replays the ring from the successor.
+    pending: Vec<Delivery>,
     /// Why the newest open was refused, for a test to print (item 153m): the step that failed and the system's error
     /// number, never a request's words.
     #[cfg(test)]
@@ -193,6 +264,7 @@ impl Terminals {
                 History::restore(&entry, &bytes, &error, &tape).map_err(|_| os::refused())?;
             let mut record = entry.session;
             record.attached = false;
+            let kind = record.kind;
             let running = matches!(record.status, SessionState::Running {});
             let pty = if running {
                 Some(match record.kind {
@@ -229,6 +301,8 @@ impl Terminals {
                     blocked: false,
                     progress: Instant::now(),
                     closing: None,
+                    masker: Terminal::masker_for(kind),
+                    stderr_masker: StreamMasker::new(),
                 },
             );
         }
@@ -391,6 +465,8 @@ impl Terminals {
                         blocked: false,
                         progress: now,
                         closing: None,
+                        masker: Terminal::masker_for(kind),
+                        stderr_masker: StreamMasker::new(),
                     },
                 );
             }
@@ -557,8 +633,17 @@ impl Terminals {
     fn held(&mut self, id: &str, peer: u64) -> Option<&mut Terminal> {
         self.live.get_mut(id).filter(|t| t.attached == Some(peer))
     }
-    pub fn tick(&mut self, now: Instant) -> Vec<Delivery> {
+    /// Before a handover freezes this loop: everything the maskers hold goes into the rings, masked as a time out masks
+    /// it, so the successor's rings lack nothing and none of it crosses unmasked (item 205c).
+    pub fn flush_held(&mut self, now: Instant) {
         let mut out = Vec::new();
+        for t in self.live.values_mut() {
+            t.release_held(now, true, &mut out);
+        }
+        self.pending.extend(out);
+    }
+    pub fn tick(&mut self, now: Instant) -> Vec<Delivery> {
+        let mut out = std::mem::take(&mut self.pending);
         let mut ended = Vec::new();
         for (id, t) in &mut self.live {
             if t.unacked > 0 && now.saturating_duration_since(t.progress) >= ACK_WAIT {
@@ -617,22 +702,7 @@ impl Terminals {
                     if let Ok(n) = pipes.read_error(&mut error) {
                         if n > 0 {
                             error.truncate(n);
-                            t.ring.stderr(&error);
-                            if let Some(peer) = t.attached {
-                                t.unacked += n as u64;
-                                t.blocked |= t.unacked >= crate::sessions::FLOW_HIGH;
-                                if t.unacked == n as u64 {
-                                    t.progress = now;
-                                }
-                                out.push(Delivery {
-                                    peer,
-                                    message: Message::Output {
-                                        id: id.clone(),
-                                        stream: Stream::Stderr,
-                                    },
-                                    tail: error,
-                                });
-                            }
+                            t.error_output(error, now, &mut out);
                         }
                     }
                 }
@@ -661,6 +731,9 @@ impl Terminals {
                     t.output(bytes, now, &mut out);
                 }
             }
+            // Text held back in case a key was still arriving goes out once its time is up, even when the program has
+            // said nothing more and even while the page's credit is spent: it is a few hundred bytes at most.
+            t.release_held(now, false, &mut out);
             // Reap only after EOF, so all final output precedes exit. A detached lane that is not read (its history is
             // full, or no longer reaches back) never sees EOF, so its exit alone ends it: nothing would read that
             // output anyway. No signal follows a reaped identity.
@@ -669,6 +742,8 @@ impl Terminals {
                 && t.closing.is_none()
                 && t.ring.read_limit(false) == 0;
             if t.pty.as_ref().is_some_and(|p| p.eof() || unread) {
+                // Nothing more is coming to finish a key, so what is held goes out masked before the exit.
+                t.release_held(now, true, &mut out);
                 if let Some(code) = t.pty.as_mut().and_then(|p| p.exit()) {
                     t.pty = None;
                     t.closing = None;
@@ -1124,3 +1199,7 @@ pub(crate) fn test_client_with(health: super::messages::Health) -> std::sync::Ar
     });
     super::client::Client::from_stream_with(client, health).unwrap()
 }
+
+#[cfg(test)]
+#[path = "terminals_mask_tests.rs"]
+mod mask_tests;

@@ -1,6 +1,6 @@
 // Drive the panel's real retry wiring without a browser or a real login shell.
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-const h = vi.hoisted(() => ({ runs: [] as { out: (s: string) => void; exit: (code: number) => void }[], ack: vi.fn(), close: vi.fn(async () => {}), closePane: vi.fn(), feed: vi.fn(), startError: false, launches: [] as unknown[], gate: null as Promise<void> | null }));
+const h = vi.hoisted(() => ({ runs: [] as { out: (s: string) => void; exit: (code: number) => void }[], ack: vi.fn(), close: vi.fn(async () => {}), closePane: vi.fn(), feed: vi.fn(), startError: false, launches: [] as unknown[], gate: null as Promise<void> | null, alt: [] as ((b: { type: string }) => void)[] }));
 vi.mock("./host", () => ({ getShellHost: () => ({
   start: async (_cwd: string, _cols: number, _rows: number, out: (s: string) => void, exit: (n: number) => void, _shell?: string, script?: unknown) => {
     h.launches.push(script);
@@ -14,6 +14,7 @@ vi.mock("./host", () => ({ getShellHost: () => ({
 vi.mock("@xterm/xterm", () => ({ Terminal: class {
   cols = 80; rows = 24;
   parser = { registerOscHandler() {} };
+  buffer = { onBufferChange: (f: (b: { type: string }) => void) => { h.alt.push(f); } };
   loadAddon() {} onData() {} onResize() {} onBell() {} open() {} focus() {} dispose() {}
 } }));
 vi.mock("@xterm/addon-fit", () => ({ FitAddon: class { fit() {} } }));
@@ -39,11 +40,11 @@ class Box extends EventTarget {
   removeChild(el: Box) { if (this.child === el) this.child = null; el.parentElement = null; }
   remove() { this.parentElement?.removeChild(this); }
 }
-const { attachTerm, disposeTerm, paneOwner } = await import("./terms");
+const { ALT_SCREEN_EVENT, attachTerm, disposeTerm, paneOwner } = await import("./terms");
 let box: Box;
 let detach: () => void;
 beforeEach(() => {
-  h.runs.length = 0; h.launches.length = 0; h.startError = false; h.gate = null; vi.clearAllMocks();
+  h.runs.length = 0; h.alt.length = 0; h.launches.length = 0; h.startError = false; h.gate = null; vi.clearAllMocks();
   vi.stubGlobal("document", { createElement: () => new Box() });
   vi.stubGlobal("ResizeObserver", class { observe() {} disconnect() {} });
   box = new Box();
@@ -160,5 +161,18 @@ describe("the line that says how to start an ended panel shell again", () => {
     release();
     await vi.waitFor(() => expect(h.feed).toHaveBeenCalledWith(expect.stringContaining("no shell")));
     expect(h.feed).not.toHaveBeenCalledWith(advice);
+  });
+});
+
+// The alternate screen is not masked yet (item 205c): the pane learns when a program enters or leaves it, so Panel.tsx can say so.
+describe("the alternate screen", () => {
+  it("tells the pane's element when its terminal enters and leaves the alternate screen", async () => {
+    detach = attachTerm(800, "/work", box as unknown as HTMLElement, "dark");
+    await vi.waitFor(() => expect(h.alt).toHaveLength(1));
+    const seen: boolean[] = [];
+    box.child!.addEventListener(ALT_SCREEN_EVENT, (e) => seen.push((e as CustomEvent<boolean>).detail));
+    h.alt[0]({ type: "alternate" });
+    h.alt[0]({ type: "normal" });
+    expect(seen).toEqual([true, false]);
   });
 });

@@ -124,7 +124,7 @@ From item 205: the core's masker masks about 150 MiB/s at opt-level 3, 0.40 to 0
   time out does; a sequence or a character cut by a read's end is held with the text before it. Its mutants are in
   `check-mask-mutations.py`.
 - **205c. Into the daemon.** `Terminal::output` and the stderr reader mask through it; the ring, replay, ack and
-  handover tests; the page's note that the alternate screen is not masked yet. Sonnet, after 205b.
+  handover tests; the page's note that the alternate screen is not masked yet. Sonnet, after 205b. Built (6 Dec 2026, `docs/decisions/205c-masker-in-daemon.md`): only a terminal session is masked in the daemon, a pipe lane's stderr has a masker of its own and its stdout none; held text is released by `tick`, before an exit and by `Terminals::flush_held` before a handover; the page shows `termpanel.altNotMasked` while a terminal is on the alternate screen.
 - **205d. The alternate screen by cell.** A shadow emulator (a registry check first), cells masked after each batch.
   Opus, after 205c.
 - **205e. Showing keys on purpose.** Only if the owner wants it: an approval that shows one terminal's keys for a time.

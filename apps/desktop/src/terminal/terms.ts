@@ -67,6 +67,9 @@ interface PanelTerm extends OwnedTerm {
   hist?: { touch: () => void; stop: () => void };
 }
 
+/** Fired on a pane's terminal element when its terminal enters (detail true) or leaves (false) the alternate screen. */
+export const ALT_SCREEN_EVENT = "manut-alt-screen";
+
 const terms = new Map<number, PanelTerm>();
 let look: "dark" | "light" = "dark";
 
@@ -105,6 +108,12 @@ function create([{ Terminal }, { FitAddon }]: Xterm, key: number): PanelTerm {
       if (!p.closed) ringPane(key);
     };
     term.onBell(ring);
+    // A full-screen program (an editor, a pager) paints the alternate screen by cell, which the daemon's stream masker
+    // does not read yet (item 205c, `docs/terminal-masking.md`), so the pane says so while it is on that screen. The
+    // event bubbles to the pane's box, which shows the note; no text of the screen is read.
+    term.buffer.onBufferChange((b) => {
+      if (!p.closed) p.el.dispatchEvent(new CustomEvent(ALT_SCREEN_EVENT, { bubbles: true, detail: b.type === "alternate" }));
+    });
     term.parser.registerOscHandler(9, (d) => {
       if (!/^\d+(;|$)/.test(d)) ring();
       return false; // not consumed: another handler may want the escape
