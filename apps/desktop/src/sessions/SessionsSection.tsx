@@ -141,7 +141,7 @@ export function SessionsHeader() {
           ref={plus}
           type="button"
           className="ss-plus"
-          aria-label={t("sessions.new")}
+          aria-label={t("sessions.newBand")}
           {...keyedProps(t("sessions.new"), newKey)}
           aria-haspopup="menu"
           aria-expanded={open}

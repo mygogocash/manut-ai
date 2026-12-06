@@ -96,7 +96,7 @@ describe("the app's screen", () => {
     fireEvent.click(await screen.findByRole("button", { name: m.makePasskey }));
     // The pretend Mac has a chat that needs the person: the app opens on it, with its approval as a sheet.
     const sheet = await screen.findByTestId("phone-sheet", {}, { timeout: 5_000 });
-    expect(screen.getByTestId("phone-title").textContent).toBe("October launch plan");
+    expect(screen.getByTestId("phone-title").textContent).toBe("December client update");
     // Practice says so for as long as it lasts, at the top of every page, with the way out of it.
     expect(screen.getByTestId("phone-practice-note").textContent).toContain(w.frame["phone.practiceNote"]);
     // Answer is all the app does, so Practice shows no Work control either.
@@ -219,7 +219,7 @@ describe("signing in to Manut AI's cloud", () => {
     expect(jar.signedIn).toBe(false);
     expect(heard.slice(-2)).toEqual(["plugin:manut-api|request /v1/web/sign-out", "plugin:manut-api|clear"]);
     // Pairing and practice are still there, as before.
-    expect(screen.getByTestId("phone-try")).toBeTruthy();
+    expect(await screen.findByTestId("phone-try")).toBeTruthy();
     expect(dialled).toEqual([]);
   });
 

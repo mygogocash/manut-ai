@@ -72,12 +72,12 @@ describe("which facts are the team's and which wait", () => {
 describe("where a fact came from, in the canvas's words", () => {
   const line = (source: MemorySource, correctedAt: number | null = null) => sourceLine({ source, correctedAt }, NOW);
 
-  it("says a document and its day: From your price list, 3 November", () => {
-    expect(line({ kind: "document", name: "price list", date: day(2026, 11, 3) })).toBe("From your price list, 3 November");
+  it("says a document and its day: From your rate card, 3 November", () => {
+    expect(line({ kind: "document", name: "rate card", date: day(2026, 11, 3) })).toBe("From your rate card, 3 November");
   });
 
   it("adds the year when the document is not from this year", () => {
-    expect(line({ kind: "document", name: "price list", date: day(2025, 11, 3) })).toBe("From your price list, 3 November 2025");
+    expect(line({ kind: "document", name: "rate card", date: day(2025, 11, 3) })).toBe("From your rate card, 3 November 2025");
   });
 
   it("says how many of the owner's edits it was learned from: Learned from 12 of your edits", () => {
@@ -90,8 +90,8 @@ describe("where a fact came from, in the canvas's words", () => {
     expect(line({ kind: "orders", days: 1 })).toBe("From the last day of orders");
   });
 
-  it("says what a connection gave and where: From your cost sheet in Google Sheets", () => {
-    expect(line({ kind: "connection", name: "Google Sheets", detail: "cost sheet" })).toBe("From your cost sheet in Google Sheets");
+  it("says what a connection gave and where: From your time sheet in Google Sheets", () => {
+    expect(line({ kind: "connection", name: "Google Sheets", detail: "time sheet" })).toBe("From your time sheet in Google Sheets");
   });
 
   it("says a customer said it in chat, and which customer or chat it was stays out of the line", () => {
@@ -104,9 +104,9 @@ describe("where a fact came from, in the canvas's words", () => {
   });
 
   it("says a corrected fact was corrected by the owner, and when, instead of where it first came from", () => {
-    const corrected = line({ kind: "document", name: "price list", date: day(2026, 11, 3) }, day(2026, 11, 20));
+    const corrected = line({ kind: "document", name: "rate card", date: day(2026, 11, 3) }, day(2026, 11, 20));
     expect(corrected).toBe("Corrected by you, 20 November");
-    expect(corrected).not.toContain("price list");
+    expect(corrected).not.toContain("rate card");
   });
 
   it("says nothing for a source it does not know, rather than a guess", () => {
@@ -115,10 +115,10 @@ describe("where a fact came from, in the canvas's words", () => {
 
   it("says each in every language it is shown in, with the facts it names", () => {
     const sources: [MemorySource, string[]][] = [
-      [{ kind: "document", name: "price list", date: day(2026, 11, 3) }, ["price list", "3"]],
+      [{ kind: "document", name: "rate card", date: day(2026, 11, 3) }, ["rate card", "3"]],
       [{ kind: "edits", count: 12 }, ["12"]],
       [{ kind: "orders", days: 90 }, ["90"]],
-      [{ kind: "connection", name: "Google Sheets", detail: "cost sheet" }, ["Google Sheets", "cost sheet"]],
+      [{ kind: "connection", name: "Google Sheets", detail: "time sheet" }, ["Google Sheets", "time sheet"]],
       [{ kind: "customer", chat: "c" }, []],
       [{ kind: "owner" }, []],
     ];
@@ -158,8 +158,8 @@ describe("Correct and Forget ask once more, in place, before anything is done", 
   });
 
   it("opens the editor for Correct with the fact's own words in it, and asks the runtime nothing yet", () => {
-    const s = act(start, { type: "correct", fact: "f1", text: "Free shipping on orders over ฿800" });
-    expect(s.ask).toEqual({ kind: "correct", fact: "f1", draft: "Free shipping on orders over ฿800" });
+    const s = act(start, { type: "correct", fact: "f1", text: "Rush work costs 25% more" });
+    expect(s.ask).toEqual({ kind: "correct", fact: "f1", draft: "Rush work costs 25% more" });
     expect(s.busy).toBe(false);
   });
 
@@ -229,15 +229,15 @@ describe("Correct and Forget ask once more, in place, before anything is done", 
 
 describe("when Save and Remember are ready", () => {
   it("is ready to save a correction that says something new, and not before", () => {
-    expect(correctionReady("  Free shipping over ฿900 ", "Free shipping on orders over ฿800")).toBe(true);
-    expect(correctionReady("Free shipping on orders over ฿800", "Free shipping on orders over ฿800")).toBe(false);
-    expect(correctionReady("  Free shipping on orders over ฿800  ", "Free shipping on orders over ฿800")).toBe(false);
-    expect(correctionReady("   ", "Free shipping on orders over ฿800")).toBe(false);
+    expect(correctionReady("  Free shipping over ฿900 ", "Rush work costs 25% more")).toBe(true);
+    expect(correctionReady("Rush work costs 25% more", "Rush work costs 25% more")).toBe(false);
+    expect(correctionReady("  Rush work costs 25% more  ", "Rush work costs 25% more")).toBe(false);
+    expect(correctionReady("   ", "Rush work costs 25% more")).toBe(false);
     expect(correctionReady("", "x")).toBe(false);
   });
 
   it("lets a correction fix only the case or spacing of the words, which the runtime allows", () => {
-    expect(correctionReady("JASMINE IS THE BEST SELLER", "Jasmine is the best seller")).toBe(true);
+    expect(correctionReady("BRAND IDENTITY IS THE MOST ASKED FOR PROJECT", "Brand identity is the most asked for project")).toBe(true);
   });
 
   it("is ready to remember anything with a letter in it, and not an empty box", () => {
@@ -324,7 +324,7 @@ describe("an action the owner takes, applied to the list the page shows", () => 
 
   it("keeps the list and says why when the runtime already knows it", async () => {
     const { calls, facts } = await demo();
-    const step = await memoryDo(calls, facts, { what: "remember", text: "jasmine is the best seller" });
+    const step = await memoryDo(calls, facts, { what: "remember", text: "brand identity is the most asked for project" });
     expect(step.facts).toEqual(facts);
     expect(step.action).toEqual({ type: "failed", message: "Your team already knows this." });
   });
@@ -341,9 +341,9 @@ describe("an action the owner takes, applied to the list the page shows", () => 
 
   it("replaces a corrected fact's words where it stands, and marks it corrected", async () => {
     const { calls, facts } = await demo();
-    const step = await memoryDo(calls, facts, { what: "correct", fact: facts[0].id, text: "Free shipping on orders over ฿900" });
+    const step = await memoryDo(calls, facts, { what: "correct", fact: facts[0].id, text: "Rush work costs 25% more ฿900" });
     expect(step.facts.map((f) => f.id)).toEqual(facts.map((f) => f.id));
-    expect(step.facts[0]).toMatchObject({ text: "Free shipping on orders over ฿900", status: "confirmed" });
+    expect(step.facts[0]).toMatchObject({ text: "Rush work costs 25% more ฿900", status: "confirmed" });
     expect(step.facts[0].correctedAt).not.toBeNull();
     expect(step.action).toEqual({ type: "done", what: "correct" });
   });

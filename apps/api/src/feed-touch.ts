@@ -27,3 +27,18 @@ export async function touchFeed(env: Pick<TenantDataEnv, "TENANT">, tenant: stri
     return null;
   }
 }
+
+/// A task object telling its workspace that one of its jobs failed, for the workspace's pushes (item 349,
+/// workspace-push.ts). Here beside `touchFeed` for the same reason: the task object takes none of the push code's imports.
+/// It is a separate call from the feed's, which a task skips while nobody follows the workspace, since a push matters most
+/// exactly then. Nothing waits on it and nothing fails with it.
+export async function notifyEvent(env: Pick<TenantDataEnv, "TENANT">, tenant: string, kind: "job_failed"): Promise<void> {
+  if (!isValidTenant(tenant)) return;
+  try {
+    const response = await tenantCall(env, tenant, "/notify/event", { method: "POST",
+      headers: { "content-type": "application/json", "x-notify": "1" }, body: JSON.stringify({ tenant, kind }) });
+    await response.body?.cancel();
+  } catch {
+    // The push is a nudge: the failed job is on the workspace's screens whatever becomes of it.
+  }
+}

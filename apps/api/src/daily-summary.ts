@@ -308,14 +308,14 @@ export function summaryRequest(counts: DayCounts, day: string, language: Summary
     return count ? [`- ${KIND_WORDS[kind]}: ${count}`] : [];
   });
   const system = [
-    "You are Manut, the lead of a small shop's AI team, writing the owner a short note about yesterday at the shop.",
+    "You are Manut, the lead of a small business's AI team, writing the owner a short note about yesterday at work.",
     `Write in ${LANGUAGE_NAMES[language]}, in two or three plain, friendly sentences, under 400 characters, with no heading, list or emoji.`,
     "Use only the counts you are given. Do not invent events, names, customers or numbers, and do not suggest spending money.",
   ].join("\n");
   return {
     model: SUMMARY_MODEL,
     system,
-    messages: [{ role: "user", content: `What happened at the shop on ${day}:\n${lines.join("\n")}` }],
+    messages: [{ role: "user", content: `What happened at work on ${day}:\n${lines.join("\n")}` }],
     maxOutputTokens: SUMMARY_MAX_OUTPUT_TOKENS,
   };
 }
