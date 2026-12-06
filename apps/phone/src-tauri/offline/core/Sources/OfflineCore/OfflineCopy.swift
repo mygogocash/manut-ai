@@ -120,8 +120,10 @@ public final class OfflineCopy {
     return OfflineStatus(on: toggle.on, bytes: size())
   }
 
-  /// Turns the switch on, making the key first (Face ID asks then), so a person who closes the sheet leaves it off.
+  /// Turns the switch on: Face ID is confirmed first, then the key is made, so a person who closes the sheet leaves it
+  /// off and no key. The confirmation runs before the lock is taken, because it waits on the person.
   public func turnOn() throws -> OfflineStatus {
+    try keys.confirm()
     lock.lock()
     defer { lock.unlock() }
     _ = try keys.key(make: true)

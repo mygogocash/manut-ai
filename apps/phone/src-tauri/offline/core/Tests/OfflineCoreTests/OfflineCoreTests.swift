@@ -11,6 +11,13 @@ final class MemoryKeys: SealKeyStore {
   var held: SymmetricKey?
   var wipes = 0
   var refuse: OfflineError?
+  var confirms = 0
+  var denyConfirm: OfflineError?
+
+  func confirm() throws {
+    confirms += 1
+    if let denyConfirm { throw denyConfirm }
+  }
 
   func key(make: Bool) throws -> SymmetricKey? {
     if let refuse { throw refuse }
@@ -134,6 +141,21 @@ final class OfflineCopyTests: XCTestCase {
     XCTAssertThrowsError(try c.read(scope: scope)) { XCTAssertEqual($0 as? OfflineError, .off) }
     XCTAssertFalse(FileManager.default.fileExists(atPath: c.file.path))
     XCTAssertNil(keys.held, "no key is made while off")
+  }
+
+  func testTurningOnAsksForFaceIDBeforeMakingTheKeyAndADeniedAskLeavesItOffWithNoKey() throws {
+    let keys = MemoryKeys()
+    let toggle = MemorySwitch()
+    let c = makeCopy(keys: keys, toggle: toggle)
+    keys.denyConfirm = .cancelled
+    XCTAssertThrowsError(try c.turnOn()) { XCTAssertEqual($0 as? OfflineError, .cancelled) }
+    XCTAssertEqual(keys.confirms, 1)
+    XCTAssertFalse(toggle.on)
+    XCTAssertNil(keys.held, "no key is made before the person confirms")
+    keys.denyConfirm = nil
+    _ = try c.turnOn()
+    XCTAssertEqual(keys.confirms, 2)
+    XCTAssertTrue(toggle.on)
   }
 
   func testTurningOnMakesTheKeyFirstAndACancelledSheetLeavesItOff() throws {

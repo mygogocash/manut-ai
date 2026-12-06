@@ -382,6 +382,32 @@ describe("review answers on pull request 557", () => {
     expect(screen.getByRole("switch", { name: w.switchLabel }).getAttribute("aria-checked")).toBe("false");
   });
 
+  it("does not start a status read while a turn-off is still pending", async () => {
+    const s = memoryStore();
+    s.state.on = true;
+    let reads = 0;
+    let finish: (() => void) | null = null;
+    const store: OfflineStore = {
+      ...s.store,
+      status: () => {
+        reads += 1;
+        // Every read, the retry's included, would see the copy still on.
+        return Promise.resolve(reads === 1 ? { ok: false, refusal: "failed" } : { ok: true, value: { on: true, bytes: 0 } });
+      },
+      turnOff: () => new Promise((resolve) => (finish = () => resolve({ ok: true, value: { on: false, bytes: 0 } }))),
+    };
+    show(store);
+    fireEvent.click(await screen.findByTestId("offline-turn-off"));
+    await waitFor(() => expect(finish).not.toBeNull());
+    const retry = screen.getByTestId("offline-retry");
+    expect(retry.hasAttribute("disabled")).toBe(true);
+    fireEvent.click(retry);
+    expect(reads).toBe(1);
+    await act(async () => finish?.());
+    await waitFor(() => expect(screen.getByTestId("offline-switch").getAttribute("aria-checked")).toBe("false"));
+    expect(reads).toBe(1);
+  });
+
   it("still wipes the copy when the workspace check answers signed out after the card has gone", async () => {
     const s = memoryStore();
     s.state.on = true;

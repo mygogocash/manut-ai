@@ -97,6 +97,13 @@ export function useOfflineStorage(store: OfflineStore, w: OfflineWords) {
     });
   }
 
+  // A status read started while a turn-on, turn-off or Clear is pending could see the store before that press lands and
+  // then answer after it, putting the old state back; so Retry waits until nothing is pending.
+  function retry(): void {
+    if (inFlight.current) return;
+    setAttempt((n) => n + 1);
+  }
+
   function open(): Promise<void> {
     return once("read", async () => {
       const result = await store.read(w.reason);
@@ -116,7 +123,7 @@ export function useOfflineStorage(store: OfflineStore, w: OfflineWords) {
     });
   }
 
-  return { status, unknown, busy, note, view, toggle, clear, open, close: () => setView(null), retry: () => setAttempt((n) => n + 1) };
+  return { status, unknown, busy, note, view, toggle, clear, open, close: () => setView(null), retry };
 }
 
 /** The card, from the host's store, or nothing when the host has none. */
@@ -138,7 +145,7 @@ function StorageCard({ store, w, clock }: { store: OfflineStore; w: OfflineWords
         <div data-testid="offline-unknown">
           <p role="alert">{w.statusUnknown}</p>
           <div className="pf-offline-actions">
-            <Button kind="secondary" testId="offline-retry" onClick={s.retry}>
+            <Button kind="secondary" testId="offline-retry" disabled={busy !== null} onClick={s.retry}>
               {w.retry}
             </Button>
             <Button kind="quiet" testId="offline-turn-off" busy={busy === "off"} busyLabel={w.turningOff} disabled={busy !== null && busy !== "off"}
