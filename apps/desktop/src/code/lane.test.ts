@@ -330,6 +330,10 @@ describe("what a lane learns from its events", () => {
     const errored = noteLane(done, { event: "turn.end", outcome: "error" }, 13_000);
     expect(errored).toMatchObject({ endedAt: 13_000, endedInError: true });
     expect(noteLane(errored, { event: "turn.end", outcome: "done" }, 14_000).endedInError).toBeUndefined();
+    // a turn the person stopped is remembered as that, so Manut's updates do not call it a finished job, and a later end forgets it
+    const stopped = noteLane(done, { event: "turn.end", outcome: "interrupted" }, 15_000);
+    expect(stopped).toMatchObject({ endedAt: 15_000, endedInterrupted: true });
+    expect(noteLane(stopped, { event: "turn.end", outcome: "done" }, 16_000).endedInterrupted).toBeUndefined();
     // a new turn does not take it away: the line is only read while the person has not looked, and the next turn clears that
     expect(noteLane(done, { event: "turn.start" }, 20_000).endedAt).toBe(9_999);
   });

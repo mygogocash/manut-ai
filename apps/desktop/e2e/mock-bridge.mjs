@@ -646,6 +646,10 @@ let team; // My team: null while the team ops are off, else { paused, since, rem
 // Manut's updates (item 333a): the posts `updates.list` answers, newest first, as the API's `GET /v1/feed` would after decoding, or
 // "refused" while mock.updates set it to refuse. Empty after every reset, as a new shop's feed is.
 let updatePosts = [];
+// The daily summary's switch (item 333b), the owner's: off at 08:00 after every reset, as a new shop's is; null while mock.summary made
+// the person a helper, who is shown nothing of it.
+const SUMMARY_OFF = { on: false, hour: 8, minute: 0, timeZone: "Asia/Bangkok", language: "en", maxDailySatang: 2 };
+let summarySwitch = { ...SUMMARY_OFF };
 let held = false; // mock.hold: scripted steps wait while it is on (see `schedule`)
 let startDelayMs = 50; // mock.startDelay: how long a message taken off the queue waits before its own turn starts (see `endTurn`)
 // How long the last message taken off a queue waited, measured here, before its turn started: `mock.startDelay` with no `ms` answers it, so a
@@ -814,6 +818,7 @@ function acctFind(p) {
 
 function reset() {
   updatePosts = [];
+  summarySwitch = { ...SUMMARY_OFF };
   held = false;
   startDelayMs = 50;
   lastStartWaitedMs = null;
@@ -1836,6 +1841,15 @@ const OPS = {
     const page = updatePosts.slice(from, from + 50);
     return { shop: "pilot:mock", posts: page, next: from + 50 < updatePosts.length ? page[page.length - 1].id : null };
   },
+  // The shop named is the one the person is in, as the runtime answers for its current shop; the page refuses an answer for another.
+  "updates.summary": () => ({ shop: shops.current ?? "", summary: summarySwitch }),
+  "updates.setSummary": (p) => {
+    if (summarySwitch === null) throw new OpError("owner_only", "Only the owner can change this.");
+    // `on` is optional in the contract: a change of hour alone leaves the switch as it was.
+    summarySwitch = { ...summarySwitch, ...(typeof p.on === "boolean" ? { on: p.on } : {}), ...(Number.isInteger(p.hour) ? { hour: p.hour } : {}),
+      ...(Number.isInteger(p.minute) ? { minute: p.minute } : {}) };
+    return { shop: shops.current ?? "", summary: summarySwitch };
+  },
   "automations.add": (p) => {
     const b = needWritable(p);
     for (const [k, n] of [["name", 120], ["schedule", 200], ["prompt", 8000]])
@@ -2136,6 +2150,11 @@ const OPS = {
   // mock.updates {posts} gives the feed these posts (newest first, `at` in ms); {refused: true} makes it refuse to be read
   "mock.updates": (p) => {
     updatePosts = p.refused === true ? "refused" : Array.isArray(p.posts) ? p.posts : [];
+    return {};
+  },
+  // mock.summary {helper: true} makes the person a helper, who is shown nothing of the summary's switch; {} makes them the owner again
+  "mock.summary": (p) => {
+    summarySwitch = p.helper === true ? null : { ...SUMMARY_OFF };
     return {};
   },
   "mock.pluginLoad": (p) => {
