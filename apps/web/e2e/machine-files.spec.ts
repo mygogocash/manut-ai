@@ -9,6 +9,8 @@ const probe = (page: Page) => page.evaluate(() => {
   const p = (window as unknown as { __files: Probe }).__files;
   return { saves: p.saves, discards: p.discards };
 });
+// CodeMirror's Mod is Meta where the engine looks like a Mac or an iPhone (WebKit's phone emulation does, on any host) and Control elsewhere.
+const mod = (page: Page) => page.evaluate(() => (/Mac|iPhone|iPad/.test(navigator.platform) || /iPhone|iPad/.test(navigator.userAgent) ? "Meta" : "Control"));
 async function targets(page: Page) {
   for (const button of await page.getByRole("button").all()) {
     const box = await button.boundingBox(); expect(box?.height).toBeGreaterThanOrEqual(44); expect(box?.width).toBeGreaterThanOrEqual(44);
@@ -33,7 +35,7 @@ test("types into the editor, sees Save and Not saved, and Mod-S saves once again
   await expect(page.getByTestId("machine-file-unsaved")).toHaveText("Not saved on Practice Mini");
   await expect(page.getByTestId("machine-file-save")).toBeEnabled();
   await targets(page);
-  await page.keyboard.press("ControlOrMeta+s");
+  await page.keyboard.press(`${await mod(page)}+s`);
   await expect(page.getByTestId("machine-file-unsaved")).toHaveCount(0);
   const { saves } = await probe(page);
   expect(saves).toHaveLength(1);
