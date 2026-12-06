@@ -118,6 +118,7 @@ export const lane: Record<keyof typeof en, string> = {
   "lane.pane.tests.none": "这条泳道还没有运行过测试。",
   "lane.pane.tests.running": "正在运行测试。",
   "lane.pane.tests.at": "完成于 {time}。",
+  "lane.pane.tests.atReplayed": "在重新接管此通道之前已完成。",
   "lane.pane.tests.stale": "这次运行之后有文件改动，所以结果是旧代码的。",
   "lane.pane.tests.output": "这次运行输出内容的末尾",
   "lane.pane.why.no_output": "智能体没有交出这次运行的输出。",

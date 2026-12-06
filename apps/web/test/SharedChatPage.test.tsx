@@ -40,7 +40,7 @@ describe("a shared chat's page", () => {
     expect(screen.getByText("Shared until 8 Dec 2026")).toBeTruthy();
     expect(screen.getByText("Only the newest messages are shown.")).toBeTruthy();
     expect(screen.getByText("File: menu.pdf")).toBeTruthy();
-    expect(screen.getByText("Shop owner")).toBeTruthy();
+    expect(screen.getByText("Workspace owner")).toBeTruthy();
     expect(screen.getByText("Manut")).toBeTruthy();
     // what a message says is text: no element made from it, no link and nothing to press or type in
     expect(container.querySelector("img")).toBeNull();

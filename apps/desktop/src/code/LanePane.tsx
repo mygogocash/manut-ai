@@ -40,7 +40,7 @@ import { getHost } from "../sessions/host";
 import type { SessionRec } from "../sessions/agents";
 import { OPEN_FILES, type DiffFolds } from "./viewedDiff";
 import type { Current, Scope } from "./paneReview";
-import { CommitWords } from "./CommitWords";
+import { CommitWords, type CommitHost } from "./CommitWords";
 import { titlesFor, useTitleModel } from "../lib/titleModel";
 import { useLaneFolderRead, useLaneReview } from "./useLaneFolder";
 import { laneTests, type LaneTests } from "./lane";
@@ -180,7 +180,7 @@ function TestsPane({ tests, time, outputOpen, onOutputOpen }: { tests: LaneTests
             </details>
           )}
           <div className="mut" data-testid="lane-tests-at">
-            {t("lane.pane.tests.at", { time: time(last.at) })}
+            {last.replayed ? t("lane.pane.tests.atReplayed") : t("lane.pane.tests.at", { time: time(last.at) })}
           </div>
         </div>
       )}
@@ -195,6 +195,11 @@ function TestsPane({ tests, time, outputOpen, onOutputOpen }: { tests: LaneTests
 
 const NONE: Current = { key: null, was: 0 };
 const nothing = () => undefined;
+
+/** The commit-message proposal the Diff draws under "Not committed": none when titles are off or the session has no folder to read. */
+export function commitWordsFor(folder: string | null, host: CommitHost, on: boolean): PaneDiffProps["commitWords"] {
+  return folder && on ? (files) => <CommitWords key={folder} host={host} worktree={folder} files={files} /> : undefined;
+}
 
 export function LanePaneView({ view, onView, width = null, keys = currentKeys(), files, moreFiles, needs, asked, onAdd, preview, tests, outputOpen = false, onOutputOpen = nothing, time = (ms) => hhmm(new Date(ms)), scopes = null, prefs = DIFF_DEFAULTS, onPrefs = nothing, current = NONE, onCurrent = nothing, viewed, onViewed, folds, onFolds, read, filePane, open, openFailed, commitWords, running, onSettings }: LanePaneProps) {
   return (
@@ -297,9 +302,10 @@ export function LanePane({ chatKey, chat, laneDir = null, worktree = null, own =
   const editorFolder = folder ? (folder.root ?? (laneDir ? (worktree ?? laneDir) : null)) : null;
   const editorChoice = useEditorChoice(editorHost, editorFolder);
   const openLine = useOpenLine(editorChoice && editorFolder ? { host: editorHost, folder: editorFolder, name: editorChoice.label } : undefined);
-  // A commit message is proposed only for a lane (its worktree), only while the person has titles on (item 262).
+  // A commit message is proposed while the person has titles on (item 262): for a lane by its worktree, and for a session in the
+  // developer's own folder by that folder (item 262b), which is the key a run is cancelled by.
   const titleSettings = useTitleModel();
-  const commitWords: PaneDiffProps["commitWords"] = worktree && laneDir && titlesFor("claude", titleSettings) ? (files) => <CommitWords key={worktree} host={editorHost} worktree={worktree} files={files} /> : undefined;
+  const commitWords = commitWordsFor(laneDir ? worktree : (own?.dir ?? null), editorHost, titlesFor("claude", titleSettings));
   const scopes: PaneScopes | null = folder
     ? {
         scope,

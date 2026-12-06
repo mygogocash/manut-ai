@@ -474,7 +474,7 @@ function demoSharedChat(nowMs: number): SharedChatView {
     expiresAt: created + 7 * 86_400_000,
     cut: false,
     messages: [
-      { from: "owner", text: "Can you write a Christmas post for the shop?", at: created - 600_000 },
+      { from: "owner", text: "Can you write a Christmas post for us?", at: created - 600_000 },
       { from: "buddy", text: "Here is a draft: \"Our Christmas cakes are back. Order by 20 December for •••.\"", at: created - 540_000 },
       { from: "owner", text: "Good. Post it on Friday morning.", at: created - 480_000 },
     ],
@@ -2127,6 +2127,31 @@ export function createFakeApi(options: FakeApiOptions = {}): PilotApi & { reset(
     webDecide: async (input) => {
       await quiet(() => undefined);
       return webSession ? webSession.world.decide(input) : { status: 401, body: { error: "session_ended", shop: input.shop } };
+    },
+    webShop: async (call) => {
+      await quiet(() => undefined);
+      return webSession ? webSession.world.shop(call) : { status: 401, body: { error: "session_ended", shop: call.shop } };
+    },
+    webPassOn: async (input) => {
+      await quiet(() => undefined);
+      return webSession ? webSession.world.passOn(input) : { status: 401, body: { error: "session_ended", shop: input.shop } };
+    },
+    webCompanion: async (shop) => {
+      await quiet(() => undefined);
+      return webSession ? webSession.world.companion.read(shop) : { status: 401, body: { error: "session_ended", shop } };
+    },
+    webChatThread: async (shop, id, page) => {
+      await quiet(() => undefined);
+      return webSession ? webSession.world.companion.page(shop, id, page) : { status: 401, body: { error: "session_ended", shop } };
+    },
+    webCompanionSend: async (input) => {
+      await quiet(() => undefined);
+      return webSession ? webSession.world.companion.send(input.shop, input.text, input.file) : { status: 401, body: { error: "session_ended", shop: input.shop } };
+    },
+    // Practice keeps no task threads, only the companion, which is never pinned (item 343): every pin names no thread.
+    webChatPin: async (input) => {
+      await quiet(() => undefined);
+      return webSession ? { status: 404, body: { error: "thread_not_found" } } : { status: 401, body: { error: "session_ended", shop: input.shop } };
     },
     webSignOut: async () => {
       await quiet(() => {

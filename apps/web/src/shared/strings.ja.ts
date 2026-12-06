@@ -10,7 +10,7 @@ export const ja: SharedStrings = {
   readOnly: "このチャットのコピーです。読むために共有されています。ここでは変更も返信もできません。",
   until: (date) => `${date} まで共有`,
   cut: "新しいメッセージだけを表示しています。",
-  owner: "店主",
+  owner: "ワークスペースのオーナー",
   buddy: "Manut",
   file: (name) => `ファイル: ${name}`,
   offTitle: "このリンクは無効にされました",

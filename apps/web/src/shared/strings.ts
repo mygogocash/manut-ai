@@ -44,7 +44,7 @@ const en: SharedStrings = {
   readOnly: "A copy of this chat, shared to read. Nothing here can be changed or answered.",
   until: (date) => `Shared until ${date}`,
   cut: "Only the newest messages are shown.",
-  owner: "Shop owner",
+  owner: "Workspace owner",
   buddy: "Manut",
   file: (name) => `File: ${name}`,
   offTitle: "This link was switched off",

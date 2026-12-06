@@ -11,7 +11,7 @@ export const th: SharedStrings = {
   readOnly: "สำเนาของแชทนี้ แชร์ไว้ให้อ่าน แก้ไขหรือตอบอะไรในหน้านี้ไม่ได้",
   until: (date) => `แชร์ถึง ${date}`,
   cut: "แสดงเฉพาะข้อความล่าสุด",
-  owner: "เจ้าของร้าน",
+  owner: "เจ้าของเวิร์กสเปซ",
   buddy: "Manut",
   file: (name) => `ไฟล์: ${name}`,
   offTitle: "ลิงก์นี้ถูกปิดแล้ว",

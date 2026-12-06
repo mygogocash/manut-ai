@@ -14,7 +14,8 @@ import { holdsExpired, modelTenantRoute, nextSweepAt, sweepExpiredHolds, wipeMod
 import { ownerLineTenantRoute } from "./owner-line-store";
 import { peopleTenantRoute, wipePeopleTenant } from "./people-store";
 import { pilotTenantRoute, wipePilotTenant } from "./pilot-store";
-import { routineTenantRoute, wipeRoutineTenant } from "./routine-store";
+import { pausedReminder, routineTenantRoute, wipeRoutineTenant } from "./routine-store";
+import { takeUnheard, updatesTenantRoute, wipeUpdatesTenant } from "./update-store";
 import type { TenantDataEnv } from "./tenant-data";
 import { errorCode } from "./log-safe";
 
@@ -133,6 +134,8 @@ export class TenantObject extends DurableObject {
         console.error("tenant alarm job failed", job.name, errorCode(error));
       }
     }
+    // A job can post to Manut's feed too (an expired model hold that takes the month past 80%), and no request follows it.
+    if (takeUnheard(this.ctx.storage.kv)) this.feed.touch();
     await this.arm();
   }
 
@@ -155,7 +158,15 @@ export class TenantObject extends DurableObject {
     if (current !== at) await this.ctx.storage.setAlarm(at);
   }
 
+  /// Every request, then the feed's ping for any post of Manut's feed one of them wrote (update-store.ts, `takeUnheard`), so
+  /// a producer deep in another store needs no way to the feed of its own.
   override async fetch(request: Request): Promise<Response> {
+    const response = await this.route(request);
+    if (takeUnheard(this.ctx.storage.kv)) this.feed.touch();
+    return response;
+  }
+
+  private async route(request: Request): Promise<Response> {
     const url = new URL(request.url);
     if (request.method === "POST" && url.pathname === "/consent") {
       return this.consent(request);
@@ -214,13 +225,19 @@ export class TenantObject extends DurableObject {
     if (url.pathname === "/memory" || url.pathname.startsWith("/memory/")) {
       return memoryTenantRoute(this.ctx.storage, request, url);
     }
+    // Manut's update feed: short posts about what already happened at the shop (update-store.ts). A read first looks for a
+    // long pause's reminder (routine-store.ts).
+    if (url.pathname === "/updates" || url.pathname.startsWith("/updates/")) {
+      return updatesTenantRoute(this.ctx.storage, request, url, pausedReminder);
+    }
     // Buddy's chat with the owner: its threads, their messages and the hour's count (chat-store.ts). A kept exchange and a
     // removed thread ping the live feed (item 342a), so a phone shows Manut's answer, sent from another device, without
     // waiting for its minute's read. The chat lives in this object, so the ping is this object's own, costs no call, and
-    // happens only once the write committed: a refusal, an admit or an approval step pings nothing.
+    // happens only once the write committed: a refusal, an admit or an approval step pings nothing. A pin set or cleared
+    // pings too (item 343), so the person's other device moves the chat in or out of its Pinned section.
     if (url.pathname.startsWith("/chat/")) {
       const response = await chatTenantRoute(this.ctx.storage, request, url);
-      if (request.method === "POST" && response.ok && (url.pathname === "/chat/commit" || url.pathname === "/chat/delete")) {
+      if (request.method === "POST" && response.ok && ["/chat/commit", "/chat/delete", "/chat/pin"].includes(url.pathname)) {
         this.feed.touch();
       }
       return response;
@@ -452,7 +469,8 @@ export class TenantObject extends DurableObject {
   /// forgotten texts), people (helpers, invites and every helper
   /// session, so no helper can open a deleted shop), artifact links (every
   /// page and its way in, so no link of the shop opens again), Buddy's chat
-  /// (every thread, every message and the hour's count) and its chat links (every copy and its way in), then writes a
+  /// (every thread, every message and the hour's count), its chat links (every copy and its way in) and Manut's update
+  /// feed (every post and the keys of those posted once), then writes a
   /// tombstone.
   /// Sessions are wiped by AuthObject through the worker; the tombstone
   /// proves the deletion happened and marks any data that reappears
@@ -481,6 +499,7 @@ export class TenantObject extends DurableObject {
     await wipeArtifactsTenant(this.ctx.storage, body.tenant);
     await wipeChatTenant(this.ctx.storage, body.tenant);
     await wipeChatLinksTenant(this.ctx.storage, body.tenant);
+    await wipeUpdatesTenant(this.ctx.storage, body.tenant);
     const tombstone = { deletedAt: new Date().toISOString(), tasksWiped: ids.length };
     await this.ctx.storage.put(`tomb:${body.tenant}`, tombstone);
     // The shop is gone, and so is every session that followed it: its sockets close, and each desktop learns why from

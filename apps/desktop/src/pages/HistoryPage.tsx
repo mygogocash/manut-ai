@@ -17,6 +17,9 @@ import { rowStatus } from "../threads/ThreadTree";
 import type { ThreadStatus } from "../threads/status";
 import { MenuIcon, SearchGlyph } from "../sidebar/menuIcons";
 import { Avatar } from "../ui";
+import { chatgptRows, GPT_FOUND, GPT_LISTED } from "../chatgpt/history";
+import { openChatgpt } from "../chatgpt/open";
+import { chatgptHeadsNow, useChatgptHeads } from "../chatgpt/store";
 import { Empty, MenuPageFrame } from "./MenuPage";
 import { OwnersOnly } from "./OwnersOnly";
 import { byDay, dayBand, historyEntries, jobLane, lanesPresent, matchWords, threadLane, type HistoryLane, type LaneWho } from "./history";
@@ -73,8 +76,9 @@ export interface HistoryRowView {
   /** A conversation with Buddy (item 102l-6): its menu ends with Remove, which asks first. None for any other row. */
   remove?: ConversationRef;
   /** "job": a job of the team (its page opens), not a thread. Its tag is its stage's, not a thread's status. "past": a Claude
-   *  Code or Codex conversation of a folder brought over (item 101e), which continues as a session when opened. */
-  kind?: "job" | "past";
+   *  Code or Codex conversation of a folder brought over (item 101e), which continues as a session when opened. "chatgpt": a chat
+   *  brought over from a ChatGPT export (item 311), which opens read-only (src/chatgpt). */
+  kind?: "job" | "past" | "chatgpt";
   /** A past conversation's agent, drawn by its mark in place of a member's face. */
   agent?: PastChat["agent"];
   /** A past conversation's folder, by its name. */
@@ -126,6 +130,8 @@ export function historyLanes(s: AppState & Actions, jobs: readonly JobRow[] = []
     ...threadsNotJobs(s, members, jobs).map((e) => threadLane(e.bot, who)),
     ...jobs.map((j) => jobLane(j.bot, who)),
     ...past.map(() => "code" as const),
+    // the chats brought over from ChatGPT are conversations (item 311)
+    ...(chatgptHeadsNow().length ? (["chat"] as const) : []),
   ]);
 }
 
@@ -230,8 +236,10 @@ export function historyDays(
       } satisfies HistoryRowView,
     }))
     .filter((x) => lane === "all" || x.row.lane === lane);
+  // the chats brought over from ChatGPT (item 311), kept on this Mac and read from there (chatgpt/store.ts)
+  const gpt = chatgptRows(chatgptHeadsNow(), query, lane, untitled, (id) => openChatgpt({ kind: "chat", id })).rows;
   // The sort is stable, so a thread and a job of the same moment keep the threads first.
-  return byDay([...threads, ...work, ...brought].sort((a, b) => b.ts - a.ts), nowMs).map((d) => {
+  return byDay([...threads, ...work, ...brought, ...gpt].sort((a, b) => b.ts - a.ts), nowMs).map((d) => {
     const band = dayBand(d, nowMs);
     return { key: String(d.day), label: band.label, date: band.date, rows: d.entries.map((x) => x.row) };
   });
@@ -332,6 +340,8 @@ export function HistoryView({
   archive,
   nowMs = Date.now(),
   helped = null,
+  gptMore = false,
+  gptFoundMore = false,
   onNeeds,
   select = NO_SELECT,
   onImport,
@@ -347,6 +357,10 @@ export function HistoryView({
   /** The shop shown, when the person only helps there: its past work and its activity log are its owner's, so the page says
    *  whose they are in place of the list, the search and the log's button. */
   helped?: Pick<ShopRow, "name" | "owner"> | null;
+  /** More chats were brought over from ChatGPT than the list shows with nothing typed (item 311): a line says the search finds them */
+  gptMore?: boolean;
+  /** A search matched more imported chats than the list shows (item 311): a line asks for more words to narrow it */
+  gptFoundMore?: boolean;
   /** opens Needs you, from the words a helper's shop shows */
   onNeeds?: () => void;
   /** Several chats selected at once (item 94, sidebar/useRowSelect.ts); none: a click opens its row. */
@@ -468,6 +482,10 @@ export function HistoryView({
                           <span className="hist-agent" aria-hidden="true">
                             <AgentMark agent={r.agent} size={18} />
                           </span>
+                        ) : r.kind === "chatgpt" ? (
+                          <span className="hist-gpt" aria-hidden="true">
+                            <MenuIcon row="history" />
+                          </span>
                         ) : (
                           <Avatar bot={r.bot} size={24} />
                         )}
@@ -483,6 +501,11 @@ export function HistoryView({
                         {r.kind === "past" && r.folder && (
                           <span className="tag" data-testid="history-folder">
                             {r.folder}
+                          </span>
+                        )}
+                        {r.kind === "chatgpt" && (
+                          <span className="tag" data-testid="history-from-chatgpt">
+                            {t("gpt.from")}
                           </span>
                         )}
                         <span className="when">{r.who}</span>
@@ -520,6 +543,16 @@ export function HistoryView({
         {pastMore && (
           <p className="none" data-testid="history-past-more">
             {t("history.pastMore", { n: HISTORY_PER_AGENT })}
+          </p>
+        )}
+        {gptMore && (
+          <p className="none" data-testid="history-gpt-more">
+            {t("gpt.more", { n: GPT_LISTED })}
+          </p>
+        )}
+        {gptFoundMore && (
+          <p className="none" data-testid="history-gpt-found-more">
+            {t("gpt.moreFound", { n: GPT_FOUND })}
           </p>
         )}
         {archive && archive.length > 0 && <HistoryArchive rows={archive} />}
@@ -584,7 +617,9 @@ export function HistoryPage() {
   const more = useShowOlder(reload);
   // the conversations of the folders brought over from Claude Code and Codex (item 101e)
   const past = useBroughtOver();
-  const hasThreads = jobs.length > 0 || past.chats.length > 0 || selectSidebarBots(s).some((b) => (s.threads[b.name]?.length ?? 0) > 0);
+  // the chats brought over from ChatGPT (item 311); `historyDays` reads the same list, and this draws the page again when it changes
+  const gptHeads = useChatgptHeads();
+  const hasThreads = jobs.length > 0 || past.chats.length > 0 || gptHeads.length > 0 || selectSidebarBots(s).some((b) => (s.threads[b.name]?.length ?? 0) > 0);
   // A kind that has no entry any more (its last one went) gives way to All, rather than leaving an empty list under a chip
   // that is gone.
   const [picked, setPicked] = useState<HistoryLane | "all">("all");
@@ -599,6 +634,8 @@ export function HistoryPage() {
   return (
     <HistoryView
       select={select}
+      gptMore={!query.trim() && (lane === "all" || lane === "chat") && gptHeads.length > GPT_LISTED}
+      gptFoundMore={!!query.trim() && chatgptRows(gptHeads, query, lane, t("thread.untitled"), () => {}).more}
       days={days}
       archive={historyArchive(s, marks)}
       query={query}

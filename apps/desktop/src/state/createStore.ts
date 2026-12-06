@@ -75,7 +75,7 @@ import { reduce, type Action } from "./reducer";
 import { AddUnsure, settledAdd } from "./teamAdd";
 import { createNavigation } from "./navigation";
 import { askDisplay } from "../windows/askDisplay";
-import { bringChatForward, bringLaneForward, laneAway, returnBeforeScopeChange } from "../windows/holder";
+import { bringChatForward, bringSessionForward, returnBeforeScopeChange, sessionAwayAnywhere } from "../windows/holder";
 
 // ---- store ----------------------------------------------------------------------------------
 
@@ -205,6 +205,10 @@ export interface Actions {
   /** The Artifacts page (item 83): the shop's public links, and a publish or a removal of one by the id of the ask the person
    *  settled with a yes (src/runtime/artifactAsks.ts). Nothing else can publish or remove a link. */
   artifactsList(): Promise<OpMap["artifacts.list"]["result"]>;
+  /** Manut's update feed (item 333a): a page of the posts of the shop the switcher shows, newest first, older than `before`. */
+  updatesList(before?: string): Promise<OpMap["updates.list"]["result"]>;
+  /** Opens Manut's updates (pages/UpdatesPage.tsx), which returns to where it was opened from. */
+  openUpdates(): void;
   artifactsPublish(ask: string): Promise<OpMap["artifacts.publish"]["result"]>;
   /** A bundle of skills (item 84), by the id of the ask the person settled with a yes after looking at every file. */
   artifactsPublishSkills(ask: string): Promise<OpMap["artifacts.publishSkills"]["result"]>;
@@ -1519,6 +1523,8 @@ export function createStore(bridge: BridgeLike, opts: StoreOptions = {}): Store 
     routineAllowNightReplies: (shop, routine) => bridge.request("routine.allowNightReplies", { shop, routine }),
     routineStopNightReplies: (shop, routine) => bridge.request("routine.stopNightReplies", { shop, routine }),
     artifactsList: () => bridge.request("artifacts.list", {}),
+    updatesList: (before) => bridge.request("updates.list", before === undefined ? {} : { before }),
+    openUpdates: () => dispatch({ type: "ui.updates" }),
     artifactsPublish: (ask) => bridge.request("artifacts.publish", { ask }),
     artifactsPublishSkills: (ask) => bridge.request("artifacts.publishSkills", { ask }),
     artifactsRemoval: (plan) => bridge.request("artifacts.removal", { plan }),
@@ -1743,12 +1749,14 @@ export function createStore(bridge: BridgeLike, opts: StoreOptions = {}): Store 
       else if (state.selectedBot !== bot || state.ui.view !== "chat") await selectBot(bot);
     },
     openSession(id, options) {
-      // Opening a lane that is in the second window takes the person to that window, and main stays where it is; main goes to the lane
+      // Opening a lane or a terminal that is in the second window takes the person to that window, and main stays where it is; main goes to the lane
       // only when the window cannot come forward (item 163l, windows/holder.ts). Any other session opens as it always did, and so does
       // one main opens by itself (`automatic`): that is not a person asking for the lane, and brings no window forward.
-      if (id && !options?.automatic && laneAway(id)) {
-        void bringLaneForward(id).then((forward) => {
-          if (!forward) dispatch({ type: "ui.session", id });
+      if (id && !options?.automatic && sessionAwayAnywhere(id)) {
+        // the person may open something else while the window is asked, so a late refusal must not replace what they chose since
+        const { view: viewThen, session: sessionThen } = state.ui;
+        void bringSessionForward(id).then((forward) => {
+          if (!forward && state.ui.view === viewThen && state.ui.session === sessionThen) dispatch({ type: "ui.session", id });
         });
         return;
       }

@@ -12,16 +12,22 @@
 // The Your Mac page itself (pairing, the Macs and their controls) is the host's (host.tsx `YourMac`).
 import type { MacBackend } from "@manut/machine-client";
 import { BrandMark, Button, Skeleton, ToastShelf, useToasts } from "@manut/ui-kit";
-import { useEffect, useId, useRef, useState, type ReactNode } from "react";
+import { useCallback, useEffect, useId, useMemo, useRef, useState, type ReactNode } from "react";
 import { ChatTitle } from "../chat/ChatTitle";
+import { CloudAccount } from "../cloud/CloudAccount";
+import { OfflineStorage } from "../offline/OfflineStorage";
 import { isCompanion } from "../chat/model";
-import { useMobileHost } from "../host";
+import { MobileHostProvider, useMobileHost } from "../host";
 import { useMachines } from "../mac/useMachines";
 import { MoreAction, MoreHub, MorePill, usePrefs, type MoreTile } from "../more";
+import { SearchOverlay } from "../settings/SearchOverlay";
+import { SettingsSheet } from "../settings/SettingsSheet";
+import { useSettingsPrefs } from "../settings/useLook";
 import { MobileShell, PracticePill, type PracticeNote } from "../shell/MobileShell";
 import { pinTab, popOff, pushOnto, rootOf, topOf, type PinnedTab, type Stack, type TabId } from "../shell/model";
 import { fill, moreWordsOf, shellWordsOf, type MobileStrings, type MobileWords } from "../strings/frame";
 import { AskSheet } from "./AskSheet";
+import { useAskHaptics } from "./askHaptics";
 import { ChatPage } from "./ChatPage";
 import { Drawer, placeOf, type Page } from "./Drawer";
 import { useBackOnline, useKeyboardInset, useNow, useSwipe, useWide } from "./hooks";
@@ -42,6 +48,7 @@ import {
   type PhoneChat,
 } from "./model";
 import { ManutPage, MorePage, NeedsPage, NewPage } from "./Pages";
+import { searchSourcesOf } from "./searchSources";
 import { HomeComposer, composerState } from "../screens/home";
 import { PhoneHome } from "../screens/home/PhoneHome";
 import "./frame.css";
@@ -119,7 +126,10 @@ export function PhoneFrame({ s, words, backend, practice, practiceNote, clock = 
   const f = words.frame;
   const shellWords = shellWordsOf(f);
   const machines = useMachines(backend);
-  const { YourMac, pinnedTabs: hostPins, start, onSearch } = useMobileHost();
+  const host = useMobileHost();
+  const { YourMac, haptics, pinnedTabs: hostPins, start, onSearch, settings } = host;
+  const sw = words.settings;
+  const lookPrefs = useSettingsPrefs();
   const { prefs } = usePrefs();
   const wide = useWide();
   const keyboard = useKeyboardInset();
@@ -128,9 +138,36 @@ export function PhoneFrame({ s, words, backend, practice, practiceNote, clock = 
   const toasts = useToasts();
   const [stack, setStack] = useState<Stack<Page> | null>(null);
   const [menu, setMenu] = useState(false);
+  const menuOpen = useRef(false);
+  menuOpen.current = menu;
   const [sheet, setSheet] = useState<{ place: ChatPlace; ask: string } | null>(null);
   const [shown, setShown] = useState<ReadonlySet<string>>(() => new Set());
   const [patient, setPatient] = useState(false);
+  // Settings (a page sheet) or Search (a full-screen overlay), opened from More and the drawer (item 340). Either is modal: the page
+  // under it is out of reach, and closing it only closes it.
+  const [top, setTop] = useState<"settings" | "search" | null>(null);
+  // The host a screen under the shell sees: this frame draws Settings and Search itself (they need its Macs and chats), so it
+  // gives More and the drawer the two ways in. With no words for them, none is given and nothing is drawn dead.
+  // When either opens from the drawer, its close hands the focus to the menu button: the drawer is shut and inert by then, so
+  // the element the overlay would return to cannot take it and the focus would drop to the top of the page.
+  const fromDrawer = useRef(false);
+  const openSettings = useCallback(() => {
+    fromDrawer.current = menuOpen.current;
+    setMenu(false);
+    setTop("settings");
+  }, []);
+  const openSearch = useCallback(() => {
+    fromDrawer.current = menuOpen.current;
+    setMenu(false);
+    setTop("search");
+  }, []);
+  const closeTop = () => {
+    // A result that opened a page has already asked for the page's title: the destination is announced, not the menu button.
+    if (fromDrawer.current && refocus.current !== "title") refocus.current = "menu";
+    fromDrawer.current = false;
+    setTop(null);
+  };
+  const shellHost = useMemo(() => (sw ? { ...host, onSearch: openSearch, onSettings: openSettings } : host), [host, sw, openSearch, openSettings]);
   const frame = useRef<HTMLDivElement>(null);
   const title = useRef<HTMLHeadingElement>(null);
   // Where the focus goes after the next render: the page's title when a page was opened (so a screen reader says where it
@@ -158,6 +195,8 @@ export function PhoneFrame({ s, words, backend, practice, practiceNote, clock = 
   const pinnedIds = new Set(pinnedTabs.map((t) => t.id).filter((id) => Object.hasOwn(PINNABLE, id)));
 
   useBackOnline(machines, () => toasts.say(f["phone.backOnline"]));
+  // The chat on screen is where an answer is pressed, on its card or on its sheet: a haptic once the Mac settles or refuses it.
+  useAskHaptics(haptics, place ? `${place.host}\n${place.chat}` : null, view?.phase === "paired" && view.open ? view.open.asks : null);
 
   // The app opens on the last chat that needs the person, else the newest, else Manut's greeting, once every Mac has said
   // what it has (or the wait has gone on long enough). A starting place the host was given (a notification's tap) opens at
@@ -198,13 +237,13 @@ export function PhoneFrame({ s, words, backend, practice, practiceNote, clock = 
   // menu left open when the screen widened neither holds a sheet back nor makes the page modal; and the open state is let go
   // of at the widening, or narrowing again would bring back a drawer that nobody opened, over whatever is in front by then.
   const drawerOpen = modal && menu;
-  const modalOpen = drawerOpen || sheetOn;
+  const modalOpen = drawerOpen || sheetOn || top !== null;
   useEffect(() => {
     if (wide) setMenu(false);
   }, [wide]);
   useEffect(() => {
-    if (!sheetOn && candidateId !== null && chatHost !== null && chatId !== null && !drawerOpen) setSheet({ place: { host: chatHost, chat: chatId }, ask: candidateId });
-  }, [sheetOn, candidateId, chatHost, chatId, drawerOpen]);
+    if (!sheetOn && candidateId !== null && chatHost !== null && chatId !== null && !drawerOpen && top === null) setSheet({ place: { host: chatHost, chat: chatId }, ask: candidateId });
+  }, [sheetOn, candidateId, chatHost, chatId, drawerOpen, top]);
   const sheetRemote = sheet ? (entries.find((e) => e.id === sheet.place.host)?.remote ?? null) : null;
   const sheetView = sheetRemote?.view ?? null;
   // The sheet goes by itself once its ask is settled (by this phone's answer, or at the Mac), or its Mac is gone; a closed or
@@ -233,6 +272,9 @@ export function PhoneFrame({ s, words, backend, practice, practiceNote, clock = 
    *  the same Mac, which takes over. A sheet that was up is closed as Answer later closes it: remembered, never answered. */
   const moveTo = (next: Stack<Page>) => {
     const to = topOf(next);
+    // A tick for reaching another page; pressing the page already shown (a chat opened again for its sheet) moves nothing.
+    const moved = page === null || page.kind !== to.kind || (page.kind === "chat" && to.kind === "chat" && !samePlace(page.place, to.place));
+    if (moved) haptics?.selection();
     if (page?.kind === "chat" && !(to.kind === "chat" && to.place.host === page.place.host)) {
       entries.find((e) => e.id === page.place.host)?.remote.closeChat();
     }
@@ -241,6 +283,7 @@ export function PhoneFrame({ s, words, backend, practice, practiceNote, clock = 
     setSheet(null);
     setStack(next);
     setMenu(false);
+    setTop(null);
   };
   /** A drawer row and a page's link open a root; a card (`again`) opens its chat on top of the page it is on, with Back, and
    *  puts the chat's waiting approval up again even if it was closed before. */
@@ -289,6 +332,8 @@ export function PhoneFrame({ s, words, backend, practice, practiceNote, clock = 
     return (
       <BareFrame {...(bar ? { bar } : {})} practice={barePractice}>
         <YourMac machines={machines} now={clock} />
+        <CloudAccount />
+        <OfflineStorage />
         {unpaired}
       </BareFrame>
     );
@@ -356,6 +401,7 @@ export function PhoneFrame({ s, words, backend, practice, practiceNote, clock = 
 
   const sheetAskView = sheetView?.phase === "paired" && sheetView.open ? sheetView.open.view.asks.find((a) => a.id === sheet?.ask) : undefined;
   return (
+    <MobileHostProvider host={shellHost}>
     <MobileShell
       words={shellWords}
       tab={stack ? tabOf(stack[0], pinnedIds) : null}
@@ -381,7 +427,7 @@ export function PhoneFrame({ s, words, backend, practice, practiceNote, clock = 
       practice={pill}
       // Home's composer pill, or its one line saying why there is none, sits in the shell's slot above the tab bar. No other
       // page has one yet (the chat keeps its own foot until item 338).
-      pill={page?.kind === "more" && onSearch ? <MorePill words={moreWordsOf(f)} /> : page?.kind === "home" ? <HomeComposer words={f} state={composerState(canStart)} onStart={() => go({ kind: "new" })} /> : null}
+      pill={page?.kind === "more" && (sw || onSearch) ? <MorePill words={moreWordsOf(f)} /> : page?.kind === "home" ? <HomeComposer words={f} state={composerState(canStart)} onStart={() => go({ kind: "new" })} /> : null}
       notes={bar}
       keyboard={keyboard}
       wide={wide}
@@ -404,11 +450,14 @@ export function PhoneFrame({ s, words, backend, practice, practiceNote, clock = 
               close={closeSheet}
             />
           )}
+          {sw && top === "settings" && <SettingsSheet words={sw} m={m} host={{ ...(settings ?? { version: "" }), prefs: lookPrefs }} machines={machines} practice={practice ? { exit: practiceNote?.exit } : null} close={closeTop} />}
+          {sw && top === "search" && <SearchOverlay words={sw} sources={searchSourcesOf(machines, chats, { multi, canStart, go })} close={closeTop} />}
           <ToastShelf notes={toasts.notes} onGone={toasts.gone} />
         </>
       }
     >
       {content}
     </MobileShell>
+    </MobileHostProvider>
   );
 }

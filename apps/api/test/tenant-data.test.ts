@@ -40,6 +40,8 @@ function defaults(): Record<string, () => Response> {
       from: "owner", text: "How did sales go?" }] }] }),
     "TENANT GET /chat-links/export": () => Response.json({ links: [{ id: "chl-1", thread: "cht-1", title: "Sales",
       includeDetails: false, messages: [{ from: "owner", text: "How did sales go?", at: 1 }] }] }),
+    "TENANT GET /updates/export": () => Response.json({ posts: [{ id: "upd-1", kind: "job.done", member: "ton",
+      at: "2026-12-05T03:00:00.000Z", opens: { task: "task-a" }, params: { taskId: "task-a" } }] }),
     "TENANT POST /pilot/prune": () => Response.json({ messagesPruned: 0 }),
     "TENANT POST /tenant-wipe": () => Response.json({ deletedAt: "2026-09-24T00:00:00.000Z", tasksWiped: 2 }),
     "TASK GET /export": () => Response.json({ task: { id: "unnamed" }, events: [], actions: [], attempts: [] }),
@@ -222,6 +224,7 @@ describe("tenant export fan-out", () => {
       artifacts?: unknown[];
       chat?: unknown;
       chatLinks?: unknown[];
+      updates?: unknown[];
     };
     expect(body.tenant).toBe(TENANT);
     expect((body.tasks ?? []).map((entry) => entry.task?.id)).toEqual(TASK_IDS);
@@ -253,6 +256,9 @@ describe("tenant export fan-out", () => {
     // The chats shared by link (gap-share-chat): each link's record with its copy, never its key.
     expect(body.chatLinks).toEqual([{ id: "chl-1", thread: "cht-1", title: "Sales", includeDetails: false,
       messages: [{ from: "owner", text: "How did sales go?", at: 1 }] }]);
+    // Manut's update feed: every post kept, by ids and counts only.
+    expect(body.updates).toEqual([{ id: "upd-1", kind: "job.done", member: "ton", at: "2026-12-05T03:00:00.000Z",
+      opens: { task: "task-a" }, params: { taskId: "task-a" } }]);
   });
 
   for (const [route, part] of [
@@ -272,6 +278,7 @@ describe("tenant export fan-out", () => {
     ["TENANT GET /artifacts/export", "artifacts"],
     ["TENANT GET /chat/export", "chat"],
     ["TENANT GET /chat-links/export", "chatLinks"],
+    ["TENANT GET /updates/export", "updates"],
     ["TENANT GET /index", "index"],
   ] as const) {
     it(`answers export_incomplete when the ${part} read fails`, async () => {

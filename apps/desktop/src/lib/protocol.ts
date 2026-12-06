@@ -17,6 +17,7 @@ import type { MakeShopOps } from "../runtime/makeShop";
 import type { OwnerCodeOps } from "../runtime/ownerCode";
 import type { PeopleOps } from "../runtime/people";
 import type { RoutineOps } from "../runtime/routines";
+import type { UpdateOps } from "../runtime/updates";
 import type { AgentRunSummary, CliAgent, CliAgentStatus, NodePr, RunDetail } from "./runs";
 
 export type BotStatus = "online" | "offline" | "starting";
@@ -412,7 +413,7 @@ export interface FolderResumeResult extends FolderOpenResult {
  *  vault and outposts, in `src/runtime/connections.ts`; Settings › People, the helpers around the shop, in
  *  `src/runtime/people.ts`; Settings › Permission, the shop's consent to cloud work, in `src/runtime/consent.ts`; and the
  *  owner's link code, in `src/runtime/ownerCode.ts`). */
-export interface OpMap extends MissionOps, MemoryOps, RoutineOps, ConnectionOps, PeopleOps, GoogleOps, ConsentOps, MakeShopOps, OwnerCodeOps, ArtifactOps, ChatLinkOps {
+export interface OpMap extends MissionOps, MemoryOps, RoutineOps, ConnectionOps, PeopleOps, GoogleOps, ConsentOps, MakeShopOps, OwnerCodeOps, ArtifactOps, ChatLinkOps, UpdateOps {
   hello: { params: Record<string, never>; result: HelloResult };
   "bots.list": { params: Record<string, never>; result: { bots: Bot[] } };
   "chat.open": { params: { bot: string; existing_only?: boolean }; result: ChatOpenResult };
@@ -867,6 +868,8 @@ export type BridgeEvent =
       pass_on?: boolean;
       /** A note a helper passed on with it, shown with the ask. */
       passed_on?: PassedOnNote;
+      /** The generation the core stamped on this ask of an app chat (`AgentAsks::stamp`); a press carries it back so it can settle only this ask. */
+      ask_gen?: number;
     })
   | (EventBase & {
       event: "clarify.request";
@@ -878,6 +881,8 @@ export type BridgeEvent =
       /** Set when the bot asks several questions at once (an interview); `question` is then the first. */
       questions?: ClarifyQuestion[];
       timeout_s?: number;
+      /** The generation the core stamped on this ask; see `approval.request`. */
+      ask_gen?: number;
     })
   /** An approval or question is no longer waiting (timed out, withdrawn, or answered somewhere else). `note`, when the
    *  runtime knows more than the reason, says it in words ("Already decided by Mint at 19:42"). */

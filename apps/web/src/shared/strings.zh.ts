@@ -10,7 +10,7 @@ export const zh: SharedStrings = {
   readOnly: "这是此聊天的副本，仅供阅读。这里不能更改或回复任何内容。",
   until: (date) => `分享至 ${date}`,
   cut: "只显示最新的消息。",
-  owner: "店主",
+  owner: "工作区所有者",
   buddy: "Manut",
   file: (name) => `文件：${name}`,
   offTitle: "此链接已关闭",

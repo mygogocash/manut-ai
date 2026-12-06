@@ -105,6 +105,8 @@ const API_AUDIT_ACTIONS = [
   "chat.thread_deleted",
   "chat.link_created",
   "chat.link_stopped",
+  "chat.thread_pinned",
+  "chat.thread_unpinned",
   "subscription_checkout.created",
   "subscription_payment.refused",
   "allowance.granted",

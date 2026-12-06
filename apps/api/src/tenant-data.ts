@@ -57,7 +57,7 @@ export async function tenantCall(
 
 /// Assembles a tenant's task documents with their histories, connection
 /// metadata, site sign-ins and outposts (no secret), schedules, consent, inbound attention items, pilot records,
-/// routines, model meter, audit log, memory, people, artifact links, Buddy's chat and deletion tombstone. Each task answers with its document, event
+/// routines, model meter, audit log, memory, people, artifact links, Buddy's chat, Manut's update feed and deletion tombstone. Each task answers with its document, event
 /// log, action proposals and attempts, so the export no longer leaves the
 /// history behind (the old "task record only" gap is closed below).
 ///
@@ -151,6 +151,10 @@ async function assembleExport(env: TenantDataEnv, tenant: string): Promise<Respo
   const chatLinksResp = await tenantCall(env, tenant, `/chat-links/export?${query}`, { headers: { "x-chat-links": "1" } });
   if (!chatLinksResp.ok) failed.push("chatLinks");
   const chatLinks = (chatLinksResp.ok ? await chatLinksResp.json() : {}) as { links?: unknown[] };
+  // Manut's update feed: every post kept, newest first, which holds only counts, ids and times (update-store.ts).
+  const updatesResp = await tenantCall(env, tenant, `/updates/export?${query}`);
+  if (!updatesResp.ok) failed.push("updates");
+  const updates = (updatesResp.ok ? await updatesResp.json() : {}) as { posts?: unknown[] };
   const schedResp = await scheduleStub(env, tenant).fetch(new Request("https://schedules/schedules", { headers }));
   if (!schedResp.ok) failed.push("schedules");
   const schedules = (schedResp.ok ? await schedResp.json() : {}) as { schedules?: unknown[] };
@@ -184,6 +188,7 @@ async function assembleExport(env: TenantDataEnv, tenant: string): Promise<Respo
     artifacts: artifacts.artifacts ?? [],
     chat: { threads: chat.threads ?? [] },
     chatLinks: chatLinks.links ?? [],
+    updates: updates.posts ?? [],
     ...(tomb.tombstone ? { deletedAt: tomb.tombstone.deletedAt } : {}),
   });
 }

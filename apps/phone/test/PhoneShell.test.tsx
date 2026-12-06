@@ -7,7 +7,7 @@ import type { MacBackend, MacLink, Message } from "@manut/machine-client";
 import { act, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { practiceBackend } from "../../web/src/app/mac/practice";
-import { answerOnly } from "../src/answerOnly";
+import { grantFloor } from "../src/grantFloor";
 import { createMemoryPrefsStore } from "@manut/mobile-ui/prefs";
 import { PhoneFrame, type PhoneFrameProps } from "../src/host";
 import { phoneStrings, phoneWords } from "../src/strings";
@@ -54,7 +54,7 @@ function show(extra: Partial<Pick<PhoneFrameProps, "start" | "pinnedTabs" | "pre
   vi.setSystemTime(Date.parse("2026-12-05T03:00:00Z"));
   const pretend = practiceBackend({ paired: true });
   const sent: Message[] = [];
-  render(<PhoneFrame s={s} words={phoneWords} backend={recording(answerOnly(pretend), sent)} practice={pretend} {...extra} />);
+  render(<PhoneFrame s={s} words={phoneWords} backend={recording(grantFloor(pretend), sent)} practice={pretend} {...extra} />);
   return { sent };
 }
 
@@ -197,15 +197,15 @@ describe("More and its pins (item 339)", () => {
     fireEvent.click(screen.getByTestId(`more-pin-${id}`));
   };
 
-  it("holds a tile each for Needs you, with its count, and Your Mac, the hint, and no gear or Search until item 340", async () => {
+  it("holds a tile each for Needs you, with its count, and Your Mac, the hint, with the gear and Search that item 340 built", async () => {
     show();
     await toMore();
     const grid = screen.getByTestId("more-grid");
     expect([...grid.querySelectorAll(".mh-title")].map((t) => t.textContent)).toEqual([f["phone.needsYou"], f["phone.yourMac"]]);
     expect(within(screen.getByTestId("more-tile-needs")).getByText("1")).toBeTruthy();
     expect(screen.getByTestId("more-hint").textContent).toBe("Tap and hold an item to pin it to the tab bar");
-    expect(screen.queryByTestId("more-settings")).toBeNull();
-    expect(screen.queryByTestId("more-search")).toBeNull();
+    expect(screen.getByTestId("more-settings")).toBeTruthy();
+    expect(screen.getByTestId("more-search")).toBeTruthy();
     expect(grid.textContent).not.toMatch(/shop/i);
   });
 

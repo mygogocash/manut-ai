@@ -24,7 +24,7 @@ export const shr = {
   "shr.menuOff": "Turn on sharing chats in Settings › Artifacts",
   // Settings › Sharing: every live link, the artifacts' and the chats'
   "shr.page": "Sharing",
-  "shr.intro": "Everything shared from this shop as a link. Stop sharing one and its link says it was switched off from then on.",
+  "shr.intro": "Everything shared from this workspace as a link. Stop sharing one and its link says it was switched off from then on.",
   "shr.empty": "Nothing is shared.",
   "shr.off": "Sharing chats and artifacts by link is off. Turn it on in Settings › Artifacts.",
   "shr.openSettings": "Open Settings › Artifacts",
@@ -54,10 +54,10 @@ export const shr = {
   "shr.err.unavailable": "Couldn't reach Manut AI to read the chat links.",
   "shr.err.switchedOff": "Sharing chats by link is off in Settings › Artifacts.",
   "shr.err.notYours": "Helpers can share only what they made.",
-  "shr.err.noShop": "Join or make a shop to share its chats.",
+  "shr.err.noShop": "Join or make a workspace to share its chats.",
   "shr.err.notFound": "That link is not there any more.",
   "shr.err.notShareable": "Only a chat with Manut that has its first message can be shared.",
   "shr.err.notSettled": "That ask was not answered yes. Nothing was shared.",
   "shr.err.featureOff": "Sharing chats by link is not turned on for Manut AI yet.",
-  "shr.err.tooMany": "This shop has 50 chat links open. Stop sharing one first.",
+  "shr.err.tooMany": "This workspace has 50 chat links open. Stop sharing one first.",
 };

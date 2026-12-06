@@ -10,7 +10,7 @@ export const ko: SharedStrings = {
   readOnly: "읽을 수 있게 공유된 이 채팅의 사본이에요. 여기서는 바꾸거나 답할 수 없어요.",
   until: (date) => `${date}까지 공유돼요`,
   cut: "가장 최근 메시지만 보여요.",
-  owner: "가게 주인",
+  owner: "워크스페이스 주인",
   buddy: "Manut",
   file: (name) => `파일: ${name}`,
   offTitle: "이 링크는 꺼졌어요",
