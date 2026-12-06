@@ -36,14 +36,14 @@ describe("the groups", () => {
 describe("what an owner is shown", () => {
   it("is You (their details, their keys, their voice), the Shop's team, people and permission, then the App's own pages", () => {
     expect(pagesOf("you", owner)).toEqual(["general", "appearance", "shortcuts", "ai", "voice"]);
-    expect(pagesOf("shop", owner)).toEqual(["bots", "people", "consent"]);
+    expect(pagesOf("shop", owner)).toEqual(["bots", "people", "consent", "sharing"]);
     expect(pagesOf("app", owner)).toEqual(["updates", "remote", "machines"]);
   });
 
   it("leaves out the people and the permission where the runtime has none, and keeps the team", () => {
-    expect(pagesOf("shop", bare)).toEqual(["bots"]);
-    expect(pagesOf("shop", { ...bare, people: true })).toEqual(["bots", "people"]);
-    expect(pagesOf("shop", { ...bare, consent: true })).toEqual(["bots", "consent"]);
+    expect(pagesOf("shop", bare)).toEqual(["bots", "sharing"]);
+    expect(pagesOf("shop", { ...bare, people: true })).toEqual(["bots", "people", "sharing"]);
+    expect(pagesOf("shop", { ...bare, consent: true })).toEqual(["bots", "consent", "sharing"]);
   });
 });
 
@@ -53,7 +53,7 @@ describe("what a helper is shown", () => {
   it("is the owner's list without Permission, which is not drawn greyed either", () => {
     expect(pagesOf("you", helper)).toEqual(pagesOf("you", owner));
     expect(pagesOf("app", helper)).toEqual(pagesOf("app", owner));
-    expect(pagesOf("shop", helper)).toEqual(["bots", "people"]);
+    expect(pagesOf("shop", helper)).toEqual(["bots", "people", "sharing"]);
     expect(pagesOf("shop", helper)).not.toContain("consent");
   });
 });

@@ -122,6 +122,10 @@ pub struct TerminalModesSnapshot {
     pub version: Version,
     pub dec_modes: Vec<u16>,
     pub insert: bool,
+    /// Insert mode as it stands where the retained history starts, which can be on while the `CSI 4 h` that set it has left the
+    /// ring. A page parses the history with this and sets `insert` after (`src/sessions/term/daemon-attach.ts`).
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub replay_insert: bool,
     pub mouse_mode: u16,
     pub mouse_encoding: u16,
     pub alternate: bool,
@@ -139,6 +143,7 @@ impl Default for TerminalModesSnapshot {
             version: Version,
             dec_modes: vec![7, 25],
             insert: false,
+            replay_insert: false,
             mouse_mode: 0,
             mouse_encoding: 0,
             alternate: false,
@@ -228,6 +233,8 @@ impl TerminalModesSnapshot {
         self.dec_modes.contains(&mode)
     }
 
+    /// A page that adopts a terminal does not write the insert-mode part of this as it stands: it parses the history with
+    /// `replay_insert` and sets `insert` after (`src/sessions/term/daemon-attach.ts`), so overwrites are not drawn as insertions.
     /// A fresh xterm has no alternate buffer or mode history. DECOM is emitted only when on;
     /// synchronized output is deliberately not enabled during replay, as in Paradev.
     pub fn build_preamble(&self) -> Vec<u8> {
@@ -307,6 +314,15 @@ impl TerminalModes {
 
     pub fn is_ground(&self) -> bool {
         self.scanner.is_ground()
+    }
+
+    pub fn insert(&self) -> bool {
+        self.value.insert
+    }
+
+    /// Start a scan of retained bytes from the insert state their first byte met, so the line starts found in them are right.
+    pub fn set_insert(&mut self, on: bool) {
+        self.value.insert = on;
     }
 
     /// Manut AI calls this at the existing program boundary rather than installing shell hooks.

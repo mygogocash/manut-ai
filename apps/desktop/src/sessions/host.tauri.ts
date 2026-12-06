@@ -32,14 +32,25 @@ export class TauriHost implements SessionHost, BuddyHost, OwnKeyHost {
   protected async core(): Promise<Pick<typeof import("@tauri-apps/api/core"), "invoke" | "Channel">> {
     return import("@tauri-apps/api/core");
   }
-  async reset(keep?: string[]) {
+  async sessionLocalName(id: number) {
+    const { invoke } = await this.core();
+    // a shell from before item 214 has no such command, and then no terminal is kept by the app itself
+    const name = await invoke<unknown>("session_local_name", { id }).catch(() => null);
+    return typeof name === "string" ? name : null;
+  }
+  async reset(keep?: string[], terminals?: string[]) {
     const { invoke } = await this.core();
     // the lanes' previews too (src-tauri/src/preview.rs): a preview whose page is gone would run on unseen. A shell older than
     // the preview has no such command, and that stops nothing else. Likewise the window a remote client was looking at
     // (src-tauri/src/preview_view.rs): the names of its views were in this page's memory, which this load has just lost.
     // The chats this page takes up again (item 213) are named, and only when there are any, so every other load asks as before.
     const chats = keep?.length ? invoke("chat_close_all", { keep }) : invoke("chat_close_all");
-    await Promise.all([invoke("session_close_all"), chats, invoke("preview_close_all").catch(() => undefined), invoke("preview_view_close_all").catch(() => undefined)]);
+    // The terminals of the app's own that this page takes up (item 214) are named the same way, and only when there are any.
+    const terms = terminals?.length ? invoke("session_close_all", { keep: terminals }) : invoke("session_close_all");
+    // Settle every cleanup before rejecting, so a failed chat cleanup cannot let the page adopt a terminal while its own cleanup still runs.
+    const settled = await Promise.allSettled([terms, chats, invoke("preview_close_all").catch(() => undefined), invoke("preview_view_close_all").catch(() => undefined)]);
+    const failed = settled.find((r): r is PromiseRejectedResult => r.status === "rejected");
+    if (failed) throw failed.reason;
   }
   async chatList() {
     const { invoke } = await this.core();

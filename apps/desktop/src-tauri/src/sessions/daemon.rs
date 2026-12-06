@@ -7,6 +7,9 @@ use crate::term_daemon::{
     settings::{Status, StopResult},
 };
 
+/// How often the watch for files of programs that ended while detached asks the helper what still runs.
+const HELD_SWEEP: std::time::Duration = std::time::Duration::from_secs(2);
+
 #[derive(Clone)]
 pub(super) struct Remote {
     pub record: SessionRecord,
@@ -52,6 +55,8 @@ impl Sessions {
         };
         let exited = Arc::new(AtomicBool::new(false));
         let end = exited.clone();
+        let held = self.held.clone();
+        let held_id = daemon_id.to_owned();
         // After open has been sent, a lost reply must never launch a duplicate locally.
         let record = client.open(
             OpenRequest {
@@ -75,6 +80,12 @@ impl Sessions {
                 sink(output);
             },
         )?;
+        // What the program owned (an MCP file that may hold credentials) goes when the helper says the program ended, and not at
+        // every exit the sink hears: a page that reloads is told `Exit(None)` while the program runs on and may still read it.
+        let release = held_id.clone();
+        client.on_process_end(&held_id, move || {
+            held.lock().unwrap_or_else(|e| e.into_inner()).remove(&release);
+        });
         self.remote.lock().unwrap().insert(
             id,
             Remote {
@@ -187,8 +198,53 @@ impl Sessions {
             .drain()
             .map(|(_, r)| r)
             .collect();
+        let client = remotes.first().map(|r| r.client.clone());
         for remote in remotes {
             let _ = remote.client.detach(&remote.record.id);
+        }
+        // The helper tells only attached peers that a program ended, so a program that ends while detached would keep its file
+        // until a page adopted it. A watch asks the helper what ended and releases those files, whether or not a page comes.
+        if let Some(client) = client {
+            self.sweep_held_when_ended(client);
+        }
+    }
+
+    /// Release the files of programs the helper says ended, every [`HELD_SWEEP`], until none is held, the helper no longer
+    /// answers, or another watch already does this (one thread serves every page load).
+    fn sweep_held_when_ended(&self, client: Arc<crate::term_daemon::client::Client>) {
+        if self.held.lock().unwrap().is_empty() || self.sweeping.swap(true, Ordering::SeqCst) {
+            return;
+        }
+        let held = self.held.clone();
+        let sweeping = self.sweeping.clone();
+        let spawned = std::thread::Builder::new().name("manut-held-sweep".into()).spawn({
+            let sweeping = sweeping.clone();
+            move || {
+                loop {
+                    // The ids are noted before the list is asked for: a terminal opened while the helper answers is not in that
+                    // answer, and its file must not be released as if it had ended.
+                    let before: std::collections::HashSet<String> = held.lock().unwrap_or_else(|e| e.into_inner()).keys().cloned().collect();
+                    let Ok(records) = client.list() else { break };
+                    let running: std::collections::HashSet<&str> =
+                        records.iter().filter(|r| !matches!(r.status, SessionState::Exited { .. })).map(|r| r.id.as_str()).collect();
+                    let mut map = held.lock().unwrap_or_else(|e| e.into_inner());
+                    release_ended(&mut map, &before, &running);
+                    // The emptiness check and the clearing of the flag are one step under the map's lock: a registration
+                    // blocks on that lock, so it either lands before the check (the sweep goes on) or after the clear
+                    // (its own detach starts a new watch). Clearing after the lock was dropped left a window for neither.
+                    if finish_if_empty(&map, &sweeping) {
+                        return;
+                    }
+                    drop(map);
+                    std::thread::sleep(HELD_SWEEP);
+                }
+                // The helper no longer answers: nothing can be released, so the next detach may try again.
+                let _held = held.lock().unwrap_or_else(|e| e.into_inner());
+                sweeping.store(false, Ordering::SeqCst);
+            }
+        });
+        if spawned.is_err() {
+            sweeping.store(false, Ordering::SeqCst);
         }
     }
 
@@ -208,6 +264,7 @@ impl Sessions {
             remote.client.close(&remote.record.id);
             closed.insert(remote.record.id.clone());
         }
+        self.held.lock().unwrap().clear();
         let client = self
             .daemon
             .lock()
@@ -281,12 +338,24 @@ impl Sessions {
             .ok_or("terminal helper unavailable")?;
         let exited = Arc::new(AtomicBool::new(false));
         let end = exited.clone();
+        let held = self.held.clone();
+        let held_id = daemon_id.to_owned();
         let attached = client.attach_page(daemon_id, move |output| {
             if matches!(output, Output::Exit(_)) {
                 end.store(true, Ordering::SeqCst);
             }
             sink(output);
         })?;
+        // As in `spawn_remote`: only the helper's report that the program ended releases the file. One that had ended already is
+        // let go of now, since its exit will not come again.
+        if matches!(attached.record.status, SessionState::Exited { .. }) {
+            held.lock().unwrap_or_else(|e| e.into_inner()).remove(&held_id);
+        } else {
+            let release = held_id.clone();
+            client.on_process_end(&held_id, move || {
+                held.lock().unwrap_or_else(|e| e.into_inner()).remove(&release);
+            });
+        }
         let id = self.next.fetch_add(1, Ordering::SeqCst) + 1;
         {
             let mut remote = self.remote.lock().unwrap();
@@ -345,9 +414,46 @@ fn health_word(health: Health) -> &'static str {
     }
 }
 
+/// Drop the held entries that were held before the list was asked for and that the list does not show running. Entries added
+/// after that moment are kept, since the list could not have known them.
+fn release_ended<V>(map: &mut HashMap<String, V>, before: &std::collections::HashSet<String>, running: &std::collections::HashSet<&str>) {
+    map.retain(|id, _| !before.contains(id) || running.contains(id.as_str()));
+}
+
+/// Ends the sweep when nothing is held, clearing `sweeping` while the caller still holds the map's lock (see the sweep loop).
+fn finish_if_empty<V>(map: &HashMap<String, V>, sweeping: &std::sync::atomic::AtomicBool) -> bool {
+    if map.is_empty() {
+        sweeping.store(false, Ordering::SeqCst);
+    }
+    map.is_empty()
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn the_sweep_clears_its_flag_only_when_nothing_is_held_and_under_the_lock() {
+        let flag = std::sync::atomic::AtomicBool::new(true);
+        let mut map: HashMap<String, ()> = HashMap::new();
+        map.insert("held".into(), ());
+        assert!(!finish_if_empty(&map, &flag));
+        assert!(flag.load(Ordering::SeqCst));
+        map.clear();
+        assert!(finish_if_empty(&map, &flag));
+        assert!(!flag.load(Ordering::SeqCst));
+    }
+
+    #[test]
+    fn a_terminal_held_after_the_list_was_asked_for_keeps_its_file() {
+        let mut map: HashMap<String, ()> = ["ended", "running"].iter().map(|id| (id.to_string(), ())).collect();
+        let before: std::collections::HashSet<String> = map.keys().cloned().collect();
+        map.insert("opened-meanwhile".into(), ());
+        release_ended(&mut map, &before, &std::iter::once("running").collect());
+        let mut left: Vec<_> = map.keys().cloned().collect();
+        left.sort();
+        assert_eq!(left, ["opened-meanwhile", "running"]);
+    }
     use crate::term_daemon::terminals::{test_client, test_client_with, tests::request};
     fn remote() -> Sessions {
         let s = Sessions::default();
@@ -744,6 +850,55 @@ mod tests {
         }
         fn text(seen: &Arc<Mutex<Vec<u8>>>) -> String {
             String::from_utf8_lossy(&seen.lock().unwrap()).into_owned()
+        }
+
+        /// Stands for the MCP file a program reads: a flag says whether it was released.
+        struct File(Arc<std::sync::atomic::AtomicBool>);
+        impl Drop for File {
+            fn drop(&mut self) {
+                self.0.store(true, Ordering::SeqCst);
+            }
+        }
+        fn hold_file(s: &Sessions, id: u32) -> Arc<std::sync::atomic::AtomicBool> {
+            let released = Arc::new(std::sync::atomic::AtomicBool::new(false));
+            let daemon_id = s.remote_session(id).unwrap().record.id;
+            s.held.lock().unwrap().insert(daemon_id, Box::new(File(released.clone())));
+            released
+        }
+
+        #[test]
+        fn a_page_that_reloads_and_adopts_does_not_release_the_file_of_a_program_that_runs_on() {
+            let s = sessions();
+            let (_, sink) = collect();
+            let id = start(&s, "read x; exit 0", sink);
+            let daemon_id = s.remote_session(id).unwrap().record.id;
+            let released = hold_file(&s, id);
+            // the reload lets go of the page; the adopting page is the one the old sink hears a synthetic Exit(None) for
+            let (_, old) = collect();
+            s.close_unkept();
+            let (local, _) = adopt(&s, &daemon_id, old).unwrap();
+            let (_, again) = collect();
+            let (local2, _) = adopt(&s, &daemon_id, again).unwrap();
+            assert!(local != local2);
+            std::thread::sleep(Duration::from_millis(300));
+            assert!(!released.load(Ordering::SeqCst), "a synthetic exit released the file while the program runs");
+            // the program really ends: the helper says so and the file goes
+            s.write(local2, b"\n").unwrap();
+            wait_for(|| released.load(Ordering::SeqCst));
+            s.close_all();
+        }
+
+        #[test]
+        fn a_program_that_ends_while_detached_releases_its_file_though_no_page_adopts_it() {
+            let s = sessions();
+            let (_, sink) = collect();
+            let id = start(&s, "sleep 1; exit 0", sink);
+            let released = hold_file(&s, id);
+            s.close_unkept();
+            assert!(!released.load(Ordering::SeqCst), "a reload alone releases nothing");
+            // no page is attached to hear the end, so the helper tells nobody: the watch asks it
+            wait_for(|| released.load(Ordering::SeqCst));
+            s.close_all();
         }
 
         #[test]

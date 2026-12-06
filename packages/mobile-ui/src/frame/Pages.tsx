@@ -221,11 +221,11 @@ export function MorePage({ machines, now }: { machines: Machines; now: () => num
 }
 
 /** New chat, where a Mac lets this phone start one: the Your Mac page's own form. */
-export function NewPage({ m, machines, done }: { m: MacStrings; machines: Machines; done: () => void }): ReactNode {
+export function NewPage({ m, machines, done, message }: { m: MacStrings; machines: Machines; done: () => void; message?: string | undefined }): ReactNode {
   return (
     <div className="pf-scroll">
       <div className="pf-page">
-        <NewThread m={m} machines={machines} close={done} />
+        <NewThread m={m} machines={machines} close={done} {...(message === undefined ? {} : { message })} />
       </div>
     </div>
   );

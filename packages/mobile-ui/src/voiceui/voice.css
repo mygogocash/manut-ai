@@ -1,0 +1,142 @@
+/* Voice on the phone and at `/app/` (item 346b; voiceui/VoiceUi.tsx): the microphone, the line saying what voice does, and the
+   question before audio leaves the device. It draws only with the kit's variables, moves nothing, and keeps every control at
+   44 points or more. */
+.vu-mic {
+  flex: none;
+  display: grid;
+  place-items: center;
+  width: 48px;
+  height: 48px;
+  min-height: 48px;
+  border: 0;
+  border-radius: 50%;
+  background: transparent;
+  color: var(--ink);
+}
+.vu-mic[aria-pressed="true"] {
+  background: var(--pri);
+  color: var(--onpri);
+}
+.vu-mic:focus-visible,
+.vu-stop:focus-visible,
+.vu-consent-yes:focus-visible,
+.vu-consent-no:focus-visible {
+  outline: 2px solid var(--aui-focus);
+  outline-offset: 2px;
+}
+.vu-box {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  min-width: 0;
+}
+.vu-line {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  min-width: 0;
+  padding: 4px 4px 4px 16px;
+  color: var(--mut);
+  font-size: var(--fs-13-5);
+  line-height: 1.5;
+}
+.vu-text {
+  flex: 1 1 auto;
+  min-width: 0;
+  margin: 0;
+  overflow-wrap: anywhere;
+}
+.vu-heard {
+  color: var(--ink);
+}
+.vu-stop {
+  flex: none;
+  min-width: 44px;
+  min-height: 44px;
+  padding: 0 16px;
+  border: 1px solid var(--line);
+  border-radius: 22px;
+  background: var(--soft);
+  color: var(--ink);
+  font: inherit;
+  font-size: var(--fs-13-5);
+  font-weight: 600;
+}
+.vu-consent {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  padding: 14px 16px;
+  border: 1px solid var(--line);
+  border-radius: 16px;
+  background: var(--bg);
+  box-shadow: var(--sh);
+}
+.vu-consent-title {
+  margin: 0;
+  color: var(--ink);
+  font-size: var(--fs-15);
+  font-weight: 600;
+  line-height: 1.45;
+  overflow-wrap: anywhere;
+}
+.vu-consent-body {
+  margin: 0;
+  color: var(--mut);
+  font-size: var(--fs-13-5);
+  line-height: 1.55;
+  overflow-wrap: anywhere;
+}
+.vu-consent-row {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+.vu-consent-yes,
+.vu-consent-no {
+  flex: 1 1 auto;
+  min-height: 48px;
+  padding: 0 16px;
+  border: 1px solid var(--line);
+  border-radius: 24px;
+  font: inherit;
+  font-size: var(--fs-15);
+  font-weight: 600;
+}
+.vu-consent-yes {
+  border-color: transparent;
+  background: var(--pri);
+  color: var(--onpri);
+}
+.vu-consent-no {
+  background: var(--soft);
+  color: var(--ink);
+}
+/* Home's pill with its microphone beside it. */
+.vu-home {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  min-width: 0;
+}
+.vu-home-row {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  min-width: 0;
+}
+.vu-home-row > .hs-ask {
+  flex: 1 1 auto;
+  min-width: 0;
+}
+.vu-home-row > .hs-ask > span {
+  min-width: 0;
+  overflow-wrap: anywhere;
+  /* Only the shown words are clamped, so a long dictation cannot push the microphone out of the row; the pill still starts the chat
+     with the whole draft. */
+  display: -webkit-box;
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 3;
+  line-clamp: 3;
+  overflow: hidden;
+}

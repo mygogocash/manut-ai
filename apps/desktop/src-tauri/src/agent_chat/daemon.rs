@@ -588,6 +588,36 @@ fn automatic(client: &Client, id: &str, offset: u64, lines: &[String]) -> Result
     client.lane_input(id, &bytes(lines), &tape)
 }
 
+/// A sink that holds what it is given until it is opened, then hands the held events on in order and passes the rest straight
+/// through (267b review): a reattach's replay reaches the page only once the lane it describes takes the page's input.
+struct Gate {
+    held: Arc<Mutex<Option<Vec<ChatOut>>>>,
+    to: Sink,
+}
+impl Gate {
+    fn new(to: Sink) -> Self {
+        Self { held: Arc::new(Mutex::new(Some(vec![]))), to }
+    }
+    fn sink(&self) -> Sink {
+        let (held, to) = (self.held.clone(), self.to.clone());
+        // The held list stays locked while an event is handed on, so one the reading thread gives meanwhile waits behind it.
+        Arc::new(Mutex::new(Box::new(move |out| match held.lock().unwrap().as_mut() {
+            Some(waiting) => waiting.push(out),
+            None => (to.lock().unwrap())(out),
+        })))
+    }
+    fn open(self) {
+        let mut held = self.held.lock().unwrap();
+        // The destination stays locked for the whole drain, not per event: the page's own input replies go to it directly once
+        // the new lane is listed, and one slipping in between two held events would reach the page ahead of a lower ordinal, which
+        // the page then drops as stale.
+        let mut to = self.to.lock().unwrap();
+        for out in held.take().unwrap_or_default() {
+            (*to)(out);
+        }
+    }
+}
+
 /// The page learns that this process can no longer be shown live, so it offers Stop and Resume. Nothing is stopped.
 fn without_history(sink: &Sink) {
     emit(
@@ -836,26 +866,45 @@ impl ChatSessions {
         let window = self.redial_for();
         let until = Instant::now() + window;
         let mut wait = Duration::from_millis(50);
-        let client = loop {
-            let reached = self.daemon.lock().unwrap().as_mut().and_then(|b| b.redial(dead));
-            if reached.is_some() || Instant::now() + wait > until {
-                break reached;
+        loop {
+            let client = loop {
+                let reached = self.daemon.lock().unwrap().as_mut().and_then(|b| b.redial(dead));
+                if reached.is_some() || Instant::now() + wait > until {
+                    break reached;
+                }
+                thread::sleep(wait);
+                wait = (wait * 2).min(Duration::from_secs(2));
+            };
+            // Each lane taken up again is on the new connection, whose own end asks for the next reconnect: asked before any attach,
+            // so a lane that hears that end in the middle of this one waits for it too.
+            if let Some(client) = &client {
+                self.watch(client);
             }
-            thread::sleep(wait);
-            wait = (wait * 2).min(Duration::from_secs(2));
-        };
-        // Each lane taken up again is on the new connection, whose own end asks for the next reconnect: asked before any attach, so
-        // a lane that hears that end in the middle of this one waits for it too.
-        if let Some(client) = &client {
-            self.watch(client);
-        }
-        // read again: a person's Stop may have closed one while the helper was being reached
-        for (id, old) in lost() {
-            let back = client.as_ref().is_some_and(|client| self.reattach(id, &old, client));
-            if !back {
+            let mut again = false;
+            // read again: a person's Stop may have closed one while the helper was being reached
+            for (id, old) in lost() {
+                let back = client.as_ref().is_some_and(|client| self.reattach(id, &old, client));
+                if back {
+                    continue;
+                }
+                // A new connection that ended under the reattach (in its list or its replay) refused nothing: the lane was never
+                // listed on it, so that connection's own reconnect cannot find it. It stays lost and the helper is reached again
+                // while the window lasts (267b review). A refusal on a connection that still serves is the helper's answer.
+                if client.as_ref().is_some_and(|client| !client.alive()) && Instant::now() < until {
+                    again = true;
+                    continue;
+                }
                 old.state.lock().unwrap().lost = false;
                 without_history(&old.sink);
             }
+            if !again {
+                return;
+            }
+            // A replacement that ended under the reattach is retried with the same bounded backoff as a failed redial, so a helper
+            // that keeps closing the new connection is not hammered (the first attempt above stays immediate). The sleep never
+            // outlasts the window.
+            thread::sleep(wait.min(until.saturating_duration_since(Instant::now())));
+            wait = (wait * 2).min(Duration::from_secs(2));
         }
     }
 
@@ -887,7 +936,11 @@ impl ChatSessions {
         let Ok((mut state, _)) = State::new(seed, true) else { return false };
         state.id = record.id.clone();
         let state = Arc::new(Mutex::new(state));
-        let (st, output, connection, daemon_id) = (state.clone(), old.sink.clone(), client.clone(), record.id.clone());
+        // The helper's answer to the attach comes after the replay has run, so the replay's `session.live` would reach the page while
+        // the list still routes this id to the old, dead lane: an answer pressed then is refused there after the page's ask record has
+        // settled it, and could never be given again (267b review). What the attach says is held until the new lane is listed.
+        let gate = Gate::new(old.sink.clone());
+        let (st, output, connection, daemon_id) = (state.clone(), gate.sink(), client.clone(), record.id.clone());
         if client
             .attach_lane(&record.id, move |out| receive(&st, &output, &connection, &daemon_id, out))
             .is_err()
@@ -895,7 +948,8 @@ impl ChatSessions {
             return false;
         }
         let mut remotes = self.remote.lock().unwrap();
-        // A person's Stop that came while the helper replayed took the lane out of the list: it stays out, and this attach goes.
+        // A person's Stop that came while the helper replayed took the lane out of the list: it stays out, and this attach goes, with
+        // what it held: a stopped row is never made live again.
         if !remotes.get(&id).is_some_and(|r| Arc::ptr_eq(&r.client, &old.client)) {
             drop(remotes);
             let _ = client.detach(&record.id);
@@ -907,9 +961,14 @@ impl ChatSessions {
                 record,
                 client: client.clone(),
                 state,
-                sink: old.sink.clone(),
+                // The page's input finds this lane in the list from here on, but the held replay is not delivered yet. Its events go
+                // through the same gate, behind what is held, so a stamped event of an input can never reach the page ahead of a
+                // lower ordinal of the replay, which the page would drop as stale (CodeRabbit on #600).
+                sink: gate.sink(),
             },
         );
+        drop(remotes);
+        gate.open();
         true
     }
 
