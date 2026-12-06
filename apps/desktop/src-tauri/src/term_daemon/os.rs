@@ -199,7 +199,7 @@ pub fn connect(path: &Path, until: Instant) -> io::Result<UnixStream> {
     if bytes.len() > 103 || bytes.contains(&0) {
         return Err(refused());
     }
-    connect_fd(new_socket()?, bytes, until)
+    connect_fd(new_socket()?, bytes, until).map_err(|(error, _)| error)
 }
 
 fn new_socket() -> io::Result<OwnedFd> {
@@ -217,17 +217,26 @@ pub fn app_connect(path: &Path, until: Instant) -> io::Result<UnixStream> {
     if bytes.len() > 103 || bytes.contains(&0) {
         return Err(refused());
     }
-    let fd = APP_SPAWN
-        .get()
-        .ok_or_else(refused)?
-        .lock()
-        .map_err(|_| refused())?
-        .sockets
-        .pop()
-        .ok_or_else(refused)?;
-    connect_fd(fd, bytes, until)
+    let pool = APP_SPAWN.get().ok_or_else(refused)?;
+    let fd = pool.lock().map_err(|_| refused())?.sockets.pop().ok_or_else(refused)?;
+    match connect_fd(fd, bytes, until) {
+        Ok(stream) => Ok(stream),
+        // The pool is never refilled at runtime, and the lanes' reconnect (item 267) dials again and again while a helper
+        // restarts or is at its connection limit. A socket whose connect was refused or found no socket file never joined a
+        // connection, so it is put back for the next try; only one that did connect is spent (a stream socket cannot connect twice).
+        Err((error, fd)) => {
+            // not a time-out: a connect still in flight at the deadline may yet join one
+            if [Some(libc::ENOENT), Some(libc::ECONNREFUSED)].contains(&error.raw_os_error()) {
+                if let Ok(mut pool) = pool.lock() {
+                    pool.sockets.push(fd);
+                }
+            }
+            Err(error)
+        }
+    }
 }
-fn connect_fd(fd: OwnedFd, bytes: &[u8], until: Instant) -> io::Result<UnixStream> {
+/// The socket comes back with the error, so a caller that may try again can keep it.
+fn connect_fd(fd: OwnedFd, bytes: &[u8], until: Instant) -> Result<UnixStream, (io::Error, OwnedFd)> {
     let mut address: libc::sockaddr_un = unsafe { std::mem::zeroed() };
     address.sun_family = libc::AF_UNIX as _;
     address.sun_len = (bytes.len() + 3) as _;
@@ -236,7 +245,7 @@ fn connect_fd(fd: OwnedFd, bytes: &[u8], until: Instant) -> io::Result<UnixStrea
     }
     loop {
         if Instant::now() >= until {
-            return Err(io::Error::from(io::ErrorKind::TimedOut));
+            return Err((io::Error::from(io::ErrorKind::TimedOut), fd));
         }
         let rc = unsafe {
             libc::connect(
@@ -254,7 +263,7 @@ fn connect_fd(fd: OwnedFd, bytes: &[u8], until: Instant) -> io::Result<UnixStrea
             Some(libc::EINPROGRESS) | Some(libc::EALREADY) | Some(libc::EAGAIN) => {
                 std::thread::sleep(Duration::from_millis(2))
             }
-            _ => return Err(error),
+            _ => return Err((error, fd)),
         }
     }
 }
@@ -1149,6 +1158,32 @@ mod session_tests {
     use super::super::messages::CloseSignal;
     use super::super::terminals::tests::request;
     use super::*;
+    /// Item 267 review: the startup pool of eight sockets is never refilled, and a reconnect dials many times while a helper restarts.
+    /// Connects that found no socket file or a stale one (refused) must not spend the pool, or a later real helper could never be
+    /// reached until the app restarted. A real connect still spends its socket.
+    #[test]
+    fn dials_that_found_no_helper_do_not_spend_the_prepared_sockets() {
+        if super::super::handover::isolate(module_path!(), "dials_that_found_no_helper_do_not_spend_the_prepared_sockets") { return; }
+        use std::os::unix::net::UnixListener;
+        prepare_app_spawn();
+        let dir = PathBuf::from(format!("/tmp/mt267-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let (missing, stale, live) = (dir.join("a"), dir.join("b"), dir.join("c"));
+        drop(UnixListener::bind(&stale).unwrap());
+        let until = || Instant::now() + Duration::from_secs(2);
+        for _ in 0..24 {
+            assert_eq!(app_connect(&missing, until()).unwrap_err().raw_os_error(), Some(libc::ENOENT));
+            assert_eq!(app_connect(&stale, until()).unwrap_err().raw_os_error(), Some(libc::ECONNREFUSED));
+        }
+        let pool = || APP_SPAWN.get().unwrap().lock().unwrap().sockets.len();
+        assert_eq!(pool(), 8, "failed dials spent the pool");
+        let listener = UnixListener::bind(&live).unwrap();
+        let stream = app_connect(&live, until()).expect("a real helper is reached after many failed dials");
+        listener.accept().unwrap();
+        drop(stream);
+        assert_eq!(pool(), 7, "a connect that joined a helper spends its socket");
+        std::fs::remove_dir_all(&dir).unwrap();
+    }
     #[test]
     fn adoption_refuses_changed_start_time_and_receipt_sets_cloexec_before_nonblocking_adoption() {
         if super::super::handover::isolate(module_path!(), "adoption_refuses_changed_start_time_and_receipt_sets_cloexec_before_nonblocking_adoption") { return; }
