@@ -23,6 +23,7 @@ import { Icon } from "../ui/icons";
 import { dragRef, type ThreadRef } from "../chat/box/threadContext";
 import { askRemoval, removeEntry } from "../threads/RemoveConversation";
 import { CopyChatLink } from "../chat/ChatLinkEntry";
+import { shareLine } from "./ShareChat";
 import type { ConversationRef } from "../threads/removeAsk";
 import { byChatDay, CHAT_PAGE, type ChatDay } from "./menu";
 import { acceptsPinned, announce, dropPinned, keyMovePinned, startPinnedDrag } from "./pinnedDrag";
@@ -99,7 +100,7 @@ export function ChatRow({ item, select, offline = false, arriving, pinned = NO_K
   }, [arriving, item.key]);
   const keys = item.rowKey ? select.actsOn(item.rowKey) : [];
   const many = keys.length > 1;
-  const menu = useRowMenu({ rowKey: item.rowKey ?? "", kind: "chat", mark: item.rowKey ? marks[item.rowKey] : undefined, name: many ? t("row.count", { n: keys.length }) : item.title, working: item.working, keys, extra: rowExtra(item, offline) });
+  const menu = useRowMenu({ rowKey: item.rowKey ?? "", kind: "chat", mark: item.rowKey ? marks[item.rowKey] : undefined, name: many ? t("row.count", { n: keys.length }) : item.title, working: item.working, keys, extra: rowExtra(item, offline), share: shareLine(item.remove, offline) });
   const selected = select.selected(item.rowKey);
   const dot = item.needs ? "wait" : item.working ? "live" : null;
   // Only a pinned row with a key moves, and only among two or more pinned rows (pinnedDrag.ts).

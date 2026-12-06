@@ -124,6 +124,21 @@ describe("a removal confirmation", () => {
     expect(decide.mock.calls).toEqual([[approval, true], [approval, false]]);
   });
 
+  it("finishes the removal on a repeat press after a yes whose answer was lost, and never repeats a refused first yes", async () => {
+    const decide = vi.fn().mockRejectedValueOnce({ code: "offline", message: "lost yes" }).mockRejectedValueOnce({ code: "already_decided", message: "settled" });
+    const consume = vi.fn(async () => undefined);
+    const intent = new RemovalIntent({ open: async () => approval, decide });
+    await expect(intent.perform(() => true, consume)).rejects.toMatchObject({ code: "offline" });
+    expect(consume).not.toHaveBeenCalled();
+    await expect(intent.perform(() => true, consume)).resolves.toBe(true);
+    expect(consume).toHaveBeenCalledWith(approval);
+    // A first yes that the server refuses as already decided (another device said no) is still reported, and consumes nothing.
+    const refused = new RemovalIntent({ open: async () => approval, decide: vi.fn().mockRejectedValue({ code: "already_decided", message: "no" }) });
+    const never = vi.fn(async () => undefined);
+    await expect(refused.perform(() => true, never)).rejects.toMatchObject({ code: "already_decided" });
+    expect(never).not.toHaveBeenCalled();
+  });
+
   it("a failed opening cannot decide or consume anything", async () => {
     const decide = vi.fn(async () => undefined);
     const intent = new RemovalIntent({ open: async () => { throw new Error("offline"); }, decide });
@@ -158,6 +173,22 @@ describe("a removal confirmation", () => {
     const intent = new RemovalIntent({ open: async () => approval, decide: async () => { held = false; } });
     expect(await intent.perform(() => held, consume)).toBe(false);
     expect(consume).not.toHaveBeenCalled();
+  });
+});
+
+describe("a Keep pressed while the removal is in flight", () => {
+  it("still reports the removal as consumed so the page reads its list again (CodeRabbit, 6 Dec 2026)", async () => {
+    let current = true;
+    const intent = new RemovalIntent({ open: async () => approval, decide: async () => undefined });
+    const went = await intent.perform(() => current, async () => { current = false; });
+    expect(went).toBe(false);
+    expect(intent.consumed).toBe(true);
+  });
+
+  it("does not report a removal that never started as consumed", async () => {
+    const intent = new RemovalIntent({ open: async () => approval, decide: async () => undefined });
+    expect(await intent.perform(() => false, async () => undefined)).toBe(false);
+    expect(intent.consumed).toBe(false);
   });
 });
 

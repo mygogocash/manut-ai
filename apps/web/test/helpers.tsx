@@ -28,6 +28,7 @@ export function stubApi(overrides: Partial<PilotApi>): PilotApi {
     exportShop: missing("exportShop"),
     deleteShop: missing("deleteShop"),
     getDeletion: missing("getDeletion"),
+    getSharedChat: missing("getSharedChat"),
     decideDeletion: missing("decideDeletion"),
     recordSubscriptionPayment: missing("recordSubscriptionPayment"),
     listSubscriptionPayments: missing("listSubscriptionPayments"),
