@@ -2,6 +2,7 @@
 // (`fold:<bot>:<thread>`). Same Chat parts as the main chat; only where the words go differs.
 import { asksIn, useStore } from "../state/store";
 import type { Bot } from "../lib/protocol";
+import { CostLine } from "../chat/parts/Header";
 import { Timeline } from "../chat/parts/Timeline";
 import { Composer } from "../chat/parts/Composer";
 import { promptsOf } from "../chat/parts/promptHistory";
@@ -52,6 +53,12 @@ export function ThreadChat({ bot, thread }: { bot: Bot; thread: string }) {
           <span className="th-head-kind" data-testid="thread-kind" data-kind={row.kind}>
             {kindWord(row.kind)}
           </span>
+        )}
+        {/* what this conversation's answers used, as the runtime reported it: the main chat's header says it, so a thread does too */}
+        {chat?.spent && (
+          <div className="head-right" data-testid="thread-head-right">
+            <CostLine spent={chat.spent} />
+          </div>
         )}
       </header>
       <div className="pane" data-pane={key} data-testid="thread-chat" data-thread={thread}>
