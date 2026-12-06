@@ -263,11 +263,16 @@ export async function approvalIndexRoute(storage: DurableObjectStorage, request:
   if (route === "POST /approvals/asked") {
     if (!isLocated(body)) return json({ error: "invalid_request" }, 400);
     const { requestId, taskId } = body;
+    // Whether this write made the entry, so a caller that counts new requests (a push) does not count a retry again.
+    let created = false;
     storage.transactionSync(() => {
       // Ids are minted fresh for each request, so an entry already there can only be this one's, and it is kept.
-      if (kv.get<Entry>(entryKey(tenant, requestId)) === undefined) openSync(kv, tenant, requestId, taskId, Date.now());
+      if (kv.get<Entry>(entryKey(tenant, requestId)) === undefined) {
+        openSync(kv, tenant, requestId, taskId, Date.now());
+        created = true;
+      }
     });
-    return json({ indexed: true });
+    return json({ indexed: true, created });
   }
   if (route === "POST /approvals/learned") {
     const learned = learnedOf(body);
