@@ -189,8 +189,8 @@ describe("the words, from the canvas", () => {
     expect(t("kit.sample.add.shop_id")).toBe("Add the merchant ID");
   });
 
-  it("say that the vault comes later, and that a test payment cannot reach the owner's account", () => {
-    expect(t("kit.sample.vault")).toContain("comes later");
+  it("say that a real value lives in this Mac's keychain (item 293), and that a test payment cannot reach the owner's account", () => {
+    expect(t("kit.sample.vault")).toContain("keychain");
     expect(t("kit.sample.vault")).toContain("test payment can't reach your account");
   });
 

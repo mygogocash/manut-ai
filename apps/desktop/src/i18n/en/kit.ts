@@ -36,7 +36,16 @@ export const kit = {
   "kit.sample.key": "The preview has no value for {name} yet, so what needs it is a sample.",
   "kit.sample.add.shop_id": "Add the merchant ID",
   "kit.sample.add.key": "Add the value",
-  "kit.sample.vault": "The vault for a project's secrets comes later. Until then the preview keeps its sample, so a test payment can't reach your account.",
+  // item 293: a developer's secrets live in this Mac's keychain, never in a file (the owner, 6 Dec 2026)
+  "kit.sample.vault": "A real value is kept in this Mac's keychain, which only the desktop app reaches. Until one is added the preview keeps its sample, so a test payment can't reach your account.",
+  "kit.sample.input": "Value for {name}",
+  "kit.sample.save": "Keep in keychain",
+  "kit.sample.cancel": "Cancel",
+  "kit.sample.keychainNote": "It goes into this Mac's keychain, never a file. Manut AI doesn't show it again, and only the preview gets it.",
+  "kit.sample.failed": "It could not be kept in the keychain. Nothing was saved.",
+  "kit.sample.keptTag": "Keychain",
+  "kit.sample.kept": "The preview runs with your value for {name}, kept in this Mac's keychain.",
+  "kit.sample.remove": "Remove",
   // StatesCodeDev's "The main branch moved" (src/code/moved.ts, MainMoved.tsx), and the ask Let Kit merge sends Kit
   "kit.moved.one": "{base} changed while Kit worked. 1 file needs both changes.",
   "kit.moved.many": "{base} changed while Kit worked. {n} files need both changes.",

@@ -112,7 +112,7 @@ test("a project whose main has not moved under it says nothing, and the note goe
   await expect(page.getByTestId("kit-moved")).toHaveCount(0);
 });
 
-test("a secret the code reads is a sample until the owner adds one, and Add the shop ID says the vault comes later", async ({ page }) => {
+test("a secret the code reads is a sample until the owner keeps one in the keychain, and Remove puts the sample back", async ({ page }) => {
   await startIn(page, "/kit shop");
   await expect(page.getByText("The QR code reads the shop ID from PROMPTPAY_SHOP_ID.")).toBeVisible();
   await openCode(page);
@@ -123,12 +123,23 @@ test("a secret the code reads is a sample until the owner adds one, and Add the 
   await expect(row.getByTestId("kit-sample-add")).toHaveText("Add the merchant ID");
   await expect(page.getByTestId("kit-sample-vault")).toHaveCount(0);
 
+  // item 293: Add opens a password field; its value goes to the keychain (in a browser, the stand-in keeps the name only)
   await row.getByTestId("kit-sample-add").click();
-  await expect(page.getByTestId("kit-sample-vault")).toContainText("The vault for a project's secrets comes later.");
-  await expect(page.getByTestId("kit-sample-vault")).toContainText("a test payment can't reach your account");
+  await expect(page.getByTestId("kit-sample-vault")).toContainText("It goes into this Mac's keychain, never a file.");
+  const input = page.getByTestId("kit-sample-input");
+  await expect(input).toHaveAttribute("type", "password");
+  await input.fill("made-up-1234");
+  await page.getByTestId("kit-sample-save").click();
+  const kept = page.getByTestId("kit-sample-kept");
+  await expect(kept).toContainText("The preview runs with your value for PROMPTPAY_SHOP_ID, kept in this Mac's keychain.");
+  await expect(page.getByTestId("kit-sample")).toHaveCount(0);
   // only the name of the secret is ever on the page: not a value, not the sample
   const text = await page.evaluate(() => document.body.innerText);
   expect(text).not.toContain("0000000000");
+  expect(text).not.toContain("made-up-1234");
+  // Remove puts the sample back
+  await kept.getByTestId("kit-sample-remove").click();
+  await expect(page.getByTestId("kit-sample")).toHaveCount(1);
 });
 
 test("the words are the person's language", async ({ page }) => {
