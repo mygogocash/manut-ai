@@ -256,7 +256,8 @@ fn own_program(app: &App) -> bool {
 /// The titles Manut AI's own windows and web pages set (`apps/desktop/index.html`, and each page's `documentTitle` in
 /// `apps/web/src/{approve,delete,join,app}/strings.ts`, the web being English only), lowercased: a window whose title
 /// holds any of them shows where the person answers an ask.
-const OWN_TITLES: [&str; 4] = ["manut ai", "approve a reply", "delete your shop's data", "join a shop"];
+/// The old "shop" titles stay beside the new ones, so a page or a tab still showing the earlier words is still known as ours.
+const OWN_TITLES: [&str; 6] = ["manut ai", "approve a reply", "delete your workspace's data", "join a workspace", "delete your shop's data", "join a shop"];
 
 /// The host Manut AI's web pages are served from (`WEB_ORIGIN`, `apps/api/wrangler.jsonc`), and its subdomains.
 const OWN_HOST: &str = "manut.xyz";

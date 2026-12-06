@@ -14,7 +14,7 @@ import { withoutTags } from "../withoutTags";
 
 const BOOT = new Date(2026, 10, 22, 10, 0).getTime() / 1000;
 const NOW = BOOT * 1000;
-const NAMES: Record<string, string> = { buddy: "Buddy", nam: "Nam", pim: "Pim", ton: "Ton", kit: "Kit" };
+const NAMES: Record<string, string> = { buddy: "Manut", nam: "Nam", pim: "Pim", ton: "Ton", kit: "Kit" };
 const nameOf = (bot: string) => NAMES[bot] ?? bot;
 
 const words = (html: string) =>
@@ -45,8 +45,8 @@ describe("History's jobs", () => {
     const { store, jobs } = await demo();
     const days = historyDays(store.getSnapshot(), "", NOW, jobs);
     expect(days.map((d) => d.label)).toEqual(["Today", "Yesterday"]);
-    expect(days[0].rows.map((r) => r.title)).toEqual(["Replies about weekend orders", "Captions for the pre-order page", "Replies about late parcels", "Daily sales summary"]);
-    expect(days[1].rows.map((r) => r.title)).toEqual(["12.12 teaser post", "Order-status replies to 5 customers"]);
+    expect(days[0].rows.map((r) => r.title)).toEqual(["Replies about project dates", "Captions for the portfolio page", "Replies about overdue invoices", "Daily invoice summary"]);
+    expect(days[1].rows.map((r) => r.title)).toEqual(["Spring launch teaser post", "Project-status replies to 5 clients"]);
     expect(days[0].rows.map((r) => [r.who, r.time, r.kind])).toEqual([
       ["Nam", "09:51", "job"],
       ["Pim", "09:40", "job"],
@@ -68,8 +68,8 @@ describe("History's jobs", () => {
     const days = historyDays(store.getSnapshot(), "", NOW, jobs);
     expect(days[0].rows[0].title).toBe("Discount for a bulk order");
     expect(days[0].rows[0].kind).toBeUndefined();
-    expect(days[0].rows.slice(1, 3).map((r) => r.title)).toEqual(["Replies about weekend orders", "Captions for the pre-order page"]);
-    expect(historyDays(store.getSnapshot(), "LATE", NOW, jobs).flatMap((d) => d.rows.map((r) => r.title))).toEqual(["Replies about late parcels"]);
+    expect(days[0].rows.slice(1, 3).map((r) => r.title)).toEqual(["Replies about project dates", "Captions for the portfolio page"]);
+    expect(historyDays(store.getSnapshot(), "OVERDUE", NOW, jobs).flatMap((d) => d.rows.map((r) => r.title))).toEqual(["Replies about overdue invoices"]);
     expect(historyDays(store.getSnapshot(), "bulk", NOW, jobs).flatMap((d) => d.rows.map((r) => r.title))).toEqual(["Discount for a bulk order"]);
     expect(historyDays(store.getSnapshot(), "no such work", NOW, jobs)).toEqual([]);
   });
@@ -90,7 +90,7 @@ describe("History's jobs", () => {
   it("opens the job from its row as the canvas beside History, which stays shown (item 325)", async () => {
     const { store, jobs } = await demo();
     store.actions.openPage("history");
-    const row = historyDays(store.getSnapshot(), "", NOW, jobs).flatMap((d) => d.rows).find((r) => r.title === "Replies about late parcels");
+    const row = historyDays(store.getSnapshot(), "", NOW, jobs).flatMap((d) => d.rows).find((r) => r.title === "Replies about overdue invoices");
     row?.open();
     expect(store.getState().ui).toMatchObject({ view: "history", canvas: { kind: "job", job: "late-parcels" } });
   });
@@ -119,7 +119,7 @@ describe("Recent work", () => {
   it("is the newest jobs, at most three, each with its title, member, stage and when it last moved", async () => {
     const { jobs } = await demo();
     const rows = recentRows(jobs, { nameOf, nowMs: NOW, open: noop });
-    expect(rows.map((r) => r.title)).toEqual(["Replies about weekend orders", "Captions for the pre-order page", "Replies about late parcels"]);
+    expect(rows.map((r) => r.title)).toEqual(["Replies about project dates", "Captions for the portfolio page", "Replies about overdue invoices"]);
     expect(rows.map((r) => [r.who, r.word, r.cls, r.when])).toEqual([
       ["Nam", "Working", "tag run", "09:51"],
       ["Pim", "Working", "tag run", "09:40"],
@@ -132,9 +132,9 @@ describe("Recent work", () => {
     const { jobs } = await demo();
     const nam = recentRows(jobs, { nameOf, nowMs: NOW, open: noop, bot: "nam", n: 5 });
     expect(nam.map((r) => [r.title, r.when])).toEqual([
-      ["Replies about weekend orders", "09:51"],
-      ["Replies about late parcels", "09:20"],
-      ["Order-status replies to 5 customers", "Yesterday 14:00"],
+      ["Replies about project dates", "09:51"],
+      ["Replies about overdue invoices", "09:20"],
+      ["Project-status replies to 5 clients", "Yesterday 14:00"],
     ]);
     expect(recentRows(jobs, { nameOf, nowMs: NOW, open: noop, bot: "kit" })).toEqual([]);
   });
@@ -155,8 +155,8 @@ describe("Home's Recent work", () => {
     );
   };
   const rows: RecentRow[] = [
-    { key: "a", title: "Replies about late parcels", who: "Nam", word: "Checked", cls: "tag ok", when: "09:20", open: noop },
-    { key: "b", title: "Daily sales summary", who: "Ton", word: "Sent", cls: "tag ok", when: "06:52", open: noop },
+    { key: "a", title: "Replies about overdue invoices", who: "Nam", word: "Checked", cls: "tag ok", when: "09:20", open: noop },
+    { key: "b", title: "Daily invoice summary", who: "Ton", word: "Sent", cls: "tag ok", when: "06:52", open: noop },
   ];
 
   it("lists the jobs under Working now, each opening its page, with a way on to History", () => {
@@ -165,8 +165,8 @@ describe("Home's Recent work", () => {
     expect(html).toContain('data-testid="home-recent"');
     const text = words(html.slice(html.indexOf('data-testid="home-recent"')));
     expect(text).toContain("Recent work See history");
-    expect(text).toMatch(/Replies about late parcels Nam Checked 09:20/);
-    expect(text).toMatch(/Daily sales summary Ton Sent 06:52/);
+    expect(text).toMatch(/Replies about overdue invoices Nam Checked 09:20/);
+    expect(text).toMatch(/Daily invoice summary Ton Sent 06:52/);
     expect(count(html, 'data-testid="recent-row"')).toBe(2);
     expect(html.indexOf('data-testid="home-working"')).toBeLessThan(html.indexOf('data-testid="home-recent"'));
   });
@@ -193,7 +193,7 @@ describe("Home's Recent work", () => {
 });
 
 describe("a member's Recent work", () => {
-  const rows: RecentRow[] = [{ key: "a", title: "Replies about late parcels", who: "Nam", word: "Checked", cls: "tag ok", when: "09:20", open: noop }];
+  const rows: RecentRow[] = [{ key: "a", title: "Replies about overdue invoices", who: "Nam", word: "Checked", cls: "tag ok", when: "09:20", open: noop }];
 
   it("is a section of the member's panel in the panel's own look, with how many jobs and each one's title, stage and time", () => {
     setLang("en");
@@ -201,7 +201,7 @@ describe("a member's Recent work", () => {
     const text = words(html);
     expect(html).toContain('data-testid="work-sec"');
     expect(text).toMatch(/Recent work 1/);
-    expect(text).toMatch(/Replies about late parcels 09:20 Checked/);
+    expect(text).toMatch(/Replies about overdue invoices 09:20 Checked/);
     expect(html).toContain('data-testid="work-row"');
   });
 

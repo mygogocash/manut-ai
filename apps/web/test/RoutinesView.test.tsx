@@ -121,20 +121,20 @@ const REMOVE_MORNING = "Remove the routine Morning brief";
 const PAUSE_TEAM = "Pause everyone for Baan Mali";
 const RESUME_TEAM = "Resume the team for Baan Mali";
 
-describe("the Routines page, reading a shop's routines", () => {
-  it("shows a skeleton while it reads, and then the team and the routines of the chosen shop", async () => {
+describe("the Routines page, reading a workspace's routines", () => {
+  it("shows a skeleton while it reads, and then the team and the routines of the chosen workspace", async () => {
     const answer = deferred<RoutinesRead>();
     const { calls } = renderPage({ getRoutines: () => answer.promise });
     expect(screen.getByRole("heading", { level: 1, name: "Routines" })).toBeTruthy();
-    expect(screen.getByLabelText("Loading the shop's team")).toBeTruthy();
-    expect(screen.getByLabelText("Loading the shop's routines")).toBeTruthy();
+    expect(screen.getByLabelText("Loading the workspace's team")).toBeTruthy();
+    expect(screen.getByLabelText("Loading the workspace's routines")).toBeTruthy();
     expect(calls.getRoutines).toHaveBeenCalledWith("t1");
     // Nothing is offered that could change a team or a routine nobody has read yet.
     expect(screen.queryByRole("button", { name: /Pause|Resume|Remove/ })).toBeNull();
 
     answer.resolve(view([MORNING, STOCK]));
     await screen.findByRole("list", { name: LIST });
-    expect(screen.queryByLabelText(/^Loading the shop's/)).toBeNull();
+    expect(screen.queryByLabelText(/^Loading the workspace's/)).toBeNull();
     expect(rowsOf(LIST)).toHaveLength(2);
     expect(calls.getRoutines).toHaveBeenCalledTimes(1);
   });
@@ -142,7 +142,7 @@ describe("the Routines page, reading a shop's routines", () => {
   it("says that nothing it does is sent, and offers the form that makes a routine after the team and the routines, and no longer sends an operator to the route", async () => {
     renderPage();
     await screen.findByRole("list", { name: LIST });
-    expect(screen.getByText("What Manut's team does for this shop on its own schedule, with each routine's next run in Bangkok time. A routine only makes a draft for the owner to read: nothing it does is sent, posted or paid without the owner's yes."))
+    expect(screen.getByText("What Manut's team does for this workspace on its own schedule, with each routine's next run in Bangkok time. A routine only makes a draft for the owner to read: nothing it does is sent, posted or paid without the owner's yes."))
       .toBeTruthy();
     expect(screen.queryByText(/POST \/v1\/admin\/routines/)).toBeNull();
     expect(screen.queryByText(/does not make routines yet/)).toBeNull();
@@ -226,10 +226,10 @@ describe("the Routines page, reading a shop's routines", () => {
     ], { paused: true, since: "2026-11-23T01:30:00.000Z", members: ["nam", "ton"] }) });
     await screen.findByRole("list", { name: LIST });
     expect(within(rowWith("All at once")).getByText(
-      "No next run: this routine is paused, everyone is paused, Pim is not on this shop's team and it waits for a stock feed, which Manut AI does not have yet."))
+      "No next run: this routine is paused, everyone is paused, Pim is not on this workspace's team and it waits for a stock feed, which Manut AI does not have yet."))
       .toBeTruthy();
     expect(within(rowWith("Team only")).getByText("No next run: everyone is paused.")).toBeTruthy();
-    expect(within(rowWith("Member only")).getByText("No next run: everyone is paused and Pim is not on this shop's team.")).toBeTruthy();
+    expect(within(rowWith("Member only")).getByText("No next run: everyone is paused and Pim is not on this workspace's team.")).toBeTruthy();
   });
 
   it("says a routine with no next run and no reason that none is set, never a blank", async () => {
@@ -238,7 +238,7 @@ describe("the Routines page, reading a shop's routines", () => {
     expect(within(rowWith("Morning brief")).getByText("No next run is set.")).toBeTruthy();
   });
 
-  it("says the shop template a routine came from by its name, and by its id when the console cannot read the name", async () => {
+  it("says the workspace template a routine came from by its name, and by its id when the console cannot read the name", async () => {
     const fromTemplate = routine({ id: "rt-t", name: "Weekly growth brief", template: "handmade", lastRun: null, paused: true, next: null });
     const first = renderPage({ getRoutines: async () => view([fromTemplate, routine({ id: "rt-u", name: "Other", template: "bakery", lastRun: null })]) });
     await screen.findByRole("list", { name: LIST });
@@ -282,7 +282,7 @@ describe("the Routines page, reading a shop's routines", () => {
     await screen.findByRole("list", { name: LIST });
     const said = (name: string) => rowWith(name);
     expect(within(said("Failed one")).getByText("Failed")).toBeTruthy();
-    expect(within(said("Failed one")).getByText("The shop's recorded payments could not be read.")).toBeTruthy();
+    expect(within(said("Failed one")).getByText("The workspace's recorded payments could not be read.")).toBeTruthy();
     expect(within(said("Failed one")).getByText("Last run was meant for 16 November at 08:00.")).toBeTruthy();
     expect(within(said("Failed unsaid")).getByText("It ended without saying why.")).toBeTruthy();
     expect(within(said("Switches off")).getByText("Skipped")).toBeTruthy();
@@ -296,7 +296,7 @@ describe("the Routines page, reading a shop's routines", () => {
     expect(within(said("Still going")).getByText("Running")).toBeTruthy();
     expect(within(said("Still going")).getByText("It started and has not said how it ended.")).toBeTruthy();
     expect(within(said("Job broke")).getByText("The job stopped part way.")).toBeTruthy();
-    expect(within(said("No messages read")).getByText("The shop's customer messages could not be read.")).toBeTruthy();
+    expect(within(said("No messages read")).getByText("The workspace's customer messages could not be read.")).toBeTruthy();
     // A code this console does not know yet is shown as it is, and never dropped.
     expect(within(said("Odd code")).getByText("Reason: something_new.")).toBeTruthy();
   });
@@ -321,9 +321,9 @@ describe("the Routines page, reading a shop's routines", () => {
     expect(screen.getByText("Everyone is paused.")).toBeTruthy();
   });
 
-  it("says a shop has no routines, and where they come from, never an empty box", async () => {
+  it("says a workspace has no routines, and where they come from, never an empty box", async () => {
     renderPage({ getRoutines: async () => view([]) });
-    expect(await screen.findByText("No routines yet. A shop made from a template starts with the template's routines, each paused. Make one with the form below."))
+    expect(await screen.findByText("No routines yet. A workspace made from a template starts with the template's routines, each paused. Make one with the form below."))
       .toBeTruthy();
     expect(screen.queryByRole("list", { name: LIST })).toBeNull();
     expect(within(section("Routines for Baan Mali")).getByText("0 routines")).toBeTruthy();
@@ -332,9 +332,9 @@ describe("the Routines page, reading a shop's routines", () => {
     expect(screen.getByRole("button", { name: PAUSE_TEAM })).toBeTruthy();
   });
 
-  it("says there are no shops when there are none, and that it is loading while the shops are", () => {
+  it("says there are no workspaces when there are none, and that it is loading while the workspaces are", () => {
     const first = renderPage({}, { shops: [] });
-    expect(screen.getByText("No shops yet.")).toBeTruthy();
+    expect(screen.getByText("No workspaces yet.")).toBeTruthy();
     expect(first.calls.getRoutines).not.toHaveBeenCalled();
     first.unmount();
     const second = renderPage({}, { shops: null });
@@ -342,20 +342,20 @@ describe("the Routines page, reading a shop's routines", () => {
     expect(second.calls.getRoutines).not.toHaveBeenCalled();
   });
 
-  it("reads the other shop's routines when the shop is changed, and the first shop's are never shown under its name", async () => {
+  it("reads the other workspace's routines when the workspace is changed, and the first workspace's are never shown under its name", async () => {
     const { calls } = renderPage({ getRoutines: async (tenant) => (tenant === "t1" ? view([MORNING]) : view([], TEAM_ON, "t2")) });
     await screen.findByRole("list", { name: LIST });
-    fireEvent.change(screen.getByLabelText("Shop"), { target: { value: "t2" } });
+    fireEvent.change(screen.getByLabelText("Workspace"), { target: { value: "t2" } });
     expect(await screen.findByText(/^No routines yet\./)).toBeTruthy();
     expect(calls.getRoutines.mock.calls).toEqual([["t1"], ["t2"]]);
     expect(screen.getByRole("heading", { level: 2, name: "Routines for Sabai Tea" })).toBeTruthy();
     expect(screen.queryByText("Morning brief")).toBeNull();
   });
 
-  it("starts on the shop chosen in the side menu, or the first when none is", async () => {
+  it("starts on the workspace chosen in the side menu, or the first when none is", async () => {
     const first = renderPage({}, { tenant: "t2" });
     await waitFor(() => expect(first.calls.getRoutines).toHaveBeenCalledWith("t2"));
-    expect((screen.getByLabelText("Shop") as HTMLSelectElement).value).toBe("t2");
+    expect((screen.getByLabelText("Workspace") as HTMLSelectElement).value).toBe("t2");
     first.unmount();
     const second = renderPage({}, { tenant: null });
     await waitFor(() => expect(second.calls.getRoutines).toHaveBeenCalledWith("t1"));
@@ -379,7 +379,7 @@ describe("the team on the Routines page", () => {
     await screen.findByRole("list", { name: LIST });
     const team = section("Team for Baan Mali");
     expect(within(team).getByText("Everyone is paused since 08:30 today.")).toBeTruthy();
-    expect(within(team).getByText("Nothing new starts for this shop: no routine runs, and a job an operator starts, or the owner's ask for a month of the books, is refused."))
+    expect(within(team).getByText("Nothing new starts for this workspace: no routine runs, and a job an operator starts, or the owner's ask for a month of the books, is refused."))
       .toBeTruthy();
     expect(within(team).getByText("Paused")).toBeTruthy();
     expect(within(team).getByRole("button", { name: RESUME_TEAM }).textContent).toBe("Resume");
@@ -394,16 +394,16 @@ describe("the team on the Routines page", () => {
     expect(screen.getByText("Everyone is paused since 21 November at 17:15.")).toBeTruthy();
   });
 
-  it("says who is off when the shop's template turned on fewer members, and that their routines do not run", async () => {
+  it("says who is off when the workspace's template turned on fewer members, and that their routines do not run", async () => {
     renderPage({ getRoutines: async () => view([routine({ member: "pim", next: null })], { ...TEAM_ON, members: ["nam", "ton"] }) });
     await screen.findByRole("list", { name: LIST });
-    expect(screen.getByText("Nam and Ton are on. Pim is off, because the shop's template turned on fewer members, so a routine that is their job does not run."))
+    expect(screen.getByText("Nam and Ton are on. Pim is off, because the workspace's template turned on fewer members, so a routine that is their job does not run."))
       .toBeTruthy();
-    expect(within(rowWith("Morning brief")).getByText("No next run: Pim is not on this shop's team.")).toBeTruthy();
+    expect(within(rowWith("Morning brief")).getByText("No next run: Pim is not on this workspace's team.")).toBeTruthy();
   });
 });
 
-describe("what the Routines page says when it cannot read a shop's routines", () => {
+describe("what the Routines page says when it cannot read a workspace's routines", () => {
   it("says so where the routines would be, offers to try again, draws no team, and reads again on Try again", async () => {
     let answer: RoutinesRead | ApiError = new ApiError(503, "routines_unavailable");
     const getRoutines = vi.fn(async () => {
@@ -412,11 +412,11 @@ describe("what the Routines page says when it cannot read a shop's routines", ()
     });
     renderPage({ getRoutines });
     const alert = await screen.findByRole("alert");
-    expect(alert.textContent).toContain("The API could not read this shop's routines, so they are not shown. Try again.");
+    expect(alert.textContent).toContain("The API could not read this workspace's routines, so they are not shown. Try again.");
     expect(within(section("Routines for Baan Mali")).getByRole("alert")).toBe(alert);
     // The team comes in the same answer, so nothing of it is drawn from an answer that was not got; no skeleton is left spinning.
     expect(screen.queryByRole("region", { name: "Team for Baan Mali" })).toBeNull();
-    expect(screen.queryByLabelText(/^Loading the shop's/)).toBeNull();
+    expect(screen.queryByLabelText(/^Loading the workspace's/)).toBeNull();
     expect(screen.queryByRole("list", { name: LIST })).toBeNull();
     expect(screen.getAllByRole("alert")).toHaveLength(1);
 
@@ -433,10 +433,10 @@ describe("what the Routines page says when it cannot read a shop's routines", ()
     expect((await screen.findByRole("alert")).textContent).toContain("Could not reach the API. Check the connection and try again.");
   });
 
-  it("says plainly that a shop that is not a pilot shop has no routines", async () => {
+  it("says plainly that a workspace that is not a pilot workspace has no routines", async () => {
     renderPage({ getRoutines: async () => { throw new ApiError(404, "shop_not_found"); } });
     expect((await screen.findByRole("alert")).textContent)
-      .toContain("This is not one of the pilot's shops, so it has no routines. It may have been deleted.");
+      .toContain("This is not one of the pilot's workspaces, so it has no routines. It may have been deleted.");
   });
 
   it("says once, at the top, that the API refused the key, and offers another, with nothing else saying it again", async () => {
@@ -444,7 +444,7 @@ describe("what the Routines page says when it cannot read a shop's routines", ()
     renderPage({ getRoutines: async () => { throw new ApiError(403, "forbidden"); } }, { onForget });
     await screen.findByText(/The API refused the operator key/);
     expect(screen.getAllByRole("alert")).toHaveLength(1);
-    expect(screen.queryByLabelText(/^Loading the shop's/)).toBeNull();
+    expect(screen.queryByLabelText(/^Loading the workspace's/)).toBeNull();
     expect(screen.queryByRole("button", { name: "Try again" })).toBeNull();
     fireEvent.click(screen.getByRole("button", { name: "Enter another key" }));
     expect(onForget).toHaveBeenCalledTimes(1);
@@ -473,7 +473,7 @@ describe("what the Routines page says when it cannot read a shop's routines", ()
     await screen.findByRole("list", { name: LIST });
     fail = true;
     click("Refresh");
-    expect((await screen.findByRole("alert")).textContent).toContain("could not read this shop's routines");
+    expect((await screen.findByRole("alert")).textContent).toContain("could not read this workspace's routines");
     expect(calls.getRoutines).toHaveBeenCalledTimes(2);
     expect(rowsOf(LIST)).toHaveLength(1);
   });
@@ -543,7 +543,7 @@ describe("pausing a routine", () => {
     const dialog = ask(PAUSE_MORNING, "Pause Morning brief?");
     fireEvent.click(within(dialog).getByRole("button", { name: "Pause Morning brief" }));
     expect((await screen.findByRole("alert")).textContent)
-      .toBe("The API could not reach this shop's routines, so nothing may have changed. Press Refresh to check, then try again.");
+      .toBe("The API could not reach this workspace's routines, so nothing may have changed. Press Refresh to check, then try again.");
     // Not read again: the list the page shows is the last it knew, and the operator decides.
     expect(calls.getRoutines).toHaveBeenCalledTimes(1);
     expect(screen.getByRole("dialog", { name: "Pause Morning brief?" })).toBeTruthy();
@@ -581,7 +581,7 @@ describe("resuming a routine", () => {
     await screen.findByRole("list", { name: LIST });
     const dialog = ask("Resume the routine Paused and held", "Turn Paused and held back on?");
     expect(within(dialog).getByText(
-      "Paused and held runs again from its next time, which is worked out from now. A run it skipped while it was paused is not made up. It will still not run: everyone is paused, Pim is not on this shop's team and it waits for a stock feed, which Manut AI does not have yet."))
+      "Paused and held runs again from its next time, which is worked out from now. A run it skipped while it was paused is not made up. It will still not run: everyone is paused, Pim is not on this workspace's team and it waits for a stock feed, which Manut AI does not have yet."))
       .toBeTruthy();
   });
 
@@ -695,22 +695,22 @@ describe("removing a routine", () => {
     expect(screen.getByRole("alert").textContent).toBe("That routine is already gone. The list was refreshed.");
   });
 
-  it("says plainly that the shop is not a pilot shop when a change is refused for it, and leaves the question open without reading again", async () => {
+  it("says plainly that the workspace is not a pilot workspace when a change is refused for it, and leaves the question open without reading again", async () => {
     const { calls } = renderPage({ removeRoutine: async () => { throw new ApiError(404, "shop_not_found"); } });
     await screen.findByRole("list", { name: LIST });
     fireEvent.click(within(ask(REMOVE_MORNING, REMOVE_DIALOG)).getByRole("button", { name: "Remove Morning brief" }));
     expect((await screen.findByRole("alert")).textContent)
-      .toBe("This is not one of the pilot's shops, so it has no routines. It may have been deleted.");
+      .toBe("This is not one of the pilot's workspaces, so it has no routines. It may have been deleted.");
     expect(screen.getByRole("dialog", { name: REMOVE_DIALOG })).toBeTruthy();
     expect(calls.getRoutines).toHaveBeenCalledTimes(1);
   });
 
-  it("says a shop's record could not be read, and that nothing was changed, when the API could not tell if it is a pilot shop", async () => {
+  it("says a workspace's record could not be read, and that nothing was changed, when the API could not tell if it is a pilot workspace", async () => {
     renderPage({ pauseRoutine: async () => { throw new ApiError(503, "shop_unavailable"); } });
     await screen.findByRole("list", { name: LIST });
     fireEvent.click(within(ask(PAUSE_MORNING, "Pause Morning brief?")).getByRole("button", { name: "Pause Morning brief" }));
     expect((await screen.findByRole("alert")).textContent)
-      .toBe("The API could not read this shop's record, so it cannot say whether it is a pilot shop. Nothing was changed. Try again.");
+      .toBe("The API could not read this workspace's record, so it cannot say whether it is a pilot workspace. Nothing was changed. Try again.");
   });
 
   it("says a refusal this console has no words for in the console's usual words, and keeps the question open", async () => {
@@ -735,12 +735,12 @@ describe("removing a routine", () => {
 });
 
 describe("pausing everyone and resuming the team", () => {
-  it("asks first for the shop's team, saying what stops and that each routine keeps its own setting, and sends nothing until yes", async () => {
+  it("asks first for the workspace's team, saying what stops and that each routine keeps its own setting, and sends nothing until yes", async () => {
     const { calls } = renderPage();
     await screen.findByRole("list", { name: LIST });
     const dialog = ask(PAUSE_TEAM, "Pause everyone for Baan Mali?");
     expect(section("Team for Baan Mali").contains(dialog)).toBe(true);
-    expect(within(dialog).getByText("Nothing new starts for this shop while everyone is paused: no routine runs, and a job an operator starts, or the owner's ask for a month of the books, is refused. A job already started is not stopped."))
+    expect(within(dialog).getByText("Nothing new starts for this workspace while everyone is paused: no routine runs, and a job an operator starts, or the owner's ask for a month of the books, is refused. A job already started is not stopped."))
       .toBeTruthy();
     expect(within(dialog).getByText("Each routine keeps its own setting, so Resume puts everything back as it was. A run that would have started is written down as skipped."))
       .toBeTruthy();
@@ -793,16 +793,16 @@ describe("pausing everyone and resuming the team", () => {
     await screen.findByRole("list", { name: LIST });
     fireEvent.click(within(ask(PAUSE_TEAM, "Pause everyone for Baan Mali?")).getByRole("button", { name: "Pause everyone" }));
     const alert = await within(section("Team for Baan Mali")).findByRole("alert");
-    expect(alert.textContent).toBe("The API could not reach this shop's routines, so nothing may have changed. Press Refresh to check, then try again.");
+    expect(alert.textContent).toBe("The API could not reach this workspace's routines, so nothing may have changed. Press Refresh to check, then try again.");
     expect(screen.getByRole("dialog", { name: "Pause everyone for Baan Mali?" })).toBeTruthy();
   });
 
-  it("says plainly that the shop is not a pilot shop when the team change is refused for it", async () => {
+  it("says plainly that the workspace is not a pilot workspace when the team change is refused for it", async () => {
     renderPage({ pauseTeam: async () => { throw new ApiError(404, "shop_not_found"); } });
     await screen.findByRole("list", { name: LIST });
     fireEvent.click(within(ask(PAUSE_TEAM, "Pause everyone for Baan Mali?")).getByRole("button", { name: "Pause everyone" }));
     expect((await screen.findByRole("alert")).textContent)
-      .toBe("This is not one of the pilot's shops, so it has no routines. It may have been deleted.");
+      .toBe("This is not one of the pilot's workspaces, so it has no routines. It may have been deleted.");
   });
 });
 
@@ -874,20 +874,20 @@ describe("the Routines page in the console, over the practice world", () => {
 
   const openRoutines = async () => fireEvent.click(await screen.findByRole("button", { name: "Routines" }));
 
-  it("opens from the side menu beside Connections, for the shop chosen there, and going back to a shop leaves it", async () => {
+  it("opens from the side menu beside Connections, for the workspace chosen there, and going back to a workspace leaves it", async () => {
     renderWithApi(<OpsConsole />, practice());
     // The console opens on the Shops table, which also names each shop, so the menu is told apart from it.
     const menu = await screen.findByRole("navigation", { name: "Console" });
     const nav = await within(menu).findByRole("button", { name: "Routines" });
     const names = menu.querySelectorAll("button.nav");
     expect([...names].map((button) => button.textContent).slice(0, 9)).toEqual([
-      "Shops", "Pilot gate", "Audit", "Memory", "Drafts", "People", "Model spend", "Connections", "Routines"]);
+      "Workspaces", "Pilot gate", "Audit", "Memory", "Drafts", "People", "Model spend", "Connections", "Routines"]);
     await within(menu).findByRole("button", { name: "Baan Mali" });
     fireEvent.click(within(menu).getByRole("button", { name: "Sabai Tea" }));
     fireEvent.click(nav);
     expect(await screen.findByRole("heading", { level: 1, name: "Routines" })).toBeTruthy();
     expect(nav.getAttribute("aria-current")).toBe("page");
-    expect((screen.getByLabelText("Shop") as HTMLSelectElement).value).toBe("shop_sabaitea");
+    expect((screen.getByLabelText("Workspace") as HTMLSelectElement).value).toBe("shop_sabaitea");
     // Sabai Tea has no routines, and its team is on.
     expect(await screen.findByText(/^No routines yet\./)).toBeTruthy();
     expect(screen.getByText("Nam, Pim and Ton are on.")).toBeTruthy();
@@ -909,7 +909,7 @@ describe("the Routines page in the console, over the practice world", () => {
     expect(within(morning).getByText("Next run on 24 November at 08:00.")).toBeTruthy();
     expect(within(morning).getByText("Done")).toBeTruthy();
     expect(within(rowWith("Weekly growth brief")).getByText("Failed")).toBeTruthy();
-    expect(within(rowWith("Weekly growth brief")).getByText("The shop's recorded payments could not be read.")).toBeTruthy();
+    expect(within(rowWith("Weekly growth brief")).getByText("The workspace's recorded payments could not be read.")).toBeTruthy();
     expect(within(rowWith("Answer new customer messages")).getByText("No customer message was waiting.")).toBeTruthy();
     expect(within(rowWith("Answer new customer messages")).getByText("Asks the owner first.")).toBeTruthy();
     expect(within(rowWith("Draft the Friday post")).getByText("The routine was paused.")).toBeTruthy();
@@ -960,7 +960,7 @@ describe("the Routines page in the console, over the practice world", () => {
     expect(screen.queryByText("Morning brief")).toBeNull();
   });
 
-  it("shows a shop made from a template with the template's routines, each paused and named for it, and its smaller team", async () => {
+  it("shows a workspace made from a template with the template's routines, each paused and named for it, and its smaller team", async () => {
     const api = practice();
     await api.createShop({ name: "Sabai Snacks", ownerName: "Dao", template: "food" });
     renderWithApi(<OpsConsole />, api);
@@ -979,7 +979,7 @@ describe("the Routines page in the console, over the practice world", () => {
     }
     expect(within(rows[3]!).getByText("On the last day of the month at 18:00")).toBeTruthy();
     expect(within(rows[3]!).getByText("Asks the owner first.")).toBeTruthy();
-    expect(screen.getByText("Nam and Ton are on. Pim is off, because the shop's template turned on fewer members, so a routine that is their job does not run."))
+    expect(screen.getByText("Nam and Ton are on. Pim is off, because the workspace's template turned on fewer members, so a routine that is their job does not run."))
       .toBeTruthy();
   });
 });
