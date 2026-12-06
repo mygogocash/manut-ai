@@ -109,8 +109,8 @@ test("a window the shell names secondary runs no start-up: no reset, no store, o
   await settled(page);
   const seen = await commands(page);
   expect(seen[0]).toBe("windows_bootstrap");
-  // the event module's own listener registration is the only other call, and it is the shell's, not the app's
-  expect(new Set(seen)).toEqual(new Set(["windows_bootstrap", "windows_snapshot", "plugin:event|listen"]));
+  // the channel it gives the shell to hear hints on (`windows_hear`, item 266) is the only other call
+  expect(new Set(seen)).toEqual(new Set(["windows_bootstrap", "windows_snapshot", "windows_hear"]));
   // it drew its own screen and not the app: no page, no theme palette from the owner's start-up (the theme attribute is its own)
   await expect(page.getByTestId("page-home")).toHaveCount(0);
   await expect(page.locator("#root > *")).toHaveCount(1);
@@ -136,7 +136,7 @@ test("a secondary says it is loading while main has published nothing, then that
   // it kept reading the whole time, and it called nothing else
   const seen = await commands(page);
   expect(seen.filter((c) => c === "windows_snapshot").length).toBeGreaterThan(5);
-  expect(new Set(seen)).toEqual(new Set(["windows_bootstrap", "windows_snapshot", "plugin:event|listen"]));
+  expect(new Set(seen)).toEqual(new Set(["windows_bootstrap", "windows_snapshot", "windows_hear"]));
 });
 
 test("a secondary says at once that it cannot reach main when the shell cannot answer", async ({ page }) => {
@@ -164,7 +164,7 @@ test("a secondary shows the lane once main has answered: its title as text, and 
   await expect(page.locator("button")).toHaveText(["Return to the main window", "Stop", "Send"]);
   await expect(page.locator("a, iframe, img")).toHaveCount(0);
   // it asked the shell for nothing by being shown
-  expect(new Set(await commands(page))).toEqual(new Set(["windows_bootstrap", "windows_snapshot", "plugin:event|listen"]));
+  expect(new Set(await commands(page))).toEqual(new Set(["windows_bootstrap", "windows_snapshot", "windows_hear"]));
 });
 
 test("a secondary speaks the language the person chose in the main window", async ({ page }) => {

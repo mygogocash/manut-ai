@@ -1,5 +1,5 @@
 export const vault = {
-  // Customize › Connections, for the shop's owner: the vault's sign-ins and the shop's outposts (src/pages/ConnectionsPane.tsx,
+  // Customize › Connections, for the workspace's owner: the vault's sign-ins and the workspace's outposts (src/pages/ConnectionsPane.tsx,
   // src/pages/connections.ts, src/runtime/http/connections.ts)
   "vault.title": "Vault",
   "vault.hidden": "Passwords are hidden from AI",

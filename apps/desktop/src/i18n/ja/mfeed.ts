@@ -1,0 +1,28 @@
+import type { mfeed as en } from "../en/mfeed";
+
+export const mfeed: Record<keyof typeof en, string> = {
+  "mfeed.title": "お知らせ",
+  "mfeed.open": "お知らせ",
+  "mfeed.back": "Manut に戻る",
+  "mfeed.empty": "すべて確認済みです。知らせることがあればここに投稿します。",
+  "mfeed.failed": "お知らせを読み込めませんでした",
+  "mfeed.retry": "もう一度試す",
+  "mfeed.older": "古いものを表示",
+  "mfeed.loading": "お知らせを読み込み中",
+  "mfeed.article": "{who}、{when}",
+  "mfeed.device.me": "自分です",
+  "mfeed.device.out": "サインアウトさせる",
+  "mfeed.device.seen": "自分だと確認済みです。",
+  "mfeed.err.unavailable": "今はお知らせを読み込めません。",
+  "mfeed.err.noShop": "お知らせを読むワークスペースがまだありません。",
+  "mfeed.kind.job.done": "{who} が仕事を終えました。",
+  "mfeed.kind.job.failed": "{who} は仕事を終えられませんでした。",
+  "mfeed.kind.routine.done": "{who} がルーティンを実行しました。",
+  "mfeed.kind.routine.failed": "{who} のルーティンが終わりませんでした。",
+  "mfeed.kind.night.replied": "{who} が夜のあいだに、あなたの許可のもとで注文の問い合わせ {count} 件に返信しました。",
+  "mfeed.kind.team.paused_long": "全員が {hours} 時間停止しています。準備ができたら再開してください。",
+  "mfeed.kind.device.new": "新しいサインイン：手伝いの人が新しい端末でサインインしました。",
+  "mfeed.kind.budget.near": "今月の AI 予算の {percent}% を使いました。",
+  "mfeed.kind.kit.done": "{who} がコーディングの仕事を終えました。",
+  "mfeed.kind.kit.stopped": "{who} がコーディングの仕事の途中で止まりました。",
+};

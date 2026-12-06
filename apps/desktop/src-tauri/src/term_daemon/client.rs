@@ -33,7 +33,11 @@ pub enum LaneOut {
     Data(Stream, Vec<u8>),
     ReplayEnd { complete: bool },
     Exit(Option<i32>),
+    /// The connection ended under the lane.
     Unavailable,
+    /// The helper let this lane go to another attach (a `detach` frame). Said apart from [`LaneOut::Unavailable`] because a
+    /// connection that happens to end while this is delivered must still not make the lane one to reconnect (item 267).
+    Released,
 }
 type LaneSink = Arc<Mutex<Box<dyn FnMut(LaneOut) + Send>>>;
 type Reply = mpsc::SyncSender<Result<Message, String>>;
@@ -60,7 +64,13 @@ struct Inner {
     closing: Mutex<HashSet<String>>,
     dead: AtomicBool,
     io: AtomicU64,
+    /// What runs once the connection has ended, after every sink heard it (item 267): the lanes' reconnect. `None` once the end
+    /// has been told, so a hook given later runs at once instead of waiting for an end that already came.
+    on_end: Mutex<Option<Vec<EndHook>>>,
+    /// Whether a hook was given already: the lanes' reconnect is asked for once a connection, however many lanes share it.
+    watched: AtomicBool,
 }
+type EndHook = Box<dyn FnOnce() + Send>;
 
 /// What attaching a kept terminal for the page gives back: its record, the screen's replay in the order the helper sent
 /// it, the modes at the moment of attach and how many bytes the helper's ring had already dropped. Nothing here is a
@@ -105,6 +115,8 @@ impl Client {
             closing: Mutex::new(HashSet::new()),
             dead: AtomicBool::new(false),
             io: AtomicU64::new(0),
+            on_end: Mutex::new(Some(Vec::new())),
+            watched: AtomicBool::new(false),
         });
         let weak = Arc::downgrade(&inner);
         std::thread::Builder::new()
@@ -115,6 +127,29 @@ impl Client {
     }
     pub fn alive(&self) -> bool {
         !self.inner.dead.load(Ordering::Acquire)
+    }
+    /// Runs `hook` once this connection has ended and every lane and terminal on it has heard so, on the thread that read it,
+    /// or at once when it has ended already. Only the first hook given to a connection is kept (true when this one was): the
+    /// lanes' reconnect (item 267) is asked for once, whichever lane on the connection asked first. A connection this app let go
+    /// of on purpose (it dropped every handle) ends without telling anyone, so a quit never reconnects.
+    pub fn on_end_once(&self, hook: impl FnOnce() + Send + 'static) -> bool {
+        if self.inner.watched.swap(true, Ordering::AcqRel) {
+            return false;
+        }
+        let mut hooks = self.inner.on_end.lock().unwrap();
+        match hooks.as_mut() {
+            Some(waiting) => waiting.push(Box::new(hook)),
+            None => {
+                drop(hooks);
+                hook();
+            }
+        }
+        true
+    }
+    /// Whether a hook waits for this connection's end ([`Client::on_end_once`]): a lane told of that end then waits for its
+    /// reconnect instead of saying at once that it runs without history.
+    pub fn watched(&self) -> bool {
+        self.inner.watched.load(Ordering::Acquire)
     }
     /// A degraded daemon is still this app's own and keeps everything it holds. The value decides only where new terminals
     /// go and what the page says (rule S9).
@@ -534,7 +569,7 @@ fn read_loop(mut stream: UnixStream, weak: Weak<Inner>) {
                     }
                     Message::Detach { id } => {
                         let lane = inner.lanes.lock().unwrap().remove(&id);
-                        if let Some(sink) = lane { (sink.lock().unwrap())(LaneOut::Unavailable); }
+                        if let Some(sink) = lane { (sink.lock().unwrap())(LaneOut::Released); }
                         inner.sinks.lock().unwrap().remove(&id);
                     }
                     Message::Error { .. } => {
@@ -580,6 +615,12 @@ fn read_loop(mut stream: UnixStream, weak: Weak<Inner>) {
         for sink in sinks.into_values() {
             (sink.lock().unwrap())(crate::sessions::Output::Exit(None));
         }
+        // Only after every sink heard the end, so a reconnect never races a lane still being told its connection went.
+        let hooks = inner.on_end.lock().unwrap().take().unwrap_or_default();
+        drop(inner);
+        for hook in hooks {
+            hook();
+        }
     }
 }
 
@@ -593,9 +634,15 @@ pub struct Backend {
     /// An empty degraded helper has been replaced once since the last press: a fresh one that is degraded too is not
     /// replaced again, since asking again would only repeat the answer and each ask costs a start.
     replaced: bool,
+    /// tests: how a redial reaches the helper, in place of its socket and the keychain's key
+    #[cfg(test)]
+    dialer: Option<Box<dyn FnMut() -> Option<Arc<Client>> + Send>>,
 }
 /// How long a refused look for a running helper is remembered.
 const REFUSED_FOR: Duration = Duration::from_secs(30);
+/// How long the lanes' reconnect (item 267) keeps trying to reach the helper after their connection ended: the ten seconds an
+/// app gives a helper's socket to come back during a hand-over (`docs/terminal-daemon.md`, step 6).
+pub const REDIAL_FOR: Duration = Duration::from_secs(10);
 impl Backend {
     pub fn new(home: PathBuf) -> Self {
         Self {
@@ -604,6 +651,8 @@ impl Backend {
             attempts: 0,
             refused: None,
             replaced: false,
+            #[cfg(test)]
+            dialer: None,
         }
     }
     #[cfg(test)]
@@ -614,7 +663,41 @@ impl Backend {
             attempts: 2,
             refused: None,
             replaced: false,
+            dialer: None,
         }
+    }
+    /// tests: connected to `client`, and reaching the helper again through `dial` when a redial asks.
+    #[cfg(test)]
+    pub fn redialing(client: Arc<Client>, dial: impl FnMut() -> Option<Arc<Client>> + Send + 'static) -> Self {
+        Self { dialer: Some(Box::new(dial)), ..Self::connected(client) }
+    }
+    /// One try at reaching again the helper whose connection `dead` was, for the lanes' reconnect (item 267). It never starts a
+    /// helper and never hands one over: a helper that is not running any more took its lanes' history with it, and one started
+    /// now would keep none of them, so only a helper already running, with the saved switch on, is connected to. A connection
+    /// another reconnect has made since is used as it is. None when this backend was reset meanwhile (Stop everything, a
+    /// degraded helper's Restart: the person ended what ran), when the switch is off, or when no helper answers this time.
+    pub fn redial(&mut self, dead: &Arc<Client>) -> Option<Arc<Client>> {
+        let current = self.client.clone()?;
+        if !Arc::ptr_eq(&current, dead) {
+            return current.alive().then_some(current);
+        }
+        #[cfg(test)]
+        if let Some(dial) = self.dialer.as_mut() {
+            let client = dial()?;
+            self.client = Some(client.clone());
+            return Some(client);
+        }
+        if crate::app_store::APP_STORE || !super::settings::enabled(&self.home) {
+            return None;
+        }
+        let paths = [self.home.join(".manut/term-daemon"), super::os::fallback()];
+        if !paths.iter().any(|p| super::door::inspect(p).is_ok()) {
+            return None;
+        }
+        let key = key().ok()?;
+        let client = paths.iter().find_map(|path| Client::connect(path, Zeroizing::new(*key)).ok())?;
+        self.client = Some(client.clone());
+        Some(client)
     }
     /// The helper this app is already connected to, or one that is already running and that the saved switch allows.
     /// Never starts one: reading what is kept (the page's adoption, Settings, the quit card) must not make a helper
@@ -1126,6 +1209,80 @@ mod tests {
         }
         client.close(&full.id);
         client.close(&other.id);
+    }
+
+    /// Item 267: the hook runs once, after the end, on its connection's own end only; one given after the end runs at once; a
+    /// second is refused, so the lanes' reconnect is asked for once a connection.
+    #[test]
+    fn the_end_hook_runs_once_after_the_end_and_at_once_when_the_end_came_first() {
+        let (stream, other) = UnixStream::pair().unwrap();
+        let client = Client::from_stream(stream).unwrap();
+        let ran = Arc::new(AtomicU64::new(0));
+        let count = ran.clone();
+        assert!(!client.watched());
+        assert!(client.on_end_once(move || {
+            count.fetch_add(1, Ordering::SeqCst);
+        }));
+        assert!(client.watched());
+        let again = ran.clone();
+        assert!(!client.on_end_once(move || {
+            again.fetch_add(100, Ordering::SeqCst);
+        }), "a second hook is refused");
+        std::thread::sleep(Duration::from_millis(50));
+        assert_eq!(ran.load(Ordering::SeqCst), 0, "nothing runs while the connection serves");
+        drop(other);
+        let until = Instant::now() + Duration::from_secs(10);
+        while ran.load(Ordering::SeqCst) == 0 {
+            assert!(Instant::now() < until, "the hook never ran");
+            std::thread::sleep(Duration::from_millis(5));
+        }
+        std::thread::sleep(Duration::from_millis(50));
+        assert_eq!(ran.load(Ordering::SeqCst), 1);
+        // given after the end: at once, on the caller's thread
+        let (stream, other) = UnixStream::pair().unwrap();
+        let late = Client::from_stream(stream).unwrap();
+        drop(other);
+        while late.alive() {
+            assert!(Instant::now() < until);
+            std::thread::sleep(Duration::from_millis(5));
+        }
+        std::thread::sleep(Duration::from_millis(20));
+        let now = Arc::new(AtomicBool::new(false));
+        let set = now.clone();
+        assert!(late.on_end_once(move || set.store(true, Ordering::SeqCst)));
+        assert!(now.load(Ordering::SeqCst));
+    }
+
+    /// Item 267: a redial uses a connection another reconnect has made since, reaches the helper only for the very connection that
+    /// ended, and never after a reset (Stop everything): the person ended what ran, and nothing is reached for it.
+    #[test]
+    fn a_redial_reaches_the_helper_only_for_the_connection_that_ended_and_never_after_a_reset() {
+        let _turn = crate::term_daemon::serial();
+        let helper = Arc::new(super::super::terminals::TestHelper::new());
+        let dead = helper.connect();
+        let dials = Arc::new(AtomicU64::new(0));
+        let (counted, dial) = (dials.clone(), helper.clone());
+        let mut backend = Backend::redialing(dead.clone(), move || {
+            counted.fetch_add(1, Ordering::SeqCst);
+            Some(dial.connect())
+        });
+        helper.cut();
+        let until = Instant::now() + Duration::from_secs(10);
+        while dead.alive() {
+            assert!(Instant::now() < until);
+            std::thread::sleep(Duration::from_millis(5));
+        }
+        let fresh = backend.redial(&dead).unwrap();
+        assert!(fresh.alive() && !Arc::ptr_eq(&fresh, &dead));
+        assert_eq!(dials.load(Ordering::SeqCst), 1);
+        // a second lane's reconnect for the same end takes the connection the first made
+        assert!(Arc::ptr_eq(&backend.redial(&dead).unwrap(), &fresh));
+        assert_eq!(dials.load(Ordering::SeqCst), 1);
+        assert!(fresh.list().is_ok(), "the new connection serves");
+        backend.reset();
+        assert!(backend.redial(&dead).is_none());
+        assert!(backend.redial(&fresh).is_none());
+        assert_eq!(dials.load(Ordering::SeqCst), 1, "nothing was reached after the reset");
     }
 
     #[test]

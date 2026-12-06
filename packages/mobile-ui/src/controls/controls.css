@@ -1,0 +1,113 @@
+/* Scheduled and Customize (item 344a: ScheduledPage.tsx and CustomizePage.tsx). They sit inside the shell's page (`.pf-scroll` and
+   `.pf-page`), and draw with the kit's variables alone: no colour written out, no keyframes, no time of its own. Their buttons are
+   the kit's (`.k-btn`, 44 points tall), the switch is the kit's with a 44-point press area, and every text is on the shared
+   `--fs-*` scale with a line height of 1.45 or more so Thai's marks stay whole. Read the rules at the top of
+   test/shellCss.test.ts before changing it. */
+.pc-page {
+  display: flex;
+  flex-direction: column;
+  gap: 14px;
+  min-width: 0;
+  padding-bottom: 24px;
+}
+.pc-lead,
+.pc-say {
+  margin: 0;
+  color: var(--mut);
+  font-size: var(--fs-15);
+  line-height: 1.45;
+  overflow-wrap: anywhere;
+}
+.pc-list {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+.pc-card {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  min-width: 0;
+  padding: 14px;
+  border: 1px solid var(--line);
+  border-radius: var(--rad-lg);
+  background: var(--bg);
+}
+.pc-name,
+.pc-text {
+  margin: 0;
+  color: var(--ink);
+  font-size: var(--fs-15);
+  font-weight: 500;
+  line-height: 1.45;
+  overflow-wrap: anywhere;
+}
+.pc-text {
+  font-weight: 400;
+}
+.pc-meta,
+.pc-hint {
+  margin: 0;
+  color: var(--mut);
+  font-size: var(--fs-13);
+  line-height: 1.45;
+  overflow-wrap: anywhere;
+}
+.pc-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+.pc-form {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  min-width: 0;
+}
+.pc-night {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  padding-top: 8px;
+  border-top: 1px solid var(--line);
+}
+.pc-switch {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  min-height: 44px;
+}
+.pc-label {
+  flex: 1 1 auto;
+  min-width: 0;
+  color: var(--ink);
+  font-size: var(--fs-15);
+  line-height: 1.45;
+  overflow-wrap: anywhere;
+}
+.pc-ask {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  padding: 12px;
+  border: 1px solid var(--line);
+  border-radius: var(--rad);
+  background: var(--band);
+  color: var(--ink);
+  font-size: var(--fs-15);
+  line-height: 1.45;
+  overflow-wrap: anywhere;
+}
+.pc-ask p {
+  margin: 0;
+}
+.pc-error {
+  margin: 0;
+  color: var(--aui-danger);
+  font-size: var(--fs-13);
+  line-height: 1.45;
+  overflow-wrap: anywhere;
+}

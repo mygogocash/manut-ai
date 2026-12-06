@@ -1,0 +1,46 @@
+// Manut's update feed on the Manut page (item 333a; docs/design/redesign/flows/chat.md, "The Manut page", step 4;
+// docs/pilot-api.md, "Manut's updates"): short posts from the team about what already happened at the shop. The shapes live here
+// beside the runtime, and `OpMap` in lib/protocol.ts extends `UpdateOps`, so a runtime that does not answer the op does not compile.
+//
+// A post is one fixed sentence per kind from the dictionaries (`mfeed.kind.<kind>`), filled with counts only: the API keeps counts,
+// ids, codes and times and nothing anyone typed, so no customer's words can reach the page through it. Kit's coding jobs are this
+// Mac's own and never the cloud's: the page adds them from the lanes it already knows (pages/updates.ts), and they are posted nowhere.
+
+/** The kinds the API posts (apps/api/src/update-store.ts, `UPDATE_KINDS`). */
+export const CLOUD_KINDS = [
+  "job.done",
+  "job.failed",
+  "routine.done",
+  "routine.failed",
+  "night.replied",
+  "team.paused_long",
+  "device.new",
+  "budget.near",
+] as const;
+export type CloudKind = (typeof CLOUD_KINDS)[number];
+
+/** The members a cloud post can be from (`UPDATE_MEMBERS`). */
+export const CLOUD_MEMBERS = ["manut", "nam", "pim", "ton"] as const;
+
+/** What a click opens: a job's page, a routine, one of the app's pages, or (Kit's, this Mac's own) a coding lane. */
+export type UpdateOpens = { task: string } | { routine: string } | { page: "people" | "team" | "budget" } | { lane: string };
+
+/** One post. `at` is when it happened (ms). `params` hold counts, ids, codes and times only. */
+export interface UpdatePost {
+  id: string;
+  kind: CloudKind | "kit.done" | "kit.stopped";
+  /** the member's id, as the team list names it (`manut` is the lead) */
+  member: string;
+  at: number;
+  opens: UpdateOpens;
+  params: Record<string, string | number>;
+}
+
+export interface UpdateOps {
+  /** A page of the posts of the shop the switcher shows, newest first, that the person's role there may see, with the id to ask the
+   *  next page before (`next`, null at the end). `no_shop` while they are in none. */
+  "updates.list": { params: { before?: string }; result: { shop: string; posts: UpdatePost[]; next: string | null } };
+}
+
+/** The most posts a page asks for at once. */
+export const UPDATES_PAGE = 50;
