@@ -67,4 +67,8 @@ export const phone: Record<keyof typeof en, string> = {
   "phone.search": "検索",
   "phone.settings": "設定",
   "phone.account": "アカウント",
+  // the morning brief (item 350a)
+  "phone.brief": "朝のまとめ",
+  "phone.briefDismiss": "朝のまとめを閉じる",
+  "phone.briefMark": "毎日のまとめ",
 };

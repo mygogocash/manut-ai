@@ -18,6 +18,7 @@ import { CloudAccount, CloudSessionProvider, useCloudSession } from "../cloud/Cl
 import { cloudClient, type CloudWorkspace } from "../cloud/client";
 import { CloudChatPage, CloudManutPage, FeedCard } from "../cloud/CloudPages";
 import { useWorkspaceReads, workspaceOf } from "../cloud/useWorkspaceReads";
+import { briefCardOf, dismissBrief, dismissedBriefs } from "../cloud/brief";
 import { detailOf } from "../cloud/asks";
 import { offlineEn } from "../strings/offline";
 import { cloudReadsEn } from "../strings/cloudReads";
@@ -181,6 +182,10 @@ function FrameBody({ s, words, backend, practice, practiceNote, clock = Date.now
     clock,
   });
   const cloudOn = session !== null && workspace !== null;
+  // The morning brief (item 350a): the newest daily summary in the feed just read, for the owner (the API gives a summary to
+  // no one else), unless it was dismissed on this device. Dismissing tells no one: it is kept in this device's storage.
+  const [dismissed, setDismissed] = useState<ReadonlySet<string>>(() => dismissedBriefs());
+  const brief = cloudOn && reads.owner && reads.feed.state === "ok" ? briefCardOf(reads.feed.value, now, dismissed) : null;
   const cloudChats = reads.threads.state === "ok" ? reads.threads.value : [];
   const [stack, setStack] = useState<Stack<Page> | null>(null);
   const [menu, setMenu] = useState(false);
@@ -422,7 +427,14 @@ function FrameBody({ s, words, backend, practice, practiceNote, clock = Date.now
     const waiting = cloudOn && reads.asks.state === "ok" ? reads.asks.value : [];
     const first = waiting[0] ? (detailOf(waiting[0].record.request).text ?? cloudReadsEn.waiting) : "";
     const cloudNeeds = waiting.length > 0 ? { count: waiting.length, title: first, open: () => go({ kind: "manut" }) } : null;
-    content = <PhoneHome s={s} words={f} machines={machines} chats={chats} multi={multi} settled={settled} now={now} go={go} feed={feed} cloudNeeds={cloudNeeds} />;
+    // The brief's card goes to Manut's updates under the deck, where it is the newest line among the rest.
+    const openFeed = () => {
+      const heading = frame.current?.querySelector<HTMLElement>("#pf-feed-title");
+      heading?.scrollIntoView?.({ block: "start" });
+      heading?.focus();
+    };
+    const briefShown = brief ? { card: brief, dismiss: () => setDismissed(dismissBrief(brief.id)) } : null;
+    content = <PhoneHome s={s} words={f} machines={machines} chats={chats} multi={multi} settled={settled} now={now} go={go} feed={feed} cloudNeeds={cloudNeeds} brief={briefShown} openFeed={openFeed} />;
   } else if (page.kind === "needs") {
     content = <NeedsPage s={s} words={f} machines={machines} chats={chats} multi={multi} settled={settled} now={now} go={go} />;
   } else if (page.kind === "more") {
@@ -445,7 +457,7 @@ function FrameBody({ s, words, backend, practice, practiceNote, clock = Date.now
   } else if (page.kind === "new") {
     content = <NewPage m={m} machines={machines} done={() => go({ kind: "manut" })} />;
   } else if (cloudManut && workspace) {
-    content = <CloudManutPage reads={reads} workspace={workspace} w={cloudReadsEn} s={s} manut={f["phone.manut"]} now={now} />;
+    content = <CloudManutPage reads={reads} workspace={workspace} w={cloudReadsEn} s={s} manut={f["phone.manut"]} now={now} briefMark={f["phone.briefMark"]} />;
   } else {
     // `patient` ends the wait for the first page and nothing else: the loading lines follow the Macs' lists, however late.
     content = <ManutPage s={s} words={f} machines={machines} chats={chats} multi={multi} settled={settled} now={now} go={go} />;
