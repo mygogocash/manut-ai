@@ -1,5 +1,6 @@
 import { encodeDecision, encodeRequest, grantAllowance, InMemoryApprovalStore, revokeAllowance, type ApprovalOption, type StandingAllowance } from "@manut/approval-core";
 import type { Fact } from "@manut/shop-memory";
+import { practiceSites } from "./practiceSites";
 import type { WebAnswer, WebShop, WebShopCall } from "./types";
 
 /// The Scheduled, Customize and Budget controls in practice mode (item 344a): a routine list, what the team remembers and this
@@ -66,6 +67,7 @@ export function practiceControls(shops: readonly WebShop[], now: () => number): 
   const facts = new Map<string, Fact[]>();
   const forgotten = new Map<string, number>();
   const store = new InMemoryApprovalStore({ now });
+  const sites = practiceSites(now);
   /// Which fact each forget request names, and whether its single use is spent.
   const asks = new Map<string, { shop: string; fact: string; text: string; spent: boolean }>();
   let asked = 0;
@@ -191,6 +193,9 @@ export function practiceControls(shops: readonly WebShop[], now: () => number): 
       }
       case "GET /v1/web/budget":
         return { status: 200, body: { month: "2026-12", capSatang: 50_000, spentSatang: 18_725, heldSatang: 1_200, remainingSatang: 30_075 } };
+      // Sites and Data controls (item 344b), for the owner's workspace only.
+      default:
+        return shop.id === ownerShop?.id ? sites({ ...shop, you: shop.you }, call) : refusal(404, "not_found");
     }
   };
 }
