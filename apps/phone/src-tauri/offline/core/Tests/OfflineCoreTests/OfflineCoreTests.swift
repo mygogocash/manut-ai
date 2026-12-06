@@ -257,6 +257,18 @@ final class OfflineCopyTests: XCTestCase {
     XCTAssertEqual(try c.read(scope: scope)?.snapshot.entries.map(\.id), ["small"])
   }
 
+  func testAnEntryThatFitsAloneButNotBesideTheNewestEndsTheCopy() throws {
+    // The middle entry is exactly as big as the room, so it fits alone; beside the newest it does not, and the older one
+    // must then be dropped with it instead of being kept in its place.
+    let empty = try OfflineCopy.encoder.encode(OfflineSnapshot(v: OfflineCopy.version, savedAt: 1, entries: [])).count
+    let middle = entry("b", at: 2, body: String(repeating: "m", count: 300))
+    let room = try OfflineCopy.encoder.encode(middle).count
+    let c = makeCopy(cap: Seal.overhead + empty + room)
+    _ = try c.turnOn()
+    _ = try c.put([entry("a", at: 3), middle, entry("c", at: 1)], scope: scope, now: 1)
+    XCTAssertEqual(try c.read(scope: scope)?.snapshot.entries.map(\.id), ["a"])
+  }
+
   func testClearAndTurningOffDeleteTheCopyAndWipeTheKey() throws {
     let keys = MemoryKeys()
     let toggle = MemorySwitch()

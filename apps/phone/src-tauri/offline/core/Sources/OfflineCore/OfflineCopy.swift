@@ -231,10 +231,13 @@ public final class OfflineCopy {
     var used = 0
     var keep: [OfflineEntry] = []
     for entry in newestFirst {
-      let cost = try Self.encoder.encode(entry).count + (keep.isEmpty ? 0 : 1)
-      // An entry that could never fit, even alone, is left out. Otherwise the first that does not fit ends the copy: every
-      // entry older than it is dropped too, so what is kept is always the newest of what was read.
-      if cost > room { continue }
+      let alone = try Self.encoder.encode(entry).count
+      let cost = alone + (keep.isEmpty ? 0 : 1)
+      // An entry that could never fit, even alone, is left out; the comma is not counted in this test, or an entry that
+      // fits alone but not beside the others would be skipped and an older one kept in its place. Otherwise the first that
+      // does not fit ends the copy: every entry older than it is dropped too, so what is kept is always the newest of what
+      // was read.
+      if alone > room { continue }
       if used + cost > room { break }
       used += cost
       keep.append(entry)

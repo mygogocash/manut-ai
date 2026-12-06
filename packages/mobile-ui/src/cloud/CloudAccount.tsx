@@ -292,7 +292,8 @@ export function useCloudAccount(client: CloudClient, w: CloudWords, clock: () =>
       setSignOutError(null);
       const result = await client.signOut();
       // The copy goes with the session, whether or not the card is still on the screen to say so.
-      if (result.ok) await signedOut();
+      // The server ending the session is what ends the copy, even when this device could not forget its own cookie.
+      if (result.ok || (result.refusal.kind === "failed" && result.refusal.sessionEnded)) await signedOut();
       if (!live.current) return;
       if (!result.ok) {
         // A connection that dropped after the server's answer can have emptied the jar already, so the card is made to match

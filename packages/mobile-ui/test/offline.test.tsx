@@ -310,3 +310,70 @@ describe("the copy's model", () => {
     expect(sizeText(11 * 1024 * 1024)).toBe("11.0 MB");
   });
 });
+
+describe("review answers on pull request 557", () => {
+  it("counts an id's UTF-8 bytes as the plugin does, so one long id never drops the batch", () => {
+    const kept = (id: string) => entriesOf({ threads: [{ id, title: "x", at: 1 }] }).length;
+    expect(kept("a".repeat(200))).toBe(1);
+    expect(kept("é".repeat(100))).toBe(1);
+    // 101 é is 101 UTF-16 units but 202 bytes, which the native side refuses.
+    expect(kept("é".repeat(101))).toBe(0);
+  });
+
+  it("offers Clear while the copy is on and holds no bytes, since its key exists", async () => {
+    const s = memoryStore();
+    show(s.store);
+    fireEvent.click(await screen.findByRole("switch", { name: w.switchLabel }));
+    const clear = await screen.findByRole("button", { name: w.clear });
+    await waitFor(() => expect(clear.hasAttribute("disabled")).toBe(false));
+    fireEvent.click(clear);
+    await waitFor(() => expect(s.calls).toContain("clear"));
+    expect(s.state.key).toBe(false);
+  });
+
+  it("does not call a store that cannot say its status off: it offers a retry and a turn-off", async () => {
+    const s = memoryStore();
+    s.state.on = true;
+    let refuse = true;
+    const store: OfflineStore = {
+      ...s.store,
+      status: async () => (refuse ? { ok: false, refusal: "failed" } : { ok: true, value: { on: s.state.on, bytes: 0 } }),
+    };
+    show(store);
+    expect(await screen.findByTestId("offline-unknown")).toBeTruthy();
+    expect(screen.queryByTestId("offline-memory-only")).toBeNull();
+    refuse = false;
+    fireEvent.click(screen.getByTestId("offline-retry"));
+    await waitFor(() => expect(screen.queryByTestId("offline-unknown")).toBeNull());
+    expect(screen.getByRole("switch", { name: w.switchLabel }).getAttribute("aria-checked")).toBe("true");
+  });
+
+  it("turns the copy off from the unknown state", async () => {
+    const s = memoryStore();
+    s.state.on = true;
+    const store: OfflineStore = { ...s.store, status: async () => ({ ok: false, refusal: "failed" }) };
+    show(store);
+    fireEvent.click(await screen.findByTestId("offline-turn-off"));
+    await waitFor(() => expect(s.calls).toContain("turnOff"));
+    expect(s.state.on).toBe(false);
+  });
+
+  it("deletes the copy when the server ended the session though this device could not forget its cookie", async () => {
+    const s = memoryStore();
+    s.state.on = true;
+    await keepRead(s.store, SCOPE, READ, NOW, w.reason);
+    const transport: CloudTransport = {
+      send: async (request) =>
+        request.path === "/v1/web/shops"
+          ? { status: 200, body: { shops: [{ id: "t_1", name: "Baan Mali", ownerName: "Fon", role: "owner", you: "owner-1", ready: true }] } }
+          : { status: 200, body: {} },
+      forget: async () => false,
+      mayHaveSession: async () => true,
+    };
+    show(s.store, transport);
+    fireEvent.click(await screen.findByRole("button", { name: cloudEn.signOut }));
+    expect(await screen.findByText(cloudEn.signOutFailed)).toBeTruthy();
+    await waitFor(() => expect(s.calls).toContain("clear"));
+    expect(s.state.entries).toEqual([]);
+  });
+});
