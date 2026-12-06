@@ -740,6 +740,22 @@ installed iPhone web app opens the socket, what Android Chrome asks, and how fas
   a shell that cannot answer refuses. What it does not yet stop is a script in the page that never asks it: the
   channel's keys and every act are still in the page, and moving them into the shell is the rest of item 206, after
   which a paired phone's session also survives the page reloading.
+- **A text file with a message, and Seen** (item 343b, `docs/decisions/343b-mac-read-attach.md`). `send_file` carries
+  the words and one text file, `{ name, text }`: a name of up to 120 characters on one line with no double quote, and 1
+  to 20,000 characters of text (the cloud chat's own limits). It is `send`'s act, so it has `send`'s row in the table:
+  Work, and the session's passkey, which binds the words and the exact file. The page refuses a file it would not take
+  before any challenge (`bad_file`, `file_too_long`, machine-client `readSentFile`), then the shell checks it again by
+  its own limits and masks name and words with its own masker (`remote_gate_file`, `check_file`); what the shell hands
+  back is what the agent gets, saved under the lane's own folder and named in the message as the Mac's composer attaches
+  a file (`sessions.ts` `routeFile`), held while a turn runs or an ask waits, never steered in. A Mac serves it only
+  where it can hand a file over, and lists it in `status`'s `requests`, which is how a phone knows to offer its `+`.
+  Binary files stay out: keeping one is new storage, the owner's call. Nothing in `stays` is reachable through it.
+  The chat a phone reads (`open`, `catchup`) now says of each of the person's messages what the agent's session did
+  with it: `queued: true` while the agent holds it behind its running turn, and `seenAt` (ms) once the session took it,
+  set only by the agent's own events (the turn that started with it, or `message.taken` after its own
+  `message.queued`). The phone shows Seen from `seenAt` alone, under the person's newest message, and never on a
+  timer; a message the session never takes stays Queued, and one Stop dropped shows neither. A phone learns this by
+  the reads it already makes, never by a request that can act.
 - **A lost or stolen phone** can read the chats, search them (item 348b: only what it could read by opening each, masked),
   say No and Stop. It cannot Allow, or answer an agent's question,
   without Face ID or the passcode.

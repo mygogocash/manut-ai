@@ -1056,8 +1056,12 @@ start, so a file changed by hand never starts what the page would refuse.
   - **Sign-in.** Settings › Providers reads Cursor's `status --format json` (only whether it is signed in, and the email)
     and Antigravity's `models` (signed in when it lists models; it has no status command), one at a time after the
     versions, and Report a problem reads them the same way.
-  - Not done: Antigravity's thinking level (`thought_level`) has no switch here, as for the other ACP agents. Cursor's ask
-    path was checked against its bundle, not a real tool call, since its account could not run one here.
+  - **Thinking level (item 263).** An agent whose `configOptions` hold one with `category` `thought_level` (Antigravity's
+    `thought_level`: Low, Medium, High, Extra; Grok's `reasoning_effort`; OpenCode's) gets the chat box's effort card with
+    exactly the values it lists, the one in force marked. A pick is `session/set_config_option` on that option, and only a
+    listed value is sent; one made before the conversation opens is set once it does. It changes how hard the model
+    thinks, never what it may do, so it needs no card.
+  - Not done: Cursor's ask path was checked against its bundle, not a real tool call, since its account could not run one here.
 - **Grok as a chat (item 101b).** Grok Build was a terminal only. It now opens as a chat too, through the same generic ACP
   adapter, as `grok --permission-mode default agent stdio` (its ACP server, "Run the agent over stdio"; the mode named before
   it as GoSpark's ACP adapter starts Grok supervised), and its chat continues with `session/resume`, which its `initialize`
@@ -1144,9 +1148,18 @@ start, so a file changed by hand never starts what the page would refuse.
     install line or archive, source and licence; Cancel, Change… (the Add agent form with the same values) and Add. Add is
     `custom_agent_confirm`, the one writer of `~/.manut/custom-agents.json`, which checks the entry again. The registry names
     no session modes (its schema has none), so an agent from it starts in its own default mode with no argument of manut's
-    changing it, and its asks come through `session/request_permission` as any person's own agent's do. Not done: holding a
-    registry agent to the modes in which it asks (item 101a's `asks_in`), which needs its own `session/new` read in a real
-    run; such an agent becomes a generic ACP row, and the registry then lists it as already there.
+    changing it, and its asks come through `session/request_permission` as any person's own agent's do.
+  - **Held to the mode it opened in (item 263).** An agent from the registry is a person's own agent once added, with the
+    same row (`custom_agents::adapter_row`), so it is held exactly as one added by hand: to the mode its conversation
+    opened in, the agent's own default (`AcpAgent::holds_opening`). Any other mode it reports later is set back as a row
+    with `asks_in` is (its `mode` option, else `session/set_mode`), the running turn stops, its cards expire, and nothing
+    is sent until it confirms; one that will not go back gets nothing more. One that opens in a mode named as skipping
+    asks (`acp_chat::SKIPS_ASKS`: `acceptEdits`, `auto`, `bypassPermissions`, `dontAsk`, `always-approve`,
+    `auto-review`, `yolo`, `danger-full-access`, in any case and spelling) is sent nothing, with the same sentence. An
+    agent that earns more after a real run still becomes a generic ACP row with its own `asks_in`, and the registry then
+    lists it as already there.
+  - Not done: entries that need an environment variable stay not offered until the owner decides where such secrets live
+    (row 293).
 
 `providers.rs`' tests pin each check, the order of a start's arguments and that a value never leaves; `agent_chat.rs`'
 `providers_settings_reach_a_chat_and_never_weaken_its_start` and `sessions.rs`' terminal twin start a stand-in program and

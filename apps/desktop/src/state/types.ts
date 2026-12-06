@@ -165,6 +165,9 @@ export type MessageItem = {
    *  working and takes it in). It reads as a plain sent message; a refused or unanswered steer drops this and the
    *  row waits with its ↵ ↓ × buttons, sent after the turn. */
   autoSteer?: boolean;
+  /** user rows only: shown, but not yet handed to the agent (a phone's file waiting on the rewind snapshot). A turn that starts
+   *  meanwhile did not start with it, so it is never chosen as the row the turn read; `local.handoff` clears it. */
+  preparing?: boolean;
   /** user rows only: steered into the running turn (Hermes' `session.steer`) instead of sent as a new turn. */
   steered?: boolean;
   /** user rows only: the bot has it (chat.send went through, its turn started, or Hermes queued the steer), at this
