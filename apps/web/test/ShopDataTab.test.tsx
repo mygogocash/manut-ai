@@ -9,7 +9,7 @@ import { captureDownloads, deferred, renderWithApi } from "./helpers";
 const NOW = Date.parse("2026-11-23T03:00:00Z");
 /// The time part depends on whether the test runs on the shop's 23 November, so both forms are accepted. Sabai Tea
 /// never went live: it has no LINE connection and no tasks, so only its messages and payments are named.
-const DELETED_SABAI_TEA = /^Deleted Sabai Tea (at|on 23 November at) 10:00\. Removed the shop's messages and payments\.$/;
+const DELETED_SABAI_TEA = /^Deleted Sabai Tea (at|on 23 November at) 10:00\. Removed the workspace's messages and payments\.$/;
 
 function fakeApi() {
   return createFakeApi({ operatorKey: readOperatorKey, now: () => NOW, webOrigin: "https://web.test" });
@@ -25,31 +25,31 @@ async function openShopData(api: PilotApi, shop: "Baan Mali" | "Sabai Tea" = "Ba
   const nav = await screen.findByRole("navigation", { name: "Console" });
   fireEvent.click(await within(nav).findByRole("button", { name: menu }));
   await waitFor(() => expect(screen.getByRole("heading", { level: 1 }).textContent).toBe(shop));
-  fireEvent.click(screen.getByRole("tab", { name: "Shop data" }));
-  return screen.findByRole("tabpanel", { name: "Shop data" });
+  fireEvent.click(screen.getByRole("tab", { name: "Workspace data" }));
+  return screen.findByRole("tabpanel", { name: "Workspace data" });
 }
 
 function openDeletion(panel: HTMLElement, shop = "Baan Mali"): HTMLElement {
-  fireEvent.click(within(panel).getByRole("button", { name: "Delete this shop" }));
+  fireEvent.click(within(panel).getByRole("button", { name: "Delete this workspace" }));
   return within(panel).getByRole("form", { name: `Delete ${shop}?` });
 }
 
 /// Types the shop's name and presses the form's last button: "Ask Fon to confirm" for live Baan Mali, "Delete for
 /// good" for Sabai Tea.
 function typeNameAndSend(form: HTMLElement, shop = "Baan Mali"): void {
-  fireEvent.change(within(form).getByLabelText(`Type the shop's name to confirm: ${shop}`), { target: { value: shop } });
+  fireEvent.change(within(form).getByLabelText(`Type the workspace's name to confirm: ${shop}`), { target: { value: shop } });
   const last = shop === "Baan Mali" ? "Ask Fon to confirm" : "Delete for good";
   fireEvent.click(within(form).getByRole("button", { name: last }));
 }
 
-describe("exporting a shop's data", () => {
-  it("downloads the fake's export as one JSON file named after the shop and the date", async () => {
+describe("exporting a workspace's data", () => {
+  it("downloads the fake's export as one JSON file named after the workspace and the date", async () => {
     const api = fakeApi();
     const exportShop = vi.spyOn(api, "exportShop");
     const { blobs, downloads } = captureDownloads();
     const panel = await openShopData(api);
 
-    fireEvent.click(within(panel).getByRole("button", { name: "Export shop data" }));
+    fireEvent.click(within(panel).getByRole("button", { name: "Export workspace data" }));
 
     expect((await within(panel).findByRole("status")).textContent).toBe(
       "Exported as baan-mali-export-2026-11-23.json. It holds customer messages, so give it only to Fon.",
@@ -73,7 +73,7 @@ describe("exporting a shop's data", () => {
     const { downloads } = captureDownloads();
     const panel = await openShopData(api);
 
-    fireEvent.click(within(panel).getByRole("button", { name: "Export shop data" }));
+    fireEvent.click(within(panel).getByRole("button", { name: "Export workspace data" }));
 
     expect((await within(panel).findByRole("alert")).textContent).toBe(
       "Could not reach the API. Check the connection and try again.",
@@ -82,13 +82,13 @@ describe("exporting a shop's data", () => {
   });
 });
 
-describe("deleting a shop", () => {
+describe("deleting a workspace", () => {
   it("says what goes, and keeps the last button disabled until the exact name is typed", async () => {
     const api = fakeApi();
     const remove = vi.spyOn(api, "deleteShop");
     const panel = await openShopData(api);
 
-    const opener = within(panel).getByRole("button", { name: "Delete this shop" });
+    const opener = within(panel).getByRole("button", { name: "Delete this workspace" });
     expect(opener.className).toBe("btn danger");
     expect(opener.getAttribute("aria-expanded")).toBe("false");
     const form = openDeletion(panel);
@@ -98,14 +98,14 @@ describe("deleting a shop", () => {
       "This removes everything stored for Baan Mali: customer messages, replies, recorded payments and the LINE connection.",
     );
     expect(form.textContent).toContain(
-      "Fon's approval links stop working, and new messages to the shop's LINE account stop arriving here.",
+      "Fon's approval links stop working, and new messages to the workspace's LINE account stop arriving here.",
     );
     expect(form.textContent).toContain(
       "Baan Mali is live, so Fon confirms the deletion. You get a link to send Fon on LINE, and nothing is deleted until Fon says yes.",
     );
     expect(form.textContent).toContain("It can't be undone.");
 
-    const name = within(form).getByLabelText("Type the shop's name to confirm: Baan Mali");
+    const name = within(form).getByLabelText("Type the workspace's name to confirm: Baan Mali");
     const last = within(form).getByRole("button", { name: "Ask Fon to confirm" }) as HTMLButtonElement;
     expect(last.className).toBe("btn danger solid");
     expect(last.disabled).toBe(true);
@@ -118,13 +118,13 @@ describe("deleting a shop", () => {
     fireEvent.change(name, { target: { value: "Baan Mali" } });
     expect(last.disabled).toBe(false);
 
-    fireEvent.click(within(form).getByRole("button", { name: "Keep the shop" }));
+    fireEvent.click(within(form).getByRole("button", { name: "Keep the workspace" }));
     expect(within(panel).queryByRole("form")).toBeNull();
     expect(document.activeElement).toBe(opener);
     expect(remove).not.toHaveBeenCalled();
   });
 
-  it("deletes a shop that never went live at once, refreshes the list and says what was deleted", async () => {
+  it("deletes a workspace that never went live at once, refreshes the list and says what was deleted", async () => {
     const api = fakeApi();
     const remove = vi.spyOn(api, "deleteShop");
     const listShops = vi.spyOn(api, "listShops");
@@ -156,7 +156,7 @@ describe("deleting a shop", () => {
     typeNameAndSend(form);
 
     expect((await within(form).findByRole("alert")).textContent).toBe(
-      "Nothing was deleted. The name did not match the shop's name exactly. Check the name and type it again.",
+      "Nothing was deleted. The name did not match the workspace's name exactly. Check the name and type it again.",
     );
     expect(screen.getByRole("button", { name: "Baan Mali" })).toBeTruthy();
     expect(screen.queryByRole("status")).toBeNull();
@@ -178,7 +178,7 @@ describe("deleting a shop", () => {
     // The form has closed in favour of the note above every tab, and focus is back on the button that opened it.
     expect(within(panel).queryByRole("form")).toBeNull();
     await waitFor(() =>
-      expect(document.activeElement).toBe(within(panel).getByRole("button", { name: "Delete this shop" })),
+      expect(document.activeElement).toBe(within(panel).getByRole("button", { name: "Delete this workspace" })),
     );
     const finish = within(alert).getByRole("button", { name: "Finish deleting" });
     expect(finish.className).toBe("btn danger solid");
@@ -191,7 +191,7 @@ describe("deleting a shop", () => {
     await waitFor(() => expect(screen.queryByRole("button", { name: "Sabai Tea" })).toBeNull());
   });
 
-  it("keeps the way to finish a partial wipe after the shop has left the list", async () => {
+  it("keeps the way to finish a partial wipe after the workspace has left the list", async () => {
     const api = fakeApi();
     // The console keeps its own note of a deletion that stopped part way, whatever the list says next. Here the
     // shop is not listed at all, as the API left such a shop before it kept it listed until the deletion finished.
@@ -234,7 +234,7 @@ describe("deleting a shop", () => {
     expect(screen.queryByRole("alert")).toBeNull();
   });
 
-  it("says the shop is already gone when the answer to a delete was lost", async () => {
+  it("says the workspace is already gone when the answer to a delete was lost", async () => {
     const api = fakeApi();
     const reallyDelete = api.deleteShop;
     vi.spyOn(api, "deleteShop").mockImplementationOnce(async (input) => {
@@ -265,9 +265,9 @@ describe("deleting a shop", () => {
     const busy = within(form).getByRole("button", { name: "Deleting" }) as HTMLButtonElement;
     expect(busy.disabled).toBe(true);
     expect(busy.getAttribute("aria-busy")).toBe("true");
-    expect((within(form).getByRole("button", { name: "Keep the shop" }) as HTMLButtonElement).disabled).toBe(true);
-    expect((within(panel).getByRole("button", { name: "Delete this shop" }) as HTMLButtonElement).disabled).toBe(true);
-    fireEvent.keyDown(within(form).getByLabelText("Type the shop's name to confirm: Sabai Tea"), { key: "Escape" });
+    expect((within(form).getByRole("button", { name: "Keep the workspace" }) as HTMLButtonElement).disabled).toBe(true);
+    expect((within(panel).getByRole("button", { name: "Delete this workspace" }) as HTMLButtonElement).disabled).toBe(true);
+    fireEvent.keyDown(within(form).getByLabelText("Type the workspace's name to confirm: Sabai Tea"), { key: "Escape" });
     expect(within(panel).getByRole("form", { name: "Delete Sabai Tea?" })).toBe(form);
 
     const deleted = await createFakeApi({ now: () => NOW }).deleteShop({ tenant: "shop_sabaitea", confirmName: "Sabai Tea" });
@@ -280,10 +280,10 @@ describe("deleting a shop", () => {
     const panel = await openShopData(fakeApi());
     const form = openDeletion(panel);
 
-    fireEvent.keyDown(within(form).getByLabelText("Type the shop's name to confirm: Baan Mali"), { key: "Escape" });
+    fireEvent.keyDown(within(form).getByLabelText("Type the workspace's name to confirm: Baan Mali"), { key: "Escape" });
 
     expect(within(panel).queryByRole("form")).toBeNull();
-    expect(document.activeElement).toBe(within(panel).getByRole("button", { name: "Delete this shop" }));
+    expect(document.activeElement).toBe(within(panel).getByRole("button", { name: "Delete this workspace" }));
   });
 
   it("says nothing was deleted when the API could not record the deletion, and keeps the form for another try", async () => {
@@ -307,7 +307,7 @@ describe("deleting a shop", () => {
     expect(remove).toHaveBeenCalledTimes(2);
   });
 
-  it("says the shop is already deleted when the API answers tenant_deleted", async () => {
+  it("says the workspace is already deleted when the API answers tenant_deleted", async () => {
     const api = fakeApi();
     vi.spyOn(api, "deleteShop").mockRejectedValueOnce(new ApiError(404, "tenant_deleted"));
     const panel = await openShopData(api);
@@ -338,8 +338,8 @@ describe("deleting a shop", () => {
   });
 });
 
-describe("deleting a live shop: waiting for its owner", () => {
-  it("shows the link to copy and send the owner, and the shop as waiting, deleting nothing", async () => {
+describe("deleting a live workspace: waiting for its owner", () => {
+  it("shows the link to copy and send the owner, and the workspace as waiting, deleting nothing", async () => {
     const writeText = vi.fn(() => Promise.resolve());
     Object.defineProperty(navigator, "clipboard", { value: { writeText }, configurable: true });
     const api = fakeApi();
@@ -360,7 +360,7 @@ describe("deleting a live shop: waiting for its owner", () => {
     // The form has closed, focus is back on the button that opened it, and the shop says it is waiting.
     expect(within(panel).queryByRole("form")).toBeNull();
     await waitFor(() =>
-      expect(document.activeElement).toBe(within(panel).getByRole("button", { name: "Delete this shop" })),
+      expect(document.activeElement).toBe(within(panel).getByRole("button", { name: "Delete this workspace" })),
     );
     expect(screen.getByText("Deletion waiting for Fon")).toBeTruthy();
     expect(screen.getByRole("button", { name: "Baan Mali" })).toBeTruthy();
@@ -368,7 +368,7 @@ describe("deleting a live shop: waiting for its owner", () => {
     expect(screen.queryByRole("alert")).toBeNull();
   });
 
-  it("still shows the shop as waiting, with the same link, after the console is opened again", async () => {
+  it("still shows the workspace as waiting, with the same link, after the console is opened again", async () => {
     const api = fakeApi();
     // Asked from an earlier visit to the console: this one knows of it only through the shop list.
     sessionStorage.setItem("manut.pilot.operatorKey", "op-key-123");
@@ -442,13 +442,13 @@ describe("deleting a live shop: waiting for its owner", () => {
     fireEvent.click(within(alert).getByRole("button", { name: "Finish deleting" }));
 
     expect((await screen.findByRole("status")).textContent).toMatch(
-      /^Deleted Baan Mali (at|on 23 November at) 10:00\. Removed 1 task with its replies, 1 LINE connection and the shop's messages and payments\.$/);
+      /^Deleted Baan Mali (at|on 23 November at) 10:00\. Removed 1 task with its replies, 1 LINE connection and the workspace's messages and payments\.$/);
     expect(remove).toHaveBeenCalledWith({ tenant: "shop_baanmali", confirmName: "Baan Mali" });
   });
 });
 
-describe("a deletion that stopped part way, as the shop list reports it", () => {
-  it("marks a shop that never went live as deleting, and finishes its deletion with the same request", async () => {
+describe("a deletion that stopped part way, as the workspace list reports it", () => {
+  it("marks a workspace that never went live as deleting, and finishes its deletion with the same request", async () => {
     const api = fakeApi();
     const listAll = api.listShops;
     let stopped = true;
@@ -497,7 +497,7 @@ describe("a deletion that stopped part way, as the shop list reports it", () => 
     expect(within(panel).queryByRole("alert")).toBeNull();
   });
 
-  it("keeps a shop whose own record is gone off the pages, and offers to finish its deletion above them", async () => {
+  it("keeps a workspace whose own record is gone off the pages, and offers to finish its deletion above them", async () => {
     const api = fakeApi();
     const listAll = api.listShops;
     let stopped = true;
@@ -523,7 +523,7 @@ describe("a deletion that stopped part way, as the shop list reports it", () => 
     fireEvent.click(within(alert).getByRole("button", { name: "Finish deleting" }));
 
     expect((await screen.findByRole("status")).textContent).toMatch(
-      /^Deleted Khao Soi Nimman (at|on 23 November at) 10:00\. Removed the shop's messages and payments\.$/);
+      /^Deleted Khao Soi Nimman (at|on 23 November at) 10:00\. Removed the workspace's messages and payments\.$/);
     expect(remove).toHaveBeenCalledWith({ tenant: "shop_khaosoi", confirmName: "Khao Soi Nimman" });
     expect(screen.queryByRole("alert")).toBeNull();
     // Baan Mali, the shop on screen, stays where it was.
