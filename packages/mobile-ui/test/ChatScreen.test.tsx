@@ -358,3 +358,87 @@ describe("the floating title", () => {
     expect(document.querySelector(".pc-head")?.textContent).toBe("Launch the new menu");
   });
 });
+
+// Item 343b: a Mac's read acknowledgement, and a text file with a message to a coding chat.
+describe("what the Mac says of a message once it is in the chat (item 343b)", () => {
+  const mine = (extra: Partial<MessageView>): MessageView => ({ ...message("u1", "user", "Add the menu"), ...extra });
+
+  it("is Seen only where the Mac sent its read acknowledgement, under the person's newest message alone", () => {
+    show(viewOf(openChat("agent:7", [{ ...message("u0", "user", "Earlier"), seenAt: NOW - 90_000 }, mine({ seenAt: NOW - 1_000 }), message("a1", "assistant", "On it")])), "agent:7", false);
+    const receipts = screen.getAllByTestId("chat-thread-receipt");
+    expect(receipts.map((r) => r.textContent)).toEqual([f["phone.seen"]]);
+    expect(receipts[0]!.previousElementSibling?.getAttribute("data-message")).toBe("u1");
+    expect(document.querySelector("[data-message='u1']")?.getAttribute("aria-label")).toMatch(new RegExp(`, ${f["phone.seen"]}$`));
+  });
+
+  it("is Queued while the Mac says its agent still holds the message, and nothing at all from a Mac that says neither", () => {
+    const shown = show(viewOf(openChat("agent:7", [mine({ queued: true })])), "agent:7", false);
+    expect(screen.getByTestId("chat-thread-receipt").textContent).toBe(f["phone.queued"]);
+    shown.change(viewOf(openChat("agent:7", [mine({})])));
+    expect(screen.queryByTestId("chat-thread-receipt")).toBeNull();
+    expect(document.body.textContent).not.toContain(f["phone.seen"]);
+  });
+
+  it("follows a message this phone sent from Queued to Seen as the Mac's catch-up says the agent took it, never on a timer", async () => {
+    const shown = show(viewOf(openChat("agent:7")), "agent:7", false);
+    typeAndSend("Add the menu");
+    await act(async () => shown.answer({ t: "done" }));
+    expect(screen.getByTestId("chat-receipt").textContent).toBe(f["phone.queued"]);
+    shown.change(viewOf(openChat("agent:7", [mine({ queued: true })])));
+    expect(screen.queryByTestId("chat-outgoing")).toBeNull();
+    expect(screen.getByTestId("chat-thread-receipt").textContent).toBe(f["phone.queued"]);
+    shown.change(viewOf(openChat("agent:7", [mine({ seenAt: NOW })])));
+    expect(screen.getByTestId("chat-thread-receipt").textContent).toBe(f["phone.seen"]);
+  });
+});
+
+describe("a text file with a message to a coding chat (item 343b)", () => {
+  const attachPasted = (text: string, name = "") => {
+    fireEvent.click(screen.getByTestId("chat-attach"));
+    fireEvent.change(screen.getByTestId("chat-attach-text"), { target: { value: text } });
+    if (name) fireEvent.change(screen.getByTestId("chat-attach-name"), { target: { value: name } });
+    fireEvent.click(screen.getByTestId("chat-attach-add"));
+  };
+
+  it("is offered by the + only where the Mac lists send_file", () => {
+    const without = show(viewOf(openChat("agent:7")), "agent:7", false);
+    expect(screen.queryByTestId("chat-attach")).toBeNull();
+    without.unmount();
+    show(viewOf(openChat("agent:7")), "agent:7", false, ["send", "send_file", "stop"]);
+    expect(screen.getByTestId("chat-attach").getAttribute("aria-label")).toBe(m.attach.attach);
+  });
+
+  it("goes with the next message once, shows by name and length, and leaves the box", async () => {
+    const shown = show(viewOf(openChat("agent:7")), "agent:7", false, ["send", "send_file", "stop"]);
+    attachPasted("Prices for May", "prices.txt");
+    expect(screen.getByTestId("chat-attached").textContent).toContain("prices.txt");
+    typeAndSend("Use these");
+    expect(shown.spies.sendMessage).toHaveBeenCalledWith("Use these", { name: "prices.txt", text: "Prices for May" });
+    expect(screen.queryByTestId("chat-attached")).toBeNull();
+    expect(screen.getByTestId("chat-outgoing-file").textContent).toBe(`prices.txt, ${m.attach.chars(14)}`);
+    await act(async () => shown.answer({ t: "done" }));
+    // The chat names the file once the Mac has it, and never its words.
+    shown.change(viewOf(openChat("agent:7", [{ ...message("u1", "user", "Use these"), files: [{ name: "prices.txt" }], queued: true }])));
+    expect(screen.queryByTestId("chat-outgoing")).toBeNull();
+    expect(screen.getByTestId("chat-file").textContent).toBe("prices.txt");
+    expect(document.body.textContent).not.toContain("Prices for May");
+  });
+
+  it("refuses in the sheet a file the Mac would not take, and sends nothing", () => {
+    const shown = show(viewOf(openChat("agent:7")), "agent:7", false, ["send", "send_file", "stop"]);
+    attachPasted("x".repeat(20_001));
+    expect(screen.getByTestId("chat-attach-refused").textContent).toBe(m.attach.why.too_long);
+    expect(screen.queryByTestId("chat-attached")).toBeNull();
+    expect(shown.spies.sendMessage).not.toHaveBeenCalled();
+  });
+
+  it("says the Mac's refusal of a file in its one line, with no Try again", async () => {
+    const shown = show(viewOf(openChat("agent:7")), "agent:7", false, ["send", "send_file", "stop"]);
+    attachPasted("Prices");
+    typeAndSend("Use these");
+    shown.holder.view = viewOf(openChat("agent:7"), { operation: { busy: false, note: "bad_file", confirm: null } });
+    await act(async () => shown.answer({ t: "refused", reason: "bad_file" }));
+    expect(screen.getByTestId("chat-receipt").textContent).toBe(`${f["phone.notSent"]}. ${m.notes.bad_file}`);
+    expect(screen.queryByTestId("chat-again")).toBeNull();
+  });
+});

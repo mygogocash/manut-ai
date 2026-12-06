@@ -42,6 +42,7 @@ export const phone: Record<keyof typeof en, string> = {
   "phone.backOnline": "已恢复联网。",
   "phone.sending": "正在发送",
   "phone.queued": "排队中",
+  "phone.seen": "已读",
   "phone.notSent": "未发送",
   "phone.tryAgain": "重试",
   // the approval's sheet
