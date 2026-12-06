@@ -224,6 +224,54 @@ describe("what waits across the shops", () => {
     expect(await within(card("bm-reply")).findByRole("button", { name: "Approve" })).toBeTruthy();
   });
 
+  it("retires a finished card once reads no longer list it, so Needs can say nothing waits", async () => {
+    let gone = false;
+    const base = twoShops();
+    const { api } = twoShops({
+      webApprovals: async (shop, state) => (gone && state === "open" ? listing("open") : base.api.webApprovals(shop, state)),
+    });
+    renderWithApi(<OwnerApp />, api);
+    await openNeeds();
+    fireEvent.click(within(card("bm-reply")).getByRole("button", { name: "Approve" }));
+    expect(await screen.findByText(s.sent)).toBeTruthy();
+    gone = true;
+    const read = async () => {
+      await act(async () => {
+        document.dispatchEvent(new Event("visibilitychange"));
+      });
+    };
+    await read();
+    await waitFor(() => expect(screen.queryByText(s.nothingWaitsTitle)).toBeNull());
+    await read();
+    expect(await screen.findByText(s.nothingWaitsTitle)).toBeTruthy();
+    expect(screen.queryByText(s.sent)).toBeNull();
+  });
+
+  it("keeps no answer from a sign-in that has ended, even one still in flight", async () => {
+    let release: (answer: WebAnswer) => void = () => undefined;
+    const webDecide = vi.fn(() => new Promise<WebAnswer>((resolve) => {
+      release = resolve;
+    }));
+    let signedIn = true;
+    renderWithApi(<OwnerApp />, twoShops({
+      webDecide,
+      webShops: async () => (signedIn ? { signedIn: true, shops: [OWNED, HELPED] } : { signedIn: false, emailSignIn: true }),
+      webSignIn: async () => { signedIn = true; },
+      webSignOut: async () => { signedIn = false; },
+      requestEmailCode: async () => ({ sent: true as const, expiresIn: 600, resendIn: 60 }),
+    }).api);
+    await openNeeds();
+    fireEvent.click(within(card("bm-reply")).getByRole("button", { name: "Approve" }));
+    fireEvent.click(await screen.findByRole("link", { name: "Shops" }));
+    fireEvent.click(await screen.findByRole("button", { name: "Sign out" }));
+    fireEvent.change(await screen.findByLabelText("Email"), { target: { value: "next@baanmali.example" } });
+    await act(async () => release({ status: 200, body: { result: { ok: true }, action: "unknown" } }));
+    fireEvent.click(screen.getByRole("button", { name: "Send code" }));
+    fireEvent.change(await screen.findByLabelText("6-digit code"), { target: { value: "482915" } });
+    await openNeeds();
+    expect(screen.queryByText(s.sendUnknown)).toBeNull();
+  });
+
   it("goes back to signing in when the sign-in has ended", async () => {
     renderWithApi(<OwnerApp />, twoShops({
       webApprovals: async (shop) => ({ status: 401, body: { error: "session_ended", shop } }),

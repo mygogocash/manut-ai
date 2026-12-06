@@ -100,7 +100,20 @@ function partOfDay(now: number): "morning" | "afternoon" | "evening" {
   return hour < 12 ? "morning" : hour < 18 ? "afternoon" : "evening";
 }
 
-type Answered = { ask: Ask; outcome: Outcome; tone: Tone; text: string };
+/// `settled` is set once a read has found the ask gone from the list, so the next read can retire a finished card.
+type Answered = { ask: Ask; outcome: Outcome; tone: Tone; text: string; settled?: boolean };
+
+/// What the held cards become after a read that is authoritative: a card whose ask is no longer listed and that only
+/// reports something finished (sent, declined, already decided) is shown for one more read and then retired, so Needs
+/// can say nothing waits. A warning or an error ("do not send it again") stays until the sign-in ends.
+function reconcileAnswered(current: Map<string, Answered>, listed: Set<string>): Map<string, Answered> {
+  const next = new Map<string, Answered>();
+  for (const [id, one] of current) {
+    if (listed.has(id) || one.tone === "warn" || one.tone === "err") next.set(id, one);
+    else if (!one.settled) next.set(id, { ...one, settled: true });
+  }
+  return next;
+}
 
 export function OwnerApp({ cloud: transport }: {
   /** The live app's way to the API (`webTransport`, main.tsx). Without one, as in practice mode and the tests, the shared
@@ -131,6 +144,9 @@ export function OwnerApp({ cloud: transport }: {
   const [signOutError, setSignOutError] = useState<string | null>(null);
   const inFlight = useRef(false);
   const readSeq = useRef(0);
+  // Counts the sign-ins that have ended, so an answer sent under one session cannot put its card back after the next
+  // person signs in on the same page.
+  const sessionEpoch = useRef(0);
   // The Your Mac tab's backend, made once: practice mode's pretend Mac, or the relay on this origin.
   const [mac] = useState(() => macSetup(mode, s.mac.passkeyName));
   // A pairing link the page was opened with, taken out of the address as soon as the page runs.
@@ -196,6 +212,8 @@ export function OwnerApp({ cloud: transport }: {
         flow.reset(s.signedOutBody);
         // What the last read held belongs to the session that has just ended.
         setNeeds(null);
+        sessionEpoch.current += 1;
+        setAnswered(new Map());
         setPhase({ name: "signIn" });
         return;
       }
@@ -205,6 +223,8 @@ export function OwnerApp({ cloud: transport }: {
       }
       setOffline(false);
       setNeeds(next);
+      const listed = new Set(next.asks.map((ask) => askId(ask.approval)));
+      setAnswered((current) => reconcileAnswered(current, listed));
       setReadAt(Date.now());
       if (next.shops) setPhase({ name: "in", shops: next.shops });
     } catch {
@@ -242,10 +262,12 @@ export function OwnerApp({ cloud: transport }: {
     if (inFlight.current || !online) return;
     inFlight.current = true;
     const id = askId(ask.approval);
+    const epoch = sessionEpoch.current;
     setBusy({ ask: id, effect });
     let outcome: Outcome;
     try {
       outcome = await decideAsk(api, ask, effect);
+      if (epoch !== sessionEpoch.current) return;
       const words = outcomeWords(s, outcome, ask);
       setAnswered((current) => new Map(current).set(id, { ask, outcome, ...words }));
     } finally {
@@ -269,6 +291,7 @@ export function OwnerApp({ cloud: transport }: {
       }
       setNeeds(null);
       setReadAt(null);
+      sessionEpoch.current += 1;
       setAnswered(new Map());
       flow.reset();
       // Signing out is a person leaving, perhaps on a shared phone, so the address they typed goes too. (`reset` alone keeps
