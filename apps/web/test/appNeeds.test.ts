@@ -4,7 +4,7 @@
 import { describe, expect, it, vi } from "vitest";
 import { ApiError, type WebAnswer, type WebDecision } from "../src/api";
 import { decodeApprovals } from "../src/app/asks";
-import { decideAsk, mayAnswer, readInFull, readNeeds, whoDecided, type Ask } from "../src/app/needs";
+import { decideAsk, mayAnswer, readInFull, readNeeds, searchableAsks, whoDecided, type Ask } from "../src/app/needs";
 import { approvalJson, decided, HELPED, listing, OWNED, T0 } from "./appKit";
 import { stubApi } from "./helpers";
 
@@ -148,5 +148,19 @@ describe("whether a read covered every source", () => {
     expect(readInFull(odd)).toBe(false);
     expect(readInFull(null)).toBe(false);
     expect(readInFull({ ok: false, why: "offline" })).toBe(false);
+  });
+});
+
+describe("what Search may read", () => {
+  it("gives Search the requests only while signed in, never after the sign-in has ended", async () => {
+    const api = stubApi({
+      webShops: async () => ({ signedIn: true, shops: [OWNED] }),
+      webApprovals: async (_shop, state) => (state === "recent" ? listing("recent") : listing("open", approvalJson({ id: "a1", createdAt: T0 }))),
+    });
+    const read = await readNeeds(api, [OWNED]);
+    expect(searchableAsks(true, read)).toHaveLength(1);
+    expect(searchableAsks(false, read)).toEqual([]);
+    expect(searchableAsks(true, null)).toEqual([]);
+    expect(searchableAsks(true, { ok: false, why: "offline" })).toEqual([]);
   });
 });

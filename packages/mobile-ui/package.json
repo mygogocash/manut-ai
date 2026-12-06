@@ -20,6 +20,7 @@
     "@manut/faces": "workspace:*",
     "@manut/format": "workspace:*",
     "@manut/machine-client": "workspace:*",
+    "@manut/mask-secrets": "workspace:*",
     "@manut/ui-kit": "workspace:*",
     "@manut/voice": "workspace:*"
   },

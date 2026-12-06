@@ -27,6 +27,7 @@ import { useMobileHost } from "../host";
 import { MemberFace } from "../frame/Face";
 import { BackIcon, HomeIcon, MenuIcon, MoreIcon } from "../frame/icons";
 import { pinTab, pinnedOf, tucked, type PinnedTab, type RootTab, type TabId } from "./model";
+import { AppliedLook } from "../settings/useLook";
 import "./shell.css";
 
 /** The shell's own words. Each host hands them from where its words live: the phone's from the desktop's `phone` area
@@ -246,6 +247,7 @@ export function MobileShell(props: MobileShellProps) {
       </main>
       {!wide && props.drawer}
       {props.overlay}
+      <AppliedLook />
     </div>
   );
 }
