@@ -205,6 +205,11 @@ impl Table {
             return Err("too_large".into());
         }
         let mut s = self.state();
+        if s.saved && at < s.at {
+            // Saves run on separate threads and can arrive out of order; an older list must not replace the newer one (its
+            // sender already has the newer list's answer, so this is not an error).
+            return Ok(());
+        }
         s.saved = true;
         s.at = at;
         s.list = list;
@@ -381,6 +386,16 @@ mod tests {
         assert_eq!(t.save(3, vec![row("s1")]), Err("memory_only".to_string()));
         assert_eq!(t.save(3, vec![row("s1")]), Err("memory_only".to_string()), "an identical retry is still not kept");
         assert_eq!(t.read().at, 3, "it is still kept for this run");
+    }
+
+    #[test]
+    fn an_older_save_arriving_late_does_not_replace_a_newer_list() {
+        let t = Table::memory();
+        t.save(20, vec![row("s2")]).unwrap();
+        t.save(10, vec![row("s1")]).unwrap();
+        let got = t.read();
+        assert_eq!(got.at, 20);
+        assert_eq!(got.list[0]["id"], "s2");
     }
 
     #[test]

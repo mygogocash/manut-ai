@@ -184,6 +184,7 @@ describe("the iPhone app", () => {
       "src/main.tsx: ../../desktop/src/theme/fonts.css",
       "src/main.tsx: ../../web/src/app.css",
       "src/setup.ts: ../../web/src/app/mac/practice",
+      "src/strings.ts: ../../desktop/src/i18n/en/mfeed",
       "src/strings.ts: ../../desktop/src/i18n/en/phone",
       "src/strings.ts: ../../web/src/app/strings",
       "src/tour.ts: ../../web/src/app/strings",

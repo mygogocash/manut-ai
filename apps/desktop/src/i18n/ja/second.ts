@@ -39,8 +39,8 @@ export const second: Record<keyof typeof en, string> = {
   "second.noteOpenFailed": "このレーンを専用のウインドウで開けなかったため、ここに残っています。",
   "second.noteNotReady": "新しいウインドウが開かなかったため、レーンはここに戻りました。",
   "second.noteClosed": "ウインドウが閉じられました。入力した内容とともに、レーンはここに戻りました。",
-  "second.noteScope": "ショップまたは接続が変わったため、レーンはここに戻りました。",
-  "second.switchWait": "レーンのウインドウで依頼した操作がまだ終わっていないため、ショップは切り替わりませんでした。少し待ってからもう一度お試しください。",
+  "second.noteScope": "ワークスペースまたは接続が変わったため、レーンはここに戻りました。",
+  "second.switchWait": "レーンのウインドウで依頼した操作がまだ終わっていないため、ワークスペースは切り替わりませんでした。少し待ってからもう一度お試しください。",
   "second.dismiss": "閉じる",
 
   // The pane beside a lane in its own window (item 163h, src/windows/PaneView.tsx).

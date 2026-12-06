@@ -1,7 +1,7 @@
 import type { google as en } from "../en/google";
 
 export const google: Record<keyof typeof en, string> = {
-  // Customize › Connections, Google Sheets for Ton's books, for the shop's owner (src/pages/GooglePane.tsx,
+  // Customize › Connections, Google Sheets for Ton's books, for the workspace's owner (src/pages/GooglePane.tsx,
   // src/pages/google.ts, src/runtime/http/google.ts, src/runtime/mock/google.ts)
   "google.title": "Google 스프레드시트",
   "google.hint": "Ton이 매달의 장부를 Google 드라이브에 있는 Google 스프레드시트에 정리해 둘 수 있어요. Ton은 매번 먼저 물어봐요.",
@@ -60,20 +60,20 @@ export const google: Record<keyof typeof en, string> = {
   "google.fail.sheetBusy": "Ton이 아직 시트를 만들고 있어요. 잠시 뒤에 다시 해 보세요.",
   "google.fail.sheetNotMade": "Google이 시트를 만들지 못했어요. 아무것도 보내지 않았어요. 잠시 뒤에 다시 해 보세요.",
   "google.fail.tabMissing": "시트에 Books 탭이 더 이상 없어서 Ton이 추가할 수 없어요. 아무것도 보내지 않았어요.",
-  "google.fail.budget": "이 가게의 AI 예산을 지금은 다 썼어요. 아무것도 보내지 않았어요.",
+  "google.fail.budget": "이 워크스페이스의 AI 예산을 지금은 다 썼어요. 아무것도 보내지 않았어요.",
   "google.fail.generic": "지금은 Ton이 그 달을 요청하지 못했어요. 아무것도 보내지 않았어요. 잠시 뒤에 다시 해 보세요.",
-  "google.err.ownerOnly": "가게 주인만 Google 스프레드시트를 보고 바꿀 수 있어요.",
-  "google.err.noShop": "내 계정에 연결된 가게가 아직 없어서, 여기서 설정할 Google 스프레드시트가 없어요.",
-  "google.err.notFound": "더 이상 내 가게가 아니에요.",
+  "google.err.ownerOnly": "워크스페이스 주인만 Google 스프레드시트를 보고 바꿀 수 있어요.",
+  "google.err.noShop": "내 계정에 연결된 워크스페이스가 아직 없어서, 여기서 설정할 Google 스프레드시트가 없어요.",
+  "google.err.notFound": "더 이상 내 워크스페이스가 아니에요.",
   "google.err.notConnected": "Google 스프레드시트가 연결되어 있지 않아요.",
   "google.err.month": "끝난 달을 고르세요.",
   "google.err.paused": "팀이 일시 중지돼서 Ton은 새 일을 시작하지 않아요. 팀을 다시 시작한 뒤에 요청하세요.",
-  "google.err.memberOff": "이 가게에서는 Ton이 꺼져 있어요.",
+  "google.err.memberOff": "이 워크스페이스에서는 Ton이 꺼져 있어요.",
   "google.err.memberPaused": "Ton이 일시중지 중이라 새 일을 시작하지 않아요. 내 팀에서 Ton을 다시 시작한 뒤에 요청하세요.",
-  "google.err.consent": "가게 주인이 허락하기 전에는 Ton이 이 가게의 클라우드 작업을 할 수 없어요.",
+  "google.err.consent": "워크스페이스 주인이 허락하기 전에는 Ton이 이 워크스페이스의 클라우드 작업을 할 수 없어요.",
   "google.err.switchedOff": "클라우드 작업이 지금은 꺼져 있어요.",
   "google.err.failed": "잘 되지 않았어요. 잠시 뒤에 다시 해 보세요.",
   "google.err.unavailable": "Google 스프레드시트가 응답하지 않았어요. 잠시 뒤에 다시 해 보세요.",
   "google.err.unreadable": "이 버전의 앱이 읽을 수 없는 답이었어요.",
-  "google.err.practiceShop": "연습에서 만든 가게에는 샘플 Google 스프레드시트가 없어요. 내 가게로 돌아가서 써 보세요.",
+  "google.err.practiceShop": "연습에서 만든 워크스페이스에는 샘플 Google 스프레드시트가 없어요. 내 워크스페이스로 돌아가서 써 보세요.",
 };
