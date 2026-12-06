@@ -323,48 +323,78 @@ describe("a late answer, a kept read and a shop that left", () => {
     for (let i = 0; i < 10; i += 1) await Promise.resolve();
   };
 
-  it("never puts an older name over a newer one when the first rename answers last", async () => {
-    const { req, gate, held } = await opened();
+  it("sends a member's second rename only after the first has answered, so the API ends on the later name", async () => {
+    const { api, req, gate, held } = await opened();
     gate.on = true;
     const first = req("bots.rename", { bot: "nam", name: "One" });
     await reached();
     const second = req("bots.rename", { bot: "nam", name: "Two" });
     await reached();
-    expect(held).toHaveLength(2);
-    held[1]!();
-    await second;
+    // Two requests in flight could commit in either order; only the first has reached the API.
+    expect(api.calls.filter((c) => c.path === NAME)).toHaveLength(1);
     held[0]!();
     await first;
-    // Read at once, before the follow-up read the change starts could put it right.
+    await reached();
+    expect(api.calls.filter((c) => c.path === NAME).map((c) => (c.body as { name: string }).name)).toEqual(["One", "Two"]);
+    held[1]!();
+    await second;
     expect((await botOf(req, "nam"))?.display_name).toBe("Two");
   });
 
-  it("never puts an older face revision over a newer one, and a late clear never takes a newer face away", async () => {
-    const { req, gate, held } = await opened();
+  it("sends a face change after the rename before it, and a failed write frees the queue without being sent again", async () => {
+    const { api, req, gate, held } = await opened();
+    gate.on = true;
+    const rename = req("bots.rename", { bot: "nam", name: "One" });
+    await reached();
+    const face = req("bots.set_avatar", { bot: "nam", data: PNG });
+    await reached();
+    expect(api.calls.filter((c) => c.path === FACE)).toHaveLength(0);
+    held[0]!();
+    await rename;
+    await reached();
+    expect(api.calls.filter((c) => c.path === FACE)).toHaveLength(1);
+    held[1]!();
+    await face;
+
+    // A write the API refuses lets the next one go, and is not replayed.
+    gate.on = false;
+    api.on("POST", NAME, () => ({ status: 500, json: { error: "boom" } }));
+    expect(await refusal(req("bots.rename", { bot: "nam", name: "Bad" }))).not.toBeNull();
+    const calls = api.calls.filter((c) => c.path === NAME).length;
+    api.on("POST", NAME, (r) => ({ status: 200, json: { member: (r.body as { member: string }).member, name: "Fine" } }));
+    await req("bots.rename", { bot: "nam", name: "Fine" });
+    expect(api.calls.filter((c) => c.path === NAME)).toHaveLength(calls + 1);
+  });
+
+  it("never puts an older face revision over a newer one, and a clear queued before a face never takes it away", async () => {
+    const { api, req, gate, held } = await opened();
     gate.on = true;
     const first = req("bots.set_avatar", { bot: "ton", data: PNG });
     await reached();
     const second = req("bots.set_avatar", { bot: "ton", data: JPEG });
     await reached();
+    expect(api.calls.filter((c) => c.path === FACE)).toHaveLength(1);
+    held[0]!();
+    // Its answer is not applied, a newer change of the member having been made, so it reports what is held: nothing yet.
+    expect((await first).avatar_rev).toBeNull();
+    await reached();
     held[1]!();
     const newest = (await second).avatar_rev as number;
-    held[0]!();
-    const oldest = (await first).avatar_rev as number;
-    expect(newest).toBeGreaterThan(oldest);
+    expect(newest).toBeGreaterThan(0);
     expect((await botOf(req, "ton"))?.avatar_rev).toBe(newest);
     expect(await req("bots.avatar", { bot: "ton" })).toEqual({ rev: newest, data: JPEG });
 
-    // A clear sent while a face was held answers after a newer face was set: it takes nothing away.
     await settled();
     held.length = 0;
     const clear = req("bots.set_avatar", { bot: "ton", clear: true });
     await reached();
     const again = req("bots.set_avatar", { bot: "ton", data: PNG });
     await reached();
-    held[1]!();
-    const latest = (await again).avatar_rev as number;
     held[0]!();
     await clear;
+    await reached();
+    held[1]!();
+    const latest = (await again).avatar_rev as number;
     expect((await botOf(req, "ton"))?.avatar_rev).toBe(latest);
   });
 
@@ -447,5 +477,29 @@ describe("a face another device cleared while an upload was out", () => {
     held[0]!();
     await upload;
     expect((await botOf(req, "pim"))?.avatar_rev).toBeNull();
+  });
+});
+
+describe("a clear whose reply is no longer current", () => {
+  const reached = async () => {
+    for (let i = 0; i < 10; i += 1) await Promise.resolve();
+  };
+
+  it("answers with the revision another device's upload put there, never null, so the caller keeps the picture", async () => {
+    const { shops, look, req, gate, held } = await opened();
+    look.seed(SHOP_A.id, "pim", JPEG);
+    await vi.advanceTimersByTimeAsync(60_000);
+    gate.on = true;
+    gate.paths = [FACE];
+    const clear = req("bots.set_avatar", { bot: "pim", clear: true });
+    await reached();
+    // Another device uploads a newer face and the minute's read shows it before the clear's reply arrives.
+    look.seed(SHOP_A.id, "pim", PNG);
+    const newer = (shops.work[SHOP_A.id]!.team.faceRevs ?? {}).pim as number;
+    await vi.advanceTimersByTimeAsync(60_000);
+    expect((await botOf(req, "pim"))?.avatar_rev).toBe(newer);
+    held[0]!();
+    expect((await clear).avatar_rev).toBe(newer);
+    expect((await botOf(req, "pim"))?.avatar_rev).toBe(newer);
   });
 });

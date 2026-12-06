@@ -1575,7 +1575,7 @@ export class HttpHost {
     // Two renames of one member can be out at once and answer in either order, so each takes a number as it is sent and only the
     // newest sent may change what is shown (the others' answers are the API's and are read again by the follow-up read).
     const sent = this.lookSent("name", shop.id, member);
-    const json = await this.change(shop, TEAM_NAME_PATH, { member, name: checked.name }, identityWords);
+    const json = await this.lookQueued(shop.id, member, () => this.change(shop, TEAM_NAME_PATH, { member, name: checked.name }, identityWords));
     if (!isObj(json) || json.member !== member || typeof json.name !== "string") throw new OpError("unavailable", t("rt.change.unreadable"));
     const name = json.name;
     if (this.lookNewest("name", shop.id, member, sent)) {
@@ -1587,6 +1587,23 @@ export class HttpHost {
       });
     }
     return { display_name: name || memberName(member) };
+  }
+
+  /** The tail of each member's writes, by shop and member: a rename and a face change of one member go to the API one after the other,
+   *  in the order the person made them, because the API keeps whichever transaction runs last and two requests in flight can reach it
+   *  reversed (CodeRabbit, 6 Dec 2026). A write that fails frees the queue and is never sent again by it: its outcome may be unknown,
+   *  and the follow-up read says what the API holds. */
+  private readonly looksQueue = new Map<string, Promise<unknown>>();
+  private lookQueued<T>(shop: string, member: string, write: () => Promise<T>): Promise<T> {
+    const key = `${shop}\n${member}`;
+    const run = (this.looksQueue.get(key) ?? Promise.resolve()).then(write);
+    const tail = run.then(() => undefined, () => undefined);
+    this.looksQueue.set(key, tail);
+    // The map keeps no finished queue, so a member who was changed once does not stay in it.
+    void tail.then(() => {
+      if (this.looksQueue.get(key) === tail) this.looksQueue.delete(key);
+    });
+    return run;
   }
 
   /** Numbers each rename or face change of a member as it is sent, by shop, so a late answer can tell whether a newer one went out. */
@@ -1632,10 +1649,15 @@ export class HttpHost {
       if (refused) throw new OpError(refused, identityWords(refused) ?? t("rt.change.refused"));
     }
     // What was held when this went out, for a clear: it takes away that face only, never a newer one another change or read put there.
-    const before = this.heldRev(shop.id, member);
     const sent = this.lookSent("face", shop.id, member);
-    const clearsThen = this.clearsOf(shop.id, member);
-    const json = await this.change(shop, TEAM_FACE_PATH, { member, face: clear ? null : p.data }, identityWords);
+    // Read when the write goes out, after the member's earlier writes have settled, so it is what this change really replaces.
+    let before: number | undefined;
+    let clearsThen = 0;
+    const json = await this.lookQueued(shop.id, member, () => {
+      before = this.heldRev(shop.id, member);
+      clearsThen = this.clearsOf(shop.id, member);
+      return this.change(shop, TEAM_FACE_PATH, { member, face: clear ? null : p.data }, identityWords);
+    });
     const rev = isObj(json) && json.member === member ? json.faceRev : undefined;
     if (!(rev === null || (typeof rev === "number" && Number.isSafeInteger(rev) && rev > 0))) throw new OpError("unavailable", t("rt.change.unreadable"));
     // A late answer changes nothing: not when a newer change of this member went out, and not when a read already holds a newer revision.
@@ -1654,7 +1676,8 @@ export class HttpHost {
         return { ...w, team: { ...w.team, faceRevs } };
       });
     }
-    return { avatar_rev: rev };
+    // A reply that was not applied is not what the picture is now: the caller sets what it is given, so it is given the revision held.
+    return { avatar_rev: current ? rev : (this.heldRev(shop.id, member) ?? null) };
   }
 
   /** `bots.avatar`: a member's picture, `{ rev: null, data: null }` for none. The revision is the minute's read's; the picture is the
