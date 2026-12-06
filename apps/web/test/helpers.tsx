@@ -84,6 +84,7 @@ export function stubApi(overrides: Partial<PilotApi>): PilotApi {
     webNotifyPrefs: missing("webNotifyPrefs"),
     webNotifyDevice: missing("webNotifyDevice"),
     webShop: missing("webShop"),
+    webAccountDeletion: missing("webAccountDeletion"),
     getOwnerLine: missing("getOwnerLine"),
     setOwnerLineAccount: missing("setOwnerLineAccount"),
     createOwnerLinkCode: missing("createOwnerLinkCode"),
