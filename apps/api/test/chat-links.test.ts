@@ -123,6 +123,11 @@ describe("hiding details", () => {
     expect(hideDetails("โอน ๑,๒๕๐.๕๐ บาท วันนี้")).toBe(`โอน ${HIDDEN} วันนี้`);
     expect(hideDetails("เลขบัญชี ๑๒๓๔๕๖๗๘๙๐")).toBe(`เลขบัญชี ${HIDDEN}`);
     expect(hideDetails("Pay ฿๕๐๐ now")).toBe(`Pay ${HIDDEN} now`);
+    // Full-width digits, as a Japanese keyboard types them, are read like ASCII ones, in amounts, phones and long runs.
+    expect(hideDetails("Pay ５００円 now")).toBe(`Pay ${HIDDEN} now`);
+    expect(hideDetails("Pay １,２５０.５０ baht now")).toBe(`Pay ${HIDDEN} now`);
+    expect(hideDetails("Call ０８１-２３４-５６７８ now")).toBe(`Call ${HIDDEN} now`);
+    expect(hideDetails("Account １２３４５６７８９０")).toBe(`Account ${HIDDEN}`);
     // A sign between the currency and the number does not keep the amount out of the mask.
     // A recipient right after an amount is still masked, and a long dotted run with no currency is read in linear time.
     expect(hideDetails("Send USD 500orders@example.com")).toBe(`Send ${HIDDEN}${HIDDEN}`);

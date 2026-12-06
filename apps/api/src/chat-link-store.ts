@@ -131,31 +131,31 @@ const endOf = (link: StoredChatLink) => link.endedAt ?? link.expiresAt;
 /// forbids a start when a digit comes before the comma too (a grouping comma, as in `1,250`): a comma after a word or a
 /// currency is a list separator, so `100 baht,500 baht` hides both.
 /// A full stop between digits forbids a start the same way (`1.250` is one run), so a long dotted run is read once.
-/// A digit is an ASCII one or a Thai one (๐ to ๙), since `\d` alone misses `๕๐๐` and a shop writes amounts both ways.
+/// A digit is any decimal digit (`\p{Nd}`: ASCII, Thai `๕๐๐`, full-width `５００`), since `\d` alone reads only ASCII and a shop writes amounts in each script.
 /// A sign after a currency is `+`, `-` or the typographic minus `−`, so `THB +500` and `THB −500` are hidden like `THB -500`.
-const D = "[\\d๐-๙]";
+const D = "\\p{Nd}";
 /// One number as written anywhere: digits, with a `,` or `.` only where a digit follows it, so `1,250.50` and the European
 /// `1.250,50` are each read whole, while a comma or full stop that ends a sentence (`THB 500, thanks`) is left outside it.
-const NUM = D + "(?:[\\d๐-๙]|[,.](?=" + D + "))*";
+const NUM = D + "(?:\\p{Nd}|[,.](?=" + D + "))*";
 const AMOUNT = new RegExp(
   "(?:฿|THB|USD|EUR|US\\$|\\$|€|£|¥)\\s{0,8}[+\\-−]?" + NUM +
-  "|(?<![\\d๐-๙])(?<![\\d๐-๙][,.])" + NUM + "\\s{0,8}(?:บาท|สตางค์|฿|baht|THB|satang|USD|EUR|€|£|¥|US\\$|\\$|dollars?|ドル|円|원|元|块)",
+  "|(?<!\\p{Nd})(?<!\\p{Nd}[,.])" + NUM + "\\s{0,8}(?:บาท|สตางค์|฿|baht|THB|satang|USD|EUR|€|£|¥|US\\$|\\$|dollars?|ドル|円|원|元|块)",
   "giu");
 /// The people a thing goes to, as far as their words show it: an email address, a phone number (Thai, or any with a `+`
 /// country code) and a LINE id or handle written with `@`.
 const PEOPLE = new RegExp(
   "(?<![\\p{L}._%+-])[\\p{L}\\p{N}._%+-]+@[\\p{L}\\p{N}.-]+\\.[\\p{L}]{2,}" +
-  // Phone digits are ASCII or Thai (`๐๘๑ ๒๓๔ ๕๖๗๘`), and their edges are lookarounds because `\b` does not see a Thai digit.
+  // Phone digits are any decimal digits (`๐๘๑ ๒๓๔ ๕๖๗๘`, `０８１`), and their edges are lookarounds because `\b` does not see a Thai digit.
   "|\\+" + D + "{1,3}[\\s-]?" + D + "{1,4}(?:[\\s-]?" + D + "{2,4}){2,3}" +
-  "|(?<![\\p{L}\\p{N}])\\([0๐]" + D + "{1,2}\\)[\\s-]?" + D + "{3}[\\s-]?" + D + "{3,4}(?![\\w๐-๙])" +
-  "|(?<![\\w๐-๙])[0๐]" + D + "{1,2}[\\s-]?" + D + "{3}[\\s-]?" + D + "{3,4}(?![\\w๐-๙])" +
+  "|(?<![\\p{L}\\p{N}])\\([0๐０]" + D + "{1,2}\\)[\\s-]?" + D + "{3}[\\s-]?" + D + "{3,4}(?![\\w\\p{Nd}])" +
+  "|(?<![\\w\\p{Nd}])[0๐０]" + D + "{1,2}[\\s-]?" + D + "{3}[\\s-]?" + D + "{3,4}(?![\\w\\p{Nd}])" +
   "|(?<![\\p{L}\\p{N}])@[\\p{L}\\p{N}._-]{2,}",
   "gu");
 /// A long run of digits such as a bank account or PromptPay number. It is tried last at each place, so an amount that
 /// starts at the same place (`12345678.90 baht`) is read whole, while the same digits with decimals and no currency
 /// (`Account 12345678.90`) are still hidden and not left in the copy.
 /// Its edges are lookarounds, not `\b`, because `\b` does not see a Thai digit as a word character.
-const DIGITS = "(?<![\\d๐-๙])" + D + "(?:-?" + D + "){7,}(?![\\d๐-๙])";
+const DIGITS = "(?<!\\p{Nd})" + D + "(?:-?" + D + "){7,}(?!\\p{Nd})";
 /// All three in one pass over the original words, so each span is found in the text as written: the people first at any
 /// one place (an address with an amount-like piece inside it), then an amount, then a bare digit run. An amount that
 /// starts earlier (`USD 12345678.90`) is read whole and not cut by a recipient pattern first.
@@ -179,7 +179,7 @@ export function hideDetails(text: string): string {
 function hideTitle(title: string): string {
   if (!title.endsWith("…")) return hideDetails(title);
   const whole = title.slice(0, -1).replace(/(?<=^|\s)\S*[\x21-\x7e]\S*$/u, "").trimEnd();
-  return `${hideDetails(whole.replace(/[\d๐-๙][\d๐-๙,.\s]*\p{L}{0,8}$/u, HIDDEN))}…`;
+  return `${hideDetails(whole.replace(/\p{Nd}[\p{Nd},.\s]*\p{L}{0,8}$/u, HIDDEN))}…`;
 }
 
 function stored(kv: SyncKvStorage, tenant: string): StoredChatLink[] {
