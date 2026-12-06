@@ -130,6 +130,7 @@ const endOf = (link: StoredChatLink) => link.endedAt ?? link.expiresAt;
 /// before it, so a long run of digits is read once and not again from each of its digits. A comma before a number only
 /// forbids a start when a digit comes before the comma too (a grouping comma, as in `1,250`): a comma after a word or a
 /// currency is a list separator, so `100 baht,500 baht` hides both.
+/// A full stop between digits forbids a start the same way (`1.250` is one run), so a long dotted run is read once.
 /// A digit is an ASCII one or a Thai one (๐ to ๙), since `\d` alone misses `๕๐๐` and a shop writes amounts both ways.
 /// A sign after a currency is `+`, `-` or the typographic minus `−`, so `THB +500` and `THB −500` are hidden like `THB -500`.
 const D = "[\\d๐-๙]";
@@ -138,12 +139,12 @@ const D = "[\\d๐-๙]";
 const NUM = D + "(?:[\\d๐-๙]|[,.](?=" + D + "))*";
 const AMOUNT = new RegExp(
   "(?:฿|THB|USD|EUR|US\\$|\\$|€|£|¥)\\s{0,8}[+\\-−]?" + NUM +
-  "|(?<![\\d๐-๙])(?<![\\d๐-๙],)" + NUM + "\\s{0,8}(?:บาท|สตางค์|฿|baht|THB|satang|USD|EUR|€|£|¥|US\\$|\\$|dollars?|ドル|円|원|元|块)",
+  "|(?<![\\d๐-๙])(?<![\\d๐-๙][,.])" + NUM + "\\s{0,8}(?:บาท|สตางค์|฿|baht|THB|satang|USD|EUR|€|£|¥|US\\$|\\$|dollars?|ドル|円|원|元|块)",
   "giu");
 /// The people a thing goes to, as far as their words show it: an email address, a phone number (Thai, or any with a `+`
 /// country code) and a LINE id or handle written with `@`.
 const PEOPLE = new RegExp(
-  "(?<![\\p{L}\\p{N}._%+-])[\\p{L}\\p{N}._%+-]+@[\\p{L}\\p{N}.-]+\\.[\\p{L}]{2,}" +
+  "(?<![\\p{L}._%+-])[\\p{L}\\p{N}._%+-]+@[\\p{L}\\p{N}.-]+\\.[\\p{L}]{2,}" +
   // Phone digits are ASCII or Thai (`๐๘๑ ๒๓๔ ๕๖๗๘`), and their edges are lookarounds because `\b` does not see a Thai digit.
   "|\\+" + D + "{1,3}[\\s-]?" + D + "{1,4}(?:[\\s-]?" + D + "{2,4}){2,3}" +
   "|(?<![\\p{L}\\p{N}])\\([0๐]" + D + "{1,2}\\)[\\s-]?" + D + "{3}[\\s-]?" + D + "{3,4}(?![\\w๐-๙])" +

@@ -605,10 +605,12 @@ export class TenantObject extends DurableObject {
     await wipeModelTenant(this.ctx.storage, body.tenant);
     await wipeMemoryTenant(this.ctx.storage, body.tenant);
     await wipePeopleTenant(this.ctx.storage, body.tenant);
-    await wipeAuditTenant(this.ctx.storage, body.tenant);
     await wipeArtifactsTenant(this.ctx.storage, body.tenant);
     await wipeChatTenant(this.ctx.storage, body.tenant);
     await wipeChatLinksTenant(this.ctx.storage, body.tenant);
+    // The audit wipe runs after the chat and link wipes: a link create that was still waiting on its digest and commits before
+    // the thread is removed has written its audit row by now, so this wipe lists it and deletes it.
+    await wipeAuditTenant(this.ctx.storage, body.tenant);
     wipeNotifyTenant(this.ctx.storage, body.tenant);
     await wipeUpdatesTenant(this.ctx.storage, body.tenant);
     await wipeSummaryTenant(this.ctx.storage, body.tenant);

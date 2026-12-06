@@ -1,6 +1,6 @@
 import { createExecutionContext, runInDurableObject, waitOnExecutionContext } from "cloudflare:test";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
-import { CHAT_LINK_MS, EXPORT_SNAPSHOT_CHARS, HIDDEN, hideDetails, MAX_LIVE_CHAT_LINKS, wipeChatLinksTenant } from "../src/chat-link-store";
+import { EXPORT_SNAPSHOT_CHARS, HIDDEN, hideDetails, MAX_LIVE_CHAT_LINKS, wipeChatLinksTenant } from "../src/chat-link-store";
 import { forgetChatLinkSwitch } from "../src/chat-links";
 import worker, { type Env } from "../src/index";
 import { tenantCall, tenantDelete, tenantExport, tenantStub } from "../src/tenant-data";
@@ -124,6 +124,13 @@ describe("hiding details", () => {
     expect(hideDetails("เลขบัญชี ๑๒๓๔๕๖๗๘๙๐")).toBe(`เลขบัญชี ${HIDDEN}`);
     expect(hideDetails("Pay ฿๕๐๐ now")).toBe(`Pay ${HIDDEN} now`);
     // A sign between the currency and the number does not keep the amount out of the mask.
+    // A recipient right after an amount is still masked, and a long dotted run with no currency is read in linear time.
+    expect(hideDetails("Send USD 500orders@example.com")).toBe(`Send ${HIDDEN}${HIDDEN}`);
+    expect(hideDetails("Pay 1.250,50 EUR now")).toBe(`Pay ${HIDDEN} now`);
+    expect(hideDetails("See.500 baht")).toBe(`See.${HIDDEN}`);
+    const started = Date.now();
+    hideDetails("1.".repeat(20000));
+    expect(Date.now() - started).toBeLessThan(1000);
     expect(hideDetails("Balance THB +500")).toBe(`Balance ${HIDDEN}`);
     expect(hideDetails("Balance THB -500")).toBe(`Balance ${HIDDEN}`);
     expect(hideDetails("Balance THB −500")).toBe(`Balance ${HIDDEN}`);
@@ -230,7 +237,7 @@ describe("making a link", () => {
     expect(made.headers.get("cache-control")).toBe("no-store");
     const link = made.body.link as Link;
     expect(link).toMatchObject({ thread, includeDetails: false, opens: 0, messages: 2 });
-    expect(link.expiresAt - link.createdAt).toBe(CHAT_LINK_MS);
+    expect(link.expiresAt - link.createdAt).toBe(7 * 24 * 60 * 60 * 1000);
     // A later message never reaches the copy.
     await keep(shop, "Something later", "Later answer", thread);
     const seen = await visit(link.url);
