@@ -34,7 +34,9 @@ import { daysOf, samePlace, type ChatPlace, type PhoneChat } from "./model";
 export type Page =
   | { readonly kind: "chat"; readonly place: ChatPlace }
   | { readonly kind: "cloud"; readonly thread: string }
-  | { readonly kind: "home" | "manut" | "needs" | "more" | "mac" | "new" };
+  | { readonly kind: "home" | "manut" | "needs" | "more" | "mac" }
+  /** New chat, with the words Home's microphone heard in its first message, where it heard any (item 346b). */
+  | { readonly kind: "new"; readonly message?: string };
 
 export const placeOf = (chat: PhoneChat): ChatPlace => ({ host: chat.host, chat: chat.row.chat });
 

@@ -5,14 +5,20 @@
 //
 // On a phone Return is a new line, as in any messages app; Send is the button. With a hardware keyboard, Command or Control
 // and Return sends too.
-import { useId, useRef, useState, type FormEvent, type KeyboardEvent, type ReactNode } from "react";
+//
+// With `mic` given and a voice engine in the host (item 346b), a microphone sits before Send: the words heard appear in the
+// box after what was typed, and nothing is sent by itself. Typing, Send or Escape ends the listening (Escape and the
+// button keep the words), and while an ask waits in the chat (`mic.asking`) the microphone is not shown.
+import { useEffect, useId, useRef, useState, type FormEvent, type KeyboardEvent, type ReactNode } from "react";
 import { SendIcon } from "../frame/icons";
+import { useMic, useVoiceHost } from "../voiceui/useVoice";
+import { MicButton } from "../voiceui/VoiceUi";
 import "./chat.css";
 
 /** The most a message to a coding chat may hold, as the Mac's message form allows (mac/MachineWork.tsx `SendMessage`). */
 export const MESSAGE_MAX = 32000;
 
-export function Composer({ label, sendLabel, locked, send, max = MESSAGE_MAX, attach = null }: {
+export function Composer({ label, sendLabel, locked, send, mic, max = MESSAGE_MAX, attach = null }: {
   /** The box's name for a screen reader, and its placeholder. */
   label: string;
   sendLabel: string;
@@ -21,6 +27,15 @@ export function Composer({ label, sendLabel, locked, send, max = MESSAGE_MAX, at
   /** A page whose send can fail answers false, or a promise of false, and the box keeps the words so nothing the person
    *  wrote is lost; anything else clears it, as it always has. A send that is uncertain is never sent again by itself. */
   send: (text: string) => void | boolean | Promise<boolean>;
+  /** Dictation (item 346b): given where the person may send; `asking` is true while a request waits in this chat. */
+  mic?: {
+    asking: boolean;
+    /** Voice mode runs on this chat: it holds the one microphone, so this one is not shown. */
+    off?: boolean;
+    /** The chat cannot yet say whether an ask waits (its approvals are not read in full): the microphone is withheld, and a
+     *  listening already going is dropped, instead of dictating over an ask that may be there. The box itself stays as it is. */
+    unsure?: boolean;
+  };
   /** The most the box takes, where the one it sends to takes fewer than a coding chat does. */
   max?: number;
   /** What goes before the box: the + of a chat that takes a file (item 343, Attach.tsx), or nothing. */
@@ -32,9 +47,31 @@ export function Composer({ label, sendLabel, locked, send, max = MESSAGE_MAX, at
   const edits = useRef(0);
   const id = useId();
   const ready = text.trim() !== "" && !locked;
+  const hosted = useVoiceHost() !== null;
+  const voice = useMic({
+    enabled: mic !== undefined && !mic.unsure,
+    text,
+    // Words heard are edits too: a send that went must not clear them.
+    setText: (heard) => {
+      edits.current += 1;
+      setText(heard);
+    },
+    asking: mic?.asking ?? false,
+    max,
+  });
+  // Call is asked for on this chat: dictation lets go of the one microphone first, keeping the words already in the box, so Call is not
+  // refused as busy by the engine the box still held.
+  const callOn = mic?.off ?? false;
+  const dictation = useRef(voice);
+  dictation.current = voice;
+  useEffect(() => {
+    if (callOn) dictation.current.cancel();
+  }, [callOn]);
   const submit = (e?: FormEvent) => {
     e?.preventDefault();
     if (!ready) return;
+    // Sending ends the listening at once; what was heard is already in the box and goes with the message.
+    voice.cancel();
     const sent = text;
     const revision = edits.current;
     const result = send(sent);
@@ -53,8 +90,13 @@ export function Composer({ label, sendLabel, locked, send, max = MESSAGE_MAX, at
   const onKey = (e: KeyboardEvent<HTMLTextAreaElement>) => {
     if (e.key === "Enter" && (e.metaKey || e.ctrlKey)) submit();
   };
-  return (
-    <form className="pc-composer" onSubmit={submit} data-testid="chat-composer">
+  // Escape is read on the form, so it stops dictation wherever focus is inside it: the box, or the microphone that was started
+  // with Enter or Space and keeps focus.
+  const onFormKey = (e: KeyboardEvent<HTMLFormElement>) => {
+    if (e.key === "Escape" && voice.on) voice.stop();
+  };
+  const form = (
+    <form className="pc-composer" onSubmit={submit} onKeyDown={onFormKey} data-testid="chat-composer">
       {attach}
       <label htmlFor={id} className="k-vh">
         {label}
@@ -68,13 +110,25 @@ export function Composer({ label, sendLabel, locked, send, max = MESSAGE_MAX, at
         maxLength={max}
         onChange={(e) => {
           edits.current += 1;
+          // A key typed ends the listening; the words heard so far stay.
+          voice.cancel();
           setText(e.target.value);
         }}
         onKeyDown={onKey}
       />
+      {voice.available && !mic?.off && <MicButton on={voice.on} onPress={voice.press} testId="chat-mic" />}
       <button type="submit" className="pc-send" aria-label={sendLabel} disabled={!ready} data-testid="chat-send">
         <SendIcon />
       </button>
     </form>
+  );
+  // Without voice the form stands alone, as it did before item 346b.
+  if (mic === undefined || !hosted) return form;
+  return (
+    <div className="vu-box">
+      {voice.card}
+      {voice.line}
+      {form}
+    </div>
   );
 }

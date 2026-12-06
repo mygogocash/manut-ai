@@ -130,6 +130,9 @@ export type Pager = {
   done: boolean;
   /// The live segment's id, or null before the first message.
   live: string | null;
+  /// Whether the API would accept a message now (its `buddyChat` switch is on). Voice and Call send on their own, so they are
+  /// offered only when this is true; an older API that does not say is taken as able, as it was before the field.
+  canSend: boolean;
 };
 
 export type Read<T> = { ok: true; value: T } | { ok: false; why: CompanionRefusal };
@@ -215,8 +218,15 @@ export async function openCompanion(api: CompanionApi, shop: string, want = COMP
   const queue = [...(current ? [current] : []), ...earlier]
     .toSorted((a, b) => b.segment - a.segment)
     .filter((one) => (seen.has(one.id) ? false : (seen.add(one.id), true)));
-  const empty: Pager = { messages: [], queue, cursor: null, done: queue.length === 0, live: current?.id ?? null };
+  const empty: Pager = { messages: [], queue, cursor: null, done: queue.length === 0, live: current?.id ?? null, canSend: read.value.canSend !== false };
   return queue.length === 0 ? { ok: true, value: empty } : readOlder(api, shop, empty, want);
+}
+
+/// Whether the owner's chat switch lets a message through now, read alone (no messages), so an open conversation learns of a
+/// switch turned off or back on without paging. Null when the read failed: the caller keeps what it knew.
+export async function readCanSend(api: CompanionApi, shop: string): Promise<boolean | null> {
+  const read = await ask(() => api.companion(shop));
+  return read.ok ? read.value.canSend !== false : null;
 }
 
 /// Sends the owner's words to the companion. On success the pager holds the message and Manut's answer at its end, and
