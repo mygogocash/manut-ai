@@ -1091,19 +1091,25 @@ export function createStore(bridge: BridgeLike, opts: StoreOptions = {}): Store 
     Promise.allSettled(selectSidebarBots(state).filter((b) => b.name !== first && online(b)).map((b) => loadThreads(b.name))).then(() =>
       dispatch({ type: "threads.loading", on: false }),
     );
+  /** Chats the runtime reported missing. Their failed read marks them `loaded`, so without this a repeat open would take the shortcut
+   *  and say it succeeded, and a followed link would never reach its browser fallback. */
+  const missingThreads = new Set<string>();
   /** False only when the runtime says the thread is gone; any other failure is shown in the chat and still returns true. */
   const loadThread = async (bot: string, thread: string): Promise<boolean> => {
     const key = threadRoute(bot, thread);
     const since = now();
     try {
       const res = await threadReq("thread.open", { bot, thread });
+      missingThreads.delete(key);
       dispatch({ type: "chat.opened", bot: key, res: { ...res, session_id: res.thread }, now: now(), since });
       // the folder the open thread runs in (a restored row may have listed none): the terminal's next tab starts there
       const row = (state.threads[bot] ?? []).find((r) => r.thread === thread);
       if (row && res.cwd && res.cwd !== row.cwd) dispatch({ type: "thread.upsert", bot, row: { ...row, cwd: res.cwd } });
     } catch (e) {
       dispatch({ type: "chat.failed", bot: key, message: errText(e) });
-      return (e as { code?: unknown }).code !== "thread_not_found";
+      const gone = (e as { code?: unknown }).code === "thread_not_found";
+      if (gone) missingThreads.add(key);
+      return !gone;
     }
     return true;
   };
@@ -1922,7 +1928,7 @@ export function createStore(bridge: BridgeLike, opts: StoreOptions = {}): Store 
         return true;
       }
       dispatch({ type: "ui.thread", bot, thread });
-      return state.chats[threadKey(bot, thread)]?.loaded ? true : await loadThread(bot, thread);
+      return state.chats[threadKey(bot, thread)]?.loaded && !missingThreads.has(threadKey(bot, thread)) ? true : await loadThread(bot, thread);
     },
     async threadSend(bot, thread, text, how) {
       const key = threadRoute(bot, thread);

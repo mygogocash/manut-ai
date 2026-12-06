@@ -344,6 +344,11 @@ export function OwnerApp({ cloud: transport }: {
         <OneChat key={pathname} api={api} chat={chatRef} s={s} onSignedOut={() => {
           // A read begun before this sign-out must not set the signed-in view again when it ends.
           readSeq.current += 1;
+          // What the last person loaded must not wait in memory for the next one to sign in on this tab (as signOut() clears it);
+          // the chat's pathname stays, so signing in again returns to the linked chat.
+          setNeeds(null);
+          setReadAt(null);
+          setAnswered(new Map());
           flow.reset(s.signedOutBody);
           setPhase({ name: "signIn" });
         }} />

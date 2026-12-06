@@ -8,7 +8,7 @@ import { OneChat } from "../src/app/OneChat";
 import { OwnerApp, shellViewFor } from "../src/app/OwnerApp";
 import { en as s } from "../src/app/strings";
 import { appPath, openPath } from "../src/open/chatLink";
-import { OWNED } from "./appKit";
+import { approvalJson, listing, OWNED, T0 } from "./appKit";
 import { renderWithApi, stubApi } from "./helpers";
 
 // One chat in the owner's web app (item 331b, src/app/OneChat.tsx), the page a chat link opens in the browser: read only
@@ -207,5 +207,49 @@ describe("the mobile shell's view of a chat's address", () => {
     for (const hash of ["", "#today", "#more", "#nonsense"]) expect(shellViewFor(hash, true)).toBe("chat");
     expect(shellViewFor("#more", false)).toBe("more");
     expect(shellViewFor("", false)).toBe("today");
+  });
+});
+
+describe("a linked chat that ends the sign-in", () => {
+  // The person's requests were read before the chat's 401. They must not wait in memory for whoever signs in next on the same tab:
+  // if that person's own read fails, Needs you would otherwise show the first person's words.
+  it("clears what was read, so the next person to sign in on the tab never sees it", async () => {
+    const REPLY = "ขออภัยที่พัสดุล่าช้านะคะ";
+    let signedIn = true;
+    let asked = 0;
+    let failReads = false;
+    const api = stubApi({
+      webShops: async () => (signedIn ? { signedIn: true, shops: [OWNED] } : { signedIn: false, emailSignIn: true }),
+      webApprovals: async (_shop, state): Promise<WebAnswer> => {
+        asked += 1;
+        if (failReads) throw new ApiError(0, "offline");
+        return state === "recent" ? listing("recent") : listing("open", approvalJson({ id: "bm-reply", createdAt: T0, detail: { actionId: "bm-reply",
+          operationType: "line.message.push", targetResourceId: "bot", recipient: "U-c", text: REPLY } }));
+      },
+      webChatByLink: async () => {
+        // The 401 arrives after the approvals were read and stored.
+        await waitFor(() => expect(asked).toBeGreaterThan(1));
+        await act(async () => void (await new Promise((r) => setTimeout(r, 50))));
+        signedIn = false;
+        return { status: 401, body: { error: "signed_out", emailSignIn: true } };
+      },
+      requestEmailCode: async () => ({ sent: true as const, expiresIn: 600, resendIn: 60 }),
+      webSignIn: async () => {
+        signedIn = true;
+        failReads = true;
+      },
+    });
+    openAt(appPath(CHAT), api);
+    fireEvent.change(await screen.findByLabelText("Email"), { target: { value: "ton@baanmali.example" } });
+    fireEvent.click(screen.getByRole("button", { name: "Send code" }));
+    await screen.findByRole("heading", { name: "Check your email" });
+    fireEvent.change(screen.getByLabelText("6-digit code"), { target: { value: "482915" } });
+    await waitFor(() => expect(failReads).toBe(true));
+    await act(async () => undefined);
+    // Still the linked chat's address; Needs you, opened from its hash, shows nothing the first person read.
+    window.history.pushState(null, "", "/app/#needs");
+    await act(async () => void (window.dispatchEvent(new PopStateEvent("popstate")), window.dispatchEvent(new HashChangeEvent("hashchange"))));
+    expect(document.body.textContent).not.toContain(REPLY);
+    expect(document.body.textContent).not.toContain(REPLY);
   });
 });
