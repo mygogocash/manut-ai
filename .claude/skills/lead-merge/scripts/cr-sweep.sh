@@ -6,14 +6,27 @@
 # then CodeRabbit is asked again. Helpers alternate between the config folders in CR_ACCOUNTS.
 # Usage: cr-sweep.sh [rounds]     (run it detached; it logs to /tmp/lead-cc/cr-sweep.log)
 here=$(cd "$(dirname "$0")" && pwd)
-T="$HOME/.t3/worktrees/manut-ai"; W=/tmp/lead-cc/cr-wait.txt; touch "$W"
-mkdir -p -m 700 /tmp/lead-cc/merge-msgs /tmp/lead-cc/briefs
+qd=${MERGE_QUEUE_DIR:-/tmp/lead-cc}
+T="$HOME/.t3/worktrees/manut-ai"; W=$qd/cr-wait.txt; lock=$qd/merge-queue.lock; touch "$W"
+mkdir -p -m 700 "$qd/merge-msgs" "$qd/briefs"
 read -r -a accounts <<< "${CR_ACCOUNTS:-$HOME/.claude-sub2 $HOME/.claude-sub0}"
 turn=0
+# Takes an entry out of the wait file under the merge queue's own lock (the one pipeline-q.sh's `locked` and q-add.sh
+# take), because to_cr_wait appends to this file under it: an append between this read and the rename would be lost, and
+# the entry is already off the merge queue, so nothing would handle it again. Call it after q-add.sh returns, never
+# inside the lock, as q-add.sh takes the lock too. When the lock stays busy the entry stays here; q-add.sh adds an entry
+# only once, so the next round queues it again with no harm.
+unwait() { local i got=""
+  for i in $(seq 1 100); do mkdir "$lock" 2>/dev/null && { got=1; break; }; sleep 0.2; done
+  [ -n "$got" ] || return 1
+  E="$1" awk 'BEGIN { e = ENVIRON["E"] } !done && $0 == e { done = 1; next } { print }' "$W" > "$W.tmp"; mv "$W.tmp" "$W"; rmdir "$lock"
+}
 log() { echo "$(date -u +%H:%M:%S)Z $*"; }
 # A helper already in the worktree (claude-run.sh execs claude there, so its working folder names it) is left to finish.
 fixing() { local p; for p in $(pgrep -f "claude -p"); do
   lsof -a -p "$p" -d cwd -Fn 2>/dev/null | grep -qxF "n$T/$1" && return 0; done; return 1; }
+# The test sources this file for unwait alone.
+[ -n "$CR_SWEEP_SOURCED" ] && return 0
 for _ in $(seq 1 "${1:-400}"); do
   while IFS=: read -r wt pr item title; do
     [ -n "$pr" ] || continue
@@ -21,16 +34,16 @@ for _ in $(seq 1 "${1:-400}"); do
     state=$(bash "$here/cr-state.sh" "$pr" --ask 2>/dev/null) || continue
     case "$state" in
       clean)
-        msg="/tmp/lead-cc/merge-msgs/$pr.txt"
+        msg="$qd/merge-msgs/$pr.txt"
         [ -s "$msg" ] || printf 'Merge #%s (item %s): %s\n\nReviewed by CodeRabbit, its threads answered; CI green on the merged head.\n\nCo-Authored-By: Claude Sonnet 5.5 <noreply@anthropic.com>\nCo-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>\n' "$pr" "$item" "$title" > "$msg"
-        bash "$here/q-add.sh" "$wt:$pr:$item:$title" > /dev/null && grep -vxF "$wt:$pr:$item:$title" "$W" > "$W.tmp"; mv "$W.tmp" "$W"
+        MERGE_QUEUE_DIR="$qd" bash "$here/q-add.sh" "$wt:$pr:$item:$title" > /dev/null && unwait "$wt:$pr:$item:$title"
         log "#$pr ($item): CodeRabbit clean, queued" ;;
       open*)
         head=$(git -C "$T/$wt" rev-parse HEAD 2>/dev/null) || continue
         mark="/tmp/lead-cc/cr-fixed-$pr-$head"
         if [ -e "$mark" ]; then continue; fi
         touch "$mark"
-        brief="/tmp/lead-cc/briefs/cr-$pr.md"
+        brief="$qd/briefs/cr-$pr.md"
         sed "s/@PR@/$pr/g; s/@ITEM@/$item/g" "$here/cr-fix-brief.md" > "$brief"
         acct=${accounts[$((turn % ${#accounts[@]}))]}; turn=$((turn + 1))
         perl -MPOSIX=setsid -e 'fork and exit; setsid; open STDIN,"<","/dev/null"; open STDOUT,">>","/tmp/lead-cc/launch-cr.log"; open STDERR,">>&STDOUT"; exec @ARGV' \

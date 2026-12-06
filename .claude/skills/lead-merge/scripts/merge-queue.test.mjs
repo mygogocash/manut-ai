@@ -799,3 +799,55 @@ describe("cr-state.sh: a review must cover the newest commit that is not a merge
     assert.equal(read("no-commits-reply", { reviews: [reply("h")] }).out, "none");
   });
 });
+
+describe("cr-sweep.sh's wait file (item 299e)", () => {
+  const sweep = join(dirname(fileURLToPath(import.meta.url)), "cr-sweep.sh");
+
+  it("takes an entry out under the queue lock, so an append made while the lock is held is kept", () => {
+    const dir = mkdtempSync(join(scratch, "unwait-"));
+    const wait = join(dir, "cr-wait.txt");
+    writeFileSync(wait, "a:1:x:A\nb:2:y:B\n");
+    // The queue holds its lock while it appends c, as to_cr_wait does; unwait must wait for it, then read the file with
+    // c in it. Without the lock it rewrote the file from its earlier read and c was lost.
+    const script = `
+      . "$0"
+      mkdir "$MERGE_QUEUE_DIR/merge-queue.lock"
+      unwait "a:1:x:A" &
+      sleep 1
+      printf 'c:3:z:C\\n' >> "$MERGE_QUEUE_DIR/cr-wait.txt"
+      rmdir "$MERGE_QUEUE_DIR/merge-queue.lock"
+      wait`;
+    const out = spawnSync("bash", ["-c", script, sweep], { env: { ...process.env, MERGE_QUEUE_DIR: dir, CR_SWEEP_SOURCED: "1", HOME: dir }, encoding: "utf8" });
+    assert.equal(out.status, 0, out.stderr);
+    assert.equal(readFileSync(wait, "utf8"), "b:2:y:B\nc:3:z:C\n");
+    assert.ok(!existsSync(join(dir, "merge-queue.lock")), "the lock is released");
+  });
+});
+
+describe("cr-sweep.sh's unwait removes one copy (item 299e)", () => {
+  it("removes only the first matching line, so a copy the queue moved back in meanwhile is kept", () => {
+    const dir = mkdtempSync(join(scratch, "unwait-dup-"));
+    const wait = join(dir, "cr-wait.txt");
+    writeFileSync(wait, "a:1:x:A\nb:2:y:B\na:1:x:A\n");
+    const sweep = join(dirname(fileURLToPath(import.meta.url)), "cr-sweep.sh");
+    const out = spawnSync("bash", ["-c", '. "$0"; unwait "a:1:x:A"', sweep], { env: { ...process.env, MERGE_QUEUE_DIR: dir, CR_SWEEP_SOURCED: "1", HOME: dir }, encoding: "utf8" });
+    assert.equal(out.status, 0, out.stderr);
+    assert.equal(readFileSync(wait, "utf8"), "b:2:y:B\na:1:x:A\n");
+  });
+});
+
+describe("q-add.sh's queue directory (item 299e)", () => {
+  it("adds to the queue under MERGE_QUEUE_DIR and leaves the default queue alone", () => {
+    const dir = mkdtempSync(join(scratch, "qadd-"));
+    const qadd = join(dirname(fileURLToPath(import.meta.url)), "q-add.sh");
+    const out = spawnSync("bash", [qadd, "w:1:x:T"], { env: { ...process.env, MERGE_QUEUE_DIR: dir }, encoding: "utf8" });
+    assert.equal(out.status, 0, out.stderr);
+    assert.equal(readFileSync(join(dir, "merge-queue.txt"), "utf8"), "w:1:x:T\n");
+    assert.ok(!existsSync(join(dir, "merge-queue.lock")), "the lock is released");
+  });
+
+  it("is passed the sweep's directory at the call site, so it works when the variable is not exported", () => {
+    const sweep = readFileSync(join(dirname(fileURLToPath(import.meta.url)), "cr-sweep.sh"), "utf8");
+    assert.match(sweep, /MERGE_QUEUE_DIR="\$qd" bash "\$here\/q-add\.sh"/);
+  });
+});
