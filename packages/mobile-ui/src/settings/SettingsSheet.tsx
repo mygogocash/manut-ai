@@ -1,0 +1,284 @@
+// Settings (item 340, Screen 5 of the mobile redesign; the reference is the owner's `6e1ad332`): an iOS page sheet over the
+// shell, `.pf-modal-sheet`, the only sheet that slides, and it slides by `var(--tr-slide)` alone (settings.css, rule 4 of
+// test/shellCss.test.ts). Swiping down on its top, or the close button, or Escape, closes it. Closing only closes: nothing
+// is sent, and nothing a person was asked is answered by it (an ask has its own sheet, `.pf-sheet`, which never moves).
+//
+// Rows are inset-grouped, and each is drawn only where it works now. Everything is read from what the host and the shared
+// list of Macs already hold, so opening Settings asks for nothing. The one control that reaches beyond this phone is the
+// notifications switch, which is the Your Mac page's own (`Notify`), through the same remote. Nothing here can reach a Mac
+// action that stays on the machine: no remote settings, sign-in, mode, dial, vault, pair or unpair. The controls that
+// change what the team does (routines, Customize, budget changes, data export and deletion) are item 344's, and are
+// not here, not even disabled.
+import type { Machines } from "@manut/machine-client";
+import { formatMoney } from "@manut/format";
+import { Button, Segmented, Switch } from "@manut/ui-kit";
+import { useEffect, useId, useLayoutEffect, useRef, useState, type ReactNode } from "react";
+import { keepTab } from "../frame/AskSheet";
+import { useSwipe } from "../frame/hooks";
+import { ChevronIcon, CloseIcon, InfoIcon } from "../frame/icons";
+import type { MacStrings } from "../strings/mac";
+import { fill } from "../strings/frame";
+import { THEMES, TEXT_SIZES, isDark, type HostSettings, type TextSize, type Theme } from "./model";
+import type { SettingsWords } from "./words";
+import "./settings.css";
+
+export interface SettingsSheetProps {
+  words: SettingsWords;
+  /** The Mac pages' words, for the notifications switch's notes and a Mac with no name yet. */
+  m: MacStrings;
+  host: HostSettings;
+  /** The shared list of Macs, or none where the host has no Mac. */
+  machines: Machines | null;
+  /** In Practice mode, the way out of it, where there is one. Practice mode shows Exit Practice in place of Sign out. */
+  practice?: { exit?: (() => void) | undefined } | null;
+  close: () => void;
+}
+
+/** A row of the group. A row that opens something is a button; the rest are plain. */
+function Row({ label, value, onClick, testId, children }: { label: ReactNode; value?: ReactNode; onClick?: () => void; testId?: string; children?: ReactNode }) {
+  const inside = (
+    <>
+      <span className="pm-label">{label}</span>
+      {value !== undefined && <span className="pm-value">{value}</span>}
+      {children}
+      {onClick && (
+        <span className="pm-chev" aria-hidden="true">
+          <ChevronIcon />
+        </span>
+      )}
+    </>
+  );
+  return (
+    <li className="pm-li">
+      {onClick ? (
+        <button type="button" className="pm-row pm-press" onClick={onClick} data-testid={testId}>
+          {inside}
+        </button>
+      ) : (
+        <div className="pm-row" data-testid={testId}>
+          {inside}
+        </div>
+      )}
+    </li>
+  );
+}
+
+function Group({ title, id, children, note }: { title?: string | undefined; id: string; children: ReactNode; note?: ReactNode }) {
+  return (
+    <section className="pm-section" aria-labelledby={title ? id : undefined}>
+      {title && (
+        <h3 className="pm-heading" id={id}>
+          {title}
+        </h3>
+      )}
+      <ul className="pm-group">{children}</ul>
+      {note && <p className="pm-note">{note}</p>}
+    </section>
+  );
+}
+
+export function SettingsSheet({ words: w, m, host, machines, practice, close }: SettingsSheetProps) {
+  const id = useId();
+  const sheet = useRef<HTMLDivElement>(null);
+  const scroller = useRef<HTMLDivElement>(null);
+  const [open, setOpen] = useState(false);
+  const [about, setAbout] = useState(false);
+
+  // The sheet comes up on the one panel move (`--tr-slide`): drawn below the screen first, then let up on the next frame. With
+  // reduced motion it is simply there. The focus goes to its close button, and returns to where it was when it closes, so a
+  // screen reader says where it is and a keyboard is not lost.
+  useLayoutEffect(() => {
+    const was = document.activeElement instanceof HTMLElement ? document.activeElement : null;
+    sheet.current?.querySelector<HTMLElement>("[data-testid=settings-close]")?.focus({ preventScroll: true });
+    const frame = requestAnimationFrame(() => setOpen(true));
+    return () => {
+      cancelAnimationFrame(frame);
+      if (was?.isConnected) was.focus({ preventScroll: true });
+    };
+  }, []);
+  useEffect(() => {
+    const key = (e: KeyboardEvent) => {
+      if (e.key === "Escape") close();
+    };
+    document.addEventListener("keydown", key);
+    return () => document.removeEventListener("keydown", key);
+  }, [close]);
+
+  // Down from the top closes it, as a page sheet does. A drag inside the list is the list's own scroll.
+  const swipe = useSwipe(
+    (way) => {
+      if (way === "down") close();
+    },
+    () => (scroller.current?.scrollTop ?? 0) <= 0,
+  );
+
+  const prefs = host.prefs;
+  const dark = prefs ? isDark(prefs.theme) : false;
+  const entries = machines?.entries ?? [];
+  const macs = entries.flatMap((e) => (e.remote.view.phase === "paired" ? [{ id: e.id, name: e.remote.view.machine?.status.name ?? m.machine, live: e.remote.view.link === "live" }] : []));
+  const notify = machines?.notify;
+  const offerNotify = notify !== undefined && machines !== null && notify.offered === "yes";
+  const themeName: Record<Theme, string> = { light: w["phone.set.themeLight"], dark: w["phone.set.themeDark"], system: w["phone.set.themeSystem"] };
+  const sizeName: Record<TextSize, string> = {
+    small: w["phone.set.textSmall"],
+    medium: w["phone.set.textNormal"],
+    large: w["phone.set.textLarge"],
+  };
+  const person = host.person;
+  const budget = host.budget;
+  const out = practice ? (practice.exit ? { label: w["phone.set.exitPractice"], run: practice.exit, busy: false } : null) : host.signOut ? { label: host.signOut.busy ? w["phone.set.signingOut"] : w["phone.set.signOut"], run: host.signOut.run, busy: host.signOut.busy === true } : null;
+
+  return (
+    <>
+      <div className="pf-modal-scrim" data-open={open || undefined} onClick={close} aria-hidden="true" data-testid="settings-scrim" />
+      <div
+        ref={sheet}
+        className="pf-modal-sheet"
+        role="dialog"
+        aria-modal="true"
+        aria-labelledby={`${id}-title`}
+        data-open={open || undefined}
+        data-testid="settings-sheet"
+        onKeyDown={(e) => keepTab(e, sheet.current)}
+        {...swipe}
+      >
+        <header className="pm-head">
+          <Button kind="icon" label={w["phone.set.close"]} className="ps-round" onClick={close} testId="settings-close">
+            <CloseIcon />
+          </Button>
+          <h2 className="pm-title" id={`${id}-title`}>
+            {w["phone.set.title"]}
+          </h2>
+          <Button kind="icon" label={w["phone.set.about"]} className="ps-round" aria-expanded={about} aria-controls={`${id}-about`} onClick={() => setAbout((v) => !v)} testId="settings-about">
+            <InfoIcon />
+          </Button>
+        </header>
+        <div ref={scroller} className="pm-scroll">
+          {about && (
+            <p className="pm-about" id={`${id}-about`} role="status" data-testid="settings-version">
+              {fill(w["phone.set.version"], { version: host.version })}
+            </p>
+          )}
+
+          {(person?.name !== undefined || person?.workspace !== undefined || host.switchWorkspace) && (
+            <Group id={`${id}-you`}>
+              {person?.name !== undefined && <Row label={w["phone.set.you"]} value={person.name} testId="settings-person" />}
+              {person?.workspace !== undefined && <Row label={w["phone.set.workspace"]} value={person.workspace} testId="settings-workspace" />}
+              {host.switchWorkspace && <Row label={w["phone.set.switchWorkspace"]} onClick={host.switchWorkspace} testId="settings-switch" />}
+            </Group>
+          )}
+
+          {(prefs || host.language !== undefined) && (
+            <Group title={w["phone.set.general"]} id={`${id}-general`}>
+              {prefs && (
+                <>
+                  <li className="pm-li pm-stack">
+                    <span className="pm-label">{w["phone.set.theme"]}</span>
+                    <Segmented
+                      label={w["phone.set.theme"]}
+                      value={prefs.theme}
+                      options={THEMES.map((t) => ({ value: t, label: themeName[t] }))}
+                      onChange={(t) => prefs.set({ theme: t as Theme })}
+                      testId="settings-theme"
+                    />
+                  </li>
+                  {dark && (
+                    <li className="pm-li">
+                      <div className="pm-row">
+                        <span className="pm-label" id={`${id}-oled`}>
+                          {w["phone.set.oled"]}
+                        </span>
+                        <Switch on={prefs.oledDark} label={w["phone.set.oled"]} hideLabel onChange={(on) => prefs.set({ oledDark: on })} testId="settings-oled" />
+                      </div>
+                    </li>
+                  )}
+                  <li className="pm-li pm-stack">
+                    <span className="pm-label">{w["phone.set.textSize"]}</span>
+                    <Segmented
+                      label={w["phone.set.textSize"]}
+                      value={prefs.textSize}
+                      options={TEXT_SIZES.map((t) => ({ value: t, label: sizeName[t] }))}
+                      onChange={(t) => prefs.set({ textSize: t as TextSize })}
+                      testId="settings-text-size"
+                    />
+                  </li>
+                </>
+              )}
+              {host.language !== undefined && <Row label={w["phone.set.language"]} value={host.language} testId="settings-language" />}
+            </Group>
+          )}
+
+          {budget && (
+            <Group title={w["phone.set.budget"]} id={`${id}-budget`}>
+              <Row label={w["phone.set.budgetUsed"]} value={formatMoney(budget.spentSatang)} testId="settings-budget-used" />
+              <Row label={w["phone.set.budgetLimit"]} value={formatMoney(budget.capSatang)} testId="settings-budget-limit" />
+            </Group>
+          )}
+
+          {offerNotify && machines && notify && (
+            <Group title={w["phone.set.notifications"]} id={`${id}-notify`} note={notify.note ? m.notifyNotes[notify.note] : undefined}>
+              <li className="pm-li">
+                <div className="pm-row">
+                  <span className="pm-label">{w["phone.set.notifications"]}</span>
+                  <span className="pm-value" aria-hidden="true">
+                    {notify.on ? w["phone.set.on"] : w["phone.set.off"]}
+                  </span>
+                  {/* Straight from the tap, so the system opens its permission prompt (Notify.tsx). */}
+                  <Switch
+                    on={notify.on}
+                    busy={notify.busy}
+                    label={w["phone.set.notifications"]}
+                    hideLabel
+                    onChange={(on) => void (on ? machines.notifyOn() : machines.notifyOff())}
+                    testId="settings-notify"
+                  />
+                </div>
+              </li>
+            </Group>
+          )}
+
+          {(host.faceId || machines) && (
+            <Group title={w["phone.set.security"]} id={`${id}-security`}>
+              {machines &&
+                (macs.length === 0 ? (
+                  <Row label={w["phone.set.pairedMacs"]} value={w["phone.set.noMacs"]} testId="settings-macs" />
+                ) : (
+                  macs.map((mac, i) => <Row key={mac.id} label={i === 0 ? w["phone.set.pairedMacs"] : ""} value={mac.name} testId="settings-mac" />)
+                ))}
+              {host.faceId && (
+                <li className="pm-li pm-stack" data-testid="settings-faceid">
+                  <span className="pm-label">{w["phone.set.faceId"]}</span>
+                  <span className="pm-hint">{w["phone.set.faceIdBody"]}</span>
+                </li>
+              )}
+            </Group>
+          )}
+
+          {machines && macs.length > 0 && (
+            <Group title={w["phone.set.code"]} id={`${id}-code`}>
+              {macs.map((mac) => (
+                <Row key={mac.id} label={mac.name} value={mac.live ? w["phone.set.codeLive"] : w["phone.set.codeAway"]} testId="settings-code" />
+              ))}
+            </Group>
+          )}
+
+          <Group title={w["phone.set.storage"]} id={`${id}-storage`}>
+            <li className="pm-li pm-stack" data-testid="settings-storage">
+              <span className="pm-hint">{w["phone.set.storageBody"]}</span>
+            </li>
+          </Group>
+
+          {out && (
+            <Group id={`${id}-out`} note={!practice && host.signOut?.error ? host.signOut.error : undefined}>
+              <li className="pm-li">
+                <button type="button" className="pm-row pm-press pm-danger" disabled={out.busy} aria-busy={out.busy || undefined} onClick={out.run} data-testid="settings-out">
+                  <span className="pm-label">{out.label}</span>
+                </button>
+              </li>
+            </Group>
+          )}
+        </div>
+      </div>
+    </>
+  );
+}

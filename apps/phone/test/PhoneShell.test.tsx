@@ -197,15 +197,15 @@ describe("More and its pins (item 339)", () => {
     fireEvent.click(screen.getByTestId(`more-pin-${id}`));
   };
 
-  it("holds a tile each for Needs you, with its count, and Your Mac, the hint, and no gear or Search until item 340", async () => {
+  it("holds a tile each for Needs you, with its count, and Your Mac, the hint, with the gear and Search that item 340 built", async () => {
     show();
     await toMore();
     const grid = screen.getByTestId("more-grid");
     expect([...grid.querySelectorAll(".mh-title")].map((t) => t.textContent)).toEqual([f["phone.needsYou"], f["phone.yourMac"]]);
     expect(within(screen.getByTestId("more-tile-needs")).getByText("1")).toBeTruthy();
     expect(screen.getByTestId("more-hint").textContent).toBe("Tap and hold an item to pin it to the tab bar");
-    expect(screen.queryByTestId("more-settings")).toBeNull();
-    expect(screen.queryByTestId("more-search")).toBeNull();
+    expect(screen.getByTestId("more-settings")).toBeTruthy();
+    expect(screen.getByTestId("more-search")).toBeTruthy();
     expect(grid.textContent).not.toMatch(/shop/i);
   });
 

@@ -172,3 +172,12 @@ test("a chat with saved sent files is filled from the journal after its files ar
   await vi.waitFor(() => expect(t.texts("s1")).toContain("question 1"));
   expect(t.texts("s1")).toHaveLength(61);
 });
+
+test("a chat that could not be taken up also shows the answer the journal kept after the snapshot was saved", async () => {
+  const running = row({ running: true, agentSession: "11111111-2222-4333-8444-555555555555" });
+  const t = await rig([running], { held: [], read: async (s) => ({ entries: journal(s, 31), more: false }) });
+  await vi.waitFor(() => expect(t.texts("s1")).toHaveLength(62));
+  const want = Array.from({ length: 31 }, (_, k) => [`question ${k + 1}`, `answer ${k + 1}`]).flat();
+  expect(t.texts("s1")).toEqual(want);
+  expect(new Set(t.ids("s1")).size).toBe(62);
+});

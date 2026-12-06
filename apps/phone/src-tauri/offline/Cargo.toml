@@ -1,0 +1,18 @@
+[package]
+name = "tauri-plugin-manut-offline"
+version = "0.1.0"
+description = "The iPhone app's sealed offline copy (item 345): what the page read from the workspace, sealed with AES-256-GCM under a Keychain key bound to the person and workspace, at most 11 MiB, off until the person turns it on."
+edition = "2021"
+publish = false
+# Tauri's plugin build links the Swift package under this name.
+links = "tauri-plugin-manut-offline"
+
+[lib]
+name = "tauri_plugin_manut_offline"
+path = "src/lib.rs"
+
+[dependencies]
+tauri = "2"
+
+[build-dependencies]
+tauri-plugin = { version = "2", features = ["build"] }
