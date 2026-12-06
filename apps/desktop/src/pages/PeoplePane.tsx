@@ -842,6 +842,9 @@ export function usePeople(shop: string | null, row: ShopRow | null, shopName: st
   const saveHours = async (hours: { from: string; to: string } | null) => {
     if (!shop || mine.kind !== "ready" || mineForm.busy) return;
     const visit = visits.current;
+    // A recovery read begun after an earlier failed save can still be on its way: it was asked before these hours were written, so
+    // its answer would put the older hours over the ones this save confirms. Taking a turn makes it count as out of date.
+    mineReads.current += 1;
     setMineForm((f) => ({ ...f, busy: true, error: null, notice: null }));
     try {
       const done = await ask("people.setHours", { shop, hours });

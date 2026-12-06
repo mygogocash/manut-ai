@@ -142,6 +142,20 @@ export function SecurityView({ p }: { p: SecurityProps }) {
   );
 }
 
+/** The list without one device. */
+export function withoutDevice(data: ShopSecurity, helper: string, device: string): ShopSecurity {
+  return { ...data, helpers: data.helpers.map((h) => (h.id === helper ? { ...h, devices: h.devices.filter((d) => d.id !== device) } : h)) };
+}
+
+/** What the page shows when a sign-out's answer arrives. The answer was worked out against the list as it was when the owner
+ *  asked, but another read may have put a newer list up since, so a sign-out that worked takes its one device off the list now
+ *  shown, and one that did not leaves that list alone. Putting the older list back would bring a signed-out device back. */
+export function afterSignOut(current: Load<ShopSecurity>, signedOut: boolean, ask: { helper: string; device: string }): Load<ShopSecurity> {
+  // A page that is reading again has no list to take it from, and that read will bring the list as the runtime now has it.
+  if (!signedOut || current.kind !== "ready") return current;
+  return { kind: "ready", value: withoutDevice(current.value, ask.helper, ask.device) };
+}
+
 /** Asks the runtime to sign one device out, on the shop the list was read for, and says what the list is now. A device or helper the
  *  runtime says is gone means the list is out of date, so it is read again. */
 export async function signOutStep(
@@ -154,8 +168,7 @@ export async function signOutStep(
   const device = deviceName(helper?.devices.find((d) => d.id === ask.device)?.kind ?? null);
   try {
     await call(data.shop, ask.helper, ask.device);
-    const helpers = data.helpers.map((h) => (h.id === ask.helper ? { ...h, devices: h.devices.filter((d) => d.id !== ask.device) } : h));
-    return { data: { ...data, helpers }, ui: { ...SECURITY_START, notice: t("people.sec.done", { name, device }) }, reread: false };
+    return { data: withoutDevice(data, ask.helper, ask.device), ui: { ...SECURITY_START, notice: t("people.sec.done", { name, device }) }, reread: false };
   } catch (e) {
     const failed = unavailable(e);
     const code = failed.kind === "unavailable" ? failed.code : "internal";
@@ -165,7 +178,7 @@ export async function signOutStep(
 }
 
 /** The page's state and handlers, read when it is shown and again when the switcher shows another shop. */
-function useSecurity(shop: string | null): SecurityProps {
+export function useSecurity(shop: string | null): SecurityProps {
   const client = useRef<RuntimeAdapter | null>(null);
   const viewing = useRef<string | null>(shop);
   viewing.current = shop;
@@ -225,11 +238,21 @@ function useSecurity(shop: string | null): SecurityProps {
       setUi({ ...ui, busy: true });
       void signOutStep((at, helper, device) => ask("people.signOutDevice", { shop: at, helper, device }), data, open).then((step) => {
         if (viewing.current !== shop || visits.current !== visit) return;
-        if (step.data !== data) signedOut.current += 1;
-        setState({ kind: "ready", value: step.data });
+        const worked = step.data !== data;
+        if (worked) signedOut.current += 1;
+        setState((now) => afterSignOut(now, worked, open));
         setUi(step.ui);
         const began = signedOut.current;
-        if (step.reread) void read().then((r) => viewing.current === shop && visits.current === visit && signedOut.current === began && r.kind === "ready" && setState(r));
+        if (step.reread) {
+          void read().then((r) => {
+            if (viewing.current !== shop || visits.current !== visit || signedOut.current !== began) return;
+            if (r.kind === "ready") return setState(r);
+            // The list could not be read again, so it may still be out of date: say so with a retry, and drop the sentence that
+            // claims it was refreshed.
+            setState(r);
+            setUi(SECURITY_START);
+          });
+        }
       });
     },
     onRetry: () => {

@@ -1,0 +1,92 @@
+// @vitest-environment jsdom
+// The Security page's hook with reads and sign-outs that finish in an order a person can cause (item 237k, CodeRabbit on #425): a
+// sign-out's answer is applied to the list now shown and never puts an older list back, and a recovery read that fails says so with a
+// retry instead of keeping a refresh message that is not true.
+import { act } from "react";
+import { createRoot, type Root } from "react-dom/client";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { setLang } from "../i18n";
+import type { ShopSecurity } from "../runtime/people";
+import { SECURITY_START, afterSignOut, useSecurity, type SecurityProps } from "./SecurityPane";
+
+(globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
+
+type Pending = { op: string; params: Record<string, unknown>; resolve: (v: unknown) => void; reject: (e: unknown) => void };
+const fixture = vi.hoisted(() => ({ pending: [] as unknown[] }));
+vi.mock("../runtime", async (original) => ({
+  ...(await original<typeof import("../runtime")>()),
+  createRuntime: () => ({
+    status: "open",
+    connect: async () => undefined,
+    close: () => undefined,
+    request: (op: string, params: Record<string, unknown>) => new Promise((resolve, reject) => fixture.pending.push({ op, params, resolve, reject })),
+  }),
+}));
+
+const SHOP = "pilot:baan-mali";
+const dev = (id: string) => ({ id, kind: "app" as const, signedInAt: 1, lastSeenAt: 2 });
+const list = (...ids: string[]): ShopSecurity => ({ shop: SHOP, helpers: [{ id: "helper-mint", name: "Mint", devices: ids.map(dev) }] });
+const ids = (p: SecurityProps) => (p.state.kind === "ready" ? p.state.value.helpers[0]!.devices.map((d) => d.id) : p.state.kind);
+
+describe("afterSignOut", () => {
+  it("takes the one device off the list now shown, and leaves that list alone when the sign-out failed or nothing is shown", () => {
+    const now = { kind: "ready", value: list("b") } as const;
+    expect(afterSignOut({ kind: "ready", value: list("a", "b") }, true, { helper: "helper-mint", device: "b" })).toEqual({ kind: "ready", value: list("a") });
+    expect(afterSignOut(now, false, { helper: "helper-mint", device: "a" })).toBe(now);
+    expect(afterSignOut({ kind: "loading" }, true, { helper: "helper-mint", device: "a" })).toEqual({ kind: "loading" });
+  });
+});
+
+describe("the Security page, with answers in a different order", () => {
+  let host: HTMLDivElement;
+  let root: Root;
+  let page: SecurityProps;
+  const Probe = () => {
+    page = useSecurity(SHOP);
+    return null;
+  };
+  const take = (op: string): Pending => {
+    const i = (fixture.pending as Pending[]).findIndex((p) => p.op === op);
+    return (fixture.pending as Pending[]).splice(i, 1)[0]!;
+  };
+  const gone = Object.assign(new Error("gone"), { code: "unknown_device", message: "gone" });
+
+  beforeEach(async () => {
+    setLang("en");
+    fixture.pending.length = 0;
+    host = document.createElement("div");
+    document.body.append(host);
+    root = createRoot(host);
+    await act(async () => root.render(<Probe />));
+    await act(async () => take("people.security").resolve(list("a", "b")));
+  });
+  afterEach(() => {
+    act(() => root.unmount());
+    host.remove();
+  });
+
+  const signOut = async (device: string) => {
+    await act(async () => page.onAsk("helper-mint", device));
+    await act(async () => page.onSignOut());
+  };
+
+  it("does not bring a signed-out device back when an older sign-out answers after a newer read", async () => {
+    await signOut("a");
+    await act(async () => take("people.signOutDevice").reject(gone));
+    // the recovery read is on its way; sign B out meanwhile
+    await signOut("b");
+    await act(async () => take("people.security").resolve(list("b")));
+    expect(ids(page)).toEqual(["b"]);
+    await act(async () => take("people.signOutDevice").resolve({ helper: "helper-mint", device: "b" }));
+    expect(ids(page)).toEqual([]);
+  });
+
+  it("shows a failed recovery read with a retry, and drops the claim that the list was refreshed", async () => {
+    await signOut("a");
+    await act(async () => take("people.signOutDevice").reject(gone));
+    expect(page.ui.error).toContain("The list was refreshed.");
+    await act(async () => take("people.security").reject(Object.assign(new Error("offline"), { code: "offline", message: "offline" })));
+    expect(page.state.kind).toBe("unavailable");
+    expect(page.ui).toEqual(SECURITY_START);
+  });
+});
