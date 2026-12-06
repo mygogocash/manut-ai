@@ -66,6 +66,9 @@ import { actorOr, auditPutSync, type AuditActor } from "./audit-log";
 import { readJsonBody } from "./body";
 import { isValidTenant } from "./companies";
 import { keyPages, sortableId } from "./pilot-store";
+// The two stores call each other's functions only when a request runs, never as they load, so the cycle is safe: a chat link
+// copies a conversation (`threadSnapshot`), and deleting a conversation ends its links (`endThreadLinks`).
+import { endThreadLinks } from "./chat-link-store";
 import { foldQuery, MAX_QUERY_CHARS, snippetOf } from "./search-match";
 
 /// The most threads a shop keeps, and messages a thread keeps, the owner's and Buddy's both counted. Companion segments are
@@ -543,6 +546,9 @@ function remove(kv: SyncKvStorage, tenant: string, id: string, owner: string, ap
   const title = threads.find(one => one.id === id)!.title;
   if (permission.detail.title !== title) return { status: 409, body: { error: "thread_changed" } };
   kv.put(chatRemoval.key(tenant, approval), chatRemoval.consumed(permission.stored, now));
+  // Deleting a conversation switches its chat links off in the same transaction, so no copy of it opens afterwards
+  // (chat-link-store.ts).
+  endThreadLinks(kv, tenant, id, now);
   const doomed = [...kv.list({ prefix: keys.thread(tenant, id) })].map(([key]) => key);
   for (const key of doomed) kv.delete(key);
   const rest = threads.filter((one) => one.id !== id);
@@ -573,6 +579,17 @@ function readThread(kv: SyncKvStorage, tenant: string, url: URL): Response {
   const more = page.length > limit;
   const shown = page.slice(0, limit).reverse();
   return json({ thread: threadView(thread), messages: shown.map(messageView), next: more ? shown[0]!.id : null });
+}
+
+/// One conversation's title, how many messages it holds, and its newest `limit` messages, oldest first, for a chat link's
+/// copy (chat-link-store.ts), or null when the shop has no such conversation. A file is named, never given: a copy never
+/// holds a file's words. Read inside the caller's transaction, so the copy is the conversation at one moment.
+export function threadSnapshot(kv: SyncKvStorage, tenant: string, id: string, limit: number):
+  { title: string; count: number; messages: { from: "owner" | "buddy"; text: string; at: number; file?: string }[] } | null {
+  const thread = readThreads(kv, tenant).find((one) => one.id === id);
+  if (!thread) return null;
+  return { title: thread.title, count: thread.count, messages: lastMessages(kv, tenant, id, limit).map((message) => ({
+    from: message.from, text: message.text, at: message.at, ...(message.file ? { file: message.file.name } : {}) })) };
 }
 
 /// Every thread, newest first, each with every message, oldest first: what the tenant export carries as `chat`. A message's

@@ -88,7 +88,7 @@ test("Manut opens the lead's own chat and is lit for it; My team is lit for anot
   await expect(page.getByTestId("menu-team")).not.toHaveAttribute("aria-current", /.+/);
 });
 
-test("a chat row's menu: Rename, Pin and Share…, then Delete… after a divider; Rename and Share… say they are not here yet", async ({ page }) => {
+test("a chat row's menu: Rename, Pin and Share…, then Delete… after a divider; Rename is not here yet, and Share… says where to turn sharing on", async ({ page }) => {
   await begin(page);
   const r = row(page, "Late parcels");
   await r.hover();
@@ -100,10 +100,11 @@ test("a chat row's menu: Rename, Pin and Share…, then Delete… after a divide
   expect(ids.slice(0, 3)).toEqual(["row-rename", "row-pin", "row-share"]);
   expect(ids.slice(-2)).toEqual(["|", "row-remove"]);
   await expect(menu.getByTestId("row-remove")).toHaveText("Delete…");
-  for (const id of ["row-rename", "row-share"]) {
-    await expect(menu.getByTestId(id)).toHaveAttribute("aria-disabled", "true");
-    await expect(menu.getByTestId(id)).toHaveAttribute("title", "Not available yet");
-  }
+  await expect(menu.getByTestId("row-rename")).toHaveAttribute("aria-disabled", "true");
+  await expect(menu.getByTestId("row-rename")).toHaveAttribute("title", "Not available yet");
+  // sharing chats by link is off until the person turns it on (gap-share-chat), so Share… offers nothing and says where
+  await expect(menu.getByTestId("row-share")).toHaveAttribute("aria-disabled", "true");
+  await expect(menu.getByTestId("row-share")).toHaveAttribute("title", "Turn on sharing chats in Settings › Artifacts");
   // Delete… asks through the one removal question, naming the chat
   await menu.getByTestId("row-remove").click();
   const ask = page.getByTestId("remove-conversation");
