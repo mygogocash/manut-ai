@@ -50,7 +50,7 @@ const fn generic(
     AcpEntry {
         agent: Agent { id, program: id, label, mode: Mode::Chat },
         args,
-        acp: AcpAgent { id, label, login, skill_tool: None, rules: None, asks_in, settings, ask_switches: &[] },
+        acp: AcpAgent { id, label, login, skill_tool: None, rules: None, asks_in, settings, ask_switches: &[], holds_opening: false },
         install,
         mark,
         continues,
