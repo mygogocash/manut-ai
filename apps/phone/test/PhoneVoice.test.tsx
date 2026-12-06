@@ -128,3 +128,15 @@ describe("with the phone's voice", () => {
     expect(screen.getByTestId("phone-home-needs")).not.toBeNull();
   });
 });
+
+describe("the question before audio leaves the phone", () => {
+  it("names Apple's servers, not the browser's speech service, for a language the phone cannot recognize itself (CodeRabbit, #531)", async () => {
+    held.engines = standIn({ onDevice: false }).engines;
+    show();
+    await home();
+    fireEvent.click(screen.getByTestId("home-mic"));
+    const card = await screen.findByTestId("voice-consent");
+    expect(card.textContent).toContain("Apple's servers");
+    expect(card.textContent).not.toContain("this browser");
+  });
+});

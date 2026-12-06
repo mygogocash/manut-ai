@@ -42,9 +42,8 @@ async function world() {
   return { api, needs, send, decide };
 }
 
-function draw(view: ShellView, o: { api: ReturnType<typeof stubApi>; needs: NeedsRead; live?: boolean }, onAnswer = vi.fn()) {
-  const pretend = practiceBackend();
-  return render(
+function tree(view: ShellView, o: { api: ReturnType<typeof stubApi>; needs: NeedsRead | null; live?: boolean; shops?: typeof PRACTICE_SHOPS }, onAnswer = vi.fn(), pretend = practiceBackend()) {
+  return (
     <OwnerShell
       s={s}
       view={view}
@@ -54,9 +53,13 @@ function draw(view: ShellView, o: { api: ReturnType<typeof stubApi>; needs: Need
       body={<p>the view</p>}
       home={{ name: "Noi", waiting: 0, oldest: null, read: true }}
       mac={{ backend: pretend, practice: pretend }}
-      thread={{ api: o.api, shops: PRACTICE_SHOPS, needs: o.needs, answered: new Map(), busy: null, live: o.live ?? true, onAnswer, onPassedOn: vi.fn(), now: NOW }}
-    />,
+      thread={{ api: o.api, shops: o.shops ?? PRACTICE_SHOPS, needs: o.needs, answered: new Map(), busy: null, live: o.live ?? true, onAnswer, onPassedOn: vi.fn(), now: NOW }}
+    />
   );
+}
+
+function draw(view: ShellView, o: Parameters<typeof tree>[1], onAnswer = vi.fn()) {
+  return render(tree(view, o, onAnswer));
 }
 
 beforeEach(() => localStorage.setItem(PREF_KEYS.lang, "en-US"));
@@ -200,5 +203,43 @@ describe("Call", () => {
     for (const word of ["yes", "allow", "approve"]) act(() => engine.hear(word, true));
     expect(w.send).not.toHaveBeenCalled();
     expect(w.decide).not.toHaveBeenCalled();
+  });
+});
+
+describe("Call and the workspace it was asked for (CodeRabbit, #531)", () => {
+  it("is not inherited by another workspace's conversation when the companion changes during a call", async () => {
+    const engine = standIn();
+    held.engines = engine.engines;
+    const w = quiet(await world());
+    const pretend = practiceBackend();
+    const view = render(tree("chat", w, vi.fn(), pretend));
+    await flush();
+    fireEvent.click(screen.getByTestId("chat-call"));
+    await flush();
+    expect(engine.log.listens).toHaveLength(1);
+    // a session refresh makes another owned workspace the companion: the first one is no longer open
+    const other = { ...PRACTICE_SHOPS[0]!, id: "shop_other", name: "Other" };
+    const shops = [{ ...PRACTICE_SHOPS[0]!, ready: false }, other, PRACTICE_SHOPS[1]!];
+    view.rerender(tree("chat", { ...w, shops }, vi.fn(), pretend));
+    await flush();
+    expect(screen.getByTestId("chat-call").getAttribute("aria-pressed")).toBe("false");
+    expect(engine.log.listens).toHaveLength(1);
+    expect(engine.listening()).toBe(false);
+  });
+
+  it("does not start before the first read of the approvals has answered, since an ask may already wait", async () => {
+    const engine = standIn();
+    held.engines = engine.engines;
+    const w = quiet(await world());
+    const pretend = practiceBackend();
+    const view = render(tree("chat", { ...w, needs: null }, vi.fn(), pretend));
+    await flush();
+    fireEvent.click(screen.getByTestId("chat-call"));
+    await flush();
+    expect(engine.log.listens).toEqual([]);
+    // the read answers with nothing waiting: the Call that was asked for then starts
+    view.rerender(tree("chat", w, vi.fn(), pretend));
+    await flush();
+    expect(engine.log.listens).toHaveLength(1);
   });
 });

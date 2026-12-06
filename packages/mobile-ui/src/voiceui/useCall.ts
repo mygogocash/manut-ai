@@ -18,11 +18,22 @@ export function useCall(call: Call | undefined, chat: VoiceChat, ready: boolean)
   const modeRef = useRef(mode);
   modeRef.current = mode;
   const asked = useRef(false);
+  // Each start holds a number. Stop, readiness lost, a new start and leaving the screen move it on, so a start that was still
+  // waiting (on the status read or the question) and then comes back cancelled does not turn off a newer Call, whose flag it
+  // shares. Only the current start's own refusal clears the flag.
+  const run = useRef(0);
+  useEffect(
+    () => () => {
+      run.current += 1;
+    },
+    [],
+  );
   // The flag asks for voice mode; it starts once the conversation is ready, and stops with the flag. Stopping also cancels a
   // start still waiting on the question before audio leaves, whether or not voice mode is on yet, so a "yes" given after Call
   // went off starts nothing.
   useEffect(() => {
     if (!on) {
+      run.current += 1;
       asked.current = false;
       modeRef.current.stop();
       return;
@@ -30,14 +41,22 @@ export function useCall(call: Call | undefined, chat: VoiceChat, ready: boolean)
     // Readiness lost while Call is on (the Mac or the connection went away, the chat can no longer be answered): what is heard
     // must not be sent, so voice mode stops. Before it was first asked for, the wait for the chat to load goes on instead.
     if (!ready) {
-      if (asked.current) modeRef.current.stop();
+      if (asked.current) {
+        run.current += 1;
+        modeRef.current.stop();
+      }
       return;
     }
     if (asked.current) return;
     asked.current = true;
+    const mine = ++run.current;
+    const refused = () => {
+      if (run.current === mine) set.current?.(false);
+    };
+    // A start that failed outright (the status read threw) is settled as a refused one: Call goes back to off.
     void modeRef.current.start().then((started) => {
-      if (!started) set.current?.(false);
-    });
+      if (!started) refused();
+    }, refused);
   }, [on, ready]);
   // Voice mode ended by itself: the button goes back to Call.
   const began = useRef(false);

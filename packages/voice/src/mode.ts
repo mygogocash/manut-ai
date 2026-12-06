@@ -29,11 +29,15 @@ export interface ModeState {
    *  that ended. */
   since: number;
   sawRun: boolean;
+  /** Waiting: a message is still travelling to the one it goes to. The no-answer count does not run while it is, because the
+   *  chat reports a change only when a value changes, so a send that stays pending would otherwise end the wait on a clock
+   *  nothing reset. */
+  sending: boolean;
   /** Why voice mode stopped, or a note while it goes on. */
   note: Refusal | "noAnswer" | null;
 }
 
-export const OFF: ModeState = { phase: "off", heard: "", wordsAt: 0, route: null, since: 0, sawRun: false, note: null };
+export const OFF: ModeState = { phase: "off", heard: "", wordsAt: 0, route: null, since: 0, sawRun: false, sending: false, note: null };
 
 export type ModeEvent =
   | { type: "start"; running: boolean; asking: boolean; sending?: boolean; at: number }
@@ -67,7 +71,7 @@ const listenAgain = (note: ModeState["note"] = null): Step => ({
   state: { ...OFF, phase: "starting", note },
   effects: [{ type: "listen" }],
 });
-const waiting = (s: ModeState, at: number, sawRun: boolean): ModeState => ({ ...s, phase: "waiting", heard: "", route: null, since: at, sawRun });
+const waiting = (s: ModeState, at: number, sawRun: boolean, sending = false): ModeState => ({ ...s, phase: "waiting", heard: "", route: null, since: at, sawRun, sending });
 
 export function step(s: ModeState, e: ModeEvent): Step {
   if (e.type === "stop") return { state: OFF, effects: s.phase === "off" ? [] : [{ type: "drop" }, { type: "hush" }] };
@@ -77,7 +81,7 @@ export function step(s: ModeState, e: ModeEvent): Step {
     // a turn already runs: its answer is read when it lands, then voice mode listens
     if (e.running) return { state: waiting(OFF, e.at, true), effects: [{ type: "mark" }] };
     // a message is still on its way: no turn has been seen yet, so its end alone is never read as an answer that did not come
-    if (e.sending) return { state: waiting(OFF, e.at, false), effects: [{ type: "mark" }] };
+    if (e.sending) return { state: waiting(OFF, e.at, false, true), effects: [{ type: "mark" }] };
     return listenAgain();
   }
   if (e.type === "start") return { state: s, effects: [] };
@@ -92,18 +96,23 @@ export function step(s: ModeState, e: ModeEvent): Step {
     }
     if (s.phase === "paused") {
       if (e.asking) return { state: s, effects: [] };
-      // decided: the agent goes on, and its answer is read when the turn ends
-      return { state: waiting(s, e.at, true), effects: [] };
+      // Decided: the agent goes on, and its answer is read when it comes. No turn is taken as seen unless the chat says one runs,
+      // so a decision that starts nothing ends the wait within WAIT_START_MS instead of leaving it open for good.
+      return { state: waiting(s, e.at, e.running, !!e.sending), effects: [] };
     }
     if (hearing && (e.running || e.sending)) {
-      // a message went from the box by hand (or a queued one): its answer is read, then voice mode listens again
-      return { state: waiting(s, e.at, true), effects: [{ type: "drop" }, { type: "mark" }] };
+      // A message went from the box by hand (or a queued one): its answer is read, then voice mode listens again. A send alone is
+      // not a turn that ran, so only a running turn is counted as seen.
+      return { state: waiting(s, e.at, e.running, !!e.sending), effects: [{ type: "drop" }, { type: "mark" }] };
     }
     if (s.phase === "waiting") {
-      if (e.running) return { state: s.sawRun ? s : { ...s, sawRun: true }, effects: [] };
+      if (e.running) return { state: s.sawRun && !s.sending ? s : { ...s, sawRun: true, sending: false }, effects: [] };
       // The send is still travelling to the Mac. The turn it starts may be published after this send answers, so the wait for
-      // that turn is counted from the send, and a send in flight is never taken for a turn that ran.
-      if (e.sending) return { state: s.sawRun ? s : { ...s, since: e.at }, effects: [] };
+      // that turn is counted from the send, and a send in flight is never taken for a turn that ran. While it is in flight the
+      // tick does not end the wait (`sending`), since a send that stays pending produces no further chat event.
+      if (e.sending) return { state: { ...s, sending: true, since: s.sawRun ? s.since : e.at }, effects: [] };
+      // The send has just settled: the wait for its turn is counted from now, not from when the send began.
+      if (s.sending) s = { ...s, sending: false, since: s.sawRun ? s.since : e.at };
       if (!s.sawRun && e.answer === null) return { state: s, effects: [] };
       const words = e.answer ? speakable(e.answer) : "";
       if (!words) return listenAgain(e.answer === null ? "noAnswer" : null);
@@ -118,7 +127,7 @@ export function step(s: ModeState, e: ModeEvent): Step {
   }
   if (e.type === "tick") {
     if (s.phase === "listening" && s.heard.trim() && e.at - s.wordsAt >= PAUSE_MS) return { state: { ...s, phase: "finishing" }, effects: [{ type: "finish" }] };
-    if (s.phase === "waiting" && !s.sawRun && e.at - s.since >= WAIT_START_MS) return listenAgain("noAnswer");
+    if (s.phase === "waiting" && !s.sawRun && !s.sending && e.at - s.since >= WAIT_START_MS) return listenAgain("noAnswer");
     return { state: s, effects: [] };
   }
   if (e.type === "ended") {
@@ -164,12 +173,17 @@ export function createVoiceMode(d: ModeDeps) {
   let session = 0;
   let speech = 0;
   let mark: Set<string> | null = null;
+  // The newest answer the mark held: what counts as new is what comes after it, never what an earlier page of the chat loads in
+  // before it, which is absent from the mark but is not an answer to what was said.
+  let markEnd: string | null = null;
   let clock: (() => void) | null = null;
   let chatNow = { running: false, asking: false, sending: false };
 
   const answer = (): string | null => {
     if (!mark) return null;
-    const fresh = d.answers().filter((a) => !mark!.has(a.id) && a.text.trim());
+    const all = d.answers();
+    const from = markEnd === null ? -1 : all.findIndex((a) => a.id === markEnd);
+    const fresh = all.filter((a, i) => i > from && !mark!.has(a.id) && a.text.trim());
     return fresh.length ? fresh.map((a) => a.text).join("\n\n") : null;
   };
 
@@ -204,9 +218,12 @@ export function createVoiceMode(d: ModeDeps) {
         hearing?.cancel();
         hearing = null;
         break;
-      case "mark":
-        mark = new Set(d.answers().map((a) => a.id));
+      case "mark": {
+        const seen = d.answers();
+        mark = new Set(seen.map((a) => a.id));
+        markEnd = seen.at(-1)?.id ?? null;
         break;
+      }
       case "send":
         d.send(fx.text);
         break;

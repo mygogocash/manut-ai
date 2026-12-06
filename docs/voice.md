@@ -133,7 +133,10 @@ shows only where the host has an engine and the person may send (`docs/decisions
 - The one question before audio leaves the device is a card over the box, asked before the first listen and kept once
   answered yes.
 - **An ask is never answered by voice.** The screen feeds the chat's `asking` to voice mode and the microphone on every
-  render: an ask that opens stops listening and reading in that commit, says the one sentence, and nothing heard is sent. Voice
+  render: an ask that opens stops listening and reading in that commit, says the one sentence, and nothing heard is sent. That
+  holds once listening has started. A native `listen` still waiting for its answer cannot be cancelled until it returns, so for
+  that short window the phone's microphone may keep capturing though the screen shows it off; whatever it hears is discarded and
+  never sent. Closing that window needs a Swift change that is not in this slice (`docs/decisions/346b-voice-wire.md`). Voice
   cannot start while an ask waits (Call says why, in its line and aloud). Tests: `packages/mobile-ui/test/voiceWire.test.tsx`
   (the microphone, Home's pill, voice mode at each phase, Call on a chat), `apps/phone/test/PhoneVoice.test.tsx`,
   `apps/web/test/OwnerShellVoice.test.tsx` and `apps/web/e2e/voice.spec.ts` (the shell switch on, Web Speech stubbed).

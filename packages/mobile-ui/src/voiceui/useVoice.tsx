@@ -12,6 +12,7 @@ import {
   OFF,
   planListen,
   readPrefs,
+  refusalOf,
   voiceWords as consentWords,
   type ConsentWords,
   type MicView,
@@ -72,7 +73,7 @@ export interface Mic {
 
 /** Dictation into a box: the words appear after what was typed, as they are heard, and nothing is sent. `asking` is true
  *  while a request waits in the chat the box belongs to: dictation stops at once and says the one sentence. */
-export function useMic({ enabled, text, setText, asking }: { enabled: boolean; text: string; setText: (text: string) => void; asking: boolean }): Mic {
+export function useMic({ enabled, text, setText, asking, max }: { enabled: boolean; text: string; setText: (text: string) => void; asking: boolean; max?: number }): Mic {
   const host = useVoiceHost();
   const engines = enabled ? (host?.engines ?? null) : null;
   const platform = host?.platform ?? "web";
@@ -83,15 +84,25 @@ export function useMic({ enabled, text, setText, asking }: { enabled: boolean; t
   now.current = text;
   const set = useRef(setText);
   set.current = setText;
+  const limit = useRef(max);
+  limit.current = max;
+  const self = useRef<ReturnType<typeof createMic> | null>(null);
   const mic = useMemo(
     () =>
       engines
         ? createMic({
             ears: engines.ears,
             text: () => now.current,
-            setText: (t) => {
+            setText: (heard) => {
+              // The box never holds more than it sends: the words that would pass the limit are cut, and listening stops there, since
+              // anything more heard would be dropped without the person seeing it go.
+              const cap = limit.current;
+              const over = cap !== undefined && heard.length > cap;
+              let t = over ? heard.slice(0, cap) : heard;
+              if (over && /[\ud800-\udbff]$/.test(t)) t = t.slice(0, -1);
               now.current = t;
               set.current(t);
+              if (over) self.current?.stop();
             },
             onView: setView,
             onRefusal: setNote,
@@ -99,6 +110,7 @@ export function useMic({ enabled, text, setText, asking }: { enabled: boolean; t
         : null,
     [engines],
   );
+  self.current = mic;
   // Each press that is still waiting (on the status read or on the consent card) holds a number; leaving the screen, an ask
   // opening or the box being typed in moves the counter on, and a start whose number is old begins nothing.
   const attempt = useRef(0);
@@ -136,11 +148,20 @@ export function useMic({ enabled, text, setText, asking }: { enabled: boolean; t
     setNote(null);
     const lang = readPrefs().lang;
     const mine = ++attempt.current;
-    void planListen(engines.ears, lang, platform, consent.ask).then((plan) => {
-      if (attempt.current !== mine) return;
-      if (plan.kind === "listen") void mic.start(lang, plan.apple);
-      else if (plan.kind === "refuse") setNote(plan.why);
-    });
+    // The question is opened only for a press that is still the current one: a press cancelled while the status read was
+    // pending must not put a card on the screen, whose "yes" would be saved as consent for a listen that never starts.
+    const ask = (words: ConsentWords) => (attempt.current === mine ? consent.ask(words) : Promise.resolve(false));
+    planListen(engines.ears, lang, platform, ask).then(
+      (plan) => {
+        if (attempt.current !== mine) return;
+        if (plan.kind === "listen") void mic.start(lang, plan.apple);
+        else if (plan.kind === "refuse") setNote(plan.why);
+      },
+      // A status read that failed (the plugin call threw) is said, as a refused start is, instead of failing silently.
+      (error: unknown) => {
+        if (attempt.current === mine) setNote(refusalOf(error));
+      },
+    );
   };
   const on = view.kind !== "off";
   const where = view.kind === "listening" || view.kind === "stopping" ? routeName(view.route, platform) : null;
@@ -260,7 +281,16 @@ export function useVoiceMode(chat: VoiceChat): Mode {
     if (mode.state.phase !== "off") return false;
     const lang = readPrefs().lang;
     const mine = ++attempt.current;
-    const plan = await planListen(engines.ears, lang, platform, consent.ask);
+    // As for the microphone, a start that is no longer the current one never opens the question.
+    const ask = (words: ConsentWords) => (attempt.current === mine ? consent.ask(words) : Promise.resolve(false));
+    let plan;
+    try {
+      plan = await planListen(engines.ears, lang, platform, ask);
+    } catch (error) {
+      // A status read that failed refuses the start with words, so Call turns off and says why, instead of staying on unheard.
+      if (attempt.current === mine) setState({ ...OFF, note: refusalOf(error) });
+      return false;
+    }
     // The ask may have opened while the person was answering the question, and the person may have stopped, left or turned
     // Call off meanwhile: any of these makes this start an old one, and it stops here.
     if (attempt.current !== mine) return false;

@@ -237,7 +237,9 @@ export function ChatPage({ s, words, remote, place, now, companion = false, call
       answers: heard.filter((msg) => msg.role !== "user").map((msg) => ({ id: msg.id, text: msg.text })),
       send: (text) => send(text),
     },
-    !!open?.loaded && !!paired && chatLive(paired),
+    // Ready as the composer is: a chat this phone may send to. A grant taken away while Call runs ends it, since what it hears
+    // would go through `send` and be refused by the Mac.
+    !!open?.loaded && !!paired && chatLive(paired) && place.chat.startsWith("agent:") && remote.may("send"),
   );
 
   // The thread opens at its newest end, and follows what arrives while the person is there; one who scrolled back to read
@@ -400,7 +402,7 @@ export function ChatPage({ s, words, remote, place, now, companion = false, call
                 // Until the chat is loaded there is no baseline of what it already holds, and an older message with the same words would be taken for this send arriving.
                 locked={paired.operation.busy || !!paired.operation.confirm || !open?.loaded}
                 send={(text) => send(text)}
-                mic={{ asking, off: voice.on }}
+                mic={{ asking, off: voice.on || (call?.on ?? false) }}
               />
             </div>
           ) : (

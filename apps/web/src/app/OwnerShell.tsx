@@ -45,7 +45,7 @@ import {
   type SearchSources,
   type TabId,
 } from "@manut/mobile-ui/shell";
-import { useEffect, useId, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from "react";
+import { useCallback, useEffect, useId, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import { companionShopOf, ManutThread, type ManutThreadProps } from "./ManutThread";
 import type { ApiMode, PilotApi, WebShop } from "../api";
 import { detailOf } from "./asks";
@@ -258,11 +258,16 @@ function Shell({ s, view, signedIn, waiting, practice, notes, body, home, mac, a
   // Voice (item 346b): Call is voice mode on the Manut view's conversation, and Home's Voice opens that view with it on. Both
   // are shown only where the browser can listen and the person owns a workspace whose conversation they may send to.
   const voice = useMobileHost().voice ?? null;
-  const [calling, setCalling] = useState(false);
+  // A Call request names the workspace it was made for. If the companion changes to another (a session refresh chooses a different one),
+  // the new conversation, mounted afresh, must not inherit it: it is on only while the workspace is the one asked for.
+  const companionId = thread !== null ? (companionShopOf(thread.shops)?.id ?? null) : null;
+  const [callFor, setCallFor] = useState<string | null>(null);
+  const calling = callFor !== null && callFor === companionId;
+  const setCalling = useCallback((on: boolean) => setCallFor(on ? companionId : null), [companionId]);
   const mayTalk = voice !== null && signedIn && thread !== null && thread.live && companionShopOf(thread.shops) !== null;
   useEffect(() => {
-    if (view !== "chat") setCalling(false);
-  }, [view]);
+    if (view !== "chat" || (callFor !== null && callFor !== companionId)) setCallFor(null);
+  }, [view, callFor, companionId]);
   const hostSettings: HostSettings = {
     version: VERSION,
     language: "English",

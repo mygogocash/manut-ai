@@ -94,6 +94,58 @@ describe("the composer's microphone", () => {
     expect(send).not.toHaveBeenCalled();
   });
 
+  it("Escape stops it when focus is on the microphone, which was started from the keyboard (CodeRabbit, #531)", async () => {
+    const engine = standIn();
+    box(engine);
+    await press();
+    expect(engine.listening()).toBe(true);
+    fireEvent.keyDown(screen.getByTestId("chat-mic"), { key: "Escape" });
+    expect(engine.log.stopped).toBe(1);
+  });
+
+  it("never holds more than the box takes: dictated words past the limit are cut and listening stops there (CodeRabbit, #531)", async () => {
+    const engine = standIn();
+    const send = vi.fn();
+    render(
+      <MobileHostProvider host={hostOf(engine.engines)}>
+        <Composer label="Message" sendLabel="Send" locked={false} send={send} max={12} mic={{ asking: false }} />
+      </MobileHostProvider>,
+    );
+    const field = screen.getByRole("textbox") as HTMLTextAreaElement;
+    fireEvent.change(field, { target: { value: "Remind me" } });
+    await press();
+    act(() => engine.hear("to call the florist"));
+    expect(field.value).toBe("Remind me to");
+    expect(field.value.length).toBeLessThanOrEqual(12);
+    expect(engine.log.stopped).toBe(1);
+  });
+
+  it("lets go of the microphone, keeping the words, when Call is asked for on its chat (CodeRabbit, #531)", async () => {
+    const engine = standIn();
+    const ui = (off: boolean) => (
+      <MobileHostProvider host={hostOf(engine.engines)}>
+        <Composer label="Message" sendLabel="Send" locked={false} send={vi.fn()} mic={{ asking: false, off }} />
+      </MobileHostProvider>
+    );
+    const view = render(ui(false));
+    await press();
+    act(() => engine.hear("hello"));
+    view.rerender(ui(true));
+    expect(engine.log.cancelled).toBe(1);
+    expect(engine.listening()).toBe(false);
+    expect((screen.getByRole("textbox") as HTMLTextAreaElement).value).toBe("hello");
+  });
+
+  it("says so when the status read fails, instead of failing silently (CodeRabbit, #531)", async () => {
+    const engine = standIn();
+    engine.engines.ears.status = async () => {
+      throw new Error("plugin_down");
+    };
+    box(engine);
+    await press();
+    expect(screen.getByTestId("voice-mic-line").textContent).toContain(screenWords.refusals.failed);
+  });
+
   it("sends what is in the box, heard words included, only when Send is pressed, and ends the listening", async () => {
     const engine = standIn();
     const { send, field } = box(engine);
@@ -398,13 +450,13 @@ describe("Call, on a chat", () => {
   function call(engine: ReturnType<typeof standIn>) {
     const spies = { sendMessage: vi.fn(async () => ({ t: "done" })), allowOnce: vi.fn(async () => undefined), no: vi.fn(async () => undefined), answer: vi.fn(async () => undefined), stop: vi.fn(async () => undefined) };
     const set = vi.fn();
-    const ui = (view: MacView, on: boolean) => (
+    const ui = (view: MacView, on: boolean, may = true) => (
       <MobileHostProvider host={hostOf(engine.engines)}>
-        <ChatPage s={s} words={f} remote={{ view, may: () => true, ...spies } as unknown as MacRemote} place={{ host: "mac", chat: "agent:kit" }} now={NOW} call={{ on, set }} />
+        <ChatPage s={s} words={f} remote={{ view, may: () => may, ...spies } as unknown as MacRemote} place={{ host: "mac", chat: "agent:kit" }} now={NOW} call={{ on, set }} />
       </MobileHostProvider>
     );
     const view = render(ui(chatView(), false));
-    return { spies, set, show: (v: MacView, on = true) => view.rerender(ui(v, on)), unmount: view.unmount };
+    return { spies, set, show: (v: MacView, on = true, may = true) => view.rerender(ui(v, on, may)), unmount: view.unmount };
   }
 
   it("runs voice mode on this chat: what is said goes through the chat's own send, with its receipt", async () => {
@@ -530,6 +582,87 @@ describe("Call, on a chat", () => {
     await settle();
     expect(engine.log.listens).toHaveLength(1);
     expect(screen.getByTestId("voice-mode-line").textContent).toContain(screenWords.waiting);
+  });
+
+  it("a grant taken away while Call runs ends it, and what was heard is not sent (CodeRabbit, #531)", async () => {
+    const engine = standIn();
+    const { spies, set, show } = call(engine);
+    show(chatView());
+    await settle();
+    await settle();
+    await settle();
+    expect(engine.listening()).toBe(true);
+    act(() => engine.hear("any news"));
+    show(chatView(), true, false);
+    expect(engine.listening()).toBe(false);
+    expect(set).toHaveBeenCalledWith(false);
+    expect(spies.sendMessage).not.toHaveBeenCalled();
+  });
+
+  it("a start cancelled while the status is read does not turn off the newer Call that replaced it (CodeRabbit, #531)", async () => {
+    const engine = standIn();
+    const status = engine.engines.ears.status;
+    const releases: (() => void)[] = [];
+    engine.engines.ears.status = async (lang) => {
+      await new Promise<void>((open) => void releases.push(open));
+      return status(lang);
+    };
+    const { set, show } = call(engine);
+    show(chatView());
+    await settle();
+    show(chatView(), false);
+    await settle();
+    show(chatView(), true);
+    await settle();
+    // the first status read now answers: its start was cancelled, and must not clear the flag the second one holds
+    releases[0]?.();
+    await settle();
+    await settle();
+    releases[1]?.();
+    await settle();
+    await settle();
+    await settle();
+    expect(set).not.toHaveBeenCalledWith(false);
+    expect(engine.log.listens).toHaveLength(1);
+    expect(engine.listening()).toBe(true);
+  });
+
+  it("turning Call off while the status is read never opens the question for the cancelled start (CodeRabbit, #531)", async () => {
+    localStorage.setItem(PREF_KEYS.lang, "th-TH");
+    const engine = standIn({ onDevice: false });
+    const status = engine.engines.ears.status;
+    let release: () => void = () => undefined;
+    const gate = new Promise<void>((open) => void (release = open));
+    engine.engines.ears.status = async (lang) => {
+      await gate;
+      return status(lang);
+    };
+    const { show } = call(engine);
+    show(chatView());
+    await settle();
+    show(chatView(), false);
+    await settle();
+    release();
+    await settle();
+    await settle();
+    await settle();
+    expect(screen.queryByTestId("voice-consent")).toBeNull();
+    expect(engine.log.listens).toEqual([]);
+  });
+
+  it("a status read that fails turns Call off with a note, instead of leaving it on unheard (CodeRabbit, #531)", async () => {
+    const engine = standIn();
+    engine.engines.ears.status = async () => {
+      throw new Error("plugin_down");
+    };
+    const { set, show } = call(engine);
+    show(chatView());
+    await settle();
+    await settle();
+    await settle();
+    expect(set).toHaveBeenCalledWith(false);
+    expect(engine.log.listens).toEqual([]);
+    expect(screen.getByTestId("voice-mode-line").textContent).toContain(screenWords.refusals.failed);
   });
 
   it("does not start until the chat has loaded and can be answered", async () => {

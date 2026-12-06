@@ -5,7 +5,10 @@
 //
 // The words of each recognition come on a channel this page makes for it and gives `listen`, as on the Mac (item 163n):
 // only this page hears them. Every call to the plugin is made at once, not after an import, so a cancel stops the
-// microphone in the same turn as the ask that caused it (@manut/voice's ask rule, test/voice.test.ts).
+// microphone in the same turn as the ask that caused it (@manut/voice's ask rule, test/voice.test.ts). That holds once the
+// recognition has started: a `listen` still waiting for its first answer cannot be cancelled until the plugin returns it (an open
+// Swift change, docs/decisions/346b-voice-wire.md), so in that window the microphone may capture while the screen shows it off,
+// and what it hears is discarded and never sent.
 import { chunks, type Ears, type HearStatus, type MacVoice, type Mouth, type Route, type VoiceEngines } from "@manut/voice";
 import { Channel, invoke } from "@tauri-apps/api/core";
 

@@ -9,7 +9,7 @@
 // With `mic` given and a voice engine in the host (item 346b), a microphone sits before Send: the words heard appear in the
 // box after what was typed, and nothing is sent by itself. Typing, Send or Escape ends the listening (Escape and the
 // button keep the words), and while an ask waits in the chat (`mic.asking`) the microphone is not shown.
-import { useId, useState, type FormEvent, type KeyboardEvent, type ReactNode } from "react";
+import { useEffect, useId, useRef, useState, type FormEvent, type KeyboardEvent, type ReactNode } from "react";
 import { SendIcon } from "../frame/icons";
 import { useMic, useVoiceHost } from "../voiceui/useVoice";
 import { MicButton } from "../voiceui/VoiceUi";
@@ -38,7 +38,15 @@ export function Composer({ label, sendLabel, locked, send, mic, max = MESSAGE_MA
   const id = useId();
   const ready = text.trim() !== "" && !locked;
   const hosted = useVoiceHost() !== null;
-  const voice = useMic({ enabled: mic !== undefined, text, setText, asking: mic?.asking ?? false });
+  const voice = useMic({ enabled: mic !== undefined, text, setText, asking: mic?.asking ?? false, max });
+  // Call is asked for on this chat: dictation lets go of the one microphone first, keeping the words already in the box, so Call is not
+  // refused as busy by the engine the box still held.
+  const callOn = mic?.off ?? false;
+  const dictation = useRef(voice);
+  dictation.current = voice;
+  useEffect(() => {
+    if (callOn) dictation.current.cancel();
+  }, [callOn]);
   const submit = (e?: FormEvent) => {
     e?.preventDefault();
     if (!ready) return;
@@ -57,10 +65,14 @@ export function Composer({ label, sendLabel, locked, send, mic, max = MESSAGE_MA
   };
   const onKey = (e: KeyboardEvent<HTMLTextAreaElement>) => {
     if (e.key === "Enter" && (e.metaKey || e.ctrlKey)) submit();
+  };
+  // Escape is read on the form, so it stops dictation wherever focus is inside it: the box, or the microphone that was started
+  // with Enter or Space and keeps focus.
+  const onFormKey = (e: KeyboardEvent<HTMLFormElement>) => {
     if (e.key === "Escape" && voice.on) voice.stop();
   };
   const form = (
-    <form className="pc-composer" onSubmit={submit} data-testid="chat-composer">
+    <form className="pc-composer" onSubmit={submit} onKeyDown={onFormKey} data-testid="chat-composer">
       {attach}
       <label htmlFor={id} className="k-vh">
         {label}

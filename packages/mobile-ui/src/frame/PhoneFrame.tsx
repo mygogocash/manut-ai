@@ -405,7 +405,7 @@ function FrameBody({ s, words, backend, practice, practiceNote, clock = Date.now
   const canStart = entries.some((e) => e.remote.may("start"));
   // Voice (item 346b) is shown only where the host has an engine and the person may send. Home's Voice goes to the Manut chat
   // and starts voice mode there; Call is the same on the Manut tab's chat. Neither is shown where that chat cannot be sent to.
-  const manutTarget = manutPage(chats);
+  const manutTarget = manutPage(chats, cloudOn);
   const manutRemote = manutTarget.kind === "chat" ? entries.find((e) => e.id === manutTarget.place.host)?.remote : undefined;
   const voiceFromHome = voice != null && manutTarget.kind === "chat" && mayTalk(manutRemote, manutTarget.place.chat);
   const onManut = stack !== null && tabOf(stack[0], pinnedIds) === "manut";
