@@ -2,12 +2,12 @@ import type { JoinStrings } from "./strings";
 
 /// The join page, and the sign-in steps it shares, in Simplified Chinese: the English meaning, translated.
 export const zh: JoinStrings = {
-  documentTitle: "加入店铺",
+  documentTitle: "加入工作区",
   practiceMode: "练习模式。此页面使用示例数据，不会发送邮件。",
   practiceCode: (code) => `练习模式：没有发送邮件。你的验证码是 ${code}。`,
 
-  inviteTitle: "你被邀请在 Manut AI 上协助一家店铺",
-  inviteBody: "请使用收到邀请的邮箱登录，之后你会看到这是谁的店铺。",
+  inviteTitle: "你被邀请在 Manut AI 上协助一个工作区",
+  inviteBody: "请使用收到邀请的邮箱登录，之后你会看到这是谁的工作区。",
   emailLabel: "邮箱",
   emailHelp: "我们会通过邮件发送 6 位验证码，无需密码。",
   sendCode: "发送验证码",
@@ -41,7 +41,7 @@ export const zh: JoinStrings = {
   hours: (n) => `${n} 小时`,
 
   offTitle: "暂时还不能通过邮箱加入",
-  offBody: "Manut AI 暂时还不能使用邮箱验证码登录，因此今天无法使用这个邀请。请让店铺的店主稍后再试。",
+  offBody: "Manut AI 暂时还不能使用邮箱验证码登录，因此今天无法使用这个邀请。请让工作区的所有者稍后再试。",
 
   signedInAs: (email) => `已登录为 ${email}`,
   checking: "正在检查你的链接…",
@@ -66,15 +66,15 @@ export const zh: JoinStrings = {
   switchAccount: "切换账号",
 
   expiredTitle: "此邀请已过期",
-  expiredBody: "请向店铺的店主索取新的邀请。邀请的有效期为 7 天。",
+  expiredBody: "请向工作区的所有者索取新的邀请。邀请的有效期为 7 天。",
   revokedTitle: "此邀请已被取消",
-  revokedBody: "店铺的店主已取消该邀请。如果你仍然需要，请向他们索取新的邀请。",
+  revokedBody: "工作区的所有者已取消该邀请。如果你仍然需要，请向他们索取新的邀请。",
   usedTitle: "此邀请已被使用",
   usedBody:
-    "每份邀请只能使用一次。如果你已用它加入，请在 Mac 上打开 Manut AI 并用该邮箱登录。否则，请向店铺的店主索取新的邀请。",
+    "每份邀请只能使用一次。如果你已用它加入，请在 Mac 上打开 Manut AI 并用该邮箱登录。否则，请向工作区的所有者索取新的邀请。",
   openManut: "打开 Manut AI",
-  fullTitle: "这家店铺已有 3 位帮手",
-  fullBody: "一家店铺最多可以有 3 位帮手。请让店主移除一位，然后再次打开此链接。",
+  fullTitle: "这个工作区已有 3 位帮手",
+  fullBody: "一个工作区最多可以有 3 位帮手。请让所有者移除一位，然后再次打开此链接。",
   unknownTitle: "此邀请链接无法使用",
-  unknownBody: "链接可能被截断或被改动。请让店铺的店主重新发送。",
+  unknownBody: "链接可能被截断或被改动。请让工作区的所有者重新发送。",
 };
