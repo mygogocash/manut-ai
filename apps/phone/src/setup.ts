@@ -4,8 +4,10 @@
 // the Live Activity from the push plugin (nativePush.ts, items 241 and 242), and the Watch and Answer floor under every
 // session (answerOnly.ts).
 import { browserConnect, healthOf, liveBackend, phoneName, type MacBackend, type NativePush, type PhoneConnect } from "@manut/machine-client";
+import type { CloudTransport } from "@manut/mobile-ui";
 import { practiceBackend, type PracticeBackend } from "../../web/src/app/mac/practice";
 import { answerOnly } from "./answerOnly";
+import { phoneApi, phoneTransport, type PhoneApi } from "./api";
 import { keychainVault, nativeKeychain, type KeychainItem, type VaultRefusal } from "./keychain";
 import { nativePush } from "./nativePush";
 import { noPasskeysYet } from "./passkeys";
@@ -67,6 +69,9 @@ export class VaultWatch {
 export interface PhoneSetup {
   /** The real Mac's backend, or null when the app was built with no API to reach. */
   readonly live: MacBackend | null;
+  /** The way to Manut AI's cloud through the API plugin (item 341c), or null when the app was built with no API. Practice
+   *  never uses it. */
+  readonly cloud: CloudTransport | null;
   /** A new pretend Mac, forgotten when practice ends. */
   practice(): { backend: MacBackend; practice: PracticeBackend };
 }
@@ -83,6 +88,8 @@ export function phoneSetup(options: {
   keychain?: KeychainItem;
   connect?: PhoneConnect;
   push?: NativePush;
+  /** The API plugin, except in tests. */
+  api?: PhoneApi;
 }): PhoneSetup {
   const origin = apiOriginOf(options.apiOrigin);
   const watch = options.watch;
@@ -94,7 +101,7 @@ export function phoneSetup(options: {
     const { push: _push, pushKey: _pushKey, ...asTheAppIs } = pretend;
     return { backend: answerOnly(asTheAppIs), practice: pretend };
   };
-  if (!origin) return { live: null, practice };
+  if (!origin) return { live: null, cloud: null, practice };
   const vault = keychainVault(options.keychain ?? nativeKeychain(), {
     reason: options.reason,
     onRefused: (refusal) => watch.refused(refusal),
@@ -116,5 +123,5 @@ export function phoneSetup(options: {
     name: appName(options.userAgent),
     label: options.label,
   });
-  return { live: answerOnly(live), practice };
+  return { live: answerOnly(live), cloud: phoneTransport(options.api ?? phoneApi()), practice };
 }

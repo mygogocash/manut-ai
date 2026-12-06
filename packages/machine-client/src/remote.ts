@@ -44,6 +44,7 @@ import type { NativePush, PhonePush } from "./notify";
 import type { PairFailure, PairResult, PairStep } from "./pair";
 import { PasskeyCancelled, type Passkeys } from "./passkeys";
 import type { Timers } from "./relay";
+import { SEARCH_MS, readFound, readLimit, readQuery, type SearchFound } from "./search";
 import { REQUEST_MS } from "./session";
 import type { MacLink, Message, SessionEnd } from "./session";
 import type { PairedMac, PhoneVault, Road } from "./vault";
@@ -1481,6 +1482,17 @@ export class MacRemote {
       connections.push({ id: c.id, name: c.name, grant: { level: c.grant.level, terminal: c.grant.terminal, manage: c.grant.manage }, lastSeen: c.lastSeen });
     }
     return { t: "report", report: result.report, connections };
+  }
+  /// Finds words in this machine's chats (item 348b, search.ts): its answer, or null when the words are not a query the
+  /// machine takes, the connection is down, this machine does not offer `search` (one from before it), or the answer was not
+  /// one. The words go to the machine inside the encrypted session and nowhere else: nothing here keeps them or the hits,
+  /// which are the caller's to show and forget.
+  async search(q: string, opts: { limit?: number } = {}): Promise<SearchFound | null> {
+    const query = readQuery(q);
+    const limit = readLimit(opts.limit);
+    if (query === null || limit === null || !this.may("search")) return null;
+    const answer = await this.#ask({ t: "search", q: query, ...(opts.limit === undefined ? {} : { limit }) }, SEARCH_MS);
+    return readFound(answer);
   }
   async pairCode(): Promise<Message | null> { return this.#operate("pair_code", {}); }
   async pairAllow(digits: string, grant: Grant): Promise<Message | null> {
