@@ -71,7 +71,7 @@ test("./ lists ./thread first; ./thread alone opens an empty thread with the com
   await expect(pick).toBeVisible();
   await expect(pick.getByTestId("thread-option")).toHaveCount(1);
   await expect(pick.getByTestId("thread-option").first()).toContainText("./thread");
-  await expect(pick.getByTestId("thread-option").first()).toContainText("New thread with Kami");
+  await expect(pick.getByTestId("thread-option").first()).toContainText("New chat with Kami");
   // the skills are `$name`: no skill row here (a skill named thread is `$thread`)
   await expect(page.getByTestId("skill-picker")).toHaveCount(0);
   await page.keyboard.type("th");
@@ -181,7 +181,7 @@ test("the row menu sets New thread apart: its own group with an icon and a divid
   await setup(page);
   await page.getByTestId("bot-kami").click({ button: "right" });
   const menu = page.getByTestId("row-menu");
-  await expect(menu.getByRole("menuitem")).toHaveText(["New thread · Kami", "Pin to top", "Edit bot", /^Restart/, "Remove from list"]);
+  await expect(menu.getByRole("menuitem")).toHaveText(["New chat · Kami", "Pin to top", "Edit team member", /^Restart/, "Remove from list"]);
   const nt = menu.getByTestId("row-new-thread");
   await expect(nt.locator("svg.nt-ic")).toHaveCount(1);
   const sep = menu.getByTestId("row-menu-sep");

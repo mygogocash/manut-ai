@@ -80,12 +80,12 @@ describe("the @ list", () => {
     expect(html).toContain(">Add a member<");
     expect(html).toContain(">My team<");
     expect(html).not.toContain("mention-option");
-    expect(html).not.toContain("No teammate");
+    expect(html).not.toContain("No team member");
   });
 
   it("says nobody has that name where there is no add row to show", () => {
     const html = draw({ items: [] });
-    expect(html).toContain("No teammate has that name");
+    expect(html).toContain("No team member has that name");
     expect(html).not.toContain("mention-add");
   });
 
@@ -97,7 +97,7 @@ describe("the @ list", () => {
   });
 
   it("speaks ja, ko and zh in the add row", () => {
-    for (const [lang, add] of [["ja", "メンバーを追加"], ["ko", "팀원 추가"], ["zh", "添加队友"]] as const) {
+    for (const [lang, add] of [["ja", "メンバーを追加"], ["ko", "팀원 추가"], ["zh", "添加团队成员"]] as const) {
       setLang(lang);
       expect(draw({ items: [], onAdd: () => {} }), lang).toContain(`>${add}<`);
     }

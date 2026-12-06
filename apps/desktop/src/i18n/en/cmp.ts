@@ -20,7 +20,7 @@ export const cmp = {
   // said when a chat is opened again and the words of a file made by Attach as file came back as its draft with some left out: a draft holds less than one file does
   "cmp.leftOut": "Your text was too long to keep as a draft, so the end of it was left out.",
   "cmp.plus.files": "Files",
-  "cmp.plus.teammate": "Teammate",
+  "cmp.plus.teammate": "Team member",
   "cmp.plus.skills": "Skills",
   "cmp.plus.actions": "Actions",
 };
