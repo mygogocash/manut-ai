@@ -1,0 +1,10 @@
+# Item 223: Kit's dial, its cases shared
+
+| Date | Decision | Why | By | Undo by |
+| --- | --- | --- | --- | --- |
+| 4 Dec 2026 | The case file is `apps/desktop/src/code/dial.cases.json`, next to the dial, and `dialCases.test.ts` writes it (`UPDATE_DIAL_CASES=1`) and fails when it is not current | Item 215 did the same for approval-core, so a port's author finds the files the same way; the dial lives in the desktop app, not in a package | Claude | Move the file and the two paths in the test |
+| 4 Dec 2026 | The cases are the calls the existing suites make (`command*.test.ts`, `ask*.test.ts`, `kitAsks.test.ts`), recorded by wrapping `readCommand`, `readAsk` and `decideAsk`, never a list written by hand | A hand list drifts from the tests it copies; recording keeps every test a case for free and a new test joins the file at the next update | Claude | Replace the wrappers with a corpus module |
+| 4 Dec 2026 | Three kinds of case: command reads (line, where, result), ask reads (words, where, result or null) and decisions (read, project, keys, result) | These are the dial's three pure steps; the stateful part of `kitAsks.ts` (folders, branch, tags, keys per chat) is not a case, as each case already carries the `from`, `branch` and `tags` the step was given | Claude | Add a kind to `DialCases` |
+| 4 Dec 2026 | Every decision is made at a fixed time, and a project's `blocked` notes are left out of its case | The notes carry the clock and decide nothing; the dial's connection is "on this Mac" so no answer depends on the time, but the file must not move with it | Claude | Record the time as given |
+| 4 Dec 2026 | One case to a line in the file | A changed answer is one changed line in review, and the file is 0.77 MB instead of 1.08 MB | Claude | Indent with `JSON.stringify(x, null, 1)` |
+| 4 Dec 2026 | Not done: a Rust port, or any change to the dial. Whether to move the dial into the core stays the lead's, from row 212's count read after row 222 | The row says so | Claude | - |
