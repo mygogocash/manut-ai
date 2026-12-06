@@ -52,6 +52,10 @@ ring = { version = "0.17", default-features = false }
 # not hold: the hash only checks a frame's optional content checksum, and a damaged file is refused here by its decoding
 # error and by the byte cap instead.
 ruzstd = { version = "=0.9.1", default-features = false, features = ["std"] }
+# The terminal's stream masker (term_daemon/mask_stream.rs, item 205b) writes a masked key as one `•` per cell the key
+# took, so every column after it stays where it was. The page's emulator counts cells by Unicode's East Asian Width as
+# this crate does. MIT or Apache-2.0, no dependencies of its own.
+unicode-width = "0.2"
 
 [target.'cfg(unix)'.dependencies]
 libc = "0.2"
