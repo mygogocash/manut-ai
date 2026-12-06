@@ -331,6 +331,19 @@ describe("the merge queue's lookahead and disjoint merges (item 299c)", () => {
     assert.ok(!existsSync(l.wt(1)), "the item's worktree is removed, as finish-item.sh removes it");
   });
 
+  it("logs the reason a disjoint merge was refused, not gh's hint about waiting on a pull request", () => {
+    const l = lane("overlap-hint");
+    const head = l.item(1, { "a.txt": TEN_LINES.replace("line 1\n", "line one\n") });
+    l.alpha({ "a.txt": TEN_LINES.replace("line 10\n", "line ten\n") });
+    l.queue(1);
+    l.runs([ghRun({ id: 12, branch: "feat/1", sha: head })]);
+    writeFileSync(join(l.bin, "hint"), "");
+    const p = l.pass();
+    assert.equal(p.rc, 0, p.err);
+    assert.match(p.log, /not merged without a run \(alpha and the item both changed these .* a\.txt\); taking alpha in/);
+    assert.doesNotMatch(p.log, /hint:|gh event listen/);
+  });
+
   it("takes alpha in and runs CI when alpha changed a file the entry changed too", () => {
     const l = lane("overlap");
     const head = l.item(1, { "a.txt": TEN_LINES.replace("line 1\n", "line one\n") });

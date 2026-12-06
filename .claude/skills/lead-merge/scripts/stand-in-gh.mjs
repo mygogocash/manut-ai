@@ -5,7 +5,8 @@
 //
 //   api repos/<repo>/pulls?head=...            the n-th read answers open-<n>.json when there is one, else open.json
 //   api repos/<repo>/pulls/<N>                 the k-th read of N answers pr-<N>-<k>.json when there is one, else
-//                                              pr-<N>.json
+//                                              pr-<N>.json; with a file named hint, it first writes gh 2.106's
+//                                              "gh event listen" hint block to stderr, as the real gh does
 //   api -X POST repos/<repo>/pulls ...         answers created.json, or fails as gh does for a 422 when create.fail
 //                                              exists
 //   api -X POST repos/<repo>/issues/<N>/comments ...   fails when comment.fail exists
@@ -93,6 +94,8 @@ case "$1 $2" in
   "api repos/$repo/actions/workflows/ci.yml/runs?"*)
     f="$d/ci-runs.json"; [ -f "$f" ] || printf '%s' '{"workflow_runs":[]}' > "$f"; answer "$f" ;;
   "api repos/$repo/pulls/"*)
+    # gh 2.106's hint after a read of a pull request, on stderr, while the test's hint file exists.
+    [ -f "$d/hint" ] && printf 'hint: if you need to wait for this pull request to be reviewed, merged, or closed before continuing, use this instead of polling:\n    gh event listen --resource https://github.com/%s/pull/N\n  - It prints the first event as a JSON line on stdout and exits.\n' "$repo" >&2
     num=$(basename "$2"); k=$(count_read "reads-$num"); f="$d/pr-$num-$k.json"; [ -f "$f" ] || f="$d/pr-$num.json"; answer "$f" ;;
   "run list")
     [ -f "$d/runs.json" ] || printf '[]' > "$d/runs.json"
