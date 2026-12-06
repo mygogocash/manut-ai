@@ -23,6 +23,7 @@ describe("the two cards", () => {
   afterEach(() => setLang("en"));
 
   it("are general ones when nothing was picked", () => {
+    expect(helloStarters({ does: ["coding"], places: [] })[1]).toBe("Help me with a coding task in my project");
     expect(helloStarters({ does: [], places: [] })).toEqual(["Set up my team to help with the daily work", "Help me plan my week"]);
   });
 
