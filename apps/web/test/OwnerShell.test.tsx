@@ -10,7 +10,7 @@ import { readNeeds } from "../src/app/needs";
 import { stubApi } from "./helpers";
 import { practiceBackend } from "../src/app/mac/practice";
 import { shellViewOf, tabOf } from "../src/app/OwnerApp";
-import { OwnerShell, tabOfView, type ShellView } from "../src/app/OwnerShell";
+import { go, OwnerShell, tabOfView, type ShellView } from "../src/app/OwnerShell";
 import { MOBILE_SHELL } from "../src/app/shellSwitch";
 import { forgetHeldDeletion, dataApi } from "../src/app/sites";
 import { en as s } from "../src/app/strings";
@@ -96,6 +96,25 @@ describe("the shell's places", () => {
     expect(window.location.hash).toBe("#chat");
     fireEvent.click(screen.getByTestId("shell-tab-more"));
     expect(window.location.hash).toBe("#more");
+  });
+
+  it("leaves a chat's own path when a tab is chosen there, and tells both the path and the hash readers", () => {
+    window.history.pushState(null, "", "/app/chat/a-chat");
+    const heard: string[] = [];
+    const onPop = () => heard.push("popstate");
+    const onHash = () => heard.push("hashchange");
+    window.addEventListener("popstate", onPop);
+    window.addEventListener("hashchange", onHash);
+    try {
+      go("more");
+      expect(window.location.pathname).toBe("/app/");
+      expect(window.location.hash).toBe("#more");
+      expect(heard).toEqual(["popstate", "hashchange"]);
+    } finally {
+      window.removeEventListener("popstate", onPop);
+      window.removeEventListener("hashchange", onHash);
+      window.history.pushState(null, "", "/");
+    }
   });
 
   it("gives Needs you a Back to Home, and Your machines a Back to More", () => {
@@ -575,5 +594,28 @@ describe("the Manut tab's conversation across tabs", () => {
     rerender(at("chat"));
     expect(screen.getByTestId("companion-slot").style.display).toBe("contents");
     expect((await screen.findByTestId("companion-receipt")).textContent).toContain(s.companion.notSent);
+  });
+});
+
+describe("a chat's own address in the shell", () => {
+  it("draws the linked chat's body and hides the retained companion, which a plain Chat view keeps", async () => {
+    const pretend = practiceBackend();
+    const mac = { backend: pretend, practice: pretend };
+    const api = stubApi({
+      webApprovals: async () => ({ status: 200, body: { asks: [] } }),
+      webCompanion: async () => ({ status: 200, body: { current: { id: "cht-1", segment: 1 }, earlier: [] } }),
+      webChatThread: async () => ({ status: 200, body: { messages: [], next: null } }),
+    });
+    const needs = await readNeeds(api, PRACTICE_SHOPS);
+    const thread = { api, shops: PRACTICE_SHOPS, needs, answered: new Map(), busy: null, live: true, onAnswer: () => undefined, onPassedOn: () => undefined };
+    const at = (linkedChat: boolean) => (
+      <OwnerShell s={s} view="chat" signedIn waiting={0} practice={null} body={<p data-testid="linked-body">the linked chat</p>} mac={mac} thread={thread} linkedChat={linkedChat} />
+    );
+    const { rerender } = render(at(false));
+    expect(screen.queryByTestId("linked-body")).toBeNull();
+    expect(screen.getByTestId("companion-slot").style.display).toBe("contents");
+    rerender(at(true));
+    expect(screen.getByTestId("linked-body")).toBeTruthy();
+    expect(screen.getByTestId("companion-slot").style.display).toBe("none");
   });
 });
