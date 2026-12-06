@@ -3,7 +3,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type { Env } from "../src/index";
 import { standInProvider } from "../src/model-provider";
 import { PAUSED_REMINDER_MS, routineStateKey } from "../src/routine-store";
-import { nightOf, type RoutineView } from "../src/routines";
+import { nightOf, nightReplyKey, type RoutineView } from "../src/routines";
 import { tenantCall, tenantStub } from "../src/tenant-data";
 import { MAX_POSTS, type UpdateDraft, type UpdatePost } from "../src/update-store";
 import { runWorker } from "../src/workers";
@@ -116,7 +116,7 @@ describe("the store", () => {
     expect(await exported(shop.tenant)).toHaveLength(MAX_POSTS);
     const first = await feed(owner, "?limit=100");
     expect(first.body.posts.map((one) => one.params.taskId)[0]).toBe(`worker-task-${MAX_POSTS + 4}`);
-    expect(first.body.next).toBe(first.body.posts[99]!.id);
+    expect(first.body.next).toBe(`${Date.parse(first.body.posts[99]!.at)}.${first.body.posts[99]!.id}`);
     const second = await feed(owner, `?limit=100&before=${first.body.next}`);
     expect(second.body.posts).toHaveLength(100);
     // The five oldest fell off: the feed's last post is the sixth ever written.
@@ -167,6 +167,49 @@ describe("the store", () => {
     posts = (await feed(owner)).body.posts;
     expect(posts.map((one) => one.kind)).toEqual(["night.replied", "job.done"]);
     expect(posts[0]).toMatchObject({ at: new Date(at + 180_000).toISOString(), params: { count: 4 } });
+  });
+
+  it("counts a night's replies on a line for each Bangkok day, so a day's total never holds the other day's replies", async () => {
+    const { shop, owner } = await ownedShop();
+    // 21:00 to 08:00 Bangkok: a reply at 23:00 on 5 December and one at 00:30 on the 6th are one night but two days.
+    const before = Date.UTC(2026, 11, 5, 16, 0, 0);
+    const after = Date.UTC(2026, 11, 5, 17, 30, 0);
+    expect(nightReplyKey("rt-a", before)).not.toBe(nightReplyKey("rt-a", after));
+    expect(nightReplyKey("rt-a", before)).toBe(nightReplyKey("rt-a", before + 60_000));
+    const night = (at: number) => ({ kind: "night.replied", member: "nam", opens: { routine: "rt-a" }, params: { routineId: "rt-a", count: 1 },
+      merge: nightReplyKey("rt-a", at), at });
+    await post(shop.tenant, night(before));
+    await post(shop.tenant, night(after));
+    const posts = (await feed(owner)).body.posts;
+    expect(posts.map((one) => [one.at, one.params.count])).toEqual([[new Date(after).toISOString(), 1], [new Date(before).toISOString(), 1]]);
+  });
+
+  it("keeps a page's boundary where it was when a post above it moves, so the next page repeats and hides nothing", async () => {
+    const { shop, owner } = await ownedShop();
+    const at = Date.UTC(2026, 11, 5, 15, 0, 0);
+    const night = { kind: "night.replied", member: "nam", opens: { routine: "rt-a" }, params: { routineId: "rt-a", count: 1 },
+      merge: "night:rt-a:2026-12-05" };
+    // Newest first: C, N (the counted night), B, A.
+    await post(shop.tenant, jobDone(at, "worker-task-a"));
+    await post(shop.tenant, jobDone(at + 60_000, "worker-task-b"));
+    await post(shop.tenant, { ...night, at: at + 120_000 });
+    await post(shop.tenant, jobDone(at + 180_000, "worker-task-c"));
+    const first = await feed(owner, "?limit=2");
+    expect(first.body.posts.map((one) => one.kind)).toEqual(["job.done", "night.replied"]);
+    // Another reply moves the night's post above C before the second page is read.
+    await post(shop.tenant, { ...night, at: at + 240_000 });
+    const second = await feed(owner, `?limit=2&before=${first.body.next}`);
+    expect(second.body.posts.map((one) => one.params.taskId)).toEqual(["worker-task-b", "worker-task-a"]);
+  });
+
+  it("answers the export's updates read with a refusal, not an exception, when the record cannot be read", async () => {
+    const { shop } = await ownedShop();
+    await runInDurableObject(tenantStub(bindings, shop.tenant), async (_instance, state) => {
+      state.storage.kv.put(`updates:${enc(shop.tenant)}`, [null]);
+    });
+    const response = await tenantCall(bindings, shop.tenant, `/updates/export?tenant=${enc(shop.tenant)}`);
+    expect(response.status).toBe(503);
+    await response.body?.cancel();
   });
 
   it("keeps a once-key only when its post was written, so a post a broken record refused is tried again", async () => {

@@ -106,6 +106,8 @@ export function updateHandlers(link: OwnerLink): Handlers {
       link.live();
       const viewed = await link.viewed();
       if (!viewed) throw new OpError("no_shop", t("mfeed.err.noShop"));
+      // The write is for the shop the owner acted on: if the switcher moved on after the click, nothing is written to the new one.
+      if (viewed.shop !== p.shop) throw new OpError("no_shop", t("mfeed.err.noShop"));
       if (viewed.role !== "owner") throw new OpError("owner_only", t("mfeed.summary.ownerOnly"));
       const body: Record<string, unknown> = { on: p.on };
       if (p.hour !== undefined) body.hour = p.hour;

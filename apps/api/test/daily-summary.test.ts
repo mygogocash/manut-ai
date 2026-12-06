@@ -1,6 +1,6 @@
 import { runInDurableObject } from "cloudflare:test";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { maxDailySatang, SUMMARY_MAX_INPUT_TOKENS, SUMMARY_MAX_OUTPUT_TOKENS, summaryRequest, type SummaryOutcome }
+import { maxDailySatang, summaryRoute, SUMMARY_MAX_INPUT_TOKENS, SUMMARY_MAX_OUTPUT_TOKENS, summaryRequest, type SummaryOutcome }
   from "../src/daily-summary";
 import { bangkokMonth, estimateInputTokens } from "../src/model-price";
 import { ProviderError, type ChatRequest, type ModelProvider } from "../src/model-provider";
@@ -184,6 +184,62 @@ describe("the daily run", () => {
     expect(await sweep(shop.tenant, lastEight() + 60_000, model.provider)).toBeNull();
     expect(model.requests).toEqual([]);
     expect((await posts(shop.tenant)).map((post) => post.kind)).toEqual(["job.done"]);
+  });
+
+  it("makes no second call for a day when the owner moves the hour after its run", async () => {
+    const { shop, owner, instant } = await summaryOn();
+    const model = provider();
+    expect(await sweep(shop.tenant, instant + 60_000, model.provider)).toBe("posted");
+    const calls = model.requests.length;
+    // The hour moves from 08:00 to 09:00 the same day: a new occurrence, but the same day it would summarise.
+    expect((await set(owner, { on: true, hour: 9 })).status).toBe(200);
+    expect(await sweep(shop.tenant, instant + 3_600_000 + 60_000, model.provider)).toBeNull();
+    expect(model.requests.length).toBe(calls);
+  });
+
+  it("writes a new generation of the clock at every set, which a run removes only its own by", async () => {
+    const { shop, owner } = await summaryOn();
+    const before = await clockOf(shop.tenant);
+    expect((await set(owner, { on: true, hour: 8 })).status).toBe(200);
+    const after = await clockOf(shop.tenant) as { rev?: string };
+    expect(after.rev).toBeDefined();
+    expect(after.rev).not.toBe((before as { rev?: string }).rev);
+  });
+
+  it("makes a clock again for a switch another device turned on while this one turned it off", async () => {
+    const { shop, owner } = await ownedShop();
+    expect((await set(owner, { on: true })).status).toBe(200);
+    // The first device's switch write is done and its clock removal is on the way when the second device turns it on.
+    const racing = { ...bindings, SCHEDULES: { idFromName: (id: string) => bindings.SCHEDULES.idFromName(id),
+      get: (id: DurableObjectId) => {
+        const stub = bindings.SCHEDULES.get(id);
+        return { fetch: async (input: RequestInfo | URL, init?: RequestInit) => {
+          const request = new Request(input, init);
+          if (request.method === "DELETE") expect((await set(owner, { on: true })).status).toBe(200);
+          return stub.fetch(request);
+        } };
+      } } as unknown as DurableObjectNamespace };
+    const response = await summaryRoute(new Request("https://x/v1/feed/summary", { method: "POST",
+      headers: { ...owner, "content-type": "application/json" }, body: JSON.stringify({ on: false }) }),
+    new URL("https://x/v1/feed/summary"), racing);
+    expect(response?.status).toBe(200);
+    // The switch ends on, as the second device left it, and so does its clock.
+    expect((await read(owner)).body.on).toBe(true);
+    expect(await clockOf(shop.tenant)).toBeDefined();
+  });
+
+  it("writes no record back for a shop wiped while its model call was out", async () => {
+    const { shop, instant } = await summaryOn();
+    const model = provider();
+    const wiping: ModelProvider = { ...model.provider, complete: async (request: ChatRequest) => {
+      const wiped = await scheduleStub(bindings, shop.tenant).fetch(new Request("https://schedules/tenant-wipe", { method: "POST",
+        headers: { "content-type": "application/json", "x-wipe": "1" }, body: JSON.stringify({ tenant: shop.tenant }) }));
+      expect(wiped.status).toBe(200);
+      return model.provider.complete(request);
+    } } as ModelProvider;
+    await sweep(shop.tenant, instant + 60_000, wiping);
+    const left = await runInDurableObject(scheduleStub(bindings, shop.tenant), async (_i, state) => [...(await state.storage.list({ prefix: "socc:" })).keys()]);
+    expect(left).toEqual([]);
   });
 
   it("makes exactly one call a day at the hour, from counts only, and posts one summary", async () => {

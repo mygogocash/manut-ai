@@ -21,6 +21,8 @@ const h = vi.hoisted(() => {
     listeners,
     kitRows: [] as unknown[],
     updatesList: undefined as unknown as (cursor?: string) => Promise<unknown>,
+    updatesSummary: undefined as unknown as () => Promise<unknown>,
+    updatesSetSummary: undefined as unknown as (p: unknown) => Promise<unknown>,
   };
 });
 vi.mock("../state/store", () => ({
@@ -31,7 +33,8 @@ vi.mock("../state/store", () => ({
     );
     return { ...JSON.parse(snap), closeSettings: () => {} };
   },
-  getStore: () => ({ getState: () => h.st, actions: { updatesList: (c?: string) => h.updatesList(c) } }),
+  getStore: () => ({ getState: () => h.st, actions: { updatesList: (c?: string) => h.updatesList(c), updatesSummary: () => h.updatesSummary(),
+    updatesSetSummary: (p: unknown) => h.updatesSetSummary(p) } }),
 }));
 // The face is the avatar's own business (it reads the store's chat targets and pictures); the page only places it.
 vi.mock("../ui", async (importOriginal) => ({ ...(await importOriginal<typeof import("../ui")>()), Avatar: () => null }));
@@ -103,6 +106,39 @@ describe("the Updates page, mounted", () => {
     expect(ids()).toBe(UPDATES_SHOWN);
     expect(host.innerHTML).not.toContain("late");
     expect(q("upd-older")).not.toBeNull();
+  });
+
+  it("keeps the owner's saved switch when a read sent before the save answers after it", async () => {
+    h.updatesList = (_cursor) => Promise.resolve({ shop: h.st.shops.current, posts: [], next: null });
+    const sw = (on: boolean) => ({ on, hour: 8, minute: 0, timeZone: "Asia/Bangkok", language: "en", maxDailySatang: 2 });
+    const reads: ((v: unknown) => void)[] = [];
+    let first = true;
+    h.updatesSummary = () => {
+      if (first) {
+        first = false;
+        return Promise.resolve({ shop: "pilot:a", summary: sw(false) });
+      }
+      return new Promise((done) => reads.push(done));
+    };
+    let finishSave: (v: unknown) => void = () => {};
+    let sent: unknown = null;
+    h.updatesSetSummary = (p) => {
+      sent = p;
+      return new Promise((done) => (finishSave = done));
+    };
+    await open();
+    // a second read is on its way (the shop went away and came back) when the owner presses the switch
+    await act(async () => setShop("pilot:b"));
+    await act(async () => setShop("pilot:a"));
+    expect(reads.length).toBe(2);
+    await click(q("upd-summary-switch"));
+    // the write names the shop the owner acted on
+    expect(sent).toMatchObject({ shop: "pilot:a", on: true });
+    await act(async () => finishSave({ shop: "pilot:a", summary: sw(true) }));
+    expect(q("upd-summary-switch")?.getAttribute("aria-checked")).toBe("true");
+    // the older read answers last, with the value from before the save: it must not undo it
+    await act(async () => reads[1]!({ shop: "pilot:a", summary: sw(false) }));
+    expect(q("upd-summary-switch")?.getAttribute("aria-checked")).toBe("true");
   });
 
   it("keeps the loading state of the current shop's older page when another shop's older page answers late", async () => {

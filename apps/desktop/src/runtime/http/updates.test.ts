@@ -90,17 +90,25 @@ describe("the daily summary", () => {
     expect(await req("updates.summary", {})).toEqual({ shop: SHOP_A.id,
       summary: { on: false, hour: 8, minute: 0, timeZone: "Asia/Bangkok", language: "en", maxDailySatang: 2 } });
     api.on("POST", SUMMARY_PATH, { status: 200, json: { ...SWITCH, on: true, hour: 19 } });
-    expect(await req("updates.setSummary", { on: true, hour: 19, minute: 0 })).toMatchObject({ shop: SHOP_A.id,
+    expect(await req("updates.setSummary", { shop: SHOP_A.id, on: true, hour: 19, minute: 0 })).toMatchObject({ shop: SHOP_A.id,
       summary: { on: true, hour: 19 } });
     const sent = api.to("POST", SUMMARY_PATH);
     expect(sent.map((c) => [c.bearer, c.body])).toEqual([[shopToken(SHOP_A.id, "owner"), { on: true, hour: 19, minute: 0 }]]);
+  });
+
+  it("refuses a write for a shop that is no longer the one on screen, before anything is sent", async () => {
+    const { api, req } = await opened();
+    await req("shops.switch", { shop: SHOP_B.id });
+    // The owner clicked on shop A's card, and the switcher moved to B before the host read the request.
+    expect(await refusal(req("updates.setSummary", { shop: SHOP_A.id, on: true }))).toMatchObject({ code: "no_shop" });
+    expect(api.to("POST", SUMMARY_PATH)).toEqual([]);
   });
 
   it("shows a helper nothing of it, and asks the API nothing for them", async () => {
     const { api, req } = await opened();
     await req("shops.switch", { shop: SHOP_B.id });
     expect(await req("updates.summary", {})).toEqual({ shop: SHOP_B.id, summary: null });
-    expect(await refusal(req("updates.setSummary", { on: true }))).toMatchObject({ code: "owner_only" });
+    expect(await refusal(req("updates.setSummary", { shop: SHOP_B.id, on: true }))).toMatchObject({ code: "owner_only" });
     expect(api.to("GET", SUMMARY_PATH)).toEqual([]);
     expect(api.to("POST", SUMMARY_PATH)).toEqual([]);
   });
@@ -110,7 +118,7 @@ describe("the daily summary", () => {
     api.on("GET", SUMMARY_PATH, { status: 503, json: { error: "summary_unavailable" } });
     expect(await refusal(req("updates.summary", {}))).toMatchObject({ code: "unavailable" });
     api.on("POST", SUMMARY_PATH, { status: 200, json: { on: "yes" } });
-    expect(await refusal(req("updates.setSummary", { on: true }))).toMatchObject({ code: "unavailable" });
+    expect(await refusal(req("updates.setSummary", { shop: SHOP_A.id, on: true }))).toMatchObject({ code: "unavailable" });
     expect(decodeSummary({ ...SWITCH, maxDailySatang: -1, language: "fr" })).toMatchObject({ maxDailySatang: null, language: "en" });
   });
 

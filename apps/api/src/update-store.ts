@@ -325,7 +325,15 @@ export async function updatesTenantRoute(storage: DurableObjectStorage, request:
   if (request.method === "GET") {
     const tenant = url.searchParams.get("tenant") ?? "";
     if (!isValidTenant(tenant)) return json({ error: "invalid_request" }, 400);
-    if (url.pathname === "/updates/export") return json({ posts: readPosts(storage.kv, tenant).map(view).reverse() });
+    if (url.pathname === "/updates/export") {
+      // A record the store cannot read answers in the export's own words (a part that failed), never by throwing through the
+      // call, which would reject the whole export instead of naming this part.
+      try {
+        return json({ posts: readPosts(storage.kv, tenant).map(view).reverse() });
+      } catch {
+        return json({ error: "updates_unavailable" }, 503);
+      }
+    }
     if (url.pathname === "/updates/day") {
       const from = Number(url.searchParams.get("from"));
       const to = Number(url.searchParams.get("to"));
@@ -405,17 +413,34 @@ function forReader(reader: Reader, one: UpdatePost): UpdatePost {
   return one;
 }
 
+/// A page's cursor: the boundary post's time in ms and its id, `1733000000000.upd-...`. The time is what keeps the boundary
+/// where it was when the cursor was made, so a post that moves up the feed (a night's count merging a later reply) neither
+/// repeats on the next page nor hides one. A bare id, the cursor before this, still works and is found by its place now.
+const CURSOR = /^([0-9]{10,16})\.(.+)$/;
+
 function readPage(kv: SyncKvStorage, tenant: string, reader: Reader, page: Page): { posts: UpdatePost[]; next: string | null } {
   const newestFirst = readPosts(kv, tenant).filter((kept) => mayRead(reader, kept.kind)).reverse();
   let start = 0;
   if (page.before !== null) {
-    const index = newestFirst.findIndex((kept) => kept.id === page.before);
-    // A post that fell off the end, or one this reader may not see, ends the feed rather than starting it again.
-    start = index < 0 ? newestFirst.length : index + 1;
+    const cursor = CURSOR.exec(page.before);
+    if (cursor) {
+      const boundaryAt = Number(cursor[1]);
+      const boundary = newestFirst.findIndex((kept) => kept.id === cursor[2]);
+      // Posts strictly older than the boundary's time follow it. Posts of the very same time follow it only by their place
+      // behind the boundary post, when that post still has that time; otherwise they were shown or are not told apart.
+      const sameTime = boundary >= 0 && Date.parse(newestFirst[boundary]!.at) === boundaryAt;
+      const first = newestFirst.findIndex((kept, i) => Date.parse(kept.at) < boundaryAt || (sameTime && i > boundary && Date.parse(kept.at) === boundaryAt));
+      start = first < 0 ? newestFirst.length : first;
+    } else {
+      const index = newestFirst.findIndex((kept) => kept.id === page.before);
+      // A post that fell off the end, or one this reader may not see, ends the feed rather than starting it again.
+      start = index < 0 ? newestFirst.length : index + 1;
+    }
   }
   const slice = newestFirst.slice(start, start + page.limit);
   const more = start + page.limit < newestFirst.length;
-  return { posts: slice.map((kept) => forReader(reader, view(kept))), next: more && slice.length > 0 ? slice[slice.length - 1]!.id : null };
+  const last = slice[slice.length - 1];
+  return { posts: slice.map((kept) => forReader(reader, view(kept))), next: more && last ? `${Date.parse(last.at)}.${last.id}` : null };
 }
 
 /// Part of the TenantObject's tenant wipe: every post and every once-key.

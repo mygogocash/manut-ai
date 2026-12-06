@@ -116,7 +116,14 @@ export async function summaryRoute(request: Request, url: URL, env: SummaryEnv):
       return json({ error: "summary_unavailable" }, 503);
     }
     const kept = (await written.json()) as SummarySwitch;
-    if (!next.on) await removeClock(env, shop.tenant);
+    if (!next.on) {
+      await removeClock(env, shop.tenant);
+      // Another device can turn the summary on between this switch write and the removal above, and the removal would then take
+      // the clock that enable just made: the switch is on and nothing ever runs. The switch is read again once the clock is gone,
+      // and a clock is made again for a switch that is on, so the last of the two requests to finish leaves them agreeing.
+      const now = await readSwitchOf(env, shop.tenant);
+      if (now?.on) await setClock(env, shop.tenant, now);
+    }
     return json(viewOf(kept, env));
   } catch {
     return json({ error: "summary_unavailable" }, 503);

@@ -83,10 +83,12 @@ function latest(a: number | undefined, b: number | undefined): number | undefine
  *  that asks, and one taken back say nothing. A job is done only when the lane saw its turn end (`endedAt`): a session's start or
  *  a message's time is no proof that anything finished. A session that ended in an error is itself the proof it stopped, dated by
  *  the end the lane saw, else its last message. Its title is never said: it can hold what the person typed. */
-export function kitPosts(rows: readonly (Pick<LaneRow, "id" | "status" | "endedAt" | "lastAt"> & Partial<Pick<LaneRow, "endedInError">>)[]):
+export function kitPosts(rows: readonly (Pick<LaneRow, "id" | "status" | "endedAt" | "lastAt"> & Partial<Pick<LaneRow, "endedInError" | "endedInterrupted">>)[]):
   UpdatePost[] {
   return rows.flatMap((row) => {
     if (row.status === "working" || row.status === "needs_you" || row.status === "reverted") return [];
+    // A turn the person stopped is not a finished job, and no error stopped it: nothing is said (a later turn says its own).
+    if (row.endedInterrupted === true && row.status !== "failed" && row.endedInError !== true) return [];
     // A turn that ended in an error is a stop even when the session lives on, and so is a session that failed.
     const stopped = row.status === "failed" || row.endedInError === true;
     // A failed session keeps the end of an earlier turn, which the failure did not write over, so its stop is no earlier than its

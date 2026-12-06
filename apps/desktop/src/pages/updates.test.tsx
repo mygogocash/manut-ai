@@ -80,6 +80,8 @@ describe("Kit's coding jobs on this Mac", () => {
     ]);
     // A turn that ended in an error while the session lives on is a stop, not a finished job.
     expect(kitPosts([{ id: "e1", status: "not_run", endedAt: NOW - HOUR, endedInError: true }]).map((p) => p.kind)).toEqual(["kit.stopped"]);
+    // A turn the person stopped is not a finished job and no error stopped it, so it says nothing.
+    expect(kitPosts([{ id: "i1", status: "checked", endedAt: NOW - HOUR, endedInterrupted: true }])).toEqual([]);
     expect(JSON.stringify(kit)).not.toContain("Khun Nok");
     expect(merged([post({ at: NOW - 90 * 60_000 })], kit).map((p) => p.kind)).toEqual(["job.done", "kit.done", "kit.stopped"]);
   });
