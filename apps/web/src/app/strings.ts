@@ -718,7 +718,7 @@ export const en: AppStrings = {
     goToChats: "Go to my chats",
     failedTitle: "Couldn't open the chat",
     failedBody: "Something went wrong reading it. Try again in a moment.",
-    offlineBody: "You're offline. The chat opens when you're back online.",
+    offlineBody: "You're offline. Check your connection, then press Try again.",
     you: "You",
     manut: "Manut",
     messages: "Messages",

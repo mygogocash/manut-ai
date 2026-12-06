@@ -145,6 +145,9 @@ export function OwnerApp({ cloud: transport }: {
   const [signOutError, setSignOutError] = useState<string | null>(null);
   const inFlight = useRef(false);
   const readSeq = useRef(0);
+  // Counts the sign-ins this page has ended (sign-out, a deleted account, a linked chat's 401). An answer that was out when one
+  // ended must not write its request into `answered` afterwards, or the next person to sign in on this tab would see it held.
+  const sessionSeq = useRef(0);
   // The Your Mac tab's backend, made once: practice mode's pretend Mac, or the relay on this origin.
   const [mac] = useState(() => macSetup(mode, s.mac.passkeyName));
   // A pairing link the page was opened with, taken out of the address as soon as the page runs.
@@ -258,18 +261,21 @@ export function OwnerApp({ cloud: transport }: {
     if (inFlight.current || !online) return;
     inFlight.current = true;
     const id = askId(ask.approval);
+    const session = sessionSeq.current;
     setBusy({ ask: id, effect });
     let outcome: Outcome;
     try {
       outcome = await decideAsk(api, ask, effect);
       const words = outcomeWords(s, outcome, ask);
-      setAnswered((current) => new Map(current).set(id, { ask, outcome, ...words }));
+      if (session === sessionSeq.current) setAnswered((current) => new Map(current).set(id, { ask, outcome, ...words }));
     } finally {
       inFlight.current = false;
       setBusy(null);
     }
     // The other requests can be answered again as soon as this one has its answer; reading the shops again does not
     // hold them.
+    // A sign-in that ended while the answer was out has no shops to read, and a read begun now would load them for no one.
+    if (session !== sessionSeq.current) return;
     if (isOver(outcome) || outcome.kind === "unclear" || outcome.kind === "session_ended") await read();
   }
 
@@ -279,6 +285,7 @@ export function OwnerApp({ cloud: transport }: {
     // A read still out belongs to the account that is gone: moving the count on makes its late answer fail the guard in `read`, so
     // it cannot set the requests again or reopen the signed-in session.
     readSeq.current += 1;
+    sessionSeq.current += 1;
     setReading(false);
     setNeeds(null);
     setReadAt(null);
@@ -299,6 +306,7 @@ export function OwnerApp({ cloud: transport }: {
         return;
       }
       readSeq.current += 1;
+      sessionSeq.current += 1;
       setNeeds(null);
       setReadAt(null);
       setAnswered(new Map());
@@ -344,6 +352,7 @@ export function OwnerApp({ cloud: transport }: {
         <OneChat key={pathname} api={api} chat={chatRef} s={s} onSignedOut={() => {
           // A read begun before this sign-out must not set the signed-in view again when it ends.
           readSeq.current += 1;
+          sessionSeq.current += 1;
           // What the last person loaded must not wait in memory for the next one to sign in on this tab (as signOut() clears it);
           // the chat's pathname stays, so signing in again returns to the linked chat.
           setNeeds(null);

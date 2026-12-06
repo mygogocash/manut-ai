@@ -115,6 +115,8 @@ describe("one chat a link opens", () => {
       webChatByLink,
     }));
     expect(await screen.findByText(w.offlineBody)).toBeTruthy();
+    // Nothing reloads the chat when the connection returns, so the words must send the person to the button, not promise it.
+    expect(w.offlineBody).toBe("You're offline. Check your connection, then press Try again.");
     fireEvent.click(screen.getByRole("button", { name: s.tryAgain }));
     expect(await screen.findByText(w.failedBody)).toBeTruthy();
     fireEvent.click(screen.getByRole("button", { name: s.tryAgain }));
