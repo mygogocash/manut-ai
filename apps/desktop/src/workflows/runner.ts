@@ -101,6 +101,8 @@ export interface LiveRun {
    *  its lane moves it yet; `lane`: checked, and it goes on once its lane is running again (`resumePlan`); `woken`: its paused
    *  lane's Resume was pressed by the run, which happens once. */
   resuming?: "check" | "lane" | "woken";
+  /** the drain of reconnect-held events whose first turn end this run already took as its step's */
+  heldDrain?: number;
 }
 
 export interface WorkflowsState {
@@ -462,11 +464,16 @@ export function createWorkflows(deps: WorkflowDeps) {
   const onEvent = (sid: string, ev: ChatEvent) => {
     const hit = Object.entries(state.live).find(([, l]) => l.session === sid);
     if (!hit) return;
-    const [file, l] = hit;
+    const [file] = hit;
+    let l = hit[1];
     // item 272: the step asked before doing something, so after a restart it is not sent again. Written now, as the ask arrives
     // and before anyone (the person, or Kit's dial a moment later) can answer it, so the record is on disk before the agent can act.
     // A run still being picked up after a restart counts its in-flight step's ask too.
     if (ev.event === "approval.request") {
+      // An ask drained after a reconnect behind the drain's first turn end happened before the step that end installed, so it is not
+      // that step's: recording it would make a restart stop the run as `resume_asked` for a step that never asked (CodeRabbit on #600).
+      // One drained before that end still belongs to the step it ended.
+      if (typeof ev.held_drain === "number" && l.heldDrain === ev.held_drain) return;
       const reached = l.step + 1;
       const r = state.runs.find((x) => x.id === l.run);
       if (reached > 0 && r && r.asked !== reached) {
@@ -512,10 +519,19 @@ export function createWorkflows(deps: WorkflowDeps) {
     // a turn the agent began on its own while the step waited behind it is not the step's: the step goes when it ends
     const key = deps.sessions().chatKey(sid);
     if (key && deps.store().getState().chats[key]?.queue?.length) return;
+    // Turn ends drained together after a reconnect all happened before any step this run sends while they drain: the first is the
+    // step's, and a later one (a background turn of the same outage) must not complete the step it just installed (CodeRabbit on #600).
+    if (typeof ev.held_drain === "number") {
+      if (l.heldDrain === ev.held_drain) return;
+      l = { ...l, heldDrain: ev.held_drain };
+      setLive(file, l);
+    }
     if (ev.outcome === "error") return endRun(l.run, "failed", "turn", error);
     if (ev.outcome === "interrupted") return endRun(l.run, "stopped", "interrupted");
     if (ev.outcome !== "done") return endRun(l.run, "failed", "ended", error);
-    finished(file, l);
+    // a turn end held through a reconnect carries the answer it completed with (`held_answer`), so a later turn's answer from the
+    // same outage never picks this step's branch (CodeRabbit on #600)
+    finished(file, l, typeof ev.held_answer === "string" ? ev.held_answer : undefined);
   };
 
   /** The agent's last answer in `sid`'s chat, for an `if` step; empty when it has none. */
@@ -540,16 +556,16 @@ export function createWorkflows(deps: WorkflowDeps) {
 
   /** Step `l.step` ended done: that is kept first (item 272), so a restart from here goes on with the next step, and the run then
    *  goes on from the step after it. */
-  const finished = (file: string, l: LiveRun) => {
+  const finished = (file: string, l: LiveRun, answer?: string) => {
     if (l.step >= 0) patchRun(l.run, { done: l.step + 1 });
-    advance(file, l, l.step + 1);
+    advance(file, l, l.step + 1, answer);
   };
 
   /** Run `l` of `file` goes on from step `from` (0-based; "end" or past the last: done): each `if` on the way chooses the next
    *  step from the agent's last answer, and the walk stops at the first message (sent), ask or wait. Every jump goes forward
    *  (file.ts), so no step is seen twice and the walk ends. Stop after this step and Workflows turned off are heard first, as
    *  a step's end is where a run stops. */
-  const advance = (file: string, l: LiveRun, from: number | "end") => {
+  const advance = (file: string, l: LiveRun, from: number | "end", answer?: string) => {
     if (l.stopAfter) return endRun(l.run, "stopped", l.stopAfter);
     if (!workflowSettings().on) return endRun(l.run, "stopped", "off");
     const sid = l.session;
@@ -559,7 +575,7 @@ export function createWorkflows(deps: WorkflowDeps) {
       if (i === "end" || i >= l.steps.length) return endRun(l.run, "done");
       const s = l.steps[i];
       if (s.kind !== "if") break;
-      const to = holds(lastAnswer(sid), s.has) ? s.yes : s.no;
+      const to = holds(answer ?? lastAnswer(sid), s.has) ? s.yes : s.no;
       i = to === "end" ? "end" : to - 1;
     }
     const step = l.steps[i];
