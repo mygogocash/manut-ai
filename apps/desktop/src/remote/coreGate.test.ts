@@ -238,6 +238,24 @@ describe("shellGate", () => {
     expect(await odd.grace("D", "1")).toBe(false);
   });
 
+  it("hands back a send_file's file as the shell checked and masked it, and refuses with its two words or as not_taken (item 343b)", async () => {
+    const said: [string, Record<string, unknown> | undefined][] = [];
+    let answer: () => Promise<unknown> = async () => ({ name: "notes.txt", text: "key ••••" });
+    const gate = shellGate(async <T,>(cmd: string, args?: Record<string, unknown>) => { said.push([cmd, args]); return (await answer()) as T; });
+    expect(await gate.file!("notes.txt", "key ghp_x")).toEqual({ name: "notes.txt", text: "key ••••" });
+    expect(said).toEqual([["remote_gate_file", { name: "notes.txt", text: "key ghp_x" }]]);
+    for (const word of ["file_too_long", "bad_file"]) {
+      answer = async () => { throw word; };
+      expect(await gate.file!("n", "t")).toEqual({ refused: word });
+    }
+    answer = async () => { throw "level"; };
+    expect(await gate.file!("n", "t")).toEqual({ refused: "not_taken" });
+    answer = async () => ({ name: "n" });
+    expect(await gate.file!("n", "t")).toEqual({ refused: "not_taken" });
+    answer = async () => null;
+    expect(await gate.file!("n", "t")).toEqual({ refused: "not_taken" });
+  });
+
   it("orders passkeys none, session, each", () => {
     expect(stricter("none", "session")).toBe("session");
     expect(stricter("each", "session")).toBe("each");
