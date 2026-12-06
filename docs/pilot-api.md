@@ -2757,7 +2757,7 @@ change needs an existing pilot shop (404 `shop_not_found` otherwise), as the con
 
 The shop's own session (the lifted auth's, whose tenant is the shop) has the same routes for its own shop, with no
 `tenant` in the body (a body that names one is refused): `GET /v1/routines`, `POST /v1/routines`,
-`POST /v1/routines/pause`, `POST /v1/routines/resume`, `POST /v1/routines/remove` (each `{ routineId }`), and
+`POST /v1/routines/pause` and `POST /v1/routines/resume` (each `{ routineId }`), the three removal steps below, and
 `POST /v1/team/pause` and `POST /v1/team/resume` (`{}`). The session's read also lists the first-week questions the owner has
 not answered yet, and `POST /v1/questions/answer` answers one (item 238a, "Shop templates", below). No session answers 401
 `unauthorized`, and so does the operator
@@ -2766,6 +2766,20 @@ sign-in, whose tenant is no shop, answers 404 `not_found` (24 Nov 2026), after i
 written: a routine made for it would set a clock that fires for nothing, every time, for good. A pilot shop's tenant can
 never be a session, so its routines are the operator's until the operator links the owner's account: that account's
 owner session then has these routes for its shop ("Several shops", below), and the log names the account's id.
+
+A session removes a routine only through the shared removal approval (item 238b, `apps/api/src/removal-approval.ts`), as a
+conversation, a link and a fact are removed:
+
+| Method and path | Body | Answer |
+| --- | --- | --- |
+| `POST /v1/routines/removal` | exactly `{ routineId, name }`, the name the owner saw | `{ request }`: an approval-core `command` for ten minutes, offering `remove` and `keep`, whose `detail` is `{ action: "routine.remove", tenant, shopName, routineId, name }`. Nothing is removed. 404 `not_found` for a routine the shop does not have, 409 `routine_changed` for a name it does not have |
+| `POST /v1/routines/removal/decision` | exactly `{ approval, seenRevision, approve }` | `{ decision }`, once. 404 `approval_not_found`, 403 `approval_owner_mismatch` for another owner, 409 `already_decided` or a stale revision, 410 `approval_expired` |
+| `POST /v1/routines/remove` | exactly `{ routineId, approval }` | `{ removed: routineId }`: the yes is consumed in the transaction that removes the routine and its runs, and its clock goes after. `{ routineId }` alone is 400 `invalid_request`; 409 `approval_required`, `approval_declined`, `approval_mismatch` (another routine, even one with the same name), `approval_consumed` or `routine_changed`; 410 `approval_expired`; 404 `approval_not_found` (another shop) or `not_found` |
+
+The owner the session names is checked again inside each step's transaction against a live session of the shop, so an unlink or a
+change of owner between the steps carries no yes across. The operator's `POST /v1/admin/routines/remove` stays as it was, on the id
+alone, as item 175 kept the console's Forget; the shop's object refuses an id alone from any other actor. A tenant's deletion wipes
+its removal asks with its routines.
 
 **Choosing the team (item 237e, 4 Dec 2026).** The members are templates the owner adds, not made for them (the owner: "ok
 for agent just make it as template to let user spawn so not prebuilt for them"). A shop its owner makes (`POST /v1/shops/new`)
@@ -3666,7 +3680,9 @@ settle-once rules run identically to the desktop.
 | `GET /v1/web/schedules` | `?shop=` | `GET /v1/schedules` (owner only) |
 | `POST /v1/web/routines/pause` | `{ shop, routineId }` | `POST /v1/routines/pause` (owner only) |
 | `POST /v1/web/routines/resume` | `{ shop, routineId }` | `POST /v1/routines/resume` (owner only) |
-| `POST /v1/web/routines/remove` | `{ shop, routineId }` | `POST /v1/routines/remove` (owner only) |
+| `POST /v1/web/routines/removal` | `{ shop, routineId, name }` | `POST /v1/routines/removal` (owner only; approval-core step 1) |
+| `POST /v1/web/routines/removal/decision` | `{ shop, approval, seenRevision, approve }` | `POST /v1/routines/removal/decision` (owner only; approval-core step 2) |
+| `POST /v1/web/routines/remove` | `{ shop, routineId, approval }` | `POST /v1/routines/remove` (owner only; approval-core step 3) |
 | `POST /v1/web/routines/allowance` | `{ shop, routineId, scope }` | `POST /v1/routines/allowance` (owner only; approval-core allowance) |
 | `POST /v1/web/routines/allowance/revoke` | `{ shop, routineId }` | `POST /v1/routines/allowance/revoke` (owner only; approval-core revoke) |
 | `POST /v1/web/team/pause` | `{ shop }` | `POST /v1/team/pause` (owner only) |

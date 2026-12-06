@@ -5,6 +5,9 @@
 //   open      one chat: its messages, its current step and its asks, with a cursor into its journal
 //   catchup   what a chat did since a cursor: its events, or with `compact: true` its changes (item 278a), or the whole chat
 //             again when the journal no longer holds the range or the whole chat is smaller
+//   search    words found in the chats as `open` would show them, waiting asks first and then newest first, each hit with
+//             its chat, when and a short masked snippet, within fixed bounds (`partial` when it stopped early), with Watch and
+//             no passkey (item 348b, search.ts). The words are answered and forgotten, never logged or kept
 //   allow     Allow once, in two steps: the Mac issues a one-use challenge bound to the device, the ask, its revision and
 //             the choice, and the phone answers it with a passkey (Face ID or the passcode). Only an answer
 //             `DecisionChallenges.verify` says `ok` to reaches `settleApproval`, with the phone's device id as who decided.
@@ -114,6 +117,7 @@ import { FILE_REQUESTS, SAVE_HASH, saveText, type FileSave, type MachineFiles } 
 import { EDITOR_REQUESTS, type EditorOpen, type EditorTarget, type MachineEditors } from "./editors";
 import type { Timers } from "./link";
 import { type CoreForm, type CoreGate, stricter } from "./coreGate";
+import { answerSearch } from "./search";
 
 /** How long the chats of a device whose last channel closed by itself are held: still numbered in their journals and sent
  *  nothing, so a redial catches up from its cursor rather than taking each chat whole (docs/multi-machine.md, part 13). It
@@ -138,7 +142,7 @@ interface DeviceWatch {
 }
 
 /** The original phone requests and 108c's Work requests. Later phases add handlers for the other table entries. */
-export const REQUESTS =["list", "open", "catchup", "allow", "reply", "stop", "notify", "status", "projects", "start", "send", "picture", "revoke"] as const;
+export const REQUESTS =["list", "open", "catchup", "search", "allow", "reply", "stop", "notify", "status", "projects", "start", "send", "picture", "revoke"] as const;
 type RequestName = (typeof REQUESTS)[number];
 const MANAGE_REQUESTS = ["update", "report", "pair_code", "pair_allow", "set_level"] as const;
 /** The fields each step of a move may carry, besides `t` and `id`. A name or step outside this table, and a field outside its step's
@@ -455,6 +459,11 @@ export class Server {
         return this.#open(deviceId, sessionId, id, request, refuse);
       case "catchup":
         return this.#catchUp(deviceId, sessionId, id, request, refuse);
+      case "search": {
+        // Answered and forgotten (search.ts): the words are in this request alone, and nothing here keeps them.
+        const found = answerSearch(this.#deps.chats, request, () => this.#deps.now());
+        return found === "malformed" ? refuse("malformed") : [{ t: "found", id, ...found }];
+      }
       case "allow":
         return this.#allow(deviceId, id, request, refuse, rule);
       case "reply":
