@@ -9,6 +9,8 @@ import { practiceCompanion } from "../src/api/practiceCompanion";
 import { PRACTICE_SHOPS, practiceOwner } from "../src/api/practiceOwner";
 import { practiceBackend } from "../src/app/mac/practice";
 import { mayAnswer, readNeeds, type NeedsRead } from "../src/app/needs";
+import { MobileHostProvider } from "@manut/mobile-ui";
+import { ManutThread } from "../src/app/ManutThread";
 import { OwnerShell, type ShellView } from "../src/app/OwnerShell";
 import { en as s } from "../src/app/strings";
 import { stubApi } from "./helpers";
@@ -28,14 +30,17 @@ const flush = async () => {
 /** The practice world with no request waiting, so the conversation can be talked to. */
 const quiet = (w: Awaited<ReturnType<typeof world>>) => ({ ...w, needs: w.needs.ok ? { ...w.needs, asks: [], recent: [] } : w.needs });
 
-async function world() {
+async function world(canSend = true) {
   const practice = await practiceOwner(() => NOW);
   const send = vi.fn(async (input: { shop: string; text: string }) => practice.companion.send(input.shop, input.text));
   const decide = vi.fn(async () => ({ status: 500, body: {} }));
   const api = stubApi({
     webApprovals: (shop, state) => practice.approvals(shop, state),
     webDecide: decide,
-    webCompanion: async (shop) => practice.companion.read(shop),
+    webCompanion: async (shop) => {
+      const read = await practice.companion.read(shop);
+      return { ...read, body: { ...(read.body as object), canSend } };
+    },
     webChatThread: async (shop, id, page) => practice.companion.page(shop, id, page),
     webCompanionSend: send,
   });
@@ -84,12 +89,26 @@ describe("where voice is offered", () => {
     held.engines = standIn().engines;
     const w = await world();
     const home = draw("today", w);
+    await flush();
     expect(screen.getByTestId("home-voice").getAttribute("aria-label")).toBe("Voice");
     home.unmount();
     draw("chat", quiet(w));
     await flush();
     expect(screen.getByTestId("chat-call").getAttribute("aria-pressed")).toBe("false");
     expect(await screen.findByTestId("chat-mic")).not.toBeNull();
+  });
+
+  it("offers none of them while the API will not accept a message (its chat switch is off), since each utterance would be refused (CodeRabbit, #531)", async () => {
+    held.engines = standIn().engines;
+    const off = quiet(await world(false));
+    const home = draw("today", off);
+    await flush();
+    expect(screen.queryByTestId("home-voice")).toBeNull();
+    home.unmount();
+    draw("chat", off);
+    await flush();
+    expect(screen.queryByTestId("chat-call")).toBeNull();
+    expect(screen.queryByTestId("chat-mic")).toBeNull();
   });
 
   it("offers neither while offline, when nothing can be sent", async () => {
@@ -149,7 +168,12 @@ describe("Call", () => {
     act(() => void vi.advanceTimersByTime(PAUSE_MS + 300));
     act(() => engine.end());
     await flush();
-    expect(w.send).toHaveBeenCalledExactlyOnceWith({ shop: expect.any(String), text: "how is the shop" });
+    // It went to the workspace the person owns and has open, and that workspace's answer is in the conversation.
+    const owned = PRACTICE_SHOPS.find((one) => one.role === "owner" && one.ready)!;
+    expect(w.send).toHaveBeenCalledExactlyOnceWith({ shop: owned.id, text: "how is the shop" });
+    const sent = (await w.send.mock.results[0]!.value) as { status: number; body: { answer: { text: string } } };
+    expect(sent.status).toBe(200);
+    expect(screen.getByTestId("companion-thread").textContent).toContain(sent.body.answer.text);
     // Stop gives the button back
     fireEvent.click(screen.getByTestId("voice-stop"));
     expect(engine.listening()).toBe(false);
@@ -204,6 +228,31 @@ describe("Call", () => {
     for (const word of ["yes", "allow", "approve"]) act(() => engine.hear(word, true));
     expect(w.send).not.toHaveBeenCalled();
     expect(w.decide).not.toHaveBeenCalled();
+  });
+});
+
+describe("what is heard once Chat is hidden (CodeRabbit, #531)", () => {
+  it("is dropped: a final result that arrives between the hide and voice mode's own stop sends nothing", async () => {
+    vi.useFakeTimers({ toFake: ["setInterval", "clearInterval", "Date"] });
+    const engine = standIn();
+    held.engines = engine.engines;
+    const w = quiet(await world());
+    // The thread alone, with Call on, so the same tree is drawn again hidden with Call still on: the render between the hide
+    // and voice mode's own passive stop.
+    const host = { YourMac: () => null, voice: engine.engines, voicePlatform: "web" as const };
+    const draws = (visible: boolean) => (
+      <MobileHostProvider host={host}><ManutThread s={s} api={w.api} shops={PRACTICE_SHOPS} needs={w.needs} answered={new Map()} busy={null} live onAnswer={vi.fn()} onPassedOn={vi.fn()} now={NOW} visible={visible} call={{ on: true, set: vi.fn() }} /></MobileHostProvider>
+    );
+    const view = render(draws(true));
+    await flush();
+    expect(engine.log.listens).toHaveLength(1);
+    act(() => engine.hear("how is the shop"));
+    view.rerender(draws(false));
+    await flush();
+    act(() => void vi.advanceTimersByTime(PAUSE_MS + 300));
+    act(() => engine.end());
+    await flush();
+    expect(w.send).not.toHaveBeenCalled();
   });
 });
 

@@ -541,7 +541,7 @@ describe("chat and three-step thread deletion through approval-core", () => {
 
     // The companion (item 342a): none yet, made by the first message to it, then read; the query takes `shop` alone.
     const companionPath = `/v1/web/chat/companion?shop=${encodeURIComponent(owned.tenant)}`;
-    expect((await browser.send("GET", companionPath)).body).toEqual({ current: null, earlier: [] });
+    expect((await browser.send("GET", companionPath)).body).toEqual({ current: null, earlier: [], canSend: true });
     expect((await browser.send("GET", `${companionPath}&before=m1`)).status).toBe(400);
     const toCompanion = await browser.send("POST", "/v1/web/chat/messages",
       { shop: owned.tenant, thread: "companion", text: "Good morning" }, { env: standInEnv });

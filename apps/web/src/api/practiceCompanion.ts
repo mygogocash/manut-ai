@@ -91,7 +91,7 @@ export function practiceCompanion(now: () => number, shops: readonly WebShop[]):
       const segments = segmentsOf(shop);
       if (!Array.isArray(segments)) return segments;
       const newest = segments.toSorted((a, b) => b.segment - a.segment);
-      return { status: 200, body: { current: newest[0] ? view(newest[0]) : null, earlier: newest.slice(1).map(view) } };
+      return { status: 200, body: { current: newest[0] ? view(newest[0]) : null, earlier: newest.slice(1).map(view), canSend: true } };
     },
 
     page(shop, id, page) {

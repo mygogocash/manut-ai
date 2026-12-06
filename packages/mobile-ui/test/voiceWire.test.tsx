@@ -288,6 +288,8 @@ describe("the composer's microphone", () => {
     // no microphone while the ask waits, and what the platform still says goes nowhere
     expect(screen.queryByTestId("chat-mic")).toBeNull();
     for (const word of ASSENT) act(() => engine.hear(word, true));
+    // The cancelled recognition's own late result is delivered through its kept callback, which `hear` no longer reaches.
+    for (const word of ASSENT) act(() => engine.late(word));
     expect(field().value).toBe("Pay the supplier");
     expect(send).not.toHaveBeenCalled();
     // decided with the card: the microphone is back, and it never speaks again for a mic that was idle
@@ -403,6 +405,8 @@ describe("voice mode", () => {
     expect(line()).toContain("how are sales");
     act(() => void vi.advanceTimersByTime(PAUSE_MS - 500));
     expect(sent).toEqual([]);
+    // Not stopped before the pause is over: stopping at one second would also leave nothing sent here.
+    expect(engine.log.stopped).toBe(0);
     act(() => void vi.advanceTimersByTime(1000));
     expect(engine.log.stopped).toBe(1);
     act(() => engine.end());
@@ -507,9 +511,12 @@ describe("voice mode", () => {
     change({ running: true });
     change({ running: false, answers: [{ id: "a1", text: "I can do that. First I need your yes." }] });
     expect(engine.speaking()).toBe(true);
+    const hushedBefore = engine.log.hushed;
+    const spokenBefore = engine.log.spoken.length;
     change({ asking: true });
-    // the answer was hushed in the same render, and all that is said now is the one sentence
-    expect(engine.log.hushed).toBeGreaterThan(0);
+    // the answer was hushed in the same render, and all that is said now is the one sentence, said once
+    expect(engine.log.hushed).toBeGreaterThan(hushedBefore);
+    expect(engine.log.spoken).toHaveLength(spokenBefore + 1);
     expect(engine.log.spoken.at(-1)).toBe(consentWords("en-US").askSpoken);
     act(() => engine.finishSpeaking());
     expect(engine.listening()).toBe(false);

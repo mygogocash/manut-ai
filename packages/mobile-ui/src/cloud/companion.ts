@@ -128,6 +128,9 @@ export type Pager = {
   done: boolean;
   /// The live segment's id, or null before the first message.
   live: string | null;
+  /// Whether the API would accept a message now (its `buddyChat` switch is on). Voice and Call send on their own, so they are
+  /// offered only when this is true; an older API that does not say is taken as able, as it was before the field.
+  canSend: boolean;
 };
 
 export type Read<T> = { ok: true; value: T } | { ok: false; why: CompanionRefusal };
@@ -213,7 +216,7 @@ export async function openCompanion(api: CompanionApi, shop: string, want = COMP
   const queue = [...(current ? [current] : []), ...earlier]
     .toSorted((a, b) => b.segment - a.segment)
     .filter((one) => (seen.has(one.id) ? false : (seen.add(one.id), true)));
-  const empty: Pager = { messages: [], queue, cursor: null, done: queue.length === 0, live: current?.id ?? null };
+  const empty: Pager = { messages: [], queue, cursor: null, done: queue.length === 0, live: current?.id ?? null, canSend: read.value.canSend !== false };
   return queue.length === 0 ? { ok: true, value: empty } : readOlder(api, shop, empty, want);
 }
 

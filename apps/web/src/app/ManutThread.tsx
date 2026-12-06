@@ -56,6 +56,9 @@ export type ManutThreadProps = {
   now?: number;
   /// Call's flag (item 346b): the shell's top-right button sets it, and voice mode runs on this conversation.
   call?: Call;
+  /// Tells the shell whether this workspace's conversation may be sent to (null until it is read), so Voice and Call are offered
+  /// only where a message would be accepted.
+  onCanSend?: (shop: string, can: boolean | null) => void;
 };
 
 /// One entry of the timeline.
@@ -122,7 +125,7 @@ export function ManutThread(props: ManutThreadProps) {
   return <Thread key={companionShopOf(props.shops)?.id ?? ""} {...props} />;
 }
 
-function Thread({ s, api, shops, needs, answered, busy, live, onAnswer, onPassedOn, visible = true, now = Date.now(), call }: ManutThreadProps) {
+function Thread({ s, api, shops, needs, answered, busy, live, onAnswer, onPassedOn, visible = true, now = Date.now(), call, onCanSend }: ManutThreadProps) {
   const w = s.companion;
   const shop = companionShopOf(shops);
   const [pager, setPager] = useState<Pager | null>(null);
@@ -166,6 +169,11 @@ function Thread({ s, api, shops, needs, answered, busy, live, onAnswer, onPassed
       gone = true;
     };
   }, [api, shopId, attempt]);
+
+  const canSend = pager === null ? null : pager.canSend;
+  useEffect(() => {
+    if (shopId) onCanSend?.(shopId, canSend);
+  }, [onCanSend, shopId, canSend]);
 
   // An opening that failed for want of a connection is tried again when the connection returns, without the person leaving
   // the tab and coming back; any other failure waits for the Try again button beside it.
@@ -290,12 +298,16 @@ function Thread({ s, api, shops, needs, answered, busy, live, onAnswer, onPassed
       sending: pending.some((one) => one.state === "sending"),
       asking,
       answers: (pager?.messages ?? []).filter((one) => one.from !== "owner").map((one) => ({ id: one.key, text: one.text })),
-      send: (text) => send(text),
+      // Policy: what is heard after Chat hides is dropped. Hiding turns Call off in the same render but voice mode stops only in a
+      // passive effect, so a final result can arrive between the two; it must not post a message from a view nobody is looking at.
+      send: (text) => {
+        if (visibleNow.current) send(text);
+      },
       max: COMPANION_MESSAGE_MAX,
     },
     // Only after a complete read of the approvals: until it answers, or while a workspace's listing failed, an ask that already
     // waits would not show, and Call would send it what was heard as an ordinary message.
-    !!shop && !!pager && live && readInFull(needs),
+    !!shop && !!pager && pager.canSend && live && readInFull(needs),
   );
 
   const when = (ms: number) => whenText(s, new Date(ms).toISOString(), now);
@@ -394,7 +406,7 @@ function Thread({ s, api, shops, needs, answered, busy, live, onAnswer, onPassed
           {file && <AttachedChip words={w.attach} file={file} onRemove={() => setFile(null)} />}
           <div className="pf-box">
             <div className="pf-send">
-              <Composer label={w.messageLabel} sendLabel={w.send} max={COMPANION_MESSAGE_MAX} locked={sending || !live} attach={plus} send={(text) => send(text)} mic={{ asking, off: voice.on || (call?.on ?? false), unsure: !readInFull(needs) }} />
+              <Composer label={w.messageLabel} sendLabel={w.send} max={COMPANION_MESSAGE_MAX} locked={sending || !live} attach={plus} send={(text) => send(text)} mic={{ asking, off: voice.on || (call?.on ?? false), unsure: !readInFull(needs) || pager?.canSend === false }} />
             </div>
           </div>
         </footer>

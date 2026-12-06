@@ -289,15 +289,20 @@ function Shell({ s, view, signedIn, waiting, practice, notes, body, home, mac, a
   const [callFor, setCallFor] = useState<string | null>(null);
   const calling = callFor !== null && callFor === companionId;
   const setCalling = useCallback((on: boolean) => setCallFor(on ? companionId : null), [companionId]);
-  const mayTalk = voice !== null && signedIn && thread !== null && thread.live && companionShopOf(thread.shops) !== null;
+  // Whether the companion's API accepts a message, as the conversation's own read said (ManutThread). Until it is read, or while
+  // the operator's chat switch is off, Voice and Call are not offered: each utterance would be refused 403 `feature_disabled`.
+  const [sendable, setSendable] = useState<{ shop: string; can: boolean | null } | null>(null);
+  const canSend = sendable !== null && sendable.shop === companionId && sendable.can === true;
+  const onCanSend = useCallback((shop: string, can: boolean | null) => setSendable({ shop, can }), []);
+  const mayTalk = voice !== null && signedIn && thread !== null && thread.live && companionShopOf(thread.shops) !== null && canSend;
   // The connection to the conversation. A request made while it is down must not wait for it to return and then start listening
   // with no new press; while it is up, a request waits as long as the approvals read takes.
   const threadLive = thread?.live ?? false;
   useEffect(() => {
     // Read through the update, not the closure: Home's Voice sets the flag before the hash change shows Chat, and this effect
     // must not run again for the flag itself and clear the request while the view is still Home.
-    setCallFor((on) => (view !== "chat" || !threadLive || (on !== null && on !== companionId) ? null : on));
-  }, [view, companionId, threadLive]);
+    setCallFor((on) => (view !== "chat" || !threadLive || !canSend || (on !== null && on !== companionId) ? null : on));
+  }, [view, companionId, threadLive, canSend]);
   const hostSettings: HostSettings = {
     version: VERSION,
     language: "English",
@@ -540,7 +545,7 @@ function Shell({ s, view, signedIn, waiting, practice, notes, body, home, mac, a
           // changed workspace still clear it (`thread` goes null; ManutThread is keyed by workspace). A Call request made on Home
           // waits in `callFor` and reaches the thread only once Chat shows, so the microphone never opens on a hidden view.
           <div style={{ display: view === "chat" ? "contents" : "none" }} data-testid="companion-slot">
-            <ManutThread s={s} {...thread} visible={view === "chat"} call={{ on: calling && view === "chat", set: setCalling }} />
+            <ManutThread s={s} {...thread} visible={view === "chat"} call={{ on: calling && view === "chat", set: setCalling }} onCanSend={onCanSend} />
           </div>
         )}
         {homeView ??
