@@ -411,7 +411,8 @@ impl Wake {
         set_cloexec(fd.as_raw_fd())?;
         Ok(Self(fd))
     }
-    pub fn wait(&self, descriptors: &[(RawFd, bool, bool)]) -> io::Result<()> {
+    /// Sleeps until a descriptor is ready, `until` comes (a masker's held output falling due), or 25 ms pass.
+    pub fn wait(&self, descriptors: &[(RawFd, bool, bool)], until: Option<Instant>) -> io::Result<()> {
         let mut changes = Vec::new();
         for &(fd, reading, writing) in descriptors {
             for filter in [reading.then_some(libc::EVFILT_READ), writing.then_some(libc::EVFILT_WRITE)].into_iter().flatten()
@@ -427,9 +428,11 @@ impl Wake {
             }
         }
         let mut events: [libc::kevent; 8] = unsafe { std::mem::zeroed() };
+        let most = Duration::from_millis(25);
+        let wait = until.map_or(most, |t| t.saturating_duration_since(Instant::now()).min(most));
         let timeout = libc::timespec {
             tv_sec: 0,
-            tv_nsec: 25_000_000,
+            tv_nsec: wait.as_nanos() as _,
         };
         let n = unsafe {
             libc::kevent(

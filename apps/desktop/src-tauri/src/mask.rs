@@ -166,6 +166,27 @@ impl Pattern {
         out
     }
 
+    /// Whether [`Pattern::edits`] could find any match in `t`: the same stretches, read by `is_match` alone, which builds
+    /// no captures and no edits. A stretch read in its UTF-16 view is answered yes without reading it, so a no is always
+    /// exact and a yes only means the passes must run. [`masked`] reads it to skip a text no pattern finds anything in.
+    fn finds(&self, t: &str) -> bool {
+        let stretch = |t: &str| (self.wide && t.chars().any(|ch| u32::from(ch) > 0xFFFF)) || self.rx.is_match(t);
+        if !self.lines || !(t.contains(['\u{2028}', '\u{2029}']) || (self.starts && t.contains("\r\n"))) {
+            return stretch(t);
+        }
+        // cut where `edits` cuts, so `^` and `$` stand where they stand there
+        let b = t.as_bytes();
+        let cut = |&(at, ch): &(usize, char)| matches!(ch, '\u{2028}' | '\u{2029}') || (self.starts && ch == '\n' && at > 0 && b[at - 1] == b'\r');
+        let mut from = 0;
+        for (at, ch) in t.char_indices().filter(cut) {
+            if stretch(&t[from..at]) {
+                return true;
+            }
+            from = at + ch.len_utf8();
+        }
+        stretch(&t[from..])
+    }
+
     /// One stretch of [`Pattern::edits`], which starts at `base` in the whole text: its replacements, placed in the whole
     /// text, added to `out`.
     fn replace_in(&self, t: &str, base: usize, f: &mut impl FnMut(&Caps, usize) -> String, out: &mut Vec<Edit>) {
@@ -1097,6 +1118,21 @@ pub fn mask_secrets(t: &str) -> String {
 /// [`mask_secrets`]' text and, with `follow`, [`mask_spans`]' ranges, from the one run of the passes, so the two cannot
 /// drift.
 fn masked(t: &str, follow: bool) -> (String, Vec<std::ops::Range<usize>>) {
+    // Each pass below changes the text only where its pattern matches, so when no pattern matches the text as it is, no
+    // pass changes it and every later pass reads it unchanged too: the result is the text itself with no spans, exactly.
+    // The terminal masks every line a program writes through here (item 205b), and a line no pattern touches is nearly
+    // every line; the passes cost a copy of the text and of its spans each even when they find nothing, which made
+    // `yes` take seven seconds per 2 MiB in a debug build and the credit test miss its deadline on CI (item 205e).
+    let s = secrets();
+    let passes = s.whole.iter().map(|(rx, _)| rx).chain(s.split.iter().map(|(rx, _)| rx)).chain([&s.tokens]).chain(&s.kept).chain([&s.assigned]);
+    if !passes.into_iter().any(|rx| rx.finds(t)) {
+        return (t.to_string(), Vec::new());
+    }
+    masked_passes(t, follow)
+}
+
+/// [`masked`] without its shortcut: every pass, always.
+fn masked_passes(t: &str, follow: bool) -> (String, Vec<std::ops::Range<usize>>) {
     let s = secrets();
     let mut tr = Track::new(t, follow);
     mask_whole(s, &mut tr, false);
@@ -1277,10 +1313,34 @@ mod tests {
             texts.push(format!("{before}{key}{after}"));
             texts.push(format!("{before}{key} {key}\n{after}"));
         }
+        // Texts the shortcut answers alone: nothing in them for any pattern, with the line ends and characters its cutting
+        // and its UTF-16 view read differently.
+        for plain in ["x\r\n", "", "\r\n\r\n", "Compiling serde_json v1.0.128\r\n", "a\u{2028}b\u{2029}c", "emoji \u{1F600} here\r\n"] {
+            texts.push(plain.to_string());
+        }
         for t in &texts {
             let spans = mask_spans(t);
             assert!(spans.windows(2).all(|w| w[0].end <= w[1].start), "{t:?}");
             assert_eq!(spliced(t, &spans), mask_secrets(t), "{t:?}");
+            // the shortcut is exact: the same text and spans as every pass (item 205e)
+            assert_eq!(masked(t, true), masked_passes(t, true), "{t:?}");
+            assert_eq!(masked(t, false), masked_passes(t, false), "{t:?}");
+        }
+    }
+
+    /// The shortcut is taken only when no pattern finds anything (item 205e): a line with no key is answered by it, and
+    /// a key on any family's pattern still goes through the passes and is masked.
+    #[test]
+    fn a_text_no_pattern_finds_skips_the_passes_and_a_key_never_does() {
+        let s = secrets();
+        let all: Vec<&Pattern> = s.whole.iter().map(|(rx, _)| rx).chain(s.split.iter().map(|(rx, _)| rx)).chain([&s.tokens]).chain(&s.kept).chain([&s.assigned]).collect();
+        for plain in ["x\r\n", "Compiling serde_json v1.0.128 (registry+https://github.com/rust-lang/crates.io-index)\r\n"] {
+            assert!(!all.iter().any(|rx| rx.finds(plain)), "{plain:?}");
+        }
+        let x = |n: usize| "X".repeat(n);
+        for key in [format!("ghp_{}\r\n", x(36)), "token=abc123def\r\n".to_string(), "PASSWORD=hunter2 make\r\n".to_string()] {
+            assert!(all.iter().any(|rx| rx.finds(&key)), "{key:?}");
+            assert!(!mask_spans(&key).is_empty(), "{key:?}");
         }
     }
 

@@ -10,6 +10,7 @@ import {
   decodeApprovals,
   detailOf,
   isAsk,
+  outcomeSettles,
   optionFor,
   parseAskId,
   readDecision,
@@ -42,7 +43,7 @@ describe("an open request", () => {
 
   it("keeps what the request shows, and only the words this app shows: the operation, where it goes, to whom, and its text", () => {
     const a = decodedOne({ detail: { ...replyDetail(), canary: "CANARY", nested: { token: "CANARY" } } });
-    expect(detailOf(a.record.request)).toEqual({ actionId: "action-1", operationType: "line.message.push", targetResourceId: "bot-user-1", recipient: "U-customer", text: "Your order ships tomorrow morning." });
+    expect(detailOf(a.record.request)).toEqual({ actionId: "action-1", operationType: "line.message.push", targetResourceId: "bot-user-1", recipient: "U-customer", text: "Your files go out tomorrow morning." });
     expect(JSON.stringify(a)).not.toContain("CANARY");
   });
 
@@ -227,5 +228,15 @@ describe("every answer of the decision route", () => {
       { status: 500, body: null }, { status: 418, body: { error: "teapot" } }]) {
       expect(readDecision(answer, true), JSON.stringify(answer)).toEqual({ kind: "unclear" });
     }
+  });
+});
+
+describe("outcomeSettles", () => {
+  it("counts only an answer that took the request off this person as settled; the rest keep voice silent (CodeRabbit, #531)", () => {
+    expect(outcomeSettles(null)).toBe(false);
+    for (const kind of ["unclear", "not_offered", "consent_required", "switched_off", "session_ended"] as const) expect(outcomeSettles({ kind })).toBe(false);
+    expect(outcomeSettles({ kind: "decided", approved: true, action: null })).toBe(true);
+    expect(outcomeSettles({ kind: "changed" })).toBe(true);
+    expect(outcomeSettles({ kind: "gone" })).toBe(true);
   });
 });

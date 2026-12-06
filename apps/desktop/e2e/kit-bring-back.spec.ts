@@ -7,7 +7,7 @@
 import { expect, test, type Page } from "@playwright/test";
 import { openCode } from "./start";
 
-const ROOT = "/home/you/code/baanmali-preorder";
+const ROOT = "/home/you/code/northlight-portal";
 
 /** A Claude Code session in the project, running as a chat, started with `first`. */
 async function startIn(page: Page, first: string): Promise<string> {
@@ -33,7 +33,7 @@ const openSession = (page: Page, id: string) =>
 const send = (page: Page, id: string, text: string) => page.evaluate(([i, t]) => (window as any).__manutSessions.send(i, t), [id, text]);
 const lane = (page: Page, id: string) => page.getByTestId(`lane-${id}`);
 /** The folder the lane works in: its own (a worktree of the project), where the stand-in keeps the lane's files. */
-const LANE = "/home/you/.manut/lanes/baanmali-preorder/add-promptpay-qr-checkout";
+const LANE = "/home/you/.manut/lanes/northlight-portal/add-promptpay-qr-checkout";
 /** The pretend folder the stand-in keeps the lane's files in. */
 const files = (page: Page) => page.evaluate((dir) => Object.keys((window as any).__manutMockFolders[dir]).sort(), LANE);
 /** The person changes the pretend folder by hand, as an editor would. */
