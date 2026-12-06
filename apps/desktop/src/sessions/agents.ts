@@ -4,6 +4,7 @@ import { t } from "../i18n";
 import { harness, harnessByName } from "../harness/registry";
 import type { LaneBranch, LaneSource } from "../code/laneBranch";
 import type { ReachEntry } from "../jobs/reachList";
+import type { WorkflowLevel } from "../workflows/level";
 
 // The agent programs a session can run, and the pure helpers the sidebar and the session views share.
 // Two kinds, both decided by the shell (it refuses anything else):
@@ -431,6 +432,9 @@ export interface SessionRec {
   /** A lane a workflow started (src/workflows/): the workflow's name. Nobody may be watching it, so Kit's dial reads its asks at
    *  the most careful level, Asks every time, with no kept rule, whatever the project's dial says. Saved with the session. */
   workflow?: string;
+  /** Item 273: the level a workflow's lane reads its asks at, as its file names it, under the project's own dial
+   *  (code/kitAsks.ts `workflowLevel`); none: Asks every time. Saved with the session. */
+  workflowLevel?: WorkflowLevel;
   /** Helpers is on in this lane's box (item 102e, src/jobs/leadLanes.ts): its agent is told how to ask for helper lanes, and a request
    *  becomes a Start helpers card. Only a lane's chat with a folder of its own may have it. Saved with the session. */
   helpers?: true;

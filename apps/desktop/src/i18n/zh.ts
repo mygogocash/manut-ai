@@ -54,6 +54,7 @@ import { find } from "./zh/find";
 import { gate } from "./zh/gate";
 import { gathered } from "./zh/gathered";
 import { google } from "./zh/google";
+import { gpt } from "./zh/gpt";
 import { graph } from "./zh/graph";
 import { harness } from "./zh/harness";
 import { head } from "./zh/head";
@@ -189,6 +190,7 @@ import { voice } from "./zh/voice";
 import { watch } from "./zh/watch";
 import { wf } from "./zh/wf";
 import { wfform } from "./zh/wfform";
+import { wfstep } from "./zh/wfstep";
 import { win } from "./zh/win";
 import { worktrees } from "./zh/worktrees";
 import { zone } from "./zh/zone";
@@ -248,6 +250,7 @@ export const zh: Record<Key, string> = {
   ...gate,
   ...gathered,
   ...google,
+  ...gpt,
   ...graph,
   ...harness,
   ...head,
@@ -383,6 +386,7 @@ export const zh: Record<Key, string> = {
   ...watch,
   ...wf,
   ...wfform,
+  ...wfstep,
   ...win,
   ...worktrees,
   ...zone,

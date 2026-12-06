@@ -102,6 +102,7 @@ export { ACCOUNT_CLI, accountFor } from "./sessionPure";
 import { readRecent, readTitles, titleKey, TITLED, readOpens } from "./sessionBooks";
 import "./sessionErrors";
 import type { ModelOption, SessionsState, AgentLive, Term, ChatProc } from "./sessionTypes";
+import type { WorkflowLevel } from "../workflows/level";
 export type { ModelOption, SessionsState, AgentLive } from "./sessionTypes";
 
 /** The agents whose chats a page that loads takes up again (item 213): those whose adapter in the shell says every request its agent
@@ -626,7 +627,9 @@ export function createSessions(host: SessionHost, store: () => Store = getStore,
     // a helper lane is read at its project's level, as any lane of the project, and never above its lead's: a lead read careful
     // would make its helper lanes careful too (item 102h; a workflow's lane offers no helpers today)
     const careful = !!r.workflow || (!!r.helperOf && !!rec(r.helperOf.lead)?.workflow);
-    const ctx = { chat: key, root: workDir(r), project: r.cwd, home: state.home, branch: state.live[id]?.branch, ...(careful ? { careful: true } : {}) };
+    // item 273: a workflow's lane at its file's level, under the project's dial (kitAsks.ts `workflowLevel`); a helper of one at none
+    const level = r.workflow ? r.workflowLevel : undefined;
+    const ctx = { chat: key, root: workDir(r), project: r.cwd, home: state.home, branch: state.live[id]?.branch, ...(careful ? { careful: true } : {}), ...(level ? { level } : {}) };
     return { key, ask, ctx };
   };
 
@@ -1734,6 +1737,8 @@ export function createSessions(host: SessionHost, store: () => Store = getStore,
     cwd: string;
     workflow: string;
     first: string;
+    /** item 273: the level its file names, read under the project's dial */
+    level?: WorkflowLevel;
     unattended?: boolean;
     made?: (id: string) => void;
     still?: () => boolean;
@@ -1753,6 +1758,7 @@ export function createSessions(host: SessionHost, store: () => Store = getStore,
       view: "chat",
       title: p.workflow.replace(/\s+/g, " ").trim().slice(0, NAME_MAX),
       workflow: p.workflow,
+      ...(p.level ? { workflowLevel: p.level } : {}),
       ...(ask && modesOf(p.agent).includes(ask) ? { mode: ask } : {}),
     };
     set({ list: [r, ...state.list] });
@@ -2871,6 +2877,7 @@ export function createSessions(host: SessionHost, store: () => Store = getStore,
         // a lane keeps its branch and its own folder: Resume and Restart start its agent there, never in the developer's
         ...(s.lane ? { lane: s.lane } : {}),
         ...(s.workflow ? { workflow: s.workflow } : {}),
+        ...(s.workflow && s.workflowLevel ? { workflowLevel: s.workflowLevel } : {}),
         ...(s.helpers ? { helpers: true as const } : {}),
         ...(s.reach?.length ? { reach: s.reach } : {}),
         ...(s.continuedFrom ? { continuedFrom: s.continuedFrom } : {}),

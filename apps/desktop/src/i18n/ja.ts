@@ -54,6 +54,7 @@ import { find } from "./ja/find";
 import { gate } from "./ja/gate";
 import { gathered } from "./ja/gathered";
 import { google } from "./ja/google";
+import { gpt } from "./ja/gpt";
 import { graph } from "./ja/graph";
 import { harness } from "./ja/harness";
 import { head } from "./ja/head";
@@ -189,6 +190,7 @@ import { voice } from "./ja/voice";
 import { watch } from "./ja/watch";
 import { wf } from "./ja/wf";
 import { wfform } from "./ja/wfform";
+import { wfstep } from "./ja/wfstep";
 import { win } from "./ja/win";
 import { worktrees } from "./ja/worktrees";
 import { zone } from "./ja/zone";
@@ -248,6 +250,7 @@ export const ja: Record<Key, string> = {
   ...gate,
   ...gathered,
   ...google,
+  ...gpt,
   ...graph,
   ...harness,
   ...head,
@@ -383,6 +386,7 @@ export const ja: Record<Key, string> = {
   ...watch,
   ...wf,
   ...wfform,
+  ...wfstep,
   ...win,
   ...worktrees,
   ...zone,

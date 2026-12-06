@@ -55,6 +55,7 @@ import { find } from "./en/find";
 import { gate } from "./en/gate";
 import { gathered } from "./en/gathered";
 import { google } from "./en/google";
+import { gpt } from "./en/gpt";
 import { graph } from "./en/graph";
 import { harness } from "./en/harness";
 import { head } from "./en/head";
@@ -190,6 +191,7 @@ import { voice } from "./en/voice";
 import { watch } from "./en/watch";
 import { wf } from "./en/wf";
 import { wfform } from "./en/wfform";
+import { wfstep } from "./en/wfstep";
 import { win } from "./en/win";
 import { worktrees } from "./en/worktrees";
 import { zone } from "./en/zone";
@@ -249,6 +251,7 @@ export const en = {
   ...gate,
   ...gathered,
   ...google,
+  ...gpt,
   ...graph,
   ...harness,
   ...head,
@@ -384,6 +387,7 @@ export const en = {
   ...watch,
   ...wf,
   ...wfform,
+  ...wfstep,
   ...win,
   ...worktrees,
   ...zone,

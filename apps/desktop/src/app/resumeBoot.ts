@@ -172,6 +172,8 @@ export function snapshot(st: AppState = getStore().getState(), ss: SnapshotSessi
         ...(r.lane ? { lane: r.lane } : {}),
         // a workflow's lane stays careful after a restart (src/workflows/)
         ...(r.workflow ? { workflow: r.workflow } : {}),
+        // and at its workflow's own level, under the project's dial (item 273)
+        ...(r.workflow && r.workflowLevel ? { workflowLevel: r.workflowLevel } : {}),
         // the Helpers switch stays as the person left it (item 102e)
         ...(r.helpers ? { helpers: true as const } : {}),
         // the "Kit may reach" list stays as the person left it (item 102k)
