@@ -674,12 +674,14 @@ impl Backend {
     /// One try at reaching again the helper whose connection `dead` was, for the lanes' reconnect (item 267). It never starts a
     /// helper and never hands one over: a helper that is not running any more took its lanes' history with it, and one started
     /// now would keep none of them, so only a helper already running, with the saved switch on, is connected to. A connection
-    /// another reconnect has made since is used as it is. None when this backend was reset meanwhile (Stop everything, a
-    /// degraded helper's Restart: the person ended what ran), when the switch is off, or when no helper answers this time.
+    /// another reconnect has made since is used as it is while it serves; one that has ended too is dialed past, as `dead` would
+    /// be (267b review: a second outage before the first one's lanes were all taken up left them waiting on it until the window
+    /// closed). None when this backend was reset meanwhile (Stop everything, a degraded helper's Restart: the person ended what
+    /// ran), when the switch is off, or when no helper answers this time.
     pub fn redial(&mut self, dead: &Arc<Client>) -> Option<Arc<Client>> {
         let current = self.client.clone()?;
-        if !Arc::ptr_eq(&current, dead) {
-            return current.alive().then_some(current);
+        if !Arc::ptr_eq(&current, dead) && current.alive() {
+            return Some(current);
         }
         #[cfg(test)]
         if let Some(dial) = self.dialer.as_mut() {
@@ -1283,6 +1285,39 @@ mod tests {
         assert!(backend.redial(&dead).is_none());
         assert!(backend.redial(&fresh).is_none());
         assert_eq!(dials.load(Ordering::SeqCst), 1, "nothing was reached after the reset");
+    }
+
+    /// 267b review: when the connection a first reconnect made ends too, a lane still waiting from the first end reaches the
+    /// helper again instead of being handed the dead one (or nothing) until its window closes.
+    #[test]
+    fn a_redial_dials_past_a_replacement_that_has_ended_too() {
+        let _turn = crate::term_daemon::serial();
+        let helper = Arc::new(super::super::terminals::TestHelper::new());
+        let first = helper.connect();
+        let dials = Arc::new(AtomicU64::new(0));
+        let (counted, dial) = (dials.clone(), helper.clone());
+        let mut backend = Backend::redialing(first.clone(), move || {
+            counted.fetch_add(1, Ordering::SeqCst);
+            Some(dial.connect())
+        });
+        let gone = |client: &Arc<Client>| {
+            let until = Instant::now() + Duration::from_secs(10);
+            while client.alive() {
+                assert!(Instant::now() < until);
+                std::thread::sleep(Duration::from_millis(5));
+            }
+        };
+        helper.cut();
+        gone(&first);
+        let second = backend.redial(&first).unwrap();
+        helper.cut();
+        gone(&second);
+        let third = backend.redial(&first).expect("a lane from the first end reaches the helper again");
+        assert!(third.alive() && !Arc::ptr_eq(&third, &second));
+        assert_eq!(dials.load(Ordering::SeqCst), 2);
+        assert!(third.list().is_ok());
+        backend.reset();
+        assert!(backend.redial(&first).is_none(), "still nothing after a reset");
     }
 
     #[test]

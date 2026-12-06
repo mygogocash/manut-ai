@@ -718,6 +718,11 @@ export function createSessions(host: SessionHost, store: () => Store = getStore,
     const handle = handleAgentEvent(id, proc, new Map());
     return (ev: ChatEvent) => {
       const current = procs.get(id) === proc;
+      // A reconnect (item 267) begins with `session.kept` saying `reconnecting`, its replay's own `session.kept` keeps it, and it ends at
+      // `session.live` or at a `session.kept` that says the reconnect failed.
+      if (current && ev.event === "session.kept") proc.reconnectReplay = ev.reconnecting === true || (proc.reconnectReplay === true && ev.history_missing !== true);
+      if (current && ev.event === "session.live") proc.reconnectReplay = false;
+      let unseen = false;
       if (current && typeof ev.daemon_event === "string") {
         const split = ev.daemon_event.lastIndexOf(":");
         const process = ev.daemon_event.slice(0, split);
@@ -725,6 +730,7 @@ export function createSessions(host: SessionHost, store: () => Store = getStore,
         if (split > 0 && Number.isSafeInteger(ordinal) && ordinal > 0) {
           if (ordinal <= (daemonEventHigh.get(process) ?? 0)) return;
           daemonEventHigh.set(process, ordinal);
+          unseen = true;
           if (ev.replay === true && !daemonReplayStarted.has(process)) {
             daemonReplayStarted.add(process);
             const messages = daemonSavedMessages.get(id);
@@ -745,7 +751,11 @@ export function createSessions(host: SessionHost, store: () => Store = getStore,
         }
       }
       handle(ev);
-      if (!current || ev.replay === true || ev.event === "session.kept" || ev.event === "session.live") return;
+      // A replayed event is history, except in a reconnect's replay one this page never saw: a turn that ended or an ask that came
+      // while the connection was down, in this very run, which a workflow step (its item 272 `asked` marker) or a helper run's end
+      // and budget still wait for (267b review). Its notification stays the replay's to skip, as `handleAgentEvent` decides.
+      const gap = ev.replay === true && proc.reconnectReplay === true && unseen;
+      if (!current || (ev.replay === true && !gap) || ev.event === "session.kept" || ev.event === "session.live") return;
       // a helper lane's budget, its Stop and its end read its events once the chat has them (item 102h)
       runs.event(id, ev);
       for (const w of [...chatWatchers]) w(id, ev);

@@ -295,6 +295,33 @@ test("item 267: a lane whose connection ended says it is reconnecting, takes no 
   expect(t.inputs()).toEqual([]);
 });
 
+// 267b review: what the agent did while the connection was down comes back in the reconnect's replay. It happened in this run, so the
+// listeners that wait for it (a workflow step's ask marker, a helper run's end) hear it once; what the page had already seen live, and
+// every replay that is no reconnect's, stays history.
+test("267b: an ask and a turn end from while the connection was down reach this run's watchers once, and nothing seen before does", async () => {
+  const t = await rig();
+  const hostId = t.calls().find((c) => c.op === "chat.start")!.id as number;
+  const lane = "lane-s1-0123456789abcdef";
+  const askA: ChatEvent = { ...ask, request_id: "ask-a", daemon_event: `${lane}:1` };
+  t.host.keptEvent(hostId, askA);
+  expect(t.watch).toHaveBeenCalledTimes(1);
+  t.watch.mockClear();
+  t.host.keptEvent(hostId, { event: "session.kept", history_missing: true, idle: false, adopted: true, reconnecting: true });
+  t.host.keptEvent(hostId, { event: "session.kept", history_missing: false, idle: false, adopted: true });
+  const askB: ChatEvent = { ...ask, request_id: "ask-b", daemon_event: `${lane}:2`, replay: true };
+  const end: ChatEvent = { event: "turn.end", outcome: "done", daemon_event: `${lane}:3`, replay: true };
+  for (const ev of [{ ...askA, replay: true }, askB, end]) t.host.keptEvent(hostId, ev);
+  t.host.keptEvent(hostId, { event: "session.live" });
+  const heard = t.watch.mock.calls.map(([, ev]) => (ev as ChatEvent).daemon_event);
+  expect(heard).toEqual([`${lane}:2`, `${lane}:3`]);
+  expect(t.notify).not.toHaveBeenCalled();
+  expect(t.inputs()).toEqual([]);
+  // once live, a later replay (the page coming back to the lane) is history again
+  t.watch.mockClear();
+  t.host.keptEvent(hostId, { event: "turn.end", outcome: "done", daemon_event: `${lane}:4`, replay: true });
+  expect(t.watch).not.toHaveBeenCalled();
+});
+
 test("item 267: the chat box draws no Stop while the row reconnects, and does for a live turn", () => {
   expect(boxStops(true, true)).toBe(false);
   expect(boxStops(true, undefined)).toBe(true);

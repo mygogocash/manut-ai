@@ -112,6 +112,10 @@ export interface ChatProc {
   replaying?: boolean;
   /** Native reconstruction proved there is neither a turn nor an ask. */
   keptIdle?: boolean;
+  /** Its connection to the helper ended in this run and the replay that takes it up again (item 267) has not said `session.live` yet.
+   *  A replayed event this page has not seen before (a newer `daemon_event`) is then work done while the connection was down, which
+   *  this run's watchers still wait for (267b review). */
+  reconnectReplay?: boolean;
   /** A chat of the app's own process this page took up after a reload (item 213), not a lane the terminal helper keeps: its adapter
    *  went on with it, so its asks are answered even when its history is not whole. */
   local?: boolean;
