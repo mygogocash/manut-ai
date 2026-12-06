@@ -38,6 +38,17 @@ export type DeletionState = "awaiting_owner" | "deleting" | "deleted" | "decline
 /// What a deletion takes from a shop.
 export type DeletionGoes = { messages: number; replies: number; payments: number; lineConnected: boolean };
 
+/// A chat shared by link (gap-share-chat; docs/pilot-api.md, "Chat links"): the frozen copy `GET /v1/public/chats/{key}`
+/// answers to anyone with the link. Times are milliseconds since the epoch. `cut` says the chat was longer than the copy,
+/// which keeps its newest messages only. A message's `file` is a file's name, and only when the owner shared details.
+export type SharedChatView = {
+  title: string;
+  createdAt: number;
+  expiresAt: number;
+  cut: boolean;
+  messages: { from: "owner" | "buddy"; text: string; at: number; file?: string }[];
+};
+
 /// The owner's deletion page. `goes` is counted afresh while the shop's data is there and, once it is gone, is what
 /// the shop held when the operator asked.
 export type DeletionView = {
@@ -288,6 +299,8 @@ export type FeatureFlags = {
   shopFeed: boolean;
   artifactLinks: boolean;
   skillLinks: boolean;
+  /// Chat links (docs/pilot-api.md, "Chat links"): read-only copies of a chat shared as links for seven days.
+  chatLinks: boolean;
   buddyChat: boolean;
   /// Owner messages on LINE (docs/pilot-api.md, "Owner messages on LINE"): Manut AI's cards and morning brief to linked owners.
   ownerLine: boolean;
@@ -957,6 +970,10 @@ export interface PilotApi {
 
   /// The owner's deletion link: `GET /v1/pilot/deletions/{token}` and its decision.
   getDeletion(token: string): Promise<DeletionView>;
+
+  /// A chat shared by link: its read-only copy. Rejects with 410 `switched_off` or `expired` for a link that ended, and one
+  /// 404 for every other key, so a key is never confirmed.
+  getSharedChat(key: string): Promise<SharedChatView>;
   decideDeletion(token: string, approve: boolean): Promise<DeletionView>;
 
   /// The shop's own payments to Manut AI. Rejects with 409 `slip_already_recorded`, recording nothing, for a slip

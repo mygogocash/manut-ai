@@ -295,6 +295,35 @@ test("item 267: a lane whose connection ended says it is reconnecting, takes no 
   expect(t.inputs()).toEqual([]);
 });
 
+// 267b review: what the agent did while the connection was down comes back in the reconnect's replay. It happened in this run, so the
+// listeners that wait for it (a workflow step's ask marker, a helper run's end) hear it once; what the page had already seen live, and
+// every replay that is no reconnect's, stays history.
+test("267b: an ask and a turn end from while the connection was down reach this run's watchers once, and nothing seen before does", async () => {
+  const t = await rig();
+  const hostId = t.calls().find((c) => c.op === "chat.start")!.id as number;
+  const lane = "lane-s1-0123456789abcdef";
+  const askA: ChatEvent = { ...ask, request_id: "ask-a", daemon_event: `${lane}:1` };
+  t.host.keptEvent(hostId, askA);
+  expect(t.watch).toHaveBeenCalledTimes(1);
+  t.watch.mockClear();
+  t.host.keptEvent(hostId, { event: "session.kept", history_missing: true, idle: false, adopted: true, reconnecting: true });
+  t.host.keptEvent(hostId, { event: "session.kept", history_missing: false, idle: false, adopted: true });
+  const askB: ChatEvent = { ...ask, request_id: "ask-b", daemon_event: `${lane}:2`, replay: true };
+  const end: ChatEvent = { event: "turn.end", outcome: "done", daemon_event: `${lane}:3`, replay: true };
+  for (const ev of [{ ...askA, replay: true }, askB, end]) t.host.keptEvent(hostId, ev);
+  // held until the lane takes input: a step that sends or a budget that interrupts would be refused before this
+  expect(t.watch).not.toHaveBeenCalled();
+  t.host.keptEvent(hostId, { event: "session.live" });
+  const heard = t.watch.mock.calls.map(([, ev]) => (ev as ChatEvent).daemon_event);
+  expect(heard).toEqual([`${lane}:2`, `${lane}:3`]);
+  expect(t.notify).not.toHaveBeenCalled();
+  expect(t.inputs()).toEqual([]);
+  // once live, a later replay (the page coming back to the lane) is history again
+  t.watch.mockClear();
+  t.host.keptEvent(hostId, { event: "turn.end", outcome: "done", daemon_event: `${lane}:4`, replay: true });
+  expect(t.watch).not.toHaveBeenCalled();
+});
+
 test("item 267: the chat box draws no Stop while the row reconnects, and does for a live turn", () => {
   expect(boxStops(true, true)).toBe(false);
   expect(boxStops(true, undefined)).toBe(true);
@@ -341,4 +370,82 @@ test("item 267: a kept lane taken up after a restart has its last test run back 
   expect(t.inputs()).toEqual([]);
   expect(t.watch).not.toHaveBeenCalled();
   forgetLane("agent:s1");
+});
+
+// 267b review: a replayed turn end that a workflow's next `say` step or a helper's budget acts on is heard once the lane takes input.
+// Heard earlier, its send or interrupt is refused while the replay lasts and never made again.
+test("267b: what a reconnect's replay held is heard only after the lane takes input, so a step it sends is not refused", async () => {
+  const t = await rig();
+  const hostId = t.calls().find((c) => c.op === "chat.start")!.id as number;
+  const id = t.sessions.getState().list[0]!.id;
+  const lane = "lane-s1-0123456789abcdef";
+  t.host.keptEvent(hostId, { event: "session.kept", history_missing: true, idle: false, adopted: true, reconnecting: true });
+  t.host.keptEvent(hostId, { event: "session.kept", history_missing: false, idle: false, adopted: true });
+  const sent: boolean[] = [];
+  t.sessions.onChatEvent((sid, ev) => {
+    if (sid === id && ev.event === "turn.end") void t.sessions.send(id, "next step").then((ok) => sent.push(ok), () => sent.push(false));
+  });
+  t.host.keptEvent(hostId, { event: "turn.end", outcome: "done", daemon_event: `${lane}:9`, replay: true });
+  await new Promise<void>((done) => setTimeout(done, 0));
+  expect(sent).toEqual([]);
+  t.host.keptEvent(hostId, { event: "session.live" });
+  await vi.waitFor(() => expect(sent).toEqual([true]));
+});
+
+// CodeRabbit on #600: a watcher that closes the session on the first held event leaves the rest with no process to hear them.
+test("267b: closing the session in the first held event's watcher stops the drain", async () => {
+  const t = await rig();
+  const hostId = t.calls().find((c) => c.op === "chat.start")!.id as number;
+  const id = t.sessions.getState().list[0]!.id;
+  const lane = "lane-s1-0123456789abcdef";
+  t.host.keptEvent(hostId, { event: "session.kept", history_missing: true, idle: false, adopted: true, reconnecting: true });
+  t.host.keptEvent(hostId, { event: "session.kept", history_missing: false, idle: false, adopted: true });
+  const heard: unknown[] = [];
+  t.sessions.onChatEvent((sid, ev) => {
+    if (sid !== id || ev.event !== "turn.end") return;
+    heard.push(ev.daemon_event);
+    t.sessions.close(id);
+  });
+  t.host.keptEvent(hostId, { event: "turn.end", outcome: "done", daemon_event: `${lane}:5`, replay: true });
+  t.host.keptEvent(hostId, { event: "turn.end", outcome: "done", daemon_event: `${lane}:6`, replay: true });
+  t.host.keptEvent(hostId, { event: "session.live" });
+  expect(heard).toEqual([`${lane}:5`]);
+});
+
+// CodeRabbit on #600: a reconnect that fails after the page held an unseen event must not lose it, since the retry's replay of the
+// same ordinal is skipped as already seen.
+test("267b: an event held through a failed reconnect is still heard at the retry's session.live", async () => {
+  const t = await rig();
+  const hostId = t.calls().find((c) => c.op === "chat.start")!.id as number;
+  const lane = "lane-s1-0123456789abcdef";
+  t.host.keptEvent(hostId, { event: "session.kept", history_missing: true, idle: false, adopted: true, reconnecting: true });
+  t.host.keptEvent(hostId, { event: "session.kept", history_missing: false, idle: false, adopted: true });
+  t.host.keptEvent(hostId, { event: "turn.end", outcome: "done", daemon_event: `${lane}:7`, replay: true });
+  t.host.keptEvent(hostId, { event: "session.kept", history_missing: true, idle: false, adopted: true });
+  t.host.keptEvent(hostId, { event: "session.kept", history_missing: true, idle: false, adopted: true, reconnecting: true });
+  t.host.keptEvent(hostId, { event: "session.kept", history_missing: false, idle: false, adopted: true });
+  t.host.keptEvent(hostId, { event: "turn.end", outcome: "done", daemon_event: `${lane}:7`, replay: true });
+  expect(t.watch).not.toHaveBeenCalled();
+  t.host.keptEvent(hostId, { event: "session.live" });
+  expect(t.watch.mock.calls.map(([, ev]) => (ev as ChatEvent).daemon_event)).toEqual([`${lane}:7`]);
+});
+
+// CodeRabbit on #600: two turns that ended during the outage are both stored before the drain, so the first turn end must carry its
+// own answer for a workflow's `if` step.
+test("267b: a held turn end carries the answer of its own turn, not a later one", async () => {
+  const t = await rig();
+  const hostId = t.calls().find((c) => c.op === "chat.start")!.id as number;
+  const lane = "lane-s1-0123456789abcdef";
+  t.host.keptEvent(hostId, { event: "session.kept", history_missing: true, idle: false, adopted: true, reconnecting: true });
+  t.host.keptEvent(hostId, { event: "session.kept", history_missing: false, idle: false, adopted: true });
+  const replay = (ev: ChatEvent, n: number) => t.host.keptEvent(hostId, { ...ev, daemon_event: `${lane}:${n}`, replay: true });
+  replay({ event: "turn.start", turn_id: "t-a" }, 10);
+  replay({ event: "message", id: "ma", text: "All tests pass" }, 11);
+  replay({ event: "turn.end", outcome: "done" }, 12);
+  replay({ event: "turn.start", turn_id: "t-b" }, 13);
+  replay({ event: "message", id: "mb", text: "The task finished." }, 14);
+  replay({ event: "turn.end", outcome: "done" }, 15);
+  t.host.keptEvent(hostId, { event: "session.live" });
+  const ends = t.watch.mock.calls.map(([, ev]) => ev as ChatEvent).filter((ev) => ev.event === "turn.end");
+  expect(ends.map((ev) => ev.held_answer)).toEqual(["All tests pass", "The task finished."]);
 });

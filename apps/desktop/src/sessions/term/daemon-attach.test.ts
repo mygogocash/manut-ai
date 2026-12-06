@@ -109,6 +109,35 @@ describe("attachFromDaemon", () => {
     } finally { stop.dispose(); term.dispose(); }
   });
 
+  it("parses the history with insert mode off and turns it on after, so overwrites are not drawn as insertions", async () => {
+    const snapshot = modes();
+    snapshot.insert = true;
+    const term = make();
+    const element = el();
+    try {
+      // `abc`, CR, `X` overwrites the first cell; the program enabled insert mode only after that
+      await attachFromDaemon({ term, el: element, modes: snapshot, replay: [enc.encode("abc\rX\x1b[4h")], realSize: () => ({ cols: 60, rows: 12 }), resize: async () => {} });
+      expect(term.buffer.active.getLine(0)?.translateToString(true)).toBe("Xbc");
+      expect(term.modes.insertMode).toBe(true);
+      // and live output after the adoption is inserted, as the program asked
+      await write(term, "\rY");
+      expect(term.buffer.active.getLine(0)?.translateToString(true)).toBe("YXbc");
+    } finally { term.dispose(); }
+  });
+
+  it("parses the history with insert mode on when it was already on where the retained bytes start", async () => {
+    const snapshot = modes();
+    snapshot.insert = true;
+    snapshot.replayInsert = true;
+    const term = make();
+    try {
+      // the `CSI 4 h` was evicted from the ring, so `abc`, CR, `X` must insert as the program asked
+      await attachFromDaemon({ term, el: el(), modes: snapshot, replay: [enc.encode("abc\rX")], realSize: () => ({ cols: 60, rows: 12 }), resize: async () => {} });
+      expect(term.buffer.active.getLine(0)?.translateToString(true)).toBe("Xabc");
+      expect(term.modes.insertMode).toBe(true);
+    } finally { term.dispose(); }
+  });
+
   it("waits for preamble and replay parsing, restores Kitty stacks and reclaimer, then nudges before live output", async () => {
     const term = make();
     const element = el();

@@ -5,7 +5,7 @@
 // It holds only what the moved views use today. Item 335c adds the preferences store, and later items voice and haptics,
 // each as a field of its own when it is built.
 import type { Machines } from "@manut/machine-client";
-import type { VoiceEngines } from "@manut/voice";
+import type { Platform, VoiceEngines } from "@manut/voice";
 import { createContext, useContext, useMemo, useState, type ComponentType, type ReactNode } from "react";
 import type { CloudTransport } from "./cloud/client";
 import type { OfflineStore } from "./offline/model";
@@ -69,6 +69,9 @@ export interface MobileHost {
    *  (`@manut/mobile-ui/voice`). None, or null, where the platform cannot listen: the views then show no microphone. The
    *  screens that draw it are items 337 and 338. */
   voice?: VoiceEngines | null;
+  /** Where audio goes when this platform cannot recognize a language itself, for the one question asked before the first
+   *  listen (item 346b): the iPhone's Apple, or the browser's own speech service. The web by default. */
+  voicePlatform?: Platform;
   /** The way to Manut AI's cloud (item 341c): the web's fetch on the API's origin, or the phone's `manut-api` plugin. The
    *  frame's account card signs in and lists the workspaces through it, beside the Your Mac page. Null where there is no
    *  cloud to reach: a build with no API, and practice, which reaches nothing. */
@@ -113,6 +116,11 @@ export function MobileHostProvider({ host, children }: { host: MobileHost; child
   const [fallback] = useState(createMemoryPrefsStore);
   const value = useMemo(() => (host.prefs ? host : { ...host, prefs: fallback }), [host, fallback]);
   return <HostContext.Provider value={value}>{children}</HostContext.Provider>;
+}
+
+/** The host, or none: the views that may be drawn outside a host (the composer, shared with the web's `/app/`) read this. */
+export function useOptionalMobileHost(): MobileHost | null {
+  return useContext(HostContext);
 }
 
 /** The host the views run in. A view drawn with none is a mistake in the host, said at once rather than drawn half. */

@@ -207,7 +207,7 @@ export async function chatRoute(request: Request, url: URL, env: ChatEnv, flags:
   if (caller instanceof Response) return caller;
   if (caller.role !== "owner") return json({ error: "owner_only" }, 403);
   if (url.pathname === CHAT_MESSAGES_PATH) return sendMessage(request, url, env, flags, caller, options);
-  if (reading) return listThreads(request, url, env, caller.shop, url.pathname === CHAT_COMPANION_PATH ? "companion" : "threads");
+  if (reading) return listThreads(request, url, env, flags, caller.shop, url.pathname === CHAT_COMPANION_PATH ? "companion" : "threads");
   if (removing) return removeThread(request, url, env, caller);
   if (pinning) return pinThread(request, url, env, caller);
   return readThread(request, url, env, caller.shop, threadMatch![1]!);
@@ -340,7 +340,7 @@ function gatewayRefusal(result: Exclude<ModelCallResult, { ok: true }>): Respons
 /// `GET /v1/chat/threads`: the shop's threads, newest first, each companion segment marked `companion: true`. There are at
 /// most 50 task threads and 10 segments, so there is no page. `GET /v1/chat/companion` (item 342a): the companion's live
 /// segment (`current`, null before the first message) and its earlier ones (`earlier`, newest first); it makes nothing.
-async function listThreads(request: Request, url: URL, env: ChatEnv, tenant: string, which: "threads" | "companion"):
+async function listThreads(request: Request, url: URL, env: ChatEnv, flags: ChatFlags, tenant: string, which: "threads" | "companion"):
   Promise<Response> {
   if (request.method !== "GET") return json({ error: "method_not_allowed" }, 405);
   if (url.search !== "") return json({ error: "invalid_request" }, 400);
@@ -352,7 +352,11 @@ async function listThreads(request: Request, url: URL, env: ChatEnv, tenant: str
     await response?.body?.cancel();
     return json({ error: "chat_unavailable" }, 503);
   }
-  return json(await response.json());
+  const body = await response.json();
+  // The companion read says whether a send would be accepted, so a page that offers Voice or Call (which send on their own)
+  // never offers them while the switch is off and every utterance would be answered 403 `feature_disabled`.
+  if (which === "companion" && isRecord(body)) return json({ ...body, canSend: (await flags()).buddyChat });
+  return json(body);
 }
 
 /// `GET /v1/chat/threads/{id}[?before=&limit=]`: one thread and a page of its messages, oldest first, the newest page unless

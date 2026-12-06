@@ -20,7 +20,7 @@ export {
 } from "./cloud/client";
 export { CloudAccount, CloudSessionProvider, codeFrom, normalizeEmail, useCloudAccount, useCloudSession, type CloudPhase, type CloudSessionValue } from "./cloud/CloudAccount";
 export {
-  COMPANION_PAGE, finalCompanionRefusal, openCompanion, readOlder, refusalOf, sendToCompanion,
+  COMPANION_PAGE, finalCompanionRefusal, openCompanion, readCanSend, readOlder, refusalOf, sendToCompanion,
   type CompanionApi, type CompanionMessage, type CompanionRefusal, type Pager, type Read, type Segment, type WebAnswer,
 } from "./cloud/companion";
 export {
