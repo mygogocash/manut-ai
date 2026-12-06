@@ -76,5 +76,38 @@ describe("a Home box left during a file check", () => {
       await Promise.resolve();
     });
     expect(stash.stashDraft).toHaveBeenCalledWith(expect.objectContaining({ text: "restored" }));
+    // a close handled, the left box has nothing more to keep: a second close of words typed after it is none of its business
+    stash.stashDraft.mockClear();
+    setDraft(HOME_BOX, "later");
+    await act(async () => {
+      window.dispatchEvent(new Event("pagehide"));
+      await Promise.resolve();
+    });
+    expect(stash.stashDraft).not.toHaveBeenCalled();
+  });
+
+  it("drops the retained close listener when a new Home box mounts, so one listener answers for the draft (CodeRabbit on #506)", async () => {
+    const add = vi.spyOn(window, "addEventListener");
+    const remove = vi.spyOn(window, "removeEventListener");
+    try {
+      act(() => root.render(draw()));
+      const old = composer.props!;
+      act(() => old.onSendingFiles(true));
+      setDraft(HOME_BOX, "restored");
+      await act(async () => root.render(null));
+      await act(async () => {
+        old.onSendingFiles(false);
+        await Promise.resolve();
+      });
+      const pagehide = () => add.mock.calls.filter((c) => c[0] === "pagehide").length - remove.mock.calls.filter((c) => c[0] === "pagehide").length;
+      // the left box still holds the draft: its listener is the one attached
+      expect(pagehide()).toBe(1);
+      await act(async () => root.render(draw()));
+      // the new box has its own, and the retained one is gone
+      expect(pagehide()).toBe(1);
+    } finally {
+      add.mockRestore();
+      remove.mockRestore();
+    }
   });
 });
