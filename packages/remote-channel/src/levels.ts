@@ -82,6 +82,9 @@ export const REQUEST_TABLE: ReadonlyMap<string, Row> = new Map<string, Row>([
   ["list", rule("watch", "none")],
   ["open", rule("watch", "none")],
   ["catchup", rule("watch", "none")],
+  // Finding words in the chats (item 348b): it reads only what `open` would show this same connection, so it needs what
+  // `open` needs and no passkey. Its words are answered and forgotten, never logged or kept (serve.ts, search.ts).
+  ["search", rule("watch", "none")],
   // Answering a question steers the agent as an Allow does; No only holds back.
   ["reply", { ...rule("answer", "each"), no: rule("watch", "none") }],
   ["stop", rule("watch", "none")],

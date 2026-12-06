@@ -2,8 +2,12 @@
 // test run (src/app/shellSwitch.ts), so OwnerApp.test.tsx keeps checking `/app/` exactly as it is without the shell. Here the
 // app's views sit in the shell's places: Today and Needs you under Home, Chat under Manut, Workspaces and Your machines
 // under More, with Back from a view opened from another, and the words name a workspace, never a shop.
-import { fireEvent, render, screen, waitFor, within } from "@testing-library/react";
-import { describe, expect, it } from "vitest";
+import { act, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
+import { describe, expect, it, vi } from "vitest";
+import { createFakeApi, PRACTICE_SIGN_IN_CODE } from "../src/api/fake";
+import { PRACTICE_SHOPS } from "../src/api/practiceOwner";
+import { readNeeds } from "../src/app/needs";
+import { stubApi } from "./helpers";
 import { practiceBackend } from "../src/app/mac/practice";
 import { shellViewOf, tabOf } from "../src/app/OwnerApp";
 import { OwnerShell, tabOfView, type ShellView } from "../src/app/OwnerShell";
@@ -29,6 +33,22 @@ describe("the switch", () => {
     expect(shellViewOf("#more")).toBe("more");
     expect(shellViewOf("#needs")).toBe("needs");
     expect(shellViewOf("#pair=AQID")).toBe("mac");
+  });
+
+  it("draws Needs you and Workspaces as Home when signed out, where the sign-in is, and nothing else", () => {
+    expect(shellViewOf("#shops", false)).toBe("today");
+    expect(shellViewOf("#needs", false)).toBe("today");
+    expect(shellViewOf("#chat", false)).toBe("chat");
+    expect(shellViewOf("#mac", false)).toBe("mac");
+    expect(shellViewOf("#more", false)).toBe("more");
+    expect(shellViewOf("#shops", true)).toBe("shops");
+  });
+
+  it("draws Scheduled and Customize as Home when signed out, and keeps them signed in", () => {
+    expect(shellViewOf("#scheduled", false)).toBe("today");
+    expect(shellViewOf("#customize", false)).toBe("today");
+    expect(shellViewOf("#scheduled", true)).toBe("scheduled");
+    expect(shellViewOf("#customize", true)).toBe("customize");
   });
 });
 
@@ -106,7 +126,10 @@ describe("the shell's places", () => {
   it("keeps the drawer's rows, with what waits counted on Needs you", () => {
     draw("today");
     const rows = [...screen.getByTestId("shell-drawer").querySelectorAll("[data-testid^=shell-row-]")].map((el) => el.getAttribute("data-testid"));
-    expect(rows).toEqual(["shell-row-today", "shell-row-needs", "shell-row-chat", "shell-row-shops", "shell-row-mac", "shell-row-more"]);
+    expect(rows).toEqual(["shell-row-today", "shell-row-needs", "shell-row-chat", "shell-row-shops", "shell-row-mac", "shell-row-more", "shell-row-search"]);
+    fireEvent.click(screen.getByTestId("shell-row-search"));
+    expect(screen.getByTestId("search-overlay")).toBeTruthy();
+    expect(screen.getByTestId("shell-drawer").hasAttribute("inert")).toBe(true);
     expect(within(screen.getByTestId("shell-row-needs")).getByText("3")).toBeTruthy();
   });
 });
@@ -163,10 +186,160 @@ describe("pinning from More (item 339)", () => {
     expect(window.location.hash).toBe("#needs");
   });
 
-  it("leaves Search and Settings out until item 340", () => {
+  it("has the gear and the Search pill that item 340 built", () => {
     draw("more");
-    expect(screen.queryByTestId("more-search")).toBeNull();
-    expect(screen.queryByTestId("more-settings")).toBeNull();
+    expect(screen.getByTestId("more-search")).toBeTruthy();
+    expect(screen.getByTestId("more-settings")).toBeTruthy();
+  });
+});
+
+describe("Settings and Search in the shell (item 340)", () => {
+  function drawMore(account?: Parameters<typeof OwnerShell>[0]["account"]) {
+    const pretend = practiceBackend();
+    return render(
+      <OwnerShell s={s} view="more" signedIn waiting={0} practice={null} mode="fake" body={null} mac={{ backend: pretend, practice: pretend }} {...(account ? { account } : {})} />,
+    );
+  }
+
+  it("opens Settings from More's gear, over the page, and shows the person, the language and the disclosure", async () => {
+    drawMore({ name: "Fon", workspace: "Khao Soi Noi", signOut: { run: () => undefined, busy: false, error: null } });
+    fireEvent.click(screen.getByTestId("more-settings"));
+    const sheet = await screen.findByTestId("settings-sheet");
+    expect(within(screen.getByTestId("settings-person")).getByText("Fon")).toBeTruthy();
+    expect(within(screen.getByTestId("settings-workspace")).getByText("Khao Soi Noi")).toBeTruthy();
+    expect(screen.getByTestId("settings-language").textContent).toContain("English");
+    expect(screen.getByTestId("settings-storage").textContent).toBe(s.settings["phone.set.storageBody"]);
+    // the web has no budget read or Face ID yet, so those rows are not drawn; the look prefs are the store's
+    for (const id of ["budget-used", "faceid"]) expect(screen.queryByTestId(`settings-${id}`)).toBeNull();
+    expect(screen.getByTestId("settings-theme")).toBeTruthy();
+    expect(document.querySelector("main.pf-main")?.hasAttribute("inert")).toBe(true);
+    expect(sheet.getAttribute("role")).toBe("dialog");
+  });
+
+  it("switches workspace through the Workspaces view it already has, and signs out through the app's own sign-out", async () => {
+    const run = vi.fn();
+    drawMore({ name: "Fon", workspace: "W", signOut: { run, busy: false, error: null } });
+    fireEvent.click(screen.getByTestId("more-settings"));
+    fireEvent.click(await screen.findByTestId("settings-out"));
+    expect(run).toHaveBeenCalledTimes(1);
+    fireEvent.click(screen.getByTestId("settings-switch"));
+    expect(window.location.hash).toBe("#shops");
+    await waitFor(() => expect(screen.queryByTestId("settings-sheet")).toBeNull());
+  });
+
+  it("draws no person, switch or sign-out while signed out", async () => {
+    drawMore();
+    fireEvent.click(screen.getByTestId("more-settings"));
+    await screen.findByTestId("settings-sheet");
+    for (const id of ["person", "switch", "out"]) expect(screen.queryByTestId(`settings-${id}`)).toBeNull();
+  });
+
+  it("opens Search from More's pill with its empty state above the pill", async () => {
+    drawMore();
+    fireEvent.click(screen.getByTestId("more-search"));
+    await screen.findByTestId("search-overlay");
+    expect(screen.getByTestId("search-empty").textContent).toBe(s.settings["phone.find.empty"]);
+    fireEvent.click(screen.getByTestId("search-close"));
+    await waitFor(() => expect(screen.queryByTestId("search-overlay")).toBeNull());
+  });
+
+  it("writes nothing to storage while Settings and Search are used in Practice", async () => {
+    const set = vi.spyOn(Storage.prototype, "setItem");
+    drawMore({ name: "Fon" });
+    fireEvent.click(screen.getByTestId("more-settings"));
+    await screen.findByTestId("settings-sheet");
+    fireEvent.keyDown(document, { key: "Escape" });
+    fireEvent.click(screen.getByTestId("more-search"));
+    fireEvent.change(await screen.findByTestId("search-input"), { target: { value: "x" } });
+    expect(set).not.toHaveBeenCalled();
+  });
+
+  it("never says shop in the words of the two screens", () => {
+    for (const [key, text] of Object.entries(s.settings)) expect(text, key).not.toMatch(/\bshops?\b/i);
+  });
+});
+
+// The live More and Settings controls (item 344a), in the shell, on the practice world's two workspaces: Fon owns Baan Mali and
+// Noi helps at Khao Soi Nimman. The owner's workspace has Scheduled and Customize tiles and a Budget; the helper's has none of them,
+// and they are left out, never greyed.
+describe("the live controls (item 344a)", () => {
+  async function drawIn(view: ShellView, who: "owner" | "helper" = "owner") {
+    const api = createFakeApi({ pagePath: () => "/app/", pageSearch: () => "" });
+    await api.requestEmailCode("fon@baanmali.example");
+    await api.webSignIn({ email: "fon@baanmali.example", code: PRACTICE_SIGN_IN_CODE });
+    const shops = who === "owner" ? [...PRACTICE_SHOPS] : [PRACTICE_SHOPS[1]!];
+    const pretend = practiceBackend();
+    const view$ = render(
+      <OwnerShell s={s} view={view} signedIn waiting={0} practice={null} mode="live" body={<p data-testid="view-body">the view</p>} mac={{ backend: pretend, practice: pretend }}
+        account={{ name: "Fon", workspace: shops[0]!.name }} workspaces={{ shops, api }} />,
+    );
+    return { api, ...view$ };
+  }
+  const titles = () => [...screen.getByTestId("more-grid").querySelectorAll(".mh-tile .mh-title")].map((t) => t.textContent);
+
+  it("names the new views under More, with Back to More", () => {
+    expect((["scheduled", "customize"] as const).map((v) => tabOfView(v))).toEqual(["more", "more"]);
+    expect(shellViewOf("#scheduled")).toBe("scheduled");
+    expect(shellViewOf("#customize")).toBe("customize");
+  });
+
+  it("gives the owner's workspace Scheduled and Customize tiles, and a helper's workspace neither", async () => {
+    const owner = await drawIn("more");
+    expect(titles()).toEqual([s.tabs.needs, s.shell.workspaces, s.controls.scheduled, s.controls.customize, s.tabs.mac]);
+    owner.unmount();
+    await drawIn("more", "helper");
+    expect(titles()).toEqual([s.tabs.needs, s.shell.workspaces, s.tabs.mac]);
+    expect(screen.queryByTestId("more-tile-scheduled")).toBeNull();
+    expect(screen.queryByTestId("more-tile-customize")).toBeNull();
+  });
+
+  it("draws the routines of the owner's workspace on Scheduled, under its own title, and pauses one", async () => {
+    await drawIn("scheduled");
+    expect(screen.getByTestId("phone-title").textContent).toBe(s.controls.scheduled);
+    await screen.findAllByTestId("routine");
+    fireEvent.click(within(document.querySelector<HTMLElement>('[data-routine="practice-rt-brief"]')!).getByTestId("routine-pause"));
+    await waitFor(() => expect(document.querySelector('[data-routine="practice-rt-brief"] [data-testid=routine-state]')!.textContent).toBe(s.controls.paused));
+  });
+
+  it("draws what Manut remembers on Customize", async () => {
+    await drawIn("customize");
+    expect(screen.getByTestId("phone-title").textContent).toBe(s.controls.customize);
+    await screen.findAllByTestId("fact");
+    expect(document.querySelectorAll("[data-fact]")).toHaveLength(3);
+  });
+
+  it("sends a helper's address for an owner's page back to More instead of drawing the other page's body", async () => {
+    await drawIn("scheduled", "helper");
+    await waitFor(() => expect(window.location.hash).toBe("#more"));
+    expect(screen.queryByTestId("scheduled")).toBeNull();
+  });
+
+  it("shows the owner's budget in Settings in satang, and the workspace list switches what the controls work on", async () => {
+    await drawIn("more");
+    fireEvent.click(screen.getByTestId("more-settings"));
+    expect((await screen.findByTestId("settings-budget-used")).textContent).toContain("฿187.25");
+    expect(screen.getByTestId("settings-budget-limit").textContent).toContain("฿500");
+    expect(within(screen.getByTestId("settings-workspaces")).getAllByRole("radio")).toHaveLength(2);
+    // Choosing the helper's workspace: its budget is not the person's to see, so the group goes, and so do the owner's tiles.
+    fireEvent.click(within(screen.getByTestId("settings-workspaces")).getByText("Khao Soi Nimman"));
+    await waitFor(() => expect(screen.queryByTestId("settings-budget-used")).toBeNull());
+    expect(within(screen.getByTestId("settings-workspace")).getByText("Khao Soi Nimman")).toBeTruthy();
+    fireEvent.keyDown(document, { key: "Escape" });
+    await waitFor(() => expect(screen.queryByTestId("settings-sheet")).toBeNull());
+    expect(titles()).toEqual([s.tabs.needs, s.shell.workspaces, s.tabs.mac]);
+  });
+
+  it("sends nothing to a workspace when Settings is only opened and closed, but the one budget read", async () => {
+    const { api } = await drawIn("more");
+    const call = vi.spyOn(api, "webShop");
+    fireEvent.click(screen.getByTestId("more-settings"));
+    await screen.findByTestId("settings-budget-used");
+    fireEvent.keyDown(document, { key: "Escape" });
+    expect(call.mock.calls.map(([c]) => c.route)).toEqual(["GET /v1/web/budget"]);
+  });
+
+  it("never says shop in the words of the two pages", () => {
+    for (const [key, text] of Object.entries(s.controls)) expect(text, key).not.toMatch(/\bshops?\b/i);
   });
 });
 
@@ -220,5 +393,37 @@ describe("the page's heading", () => {
     drawWith(<p>no heading</p>, "more");
     expect(screen.getAllByRole("heading", { level: 1 }).map((h) => h.textContent)).toEqual([s.shell.more]);
     expect(screen.getByTestId("phone-title").getAttribute("aria-hidden")).toBeNull();
+  });
+});
+
+describe("the Manut tab's conversation across tabs", () => {
+  it("keeps a message that did not go, and its Try again, when the person opens Home and comes back", async () => {
+    const pretend = practiceBackend();
+    const mac = { backend: pretend, practice: pretend };
+    let calls = 0;
+    const api = stubApi({
+      webApprovals: async () => ({ status: 200, body: { asks: [] } }),
+      webCompanion: async () => ({ status: 200, body: { current: { id: "cht-1", segment: 1 }, earlier: [] } }),
+      webChatThread: async () => ({ status: 200, body: { messages: [], next: null } }),
+      // A send that fails for want of a connection, so it offers Try again.
+      webCompanionSend: async () => {
+        calls += 1;
+        return { status: 503, body: {} };
+      },
+    });
+    const needs = await readNeeds(api, PRACTICE_SHOPS);
+    const thread = { api, shops: PRACTICE_SHOPS, needs, answered: new Map(), busy: null, live: true, onAnswer: () => undefined, onPassedOn: () => undefined };
+    const at = (view: ShellView) => <OwnerShell s={s} view={view} signedIn waiting={0} practice={null} body={<p>page</p>} mac={mac} thread={thread} />;
+    const { rerender } = render(at("chat"));
+    fireEvent.change(await screen.findByRole("textbox", { name: s.companion.messageLabel }), { target: { value: "hello" } });
+    await act(async () => {
+      fireEvent.click(screen.getByRole("button", { name: s.companion.send }));
+    });
+    await waitFor(() => expect(calls).toBe(1));
+    rerender(at("today"));
+    expect(screen.getByTestId("companion-slot").style.display).toBe("none");
+    rerender(at("chat"));
+    expect(screen.getByTestId("companion-slot").style.display).toBe("contents");
+    expect((await screen.findByTestId("companion-receipt")).textContent).toContain(s.companion.notSent);
   });
 });

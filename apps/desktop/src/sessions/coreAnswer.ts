@@ -33,14 +33,15 @@ const commandId = (): string => {
 };
 
 /** Sends answer `i` to chat `hostId`'s ask in the core, from `by`. Resolves once the core decided it and the agent took it; rejects
+ *  `askGen` is the core's stamp on the ask the surface showed, so a press on an ask the core has replaced settles nothing.
  *  otherwise with the runtime's word as `code`. A call that failed on its way is `unknown`: it may have been decided, so it is never
  *  read as refused, nor sent again. */
-export async function answerInCore(host: Pick<SessionHost, "coreAnswer">, hostId: number, i: Answer, by: string = LOCAL_OWNER): Promise<void> {
+export async function answerInCore(host: Pick<SessionHost, "coreAnswer">, hostId: number, i: Answer, by: string = LOCAL_OWNER, askGen?: number): Promise<void> {
   if (!host.coreAnswer) throw Object.assign(new Error(t("card.notTaken")), { code: "not_taken" });
   const command =
     i.kind === "approve"
-      ? { command_id: commandId(), request_id: i.request_id, option: i.choice, seen_revision: 1, by }
-      : { command_id: commandId(), request_id: i.request_id, option: "answer", answer: i.answer, seen_revision: 1, by };
+      ? { command_id: commandId(), request_id: i.request_id, option: i.choice, seen_revision: 1, ...(askGen === undefined ? {} : { ask_gen: askGen }), by }
+      : { command_id: commandId(), request_id: i.request_id, option: "answer", answer: i.answer, seen_revision: 1, ...(askGen === undefined ? {} : { ask_gen: askGen }), by };
   let receipt: CoreReceipt;
   try {
     receipt = await host.coreAnswer(hostId, command);

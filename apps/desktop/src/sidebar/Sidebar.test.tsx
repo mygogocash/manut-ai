@@ -39,7 +39,7 @@ describe("the side menu", () => {
   it("has the redesign's order: the workspace, New chat, Manut, Search, Needs you, My team, the chats, then More, Code and the person", () => {
     const html = menu();
     expect(html).toContain('data-testid="sidebar"');
-    expect(words(html)).toMatch(/Your shop New chat Manut Search Needs you My team .*More Code Y You $/);
+    expect(words(html)).toMatch(/Your workspace New chat Manut Search Needs you My team .*More Code Y You $/);
     // Manut's row has Manut's own mark, unchanged, at 16px
     expect(html).toMatch(/data-testid="menu-manut"[^>]*><svg class="sb-mark" width="16" height="16"/);
     // the old brand button, and the rows that moved into More, are not rows any more
@@ -116,7 +116,7 @@ describe("the side menu", () => {
     const html = menu({ workspace: "Baan Mali", helping: true });
     expect(html).toMatch(/<button type="button" class="sb-ws" aria-haspopup="menu" aria-expanded="false" aria-label="Workspace: Baan Mali" title="Baan Mali" data-testid="shop-switch">/);
     expect(html).toMatch(/<span class="sb-ws-sq" aria-hidden="true">B<\/span><span class="sb-ws-n">Baan Mali<\/span><span class="acct-role" data-testid="acct-role">Helper<\/span>/);
-    expect(menu()).toMatch(/aria-label="Workspace: Your shop"/);
+    expect(menu()).toMatch(/aria-label="Workspace: Your workspace"/);
     expect(menu()).not.toContain("acct-role");
   });
 
