@@ -477,9 +477,10 @@ program is known to take harmlessly (`KNOWN` in `src/code/command.ts`), and any 
   it as an option only asks more. As a backstop, `--inspect`, `--inspect-brk`, `--inspect-port`, `--inspect-wait`,
   `--debug-port` and `--debug-brk` make any check ask, in any runner and in what a script is handed.
 
-None of the 221 everyday commands changed. Not yet on a list: the reads that item 112 checked against their manuals
-(head, diff and the like; cat and ls have lists since item 234, below), the words `cargo test` hands its test binary
-after `--`, and jq and yq; their deny-lists and the option-value check above still apply.
+None of the 221 everyday commands changed. Not yet on a list: the words `cargo test` hands its test binary after `--`,
+grep, rg and ag, sort, sed's and awk's own reading aside, and jq and yq; their deny-lists and the option-value check above
+still apply. The reads that item 112 checked against their manuals (head, diff and the like) have lists since item 287,
+below.
 
 #### The everyday reads, on lists of their own (item 234)
 
@@ -515,6 +516,24 @@ which options were left out, and why).
 `command.reads.test.ts` holds a table per program, each command with the verdict Kit's dial must give it at Asks every
 time: each of its 84 ask rows went alone on the deny-lists, and the plain rows beside them read as they did. Each
 mutant of the lists fails it: an option dropped, a list that takes any option, a program read by its last word.
+
+#### Every other everyday read, on lists of their own (item 287)
+
+The owner answered item 112's question on 6 Dec 2026: only listed options go without an ask. So every program the reader
+calls a plain read (`READS` in `command/programs.ts`: head, tail, wc, diff, cmp, comm, cut, tr, nl, fold, rev, uniq, xxd,
+less and more, basename, dirname, realpath, readlink, stat, which, type, uname, pwd, whoami, sleep, id, hostname,
+sw_vers, uptime, date, test, du, df, column, od, hexdump, strings, file, the checksums, ps and lsof) is now read from a
+list of the options its own manual on this Mac gives it (`MORE_READ_OPTIONS` in `command/reads.ts`), and any other
+option asks. A read with no list (tree, fd and tac, which are not installed there to read) takes no option at all:
+`tree src` still reads, `tree -L 2 src` and `fd -e ts` now ask. Left off the lists: `--libxo`, whose arguments can name
+a file; hexdump's and file's options that read a file named only as their value; the checksums' `-c`, which reads the
+files a list names; xxd's `-s`, whose form `-ps` would hide the file after it; and less's key file, log and tags. A GNU
+system has none of these lists, so there every option of theirs asks. GNU's long forms (`head --lines=5`) ask on a Mac
+too. `command.reads.test.ts` holds, for each program, a row that goes alone with listed options and one that asks.
+
+Still not on a list, and still read from deny-lists: grep, rg and ag, sort, jq and yq (see above); and every command that
+goes alone only at a higher level (a change at Edits and safe commands; an install, a delete or a push at Everything in
+this project). Those are item 287's "Left".
 
 #### The folder a session's commands run in (item 116)
 

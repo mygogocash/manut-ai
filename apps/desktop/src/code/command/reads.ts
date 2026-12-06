@@ -356,6 +356,92 @@ export const READ_OPTIONS: Record<string, Known> = {
   "helm lint": helm({ flags: "--strict --with-subcharts --quiet --skip-schema-validation", values: `--kube-version ${HELM_SET}` }),
 };
 
+/** A count written as an option (`head -5`, `strings -8`): BSD's head, tail and strings take one, bundled as digits. */
+const DIGITS = "-0 -1 -2 -3 -4 -5 -6 -7 -8 -9";
+
+/** md5sum and the other `*sum` names, which macOS's md5 takes too (md5(1)). Left out: `-c` and `--check`, which read the
+ *  files a list of sums names, a list no path check reaches. */
+const SUM = { flags: "-b -t -w -z --binary --help --ignore-missing --quiet --status --strict --tag --text --version --warn --zero" };
+
+// ---- the other everyday reads (item 287) -----------------------------------------------------------------------------
+//
+// The owner answered on 6 Dec 2026 that everything that goes alone is read from an allow-list of its options (item 287,
+// item 112's question). Until then the reads below went alone with any option but the few their reading looked for, so
+// each now has a list read from its own manual on the Mac that built it (macOS 27, `man <name>`, its SYNOPSIS and
+// OPTIONS, BSD's options), and a read with no list here (tree, fd, less, tac, true) takes no option at all: any other option asks.
+// Left out, and why, where an option of the manual is not on its list: `--libxo` (du, df, wc, uptime), whose arguments
+// can name a file it writes; hexdump's `-f` and file's `-f`, `-m` and `-M`, which read a file named only as an option's
+// value; and lsof's `+`-forms, which this reader does not take as options. Nothing on a list writes, runs a program or
+// reaches the network. A GNU system (`where.gnu`) has none of these lists, so there every option of theirs asks.
+const MORE_READ_OPTIONS: Record<string, Known> = {
+  head: { flags: DIGITS, values: "-n -c" },
+  tail: { flags: `-F -f -r -q -v ${DIGITS}`, values: "-b -c -n" },
+  wc: { flags: "-L -c -l -m -w" },
+  diff: {
+    flags: [
+      "-a -B -b -d -i -l -N -P -p -r -s -T -t -w -W -c -e -f -n -q -u -y --brief --ed --expand-tabs --forward-ed",
+      "--ignore-all-space --ignore-blank-lines --ignore-case --ignore-space-change --initial-tab --minimal --new-file",
+      "--no-dereference --no-ignore-file-name-case --normal --paginate --rcs --recursive --report-identical-files",
+      "--show-c-function --side-by-side --speed-large-files --strip-trailing-cr --suppress-common-lines --text",
+      "--unidirectional-new-file --unified --context --width --help --version",
+    ].join(" "),
+    values: "-A --algorithm --color --changed-group-format --tabsize -I --ignore-matching-lines -F --show-function-line -L --label -C -U -D --ifdef -S --starting-file -X --exclude-from -x --exclude",
+  },
+  cmp: { flags: "-l -s -x -b -h -z", values: "--ignore-initial --bytes" },
+  comm: { flags: "-1 -2 -3 -i" },
+  cut: { flags: "-n -s -w", values: "-b -c -f -d" },
+  tr: { flags: "-C -c -s -u -d" },
+  nl: { flags: "-p", values: "-b -d -f -h -i -l -n -s -v -w" },
+  fold: { flags: "-b -s", values: "-w" },
+  rev: {},
+  uniq: { flags: "-c -d -i -u --count --repeated --ignore-case --unique", values: "-f -s --skip-fields --skip-chars", optional: "-D --all-repeated" },
+  // `xxd -h`, as installed (2025-08-24): `-s` is left out, since its form `-ps` would read the file after it as its value
+  xxd: { flags: "-a -b -C -E -e -h -i -u -d -v -r -p", values: "-c -g -l -n -o -R" },
+  // less(1) on this Mac, short forms only. Left out: `-k` (a key file binds keys to commands), `-o` and `-O` (a log it
+  // writes, read as a change before the list), `-t` and `-T` (a tags file)
+  less: { flags: "-a -A -B -c -C -d -e -E -f -F -g -G -i -I -J -K -L -m -M -n -N -q -Q -r -R -s -S -u -U -V -w -W -X -~", values: "-b -D -h -j -p -P -x -y -z -#" },
+  more: { flags: "-a -A -B -c -C -d -e -E -f -F -g -G -i -I -J -K -L -m -M -n -N -q -Q -r -R -s -S -u -U -V -w -W -X -~", values: "-b -D -h -j -p -P -x -y -z -#" },
+  basename: { flags: "-a", values: "-s" },
+  dirname: {},
+  realpath: { flags: "-q" },
+  readlink: { flags: "-f -n" },
+  stat: { flags: "-F -L -n -q -l -r -s -x", values: "-f -t" },
+  which: { flags: "-a -s" },
+  type: { flags: "-a -f -m -p -P -s -S -t -w" },
+  uname: { flags: "-a -m -n -o -p -r -s -v" },
+  pwd: { flags: "-L -P" },
+  whoami: {},
+  sleep: {},
+  id: { flags: "-A -F -G -P -g -n -p -r -u" },
+  hostname: { flags: "-f -s -d" },
+  sw_vers: { flags: "--productName --productVersion --productVersionExtra --buildVersion" },
+  uptime: {},
+  date: { flags: "-j -n -R -u", values: "-z -r -f -v", optional: "-I" },
+  // test's and `[`'s words that start with `-` are its tests and operators, each only a question about a file or a value
+  test: { long1: true, flags: "-b -c -d -e -f -g -h -k -n -p -r -s -t -u -w -x -z -L -O -G -S -nt -ot -ef -eq -ne -gt -ge -lt -le -a -o" },
+  "[": { long1: true, flags: "-b -c -d -e -f -g -h -k -n -p -r -s -t -u -w -x -z -L -O -G -S -nt -ot -ef -eq -ne -gt -ge -lt -le -a -o" },
+  du: { flags: "-A -c -l -n -x -H -L -P -g -h -k -m -a -s", values: "-d -B -I -t" },
+  df: { flags: "-b -g -H -h -k -m -P -a -c -I -i -l -n -Y -,", values: "-T -t" },
+  column: { flags: "-t -x", values: "-c -s" },
+  od: { flags: "-a -B -b -c -D -d -e -F -f -H -h -I -i -L -l -O -o -s -v -X -x", values: "-A -j -N -t" },
+  hexdump: { flags: "-b -c -C -d -o -v -x", values: "-e -n -s" },
+  strings: { flags: `-a -o ${DIGITS}`, values: "-t -n" },
+  file: { flags: "-b -c -d -D -h -i -I -k -L -n -N -p -r -s -v -z --exclude-quiet --extension --mime-encoding --mime-type --help", values: "-P" },
+  md5: { flags: "-p -q -r -t -x", values: "-c -s" },
+  md5sum: SUM,
+  sha1sum: SUM,
+  sha256sum: SUM,
+  shasum: {
+    flags: "-0 -b -p -q -s -t -U -v -w --01 --binary --help --ignore-missing --quiet --status --strict --tag --text --UNIVERSAL --version --warn",
+    values: "-a --algorithm",
+  },
+  // `-E`, every program's environment, is read before the list (`thisMac`)
+  ps: { flags: "-A -a -C -c -e -f -h -j -l -M -m -r -S -T -v -w -X -x -L", values: "-O -o -G -g -u -p -t -U" },
+  lsof: { flags: "-a -b -l -n -P -t -U -V -w -R", values: "-p -c -u -s -F -d -g", optional: "-i -T" },
+};
+
+for (const [name, k] of Object.entries(MORE_READ_OPTIONS)) READ_OPTIONS[name] = k;
+
 /** The programs read from their own list wherever they stand: the others here are read by their family's reading. */
 export const LISTED_READS = new Set(["cat", "ls"]);
 
