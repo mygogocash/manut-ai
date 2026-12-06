@@ -208,7 +208,7 @@ describe("the Manut tab's conversation", () => {
     expect(screen.getByTestId("companion-earlier")).toBeTruthy();
   });
 
-  it("drops an earlier page that was read for a pager a send has since replaced, so no hole is hidden", async () => {
+  it("keeps the messages contiguous when an earlier page lands after a send merged the tail it missed", async () => {
     let total = 120;
     let sentOnce = false;
     let release: () => void = () => undefined;
@@ -244,9 +244,11 @@ describe("the Manut tab's conversation", () => {
       release();
       await new Promise((resolve) => setTimeout(resolve, 20));
     });
-    // The page for the old pager (m61 to m90) did not go in above the replacement, which would have left m91 to m130 unread.
-    expect(order()).not.toContain("cht-b/m90");
-    expect(screen.getByTestId("companion-earlier")).toBeTruthy();
+    // The send's missing tail is merged into the pager that was held, so the page read for it (m61 to m90) still belongs
+    // above it. Whatever is shown runs on without a hole, which is what the old guard protected.
+    const numbers = order().filter((key) => key.startsWith("cht-b/m")).map((key) => Number(key.split("/m")[1]));
+    expect(numbers).toEqual(numbers.map((_, i) => numbers[0]! + i));
+    expect(numbers.at(-1)).toBe(160);
   });
 
   it("says why a message did not go, with Try again only where sending again could change it", async () => {

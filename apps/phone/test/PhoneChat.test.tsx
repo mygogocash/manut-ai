@@ -44,7 +44,7 @@ describe("a chat in the frame", () => {
 
   it("is a task chat when the app opens on one: its own title, no Manut face, and full-width answers", async () => {
     await openOnChat();
-    expect(screen.getByTestId("phone-title").textContent).toBe("October launch plan");
+    expect(screen.getByTestId("phone-title").textContent).toBe("December client update");
     expect(screen.queryByTestId("chat-face")).toBeNull();
     await waitFor(() => expect(document.querySelector("article.pf-reply")).not.toBeNull());
     expect(document.querySelector("article.pf-reply")?.getAttribute("data-style")).toBe("flat");

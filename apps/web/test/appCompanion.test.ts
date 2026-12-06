@@ -183,7 +183,8 @@ describe("sending to the companion", () => {
     let sentOnce = false;
     const api = stubApi({
       webCompanion: async (shop) => (sentOnce ? { status: 401, body: { error: "signed_out" } } : companion.read(shop)),
-      webChatThread: async (shop, id, page) => companion.page(shop, id, page),
+      // The tail the send missed is read from the segment itself, so that is the read that finds the session over.
+      webChatThread: async (shop, id, page) => (sentOnce ? { status: 401, body: { error: "signed_out" } } : companion.page(shop, id, page)),
       webCompanionSend: async (input) => {
         sentOnce = true;
         return companion.send(input.shop, input.text, input.file);

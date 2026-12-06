@@ -199,15 +199,15 @@ test.describe("Home's box is the chat's own", () => {
     // the thread is being made: Send waits for it, but the box is not shut, so the next message can be started
     await expect(homeSend(page)).toBeDisabled();
     await homeAsk(page).press("End");
-    await homeAsk(page).pressSequentially(" and the price list");
+    await homeAsk(page).pressSequentially(" and the rate card");
     await release(page, "newThread");
     await expect(page.getByTestId("home-started")).toContainText("Sent to Kit: Translate a message");
-    await expect(homeAsk(page)).toHaveValue("and the price list");
+    await expect(homeAsk(page)).toHaveValue("and the rate card");
     // only the first words went
     await page.getByTestId("home-started-open").click();
     const first = page.getByTestId("thread-chat").getByTestId("bubble-user").first();
     await expect(first).toContainText("Translate a message");
-    await expect(first).not.toContainText("price list");
+    await expect(first).not.toContainText("rate card");
   });
 
   test("a picture pasted and a note brought in while a send is on its way stay in the box when it goes: only what was sent leaves", async ({ page }) => {
@@ -272,7 +272,7 @@ test.describe("Home's box is the chat's own", () => {
     await homeAsk(page).fill("Translate a message");
     await homeAsk(page).press("Enter");
     await homeAsk(page).press("End");
-    await homeAsk(page).pressSequentially(" and the price list");
+    await homeAsk(page).pressSequentially(" and the rate card");
     await release(page, "newThread");
     const thread = page.getByTestId("thread-chat");
     await expect(thread).toBeVisible();
@@ -280,7 +280,7 @@ test.describe("Home's box is the chat's own", () => {
     await expect(thread.getByTestId("bubble-bot").last()).toContainText("You said: Translate a message");
     await page.getByTestId("menu-new").click();
     await homeOpen(page);
-    await expect(homeAsk(page)).toHaveValue("and the price list");
+    await expect(homeAsk(page)).toHaveValue("and the rate card");
     // those words were not left unsent by the person: nothing was put in Drafts for them
     await expect(page.getByTestId("home-drafts")).toHaveCount(0);
   });

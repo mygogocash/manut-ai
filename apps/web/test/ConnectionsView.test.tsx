@@ -106,25 +106,25 @@ const REMOVE_OUTPOST = "Remove Fon's MacBook?";
 const GIVE_CREDENTIAL = "Give Fon's MacBook a new credential?";
 const WHO = "Who may use Shopee Seller Centre?";
 
-describe("the Connections page, reading a shop's vault", () => {
-  it("shows a skeleton for each list while it reads, and then the sign-ins and outposts of the chosen shop", async () => {
+describe("the Connections page, reading a workspace's vault", () => {
+  it("shows a skeleton for each list while it reads, and then the sign-ins and outposts of the chosen workspace", async () => {
     const signIns = deferred<SignIn[]>();
     const outposts = deferred<Outpost[]>();
     const { calls } = renderPage({ listSignIns: () => signIns.promise, listOutposts: () => outposts.promise });
 
     expect(screen.getByRole("heading", { level: 1, name: "Connections" })).toBeTruthy();
-    expect(screen.getByLabelText("Loading the shop's sign-ins")).toBeTruthy();
-    expect(screen.getByLabelText("Loading the shop's outposts")).toBeTruthy();
+    expect(screen.getByLabelText("Loading the workspace's sign-ins")).toBeTruthy();
+    expect(screen.getByLabelText("Loading the workspace's outposts")).toBeTruthy();
     expect(calls.listSignIns).toHaveBeenCalledWith("t1");
     expect(calls.listOutposts).toHaveBeenCalledWith("t1");
 
     // One list can arrive before the other, and neither waits for the other.
     outposts.resolve([MAC]);
     await screen.findByRole("list", { name: OUTPOSTS });
-    expect(screen.getByLabelText("Loading the shop's sign-ins")).toBeTruthy();
+    expect(screen.getByLabelText("Loading the workspace's sign-ins")).toBeTruthy();
     signIns.resolve([SHOPEE]);
     await screen.findByRole("list", { name: SIGN_INS });
-    expect(screen.queryByLabelText(/^Loading the shop's/)).toBeNull();
+    expect(screen.queryByLabelText(/^Loading the workspace's/)).toBeNull();
     expect(calls.listSignIns).toHaveBeenCalledTimes(1);
     expect(calls.listOutposts).toHaveBeenCalledTimes(1);
   });
@@ -133,7 +133,7 @@ describe("the Connections page, reading a shop's vault", () => {
     const { container } = renderPage();
     await screen.findByRole("list", { name: SIGN_INS });
     expect(screen.getByText("To add a sign-in or give one a new password, the owner types it in their own app, under Customize › Connections. This console never takes a password.")).toBeTruthy();
-    expect(screen.getByText("Which sites this shop's team can sign in to, and which machines run its browser. No password is ever shown here: the API never answers one. An outpost's credential is shown once, when you give it a new one.")).toBeTruthy();
+    expect(screen.getByText("Which sites this workspace's team can sign in to, and which machines run its browser. No password is ever shown here: the API never answers one. An outpost's credential is shown once, when you give it a new one.")).toBeTruthy();
     // No field to type one in, and nothing to add a sign-in with: the one control that is not a button is the shop picker.
     expect(container.querySelector("input, textarea")).toBeNull();
     expect(container.querySelectorAll("select")).toHaveLength(1);
@@ -243,7 +243,7 @@ describe("the Connections page, reading a shop's vault", () => {
     expect(within(mac).queryByText("Work for it waits until it wakes.")).toBeNull();
   });
 
-  it("says a shop has no sign-ins and no outposts, and where they come from, never an empty box", async () => {
+  it("says a workspace has no sign-ins and no outposts, and where they come from, never an empty box", async () => {
     renderPage({ listSignIns: async () => [], listOutposts: async () => [] });
     expect(await screen.findByText("No site sign-ins yet. The owner adds one in their own app, under Customize › Connections.")).toBeTruthy();
     expect(screen.getByText("No outposts yet. The owner's desktop app registers their Mac as one. A cloud outpost is registered by an operator with POST /v1/admin/outposts."))
@@ -254,9 +254,9 @@ describe("the Connections page, reading a shop's vault", () => {
     expect(within(section("Outposts for Baan Mali")).getByText("0 outposts")).toBeTruthy();
   });
 
-  it("says there are no shops when there are none, and that it is loading while the shops are", () => {
+  it("says there are no workspaces when there are none, and that it is loading while the workspaces are", () => {
     const first = renderPage({}, { shops: [] });
-    expect(screen.getByText("No shops yet.")).toBeTruthy();
+    expect(screen.getByText("No workspaces yet.")).toBeTruthy();
     expect(first.calls.listSignIns).not.toHaveBeenCalled();
     first.unmount();
     const second = renderPage({}, { shops: null });
@@ -265,13 +265,13 @@ describe("the Connections page, reading a shop's vault", () => {
     expect(second.calls.listOutposts).not.toHaveBeenCalled();
   });
 
-  it("reads the other shop's vault when the shop is changed, and the first shop's lists are never shown under its name", async () => {
+  it("reads the other workspace's vault when the workspace is changed, and the first workspace's lists are never shown under its name", async () => {
     const { calls } = renderPage({
       listSignIns: async (tenant) => (tenant === "t1" ? [SHOPEE] : []),
       listOutposts: async (tenant) => (tenant === "t1" ? [MAC] : []),
     });
     await screen.findByRole("list", { name: SIGN_INS });
-    fireEvent.change(screen.getByLabelText("Shop"), { target: { value: "t2" } });
+    fireEvent.change(screen.getByLabelText("Workspace"), { target: { value: "t2" } });
     expect(await screen.findByText("No site sign-ins yet. The owner adds one in their own app, under Customize › Connections.")).toBeTruthy();
     expect(screen.getByText("No outposts yet. The owner's desktop app registers their Mac as one. A cloud outpost is registered by an operator with POST /v1/admin/outposts."))
       .toBeTruthy();
@@ -281,17 +281,17 @@ describe("the Connections page, reading a shop's vault", () => {
     expect(screen.queryByText("Shopee Seller Centre")).toBeNull();
   });
 
-  it("starts on the shop chosen in the side menu, or the first when none is", async () => {
+  it("starts on the workspace chosen in the side menu, or the first when none is", async () => {
     const first = renderPage({}, { tenant: "t2" });
     await waitFor(() => expect(first.calls.listSignIns).toHaveBeenCalledWith("t2"));
-    expect((screen.getByLabelText("Shop") as HTMLSelectElement).value).toBe("t2");
+    expect((screen.getByLabelText("Workspace") as HTMLSelectElement).value).toBe("t2");
     first.unmount();
     const second = renderPage({}, { tenant: null });
     await waitFor(() => expect(second.calls.listSignIns).toHaveBeenCalledWith("t1"));
   });
 });
 
-describe("what the Connections page says when it cannot read a shop's vault", () => {
+describe("what the Connections page says when it cannot read a workspace's vault", () => {
   it("says which list could not be read, keeps the other, and reads only that one again on Try again", async () => {
     let answer: SignIn[] | ApiError = new ApiError(503, "vault_unavailable");
     const listSignIns = vi.fn(async () => {
@@ -300,7 +300,7 @@ describe("what the Connections page says when it cannot read a shop's vault", ()
     });
     const { calls } = renderPage({ listSignIns });
     const alert = await screen.findByRole("alert");
-    expect(alert.textContent).toContain("The API could not read this shop's vault, so its sign-ins are not shown. Try again.");
+    expect(alert.textContent).toContain("The API could not read this workspace's vault, so its sign-ins are not shown. Try again.");
     expect(screen.queryByRole("list", { name: SIGN_INS })).toBeNull();
     // The outposts are read, and shown, whatever became of the sign-ins.
     await screen.findByRole("list", { name: OUTPOSTS });
@@ -319,8 +319,8 @@ describe("what the Connections page says when it cannot read a shop's vault", ()
     renderPage({ listOutposts: async () => { throw new ApiError(503, "vault_unavailable"); } });
     await screen.findByRole("list", { name: SIGN_INS });
     const alert = await within(section("Outposts for Baan Mali")).findByRole("alert");
-    expect(alert.textContent).toContain("The API could not read this shop's vault, so its outposts are not shown. Try again.");
-    expect(screen.queryByLabelText("Loading the shop's outposts")).toBeNull();
+    expect(alert.textContent).toContain("The API could not read this workspace's vault, so its outposts are not shown. Try again.");
+    expect(screen.queryByLabelText("Loading the workspace's outposts")).toBeNull();
   });
 
   it("says when the API cannot be reached, in the console's usual words, in each list", async () => {
@@ -339,7 +339,7 @@ describe("what the Connections page says when it cannot read a shop's vault", ()
     }, { onForget });
     await screen.findByText(/The API refused the operator key/);
     expect(screen.getAllByRole("alert")).toHaveLength(1);
-    expect(screen.queryByLabelText(/^Loading the shop's/)).toBeNull();
+    expect(screen.queryByLabelText(/^Loading the workspace's/)).toBeNull();
     expect(screen.queryByRole("button", { name: "Try again" })).toBeNull();
     fireEvent.click(screen.getByRole("button", { name: "Enter another key" }));
     expect(onForget).toHaveBeenCalledTimes(1);
@@ -438,7 +438,7 @@ describe("removing a sign-in", () => {
     const dialog = ask("Remove the sign-in to Shopee Seller Centre", REMOVE_SIGN_IN);
     fireEvent.click(within(dialog).getByRole("button", { name: "Remove Shopee Seller Centre" }));
     expect((await screen.findByRole("alert")).textContent)
-      .toBe("The API could not reach this shop's vault, so nothing may have changed. Press Refresh to check, then try again.");
+      .toBe("The API could not reach this workspace's vault, so nothing may have changed. Press Refresh to check, then try again.");
     // Not read again: the list the page shows is the last it knew, and the operator decides.
     expect(calls.listSignIns).toHaveBeenCalledTimes(1);
     expect(screen.getByRole("dialog", { name: REMOVE_SIGN_IN })).toBeTruthy();
@@ -582,7 +582,7 @@ describe("removing an outpost", () => {
     await screen.findByRole("list", { name: OUTPOSTS });
     const dialog = ask("Remove the outpost Fon's MacBook", REMOVE_OUTPOST);
     expect(rowWith(OUTPOSTS, "Fon's MacBook").contains(dialog)).toBe(true);
-    expect(within(dialog).getByText("Fon's MacBook stops working for this shop at once: its credential no longer works, and any step waiting for it is refused."))
+    expect(within(dialog).getByText("Fon's MacBook stops working for this workspace at once: its credential no longer works, and any step waiting for it is refused."))
       .toBeTruthy();
     expect(within(dialog).getByText("It must be registered again to work.")).toBeTruthy();
     expect(calls.removeOutpost).not.toHaveBeenCalled();
@@ -745,14 +745,14 @@ describe("giving an outpost a new credential, which is shown once", () => {
     expect(screen.getByRole("status").textContent).toBe("A new credential was made for Fon's MacBook. The old one no longer works.");
   });
 
-  it("lets the credential go when the shop is changed, and never shows it under another shop's name", async () => {
+  it("lets the credential go when the workspace is changed, and never shows it under another workspace's name", async () => {
     const { dialog } = await give();
     fireEvent.click(within(dialog).getByRole("button", { name: "Give Fon's MacBook a new credential" }));
     await screen.findByRole("region", { name: CREDENTIAL_BOX });
-    fireEvent.change(screen.getByLabelText("Shop"), { target: { value: "t2" } });
+    fireEvent.change(screen.getByLabelText("Workspace"), { target: { value: "t2" } });
     await waitFor(() => expect(screen.queryByRole("region", { name: CREDENTIAL_BOX })).toBeNull());
     expect(document.body.innerHTML).not.toContain(CREDENTIAL);
-    fireEvent.change(screen.getByLabelText("Shop"), { target: { value: "t1" } });
+    fireEvent.change(screen.getByLabelText("Workspace"), { target: { value: "t1" } });
     await screen.findByRole("list", { name: OUTPOSTS });
     expect(screen.queryByRole("region", { name: CREDENTIAL_BOX })).toBeNull();
     expect(document.body.innerHTML).not.toContain(CREDENTIAL);
@@ -803,7 +803,7 @@ describe("giving an outpost a new credential, which is shown once", () => {
     const { dialog } = await give({ replaceOutpostCredential: async () => { throw new ApiError(503, "vault_unavailable"); } });
     fireEvent.click(within(dialog).getByRole("button", { name: "Give Fon's MacBook a new credential" }));
     expect((await screen.findByRole("alert")).textContent)
-      .toBe("The API could not reach this shop's vault, so nothing may have changed. Press Refresh to check, then try again.");
+      .toBe("The API could not reach this workspace's vault, so nothing may have changed. Press Refresh to check, then try again.");
     expect(screen.queryByRole("region", { name: CREDENTIAL_BOX })).toBeNull();
     expect(screen.getByRole("dialog", { name: GIVE_CREDENTIAL })).toBeTruthy();
   });
@@ -885,20 +885,20 @@ describe("the Connections page in the console, over the practice world", () => {
     return api;
   }
 
-  it("opens from the side menu beside Model spend, for the shop chosen there, and going back to a shop leaves it", async () => {
+  it("opens from the side menu beside Model spend, for the workspace chosen there, and going back to a workspace leaves it", async () => {
     practice();
     // The console opens on the Shops table, which also names each shop, so the menu is told apart from it.
     const menu = await screen.findByRole("navigation", { name: "Console" });
     const nav = await within(menu).findByRole("button", { name: "Connections" });
     const names = menu.querySelectorAll("button.nav");
     expect([...names].map((button) => button.textContent).slice(0, 8)).toEqual([
-      "Shops", "Pilot gate", "Audit", "Memory", "Drafts", "People", "Model spend", "Connections"]);
+      "Workspaces", "Pilot gate", "Audit", "Memory", "Drafts", "People", "Model spend", "Connections"]);
     await within(menu).findByRole("button", { name: "Baan Mali" });
     fireEvent.click(within(menu).getByRole("button", { name: "Sabai Tea" }));
     fireEvent.click(nav);
     expect(await screen.findByRole("heading", { level: 1, name: "Connections" })).toBeTruthy();
     expect(nav.getAttribute("aria-current")).toBe("page");
-    expect((screen.getByLabelText("Shop") as HTMLSelectElement).value).toBe("shop_sabaitea");
+    expect((screen.getByLabelText("Workspace") as HTMLSelectElement).value).toBe("shop_sabaitea");
     // Sabai Tea's vault is empty.
     expect(await screen.findByText("No site sign-ins yet. The owner adds one in their own app, under Customize › Connections.")).toBeTruthy();
 

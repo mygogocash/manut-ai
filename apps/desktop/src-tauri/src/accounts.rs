@@ -1594,14 +1594,17 @@ mod tests {
     #[test]
     fn a_relative_path_entry_never_picks_a_program_from_the_current_folder() {
         let env = |k: &str| match k {
-            "PATH" => Some(".:bin:../up:/usr/bin".to_string()),
+            // The four relative spellings the review named: empty, ".", "bin" and "./bin", plus a parent folder.
+            "PATH" => Some("::.:bin:./bin:../up:/usr/bin".to_string()),
             _ => None,
         };
         let dirs = search_dirs(&env, Os::Unix);
         assert_eq!(dirs[0], PathBuf::from("/usr/bin"));
         assert!(dirs.iter().all(|d| d.starts_with("/")));
-        let planted = PathBuf::from("bin/code");
-        assert_eq!(resolve("code", &dirs, |p| p == planted, Os::Unix), None);
+        for planted in ["bin/code", "./bin/code", "code"] {
+            let planted = PathBuf::from(planted);
+            assert_eq!(resolve("code", &dirs, |p| p == planted, Os::Unix), None, "{planted:?}");
+        }
         let wenv = |k: &str| match k {
             "PATH" => Some(r".;tools;C:\Windows;\\share\bin".to_string()),
             _ => None,

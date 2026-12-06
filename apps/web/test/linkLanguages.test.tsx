@@ -92,7 +92,7 @@ describe.each(OTHER_LANGUAGES)("a visitor whose browser is set to %s", (locale) 
     expect(screen.getByRole("article", { name: s.openingTitle })).toBeTruthy();
     expect(screen.getByRole("link", { name: s.useBrowser }).getAttribute("href")).toBe("/app/");
     expect(document.title).toBe(s.tabOpening(DEMO_CHAT));
-    expect(document.title).toContain("October launch plan");
+    expect(document.title).toContain("December client update");
     expect(document.documentElement.lang).toBe(LINK_LANG_TAG[locale]);
   });
 

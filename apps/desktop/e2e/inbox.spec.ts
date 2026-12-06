@@ -32,7 +32,7 @@ const shot = async (page: Page, name: string) => {
   await page.screenshot({ path: join(DIR, `${name}.png`) });
 };
 
-const TITLES = ["Late parcels", "The 12.12 teaser", "Check the books"];
+const TITLES = ["Late parcels", "The spring launch teaser", "Check the books"];
 
 async function begin(page: Page, theme: "light" | "dark") {
   await mock("mock.reset");
@@ -121,20 +121,20 @@ for (const theme of ["light", "dark"] as const) {
       await settingsFromMenu(page);
       await expect(page.getByTestId("set-inbox")).toBeVisible();
       await expect(page.getByTestId("set-working")).toHaveAttribute("aria-checked", "false");
-      await turn(page, "The 12.12 teaser", true);
+      await turn(page, "The spring launch teaser", true);
       await expect(page.getByTestId("menu-working")).toHaveCount(0);
-      await expect(recent(page, "The 12.12 teaser")).toHaveCount(1);
+      await expect(recent(page, "The spring launch teaser")).toHaveCount(1);
       await page.getByTestId("set-working").click();
       await expect(page.getByTestId("set-working")).toHaveAttribute("aria-checked", "true");
       await shot(page, `working-setting-${theme}`);
       const group = page.getByTestId("menu-working");
-      await expect(group).toContainText("The 12.12 teaser");
-      await expect(page.locator(".sb-recent:not(.sb-working) .rec-li").filter({ hasText: "The 12.12 teaser" })).toHaveCount(0);
+      await expect(group).toContainText("The spring launch teaser");
+      await expect(page.locator(".sb-recent:not(.sb-working) .rec-li").filter({ hasText: "The spring launch teaser" })).toHaveCount(0);
       await shot(page, `working-group-${theme}`);
       // its turn ends: back in Recent, on top
-      await turn(page, "The 12.12 teaser", false);
+      await turn(page, "The spring launch teaser", false);
       await expect(group).toHaveCount(0);
-      await expect(page.getByTestId("menu-recent").first()).toHaveText("The 12.12 teaser");
+      await expect(page.getByTestId("menu-recent").first()).toHaveText("The spring launch teaser");
     });
 
     test("several rows: Cmd-click selects, the menu settles them all, one Undo brings them all back", async ({ page }) => {
@@ -202,7 +202,7 @@ for (const theme of ["light", "dark"] as const) {
 
     test("⌘Z in the chat box leaves a row's mark alone", async ({ page }) => {
       await begin(page, theme);
-      const row = recent(page, "The 12.12 teaser");
+      const row = recent(page, "The spring launch teaser");
       await row.hover();
       await row.getByTestId("row-more").click();
       await page.getByTestId("row-pin").click();
@@ -210,7 +210,7 @@ for (const theme of ["light", "dark"] as const) {
       await page.getByTestId("composer").focus();
       await page.keyboard.press((await isMac(page)) ? "Meta+z" : "Control+Shift+z");
       await expect(row).toHaveAttribute("data-place", "pinned");
-      await expect(page.getByTestId("row-undo-toast")).toContainText("Pinned: The 12.12 teaser");
+      await expect(page.getByTestId("row-undo-toast")).toContainText("Pinned: The spring launch teaser");
     });
   });
 }

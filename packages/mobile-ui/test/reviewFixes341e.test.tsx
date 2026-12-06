@@ -303,10 +303,10 @@ describe("a second round of review of pull request #571", () => {
     const api = gated((r) => {
       if (r.path === "/v1/web/chat/messages") {
         sentOnce = true;
-        // Another device wrote m3 and m4 first, so this send's m5 and m6 leave a hole and the newest page is read again.
+        // Another device wrote m3 and m4 first, so this send's m5 and m6 leave a hole and the missing tail is read again.
         return { status: 200, body: { thread: { id: "cmp-2", segment: 2 }, message: { id: "m5", from: "owner", text: "Hello", at: iso(5) }, answer: { id: "m6", from: "buddy", text: "Done", at: iso(6) } } };
       }
-      if (sentOnce && r.path === "/v1/web/chat/companion") return { status: 401, body: { error: "signed_out" } };
+      if (sentOnce && r.path.startsWith("/v1/web/chat/threads/")) return { status: 401, body: { error: "signed_out" } };
       return companionRoutes(r);
     });
     let asked = 0;
