@@ -25,4 +25,13 @@ export const mfeed: Record<keyof typeof en, string> = {
   "mfeed.kind.budget.near": "이번 달 AI 예산의 {percent}%를 썼어요.",
   "mfeed.kind.kit.done": "{who}이(가) 코딩 작업을 마쳤어요.",
   "mfeed.kind.kit.stopped": "{who}이(가) 코딩 작업 중에 멈췄어요.",
+  "mfeed.kind.summary.skipped": "오늘 요약은 건너뛰었어요: AI 예산을 다 썼어요.",
+  "mfeed.summary.title": "매일 요약",
+  "mfeed.summary.label": "매일 Manut이 전날의 짧은 요약을 올려요.",
+  "mfeed.summary.at": "올리는 시각",
+  "mfeed.summary.cost": "AI 예산에서 써요: 하루 최대 {cost}.",
+  "mfeed.summary.costUnknown": "AI 예산에서 써요.",
+  "mfeed.summary.off": "꺼짐: 아무것도 쓰지 않고 쓰는 돈도 없어요.",
+  "mfeed.summary.failed": "매일 요약을 바꾸지 못했어요. 다시 시도해 주세요.",
+  "mfeed.summary.ownerOnly": "매일 요약은 워크스페이스 주인만 바꿀 수 있어요.",
 };

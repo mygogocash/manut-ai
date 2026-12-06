@@ -12,7 +12,7 @@ import "./mission.css";
 import "./updates.css";
 import { laneRowsFrom, laneStoresNow, openLane } from "../code/Lanes";
 import type { Bot } from "../lib/protocol";
-import type { UpdatePost } from "../runtime/updates";
+import type { SummarySwitch, UpdatePost } from "../runtime/updates";
 import { getStore, useStore } from "../state/store";
 import { ArrowLeft, Avatar, IconButton } from "../ui";
 import { t } from "../i18n";
@@ -21,7 +21,9 @@ import { Loading } from "./Loading";
 import { MenuPageFrame } from "./MenuPage";
 import {
   articleName,
+  costLine,
   destinationOf,
+  hourOptions,
   itWasMe,
   kitPosts,
   layout,
@@ -57,6 +59,8 @@ export interface UpdatesViewProps {
   onRetry: () => void;
   onBack: () => void;
   onItWasMe: (post: string) => void;
+  /** the owner's daily summary switch, or undefined where it is not shown (a helper, Practice, not read yet or not readable) */
+  summary?: SummaryCardProps;
 }
 
 function Post({ post, p }: { post: UpdatePost; p: UpdatesViewProps }) {
@@ -96,6 +100,72 @@ function Post({ post, p }: { post: UpdatePost; p: UpdatesViewProps }) {
   );
 }
 
+/** The owner's daily summary switch at the top of the feed (item 333b): off by default, the hour it posts, and one plain line on what it
+ *  spends. Drawn only for the owner once the switch is read: a helper's page, Practice and a read that failed show nothing of it, and the
+ *  feed below is the same either way. */
+export function SummaryCard({ s }: { s: SummaryCardProps }) {
+  const sw = s.summary;
+  const busy = s.saving;
+  return (
+    <section className="mfeed-summary" aria-labelledby="mfeed-summary-h" aria-busy={busy || undefined} data-testid="upd-summary">
+      <div className="mfeed-summary-row">
+        <div className="grow">
+          <h2 id="mfeed-summary-h" className="mfeed-summary-h">
+            {t("mfeed.summary.title")}
+          </h2>
+          <p className="mfeed-summary-label">{t("mfeed.summary.label")}</p>
+        </div>
+        <button
+          type="button"
+          className="mfeed-sw"
+          role="switch"
+          aria-checked={sw.on}
+          aria-label={t("mfeed.summary.title")}
+          disabled={busy}
+          onClick={() => s.onSet({ on: !sw.on })}
+          data-testid="upd-summary-switch"
+        />
+      </div>
+      <div className="mfeed-summary-row">
+        <label className="mfeed-summary-at" htmlFor="mfeed-summary-hour">
+          {t("mfeed.summary.at")}
+        </label>
+        <select
+          id="mfeed-summary-hour"
+          className="input mfeed-summary-hour"
+          value={sw.hour}
+          disabled={busy}
+          onChange={(e) => s.onSet({ hour: Number(e.target.value), minute: 0 })}
+          data-testid="upd-summary-hour"
+        >
+          {hourOptions(sw).map((o) => (
+            <option key={o.hour} value={o.hour}>
+              {o.label}
+            </option>
+          ))}
+        </select>
+      </div>
+      <p className="mfeed-summary-cost" data-testid="upd-summary-cost">
+        {sw.on ? costLine(sw.maxDailySatang) : `${t("mfeed.summary.off")} ${costLine(sw.maxDailySatang)}`}
+      </p>
+      {s.failed && (
+        <p className="banner err" role="alert" data-testid="upd-summary-failed">
+          {t("mfeed.summary.failed")}
+        </p>
+      )}
+    </section>
+  );
+}
+
+export interface SummaryCardProps {
+  summary: SummarySwitch;
+  /** a change is on its way to the API */
+  saving: boolean;
+  /** the last change could not be made; the switch shows what the API last said */
+  failed: boolean;
+  onSet: (change: { on?: boolean; hour?: number; minute?: number }) => void;
+}
+
 export function UpdatesView(p: UpdatesViewProps) {
   const back = (
     <IconButton label={t("mfeed.back")} className="head-back" onClick={p.onBack} data-testid="page-back">
@@ -116,6 +186,7 @@ export function UpdatesView(p: UpdatesViewProps) {
   const { days, flat, more } = layout(all, p.shown, olderInCloud, p.nowMs);
   return frame(
     <div className="col mfeed" data-testid="updates">
+      {p.summary && <SummaryCard s={p.summary} />}
       {failed && (
         <div className="banner err" role="alert" data-testid="upd-failed">
           <span className="grow">{words.failed()}</span>
@@ -214,6 +285,57 @@ export function UpdatesPage() {
     // a read again for Try again, and for another shop
   }, [reads, shop, settled]);
   const shownLoad: Load<Feed> = state.shop === shop && settled ? state.load : LOADING;
+  // The daily summary's switch, kept with the shop it was read for as the feed is. A read that fails shows nothing of it: the feed is
+  // the page, and the switch is read again with Try again.
+  const [summary, setSummary] = useState<{ shop: string; read: string; value: SummarySwitch } | null>(null);
+  const [savingSummary, setSavingSummary] = useState(false);
+  const [summaryFailed, setSummaryFailed] = useState(false);
+  // Counts the reads of the switch alone, for the one a failed save asks for.
+  const [summaryReads, setSummaryReads] = useState(0);
+  // A read and a save are separate requests that nothing orders, so a read sent before a save can answer after it. Saves are
+  // counted as they start, for each shop, and `savePending` names the shops with one on its way, so a read is applied only if no save
+  // of its own shop was pending when it started and none started while it waited: its value would otherwise be older than the one
+  // the owner saved. A save for another shop says nothing about this shop's value, so it never holds a read back.
+  const saveCount = useRef<Record<string, number>>({});
+  const savePending = useRef(new Set<string>());
+  // A new read of the feed or a new shop clears an earlier save's error; the read a failed save asks for must keep it.
+  useEffect(() => {
+    setSummaryFailed(false);
+  }, [reads, shop, settled]);
+  useEffect(() => {
+    if (!settled) return;
+    let live = true;
+    const startedAfter = saveCount.current[shop] ?? 0;
+    const savePendingAtStart = savePending.current.has(shop);
+    void load(() => getStore().actions.updatesSummary()).then((r) => {
+      if (!live || shopNow().shop !== shop) return;
+      if (savePendingAtStart || (saveCount.current[shop] ?? 0) !== startedAfter) return;
+      setSummary(r.kind === "ready" && r.value.shop === shop && r.value.summary !== null ? { shop, read: r.value.shop, value: r.value.summary } : null);
+    });
+    return () => {
+      live = false;
+    };
+  }, [reads, summaryReads, shop, settled]);
+  const setSummaryTo = useCallback(async (change: { on?: boolean; hour?: number; minute?: number }) => {
+    if (savingSummary || summary === null || summary.shop !== shop) return;
+    setSavingSummary(true);
+    setSummaryFailed(false);
+    saveCount.current[shop] = (saveCount.current[shop] ?? 0) + 1;
+    savePending.current.add(shop);
+    // The write names the shop the owner acted on, so a shop switched to in between is refused by the host, never written.
+    const r = await load(() => getStore().actions.updatesSetSummary({ ...change, shop: summary.read }));
+    savePending.current.delete(shop);
+    setSavingSummary(false);
+    if (shopNow().shop !== shop) return;
+    // A change the runtime answered for another shop than the switch was read for is not this switch's.
+    if (r.kind === "ready" && r.value.shop === summary.read) setSummary({ ...summary, value: r.value.summary });
+    else {
+      setSummaryFailed(true);
+      // The save may have committed before its answer was lost, and this shop's own read may have been dropped while it was out.
+      // Either way the switch is read again, now that no save is pending, so the card shows what the server holds.
+      setSummaryReads((n) => n + 1);
+    }
+  }, [savingSummary, summary, shop]);
   // Kit's coding jobs, read from the lanes as they are now: the page is read when it opens, as the cloud's posts are, and read
   // again with Try again, which is why `reads` is a dependency though the read does not use it.
   // oxlint-disable-next-line react-hooks/exhaustive-deps
@@ -271,6 +393,9 @@ export function UpdatesPage() {
         rememberItWasMe(shop, post);
         setSaid((prev) => ({ shop, ids: [...(prev.shop === shop ? prev.ids : []), post] }));
       }}
+      summary={summary !== null && summary.shop === shop && settled
+        ? { summary: summary.value, saving: savingSummary, failed: summaryFailed, onSet: (change) => void setSummaryTo(change) }
+        : undefined}
     />
   );
 }

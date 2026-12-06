@@ -25,4 +25,13 @@ export const mfeed: Record<keyof typeof en, string> = {
   "mfeed.kind.budget.near": "本月 AI 预算已用 {percent}%。",
   "mfeed.kind.kit.done": "{who} 完成了一项编程工作。",
   "mfeed.kind.kit.stopped": "{who} 在一项编程工作中停下了。",
+  "mfeed.kind.summary.skipped": "今天的总结已跳过：AI 预算已用完。",
+  "mfeed.summary.title": "每日总结",
+  "mfeed.summary.label": "Manut 每天发布一条前一天的简短总结。",
+  "mfeed.summary.at": "发布时间",
+  "mfeed.summary.cost": "从你的 AI 预算中支出：每天最多 {cost}。",
+  "mfeed.summary.costUnknown": "从你的 AI 预算中支出。",
+  "mfeed.summary.off": "关闭：不写任何内容，也不花钱。",
+  "mfeed.summary.failed": "无法更改每日总结，请重试。",
+  "mfeed.summary.ownerOnly": "只有工作区的所有者可以更改每日总结。",
 };
