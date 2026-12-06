@@ -1058,6 +1058,9 @@ pub struct Sessions {
     /// id for it: the helper's terminal outlives a page's sink, and so must the file the program may still read.
     #[cfg(target_os = "macos")]
     held: Arc<Mutex<HashMap<String, Box<dyn std::any::Any + Send>>>>,
+    /// Whether the thread that releases `held` files of programs that ended while detached runs now.
+    #[cfg(target_os = "macos")]
+    sweeping: Arc<std::sync::atomic::AtomicBool>,
     live: Mutex<HashMap<u32, Live>>,
     next: AtomicU32,
     /// A mark of this run of the app, in the names of the terminals it keeps across a page load (`keep.rs`): a name saved by an
@@ -1086,6 +1089,8 @@ impl Default for Sessions {
             remote: Mutex::default(),
             #[cfg(target_os = "macos")]
             held: Arc::default(),
+            #[cfg(target_os = "macos")]
+            sweeping: Arc::default(),
             live: Mutex::default(),
             next: AtomicU32::new(0),
             boot: boot_mark(),
@@ -1606,9 +1611,13 @@ impl Sessions {
     /// [`Sessions::close_unkept`] for a page that will take up the terminals it names (`keep`, by the names
     /// [`Sessions::local_name`] gave): those this app holds itself are let go of and run on (item 214), and every other one ends.
     pub fn close_unkept_keeping(&self, keep: &[String]) {
+        // The reset takes its place in line first: a later page load that begins while this one is still letting go of the helper's
+        // terminals supersedes it, and this one then leaves the local terminals alone (`close_local_with`) instead of detaching
+        // one the newer page already adopted.
+        let ticket = self.begin_reset();
         #[cfg(target_os = "macos")]
         self.detach_kept();
-        self.close_local_except(keep);
+        self.close_local_with(keep, ticket);
     }
 
     /// Watch which agent CLI runs in session `id`'s foreground ([`crate::fg`]): `on_change` gets the agent id (or

@@ -213,11 +213,27 @@ impl Sessions {
     /// terminals of its own keeping are let go of and run on; every other ends, as every one used to. A name that is not one of
     /// this run's keeps nothing. The helper's terminals are let go of too, as before (`close_unkept`).
     pub(crate) fn close_local_except(&self, keep: &[String]) {
+        let ticket = self.begin_reset();
+        self.close_local_with(keep, ticket);
+    }
+
+    /// A page load begins: the count moves, which refuses every adoption a page asked for before it, and the returned ticket is
+    /// this load's own place. A load that is still running when another begins holds an old ticket.
+    pub(crate) fn begin_reset(&self) -> u64 {
+        self.resets.fetch_add(1, Ordering::SeqCst) + 1
+    }
+
+    /// The local half of a page load that began with `ticket` ([`Sessions::begin_reset`]). Under the sessions lock, which an
+    /// adoption also takes, a load that a newer one has superseded does nothing: the newer page may have adopted a terminal in
+    /// between, and this older load would detach it or end what that page keeps.
+    pub(crate) fn close_local_with(&self, keep: &[String], ticket: u64) {
         let named: HashSet<u32> = keep.iter().filter_map(|n| self.local_id(n)).collect();
         let mut ending = Vec::new();
         {
             let mut live = self.live.lock().unwrap();
-            self.resets.fetch_add(1, Ordering::SeqCst);
+            if self.resets.load(Ordering::SeqCst) != ticket {
+                return;
+            }
             let ids: Vec<u32> = live.keys().copied().collect();
             for id in ids {
                 let kept = named.contains(&id) && live.get(&id).is_some_and(|l| l.keep.is_some());
@@ -315,6 +331,27 @@ mod tests {
         // the replay starts at a line, and the mode set in the dropped part is still known
         assert!(replay[4..].starts_with(&[b'x'; 99]));
         assert!(ring.mode_snapshot().dec_modes.iter().any(|m| *m == 2004), "{:?}", ring.mode_snapshot());
+    }
+
+    #[test]
+    fn a_reset_that_a_newer_page_load_superseded_leaves_the_terminal_the_newer_page_adopted() {
+        let s = Sessions::default();
+        let first = Arc::new(Heard::default());
+        let id = start(&s, "printf 'one\\r\\n'; read x; printf 'got:%s\\r\\n' \"$x\"; sleep 30", &first, true);
+        assert!(wait_for(|| text(&first).contains("one")));
+        let name = s.local_name(id).unwrap();
+        // the older page load begins and stalls (in the real app, on the helper's detach)
+        let stale = s.begin_reset();
+        // the newer page loads completely and adopts the terminal
+        s.close_unkept_keeping(&[name.clone()]);
+        let second = Arc::new(Heard::default());
+        s.adopt_local(&name, s.resets(), sink(&second)).unwrap();
+        // the older load now reaches its local half: it must not detach the newer page's terminal or end anything
+        s.close_local_with(&[], stale);
+        assert_eq!(s.count(), 1, "the stale reset ended the terminal the newer page keeps");
+        s.write(id, b"go\n").unwrap();
+        assert!(wait_for(|| text(&second).contains("got:go")), "{:?}", text(&second));
+        s.close_all();
     }
 
     #[test]

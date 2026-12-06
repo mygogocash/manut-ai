@@ -8,6 +8,7 @@ import { describe, expect, it } from "vitest";
 import { createTerminals, type Adoptable, type TerminalsDeps } from "./terminals";
 import type { DaemonAdopted, DaemonHeld } from "./term/daemon";
 import { plainModes } from "./term/daemon";
+import { dispatchSessionFg } from "./fg";
 import { setLang, t } from "../i18n";
 import type { SessionHost } from "./host";
 import type { SessionRec } from "./agents";
@@ -125,6 +126,16 @@ describe("a terminal whose program the helper kept", () => {
     await none.start();
     await flush();
     expect(none.fgs).toEqual([]);
+  });
+
+  it("lets a newer foreground change buffered before the watcher registered win over the answer's older snapshot", async () => {
+    setLang("en");
+    // an id of its own: the page's one watcher table is shared by every test of this file
+    // the CLI left the foreground after the helper took its snapshot: the buffered change says none, the snapshot says claude
+    const s = setup({}, { daemon: ID, auto: false }, { adopted: { id: 77, fg: "claude" }, before: () => dispatchSessionFg({ id: 77, agent: null }) });
+    await s.start();
+    await flush();
+    expect(s.fgs).toEqual([["s9", "claude"], ["s9", null]]);
   });
 
   it("draws what the program printed before the answer came after the replay, never before it", async () => {

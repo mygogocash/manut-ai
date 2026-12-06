@@ -51,6 +51,15 @@ interface Attach {
   resize(size: Size): Promise<void>;
 }
 
+/** xterm 6's own flag for ANSI insert mode (`CSI 4 h`), set without writing an escape. False when insert mode must be on and this
+ *  xterm has no such flag; off needs no change, since the preamble left it off. */
+function putInsertMode(term: Terminal, on: boolean): boolean {
+  const modes = (term as unknown as { _core?: { coreService?: { modes?: { insertMode?: unknown } } } })._core?.coreService?.modes;
+  if (!modes || typeof modes.insertMode !== "boolean") return !on;
+  modes.insertMode = on;
+  return true;
+}
+
 const write = (term: Terminal, bytes: string | Uint8Array) => new Promise<void>((resolve) => term.write(bytes, resolve));
 
 /** Preamble, replay, carried input state, then a real resize signal. It sends no terminal input. */
@@ -60,8 +69,13 @@ export async function attachFromDaemon(a: Attach): Promise<void> {
   // to the program again, even when the caller already installed its input forwarder.
   a.term.options.disableStdin = true;
   try {
-    await write(a.term, modePreamble(a.modes));
+    // Insert mode is off while the history is parsed: the screen the history draws was made by a program that enabled it only
+    // at the end (a `CSI 4 h` after overwrites), and parsing it with insert on would draw those overwrites as insertions. The
+    // end-of-history state is put in directly afterwards, as the Kitty state is, since an escape written there could cut a
+    // control the history left unfinished.
+    await write(a.term, modePreamble({ ...a.modes, insert: false }));
     for (const chunk of a.replay) await write(a.term, chunk);
+    if (!putInsertMode(a.term, a.modes.insert)) throw new Error("Unsupported xterm insert mode state");
     // Replaying pushes or buffer switches must not double the saved Kitty stacks. Direct state restoration also
     // leaves a trailing unfinished control intact, so the next live bytes can complete it.
     if (!putKitty(a.term, a.modes.keyboard)) throw new Error("Unsupported xterm Kitty state");

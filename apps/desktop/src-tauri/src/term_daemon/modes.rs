@@ -228,6 +228,8 @@ impl TerminalModesSnapshot {
         self.dec_modes.contains(&mode)
     }
 
+    /// A page that adopts a terminal does not write the insert-mode part of this as it stands: it parses the history with insert off
+    /// and sets the mode after (`src/sessions/term/daemon-attach.ts`), so overwrites in the history are not drawn as insertions.
     /// A fresh xterm has no alternate buffer or mode history. DECOM is emitted only when on;
     /// synchronized output is deliberately not enabled during replay, as in Paradev.
     pub fn build_preamble(&self) -> Vec<u8> {

@@ -272,9 +272,10 @@ export function createTerminals(d: TerminalsDeps) {
     t.hostId = a.id;
     port.known(a.id);
     fgOff.get(id)?.();
-    fgOff.set(id, onSessionFg(a.id, (agent) => setSessionFg(id, agent)));
-    // what already runs in the foreground, which the watcher does not say again (it tells a change only)
+    // what already runs in the foreground, which the watcher does not say again (it tells a change only). It is set before the
+    // watcher is registered, so a newer change the watcher delivers at once is not overwritten by this older snapshot.
     if (a.fg) setSessionFg(id, a.fg);
+    fgOff.set(id, onSessionFg(a.id, (agent) => setSessionFg(id, agent)));
     // a terminal that was taken up shows no dimmed history: it has its own screen back
     histBack.delete(id);
     if (!histOf.has(id) && !isParked(t.raw)) {
