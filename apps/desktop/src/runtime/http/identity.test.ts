@@ -276,15 +276,19 @@ describe("a member's face", () => {
   });
 
   it("shows no picture, and tries again at the next ask, when the picture cannot be read", async () => {
-    const { api, look, req } = await opened();
+    const { api, shops, look, req } = await opened();
     look.seed(SHOP_A.id, "nam", PNG);
     await vi.advanceTimersByTimeAsync(60_000);
     api.on("GET", FACE, "failed");
     expect(await req("bots.avatar", { bot: "nam" })).toEqual({ rev: null, data: null });
     api.on("GET", FACE, { status: 200, json: { rev: 1, data: "not a picture" } });
     expect(await req("bots.avatar", { bot: "nam" })).toEqual({ rev: null, data: null });
-    api.on("GET", FACE, { status: 200, json: { rev: 5, data: PNG } });
-    expect(await req("bots.avatar", { bot: "nam" })).toEqual({ rev: 5, data: PNG });
+    // A picture newer than the roster's revision is not returned: it would be cached under the older revision's key.
+    const rosterRev = shops.work[SHOP_A.id]!.team.faceRevs!.nam!;
+    api.on("GET", FACE, { status: 200, json: { rev: rosterRev + 1, data: PNG } });
+    expect(await req("bots.avatar", { bot: "nam" })).toEqual({ rev: null, data: null });
+    api.on("GET", FACE, { status: 200, json: { rev: rosterRev, data: PNG } });
+    expect(await req("bots.avatar", { bot: "nam" })).toEqual({ rev: rosterRev, data: PNG });
   });
 
   it("refuses an SVG, a picture too large, a label that is none, and Manut here, with nothing sent", async () => {
@@ -424,11 +428,62 @@ describe("a late answer, a kept read and a shop that left", () => {
     look.seed(SHOP_A.id, "pim", JPEG);
     await vi.advanceTimersByTimeAsync(60_000);
     expect((await botOf(req, "pim"))?.avatar_rev).toBeGreaterThan(0);
+    // The picture is read and held in the host's memory first, so the guard, not a miss, is what answers during the outage.
+    expect((await req("bots.avatar", { bot: "pim" })).data).toBe(JPEG);
+    expect(api.to("GET", FACE)).toHaveLength(1);
     api.on("GET", "/v1/shops", "offline");
     await vi.advanceTimersByTimeAsync(61_000);
     expect(host.cache.kind).toBe("showing");
     expect(await req("bots.avatar", { bot: "pim" })).toEqual({ rev: null, data: null });
-    expect(api.to("GET", FACE)).toHaveLength(0);
+    expect(api.to("GET", FACE)).toHaveLength(1);
+  });
+
+  it("gives no face revision in a kept read, so a loaded picture is dropped, and gives it back with a live read", async () => {
+    const { api, shops, look, host, req } = await opened();
+    look.seed(SHOP_A.id, "pim", JPEG);
+    await vi.advanceTimersByTimeAsync(60_000);
+    expect((await botOf(req, "pim"))?.avatar_rev).toBeGreaterThan(0);
+    api.on("GET", "/v1/shops", "offline");
+    await vi.advanceTimersByTimeAsync(61_000);
+    expect(host.cache.kind).toBe("showing");
+    expect((await botOf(req, "pim"))?.avatar_rev).toBeNull();
+    api.on("GET", "/v1/shops", { status: 200, json: { shops: shops.list } });
+    await vi.advanceTimersByTimeAsync(61_000);
+    expect(host.cache.kind).not.toBe("showing");
+    expect((await botOf(req, "pim"))?.avatar_rev).toBeGreaterThan(0);
+  });
+
+  it("sends no queued write once only a kept read is shown, and lets the queue move on", async () => {
+    const { api, host, req, gate, held } = await opened();
+    gate.on = true;
+    const first = req("bots.rename", { bot: "nam", name: "One" });
+    await reached();
+    const rename = req("bots.rename", { bot: "nam", name: "Two" });
+    const face = req("bots.set_avatar", { bot: "nam", data: PNG });
+    await reached();
+    api.on("GET", "/v1/shops", "offline");
+    await vi.advanceTimersByTimeAsync(61_000);
+    expect(host.cache.kind).toBe("showing");
+    held[0]!();
+    await first;
+    expect(await refusal(rename)).toMatchObject({ code: "offline" });
+    expect(await refusal(face)).toMatchObject({ code: "offline" });
+    expect(api.calls.filter((c) => c.path === NAME)).toHaveLength(1);
+    expect(api.calls.filter((c) => c.path === FACE)).toHaveLength(0);
+  });
+
+  it("keeps a newer name another device gave while a rename was out, and gives it to the caller", async () => {
+    const { shops, req, gate, held } = await opened();
+    gate.on = true;
+    const one = req("bots.rename", { bot: "nam", name: "One" });
+    await reached();
+    // Another device renames the member to Two, and a read shows it before this reply arrives.
+    const work = shops.work[SHOP_A.id]!;
+    work.team = { ...work.team, names: { ...work.team.names, nam: "Two" } };
+    await vi.advanceTimersByTimeAsync(60_000);
+    held[0]!();
+    expect(await one).toEqual({ display_name: "Two" });
+    expect((await botOf(req, "nam"))?.display_name).toBe("Two");
   });
 
   it("returns no picture, and keeps none, when the link drops while the face read is out", async () => {
@@ -446,7 +501,8 @@ describe("a late answer, a kept read and a shop that left", () => {
     api.on("GET", "/v1/shops", "offline");
     await vi.advanceTimersByTimeAsync(61_000);
     expect(host.cache.kind).toBe("showing");
-    expect((await botOf(req, "pim"))?.avatar_rev).toBe(rev);
+    // The kept read still holds the revision inside, but shows none.
+    expect((await botOf(req, "pim"))?.avatar_rev).toBeNull();
     held[0]!();
     expect(await read).toEqual({ rev: null, data: null });
     // Nothing was kept: once the link is back, the picture is read again.

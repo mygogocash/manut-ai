@@ -1575,9 +1575,19 @@ export class HttpHost {
     // Two renames of one member can be out at once and answer in either order, so each takes a number as it is sent and only the
     // newest sent may change what is shown (the others' answers are the API's and are read again by the follow-up read).
     const sent = this.lookSent("name", shop.id, member);
-    const json = await this.lookQueued(shop.id, member, () => this.change(shop, TEAM_NAME_PATH, { member, name: checked.name }, identityWords));
+    // The name the roster held when this went out, so a reply can tell whether a read showed another device's rename since.
+    let before: string | undefined;
+    const json = await this.lookQueued(shop.id, member, () => {
+      before = this.nameHeld(shop.id, member);
+      return this.change(shop, TEAM_NAME_PATH, { member, name: checked.name }, identityWords);
+    });
     if (!isObj(json) || json.member !== member || typeof json.name !== "string") throw new OpError("unavailable", t("rt.change.unreadable"));
     const name = json.name;
+    // A roster name that is neither the one held at the send nor this reply's was put there by another device while this was out, and
+    // is newer than this reply: it stays, and the caller is given it.
+    const held = this.nameHeld(shop.id, member);
+    const overtaken = held !== before && held !== (name === "" ? undefined : name);
+    if (overtaken) return { display_name: held || memberName(member) };
     if (this.lookNewest("name", shop.id, member, sent)) {
       this.showTeam(shop.id, (w) => {
         const names = { ...w.team.names };
@@ -1596,7 +1606,12 @@ export class HttpHost {
   private readonly looksQueue = new Map<string, Promise<unknown>>();
   private lookQueued<T>(shop: string, member: string, write: () => Promise<T>): Promise<T> {
     const key = `${shop}\n${member}`;
-    const run = (this.looksQueue.get(key) ?? Promise.resolve()).then(write);
+    const run = (this.looksQueue.get(key) ?? Promise.resolve()).then(() => {
+      // A write that waited behind another is checked again as it goes out: a read that failed meanwhile leaves only a kept read
+      // shown, and nothing is sent for one (`change` refuses it the same way). The queue then moves on.
+      if (this.onlyKeptShown()) throw new OpError("offline", t("rt.offline"));
+      return write();
+    });
     const tail = run.then(() => undefined, () => undefined);
     this.looksQueue.set(key, tail);
     // The map keeps no finished queue, so a member who was changed once does not stay in it.
@@ -1638,6 +1653,10 @@ export class HttpHost {
    *  before the await. */
   private onlyKeptShown(): boolean {
     return this.cache.kind === "showing";
+  }
+  /** The name the owner gave `member` that `shop`'s team holds now, or undefined for the roster's own. */
+  private nameHeld(shop: string, member: string): string | undefined {
+    return partOf(this.snapshot, shop)?.work?.team.names[member];
   }
   /** The face revision `shop`'s team holds for `member` now, or undefined for none. */
   private heldRev(shop: string, member: string): number | undefined {
@@ -1713,7 +1732,9 @@ export class HttpHost {
     // the page asks again for the revision it shows now. A shop read that failed meanwhile leaves only a kept read shown, with the same
     // revision, so that state is checked again here: a picture is neither returned nor kept for it, as at the top.
     if (this.onlyKeptShown()) return none;
-    if (this.heldRev(shop, String(bot)) !== rev) return none;
+    // The picture must be the revision the page asked for: another device may have uploaded a newer one before this read arrived, and
+    // it would otherwise be cached under the older revision's key. The page asks again once the roster shows the newer revision.
+    if (face.rev !== rev || this.heldRev(shop, String(bot)) !== rev) return none;
     this.faces.set(key, face);
     return face;
   }
@@ -1853,7 +1874,7 @@ export class HttpHost {
     };
     return {
       hello: () => ({ bridge: "real", version: "manut-api/v1", hermes: { home: "" } }),
-      "bots.list": () => ({ bots: team(this.snapshot) }),
+      "bots.list": () => ({ bots: team(this.snapshot, !this.onlyKeptShown()) }),
       // Buddy's chat holds the asks and the attention notes. The API keeps no chat with a member, so a member's is empty:
       // their work shows as jobs, and their drafts in the task's notes.
       "chat.open": async (p) => {
