@@ -4,7 +4,7 @@
 import type { ChatRow, ChatState } from "@manut/machine-client";
 import { act, fireEvent, render, screen, within } from "@testing-library/react";
 import { describe, expect, it, vi, type Mock } from "vitest";
-import { MobileHostProvider, type MobileHost } from "../src";
+import { MobileHostProvider, type MobileHost, type WorkspaceChat, type WorkspaceChats } from "../src";
 import { Drawer, type Page } from "../src/frame/Drawer";
 import type { PhoneChat } from "../src/frame/model";
 import { createMemoryPrefsStore, MAX_PINNED_IDS, type MobilePrefsStore } from "../src/prefsSchema";
@@ -249,5 +249,80 @@ describe("as the page's drawer", () => {
       </MobileHostProvider>,
     );
     expect(screen.getByTestId("phone-drawer").hasAttribute("inert")).toBe(true);
+  });
+});
+
+describe("the two kinds of pin (item 343)", () => {
+  const ws = (id: string, pinned: boolean, minutesAgo: number, title = `Thread ${id}`): WorkspaceChat => ({ id, title, pinned, updatedAt: NOW - minutesAgo * 60_000 });
+  /** A host signed in to the cloud, whose server keeps the pins: `pin` answers as the server would, and the list is given again. */
+  function cloud(chats: WorkspaceChat[], took = true) {
+    const pins: [string, boolean][] = [];
+    const opened: string[] = [];
+    const workspace: WorkspaceChats = {
+      chats,
+      pin: vi.fn(async (id: string, pinned: boolean) => (pins.push([id, pinned]), took)),
+      open: (id) => opened.push(id),
+    };
+    return { workspace, pins, opened };
+  }
+  const pinButton = (id: string) => chatRow(id).closest("li")!.querySelector<HTMLElement>("[data-testid=phone-chat-pin]")!;
+
+  it("lists the workspace's server-pinned chats first under Pinned, then the Mac chats pinned on this device, each once", () => {
+    const { workspace } = cloud([ws("t1", true, 3), ws("t2", false, 4), ws("t3", true, 30)]);
+    draw({ chats: three(), store: createMemoryPrefsStore({ pinnedIds: ["mac:b"] }), host: { workspace } });
+    const section = screen.getByTestId("phone-pinned");
+    expect([...section.querySelectorAll("[data-chat]")].map((e) => e.getAttribute("data-chat"))).toEqual(["ws:t1", "ws:t3", "b"]);
+    // the unpinned workspace chat is among the days, beside the Macs'
+    expect(document.querySelectorAll('[data-chat="ws:t2"]')).toHaveLength(1);
+    expect(section.querySelector('[data-chat="ws:t2"]')).toBeNull();
+    expect(document.querySelectorAll('[data-chat="ws:t1"]')).toHaveLength(1);
+  });
+
+  it("pins a workspace chat on the server, never in this device's store, and a Mac chat in the store, never on the server", async () => {
+    const { workspace, pins } = cloud([ws("t2", false, 4)]);
+    const { store } = draw({ chats: three(), host: { workspace } });
+    await act(async () => {
+      fireEvent.click(pinButton("ws:t2"));
+    });
+    expect(pins).toEqual([["t2", true]]);
+    expect(store.get().pinnedIds).toEqual([]);
+    fireEvent.click(pinButton("a"));
+    expect(store.get().pinnedIds).toEqual(["mac:a"]);
+    expect(pins).toEqual([["t2", true]]);
+  });
+
+  it("unpins a server-pinned chat on the server", async () => {
+    const { workspace, pins } = cloud([ws("t1", true, 3)]);
+    draw({ host: { workspace } });
+    expect(pinButton("ws:t1").textContent).toBe(f["phone.unpinChat"]);
+    await act(async () => {
+      fireEvent.click(pinButton("ws:t1"));
+    });
+    expect(pins).toEqual([["t1", false]]);
+  });
+
+  it("says so when the server did not take the pin, and does not show it pinned", async () => {
+    const { workspace } = cloud([ws("t2", false, 4)], false);
+    draw({ host: { workspace } });
+    await act(async () => {
+      fireEvent.click(pinButton("ws:t2"));
+    });
+    expect(screen.getByTestId("phone-pins-full").textContent).toBe(f["phone.pinFailed"]);
+    expect(screen.queryByTestId("phone-pinned")).toBeNull();
+  });
+
+  it("does not count server pins toward this device's twenty, and opens a workspace chat through the host", () => {
+    const { workspace, opened } = cloud([ws("t1", true, 3)]);
+    const many = Array.from({ length: MAX_PINNED_IDS }, (_, i) => `mac:x${i}`);
+    const { store } = draw({ chats: three(), store: createMemoryPrefsStore({ pinnedIds: many }), host: { workspace } });
+    expect(store.get().pinnedIds).toHaveLength(MAX_PINNED_IDS);
+    fireEvent.click(chatRow("ws:t1"));
+    expect(opened).toEqual(["t1"]);
+  });
+
+  it("lists only the Mac chats, pinned on this device, for a host not signed in to the cloud", () => {
+    draw({ chats: three(), store: createMemoryPrefsStore({ pinnedIds: ["mac:a"] }) });
+    expect([...screen.getByTestId("phone-pinned").querySelectorAll("[data-chat]")].map((e) => e.getAttribute("data-chat"))).toEqual(["a"]);
+    expect(document.querySelector('[data-chat^="ws:"]')).toBeNull();
   });
 });

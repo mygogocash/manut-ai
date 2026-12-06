@@ -14,13 +14,15 @@ export const PRACTICE_SEGMENT_MAX = 8;
 
 const MINUTE = 60_000;
 
-type Kept = { id: string; from: "owner" | "buddy"; text: string; at: number };
+/// `seenAt` and `file` (item 343): a message sent in practice was let through by the pretend server at once, so it has a Seen; a
+/// message practice starts with was never sent through it, so it has none, as a message kept before item 343 has none.
+type Kept = { id: string; from: "owner" | "buddy"; text: string; at: number; seenAt?: number; file?: { name: string; chars: number } };
 type Segment = { id: string; segment: number; continues?: string; createdAt: number; messages: Kept[] };
 
 export type PracticeCompanion = {
   read(shop: string): WebAnswer;
   page(shop: string, id: string, page?: { before?: string; limit?: number }): WebAnswer;
-  send(shop: string, text: string): WebAnswer;
+  send(shop: string, text: string, file?: { name: string; text: string }): WebAnswer;
 };
 
 /// Manut's one answer in practice.
@@ -80,7 +82,9 @@ export function practiceCompanion(now: () => number, shops: readonly WebShop[]):
     };
   }
   const message = (one: Kept) => ({ id: one.id, from: one.from, text: one.text, at: new Date(one.at).toISOString(),
-    ...(one.from === "buddy" ? { stopReason: "end_turn" } : {}) });
+    ...(one.from === "buddy" ? { stopReason: "end_turn" } : {}),
+    ...(one.seenAt !== undefined ? { seenAt: new Date(one.seenAt).toISOString() } : {}),
+    ...(one.file ? { file: one.file } : {}) });
 
   return {
     read(shop) {
@@ -107,12 +111,15 @@ export function practiceCompanion(now: () => number, shops: readonly WebShop[]):
       return { status: 200, body: { thread: view(segment), messages: messages.map(message), next: start > 0 ? messages[0]!.id : null } };
     },
 
-    send(shop, text) {
+    send(shop, text, file) {
       const segments = segmentsOf(shop);
       if (!Array.isArray(segments)) return segments;
       const words = typeof text === "string" ? text.trim() : "";
       if (words === "") return { status: 400, body: { error: "invalid_text" } };
       if ([...words].length > 8000) return { status: 400, body: { error: "text_too_long", maxChars: 8000 } };
+      // A file as the API takes one: a name and 1 to 20,000 characters of words (it masks them; practice keeps only the length).
+      if (file && (file.name.trim() === "" || file.text.trim() === "")) return { status: 400, body: { error: "invalid_file" } };
+      if (file && [...file.text].length > 20_000) return { status: 400, body: { error: "file_too_long", maxChars: 20_000 } };
       let live = segments.toSorted((a, b) => b.segment - a.segment)[0];
       // The rollover, as the API decides it at the commit: a live segment that cannot take both messages gives way to a new
       // one that continues it.
@@ -124,7 +131,8 @@ export function practiceCompanion(now: () => number, shops: readonly WebShop[]):
         live = next;
       }
       const at = now();
-      const mine: Kept = { id: `m${live.messages.length + 1}`, from: "owner", text: words, at };
+      const mine: Kept = { id: `m${live.messages.length + 1}`, from: "owner", text: words, at, seenAt: at,
+        ...(file ? { file: { name: file.name.trim(), chars: [...file.text].length } } : {}) };
       const answer: Kept = { id: `m${live.messages.length + 2}`, from: "buddy", text: PRACTICE_ANSWER, at: at + 1 };
       live.messages.push(mine, answer);
       return { status: 200, body: { thread: view(live), message: message(mine), answer: message(answer), costSatang: 0 } };
