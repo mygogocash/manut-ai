@@ -7,7 +7,7 @@ import { beforeEach, describe, expect, it, vi } from "vitest";
 import { LANGS, setLang, t } from "../i18n";
 import { APP_PAGES } from "./pages";
 import { RemovalIntent } from "../runtime/removalIntent";
-import { artifactRows, chatRows, intentAfterFailure, newestRead, opensWords, questionLost, readLinks, SharingView, timeLeft, type SharingViewProps } from "./SharingPage";
+import { artifactRows, chatRows, intentAfterFailure, keepUnread, newestRead, opensWords, questionLost, readLinks, SharingView, timeLeft, type SharingViewProps } from "./SharingPage";
 
 const NOW = 1_800_000_000;
 const CHAT = { id: "chl-1", thread: "cht-1", title: "Christmas post", includeDetails: false, createdAt: NOW - 86_400, expiresAt: NOW + 3 * 86_400 + 60, opens: 4, messages: 6 };
@@ -72,6 +72,21 @@ describe("Settings › Sharing", () => {
     const [, page] = [...chatRows("pilot:a", [CHAT]), ...artifactRows("pilot:a", [PAGE])];
     const html = draw({ asking: page!, offline: true });
     expect(html).toMatch(/<button[^>]*disabled=""[^>]*title="Needs a connection"[^>]*data-testid="sharing-confirm"/);
+  });
+
+  it("keeps the earlier rows of a list that could not be read, so a failed read is not a removal", async () => {
+    const earlier = [...chatRows("pilot:a", [CHAT]), ...artifactRows("pilot:a", [PAGE])];
+    const read = await readLinks(true, true, {
+      artifactsList: async () => { throw new Error("offline"); },
+      chatLinksList: async () => ({ shop: "pilot:a", links: [] }),
+    } as unknown as Parameters<typeof readLinks>[2]);
+    expect(read.unread).toEqual({ chat: false, art: true });
+    const next = keepUnread(earlier, read);
+    // The chat list was read and is empty; the artifact list was not, so its row stays and its question stays open.
+    expect(next.map((r) => r.title)).toEqual(["Menu"]);
+    expect(questionLost(earlier[1]!.key, next)).toBe(false);
+    // A list that was read and no longer holds the row does take the question back.
+    expect(questionLost(earlier[0]!.key, next)).toBe(true);
   });
 
   it("keeps the links of the list that was read when the other list fails", async () => {

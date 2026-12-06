@@ -106,6 +106,10 @@ describe("hiding details", () => {
     expect(hideDetails("โอน 500 บาท ให้ +66 81 234 5678")).toBe(`โอน ${HIDDEN} ให้ ${HIDDEN}`);
     // Thai digits are digits too: an amount or an account number written with them is hidden, and 500 still is.
     expect(hideDetails("โอน ๕๐๐ บาท")).toBe(`โอน ${HIDDEN}`);
+    // A phone number in Thai digits, spaced or dashed, is hidden whole, and an ASCII one next to Thai letters still is.
+    expect(hideDetails("โทร ๐๘๑ ๒๓๔ ๕๖๗๘ นะ")).toBe(`โทร ${HIDDEN} นะ`);
+    expect(hideDetails("โทร ๐๘๑-๒๓๔-๕๖๗๘")).toBe(`โทร ${HIDDEN}`);
+    expect(hideDetails("โทร 081 234 5678นะ")).toBe(`โทร ${HIDDEN}นะ`);
     expect(hideDetails("โอน ๑,๒๕๐.๕๐ บาท วันนี้")).toBe(`โอน ${HIDDEN} วันนี้`);
     expect(hideDetails("เลขบัญชี ๑๒๓๔๕๖๗๘๙๐")).toBe(`เลขบัญชี ${HIDDEN}`);
     expect(hideDetails("Pay ฿๕๐๐ now")).toBe(`Pay ${HIDDEN} now`);
@@ -327,6 +331,14 @@ describe("when a link stops", () => {
     expect(((await create(owner, thai, false)).body.link as Link).title).toBe("ก".repeat(59) + "…");
   });
 
+  it("drops a cut word that mixes ASCII with another script, so no part of an address shows", async () => {
+    const { shop, owner } = await ownedShop();
+    const thread = await keep(shop, "a".repeat(51) + " yamada山田@example.com", "Done");
+    const hidden = (await create(owner, thread, false)).body.link as Link;
+    expect(hidden.title).not.toContain("yamada");
+    expect(hidden.title.endsWith("…")).toBe(true);
+  });
+
   it("hides amounts and recipients in the title too when details are not included", async () => {
     const { shop, owner } = await ownedShop();
     const thread = await keep(shop, "Pay ฿1,250 to 081-234-5678", "Done");
@@ -458,6 +470,43 @@ describe("export applies time and stays bounded", () => {
     await create(owner, thread);
     await runInDurableObject(tenantStub(bindings, shop.tenant), async (_instance, state) => {
       await wipeChatLinksTenant(state.storage, shop.tenant);
+    });
+    expect(await storedKeys(shop)).toEqual([]);
+  });
+
+  it("repeats the wipe for a link that commits after the first pass has listed its records", async () => {
+    const { shop, owner } = await ownedShop();
+    const thread = await keep(shop, "Hi", "Hello");
+    await create(owner, thread);
+    const late = (await create(owner, thread)).body.link as Link;
+    await runInDurableObject(tenantStub(bindings, shop.tenant), async (_instance, state) => {
+      const kv = state.storage.kv;
+      // The second link is taken out of storage and put back by the first message delete, as a create that was already
+      // running would commit it: after the first pass found its records and before the second looks.
+      const lateEntries = [...kv.list({ prefix: "chat-link" })].filter(([key]) => key.includes(late.id) || key.startsWith("chat-link-key:"));
+      const lateRecord = lateEntries.find(([key]) => key.startsWith("chat-link:") && key.endsWith(late.id))!;
+      const lateOnes = [...lateEntries.filter(([key]) => key.includes(late.id)),
+        ...lateEntries.filter(([key]) => key.startsWith("chat-link-key:") && (kv.get(key) as { id: string }).id === late.id)];
+      expect(lateRecord).toBeDefined();
+      for (const [key] of lateOnes) kv.delete(key);
+      let committed = false;
+      const slow = new Proxy(state.storage, {
+        get(target, prop) {
+          const value = Reflect.get(target, prop, target) as unknown;
+          if (prop === "delete") {
+            return async (...args: unknown[]) => {
+              if (!committed) {
+                committed = true;
+                for (const [key, entry] of lateOnes) kv.put(key, entry);
+              }
+              return (target.delete as (...a: unknown[]) => Promise<unknown>)(...args);
+            };
+          }
+          return typeof value === "function" ? (value as (...a: unknown[]) => unknown).bind(target) : value;
+        },
+      });
+      await wipeChatLinksTenant(slow, shop.tenant);
+      expect(committed).toBe(true);
     });
     expect(await storedKeys(shop)).toEqual([]);
   });

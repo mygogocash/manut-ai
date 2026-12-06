@@ -140,9 +140,10 @@ const AMOUNT = new RegExp(
 /// country code) and a LINE id or handle written with `@`.
 const PEOPLE = new RegExp(
   "(?<![\\p{L}\\p{N}._%+-])[\\p{L}\\p{N}._%+-]+@[\\p{L}\\p{N}.-]+\\.[\\p{L}]{2,}" +
-  "|\\+\\d{1,3}[\\s-]?\\d{1,4}(?:[\\s-]?\\d{2,4}){2,3}" +
-  "|(?<![\\p{L}\\p{N}])\\(0\\d{1,2}\\)[\\s-]?\\d{3}[\\s-]?\\d{3,4}\\b" +
-  "|\\b0\\d{1,2}[\\s-]?\\d{3}[\\s-]?\\d{3,4}\\b" +
+  // Phone digits are ASCII or Thai (`๐๘๑ ๒๓๔ ๕๖๗๘`), and their edges are lookarounds because `\b` does not see a Thai digit.
+  "|\\+" + D + "{1,3}[\\s-]?" + D + "{1,4}(?:[\\s-]?" + D + "{2,4}){2,3}" +
+  "|(?<![\\p{L}\\p{N}])\\([0๐]" + D + "{1,2}\\)[\\s-]?" + D + "{3}[\\s-]?" + D + "{3,4}(?![\\w๐-๙])" +
+  "|(?<![\\w๐-๙])[0๐]" + D + "{1,2}[\\s-]?" + D + "{3}[\\s-]?" + D + "{3,4}(?![\\w๐-๙])" +
   "|(?<![\\p{L}\\p{N}])@[\\p{L}\\p{N}._-]{2,}",
   "gu");
 /// A long run of digits such as a bank account or PromptPay number. It is tried last at each place, so an amount that
@@ -165,12 +166,14 @@ export function hideDetails(text: string): string {
 /// A title for a copy without details. The title is the first message cut at a length, so its currency word may be cut away
 /// and leave a bare number, which `hideDetails` cannot know for an amount: a number at a cut end is hidden whatever follows it.
 /// The cut can equally leave the front of an address, a phone number or a handle (`somchai` of `somchai.orders@example.com`),
-/// which no pattern can know either, so a cut title also loses its last word when that is written in printable ASCII, the
-/// only script an address, number or handle is written in. Thai has no spaces, so a Thai word is never dropped on this
-/// account: it would take the whole title.
+/// which no pattern can know either, so a cut title also loses its last word when that holds any printable ASCII, the
+/// script an address, number or handle is written in (a word that mixes it with others, as `yamada山` cut from
+/// `yamada山田@example.com`, goes too). Thai and CJK have no spaces, so a word with none of it is never dropped on this
+/// account: it would take the whole title. The thread keeps only its cut title, not the first message, so the words cannot
+/// be hidden before the cut, and this is the nearest the server can come.
 function hideTitle(title: string): string {
   if (!title.endsWith("…")) return hideDetails(title);
-  const whole = title.slice(0, -1).replace(/(?<=^|\s)[\x21-\x7e]+$/u, "").trimEnd();
+  const whole = title.slice(0, -1).replace(/(?<=^|\s)\S*[\x21-\x7e]\S*$/u, "").trimEnd();
   return `${hideDetails(whole.replace(/[\d๐-๙][\d๐-๙,.\s]*\p{L}{0,8}$/u, HIDDEN))}…`;
 }
 

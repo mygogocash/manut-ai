@@ -149,12 +149,22 @@ const message = (e: unknown, fallback: string) => (e instanceof Error && e.messa
 /** Reads the links of each switch that is on, each on its own: one list failing (its switch just turned off, say) leaves the other's links
  *  on the page to stop, with the failure said beside them. */
 export async function readLinks(publish: boolean, chats: boolean, actions: Pick<ReturnType<typeof getStore>["actions"], "artifactsList" | "chatLinksList">):
-  Promise<{ rows: SharedRow[]; error: string | null }> {
+  Promise<{ rows: SharedRow[]; error: string | null; unread: { chat: boolean; art: boolean } }> {
   const [art, chat] = await Promise.allSettled([publish ? actions.artifactsList() : null, chats ? actions.chatLinksList() : null]);
   const rows = [...(chat.status === "fulfilled" && chat.value ? chatRows(chat.value.shop, chat.value.links) : []),
     ...(art.status === "fulfilled" && art.value ? artifactRows(art.value.shop, art.value.links) : [])];
   const failed = [art, chat].find((r): r is PromiseRejectedResult => r.status === "rejected");
-  return { rows, error: failed ? message(failed.reason, t("shr.err.list")) : null };
+  // "The read failed" and "there is nothing" are different: the caller keeps what it had for a list that could not be read.
+  return { rows, error: failed ? message(failed.reason, t("shr.err.list")) : null,
+    unread: { chat: chat.status === "rejected", art: art.status === "rejected" } };
+}
+
+/** The rows to draw after a read: the fresh ones, plus the earlier rows of any list that could not be read this time, so a
+ *  failed read never empties a list (and never counts as proof that a link was removed). */
+export function keepUnread(earlier: readonly SharedRow[], read: { rows: readonly SharedRow[]; unread: { chat: boolean; art: boolean } }): SharedRow[] {
+  const held = earlier.filter((r) => (r.kind === "chat" ? read.unread.chat : read.unread.art));
+  return [...read.rows.filter((r) => r.kind === "chat"), ...held.filter((r) => r.kind === "chat"),
+    ...read.rows.filter((r) => r.kind !== "chat"), ...held.filter((r) => r.kind !== "chat")];
 }
 
 /** The intent the next Stop sharing press uses. An opening that failed is cached by its intent, so repeating it would only
@@ -191,6 +201,9 @@ export function SharingPage() {
   const askingKey = useRef<string | null>(null);
   const newestLoad = useRef(newestRead()).current;
   askingKey.current = asking?.key ?? null;
+  const shopNow = useRef(shop);
+  shopNow.current = shop;
+  const shownFor = useRef<{ shop: unknown; rows: SharedRow[] }>({ shop, rows: [] });
   const off = !settings.publish && !settings.chats;
 
   const load = useCallback(async () => {
@@ -201,11 +214,16 @@ export function SharingPage() {
     const read = await readLinks(publish, chats, actions);
     // A read that started later holds the newer list; this one finished late and would put a stopped link back.
     if (!isNewest()) return;
-    setRows(read.rows);
+    // Rows read for another shop are not kept: a failed read must not draw the old shop's links under the new one.
+    const earlier = shownFor.current.shop === shopNow.current ? shownFor.current.rows : [];
+    const next = keepUnread(earlier, read);
+    shownFor.current = { shop: shopNow.current, rows: next };
+    setRows(next);
     setError(read.error);
     // A question about a row the new list no longer holds is taken back: Keep is drawn only in its row, so it could not be
-    // pressed, and every remaining Stop would stay disabled. A question whose row remains stays open.
-    if (questionLost(askingKey.current, read.rows)) {
+    // pressed, and every remaining Stop would stay disabled. A question whose row remains stays open, and so does one whose
+    // list could not be read this time (its row is kept above).
+    if (questionLost(askingKey.current, next)) {
       void intent.current?.cancel().catch(() => undefined);
       intent.current = null;
       setAsking(null);
