@@ -106,14 +106,22 @@ async function opened(list: ShopJson[] = [SHOP_A], reply: Parameters<typeof serv
   const shops = serveShops(api, list, {}, () => NOW);
   const look = serveLook(api, shops, reply);
   const cache = new ShopCache(memoryCacheStore());
-  const session = new ApiSession({ origin: ORIGIN, fetch: api.fetch, vault: memoryVault(storedSession(NOW)), onEnd: () => cache.clear() });
+  // A change's reply can be held back after the API has made it, to answer in the order a test chooses (`gate`).
+  const held: (() => void)[] = [];
+  const gate = { on: false, paths: [NAME, FACE] };
+  const fetch: typeof api.fetch = async (url, init) => {
+    const answer = api.fetch(url, init);
+    if (gate.on && gate.paths.includes(new URL(url).pathname) && (init.method === "POST" || new URL(url).pathname === FACE)) await new Promise<void>((release) => held.push(release));
+    return answer;
+  };
+  const session = new ApiSession({ origin: ORIGIN, fetch, vault: memoryVault(storedSession(NOW)), onEnd: () => cache.clear() });
   const host = new HttpHost({ session, cache });
   const rt = new HttpRuntime(host);
   const events: BridgeEvent[] = [];
   rt.onAny((ev) => events.push(ev));
   await rt.connect();
   const req = rt.request.bind(rt) as unknown as (op: string, params?: unknown) => Promise<any>;
-  return { api, shops, look, host, rt, req, events };
+  return { api, shops, look, host, rt, req, events, gate, held };
 }
 
 /** Lets the read that follows a change run to its end, as the app's own minute would. */
@@ -250,7 +258,11 @@ describe("a member's face", () => {
     await vi.advanceTimersByTimeAsync(60_000);
     const rev = (await botOf(req, "pim"))?.avatar_rev;
     expect(rev).toBeGreaterThan(0);
-    expect(JSON.stringify(api.to("GET", "/v1/routines").at(-1))).not.toContain("base64");
+    // What the API answered, not what was asked: no read of the team ever carried a picture.
+    const answers = api.to("GET", "/v1/routines").map((c) => api.replyTo(c) ?? "");
+    expect(answers.length).toBeGreaterThan(0);
+    expect(answers.join("")).not.toContain("base64");
+    expect(answers.join("")).toContain("faceRevs");
 
     expect(await req("bots.avatar", { bot: "pim" })).toEqual({ rev, data: JPEG });
     expect(await req("bots.avatar", { bot: "pim" })).toEqual({ rev, data: JPEG });
@@ -302,6 +314,101 @@ describe("a member's face", () => {
 
     const unreadable = await opened([SHOP_A], { face: { status: 200, json: { member: "nam", faceRev: "soon" } } });
     expect(await refusal(unreadable.req("bots.set_avatar", { bot: "nam", data: PNG }))).toMatchObject({ code: "unavailable", message: t("rt.change.unreadable") });
+  });
+});
+
+describe("a late answer, a kept read and a shop that left", () => {
+  /** Lets the requests a test sent reach the API and be held. */
+  const reached = async () => {
+    for (let i = 0; i < 10; i += 1) await Promise.resolve();
+  };
+
+  it("never puts an older name over a newer one when the first rename answers last", async () => {
+    const { req, gate, held } = await opened();
+    gate.on = true;
+    const first = req("bots.rename", { bot: "nam", name: "One" });
+    await reached();
+    const second = req("bots.rename", { bot: "nam", name: "Two" });
+    await reached();
+    expect(held).toHaveLength(2);
+    held[1]!();
+    await second;
+    held[0]!();
+    await first;
+    // Read at once, before the follow-up read the change starts could put it right.
+    expect((await botOf(req, "nam"))?.display_name).toBe("Two");
+  });
+
+  it("never puts an older face revision over a newer one, and a late clear never takes a newer face away", async () => {
+    const { req, gate, held } = await opened();
+    gate.on = true;
+    const first = req("bots.set_avatar", { bot: "ton", data: PNG });
+    await reached();
+    const second = req("bots.set_avatar", { bot: "ton", data: JPEG });
+    await reached();
+    held[1]!();
+    const newest = (await second).avatar_rev as number;
+    held[0]!();
+    const oldest = (await first).avatar_rev as number;
+    expect(newest).toBeGreaterThan(oldest);
+    expect((await botOf(req, "ton"))?.avatar_rev).toBe(newest);
+    expect(await req("bots.avatar", { bot: "ton" })).toEqual({ rev: newest, data: JPEG });
+
+    // A clear sent while a face was held answers after a newer face was set: it takes nothing away.
+    await settled();
+    held.length = 0;
+    const clear = req("bots.set_avatar", { bot: "ton", clear: true });
+    await reached();
+    const again = req("bots.set_avatar", { bot: "ton", data: PNG });
+    await reached();
+    held[1]!();
+    const latest = (await again).avatar_rev as number;
+    held[0]!();
+    await clear;
+    expect((await botOf(req, "ton"))?.avatar_rev).toBe(latest);
+  });
+
+  it("does not return or keep a picture that was taken away while it was being read", async () => {
+    const { api, look, req, gate, held } = await opened();
+    look.seed(SHOP_A.id, "pim", JPEG);
+    await vi.advanceTimersByTimeAsync(60_000);
+    expect((await botOf(req, "pim"))?.avatar_rev).toBeGreaterThan(0);
+    gate.on = true;
+    gate.paths = [FACE];
+    const read = req("bots.avatar", { bot: "pim" });
+    await reached();
+    expect(held).toHaveLength(1);
+    const cleared = req("bots.set_avatar", { bot: "pim", clear: true });
+    await reached();
+    held[1]!();
+    await cleared;
+    held[0]!();
+    expect(await read).toEqual({ rev: null, data: null });
+    gate.on = false;
+    expect((await botOf(req, "pim"))?.avatar_rev).toBeNull();
+    expect(api.to("GET", FACE)).toHaveLength(1);
+  });
+
+  it("shows no picture from memory, and reads none, while only a kept read is shown", async () => {
+    const { api, look, host, req } = await opened();
+    look.seed(SHOP_A.id, "pim", JPEG);
+    await vi.advanceTimersByTimeAsync(60_000);
+    expect((await botOf(req, "pim"))?.avatar_rev).toBeGreaterThan(0);
+    api.on("GET", "/v1/shops", "offline");
+    await vi.advanceTimersByTimeAsync(61_000);
+    expect(host.cache.kind).toBe("showing");
+    expect(await req("bots.avatar", { bot: "pim" })).toEqual({ rev: null, data: null });
+    expect(api.to("GET", FACE)).toHaveLength(0);
+  });
+
+  it("leaves a shop the face read says the person left, as every other read does", async () => {
+    const { api, look, req } = await opened();
+    look.seed(SHOP_A.id, "pim", JPEG);
+    await vi.advanceTimersByTimeAsync(60_000);
+    // The API ends the person's place in the shop with a 401 that says so, which only a read of this route meets.
+    api.on("GET", FACE, { status: 401, json: { error: "unlinked", unlinkedAt: new Date(NOW - 60_000).toISOString() } });
+    expect(await req("bots.avatar", { bot: "pim" })).toEqual({ rev: null, data: null });
+    expect((await req("shops.list", {})).left).toMatchObject([{ id: SHOP_A.id, why: "unlinked" }]);
   });
 });
 

@@ -102,6 +102,10 @@ export type Team = {
   /// When each member's face last changed, as a revision the app compares to know whether to read it again. A member with
   /// no entry has no face; the picture itself is `faceKey`'s own record, so a busy minute's read never carries it.
   faceRevs?: Partial<Record<WorkerMember, number>>;
+  /// The highest face revision ever given, kept after a face is taken away. Without it, clearing the only face would drop the
+  /// last revision and a replacement in the same millisecond (or after a clock step back) would be given it again, so an app
+  /// that cached it and missed the clear would keep the old picture.
+  faceHigh?: number;
   /// The members the owner paused one at a time (the redesign's "Pause or remove one member"), each with when it began.
   /// Absent in a record kept before a member could be paused alone, which reads as nobody paused. A member paused alone
   /// is held exactly as Pause everyone holds the whole team (`heldFor`): its routines skip their runs and nothing new
@@ -554,16 +558,20 @@ const WRITES: Readonly<Record<string, Write>> = {
     if (!memberOn(state.team, member)) return refuse(400, "member_off");
     const faceRevs = { ...state.team.faceRevs };
     const had = faceRevs[member];
+    // The high-water mark is the highest of what was ever given: the kept mark, and every revision held (a shop kept from before
+    // the mark existed has only those).
+    let faceHigh = Math.max(state.team.faceHigh ?? 0, ...Object.values(faceRevs));
     if (checked === null) {
       if (had === undefined) return ok({ member, faceRev: null });
       delete faceRevs[member];
       kv.delete(keys.face(tenant, member));
     } else {
-      const rev = Math.max(nowMs, Math.max(0, ...Object.values(faceRevs)) + 1);
+      const rev = Math.max(nowMs, faceHigh + 1);
       faceRevs[member] = rev;
+      faceHigh = rev;
       kv.put(keys.face(tenant, member), checked.data);
     }
-    state.team = { ...state.team, faceRevs };
+    state.team = { ...state.team, faceRevs, faceHigh };
     kv.put(keys.state(tenant), state);
     audit(kv, tenant, actor, { action: "team.face_changed", subject: { memberId: member }, outcome: "ok" });
     return ok({ member, faceRev: faceRevs[member] ?? null });

@@ -1571,16 +1571,37 @@ export class HttpHost {
     const { shop, member } = this.lookOf(p.bot);
     const checked = nameToSend(p.name);
     if (!checked.ok) throw new OpError(checked.code, identityWords(checked.code) ?? t("rt.change.refused"));
+    // Two renames of one member can be out at once and answer in either order, so each takes a number as it is sent and only the
+    // newest sent may change what is shown (the others' answers are the API's and are read again by the follow-up read).
+    const sent = this.lookSent("name", shop.id, member);
     const json = await this.change(shop, TEAM_NAME_PATH, { member, name: checked.name }, identityWords);
     if (!isObj(json) || json.member !== member || typeof json.name !== "string") throw new OpError("unavailable", t("rt.change.unreadable"));
     const name = json.name;
-    this.showTeam(shop.id, (w) => {
-      const names = { ...w.team.names };
-      if (name === "") delete names[member];
-      else names[member] = name;
-      return { ...w, team: { ...w.team, names } };
-    });
+    if (this.lookNewest("name", shop.id, member, sent)) {
+      this.showTeam(shop.id, (w) => {
+        const names = { ...w.team.names };
+        if (name === "") delete names[member];
+        else names[member] = name;
+        return { ...w, team: { ...w.team, names } };
+      });
+    }
     return { display_name: name || memberName(member) };
+  }
+
+  /** Numbers each rename or face change of a member as it is sent, by shop, so a late answer can tell whether a newer one went out. */
+  private readonly looksSent = new Map<string, number>();
+  private lookSent(kind: "name" | "face", shop: string, member: string): number {
+    const key = `${kind}\n${shop}\n${member}`;
+    const n = (this.looksSent.get(key) ?? 0) + 1;
+    this.looksSent.set(key, n);
+    return n;
+  }
+  private lookNewest(kind: "name" | "face", shop: string, member: string, n: number): boolean {
+    return this.looksSent.get(`${kind}\n${shop}\n${member}`) === n;
+  }
+  /** The face revision `shop`'s team holds for `member` now, or undefined for none. */
+  private heldRev(shop: string, member: string): number | undefined {
+    return partOf(this.snapshot, shop)?.work?.team.faceRevs[member];
   }
 
   /** `bots.set_avatar`: `POST /v1/team/face` with exactly `{ member, face }`, a PNG, JPEG or WebP data URL, or null for `clear`. The
@@ -1592,18 +1613,26 @@ export class HttpHost {
       const refused = faceRefusal(p.data);
       if (refused) throw new OpError(refused, identityWords(refused) ?? t("rt.change.refused"));
     }
+    // What was held when this went out, for a clear: it takes away that face only, never a newer one another change or read put there.
+    const before = this.heldRev(shop.id, member);
+    const sent = this.lookSent("face", shop.id, member);
     const json = await this.change(shop, TEAM_FACE_PATH, { member, face: clear ? null : p.data }, identityWords);
     const rev = isObj(json) && json.member === member ? json.faceRev : undefined;
     if (!(rev === null || (typeof rev === "number" && Number.isSafeInteger(rev) && rev > 0))) throw new OpError("unavailable", t("rt.change.unreadable"));
-    const key = `${shop.id}\n${member}`;
-    if (rev === null) this.faces.delete(key);
-    else if (typeof p.data === "string") this.faces.set(key, { rev, data: p.data });
-    this.showTeam(shop.id, (w) => {
-      const faceRevs = { ...w.team.faceRevs };
-      if (rev === null) delete faceRevs[member];
-      else faceRevs[member] = rev;
-      return { ...w, team: { ...w.team, faceRevs } };
-    });
+    // A late answer changes nothing: not when a newer change of this member went out, and not when a read already holds a newer revision.
+    const now = this.heldRev(shop.id, member);
+    const current = this.lookNewest("face", shop.id, member, sent) && (rev === null ? now === undefined || now === before : now === undefined || now <= rev);
+    if (current) {
+      const key = `${shop.id}\n${member}`;
+      if (rev === null) this.faces.delete(key);
+      else if (typeof p.data === "string") this.faces.set(key, { rev, data: p.data });
+      this.showTeam(shop.id, (w) => {
+        const faceRevs = { ...w.team.faceRevs };
+        if (rev === null) delete faceRevs[member];
+        else faceRevs[member] = rev;
+        return { ...w, team: { ...w.team, faceRevs } };
+      });
+    }
     return { avatar_rev: rev };
   }
 
@@ -1616,12 +1645,24 @@ export class HttpHost {
     const part = bot === TEAM || viewing === undefined ? undefined : partOf(this.snapshot, viewing);
     const rev = part?.work?.team.faceRevs[String(bot)];
     if (!part?.work || part.shop.role !== "owner" || rev === undefined) return none;
-    const key = `${part.shop.id}\n${String(bot)}`;
+    // A kept read shows no face. The view stood in for a dropped link still holds the revisions of the last live read, but its
+    // pictures are neither shown from memory nor read: there is no live API to say they are still the member's.
+    if (this.cache.kind === "showing") return none;
+    const shop = part.shop.id;
+    const key = `${shop}\n${String(bot)}`;
     const held = this.faces.get(key);
     if (held && held.rev === rev) return held;
-    const answer = await this.shopSessions.read(part.shop.id, faceReadPath(String(bot)));
+    const answer = await this.shopSessions.read(shop, faceReadPath(String(bot)));
+    if (answer.kind === "left") {
+      // The shop was left: the read says so, and the view drops it as every other read that learns it does.
+      this.depart([{ shop, departure: answer.departure }]);
+      return none;
+    }
     const face = answer.kind === "ok" ? decodeFace(answer.json) : null;
     if (!face) return none;
+    // The face was changed or taken away while this read was out: the picture is the old one, so it is neither kept nor returned, and
+    // the page asks again for the revision it shows now.
+    if (this.heldRev(shop, String(bot)) !== rev) return none;
     this.faces.set(key, face);
     return face;
   }

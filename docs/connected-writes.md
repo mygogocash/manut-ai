@@ -283,8 +283,8 @@ and faces, and Buddy's model, are settings an owner may never touch.
 ### 6. Rename a member or change its face (`bots.rename`, `bots.set_avatar`)
 
 - **Where the owner meets it.** Settings, on a member's page: the picture and the display name
-  (`src/settings/BotIdentity.tsx`, which squares a picture to 256 pixels as PNG before it sends it). On Connected both answer
-  "not yet" (`host.ts:1453-1454`), and `bots.avatar` answers none (`host.ts:1372`).
+  (`src/settings/BotIdentity.tsx`, which squares a picture to 256 pixels as PNG before it sends it). Before item 238h Connected
+  answered both "not yet" and `bots.avatar` answered none; since it, Connected renames (`HTTP_CAPABILITIES.rename` is on).
 - **The API.** The team is `{ paused, since, members }` in the shop's routine state (`apps/api/src/routine-store.ts:69-75`),
   with no names and no faces. New, beside the team's other routes:
   - `POST /v1/team/name` with exactly `{ member, name }`: a member the shop has on, the name at most 64 characters on one line
@@ -304,7 +304,11 @@ and faces, and Buddy's model, are settings an owner may never touch.
 - **The desktop.** `bots.rename`, `bots.set_avatar` and `bots.avatar` through those routes, for a shop the person owns and the
   shop viewed; `team()` (`view.ts:119`) draws the API's names and face revisions. The kept read keeps the names (the cache's
   version moves) and no faces, which are read again once the API answers. A helper's session reads no team, so a helper sees
-  the roster's names.
+  the roster's names. A change is applied to what is shown only when it is the newest of that member sent and no newer revision is
+  held (two changes can answer in either order); a kept read shown after the link dropped shows no picture and reads none; a read of
+  a face that finds the shop left drops it as every read does; and the Avatar's picture cache is keyed by shop as well as member and
+  revision, forgets a read that gave none, and so asks again after a failure. The shell lets `POST /v1/team/face` carry a body of
+  about 428 KiB (a 320 KiB picture, base64) and every other route 256 KiB.
 - **What the owner sees.** The field waits while it is on its way, then shows what the API holds; a refusal in words ("Use a
   PNG, JPEG or WebP picture", "That picture is too large"); no answer: "No reply from the API. Checking whether it changed."
 - **Practice instead.** `bots.rename` keeps a name of up to 64 characters and `bots.set_avatar` a picture of up to 2 MB, in

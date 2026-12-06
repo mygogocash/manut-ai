@@ -388,23 +388,25 @@ async function changeFace(env: RoutineEnv, tenant: string, body: Record<string, 
   return teamWrite(env, tenant, "/routines/face", { member: body.member, face: body.face, actor });
 }
 
-/// `GET /v1/team/face?member=` answers `{ rev, data }`, or 404 `not_found` for a member with no face.
+/// `GET /v1/team/face?member=` answers `{ rev, data }`, or 404 `not_found` for a member with no face. A member's picture is the
+/// shop's private data, so every answer here is `no-store`: no browser, proxy or shared cache keeps it.
 async function readFace(env: RoutineEnv, tenant: string, member: string | null): Promise<Response> {
-  if (!isTeamMember(member)) return json({ error: "invalid_request" }, 400);
+  const answer = (data: unknown, status = 200) => Response.json(data, { status, headers: { "cache-control": "no-store" } });
+  if (!isTeamMember(member)) return answer({ error: "invalid_request" }, 400);
   try {
     const response = await tenantCall(env, tenant,
       `/routines/face?tenant=${enc(tenant)}&member=${member}`);
     if (response.status === 404) {
       await response.body?.cancel();
-      return json({ error: "not_found" }, 404);
+      return answer({ error: "not_found" }, 404);
     }
     if (!response.ok) {
       await response.body?.cancel();
-      return json({ error: "routines_unavailable" }, 503);
+      return answer({ error: "routines_unavailable" }, 503);
     }
-    return json(await response.json());
+    return answer(await response.json());
   } catch {
-    return json({ error: "routines_unavailable" }, 503);
+    return answer({ error: "routines_unavailable" }, 503);
   }
 }
 

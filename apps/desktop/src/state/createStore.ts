@@ -1781,12 +1781,14 @@ export function createStore(bridge: BridgeLike, opts: StoreOptions = {}): Store 
       );
     },
     reloadBots,
-    async renameBot(bot, name) {
-      const r = await bridge.request("bots.rename", { bot, name });
+    // Held as the team's writes are (`whileShown`): the ops name no shop, so an answer that comes after the shop on the screen moved is
+    // refused and never applied to the member of the same id in the shop now shown, and a switch waits for the write (CodeRabbit, 6 Dec 2026).
+    renameBot: async (bot, name) => {
+      const r = await whileShown(() => bridge.request("bots.rename", { bot, name }));
       dispatch({ type: "bots", bots: state.bots.map((b) => (b.name === bot ? { ...b, display_name: r.display_name } : b)) });
     },
-    async setAvatar(bot, data) {
-      const r = await bridge.request("bots.set_avatar", data === null ? { bot, clear: true } : { bot, data });
+    setAvatar: async (bot, data) => {
+      const r = await whileShown(() => bridge.request("bots.set_avatar", data === null ? { bot, clear: true } : { bot, data }));
       dispatch({ type: "bots", bots: state.bots.map((b) => (b.name === bot ? { ...b, avatar_rev: r.avatar_rev } : b)) });
     },
     botInfo: (bot) => bridge.request("bots.info", { bot }),

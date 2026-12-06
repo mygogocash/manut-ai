@@ -7,6 +7,7 @@ import {
   asSession,
   auditEntries,
   bindings,
+  call,
   callWith,
   emailSignIn,
   failingWhere,
@@ -185,6 +186,32 @@ describe("a member's face", () => {
     ].reverse());
     expect(JSON.stringify(await auditEntries(shop.tenant))).not.toContain("base64");
     expect(line.outbound()).toEqual([]);
+  });
+
+  it("never gives a revision again after the only face was taken away, even when the clock stepped back", async () => {
+    const shop = await shopFrom();
+    const owner = await linkedOwner(shop);
+    const png = url("image/png", PNG);
+    const first = (await faceAs(owner.headers, "ton", png)).body.faceRev as number;
+    expect(await faceAs(owner.headers, "ton", null)).toEqual({ status: 200, body: { member: "ton", faceRev: null } });
+    expect((await teamOf(owner.headers)).faceRevs).toEqual({});
+    // The clock reads earlier than the revision that was cleared, as a step back or a write in the same millisecond would.
+    const now = vi.spyOn(Date, "now").mockReturnValue(first - 1000);
+    const second = (await faceAs(owner.headers, "ton", png)).body.faceRev as number;
+    now.mockRestore();
+    expect(second).toBeGreaterThan(first);
+  });
+
+  it("answers a face read with no-store, found or not, so no cache keeps a member's picture", async () => {
+    const shop = await shopFrom();
+    const owner = await linkedOwner(shop);
+    await faceAs(owner.headers, "ton", url("image/png", PNG));
+    const headers = { ...owner.headers, "content-type": "application/json" };
+    for (const [member, status] of [["ton", 200], ["nam", 404], ["zed", 400]] as const) {
+      const response = await call(`${FACE}?member=${member}`, { method: "GET", headers });
+      expect(response.status).toBe(status);
+      expect(response.headers.get("cache-control")).toBe("no-store");
+    }
   });
 
   it("refuses an SVG, a mislabelled picture, junk and a picture too large, keeping what was there", async () => {
