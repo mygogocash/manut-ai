@@ -762,10 +762,28 @@ export function createSessions(host: SessionHost, store: () => Store = getStore,
       // while the connection was down, in this very run, which a workflow step (its item 272 `asked` marker) or a helper run's end
       // and budget still wait for (267b review). Its notification stays the replay's to skip, as `handleAgentEvent` decides.
       const gap = ev.replay === true && proc.reconnectReplay === true && unseen;
-      if (!current || (ev.replay === true && !gap) || ev.event === "session.kept" || ev.event === "session.live") return;
-      // a helper lane's budget, its Stop and its end read its events once the chat has them (item 102h)
-      runs.event(id, ev);
-      for (const w of [...chatWatchers]) w(id, ev);
+      const deliver = (one: ChatEvent) => {
+        // a helper lane's budget, its Stop and its end read its events once the chat has them (item 102h)
+        runs.event(id, one);
+        for (const w of [...chatWatchers]) w(id, one);
+      };
+      if (current && ev.event === "session.live") {
+        // The lane takes input now (`handle` cleared `replaying`), so what the replay held may send its next step or interrupt.
+        const held = proc.gapHeld ?? [];
+        proc.gapHeld = undefined;
+        for (const one of held) deliver(one);
+        return;
+      }
+      // A reconnect that failed ends the replay without a `session.live`: nothing is left to act on, so what was held is dropped.
+      if (current && ev.event === "session.kept" && ev.history_missing === true) proc.gapHeld = undefined;
+      if (!current || (ev.replay === true && !gap) || ev.event === "session.kept") return;
+      // `input` refuses everything until `session.live`, so an event that would act now (a workflow's next `say`, a budget's
+      // interrupt) waits for it, in order.
+      if (gap && proc.replaying) {
+        (proc.gapHeld ??= []).push(ev);
+        return;
+      }
+      deliver(ev);
     };
   };
 

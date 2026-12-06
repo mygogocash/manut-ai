@@ -1456,3 +1456,46 @@ fn item_267b_a_replacement_that_ends_under_the_reattach_is_dialed_past() {
     assert!(!remote.state.lock().unwrap().history_missing);
     chats.close_all();
 }
+
+/// 267b review: a reply the page's input makes goes to the page's sink directly, so while a reattach hands on what it held, that
+/// sink stays locked for the whole drain. A reply that got in between two held events would carry a higher ordinal than the event
+/// after it, and the page drops that one as stale.
+#[test]
+fn item_267b_a_reply_never_slips_between_the_events_a_reattach_hands_on() {
+    let seen = Arc::new(Mutex::new(Vec::<String>::new()));
+    let log = seen.clone();
+    let started = Arc::new(AtomicBool::new(false));
+    let begun = started.clone();
+    let to: Sink = Arc::new(Mutex::new(Box::new(move |out| {
+        if let ChatOut::Event(e) = out {
+            log.lock().unwrap().push(s(&e, "event").to_string());
+            begun.store(true, Ordering::SeqCst);
+        }
+    })));
+    let gate = Gate::new(to.clone());
+    let held = gate.sink();
+    for _ in 0..2000 {
+        (held.lock().unwrap())(ChatOut::Event(json!({"event": "held"})));
+    }
+    let racer = {
+        let (to, started) = (to.clone(), started.clone());
+        thread::spawn(move || loop {
+            // A reply is given at the first moment the destination is free once the drain has begun, as the page's input would.
+            if !started.load(Ordering::SeqCst) {
+                thread::yield_now();
+                continue;
+            }
+            if let Ok(mut sink) = to.try_lock() {
+                (*sink)(ChatOut::Event(json!({"event": "reply"})));
+                return;
+            }
+            thread::yield_now();
+        })
+    };
+    gate.open();
+    racer.join().unwrap();
+    let seen = seen.lock().unwrap();
+    assert_eq!(seen.len(), 2001);
+    assert_eq!(seen.iter().filter(|e| *e == "held").count(), 2000);
+    assert_eq!(seen.last().map(String::as_str), Some("reply"), "the reply came before the end of the drain");
+}

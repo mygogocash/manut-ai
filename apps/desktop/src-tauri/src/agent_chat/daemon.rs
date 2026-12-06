@@ -608,8 +608,12 @@ impl Gate {
     }
     fn open(self) {
         let mut held = self.held.lock().unwrap();
+        // The destination stays locked for the whole drain, not per event: the page's own input replies go to it directly once
+        // the new lane is listed, and one slipping in between two held events would reach the page ahead of a lower ordinal, which
+        // the page then drops as stale.
+        let mut to = self.to.lock().unwrap();
         for out in held.take().unwrap_or_default() {
-            (self.to.lock().unwrap())(out);
+            (*to)(out);
         }
     }
 }
@@ -896,6 +900,11 @@ impl ChatSessions {
             if !again {
                 return;
             }
+            // A replacement that ended under the reattach is retried with the same bounded backoff as a failed redial, so a helper
+            // that keeps closing the new connection is not hammered (the first attempt above stays immediate). The sleep never
+            // outlasts the window.
+            thread::sleep(wait.min(until.saturating_duration_since(Instant::now())));
+            wait = (wait * 2).min(Duration::from_secs(2));
         }
     }
 

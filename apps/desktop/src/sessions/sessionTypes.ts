@@ -116,6 +116,9 @@ export interface ChatProc {
    *  A replayed event this page has not seen before (a newer `daemon_event`) is then work done while the connection was down, which
    *  this run's watchers still wait for (267b review). */
   reconnectReplay?: boolean;
+  /** Those unseen events, kept until `session.live` because a run's next `say` step or a helper budget's interrupt acts on them at
+   *  once, and `input` refuses everything while the replay lasts (267b review). */
+  gapHeld?: import("./host").ChatEvent[];
   /** A chat of the app's own process this page took up after a reload (item 213), not a lane the terminal helper keeps: its adapter
    *  went on with it, so its asks are answered even when its history is not whole. */
   local?: boolean;

@@ -311,6 +311,8 @@ test("267b: an ask and a turn end from while the connection was down reach this 
   const askB: ChatEvent = { ...ask, request_id: "ask-b", daemon_event: `${lane}:2`, replay: true };
   const end: ChatEvent = { event: "turn.end", outcome: "done", daemon_event: `${lane}:3`, replay: true };
   for (const ev of [{ ...askA, replay: true }, askB, end]) t.host.keptEvent(hostId, ev);
+  // held until the lane takes input: a step that sends or a budget that interrupts would be refused before this
+  expect(t.watch).not.toHaveBeenCalled();
   t.host.keptEvent(hostId, { event: "session.live" });
   const heard = t.watch.mock.calls.map(([, ev]) => (ev as ChatEvent).daemon_event);
   expect(heard).toEqual([`${lane}:2`, `${lane}:3`]);
@@ -368,4 +370,24 @@ test("item 267: a kept lane taken up after a restart has its last test run back 
   expect(t.inputs()).toEqual([]);
   expect(t.watch).not.toHaveBeenCalled();
   forgetLane("agent:s1");
+});
+
+// 267b review: a replayed turn end that a workflow's next `say` step or a helper's budget acts on is heard once the lane takes input.
+// Heard earlier, its send or interrupt is refused while the replay lasts and never made again.
+test("267b: what a reconnect's replay held is heard only after the lane takes input, so a step it sends is not refused", async () => {
+  const t = await rig();
+  const hostId = t.calls().find((c) => c.op === "chat.start")!.id as number;
+  const id = t.sessions.getState().list[0]!.id;
+  const lane = "lane-s1-0123456789abcdef";
+  t.host.keptEvent(hostId, { event: "session.kept", history_missing: true, idle: false, adopted: true, reconnecting: true });
+  t.host.keptEvent(hostId, { event: "session.kept", history_missing: false, idle: false, adopted: true });
+  const sent: boolean[] = [];
+  t.sessions.onChatEvent((sid, ev) => {
+    if (sid === id && ev.event === "turn.end") void t.sessions.send(id, "next step").then((ok) => sent.push(ok), () => sent.push(false));
+  });
+  t.host.keptEvent(hostId, { event: "turn.end", outcome: "done", daemon_event: `${lane}:9`, replay: true });
+  await new Promise<void>((done) => setTimeout(done, 0));
+  expect(sent).toEqual([]);
+  t.host.keptEvent(hostId, { event: "session.live" });
+  await vi.waitFor(() => expect(sent).toEqual([true]));
 });
