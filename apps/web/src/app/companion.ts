@@ -22,6 +22,11 @@ export type CompanionMessage = {
   text: string;
   /// ms
   at: number;
+  /// The owner's message only (item 343): when the server let it through to the model, in ms. Only a message with one shows
+  /// Seen; none is ever assumed, so a message kept before item 343, or one whose `seenAt` cannot be read, shows none.
+  seenAt?: number;
+  /// The owner's message only: the text file that went with it, by name and length (the words stay on the server).
+  file?: { name: string; chars: number };
 };
 
 export type Segment = { id: string; segment: number };
@@ -39,11 +44,12 @@ export type CompanionRefusal =
   | "companion_full"
   | "not_configured"
   | "too_long"
+  | "bad_file"
   | "unavailable";
 
 /// The refusals sending the same words again cannot change until someone does something elsewhere (the operator, the
 /// owner's consent, the budget, a segment removed): the message says why, with no Try again.
-const FINAL: ReadonlySet<CompanionRefusal> = new Set(["owner_only", "switched_off", "consent_required", "budget_exceeded", "companion_full", "not_configured", "too_long", "signed_out"]);
+const FINAL: ReadonlySet<CompanionRefusal> = new Set(["owner_only", "switched_off", "consent_required", "budget_exceeded", "companion_full", "not_configured", "too_long", "bad_file", "signed_out"]);
 export const finalCompanionRefusal = (why: CompanionRefusal): boolean => FINAL.has(why);
 
 type Obj = Record<string, unknown>;
@@ -57,7 +63,12 @@ function segmentOf(v: unknown): Segment | null {
 function messageOf(segment: string, v: unknown): CompanionMessage | null {
   if (!isObj(v) || typeof v.id !== "string" || typeof v.text !== "string" || (v.from !== "owner" && v.from !== "buddy")) return null;
   const at = typeof v.at === "string" ? Date.parse(v.at) : Number.NaN;
-  return { key: `${segment}/${v.id}`, from: v.from, text: v.text, at: Number.isNaN(at) ? 0 : at };
+  const mine = v.from === "owner";
+  const seenAt = mine && typeof v.seenAt === "string" ? Date.parse(v.seenAt) : Number.NaN;
+  const file = mine && isObj(v.file) && typeof v.file.name === "string" && typeof v.file.chars === "number" && Number.isSafeInteger(v.file.chars)
+    ? { name: v.file.name, chars: v.file.chars } : null;
+  return { key: `${segment}/${v.id}`, from: v.from, text: v.text, at: Number.isNaN(at) ? 0 : at,
+    ...(Number.isNaN(seenAt) ? {} : { seenAt }), ...(file ? { file } : {}) };
 }
 
 /// What a refused answer means, by its status and `error`.
@@ -82,6 +93,10 @@ export function refusalOf(answer: WebAnswer): CompanionRefusal {
       return "not_configured";
     case "text_too_long":
       return "too_long";
+    // The server's own checks of an attached file (item 343): the sheet checks the same first, so this is rare.
+    case "invalid_file":
+    case "file_too_long":
+      return "bad_file";
     default:
       return "unavailable";
   }
@@ -190,8 +205,8 @@ export async function openCompanion(api: PilotApi, shop: string, want = COMPANIO
 
 /// Sends the owner's words to the companion. On success the pager holds the message and Manut's answer at its end, and
 /// knows the segment they were written to (a new one at a rollover, which needs nothing else from the page).
-export async function sendToCompanion(api: PilotApi, shop: string, text: string, pager: Pager): Promise<Read<Pager>> {
-  let read = await ask(() => api.webCompanionSend({ shop, text }));
+export async function sendToCompanion(api: PilotApi, shop: string, text: string, pager: Pager, file?: { name: string; text: string }): Promise<Read<Pager>> {
+  let read = await ask(() => api.webCompanionSend({ shop, text, ...(file ? { file } : {}) }));
   // As in openCompanion: an ended workspace session is opened again once and the send made again. A 401 means the message
   // was not accepted, so sending it again cannot write it twice.
   if (!read.ok && read.why === "session_ended") {
@@ -200,7 +215,7 @@ export async function sendToCompanion(api: PilotApi, shop: string, text: string,
     } catch {
       return { ok: false, why: "offline" };
     }
-    read = await ask(() => api.webCompanionSend({ shop, text }));
+    read = await ask(() => api.webCompanionSend({ shop, text, ...(file ? { file } : {}) }));
   }
   if (!read.ok) return { ok: false, why: read.why };
   const thread = segmentOf(read.value.thread);

@@ -89,6 +89,10 @@ async function settleMine(page: Page) {
     await expect(approve).toHaveCount(left - 1);
   }
   await page.getByTestId("shell-tab-manut").tap();
+  // The conversation draws its requests as they were asked, and is read after the tab opens: Call is refused while one still
+  // waits for this person, so wait until none of its cards offers Approve.
+  await page.getByTestId("companion-thread").waitFor();
+  await expect(page.getByTestId("companion-thread").getByRole("button", { name: "Approve", exact: true })).toHaveCount(0);
 }
 
 const scaleText = async (page: Page, factor: number) => {

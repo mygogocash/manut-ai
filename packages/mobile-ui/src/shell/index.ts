@@ -9,13 +9,18 @@ export { MAX_PINNED, ROOT_TABS, canGoBack, pinTab, pinnedOf, popOff, pushOnto, r
 export { useKeyboardInset, useWide } from "../frame/hooks";
 export { CallIcon, HomeIcon, MoreIcon, NeedsIcon, VoiceIcon } from "../frame/icons";
 export { MemberFace } from "../frame/Face";
-export { MoreAction, MoreHub, MorePill, usePrefs, type Hue, type MoreTile } from "../more";
-export { moreWordsOf, type MoreWords } from "../strings/frame";
-export { MacIcon, WorkspaceIcon } from "../frame/icons";
-export { HomeComposer, HomeScreen, composerState, greetName, partOfDay, type HomeCard, type HomeScreenProps } from "../screens/home";
+// Settings and Search (item 340), the sheet and the overlay the shell's hosts open.
+export * from "../settings";
 // The chat's floating title (item 338), which the web's `/app/` puts over its own chat with Manut, the companion.
 export { ChatTitle } from "../chat/ChatTitle";
 export { Composer, MESSAGE_MAX } from "../chat/Composer";
 // Voice (item 346b): Call's flag and voice mode on a conversation, for the web's own chat with Manut.
 export { useCall, type Call } from "../voiceui/useCall";
 export { voiceWords } from "../voiceui/words";
+export { MoreAction, MoreHub, MorePill, usePrefs, type Hue, type MoreTile } from "../more";
+export { moreWordsOf, type MoreWords } from "../strings/frame";
+export { MacIcon, SearchIcon, WorkspaceIcon } from "../frame/icons";
+// The composer's + and its sheet (item 343): a text file or pasted text sent with a message to the workspace's chat with Manut.
+export { AttachedChip, useAttach, type AttachWords } from "../chat/Attach";
+export { attachFile, attachText, FILE_MAX_CHARS, type Attachment, type AttachRefusal } from "../chat/attachRules";
+export { HomeComposer, HomeScreen, composerState, greetName, partOfDay, type HomeCard, type HomeScreenProps } from "../screens/home";

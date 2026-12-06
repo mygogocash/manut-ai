@@ -9,7 +9,7 @@
 // With `mic` given and a voice engine in the host (item 346b), a microphone sits before Send: the words heard appear in the
 // box after what was typed, and nothing is sent by itself. Typing, Send or Escape ends the listening (Escape and the
 // button keep the words), and while an ask waits in the chat (`mic.asking`) the microphone is not shown.
-import { useId, useState, type FormEvent, type KeyboardEvent } from "react";
+import { useId, useState, type FormEvent, type KeyboardEvent, type ReactNode } from "react";
 import { SendIcon } from "../frame/icons";
 import { useMic, useVoiceHost } from "../voiceui/useVoice";
 import { MicButton } from "../voiceui/VoiceUi";
@@ -18,7 +18,7 @@ import "./chat.css";
 /** The most a message to a coding chat may hold, as the Mac's message form allows (mac/MachineWork.tsx `SendMessage`). */
 export const MESSAGE_MAX = 32000;
 
-export function Composer({ label, sendLabel, locked, send, mic }: {
+export function Composer({ label, sendLabel, locked, send, mic, attach = null }: {
   /** The box's name for a screen reader, and its placeholder. */
   label: string;
   sendLabel: string;
@@ -27,6 +27,8 @@ export function Composer({ label, sendLabel, locked, send, mic }: {
   send: (text: string) => void;
   /** Dictation (item 346b): given where the person may send; `asking` is true while a request waits in this chat. */
   mic?: { asking: boolean; /** Voice mode runs on this chat: it holds the one microphone, so this one is not shown. */ off?: boolean };
+  /** What goes before the box: the + of a chat that takes a file (item 343, Attach.tsx), or nothing. */
+  attach?: ReactNode;
 }) {
   const [text, setText] = useState("");
   const id = useId();
@@ -47,6 +49,7 @@ export function Composer({ label, sendLabel, locked, send, mic }: {
   };
   const form = (
     <form className="pc-composer" onSubmit={submit} data-testid="chat-composer">
+      {attach}
       <label htmlFor={id} className="k-vh">
         {label}
       </label>

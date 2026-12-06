@@ -71,6 +71,14 @@ export const CloseIcon = () => (
   </Icon>
 );
 
+
+// The composer's + (item 343), which opens the sheet that attaches a text file.
+export const PlusIcon = () => (
+  <Icon>
+    <path d="M12 5v14M5 12h14" />
+  </Icon>
+);
+
 /** Your Mac, a tile of More (item 339). */
 export const MacIcon = () => (
   <Icon size={26}>
@@ -119,6 +127,18 @@ export const DotsIcon = () => (
     <circle cx="6" cy="12" r="1.2" fill="currentColor" />
     <circle cx="12" cy="12" r="1.2" fill="currentColor" />
     <circle cx="18" cy="12" r="1.2" fill="currentColor" />
+  </Icon>
+);
+
+export const InfoIcon = () => (
+  <Icon>
+    <path d="M12 3a9 9 0 1 0 0 18 9 9 0 0 0 0-18ZM12 11v5M12 8h.01" />
+  </Icon>
+);
+
+export const ChevronIcon = () => (
+  <Icon size={16}>
+    <path d="m9 6 6 6-6 6" />
   </Icon>
 );
 
