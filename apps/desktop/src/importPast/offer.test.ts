@@ -3,6 +3,7 @@
 // folders, the record this computer keeps, and when a launch looks at all.
 import { describe, expect, it } from "vitest";
 import { addedFolders, parseFolderPrefs, type FolderPrefs } from "../sessions/folders";
+import { cleanShop, DOES, toggleIn } from "../onboarding/shop";
 import {
   bringOver,
   hasNew,
@@ -181,14 +182,20 @@ describe("the record this computer keeps", () => {
 });
 
 describe("whether the person said they write code (item 310)", () => {
-  it("is yes only when the setup's saved kinds of work include coding", () => {
-    expect(writesCode(JSON.stringify({ person: "Fon", kinds: ["writing", "coding"] }))).toBe(true);
-    expect(writesCode(JSON.stringify({ kinds: ["writing", "research"] }))).toBe(false);
-    expect(writesCode(JSON.stringify({ kinds: [] }))).toBe(false);
+  it("is yes only when the setup's saved 'what you do' picks include coding", () => {
+    expect(writesCode(JSON.stringify({ person: "Fon", does: ["content", "coding"] }))).toBe(true);
+    expect(writesCode(JSON.stringify({ does: ["content", "service"] }))).toBe(false);
+    expect(writesCode(JSON.stringify({ does: [] }))).toBe(false);
+  });
+
+  it("is reachable: a profile the setup writes after the Write code chip is picked says yes (the first review's finding)", () => {
+    const picked = toggleIn(DOES, [], "coding");
+    expect(writesCode(JSON.stringify(cleanShop({ shop: "Baan Mali", does: picked })))).toBe(true);
+    expect(writesCode(JSON.stringify(cleanShop({ shop: "Baan Mali", does: ["products"] })))).toBe(false);
   });
 
   it("is no for a copy an earlier version kept, a missing one and storage that is not JSON", () => {
     expect(writesCode(JSON.stringify({ shop: "Baan Mali", sells: "Candles", places: ["line"] }))).toBe(false);
-    for (const raw of [null, "", "not json", "[]", "7", JSON.stringify({ kinds: "coding" })]) expect(writesCode(raw)).toBe(false);
+    for (const raw of [null, "", "not json", "[]", "7", JSON.stringify({ does: "coding" })]) expect(writesCode(raw)).toBe(false);
   });
 });

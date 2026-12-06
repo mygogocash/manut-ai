@@ -180,13 +180,13 @@ export function parseRecord(raw: string | null): ImportRecord {
  *  rather than imported so that this file, which the Code page and History also use, does not depend on the setup. */
 const PROFILE_KEY = "manut.shop";
 
-/** Whether the person said, in the first-run setup, that coding is among the work they do (item 310: the owner, 4 Dec 2026,
+/** Whether the person picked "Write code" on the first-run setup's "What you do" chips (item 310: the owner, 4 Dec 2026,
  *  wants Bring over to open on its own only for someone who writes code, not for everyone who uses ChatGPT for work). The
- *  stored copy is read as plain JSON and only its `kinds` list is looked at, so a copy of any version, or none, reads as no. */
+ *  stored copy is read as plain JSON and only its `does` list is looked at, so a copy of any version, or none, reads as no. */
 export function writesCode(raw: string | null): boolean {
   try {
-    const v = JSON.parse(raw ?? "null") as { kinds?: unknown } | null;
-    return !!v && typeof v === "object" && Array.isArray(v.kinds) && v.kinds.includes("coding");
+    const v = JSON.parse(raw ?? "null") as { does?: unknown } | null;
+    return !!v && typeof v === "object" && Array.isArray(v.does) && v.does.includes("coding");
   } catch {
     return false;
   }
