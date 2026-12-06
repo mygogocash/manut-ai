@@ -10,7 +10,7 @@ import type { MacBackend, MacLink, Message } from "@manut/machine-client";
 import { act, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { practiceBackend, type PracticeBackend } from "../../web/src/app/mac/practice";
-import { answerOnly } from "../src/answerOnly";
+import { grantFloor } from "../src/grantFloor";
 import { PhoneFrame, SETTLE_MS } from "../src/host";
 import { fill, phoneStrings, phoneWords } from "../src/strings";
 import { openDrawer } from "../src/tour";
@@ -60,7 +60,7 @@ function show(options: { machines?: number; relay?: "on" | "off"; unreachable?: 
   vi.setSystemTime(Date.parse("2026-12-05T03:00:00Z"));
   const pretend: PracticeBackend = practiceBackend({ paired: true, machines: options.machines ?? 1, ...(options.relay ? { relay: options.relay } : {}) });
   const sent: Message[] = [];
-  const reached = recording(answerOnly(pretend), sent, options.hold);
+  const reached = recording(grantFloor(pretend), sent, options.hold);
   // A phone that is online while its Mac does not answer: the connect itself ends "lost".
   const backend: MacBackend = options.unreachable ? { ...reached, connect: async () => ({ ok: false, end: { why: "lost" } }) } : reached;
   const view = render(<PhoneFrame s={s} words={phoneWords} backend={backend} practice={pretend} />);
@@ -133,7 +133,7 @@ describe("opening", () => {
     expect(within(sheet).getByTestId("phone-sheet-command").textContent).toContain("October sale: 20% off everything");
   });
 
-  it("says in the bar that this is practice, and offers no New chat, since the app answers and watches only", async () => {
+  it("says in the bar that this is practice, and offers no New chat where the Mac gives this phone Answer", async () => {
     show();
     await sheetOf();
     expect(screen.getByTestId("phone-practice-tag").textContent).toBe(f["phone.practice"]);
@@ -141,7 +141,7 @@ describe("opening", () => {
     expect(screen.queryByTestId("phone-row-new")).toBeNull();
   });
 
-  it("puts the box at the foot with the words of a phone that cannot send, and nothing to type in", async () => {
+  it("puts the box at the foot with the words of a phone its Mac lets answer only, and nothing to type in", async () => {
     show();
     await sheetOf();
     const foot = document.querySelector("footer.pf-foot")!;
@@ -627,7 +627,7 @@ describe("the loading lines and the opening wait", () => {
     vi.useFakeTimers({ toFake: ["Date", "setTimeout", "clearTimeout"] });
     vi.setSystemTime(Date.parse("2026-12-05T03:00:00Z"));
     const pretend = practiceBackend({ paired: true });
-    const base = answerOnly(pretend);
+    const base = grantFloor(pretend);
     // The Mac answers everything but its list, which does not come: the link is up, and nothing is listed.
     const backend: MacBackend = {
       ...base,

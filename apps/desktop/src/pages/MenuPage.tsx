@@ -8,7 +8,7 @@ import "./menuPages.css";
 
 /** The pages that use the frame: the menu's own, and the activity log opened from them (a job opens beside them as the canvas,
  *  item 325), which returns to where it was opened from and so carries a back arrow in `lead`. */
-export type FramePage = MenuPage | "activity";
+export type FramePage = MenuPage | "activity" | "updates";
 
 export function MenuPageFrame({
   page,
