@@ -173,6 +173,24 @@ it("holds a file instead of steering it in when a turn began while it was being 
   expect(s.chatInput).not.toHaveBeenCalled();
 });
 
+it("keeps a held file's bubble record when Steer takes it in mid-turn (item 343b, CodeRabbit PR 537)", async () => {
+  const stored: string[] = [];
+  const s = await setup();
+  vi.stubGlobal("localStorage", { getItem: () => null, setItem: (_k: string, v: string) => void stored.push(v), removeItem: () => {} });
+  const opened = await s.open();
+  if (!opened.ok) throw new Error("not queued");
+  await vi.waitFor(() => expect(s.chatStart).toHaveBeenCalledTimes(1));
+  const id = opened.id;
+  s.sinks.get(id)!({ event: "turn.start" });
+  expect(await s.sessions.routeFile(id, "Read this", { name: "notes.txt", text: "words" })).toBeNull();
+  // held, so nothing is recorded yet
+  expect(stored.some((v) => v.includes("/files/notes.txt"))).toBe(false);
+  const lid = s.store.getState().chats[`agent:${id}`].queue![0];
+  await s.sessions.queuePick(id, lid, "steer");
+  expect(s.chatInput.mock.calls.some((c) => (c as unknown as [number, { kind: string }])[1].kind === "steer")).toBe(true);
+  expect(stored.some((v) => v.includes("/files/notes.txt"))).toBe(true);
+});
+
 it("keeps a text file named like a picture as a named path, never an image block (item 343b, CodeRabbit PR 537)", async () => {
   const s = await setup();
   const opened = await s.open();
