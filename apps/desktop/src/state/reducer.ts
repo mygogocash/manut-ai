@@ -790,7 +790,18 @@ export function reduce(state: AppState, a: Action): AppState {
       if (!state.chats[a.bot]) return state;
       return touchChat(state, a.bot, (c) => {
         const have = new Set(a.known ?? c.items.map((i) => i.id));
-        const rows: MessageItem[] = a.messages.filter((m) => !have.has(m.id)).map((m) => ({ kind: m.role, id: m.id, ts: m.ts, text: m.text }));
+        // A message the chat did not show before the fill but whose id a row now holds (the fill's older half put one there) is a
+        // different message that the page numbered the same way. Both stay, and the later one takes its time as a suffix, as the
+        // page's own fill does, so no two rows share a React key or a `data-row` (CodeRabbit, PR 428).
+        const taken = new Set(c.items.map((i) => i.id));
+        const rows: MessageItem[] = [];
+        for (const m of a.messages) {
+          if (have.has(m.id)) continue;
+          let id = taken.has(m.id) ? `${m.id}~${m.ts}` : m.id;
+          while (taken.has(id)) id = `${id}~`;
+          taken.add(id);
+          rows.push({ kind: m.role, id, ts: m.ts, text: m.text });
+        }
         return withItems(c, [...c.items, ...rows]);
       });
     case "thread.gone": {

@@ -40,6 +40,9 @@ it("a tail message keeps its place when only the same fill's older half holds an
   s = reduce(s, { type: "chat.newer", bot: BOT, messages: [{ id: "r-local-s1", role: "user", text: "second question", ts: 5 }], known });
   const texts = s.chats[BOT]!.items.filter((i) => i.kind === "user").map((i) => (i as { text: string }).text);
   expect(texts).toEqual(["first question", "held", "second question"]);
+  // CodeRabbit on #428: two sibling rows never share one id, which the timeline uses as a React key and as `data-row`
+  const ids = s.chats[BOT]!.items.map((i) => i.id);
+  expect(new Set(ids).size).toBe(ids.length);
   // a message the chat already showed before the fill is still not drawn twice
   s = reduce(s, { type: "chat.newer", bot: BOT, messages: [{ id: "r-kept", role: "user", text: "held", ts: 3 }], known });
   expect(s.chats[BOT]!.items.filter((i) => i.id === "r-kept")).toHaveLength(1);
