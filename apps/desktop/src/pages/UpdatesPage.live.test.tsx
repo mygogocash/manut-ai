@@ -153,6 +153,45 @@ describe("the Updates page, mounted", () => {
     expect(q("upd-summary-switch")?.getAttribute("aria-checked")).toBe("false");
   });
 
+  it("shows the current shop's card and its error when a save fails after the owner went to another shop and back", async () => {
+    h.updatesList = (_cursor) => Promise.resolve({ shop: h.st.shops.current, posts: [], next: null });
+    const sw = (on: boolean) => ({ on, hour: 8, minute: 0, timeZone: "Asia/Bangkok", language: "en", maxDailySatang: 2 });
+    let summaryReads = 0;
+    h.updatesSummary = () => {
+      summaryReads += 1;
+      return Promise.resolve({ shop: h.st.shops.current, summary: sw(false) });
+    };
+    let failSave: (e: Error) => void = () => {};
+    h.updatesSetSummary = () => new Promise((_done, fail) => (failSave = fail));
+    await open();
+    await click(q("upd-summary-switch"));
+    // B's switch is read and shown; A's read on the way back is dropped because A's save is still out
+    await act(async () => setShop("pilot:b"));
+    await act(async () => setShop("pilot:a"));
+    expect(q("upd-summary-switch")).toBeNull();
+    const before = summaryReads;
+    await act(async () => failSave(new Error("down")));
+    // A's own switch is read again, so its card and the error are there with no retry needed
+    expect(summaryReads).toBe(before + 1);
+    expect(q("upd-summary-switch")).not.toBeNull();
+    expect(q("upd-summary-failed")).not.toBeNull();
+  });
+
+  it("reads the switch again after a failed save only when the card is not already this shop's", async () => {
+    h.updatesList = (_cursor) => Promise.resolve({ shop: h.st.shops.current, posts: [], next: null });
+    const sw = { on: false, hour: 8, minute: 0, timeZone: "Asia/Bangkok", language: "en", maxDailySatang: 2 };
+    let summaryReads = 0;
+    h.updatesSummary = () => {
+      summaryReads += 1;
+      return Promise.resolve({ shop: h.st.shops.current, summary: sw });
+    };
+    h.updatesSetSummary = () => Promise.reject(new Error("down"));
+    await open();
+    await click(q("upd-summary-switch"));
+    expect(summaryReads).toBe(1);
+    expect(q("upd-summary-failed")).not.toBeNull();
+  });
+
   it("keeps the loading state of the current shop's older page when another shop's older page answers late", async () => {
     const now = Date.now();
     const page = (shop: string, next: string | null): Feed => ({ shop, next,

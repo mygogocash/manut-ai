@@ -275,6 +275,26 @@ describe("the daily run", () => {
     expect((await read(owner)).body.on).toBe(false);
   });
 
+  it("keeps a turn-off another device finished after an hour-only edit read the switch, and its clock stays removed", async () => {
+    const { shop, owner } = await ownedShop();
+    expect((await set(owner, { on: true })).status).toBe(200);
+    let turnedOff = false;
+    // The edit has read the switch as on; the other device's turn-off completes before the edit's write reaches the store.
+    const paused = viaHooks({ tenant: async (request, call) => {
+      const answer = await call();
+      if (request.method === "GET" && new URL(request.url).pathname === "/summary" && !turnedOff) {
+        turnedOff = true;
+        expect((await set(owner, { on: false })).status).toBe(200);
+      }
+      return answer;
+    } });
+    const answer = await post(owner, paused, { hour: 9, minute: 0 });
+    expect(answer?.status).toBe(200);
+    expect(((await answer!.json()) as View)).toMatchObject({ on: false, hour: 9 });
+    expect((await read(owner)).body).toMatchObject({ on: false, hour: 9 });
+    expect(await clockOf(shop.tenant)).toBeUndefined();
+  });
+
   it("keeps a clock for a switch turned on while another device's turning it off removes the clock after its read", async () => {
     const { shop, owner } = await ownedShop();
     expect((await set(owner, { on: true })).status).toBe(200);

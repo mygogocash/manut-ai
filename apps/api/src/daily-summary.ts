@@ -112,7 +112,7 @@ export async function summaryRoute(request: Request, url: URL, env: SummaryEnv):
     // stops even if the clock cannot be told now.
     if (next.on && !(await setClock(env, shop.tenant, next))) return json({ error: "summary_unavailable" }, 503);
     const written = await tenantCall(env, shop.tenant, "/summary", { method: "POST",
-      headers: { "content-type": "application/json", "x-summary": "1" }, body: JSON.stringify({ tenant: shop.tenant, ...next }) }).catch(() => null);
+      headers: { "content-type": "application/json", "x-summary": "1" }, body: JSON.stringify({ tenant: shop.tenant, ...change }) }).catch(() => null);
     if (!written?.ok) {
       await written?.body?.cancel();
       if (next.on) {
@@ -130,8 +130,10 @@ export async function summaryRoute(request: Request, url: URL, env: SummaryEnv):
     // come, and its own read then finds the switch off and leaves it. The clock is made once more now the switch is on, so the
     // last of the two requests to finish leaves them agreeing. The switch is committed by now and the first clock is armed at
     // the same hour, so a failure here is not a failed save: the answer says what was kept.
-    if (next.on) await setClock(env, shop.tenant, next);
-    if (!next.on) {
+    // The clock follows the record the store committed, not `next`: an edit that left the switch out may have met a turn-off that
+    // finished after this request read the record, and the store kept that.
+    if (kept.on) await setClock(env, shop.tenant, kept);
+    if (!kept.on) {
       await removeClock(env, shop.tenant);
       // Another device can turn the summary on between this switch write and the removal above, and the removal would then take
       // the clock that enable just made: the switch is on and nothing ever runs. The switch is read again once the clock is gone,

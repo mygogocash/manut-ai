@@ -61,8 +61,8 @@ export function readSwitch(kv: SyncKvStorage, tenant: string): SummarySwitch {
 
 /// `/summary*` on a TenantObject:
 /// - `GET /summary?tenant=`: the switch (the default when never set). The tenant export reads this too.
-/// - `POST /summary` with `x-summary` and `{ tenant, on, hour, minute, timeZone, language }`: the switch, whole, as the Worker
-///   checked it for the owner.
+/// - `POST /summary` with `x-summary` and `{ tenant }` plus any of `on, hour, minute, timeZone, language`, as the Worker checked
+///   them for the owner: the fields named are written and the rest are kept as the store holds them at the write.
 export async function summaryTenantRoute(storage: DurableObjectStorage, request: Request, url: URL): Promise<Response> {
   if (request.method === "GET" && url.pathname === "/summary") {
     const tenant = url.searchParams.get("tenant") ?? "";
@@ -78,12 +78,17 @@ export async function summaryTenantRoute(storage: DurableObjectStorage, request:
   const parsed = await readJsonBody<unknown>(request, MAX_BODY_BYTES);
   if (!parsed.ok) return json({ error: parsed.error }, parsed.status);
   const body = parsed.value;
-  if (!isRecord(body) || !isValidTenant(body.tenant) || typeof body.on !== "boolean" || !isHour(body.hour) ||
-      !isMinute(body.minute) || !isTimeZone(body.timeZone) || !isLanguage(body.language)) {
+  if (!isRecord(body) || !isValidTenant(body.tenant) || (body.on !== undefined && typeof body.on !== "boolean") ||
+      (body.hour !== undefined && !isHour(body.hour)) || (body.minute !== undefined && !isMinute(body.minute)) ||
+      (body.timeZone !== undefined && !isTimeZone(body.timeZone)) || (body.language !== undefined && !isLanguage(body.language))) {
     return json({ error: "invalid_request" }, 400);
   }
-  const record: SummarySwitch = { on: body.on, hour: body.hour, minute: body.minute, timeZone: body.timeZone,
-    language: body.language, updatedAt: new Date().toISOString() };
+  // A field the body leaves out keeps the value the store holds at this very moment. The read and the put below have no await
+  // between them, so no other write can come in between: a request that read the record earlier and paused can never put a
+  // stale switch back over a turn-off another device completed meanwhile.
+  const held = readSwitch(storage.kv, body.tenant);
+  const record: SummarySwitch = { on: body.on ?? held.on, hour: body.hour ?? held.hour, minute: body.minute ?? held.minute,
+    timeZone: body.timeZone ?? held.timeZone, language: body.language ?? held.language, updatedAt: new Date().toISOString() };
   storage.kv.put(key(body.tenant), record);
   return json(record);
 }
