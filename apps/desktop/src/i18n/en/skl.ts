@@ -71,7 +71,7 @@ export const skl = {
   "skl.in.exists": "{agent} already has a skill named “{name}”. Nothing was installed: rename or remove yours first.",
   "skl.in.linkRoot": "{agent}'s skills folder is a link, and nothing is written through a link.",
   "skl.in.askGone": "That ask is no longer open. Read the link again.",
-  "skl.in.noOrigin": "No skills link can be read yet: Manut AI must be connected to your shop, as its owner, and links need a web address of their own.",
+  "skl.in.noOrigin": "No skills link can be read yet: Manut AI must be connected to your workspace, as its owner, and links need a web address of their own.",
   "skl.in.otherHost": "This is not a Manut AI skills link, so nothing was fetched.",
   "skl.in.notFound": "This link opens nothing: it was removed, or sharing skills is off.",
   "skl.in.rateLimited": "Too many tries just now. Try again in a minute.",

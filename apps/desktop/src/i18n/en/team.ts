@@ -14,12 +14,12 @@ export const team = {
   "team.line.idleLast": "Nothing to do right now. Last job: {when}.",
   "team.line.idle": "Nothing to do right now.",
   "team.members.addTitle": "Add to your team",
-  "team.members.addLead": "Nobody is added for you. Add the members your shop needs, and remove one whenever you like. Each asks you first before anything public, costly or irreversible.",
+  "team.members.addLead": "Nobody is added for you. Add the members your work needs, and remove one whenever you like. Each asks you first before anything public, costly or irreversible.",
   "team.members.add": "Add {name}",
   "team.members.added": "{name} joined the team.",
   "team.members.remove": "Remove from team",
   "team.members.removeQ": "Remove {name} from the team?",
-  "team.members.removeBody": "{name} stops working for the shop. Their routines stay and skip their runs until you add {name} again. Nothing they did is deleted.",
+  "team.members.removeBody": "{name} stops working for you. Their routines stay and skip their runs until you add {name} again. Nothing they did is deleted.",
   "team.members.removeYes": "Remove {name}",
   "team.members.keep": "Keep {name}",
   "team.members.removed": "{name} was removed from the team.",
@@ -55,7 +55,7 @@ export const team = {
   "team.load.errorLine": "Only this page failed to read the team. Nothing about your team was changed.",
   "team.load.retry": "Try again",
   "team.loading": "Loading the team.",
-  "team.first.suggest": "Most shops start with:",
+  "team.first.suggest": "Most teams start with:",
   "team.say.changed": "{name}: {status}",
   "team.same": "{name} · {role}",
   // after a member is added: the toasts
@@ -76,14 +76,14 @@ export const team = {
   "team.pauseOne.resumeFailed": "Couldn't resume {name}. {why}",
   "team.pauseOne.refused": "{name} is paused. Resume {name} first.",
   // Undo pressed after another shop was shown: the runtime adds to the shop it shows, so nothing is asked of it (item 327)
-  "team.undoElsewhere": "{name} was removed from another shop. Switch back to that shop to bring {name} back.",
-  "team.add.firstJobElsewhere": "{name} joined your team in another shop. Switch back to that shop to give {name} a first job.",
-  "team.shopSwitching": "Switching shops. Try again in a moment.",
+  "team.undoElsewhere": "{name} was removed from another workspace. Switch back to that workspace to bring {name} back.",
+  "team.add.firstJobElsewhere": "{name} joined your team in another workspace. Switch back to that workspace to give {name} a first job.",
+  "team.shopSwitching": "Switching workspaces. Try again in a moment.",
   // A team change answered after the shop moved: it was made in the shop that was left, which the runtime no longer shows (item 327)
-  "team.shopMoved": "The shop changed before the answer came. Check My team in that shop to see whether it was done.",
+  "team.shopMoved": "The workspace changed before the answer came. Check My team in that workspace to see whether it was done.",
   // Undo for a removal whose add got no reply it could check, and one pressed while shops are switching (item 327)
   "team.undoUnsure": "Couldn't tell whether {name} is back. Check your team before you try again.",
-  "team.undoSwitching": "Couldn't bring {name} back while shops are switching. Press Undo again in a moment.",
+  "team.undoSwitching": "Couldn't bring {name} back while workspaces are switching. Press Undo again in a moment.",
   // the People section under the tiles (the redesign's "Invite a person to help" and "A helper's powers and hours")
   "team.people": "People",
   "team.people.saved": "Saved",

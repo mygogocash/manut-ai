@@ -166,8 +166,8 @@ test.describe("in Practice", () => {
     await page.getByTestId("shop-switch").click();
     await page.getByTestId("shop-menu").getByRole("menuitemradio").nth(1).click();
     await openMore(page, "customize");
-    await expect(page.getByTestId("memory-unavailable")).toContainText("Only Noi, the shop's owner, sees or changes what the team knows at Ran Pa Noi.");
-    await expect(page.getByTestId("routines-unavailable")).toContainText("Only Noi, the shop's owner, sees or changes the team's routines at Ran Pa Noi.");
+    await expect(page.getByTestId("memory-unavailable")).toContainText("Only Noi, the workspace's owner, sees or changes what the team knows at Ran Pa Noi.");
+    await expect(page.getByTestId("routines-unavailable")).toContainText("Only Noi, the workspace's owner, sees or changes the team's routines at Ran Pa Noi.");
     for (const id of ["remember-form", "routine-new", "fact-forget", "fact-correct", "routine-remove", "routine-switch"]) await expect(page.getByTestId(id), id).toHaveCount(0);
   });
 
@@ -605,7 +605,7 @@ test.describe("connected to an API", () => {
     await page.getByTestId("shop-switch").click();
     await page.getByTestId("shop-menu").getByRole("menuitemradio").filter({ hasText: "Ran Pa Noi" }).click();
     await openMore(page, "customize");
-    await expect(page.getByTestId("memory-unavailable")).toHaveText("Only the shop's owner sees and changes what the team knows.");
+    await expect(page.getByTestId("memory-unavailable")).toHaveText("Only the workspace's owner sees and changes what the team knows.");
     await expect(page.getByTestId("routines-unavailable")).toContainText("Only Noi can see and change the team at Ran Pa Noi.");
     for (const id of ["remember-form", "routine-new", "fact-forget", "routine-remove"]) await expect(page.getByTestId(id), id).toHaveCount(0);
     // the helper's session was never sent a memory or routines request

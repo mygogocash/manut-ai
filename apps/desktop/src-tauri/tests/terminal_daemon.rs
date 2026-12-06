@@ -386,9 +386,14 @@ fn s4_sources_open_only_local_sockets() {
                 );
             }
             for line in source.lines().filter(|line| line.contains("::bind(")) {
+                // Item 267's test of the reconnect's prepared sockets (os.rs, `session_tests`) binds two Unix sockets of its own
+                // under /tmp, one left stale and one live, to stand for a helper that went away and one that came back. They are
+                // local by kind, in test code only, and reviewed by the lead, so they are named here line for line.
                 assert!(
                     line.contains("UnixListener::bind(\"daemon.sock\")")
-                        || line.contains("os::bind()"),
+                        || line.contains("os::bind()")
+                        || line.trim() == "drop(UnixListener::bind(&stale).unwrap());"
+                        || line.trim() == "let listener = UnixListener::bind(&live).unwrap();",
                     "unreviewed bind: {line}"
                 );
             }

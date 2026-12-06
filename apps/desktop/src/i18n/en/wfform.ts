@@ -5,7 +5,7 @@ export const wfform = {
   "wfform.hint": "This writes one JSON file in the workflows folder, the same file you could write by hand. It is saved as a new file and never replaces one. It does not run until you read its steps and allow it.",
   "wfform.name": "Name",
   "wfform.project": "Project folder",
-  "wfform.project.ph": "/Users/you/code/shop",
+  "wfform.project.ph": "/Users/you/code/site",
   "wfform.agent": "Agent",
   "wfform.agent.pick": "Choose an agent",
   "wfform.agent.gone": "{id} (not available)",

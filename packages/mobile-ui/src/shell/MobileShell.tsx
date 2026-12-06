@@ -27,6 +27,7 @@ import { useMobileHost } from "../host";
 import { MemberFace } from "../frame/Face";
 import { BackIcon, HomeIcon, MenuIcon, MoreIcon } from "../frame/icons";
 import { pinTab, pinnedOf, tucked, type PinnedTab, type RootTab, type TabId } from "./model";
+import { AppliedLook } from "../settings/useLook";
 import "./shell.css";
 
 /** The shell's own words. Each host hands them from where its words live: the phone's from the desktop's `phone` area
@@ -175,7 +176,9 @@ export function MobileShell(props: MobileShellProps) {
   const float = props.float === true;
   // Where the sidebar is drawn beside the page it already holds the places the tabs open, so a second way round is not drawn
   // at all (left out, not hidden: nothing to focus or read). Narrow, where the sidebar goes, the tab bar comes back with it.
-  const sideShown = wide && props.sidebar != null;
+  // `false` is a ReactNode that draws nothing, so it is no sidebar here and the tab bar stays.
+  const hasSidebar = props.sidebar != null && props.sidebar !== false;
+  const sideShown = wide && hasSidebar;
   const practice = props.practice ? <PracticePill words={words} practice={props.practice} /> : null;
   const measured = useTopHeight(float);
   const lead = props.back ? (
@@ -207,7 +210,7 @@ export function MobileShell(props: MobileShellProps) {
       data-testid={props.testId ?? "phone-frame"}
       {...props.rootProps}
     >
-      {wide && props.sidebar && (
+      {sideShown && (
         <div className="ps-side" inert={modal || undefined}>
           {props.sidebar}
         </div>
@@ -253,6 +256,7 @@ export function MobileShell(props: MobileShellProps) {
       </main>
       {!wide && props.drawer}
       {props.overlay}
+      <AppliedLook />
     </div>
   );
 }

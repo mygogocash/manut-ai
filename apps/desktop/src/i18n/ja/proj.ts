@@ -27,7 +27,7 @@ export const proj: Record<keyof typeof en, string> = {
   "proj.created": "GitHub に {repo} を作りました。何もプッシュしていません。",
   "proj.failed": "GitHub で作れませんでした: {error}",
   "proj.check": "確認の後でフォルダが変わったため (origin ができた、またはなくなった)、何も作っていません。",
-  "proj.why.bad_path": "~/code/shop-site のように、フォルダのパスを最後まで書いてください。",
+  "proj.why.bad_path": "~/code/my-site のように、フォルダのパスを最後まで書いてください。",
   "proj.why.outside_home": "新しいプロジェクトは、ホームフォルダ内の新しいフォルダに作ります。",
   "proj.why.not_empty": "そのフォルダにはすでにファイルがあります。新しいフォルダか空のフォルダを選んでください。",
   "proj.why.not_a_folder": "それはフォルダではなくファイルです。",

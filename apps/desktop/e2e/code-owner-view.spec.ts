@@ -106,9 +106,9 @@ test("with no project yet the page is the empty room: nothing is being built, th
   await expect(column(page)).toHaveAttribute("data-view", "owner");
   const empty = page.getByTestId("owner-empty");
   await expect(empty.getByTestId("next-step").getByRole("heading", { name: "Nothing is being built" })).toBeVisible();
-  await expect(empty.getByTestId("next-step")).toContainText("Ask Kit for an order form, a shop page or a price list.");
+  await expect(empty.getByTestId("next-step")).toContainText("Ask Kit for an order form, a page for what you offer or a price list.");
   await expect(empty.getByTestId("next-step").getByTestId("composer")).toBeVisible();
-  await expect(empty.getByRole("list", { name: "Starters" }).getByRole("button")).toHaveText(["An order form", "A shop page", "A price list"]);
+  await expect(empty.getByRole("list", { name: "Starters" }).getByRole("button")).toHaveText(["An order form", "A page for what you offer", "A price list"]);
   // no project, so no dial and no cards; none of what the developer's empty page draws; and no branch under the box
   await hides(page, [...DEVELOPERS, "kit-panel", "owner-work", "lanes-empty", "next-branch", "room-loading"]);
 });

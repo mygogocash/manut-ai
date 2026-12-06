@@ -196,6 +196,18 @@ describe("the tablet", () => {
     expect(screen.getByTestId("shell-tabs")).toBeTruthy();
   });
 
+  it("treats a sidebar of false as no sidebar, so the tab bar stays and nothing is left without a way round", () => {
+    render(
+      <MobileHostProvider host={host()}>
+        <MobileShell words={words} tab="home" onTab={() => undefined} title="Home" keyboard={0} wide modal={false} menu={null} sidebar={false}>
+          <p>page</p>
+        </MobileShell>
+      </MobileHostProvider>,
+    );
+    expect(screen.getByTestId("shell-tabs")).toBeTruthy();
+    expect(document.querySelector(".ps-side")).toBeNull();
+  });
+
   it("puts the Practice pill in the title's row beside the sidebar", () => {
     render(<Tablet sheet={false} practice />);
     const row = screen.getByTestId("phone-title").closest(".ps-row");

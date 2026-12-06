@@ -118,6 +118,7 @@ export const lane: Record<keyof typeof en, string> = {
   "lane.pane.tests.none": "이 레인에서는 아직 테스트를 실행하지 않았어요.",
   "lane.pane.tests.running": "테스트를 실행하고 있어요.",
   "lane.pane.tests.at": "{time}에 끝났어요.",
+  "lane.pane.tests.atReplayed": "이 레인을 다시 이어받기 전에 끝났어요.",
   "lane.pane.tests.stale": "이 실행 뒤에 파일이 바뀌어서, 결과는 이전 코드의 것이에요.",
   "lane.pane.tests.output": "실행이 출력한 내용의 끝부분",
   "lane.pane.why.no_output": "에이전트가 실행이 출력한 내용을 넘겨 주지 않았어요.",

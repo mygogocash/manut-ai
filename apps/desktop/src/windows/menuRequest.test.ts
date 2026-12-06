@@ -3,7 +3,13 @@
 import { beforeEach, describe, expect, it, vi } from "vitest";
 
 const tauri = vi.hoisted(() => ({ invoke: vi.fn(), listen: vi.fn() }));
-vi.mock("@tauri-apps/api/core", () => ({ invoke: tauri.invoke }));
+// main is refused the hint channel (the shell gives it to the second window alone, item 266), so main hears the event, which these tests read
+vi.mock("@tauri-apps/api/core", () => ({
+  Channel: class {
+    onmessage: (word: unknown) => void = () => {};
+  },
+  invoke: (command: string, ...rest: unknown[]) => (command === "windows_hear" ? Promise.reject("not_available") : tauri.invoke(command, ...rest)),
+}));
 vi.mock("@tauri-apps/api/event", () => ({ listen: tauri.listen }));
 
 import { MENU_HINT, shellMenu } from "./menuRequest";
