@@ -1635,6 +1635,11 @@ export class MockHost {
     // ---- Manut's update feed (item 333a): Practice has no shop in the cloud to post from, so its feed is empty, and the Manut page
     // shows only Kit's coding jobs on this Mac.
     "updates.list": () => ({ shop: this.shop, posts: [], next: null }),
+    // The daily summary (item 333b) spends from a shop's AI budget, which Practice has none of, so its switch is not shown.
+    "updates.summary": () => ({ shop: this.shop, summary: null }),
+    "updates.setSummary": () => {
+      throw new OpError("unavailable", t("mfeed.err.unavailable"));
+    },
 
     // ---- Settings › People: the sample owner, helper and invite, which only the person's own shop has. The list is the shop
     // being viewed; a change acts on the shop its list was read for, as on the connected runtime.
