@@ -355,7 +355,7 @@ export const STATES: PageState[] = [
     page: "deletion",
     name: "a workspace with a long Thai name waits for the owner",
     path: "/delete/demo-delete-long",
-    shows: "Delete everything Manut AI stores for ร้านขนมไทยโบราณและเครื่องแกงสดบ้านคุณยายสมศรี",
+    shows: "Delete everything Manut AI stores for สตูดิโอปั้นดินและเวิร์กช็อปงานฝีมือของคุณยายสมศรี",
     buttons: ["Delete forever", "Keep it"],
   },
   // The same shop, its whole name typed into the field, which must hold it without widening the page.
@@ -363,7 +363,7 @@ export const STATES: PageState[] = [
     page: "deletion",
     name: "a long Thai name typed into the field",
     path: "/delete/demo-delete-long",
-    reach: (page) => typeShopName(page, "ร้านขนมไทยโบราณและเครื่องแกงสดบ้านคุณยายสมศรี สาขาเชียงใหม่ ถนนนิมมานเหมินท์ ซอย 9"),
+    reach: (page) => typeShopName(page, "สตูดิโอปั้นดินและเวิร์กช็อปงานฝีมือของคุณยายสมศรี สาขาเชียงใหม่ ถนนนิมมานเหมินท์ ซอย 9"),
     shows: "The name matches. Delete forever is on.",
     buttons: ["Delete forever", "Keep it"],
   },
