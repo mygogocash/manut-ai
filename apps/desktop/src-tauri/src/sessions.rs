@@ -2710,12 +2710,23 @@ mod tests {
             let named = s.local_name(id);
             match &named {
                 Some(name) => s.close_local_except(&[name.clone()]),
+                // the helper's terminals exist only on macOS; elsewhere every terminal is this app's own
+                #[cfg(target_os = "macos")]
                 None => s.detach_kept(),
+                #[cfg(not(target_os = "macos"))]
+                None => s.close_local_except(&[]),
             }
             std::thread::sleep(Duration::from_millis(150));
             assert!(file.exists(), "a page load took the file of a session that goes on");
             // the session ends: its file goes with it (the helper's terminal, let go of by id, ends by an explicit Stop)
-            if named.is_some() { s.close(id) } else { s.close_kept() }
+            if named.is_some() {
+                s.close(id)
+            } else {
+                #[cfg(target_os = "macos")]
+                s.close_kept();
+                #[cfg(not(target_os = "macos"))]
+                s.close(id);
+            }
             assert!(wait_for(|| !file.exists()), "{file:?} outlived its session");
 
             // "This computer": no flag, no file
