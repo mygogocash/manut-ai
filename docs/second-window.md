@@ -234,7 +234,7 @@ store's route to the runtime, and `chat/cards/settleOnce.test.ts` pins that no f
 ask is published (`LaneAccess.hold`) and gives them back after `stop()` has cleared the binding's receipts. The card in main shows
 "Answer this in the other window" in place of its buttons, Home's Approve is not drawn for the lane (its Needs you row stays),
 a notification for the lane has Look first and no Approve, and Needs you keeps its one summary. Not done: Look first and
-`jumpToAsk` focusing the window that holds the lane (163l), and a question's answer from a window (below).
+`jumpToAsk` focusing the window that holds the lane (163l). A question's answer from a window is item 265's (below).
 
 `windows/askReceipts.ts` is main's record of what it published. `projectLane` takes an `AskStamper`: an open approval that a window
 can answer (no shop, not outdated, not for passing on, Deny or Allow once offered) is an `ask` row with the card's title, the whole
@@ -252,10 +252,23 @@ An outcome the entry cannot know is completed once as `unknown`, holds the shell
 it ends as `refused` (`not_available`) once the store shows the ask settled, ended or gone, or still waiting after `RECONCILE_MS`.
 It never ends as `accepted`; only the runtime's own word is that.
 
-Differences from this design, and what is left: the window offers Deny and Allow once only (Allow for the session and Always allow
-in this project stay on the card in main, which saves a rule); a question (`clarification-response`) is still refused with no effect
-and its answer does not go through the book, since the protocol's `choiceId` plus `text` cannot carry an interview; the receipt is a
-token and a counted version, not a signature. Reloading main with a receipt out, and a changed epoch, are 163m's (below, done).
+Differences from this design, and what is left: the receipt is a token and a counted version, not a signature. Reloading main with a
+receipt out, and a changed epoch, are 163m's (below, done). A question that takes several picks, and an interview of several questions,
+stay words in the window, since the protocol's one `choiceId` and one `text` cannot carry them (item 265, below).
+
+**Everything the card answers, implemented in 265.** The window offers every button main's card shows for an ask, by the card's own reading
+(`code/KitCardParts.tsx` `cardButtons`, which the card draws too): Deny, Allow once, Allow for the session, and for a coding session's ask
+Kit's No, Allow once and Always allow in this project, with Kit's words under the command as lines of what it asks. The option's id is the
+card's `data-choice` (`always` for Always allow); main finds the button by it and refuses any other. Always allow settles Allow once through
+the same `settleApprovalOutcome`, then keeps Kit's rule, as the card does, only once the runtime took it and only while Kit still offers that
+very rule (`windows/owner.ts`); the rule is part of the ask's print, so a changed one refuses the old receipt. A question with one answer
+(`ClarifyItem` without `multi` or several `questions`, with fewer than 16 choices and each choice's label within 1024 bytes; past either limit it stays words, with no buttons) is an `ask` row with `askKind` `clarification`: its words as the title, a button
+for each of the agent's choices named `c0`, `c1` and so on, and the option `other` (`OWN_WORDS`) for the person's own words, which the
+window draws as a field and an Answer button. A `clarification-response` carries the receipt and the option; main sends the agent's own
+string for a choice (never the window's copy), the trimmed words only for `other`, and refuses words sent with a choice or empty words. It
+goes through `settleQuestionOutcome` (`chat/cards/respond.ts`), which keeps a question's answer in the same book as an approval's, by its own
+key: main's question card, the paired phone and the window all answer through it, so two of them pressing at once send one answer and the
+second hears who won. A question has no approval-core rule: the runtime takes its answer once, and the store marks it answered only then.
 
 ### The fixed window, implemented in 163f
 
@@ -349,8 +362,8 @@ itself (a stale sequence, a full queue) and reads again; only the shell not answ
 
 **Left to the items after this one.** (The pane beside the lane, and its files and edit buffers, are 163h's, below.) Focusing the window from main, Look first
 and `jumpToAsk`, the window's keys and menus, and Command+W (163l); main's hide and quit, a reloaded or crashed main, and a shop switch beyond
-returning the lane (163m); a question's answer from the window (163e's left, still refused with no effect); Allow for the session and Always
-allow stay on the card in main; the button, menu entry and key that open the window, and the real WebKit, VoiceOver and input-method checks
+returning the lane (163m); a question's answer from the window, and Allow for the session and Always
+allow (item 265, done above); the button, menu entry and key that open the window, and the real WebKit, VoiceOver and input-method checks
 (163n).
 
 ### The pane in the window, implemented in 163h
