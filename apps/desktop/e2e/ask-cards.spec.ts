@@ -362,7 +362,7 @@ for (const theme of THEMES) {
       const id = s.draft("claude");
       s.setDraft(id, { cwd: root });
       await s.start(id, "/kit install");
-    }, "/home/you/code/baanmali-preorder");
+    }, "/home/you/code/northlight-portal");
     const c = page.getByTestId("card-approval");
     await expect(c.locator("button")).toHaveText(["Not now", "Approve", "Always allow in this project"]);
     await expect(page.getByTestId("card-kit-say")).toHaveText("Adds 1 package to the project.");

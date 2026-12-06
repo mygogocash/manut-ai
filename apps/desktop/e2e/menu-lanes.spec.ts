@@ -12,7 +12,7 @@ import { MOCK_PORT } from "./mockPort";
 
 const SHOTS = process.env.MENU_LANES_SHOTS;
 const MOCK = MOCK_PORT;
-const ROOT = "/home/you/code/baanmali-preorder";
+const ROOT = "/home/you/code/northlight-portal";
 const OTHER = "/home/you/code/gift-shop";
 
 /** A Claude Code lane in `cwd`, started with `first`, as the + menu's Chat with Kit starts one (kit-lanes.spec.ts). */
@@ -101,7 +101,7 @@ test("the menu lists every project's lanes in Recent's place while the code mode
   // the Code page shows the newest session's project, so the menu leads with it
   await expect(lists.nth(0)).toHaveAttribute("data-project", OTHER);
   await expect(lists.nth(1)).toHaveAttribute("data-project", ROOT);
-  await expect(page.getByTestId("menu-lanes-h")).toHaveText(["gift-shop", "baanmali-preorder"]);
+  await expect(page.getByTestId("menu-lanes-h")).toHaveText(["gift-shop", "northlight-portal"]);
   // the shop's first lane ended while the person was on another one: not looked at (item 167b), so its row says when it finished
   await expect(lists.nth(1).getByTestId("menu-lane")).toHaveText(["Thai date format, Needs you", /^Add a PromptPay QR to the checkout, Checked: 14 tests passed(, Not opened yetFinished at \d\d:\d\d\.)?$/]);
   await expect(page.getByTestId("menu-recent")).toHaveCount(0);

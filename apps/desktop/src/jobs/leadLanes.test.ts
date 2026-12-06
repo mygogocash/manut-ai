@@ -18,8 +18,8 @@ import { helpersOffered, type HelperRoundApproved } from "./leadLanes";
 import { POLICY_HEAD, withoutHelperPolicy } from "./helperPolicy";
 
 const bridge: BridgeLike = { connect: async () => undefined, onAny: () => () => {}, onStatus: () => () => {}, request: (async () => ({})) as BridgeLike["request"] };
-const DEV = "/w/baanmali-preorder";
-const laneDir = (branch: string) => `/w/.manut/lanes/baanmali-preorder/${branch.slice(4)}`;
+const DEV = "/w/northlight-portal";
+const laneDir = (branch: string) => `/w/.manut/lanes/northlight-portal/${branch.slice(4)}`;
 const tick = () => new Promise((r) => setTimeout(r, 0));
 
 const block = (o: Record<string, unknown>) => `\`\`\`manut-helpers\n${JSON.stringify(o)}\n\`\`\``;

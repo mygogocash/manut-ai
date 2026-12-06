@@ -2,7 +2,7 @@
 import { expect, test, type Page } from "@playwright/test";
 import { openCode } from "./start";
 
-const ROOT = "/home/you/code/baanmali-preorder";
+const ROOT = "/home/you/code/northlight-portal";
 
 /** The same Chat with Kit setup as menu-lanes.spec.ts and kit-lanes.spec.ts. */
 async function startIn(page: Page, first: string): Promise<string> {

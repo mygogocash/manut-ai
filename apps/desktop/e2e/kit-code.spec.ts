@@ -8,7 +8,7 @@
 import { expect, test, type Page } from "@playwright/test";
 import { openCode } from "./start";
 
-const ROOT = "/home/you/code/baanmali-preorder";
+const ROOT = "/home/you/code/northlight-portal";
 
 /** A Claude Code session in the project, started with `first`, its view open. */
 async function startIn(page: Page, first: string): Promise<string> {
@@ -65,11 +65,11 @@ inBothViews("a read outside the project is stopped, shown on the Code page, and 
   const id = await startIn(page, "/kit test");
   await expect(page.getByTestId("card-line").last()).toContainText("Kit did it alone");
   await send(page, id, "/kit outside");
-  await expect(page.getByTestId("card-line").last()).toContainText("Blocked: outside baanmali-preorder");
+  await expect(page.getByTestId("card-line").last()).toContainText("Blocked: outside northlight-portal");
 
   await openCode(page);
   const panel = page.getByTestId("kit-panel");
-  await expect(panel.getByTestId("kit-blocked")).toContainText("Kit tried to read a file outside baanmali-preorder. It was stopped.");
+  await expect(panel.getByTestId("kit-blocked")).toContainText("Kit tried to read a file outside northlight-portal. It was stopped.");
   await expect(panel.getByTestId("kit-blocked")).toContainText("/home/you/Documents/tax-2026.xlsx");
   await panel.getByTestId("kit-allow-folder").click();
   await expect(panel.getByTestId("kit-blocked")).toHaveCount(0);

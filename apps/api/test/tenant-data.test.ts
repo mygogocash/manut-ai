@@ -38,6 +38,8 @@ function defaults(): Record<string, () => Response> {
       Response.json({ artifacts: [{ id: "art-1", title: "Menu", kind: "html", bytes: 12, createdAt: 1, text: "<h1>Menu</h1>" }] }),
     "TENANT GET /chat/export": () => Response.json({ threads: [{ id: "cht-1", title: "Sales", messages: [{ id: "m1",
       from: "owner", text: "How did sales go?" }] }] }),
+    "TENANT GET /chat-links/export": () => Response.json({ links: [{ id: "chl-1", thread: "cht-1", title: "Sales",
+      includeDetails: false, messages: [{ from: "owner", text: "How did sales go?", at: 1 }] }] }),
     "TENANT GET /updates/export": () => Response.json({ posts: [{ id: "upd-1", kind: "job.done", member: "ton",
       at: "2026-12-05T03:00:00.000Z", opens: { task: "task-a" }, params: { taskId: "task-a" } }] }),
     "TENANT GET /summary": () => Response.json({ on: true, hour: 8, minute: 0, timeZone: "Asia/Bangkok", language: "en",
@@ -223,6 +225,7 @@ describe("tenant export fan-out", () => {
       routines?: { routines?: unknown[]; runs?: unknown[] };
       artifacts?: unknown[];
       chat?: unknown;
+      chatLinks?: unknown[];
       updates?: unknown[];
       dailySummary?: unknown;
     };
@@ -251,8 +254,11 @@ describe("tenant export fan-out", () => {
     // The shop's artifact links: each page with its text, never the link itself.
     expect(body.artifacts).toEqual([{ id: "art-1", title: "Menu", kind: "html", bytes: 12, createdAt: 1, text: "<h1>Menu</h1>" }]);
     // Buddy's chat with the owner: every thread with every message.
-    expect(body.chat).toEqual({ threads: [{ id: "cht-1", title: "Sales", messages: [{ id: "m1", from: "owner",
+    expect(body.chat).toEqual({ model: null, threads: [{ id: "cht-1", title: "Sales", messages: [{ id: "m1", from: "owner",
       text: "How did sales go?" }] }] });
+    // The chats shared by link (gap-share-chat): each link's record with its copy, never its key.
+    expect(body.chatLinks).toEqual([{ id: "chl-1", thread: "cht-1", title: "Sales", includeDetails: false,
+      messages: [{ from: "owner", text: "How did sales go?", at: 1 }] }]);
     // Manut's update feed: every post kept, by ids and counts only.
     expect(body.updates).toEqual([{ id: "upd-1", kind: "job.done", member: "ton", at: "2026-12-05T03:00:00.000Z",
       opens: { task: "task-a" }, params: { taskId: "task-a" } }]);
@@ -277,6 +283,7 @@ describe("tenant export fan-out", () => {
     ["TENANT GET /people/export", "people"],
     ["TENANT GET /artifacts/export", "artifacts"],
     ["TENANT GET /chat/export", "chat"],
+    ["TENANT GET /chat-links/export", "chatLinks"],
     ["TENANT GET /updates/export", "updates"],
     ["TENANT GET /summary", "dailySummary"],
     ["TENANT GET /index", "index"],

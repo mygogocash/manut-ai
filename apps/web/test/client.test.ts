@@ -50,7 +50,7 @@ const listAnswers = (url: string): Response => {
 };
 
 async function everyAdminRoute(api: PilotApi) {
-  await api.createShop({ name: "Baan Mali", ownerName: "Fon" });
+  await api.createShop({ name: "Northlight Studio", ownerName: "Fon" });
   await api.listShops();
   await api.createLineConnection({
     tenant: "t1",
@@ -62,10 +62,10 @@ async function everyAdminRoute(api: PilotApi) {
   await api.listMessages("t1");
   await api.proposeReply({ tenant: "t1", messageId: "m1", text: "Hello" });
   await api.listActions("t1");
-  await api.recordPayment({ tenant: "t1", orderRef: "SP-2301", amountSatang: 129000, promptPayId: "0812345678" });
+  await api.recordPayment({ tenant: "t1", orderRef: "NL-2301", amountSatang: 129000, promptPayId: "0812345678" });
   await api.listPayments("t1");
   await api.exportShop("t1");
-  await api.deleteShop({ tenant: "t1", confirmName: "Baan Mali" });
+  await api.deleteShop({ tenant: "t1", confirmName: "Northlight Studio" });
   await api.recordSubscriptionPayment({ tenant: "t1", amountSatang: 49900, slipRef: "KB-1", slipNote: "KBank 10:02" });
   await api.listSubscriptionPayments("t1");
   await api.getGate();
@@ -113,11 +113,11 @@ describe("the API client", () => {
     expect(calls[4]?.body).toEqual({ tenant: "t1", messageId: "m1", text: "Hello" });
     expect(calls[6]?.body).toEqual({
       tenant: "t1",
-      orderRef: "SP-2301",
+      orderRef: "NL-2301",
       amountSatang: 129000,
       promptPayId: "0812345678",
     });
-    expect(calls[9]?.body).toEqual({ tenant: "t1", confirmName: "Baan Mali" });
+    expect(calls[9]?.body).toEqual({ tenant: "t1", confirmName: "Northlight Studio" });
     // Memory: the tenant and exactly what the route takes, nothing else.
     expect(calls[15]?.body).toEqual({ tenant: "t1", text: "We close on Mondays" });
     expect(calls[16]?.body).toEqual({ tenant: "t1", id: "f2" });
@@ -159,7 +159,7 @@ describe("the API client", () => {
   });
 
   it("never sends the key, or cookies, on the owner's routes or the LINE webhook", async () => {
-    const view = { state: "proposed", replyText: "x", shopName: "Baan Mali" };
+    const view = { state: "proposed", replyText: "x", shopName: "Northlight Studio" };
     const { api, calls } = harness("op-key-123", (url) =>
       url.includes("/inbound/") ? new Response(null, { status: 200 }) : json(view),
     );
@@ -192,7 +192,7 @@ describe("the API client", () => {
     const gate = {
       asOf: "2026-12-21T03:00:00.000Z",
       rules: { trialDays: 14, priceSatang: 49900, activeWindowDays: 7 },
-      shops: [{ tenant: "t1", name: "Baan Mali", trialStartedAt: "2026-12-07T03:00:00.000Z", day: 15,
+      shops: [{ tenant: "t1", name: "Northlight Studio", trialStartedAt: "2026-12-07T03:00:00.000Z", day: 15,
         trialEnded: true, paid: false, paidSatang: 0, activeOnDay14: "yes" }],
       cohort: { counted: 1, paid: { count: 0, percent: 0, thresholdPercent: 25, met: false },
         active: { count: 1, percent: 100, thresholdPercent: 50, met: true }, status: "below_line" },
@@ -410,7 +410,7 @@ describe("the API client", () => {
 
   it("reads the switches, turns one by naming it alone, then reads them again, on routes the admin gate has", async () => {
     const flags = { officeCloud: false, officeRoutines: false, officeExternalWrites: false, officeInbound: true,
-      officeSharing: false, shopFeed: false, artifactLinks: false, skillLinks: false, buddyChat: false };
+      officeSharing: false, shopFeed: false, artifactLinks: false, skillLinks: false, chatLinks: false, buddyChat: false };
     // The write answers the operator's own record only, which is not what every switch reads, so the client reads again.
     const { api, calls } = harness("op-key-123", () => json(flags));
     expect(await api.getFlags()).toEqual(flags);
@@ -476,7 +476,7 @@ describe("the API client", () => {
   });
 
   it("turns the contract's errors into ApiError, keeping the view on a second decision", async () => {
-    const decided = { state: "confirmed", replyText: "x", shopName: "Baan Mali" };
+    const decided = { state: "confirmed", replyText: "x", shopName: "Northlight Studio" };
     const answers: Record<string, Response> = {
       "/v1/pilot/approvals/gone": json({ error: "link_expired" }, 410),
       "/v1/pilot/approvals/bad": json({ error: "link_invalid" }, 404),
@@ -498,13 +498,13 @@ describe("the API client", () => {
 
   it("answers a live workspace's deletion with the link for its owner, and reads and answers that link keyless", async () => {
     const asked = { status: "awaiting_owner", confirmUrl: "https://web.test/delete/tok", expiresAt: "2026-11-24T03:00:00Z" };
-    const view = { shopName: "Baan Mali", goes: { messages: 7, replies: 6, payments: 2, lineConnected: true },
+    const view = { shopName: "Northlight Studio", goes: { messages: 7, replies: 6, payments: 2, lineConnected: true },
       state: "awaiting_owner", expiresAt: "2026-11-24T03:00:00Z" };
     const { api, calls } = harness("op-key-123", (url) =>
       url.includes("/admin/") ? json(asked, 202) : json(view),
     );
 
-    expect(await api.deleteShop({ tenant: "t1", confirmName: "Baan Mali" })).toEqual(asked);
+    expect(await api.deleteShop({ tenant: "t1", confirmName: "Northlight Studio" })).toEqual(asked);
     expect(await api.getDeletion("tok/en")).toEqual(view);
     expect(await api.decideDeletion("tok/en", true)).toEqual(view);
     expect(await api.decideDeletion("tok/en", false)).toEqual(view);
@@ -524,7 +524,7 @@ describe("the API client", () => {
   });
 
   it("keeps what a deletion's error answers carry: what failed, when and by whom, and the settled page", async () => {
-    const settled = { shopName: "Baan Mali", goes: { messages: 7, replies: 6, payments: 2, lineConnected: true },
+    const settled = { shopName: "Northlight Studio", goes: { messages: 7, replies: 6, payments: 2, lineConnected: true },
       state: "declined", expiresAt: "2026-11-24T03:00:00Z", decidedAt: "2026-11-23T05:00:00Z" };
     const answers: Record<string, Response> = {
       partial: json({ error: "wipe_incomplete", tasksWiped: 0, failed: ["task-1", "connections"] }, 500),
@@ -536,7 +536,7 @@ describe("the API client", () => {
     );
     const failing = (key: string) => {
       const { api: each } = harness("op-key-123", () => answers[key]!);
-      return each.deleteShop({ tenant: "t1", confirmName: "Baan Mali" }).catch((e: unknown) => e as ApiError);
+      return each.deleteShop({ tenant: "t1", confirmName: "Northlight Studio" }).catch((e: unknown) => e as ApiError);
     };
 
     expect(await failing("partial")).toMatchObject({ status: 500, code: "wipe_incomplete",
@@ -566,8 +566,8 @@ describe("the API client", () => {
 // The owner's people (docs/pilot-api.md, "Helpers", "Operator routes"): six routes under the admin gate. Each change sends
 // the tenant and exactly what its route takes, and answers what the API answers.
 describe("the API client, for the owner's helpers", () => {
-  const line = { kind: "line", id: "beam.baanmali" } as const;
-  const email = { kind: "email", address: "mint@baanmali.example" } as const;
+  const line = { kind: "line", id: "beam.northlight" } as const;
+  const email = { kind: "email", address: "mint@northlight.example" } as const;
   const invite = { id: "inv-1", name: "Beam", identity: line, status: "pending", createdAt: "2026-11-23T01:00:00.000Z",
     expiresAt: "2026-11-30T01:00:00.000Z", inviteUrl: "https://web.test/join/tok" };
   const people = {
@@ -617,9 +617,9 @@ describe("the API client, for the owner's helpers", () => {
       expect(call.headers.get("authorization")).toBe("Bearer op-key-123");
       expect(call.credentials).toBe("include");
     }
-    expect(calls[1]?.body).toEqual({ tenant: "pilot:1", name: "Beam", identity: { kind: "line", id: "beam.baanmali" } });
+    expect(calls[1]?.body).toEqual({ tenant: "pilot:1", name: "Beam", identity: { kind: "line", id: "beam.northlight" } });
     expect(calls[2]?.body).toEqual({ tenant: "pilot:1", name: "Mint",
-      identity: { kind: "email", address: "mint@baanmali.example" } });
+      identity: { kind: "email", address: "mint@northlight.example" } });
     expect(calls[3]?.body).toEqual({ tenant: "pilot:1", inviteId: "inv-1" });
     expect(calls[4]?.body).toEqual({ tenant: "pilot:1", helperId: "helper-1" });
     expect(calls[5]?.body).toEqual({ tenant: "pilot:1", helperId: "helper-1", until: "2026-11-27T16:59:59.000Z" });
@@ -636,7 +636,7 @@ describe("the API client, for the owner's helpers", () => {
     await api.clearAway({ tenant: "t1", ...extra } as never);
 
     expect(calls.map((c) => c.raw)).toEqual([
-      '{"tenant":"t1","name":"Beam","identity":{"kind":"line","id":"beam.baanmali"}}',
+      '{"tenant":"t1","name":"Beam","identity":{"kind":"line","id":"beam.northlight"}}',
       '{"tenant":"t1","inviteId":"inv-1"}',
       '{"tenant":"t1","helperId":"helper-1"}',
       '{"tenant":"t1","helperId":"helper-1","until":"2026-11-27T16:59:59.000Z"}',
@@ -780,7 +780,7 @@ describe("the API client, for the owner's linked account", () => {
 // password, and the one answer that holds a credential asks the browser to keep no copy.
 describe("the API client, for a workspace's sign-ins and outposts", () => {
   const signIn = {
-    id: "si-1", site: "Shopee Seller Centre", origins: ["https://seller.shopee.co.th"], username: "baanmali", members: ["nam", "pim"],
+    id: "si-1", site: "Project board", origins: ["https://board.example"], username: "northlight", members: ["nam", "pim"],
     state: "broken", passwordSet: true, passwordSetAt: "2026-11-20T03:00:00.000Z", brokenAt: "2026-11-23T01:00:00.000Z",
     brokenBy: "nam", lastUsedAt: "2026-11-23T00:59:00.000Z", lastUsedBy: "nam", createdAt: "2026-11-14T03:00:00.000Z",
   };

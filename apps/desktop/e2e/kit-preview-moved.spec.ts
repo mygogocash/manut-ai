@@ -7,7 +7,7 @@
 import { expect, test, type Page } from "@playwright/test";
 import { openCode } from "./start";
 
-const ROOT = "/home/you/code/baanmali-preorder";
+const ROOT = "/home/you/code/northlight-portal";
 
 type Call = { op: string; input?: { kind: string; text?: string } };
 const calls = (page: Page) => page.evaluate(() => ((window as unknown as { __manutSessionCalls?: Call[] }).__manutSessionCalls ?? []));
@@ -52,9 +52,9 @@ test("main changed while Kit worked: the Code page names the file, and Show me b
   await expect(moved.getByTestId("kit-moved-show")).toHaveText("Hide both");
   await expect(moved.getByTestId("kit-moved-pair")).toHaveCount(1);
   await expect(moved.getByTestId("kit-moved-theirs")).toContainText("What main changed");
-  await expect(moved.getByTestId("kit-moved-theirs")).toContainText("const total = order.items.reduce(sum, 0) + shipping(order);");
+  await expect(moved.getByTestId("kit-moved-theirs")).toContainText("const total = invoice.items.reduce(sum, 0) + vat(invoice);");
   await expect(moved.getByTestId("kit-moved-ours")).toContainText("What Kit changed");
-  await expect(moved.getByTestId("kit-moved-ours")).toContainText("const qr = promptPayQR(SHOP_ID, total);");
+  await expect(moved.getByTestId("kit-moved-ours")).toContainText("const qr = promptPayQR(PAYEE_ID, total);");
 
   await moved.getByTestId("kit-moved-show").click();
   await expect(moved.getByTestId("kit-moved-both")).toHaveCount(0);
@@ -112,9 +112,9 @@ test("a project whose main has not moved under it says nothing, and the note goe
   await expect(page.getByTestId("kit-moved")).toHaveCount(0);
 });
 
-test("a secret the code reads is a sample until the owner adds one, and Add the shop ID says the vault comes later", async ({ page }) => {
+test("a secret the code reads is a sample until the owner adds one, and Add the merchant ID says the vault comes later", async ({ page }) => {
   await startIn(page, "/kit shop");
-  await expect(page.getByText("The QR code reads the shop ID from PROMPTPAY_SHOP_ID.")).toBeVisible();
+  await expect(page.getByText("The QR code reads the merchant ID from PROMPTPAY_ID.")).toBeVisible();
   await openCode(page);
   const row = page.getByTestId("kit-sample");
   await expect(row).toHaveCount(1);

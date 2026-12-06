@@ -52,6 +52,9 @@ export interface HomeBoxProps {
 /** How many Home boxes are mounted. The shared `HOME_BOX` draft belongs to whichever one is, so a box that was left while its file check
  *  ran must not stash it when the check ends if a new box has taken it over (CodeRabbit, 5 Dec 2026). */
 let mountedBoxes = 0;
+/** The detach of the one close listener a left box keeps while its words wait in Home's draft. A new box that mounts takes the draft over
+ *  and drops it, so two boxes never both answer a close for the one draft (CodeRabbit, 6 Dec 2026, on #506). */
+let retained: (() => void) | null = null;
 
 export function HomeBox({ mode, route, after, away = false, onBegin, onSent }: HomeBoxProps) {
   const s = useStore();
@@ -97,15 +100,24 @@ export function HomeBox({ mode, route, after, away = false, onBegin, onSent }: H
       setDraft(HOME_BOX, "");
       void stashDraft({ text, from: HOME_BOX }).catch(() => undefined);
     };
-    const closing = () => keep(true);
+    let left = false;
     const detach = () => {
       window.removeEventListener("pagehide", closing);
       afterCheck.current = null;
+      if (retained === detach) retained = null;
     };
+    // A box that has been left and kept its listener has done its job once it has handled a close: the words are in Drafts.
+    const closing = () => {
+      keep(true);
+      if (left) detach();
+    };
+    // A box left earlier that kept its listener hands the draft to this one, which has its own (`going` here protects it, not there).
+    retained?.();
     window.addEventListener("pagehide", closing);
     mountedBoxes += 1;
     return () => {
       mountedBoxes -= 1;
+      left = true;
       // A person who left Home while a send was still checking its files has kept nothing in Drafts (the send goes on and may go), so
       // nothing owns those words if the app then closes. This box stays their owner past its unmount: its close listener stays until
       // the check ends. A check that fails puts the words back as Home's draft (Composer `releaseFailed`), as it always did, and a
@@ -115,7 +127,11 @@ export function HomeBox({ mode, route, after, away = false, onBegin, onSent }: H
       // the next Home box finds them. A send that went left nothing, and a new box has its own listener, so those detach.
       if (checking.current) {
         afterCheck.current = () => {
-          if (mountedBoxes === 0 && getDraft(HOME_BOX).trim()) return;
+          if (mountedBoxes === 0 && getDraft(HOME_BOX).trim()) {
+            // still the draft's keeper: until a new box mounts or a close has been handled
+            retained = detach;
+            return;
+          }
           detach();
         };
       } else {

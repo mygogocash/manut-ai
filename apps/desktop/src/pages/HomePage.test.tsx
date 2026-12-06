@@ -413,12 +413,12 @@ describe("Home's Needs you", () => {
 
 describe("Home's Working now", () => {
   it("lists each member at work with what the turn says and for how long, and leads to the team", () => {
-    const html = draw({ working: [worker(), worker({ name: "nam", displayName: "Nam", description: "Sales chat", status: "", elapsed: null })] });
+    const html = draw({ working: [worker(), worker({ name: "nam", displayName: "Nam", description: "Customer messages", status: "", elapsed: null })] });
     const text = words(html);
     expect(count(html, 'data-testid="home-worker"')).toBe(2);
     expect(text).toMatch(/Pim Content Drafting the post 38s/);
     // a turn that says nothing yet reads as Working
-    expect(text).toMatch(/Nam Sales chat Working/);
+    expect(text).toMatch(/Nam Customer messages Working/);
     expect(html).toMatch(/data-testid="home-see-team"[^>]*>See the team</);
     expect(count(html, 'class="ui-av"')).toBe(2);
   });

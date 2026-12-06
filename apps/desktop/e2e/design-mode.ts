@@ -7,7 +7,7 @@ import { readFileSync } from "node:fs";
 import { expect, test, type Page } from "@playwright/test";
 import { openCode } from "./start";
 
-const ROOT = "/home/you/code/baanmali-preorder";
+const ROOT = "/home/you/code/northlight-portal";
 const SRC = "http://localhost:5373/";
 const policy = JSON.parse(readFileSync(new URL("../src/code/designModePolicy.json", import.meta.url), "utf8"));
 const script = readFileSync(new URL("../src/code/designModeScript.js", import.meta.url), "utf8")

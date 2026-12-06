@@ -121,6 +121,14 @@ impl History {
             _ => None,
         }
     }
+    /// Whether the terminal's output left it on the alternate screen, kept even when the switch has left the ring. A
+    /// successor's masker reads it (item 205d).
+    pub fn alternate(&self) -> bool {
+        match self {
+            Self::Terminal(r) => r.mode_snapshot().alternate,
+            _ => false,
+        }
+    }
     #[cfg(test)]
     pub fn mode_snapshot(&self) -> TerminalModesSnapshot {
         match self {

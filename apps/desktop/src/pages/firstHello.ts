@@ -20,6 +20,7 @@ const DO_CARD: Record<Does, Key> = {
   service: "onb.starter.service",
   food: "onb.starter.food",
   content: "onb.starter.content",
+  coding: "onb.starter.coding",
   other: "onb.starter.other",
 };
 

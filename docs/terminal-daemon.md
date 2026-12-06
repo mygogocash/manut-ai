@@ -899,6 +899,13 @@ had ended is its tombstone: its last screen, then its exit. The answer says whet
 ended program no size, and `Sessions::resize` of an ended terminal does nothing. (The helper refused such a size, which ended the
 connection, until train 18; it now drops it.)
 
+**Terminals the helper does not hold (item 214).** A TERMINALS row's terminal that runs in the app itself (the helper off, the App
+Store edition, a start the helper could not take) is kept through a page load by the app: `sessions/keep.rs` keeps its output in a
+`TerminalRing` with its modes, and `session_close_all` with `keep` (the names of the terminals the page's rows will take up) lets go
+of those and ends the rest. The page learns the name `local-` plus the run's mark and the session's number from `session_local_name`,
+saves it in the row's `daemon` field and takes the terminal up through `daemon_adopt`, the one path the helper's terminals use. This
+survives a page load only: a quit, an update or a restart of the app still ends the terminal, which is what the helper is for.
+
 **The page.** `reset()` calls the same three commands as before, and `session_close_all` now spares the helper's terminals, so a
 reloaded page ends nothing the helper keeps. The resume snapshot saves `daemon` for a terminal row that runs and that the helper
 holds, and reads back only a name the helper could have made. The page learns that name after a start from `daemon_status`'s `local`.
@@ -1172,7 +1179,12 @@ timeout) showed "Running without history" for the rest of the launch, and its St
   with the page's own sink, through the same attach and replay as a page that comes back: its record by the helper's id, the
   same agent and folder, not one this app closed. Its replay numbers the events as they were numbered live, so the page drops
   what it already showed and takes what came while the connection was down, an ask included, once. A lane that ended meanwhile
-  is attached all the same, so its replay and its exit reach the row.
+  is attached all the same, so its replay and its exit reach the row. What the attach says is held until the lane is listed
+  under the page's id on the new connection, so the replay's `session.live` never makes the row take an answer the dead lane
+  would refuse (267b). On the page, what came while the connection was down (an ask, a turn end) also reaches this run's
+  watchers once, a workflow step and a helper run among them; its notification stays skipped, as a replay's always is.
+- **A second end.** A connection the reconnect made that ends too is dialed past: a lane whose reattach failed because its new
+  connection ended stays lost, and the helper is reached again while the ten seconds last (267b).
 - **What it never does.** It starts no agent and no terminal, and sends no agent a byte of input: an attach is a message to the
   helper, the fresh adapter's own start is not sent, and the replay rebuilds the adapter without writing (S3). Only acks, the
   page's credit for output read, go to the helper. A message the person typed while it reconnected stays theirs to send.
