@@ -32,9 +32,31 @@ read -r state base hb hs <<< "$info"
 [ "$state" = open ] && [ "$base" = alpha ] && [ "$hb" = "$branch" ] && [ "$hs" = "$head" ] || { echo "#$pr is not open into alpha from $branch at ${head:0:8} ($info)"; exit 1; }
 "$waiter" "$branch" "$head" | tail -1 | grep -q '^green:' || { echo "CI is not green on ${head:0:8}: nothing merged"; exit 1; }
 mb=$(git merge-base origin/alpha "$head")
-meet=$(comm -12 <(git diff --name-only "$mb" origin/alpha | sort) <(git diff --name-only "$mb" "$head" | sort))
+# docs/plan.md and docs/backlog.md do not count as meeting. Nearly every item marks its row in the plan and nearly every
+# merge into alpha changes it too, so with them counted the rule almost never held: 10 of 128 merges on 6 Dec went this
+# way, and each of the rest waited for a fresh run of 10 to 25 minutes after every merge ahead of it (the owner, 6 Dec
+# 2026: merges were taking hours). Neither file is read by any test or build, so the item's green run still stands for
+# the merged code. The plan must still merge cleanly, row by row as git sees it; a plan conflict refuses as before and
+# the queue's own take-alpha-in path settles it by rows. The backlog is written from the plan, so it is written again
+# from the merged plan below rather than trusted to a text merge.
+book='^docs/(plan|backlog)\.md$'
+meet=$(comm -12 <(git diff --name-only "$mb" origin/alpha | sort) <(git diff --name-only "$mb" "$head" | sort) | grep -vE "$book")
 if [ -n "$meet" ]; then echo "alpha and the item both changed these since ${mb:0:8}; re-merge alpha into $branch and let CI run:"; echo "$meet" | sed 's/^/  /'; exit 1; fi
-git merge --no-ff --no-commit "$head" > /dev/null 2>&1 || { git merge --abort; echo "the merge does not apply cleanly"; exit 1; }
+if ! git merge --no-ff --no-commit "$head" > /dev/null 2>&1; then
+  # A conflict in the backlog alone is no conflict of substance: alpha's copy is taken and written again just below.
+  if [ "$(git diff --name-only --diff-filter=U)" = "docs/backlog.md" ]; then
+    git checkout -q --ours -- docs/backlog.md && git add docs/backlog.md
+  else
+    git merge --abort; echo "the merge does not apply cleanly"; exit 1
+  fi
+fi
+if { git diff --name-only "$mb" origin/alpha; git diff --name-only "$mb" "$head"; } | grep -qE "$book"; then
+  if ! python3 .claude/skills/lead-merge/scripts/backlog.py > "$logs/merge-disjoint-backlog.log" 2>&1 || ! git add docs/backlog.md; then
+    # The abort keeps a file written after it was staged as a local change; the worktree was clean when this started, so
+    # the backlog goes back to alpha's copy too.
+    git merge --abort; git checkout -q HEAD -- docs/backlog.md; echo "the backlog could not be written from the merged plan ($logs/merge-disjoint-backlog.log): nothing merged"; exit 1
+  fi
+fi
 # A merge that changes the workspace's packages (a new app, a dependency, the lockfile) needs them installed before the
 # type check can read them: item 240's apps/phone failed here on 3 Dec with "tsc: command not found", its own branch
 # being green. The install only fills node_modules; a lockfile that does not match fails it, as CI's frozen install would.
@@ -52,4 +74,4 @@ if { git diff --cached --name-only; git diff --name-only "$mb" HEAD; } | grep -q
     || { git merge --abort; echo "the merged tree fails cargo check ($logs/merge-disjoint-cargo.log): nothing merged"; exit 1; }
 fi
 gh pr ready "$pr" --repo "$repo" > /dev/null 2>&1
-git commit -q -F "$msg" && echo "merged $branch (#$pr, ${head:0:8}) into alpha at $(git rev-parse --short=12 HEAD); alpha had moved since ${mb:0:8} only in files it does not touch"
+git commit -q -F "$msg" && echo "merged $branch (#$pr, ${head:0:8}) into alpha at $(git rev-parse --short=12 HEAD); alpha had moved since ${mb:0:8} only in files it does not touch, the plan and the backlog aside"
