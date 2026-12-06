@@ -225,6 +225,19 @@ describe("sending to the companion", () => {
     expect(keys(reread.value.messages)).toEqual(keys(pager.value.messages));
   });
 
+  it("reads again when an empty pager's send rolls over into a new segment, so the older history is still offered", async () => {
+    const { api, companion } = world();
+    // The pager was opened before any history was held. Other tabs then filled the live segment (4 held + 4 sent = 8).
+    const empty = { messages: [], queue: [], cursor: null, done: true, live: null };
+    companion.send(OWNED, "another tab one");
+    companion.send(OWNED, "another tab two");
+    const after = await sendToCompanion(api, OWNED, "rolls over", empty);
+    if (!after.ok) throw new Error(after.why);
+    expect(after.value.live).toBe("cht-practice-3");
+    // Not just the two new messages: the segment before is read, so nothing sits behind a pager that says it is done.
+    expect(keys(after.value.messages).some((key) => key.startsWith("cht-practice-2/"))).toBe(true);
+  });
+
   it("reads each refusal of the chat's table as the person is told it", () => {
     const of = (status: number, error: string) => refusalOf({ status, body: { error } });
     expect(of(403, "feature_disabled")).toBe("switched_off");

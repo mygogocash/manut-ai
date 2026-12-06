@@ -244,7 +244,9 @@ export async function sendToCompanion(api: CompanionApi, shop: string, text: str
   // that a reread brought in.
   const answer = messageOf(thread.id, read.value.answer);
   const appended = { ok: true as const, value: { ...pager, messages: [...pager.messages, ...written.filter((one) => !held.has(one.key))], live: thread.id, answer } };
-  if (continues(pager.messages.at(-1) ?? null, written[0] ?? null)) return appended;
+  // A pager that holds nothing takes the shortcut only for the conversation's first send, which is segment 1. A later
+  // segment's m1 after an empty pager is a rollover, and the older history is still to be offered, so it reads again.
+  if (continues(pager.messages.at(-1) ?? null, written[0] ?? null) && (pager.messages.length > 0 || thread.segment === 1)) return appended;
   // Another tab wrote between the last message held and these, or the segment rolled over: appending would leave a hole
   // the pager would never offer to fill, since it may say it is done. The newest page is read again, and the pager comes
   // from that. If that read fails the sent words still show, which beats losing them.
