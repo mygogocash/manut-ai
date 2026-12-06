@@ -610,3 +610,95 @@ fn origin_mode_and_margins_cross_a_handover() {
     assert_eq!(step(&mut next), step(&mut old));
     assert!(step(&mut next).contains("mark"));
 }
+
+/// `CSI 06n` is the cursor query `CSI 6n` is (a terminal reads the parameter as a number), so it too is asked at the cursor
+/// it was made at, not where the batch's later drawing leaves it.
+#[test]
+fn a_cursor_query_with_a_leading_zero_is_asked_where_it_was_made() {
+    let start = Instant::now();
+    for query in ["\x1b[06n", "\x1b[?06n"] {
+        let (mut m, _) = on_alt(start);
+        let mut out = m.feed(format!("{}{query}{}x", cup(1, 2), cup(4, 6)).as_bytes(), start);
+        out.extend(m.flush());
+        assert!(String::from_utf8_lossy(&out).contains(&format!("\x1b7\x1b[2;3H{query}\x1b8")), "{query}: {:?}", String::from_utf8_lossy(&out));
+    }
+}
+
+/// An inline image is drawn by the page at its cursor, so one sent before the batch moves the cursor on is put at the
+/// cursor the program had when it sent it.
+#[test]
+fn an_inline_image_is_placed_where_the_program_drew_it() {
+    let start = Instant::now();
+    let (mut m, _) = on_alt(start);
+    let image = "\x1b]1337;File=inline=1:AAAA\x07";
+    let mut out = m.feed(format!("{}{image}{}x", cup(2, 4), cup(9, 19)).as_bytes(), start);
+    out.extend(m.flush());
+    let sent = String::from_utf8_lossy(&out).into_owned();
+    assert!(sent.contains(&format!("\x1b7\x1b[3;5H{image}\x1b8")), "{sent:?}");
+}
+
+/// The dashes of a key block's header split across batches are still a header's: the pre-scroll reading runs, so a header
+/// that scrolls off before the first render leaves its body masked (a made-up body, no real key).
+#[test]
+fn a_header_whose_dashes_are_split_across_batches_still_masks_its_body_after_it_scrolls_off() {
+    let size = Size { rows: 6, cols: 40 };
+    let body = ["YWJjZGVmZ2hpamtsbW5vcHFyc3R1dnd4eXo=", "bW5vcHFyc3R1dnd4eXphYmNkZWZnaGlqa2xt"];
+    for cut in [1, 2, 3, 4] {
+        let start = Instant::now();
+        let mut m = ScreenMasker::new(size);
+        let mut out = m.feed(b"\x1b[?1049h", start);
+        out.extend(m.flush());
+        let header = "-----BEGIN PRIVATE KEY-----";
+        // the first batch holds fewer than three dashes of the run, then the rest follows in the next
+        out.extend(m.feed(format!("{}{}", cup(0, 0), &header[..cut]).as_bytes(), start));
+        let rest = format!("{}{}{}{}{}{}\r\nplain text", &header[cut..], cup(1, 0), body[0], cup(2, 0), body[1], cup(5, 0));
+        out.extend(m.feed(rest.as_bytes(), start));
+        out.extend(m.flush());
+        let mut p = vt100::Parser::new(NonZeroU16::new(6).unwrap(), NonZeroU16::new(40).unwrap(), 0);
+        p.process(&out);
+        let shown = p.screen().rows(0, 40).collect::<Vec<_>>().join("\n");
+        assert!(!shown.contains("BEGIN"), "cut {cut}: the header should have scrolled off: {shown}");
+        for b in body {
+            assert!(!shown.contains(&b[..8]), "cut {cut}: a body row is shown: {shown}");
+        }
+    }
+}
+
+/// A secret's name with no space in the 128 bytes before its opening quote is still read with the value: the open value
+/// is masked at the deadline and the text before it is shown.
+#[test]
+fn an_open_quoted_value_after_a_long_unspaced_name_is_masked_at_the_deadline() {
+    let size = Size { rows: 4, cols: 240 };
+    let start = Instant::now();
+    let mut m = ScreenMasker::new(size);
+    let mut out = m.feed(b"\x1b[?1049h\x1b[H\x1b[2J", start);
+    let lead = "x".repeat(150);
+    out.extend(m.feed(format!("{}{lead}password=\"รหัสลับของฉัน", cup(1, 0)).as_bytes(), start));
+    out.extend(m.poll(start + HOLD_TIME * 2));
+    let mut p = vt100::Parser::new(NonZeroU16::new(4).unwrap(), NonZeroU16::new(240).unwrap(), 0);
+    p.process(&out);
+    let shown = p.screen().rows(0, 240).nth(1).unwrap_or_default();
+    assert!(!shown.contains("รหัส") && !shown.contains("ลับ"), "{shown}");
+    assert!(shown.contains("password=\""), "{shown}");
+}
+
+/// Printing along the bottom row, with no wrap in reach, never reads the whole screen: the rows are classified once for the
+/// batch's start, not again for each byte typed.
+#[test]
+fn typing_along_the_bottom_row_reads_the_screen_once_per_batch() {
+    let start = Instant::now();
+    let (mut m, _) = on_alt(start);
+    m.feed(format!("{}-----BEGIN PRIVATE KEY-----", cup(0, 0)).as_bytes(), start);
+    let bottom = SIZE.rows - 1;
+    assert!(m.may_change_rows(b'a', true) || m.shadow.screen().cursor_position().0 < bottom);
+    m.feed(format!("{}", cup(bottom, 0)).as_bytes(), start);
+    m.process();
+    assert!(!m.may_change_rows(b'a', true), "a character in the middle of the row cannot scroll");
+    assert!(!m.may_change_rows(b'a', false), "a control's payload cannot scroll");
+    m.feed(format!("{}", cup(bottom, SIZE.cols - 1)).as_bytes(), start);
+    m.process();
+    assert!(!m.may_change_rows(b'a', true), "the last cell is written without wrapping");
+    m.feed(b"b", start);
+    m.process();
+    assert!(m.may_change_rows(b'a', true), "with the wrap pending the next character scrolls");
+}

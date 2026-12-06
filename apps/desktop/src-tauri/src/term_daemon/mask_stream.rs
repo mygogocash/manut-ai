@@ -70,6 +70,9 @@ pub struct StreamMasker {
     /// The quote that opened the value `cont` stands for, when it is a quoted one: the value then ends at its matching
     /// quote, not at its first space, since the shared patterns let a quoted value hold spaces. Read only while `cont`.
     quote: Option<char>,
+    /// Whether the text handed on so far ends inside a backslash escape of a double-quoted value (an odd run of backslashes
+    /// at its end), so a `"` that comes first in what follows is part of the value and not its end. Read only while `cont`.
+    esc: bool,
     /// When the oldest byte still held arrived.
     since: Option<Instant>,
 }
@@ -95,6 +98,7 @@ impl StreamMasker {
             block: false,
             cont: false,
             quote: None,
+            esc: false,
             since: None,
         }
     }
@@ -112,7 +116,11 @@ impl StreamMasker {
         let unended = !plain.ends_with('\n');
         let last = plain.trim_end_matches(['\r', '\n']).rsplit('\n').next().unwrap_or("").trim_end_matches('\r');
         m.block = !last.is_empty() && last.chars().all(|c| c == mark);
-        m.cont = unended && last.ends_with(mark);
+        // A value whose name is the last thing the ring shows (`password=`, `password="`) is still to come, and the successor
+        // would read it as plain text with the name gone: the probes find the continuation the name asks for, so that is
+        // carried as a value arriving, with its opening quote if the ring shows one, and no credential text travels.
+        let awaited = unended && probed(last).iter().any(|s| s.start == last.len() && s.end > last.len());
+        m.cont = unended && (last.ends_with(mark) || awaited);
         // The cells stand where the value was and its opening quote stays before them, so the successor knows where the
         // value ends without being handed any of its text.
         m.quote = last.trim_end_matches(mark).chars().next_back().filter(|c| matches!(c, '"' | '\''));
@@ -306,13 +314,7 @@ impl StreamMasker {
         let mut spans = mask::mask_spans(&self.line);
         if self.cont {
             let from = self.sent.min(self.line.len());
-            let quote = self.quote;
-            let end = self.line[from..]
-                .find(|c: char| match quote {
-                    Some(q) => c == q,
-                    None => c.is_whitespace() || c == '"' || c == '\'',
-                })
-                .map(|k| from + k);
+            let end = quote_end(&self.line[from..], self.quote, self.esc).0.map(|k| from + k);
             self.cont = end.is_none();
             spans.push(0..end.unwrap_or(self.line.len()));
             spans = merged(spans);
@@ -376,6 +378,10 @@ impl StreamMasker {
     /// one `•` per cell it takes. The controls that stood inside a key go after its mask, in their order, so the colours
     /// after it are as they were.
     fn emit(&mut self, spans: &[Range<usize>], end: usize, out: &mut Vec<u8>) {
+        if self.cont && end > self.sent {
+            // the escape state moves on with what is handed on, so the next read of the value starts from the right one
+            self.esc = quote_end(&self.line[self.sent..end], self.quote, self.esc).1;
+        }
         let mut cell = [0; 4];
         let cell = mask::mask_mark().chars().next().unwrap_or('*').encode_utf8(&mut cell).as_bytes().to_vec();
         let mut ctls = std::mem::take(&mut self.ctls).into_iter().peekable();
@@ -458,6 +464,11 @@ impl StreamMasker {
         };
         let open = spans.iter().find(|s| s.start < s.end && s.end >= sent);
         let quote = open.and_then(|s| quote_of(&self.line, s));
+        // A fresh value's escape state is read over the value's own text up to the cut; a continuation already carries it.
+        if let (false, Some(s)) = (self.cont, open) {
+            let from = s.start.min(sent);
+            self.esc = quote_end(&self.line[from..sent], quote, false).1;
+        }
         self.cont = open.is_some();
         self.quote = quote;
         let mut cut = self.sent - CONTEXT_KEEP;
@@ -470,6 +481,27 @@ impl StreamMasker {
             c.0 -= cut;
         }
     }
+}
+
+/// Where a value that began after `quote` ends in `text`: at the first unescaped matching quote, or at the first space or
+/// quote of either kind when it began with none. A double-quoted value takes a backslash as escaping the character after
+/// it, as the shared patterns do, so an escaped quote is part of the value. `esc` says `text` starts just after a
+/// backslash; the second item is whether it ends just after one, for the batch that follows.
+fn quote_end(text: &str, quote: Option<char>, esc: bool) -> (Option<usize>, bool) {
+    let mut escaped = esc;
+    for (k, c) in text.char_indices() {
+        if escaped {
+            escaped = false;
+            continue;
+        }
+        match quote {
+            Some('"') if c == '\\' => escaped = true,
+            Some(q) if c == q => return (Some(k), false),
+            None if c.is_whitespace() || c == '"' || c == '\'' => return (Some(k), false),
+            _ => {}
+        }
+    }
+    (None, escaped)
 }
 
 /// A CSI or OSC sequence, to leave out of a ring's text when its last line is read.

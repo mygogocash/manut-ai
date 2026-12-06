@@ -441,3 +441,59 @@ fn an_apostrophe_in_a_long_double_quoted_value_does_not_become_its_delimiter() {
         assert!(text.ends_with("\" visible words\r\n"), "{lead}: {}", &text[text.len().saturating_sub(40)..]);
     }
 }
+
+/// A name the ring ends on, before its value has arrived, is carried across a handover: the value that follows is masked
+/// to its end, and the text after it is shown.
+#[test]
+fn an_assignment_pending_at_a_handover_still_masks_its_value() {
+    let t0 = Instant::now();
+    let mut m = StreamMasker::resumed(b"export password=");
+    let mut out = m.feed(b"zzqq done\r\n", t0);
+    out.extend(m.flush());
+    assert_eq!(String::from_utf8(out).unwrap(), "•••• done\r\n");
+    let mut m = StreamMasker::resumed(b"export password=\"");
+    let mut out = m.feed(b"zzqq wxyzv\" done\r\n", t0);
+    out.extend(m.flush());
+    let shown = String::from_utf8(out).unwrap();
+    assert!(!shown.contains("zzqq") && !shown.contains("wxyzv") && shown.ends_with("\" done\r\n"), "{shown}");
+    // a prompt is not a name: the successor shows what follows it
+    let mut m = StreamMasker::resumed(b"user@host:~$ ");
+    assert_eq!(m.feed(b"ls\r\n", t0), b"ls\r\n");
+}
+
+/// A value that outgrows the kept context ends at its closing quote, never at an escaped one in it, wherever a batch is
+/// cut (even between the backslash and its quote).
+#[test]
+fn a_trimmed_quoted_value_does_not_end_at_an_escaped_quote() {
+    for tail in ["qq\\\"visible-looking words\\\"more\" after\r\n", "qq\\", "qq\\\\"] {
+        let (mut m, t0) = (StreamMasker::new(), Instant::now());
+        let words = "qwertyuiop asdfghjkl zxcvbnmqwerty ";
+        let mut out = m.feed(b"say password=\"", t0);
+        for _ in 0..400 {
+            out.extend(m.feed(words.as_bytes(), t0));
+        }
+        assert!(m.cont && m.quote == Some('"'), "the value outgrew the kept context");
+        if tail == "qq\\" {
+            // the cut falls between the backslash and its quote: the quote that follows is part of the value
+            out.extend(m.feed(tail.as_bytes(), t0));
+            out.extend(m.flush());
+            out.extend(m.feed(b"\"hidden words\" after\r\n", t0));
+            out.extend(m.flush());
+            let text = String::from_utf8(out).unwrap();
+            assert!(!text.contains("hidden") && text.ends_with("\" after\r\n"), "{text}");
+        } else if tail == "qq\\\\" {
+            // an even run of backslashes escapes nothing: the next quote ends the value
+            out.extend(m.feed(tail.as_bytes(), t0));
+            out.extend(m.flush());
+            out.extend(m.feed(b"\" shown words\r\n", t0));
+            out.extend(m.flush());
+            let text = String::from_utf8(out).unwrap();
+            assert!(text.ends_with("\" shown words\r\n"), "{text}");
+        } else {
+            out.extend(m.feed(tail.as_bytes(), t0));
+            out.extend(m.flush());
+            let text = String::from_utf8(out).unwrap();
+            assert!(!text.contains("visible-looking") && !text.contains("more") && text.ends_with("\" after\r\n"), "{text}");
+        }
+    }
+}

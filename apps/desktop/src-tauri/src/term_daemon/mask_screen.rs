@@ -88,6 +88,8 @@ pub struct ScreenMasker {
     /// Whether the last read of the screen found a key block's header or body on it. While one is on the screen, the
     /// program's bytes are given to the shadow in steps that read the screen first wherever it could scroll or change.
     watching: bool,
+    /// The last two bytes the shadow was given, so a run of dashes split across two batches is found.
+    tail: Vec<u8>,
 }
 
 impl ScreenMasker {
@@ -113,6 +115,7 @@ impl ScreenMasker {
             rows: HashMap::new(),
             bodies: HashSet::new(),
             watching: false,
+            tail: Vec::new(),
         }
     }
 
@@ -425,13 +428,17 @@ impl ScreenMasker {
     /// row is the one relative to the margins, as the program's own terminal would report it.
     fn passed(&mut self, run: &[u8], events: &[ControlSequence]) -> Option<Vec<u8>> {
         let passed = passes(run, events)?;
-        let query = matches!(events, [ControlSequence::Csi(s, b'n')] if s.trim_start_matches('?') == "6");
-        if !query {
+        // The parameter is read as a number, as a terminal reads it: `CSI 06n` is the query `CSI 6n` is.
+        let query = matches!(events, [ControlSequence::Csi(s, b'n')] if s.trim_start_matches('?').parse::<u16>() == Ok(6));
+        // An inline image is drawn by the page at its cursor, which is after the rest of the batch's drawing by the time
+        // the page gets it, so it is put where the program drew it, as a query is.
+        let image = is_image(run);
+        if !query && !image {
             return Some(passed);
         }
         self.process();
         let (row, col) = self.shadow.screen().cursor_position();
-        let top = if self.drawing.origin { self.drawing.margins.map_or(0, |(t, _)| t - 1) } else { 0 };
+        let top = if self.drawing.origin && query { self.drawing.margins.map_or(0, |(t, _)| t - 1) } else { 0 };
         let mut at = format!("\x1b7\x1b[{};{}H", row.saturating_sub(top) + 1, col + 1).into_bytes();
         at.extend(passed);
         at.extend(b"\x1b8");
@@ -461,17 +468,24 @@ impl ScreenMasker {
             return;
         }
         let input = std::mem::take(&mut self.input);
-        let heavy = self.shadow.screen().alternate_screen()
-            && (self.watching || input.windows(3).any(|w| w == b"---"));
+        // The dashes of a header may be split across batches, so the last two bytes of the batch before are read with this.
+        let mut seen = std::mem::take(&mut self.tail);
+        seen.extend_from_slice(&input);
+        self.tail = seen[seen.len().saturating_sub(2)..].to_vec();
+        let heavy = self.shadow.screen().alternate_screen() && (self.watching || seen.windows(3).any(|w| w == b"---"));
         if !heavy {
             self.shadow.process(&input);
             return;
         }
+        // The bytes of one sequence are told from text by a scanner of their own: what a sequence's payload holds moves
+        // nothing, so only its start (read below) and its end are where the screen may change.
+        let mut scan = ControlSequenceScanner::default();
         for &b in &input {
-            if self.may_change_rows(b) {
+            if self.may_change_rows(b, scan.is_ground()) {
                 let texts = self.row_texts();
                 self.classify(&texts);
             }
+            scan.feed(&[b], |_| {});
             self.shadow.process(&[b]);
         }
     }
@@ -480,18 +494,23 @@ impl ScreenMasker {
     /// feed or its kin, the start of any escape sequence (the sequence's effect comes at its end, so the screen is read
     /// before it begins), the start of a C1 control written in UTF-8, or a printed character with the cursor on the last
     /// row of the screen or of the scroll region, where wrapping scrolls.
-    fn may_change_rows(&self, b: u8) -> bool {
+    fn may_change_rows(&self, b: u8, ground: bool) -> bool {
         if matches!(b, 0x0a..=0x0c | 0x1b | 0xc2) {
             return true;
         }
-        if b < 0x20 {
+        // A control's payload or a character's later byte draws nothing of its own.
+        if b < 0x20 || !ground || (0x80..=0xbf).contains(&b) {
             return false;
         }
         let screen = self.shadow.screen();
-        let row = screen.cursor_position().0;
-        let last = screen.size().0.get().saturating_sub(1);
+        let (row, col) = screen.cursor_position();
+        let (rows, cols) = screen.size();
+        let last = rows.get().saturating_sub(1);
         let bottom = self.drawing.margins.map_or(last, |(_, bottom)| bottom.saturating_sub(1).min(last));
-        row >= bottom
+        // Wrapping scrolls only from the last column (past it, with a wrap pending), or from the one before it for a
+        // character that may take two cells; a character in the middle of the row cannot.
+        let reach = if b >= 0xc0 { col.saturating_add(1) } else { col };
+        row >= bottom && reach >= cols.get()
     }
 
     /// The page is brought to the masked screen, then handed the controls that waited.
@@ -674,7 +693,7 @@ pub(super) fn row_spans(text: &str) -> Vec<Range<usize>> {
     let quotes: Vec<(usize, char)> = shown.char_indices().filter(|(_, c)| matches!(c, '"' | '\'')).collect();
     for &(at, q) in quotes.iter().rev().take(QUOTES_PROBED) {
         // read from before the quote, so the secret's name and its `=` stand in the text
-        let from = window(shown, at);
+        let from = window_or_floor(shown, at);
         let closed = format!("{}{q}", &shown[from..]);
         all.extend(
             mask::mask_spans(&closed)
@@ -697,6 +716,21 @@ fn window(text: &str, start: usize) -> usize {
         floor += 1;
     }
     text[floor..start].find(' ').map_or(start, |k| floor + k + 1)
+}
+
+/// [`window`], but when no space stands in the 128 bytes before `start`, the text is read from where they begin (on a
+/// character boundary) and not from `start` itself, so a secret's name and its `=` just before an opening quote are read
+/// with the value after them even when the name has no space before it.
+fn window_or_floor(text: &str, start: usize) -> usize {
+    let at = window(text, start);
+    if at < start {
+        return at;
+    }
+    let mut floor = start.saturating_sub(128);
+    while !text.is_char_boundary(floor) {
+        floor += 1;
+    }
+    floor
 }
 
 /// Whether a sequence switches screens, or may: a private mode 47, 1047 or 1049 set or reset, or a full reset.
