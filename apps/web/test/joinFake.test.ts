@@ -137,7 +137,7 @@ describe("the practice fake, accepting an invite", () => {
     expect((await refusal(api.signOut(access))).code).toBe("invalid_session");
   });
 
-  it("answers each demo link as its name says, whoever signs in, naming the shop only where the API does", async () => {
+  it("answers each demo link as its name says, whoever signs in, naming the workspace only where the API does", async () => {
     const api = createFakeApi({ now: () => NOW });
     const access = await signIn(api, "noi@khaosoi.example");
     const accept = (inviteToken: string) => api.acceptInvite({ accessToken: access, inviteToken });

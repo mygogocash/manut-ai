@@ -38,8 +38,8 @@ afterEach(() => setLang("en"));
 describe("an ask on Needs you", () => {
   const full = row({
     role: "Sales chat",
-    title: "Send a reply to a customer",
-    action: 'Reply to Khun Mali on LINE: "Your order ships tomorrow morning."',
+    title: "Send a reply to a client",
+    action: 'Reply to Mali by email: "Your logo files will arrive tomorrow morning."',
     asked: "09:14",
   });
 
@@ -47,11 +47,11 @@ describe("an ask on Needs you", () => {
     setLang("en");
     const html = renderToString(<NeedsView rows={[full]} />);
     const text = words(html);
-    expect(text).toContain("Send a reply to a customer");
-    expect(html).toContain('<code class="act quote">Reply to Khun Mali on LINE: &quot;Your order ships tomorrow morning.&quot;</code>');
+    expect(text).toContain("Send a reply to a client");
+    expect(html).toContain('<code class="act quote">Reply to Mali by email: &quot;Your logo files will arrive tomorrow morning.&quot;</code>');
     expect(text).toContain("Nam · Sales chat · Waiting since 09:14");
     // an ask from one of several shops names its shop beside who asks
-    expect(words(renderToString(<NeedsView rows={[{ ...full, who: "Buddy", role: undefined, shop: "Ran Pa Noi" }]} />))).toContain("Buddy · Ran Pa Noi · Waiting since 09:14");
+    expect(words(renderToString(<NeedsView rows={[{ ...full, who: "Manut", role: undefined, shop: "Noi Photography" }]} />))).toContain("Manut · Noi Photography · Waiting since 09:14");
     // one time: when it was asked, not also how long ago
     expect(text).not.toContain("3m");
     // the kind is the card's amber mark, not a button

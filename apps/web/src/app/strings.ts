@@ -124,6 +124,23 @@ export type AppStrings = {
   signingOut: string;
   signOutOffline: string;
   signOutFailed: string;
+  /// Workspace notifications (item 349): the row on each workspace, and the words a workspace push shows (swPush.ts).
+  notify: {
+    title: string;
+    body: string;
+    quiet: (start: string, end: string) => string;
+    loading: string;
+    unsupported: string;
+    unavailable: string;
+    denied: string;
+    failed: string;
+    retry: string;
+    on: string;
+    off: string;
+    pushTitle: string;
+    pushOne: string;
+    pushMany: (n: number) => string;
+  };
 
   needsTitle: string;
   loadingNeeds: string;
@@ -222,7 +239,7 @@ const KIND_TAGS: Readonly<Record<string, string>> = {
   money: "Money",
   public_post: "Public post",
   payment_confirmation: "Payment",
-  command: "Shop records",
+  command: "Workspace records",
 };
 
 const OPERATION_TAGS: Readonly<Record<string, string>> = {
@@ -233,21 +250,21 @@ const OPERATION_TAGS: Readonly<Record<string, string>> = {
 
 const CONSEQUENCES: Readonly<Record<string, string>> = {
   "line.message.push": "Sends a reply to a customer on LINE. It can't be unsent.",
-  "google.sheets.append": "Adds a month of the shop's books to the owner's Google Sheet.",
-  "browser.submit": "Fills in a form on a website and sends it for the shop.",
+  "google.sheets.append": "Adds a month of the workspace's books to the owner's Google Sheet.",
+  "browser.submit": "Fills in a form on a website and sends it for the workspace.",
   message: "Sends a message. It can't be unsent.",
   reply: "Sends a reply. It can't be unsent.",
-  money: "Moves the shop's money.",
+  money: "Moves the workspace's money.",
   public_post: "Posts where anyone can see it.",
   payment_confirmation: "Tells a customer their payment arrived, which releases the goods.",
-  command: "Changes the shop's own records.",
+  command: "Changes the workspace's own records.",
 };
 
 const OWNER_ONLY: Readonly<Record<string, string>> = {
   money: "Only the owner can approve money.",
   public_post: "Only the owner can approve public posts.",
   payment_confirmation: "Only the owner can confirm that a payment arrived.",
-  command: "Only the owner can approve changes to the shop's own records.",
+  command: "Only the owner can approve changes to the workspace's own records.",
 };
 
 export const en: AppStrings = {
@@ -259,10 +276,10 @@ export const en: AppStrings = {
   opening: "Opening Manut AI",
 
   signInTitle: "Sign in to Manut AI",
-  signInBody: "Sign in with your email address to see what waits for you in your shops.",
+  signInBody: "Sign in with your email address to see what waits for you in your workspaces.",
   offTitle: "Signing in isn't on yet",
   offBody:
-    "Manut AI can't sign you in with an email code yet, so this app can't open your shops today. The approval links Manut AI sends you on LINE still work.",
+    "Manut AI can't sign you in with an email code yet, so this app can't open your workspaces today. The approval links Manut AI sends you on LINE still work.",
   signedOutTitle: "You're signed out",
   signedOutBody: "Your sign-in on this phone ended. Sign in again to see what waits for you.",
   startFailedTitle: "Manut AI did not answer",
@@ -270,7 +287,7 @@ export const en: AppStrings = {
   tryAgain: "Try again",
 
   needYou: (n) => `${n} need you`,
-  tabs: { today: "Today", needs: "Needs you", chat: "Chat", shops: "Shops", mac: "Your machines" },
+  tabs: { today: "Today", needs: "Needs you", chat: "Chat", shops: "Workspaces", mac: "Your machines" },
   sections: "Sections",
   shell: {
     home: "Home",
@@ -598,15 +615,31 @@ export const en: AppStrings = {
     attach: attachEn,
   },
 
-  shopsTitle: "Your shops",
-  youOwn: "You own this shop",
+  shopsTitle: "Your workspaces",
+  youOwn: "You own this workspace",
   youHelp: (owner) => `You help ${owner}`,
   helperRule: (owner) => `You can approve messages and replies. Money, public posts and everything else wait for ${owner}.`,
-  shopNotReady: "Manut AI could not open this shop just now. Its requests show once it can.",
+  shopNotReady: "Manut AI could not open this workspace just now. Its requests show once it can.",
   signOut: "Sign out",
   signingOut: "Signing out",
   signOutOffline: "You're offline. Sign out when you're back online, so this phone keeps nothing.",
   signOutFailed: "Manut AI did not answer, so you're still signed in. Try again.",
+  notify: {
+    title: "Workspace notifications",
+    body: "Tells this phone when something waits for you. It never shows what it is, and nothing is approved from it.",
+    quiet: (start, end) => `Quiet from ${start} to ${end}, Bangkok time. Nothing comes then.`,
+    loading: "Checking notifications",
+    unsupported: "This browser cannot show notifications. On an iPhone, open Manut AI from your Home Screen.",
+    unavailable: "Notifications are not switched on for Manut AI yet.",
+    denied: "Notifications are blocked for Manut AI in this browser's settings.",
+    failed: "That did not work. Try again.",
+    retry: "Try again",
+    on: "On",
+    off: "Off",
+    pushTitle: "Manut AI needs you",
+    pushOne: "One new thing waits for you.",
+    pushMany: (n) => `${n} new things wait for you.`,
+  },
 
   needsTitle: "Needs you",
   loadingNeeds: "Loading what waits for you",
@@ -621,7 +654,7 @@ export const en: AppStrings = {
 
   kindTag: (kind, operation) => (operation && OPERATION_TAGS[operation]) ?? KIND_TAGS[kind] ?? kind,
   consequence: (kind, operation) =>
-    (operation && CONSEQUENCES[operation]) ?? CONSEQUENCES[kind] ?? "Does something for the shop.",
+    (operation && CONSEQUENCES[operation]) ?? CONSEQUENCES[kind] ?? "Does something for the workspace.",
   replyLabel: "The reply, exactly as it will be sent",
   sentenceLabel: "Exactly what will be done",
   otherAction: (operation, target) => `${operation} on ${target}`,

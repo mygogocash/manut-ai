@@ -50,7 +50,7 @@ describe("the web app's routes", () => {
     expect(refused).toMatchObject({ status: 401, code: "wrong_code", triesLeft: 3 });
   });
 
-  it("reads the shops field by field, signed out as a state with whether signing in is on, and anything else as an error", async () => {
+  it("reads the workspaces field by field, signed out as a state with whether signing in is on, and anything else as an error", async () => {
     const shops = [
       { id: "pilot:a", name: "Baan Mali", ownerName: "Fon", role: "owner", you: "owner-1", ready: true, token: "mos1.x.y" },
       { id: "pilot:b", name: "Khao Soi", ownerName: "Lek", role: "helper", you: null, ready: false },
@@ -71,13 +71,13 @@ describe("the web app's routes", () => {
     await expect(client(() => json({ error: "csrf_required" }, 403)).api.webShops()).rejects.toMatchObject({ status: 403 });
   });
 
-  it("reads a shop's approvals by its name in the query, and passes every answer on as it came", async () => {
+  it("reads a workspace's approvals by its name in the query, and passes every answer on as it came", async () => {
     const { api, sent } = client(() => json({ error: "session_ended", shop: "pilot:a/b" }, 401));
     expect(await api.webApprovals("pilot:a/b", "recent")).toEqual({ status: 401, body: { error: "session_ended", shop: "pilot:a/b" } });
     expectWebRequest(sent[0]!, "GET", "/v1/web/approvals?shop=pilot%3Aa%2Fb&state=recent");
   });
 
-  it("decides with exactly the shop, the option and the revision, the request in its own path segment", async () => {
+  it("decides with exactly the workspace, the option and the revision, the request in its own path segment", async () => {
     const { api, sent } = client(() => json({ error: "already_decided", result: { ok: false }, action: "confirmed" }, 409));
     const answer = await api.webDecide({ shop: "pilot:a", requestId: "req/1?x", optionId: "approve", seenRevision: 2, decidedBy: "owner" } as never);
     expect(answer).toEqual({ status: 409, body: { error: "already_decided", result: { ok: false }, action: "confirmed" } });

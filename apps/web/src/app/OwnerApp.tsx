@@ -2,7 +2,7 @@ import type { OptionEffect } from "@manut/approval-core";
 import { cloudClient, type CloudClient, type CloudTransport } from "@manut/mobile-ui";
 import { lazy, Suspense, useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import { useBriefFeed } from "./brief";
-import { useApiSetup, type WebShop } from "../api";
+import { useApiSetup, type PilotApi, type WebShop } from "../api";
 import { SHOP_TIME_ZONE } from "../format";
 import { joinStrings } from "../join/strings";
 import { CodeStep, EmailStep } from "../signin/CodeSteps";
@@ -14,6 +14,7 @@ import { answeredWords, askParts, AskCard, NeedsNotices, outcomeWords, type Tone
 import { askId, type Outcome } from "./asks";
 import { apiErrorOf, pilotTransport } from "./cloud";
 import { MacTab } from "./mac/MacTab";
+import { browserSubscriber, type Subscriber, WorkspaceNotify } from "./WorkspaceNotify";
 import { macSetup, takeOpenedLink, type OpenedLink } from "./mac/setup";
 import { decideAsk, isOver, readInFull, readNeeds, searchableAsks, type Ask, type NeedsRead } from "./needs";
 import type { ShellView } from "./OwnerShell";
@@ -134,6 +135,8 @@ export function OwnerApp({ cloud: transport }: {
   const readSeq = useRef(0);
   // The Your Mac tab's backend, made once: practice mode's pretend Mac, or the relay on this origin.
   const [mac] = useState(() => macSetup(mode, s.mac.passkeyName));
+  // The browser's push subscription for the workspace notifications row (item 349), made once.
+  const [subscriber] = useState(browserSubscriber);
   // A pairing link the page was opened with, taken out of the address as soon as the page runs.
   const [opened, setOpened] = useState<OpenedLink | null>(null);
   useEffect(() => {
@@ -351,6 +354,8 @@ export function OwnerApp({ cloud: transport }: {
           signingOut={signingOut}
           signOutError={signOutError}
           onSignOut={() => void signOut()}
+          api={api}
+          subscriber={subscriber}
         />
       );
       break;
@@ -386,6 +391,8 @@ export function OwnerApp({ cloud: transport }: {
           signingOut={signingOut}
           signOutError={signOutError}
           onSignOut={() => void signOut()}
+          api={api}
+          subscriber={subscriber}
         />
       ) : (
         body
@@ -534,6 +541,9 @@ type SignedInProps = {
   signingOut: boolean;
   signOutError: string | null;
   onSignOut: () => void;
+  /// For the workspace notifications row on each workspace (item 349).
+  api: PilotApi;
+  subscriber: Subscriber;
 };
 
 /// The four tabs of a signed-in person, as the phone board has them: Today, Needs you, Chat, and their Shops.
@@ -666,7 +676,7 @@ function RecentRow({ s, ask }: { s: AppStrings; ask: Ask }) {
 }
 
 /// The shops the person is in, what they are there, and signing out.
-function Shops({ s, shops, signingOut, signOutError, onSignOut, live }: SignedInProps) {
+function Shops({ s, shops, signingOut, signOutError, onSignOut, live, api, subscriber }: SignedInProps) {
   return (
     <>
       <h1 style={{ margin: 0, fontSize: 24, fontWeight: 600, letterSpacing: "-.03em" }}>{s.shopsTitle}</h1>
@@ -689,6 +699,7 @@ function Shops({ s, shops, signingOut, signOutError, onSignOut, live }: SignedIn
                 {s.shopNotReady}
               </p>
             )}
+            {shop.ready && <WorkspaceNotify s={s} api={api} shop={shop.id} subscriber={subscriber} />}
           </li>
         ))}
       </ul>

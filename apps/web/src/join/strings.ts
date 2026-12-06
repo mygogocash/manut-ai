@@ -100,12 +100,12 @@ export type JoinStrings = SignInStrings & {
 };
 
 export const en: JoinStrings = {
-  documentTitle: "Join a shop",
+  documentTitle: "Join a workspace",
   practiceMode: "Practice mode. This page uses sample data and sends no email.",
   practiceCode: (code) => `Practice mode: no email was sent. Your code is ${code}.`,
 
-  inviteTitle: "You've been invited to help with a shop on Manut AI",
-  inviteBody: "Sign in with the email address the invite was sent to. Then you'll see whose shop it is.",
+  inviteTitle: "You've been invited to help with a workspace on Manut AI",
+  inviteBody: "Sign in with the email address the invite was sent to. Then you'll see whose workspace it is.",
   emailLabel: "Email",
   emailHelp: "We email you a 6-digit code. There is no password.",
   sendCode: "Send code",
@@ -139,7 +139,7 @@ export const en: JoinStrings = {
   hours: (n) => (n === 1 ? "1 hour" : `${n} hours`),
 
   offTitle: "Joining by email isn't on yet",
-  offBody: "Manut AI can't sign you in with an email code yet, so this invite can't be used today. Ask the shop's owner to try again later.",
+  offBody: "Manut AI can't sign you in with an email code yet, so this invite can't be used today. Ask the workspace's owner to try again later.",
 
   signedInAs: (email) => `Signed in as ${email}`,
   checking: "Checking your link…",
@@ -164,17 +164,17 @@ export const en: JoinStrings = {
   switchAccount: "Switch account",
 
   expiredTitle: "This invite has expired",
-  expiredBody: "Ask the shop's owner for a new one. Invites work for 7 days.",
+  expiredBody: "Ask the workspace's owner for a new one. Invites work for 7 days.",
   revokedTitle: "This invite was cancelled",
-  revokedBody: "The shop's owner cancelled it. Ask them for a new one if you still need it.",
+  revokedBody: "The workspace's owner cancelled it. Ask them for a new one if you still need it.",
   usedTitle: "This invite has already been used",
   usedBody:
-    "Each invite works once. If you joined with it, open Manut AI on a Mac and sign in with that email. If not, ask the shop's owner for a new one.",
+    "Each invite works once. If you joined with it, open Manut AI on a Mac and sign in with that email. If not, ask the workspace's owner for a new one.",
   openManut: "Open Manut AI",
-  fullTitle: "This shop already has 3 helpers",
-  fullBody: "A shop can have up to 3 helpers. Ask the shop's owner to remove one, then open this link again.",
+  fullTitle: "This workspace already has 3 helpers",
+  fullBody: "A workspace can have up to 3 helpers. Ask the workspace's owner to remove one, then open this link again.",
   unknownTitle: "This invite link does not work",
-  unknownBody: "It may be cut short or changed. Ask the shop's owner to send it again.",
+  unknownBody: "It may be cut short or changed. Ask the workspace's owner to send it again.",
 };
 
 const TABLES: Record<LinkLocale, JoinStrings> = { en, th, ja, ko, zh };
