@@ -18,7 +18,7 @@ describe("the hand-off page", () => {
     expect(card.querySelector(".lc-ring")?.getAttribute("aria-hidden")).toBe("true");
     expect(within(card).getByText("If nothing happens:")).toBeTruthy();
     expect(screen.getByRole("link", { name: "Use the browser instead" }).getAttribute("href")).toBe("/app/");
-    expect(document.title).toBe("Opening October launch plan");
+    expect(document.title).toBe("Opening December client update");
     expect(screen.getByRole("note").textContent).toBe("Practice mode. This page uses sample data and opens nothing.");
   });
 
@@ -45,8 +45,8 @@ describe("a chat that does not exist or is not the visitor's", () => {
 
   it("does not name the chat anywhere, in the card or in the tab", () => {
     renderOpen(DEMO_OPEN_TOKENS.missing);
-    expect(document.body.textContent).not.toContain("October launch plan");
-    expect(document.title).not.toContain("October launch plan");
+    expect(document.body.textContent).not.toContain("December client update");
+    expect(document.title).not.toContain("December client update");
   });
 
   it("does not take a name that an object inherits for a chat", () => {

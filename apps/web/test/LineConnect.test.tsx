@@ -20,7 +20,7 @@ function fill(channelId: string, secret: string, token: string) {
   fireEvent.change(screen.getByLabelText("Channel access token (long-lived)"), { target: { value: token } });
 }
 
-describe("connecting a shop's LINE account", () => {
+describe("connecting a workspace's LINE account", () => {
   it("sends the channel's id, secret and token alone, then shows the webhook URL and what to do with it", async () => {
     const sent: NewLineConnection[] = [];
     const createLineConnection = vi.fn(async (input: NewLineConnection) => {
@@ -78,7 +78,7 @@ describe("connecting a shop's LINE account", () => {
     }
   });
 
-  it("offers to connect a connected shop again, saying first that it replaces the connection", async () => {
+  it("offers to connect a connected workspace again, saying first that it replaces the connection", async () => {
     const createLineConnection = vi.fn(async () => ({ connectionId: "conn-2", webhookUrl: WEBHOOK }));
     renderWithApi(
       <LineConnect shop={{ ...SHOP, lineConnectionId: "conn-1" }} onConnected={() => undefined} onForget={() => undefined} />,
@@ -91,7 +91,7 @@ describe("connecting a shop's LINE account", () => {
     expect(createLineConnection).not.toHaveBeenCalled();
   });
 
-  it("connects a practice shop from its LINE account tab, and the shop then says LINE is connected", async () => {
+  it("connects a practice workspace from its LINE account tab, and the workspace then says LINE is connected", async () => {
     sessionStorage.setItem("manut.pilot.operatorKey", "op-key-123");
     const api = createFakeApi({ operatorKey: readOperatorKey, now: () => Date.parse("2026-12-01T03:00:00Z"),
       webOrigin: "https://web.test" });

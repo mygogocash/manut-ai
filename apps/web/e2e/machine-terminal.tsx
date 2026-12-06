@@ -58,7 +58,7 @@ const backend: MacBackend = { vault, relay: async () => "on", timers: systemTime
     link = { onEvent: null, onEnd: null, close() {}, request: async (request) => {
       probe.sent.push(request);
       if (request.t === "status") return status();
-      if (request.t === "projects") return { t: "projects", projects: [{ id: "shop", name: "Shop", identity: null }] };
+      if (request.t === "projects") return { t: "projects", projects: [{ id: "shop", name: "Workspace", identity: null }] };
       if (request.t === "list") return { t: "chats", chats: [] };
       if (request.t === "term_open") {
         if (state === "failed") return { t: "refused", reason: "level" };

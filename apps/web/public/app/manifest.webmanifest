@@ -2,7 +2,7 @@
   "id": "/app/",
   "name": "Manut AI",
   "short_name": "Manut AI",
-  "description": "What waits for you across your shops, to approve or decline with its exact words.",
+  "description": "What waits for you across your workspaces, to approve or decline with its exact words.",
   "lang": "en",
   "dir": "ltr",
   "start_url": "/app/",

@@ -1,6 +1,6 @@
-// Practice's two sample shops (shops.ts): the person's own, which is the demo team's, and Ran Pa Noi, a sample shop they
+// Practice's two sample shops (shops.ts): the person's own, which is the demo team's, and Noi Photography, a sample shop they
 // help at. /shops puts both shops' requests in Needs you, each naming its shop and offering what the person's role there
-// allows; viewing Ran Pa Noi shows Buddy alone with the requests; and switching under the app's store reads every page
+// allows; viewing Noi Photography shows Buddy alone with the requests; and switching under the app's store reads every page
 // again while every shop's asks stay.
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { setLang, t } from "../../i18n";
@@ -31,19 +31,19 @@ afterEach(() => {
 });
 
 describe("Practice's sample shops", () => {
-  it("lists the person's own shop first, unnamed so the app names it as the setup did, then Ran Pa Noi, where they help", async () => {
+  it("lists the person's own shop first, unnamed so the app names it as the setup did, then Noi Photography, where they help", async () => {
     const { rt } = await open();
     expect(await rt.request("shops.list", {})).toEqual({
       shops: [
         { id: OWN_SHOP, name: "", owner: "", role: "owner" },
-        { id: HELPED_SHOP, name: "Ran Pa Noi", owner: "Noi", role: "helper" },
+        { id: HELPED_SHOP, name: "Noi Photography", owner: "Noi", role: "helper" },
       ],
       current: OWN_SHOP,
       left: [],
     });
   });
 
-  it("waits on nothing until /shops, then asks in Buddy's chat from both shops, each offering what the role there allows", async () => {
+  it("waits on nothing until /shops, then asks in Manut's chat from both shops, each offering what the role there allows", async () => {
     const { rt, asks } = await open();
     expect(asks()).toEqual([]);
     expect((await rt.request("commands.list", { bot: "buddy" })).commands.map((c) => c.name)).toContain("shops");
@@ -55,7 +55,7 @@ describe("Practice's sample shops", () => {
     // their own shop's refund: theirs to decide, with the note Mint passed on
     expect(byId["shop-ask-refund-350"]).toMatchObject({ kind: "money", choices: ["once", "deny"], shop: { id: OWN_SHOP, role: "owner" }, passed_on: { name: "Mint" } });
     expect(byId["shop-ask-refund-350"].asked_at).toBe(T0 - 40 * 60);
-    // at Ran Pa Noi a reply is theirs to decide, and money is Noi's: they may pass it on
+    // at Noi Photography a reply is theirs to decide, and money is Noi's: they may pass it on
     expect(byId["shop-ask-reply-ploy"]).toMatchObject({ kind: "reply", choices: ["once", "deny"], shop: { id: HELPED_SHOP, role: "helper", owner: "Noi" } });
     expect(byId["shop-ask-refund-120"]).toMatchObject({ kind: "money", choices: [], pass_on: true, shop: { role: "helper" } });
   });
@@ -74,7 +74,7 @@ describe("Practice's sample shops", () => {
     await expect(rt.request("approval.pass_on", { bot: "buddy", request_id: "shop-ask-reply-ploy", note: "mine" })).rejects.toMatchObject({ code: "not_found" });
   });
 
-  it("viewing Ran Pa Noi shows Buddy alone with the requests, and refuses the demo team's writes in words", async () => {
+  it("viewing Noi Photography shows Manut alone with the requests, and refuses the demo team's writes in words", async () => {
     const { rt, events, asks } = await open();
     await rt.request("chat.send", { bot: "buddy", text: "/shops" });
     await vi.advanceTimersByTimeAsync(400);
@@ -117,7 +117,7 @@ describe("switching shops under the app's store", () => {
     for (let i = 0; i < 20; i += 1) await vi.advanceTimersByTimeAsync(5);
     const s = store.getState();
     expect(s.shops.current).toBe(HELPED_SHOP);
-    expect(viewedShopName(s)).toBe("Ran Pa Noi");
+    expect(viewedShopName(s)).toBe("Noi Photography");
     expect(s.bots.map((b) => b.name)).toEqual(["buddy"]);
     // the demo team's chats went with their shop; Buddy's chat is the helped shop's, with every shop's asks in it
     expect(s.chats.nam?.items ?? []).toEqual([]);
@@ -181,7 +181,7 @@ describe("making a shop in Practice", () => {
     (rt.request as unknown as (op: string, p: unknown) => Promise<{ shop: { id: string } }>)("shops.make", params);
   const refusal = (p: Promise<unknown>) => p.then(() => null, (e: { code: string }) => e.code);
 
-  it("makes a shop of the person's own, lists it after their own and before Ran Pa Noi, and shows it", async () => {
+  it("makes a shop of the person's own, lists it after their own and before Noi Photography, and shows it", async () => {
     const { rt, events } = await open();
     const made = await make(rt, { name: "  Khao Hom ", ownerName: "Dao", template: "food" });
     expect(made).toEqual({ shop: { id: "practice:made-1", name: "Khao Hom", owner: "Dao", role: "owner" } });
@@ -191,7 +191,7 @@ describe("making a shop in Practice", () => {
       shops: [
         { id: OWN_SHOP, name: "", owner: "", role: "owner" },
         { id: "practice:made-1", name: "Khao Hom", owner: "Dao", role: "owner" },
-        { id: HELPED_SHOP, name: "Ran Pa Noi", owner: "Noi", role: "helper" },
+        { id: HELPED_SHOP, name: "Noi Photography", owner: "Noi", role: "helper" },
       ],
       current: "practice:made-1",
       left: [],
@@ -232,7 +232,7 @@ describe("the link code in Practice", () => {
     expect(fetched).not.toHaveBeenCalled();
   });
 
-  it("is the person's own and not a shop's: it is given while Ran Pa Noi is shown, too", async () => {
+  it("is the person's own and not a shop's: it is given while Noi Photography is shown, too", async () => {
     const { rt } = await open();
     await rt.request("shops.switch", { shop: HELPED_SHOP });
     expect((await rt.request("shops.ownerCode", {})).code).toBe(PRACTICE_OWNER_CODE);

@@ -30,7 +30,7 @@ async function mock(op: string, params: Record<string, unknown> = {}): Promise<a
 const calls = async (op: string) => (await mock("mock.calls")).calls.filter((c: any) => c.op === op);
 
 const OWNED = { id: "pilot:a", name: "Baan Mali", owner: "Fon", role: "owner" };
-const HELPED = { id: "pilot:b", name: "Ran Pa Noi", owner: "Noi", role: "helper" };
+const HELPED = { id: "pilot:b", name: "Noi Photography", owner: "Noi", role: "helper" };
 
 test.beforeEach(async () => {
   await mock("mock.reset");
@@ -63,7 +63,7 @@ test("a person who only helps at one shop sees it named at the top, marked as on
   await page.goto("/");
   await chatOpen(page);
   await startDone(page);
-  await expect(page.getByTestId("shop-switch")).toContainText("Ran Pa Noi");
+  await expect(page.getByTestId("shop-switch")).toContainText("Noi Photography");
   await expect(page.getByTestId("acct-role")).toHaveText("Helper");
 });
 
@@ -81,7 +81,7 @@ test("in two shops, the workspace's name lists them, owned first, and choosing o
   await expect(items).toHaveCount(2);
   await expect(items.nth(0)).toContainText("Baan Mali");
   await expect(items.nth(0)).toContainText("Owner");
-  await expect(items.nth(1)).toContainText("Ran Pa Noi");
+  await expect(items.nth(1)).toContainText("Noi Photography");
   await expect(items.nth(1)).toContainText("Helper");
   await expect(items.nth(0)).toHaveAttribute("aria-checked", "true");
   await expect(items.nth(0)).toBeFocused();
@@ -91,7 +91,7 @@ test("in two shops, the workspace's name lists them, owned first, and choosing o
   await page.keyboard.press("Enter");
   await expect(menu).toHaveCount(0);
   await expect.poll(async () => (await calls("shops.switch")).map((c: any) => c.params.shop)).toEqual([HELPED.id]);
-  await expect(button).toContainText("Ran Pa Noi");
+  await expect(button).toContainText("Noi Photography");
   // the name marks a shop the person only helps at, as the list does
   await expect(page.getByTestId("acct-role")).toHaveText("Helper");
   // Escape closes the list and gives the focus back to the button
@@ -126,7 +126,7 @@ test("asks from both shops wait in one Needs you, each naming its shop, and a he
         bot: "kami",
         request_id: "pilot%3Ab/refund-1@1",
         title: "",
-        command: "Refund ฿120 for order RP-118",
+        command: "Refund ฿1,200 for booking NP-118",
         choices: [],
         kind: "money",
         shop: HELPED,
@@ -139,12 +139,12 @@ test("asks from both shops wait in one Needs you, each naming its shop, and a he
   const rows = page.getByTestId("needs-row");
   await expect(rows).toHaveCount(2);
   // newest first, each naming its shop
-  await expect(rows.nth(0)).toContainText("Ran Pa Noi");
-  await expect(rows.nth(0)).toContainText("RP-118");
+  await expect(rows.nth(0)).toContainText("Noi Photography");
+  await expect(rows.nth(0)).toContainText("NP-118");
   await expect(rows.nth(1)).toContainText("Baan Mali");
   await rows.nth(0).getByTestId("needs-open").click();
-  const card = page.getByTestId("card-approval").filter({ hasText: "RP-118" });
-  await expect(card.getByTestId("card-shop")).toHaveText("Ran Pa Noi");
+  const card = page.getByTestId("card-approval").filter({ hasText: "NP-118" });
+  await expect(card.getByTestId("card-shop")).toHaveText("Noi Photography");
   await expect(card.getByTestId("card-only")).toHaveText("Only Noi can approve money");
   await expect(card.locator("[data-choice]")).toHaveCount(0);
   await card.getByTestId("card-ask-owner").click();
