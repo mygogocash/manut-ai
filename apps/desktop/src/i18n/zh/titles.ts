@@ -5,7 +5,7 @@ export const titles: Record<keyof typeof en, string> = {
   "titles.on.title": "让模型写标题和拉取请求的文字",
   "titles.on.hint": "打开之前一直是关闭的。首次回答之后，你自己的 Claude Code 会写聊天标题；按“建议”时会写拉取请求的标题和说明。每次都是你 AI 套餐上的一次额外请求。你给聊天起的名字不会被替换。",
   "titles.reads": "它读取什么",
-  "titles.reads.hint": "首条消息和回答，或通道的提交行、文件名和每处改动的前几行。密钥会被遮盖，存放密钥的文件内容不会读取。它没有工具，也看不到项目。",
+  "titles.reads.hint": "首条消息和回答，或通道的提交行、文件名和每处改动的前几行。为提交信息点击建议时，会读取通道或你自己文件夹中尚未提交的改动的文件名和每处改动的前几行。密钥按模式遮盖，看起来存放密钥的文件内容不会读取。但以模式不认识的名称保存、且位于未被跟踪文件中的密钥，仍可能被发送。它没有工具，也看不到项目。",
   "titles.model": "模型",
   "titles.model.hint": "写标题的模型。不选时使用 Claude Code 自己的默认值。",
   "titles.model.default": "Claude Code 的默认值",
