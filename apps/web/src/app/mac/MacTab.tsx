@@ -26,7 +26,7 @@ import { MachineTelemetry, MachineManagement, UpdateAll } from "./Management";
 import { MachinePreviewPanel } from "./Preview";
 import { MachineTerminalPanel } from "./Terminal";
 import { MachineSimulatorsPanel } from "./Simulators";
-import { MachineFilesPanel } from "./Files";
+import { MachineDrafts, MachineFilesPanel } from "./Files";
 import "./machines.css";
 import { BrokenLinkIcon, CheckIcon, CloudOffIcon, QrIcon } from "../../ui/marks";
 import { Loading, Notice, OWNER_CARD as CARD, OWNER_TAP as TAP, OWNER_TOUCH as TOUCH, Pulse, whenText } from "../../ui/owner";
@@ -482,6 +482,9 @@ function ChatScreen({ s, open, live, greyed, remote, now }: { s: AppStrings; ope
   // A chat kept from before is shown at once, and its asks have no buttons until the Mac has answered for it on this link: one may
   // have been settled there meanwhile (item 278c). `live` below is that, and not only the link being up.
   const answerable = live && open.current;
+  const paired = remote.view.phase === "paired" ? remote.view : null;
+  const machineName = paired?.machine?.status.name ?? m.machine;
+  const drafts = paired?.drafts ?? [];
   const catchingUp = live && open.loaded && !open.current && open.asOf !== null;
   return (
     <div style={{ display: "flex", flexDirection: "column", gap: 12, ...(greyed ? { opacity: 0.6 } : {}) }}>
@@ -552,7 +555,8 @@ function ChatScreen({ s, open, live, greyed, remote, now }: { s: AppStrings; ope
         </section>
       )}
       {view.chat.startsWith("agent:") && <MachinePreviewPanel key={`preview:${view.chat}`} m={m} remote={remote} />}
-      {view.chat.startsWith("agent:") && <MachineFilesPanel key={`files:${view.chat}`} m={m} remote={remote} files={open.files} note={(n) => <NoteBanner m={m} note={n} />} />}
+      {view.chat.startsWith("agent:") && <MachineFilesPanel key={`files:${view.chat}`} m={m} remote={remote} files={open.files} chat={view.chat} machine={machineName} note={(n) => <NoteBanner m={m} note={n} />} />}
+      <MachineDrafts m={m} remote={remote} drafts={drafts} machine={machineName} shown={open.files?.file?.hash && remote.may("file_save") ? { chat: view.chat, path: open.files.file.path } : null} />
       {view.chat.startsWith("agent:") && <SendMessage key={view.chat} m={m} remote={remote} />}
       {view.state !== "done" && live && remote.may("stop") && (
         <div style={{ display: "flex", flexDirection: "column", gap: 8 }}>
