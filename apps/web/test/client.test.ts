@@ -1,5 +1,5 @@
 import { describe, expect, it, vi } from "vitest";
-import { createHttpApi } from "../src/api/client";
+import { createHttpApi, WEB_HEADERS_DEADLINE_MS } from "../src/api/client";
 import { ApiError, type NewRoutine, type PilotApi } from "../src/api/types";
 // The API's own sources, read as text (they run in the Worker and cannot be imported): the routes the client calls must be ones the
 // API's admin gate and handlers still have.
@@ -590,6 +590,37 @@ describe("the API client", () => {
     open[1]!();
     await Promise.all([feed, approvals]);
     expect(most).toBe(1);
+  });
+
+  it("cuts off a web request with no headers after the deadline, as a network error, and releases the queue", async () => {
+    vi.useFakeTimers();
+    try {
+      let n = 0;
+      let signal: AbortSignal | undefined;
+      const api = createHttpApi({
+        origin: "https://api.example.test",
+        operatorKey: () => null,
+        // The first never answers and ignores its signal; the second answers at once.
+        fetch: (_input, init) => {
+          if (++n === 1) {
+            signal = init?.signal ?? undefined;
+            return new Promise<Response>(() => {});
+          }
+          return Promise.resolve(json({}));
+        },
+      });
+      const first = api.webFeed("s").catch((e: unknown) => e);
+      const second = api.webFeed("s");
+      await vi.advanceTimersByTimeAsync(WEB_HEADERS_DEADLINE_MS - 1);
+      expect(n).toBe(1);
+      await vi.advanceTimersByTimeAsync(1);
+      expect(await first).toMatchObject({ status: 0, code: "network" });
+      expect(signal?.aborted).toBe(true);
+      await expect(second).resolves.toBeDefined();
+      expect(n).toBe(2);
+    } finally {
+      vi.useRealTimers();
+    }
   });
 
   it("lets the next web request go when the one before it failed", async () => {

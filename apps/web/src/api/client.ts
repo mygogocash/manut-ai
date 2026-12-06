@@ -150,6 +150,11 @@ const WEB_SHOP_ROUTES: ReadonlySet<string> = new Set<WebShopRoute>([
   "POST /v1/web/chat/threads/remove",
 ]);
 
+/// How long a web request may wait for its answer's headers before it is cut off as a network error. The web requests
+/// run one at a time (see `send`), so this is also the longest one can hold the others. Thirty seconds is longer than the
+/// API's slowest web route; a body that is still arriving after the headers no longer holds the queue.
+export const WEB_HEADERS_DEADLINE_MS = 30_000;
+
 /// The real client. Admin routes carry `Authorization: Bearer <operator key>` and send cookies, so a
 /// Cloudflare Access session for the API host travels with them. The owner's routes carry neither: the
 /// token in the path is their only credential. The join page's routes carry neither too: their credential is the
@@ -203,11 +208,38 @@ export function createHttpApi(options: HttpApiOptions): PilotApi {
       });
       await before;
     }
+    // A web request that gets no answer's headers within WEB_HEADERS_DEADLINE_MS is cut off as a network error, so one
+    // stuck read can never hold the queue (and every later request, sign-out included) for the whole session. The
+    // fetch is aborted and also raced, so the queue is released even where a stand-in fetch ignores its signal.
+    let timer: ReturnType<typeof setTimeout> | undefined;
+    let onCallerAbort: (() => void) | undefined;
     try {
-      return await doFetch(`${origin}${req.path}${query}`, init);
-    } catch {
+      if (!req.web) return await doFetch(`${origin}${req.path}${query}`, init);
+      const cut = new AbortController();
+      if (req.signal) {
+        if (req.signal.aborted) cut.abort();
+        else {
+          onCallerAbort = () => cut.abort();
+          req.signal.addEventListener("abort", onCallerAbort, { once: true });
+        }
+      }
+      init.signal = cut.signal;
+      const deadline = new Promise<never>((_, reject) => {
+        timer = setTimeout(() => {
+          cut.abort();
+          reject(new ApiError(0, "network"));
+        }, WEB_HEADERS_DEADLINE_MS);
+      });
+      const answer = doFetch(`${origin}${req.path}${query}`, init);
+      // A late answer to a request that was cut off changes nothing: its rejection is taken here, not left unhandled.
+      answer.catch(() => {});
+      return await Promise.race([answer, deadline]);
+    } catch (error) {
+      if (error instanceof ApiError) throw error;
       throw new ApiError(0, "network");
     } finally {
+      if (timer !== undefined) clearTimeout(timer);
+      if (onCallerAbort) req.signal?.removeEventListener("abort", onCallerAbort);
       release();
     }
   }
