@@ -93,7 +93,6 @@
 // journal, so the catch-up on going back brings what was held back, and a device is recorded as shown only what it was
 // sent, so an ask held back is answered only once a catch-up has carried it.
 import {
-  type DecisionChallenges,
   type QuestionAnswer,
   type RelyingParty,
   type StoredPasskey,
@@ -120,7 +119,7 @@ import type { MachineMoves } from "./moves";
 import { FILE_REQUESTS, SAVE_HASH, saveText, type FileSave, type MachineFiles } from "./files";
 import { EDITOR_REQUESTS, type EditorOpen, type EditorTarget, type MachineEditors } from "./editors";
 import type { Timers } from "./link";
-import { type CoreForm, type CoreGate, stricter } from "./coreGate";
+import { type Challenges, type CoreForm, type CoreGate, stricter } from "./coreGate";
 import { answerSearch } from "./search";
 
 /** How long the chats of a device whose last channel closed by itself are held: still numbered in their journals and sent
@@ -205,7 +204,7 @@ interface PhoneRecords {
 export interface ServeDeps {
   readonly chats: ChatSources;
   readonly actions: MacActions;
-  readonly challenges: DecisionChallenges;
+  readonly challenges: Challenges;
   readonly phones: PhoneRecords;
   readonly rp: RelyingParty;
   now(): number;
