@@ -16,6 +16,13 @@ export {
 } from "./cloud/client";
 export { CloudAccount, codeFrom, normalizeEmail, useCloudAccount, type CloudPhase } from "./cloud/CloudAccount";
 export { cloudEn, type CloudWords } from "./strings/cloud";
+export {
+  entriesOf, keepRead, OFFLINE_MAX_BYTES, scopeOf, sizeText, viewOf,
+  type OfflineEntry, type OfflineFeedItem, type OfflineMessage, type OfflineOpened, type OfflineRead, type OfflineRefusal,
+  type OfflineResult, type OfflineScope, type OfflineStatus, type OfflineStore, type OfflineThread, type OfflineView,
+} from "./offline/model";
+export { OfflineCopyView, OfflineStorage, useOfflineStorage } from "./offline/OfflineStorage";
+export { offlineEn, type OfflineWords } from "./strings/offline";
 export type { MobilePrefsStore } from "./prefsSchema";
 // The words of the composer's + sheet (item 343), for a host's strings table.
 export type { AttachWords } from "./chat/Attach";

@@ -38,6 +38,7 @@ it is named for the device's role, not one platform.
 | `src-tauri/haptics/` | The haptics plugin (item 347), laid out as the push plugin is: UIKit's generators in `ios`, and HapticsCore (`core`), the choices and the Reduce Motion rule behind a protocol, tested with `swift test` |
 | `src-tauri/scanner/` | The camera reader plugin (item 347): an `AVCaptureSession` reader with Cancel in `ios`, and ScannerCore (`core`), the text rule (empty, longer than a pairing link, the first of several) and the answer shapes. `NSCameraUsageDescription` is in `gen/apple` |
 | `src-tauri/api/` | The API plugin (item 341a, `docs/decisions/341a-phone-api.md`), laid out as the vault is: the crate checks the build's `VITE_API_ORIGIN` and hands it to the Swift plugin (`ios`), and ApiCore (`core`) holds which requests may leave the phone, the cookie jar the page never sees, its Keychain item (`xyz.manut.ios.api`) and the URLSession that follows no redirect |
+| `src-tauri/offline/` | The sealed offline copy plugin (item 345, `docs/decisions/345-offline-cache.md`), off until the person turns it on in Settings › Storage, laid out as the vault is: the thin Swift plugin (`ios`) and OfflineCore (`core`): AES-256-GCM bound to the person and workspace, the key's Keychain item (`offline-copy-key`, this device only, Face ID), the 11 MiB cap that drops the oldest first, and the switch. The page's side is `src/offline.ts` |
 | `src-tauri/gen/apple/ManutActivity/` | The Live Activity's widget extension (`co.gogocash.gogocode.liveactivity`): its Lock Screen and Dynamic Island layouts |
 | `src-tauri/gen/apple/LiveWords/` | The activity's words in the app's four languages, written from the dictionaries by `test/liveWords.test.ts` (`UPDATE_LIVE_WORDS=1`) |
 | `scripts/ios-sim.mjs` | Builds for the Simulator, runs the app, the spikes or the tour there, and keeps screenshots |
@@ -53,6 +54,7 @@ pnpm --filter @manut/phone typecheck
 (cd apps/phone/src-tauri/push/core && swift test)           # the Live Activity's content, words and token forms
 (cd apps/phone/src-tauri/voice/core && swift test)          # voice's languages, route, turns, and that it records nothing
 (cd apps/phone/src-tauri/api/core && swift test)            # the API pipe's rules, cookie jar and URLSession, offline
+(cd apps/phone/src-tauri/offline/core && swift test)        # the offline copy's seal, key, cap and switch, against stand-ins
 node apps/phone/scripts/ios-sim.mjs --tour                   # build, run in the iPhone Simulator, screenshot each stop
 node apps/phone/scripts/ios-sim.mjs --tour --no-build --device "iPad Air 11-inch (M4)"
 node apps/phone/scripts/ios-sim.mjs --spike                  # the spikes, in the Simulator's web view
