@@ -1179,7 +1179,12 @@ timeout) showed "Running without history" for the rest of the launch, and its St
   with the page's own sink, through the same attach and replay as a page that comes back: its record by the helper's id, the
   same agent and folder, not one this app closed. Its replay numbers the events as they were numbered live, so the page drops
   what it already showed and takes what came while the connection was down, an ask included, once. A lane that ended meanwhile
-  is attached all the same, so its replay and its exit reach the row.
+  is attached all the same, so its replay and its exit reach the row. What the attach says is held until the lane is listed
+  under the page's id on the new connection, so the replay's `session.live` never makes the row take an answer the dead lane
+  would refuse (267b). On the page, what came while the connection was down (an ask, a turn end) also reaches this run's
+  watchers once, a workflow step and a helper run among them; its notification stays skipped, as a replay's always is.
+- **A second end.** A connection the reconnect made that ends too is dialed past: a lane whose reattach failed because its new
+  connection ended stays lost, and the helper is reached again while the ten seconds last (267b).
 - **What it never does.** It starts no agent and no terminal, and sends no agent a byte of input: an attach is a message to the
   helper, the fresh adapter's own start is not sent, and the replay rebuilds the adapter without writing (S3). Only acks, the
   page's credit for output read, go to the helper. A message the person typed while it reconnected stays theirs to send.
