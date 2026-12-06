@@ -73,16 +73,29 @@ export function createSentFiles(d: SentFilesDeps) {
         } catch (e) {
           throw new Error(tr("att.failed", { name: f.name, error: errText(e) }), { cause: e });
         }
-        (inlinePicture(f.name, f.size) ? images : named).push(path);
+        (inlinePicture(f.name, f.size, f.kind) ? images : named).push(path);
         saved.push({ name: f.name, size: f.size, kind: f.kind, path });
         shown.push({ name: f.name, size: f.size, kind: f.kind, url: preview(id, f.name, f.kind, bytes) });
       }
       return { input: { kind: "send", text: wireText(text, named), ...(images.length ? { images } : {}) }, saved, shown };
     },
 
-    /** Keeps a message that went out with its files, so its bubble shows them again after a restart. */
-    keep(id: string, text: string, saved: readonly SavedFile[], now: number = Date.now()): void {
-      save(putSentFiles(book, id, String(now), { ts: now / 1000, text, files: [...saved] }));
+    /** Keeps a message that went out with its files, so its bubble shows them again after a restart. Returns the entry's key in
+     *  the book: the time in milliseconds, moved on by one while another message of the session already holds it, so two files
+     *  saved in the same millisecond never share a key and `drop` can take back only its own (CodeRabbit, PR 537). */
+    keep(id: string, text: string, saved: readonly SavedFile[], now: number = Date.now()): string {
+      let n = now;
+      while (book[id]?.[String(n)]) n += 1;
+      const mid = String(n);
+      save(putSentFiles(book, id, mid, { ts: now / 1000, text, files: [...saved] }));
+      return mid;
+    },
+
+    /** Takes back the entry `keep` wrote under `mid` for a message refused before it reached the agent, so a restart does not show it as sent. */
+    drop(id: string, mid: string): void {
+      if (!book[id]?.[mid]) return;
+      const { [mid]: _gone, ...rest } = book[id];
+      save({ ...book, [id]: rest });
     },
 
     /** The bubbles session `id`'s book brings back, one at a time, each file read again from its saved copy (one that cannot
