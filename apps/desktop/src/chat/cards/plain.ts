@@ -69,7 +69,9 @@ export function plainAsk(item: ApprovalItem): PlainAsk {
     const above = paths.length > 1 ? [...ownWords, ...paths] : paths.length === 0 ? listed : ownWords;
     switch (tool.kind) {
       case "command":
-        return said(t("card.plain.run"));
+        // With no command text anywhere (not `command`, not the step's own line) the title is the only copy of the action, so it
+        // stays above the buttons as the shell wrote it (CodeRabbit, #466); a command block already shows the text otherwise.
+        return said(t("card.plain.run"), item.command.trim() || tool.line || tool.shownLine || !title || RUN.test(title) || TOOL.test(title) ? [] : [title]);
       case "edit":
       case "write":
         return said(sentence(paths, "card.plain.change", "card.plain.changeN", "card.plain.changeAny"), above);

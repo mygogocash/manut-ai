@@ -85,6 +85,13 @@ describe("what a lane shows a second window", () => {
     for (const draft of ["", "one", "two\nlines", "token = not one"]) expect(shown(draft)).toBe(draft);
   });
 
+  it("shows a command the shell sent only in its step's line, whole, between the sentence and the buttons (CodeRabbit, #466)", () => {
+    const long = `pnpm test ${"--filter pkg ".repeat(400)}`.trim();
+    const tool = { kind: "command" as const, shownLine: long };
+    const [text] = texts(value(projectLane(identity(), lane([approval({ command: "", tool })]))));
+    expect(text).toBe(`${t("card.plain.run")}\n${long}\n${t("card.askedAs", { title: "Run this command" })}`);
+  });
+
   it("shows an ask as its card does: the title, the command with its keys masked as the card masks them, the plan and the folder, whole", () => {
     const command = "pnpm test && git push origin feat/qr";
     expect(texts(value(projectLane(identity(), lane([approval({ command })]))))).toEqual([`${t("card.plain.run")}\n${command}\n${t("card.askedAs", { title: "Run this command" })}`]);

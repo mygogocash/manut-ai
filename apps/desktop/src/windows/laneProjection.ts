@@ -67,15 +67,17 @@ function approvalLines(item: ApprovalItem): string[] {
   // a coding agent's step is one plain sentence (item 309), and its exact action follows as on the card: every file it
   // names, then the whole command; the agent's own words come last, before the folder, as they sit under the card's Details
   const plain = plainAsk(item);
+  // the same text the card shows when the shell sent the command only in its step's line (CodeRabbit, #466)
+  const command = item.command || (item.tool?.kind === "command" ? item.tool.line ?? item.tool.shownLine ?? "" : "");
   const lines = [item.plan ? t("card.startPlan") : said ? said.title : revealHidden(plain.title) || t("card.approvalNeeded")];
   lines.push(...plain.files.map(revealHidden));
   if (said) lines.push(said.lines);
-  else if (item.command && item.whole) {
-    const whole = revealHidden(item.command);
+  else if (command && item.whole) {
+    const whole = revealHidden(command);
     lines.push(whole);
-    if (whole !== item.command) lines.push(t("card.cmdHidden"));
-  } else if (item.command) {
-    const shown = showCommand(item.command);
+    if (whole !== command) lines.push(t("card.cmdHidden"));
+  } else if (command) {
+    const shown = showCommand(command);
     lines.push(shown.text);
     if (shown.unmasked) lines.push(t("card.cmdMayHoldKey"));
     if (shown.hidden) lines.push(t("card.cmdHidden"));

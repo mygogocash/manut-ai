@@ -56,6 +56,14 @@ describe("an approval card's one sentence", () => {
     expect(plainAsk(ask({ title: "Add a row to Books?", command: "", tool: tool({ kind: "other", name: "mcp__sheets__append" }) }))).toEqual({ title: "Add a row to Books?", reworded: false, files: [] });
   });
 
+  it("keeps the title above the buttons when a command has no text anywhere, and drops it when the text is shown (CodeRabbit, #466)", () => {
+    setLang("en");
+    const files = (over: Partial<ApprovalItem>) => plainAsk(ask({ command: "", ...over })).files;
+    expect(files({ title: "Run `make deploy`?", tool: tool({ kind: "command", name: "Bash" }) })).toEqual(["Run `make deploy`?"]);
+    expect(files({ title: "Run `make deploy`?", tool: tool({ kind: "command", name: "Bash", line: "make deploy" }) })).toEqual([]);
+    expect(files({ title: "Run `make deploy`?", command: "make deploy", tool: tool({ kind: "command", name: "Bash" }) })).toEqual([]);
+  });
+
   it("names every file above the buttons when the sentence names none or only counts them, each whole as given", () => {
     setLang("en");
     const files = (over: Partial<ApprovalItem>) => plainAsk(ask({ command: "", ...over })).files;
