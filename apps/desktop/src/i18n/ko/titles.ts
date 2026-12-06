@@ -5,7 +5,7 @@ export const titles: Record<keyof typeof en, string> = {
   "titles.on.title": "모델이 제목과 풀 리퀘스트 문구를 쓰게 하기",
   "titles.on.hint": "켜기 전에는 꺼져 있습니다. 첫 답변 뒤에 내 Claude Code가 채팅 제목을 쓰고, 제안을 누르면 풀 리퀘스트의 제목과 설명을 씁니다. 각각 내 AI 요금제에서 요청이 한 번 더 쓰입니다. 내가 붙인 채팅 이름은 바꾸지 않습니다.",
   "titles.reads": "읽는 내용",
-  "titles.reads.hint": "첫 메시지와 답변, 또는 레인의 커밋 줄, 파일 이름, 각 변경의 처음 몇 줄입니다. 키는 가리고, 키를 담은 파일의 내용은 읽지 않습니다. 도구가 없고 프로젝트도 보지 않습니다.",
+  "titles.reads.hint": "첫 메시지와 답변, 또는 레인의 커밋 줄, 파일 이름, 각 변경의 처음 몇 줄입니다. 커밋 메시지 제안은 레인 또는 내 폴더에서 아직 커밋하지 않은 변경의 파일 이름과 각 변경의 처음 몇 줄을 읽습니다. 키는 가리고, 키를 담은 파일의 내용은 읽지 않습니다. 도구가 없고 프로젝트도 보지 않습니다.",
   "titles.model": "모델",
   "titles.model.hint": "제목을 쓰는 모델입니다. 고르지 않으면 Claude Code의 기본값을 씁니다.",
   "titles.model.default": "Claude Code 기본값",
