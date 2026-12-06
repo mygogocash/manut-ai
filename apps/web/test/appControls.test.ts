@@ -65,7 +65,7 @@ describe("webShop in the real client", () => {
 
   it("sends nothing for a route outside the list", async () => {
     const { api, sent } = client();
-    expect(() => api.webShop({ shop: "pilot:a", route: "POST /v1/web/vault/sign-ins" as never })).toThrow(ApiError);
+    expect(() => api.webShop({ shop: "pilot:a", route: "POST /v1/web/team/pause" as never })).toThrow(ApiError);
     expect(sent).toEqual([]);
   });
 

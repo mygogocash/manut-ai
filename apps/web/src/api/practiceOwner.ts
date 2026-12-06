@@ -121,13 +121,35 @@ const REFUSAL_STATUS: Readonly<Record<string, number>> = {
 export type PracticeOwner = {
   approvals(shop: string, state: WebApprovalsState): Promise<WebAnswer>;
   decide(input: WebDecision): Promise<WebAnswer>;
-  /// The Scheduled, Customize and Budget routes (practiceControls.ts).
+  /// The Scheduled, Customize, Budget, Sites and Data routes (practiceControls.ts, practiceSites.ts).
   shop(call: WebShopCall): Promise<WebAnswer>;
+  /// `POST /v1/web/account/deletion` (item 344b), checked as the API checks it: `owned` names exactly the workspaces owned, each by
+  /// its name (outer spaces and how an accent was typed aside). A yes ends the practice sign-in; nothing else is touched.
+  deleteAccount(owned: unknown): Promise<WebAnswer>;
   /// A helper passing a request on to the owner, as `POST /v1/approvals/{requestId}/pass-on` answers it.
   passOn(input: WebPassOn): Promise<WebAnswer>;
   /// The owned shop's lifelong conversation with Manut (item 342; practiceCompanion.ts).
   companion: PracticeCompanion;
 };
+
+/// The account deletion's check of `{ owned }` against the workspaces a person owns (docs/pilot-api.md, "Deleting your own account").
+export function checkOwned(shops: readonly WebShop[], owned: unknown): WebAnswer {
+  const mine = shops.filter((one) => one.role === "owner");
+  const entries = Array.isArray(owned) ? owned : null;
+  if (!entries || !entries.every((e) => typeof e === "object" && e !== null && Object.keys(e).sort().join() === "name,shop" && typeof e.shop === "string" && typeof e.name === "string")) {
+    return { status: 400, body: { error: "invalid_request" } };
+  }
+  const named = entries as { shop: string; name: string }[];
+  const same = named.length === mine.length && mine.every((one) => named.filter((e) => e.shop === one.id).length === 1);
+  if (!same) return { status: 409, body: { error: "owned_changed", owned: mine.map((one) => ({ id: one.id, name: one.name })) } };
+  const plain = (text: string) => text.trim().normalize("NFC");
+  const wrong = named.find((e) => plain(e.name) !== plain(mine.find((one) => one.id === e.shop)?.name ?? ""));
+  if (wrong) return { status: 409, body: { error: "name_mismatch", shop: wrong.shop } };
+  return {
+    status: 200,
+    body: { deleted: true, shops: mine.map((one) => ({ id: one.id, name: one.name })), left: shops.filter((one) => one.role !== "owner").map((one) => ({ id: one.id, name: one.name })) },
+  };
+}
 
 /// A practice world as it stands at a sign-in at `now()`.
 export async function practiceOwner(now: () => number): Promise<PracticeOwner> {
@@ -186,6 +208,8 @@ export async function practiceOwner(now: () => number): Promise<PracticeOwner> {
     },
 
     shop: (call) => controls(call),
+
+    deleteAccount: async (owned) => checkOwned(PRACTICE_SHOPS, owned),
 
     async decide(input) {
       const store = stores.get(input.shop);
