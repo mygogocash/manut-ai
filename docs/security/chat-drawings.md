@@ -23,6 +23,10 @@ rules below are the feature; the code keeps them in `apps/desktop/src/chat/drawi
    Two more reasons came out of the tests: the app's own `script-src 'self'`, which a `srcdoc` frame inherits, refuses
    a drawing's inline script by itself (in this Mac's web view too), so running one would have meant adding a nonce to
    the app's own policy; and a script that loops forever froze the app's page in both engines.
+
+   This is settled: the owner answered on 6 Dec 2026 that scripts in an agent's drawing never run (item 287,
+   `docs/decisions/2026-12-06-owner-answers.md`). There is no switch for them, and a change that adds an `allow-*` token
+   or loosens `script-src` fails `drawingDoc.test.ts`.
 2. **Its origin is opaque.** Both documents come from `srcdoc` in a sandbox without `allow-same-origin`: the app's
    storage, cookies and IndexedDB are another origin's to it, and the top window throws `SecurityError`. Tauri puts its
    scripts, the bridge into the app among them, in the main frame only on macOS and Linux (`docs/code-editor.md`, "The

@@ -2475,7 +2475,11 @@ address (`lfs.url`, `lfs.pushurl`, `lfs.<url>.access`, `remote.<name>.lfsurl` an
 - Every git the app starts by itself runs with `GIT_LFS_SKIP_SMUDGE=1`, so the person's LFS filter downloads nothing for a
   checkout the app makes: it writes the pointer file as it is. One consequence a person can see: after an automatic pull that
   brought a changed LFS file, that file is a pointer until they run `git lfs pull` (git counts the folder as clean, so nothing
-  is lost). A lane the person starts, and anything after a press, downloads as in a terminal.
+  is lost). A lane the person starts, and anything after a press, downloads as in a terminal. The owner settled this on 6
+  Dec 2026 (item 287): a changed large file stays a pointer after an automatic pull, and the app downloads it only on the
+  person's own press or command. The automatic pull runs every git through `Git::automatic` (`git_pull.rs`), and
+  `the_app_s_own_git_tells_git_lfs_to_download_nothing_and_starts_no_housekeeping` (`lane.rs`) checks the variable reaches
+  every program such a git starts, a filter's smudge among them.
 
 The rest of the class, read in `git help config` (git 2.54) for a section whose keys a commonly installed helper or git itself
 reads, that a repository's config can aim, and whether any automatic run of the app reaches it:
