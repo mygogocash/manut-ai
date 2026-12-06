@@ -70,6 +70,8 @@ describe("the lit row", () => {
   it("is Manut on the lead's main chat, and My team on any other member's", () => {
     expect(at("chat", "buddy")).toBe("manut");
     for (const bot of ["nam", "pim", "ton", "kit"]) expect(at("chat", bot), bot).toBe("team");
+    // Manut's updates are a page of the Manut page, so its row stays lit there (item 333a)
+    expect(at("updates")).toBe("manut");
     // with no lead known, every member's chat is the team's
     expect(currentRow({ view: "chat", thread: null }, "buddy")).toBe("team");
   });

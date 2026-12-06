@@ -70,7 +70,7 @@ export const COMMAND_SEED: readonly SlashCommand[] = [
   { name: "clarify", description: "The team asks one question", hint: "", kind: "command", prefix: "/" },
   { name: "interview", description: "The team asks several questions at once", hint: "", kind: "command", prefix: "/" },
   { name: "delegate", description: "Two helpers work side by side", hint: "", kind: "command", prefix: "/" },
-  { name: "shops", description: "Requests from both of your shops wait in Needs you", hint: "", kind: "command", prefix: "/" },
+  { name: "shops", description: "Requests from both of your workspaces wait in Needs you", hint: "", kind: "command", prefix: "/" },
 ];
 
 /** What the scripted approval asks for: an outward-facing action, named exactly, as every real one will be. */
@@ -91,7 +91,7 @@ export const INTERVIEW_SEED = {
   status: "Planning the weekend promotion…",
   questions: [
     { qid: "q1", question: "Who is the promotion for?", choices: ["New customers", "Returning customers", "Both"] },
-    { qid: "q2", question: "Where should it run?", choices: ["LINE", "Facebook", "Instagram", "In the shop"], multi_select: true },
+    { qid: "q2", question: "Where should it run?", choices: ["LINE", "Facebook", "Instagram", "In person"], multi_select: true },
     { qid: "q3", question: "Anything to leave out?" },
   ],
 } as const;

@@ -493,6 +493,42 @@ mod tests {
         assert!(g.in_grace(A, &(GRACES_MAX + 2).to_string(), t0 + Duration::from_secs(1)));
     }
 
+    /// Finding words in the chats (item 348b) is a read at Watch with no passkey: every paired level may ask it, a phone the
+    /// shell does not hold may not, and no name that stays on the machine is reachable as, or through, a search.
+    #[test]
+    fn search_is_a_watch_read_with_no_passkey_and_reaches_nothing_that_stays() {
+        assert_eq!(rule_for("search", Form::Full), Some(Rule { level: Level::Watch, permission: None, passkey: Passkey::None }));
+        // A search has no narrower or wider form: whatever form the page names, the shell reads the same rule.
+        assert_eq!(rule_for("search", Form::No), rule_for("search", Form::Full));
+        assert_eq!(rule_for("search", Form::Own), rule_for("search", Form::Full));
+        let g = gate_with(vec![
+            device(A, Level::Watch, false, false),
+            device(B, Level::Answer, false, false),
+        ]);
+        assert_eq!(g.admit(A, "search", Form::Full), Ok(Passkey::None));
+        assert_eq!(g.admit(B, "search", Form::Full), Ok(Passkey::None));
+        let work = gate_with(vec![device(A, Level::Work, true, true)]);
+        assert_eq!(work.admit(A, "search", Form::Full), Ok(Passkey::None));
+        // Below Watch there is no level: a phone not learned, or no longer kept, is refused.
+        assert_eq!(Gate::new().admit(A, "search", Form::Full), Err("unknown_device"));
+        assert_eq!(g.admit("CCCCCCCC-CCCC-4CCC-8CCC-CCCCCCCCCCCC", "search", Form::Full), Err("unknown_device"));
+        let mut gone = gate_with(vec![device(A, Level::Watch, false, false)]);
+        gone.learn_none();
+        assert_eq!(gone.admit(A, "search", Form::Full), Err("unknown_device"));
+        // A record holding a permission below Work is no grant, so it cannot search either.
+        assert!(!covers(Grant { level: Level::Watch, terminal: false, manage: true }, rule_for("search", Form::Full).unwrap()));
+        // The table never holds `search` among what stays, and nothing that stays is a search by another spelling.
+        let t = table();
+        assert!(!t.stays.iter().any(|s| s == "search"));
+        for name in &t.stays {
+            assert_eq!(g.admit(A, name, Form::Full), Err("stays_on_mac"), "{name}");
+            assert!(!name.contains("search"), "{name}");
+        }
+        for name in ["Search", "search ", "search.vault", "search_settings"] {
+            assert_eq!(g.admit(A, name, Form::Full), Err("unknown_request"), "{name}");
+        }
+    }
+
     #[test]
     fn the_stricter_passkey_is_asked() {
         assert_eq!(Passkey::None.stricter(Passkey::Session), Passkey::Session);

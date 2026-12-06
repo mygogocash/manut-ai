@@ -142,7 +142,7 @@ describe("the box on the Code page", () => {
 describe("the box in the Simple view (item 328)", () => {
   it("is the flow's empty room while nothing is being built, and the box's own question with an owner's line once something is", () => {
     const empty = renderToString(<NextStepView box={null} empty onFill={vi.fn()} head={simpleHead(true)} suggestions={OWNER_STARTERS} suggestLabel="room.starters" />);
-    expect(empty).toMatch(/<h2 id="next-h">Nothing is being built<\/h2><p>Ask Kit for an order form, a shop page or a price list.<\/p>/);
+    expect(empty).toMatch(/<h2 id="next-h">Nothing is being built<\/h2><p>Ask Kit for an order form, a page for what you offer or a price list.<\/p>/);
     const some = renderToString(<NextStepView box={null} empty onFill={vi.fn()} head={simpleHead(false)} suggestions={OWNER_STARTERS} suggestLabel="room.starters" />);
     expect(some).toMatch(/<h2 id="next-h">What should Kit build\?<\/h2><p>Say what to make or change. Kit works on it on this Mac, and nothing goes live until you approve.<\/p>/);
     // an owner's line says nothing of branches and folders, which the developer's does
@@ -150,13 +150,13 @@ describe("the box in the Simple view (item 328)", () => {
     expect(t("nextstep.text")).toMatch(/branch/);
   });
 
-  it("offers the three starters a shop asks for first, which fill the box and send nothing", () => {
+  it("offers the three starters a business asks for first, which fill the box and send nothing", () => {
     const onFill = vi.fn();
     const html = renderToString(<NextStepView box={null} empty onFill={onFill} head={simpleHead(true)} suggestions={OWNER_STARTERS} suggestLabel="room.starters" />);
     expect(html).toContain('aria-label="Starters" data-testid="next-suggestions"');
     expect([...html.matchAll(/data-testid="next-s-(\w+)"[^>]*>.*?<span>([^<]*)<\/span>/g)].map((m) => [m[1], m[2]])).toEqual([
       ["order", "An order form"],
-      ["shop", "A shop page"],
+      ["shop", "A page for what you offer"],
       ["prices", "A price list"],
     ]);
     // each is the kit's chip, and a chip that only acts says nothing of being on (no aria-pressed), so a screen reader reads a plain button

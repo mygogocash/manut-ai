@@ -19,9 +19,9 @@ import { readInstallAsk, readInstallDone, readLinkRead, readSkillReads } from ".
 import { readAsk, readDone, readDraft, readMadeProject, readPulled, readRepoAsk, readTools, type MergeMark, type MergeMethod } from "../code/source";
 import { type ProviderPatch, type ProviderView, type SignIn } from "../settings/providers/model";
 import { readFound } from "../importPast/offer";
+import type { ChatInput, ChatEvent, CoreAnswer, CoreReceipt, HeldChat, JournalRead, OutboxEffect, PastChat, ConvState, PastMsg, BuddyChatInput, BuddyHost, TitleRequest, TitleWords, SessionHost, LaneStart } from "./host";
 import type { KeyEvent, KeyTest, OwnKeyHost, Provider } from "../runtime/ownKey";
 import type { BuddyLine } from "../runtime/mock/buddy";
-import type { ChatInput, ChatEvent, CoreAnswer, CoreReceipt, HeldChat, JournalRead, PastChat, ConvState, PastMsg, BuddyChatInput, BuddyHost, TitleRequest, TitleWords, SessionHost, LaneStart } from "./host";
 
 // ---- Tauri ----------------------------------------------------------------------------------
 
@@ -60,9 +60,13 @@ export class TauriHost implements SessionHost, BuddyHost, OwnKeyHost {
     ch.onmessage = (ev) => onEvent(ev);
     return invoke<number>("chat_adopt", { id, session, onEvent: ch });
   }
-  async chatAck(id: number, seq: number) {
+  async outboxTake(session: string) {
     const { invoke } = await this.core();
-    await invoke("chat_ack", { id, seq });
+    return invoke<OutboxEffect[]>("core_outbox_take", { session });
+  }
+  async outboxDone(ids: string[]) {
+    const { invoke } = await this.core();
+    await invoke("core_outbox_done", { ids });
   }
   async journalRead(session: string, before?: number) {
     const { invoke } = await this.core();

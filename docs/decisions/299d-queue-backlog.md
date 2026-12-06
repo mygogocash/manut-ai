@@ -1,0 +1,6 @@
+# Item 299d: the merge queue writes the backlog again instead of holding on it
+
+| Date | Decision | Why | By | Undo by |
+| --- | --- | --- | --- | --- |
+| 6 Dec 2026 | When the merge of alpha into an entry stops on `docs/backlog.md` and nothing else, the queue takes alpha's copy, runs the entry's own `backlog.py` to write it again from the merged plan, and finishes the merge; if that fails, or any other file conflicts too, it holds as before | `backlog.py` writes the backlog from `docs/plan.md`, so almost every merge into alpha changes it; on 6 Dec four entries were held for it alone within four minutes, and writing it again is the whole fix. The plan itself is never settled this way: its rows need a person to say which status is newer | Claude | `backlog_rebuilt` and `refresh` in `pipeline-q.sh` |
+| 6 Dec 2026 | `cr-state.sh` counts a CodeRabbit comment saying "No actionable comments" or "Already reviewed the last commit" as a review | CodeRabbit sometimes answers with that summary comment and no review object, and the script then said `none` forever: #517 and #542 waited from the evening of 5 Dec until the mobile lead moved them by hand. Found by the mobile lead's session | Claude | `reviewed=` in `cr-state.sh` |

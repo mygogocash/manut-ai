@@ -179,7 +179,7 @@ test("a read card and a send card over Manut's conversations post nothing before
   const read = page.getByTestId("reach-card").filter({ hasText: "Manut asks to read “Price list for March”" });
   await expect(read).toBeVisible();
   await expect(read.getByTestId("reach-text")).toContainText("Rice is ฿45 a bag and eggs ฿4 each this month.");
-  await expect(read.getByTestId("reach-cost")).toHaveText("Let Manut read sends this to Manut as your next message here: one message, billed to the shop's monthly limit.");
+  await expect(read.getByTestId("reach-cost")).toHaveText("Let Manut read sends this to Manut as your next message here: one message, billed to your workspace's monthly limit.");
   // the block is the card's: the bubble keeps Buddy's words alone
   await expect(page.getByTestId("bubble-bot").filter({ hasText: "I will look at that conversation." })).toBeVisible();
   await expect(page.getByTestId("bubble-bot").filter({ hasText: "manut-read" })).toHaveCount(0);
@@ -214,7 +214,7 @@ test("a read card and a send card over Manut's conversations post nothing before
   const send = page.getByTestId("reach-card").filter({ hasText: "Send this to “Price list for March”?" });
   await expect(send).toBeVisible();
   await expect(send.getByTestId("reach-text")).toHaveText("Rice is now ฿48 a bag.");
-  await expect(send.getByTestId("reach-cost")).toContainText("billed to the shop's monthly limit");
+  await expect(send.getByTestId("reach-cost")).toContainText("billed to your workspace's monthly limit");
   expect(await writes(page)).toHaveLength(3);
   await page.waitForTimeout(500);
   expect(await writes(page)).toHaveLength(3);

@@ -53,6 +53,16 @@ pub struct ChatSessions {
     /// their record to end, and an adoption never picks one.
     #[cfg(target_os = "macos")]
     pub(super) closed_lanes: Mutex<std::collections::HashSet<String>>,
+    /// This app's own handle on itself, weak, for the lanes' reconnect (item 267), which runs on a thread of its own after a
+    /// connection to the helper ended. Empty in a ChatSessions not made by [`ChatSessions::new`], which then never reconnects.
+    #[cfg(target_os = "macos")]
+    pub(super) me: std::sync::Weak<ChatSessions>,
+    /// Held for the length of one reconnect, so two connections ending together are taken up one after the other.
+    #[cfg(target_os = "macos")]
+    pub(super) reconnecting: Mutex<()>,
+    /// tests: how long a reconnect tries to reach the helper, in place of its ten seconds
+    #[cfg(all(test, target_os = "macos"))]
+    pub(super) redial_window: Mutex<Option<Duration>>,
     live: Mutex<HashMap<u32, ChatLive>>,
     /// The record of each chat a page that loads may take up again, and the page that listens to it (item 213, `adopt.rs`). Only
     /// a chat in `live` whose adapter says which asks it holds is here.
@@ -71,6 +81,9 @@ pub struct ChatSessions {
     /// tests: runs after an input was sent and before what the person sent is journalled, as a slow thread would pause there
     #[cfg(test)]
     pub(crate) after_input: Mutex<Option<Box<dyn Fn(&ChatSessions) + Send>>>,
+    /// What the core does at each turn's end of a chat a page may take up (item 219, `session_core/turn_end.rs`). None for
+    /// Manut's chats and in tests that do not ask for one.
+    turn_end: Mutex<Option<Arc<crate::session_core::turn_end::TurnEnd>>>,
     /// Every ask of a chat this process runs, an approval-core record decided once before its answer is delivered (item 216,
     /// `session_core/agent_asks.rs`). A chat's events reach it before any page hears them ([`ChatSessions::spawn`]).
     pub(super) asks: Arc<crate::session_core::agent_asks::AgentAsks>,
@@ -144,10 +157,11 @@ fn observed<F>(asks: Arc<crate::session_core::agent_asks::AgentAsks>, turns: Arc
 where
     F: FnMut(ChatOut) + Send + 'static,
 {
-    move |out| {
-        match &out {
+    move |mut out| {
+        match &mut out {
             ChatOut::Event(e) => {
                 asks.observe(id, e);
+                asks.stamp(id, e);
                 turns.observe(id, e);
             }
             ChatOut::Exit(..) => {
@@ -381,6 +395,9 @@ pub fn suggest_args(agent_id: &str, suggest: bool) -> &'static [&'static str] {
 
 impl ChatSessions {
     pub fn new() -> Arc<ChatSessions> {
+        #[cfg(target_os = "macos")]
+        return Arc::new_cyclic(|me| ChatSessions { me: me.clone(), ..ChatSessions::default() });
+        #[cfg(not(target_os = "macos"))]
         Arc::new(ChatSessions::default())
     }
 
@@ -408,7 +425,7 @@ impl ChatSessions {
     pub fn start_lane_with<F>(&self, agent_id: &str, cwd: &Path, resume: Option<&str>, account_env: &[(String, String)], files: Option<&Path>, suggest: bool, mode: Option<&str>, fork: bool, session: Option<&str>, adopt_only: bool, kept: bool, sink: F) -> Result<u32, String>
     where F: FnMut(ChatOut) + Send + 'static {
         let gen = self.page_gen.load(Ordering::SeqCst);
-        let page = super::adopt::Page::new(agent_id, session).with_journal(self.journal());
+        let page = super::adopt::Page::new(agent_id, session).with_journal(self.journal()).with_turn_end(self.turn_end());
         let started = self.start_lane_in(agent_id, cwd, resume, account_env, files, suggest, mode, fork, session, adopt_only, kept, page.recorder(sink));
         self.keep_page(started, page, gen)
     }
@@ -418,7 +435,7 @@ impl ChatSessions {
     pub(crate) fn start_recorded_mine<F>(&self, agent_id: &str, cwd: &Path, session: &str, mine: &crate::providers::Stored, bound: usize, sink: F) -> Result<u32, String>
     where F: FnMut(ChatOut) + Send + 'static {
         let gen = self.page_gen.load(Ordering::SeqCst);
-        let page = super::adopt::Page::bounded(agent_id, Some(session), bound).with_journal(self.journal());
+        let page = super::adopt::Page::bounded(agent_id, Some(session), bound).with_journal(self.journal()).with_turn_end(self.turn_end());
         let started = self.start_agent_fork_mine_in(agent_id, cwd, None, &[], None, false, None, false, mine, page.recorder(sink));
         self.keep_page(started, page, gen)
     }
@@ -497,6 +514,16 @@ impl ChatSessions {
         self.journal.lock().unwrap().clone()
     }
 
+    /// Work each turn's end of every chat a page may take up from now on in the core (item 219): its Rewind point and the
+    /// page's work in the outbox. Set once, by the app's setup.
+    pub fn set_turn_end(&self, turn_end: Arc<crate::session_core::turn_end::TurnEnd>) {
+        *self.turn_end.lock().unwrap() = Some(turn_end);
+    }
+
+    fn turn_end(&self) -> Option<Arc<crate::session_core::turn_end::TurnEnd>> {
+        self.turn_end.lock().unwrap().clone()
+    }
+
     /// Main's page began loading another (`PageLoadEvent::Started`): no chat sends to its channel any more, since a send to a page
     /// that is gone is lost and still answers `Ok`. Each chat goes on, and what it sends is recorded for the page that adopts it.
     pub fn detach_pages(&self) {
@@ -506,10 +533,17 @@ impl ChatSessions {
         }
     }
 
-    /// How many turn ends of chat `id` the recorder holds that no page acknowledged (a test's wait).
+    /// How many turn ends of chat `id` the recorder holds whose work the outbox still holds (a test's wait).
     #[cfg(test)]
-    pub(crate) fn unacked_ends(&self, id: u32) -> usize {
-        self.pages.lock().unwrap().get(&id).map(|p| p.unacked_ends()).unwrap_or(0)
+    pub(crate) fn held_ends(&self, id: u32) -> usize {
+        self.pages.lock().unwrap().get(&id).map(|p| p.held_ends()).unwrap_or(0)
+    }
+
+    /// How many turn ends of chat `id` have a notice no page has taken (a test's wait for the recorder to have a turn's end, in
+    /// a chat with no outbox and so no held work to count).
+    #[cfg(test)]
+    pub(crate) fn waiting_notices(&self, id: u32) -> usize {
+        self.pages.lock().unwrap().get(&id).map(|p| p.waiting_notices()).unwrap_or(0)
     }
 
     /// How many chats have an open journal route (a test's look).
@@ -561,12 +595,6 @@ impl ChatSessions {
     pub fn notice(&self, id: u32, seq: u64) -> Result<Option<super::adopt::Notice>, String> {
         let page = self.pages.lock().unwrap().get(&id).cloned().ok_or("no such chat")?;
         Ok(page.take_notice(seq))
-    }
-
-    /// The page handled chat `id`'s turn ends up to ordinal `seq` (the `chat_seq` of a `turn.end`).
-    pub fn ack(&self, id: u32, seq: u64) -> Result<(), String> {
-        let page = self.pages.lock().unwrap().get(&id).cloned().ok_or("no such chat")?;
-        page.ack(seq)
     }
 
     /// What `chat_close_all` does when a page loads: every chat stops as before, except those the page will take up (`keep`, by
@@ -1342,7 +1370,7 @@ impl ChatSessions {
         if let Some((request_id, option, answer)) = answer {
             static N: AtomicU32 = AtomicU32::new(0);
             let command_id = format!("input-{}", N.fetch_add(1, Ordering::SeqCst));
-            let a = crate::session_core::agent_asks::Answer { command_id, request_id, option, answer, seen_revision: 1, by: "local:owner".into() };
+            let a = crate::session_core::agent_asks::Answer { command_id, request_id, option, answer, seen_revision: 1, ask_gen: None, by: "local:owner".into() };
             return match self.answer(id, &a)? {
                 crate::session_core::agent_asks::Receipt::Accepted => Ok(()),
                 crate::session_core::agent_asks::Receipt::Refused { code, .. } => Err(code),

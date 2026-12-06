@@ -1,5 +1,8 @@
 // These are presentation contracts, never application state or authority to execute an action.
 export const PROTOCOL_VERSION = 1;
+/** The option of a question (an ask whose `askKind` is "clarification") that takes the person's own words in `text` (item 265). Every other
+ *  option of a question is one of the agent's choices, named by an id main gave it, and carries no words. */
+export const OWN_WORDS = "other";
 export const LIMITS = Object.freeze({
   snapshotBytes: 256 * 1024,
   intentBytes: 128 * 1024,

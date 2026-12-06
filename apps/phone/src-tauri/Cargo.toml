@@ -30,6 +30,9 @@ tauri-plugin-manut-scanner = { path = "scanner" }
 # The pipe to the API's /v1/web/* routes, with the owner's session in a cookie jar the page never sees (api/, a Swift
 # plugin; item 341a).
 tauri-plugin-manut-api = { path = "api" }
+# The sealed offline copy, off until the person turns it on: AES-256-GCM under a Keychain key, bound to the person and
+# workspace, at most 11 MiB (offline/, a Swift plugin; item 345).
+tauri-plugin-manut-offline = { path = "offline" }
 
 [features]
 # The spike build's one extra command (src/lib.rs, `spike_report`): it prints the spike page's results to standard output,
