@@ -261,7 +261,7 @@ function Approval({ bot, item }: { bot: string; item: ApprovalItem }) {
 
   // a computer use card's lines are an app's words, not a command: no command risk is read in them
   // The shell may send a command only in its step's `line`; it is then the command shown and read for risk, never hidden.
-  const commandText = item.command || (item.tool?.kind === "command" ? item.tool.line ?? "" : "");
+  const commandText = item.command || (item.tool?.kind === "command" ? item.tool.line ?? item.tool.shownLine ?? "" : "");
   const risks = said ? [] : riskOf(commandText);
   // plan mode's end asks one thing in plain words: start on the plan below; a coding agent's step is one plain sentence
   // (item 309, plain.ts), with the agent's own words and the exact action under Details

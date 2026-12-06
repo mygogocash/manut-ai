@@ -322,7 +322,7 @@ card, a browser write's sentence and an ask of one of several shops already say 
 
 The exact action is always on the card, above the answers, never folded (the lead's ruling on #466): the whole command
 block with its notes right under the sentence, and, when the sentence names no file or only counts them, every file name
-in a box one to a line, never cut by the card, scrolling inside when long. A step that names more than 200 paths reaches the card with none (`ask_tool.rs`, `MAX_PATHS`), and then the card shows the shell's own list as it wrote it, clipped to 120 characters and ending in "…", so a list that ends that way is not every file. Only the agent's own words ("In the agent's words: Allow
+in a box one to a line, never cut by the card, scrolling inside when long. A step that names more than 200 paths reaches the card with none (`ask_tool.rs`, `MAX_PATHS`), and then the card shows the shell's own title as it wrote it, which may name only the first path with no "…" at all, so an unmarked single name there is not proof it is the only file; only a list clipped to 120 characters ends in "…". A command longer than 10,000 characters is out of the dial's reach but still reaches the card whole, in its own field (`shownLine`). Only the agent's own words ("In the agent's words: Allow
 Write to change notes.txt?") and the folder go under Details, below the answers so Not now stays the card's first stop of
 Tab; Details opens by itself only when those words or the folder hold a character that does not show. A lane's own window
 says the same: the sentence as its title, then the files and the command, then the agent's words and the folder. The answers are Not now, Approve and Allow for the rest of this chat (the agent's session, which ends

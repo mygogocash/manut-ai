@@ -134,6 +134,14 @@ describe("the card", () => {
     expect(at(html, 'data-testid="card-command"')).toBeLessThan(firstButton(html));
   });
 
+  it("shows a command too long for the dial, whole, from the card-only line (CodeRabbit, #466)", () => {
+    setLang("en");
+    const long = "echo " + "a".repeat(10_050);
+    const html = renderToString(<Cards bot="agent:proj" item={ask({ command: "", tool: tool({ kind: "command", name: "Bash", shownLine: long }) })} />);
+    expect(textOf(html, "card-command")).toBe(long);
+    expect(at(html, 'data-testid="card-command"')).toBeLessThan(firstButton(html));
+  });
+
   it("shows the whole command right under the sentence, above the buttons, with Details closed and holding only the agent's words and the folder", () => {
     setLang("en");
     const command = "git push origin feat/qr && pnpm build";
