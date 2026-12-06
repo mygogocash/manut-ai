@@ -497,14 +497,34 @@ pub struct Verified {
 /// `counter` for one the keychain would not take). Nothing of the answer is logged.
 #[tauri::command]
 pub fn remote_passkey_verify(device: String, answer: Answer) -> Result<Verified, String> {
-    let (binding, sign_count, epoch) = with(|g| g.verify(&answer, &device, Instant::now()))?;
-    let stored = with(|g| g.passkeys.get(&device).map(|p| p.sign_count));
-    // Outside the gate's lock: the write learns the record again (`remote_keys::change`), which takes it. A passkey that
-    // does not count (a synced one) sends 0 every time and has nothing to store; the page notes it seen as before.
-    if stored != Some(sign_count) {
-        crate::remote_keys::touch_device(&device, wall_ms(), sign_count).map_err(|_| "counter")?;
-    }
-    with(|g| g.prove(&binding, epoch, Instant::now()));
+    let checked = check_answer(&GATE, &device, &answer)?;
+    finish_answer(&GATE, checked, |count| crate::remote_keys::store_answer_count(&device, wall_ms(), count))
+        .map_err(String::from)
+}
+
+/// What a checked answer was bound to, its counter, and the count of grants it was checked under.
+type Checked = (Binding, u32, u64);
+
+/// The first half of `remote_passkey_verify`: the answer checked against the passkey the gate learned, under its lock.
+fn check_answer(lock: &Mutex<Option<Gate>>, device: &str, answer: &Answer) -> Result<Checked, &'static str> {
+    let mut held = lock.lock().unwrap_or_else(|e| e.into_inner());
+    held.get_or_insert_with(Gate::new).verify(answer, device, Instant::now())
+}
+
+/// The second half: the counter stored, then the answer noted as proved. The store runs outside the gate's lock, since
+/// the write learns the record again (`remote_keys::change`) and that takes it, so the check above and this store are
+/// not one step. Two answers from one phone checked against the same stored count could both reach here (item 206b-f).
+/// What makes it atomic is the store: it reads the count again inside the keychain's one read-and-write and refuses a
+/// counter that does not move on (`with_answer_count`), so the second is refused. It is called for every answer, a
+/// passkey that never counts (0 each time) included, so no answer is let through on a cached count alone.
+fn finish_answer(
+    lock: &Mutex<Option<Gate>>,
+    (binding, sign_count, epoch): Checked,
+    store: impl FnOnce(u32) -> Result<(), String>,
+) -> Result<Verified, &'static str> {
+    store(sign_count).map_err(|_| "counter")?;
+    let mut held = lock.lock().unwrap_or_else(|e| e.into_inner());
+    held.get_or_insert_with(Gate::new).prove(&binding, epoch, Instant::now());
     Ok(Verified { binding, sign_count })
 }
 
@@ -657,6 +677,50 @@ mod tests {
         g.learn(&doc(vec![]));
         let late = assertion(&phone, &decision_challenge(&[5; 32], &binding).unwrap(), &Shape::default());
         assert_eq!(g.verify(&late.answer(&issued.id, &binding), A, t0).map(|v| v.1), Err("unknown"));
+    }
+
+    /// Two answers from one phone carrying the same counter, both checked against the same stored count before either is
+    /// stored (as they could be if these commands ever ran at once), cannot both succeed: the store reads the count again
+    /// and refuses the one that does not move on, in either order (item 206b-f). Each store writes a stand-in record and
+    /// teaches the gate from it, as `remote_keys::change` does with the keychain's.
+    #[test]
+    fn two_answers_with_the_same_counter_cannot_both_succeed() {
+        use crate::remote_passkey::decision_challenge;
+        use crate::remote_passkey::testing::{assertion, authenticator, rp, Shape};
+        use std::cell::RefCell;
+        for first_stored in [0usize, 1] {
+            let phone = authenticator(0xc1, 5);
+            let record = RefCell::new(doc(vec![keyed(A, Level::Work, &phone)]));
+            let lock: Mutex<Option<Gate>> = Mutex::new(Some(gate_with(record.borrow().devices.clone())));
+            let t0 = Instant::now();
+            lock.lock().unwrap().as_mut().unwrap().begin(rp());
+            // Two Allows on two asks, each with its own challenge, both signed with the phone's next counter, 6.
+            let answers: Vec<Answer> = [7u8, 8]
+                .into_iter()
+                .map(|nonce| {
+                    let binding = Binding { device_id: A.into(), request_id: format!(r#"["chat-1","ask-{nonce}"]"#), revision: 1, option_id: "once".into() };
+                    let issued = lock.lock().unwrap().as_mut().unwrap().issue(binding.clone(), [nonce; 32], t0, 0).unwrap();
+                    let shape = Shape { sign_count: Some(6), ..Shape::default() };
+                    assertion(&phone, &decision_challenge(&[nonce; 32], &binding).unwrap(), &shape).answer(&issued.id, &binding)
+                })
+                .collect();
+            let mut checked: Vec<Option<Checked>> = Vec::new();
+            for answer in &answers {
+                checked.push(Some(check_answer(&lock, A, answer).expect("both pass the check against the stored 5")));
+            }
+            let store = |count: u32| -> Result<(), String> {
+                let next = crate::remote_keys::with_answer_count(record.borrow().clone(), A, 1, count)?;
+                lock.lock().unwrap().as_mut().unwrap().learn(&next);
+                *record.borrow_mut() = next;
+                Ok(())
+            };
+            let second = 1 - first_stored;
+            let a = finish_answer(&lock, checked[first_stored].take().unwrap(), store);
+            let b = finish_answer(&lock, checked[second].take().unwrap(), store);
+            assert_eq!(a.map(|v| v.sign_count), Ok(6));
+            assert_eq!(b.map(|v| v.sign_count), Err("counter"), "the same counter is not taken twice");
+            assert_eq!(record.borrow().devices[0].sign_count, 6);
+        }
     }
 
     /// A phone narrowed loses its open challenges and what it proved; one widened, or learned again unchanged, keeps
