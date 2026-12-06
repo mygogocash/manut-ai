@@ -294,3 +294,56 @@ describe("the rules that do not bend", () => {
     expect(set).not.toHaveBeenCalled();
   });
 });
+
+describe("the workspace switcher and the budget (item 344a)", () => {
+  const options = [
+    { id: "shop_a", name: "Baan Mali" },
+    { id: "shop_b", name: "Khao Soi Nimman" },
+  ];
+
+  it("lists the person's workspaces with the current one checked, and choosing another changes only that", () => {
+    const choose = vi.fn();
+    draw({ person: { name: "Fon", workspace: "Baan Mali" }, switchWorkspace: vi.fn(), workspaces: { current: "shop_a", options, choose } });
+    const group = screen.getByTestId("settings-workspaces");
+    expect(group.getAttribute("role")).toBe("radiogroup");
+    const radios = within(group).getAllByRole("radio");
+    expect(radios.map((r) => [r.textContent, r.getAttribute("aria-checked")])).toEqual([["Baan Mali", "true"], ["Khao Soi Nimman", "false"]]);
+    fireEvent.click(radios[0]!);
+    expect(choose).not.toHaveBeenCalled();
+    fireEvent.click(radios[1]!);
+    expect(choose).toHaveBeenCalledOnce();
+    expect(choose).toHaveBeenCalledWith("shop_b");
+    // The list replaces the one row that only went to the Workspaces page.
+    expect(screen.queryByTestId("settings-switch")).toBeNull();
+  });
+
+  it("answers the arrow keys like a radio group: the next workspace is chosen and focused, the checked one alone takes Tab", () => {
+    const choose = vi.fn();
+    draw({ person: { name: "Fon", workspace: "Baan Mali" }, switchWorkspace: vi.fn(), workspaces: { current: "shop_a", options, choose } });
+    const radios = within(screen.getByTestId("settings-workspaces")).getAllByRole("radio");
+    expect(radios.map((r) => r.tabIndex)).toEqual([0, -1]);
+    radios[0]!.focus();
+    fireEvent.keyDown(radios[0]!, { key: "ArrowDown" });
+    expect(choose).toHaveBeenCalledWith("shop_b");
+    expect(document.activeElement).toBe(radios[1]);
+    fireEvent.keyDown(radios[0]!, { key: "ArrowUp" });
+    expect(choose).toHaveBeenLastCalledWith("shop_b");
+  });
+
+  it("draws no list for one workspace, where there is nothing to switch to", () => {
+    draw({ workspaces: { current: "shop_a", options: [options[0]!], choose: vi.fn() } });
+    expect(screen.queryByTestId("settings-workspaces")).toBeNull();
+  });
+
+  it("shows the budget in whole satang through the money format, never a float", () => {
+    draw({ budget: { spentSatang: 18_725, capSatang: 50_000 } });
+    expect(screen.getByTestId("settings-budget-used").textContent).toContain("฿187.25");
+    expect(screen.getByTestId("settings-budget-limit").textContent).toContain("฿500");
+  });
+
+  it("draws no budget where the host gave none, as for a helper the owner has not let see it", () => {
+    draw({});
+    expect(screen.queryByTestId("settings-budget-used")).toBeNull();
+    expect(screen.queryByTestId("settings-budget-limit")).toBeNull();
+  });
+});

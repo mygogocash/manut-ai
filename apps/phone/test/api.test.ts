@@ -68,7 +68,8 @@ describe("the phone's pipe to the API", () => {
       throw new Error("plugin manut-api not found");
     });
     expect(await api.request("GET", "/v1/health")).toEqual({ error: "failed" });
-    expect(await api.signedIn()).toBe(false);
+    // A jar that could not be asked is unknown, not empty: the client asks the server instead of ending the session.
+    await expect(api.signedIn()).rejects.toThrow();
     expect(await api.clear()).toBe(false);
   });
 

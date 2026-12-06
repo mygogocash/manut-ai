@@ -19,7 +19,9 @@ export { useCall, type Call } from "../voiceui/useCall";
 export { voiceWords } from "../voiceui/words";
 export { MoreAction, MoreHub, MorePill, usePrefs, type Hue, type MoreTile } from "../more";
 export { moreWordsOf, type MoreWords } from "../strings/frame";
-export { MacIcon, SearchIcon, WorkspaceIcon } from "../frame/icons";
+export { CustomizeIcon, MacIcon, ScheduledIcon, SearchIcon, WorkspaceIcon } from "../frame/icons";
+// Live More and Settings controls (item 344a).
+export * from "../controls";
 // The composer's + and its sheet (item 343): a text file or pasted text sent with a message to the workspace's chat with Manut.
 export { AttachedChip, useAttach, type AttachWords } from "../chat/Attach";
 export { attachFile, attachText, FILE_MAX_CHARS, type Attachment, type AttachRefusal } from "../chat/attachRules";

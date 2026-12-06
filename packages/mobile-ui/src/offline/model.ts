@@ -161,6 +161,33 @@ export function viewOf(opened: Pick<OfflineOpened, "savedAt" | "entries">): Offl
   };
 }
 
+/** How many times each store's copy has been erased from outside the Storage card (sign-out, a session the API ended), and
+ *  who wants to know. A read begun before an erase must not write after it, since the native `put` checks only the switch
+ *  and would make a new key for the previous account's chats; and a card showing the copy must stop showing it. */
+const erasures = new WeakMap<OfflineStore, { count: number; listeners: Set<() => void> }>();
+const erasureOf = (store: OfflineStore) => {
+  let one = erasures.get(store);
+  if (!one) erasures.set(store, (one = { count: 0, listeners: new Set() }));
+  return one;
+};
+
+/** Says the copy is being erased from outside the card, before the erase is asked of the store. */
+export function offlineErasing(store: OfflineStore): void {
+  const one = erasureOf(store);
+  one.count += 1;
+  for (const listener of [...one.listeners]) listener();
+}
+
+/** Calls `listener` each time the copy is erased from outside; returns how to stop. */
+export function onOfflineErased(store: OfflineStore, listener: () => void): () => void {
+  const one = erasureOf(store);
+  one.listeners.add(listener);
+  return () => void one.listeners.delete(listener);
+}
+
+/** The number of erasures so far: a value read before an `await` and compared after it says an erase came between. */
+export const offlineErasures = (store: OfflineStore): number => erasureOf(store).count;
+
 /** Keeps what was read, when the copy is on: a copy that is off, or a read with nothing whole in it, sends nothing to the
  *  store. Answers whether anything was kept; a refusal is not the page's to show, since reading went on as it would have. */
 export async function keepRead(store: OfflineStore | null | undefined, scope: OfflineScope | null, read: OfflineRead,
@@ -168,8 +195,11 @@ export async function keepRead(store: OfflineStore | null | undefined, scope: Of
   if (!store || !scope || !id(scope.person) || !id(scope.workspace)) return false;
   const entries = entriesOf(read);
   if (entries.length === 0) return false;
+  const before = offlineErasures(store);
   const status = await store.status();
   if (!status.ok || !status.value.on) return false;
+  // Signed out meanwhile: this read belongs to a session that is over and is kept nowhere.
+  if (offlineErasures(store) !== before) return false;
   const kept = await store.put(scope, entries, now, reason);
   return kept.ok;
 }

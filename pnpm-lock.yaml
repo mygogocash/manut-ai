@@ -661,6 +661,9 @@ importers:
 
   packages/mobile-ui:
     dependencies:
+      '@manut/approval-core':
+        specifier: workspace:*
+        version: link:../approval-core
       '@manut/faces':
         specifier: workspace:*
         version: link:../faces

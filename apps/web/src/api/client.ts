@@ -64,6 +64,7 @@ import {
   type UnlinkedOwner,
   type WebAnswer,
   type WebSession,
+  type WebShopRoute,
   type WebShop,
   type WorkerJobsPage,
 } from "./types";
@@ -111,6 +112,24 @@ function triggerBody(trigger: RoutineTrigger): RoutineTrigger {
       return { kind: "stockBelow", threshold: trigger.threshold };
   }
 }
+
+/// The shop routes `webShop` sends, as a set so a route the controls were not built for is refused before anything leaves.
+const WEB_SHOP_ROUTES: ReadonlySet<string> = new Set<WebShopRoute>([
+  "GET /v1/web/routines",
+  "POST /v1/web/routines/pause",
+  "POST /v1/web/routines/resume",
+  "POST /v1/web/routines/remove",
+  "POST /v1/web/routines/allowance",
+  "POST /v1/web/routines/allowance/revoke",
+  "GET /v1/web/memory",
+  "POST /v1/web/memory/remember",
+  "POST /v1/web/memory/confirm",
+  "POST /v1/web/memory/correct",
+  "POST /v1/web/memory/removal",
+  "POST /v1/web/memory/removal/decision",
+  "POST /v1/web/memory/forget",
+  "GET /v1/web/budget",
+]);
 
 /// The real client. Admin routes carry `Authorization: Bearer <operator key>` and send cookies, so a
 /// Cloudflare Access session for the API host travels with them. The owner's routes carry neither: the
@@ -581,6 +600,17 @@ export function createHttpApi(options: HttpApiOptions): PilotApi {
       answerOf(send({ method: "POST", path: "/v1/web/chat/threads/pin", body: { shop: input.shop, id: input.id, pinned: input.pinned }, web: true })),
     webSignOut: async () => {
       await request<unknown>({ method: "POST", path: "/v1/web/sign-out", body: {}, web: true });
+    },
+    // A route outside `WEB_SHOP_ROUTES` is never sent, even if a caller got past the type. The shop goes in the query of a read and
+    // in the body of a change, where the API takes it; a field of the caller's own named `shop` cannot replace it.
+    webShop: (call) => {
+      if (!WEB_SHOP_ROUTES.has(call.route)) throw new ApiError(0, "route_not_allowed");
+      const [method, path] = call.route.split(" ") as ["GET" | "POST", string];
+      return answerOf(
+        method === "GET"
+          ? send({ method, path, query: { shop: call.shop }, web: true })
+          : send({ method, path, body: { ...call.fields, shop: call.shop }, web: true }),
+      );
     },
 
     getOwnerLine: () => request<OwnerLineStatus>({ method: "GET", path: "/v1/admin/pilot/owner-line", admin: true }),

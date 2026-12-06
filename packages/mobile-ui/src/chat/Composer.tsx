@@ -24,7 +24,9 @@ export function Composer({ label, sendLabel, locked, send, mic, max = MESSAGE_MA
   sendLabel: string;
   /** Something else is on its way to the Mac (a send, a passkey): the box keeps its words and waits. */
   locked: boolean;
-  send: (text: string) => void;
+  /** A page whose send can fail answers false, or a promise of false, and the box keeps the words so nothing the person
+   *  wrote is lost; anything else clears it, as it always has. A send that is uncertain is never sent again by itself. */
+  send: (text: string) => void | boolean | Promise<boolean>;
   /** Dictation (item 346b): given where the person may send; `asking` is true while a request waits in this chat. */
   mic?: { asking: boolean; /** Voice mode runs on this chat: it holds the one microphone, so this one is not shown. */ off?: boolean };
   /** The most the box takes, where the one it sends to takes fewer than a coding chat does. */
@@ -42,8 +44,16 @@ export function Composer({ label, sendLabel, locked, send, mic, max = MESSAGE_MA
     if (!ready) return;
     // Sending ends the listening at once; what was heard is already in the box and goes with the message.
     voice.cancel();
-    send(text);
-    setText("");
+    const sent = text;
+    const result = send(sent);
+    if (result instanceof Promise) {
+      // Cleared only if it went, and only if the person has not already changed the words meanwhile.
+      void result.then((went) => {
+        if (went !== false) setText((now) => (now === sent ? "" : now));
+      }, () => undefined);
+      return;
+    }
+    if (result !== false) setText("");
   };
   const onKey = (e: KeyboardEvent<HTMLTextAreaElement>) => {
     if (e.key === "Enter" && (e.metaKey || e.ctrlKey)) submit();
