@@ -1634,6 +1634,11 @@ export class HttpHost {
       }
     }
   }
+  /** Whether only a kept read is shown now. A method, so a check after an await sees the state as it is then, not as it was narrowed
+   *  before the await. */
+  private onlyKeptShown(): boolean {
+    return this.cache.kind === "showing";
+  }
   /** The face revision `shop`'s team holds for `member` now, or undefined for none. */
   private heldRev(shop: string, member: string): number | undefined {
     return partOf(this.snapshot, shop)?.work?.team.faceRevs[member];
@@ -1705,7 +1710,9 @@ export class HttpHost {
     const face = answer.kind === "ok" ? decodeFace(answer.json) : null;
     if (!face) return none;
     // The face was changed or taken away while this read was out: the picture is the old one, so it is neither kept nor returned, and
-    // the page asks again for the revision it shows now.
+    // the page asks again for the revision it shows now. A shop read that failed meanwhile leaves only a kept read shown, with the same
+    // revision, so that state is checked again here: a picture is neither returned nor kept for it, as at the top.
+    if (this.onlyKeptShown()) return none;
     if (this.heldRev(shop, String(bot)) !== rev) return none;
     this.faces.set(key, face);
     return face;

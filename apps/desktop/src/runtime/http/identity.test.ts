@@ -431,6 +431,33 @@ describe("a late answer, a kept read and a shop that left", () => {
     expect(api.to("GET", FACE)).toHaveLength(0);
   });
 
+  it("returns no picture, and keeps none, when the link drops while the face read is out", async () => {
+    const { api, shops, look, host, req, gate, held } = await opened();
+    look.seed(SHOP_A.id, "pim", JPEG);
+    await vi.advanceTimersByTimeAsync(60_000);
+    const rev = (await botOf(req, "pim"))?.avatar_rev;
+    expect(rev).toBeGreaterThan(0);
+    gate.on = true;
+    gate.paths = [FACE];
+    const read = req("bots.avatar", { bot: "pim" });
+    for (let i = 0; i < 10; i += 1) await Promise.resolve();
+    expect(held).toHaveLength(1);
+    // The next minute's read fails, so only a kept read is shown, and it still holds the same face revision.
+    api.on("GET", "/v1/shops", "offline");
+    await vi.advanceTimersByTimeAsync(61_000);
+    expect(host.cache.kind).toBe("showing");
+    expect((await botOf(req, "pim"))?.avatar_rev).toBe(rev);
+    held[0]!();
+    expect(await read).toEqual({ rev: null, data: null });
+    // Nothing was kept: once the link is back, the picture is read again.
+    gate.on = false;
+    api.on("GET", "/v1/shops", { status: 200, json: { shops: shops.list } });
+    await vi.advanceTimersByTimeAsync(61_000);
+    expect(host.cache.kind).not.toBe("showing");
+    expect((await req("bots.avatar", { bot: "pim" })).data).not.toBeNull();
+    expect(api.to("GET", FACE)).toHaveLength(2);
+  });
+
   it("leaves a shop the face read says the person left, as every other read does", async () => {
     const { api, look, req } = await opened();
     look.seed(SHOP_A.id, "pim", JPEG);
