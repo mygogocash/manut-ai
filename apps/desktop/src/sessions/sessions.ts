@@ -90,6 +90,8 @@ import { appReader } from "../chat/box/contextReader";
 import { chatScope } from "../chat/box/scope";
 import type { ThreadRef } from "../chat/box/threadContext";
 import { windowWatched, type SessionNote } from "../lib/notify";
+import { secondaryWatchingTerminal } from "../windows/holder";
+import { sessionAway } from "../windows/termPlacement";
 import { createCloseGrace, graceMs, restoreSplitIn, type SplitWas } from "./closeGrace";
 import { watchOpenFolder } from "./revealOpen";
 import { getSplit, groupOf, leaveIn, setSplit } from "./splitState";
@@ -333,7 +335,8 @@ export function createSessions(host: SessionHost, store: () => Store = getStore,
   /** The person sees session `id` right now: the window has focus and shows it. */
   const watching = (id: string) => {
     const ui = store().getState().ui;
-    return windowWatched() && ui.view === "session" && ui.session === id;
+    // a terminal in the second window is looked at while the person is in that window (item 266, as a lane there is, store.ts)
+    return (windowWatched() && !sessionAway(id) && ui.view === "session" && ui.session === id) || secondaryWatchingTerminal(id);
   };
   /** A helper lane's name in Needs you and its notifications (item 102h): "Helper 1 of Add the PromptPay QR (Codex)", so an ask of
    *  it is never read as its lead's or another lane's. Null for any other session. */

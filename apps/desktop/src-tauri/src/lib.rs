@@ -3037,6 +3037,7 @@ fn commands(invoke: tauri::ipc::Invoke) -> bool {
         windows::windows_forget,
         windows::windows_focus,
         windows::windows_hint,
+        windows::windows_hear,
         windows::windows_open_secondary,
         windows::windows_close_secondary,
         windows::windows_display,
@@ -3558,9 +3559,9 @@ mod tests {
 
     /// Item 163n's frame IPC probe: the second window, asked as a page asks, against Tauri's own ACL as the built app resolves it (the
     /// app's capabilities, in the mock runtime) and behind the app's own caller guard (`app_invoke`), with a registration of the shell's.
-    /// Its own page reaches the bridge, exactly the twelve commands below, and may listen for the shell's hints, and nothing else of the
+    /// Its own page reaches the bridge, exactly the thirteen commands below (item 266 added `windows_hear`, the channel its hints come on), and listens for no event, and nothing else of the
     /// app or of any plugin. A page framed in it (the Design pane's preview, a page a link took that frame to) or a page of another
-    /// site in it reaches no command and no plugin, the bridge and `listen` included, and nothing runs. Once the registry has let the window
+    /// site in it reaches no command and no plugin, the bridge included, and nothing runs. Once the registry has let the window
     /// go, its own page reaches no bridge command either.
     #[test]
     fn frame_ipc_probe_the_second_windows_frames_reach_nothing_and_its_own_page_only_the_bridge() {
@@ -3589,7 +3590,7 @@ mod tests {
         let refused = |result: Result<tauri::ipc::InvokeResponseBody, serde_json::Value>| result.err().is_some_and(|e| e.to_string().contains("not allowed"));
         // What the window's own page may call, written out here and not read from `BRIDGE_COMMANDS`, so a command added there is a
         // deliberate change of this list too.
-        let mut reaches = vec!["windows_bootstrap", "windows_snapshot", "windows_enqueue", "windows_receipt", "windows_focus", "windows_hint",
+        let mut reaches = vec!["windows_bootstrap", "windows_snapshot", "windows_enqueue", "windows_receipt", "windows_focus", "windows_hint", "windows_hear",
             "windows_publish", "windows_drain", "windows_complete", "windows_forget", "windows_menu_take", "windows_close_self"];
         reaches.sort();
         let mut bridge = super::windows::BRIDGE_COMMANDS.to_vec();
@@ -3614,7 +3615,7 @@ mod tests {
         ];
         let names = command_names();
         assert!(names.len() >= 90, "{}", names.len());
-        // Its own page: the bridge runs, `listen` is let through, and every other command and plugin is refused, whatever the body claims.
+        // Its own page: the bridge runs, and every other command and plugin, `listen` included since item 266, is refused, whatever the body claims.
         let own = "tauri://localhost";
         for name in &names {
             let result = call(name, own, json!({"label": "main", "owner": true}));
@@ -3624,7 +3625,7 @@ mod tests {
                 assert_eq!(result.unwrap_err(), json!("not allowed"), "own page: {name}");
             }
         }
-        assert!(!refused(call(listen.0, own, listen.1.clone())), "its own page listens for the shell's hints");
+        assert!(refused(call(listen.0, own, listen.1.clone())), "its own page is given no listen: its hints come on a channel");
         for (cmd, body) in &plugins {
             assert!(refused(call(cmd, own, body.clone())), "own page: {cmd}");
         }
@@ -3765,9 +3766,9 @@ mod tests {
             "core:default", "notification:default", "dialog:allow-open", "process:allow-restart", "updater:default",
             "core:window:allow-set-badge-count", "core:window:allow-unminimize", "core:window:allow-show", "core:window:allow-set-focus",
         ]));
-        // The page of the second window listens for the shell's hint (`windows-changed`): that one command and no more. It does not stop
-        // listening by command (item 163p): its page drops its own handler and ignores the refusal (`quietListen.ts`).
-        assert_eq!(read("secondary.json")["permissions"], json!(["core:event:allow-listen"]));
+        // The page of the second window is granted nothing of Tauri's plugins (item 266): the shell's hints reach it on a channel the page gave
+        // `windows_hear`, which is a command of the app's own, so it needs no grant to listen for events (item 163p's one grant is gone).
+        assert_eq!(read("secondary.json")["permissions"], json!([]));
         // Nothing in tauri.conf.json adds a capability of its own either.
         let config: serde_json::Value = serde_json::from_str(&std::fs::read_to_string(root.join("tauri.conf.json")).unwrap()).unwrap();
         assert!(config["app"]["security"].get("capabilities").is_none());
@@ -3775,11 +3776,11 @@ mod tests {
     }
 
     /// What Tauri's own ACL makes of those files (the same resolution the built app uses, in the mock runtime), asked as a page asks
-    /// it: the secondary may listen, may not stop listening (item 163p: that command removes an id from every window's listeners), and
-    /// emits nothing, to anyone, and reaches no other plugin command; main is as it was. An event does not say who sent it, so no page
+    /// it: the secondary may not listen (item 266: its hints come on a channel it gives `windows_hear`), may not stop listening (item 163p:
+    /// that command removes an id from every window's listeners), and emits nothing, to anyone, and reaches no other plugin command; main is as it was. An event does not say who sent it, so no page
     /// of the second window may put one on the wire, whatever listens for its name.
     #[test]
-    fn the_acl_lets_the_secondary_listen_and_nothing_else_of_the_event_module() {
+    fn the_acl_lets_the_secondary_nothing_of_the_event_module() {
         use serde_json::json;
         use tauri::ipc::{CallbackFn, InvokeBody};
         use tauri::webview::InvokeRequest;
@@ -3796,8 +3797,8 @@ mod tests {
         let listen = json!({"event": "windows-changed", "target": {"kind": "Any"}, "handler": 7});
         let emit = json!({"event": "threads-mcp-call", "payload": {"id": "forged"}});
         let emit_to = json!({"target": {"kind": "AnyLabel", "label": "main"}, "event": "threads-mcp-call", "payload": {"id": "forged"}});
-        assert!(!refused(call(&secondary, "plugin:event|listen", listen.clone())), "the secondary may listen");
         for (command, body) in [
+            ("plugin:event|listen", listen.clone()),
             // another window's listeners are not the secondary's to remove, whatever id it names (a closed window's are dropped by Tauri)
             ("plugin:event|unlisten", json!({"event": "windows-changed", "eventId": 1})), ("plugin:event|unlisten", json!({"event": "threads-mcp-call", "eventId": 7})),
             ("plugin:event|emit", emit.clone()), ("plugin:event|emit_to", emit_to.clone()),
@@ -3881,15 +3882,14 @@ mod tests {
         // does not hold, may fail after that, but not as "not allowed".
         let granted = |view, cmd: &str| call(view, cmd).map(|_| true).unwrap_or_else(|e| !e.to_string().contains("not allowed"));
         // what main's file grants reaches main; the second window has a file of its own since item 163o and is given only what its page uses,
-        // which is to listen for the shell's hint (`the_acl_lets_the_secondary_listen_and_nothing_else_of_the_event_module` asks what it is
-        // refused, which since item 163p includes stopping to listen)
+        // which since item 266 is nothing: its hints come on a channel (`the_acl_lets_the_secondary_nothing_of_the_event_module` asks what it
+        // is refused, which includes listening and, since item 163p, stopping to listen)
         assert!(call(&main, "plugin:app|version").is_ok());
         for cmd in ["plugin:window|show", "plugin:window|set_focus", "plugin:window|unminimize", "plugin:window|set_badge_count",
             "plugin:event|listen", "plugin:event|emit", "plugin:notification|notify", "plugin:dialog|open", "plugin:updater|check"] {
             assert!(granted(&main, cmd), "main: {cmd}");
         }
-        assert!(granted(&secondary, "plugin:event|listen"), "secondary: plugin:event|listen");
-        for cmd in ["plugin:app|version", "plugin:window|show", "plugin:window|set_focus", "plugin:window|unminimize", "plugin:window|set_badge_count",
+        for cmd in ["plugin:event|listen", "plugin:app|version", "plugin:window|show", "plugin:window|set_focus", "plugin:window|unminimize", "plugin:window|set_badge_count",
             "plugin:event|unlisten", "plugin:event|emit", "plugin:event|emit_to", "plugin:notification|notify", "plugin:dialog|open", "plugin:updater|check"] {
             assert!(refused(&secondary, cmd), "secondary: {cmd}");
         }
