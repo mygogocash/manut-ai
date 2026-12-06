@@ -865,6 +865,22 @@ describe("cr-state.sh: a merge that settled a conflict in code needs a review", 
     assert.equal(read("docs", docs, [docs.c1]).out, "clean");
   });
 
+  it("reads the main clone when run from a copy outside any checkout, as the lead runs it from /tmp/lead-cc/bin", () => {
+    const outside = mkdtempSync(join(tmpdir(), "cr-state-copy-"));
+    writeFileSync(join(outside, "cr-state.sh"), readFileSync(crState));
+    const run = (name, { c1, m }) => {
+      const bin = standInGh(join(home, name));
+      setReview(bin, 7, { commits: [{ oid: c1 }, { oid: m, merge: true }], reviews: [{ oid: c1, body: "## Actionable comments" }] });
+      return spawnSync("bash", [join(outside, "cr-state.sh"), "7"], { cwd: outside, env: { ...process.env, PATH: `${bin}:${process.env.PATH}`, CR_ASKED_DIR: bin, CR_GIT_DIR: "", MERGE_MAIN_CLONE: repo }, encoding: "utf8" }).stdout.trim();
+    };
+    try {
+      assert.equal(run("copy-code", code), "none");
+      assert.equal(run("copy-clean", clean), "clean");
+    } finally {
+      rmSync(outside, { recursive: true, force: true });
+    }
+  });
+
   it("counts a merge it cannot read as settled, and keeps no verdict for it", () => {
     const r = read("unknown", { c1: clean.c1, m: "f".repeat(40) }, [clean.c1]);
     assert.equal(r.out, "none", r.err);

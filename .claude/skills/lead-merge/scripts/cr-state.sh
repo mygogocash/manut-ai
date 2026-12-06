@@ -44,7 +44,10 @@ bot=${CODERABBIT_LOGIN:-coderabbitai}
 # Git's --remerge-diff shows only what a merge changed beyond its automatic result. Docs, the lockfile and the dictionary
 # snapshots are left out, since cr-prepush and the backlog check cover them. A merge that cannot be read here counts as
 # settled, so an unknown merge is reviewed rather than passed. A merge never changes, so each verdict is kept.
+# The checkout comes from CR_GIT_DIR, else the one holding this script or the working folder, else the main clone, since
+# the lead runs a copy from /tmp/lead-cc/bin, outside any checkout (pipeline-q.sh names the clone the same way).
 git_dir=${CR_GIT_DIR:-$(cd "$(dirname "$0")" 2>/dev/null && git rev-parse --show-toplevel 2>/dev/null || git rev-parse --show-toplevel 2>/dev/null || true)}
+[ -n "$git_dir" ] || { git_dir=${MERGE_MAIN_CLONE:-$HOME/Developer/manut-ai}; [ -d "$git_dir" ] || git_dir=""; }
 verdicts="${CR_ASKED_DIR:-/tmp/lead-cc}"
 settled=""
 if [ "${CR_MERGE_CHECK:-1}" = 1 ]; then
@@ -60,7 +63,7 @@ if [ "${CR_MERGE_CHECK:-1}" = 1 ]; then
         if git -C "$git_dir" cat-file -e "$oid^{commit}" 2>/dev/null &&
            out=$(git -C "$git_dir" show --remerge-diff --format= "$oid" -- . ':(exclude)*.md' ':(exclude)pnpm-lock.yaml' ':(exclude)*/i18n/snapshot/*' 2>/dev/null); then
           [ -n "$out" ] || verdict=clean
-          echo "$verdict" > "$kept" 2>/dev/null || true
+          { echo "$verdict" > "$kept"; } 2>/dev/null || true
         fi
       fi
     fi
