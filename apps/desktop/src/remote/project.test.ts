@@ -227,3 +227,30 @@ describe("what a phone is shown", () => {
     expect(chatEvents(null, after).filter((e) => e.k === "message")).toHaveLength(3);
   });
 });
+
+describe("the read acknowledgement and a file's name (item 343b)", () => {
+  const user = (extra: Record<string, unknown>) => ({ kind: "message" as const, id: "u", role: "user" as const, text: "Run the tests", ts: 5, ...extra });
+
+  it("carries Seen and Queued on the person's messages alone, never both, and an event when the agent takes one", () => {
+    const projector = new Projector();
+    const queued = projector.view({ ...chat(), items: [user({ queued: true })] });
+    expect(queued.messages[0]).toMatchObject({ queued: true });
+    expect(queued.messages[0]!.seenAt).toBeUndefined();
+    const taken = projector.view({ ...chat(), items: [user({ seenAt: 6_000 })] });
+    expect(taken.messages[0]).toMatchObject({ seenAt: 6_000 });
+    expect(taken.messages[0]!.queued).toBeUndefined();
+    // A phone that kept the chat hears of the read through its catch-up, as a changed message.
+    expect(chatEvents(queued, taken)).toEqual([{ k: "message", message: taken.messages[0] }]);
+    const both = projector.view({ ...chat(), items: [user({ queued: true, seenAt: 6_000 })] });
+    expect(both.messages[0]!.seenAt).toBeUndefined();
+    const answer = projector.view({ ...chat(), items: [{ ...user({ seenAt: 6_000, queued: true }), role: "assistant" as const }] });
+    expect(answer.messages[0]!.seenAt).toBeUndefined();
+    expect(answer.messages[0]!.queued).toBeUndefined();
+  });
+
+  it("keeps a message that is only a file, and masks the file's name", () => {
+    const view = new Projector().view({ ...chat(), items: [user({ text: "", files: [{ name: `${TOKEN}.txt` }] })] });
+    expect(view.messages).toHaveLength(1);
+    expect(view.messages[0]!.files![0]!.name).not.toContain(TOKEN);
+  });
+});

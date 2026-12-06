@@ -934,7 +934,7 @@ export type BridgeEvent =
   /** manut set up its Slack briefing for this bot (the `manut-brief` automation); `owner_name`: whom it briefs. */
   | (EventBase & { event: "brief.ready"; owner_name: string | null })
   // a SESSIONS chat: a message sent while a turn ran waits until the agent takes it (or Stop drops it)
-  | (EventBase & { event: "message.queued" | "message.taken" | "message.dropped"; id: string })
+  | (EventBase & { event: "message.queued" | "message.taken" | "message.dropped"; id: string; /** Said by the app's own steer queue as it hands a held message over, not by the agent: the agent has not read it yet. */ handover?: true })
   /** A SESSIONS file edit's change, per file (replaces what an earlier `tool.diff` of the same step said). */
   | (EventBase & { event: "tool.diff"; tool_id: string; files: DiffFile[] })
   /** A SESSIONS agent's own todo list or plan as it stands now (the whole list each time). */
