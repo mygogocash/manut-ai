@@ -115,7 +115,7 @@ it("hands a phone's text file to the agent as the composer's attach does, holds 
   const id = opened.id, chat = `agent:${id}`;
   s.chatInput.mockClear();
   const file = { name: "notes.txt", text: "ราคา 120 บาท" };
-  expect(await s.sessions.routeFile(id, "Read this", file)).toBe(true);
+  expect(await s.sessions.routeFile(id, "Read this", file)).toBeNull();
   // Saved under the session's own folder, whole, and named in the words the agent is sent.
   const [session, name, bytes] = s.saveFile.mock.calls[0]!;
   expect([session, name, new TextDecoder().decode(bytes)]).toEqual([id, "notes.txt", file.text]);
@@ -134,7 +134,41 @@ it("hands a phone's text file to the agent as the composer's attach does, holds 
   // While an ask waits, the file waits with its words, held as `route` holds a message, and nothing reaches the agent.
   s.sinks.get(id)!({ event: "approval.request", request_id: "push", title: "Push", command: "git push", choices: ["once", "deny"] });
   s.chatInput.mockClear();
-  expect(await s.sessions.routeFile(id, "And this", { name: "more.txt", text: "more" })).toBe(true);
+  expect(await s.sessions.routeFile(id, "And this", { name: "more.txt", text: "more" })).toBeNull();
   expect(s.chatInput).not.toHaveBeenCalled();
   expect(fromStore(s.store).get(chat)!.items.some((i) => i.kind === "message" && i.text === "And this")).toBe(false);
+});
+
+it("asks the phone's grant again after the file is saved, and hands over nothing if it went meanwhile (item 343b, CodeRabbit PR 537)", async () => {
+  const s = await setup();
+  const opened = await s.open();
+  if (!opened.ok) throw new Error("not queued");
+  await vi.waitFor(() => expect(s.chatStart).toHaveBeenCalledTimes(1));
+  const id = opened.id, chat = `agent:${id}`;
+  s.sinks.get(id)!({ event: "turn.start" });
+  s.sinks.get(id)!({ event: "turn.end", reason: "done" } as unknown as ChatEvent);
+  s.chatInput.mockClear();
+  let granted = true;
+  s.saveFile.mockImplementationOnce(async (_session, name) => { granted = false; return `/files/${name}`; });
+  const file = { name: "notes.txt", text: "words" };
+  expect(await s.sessions.routeFile(id, "Read this", file, () => (granted ? null : "level"))).toBe("level");
+  expect(s.chatInput).not.toHaveBeenCalled();
+  expect(fromStore(s.store).get(chat)!.items.some((i) => i.kind === "message" && i.text.includes("Read this"))).toBe(false);
+  // The grant held to the end: the same file goes, so an unchanged idle lane still takes it.
+  expect(await s.sessions.routeFile(id, "Read this", file, () => null)).toBeNull();
+  expect(s.chatInput).toHaveBeenCalledTimes(1);
+});
+
+it("holds a file instead of steering it in when a turn began while it was being saved (item 343b, CodeRabbit PR 537)", async () => {
+  const s = await setup();
+  const opened = await s.open();
+  if (!opened.ok) throw new Error("not queued");
+  await vi.waitFor(() => expect(s.chatStart).toHaveBeenCalledTimes(1));
+  const id = opened.id;
+  s.sinks.get(id)!({ event: "turn.start" });
+  s.sinks.get(id)!({ event: "turn.end", reason: "done" } as unknown as ChatEvent);
+  s.chatInput.mockClear();
+  s.saveFile.mockImplementationOnce(async (_session, name) => { s.sinks.get(id)!({ event: "turn.start" }); return `/files/${name}`; });
+  expect(await s.sessions.routeFile(id, "Read this", { name: "notes.txt", text: "words" })).toBeNull();
+  expect(s.chatInput).not.toHaveBeenCalled();
 });

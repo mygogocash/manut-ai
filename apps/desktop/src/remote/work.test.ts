@@ -365,3 +365,17 @@ it("hands the agent the file as the shell's gate gives it back, and refuses what
   expect(s.issue).not.toHaveBeenCalled();
   expect(s.work.sendFile).toHaveBeenCalledTimes(1);
 });
+
+it("refuses a file whose channel closed while the shell checked it, and gives no new session to a phone that has gone", async () => {
+  // The channel's Work session is ended by `endSession` when it closes. Without taking it before the wait, the request would
+  // be given a fresh one afterwards and be delivered, its reply lost on the closed stream (CodeRabbit, PR 537).
+  const file = vi.fn(async (name: string, text: string): Promise<{ name: string; text: string } | { refused: string }> => ({ name, text }));
+  const core = { admit: vi.fn(async () => ({ passkey: "session" as const, epoch: 1 })), grace: vi.fn(async () => true), renew: vi.fn(async () => true), end: vi.fn(), reset: vi.fn(), file };
+  const s = await setup({ core });
+  file.mockImplementationOnce(async (name, text) => { s.server.endSession(A, "one"); return { name, text }; });
+  expect(await s.send(withFile(note))).toMatchObject({ t: "refused", reason: "unknown_device" });
+  expect(s.work.sendFile).not.toHaveBeenCalled();
+  // A request on a channel that stays still goes through.
+  expect((await s.act(withFile(note))).t).toBe("done");
+  expect(s.work.sendFile).toHaveBeenCalledTimes(1);
+});

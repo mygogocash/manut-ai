@@ -589,8 +589,19 @@ export class Server {
       // file it refuses is refused, and what it hands back is what the agent is given. Without the shell (the web build and the
       // tests that hand in none) the page's check stands, and `sendFile` masks.
       if (this.#deps.core?.file) {
+        // The Work session is taken before the shell's wait and looked for after it, as `editor_open` does: a channel that closed
+        // meanwhile has had it ended (`endSession`), and the request is refused rather than given a new session below, which
+        // would let `may` accept a send for a phone that has gone (CodeRabbit, PR 537).
+        const preKey = JSON.stringify([device, sessionId]);
+        const held = this.#workSessions.get(preKey);
+        const preSession = held ?? { device, last: null, listing: null };
+        if (!held) this.#workSessions.set(preKey, preSession);
         const checked = await this.#deps.core.file(read.file.name, read.file.text);
-        if ("refused" in checked) return refuse(checked.refused);
+        if (this.#workSessions.get(preKey) !== preSession) return refuse("unknown_device");
+        if ("refused" in checked) {
+          if (!held) this.#workSessions.delete(preKey);
+          return refuse(checked.refused);
+        }
         handed = checked;
       } else handed = read.file;
       // Built field by field, in the order the client signs them: the passkey binds these words and this exact file.

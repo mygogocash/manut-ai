@@ -1622,12 +1622,15 @@ export function createSessions(host: SessionHost, store: () => Store = getStore,
    * Words and one text file from a paired phone into session `id`'s chat (item 343b, serve.ts `send_file`), already checked and
    * masked. The file is saved under the session's own folder and named in the text, as the composer's own attach does
    * (`sendFiles`, `sentFiles.prepare`), and the message is held as `route` holds one: while a turn runs, while messages wait ahead
-   * of it, or while an ask or a question of this chat waits on the person, and never steered in, so it answers nothing. False
-   * when nothing was sent: no agent of the app's running there, the lane waits for another, or the copy could not be saved.
+   * of it, or while an ask or a question of this chat waits on the person, and never steered in, so it answers nothing. Null when
+   * it was sent or held; otherwise the reason it was not: `not_taken` (no agent of the app's running there, the lane waits for
+   * another, or the copy could not be saved), or whatever `may` refused with. `may` is asked again after the copy is saved, since
+   * saving awaits the disk and the phone's Work grant can be taken away meanwhile; the copy then stays in the session's own folder,
+   * unnamed to the agent, as a copy of a message the person pressed Send on and then withdrew would (CodeRabbit, PR 537).
    */
-  const routeFile = async (id: string, text: string, file: { readonly name: string; readonly text: string }): Promise<boolean> => {
+  const routeFile = async (id: string, text: string, file: { readonly name: string; readonly text: string }, may: () => string | null = () => null): Promise<string | null> => {
     const key = keys.get(id);
-    if (machineUpdateHeld() || !key || procs.get(id)?.kind !== "agent" || waitsFor(id)) return false;
+    if (machineUpdateHeld() || !key || procs.get(id)?.kind !== "agent" || waitsFor(id)) return "not_taken";
     const bytes = new TextEncoder().encode(file.text);
     let b64 = "";
     for (let i = 0; i < bytes.length; i += 0x8000) b64 += String.fromCharCode(...bytes.subarray(i, i + 0x8000));
@@ -1636,8 +1639,14 @@ export function createSessions(host: SessionHost, store: () => Store = getStore,
     try {
       p = await prepare(id, text, [out]);
     } catch {
-      return false;
+      return "not_taken";
     }
+    // Everything above this line was checked before the copy was saved. The lane can have gained a turn, a linked chat's turn or a
+    // new owner, and the grant can have gone, while the disk was written, so each is looked at again, with nothing awaited between
+    // here and the hand-over below.
+    const denied = may();
+    if (denied) return denied;
+    if (machineUpdateHeld() || keys.get(id) !== key || procs.get(id)?.kind !== "agent" || waitsFor(id)) return "not_taken";
     const t = text.trim();
     const lid = `local-s${++localSeq}`;
     if (mustHoldHere(id, key) || asksIn(store().getState(), key).length > 0) {
@@ -1649,17 +1658,17 @@ export function createSessions(host: SessionHost, store: () => Store = getStore,
         () => store().dispatch({ type: "local.user", bot: key, id: lid, text: t, now: Date.now(), files: p.shown, held: true, posted: true }),
         () => sentFiles.keep(id, t, p.saved),
       );
-      return true;
+      return null;
     }
     const now = Date.now();
     store().dispatch({ type: "local.user", bot: key, id: lid, text: t, now, files: p.shown, posted: true });
     sentFiles.keep(id, t, p.saved, now);
     try {
       await input(id, { ...p.input, id: lid });
-      return true;
+      return null;
     } catch (e) {
       store().dispatch({ type: "send.failed", bot: key, id: lid, error: errText(e) });
-      return false;
+      return "not_taken";
     }
   };
 
@@ -3531,7 +3540,7 @@ export function createSessions(host: SessionHost, store: () => Store = getStore,
     route: (id: string, text: string): Promise<boolean> => route(id, text),
     /** Words and one text file from a paired phone, held as `route` holds a message, the file saved and named as the composer's
      *  attach does (item 343b). */
-    routeFile: (id: string, text: string, file: { readonly name: string; readonly text: string }): Promise<boolean> => routeFile(id, text, file),
+    routeFile: (id: string, text: string, file: { readonly name: string; readonly text: string }, may?: () => string | null): Promise<string | null> => routeFile(id, text, file, may),
     /** Starts an ordinary lane at the person's Start lane on a card that showed its title, agent and brief whole (item 102k's, item
      *  103d's): in its agent's Ask mode, beside the person's drafts, not opened in front of them, the brief its first message. */
     openLane: (p: OpenLane, machineMay?: () => string | null): Promise<{ ok: true; id: string } | { ok: false; why: string }> => startOpenedLane(p, machineMay),

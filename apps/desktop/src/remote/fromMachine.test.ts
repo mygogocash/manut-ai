@@ -12,7 +12,7 @@ function setup() {
   const chats = { "agent:s1": { items: [{ kind: "assistant", id: "m1", text: "MEDIA:/private/output.png", ts: 1 }], turn: { id: "turn" } } };
   const openLane = vi.fn(async () => ({ ok: true as const, id: "s2" }));
   const route = vi.fn(async () => true);
-  const routeFile = vi.fn(async (_id: string, _text: string, _file: { name: string; text: string }) => true);
+  const routeFile = vi.fn(async (_id: string, _text: string, _file: { name: string; text: string }, _may?: () => string | null): Promise<string | null> => null);
   const readMedia = vi.fn(async () => ({ path: "/private/output.png", name: "output.png", mime: "image/png", size: 8, data_base64: "iVBORw0KGgo=" }));
   const diskWatch = vi.fn(async () => ({ level: "ok", free_bytes: 123, volume: "/private/volume" }));
   const signedIn = vi.fn(async () => true);
@@ -278,6 +278,6 @@ it("hands a phone's text file to the chat's lane masked, after the level is chec
   expect([id, text, handed.name]).toEqual(["s1", "Read this", "notes.txt"]);
   expect(handed.text).not.toContain(key);
   expect(handed.text).toContain("••••");
-  s.routeFile.mockResolvedValueOnce(false);
+  s.routeFile.mockResolvedValueOnce("not_taken");
   expect(await s.work.sendFile!("agent:s1", "Read this", file, () => null)).toBe("not_taken");
 });

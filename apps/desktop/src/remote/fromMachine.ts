@@ -175,7 +175,7 @@ export function fromMachine(d: MachineDeps, image = raster): MachineWork {
       // Masked here as well as by the shell's gate, so the agent never sees a key the person pasted even where no shell checked
       // it (masking text already masked changes nothing). The words go nowhere but the session's own folder and the agent.
       const masked = { name: maskSecrets(file.name), text: maskSecrets(file.text) };
-      return await d.sessions.routeFile(session.id, message, masked) ? null : "not_taken";
+      return await d.sessions.routeFile(session.id, message, masked, may);
     },
     picture: async (p): Promise<PictureChunk | null> => {
       const item = d.store.getState().chats[p.chat]?.items.find((i) => (i.kind === "user" || i.kind === "assistant") && i.id === p.message);
