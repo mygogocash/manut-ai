@@ -22,7 +22,8 @@ export interface CompanionApi {
   companion(shop: string): Promise<WebAnswer>;
   thread(shop: string, id: string, page?: { before?: string; limit?: number }): Promise<WebAnswer>;
   send(input: { shop: string; text: string }): Promise<WebAnswer>;
-  reopen(): Promise<unknown>;
+  /// Absent where the host wants a refused session handed back to its own account check instead (the phone, item 341e).
+  reopen?(): Promise<unknown>;
 }
 
 /// How many messages one read brings, at least, when there are that many.
@@ -152,12 +153,12 @@ export async function readOlder(api: CompanionApi, shop: string, pager: Pager, w
       cursor = null;
       continue;
     }
-    if (!read.ok && read.why === "session_ended" && !reopened) {
+    if (!read.ok && read.why === "session_ended" && !reopened && api.reopen) {
       // The workspace session ended since the conversation was opened. It is opened again once, as openCompanion does, and
       // this page is read again, so pressing Show earlier messages never repeats a read that cannot succeed.
       reopened = true;
       try {
-        await api.reopen();
+        await api.reopen?.();
       } catch {
         return { ok: false, why: "offline" };
       }
@@ -181,9 +182,9 @@ export async function openCompanion(api: CompanionApi, shop: string, want = COMP
   let read = await ask(() => api.companion(shop));
   // A person still signed in whose workspace session ended gets it opened again, once, by reading their workspaces (as
   // needs.ts does), and the read is made again. Otherwise the conversation would stay shut until the tab was left and opened.
-  if (!read.ok && read.why === "session_ended") {
+  if (!read.ok && read.why === "session_ended" && api.reopen) {
     try {
-      await api.reopen();
+      await api.reopen?.();
     } catch {
       return { ok: false, why: "offline" };
     }
@@ -207,9 +208,9 @@ export async function sendToCompanion(api: CompanionApi, shop: string, text: str
   let read = await ask(() => api.send({ shop, text }));
   // As in openCompanion: an ended workspace session is opened again once and the send made again. A 401 means the message
   // was not accepted, so sending it again cannot write it twice.
-  if (!read.ok && read.why === "session_ended") {
+  if (!read.ok && read.why === "session_ended" && api.reopen) {
     try {
-      await api.reopen();
+      await api.reopen?.();
     } catch {
       return { ok: false, why: "offline" };
     }

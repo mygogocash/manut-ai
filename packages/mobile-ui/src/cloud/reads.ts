@@ -1,7 +1,7 @@
 // The workspace's reads through the shared cloud client (item 341e, docs/decisions/341e-phone-cloud-reads.md): its
 // conversations, a page of one, and Manut's update feed (item 333a), each read field by field from the answer, and kept
 // in the page's memory only. The lifelong conversation's own rules are companion.ts, lifted from `/app/`; `companionApi`
-// hands them this client, so the phone pages through it exactly as `/app/` does.
+// hands them this client, with no `reopen`: a refused session is handed back to the phone's own account check once and the person retries by hand, so the phone pages through it exactly as `/app/` does.
 //
 // What a read came to is said once, here, for every screen: a list, nothing usable (`failed`, shown as the plain error line
 // and Retry), or the session's end (`ended`: a 401, or a 403 that is not the route's own owner-only rule), which the frame
@@ -18,7 +18,7 @@ const msOf = (v: unknown): number | null => {
   return Number.isNaN(t) ? null : t;
 };
 
-/** The shared conversation rules' four calls over the cloud client. No network is no answer (a throw, which the rules say
+/** The shared conversation rules' three calls over the cloud client. No network is no answer (a throw, which the rules say
  *  as offline); an answer the client could not use is said as a status of 0, which the rules read as unavailable. */
 export function companionApi(client: CloudClient): CompanionApi {
   const of = async (result: Promise<CloudResult<CloudAnswer>>): Promise<WebAnswer> => {
@@ -31,7 +31,6 @@ export function companionApi(client: CloudClient): CompanionApi {
     companion: (shop) => of(client.companion(shop)),
     thread: (shop, id, page) => of(client.thread(shop, id, page)),
     send: (input) => of(client.companionSend(input.shop, input.text)),
-    reopen: () => client.workspaces(),
   };
 }
 

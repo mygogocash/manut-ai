@@ -358,7 +358,16 @@ function FrameBody({ s, words, backend, practice, practiceNote, clock = Date.now
   const cloudThread = page?.kind === "cloud" ? cloudChats.find((t) => t.id === page.thread) : undefined;
   // The drawer lists the workspace's chats after the Macs', each saying where it lives; with cloud chats beside them, a
   // Mac's chat says which Mac it is on even when there is only one.
-  const cloudList = cloudOn && cloudChats.length > 0 ? { where: cloudReadsEn.inCloud, chats: cloudChats } : null;
+  // A failed read of the chats says so in the drawer and offers to read again, and is not shown as no chats.
+  const threadsFailed = reads.threads.state === "failed" ? reads.threads : null;
+  const cloudList =
+    cloudOn && (cloudChats.length > 0 || threadsFailed)
+      ? {
+          where: cloudReadsEn.inCloud,
+          chats: cloudChats,
+          ...(threadsFailed ? { failed: { text: threadsFailed.offline ? cloudReadsEn.offline : cloudReadsEn.failed, retryLabel: cloudReadsEn.retry, retry: () => void reads.retry() } } : {}),
+        }
+      : null;
   const markWhere = multi || cloudList !== null;
   // The Manut tab on a signed-in phone is a chat too: the lifelong conversation, under the floating title (item 341e).
   const cloudManut = cloudOn && page?.kind === "manut";

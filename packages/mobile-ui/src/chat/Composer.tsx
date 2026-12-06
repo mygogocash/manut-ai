@@ -18,7 +18,9 @@ export function Composer({ label, sendLabel, locked, send }: {
   sendLabel: string;
   /** Something else is on its way to the Mac (a send, a passkey): the box keeps its words and waits. */
   locked: boolean;
-  send: (text: string) => void;
+  /** A page whose send can fail answers false, or a promise of false, and the box keeps the words so nothing the person
+   *  wrote is lost; anything else clears it, as it always has. A send that is uncertain is never sent again by itself. */
+  send: (text: string) => void | boolean | Promise<boolean>;
 }) {
   const [text, setText] = useState("");
   const id = useId();
@@ -26,8 +28,16 @@ export function Composer({ label, sendLabel, locked, send }: {
   const submit = (e?: FormEvent) => {
     e?.preventDefault();
     if (!ready) return;
-    send(text);
-    setText("");
+    const sent = text;
+    const result = send(sent);
+    if (result instanceof Promise) {
+      // Cleared only if it went, and only if the person has not already changed the words meanwhile.
+      void result.then((went) => {
+        if (went !== false) setText((now) => (now === sent ? "" : now));
+      }, () => undefined);
+      return;
+    }
+    if (result !== false) setText("");
   };
   const onKey = (e: KeyboardEvent<HTMLTextAreaElement>) => {
     if (e.key === "Enter" && (e.metaKey || e.ctrlKey)) submit();

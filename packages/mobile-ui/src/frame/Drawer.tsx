@@ -166,6 +166,8 @@ export interface CloudChats {
   /** "In the cloud", the line under each, as a Mac's chat says which Mac it is on. */
   where: string;
   chats: readonly { readonly id: string; readonly title: string }[];
+  /** The chats could not be read: the line to say so and the button that reads again. A failed read is not an empty list. */
+  failed?: { readonly text: string; readonly retryLabel: string; readonly retry: () => void };
 }
 
 export function Drawer({ m, words, chats, cloud = null, page, now, canStart, multi, go, modal, open, close, id, inert = false }: {
@@ -295,7 +297,7 @@ export function Drawer({ m, words, chats, cloud = null, page, now, canStart, mul
           {said}
         </p>
       )}
-      {(others.length > 0 || (cloud?.chats.length ?? 0) > 0) && <h2 className="pf-day pf-chats">{words["phone.chats"]}</h2>}
+      {(others.length > 0 || (cloud?.chats.length ?? 0) > 0 || cloud?.failed) && <h2 className="pf-day pf-chats">{words["phone.chats"]}</h2>}
       {byDay(others, now).map(({ day, chats: rows }) => (
         <section key={day} aria-labelledby={`${base}-${day}`}>
           <h3 id={`${base}-${day}`} className="pf-day pf-day-sub">
@@ -304,6 +306,14 @@ export function Drawer({ m, words, chats, cloud = null, page, now, canStart, mul
           <ul className="pf-rows">{rows.map(item)}</ul>
         </section>
       ))}
+      {cloud?.failed && (
+        <div className="pf-line" role="alert" data-testid="phone-cloud-chats-error">
+          <p>{cloud.failed.text}</p>
+          <button type="button" className="pf-row" onClick={cloud.failed.retry} data-testid="phone-cloud-chats-retry">
+            {cloud.failed.retryLabel}
+          </button>
+        </div>
+      )}
       {cloud && cloud.chats.length > 0 && (
         <section aria-labelledby={`${base}-cloud`} data-testid="phone-cloud-chats">
           <h3 id={`${base}-cloud`} className="pf-day pf-day-sub">

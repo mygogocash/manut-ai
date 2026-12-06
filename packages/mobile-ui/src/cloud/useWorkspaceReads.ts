@@ -23,6 +23,10 @@ export function workspaceOf(workspaces: readonly CloudWorkspace[]): CloudWorkspa
   return workspaces.find((w) => w.role === "owner" && w.ready) ?? workspaces.find((w) => w.ready) ?? null;
 }
 
+/** What one answer is kept under: the workspace, the request and the revision that was on the card, so a receipt for the
+ *  first revision never covers a changed one, nor a request of another workspace with the same id. */
+export const askKey = (workspace: string, approval: ShopApproval): string => `${workspace}/${approval.record.request.id}@${approval.record.request.revision}`;
+
 /** The id the offline copy keeps the lifelong conversation under, beside the task conversations' own. */
 export const COMPANION_THREAD = "companion";
 
@@ -125,6 +129,9 @@ export function useWorkspaceReads({ client, workspace, ended, offline, keepWords
   const generation = useRef(0);
   const endedOnce = useRef(false);
   const live = useRef(true);
+  // The workspace the screen reads now, so an answer to a request of another one, finishing late, is not recorded here.
+  const shopNow = useRef<string | null>(null);
+  shopNow.current = workspace?.id ?? null;
   useEffect(() => {
     live.current = true;
     return () => {
@@ -149,6 +156,16 @@ export function useWorkspaceReads({ client, workspace, ended, offline, keepWords
   const load = useCallback(async () => {
     const mine = ++generation.current;
     endedOnce.current = false;
+    // An operation this load invalidates (its completion is ignored below) must not leave its control busy, so Show earlier
+    // messages and the composer are free again; an uncertain answer's receipt goes, since this read says whether the
+    // request is still open and so whether the buttons come back (the answer itself is never sent again by itself).
+    setOlder("idle");
+    setSending(false);
+    setSendError(null);
+    setOutcomes((was) => {
+      const kept = new Map([...was].filter(([, outcome]) => outcome.kind !== "unclear"));
+      return kept.size === was.size ? was : kept;
+    });
     const still = () => live.current && mine === generation.current;
     if (!workspace) {
       // No workspace (signed out): nothing read under the last one stays on screen.
@@ -161,7 +178,11 @@ export function useWorkspaceReads({ client, workspace, ended, offline, keepWords
     }
     const shop = workspace.id;
     const reads: Promise<void>[] = [];
-    if (owner) {
+    if (!owner) {
+      // A helper's workspace has no conversations of its own to show: what an owner's workspace read stays off the screen.
+      setThreads({ state: "none" });
+      setCompanion({ state: "none" });
+    } else {
       setThreads({ state: "loading" });
       setCompanion({ state: "loading" });
       reads.push(
@@ -221,7 +242,8 @@ export function useWorkspaceReads({ client, workspace, ended, offline, keepWords
 
   /** The conversation's earlier messages, when the person scrolls up or presses Show earlier messages. */
   const readEarlier = useCallback(async () => {
-    if (!workspace || companion.state !== "ok" || companion.value.done || older === "busy") return;
+    // Not while a send is on its way: each ends by replacing the whole conversation, so one would erase the other's result.
+    if (!workspace || companion.state !== "ok" || companion.value.done || older === "busy" || sending) return;
     const mine = generation.current;
     setOlder("busy");
     const read = await readOlder(companionApi(client), workspace.id, companion.value);
@@ -234,11 +256,11 @@ export function useWorkspaceReads({ client, workspace, ended, offline, keepWords
     setOlder("idle");
     setCompanion({ state: "ok", value: read.value });
     keep({ companion: read.value.messages });
-  }, [client, workspace, companion, older, keep, over]);
+  }, [client, workspace, companion, older, sending, keep, over]);
 
   /** The owner's words to Manut, one at a time; the answer arrives with them. */
   const send = useCallback(async (text: string): Promise<boolean> => {
-    if (!workspace || !owner || companion.state !== "ok" || sending) return false;
+    if (!workspace || !owner || companion.state !== "ok" || sending || older === "busy") return false;
     const mine = generation.current;
     setSending(true);
     setSendError(null);
@@ -246,25 +268,29 @@ export function useWorkspaceReads({ client, workspace, ended, offline, keepWords
     if (!live.current || mine !== generation.current) return false;
     setSending(false);
     if (!read.ok) {
-      if (read.why === "signed_out") over();
+      if (read.why === "signed_out" || read.why === "session_ended") over();
       setSendError(read.why);
       return false;
     }
     setCompanion({ state: "ok", value: read.value });
     keep({ companion: read.value.messages });
     return true;
-  }, [client, workspace, owner, companion, sending, keep, over]);
+  }, [client, workspace, owner, companion, sending, older, keep, over]);
 
   /** One answer to one request, once: the buttons go while it is on its way, the outcome stays on the card until
    *  the requests are read again by Try again or a new opening; nothing is read again by itself. */
   const decide = useCallback(async (approval: ShopApproval, effect: OptionEffect) => {
-    const id = approval.record.request.id;
-    if (!workspace || deciding !== null || outcomes.has(id) || !mayAnswerHere(workspace.role, approval)) return;
-    setDeciding(id);
-    const outcome = await decideInCloud(client, workspace.id, approval, effect);
+    if (!workspace) return;
+    const shop = workspace.id;
+    const key = askKey(shop, approval);
+    if (deciding !== null || outcomes.has(key) || !mayAnswerHere(workspace.role, approval)) return;
+    setDeciding(approval.record.request.id);
+    const outcome = await decideInCloud(client, shop, approval, effect);
     if (!live.current) return;
     setDeciding(null);
-    setOutcomes((was) => new Map(was).set(id, outcome));
+    // The receipt is kept for the exact revision answered, and only while that workspace is still the one on screen.
+    if (shopNow.current !== shop) return;
+    setOutcomes((was) => new Map(was).set(key, outcome));
     if (outcome.kind === "left" || outcome.kind === "session_ended") over();
   }, [client, workspace, deciding, outcomes, over]);
 

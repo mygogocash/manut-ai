@@ -28,14 +28,14 @@ export {
   type CloudMessage, type CloudThread, type FeedKind, type FeedPost, type FeedWords, type ReadOf, type ThreadPage,
 } from "./cloud/reads";
 export {
-  COMPANION_THREAD, decideInCloud, mayAnswerHere, offlineReadOf, useWorkspaceReads, workspaceOf,
+  COMPANION_THREAD, askKey, decideInCloud, mayAnswerHere, offlineReadOf, useWorkspaceReads, workspaceOf,
   type KeepWords, type Part, type WorkspaceReads, type WorkspaceReadsInput,
 } from "./cloud/useWorkspaceReads";
 export { CloudChatPage, CloudManutPage, FeedCard, ReadError } from "./cloud/CloudPages";
 export { cloudReadsEn, type CloudReadsWords } from "./strings/cloudReads";
 export { cloudEn, type CloudWords } from "./strings/cloud";
 export {
-  entriesOf, keepRead, OFFLINE_MAX_BYTES, scopeOf, sizeText, viewOf,
+  entriesOf, keepRead, offlineErasing, OFFLINE_MAX_BYTES, scopeOf, sizeText, viewOf,
   type OfflineEntry, type OfflineFeedItem, type OfflineMessage, type OfflineOpened, type OfflineRead, type OfflineRefusal,
   type OfflineResult, type OfflineScope, type OfflineStatus, type OfflineStore, type OfflineThread, type OfflineView,
 } from "./offline/model";
