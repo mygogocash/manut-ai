@@ -422,3 +422,30 @@ describe("whose team it is", () => {
     expect(sent(api)).toEqual([]);
   });
 });
+
+describe("a face another device cleared while an upload was out", () => {
+  const reached = async () => {
+    for (let i = 0; i < 10; i += 1) await Promise.resolve();
+  };
+
+  it("is not put back by the upload's late answer", async () => {
+    const { shops, look, req, gate, held } = await opened();
+    look.seed(SHOP_A.id, "pim", JPEG);
+    await vi.advanceTimersByTimeAsync(60_000);
+    expect((await botOf(req, "pim"))?.avatar_rev).toBeGreaterThan(0);
+    gate.on = true;
+    gate.paths = [FACE];
+    const upload = req("bots.set_avatar", { bot: "pim", data: PNG });
+    await reached();
+    // Another device clears the face, and the minute's read shows it gone before the upload's reply arrives.
+    const work = shops.work[SHOP_A.id]!;
+    const rest = { ...work.team.faceRevs };
+    delete rest.pim;
+    work.team = { ...work.team, faceRevs: rest };
+    await vi.advanceTimersByTimeAsync(60_000);
+    expect((await botOf(req, "pim"))?.avatar_rev).toBeNull();
+    held[0]!();
+    await upload;
+    expect((await botOf(req, "pim"))?.avatar_rev).toBeNull();
+  });
+});

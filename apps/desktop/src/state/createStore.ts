@@ -319,7 +319,10 @@ export interface Actions {
   /** Re-read bots.list (names, status, picture revisions). */
   reloadBots(): Promise<void>;
   renameBot(bot: string, name: string): Promise<void>;
-  setAvatar(bot: string, data: string | null): Promise<void>;
+  /** `at` is `shopMark()` read before the picture was prepared: a change of shops since then refuses the upload, so it never goes to a member of the same id in the shop now shown. */
+  setAvatar(bot: string, data: string | null, at?: number): Promise<void>;
+  /** The count of moves of the shop in view so far, to be kept across an await and given back to `setAvatar`. */
+  shopMark(): number;
   botInfo(bot: string): Promise<BotInfo>;
   /** The bot's skills for the composer's `$` picker, read once per bot (`fresh`: read again, e.g. right after an
    *  install); [] when the bridge cannot list them. */
@@ -969,6 +972,14 @@ export function createStore(bridge: BridgeLike, opts: StoreOptions = {}): Store 
             resolve();
           });
         });
+  /** Numbers each rename or face change of a member as it is sent, so a late answer can tell whether a newer one went out. */
+  const looksSent = new Map<string, number>();
+  const lookSeq = (kind: "name" | "face", bot: string): number => {
+    const n = (looksSent.get(`${kind}\n${bot}`) ?? 0) + 1;
+    looksSent.set(`${kind}\n${bot}`, n);
+    return n;
+  };
+  const lookNewest = (kind: "name" | "face", bot: string, n: number): boolean => looksSent.get(`${kind}\n${bot}`) === n;
   const teamRefusal = (words: "team.shopSwitching" | "team.shopMoved", code: "shop_switching" | "shop_moved") => Object.assign(new Error(tr(words)), { code });
   /** A team op for the shop shown. It is refused while a switch's end is unseen, and its answer is refused too when the shop moved while it was
    *  out, as the answer is then the team of the shop the runtime shows by now. A write (any op but a read) is counted while it is out, for a
@@ -1784,11 +1795,19 @@ export function createStore(bridge: BridgeLike, opts: StoreOptions = {}): Store 
     // Held as the team's writes are (`whileShown`): the ops name no shop, so an answer that comes after the shop on the screen moved is
     // refused and never applied to the member of the same id in the shop now shown, and a switch waits for the write (CodeRabbit, 6 Dec 2026).
     renameBot: async (bot, name) => {
+      const mine = lookSeq("name", bot);
       const r = await whileShown(() => bridge.request("bots.rename", { bot, name }));
+      // Two changes of one member can be out at once and answer in either order: only the newest sent may change what is shown.
+      if (!lookNewest("name", bot, mine)) return;
       dispatch({ type: "bots", bots: state.bots.map((b) => (b.name === bot ? { ...b, display_name: r.display_name } : b)) });
     },
-    setAvatar: async (bot, data) => {
+    shopMark: () => shopMoves,
+    setAvatar: async (bot, data, at) => {
+      // The picture was prepared after the person chose it, and the shop may have changed in that time (CodeRabbit, 6 Dec 2026).
+      if (at !== undefined && at !== shopMoves) throw teamRefusal("team.shopMoved", "shop_moved");
+      const mine = lookSeq("face", bot);
       const r = await whileShown(() => bridge.request("bots.set_avatar", data === null ? { bot, clear: true } : { bot, data }));
+      if (!lookNewest("face", bot, mine)) return;
       dispatch({ type: "bots", bots: state.bots.map((b) => (b.name === bot ? { ...b, avatar_rev: r.avatar_rev } : b)) });
     },
     botInfo: (bot) => bridge.request("bots.info", { bot }),

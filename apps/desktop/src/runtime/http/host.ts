@@ -661,6 +661,7 @@ export class HttpHost {
     }
     this.attempt = 0;
     const was = this.snapshot;
+    this.noteClearedFaces(was, r.snapshot);
     this.snapshot = r.snapshot;
     this.viewing = r.snapshot.viewing ?? null;
     this.onDisk = null;
@@ -1599,6 +1600,23 @@ export class HttpHost {
   private lookNewest(kind: "name" | "face", shop: string, member: string, n: number): boolean {
     return this.looksSent.get(`${kind}\n${shop}\n${member}`) === n;
   }
+  /** How many times a read has shown a face gone that the read before held, by shop and member: the sign that another device cleared it. */
+  private readonly faceClears = new Map<string, number>();
+  private clearsOf(shop: string, member: string): number {
+    return this.faceClears.get(`${shop}\n${member}`) ?? 0;
+  }
+  private noteClearedFaces(was: ShopSnapshot | null, now: ShopSnapshot): void {
+    for (const part of was?.shops ?? []) {
+      const held = part.work?.team.faceRevs;
+      if (!held) continue;
+      const after = partOf(now, part.shop.id)?.work?.team.faceRevs;
+      // A shop the read does not show says nothing about its faces, so only a shop read again can show a face gone.
+      if (!after) continue;
+      for (const member of Object.keys(held)) {
+        if (after[member] === undefined) this.faceClears.set(`${part.shop.id}\n${member}`, this.clearsOf(part.shop.id, member) + 1);
+      }
+    }
+  }
   /** The face revision `shop`'s team holds for `member` now, or undefined for none. */
   private heldRev(shop: string, member: string): number | undefined {
     return partOf(this.snapshot, shop)?.work?.team.faceRevs[member];
@@ -1616,12 +1634,15 @@ export class HttpHost {
     // What was held when this went out, for a clear: it takes away that face only, never a newer one another change or read put there.
     const before = this.heldRev(shop.id, member);
     const sent = this.lookSent("face", shop.id, member);
+    const clearsThen = this.clearsOf(shop.id, member);
     const json = await this.change(shop, TEAM_FACE_PATH, { member, face: clear ? null : p.data }, identityWords);
     const rev = isObj(json) && json.member === member ? json.faceRev : undefined;
     if (!(rev === null || (typeof rev === "number" && Number.isSafeInteger(rev) && rev > 0))) throw new OpError("unavailable", t("rt.change.unreadable"));
     // A late answer changes nothing: not when a newer change of this member went out, and not when a read already holds a newer revision.
     const now = this.heldRev(shop.id, member);
-    const current = this.lookNewest("face", shop.id, member, sent) && (rev === null ? now === undefined || now === before : now === undefined || now <= rev);
+    // A face another device cleared while this was out is not put back by a late answer: a read has shown it gone since it was sent.
+    const clearedMeanwhile = rev !== null && this.clearsOf(shop.id, member) !== clearsThen;
+    const current = !clearedMeanwhile && this.lookNewest("face", shop.id, member, sent) && (rev === null ? now === undefined || now === before : now === undefined || now <= rev);
     if (current) {
       const key = `${shop.id}\n${member}`;
       if (rev === null) this.faces.delete(key);
