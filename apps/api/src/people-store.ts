@@ -46,6 +46,7 @@ import type { Identity, Invite, PassedOn, PeopleState, RequestFacts } from "@man
 import { actorOr, auditPutSync, type AuditAction, type AuditActor, type AuditRecord } from "./audit-log";
 import { readJsonBody } from "./body";
 import { isValidTenant } from "./companies";
+import { postSafely } from "./update-store";
 
 /// Twice what the Worker reads (people.ts), so a note that was just inside the Worker's limit is refused here as too
 /// long rather than as too large.
@@ -274,12 +275,16 @@ export async function peopleTenantRoute(storage: DurableObjectStorage, request: 
   if (!operation) return json({ error: "not_found" }, 404);
   const tenant = body.tenant;
   let wrote = false;
+  let signedIn: HelperSignIn | null = null;
   const answer = storage.transactionSync((): Answer => {
     const kv = storage.kv;
     const nowMs = Date.now();
     const before = readRecord(kv, tenant);
     const done = operation(before, body, nowMs);
     if (done.next) {
+      // A sign-in in front that was not there before is a helper's new device, which Manut's feed tells the owner of.
+      const newest = done.next.signIns?.[0];
+      if (newest && newest.sessionId !== before.signIns?.[0]?.sessionId) signedIn = newest;
       const { ownerSessions, signIns } = done.next;
       kv.put(key(tenant), { ...done.next, sessions: livingSessions(done.next.sessions, nowMs),
         ...(ownerSessions ? { ownerSessions: livingSessions(ownerSessions, nowMs) } : {}),
@@ -290,6 +295,14 @@ export async function peopleTenantRoute(storage: DurableObjectStorage, request: 
     }
     return done.answer;
   });
+  // The post is written after the sign-in's own write and apart from it, so one that cannot be written never undoes the
+  // sign-in (update-store.ts). It names the helper and the session by their ids only, and opens the People page, where the
+  // owner removes access if it was not them.
+  const fresh = signedIn as HelperSignIn | null;
+  if (fresh) {
+    postSafely(storage, tenant, { kind: "device.new", member: "manut", at: fresh.at, opens: { page: "people" },
+      params: { helperId: fresh.helperId, sessionId: fresh.sessionId } });
+  }
   // After the transaction, so only a change that was stored is heard: a throw inside it rolls the write back.
   if (wrote) changed?.();
   return json(answer.body, answer.status);
