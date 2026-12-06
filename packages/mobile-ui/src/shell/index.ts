@@ -9,9 +9,11 @@ export { MAX_PINNED, ROOT_TABS, canGoBack, pinTab, pinnedOf, popOff, pushOnto, r
 export { useKeyboardInset, useWide } from "../frame/hooks";
 export { HomeIcon, MoreIcon, NeedsIcon } from "../frame/icons";
 export { MemberFace } from "../frame/Face";
+// Settings and Search (item 340), the sheet and the overlay the shell's hosts open.
+export * from "../settings";
 export { MoreAction, MoreHub, MorePill, usePrefs, type Hue, type MoreTile } from "../more";
 export { moreWordsOf, type MoreWords } from "../strings/frame";
-export { MacIcon, WorkspaceIcon } from "../frame/icons";
+export { MacIcon, SearchIcon, WorkspaceIcon } from "../frame/icons";
 export { HomeComposer, HomeScreen, composerState, greetName, partOfDay, type HomeCard, type HomeScreenProps } from "../screens/home";
 // The chat's floating title (item 338), which the web's `/app/` puts over its own chat with Manut, the companion.
 export { ChatTitle } from "../chat/ChatTitle";
