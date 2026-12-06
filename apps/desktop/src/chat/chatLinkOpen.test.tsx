@@ -10,7 +10,7 @@ import { rowExtra, type RecentItem } from "../sidebar/ChatList";
 import { RowMenu } from "../sidebar/RowMenu";
 import { withoutTags } from "../withoutTags";
 import { CopyChatLink } from "./ChatLinkEntry";
-import { copyChatLink, followChatLink, type ChatLinkDeps } from "./chatLinkOpen";
+import { copyChatLink, drainChatLinks, followChatLink, type ChatLinkDeps } from "./chatLinkOpen";
 
 const CHAT = "cht-mq3k9x2ab-7fd-1a2b3c4d";
 const OWNED: ShopRow = { id: "pilot:baan-mali", name: "Baan Mali", owner: "Fon", role: "owner" };
@@ -88,6 +88,38 @@ describe("following a chat link", () => {
     expect(await followChatLink({ workspace: OTHER.id, chat: CHAT }, refused.deps)).toBe(false);
     expect(refused.calls).toEqual([`switch ${OTHER.id}`]);
     expect(refused.said[0]?.text).toBe(t("clink.notHere"));
+  });
+
+  it("opens nothing when the person switched workspace while the chat list loaded", async () => {
+    const a = app([OWNED, OTHER], OWNED.id, { [OWNED.id]: [row(OWNED.id)] });
+    // The list for the linked workspace arrives after the person chose the other one.
+    const shops = a.deps.shops;
+    let switched = false;
+    a.deps.shops = () => ({ ...shops(), current: switched ? OTHER.id : shops().current });
+    a.deps.loadThreads = async (bot) => {
+      a.calls.push(`load ${bot}`);
+      switched = true;
+    };
+    expect(await followChatLink({ workspace: OWNED.id, chat: CHAT }, a.deps)).toBe(false);
+    expect(a.calls).toEqual(["load buddy"]);
+    expect(a.said[0]?.text).toBe(t("clink.notHere"));
+  });
+
+  it("takes waiting links from one queue, so a link is followed once and never again after a reload", async () => {
+    const ref = { workspace: OWNED.id, chat: CHAT };
+    let queue: unknown[] = [ref];
+    const take = async () => queue.splice(0);
+    const followed: unknown[] = [];
+    const follow = async (r: unknown) => {
+      followed.push(r);
+      return true;
+    };
+    await drainChatLinks(take, Promise.resolve(), follow as never);
+    await drainChatLinks(take, Promise.resolve(), follow as never);
+    expect(followed).toEqual([ref]);
+    queue = [{ workspace: "x", chat: "bad" }];
+    await drainChatLinks(take, Promise.resolve(), follow as never);
+    expect(followed).toEqual([ref]);
   });
 
   it("says to open the link in a browser when the app knows no web app to send it to, and follows no malformed link", async () => {

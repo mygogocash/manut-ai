@@ -821,7 +821,14 @@ async function chatByLink(request: Request, url: URL, env: WebSessionEnv, jar: J
   if (!held) return answer(CHAT_LINK_REFUSED, 404, cookies);
   const page = before === null ? "" : `?before=${before}`;
   const sent = inner(url, `/v1/chat/threads/${thread}${page}`, "GET", held.token);
-  const response = await callChat(env, ctx, flags)(sent.request, sent.url);
+  // An outage in the chat read keeps the cookies `stillSignedIn` may just have refreshed: the old refresh token is spent, so
+  // dropping them would sign the person out for good once the service is back (the deletion handler does the same).
+  let response: Response | null;
+  try {
+    response = await callChat(env, ctx, flags)(sent.request, sent.url);
+  } catch {
+    return answer({ error: "web_unavailable" }, 503, cookies);
+  }
   if (!response) return answer(CHAT_LINK_REFUSED, 404, cookies);
   if (response.ok) return answer(await jsonOf(response), 200, cookies);
   const body = await jsonOf(response);

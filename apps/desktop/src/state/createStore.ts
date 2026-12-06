@@ -1162,8 +1162,9 @@ export function createStore(bridge: BridgeLike, opts: StoreOptions = {}): Store 
             if (said && (state.threads[tev.bot] ?? []).some((r) => r.thread === tev.thread))
               dispatch({ type: "thread.note", bot: tev.bot, message: tev.message, item: { kind: "threadRoute", id: `route-${tev.message}`, ts: now() / 1000, bot: tev.bot, thread: tev.thread, title: tev.title, text: said.text } });
           }
-          // a thread the bot opened itself (or another window made): the list re-reads
-          else if (!(state.threads[tev.bot] ?? []).some((r) => r.thread === tev.thread)) void loadThreads(tev.bot);
+          // a thread the bot opened itself (or another window made): the list re-reads; so does a row held without its link, a
+          // prepared chat whose first message just gave it an id to be linked by (item 331b)
+          else if (!(state.threads[tev.bot] ?? []).some((r) => r.thread === tev.thread && r.link)) void loadThreads(tev.bot);
         } else {
           const row = threadOf(ev);
           if (row && (ev.event === "turn.start" || ev.event === "turn.end" || ev.event === "message" || ev.event === "session.title")) {

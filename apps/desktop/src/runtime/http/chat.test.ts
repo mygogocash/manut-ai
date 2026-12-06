@@ -174,12 +174,17 @@ describe("a conversation made with New thread", () => {
     events.length = 0;
     await req("chat.send", { bot: "buddy", session: row.thread, text: "Plan next week's posts" });
     expect(posts(api)).toEqual([[OWNER_A, { text: "Plan next week's posts" }]]);
-    // the turn is the conversation's (`session`), and it is listed already, so nothing says it was added
+    // the turn is the conversation's (`session`); it is announced once, since the message gave it its id on the API and so its link
+    // (item 331b), and the store re-reads the list on that notice
     expect(turn(events)).toEqual([
       { event: "turn.start", bot: "buddy", session: row.thread, since: expect.any(Number) },
       { event: "message", bot: "buddy", session: row.thread, id: `${chatId(1)}/m2`, text: answerTo("Plan next week's posts") },
       { event: "turn.end", bot: "buddy", session: row.thread, outcome: "done" },
+      { event: "thread.added", bot: "buddy", thread: row.thread, title: expect.any(String) },
     ]);
+    expect((await req("thread.list", { bot: "buddy" })).threads.find((r: { thread: string }) => r.thread === row.thread).link)
+      .toEqual({ workspace: expect.any(String), chat: chatId(1) });
+    events.length = 0;
     await req("chat.send", { bot: "buddy", session: row.thread, text: "Only Monday and Thursday" });
     expect(posts(api)[1]).toEqual([OWNER_A, { thread: chatId(1), text: "Only Monday and Thursday" }]);
     // listed once, under the name the screens know it by, with what the API says of it

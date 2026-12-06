@@ -594,8 +594,9 @@ export class BuddyChat {
     this.link.emit({ event: "turn.start", ...at, since: asked });
     this.link.emit({ event: "message", ...at, id: `${exchange.thread.id}/${exchange.answer.id}`, text: answerText(exchange.answer) });
     this.link.emit({ event: "turn.end", ...at, outcome: "done" });
-    // The main chat's first message made a conversation: it is listed with the others from now on.
-    if (target.main && api === null) this.link.emit({ event: "thread.added", bot: TEAM, thread: conv.id, title: conv.title });
+    // The main chat's first message made a conversation: it is listed with the others from now on. A prepared conversation's first
+    // message gives it its id on the API, so it is announced too: the list re-reads and the row gets its link (Copy link).
+    if (api === null) this.link.emit({ event: "thread.added", bot: TEAM, thread: conv.id, title: conv.title });
     return { input_id: `${exchange.thread.id}/${exchange.message.id}` };
   }
 

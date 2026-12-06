@@ -4,7 +4,8 @@ import { ApiError, type PilotApi, type WebAnswer } from "../src/api";
 import { createFakeApi, PRACTICE_SIGN_IN_CODE } from "../src/api/fake";
 import { PRACTICE_CHAT, PRACTICE_HELPED_CHAT } from "../src/api/practiceChatLink";
 import { chatReadOf } from "../src/app/OneChat";
-import { OwnerApp } from "../src/app/OwnerApp";
+import { OneChat } from "../src/app/OneChat";
+import { OwnerApp, shellViewFor } from "../src/app/OwnerApp";
 import { en as s } from "../src/app/strings";
 import { appPath, openPath } from "../src/open/chatLink";
 import { OWNED } from "./appKit";
@@ -186,5 +187,25 @@ describe("a link opened while signed out", () => {
     expect(await screen.findByLabelText("Email")).toBeTruthy();
     await act(async () => undefined);
     await waitFor(() => expect(window.location.pathname).toBe(appPath(CHAT)));
+  });
+});
+
+describe("a read still in flight when the page goes", () => {
+  it("does not sign the person out over a chat opened since, when its 401 comes late", async () => {
+    let late: (answer: WebAnswer) => void = () => undefined;
+    const api = stubApi({ webChatByLink: () => new Promise<WebAnswer>((done) => { late = done; }) });
+    const onSignedOut = vi.fn();
+    const shown = renderWithApi(<OneChat api={api} chat={CHAT} s={s} onSignedOut={onSignedOut} />, api);
+    shown.unmount();
+    await act(async () => late({ status: 401, body: { error: "signed_out", emailSignIn: true } }));
+    expect(onSignedOut).not.toHaveBeenCalled();
+  });
+});
+
+describe("the mobile shell's view of a chat's address", () => {
+  it("is Chat whatever the hash names, and the hash's own view for any other address", () => {
+    for (const hash of ["", "#today", "#more", "#nonsense"]) expect(shellViewFor(hash, true)).toBe("chat");
+    expect(shellViewFor("#more", false)).toBe("more");
+    expect(shellViewFor("", false)).toBe("today");
   });
 });

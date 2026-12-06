@@ -1326,6 +1326,30 @@ describe("a chat link's read (item 331b): the link grants nothing, and every ref
     expect((await otherOwner.send("GET", linkPath(owned.tenant, thread))).body).toEqual(REFUSED);
   });
 
+  it("keeps the refreshed sign-in cookies when the chat read itself fails", async () => {
+    const { owned, browser } = await ownerAndHelper();
+    const thread = await chatIn(browser, owned.tenant);
+    // The access cookie is gone, so the route refreshes the sign-in first; the chat read then fails.
+    browser.jar.delete(ACCESS_COOKIE);
+    const real = bindings.TENANT;
+    const flaky = {
+      ...bindings,
+      TENANT: {
+        idFromName: (name: string) => real.idFromName(name),
+        get: (id: DurableObjectId) => {
+          const stub = real.get(id);
+          return { fetch: (request: Request) => new URL(request.url).pathname.startsWith("/chat")
+            // A reply whose body breaks part-way: the chat route reads it and throws instead of answering.
+            ? Promise.resolve(new Response(new ReadableStream({ start: (c) => c.error(new Error("cut")) }), { status: 200 }))
+            : stub.fetch(request) };
+        },
+      },
+    } as unknown as Env;
+    const failed = await browser.send("GET", linkPath(owned.tenant, thread), undefined, { env: flaky });
+    expect([failed.status, failed.body]).toEqual([503, { error: "web_unavailable" }]);
+    expect(failed.cookies.some((line) => line.startsWith(`${ACCESS_COOKIE}=`))).toBe(true);
+  });
+
   it("refuses a helper alike, with no grant and with every grant, and a removed helper, clearing their session", async () => {
     const { helped, browser, helperId } = await ownerAndHelper();
     const helpedOwnerEmail = address("helped-owner");

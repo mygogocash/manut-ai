@@ -90,6 +90,11 @@ export function OneChat({ api, chat, s, onSignedOut, copy = copyText }: Props) {
   useEffect(() => {
     if (chat) void load();
     else setState({ name: "refused" });
+    // A read still in flight when this page goes (the person was signed out by another read and signed in again) is stale:
+    // without this its late 401 would call the parent's sign-out over the chat they opened since.
+    return () => {
+      seq.current += 1;
+    };
   }, [chat, load]);
 
   async function showOlder(read: Read): Promise<void> {

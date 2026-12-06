@@ -1,7 +1,7 @@
 import type { OptionEffect } from "@manut/approval-core";
 import { cloudClient, type CloudClient, type CloudTransport } from "@manut/mobile-ui";
 import { lazy, Suspense, useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from "react";
-import { ApiError, useApiSetup, type PilotApi, type WebShop } from "../api";
+import { useApiSetup, type WebShop } from "../api";
 import { SHOP_TIME_ZONE } from "../format";
 import { joinStrings } from "../join/strings";
 import { CodeStep, EmailStep } from "../signin/CodeSteps";
@@ -60,6 +60,12 @@ export function tabOf(hash: string): Tab {
 /// The mobile shell's view the address names (item 336): a tab's view, or `#more`, which only the shell has.
 export function shellViewOf(hash: string): ShellView {
   return hash.replace(/^#/, "") === "more" ? "more" : tabOf(hash);
+}
+
+/// The shell's view for an address: a chat's own address (`/app/chat/...`) shows that chat whatever the hash names, because the
+/// shell draws the supplied body only for some views and a link with no hash would otherwise land on Home.
+export function shellViewFor(hash: string, chatPath: boolean): ShellView {
+  return chatPath ? "chat" : shellViewOf(hash);
 }
 
 /// The address's part after `#`, followed as it changes.
@@ -348,7 +354,7 @@ export function OwnerApp({ cloud: transport }: {
   if (OwnerShell) {
     // The mobile shell (item 336), behind its switch: the same views, in its places. Its Workspaces view is the Shops view
     // with the words that name a workspace.
-    const view = shellViewOf(hash);
+    const view = shellViewFor(hash, chatPath);
     const shellBody =
       phase.name === "in" && chatPath ? (
         body

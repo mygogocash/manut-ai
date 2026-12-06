@@ -59,6 +59,12 @@ export async function followChatLink(ref: ChatLinkRef, deps: ChatLinkDeps = appD
     // A switch that was refused, or one a newer press replaced, leaves another workspace shown: nothing of it is opened.
     if (deps.shops().current === ref.workspace) {
       await deps.loadThreads(MANUT);
+      // The person may have switched workspace while the list loaded: the rows now held can be the other one's, and opening one
+      // here would show a chat that is not in the workspace on screen.
+      if (deps.shops().current !== ref.workspace) {
+        notHere(ref, deps);
+        return false;
+      }
       const row = deps.threads(MANUT).find((r) => r.link?.workspace === ref.workspace && r.link.chat === ref.chat);
       if (row) {
         await deps.openThread(MANUT, row.thread);
@@ -91,6 +97,16 @@ export async function copyChatLink(url: string, write: (text: string) => Promise
   }
 }
 
+/** Takes the links waiting in the shell (each is handed out once, so a link is never followed twice) and follows them one after
+ *  another, once the app has resumed. Startup and each live notice use this one path, so a link that was also announced live is
+ *  not left in the shell's queue to open again after a reload. */
+export async function drainChatLinks(take: () => Promise<unknown[]>, resumed: Promise<unknown>,
+  follow: (ref: ChatLinkRef) => Promise<boolean> = followChatLink): Promise<void> {
+  const waiting = await take();
+  await resumed;
+  for (const ref of waiting) if (isChatLinkRef(ref)) await follow(ref);
+}
+
 let started = false;
 
 /** Once per page load: once the app has put back what was open and read the person's workspaces, take the links waiting in the
@@ -110,12 +126,13 @@ export function startChatLinks(): void {
   }
   void Promise.all([import("@tauri-apps/api/event"), import("@tauri-apps/api/core")])
     .then(async ([{ listen }, { invoke }]) => {
-      await listen<unknown>("chat-link", (e) => {
-        if (isChatLinkRef(e.payload)) void resumed.then(() => followChatLink(e.payload as ChatLinkRef));
-      });
-      const waiting = await invoke<unknown[]>("chat_link_take");
-      await resumed;
-      for (const ref of waiting) if (isChatLinkRef(ref)) await followChatLink(ref);
+      const take = () => invoke<unknown[]>("chat_link_take");
+      // One drain at a time, so two notices close together cannot interleave their follows.
+      let busy: Promise<void> = Promise.resolve();
+      const drain = () => (busy = busy.then(() => drainChatLinks(take, resumed)).catch(() => undefined));
+      // The notice carries the link too, but the queue is the one source: draining it also clears it from the shell.
+      await listen<unknown>("chat-link", () => void drain());
+      await drain();
     })
     .catch(() => undefined);
 }
