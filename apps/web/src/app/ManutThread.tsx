@@ -162,6 +162,10 @@ function Thread({ s, api, shops, needs, answered, busy, live, onAnswer, onPassed
   /// Counts the server's `switched_off` refusals. A switch read that began before a refusal is older than it, so its answer
   /// is dropped; a read that began after one may still turn the switch back on.
   const refusals = useRef(0);
+  /// Orders the separate switch reads: `polled` numbers each read as it begins, `applied` is the newest one whose answer was
+  /// kept. A slow read that began earlier but answers after a newer one must not put back what the newer one replaced.
+  const polled = useRef(0);
+  const applied = useRef(0);
 
   // Opening the tab reads the conversation once; a workspace changing reads it again.
   useEffect(() => {
@@ -189,8 +193,12 @@ function Thread({ s, api, shops, needs, answered, busy, live, onAnswer, onPassed
     let gone = false;
     const refresh = () => {
       const began = refusals.current;
+      polled.current += 1;
+      const order = polled.current;
       void readCanSend(api, shopId).then((can) => {
-        if (!gone && can !== null && began === refusals.current) setSwitch(can);
+        if (gone || can === null || began !== refusals.current || order < applied.current) return;
+        applied.current = order;
+        setSwitch(can);
       });
     };
     const timer = setInterval(refresh, CAN_SEND_REFRESH_MS);
