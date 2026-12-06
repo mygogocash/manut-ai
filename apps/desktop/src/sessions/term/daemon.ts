@@ -62,6 +62,9 @@ export interface DaemonAdopted {
   dropped: number;
   /** the program still ran when it was taken up: an ended one has no terminal, and is sent no size */
   running: boolean;
+  /** the CLI in the terminal's foreground when the app keeps it itself: the foreground event comes only on a change, so a page that
+   *  takes the terminal up after a load would not hear what already runs in it */
+  fg?: string;
   modes: TerminalModesSnapshot;
   replay: Uint8Array;
 }
@@ -138,10 +141,10 @@ export function readAdopted(answer: ArrayBuffer | Uint8Array): DaemonAdopted {
   if (length > 64 * 1024 || 4 + length > bytes.byteLength) throw new Error("adopt: bad length");
   const meta: unknown = JSON.parse(new TextDecoder().decode(bytes.subarray(4, 4 + length)));
   if (!isObj(meta)) throw new Error("adopt: not an object");
-  const { id, label, folder, cols, rows, startedAtMs, dropped, running, modes } = meta;
+  const { id, label, folder, cols, rows, startedAtMs, dropped, running, modes, fg } = meta;
   if (!count(id) || typeof label !== "string" || typeof folder !== "string" || !size(cols) || !size(rows) || !big(startedAtMs) || !big(dropped) || typeof running !== "boolean") throw new Error("adopt: bad fields");
   if (!isObj(modes) || modes.version !== 1 || MODE_KEYS.some((k) => !(k in modes))) throw new Error("adopt: bad modes");
-  return { id, label, folder, cols, rows, startedAtMs, dropped, running, modes: modes as unknown as TerminalModesSnapshot, replay: bytes.slice(4 + length) };
+  return { id, label, folder, cols, rows, startedAtMs, dropped, running, ...(typeof fg === "string" && fg ? { fg } : {}), modes: modes as unknown as TerminalModesSnapshot, replay: bytes.slice(4 + length) };
 }
 
 /** The mode snapshot of a terminal that has set nothing, for a stand-in. */

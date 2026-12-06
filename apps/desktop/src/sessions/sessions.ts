@@ -574,7 +574,9 @@ export function createSessions(host: SessionHost, store: () => Store = getStore,
   /** The sessions whose chats this page takes up from the app's process instead of stopping them (item 213), set by `restore` before
    *  the first `ready()`. */
   let adoptKeep: string[] = [];
-  const ready = () => (resetDone ??= (adoptKeep.length ? host.reset(adoptKeep) : host.reset()).catch(() => undefined));
+  /** The names of the app's own terminals this page takes up from the app's process (item 214), set beside `adoptKeep`. */
+  let adoptTerms: string[] = [];
+  const ready = () => (resetDone ??= (adoptTerms.length ? host.reset(adoptKeep, adoptTerms) : adoptKeep.length ? host.reset(adoptKeep) : host.reset()).catch(() => undefined));
 
   const loadAgents = async () => {
     try {
@@ -1328,16 +1330,18 @@ export function createSessions(host: SessionHost, store: () => Store = getStore,
   /** Take up chat `hostChat` of the app's own process, which the page before this one started for session `id` (item 213): its record
    *  is replayed through 153h's markers, so the page rebuilds its state and runs nothing automatic, each ask its agent still waits on
    *  shows once and only a press answers it, and the chat goes on live here. False when the shell has no such chat any more; nothing
-   *  was started then, and the caller does what a load did before. */
-  const adoptLocalChat = async (id: string, hostChat: number): Promise<boolean> => {
+   *  was started then, and the caller does what a load did before. "superseded" when the shell refused because a newer page load began
+   *  (`agent_chat/adopt.rs`): this page is the outgoing one, the chat is still kept, and the newer page takes it up from its own list, so
+   *  the caller must not stop it. */
+  const adoptLocalChat = async (id: string, hostChat: number): Promise<boolean | "superseded"> => {
     if (!host.chatAdopt || procs.has(id)) return false;
     const proc: ChatProc = { kind: "agent", local: true };
     procs.set(id, proc);
     try {
       proc.hostId = await host.chatAdopt(hostChat, id, onAgentEvent(id, proc));
-    } catch {
+    } catch (e) {
       if (procs.get(id) === proc) procs.delete(id);
-      return false;
+      return /a newer page load began/.test(errText(e)) ? "superseded" : false;
     }
       flushNotices(proc, id);
     if (procs.get(id) !== proc) {
@@ -3035,6 +3039,10 @@ export function createSessions(host: SessionHost, store: () => Store = getStore,
         ...(s.job ? { job: s.job } : {}),
         ...(s.helperOf ? { helperOf: s.helperOf } : {}),
         ...(s.running && !auto && !takeUp && !termAuto && !folderAuto && !adoptable ? { paused: true } : {}),
+        // The name stays on the row while its adoption is pending: a snapshot saved before the terminal mounts is written from the row, and
+        // without the name the next load would leave a still-running terminal out of its keep list and stop it. Its cleanup on `gone` and on
+        // the program's exit is unchanged.
+        ...(adoptable ? { daemon: s.daemon! } : {}),
       };
       list.push(r);
       if (adoptable) adopts.set(s.id, { daemon: s.daemon!, auto: termAuto, ...(closedAt !== undefined ? { closedAt } : {}) });
@@ -3048,11 +3056,13 @@ export function createSessions(host: SessionHost, store: () => Store = getStore,
       if (mode !== "terminal") {
         keys.set(s.id, `agent:${s.id}`);
         // a chat taken up from the app's process is the same process too, with its own message ids (item 213)
-        if (s.daemonKept || takeUp) {
-          daemonSavedMessages.set(s.id, (s.messages ?? []).map((message) => ({ ...message })));
-          // These rows keep their saved ids, so this page's own counter starts above every one of them: a new message must never
-          // share an id with a restored row, or a failed send would mark both.
-          for (const message of s.messages ?? []) localSeq = Math.max(localSeq, Number(/^local-[sa](\d+)$/.exec(message.id)?.[1]) || 0);
+        if (s.daemonKept || takeUp) daemonSavedMessages.set(s.id, (s.messages ?? []).map((message) => ({ ...message })));
+        // the new page's counter starts at 0, and the kept process still holds its `local-s<n>` messages: a new id must be none of them,
+        // since the reducer updates every user message with the id an event names, and a restored row keeps its saved id, so a
+        // failed send would mark both
+        for (const m of s.messages ?? []) {
+          const n = /^local-[as](\d+)$/.exec(m.id);
+          if (n) localSeq = Math.max(localSeq, Number(n[1]));
         }
         // fresh ids: the agent's own message ids start over in its new process
         // one `r-` however many restarts: a message already restored once keeps the prefix it has, so its id still matches the journal's
@@ -3077,6 +3087,9 @@ export function createSessions(host: SessionHost, store: () => Store = getStore,
     }
     // named before the first `ready()` below, so the reset that runs then stops every chat but these
     adoptKeep = [...takeUps];
+    // the app's own terminals the rows below will take up (their saved name starts as the shell's names for them do, `local-`); the
+    // helper's names are not named here, since the helper keeps those whatever a page load does
+    adoptTerms = [...adopts.values()].map((a) => a.daemon).filter((name) => name.startsWith("local-"));
     // each keeps its link (a session saved before links existed, or a clash, gets a fresh one)
     const taken = new Set(state.list.map((r) => r.linkId).filter((x): x is string => !!x));
     for (const [i, r] of list.entries()) {
@@ -3164,7 +3177,9 @@ export function createSessions(host: SessionHost, store: () => Store = getStore,
         // item 212: a chat taken up goes on by itself at this load, and its first event is timed
         chatContinues(id);
         const chat = held.find((h) => h.session === id && h.agent === r.agent);
-        if (chat && (await adoptLocalChat(id, chat.id))) return;
+        const taken = chat ? await adoptLocalChat(id, chat.id) : false;
+        // A load that began since this one is the page that owns the chat now: stopping it here would leave that page nothing to take up.
+        if (taken) return;
         // the shell no longer has it (the app's process started again, or it ended and went), or it could not be taken up: the row waits
         // for Resume, as every chat's did after a load before, and what the shell may still keep of it stops
         if (rec(id)?.status === "starting" && !procs.has(id)) patchRec(id, { status: "exited", exitCode: null, paused: true });
