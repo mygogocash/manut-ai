@@ -433,6 +433,33 @@ describe("removing a routine", () => {
       { routineId: "rt-0003-books", approval: approval.id }, { routineId: "rt-0003-books", approval: approval.id }]);
   });
 
+  it("the fixture API rejects a removal whose routine was renamed after the yes, and spends no approval on it", async () => {
+    const { api, shops, req } = await opened();
+    const approval = await req("routine.removal", { shop: SHOP_A.id, routine: "rt-0003-books", name: "The books" });
+    await req("routine.removalDecision", { shop: SHOP_A.id, approval, approve: true });
+    shops.work[SHOP_A.id].routines.find((r) => r.id === "rt-0003-books")!.name = "Renamed";
+    await req("shops.refresh").catch(() => undefined);
+    expect(await refusal(req("routine.remove", { shop: SHOP_A.id, routine: "rt-0003-books", approval: approval.id }))).toMatchObject({ code: "routine_changed" });
+    expect(shops.work[SHOP_A.id].routines.map((r) => r.id)).toContain("rt-0003-books");
+    expect(api.to("POST", "/v1/routines/remove")).toHaveLength(1);
+  });
+
+  it("drops the held yes and says not found when a lost answer was a removal that went", async () => {
+    const { api, shops, req } = await opened();
+    const approval = await req("routine.removal", { shop: SHOP_A.id, routine: "rt-0003-books", name: "The books" });
+    await req("routine.removalDecision", { shop: SHOP_A.id, approval, approve: true });
+    // The API removes the routine, but its answer is lost: the read that follows no longer lists it.
+    api.on("POST", "/v1/routines/remove", () => {
+      shops.work[SHOP_A.id].routines = shops.work[SHOP_A.id].routines.filter((r) => r.id !== "rt-0003-books");
+      return "failed";
+    });
+    expect(await refusal(req("routine.remove", { shop: SHOP_A.id, routine: "rt-0003-books", approval: approval.id }))).toMatchObject({ code: "unavailable" });
+    expect(await refusal(req("routine.remove", { shop: SHOP_A.id, routine: "rt-0003-books", approval: approval.id }))).toMatchObject({ code: "not_found" });
+    // The yes was dropped with it: nothing more can be sent on it.
+    expect(await refusal(req("routine.removalDecision", { shop: SHOP_A.id, approval, approve: true }))).toMatchObject({ code: "approval_required" });
+    expect(api.to("POST", "/v1/routines/remove")).toHaveLength(1);
+  });
+
   it("refuses an ask whose name the routine no longer has, and one the API answers with another action", async () => {
     const { api, req } = await opened();
     expect(await refusal(req("routine.removal", { shop: SHOP_A.id, routine: "rt-0003-books", name: "Old name" }))).toMatchObject({ code: "routine_changed" });
