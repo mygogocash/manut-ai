@@ -6,9 +6,9 @@ An item's row in the plan and the design document it names are its spec; `docs/b
 an item in flight. Each item is also a GitHub issue titled `[id]`, labelled `backlog: ...` and `area: ...`, on the
 project [Manut AI backlog](https://github.com/orgs/mygogocash/projects/20), kept in step by `github-backlog.py`.
 
-In flight 10, ready to build 7, waiting on another item 6, waiting on the owner 33, later 16, parked 4.
+In flight 11, ready to build 7, waiting on another item 5, waiting on the owner 33, later 16, parked 4.
 
-## In flight (10)
+## In flight (11)
 
 Started on a branch and not merged; the lead reviews each before it merges.
 
@@ -40,7 +40,7 @@ Everything each depends on is done, and nothing waits on the owner.
 | 238h | A member's name and face (6): `POST /v1/team/name` (64 characters, one line, masked), `POST /v1/team/face` (PNG, JPEG or WebP by their first bytes, never SVG, 320 KiB) ... | Sonnet |
 | 247 | What each runtime reports, drawn where the canvas puts it: the chat header's Answer, Used and Steps tabs and its cost line (row 85f, "Not built"), a lane's trace with ... | Opus |
 
-## Waiting on another item (6)
+## Waiting on another item (5)
 
 | Item | What | Waits for | Model |
 | --- | --- | --- | --- |
@@ -49,7 +49,6 @@ Everything each depends on is done, and nothing waits on the owner.
 | 264 | Grok, OpenCode and pi beside the others (rows 101d, 106b): use outside Manut AI read for each (Grok's fields once real files show whether they are per turn or running ... | 184 | Sonnet |
 | 279 | Manut AI's MCP server past threads (`docs/paradev-parity.md:200`, row 103): tools for terminals, tasks and hosts, each held to the same asks as the app's own buttons. ... | 285 | Opus |
 | 349 | Cloud shop push notifications and notification prefs (mobile redesign Phase 3): extend APNs and Web Push from `RelayObject` (Macs) to `TenantObject` shop events ... | 341, 243 | Opus |
-| 350 | Mobile roadmap convergence (mobile redesign Phase 3): wire proactive Morning Brief (333) into Home Card Deck and `Manut`; load approved Thai dictionary (334) and ... | 333, 334, 243, 244, 346, 347, 348, 349 | Opus |
 
 ## Waiting on the owner (33)
 
