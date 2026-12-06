@@ -49,6 +49,15 @@ const refusal = (p: Promise<unknown>) => p.then(() => null, (e: BridgeError) => 
 const sent = (api: FakeApi) => api.calls.filter((c) => c.method !== "GET" && c.path !== "/v1/shops/session").map((c) => [c.method, c.path, c.bearer, c.body]);
 const daily = { kind: "daily", at: "15:00" } as const;
 const make = (over: Record<string, unknown> = {}) => ({ shop: SHOP_A.id, name: "Remind me about parcels", action: "draft", trigger: daily, ...over });
+/** The names the fixtures give the routines a removal names (item 238b: the ask names the routine the owner saw). */
+const NAMES: Record<string, string> = { "rt-0001-brief": "Morning brief", "rt-0003-books": "The books" };
+type Req = (op: string, params?: unknown) => Promise<any>;
+/** Customize's Remove question, start to end: the ask opened, the owner's Remove settling it, then the removal consuming it. */
+async function removeWith(req: Req, shop: unknown, routine: string, name = NAMES[routine] ?? routine): Promise<any> {
+  const approval = await req("routine.removal", { shop, routine, name });
+  await req("routine.removalDecision", { shop, approval, approve: true });
+  return req("routine.remove", { shop, routine, approval: approval.id });
+}
 
 beforeEach(() => {
   vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout", "setInterval", "clearInterval", "Date"] });
@@ -119,7 +128,9 @@ describe("making a routine", () => {
     const { shop } = await store.actions.routineList();
     const { routine } = await store.actions.routineCreate(shop, { name: "Remind me about parcels", action: "draft", trigger: daily });
     expect(routine.name).toBe("Remind me about parcels");
-    expect(await store.actions.routineRemove(shop, routine.id)).toEqual({ routine: routine.id });
+    const ask = await store.actions.routineRemoval(shop, routine.id, routine.name);
+    await store.actions.routineRemovalDecision(shop, ask, true);
+    expect(await store.actions.routineRemove(shop, routine.id, ask.id)).toEqual({ routine: routine.id });
   });
 });
 
@@ -141,7 +152,7 @@ describe("what the form offers is what the API accepts", () => {
         // the body was exactly what the form builds, plus nothing
         expect(Object.keys(sent(api).at(-1)![3] as object).sort(), `${action} ${when}`).toEqual(["action", "name", "trigger"]);
         // keep the team under its limit while every one is tried
-        if (made % 10 === 0) for (const r of (await req("routine.list", {})).routines) if (r.id.startsWith("rt-made-")) await req("routine.remove", { shop: SHOP_A.id, routine: r.id });
+        if (made % 10 === 0) for (const r of (await req("routine.list", {})).routines) if (r.id.startsWith("rt-made-")) await removeWith(req, SHOP_A.id, r.id, r.name);
       }
     }
     expect(made).toBe(FORM_ACTIONS.length * FORM_WHENS.length);
@@ -227,8 +238,8 @@ describe("a shop's own team", () => {
     expect((await req("routine.list", {})).routines.map((r: { id: string }) => r.id)).toEqual(["rt-c-0001"]);
     expect(api.to("POST", "/v1/routines").every((c) => c.bearer !== OWNER_C)).toBe(true);
     // and the same for a removal
-    await req("routine.remove", { shop: listedForA.shop, routine: routine.id });
-    expect(sent(api).at(-1)).toEqual(["POST", "/v1/routines/remove", OWNER_A, { routineId: routine.id }]);
+    await removeWith(req, listedForA.shop, routine.id, routine.name);
+    expect(sent(api).at(-1)).toEqual(["POST", "/v1/routines/remove", OWNER_A, { routineId: routine.id, approval: expect.any(String) }]);
     expect((await req("routine.list", {})).routines.map((r: { id: string }) => r.id)).toEqual(["rt-c-0001"]);
   });
 
@@ -293,7 +304,7 @@ describe("what the API refuses when a routine is made, said in words", () => {
     await vi.advanceTimersByTimeAsync(61_000);
     expect(await refusal(req("routine.create", make()))).toEqual({ code: "full", message: t("routines.err.full", { max: MAX_ROUTINES }) });
     expect(w.routines).toHaveLength(MAX_ROUTINES);
-    await req("routine.remove", { shop: SHOP_A.id, routine: "rt-fill-5" });
+    await removeWith(req, SHOP_A.id, "rt-fill-5", "Fill 5");
     await req("routine.create", make());
     expect(w.routines).toHaveLength(MAX_ROUTINES);
   });
@@ -335,11 +346,20 @@ describe("what the API refuses when a routine is made, said in words", () => {
 });
 
 describe("removing a routine", () => {
-  it("sends POST /v1/routines/remove with exactly { routineId } and the shop's own session, and answers which routine went", async () => {
+  it("opens the exact ask, settles it, then sends POST /v1/routines/remove with exactly { routineId, approval } and the shop's own session", async () => {
     const { api, shops, req } = await opened();
     const before = sent(api).length;
-    const answer = await req("routine.remove", { shop: SHOP_A.id, routine: "rt-0003-books" });
-    expect(sent(api).slice(before)).toEqual([["POST", "/v1/routines/remove", OWNER_A, { routineId: "rt-0003-books" }]]);
+    const approval = await req("routine.removal", { shop: SHOP_A.id, routine: "rt-0003-books", name: "The books" });
+    expect(approval).toEqual({ id: expect.any(String), revision: 1 });
+    // opening and settling the ask remove nothing
+    await req("routine.removalDecision", { shop: SHOP_A.id, approval, approve: true });
+    expect(shops.work[SHOP_A.id].routines.map((r) => r.id)).toEqual(["rt-0001-brief", "rt-0003-books"]);
+    const answer = await req("routine.remove", { shop: SHOP_A.id, routine: "rt-0003-books", approval: approval.id });
+    expect(sent(api).slice(before)).toEqual([
+      ["POST", "/v1/routines/removal", OWNER_A, { routineId: "rt-0003-books", name: "The books" }],
+      ["POST", "/v1/routines/removal/decision", OWNER_A, { approval: approval.id, seenRevision: 1, approve: true }],
+      ["POST", "/v1/routines/remove", OWNER_A, { routineId: "rt-0003-books", approval: approval.id }],
+    ]);
     expect(answer).toEqual({ routine: "rt-0003-books" });
     // it names the routine that went and holds none of it
     expect(JSON.stringify(answer)).not.toContain("The books");
@@ -351,7 +371,7 @@ describe("removing a routine", () => {
     const heard: string[] = [];
     rt.on("routines.update", () => heard.push("routines.update"));
     const reads = api.to("GET", "/v1/routines").length;
-    await req("routine.remove", { shop: SHOP_A.id, routine: "rt-0003-books" });
+    await removeWith(req, SHOP_A.id, "rt-0003-books");
     expect((await req("routine.list", {})).routines.map((r: { id: string }) => r.id)).toEqual(["rt-0001-brief", "sched-own"]);
     await vi.advanceTimersByTimeAsync(5);
     expect(api.to("GET", "/v1/routines").length).toBeGreaterThan(reads);
@@ -370,16 +390,63 @@ describe("removing a routine", () => {
     const { shops, req } = await opened();
     // another device removed it since the page's list was read
     shops.work[SHOP_A.id].routines = shops.work[SHOP_A.id].routines.filter((r) => r.id !== "rt-0003-books");
-    expect(await refusal(req("routine.remove", { shop: SHOP_A.id, routine: "rt-0003-books" }))).toEqual({ code: "not_found", message: t("rt.notFound") });
+    expect(await refusal(removeWith(req, SHOP_A.id, "rt-0003-books"))).toEqual({ code: "not_found", message: t("rt.notFound") });
     await vi.advanceTimersByTimeAsync(5);
     expect((await req("routine.list", {})).routines.map((r: { id: string }) => r.id)).toEqual(["rt-0001-brief", "sched-own"]);
+  });
+
+  it("sends no removal without a settled yes it opened for that shop and that routine, and a yes is used once", async () => {
+    const { api, req } = await opened();
+    const removals = () => api.to("POST", "/v1/routines/remove").length;
+    // none, one it never opened, and one settled no
+    for (const approval of [undefined, "routine-removal-99", 7]) {
+      expect(await refusal(req("routine.remove", { shop: SHOP_A.id, routine: "rt-0003-books", approval })), String(approval)).toMatchObject({ code: "approval_required" });
+    }
+    const no = await req("routine.removal", { shop: SHOP_A.id, routine: "rt-0003-books", name: "The books" });
+    await req("routine.removalDecision", { shop: SHOP_A.id, approval: no, approve: false });
+    expect(await refusal(req("routine.remove", { shop: SHOP_A.id, routine: "rt-0003-books", approval: no.id }))).toMatchObject({ code: "approval_required" });
+    // a yes for one routine is not one for the other, nor for the same routine at another shop
+    const yes = await req("routine.removal", { shop: SHOP_A.id, routine: "rt-0003-books", name: "The books" });
+    await req("routine.removalDecision", { shop: SHOP_A.id, approval: yes, approve: true });
+    expect(await refusal(req("routine.remove", { shop: SHOP_A.id, routine: "rt-0001-brief", approval: yes.id }))).toMatchObject({ code: "approval_required" });
+    expect(removals()).toBe(0);
+    // a decision on an ask it never opened, or at another revision, is not sent
+    const decisions = api.to("POST", "/v1/routines/removal/decision").length;
+    for (const approval of [{ id: "routine-removal-99", revision: 1 }, { ...yes, revision: 2 }, null]) {
+      expect(await refusal(req("routine.removalDecision", { shop: SHOP_A.id, approval, approve: true })), JSON.stringify(approval)).toMatchObject({ code: "approval_required" });
+    }
+    expect(api.to("POST", "/v1/routines/removal/decision")).toHaveLength(decisions);
+    await req("routine.remove", { shop: SHOP_A.id, routine: "rt-0003-books", approval: yes.id });
+    expect(removals()).toBe(1);
+  });
+
+  it("keeps the same yes when the removal's answer was lost, and consumes it on the next press", async () => {
+    const { api, req } = await opened();
+    const approval = await req("routine.removal", { shop: SHOP_A.id, routine: "rt-0003-books", name: "The books" });
+    await req("routine.removalDecision", { shop: SHOP_A.id, approval, approve: true });
+    api.on("POST", "/v1/routines/remove", "failed");
+    expect(await refusal(req("routine.remove", { shop: SHOP_A.id, routine: "rt-0003-books", approval: approval.id }))).toMatchObject({ code: "unavailable" });
+    api.on("POST", "/v1/routines/remove", { status: 200, json: { removed: "rt-0003-books" } });
+    expect(await req("routine.remove", { shop: SHOP_A.id, routine: "rt-0003-books", approval: approval.id })).toEqual({ routine: "rt-0003-books" });
+    expect(api.to("POST", "/v1/routines/removal")).toHaveLength(1);
+    expect(api.to("POST", "/v1/routines/remove").map((c) => c.body)).toEqual([
+      { routineId: "rt-0003-books", approval: approval.id }, { routineId: "rt-0003-books", approval: approval.id }]);
+  });
+
+  it("refuses an ask whose name the routine no longer has, and one the API answers with another action", async () => {
+    const { api, req } = await opened();
+    expect(await refusal(req("routine.removal", { shop: SHOP_A.id, routine: "rt-0003-books", name: "Old name" }))).toMatchObject({ code: "routine_changed" });
+    api.on("POST", "/v1/routines/removal", { status: 200, json: { request: { id: "a1", kind: "command", revision: 1, createdAt: NOW, expiresAt: NOW + 600_000,
+      detail: { action: "memory.forget", tenant: SHOP_A.id, routineId: "rt-0003-books", name: "The books" },
+      options: [{ id: "remove", label: "Remove", effect: "approve" }, { id: "keep", label: "Cancel", effect: "decline" }] } } });
+    expect(await refusal(req("routine.removal", { shop: SHOP_A.id, routine: "rt-0003-books", name: "The books" }))).toMatchObject({ code: "unavailable" });
   });
 
   it("is not taken as done when the answer does not name the routine", async () => {
     const { api, req } = await opened();
     for (const json of [{}, { removed: "rt-0001-brief" }, { removed: true }, null] as const) {
       api.on("POST", "/v1/routines/remove", { status: 200, json });
-      expect(await refusal(req("routine.remove", { shop: SHOP_A.id, routine: "rt-0003-books" })), JSON.stringify(json)).toEqual({ code: "unavailable", message: t("rt.change.unreadable") });
+      expect(await refusal(removeWith(req, SHOP_A.id, "rt-0003-books")), JSON.stringify(json)).toEqual({ code: "unavailable", message: t("rt.change.unreadable") });
     }
   });
 });
@@ -399,7 +466,7 @@ describe("a change that got no answer", () => {
       const { api, req } = await opened();
       api.on("POST", "/v1/routines", answer).on("POST", "/v1/routines/remove", answer);
       const made = await refusal(req("routine.create", make()));
-      const removed = await refusal(req("routine.remove", { shop: SHOP_A.id, routine: "rt-0003-books" }));
+      const removed = await refusal(removeWith(req, SHOP_A.id, "rt-0003-books"));
       for (const out of [made, removed]) {
         expect(out?.message, JSON.stringify(answer)).toBe(words);
         expect(out?.code, JSON.stringify(answer)).toMatch(/^(unavailable|offline)$/);
@@ -431,7 +498,7 @@ describe("a change that got no answer", () => {
       shops.work[SHOP_A.id].routines = shops.work[SHOP_A.id].routines.filter((r) => r.id !== "rt-0003-books");
       return { status: 503, json: { error: "routines_unavailable" } };
     });
-    expect((await refusal(req("routine.remove", { shop: SHOP_A.id, routine: "rt-0003-books" })))?.message).toBe(t("rt.change.noReply"));
+    expect((await refusal(removeWith(req, SHOP_A.id, "rt-0003-books")))?.message).toBe(t("rt.change.noReply"));
     expect((await req("routine.list", {})).routines.map((r: { id: string }) => r.id)).toEqual(["rt-0001-brief", "sched-own"]);
   });
 
@@ -452,5 +519,48 @@ describe("a change that got no answer", () => {
     expect(posts.map((c) => c.bearer)).toEqual([first, shopToken(SHOP_A.id, "owner", 2)]);
     expect(posts.map((c) => c.body)).toEqual([{ name: "Remind me about parcels", action: "draft", trigger: daily }, { name: "Remind me about parcels", action: "draft", trigger: daily }]);
     expect(shops.work[SHOP_A.id].routines.filter((r) => r.name === "Remind me about parcels")).toHaveLength(1);
+  });
+});
+
+describe("removing a routine from the Automations page (item 238c)", () => {
+  it("finds the row's routine and takes the same approval and the same path as Customize", async () => {
+    const { api, shops, req } = await opened();
+    const row = (await req("automations.list", {})).automations.find((a: { id: string }) => a.id === "rt-0003-books");
+    expect(row).toBeTruthy();
+    const before = sent(api).length;
+    const approval = await req("routine.removal", { shop: SHOP_A.id, routine: row.id, name: row.name });
+    await req("routine.removalDecision", { shop: SHOP_A.id, approval, approve: true });
+    expect(await req("automations.remove", { bot: row.bot, job: row.id, approval: approval.id })).toEqual({ job: "rt-0003-books" });
+    expect(sent(api).slice(before).map((c) => c[1])).toEqual(["/v1/routines/removal", "/v1/routines/removal/decision", "/v1/routines/remove"]);
+    expect(sent(api).at(-1)).toEqual(["POST", "/v1/routines/remove", OWNER_A, { routineId: "rt-0003-books", approval: approval.id }]);
+    expect(shops.work[SHOP_A.id].routines.map((r) => r.id)).toEqual(["rt-0001-brief"]);
+    // the yes is used: a second press with it sends nothing more
+    const after = sent(api).length;
+    expect(await refusal(req("automations.remove", { bot: row.bot, job: row.id, approval: approval.id }))).toMatchObject({ code: "not_yet" });
+    expect(sent(api).length).toBe(after);
+  });
+
+  it("opens no ask for a schedule of the shop's own and says why, and an id that is neither is not found", async () => {
+    const { api, req } = await opened();
+    const before = api.calls.length;
+    expect(await refusal(req("routine.removal", { shop: SHOP_A.id, routine: "sched-own", name: "Stock check" }))).toEqual({ code: "not_yet", message: t("rt.notRoutine") });
+    expect(await refusal(req("routine.removal", { shop: SHOP_A.id, routine: "rt-9999-none", name: "x" }))).toMatchObject({ code: "not_found" });
+    expect(api.calls).toHaveLength(before);
+  });
+
+  it("sends nothing for an unsettled ask, a no, or an ask for another routine", async () => {
+    const { api, req } = await opened();
+    const rows = (await req("automations.list", {})).automations as { id: string; bot: string; name: string }[];
+    const books = rows.find((a) => a.id === "rt-0003-books")!;
+    const brief = rows.find((a) => a.id === "rt-0001-brief")!;
+    const open = await req("routine.removal", { shop: SHOP_A.id, routine: books.id, name: books.name });
+    const before = sent(api).length;
+    expect(await refusal(req("automations.remove", { bot: books.bot, job: books.id, approval: open.id }))).toMatchObject({ code: "approval_required" });
+    await req("routine.removalDecision", { shop: SHOP_A.id, approval: open, approve: true });
+    expect(await refusal(req("automations.remove", { bot: brief.bot, job: brief.id, approval: open.id }))).toMatchObject({ code: "approval_required" });
+    const no = await req("routine.removal", { shop: SHOP_A.id, routine: brief.id, name: brief.name });
+    await req("routine.removalDecision", { shop: SHOP_A.id, approval: no, approve: false });
+    expect(await refusal(req("automations.remove", { bot: brief.bot, job: brief.id, approval: no.id }))).toMatchObject({ code: "approval_required" });
+    expect(sent(api).slice(before).every((c) => c[1] !== "/v1/routines/remove")).toBe(true);
   });
 });
