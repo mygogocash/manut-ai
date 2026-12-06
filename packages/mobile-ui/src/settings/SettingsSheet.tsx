@@ -267,6 +267,12 @@ export function SettingsSheet({ words: w, m, host, machines, practice, close }: 
             </Group>
           )}
 
+          {host.data && (
+            <Group title={host.data.label} id={`${id}-data`}>
+              <Row label={host.data.label} onClick={host.data.open} testId="settings-data" />
+            </Group>
+          )}
+
           {offerNotify && machines && notify && (
             <Group title={w["phone.set.notifications"]} id={`${id}-notify`} note={notify.note ? m.notifyNotes[notify.note] : undefined}>
               <li className="pm-li">
