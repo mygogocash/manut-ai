@@ -70,6 +70,7 @@ const NOTE_TONE: Readonly<Record<AskNote, "ok" | "info" | "warn" | "err">> = {
   too_large: "warn",
   unwritten: "warn",
   displaced_kept: "warn",
+  bad_file: "warn",
 };
 
 export function NoteBanner({ m, note }: { m: MacStrings; note: AskNote }) {

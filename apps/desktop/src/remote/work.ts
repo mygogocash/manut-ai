@@ -40,6 +40,9 @@ export interface MachineWork {
   projects(): Promise<MachineProject[]>;
   start(request: WorkStart, may: MayWork): Promise<{ ok: true; chat: string } | { ok: false; why: string }>;
   send(chat: string, message: string, may: MayWork): Promise<string | null>;
+  /** Words and one text file, already checked (item 343b), handed to the chat's agent as the Mac's own attach hands a file.
+   *  Left out, the machine does not serve `send_file`, and a phone does not offer it. */
+  sendFile?(chat: string, message: string, file: { readonly name: string; readonly text: string }, may: MayWork): Promise<string | null>;
   picture(request: PictureRequest): Promise<PictureChunk | null>;
   /** What this machine is kept for, read now and never kept by the caller (part 14): serve.ts refuses a `start` outside it as `role` before any
    *  passkey challenge, and `start` asks again just before its lane opens. Left out, the machine is for Anything. */
