@@ -4093,9 +4093,10 @@ and a closed lane's conversation in the + menu (Left for later).
 - The dial for a session in its own terminal: the shell starting the agent with the permission mode and allowed
   commands the dial gives (Claude Code's `--permission-mode` and `--allowedTools`). That is Rust, and it widens the
   shell's fixed list of arguments, so it wants its own review.
-- Bringing the chat back with the files, after a rewind. Neither Claude Code nor Codex has a message for it (see Bring it back).
-  Two routes that are not messages were not tried, since each starts something new in the developer's own agent history and so
-  wants a decision: Claude Code's CLI has `--resume` with `--fork-session` (whether a resume brings back messages a rewind cut
+- Bringing the chat back with the files, after a rewind. The owner said yes on 6 Dec 2026 (item 293), so the decision a new
+  thread in the developer's own agent history wanted is made; it is still not built, since neither Claude Code nor Codex has a
+  message for it (see Bring it back) and the two routes below need a real agent to try, which spends the owner's plan. The
+  routes: Claude Code's CLI has `--resume` with `--fork-session` (whether a resume brings back messages a rewind cut
   was not checked), and Codex has `thread/fork`, which could keep a copy of the thread before each rewind and move the session
   to it, at the cost of a thread more in the developer's own Codex history for every rewind.
 - Rewinding a turn sent before the app restarted, or before the agent started again: Claude Code and Codex take back only
