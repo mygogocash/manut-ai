@@ -1,7 +1,7 @@
 import { createExecutionContext, runInDurableObject, waitOnExecutionContext } from "cloudflare:test";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import { CHAT_LINK_MS, EXPORT_SNAPSHOT_CHARS, HIDDEN, hideDetails, MAX_LIVE_CHAT_LINKS, wipeChatLinksTenant } from "../src/chat-link-store";
-import { forgetChatLinkSwitch, PUBLIC_CHAT_HEADERS } from "../src/chat-links";
+import { forgetChatLinkSwitch } from "../src/chat-links";
 import worker, { type Env } from "../src/index";
 import { tenantCall, tenantDelete, tenantExport, tenantStub } from "../src/tenant-data";
 import { auditEntries, bindings, joinHelper, linkedOwner, setFlags, setupShop, WEB, type Shop } from "./people-fixtures";
@@ -62,6 +62,16 @@ async function ownedShop() {
   const shop = await setupShop();
   const owner = await linkedOwner(shop);
   return { shop, owner: owner.headers };
+}
+
+/// The headers every public answer must carry, written out here and not read from `PUBLIC_CHAT_HEADERS`, so a header lost
+/// from that list fails the test (the sandbox among them).
+function expectPublicHeaders(headers: Headers) {
+  expect(headers.get("cache-control")).toBe("no-store");
+  expect(headers.get("x-robots-tag")).toBe("noindex, nofollow");
+  expect(headers.get("referrer-policy")).toBe("no-referrer");
+  expect(headers.get("x-content-type-options")).toBe("nosniff");
+  expect(headers.get("content-security-policy")).toBe("sandbox; default-src 'none'");
 }
 
 /// What the shop's object keeps under chat link keys.
@@ -138,6 +148,17 @@ describe("hiding details", () => {
     expect(hideDetails("Pay EUR 500 now")).toBe(`Pay ${HIDDEN} now`);
   });
 
+  it("hides a whole amount written with a decimal comma or a decimal point, before or after its currency", () => {
+    for (const text of ["Pay EUR 1.250,50 today", "Pay EUR 1,250.50 today", "Pay 1.250,50 EUR today", "Pay 1,250.50 EUR today",
+      "Pay ฿๑.๒๕๐,๕๐ today"]) {
+      const hidden = hideDetails(text);
+      expect(hidden, text).toBe(`Pay ${HIDDEN} today`);
+      expect(hidden, text).not.toMatch(/[\d๐-๙]/);
+    }
+    // A comma or a full stop that ends a sentence is not part of the number.
+    expect(hideDetails("Pay THB 500, thanks.")).toBe(`Pay ${HIDDEN}, thanks.`);
+  });
+
   it("hides an amount that follows a list comma, and still reads 1,250 as one amount", () => {
     expect(hideDetails("Pay 100 baht,500 baht")).toBe(`Pay ${HIDDEN},${HIDDEN}`);
     expect(hideDetails("Pay 1,250 baht")).toBe(`Pay ${HIDDEN}`);
@@ -172,6 +193,20 @@ describe("hiding details", () => {
     hideDetails("1".repeat(8000) + " " + "a".repeat(8000));
     expect(performance.now() - started).toBeLessThan(50);
     expect(hideDetails("Pay 500 baht, mail user@example.com")).toBe(`Pay ${HIDDEN}, mail ${HIDDEN}`);
+  });
+});
+
+describe("the switch's default", () => {
+  it("is off when no operator record and no CHAT_LINKS binding exist", async () => {
+    // beforeEach turned the switch on through the operator's record; take that record away so only the default is left.
+    await runInDurableObject(bindings.AUTH.get(bindings.AUTH.idFromName("auth")), (_instance, state) => state.storage.delete("flags"));
+    forgetChatLinkSwitch();
+    expect((bindings as unknown as Record<string, unknown>).CHAT_LINKS).toBeUndefined();
+    const { shop, owner } = await ownedShop();
+    const thread = await keep(shop, "Our prices", "Somtam is 60 baht");
+    const made = await call(owner, "POST", "/v1/chat-links", { thread, includeDetails: false });
+    expect(made).toMatchObject({ status: 403, body: { error: "feature_disabled", feature: "chatLinks" } });
+    expect(await storedKeys(shop)).toEqual([]);
   });
 });
 
@@ -383,7 +418,7 @@ describe("the public read", () => {
     const link = (await create(owner, thread)).body.link as Link;
     const seen = await visit(link.url);
     expect(seen.status).toBe(200);
-    for (const [name, value] of Object.entries(PUBLIC_CHAT_HEADERS)) expect(seen.headers.get(name), name).toBe(value);
+    expectPublicHeaders(seen.headers);
     expect(seen.headers.get("set-cookie")).toBeNull();
     expect(Object.keys(seen.body).sort()).toEqual(["createdAt", "cut", "expiresAt", "messages", "title"]);
     // No id of the shop, the conversation or the link is in it, so nothing on the page can name anything to change.
@@ -415,8 +450,7 @@ describe("the public read", () => {
     expect(answer.status).toBe(429);
     expect(await answer.json()).toEqual({ error: "rate_limited" });
     // Its denial is a public answer too: kept out of caches and indexes, with its retry-after kept.
-    expect(answer.headers.get("cache-control")).toBe("no-store");
-    expect(answer.headers.get("x-robots-tag")).toBe("noindex, nofollow");
+    expectPublicHeaders(answer.headers);
     expect(answer.headers.get("retry-after")).toBe("60");
     expect(keys).toEqual(["203.0.113.9"]);
     expect(objects).toBe(0);

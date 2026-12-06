@@ -133,9 +133,12 @@ const endOf = (link: StoredChatLink) => link.endedAt ?? link.expiresAt;
 /// A digit is an ASCII one or a Thai one (๐ to ๙), since `\d` alone misses `๕๐๐` and a shop writes amounts both ways.
 /// A sign after a currency is `+`, `-` or the typographic minus `−`, so `THB +500` and `THB −500` are hidden like `THB -500`.
 const D = "[\\d๐-๙]";
+/// One number as written anywhere: digits, with a `,` or `.` only where a digit follows it, so `1,250.50` and the European
+/// `1.250,50` are each read whole, while a comma or full stop that ends a sentence (`THB 500, thanks`) is left outside it.
+const NUM = D + "(?:[\\d๐-๙]|[,.](?=" + D + "))*";
 const AMOUNT = new RegExp(
-  "(?:฿|THB|USD|EUR|US\\$|\\$|€|£|¥)\\s{0,8}[+\\-−]?" + D + "[\\d๐-๙,]*(?:\\." + D + "+)?" +
-  "|(?<![\\d๐-๙])(?<![\\d๐-๙],)" + D + "[\\d๐-๙,]*(?:\\." + D + "+)?\\s{0,8}(?:บาท|สตางค์|฿|baht|THB|satang|USD|EUR|€|£|¥|US\\$|\\$|dollars?|ドル|円|원|元|块)",
+  "(?:฿|THB|USD|EUR|US\\$|\\$|€|£|¥)\\s{0,8}[+\\-−]?" + NUM +
+  "|(?<![\\d๐-๙])(?<![\\d๐-๙],)" + NUM + "\\s{0,8}(?:บาท|สตางค์|฿|baht|THB|satang|USD|EUR|€|£|¥|US\\$|\\$|dollars?|ドル|円|원|元|块)",
   "giu");
 /// The people a thing goes to, as far as their words show it: an email address, a phone number (Thai, or any with a `+`
 /// country code) and a LINE id or handle written with `@`.

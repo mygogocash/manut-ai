@@ -184,6 +184,23 @@ export function questionLost(asked: string | null, rows: readonly SharedRow[]): 
   return asked !== null && !rows.some((r) => r.key === asked);
 }
 
+/** The rows still open at `now` (seconds): a chat link past its end is gone from the list without waiting for a read, and an
+ *  artifact link, which has no end, stays. */
+export function liveRows(rows: readonly SharedRow[], now: number): SharedRow[] {
+  return rows.filter((r) => r.expiresAt === null || r.expiresAt > now);
+}
+
+/// How often the page looks at the clock again while it is open, so a link's time left and its end show without a reload.
+const CLOCK_TICK_MS = 30 * 1000;
+
+/// What a Stop that failed with an unknown outcome does: the list is read again first (the server may have stopped the link
+/// before its answer was lost, and a retry would then answer not_found for good), and the error is shown after, since a read
+/// clears it. A read that fails too leaves the earlier rows, as `load` keeps them.
+export async function reloadThenReport(load: () => Promise<void>, report: (e: unknown) => void, error: unknown): Promise<void> {
+  await load().catch(() => undefined);
+  report(error);
+}
+
 /// Hands out one ticket per read of the list; a ticket is the newest only until the next read starts. A read that finishes
 /// after a newer one began (a slow list overtaken by the one a Stop asked for) must not draw its older rows.
 export function newestRead(): () => () => boolean {
@@ -211,6 +228,11 @@ export function SharingPage() {
   shopNow.current = shop;
   const shownFor = useRef<{ shop: unknown; rows: SharedRow[] }>({ shop, rows: [] });
   const off = !settings.publish && !settings.chats;
+  const [clock, setClock] = useState(() => Date.now() / 1000);
+  useEffect(() => {
+    const timer = setInterval(() => setClock(Date.now() / 1000), CLOCK_TICK_MS);
+    return () => clearInterval(timer);
+  }, []);
 
   const load = useCallback(async () => {
     const isNewest = newestLoad();
@@ -285,7 +307,7 @@ export function SharingPage() {
       sayToast(t("shr.stopped", { title: row.title }));
       await load();
     } catch (e) {
-      setError(message(e, t("shr.err.stop")));
+      await reloadThenReport(load, (err) => setError(message(err, t("shr.err.stop"))), e);
     } finally {
       setBusy(null);
     }
@@ -315,8 +337,7 @@ export function SharingPage() {
       // ("already used"). The list is read again first, so a page that is gone leaves it and its question is taken back; one
       // that remains keeps its question and the same approval for the next press. The error is shown after, since a load
       // clears it.
-      await load().catch(() => undefined);
-      setError(message(e, t("shr.err.stop")));
+      await reloadThenReport(load, (err) => setError(message(err, t("shr.err.stop"))), e);
     } finally {
       setBusy(null);
     }
@@ -331,12 +352,12 @@ export function SharingPage() {
   return (
     <SharingView
       off={off}
-      rows={rows}
+      rows={rows && liveRows(rows, clock)}
       error={error}
       offline={offline}
       busy={busy}
       asking={asking}
-      now={Date.now() / 1000}
+      now={clock}
       onStop={(row) => void stop(row)}
       onConfirm={() => void confirm()}
       onKeep={keep}

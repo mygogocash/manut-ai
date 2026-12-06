@@ -7,7 +7,7 @@ import { beforeEach, describe, expect, it, vi } from "vitest";
 import { LANGS, setLang, t } from "../i18n";
 import { APP_PAGES } from "./pages";
 import { RemovalIntent } from "../runtime/removalIntent";
-import { artifactRows, chatRows, intentAfterFailure, keepUnread, newestRead, opensWords, questionLost, readLinks, SharingView, timeLeft, withoutRow, type SharingViewProps } from "./SharingPage";
+import { artifactRows, chatRows, intentAfterFailure, keepUnread, liveRows, newestRead, opensWords, questionLost, readLinks, reloadThenReport, SharingView, timeLeft, withoutRow, type SharingViewProps } from "./SharingPage";
 
 const NOW = 1_800_000_000;
 const CHAT = { id: "chl-1", thread: "cht-1", title: "Christmas post", includeDetails: false, createdAt: NOW - 86_400, expiresAt: NOW + 3 * 86_400 + 60, opens: 4, messages: 6 };
@@ -156,5 +156,25 @@ describe("a list read that is overtaken", () => {
     const afterStop = start();
     expect(slow()).toBe(false);
     expect(afterStop()).toBe(true);
+  });
+});
+
+describe("the clock of the list", () => {
+  it("drops a chat link once its end has passed and keeps artifact links, which have no end", () => {
+    const rows = [...chatRows("pilot:a", [CHAT, { ...CHAT, id: "chl-2", expiresAt: NOW + 60 }]), ...artifactRows("pilot:a", [PAGE])];
+    expect(liveRows(rows, NOW).map((r) => r.id)).toEqual(["chl-1", "chl-2", "art-1"]);
+    expect(liveRows(rows, NOW + 61).map((r) => r.id)).toEqual(["chl-1", "art-1"]);
+    expect(liveRows(rows, NOW + 100 * 86_400).map((r) => r.id)).toEqual(["art-1"]);
+  });
+});
+
+describe("a Stop whose outcome is unknown", () => {
+  it("reads the list again before it shows the error, and shows it even when that read fails too", async () => {
+    const order: string[] = [];
+    await reloadThenReport(async () => void order.push("load"), () => order.push("report"), new Error("lost"));
+    expect(order).toEqual(["load", "report"]);
+    const failed: string[] = [];
+    await reloadThenReport(async () => { throw new Error("offline"); }, (e) => failed.push((e as Error).message), new Error("lost"));
+    expect(failed).toEqual(["lost"]);
   });
 });

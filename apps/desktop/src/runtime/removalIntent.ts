@@ -8,6 +8,8 @@ export interface RemovalApproval { id: string; revision: number }
 export class RemovalIntent {
   private readonly opening: Promise<{ ok: true; approval: RemovalApproval } | { ok: false; error: unknown }>;
   private approved = false;
+  /** A yes has been sent at least once, so its answer may have been lost after the server recorded it. */
+  private yesSent = false;
   private cancelled = false;
   private busy = false;
   private declined = false;
@@ -89,7 +91,16 @@ export class RemovalIntent {
         throw new Error(t("rt.change.refused"));
       }
       if (!this.approved) {
-        await this.actions.decide(opened.approval, true);
+        const retry = this.yesSent;
+        this.yesSent = true;
+        try {
+          await this.actions.decide(opened.approval, true);
+        } catch (error) {
+          // A repeat of a yes whose answer was lost finds it already recorded: `already_decided` then means our own yes stands, and
+          // the consume that follows is the gate, since the server refuses it if the decision was in fact a no. The first press
+          // never takes this way out, so another device's earlier answer is still reported. approval-core's contract is unchanged.
+          if (!(retry && isBridgeError(error) && error.code === "already_decided")) throw error;
+        }
         this.approved = true;
       }
       return opened.approval;

@@ -124,6 +124,21 @@ describe("a removal confirmation", () => {
     expect(decide.mock.calls).toEqual([[approval, true], [approval, false]]);
   });
 
+  it("finishes the removal on a repeat press after a yes whose answer was lost, and never repeats a refused first yes", async () => {
+    const decide = vi.fn().mockRejectedValueOnce({ code: "offline", message: "lost yes" }).mockRejectedValueOnce({ code: "already_decided", message: "settled" });
+    const consume = vi.fn(async () => undefined);
+    const intent = new RemovalIntent({ open: async () => approval, decide });
+    await expect(intent.perform(() => true, consume)).rejects.toMatchObject({ code: "offline" });
+    expect(consume).not.toHaveBeenCalled();
+    await expect(intent.perform(() => true, consume)).resolves.toBe(true);
+    expect(consume).toHaveBeenCalledWith(approval);
+    // A first yes that the server refuses as already decided (another device said no) is still reported, and consumes nothing.
+    const refused = new RemovalIntent({ open: async () => approval, decide: vi.fn().mockRejectedValue({ code: "already_decided", message: "no" }) });
+    const never = vi.fn(async () => undefined);
+    await expect(refused.perform(() => true, never)).rejects.toMatchObject({ code: "already_decided" });
+    expect(never).not.toHaveBeenCalled();
+  });
+
   it("a failed opening cannot decide or consume anything", async () => {
     const decide = vi.fn(async () => undefined);
     const intent = new RemovalIntent({ open: async () => { throw new Error("offline"); }, decide });
