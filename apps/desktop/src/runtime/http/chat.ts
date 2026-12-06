@@ -186,14 +186,16 @@ export function decodeChatThreads(json: unknown): ChatThreadView[] | null {
 }
 
 /** What a message came to (`POST /v1/chat/messages`): the conversation, the owner's message as kept and Buddy's answer; null when
- *  this build cannot read it whole. */
-export function decodeExchange(json: unknown): { thread: ChatThreadView; message: ChatMessageView; answer: ChatMessageView } | null {
+ *  this build cannot read it whole. `costSatang` is what the answer's model call cost in whole satang (item 247), there only when
+ *  the API gave a whole, non-negative number: a cost it cannot read is left out, and never stops the answer from showing. */
+export function decodeExchange(json: unknown): { thread: ChatThreadView; message: ChatMessageView; answer: ChatMessageView; costSatang?: number } | null {
   if (!isObj(json)) return null;
   const thread = decodeChatThread(json.thread);
   const message = decodeChatMessage(json.message);
   const answer = decodeChatMessage(json.answer);
   if (!thread || !message || !answer || message.from !== "owner" || answer.from !== "buddy") return null;
-  return { thread, message, answer };
+  const cost = json.costSatang;
+  return { thread, message, answer, ...(typeof cost === "number" && Number.isSafeInteger(cost) && cost >= 0 ? { costSatang: cost } : {}) };
 }
 
 /** One conversation and a page of its messages (`GET /v1/chat/threads/{id}`), or null when any of it cannot be read: a conversation with a
@@ -593,7 +595,8 @@ export class BuddyChat {
     // the turn is said only now, and began when the message went: its line says how long Buddy took (`since`)
     this.link.emit({ event: "turn.start", ...at, since: asked });
     this.link.emit({ event: "message", ...at, id: `${exchange.thread.id}/${exchange.answer.id}`, text: answerText(exchange.answer) });
-    this.link.emit({ event: "turn.end", ...at, outcome: "done" });
+    // what the answer cost, as the API priced it (item 247); an answer whose cost cannot be read says none rather than nothing
+    this.link.emit({ event: "turn.end", ...at, outcome: "done", ...(exchange.costSatang === undefined ? {} : { usage: { cost_satang: exchange.costSatang } }) });
     // The main chat's first message made a conversation: it is listed with the others from now on.
     if (target.main && api === null) this.link.emit({ event: "thread.added", bot: TEAM, thread: conv.id, title: conv.title });
     return { input_id: `${exchange.thread.id}/${exchange.message.id}` };

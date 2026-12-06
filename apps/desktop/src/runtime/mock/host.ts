@@ -33,6 +33,7 @@ import type {
   Msg,
   OpMap,
   ShopRow,
+  TurnUsage,
 } from "../../lib/protocol";
 import type { NodeSessionResult } from "../../harness/session";
 import { firstWords, type ThreadEvent, type ThreadOps } from "../../threads/types";
@@ -820,7 +821,11 @@ export class MockHost {
       withdrawn: (agentId) => {
         for (const [id, w] of this.pending) if (w.key === key && w.agent === agentId) this.dropAgentAsk(id, w);
       },
-      end: (outcome) => live() && this.endTurn(key, outcome),
+      end: (outcome, usage) => live() && this.endTurn(key, outcome, { usage }),
+      // after Stop the turn is over here; its usage goes out on its own event, and only while no newer turn has started in this chat
+      late: (usage) => {
+        if (!this.turns[key]) this.ev(key, "turn.usage", { usage });
+      },
     };
     this.mind.send({ key, text, before: this.before(key, text), prompt: this.buddyInstructions() }, out);
   }
@@ -862,7 +867,7 @@ export class MockHost {
       });
   }
 
-  private endTurn(key: string, outcome: "done" | "interrupted" | "error", { drop = false } = {}): void {
+  private endTurn(key: string, outcome: "done" | "interrupted" | "error", { drop = false, usage }: { drop?: boolean; usage?: TurnUsage | null } = {}): void {
     const t = this.turns[key];
     if (!t) return;
     t.timers.forEach(clearTimeout);
@@ -873,7 +878,8 @@ export class MockHost {
     const [bot, session] = splitKey(key);
     if (session === undefined) this.bots[bot].running = false;
     if (drop) this.queues[key] = [];
-    this.ev(key, "turn.end", { outcome });
+    // what the turn used, when Buddy's agent said (item 247); a scripted turn calls no model and says nothing
+    this.ev(key, "turn.end", { outcome, ...(usage ? { usage } : {}) });
     this.ev(key, "bot.status", { status: this.bots[bot].status, running: false });
     // A member Pause everyone stopped starts nothing, so a message that waited behind this turn keeps waiting for
     // Resume everyone (`startQueued` then sends it).
@@ -1532,6 +1538,32 @@ export class MockHost {
       }),
     "routine.pause": (p) => this.atTeam(p.shop, ROUTINES_WORDS, () => ({ routine: this.switchRoutine(p.routine, false) })),
     "routine.resume": (p) => this.atTeam(p.shop, ROUTINES_WORDS, () => ({ routine: this.switchRoutine(p.routine, true) })),
+    // Removing a routine takes the same exact ask as the connected runtime's (item 238b): opened by Customize's Remove question,
+    // settled once by its press, and consumed by the removal, with approval-core's own transitions over the demo.
+    "routine.removal": (p) =>
+      this.atTeam(p.shop, ROUTINES_WORDS, () => {
+        const stored = this.routines.find((r) => r.routine.id === p.routine);
+        if (!stored) throw new OpError("not_found", "No such routine.");
+        if (stored.routine.name !== p.name) throw new OpError("routine_changed", t("rt.change.refused"));
+        const id = this.nextId("routine-removal");
+        const { result, next } = openTransition(undefined, { id, kind: "command", expiresAt: this.nowMs() + 600_000,
+          detail: { action: "routine.remove", tenant: p.shop, routineId: stored.routine.id, name: stored.routine.name },
+          options: [{ id: "remove", label: "Remove routine", effect: "approve" }, { id: "keep", label: "Cancel", effect: "decline" }],
+        }, this.nowMs());
+        if (!result.ok || !next) throw new OpError("approval_required", t("rt.change.refused"));
+        this.removalAsks.set(id, next);
+        return { id, revision: result.request.revision };
+      }),
+    "routine.removalDecision": (p) => this.atTeam(p.shop, ROUTINES_WORDS, () => {
+      const record = this.removalAsks.get(p.approval.id);
+      const detail = record?.request.detail as { action?: string; tenant?: string } | undefined;
+      if (detail?.action !== "routine.remove" || detail.tenant !== p.shop) throw new OpError("approval_mismatch", t("rt.change.refused"));
+      const { result, next } = decideTransition(record, { requestId: p.approval.id, seenRevision: p.approval.revision,
+        optionId: p.approve ? "remove" : "keep", role: "owner", decidedBy: "practice-owner" }, { running: {}, now: this.nowMs() });
+      if (!result.ok) throw new OpError(result.refused === "expired" ? "approval_expired" : result.refused, t("rt.change.refused"));
+      if (next) this.removalAsks.set(p.approval.id, next);
+      return {};
+    }),
     "routine.allowNightReplies": (p) => this.atTeam(p.shop, ROUTINES_WORDS, () => ({ routine: this.setNightReplies(p.routine, true) })),
     "routine.stopNightReplies": (p) => this.atTeam(p.shop, ROUTINES_WORDS, () => ({ routine: this.setNightReplies(p.routine, false) })),
     "routine.remove": (p) =>
@@ -1539,6 +1571,15 @@ export class MockHost {
         const key = this.needText(p.routine, "routine");
         const at = this.routines.findIndex((r) => r.routine.id === key);
         if (at < 0) throw new OpError("not_found", "No such routine.");
+        const approval = typeof p.approval === "string" ? this.removalAsks.get(p.approval) : undefined;
+        const detail = approval?.request.detail as { action?: string; tenant?: string; routineId?: string; name?: string } | undefined;
+        if (!approval || approval.status !== "decided" || approval.decision.optionId !== "remove" ||
+            detail?.action !== "routine.remove" || detail.tenant !== p.shop || detail.routineId !== key ||
+            detail.name !== this.routines[at]!.routine.name || !approval.request.expiresAt ||
+            approval.request.expiresAt <= this.nowMs() || this.consumedRemovals.has(p.approval!)) {
+          throw new OpError("approval_required", t("rt.change.refused"));
+        }
+        this.consumedRemovals.add(p.approval!);
         this.routines.splice(at, 1);
         return { routine: key };
       }),
@@ -1596,6 +1637,15 @@ export class MockHost {
     "artifacts.removal": () => this.practiceLinks(),
     "artifacts.removalDecision": () => this.practiceLinks(),
     "artifacts.remove": () => this.practiceLinks(),
+
+    // ---- Manut's update feed (item 333a): Practice has no shop in the cloud to post from, so its feed is empty, and the Manut page
+    // shows only Kit's coding jobs on this Mac.
+    "updates.list": () => ({ shop: this.shop, posts: [], next: null }),
+    // The daily summary (item 333b) spends from a shop's AI budget, which Practice has none of, so its switch is not shown.
+    "updates.summary": () => ({ shop: this.shop, summary: null }),
+    "updates.setSummary": () => {
+      throw new OpError("unavailable", t("mfeed.err.unavailable"));
+    },
 
     // ---- Settings › People: the sample owner, helper and invite, which only the person's own shop has. The list is the shop
     // being viewed; a change acts on the shop its list was read for, as on the connected runtime.

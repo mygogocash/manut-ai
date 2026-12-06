@@ -120,6 +120,15 @@
 .head-right .mp {
   max-width: 100%;
 }
+/* the canvas's cost line (item 247): quiet, in figures that line up, and the first thing to give way in a narrow header */
+.head-right > .head-cost {
+  color: var(--muted);
+  font-size: var(--fs-12);
+  font-variant-numeric: tabular-nums;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
 [data-testid="model-label"] {
   min-width: 0;
   max-width: 18ch;
@@ -1323,6 +1332,14 @@
 
 /* the right panel's button, right of the model control: borderless, gray while the panel is open, no accent; the
    live dot sits on its corner while subagents work. The model control gives way first (it can shrink, this cannot) */
+/* Manut's Updates button (item 333a) stands just left of the header's right side, so it takes the free space before it. */
+.head-updates {
+  margin-left: auto;
+  flex: none;
+}
+.head-updates + .head-right {
+  margin-left: 0;
+}
 .head-right > .head-pb {
   position: relative;
   flex: none;

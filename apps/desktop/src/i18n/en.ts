@@ -35,6 +35,7 @@ import { conn } from "./en/conn";
 import { consent } from "./en/consent";
 import { cont } from "./en/cont";
 import { copy } from "./en/copy";
+import { cost } from "./en/cost";
 import { ctl } from "./en/ctl";
 import { customize } from "./en/customize";
 import { daemon } from "./en/daemon";
@@ -55,6 +56,7 @@ import { find } from "./en/find";
 import { gate } from "./en/gate";
 import { gathered } from "./en/gathered";
 import { google } from "./en/google";
+import { gpt } from "./en/gpt";
 import { graph } from "./en/graph";
 import { harness } from "./en/harness";
 import { head } from "./en/head";
@@ -90,6 +92,7 @@ import { mention } from "./en/mention";
 import { menu } from "./en/menu";
 import { mode } from "./en/mode";
 import { move } from "./en/move";
+import { mfeed } from "./en/mfeed";
 import { mp } from "./en/mp";
 import { nav } from "./en/nav";
 import { nc } from "./en/nc";
@@ -230,6 +233,7 @@ export const en = {
   ...consent,
   ...cont,
   ...copy,
+  ...cost,
   ...ctl,
   ...customize,
   ...daemon,
@@ -250,6 +254,7 @@ export const en = {
   ...gate,
   ...gathered,
   ...google,
+  ...gpt,
   ...graph,
   ...harness,
   ...head,
@@ -285,6 +290,7 @@ export const en = {
   ...menu,
   ...mode,
   ...move,
+  ...mfeed,
   ...mp,
   ...nav,
   ...nc,

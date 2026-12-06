@@ -71,6 +71,14 @@ export const CloseIcon = () => (
   </Icon>
 );
 
+
+// The composer's + (item 343), which opens the sheet that attaches a text file.
+export const PlusIcon = () => (
+  <Icon>
+    <path d="M12 5v14M5 12h14" />
+  </Icon>
+);
+
 /** Your Mac, a tile of More (item 339). */
 export const MacIcon = () => (
   <Icon size={26}>
@@ -119,6 +127,35 @@ export const DotsIcon = () => (
     <circle cx="6" cy="12" r="1.2" fill="currentColor" />
     <circle cx="12" cy="12" r="1.2" fill="currentColor" />
     <circle cx="18" cy="12" r="1.2" fill="currentColor" />
+  </Icon>
+);
+
+export const InfoIcon = () => (
+  <Icon>
+    <path d="M12 3a9 9 0 1 0 0 18 9 9 0 0 0 0-18ZM12 11v5M12 8h.01" />
+  </Icon>
+);
+
+export const ChevronIcon = () => (
+  <Icon size={16}>
+    <path d="m9 6 6 6-6 6" />
+  </Icon>
+);
+
+/** Scheduled, a tile of More on `/app/` (item 344a): a clock. */
+export const ScheduledIcon = () => (
+  <Icon size={26}>
+    <circle cx="12" cy="12" r="8" />
+    <path d="M12 7.5V12l3 2" />
+  </Icon>
+);
+
+/** Customize, a tile of More on `/app/` (item 344a): two sliders. */
+export const CustomizeIcon = () => (
+  <Icon size={26}>
+    <path d="M5 8h14M5 16h14" />
+    <circle cx="9" cy="8" r="2.2" />
+    <circle cx="15" cy="16" r="2.2" />
   </Icon>
 );
 

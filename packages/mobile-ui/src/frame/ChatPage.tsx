@@ -13,8 +13,9 @@
 //
 // Item 338 (Gate G7) made it the mobile chat screen. The companion, the Manut tab's one conversation, draws Manut's answers
 // in bubbles; a task or code chat draws them full width with no bubble; the person's own words are in a bubble in both. A
-// message the person sends carries an honest receipt (chat/model.ts): Sending, Queued or Didn't send with Try again, and
-// never Seen. The page scrolls under the shell's floating title, behind its one blur (shell.css `.ps-blur`).
+// message the person sends carries an honest receipt (chat/model.ts): Sending, Queued or Didn't send with Try again; once it
+// is in the chat, Seen only from the Mac's read acknowledgement, or Queued while the Mac says its agent holds it (item 343b).
+// On a Mac that lists `send_file` the composer has the + of the chat with Manut, for one text file a message (item 343b). The page scrolls under the shell's floating title, behind its one blur (shell.css `.ps-blur`).
 import { FAMILY } from "@manut/faces";
 import { whenText } from "@manut/format";
 import type { AskView, MacRemote, MacView, MessageView } from "@manut/machine-client";
@@ -22,7 +23,9 @@ import { Banner, BrokenLinkIcon, Button, CloudOffIcon, Notice, Pulse, Skeleton }
 import { useEffect, useLayoutEffect, useRef, useState, type ReactNode } from "react";
 import { ApprovalCard, NoteBanner, QuestionCard, SettledAsk } from "../asks/AskCards";
 import { Composer } from "../chat/Composer";
-import { answerStyle, receiptOf, reconcile, stillOutgoing, withReceipt, type AnswerStyle, type Outgoing } from "../chat/model";
+import { AttachedChip, useAttach } from "../chat/Attach";
+import type { Attachment } from "../chat/attachRules";
+import { answerStyle, finalRefusal, receiptOf, reconcile, stillOutgoing, threadReceipt, withReceipt, type AnswerStyle, type Outgoing, type ThreadReceipt } from "../chat/model";
 import { Picture } from "../mac/MachineWork";
 import type { FrameWords, MobileStrings } from "../strings/frame";
 import type { MacStrings } from "../strings/mac";
@@ -87,13 +90,27 @@ function Words({ m, words, message, remote }: { m: MacStrings; words: FrameWords
 /** A message: the person's on the right in a bubble. An answer in the companion is a bubble on the left, named for a screen
  *  reader (the floating title already shows whose it is); in a task or code chat it is full width under the member's face
  *  and name where the chat names them, else under the word Reply. */
-function Bubble({ m, words, message, member, remote, when, style }: { m: MacStrings; words: FrameWords; message: MessageView; member: string | null; remote: MacRemote; when: string; style: AnswerStyle }) {
+function Bubble({ m, words, message, member, remote, when, style, receipt }: { m: MacStrings; words: FrameWords; message: MessageView; member: string | null; remote: MacRemote; when: string; style: AnswerStyle; receipt: ThreadReceipt | null }) {
   const text = <Words m={m} words={words} message={message} remote={remote} />;
   if (message.role === "user") {
+    const said = receipt === "seen" ? words["phone.seen"] : receipt === "queued" ? words["phone.queued"] : null;
     return (
-      <article className="pf-you" aria-label={`${m.you}, ${when}`} data-message={message.id}>
-        {text}
-      </article>
+      <>
+        <article className="pf-you" aria-label={`${m.you}, ${when}${said ? `, ${said}` : ""}`} data-message={message.id}>
+          {text}
+        </article>
+        {message.files?.map((f, i) => (
+          // The file by its name alone: its words stay on the Mac.
+          <p key={i} className="pc-receipt" data-testid="chat-file">
+            {f.name}
+          </p>
+        ))}
+        {said && (
+          <p className="pc-receipt" role="status" data-receipt={receipt} data-testid="chat-thread-receipt">
+            {said}
+          </p>
+        )}
+      </>
     );
   }
   const name = member === "manut" ? words["phone.manut"] : m.reply;
@@ -119,14 +136,20 @@ function Bubble({ m, words, message, member, remote, when, style }: { m: MacStri
 }
 
 /** A message the person sent from this phone that the chat does not hold yet, with its receipt. Didn't send says why, in the
- *  Mac's words where it gave them, and offers Try again; nothing here ever says Seen. */
-function Sent({ m, words, out, why, confirm, again }: { m: MacStrings; words: FrameWords; out: Outgoing; why: string | null; confirm: (() => void) | null; again: () => void }) {
+ *  Mac's words where it gave them, and offers Try again unless the Mac's refusal is one sending again cannot change
+ *  (`finalRefusal`): then the one plain line is all. Nothing here ever says Seen. */
+function Sent({ m, words, out, why, final, confirm, again }: { m: MacStrings; words: FrameWords; out: Outgoing; why: string | null; final: boolean; confirm: (() => void) | null; again: () => void }) {
   const receipt = out.receipt === "sending" ? words["phone.sending"] : out.receipt === "queued" ? words["phone.queued"] : words["phone.notSent"];
   return (
     <div className="pc-out" data-receipt={out.receipt} data-testid="chat-outgoing">
       <article className="pf-you" aria-label={`${m.you}, ${receipt}`}>
         <Words m={m} words={words} message={{ id: `out-${out.key}`, text: out.text }} remote={null} />
       </article>
+      {out.file && (
+        <p className="pc-receipt" data-testid="chat-outgoing-file">
+          {`${out.file.name}, ${m.attach.chars([...out.file.text].length)}`}
+        </p>
+      )}
       <p className="pc-receipt" role={out.receipt === "failed" ? "alert" : "status"} data-testid="chat-receipt">
         {receipt}
         {out.receipt === "failed" && why ? <span className="pc-why">{`. ${why}`}</span> : null}
@@ -137,7 +160,7 @@ function Sent({ m, words, out, why, confirm, again }: { m: MacStrings; words: Fr
           {m.confirm}
         </Button>
       )}
-      {out.receipt === "failed" && (
+      {out.receipt === "failed" && !final && (
         <Button kind="secondary" className="pc-again" onClick={again} testId="chat-again">
           {words["phone.tryAgain"]}
         </Button>
@@ -170,7 +193,8 @@ export function ChatPage({ s, words, remote, place, now, companion = false }: {
   const seen = useRef<{ chat: string; ids: Set<string> } | null>(null);
   const [said, setSaid] = useState("");
   const [outgoing, setOutgoing] = useState<readonly Outgoing[]>([]);
-  const [why, setWhy] = useState<ReadonlyMap<number, string | null>>(() => new Map());
+  const [file, setFile] = useState<Attachment | null>(null);
+  const [why, setWhy] = useState<ReadonlyMap<number, { text: string | null; final: boolean }>>(() => new Map());
   const nextKey = useRef(0);
   const paired = view.phase === "paired" ? view : null;
   const open = paired?.open?.view.chat === place.chat ? paired.open : null;
@@ -180,6 +204,12 @@ export function ChatPage({ s, words, remote, place, now, companion = false }: {
   // The ids of messages that have answered a send already dropped: pruning must not hand them to a twin send again.
   const claimed = useRef<Set<string>>(new Set());
   const pending = stillOutgoing(outgoing, heldMessages ?? [], claimed.current);
+  const receipt = threadReceipt(heldMessages ?? [], pending);
+  // The + only where this Mac lists `send_file` and this phone may send it (item 343b): a Mac built before it, or a phone below
+  // Work, gets the plain box. `may` also says the link is live.
+  const takesFile = !!open && place.chat.startsWith("agent:") && remote.may("send_file");
+  const busy = paired?.operation.busy || !!paired?.operation.confirm;
+  const { plus, sheet } = useAttach({ words: s.mac.attach, disabled: !!busy, held: file !== null, onAttach: setFile });
   // A send whose message has arrived is dropped from what is kept, with its failure reason: the client holds only the newest
   // messages, so one kept here would show its receipt again, and Try again for a delivered message, once it scrolled out.
   useEffect(() => {
@@ -202,13 +232,22 @@ export function ChatPage({ s, words, remote, place, now, companion = false }: {
   const send = (text: string, again?: Outgoing) => {
     const ids = new Set((open?.loaded ? open.view.messages : []).map((msg) => msg.id));
     const key = again?.key ?? nextKey.current++;
+    // The attached file goes with this message, once: it leaves the box with the words, and Try again sends it again.
+    const sent = again ? again.file : (file ?? undefined);
+    if (!again) setFile(null);
     atEnd.current = true;
-    setOutgoing((was) => (again ? withReceipt(was, key, "sending") : [...was, { key, text, receipt: "sending", before: ids }]));
-    void remote.sendMessage(text).then((answer) => {
+    setOutgoing((was) => (again ? withReceipt(was, key, "sending") : [...was, { key, text, receipt: "sending", before: ids, ...(sent ? { file: sent } : {}) }]));
+    const was = remote.view.phase === "paired" ? remote.view.operation : null;
+    void (sent ? remote.sendMessage(text, sent) : remote.sendMessage(text)).then((answer) => {
       const after = remote.view;
-      const note = after.phase === "paired" ? after.operation.note : null;
+      // The operation's note belongs to the send that wrote it. A send that came back with no answer and left the operation
+      // as it found it never started one (another was busy, or the grant fell meanwhile), so the note there is an earlier
+      // send's: reading it would hand this send that one's final refusal and take its Try again away.
+      const own = after.phase === "paired" && (answer !== null || after.operation !== was);
+      const note = own && after.phase === "paired" ? after.operation.note : null;
       const receipt = receiptOf(answer);
-      setWhy((was) => new Map(was).set(key, receipt === "failed" ? whyNot(m, note ?? "no_answer") : null));
+      const failed = receipt === "failed";
+      setWhy((was) => new Map(was).set(key, { text: failed ? whyNot(m, note ?? "no_answer") : null, final: failed && finalRefusal(note) }));
       setOutgoing((was) => withReceipt(was, key, receipt));
     });
   };
@@ -299,7 +338,7 @@ export function ChatPage({ s, words, remote, place, now, companion = false }: {
         )}
         {items.map((item) =>
           "message" in item ? (
-            <Bubble key={`m${item.message.id}`} m={m} words={words} message={item.message} member={member} remote={remote} when={when(item.message.ts)} style={style} />
+            <Bubble key={`m${item.message.id}`} m={m} words={words} message={item.message} member={member} remote={remote} when={when(item.message.ts)} style={style} receipt={receipt?.id === item.message.id ? receipt.receipt : null} />
           ) : item.ask.open ? (
             <div key={`a${item.ask.id}`} className="pf-ask">
               {item.ask.kind === "approval" ? (
@@ -320,7 +359,8 @@ export function ChatPage({ s, words, remote, place, now, companion = false }: {
             m={m}
             words={words}
             out={out}
-            why={why.get(out.key) ?? null}
+            why={why.get(out.key)?.text ?? null}
+            final={why.get(out.key)?.final ?? false}
             confirm={paired.operation.confirm}
             again={() => {
               if (!paired.operation.busy) send(out.text, out);
@@ -360,6 +400,9 @@ export function ChatPage({ s, words, remote, place, now, companion = false }: {
             <span className="pf-working-text">{open?.view.step ? m.stepNow(open.view.step) : m.states.working}</span>
           </p>
         )}
+        {/* The sheet and the attached file are rows of the foot's column, above the box, as in the chat with Manut. */}
+        {canSend && takesFile && sheet}
+        {canSend && takesFile && file && <AttachedChip words={m.attach} file={file} onRemove={() => setFile(null)} />}
         <div className="pf-box">
           {canSend ? (
             <div className="pf-send">
@@ -369,6 +412,7 @@ export function ChatPage({ s, words, remote, place, now, companion = false }: {
                 sendLabel={m.sendMessage}
                 // Until the chat is loaded there is no baseline of what it already holds, and an older message with the same words would be taken for this send arriving.
                 locked={paired.operation.busy || !!paired.operation.confirm || !open?.loaded}
+                attach={takesFile ? plus : null}
                 send={(text) => send(text)}
               />
             </div>

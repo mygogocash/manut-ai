@@ -1,0 +1,327 @@
+/* Settings and Search (item 340: SettingsSheet.tsx and SearchOverlay.tsx). They sit on shell.css (`.ps-round`, the glass round
+   button, and `--ps-*`) and frame.css, and draw only with the kit's variables and the moves of docs/motion.md: no colour
+   written out, no keyframes, no time of its own. Read the rules at the top of test/shellCss.test.ts before changing it.
+
+   Settings is `.pf-modal-sheet`, the one sheet that slides, and it slides by `var(--tr-slide)` and nothing else. The ask sheet
+   (`.pf-sheet`) never moves; nothing here is named like it. Every press is at least 44 points tall. Text is on the shared
+   `--fs-*` scale so a larger text size grows every row, and a line height of 1.45 or more keeps Thai's marks whole. */
+
+/* ---- the page sheet ------------------------------------------------------------------------------------------------ */
+.pf-modal-scrim {
+  position: fixed;
+  inset: 0;
+  z-index: 50;
+  background: var(--glass-scrim);
+  opacity: 0;
+  transition: opacity var(--tr-slide);
+}
+.pf-modal-scrim[data-open] {
+  opacity: 1;
+}
+.pf-modal-sheet {
+  position: fixed;
+  z-index: 55;
+  top: max(12px, env(safe-area-inset-top, 0px));
+  right: max(0px, env(safe-area-inset-right, 0px));
+  bottom: 0;
+  left: max(0px, env(safe-area-inset-left, 0px));
+  width: min(100%, 560px);
+  margin: 0 auto;
+  display: flex;
+  flex-direction: column;
+  border-radius: var(--rad-xl) var(--rad-xl) 0 0;
+  background: var(--main);
+  color: var(--ink);
+  box-shadow: var(--sh);
+  transform: translateY(100%);
+  transition: transform var(--tr-slide);
+}
+.pf-modal-sheet[data-open] {
+  transform: translateY(0);
+}
+.pm-head {
+  flex: none;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  padding: 12px 12px 8px;
+}
+.pm-title {
+  flex: 1 1 auto;
+  min-width: 0;
+  margin: 0;
+  text-align: center;
+  font-size: var(--fs-15);
+  font-weight: 600;
+  line-height: 1.45;
+  overflow-wrap: anywhere;
+}
+.pm-scroll {
+  flex: 1 1 auto;
+  min-height: 0;
+  overflow-y: auto;
+  overscroll-behavior: contain;
+  padding: 4px 16px max(24px, env(safe-area-inset-bottom, 0px));
+  display: flex;
+  flex-direction: column;
+  gap: 20px;
+}
+.pm-about {
+  margin: 0;
+  padding: 10px 14px;
+  border-radius: var(--rad-lg);
+  background: var(--bg);
+  border: 1px solid var(--line);
+  color: var(--mut);
+  font-size: var(--fs-13);
+  line-height: 1.45;
+  overflow-wrap: anywhere;
+}
+
+/* ---- inset-grouped rows --------------------------------------------------------------------------------------------- */
+.pm-section {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  min-width: 0;
+}
+.pm-heading {
+  margin: 0;
+  padding: 0 14px;
+  color: var(--mut);
+  font-size: var(--fs-12-5);
+  font-weight: 500;
+  line-height: 1.45;
+}
+.pm-group {
+  margin: 0;
+  padding: 0;
+  list-style: none;
+  overflow: hidden;
+  border: 1px solid var(--line);
+  border-radius: var(--rad-lg);
+  background: var(--bg);
+}
+.pm-li + .pm-li {
+  border-top: 1px solid var(--line);
+}
+.pm-row {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  width: 100%;
+  min-height: 44px;
+  padding: 8px 14px;
+  text-align: left;
+  color: var(--ink);
+  font-size: var(--fs-15);
+  line-height: 1.45;
+}
+.pm-stack {
+  display: flex;
+  flex-direction: column;
+  align-items: stretch;
+  gap: 8px;
+  min-height: 44px;
+  padding: 10px 14px;
+}
+.pm-label {
+  flex: 1 1 auto;
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+.pm-value {
+  flex: 0 1 auto;
+  max-width: 55%;
+  color: var(--mut);
+  text-align: right;
+  overflow-wrap: anywhere;
+}
+.pm-hint,
+.pm-note {
+  color: var(--mut);
+  font-size: var(--fs-13);
+  line-height: 1.45;
+  overflow-wrap: anywhere;
+}
+.pm-note {
+  margin: 0;
+  padding: 0 14px;
+}
+.pm-chev {
+  flex: none;
+  display: inline-flex;
+  color: var(--mut);
+}
+.pm-press {
+  transition: background-color var(--tr-hover);
+}
+.pm-press:active {
+  background: var(--hov);
+}
+@media (hover: hover) {
+  .pm-press:hover {
+    background: var(--hov);
+  }
+}
+.pm-press:focus-visible {
+  outline: 2px solid var(--aui-focus);
+  outline-offset: -2px;
+}
+/* Sign out, and Exit Practice: in red, the one row that ends something. */
+.pm-danger {
+  color: var(--aui-danger);
+  font-weight: 500;
+}
+.pm-stack .ui-modes {
+  width: 100%;
+}
+
+/* ---- Search: full screen, the pill docked over the keyboard -------------------------------------------------------- */
+.pm-search {
+  position: fixed;
+  inset: 0;
+  z-index: 60;
+  display: flex;
+  flex-direction: column;
+  background: var(--main);
+  color: var(--ink);
+}
+.pm-results {
+  flex: 1 1 auto;
+  min-height: 0;
+  overflow-y: auto;
+  overscroll-behavior: contain;
+  display: flex;
+  flex-direction: column;
+  gap: 20px;
+  padding: max(16px, env(safe-area-inset-top, 0px)) max(16px, env(safe-area-inset-right, 0px)) calc(var(--pf-kb, 0px) + 96px) max(16px, env(safe-area-inset-left, 0px));
+}
+.pm-empty {
+  display: flex;
+  flex: 1 1 auto;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 12px;
+  margin: 0;
+  color: var(--ink);
+  text-align: center;
+  font-size: var(--fs-15);
+  line-height: 1.45;
+  overflow-wrap: anywhere;
+}
+.pm-empty p {
+  margin: 0;
+}
+.pm-empty-icon {
+  display: inline-flex;
+}
+.pm-hit {
+  align-items: flex-start;
+}
+.pm-hit-text {
+  display: flex;
+  flex: 1 1 auto;
+  flex-direction: column;
+  gap: 2px;
+  min-width: 0;
+}
+/* The pill and its close button sit 10px (model.ts DOCK_GAP_PX) over the keyboard; with none up, over the Home indicator. */
+.pm-dock {
+  position: fixed;
+  left: max(12px, env(safe-area-inset-left, 0px));
+  right: max(12px, env(safe-area-inset-right, 0px));
+  bottom: calc(max(var(--pf-kb, 0px), env(safe-area-inset-bottom, 0px)) + 10px);
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+.pm-field {
+  flex: 1 1 auto;
+  min-width: 0;
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  min-height: 48px;
+  padding: 0 14px;
+  border: 1px solid var(--line);
+  border-radius: var(--rad-pill);
+  background: var(--bg);
+  box-shadow: var(--sh);
+}
+.pm-field:focus-within {
+  outline: 2px solid var(--aui-focus);
+  outline-offset: 1px;
+}
+.pm-field-icon {
+  flex: none;
+  display: inline-flex;
+  color: var(--mut);
+}
+.pm-input {
+  flex: 1 1 auto;
+  min-width: 0;
+  min-height: 48px;
+  padding: 0;
+  border: 0;
+  outline: 0;
+  background: transparent;
+  color: var(--ink);
+  font: inherit;
+  font-size: var(--fs-16);
+  line-height: 1.45;
+}
+
+/* Less motion: the sheet and its scrim are there or not, at once (motion.css ends every move too; this keeps the rule here). */
+@media (prefers-reduced-motion: reduce) {
+  .pf-modal-sheet,
+  .pf-modal-scrim,
+  .pm-press {
+    transition: none;
+  }
+}
+
+/* The Search pill on More, which opens the overlay: 48 points tall, the same pill the overlay's field is. */
+.pm-launch {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  width: 100%;
+  min-height: 48px;
+  padding: 0 14px;
+  border: 1px solid var(--line);
+  border-radius: var(--rad-pill);
+  background: var(--bg);
+  color: var(--mut);
+  font-size: var(--fs-16);
+  line-height: 1.45;
+  text-align: left;
+}
+.pm-launch:focus-visible {
+  outline: 2px solid var(--aui-focus);
+  outline-offset: 1px;
+}
+
+/* The kit's segmented switch is 28 points tall; in Settings it is a press target, so each choice is 44 (and wraps at a large
+   text size rather than being cut). */
+.pm-stack .ui-modes {
+  height: auto;
+  min-height: 44px;
+}
+.pm-stack .ui-mode {
+  min-height: 44px;
+  height: auto;
+  white-space: normal;
+  overflow-wrap: anywhere;
+}
+/* The kit's switch is drawn 44 by 28; its press area is made 44 tall as well, without changing how it looks. */
+.pm-row .k-switch {
+  position: relative;
+}
+.pm-row .k-switch::before {
+  content: "";
+  position: absolute;
+  inset: -8px 0;
+}

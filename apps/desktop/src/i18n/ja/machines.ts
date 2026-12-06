@@ -370,6 +370,7 @@ export const machines: Record<keyof typeof en, string> = {
   "machines.note.not_editable": "マシンはこのファイルを離れた場所から保存しません。マスク済み、途中で切れている、またはテキストではないためです。何も書き込まれていません。",
   "machines.note.too_large": "このテキストは保存できる 256 KiB を超えています。何も書き込まれていません。",
   "machines.note.displaced_kept": "マシンが下書きを書き込んだ可能性があります。より新しいバージョンのファイルは、隣の .manut-edit ファイルに残してあります。もう一度保存する前にファイルを確認してください。編集内容はここに残っています。",
+  "machines.note.bad_file": "マシンはそのファイルを受け取りませんでした。20,000 文字までのテキストファイルを添付してください。",
   "machines.note.unwritten": "マシンはファイルを書き込めませんでした。何も書き込まれておらず、編集内容はここに残っています。",
   "machines.touch.file_read": "{machine} のファイルを読む",
   "machines.editor.title": "{machine} のエディタで開く",

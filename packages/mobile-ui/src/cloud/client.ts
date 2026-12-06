@@ -1,0 +1,369 @@
+// One cloud client for the owner's web app at `/app/` and the iPhone app (item 341c, docs/decisions/341c-phone-signin.md):
+// typed calls for the web app's routes (docs/pilot-api.md, "The web app's session"), over a transport each platform gives.
+// The web's transport is the browser's own fetch, on the API's origin, with its cookies and the app's header; the phone's
+// is the `manut-api` plugin (apps/phone/src/api.ts), which keeps the cookies in the Keychain. Neither hands the page a
+// token or a cookie, and this client never asks for one: it reads a status and a JSON body, and reads that body field by
+// field, so nothing an answer carries beyond the contract (a token above all) reaches a caller. The one exception is the
+// approvals' two calls (`approvals`, `decide`) and the workspace's reads (`threads`, `thread`, `companion`,
+// `companionSend`, `feed`, item 341e): their answers are passed on whole, as `CloudAnswer`, because every answer to them is
+// one to show; a caller reads what it needs from that body field by field (asks.ts, companion.ts, reads.ts) and never
+// renders it unread.
+//
+// Answers and refusals are typed the same on both platforms. Item 341c moved `/app/`'s sign-in, sign-out and list of
+// workspaces onto it; later items move the rest of `/app/`'s calls, and add the other `/v1/web/*` routes as they need them.
+
+/** The methods the web app's routes take. The phone's plugin sends no others. */
+export type CloudMethod = "GET" | "POST" | "PUT";
+
+/** One request as the client hands it to a transport: a path under `/v1/web/`, or the sign-in's one open route
+ *  (`POST /v1/auth/email/code`); a query only on a GET; a body sent as JSON. Never a host, a header or a credential. */
+export interface CloudRequest {
+  readonly method: CloudMethod;
+  readonly path: string;
+  readonly query?: Readonly<Record<string, string>>;
+  readonly body?: unknown;
+}
+
+/** A transport's answer: a status with its body read as JSON (whatever the status), or why there is none. `offline` is
+ *  no network or no reply; `failed` is everything else, an answer that is not JSON included. `retryAfter` is the
+ *  `retry-after` header's whole seconds where the transport can read headers (the web's; the plugin hands the page none). */
+export type CloudReply =
+  | { readonly status: number; readonly body: unknown; readonly retryAfter?: number }
+  | { readonly error: "offline" | "failed" };
+
+/** What a platform gives the client. */
+export interface CloudTransport {
+  send(request: CloudRequest): Promise<CloudReply>;
+  /** Forgets this device's session once the server's sign-out has answered. The web's cookies are cleared by that answer
+   *  itself, so the web's resolves true at once; the phone's empties the plugin's jar. False when it could not. */
+  forget(): Promise<boolean>;
+  /** Whether this device may hold a session, asked before reading the workspaces so a phone that never signed in sends
+   *  nothing. False means certainly signed out. The web cannot know (its cookies are not the page's to read), so it has
+   *  none, and the client asks the API. */
+  mayHaveSession?(): Promise<boolean>;
+}
+
+/** Why a call came to nothing: no network, no usable answer, or the API's own refusal with what the contract puts in it. */
+export type CloudRefusal =
+  | { readonly kind: "offline" }
+  /** `sessionEnded` is set by a sign-out the server did end but whose device-side forgetting failed. */
+  | { readonly kind: "failed"; readonly sessionEnded?: true }
+  | {
+      readonly kind: "refused";
+      readonly status: number;
+      /** The API's `error`, or `http_<status>` when the body names none. */
+      readonly code: string;
+      /** A wrong code's tries left; at 0 the code has ended. */
+      readonly triesLeft?: number;
+      /** Whole seconds before asking again (`too_many_codes`, `rate_limited`). */
+      readonly retryAfter?: number;
+    };
+
+export type CloudResult<T> = { readonly ok: true; readonly value: T } | { readonly ok: false; readonly refusal: CloudRefusal };
+
+/** A code on its way: how long it works and how long before another may be asked for, in seconds. */
+export interface CodeSent {
+  readonly expiresIn: number;
+  readonly resendIn: number;
+}
+
+/** One workspace the signed-in person is in, as `POST /v1/web/shops` names it: its owner, the person's role there, the id
+ *  their decisions there name, and whether a session for it is ready. Called a workspace on every screen. */
+export interface CloudWorkspace {
+  readonly id: string;
+  readonly name: string;
+  readonly ownerName: string;
+  readonly role: "owner" | "helper";
+  readonly you: string | null;
+  readonly ready: boolean;
+}
+
+/** Who the device's session is: signed in, with their workspaces; or signed out, with whether signing in by email is on. */
+export type CloudSession =
+  | { readonly signedIn: true; readonly workspaces: readonly CloudWorkspace[] }
+  | { readonly signedIn: false; readonly emailSignIn: boolean };
+
+/** A web route's answer passed on as it came, for the routes whose every answer is one to show (the approvals). This is
+ *  the one place the client does not read field by field: `body` keeps any extra property the API sent, so a caller reads
+ *  only the fields it names. */
+export interface CloudAnswer {
+  readonly status: number;
+  readonly body: unknown;
+}
+
+export interface CloudClient {
+  /** `POST /v1/auth/email/code` with exactly `{ email }`. Refusals: 429 `too_many_codes` (with `retryAfter`), 429
+   *  `rate_limited`, 400 `invalid_request`, 400 `email_not_configured`. */
+  requestCode(email: string): Promise<CloudResult<CodeSent>>;
+  /** `POST /v1/web/sign-in` with exactly `{ email, code }`. Refusals: 401 `wrong_code` (with `triesLeft`), 401
+   *  `code_ended`, 400 `invalid_request`, 400 `email_not_configured`, 429 `rate_limited`. */
+  signIn(email: string, code: string): Promise<CloudResult<true>>;
+  /** `POST /v1/web/shops` with `{}`. Signed out (401 `signed_out`) is an answer, not a refusal. */
+  workspaces(): Promise<CloudResult<CloudSession>>;
+  /** `POST /v1/web/sign-out` with `{}`, then the transport forgets the device's session. Nothing is forgotten when the API
+   *  could not be reached: the person is told, and stays signed in, as on the web. */
+  signOut(): Promise<CloudResult<true>>;
+  /** True only when the transport says its jar holds no session. */
+  jarEmpty(): Promise<boolean>;
+  /** `GET /v1/web/approvals?shop=&state=`: any answer with a JSON body, as it came. */
+  approvals(workspace: string, state: "open" | "recent"): Promise<CloudResult<CloudAnswer>>;
+  /** `POST /v1/web/approvals/{requestId}/decision` with exactly `{ shop, optionId, seenRevision }`: as `approvals`. */
+  decide(input: { workspace: string; requestId: string; optionId: string; seenRevision: number }): Promise<CloudResult<CloudAnswer>>;
+  /** `GET /v1/web/chat/threads?shop=` (owner only): the workspace's conversations, as `approvals`. Item 341e. */
+  threads(workspace: string): Promise<CloudResult<CloudAnswer>>;
+  /** `GET /v1/web/chat/threads/{id}?shop=[&before=&limit=]` (owner only): a page of one conversation, as `approvals`. */
+  thread(workspace: string, id: string, page?: { before?: string; limit?: number }): Promise<CloudResult<CloudAnswer>>;
+  /** `GET /v1/web/chat/companion?shop=` (owner only): the lifelong conversation's segments, as `approvals`. */
+  companion(workspace: string): Promise<CloudResult<CloudAnswer>>;
+  /** `POST /v1/web/chat/messages` with exactly `{ shop, thread: "companion", text }` (owner only), as `approvals`. */
+  companionSend(workspace: string, text: string): Promise<CloudResult<CloudAnswer>>;
+  /** `GET /v1/web/feed?shop=[&before=]`: Manut's updates (item 333a), a helper's as the owner's switches allow, as `approvals`. */
+  feed(workspace: string, before?: string): Promise<CloudResult<CloudAnswer>>;
+}
+
+function isRecord(value: unknown): value is Record<string, unknown> {
+  return typeof value === "object" && value !== null && !Array.isArray(value);
+}
+
+/** Whole seconds, as the contract gives a wait or a count: a whole number from 0. */
+function whole(value: unknown): number | undefined {
+  return typeof value === "number" && Number.isSafeInteger(value) && value >= 0 ? value : undefined;
+}
+
+const ok = <T,>(value: T): CloudResult<T> => ({ ok: true, value });
+const no = (refusal: CloudRefusal): CloudResult<never> => ({ ok: false, refusal });
+
+/** The refusal an answer that was not 2xx is: its code, and the fields the contract puts beside it, each only when it is
+ *  of the right type. Nothing else of the body is kept. */
+function refusalOf(reply: { status: number; body: unknown; retryAfter?: number }): CloudRefusal {
+  const body = isRecord(reply.body) ? reply.body : {};
+  const code = typeof body.error === "string" && body.error ? body.error : `http_${reply.status}`;
+  const triesLeft = whole(body.triesLeft);
+  const retryAfter = whole(body.retryAfter) ?? whole(reply.retryAfter);
+  return {
+    kind: "refused",
+    status: reply.status,
+    code,
+    ...(triesLeft !== undefined ? { triesLeft } : {}),
+    ...(retryAfter !== undefined ? { retryAfter } : {}),
+  };
+}
+
+const good = (status: number) => status >= 200 && status < 300;
+
+/** The workspaces of an answer, read field by field: an entry this build cannot read (a role it does not know above all)
+ *  is left out, as is a second entry with the same id, and nothing else an entry held is kept. */
+export function workspacesOf(body: unknown): CloudWorkspace[] {
+  const entries = isRecord(body) && Array.isArray(body.shops) ? body.shops : [];
+  const seen = new Set<string>();
+  const out: CloudWorkspace[] = [];
+  for (const entry of entries) {
+    if (!isRecord(entry)) continue;
+    const { id, name, ownerName, role, you, ready } = entry;
+    if (typeof id !== "string" || !id || seen.has(id) || typeof name !== "string" || typeof ownerName !== "string") continue;
+    if ((role !== "owner" && role !== "helper") || typeof ready !== "boolean") continue;
+    seen.add(id);
+    out.push({ id, name, ownerName, role, you: typeof you === "string" && you ? you : null, ready });
+  }
+  return out;
+}
+
+export function cloudClient(transport: CloudTransport): CloudClient {
+  async function send(request: CloudRequest) {
+    try {
+      return await transport.send(request);
+    } catch {
+      // A transport that threw is one that got no answer; the page is told so, never the transport's own words.
+      return { error: "failed" } as const;
+    }
+  }
+
+  /** A call whose good answer is read by `read`; null from `read` is an answer the client cannot use. */
+  async function call<T>(request: CloudRequest, read: (body: unknown) => T | null): Promise<CloudResult<T>> {
+    const reply = await send(request);
+    if ("error" in reply) return no({ kind: reply.error });
+    if (!good(reply.status)) return no(refusalOf(reply));
+    const value = read(reply.body);
+    return value === null ? no({ kind: "failed" }) : ok(value);
+  }
+
+  /** One send whose every answer is passed on, whatever its status. */
+  async function plain(request: CloudRequest): Promise<CloudResult<CloudAnswer>> {
+    const reply = await send(request);
+    if ("error" in reply) return no({ kind: reply.error });
+    return ok({ status: reply.status, body: reply.body });
+  }
+
+  // The web proxy renews an expired access cookie from the sign-in cookie inside the request that finds it expired
+  // (apps/api/src/web-session.ts `accessOf`), and a renewal spends the sign-in cookie's refresh grant: reads started
+  // together all present the same grant, the first wins and the others are refused as signed out. So until one read has
+  // been answered with the session still standing, the reads go one at a time, and the next ones then carry the renewed
+  // cookies. `warm` is that knowledge; `leading` is the read that is finding out.
+  let warm = false;
+  let leading: Promise<unknown> | null = null;
+
+  const signedOut = (result: CloudResult<CloudAnswer>): boolean =>
+    result.ok && result.value.status === 401 && isRecord(result.value.body) && result.value.body.error === "signed_out";
+
+  async function gated(request: CloudRequest): Promise<CloudResult<CloudAnswer>> {
+    // `plain` never rejects, so waiting on the leader cannot throw; whoever wakes first and finds nobody leading leads next.
+    while (!warm && leading) await leading;
+    if (warm) return plain(request);
+    const mine = plain(request);
+    leading = mine;
+    const result = await mine;
+    if (leading === mine) leading = null;
+    // A 401 for a workspace session (`session_ended`) or any other answer below 500 still proves the person's sign-in held.
+    if (result.ok && result.value.status < 500 && !signedOut(result)) warm = true;
+    return result;
+  }
+
+  /** A call whose every answer is passed on, whatever its status. A read answered "signed out" asks once more through the
+   *  gate: it may have lost the race above, or the access cookie may have run out since the last read, and then the renewal
+   *  by whichever read goes first has already given the jar its new cookies. A sign-in that is really over is refused
+   *  again by that renewal and stays an answer of signed out. Only a read is asked again: a write's 401 is shown as it came. */
+  async function answer(request: CloudRequest): Promise<CloudResult<CloudAnswer>> {
+    const first = await gated(request);
+    if (request.method !== "GET" || !signedOut(first)) return first;
+    warm = false;
+    return gated(request);
+  }
+
+  return {
+    requestCode: (email) =>
+      call({ method: "POST", path: "/v1/auth/email/code", body: { email } }, (body) => {
+        if (!isRecord(body)) return null;
+        const expiresIn = whole(body.expiresIn);
+        const resendIn = whole(body.resendIn);
+        return expiresIn === undefined || resendIn === undefined ? null : { expiresIn, resendIn };
+      }),
+
+    signIn: (email, code) => {
+      // A new sign-in is a new session: the first reads under it find out again whether it stands.
+      warm = false;
+      return call({ method: "POST", path: "/v1/web/sign-in", body: { email, code } }, () => true as const);
+    },
+
+    workspaces: async () => {
+      if (transport.mayHaveSession) {
+        let may = true;
+        try {
+          may = await transport.mayHaveSession();
+        } catch {
+          // Not knowing is not knowing it is signed out: the API is asked.
+        }
+        // Nothing to send without a session; whether signing in by email is on is learnt when a code is asked for.
+        if (!may) return ok({ signedIn: false, emailSignIn: true });
+      }
+      const reply = await send({ method: "POST", path: "/v1/web/shops", body: {} });
+      if ("error" in reply) return no({ kind: reply.error });
+      if (good(reply.status) && isRecord(reply.body) && Array.isArray(reply.body.shops)) {
+        return ok({ signedIn: true, workspaces: workspacesOf(reply.body) });
+      }
+      if (reply.status === 401 && isRecord(reply.body) && reply.body.error === "signed_out") {
+        return ok({ signedIn: false, emailSignIn: reply.body.emailSignIn !== false });
+      }
+      return no(good(reply.status) ? { kind: "failed" } : refusalOf(reply));
+    },
+
+    /** True only when the transport says its jar holds no session; not knowing is false. */
+    jarEmpty: async () => {
+      try {
+        return transport.mayHaveSession ? !(await transport.mayHaveSession()) : false;
+      } catch {
+        return false;
+      }
+    },
+
+    signOut: async () => {
+      const reply = await send({ method: "POST", path: "/v1/web/sign-out", body: {} });
+      if ("error" in reply) return no({ kind: reply.error });
+      // An answer of signed out means the server holds no session for this device either, so it is forgotten as after a
+      // sign-out that worked. Any other refusal keeps it: the person is told, and can try again.
+      const ended = good(reply.status) || (reply.status === 401 && isRecord(reply.body) && reply.body.error === "signed_out");
+      if (!ended) return no(refusalOf(reply));
+      warm = false;
+      let forgotten = false;
+      try {
+        forgotten = await transport.forget();
+      } catch {
+        forgotten = false;
+      }
+      // The server has ended the session even when this device could not forget it, and the caller needs to know that to
+      // delete what was read under it.
+      return forgotten ? ok(true as const) : no({ kind: "failed", sessionEnded: true });
+    },
+
+    approvals: (workspace, state) => answer({ method: "GET", path: "/v1/web/approvals", query: { shop: workspace, state } }),
+
+    decide: (input) =>
+      answer({
+        method: "POST",
+        path: `/v1/web/approvals/${encodeURIComponent(input.requestId)}/decision`,
+        body: { shop: input.workspace, optionId: input.optionId, seenRevision: input.seenRevision },
+      }),
+
+    threads: (workspace) => answer({ method: "GET", path: "/v1/web/chat/threads", query: { shop: workspace } }),
+
+    thread: (workspace, id, page) =>
+      answer({
+        method: "GET",
+        path: `/v1/web/chat/threads/${encodeURIComponent(id)}`,
+        // Only the keys the route allows, each once, as `/app/`'s `webChatThread` sends them; the route refuses any other.
+        query: {
+          shop: workspace,
+          ...(page?.before === undefined ? {} : { before: page.before }),
+          ...(page?.limit === undefined ? {} : { limit: String(page.limit) }),
+        },
+      }),
+
+    companion: (workspace) => answer({ method: "GET", path: "/v1/web/chat/companion", query: { shop: workspace } }),
+
+    companionSend: (workspace, text) =>
+      answer({ method: "POST", path: "/v1/web/chat/messages", body: { shop: workspace, thread: "companion", text } }),
+
+    feed: (workspace, before) =>
+      answer({ method: "GET", path: "/v1/web/feed", query: { shop: workspace, ...(before === undefined ? {} : { before }) } }),
+  };
+}
+
+/** Whole seconds from a `retry-after` header's digits. */
+function headerSeconds(value: string | null): number | undefined {
+  return value !== null && /^\d+$/.test(value.trim()) ? whole(Number(value.trim())) : undefined;
+}
+
+/** The web's transport, as `/app/` has always called the API: the browser's fetch on the API's origin. A web route sends
+ *  this origin's cookies and the app's header (`x-manut-web: 1`), without which the API refuses it; the sign-in's open
+ *  route sends neither, as the join page's call to it never has. No route carries a token. */
+export function webTransport(options: { origin: string; fetch?: typeof fetch }): CloudTransport {
+  const origin = options.origin.replace(/\/+$/, "");
+  const doFetch = options.fetch ?? ((input: RequestInfo | URL, init?: RequestInit) => globalThis.fetch(input, init));
+  return {
+    send: async (request) => {
+      const web = request.path.startsWith("/v1/web/");
+      const headers: Record<string, string> = { accept: "application/json" };
+      if (web) headers["x-manut-web"] = "1";
+      const init: RequestInit = { method: request.method, headers, credentials: web ? "same-origin" : "omit" };
+      if (request.body !== undefined) {
+        headers["content-type"] = "application/json";
+        init.body = JSON.stringify(request.body);
+      }
+      const query = request.query && request.method === "GET" ? `?${new URLSearchParams(request.query).toString()}` : "";
+      let response: Response;
+      try {
+        response = await doFetch(`${origin}${request.path}${query}`, init);
+      } catch {
+        return { error: "offline" };
+      }
+      let body: unknown;
+      try {
+        body = await response.json();
+      } catch {
+        return { error: "failed" };
+      }
+      const retryAfter = headerSeconds(response.headers.get("retry-after"));
+      return { status: response.status, body, ...(retryAfter !== undefined ? { retryAfter } : {}) };
+    },
+    forget: async () => true,
+  };
+}

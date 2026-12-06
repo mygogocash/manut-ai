@@ -18,7 +18,7 @@ const grants: Grant[] = [
   ...[false, true].flatMap((terminal) => [false, true].map((manage): Grant => ({ level: "work", terminal, manage }))),
 ];
 
-async function setup() {
+async function setup(extra: Partial<ConstructorParameters<typeof Server>[0]> = {}) {
   const auth = new Map([[A, new TestAuthenticator(1)], [B, new TestAuthenticator(2)]]);
   const keys = new Map<string, StoredPasskey>();
   for (const [id, a] of auth) {
@@ -38,6 +38,7 @@ async function setup() {
     projects: vi.fn(async () => [{ id: "p1", name: "Till", identity: null }]),
     start: vi.fn(async () => ({ ok: true as const, chat: "agent:s1" })),
     send: vi.fn(async () => null),
+    sendFile: vi.fn(async (_chat: string, _message: string, _file: { name: string; text: string }) => null),
     picture: vi.fn(async () => ({ mime: "image/png", data: "iVBORw0KGgo=", total: 8, offset: 0 })),
     role: vi.fn((): MachineRole => role),
   };
@@ -46,7 +47,7 @@ async function setup() {
   // Whether a challenge was ever issued: a start refused for its role must leave no passkey to spend.
   const issue = vi.spyOn(challenges, "issue");
   const pushSession = vi.fn();
-  const server = new Server({ chats: new FakeChats(), actions: new FakeChats().actions, phones: { has: (id) => paired.has(id), grant: (id) => levels.get(id), passkey: (id) => keys.get(id), seen }, challenges, rp: RP, now: () => now, push: () => {}, work, revoke, pushSession });
+  const server = new Server({ chats: new FakeChats(), actions: new FakeChats().actions, phones: { has: (id) => paired.has(id), grant: (id) => levels.get(id), passkey: (id) => keys.get(id), seen }, challenges, rp: RP, now: () => now, push: () => {}, work, revoke, pushSession, ...extra });
   let seq = 0;
   const send = async (request: Record<string, unknown>, device = A, session = "one") => (await server.handle(device, new TextEncoder().encode(JSON.stringify({ ...request, id: ++seq })), session))[0]!;
   const sign = async (challenge: Record<string, unknown>, device = A, shape: { origin?: string; flags?: number } = {}) => {
@@ -66,6 +67,7 @@ const rows = [
   [{ t: "projects" }, "work", "none", "projects"],
   [start, "work", "session", "start"],
   [{ t: "send", chat: "agent:s1", message: "allow" }, "work", "session", "send"],
+  [{ t: "send_file", chat: "agent:s1", message: "see this", file: { name: "notes.txt", text: "hello" } }, "work", "session", "sendFile"],
   [{ t: "picture", chat: "agent:s1", message: "m1", index: 0, offset: 0 }, "watch", "none", "picture"],
   [{ t: "revoke", device: B }, "watch", "each", "revoke"],
   [{ t: "revoke", device: A }, "watch", "none", "revoke"],
@@ -84,7 +86,7 @@ it.each(rows)("serves %j at every level with its passkey cell", async (request, 
       for (const called of Object.values(s.work)) expect(called).not.toHaveBeenCalled();
     }
     if (allowed && passkey !== "none") {
-      expect(action === "revoke" ? s.revoke : s.work[action as "start" | "send"]).not.toHaveBeenCalled();
+      expect(action === "revoke" ? s.revoke : s.work[action as "start" | "send" | "sendFile"]).not.toHaveBeenCalled();
       expect((await s.send({ ...request, passkey: await s.sign(response) })).t).toBe("done");
     }
   }
@@ -184,7 +186,7 @@ it("answers status with the device's own grant, the requests served and the chan
     const status = await s.send({ t: "status" });
     // `compact` says this machine answers a catch-up with a chat's changes when asked (item 278a).
     expect(status).toMatchObject({ t: "status", grant, binding: JSON.stringify(["machine-work", JSON.stringify([A, "one"])]), compact: true });
-    expect(status.requests).toEqual([...REQUESTS]);
+    expect(status.requests).toEqual([...REQUESTS, "send_file"]);
   }
   s.levels.set(A, grants[2]);
   const status = await s.send({ t: "status" });
@@ -299,4 +301,81 @@ it("pushes a changed role to a watching channel the same way: the ids only to a 
   await settle();
   const pushed = s.pushSession.mock.calls.map(([device, session, message]) => [device, session, (message as { status: { role: unknown } }).status.role]);
   expect(pushed).toEqual([[A, "one", { kind: "projects", projects: ["p1"] }], [B, "two", { kind: "projects" }]]);
+});
+
+// Item 343b: words with one text file. The request is `send`'s act at `send`'s level and passkey (the table row above), served only
+// where the machine has `sendFile`, checked before any challenge, and handed to the agent as the shell's gate gives it back.
+const withFile = (file: unknown, message = "see this") => ({ t: "send_file", chat: "agent:s1", message, file });
+const note = { name: "notes.txt", text: "hello" };
+
+it("lists send_file only where the machine can hand a file over, and refuses it by name where it cannot", async () => {
+  const s = await setup();
+  expect(s.server.requests).toContain("send_file");
+  const status = await s.send({ t: "status" });
+  expect(status.requests).toContain("send_file");
+  delete (s.work as Partial<typeof s.work>).sendFile;
+  expect(s.server.requests).not.toContain("send_file");
+  expect(await s.send(withFile(note))).toMatchObject({ t: "refused", reason: "unknown_request" });
+});
+
+it("refuses a file it would not take before any passkey challenge, and never cuts one", async () => {
+  const s = await setup();
+  const cases: [unknown, string][] = [
+    [{ name: "notes.txt", text: "a".repeat(20_001) }, "file_too_long"],
+    [{ name: "say \"hi\".txt", text: "words" }, "bad_file"],
+    [{ name: "n".repeat(121), text: "words" }, "bad_file"],
+    [{ name: "notes.txt", text: "   " }, "bad_file"],
+    [{ name: "notes.txt", text: "nul\u0000" }, "bad_file"],
+    [{ name: "notes.txt", text: "words", path: "/etc/passwd" }, "bad_file"],
+    ["notes.txt", "bad_file"],
+  ];
+  for (const [file, reason] of cases) expect(await s.send(withFile(file)), JSON.stringify(file).slice(0, 60)).toMatchObject({ t: "refused", reason });
+  expect(await s.send({ ...withFile(note), extra: 1 })).toMatchObject({ t: "refused", reason: "malformed" });
+  expect(s.issue).not.toHaveBeenCalled();
+  expect(s.work.sendFile).not.toHaveBeenCalled();
+  // The longest file goes whole.
+  const whole = { name: "notes.txt", text: "ก".repeat(20_000) };
+  expect((await s.act(withFile(whole))).t).toBe("done");
+  expect(s.work.sendFile.mock.calls[0]![2]).toEqual(whole);
+});
+
+it("binds the passkey to the exact file, and a message with only a file needs no words", async () => {
+  const s = await setup();
+  const challenge = await s.send(withFile(note, ""));
+  expect(challenge.t).toBe("challenge");
+  const passkey = await s.sign(challenge);
+  expect((await s.send({ ...withFile({ ...note, text: "changed" }, ""), passkey })).t).toBe("refused");
+  expect(s.work.sendFile).not.toHaveBeenCalled();
+  expect((await s.act(withFile(note, ""))).t).toBe("done");
+  expect(s.work.sendFile).toHaveBeenCalledWith("agent:s1", "", note, expect.any(Function));
+  // A send in Work's grace renews it, as a message does.
+  expect((await s.send(withFile(note))).t).toBe("done");
+});
+
+it("hands the agent the file as the shell's gate gives it back, and refuses what the gate refuses", async () => {
+  const file = vi.fn(async (name: string, text: string): Promise<{ name: string; text: string } | { refused: string }> => ({ name, text: text.replace("ghp_secret", "••••") }));
+  const core = { admit: vi.fn(async () => ({ passkey: "session" as const, epoch: 1 })), grace: vi.fn(async () => true), renew: vi.fn(async () => true), end: vi.fn(), reset: vi.fn(), file };
+  const s = await setup({ core });
+  expect((await s.act(withFile({ name: "notes.txt", text: "key ghp_secret" }))).t).toBe("done");
+  expect(core.admit).toHaveBeenCalledWith(A, "send_file", "full");
+  expect(s.work.sendFile.mock.calls[0]![2]).toEqual({ name: "notes.txt", text: "key ••••" });
+  file.mockResolvedValueOnce({ refused: "file_too_long" });
+  s.issue.mockClear();
+  expect(await s.send(withFile(note))).toMatchObject({ t: "refused", reason: "file_too_long" });
+  expect(s.issue).not.toHaveBeenCalled();
+  expect(s.work.sendFile).toHaveBeenCalledTimes(1);
+});
+
+it("refuses a file whose channel closed while the shell checked it, and gives no new session to a phone that has gone", async () => {
+  // The channel's Work session is ended by `endSession` when it closes. Without taking it before the wait, the request would
+  // be given a fresh one afterwards and be delivered, its reply lost on the closed stream (CodeRabbit, PR 537).
+  const file = vi.fn(async (name: string, text: string): Promise<{ name: string; text: string } | { refused: string }> => ({ name, text }));
+  const core = { admit: vi.fn(async () => ({ passkey: "session" as const, epoch: 1 })), grace: vi.fn(async () => true), renew: vi.fn(async () => true), end: vi.fn(), reset: vi.fn(), file };
+  const s = await setup({ core });
+  file.mockImplementationOnce(async (name, text) => { s.server.endSession(A, "one"); return { name, text }; });
+  expect(await s.send(withFile(note))).toMatchObject({ t: "refused", reason: "unknown_device" });
+  expect(s.work.sendFile).not.toHaveBeenCalled();
+  // A request on a channel that stays still goes through.
+  expect((await s.act(withFile(note))).t).toBe("done");
+  expect(s.work.sendFile).toHaveBeenCalledTimes(1);
 });

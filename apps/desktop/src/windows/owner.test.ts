@@ -8,8 +8,9 @@ import { resetLanes } from "../code/laneStore";
 import { forgetPane, paneState, paneView, setPaneView, togglePane } from "../code/paneState";
 import type { ChatEvent, ChatInput, SessionHost } from "../sessions/host";
 import { createSessions, type SessionsStore } from "../sessions/sessions";
-import { settleApproval } from "../chat/cards/respond";
-import { createStore, type ApprovalItem, type BridgeLike, type Store } from "../state/store";
+import { settleApproval, settleQuestion } from "../chat/cards/respond";
+import { kitProjects, projectOf, resetKitProjects, setLevel, updateKitProjects } from "../code/project";
+import { createStore, type ApprovalItem, type BridgeLike, type ClarifyItem, type Store } from "../state/store";
 import { askDisplay, resetAskDisplay } from "./askDisplay";
 import { ownerLaneAccess, ownerPanePort } from "./owner";
 import { bindLaneOwner } from "./laneOwner";
@@ -21,7 +22,7 @@ import type { Intent, ViewItem } from "./protocol";
 const bridge: BridgeLike = { connect: async () => undefined, onAny: () => () => {}, onStatus: () => () => {}, request: (async () => ({})) as BridgeLike["request"] };
 const DEV = "/w/northlight-portal";
 
-async function setup() {
+async function setup(during?: () => void) {
   (globalThis as { localStorage?: unknown }).localStorage = { getItem: () => null, setItem: () => {}, removeItem: () => {} };
   // each chat the shell started, by the id it answered with, and everything the page told it
   const inputs: { chat: number; input: ChatInput }[] = [];
@@ -38,7 +39,11 @@ async function setup() {
       sinks.set(session ?? "", on);
       return sinks.size;
     },
-    chatInput: async (chat: number, input: ChatInput) => void inputs.push({ chat, input }),
+    chatInput: async (chat: number, input: ChatInput) => {
+      inputs.push({ chat, input });
+      // a test's own move made while the runtime is being awaited
+      if (input.kind === "approve") during?.();
+    },
     chatClose: async () => {},
     removeFiles: async () => {},
     pruneFiles: async () => {},
@@ -228,9 +233,12 @@ describe("answering a lane's ask from its window", () => {
       return (v.kind === "lane" ? v.items.find((i): i is Extract<ViewItem, { kind: "ask" }> => i.kind === "ask") : undefined)!;
     };
     let op = 0;
-    const answer = async (choiceId: string, over: Partial<ReturnType<typeof row>> = {}) => {
+    const answer = async (choiceId: string, over: Partial<ReturnType<typeof row>> = {}, text = "") => {
       const r = { ...row(), ...over };
-      const intent = { kind: "intent", operationId: ++op, startDeadline: Date.now() + 5000, seen: client.getSnapshot().snapshot!.identity, action: { kind: "approval-response", itemId: r.itemId, requestId: r.requestId, renderReceipt: r.renderReceipt, presentationVersion: r.presentationVersion, choiceId } } as Intent;
+      const ref = { itemId: r.itemId, requestId: r.requestId, renderReceipt: r.renderReceipt, presentationVersion: r.presentationVersion, choiceId };
+      // a question carries the words of its text option (item 265)
+      const action = r.askKind === "clarification" ? { kind: "clarification-response", ...ref, text } : { kind: "approval-response", ...ref };
+      const intent = { kind: "intent", operationId: ++op, startDeadline: Date.now() + 5000, seen: client.getSnapshot().snapshot!.identity, action } as Intent;
       expect((await client.send(intent)).ok).toBe(true);
       await vi.advanceTimersByTimeAsync(3000);
       return shell.receiptOf(intent.operationId);
@@ -279,6 +287,62 @@ describe("answering a lane's ask from its window", () => {
     expect(settled).toMatchObject({ resolved: "deny", decidedBy: "0B5C2D11-7E4A-4F0B-9C3D-2A1B3C4D5E6F" });
     w.binding.stop();
   });
+
+  it("answers Always allow in this project as the card does: Allow once to the agent, then the rule Kit offered is kept (item 265)", async () => {
+    vi.useFakeTimers();
+    resetKitProjects();
+    const t = await setup();
+    const a = await t.start("Add a package");
+    [...t.sinks.values()][0]({ event: "approval.request", request_id: "r2", title: "Run this command?", command: "pnpm add qrcode", cwd: DEV, choices: ["deny", "once", "session"] } as never);
+    const w = await windowOf(t, a);
+    // the window offers what the card offers for a coding session's ask, in its words: No, Allow once, Always allow in this project
+    expect(w.row().options).toEqual([
+      { id: "deny", label: "No" },
+      { id: "once", label: "Allow once" },
+      { id: "always", label: expect.stringContaining("Always allow") },
+    ]);
+    expect(await w.answer("always")).toMatchObject({ state: "accepted", reason: "completed" });
+    expect(approves(t)).toHaveLength(1);
+    expect(approves(t)[0].input).toMatchObject({ request_id: "r2", choice: "once" });
+    expect(projectOf(kitProjects(), DEV).rules).toEqual([expect.objectContaining({ words: ["pnpm", "add"] })]);
+    w.binding.stop();
+    resetKitProjects();
+  });
+
+  it("keeps no rule when Kit stopped offering it while the runtime was being awaited (CodeRabbit on #551)", async () => {
+    vi.useFakeTimers();
+    resetKitProjects();
+    // the dial moves to where Kit does this alone, so the card no longer offers Always allow for it
+    const t = await setup(() => updateKitProjects((p) => setLevel(p, DEV, "everything_in_project")));
+    const a = await t.start("Add a package");
+    [...t.sinks.values()][0]({ event: "approval.request", request_id: "r2", title: "Run this command?", command: "pnpm add qrcode", cwd: DEV, choices: ["deny", "once", "session"] } as never);
+    const w = await windowOf(t, a);
+    expect(await w.answer("always")).toMatchObject({ state: "accepted", reason: "completed" });
+    expect(approves(t)).toHaveLength(1);
+    expect(projectOf(kitProjects(), DEV).rules).toEqual([]);
+    w.binding.stop();
+    resetKitProjects();
+  });
+
+  it("answers the lane agent's question from the window through the store, once, and the card in main then has nothing to send (item 265)", async () => {
+    vi.useFakeTimers();
+    const t = await setup();
+    const a = await t.start("Fix A");
+    [...t.sinks.values()][0]({ event: "clarify.request", request_id: "q1", question: "Which file?", choices: ["src/a.ts", "src/b.ts"] } as never);
+    const key = t.sessions.chatKey(a)!;
+    const w = await windowOf(t, a);
+    expect(w.row()).toMatchObject({ askKind: "clarification", title: "Which file?", options: [{ id: "c0" }, { id: "c1" }, { id: "other" }] });
+    expect(await w.answer("c1")).toMatchObject({ state: "accepted", reason: "completed" });
+    const said = t.inputs.filter((i) => i.input.kind !== "send");
+    expect(said).toHaveLength(1);
+    expect(JSON.stringify(said[0].input)).toContain("src/b.ts");
+    const item = t.store.getState().chats[key].items.find((i): i is ClarifyItem => i.kind === "clarify")!;
+    expect(item.answer).toBe("src/b.ts");
+    expect(await settleQuestion(t.store, key, item, "src/a.ts", { from: "phone" })).toBe("Answered: src/b.ts");
+    expect(t.inputs.filter((i) => i.input.kind !== "send")).toHaveLength(1);
+    w.binding.stop();
+  });
+
 
   it("sends nothing when the lane's ask was settled in main before the window's answer was read", async () => {
     vi.useFakeTimers();

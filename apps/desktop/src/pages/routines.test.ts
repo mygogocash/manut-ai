@@ -557,9 +557,9 @@ describe("removing a routine, as the page asks it", () => {
   it("removes the routine from the list when the runtime says it went, and reads nothing again", async () => {
     const rows = [row({ id: "r1" }), row({ id: "r2", name: "Weekly" })];
     const removed: string[] = [];
-    const calls: RoutineCalls = { ...refuses("x", "x"), routineRemove: async (id) => (removed.push(id), { routine: id }) };
-    const step = await routineDo(calls, rows, { what: "remove", row: rows[1] });
-    expect(removed).toEqual(["r2"]);
+    const calls: RoutineCalls = { ...refuses("x", "x"), routineRemove: async (id, approval) => (removed.push(`${id}:${approval}`), { routine: id }) };
+    const step = await routineDo(calls, rows, { what: "remove", row: rows[1], approval: "ask-1" });
+    expect(removed).toEqual(["r2:ask-1"]);
     expect(step.rows.map((r) => r.id)).toEqual(["r1"]);
     expect(step.action).toEqual({ type: "done", what: "remove" });
     expect(step.reread).toBe(false);
@@ -567,10 +567,10 @@ describe("removing a routine, as the page asks it", () => {
 
   it("drops a routine the runtime says is gone, and keeps the list for any other refusal", async () => {
     const rows = [row({ id: "r1" }), row({ id: "r2", name: "Weekly" })];
-    const gone = await routineDo(refuses("not_found", "No such routine."), rows, { what: "remove", row: rows[1] });
+    const gone = await routineDo(refuses("not_found", "No such routine."), rows, { what: "remove", row: rows[1], approval: "ask-1" });
     expect(gone.rows.map((r) => r.id)).toEqual(["r1"]);
     expect(gone.action).toEqual({ type: "failed", message: t("rt.notFound") });
-    const other = await routineDo(refuses("owner_only", "Only Noi can change the team."), rows, { what: "remove", row: rows[1] });
+    const other = await routineDo(refuses("owner_only", "Only Noi can change the team."), rows, { what: "remove", row: rows[1], approval: "ask-1" });
     expect(other.rows).toEqual(rows);
     expect(other.action).toEqual({ type: "failed", message: "Only Noi can change the team." });
     expect(other.reread).toBe(false);
@@ -578,7 +578,7 @@ describe("removing a routine, as the page asks it", () => {
 
   it("reads the list again after a change whose end it cannot tell, and never says it was done", async () => {
     const rows = [row({ id: "r1" })];
-    for (const todo of [{ what: "remove", row: rows[0] }, { what: "switch", row: rows[0] }, { what: "save", form: { ...FORM_START, name: "Remind me" } }] as const) {
+    for (const todo of [{ what: "remove", row: rows[0], approval: "ask-1" }, { what: "switch", row: rows[0] }, { what: "save", form: { ...FORM_START, name: "Remind me" } }] as const) {
       const step = await routineDo(refuses("unavailable", "No reply from the API. Checking whether it changed."), rows, todo);
       expect(step.rows, todo.what).toEqual(rows);
       expect(step.action, todo.what).toEqual({ type: "failed", message: "No reply from the API. Checking whether it changed." });
@@ -602,8 +602,8 @@ describe("the calls the page makes name the shop its list was read for", () => {
     await calls.routineCreate(make);
     await calls.routinePause("r1");
     await calls.routineResume("r1");
-    await calls.routineRemove("r1");
-    expect(sent).toEqual([["create", "pilot:shop-a", make], ["pause", "pilot:shop-a", "r1"], ["resume", "pilot:shop-a", "r1"], ["remove", "pilot:shop-a", "r1"]]);
+    await calls.routineRemove("r1", "ask-1");
+    expect(sent).toEqual([["create", "pilot:shop-a", make], ["pause", "pilot:shop-a", "r1"], ["resume", "pilot:shop-a", "r1"], ["remove", "pilot:shop-a", "r1", "ask-1"]]);
   });
 
   it("names no shop for a person who is in none", async () => {
@@ -619,8 +619,8 @@ describe("the calls the page makes name the shop its list was read for", () => {
       },
       null,
     );
-    await calls.routineRemove("r1");
-    expect(sent).toEqual([[null, "r1"]]);
+    await calls.routineRemove("r1", "ask-1");
+    expect(sent).toEqual([[null, "r1", "ask-1"]]);
   });
 });
 

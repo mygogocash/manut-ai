@@ -39,7 +39,6 @@ async function rig(options: { replay?: ChatEvent[]; undelivered?: boolean } = {}
     on({ event: "session.live" });
     return id;
   };
-  host.chatAck = async () => {};
   const written: ChatInput[] = [];
   host.chatInput = async (_id: number, input: ChatInput) => { written.push(input); };
   // the core: the first valid answer settles an ask, every other hears who decided; a delivery that fails stays decided
@@ -145,4 +144,13 @@ test("each receipt reads as the runtime's word and the card's words", async () =
   await answerInCore(host, 7, { kind: "approve", request_id: "r", choice: "once" });
   await answerInCore(host, 7, { kind: "approve", request_id: "r", choice: "once" });
   expect(new Set(seen.map((c) => c.command_id)).size).toBe(2);
+});
+
+test("a press carries the core's stamp of the ask the card shows, a question's too", async () => {
+  const t = await rig({ replay: [{ event: "turn.start" }] });
+  t.live({ ...ask("r2"), ask_gen: 41 });
+  t.live({ ...question("q1"), ask_gen: 42 });
+  await settleApprovalOutcome(t.store, "agent:s1", card("r2"), "once", undefined, { from: "card" });
+  await t.store.actions.respondClarify("q1", "a.txt", "agent:s1");
+  expect(t.answers.map((a) => [a.request_id, a.ask_gen])).toEqual([["r2", 41], ["q1", 42]]);
 });

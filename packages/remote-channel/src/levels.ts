@@ -82,6 +82,9 @@ export const REQUEST_TABLE: ReadonlyMap<string, Row> = new Map<string, Row>([
   ["list", rule("watch", "none")],
   ["open", rule("watch", "none")],
   ["catchup", rule("watch", "none")],
+  // Finding words in the chats (item 348b): it reads only what `open` would show this same connection, so it needs what
+  // `open` needs and no passkey. Its words are answered and forgotten, never logged or kept (serve.ts, search.ts).
+  ["search", rule("watch", "none")],
   // Answering a question steers the agent as an Allow does; No only holds back.
   ["reply", { ...rule("answer", "each"), no: rule("watch", "none") }],
   ["stop", rule("watch", "none")],
@@ -94,6 +97,9 @@ export const REQUEST_TABLE: ReadonlyMap<string, Row> = new Map<string, Row>([
   ["projects", rule("work", "none")],
   ["start", rule("work", "session")],
   ["send", rule("work", "session")],
+  // Words with one text file (item 343b): the same act as `send`, so the same rule, and its own name so a machine says it
+  // takes one by listing it, and the shell's gate checks and masks the file before the agent sees it.
+  ["send_file", rule("work", "session")],
   ["view_open", rule("work", "session")],
   ["view_input", rule("work", "session")],
   ["view_close", rule("work", "session")],

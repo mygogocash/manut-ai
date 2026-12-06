@@ -13,12 +13,13 @@
 import type { Key } from "../../i18n";
 import { t } from "../../i18n";
 import { errText } from "../../lib/errText";
-import type { ApprovalChoice } from "../../lib/protocol";
+import type { ApprovalChoice, ClarifyAnswers } from "../../lib/protocol";
 import { shopAskLines } from "../../lib/shops";
 import { askOpen } from "../../state/selectors";
 import type { AnswerRun } from "../../state/createStore";
-import type { ApprovalItem, AppState, AskExpiry, Store } from "../../state/store";
+import type { ApprovalItem, AppState, AskExpiry, ClarifyItem, Store } from "../../state/store";
 import { askDisplay } from "../../windows/askDisplay";
+import { questionParts } from "../../windows/laneProjection";
 import { personAnswered } from "../../measures/dial";
 
 /** The words of a settled approval's line, by the choice that settled it. */
@@ -40,12 +41,24 @@ export const EXPIRED_LABEL: Record<AskExpiry, Key> = {
  *  answer is the safe one, and no answer is ever the card's default: Enter on the card does nothing, and a number key
  *  answers only while the card has focus. The design canvas draws Allow once as the card's one black button and the
  *  others quiet (cards.css); that is the look only, the order and the keys are these. `key` is its number while the card
- *  has focus. A second window offers the first two only: Allow for the session stays on the card in the main window. */
-export const ANSWER_BUTTONS: { choice: ApprovalChoice; label: Key; key: string }[] = [
+ *  has focus. A lane's own window offers the same buttons as the card (item 265, `cardButtons`). */
+export const ANSWER_BUTTONS: CardButton[] = [
   { choice: "deny", label: "card.deny", key: "1" },
   { choice: "once", label: "card.allowOnce", key: "2" },
   { choice: "session", label: "card.allowSession", key: "3" },
 ];
+
+/** One button of an ask's card. `keep` is Always allow in this project (a coding session's card, code/KitCardParts.tsx): it settles the
+ *  ask as Allow once, and keeps the project's rule only once the runtime took that. */
+export interface CardButton {
+  readonly choice: ApprovalChoice;
+  readonly label: Key;
+  readonly key: string;
+  readonly keep?: true;
+}
+
+/** The name a button goes by outside the card: in its `data-choice`, and as the choice a lane's window answers with (item 265). */
+export const buttonId = (b: Pick<CardButton, "choice" | "keep">): string => (b.keep ? "always" : b.choice);
 
 /** Runs a respond action. The store marks a card answered only after the runtime said ok, so a card that is still
  *  open afterwards was not answered; then this returns the store's error text, or a plain fallback when the store
@@ -284,4 +297,107 @@ export async function passOn(
   const it = st.chats[bot]?.items.find((i) => i.id === item.id);
   const done = it?.kind === "approval" ? !!it.passedOn : true;
   return done ? null : st.lastError || t("card.notTaken");
+}
+
+// ---- a question, answered once ----------------------------------------------------------------
+
+/** What answering a question came to, said as an approval's is: the runtime took this caller's answer, someone else answered it or it
+ *  ended, nothing was taken, or it may have been taken. */
+export type QuestionSettlement = { readonly kind: "accepted" } | Exclude<Settlement, { readonly kind: "accepted" }>;
+
+const questionOf = (store: Store2, bot: string, id: string): { item: ClarifyItem | null; items: AppState["chats"][string]["items"] } => {
+  const items = store.getState().chats[bot]?.items ?? [];
+  return { item: items.find((i): i is ClarifyItem => i.kind === "clarify" && i.id === id) ?? null, items };
+};
+
+/** What a question that is no longer open reads as, in the words its closed card says. */
+function closedQuestion(item: ClarifyItem): QuestionSettlement {
+  if (item.answer !== undefined) return elsewhere("decided", t("card.answeredWith", { answer: item.answer }));
+  if (item.expired) return elsewhere(item.expired === "resolved" ? "decided" : "ended", t(EXPIRED_LABEL[item.expired]));
+  return elsewhere("ended", t("card.notAnswered"));
+}
+
+/** Everything checked before a question's answer is sent, from the store's own item: the approval's checks that a question has. */
+function judgeQuestion(store: Store2, bot: string, item: Pick<ClarifyItem, "id">, opts: QuestionOptions): ClarifyItem | QuestionSettlement {
+  const { item: now, items } = questionOf(store, bot, item.id);
+  if (!now) return elsewhere("gone", t("card.notAnswered"));
+  if (now.answer !== undefined || now.expired || !askOpen(items, now)) return closedQuestion(now);
+  // Only a question the window draws as buttons is its to answer: one it shows as words (a multi-pick, an interview) has no way to be
+  // answered there, so main's card stays the way to answer it.
+  if ((opts.from === "card" || opts.from === "home" || opts.from === "notification") && askDisplay(bot) === "elsewhere" && questionParts(now) !== null) return { kind: "refused", why: "held_elsewhere", words: t("card.heldElsewhere") };
+  if (opts.shop !== undefined && store.getState().shops?.current !== opts.shop) return { kind: "refused", why: "stale_shop", words: t("card.notTaken") };
+  if (opts.seen && opts.seen(now) !== null) return { kind: "refused", why: "stale_view", words: t("rt.ask.changed") };
+  return now;
+}
+
+/** The options a question's settlement takes: the approval's, with `seen` reading the question. */
+export type QuestionOptions = Omit<SettleOptions, "seen"> & { readonly seen?: (canonical: ClarifyItem) => string | null };
+
+async function sendQuestion(store: Store2, bot: string, item: Pick<ClarifyItem, "id" | "request_id">, answer: string | ClarifyAnswers, opts: QuestionOptions): Promise<QuestionSettlement> {
+  if (opts.beforeSend) {
+    try {
+      await opts.beforeSend();
+      const again = judgeQuestion(store, bot, item, opts);
+      if (again.kind !== "clarify") return again;
+    } catch {
+      return { kind: "refused", why: "not_taken", words: t("card.notTaken") };
+    }
+  }
+  try {
+    await store.actions.respondClarify(item.request_id, answer, bot);
+  } catch (e) {
+    return { kind: "unknown", words: errText(e) };
+  }
+  // The store marks the question answered only once the runtime took it, and says why not otherwise (createStore.ts respondClarify).
+  const { item: now } = questionOf(store, bot, item.id);
+  if (now && now.answer !== undefined) return { kind: "accepted" };
+  const said = store.getState().lastError;
+  if (!now) return elsewhere("gone", said || t("card.notAnswered"));
+  if (now.expired) return closedQuestion(now);
+  return { kind: "refused", why: "not_taken", words: said || t("card.notTaken") };
+}
+
+/** Answers question `item` of chat `bot` through the store's respondClarify, exactly as its card does, once (item 265). The same book
+ *  as an approval's keeps two surfaces that answer at once from both sending: the second waits for the first and hears what became
+ *  of the question. A question has no approval-core rule to go through: the runtime takes its answer once and says so. */
+export async function settleQuestionOutcome(
+  store: Store2,
+  bot: string,
+  item: Pick<ClarifyItem, "id" | "request_id">,
+  answer: string | ClarifyAnswers,
+  opts: QuestionOptions = {},
+): Promise<QuestionSettlement> {
+  const book = bookOf(store);
+  // its own shape, so a question and an approval that shared a request id would never share a reservation
+  const key = JSON.stringify([bot, item.request_id, "question"]);
+  for (let waiting = book.get(key); waiting; waiting = book.get(key)) {
+    const first = await waiting;
+    if (first.kind === "accepted") {
+      const now = questionOf(store, bot, item.id).item;
+      return now ? closedQuestion(now) : elsewhere("decided", t("card.notAnswered"));
+    }
+    if (first.kind === "elsewhere" || first.kind === "unknown") return first;
+  }
+  // No await since the book was read: what is judged here is what is reserved.
+  const judged = judgeQuestion(store, bot, item, opts);
+  if (judged.kind !== "clarify") return judged;
+  let done!: (settled: Settlement) => void;
+  book.set(key, new Promise<Settlement>((resolve) => (done = resolve)));
+  let settled: QuestionSettlement;
+  try {
+    settled = await sendQuestion(store, bot, item, answer, opts);
+  } catch (e) {
+    settled = { kind: "unknown", words: errText(e) };
+  } finally {
+    book.delete(key);
+  }
+  // the book holds Settlements; a question's acceptance carries no approval choice, and the waiters above read only its kind
+  done(settled.kind === "accepted" ? { kind: "accepted", choice: "once" } : settled);
+  return settled;
+}
+
+/** `settleQuestionOutcome` as the one line a card reads: null once this caller's answer was taken, otherwise why not. */
+export async function settleQuestion(store: Store2, bot: string, item: Pick<ClarifyItem, "id" | "request_id">, answer: string | ClarifyAnswers, opts?: QuestionOptions): Promise<string | null> {
+  const settled = await settleQuestionOutcome(store, bot, item, answer, opts);
+  return settled.kind === "accepted" ? null : settled.words;
 }

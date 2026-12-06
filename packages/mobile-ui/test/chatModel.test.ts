@@ -2,7 +2,7 @@
 // companion, and the honest receipt of a message the person sent, which never claims it was seen.
 import type { MessageView } from "@manut/machine-client";
 import { describe, expect, it } from "vitest";
-import { answerStyle, isCompanion, landed, receiptOf, reconcile, reconciledKeys, stillOutgoing, withReceipt, type Outgoing } from "../src/chat/model";
+import { answerStyle, finalRefusal, isCompanion, landed, receiptOf, reconcile, reconciledKeys, stillOutgoing, threadReceipt, withReceipt, type Outgoing } from "../src/chat/model";
 
 const mine = (id: string, text: string): MessageView => ({ id, role: "user", text, ts: 1 });
 const theirs = (id: string, text: string): MessageView => ({ id, role: "assistant", text, ts: 1 });
@@ -39,6 +39,13 @@ describe("a receipt", () => {
   });
 });
 
+describe("a refusal sending again cannot change (item 342)", () => {
+  it("is the Mac's level, a passkey not given or not accepted, and a Mac that forgot this phone; never a missed answer", () => {
+    for (const note of ["level", "passkey_failed", "passkey_refused", "forgotten"]) expect(finalRefusal(note)).toBe(true);
+    for (const note of ["no_answer", "late", "busy", "in_use", "done", null, undefined]) expect(finalRefusal(note)).toBe(false);
+  });
+});
+
 describe("a message the chat now holds", () => {
   it("has landed when one of the person's messages with its words was not there when it was sent", () => {
     expect(landed(out(0, "Ship it", "queued", ["m1"]), [mine("m1", "Ship it")])).toBe(false);
@@ -68,5 +75,28 @@ describe("a message the chat now holds", () => {
     expect(stillOutgoing(left, held).length).toBe(0);
     expect(stillOutgoing(left, held, claimed).map((o) => o.key)).toEqual([1]);
     expect(stillOutgoing(left, [...held, mine("m2", "continue")], claimed)).toEqual([]);
+  });
+});
+
+describe("what the Mac says of the person's newest message in the chat (item 343b)", () => {
+  it("is Seen only with the Mac's read acknowledgement, Queued only while it says its agent holds it, and else nothing", () => {
+    expect(threadReceipt([{ ...mine("a", "one"), seenAt: 5 }, theirs("b", "ok")], [])).toEqual({ id: "a", receipt: "seen" });
+    expect(threadReceipt([{ ...mine("a", "one"), seenAt: 5 }, { ...mine("c", "two"), queued: true }], [])).toEqual({ id: "c", receipt: "queued" });
+    expect(threadReceipt([{ ...mine("a", "one"), seenAt: 5 }, mine("c", "two")], [])).toBeNull();
+    expect(threadReceipt([theirs("b", "ok")], [])).toBeNull();
+  });
+
+  it("waits while a message of this phone's is still on its way, whose own receipt is the newer word", () => {
+    expect(threadReceipt([{ ...mine("a", "one"), seenAt: 5 }], [out(1, "two", "sending")])).toBeNull();
+  });
+
+  it("counts one sent with a file as arrived only when the chat's message names a file", () => {
+    const sent: Outgoing = { ...out(1, "see", "queued"), file: { name: "a.txt", text: "x" } };
+    expect(landed(sent, [mine("m", "see")])).toBe(false);
+    expect(landed(sent, [{ ...mine("m", "see"), files: [{ name: "a.txt" }] }])).toBe(true);
+  });
+
+  it("takes a file the Mac refused as final", () => {
+    expect(finalRefusal("bad_file")).toBe(true);
   });
 });
