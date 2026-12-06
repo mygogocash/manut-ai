@@ -201,7 +201,7 @@ test("the Voice board's words on everyday pages: team members, Routines, Skills 
   await settingsFromMenu(page);
   const list = page.locator(".st-nav");
   await expect(page.getByTestId("settings-group-shop")).toContainText("All members");
-  await expect(list).toContainText("Shop");
+  await expect(list).toContainText("Workspace");
   await expect(list).toContainText("All members");
   expect(await list.innerText()).not.toMatch(/\bbots?\b/i);
   await page.locator(".st-nav").getByText("Kami", { exact: true }).click();

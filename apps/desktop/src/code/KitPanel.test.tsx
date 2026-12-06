@@ -441,7 +441,7 @@ describe("the owner's Code page with no project yet (items 251e and 328)", () =>
       </OwnerEmpty>,
     );
     expect(out).toContain('data-testid="owner-empty" data-view="owner"');
-    expect(out).toMatch(/data-testid="owner-empty".*data-testid="next-step".*Nothing is being built.*Ask Kit for an order form, a shop page or a price list\..*data-testid="composer".*data-testid="next-suggestions"/);
+    expect(out).toMatch(/data-testid="owner-empty".*data-testid="next-step".*Nothing is being built.*Ask Kit for an order form, a page for what you offer or a price list\..*data-testid="composer".*data-testid="next-suggestions"/);
     expect(out).toMatch(/aria-label="Starters" data-testid="next-suggestions"/);
     expect([...out.matchAll(/data-testid="next-s-(\w+)"/g)].map((m) => m[1])).toEqual(["order", "shop", "prices"]);
     for (const gone of ['data-testid="lanes-empty"', 'data-testid="lanes-band"', 'data-testid="lane-new"', 'data-testid="remote-machines"']) expect(out, gone).not.toContain(gone);

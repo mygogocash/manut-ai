@@ -12,13 +12,15 @@ import "./chat.css";
 /** The most a message to a coding chat may hold, as the Mac's message form allows (mac/MachineWork.tsx `SendMessage`). */
 export const MESSAGE_MAX = 32000;
 
-export function Composer({ label, sendLabel, locked, send, attach = null }: {
+export function Composer({ label, sendLabel, locked, send, max = MESSAGE_MAX, attach = null }: {
   /** The box's name for a screen reader, and its placeholder. */
   label: string;
   sendLabel: string;
   /** Something else is on its way to the Mac (a send, a passkey): the box keeps its words and waits. */
   locked: boolean;
   send: (text: string) => void;
+  /** The most the box takes, where the one it sends to takes fewer than a coding chat does. */
+  max?: number;
   /** What goes before the box: the + of a chat that takes a file (item 343, Attach.tsx), or nothing. */
   attach?: ReactNode;
 }) {
@@ -46,7 +48,7 @@ export function Composer({ label, sendLabel, locked, send, attach = null }: {
         rows={1}
         value={text}
         placeholder={label}
-        maxLength={MESSAGE_MAX}
+        maxLength={max}
         onChange={(e) => setText(e.target.value)}
         onKeyDown={onKey}
       />

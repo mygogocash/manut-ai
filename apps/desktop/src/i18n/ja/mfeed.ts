@@ -14,7 +14,7 @@ export const mfeed: Record<keyof typeof en, string> = {
   "mfeed.device.out": "サインアウトさせる",
   "mfeed.device.seen": "自分だと確認済みです。",
   "mfeed.err.unavailable": "今はお知らせを読み込めません。",
-  "mfeed.err.noShop": "お知らせを読むお店がまだありません。",
+  "mfeed.err.noShop": "お知らせを読むワークスペースがまだありません。",
   "mfeed.kind.job.done": "{who} が仕事を終えました。",
   "mfeed.kind.job.failed": "{who} は仕事を終えられませんでした。",
   "mfeed.kind.routine.done": "{who} がルーティンを実行しました。",
