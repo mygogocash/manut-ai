@@ -119,6 +119,23 @@ describe("the store as a phone sees it", () => {
     expect(sourceOf(state, "nope")).toBeNull();
   });
 
+  it("keeps a message still preparing its hand-over, or failed, out of what a phone sees (item 343b, CodeRabbit PR 537)", () => {
+    const state = {
+      bots: [],
+      chats: {
+        buddy: {
+          turn: null,
+          items: [
+            { kind: "user", id: "ok", ts: 1, text: "Sent" },
+            { kind: "user", id: "prep", ts: 2, text: "Preparing", preparing: true },
+            { kind: "user", id: "bad", ts: 3, text: "Refused", error: "not_taken" },
+          ],
+        },
+      },
+    } as unknown as AppState;
+    expect(sourceOf(state, "buddy")!.items.map((i) => i.id)).toEqual(["ok"]);
+  });
+
   it("says of the person's messages what the agent's session did with them, and names a file without its words (item 343b)", () => {
     const state = {
       bots: [],

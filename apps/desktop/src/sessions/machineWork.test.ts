@@ -6,7 +6,7 @@ import { resetKitAsks } from "../code/kitAsks";
 import { createSessions } from "./sessions";
 import type { ChatEvent, SessionHost } from "./host";
 import type { AgentId } from "./agents";
-import { storeActions, fromStore } from "../remote/fromStore";
+import { storeActions, fromStore, sourceOf } from "../remote/fromStore";
 import { Server } from "../remote/serve";
 import { DecisionChallenges } from "@manut/remote-channel";
 
@@ -301,4 +301,25 @@ it("holds back a file when a linked Continue with chat began a turn during the r
   };
   expect(await s.sessions.routeFile(a.id, "Read this", { name: "notes.txt", text: "words" }, may)).toBe("not_taken");
   expect(s.chatInput).not.toHaveBeenCalled();
+});
+
+it("refuses a file when its chat was closed during the rewind snapshot, and writes to no closing process (item 343b, CodeRabbit PR 537)", async () => {
+  const s = await setup();
+  const opened = await s.open();
+  if (!opened.ok) throw new Error("not queued");
+  await vi.waitFor(() => expect(s.chatStart).toHaveBeenCalledTimes(1));
+  const id = opened.id, bot = `agent:${id}`;
+  s.sinks.get(id)!({ event: "turn.start" });
+  s.sinks.get(id)!({ event: "turn.end", reason: "done" } as unknown as ChatEvent);
+  s.chatInput.mockClear();
+  // The first look passes; the chat is closed before the second, as the person could while the snapshot awaited.
+  let looks = 0;
+  const may = () => {
+    if (++looks === 2) s.sessions.close(id);
+    return null;
+  };
+  expect(await s.sessions.routeFile(id, "Read this", { name: "notes.txt", text: "words" }, may)).toBe("not_taken");
+  expect(s.chatInput).not.toHaveBeenCalled();
+  // And what the phone is shown holds no such message.
+  expect(JSON.stringify(sourceOf(s.store.getState(), bot) ?? {})).not.toContain("notes.txt");
 });

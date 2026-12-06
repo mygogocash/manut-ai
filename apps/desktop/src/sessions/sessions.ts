@@ -1414,6 +1414,9 @@ export function createSessions(host: SessionHost, store: () => Store = getStore,
       // again here, with nothing awaited between it and the hand-over, and a refusal sends nothing (CodeRabbit, PR 537).
       const stopped = i.kind === "send" ? still?.() : null;
       if (stopped) throw new RefusedSend(stopped);
+      // Closing the chat while the snapshot awaited removed this process from `procs` and started its close, so a message must not
+      // reach it: it is refused, as a lane gone to another owner is (CodeRabbit, PR 537).
+      if (i.kind === "send" && procs.get(id) !== proc) throw new RefusedSend("not_taken");
       let shareMessage: ReturnType<typeof share.wire> | undefined;
       let release: (() => void) | null = null;
       try {

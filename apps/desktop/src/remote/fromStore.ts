@@ -60,7 +60,10 @@ export function sourceOf(state: AppState, key: string): ChatSource | null {
     updatedAt = Math.max(updatedAt, item.ts);
     if (item.kind === "user" || item.kind === "assistant") {
       // A message still held on the Mac (the steer queue) has not been sent; the phone sees what the chat holds.
-      if (!item.held) {
+      // A row still preparing its hand-over, or one that failed, never reached the agent: showing it would let the phone match it to
+      // a delivery, drop its own outgoing entry with the file and Try again, and show an ordinary message nobody received
+      // (CodeRabbit, PR 537). A row appears once `local.handoff` clears `preparing`.
+      if (!item.held && !(item.kind === "user" && (item.preparing || item.error))) {
         const files = item.files ?? [];
         const pictures = [
           ...files.flatMap((f, index) => f.kind === "image" && /\.(png|jpe?g|webp)$/i.test(f.name) ? [{ index, name: f.name }] : []),
