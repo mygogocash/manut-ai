@@ -256,7 +256,7 @@ describe("sending to the companion", () => {
   it("reads again when an empty pager's send rolls over into a new segment, so the older history is still offered", async () => {
     const { api, companion } = world();
     // The pager was opened before any history was held. Other tabs then filled the live segment (4 held + 4 sent = 8).
-    const empty = { messages: [], queue: [], cursor: null, done: true, live: null };
+    const empty = { messages: [], queue: [], cursor: null, done: true, live: null, canSend: true };
     companion.send(OWNED, "another tab one");
     companion.send(OWNED, "another tab two");
     const after = await sendToCompanion(api, OWNED, "rolls over", empty);
