@@ -1507,6 +1507,15 @@ fn home() -> Result<PathBuf, String> {
     std::env::var_os(if cfg!(windows) { "USERPROFILE" } else { "HOME" }).filter(|v| !v.is_empty()).map(PathBuf::from).ok_or_else(|| "no home folder".to_string())
 }
 
+/// The core's own keeping of a turn's end (item 219, `session_core/turn_end.rs`): what `turn_files_end` does for the page, run on
+/// the chat's reader as the turn ends, so a turn that ends while no page listens has its Rewind point too. A failure only leaves
+/// the next turn's changes outside a turn unsaid, as a failed `turn_files_end` did.
+pub(crate) fn end_now(session: &str) {
+    if let Ok(home) = home() {
+        let _ = Book::new(&home).end(session);
+    }
+}
+
 async fn blocking<T: Send + 'static>(f: impl FnOnce(&Book) -> Result<T, String> + Send + 'static) -> Result<T, String> {
     let home = home()?;
     tauri::async_runtime::spawn_blocking(move || f(&Book::new(&home))).await.map_err(|e| e.to_string())?
