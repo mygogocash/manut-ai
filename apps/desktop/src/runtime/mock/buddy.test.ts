@@ -137,6 +137,39 @@ describe("Manut, with Claude Code installed and signed in", () => {
     expect(said()).toEqual([]);
   });
 
+  it("keeps the usage the agent reports for a turn the person stopped, as its own event, and never its words (review of #382)", async () => {
+    const { rt, agent, of, said } = await open();
+    agent.answer = null;
+    await rt.request("chat.send", { bot: "buddy", text: "write me a long story" });
+    await vi.advanceTimersByTimeAsync(10);
+    agent.emit(1, { event: "turn.start" });
+    await rt.request("chat.interrupt", { bot: "buddy" });
+    await vi.advanceTimersByTimeAsync(10);
+    agent.emit(1, { event: "message", id: "m1", text: "Once upon a time" });
+    agent.emit(1, { event: "turn.end", outcome: "interrupted", usage: { cost_satang: 6 } });
+    expect(of("turn.usage").map((e) => (e.event === "turn.usage" ? e.usage : null))).toEqual([{ cost_satang: 6 }]);
+    expect(said()).toEqual([]);
+    // it is given once: a repeat, or a report with no figures, says nothing more
+    agent.emit(1, { event: "turn.end", outcome: "interrupted", usage: { cost_satang: 6 } });
+    expect(of("turn.usage")).toHaveLength(1);
+  });
+
+  it("says what the agent's turn used on Buddy's turn.end, read strictly, and nothing when the agent said nothing (item 247)", async () => {
+    const { rt, agent, of } = await open();
+    agent.answer = null;
+    await rt.request("chat.send", { bot: "buddy", text: "hi" });
+    await vi.advanceTimersByTimeAsync(10);
+    agent.emit(1, { event: "turn.start" });
+    agent.emit(1, { event: "message", id: "m1", text: "Hi." });
+    agent.emit(1, { event: "turn.end", outcome: "done", usage: { input_tokens: 43392, output_tokens: 13, cost_satang: 1.5 } });
+    await rt.request("chat.send", { bot: "buddy", text: "again" });
+    await vi.advanceTimersByTimeAsync(10);
+    agent.emit(1, { event: "turn.start" });
+    agent.emit(1, { event: "turn.end", outcome: "done" });
+    const ends = of("turn.end").map((e) => (e.event === "turn.end" ? e.usage : null));
+    expect(ends).toEqual([{ input_tokens: 43392, output_tokens: 13 }, undefined]);
+  });
+
   it("refuses a steer while the agent answers, so the app sends that message next instead of losing it", async () => {
     const { rt, agent } = await open();
     await rt.request("chat.send", { bot: "buddy", text: "first" });

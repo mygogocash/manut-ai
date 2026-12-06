@@ -50,7 +50,7 @@ export function createSteerQueue(d: SteerQueueDeps) {
     const h = heldInputs.get(head);
     heldInputs.delete(head);
     d.store().dispatch({ type: "queue.take", bot: key, id: head, now: Date.now() });
-    d.dispatchChat(id, { event: "message.taken", id: head });
+    d.dispatchChat(id, { event: "message.taken", id: head, handover: true });
     // no text kept for it, or the send fails: no turn starts, so no turn.end would ever send the next one
     if (!h) return later(() => void sendHead(id));
     h.sent?.();
@@ -131,6 +131,8 @@ export function createSteerQueue(d: SteerQueueDeps) {
       }
       try {
         await d.input(id, { kind: "steer", id: lid, text: h.input.text });
+        // a held file row steers in as its words (they name the saved copy), so its bubble's record is kept now, as sendHead keeps it
+        h.sent?.();
         heldInputs.delete(lid);
         // with the agent now: no longer held, "Waiting" until the agent says it took it
         st.dispatch({ type: "queue.take", bot: key, id: lid, now: Date.now() });

@@ -40,6 +40,8 @@ const CELLS: [string, Form, string, Passkey][] = [
   ["projects", {}, "001111", "none"],
   ["start", {}, "001111", "session"],
   ["send", {}, "001111", "session"],
+  // item 343b: words with one text file, exactly where `send` is
+  ["send_file", {}, "001111", "session"],
   ["view_open", {}, "001111", "session"],
   ["view_input", {}, "001111", "session"],
   ["view_close", {}, "001111", "session"],

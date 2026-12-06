@@ -120,6 +120,15 @@
 .head-right .mp {
   max-width: 100%;
 }
+/* the canvas's cost line (item 247): quiet, in figures that line up, and the first thing to give way in a narrow header */
+.head-right > .head-cost {
+  color: var(--muted);
+  font-size: var(--fs-12);
+  font-variant-numeric: tabular-nums;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
 [data-testid="model-label"] {
   min-width: 0;
   max-width: 18ch;
