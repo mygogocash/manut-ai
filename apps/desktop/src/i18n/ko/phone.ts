@@ -42,6 +42,7 @@ export const phone: Record<keyof typeof en, string> = {
   "phone.backOnline": "다시 온라인이에요.",
   "phone.sending": "보내는 중",
   "phone.queued": "대기 중",
+  "phone.seen": "읽음",
   "phone.notSent": "보내지 못했어요",
   "phone.tryAgain": "다시 시도",
   // the approval's sheet

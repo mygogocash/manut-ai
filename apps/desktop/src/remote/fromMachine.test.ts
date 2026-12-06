@@ -12,18 +12,19 @@ function setup() {
   const chats = { "agent:s1": { items: [{ kind: "assistant", id: "m1", text: "MEDIA:/private/output.png", ts: 1 }], turn: { id: "turn" } } };
   const openLane = vi.fn(async () => ({ ok: true as const, id: "s2" }));
   const route = vi.fn(async () => true);
+  const routeFile = vi.fn(async (_id: string, _text: string, _file: { name: string; text: string }, _may?: () => string | null): Promise<string | null> => null);
   const readMedia = vi.fn(async () => ({ path: "/private/output.png", name: "output.png", mime: "image/png", size: 8, data_base64: "iVBORw0KGgo=" }));
   const diskWatch = vi.fn(async () => ({ level: "ok", free_bytes: 123, volume: "/private/volume" }));
   const signedIn = vi.fn(async () => true);
   const identity = vi.fn(async () => ({ remote: "example.com/shop/till", first: "a".repeat(40) }));
   const laneProjects = vi.fn(async () => [] as string[]);
-  const d = { sessions: { getState: () => state, loadAgents: async () => {}, openLane, route, byKey: (key: string) => key === "agent:s1" ? state.list[0] : null }, store: { getState: () => ({ chats, bots: [] }), actions: { readMedia } }, host: { diskWatch, machineMemory: async () => 8 * 1024 ** 3, laneProjects }, signedIn, identity } as unknown as MachineDeps;
+  const d = { sessions: { getState: () => state, loadAgents: async () => {}, openLane, route, routeFile, byKey: (key: string) => key === "agent:s1" ? state.list[0] : null }, store: { getState: () => ({ chats, bots: [] }), actions: { readMedia } }, host: { diskWatch, machineMemory: async () => 8 * 1024 ** 3, laneProjects }, signedIn, identity } as unknown as MachineDeps;
   d.sessions.machineLoad = () => ({ working: 1, waiting: 0 });
   // What the machine is kept for, read at each use as in the app (role.ts); Anything until a test sets one.
   let role: MachineRole = ANYTHING;
   d.role = () => role;
   const image = vi.fn(async () => ({ mime: "image/png", bytes: new Uint8Array([137, 80, 78, 71, 13, 10, 26, 10]) }));
-  return { work: fromMachine(d, image), d, state, chats, openLane, route, readMedia, diskWatch, signedIn, identity, image, laneProjects, setRole: (next: MachineRole) => { role = next; } };
+  return { work: fromMachine(d, image), d, state, chats, openLane, route, routeFile, readMedia, diskWatch, signedIn, identity, image, laneProjects, setRole: (next: MachineRole) => { role = next; } };
 }
 
 it("returns selected status fields, never program paths, mount paths, accounts or credentials", async () => {
@@ -263,4 +264,20 @@ it("sends the tools' versions as plain numbers only, whatever the shell handed o
   expect((await s.work.status()).tools).toEqual({ ios: true, android: true, versions: { xcode: "16.2", platformTools: "35.0.2" } });
   s.d.tools = async () => ({ ios: true, android: false, versions: { xcode: "no" } });
   expect((await s.work.status()).tools).toEqual({ ios: true, android: false });
+});
+
+it("hands a phone's text file to the chat's lane masked, after the level is checked again, and only to a coding chat (item 343b)", async () => {
+  const s = setup();
+  const key = "ghp_0123456789abcdefABCDEF0123456789abcd";
+  const file = { name: "notes.txt", text: `deploy with token=${key}` };
+  expect(await s.work.sendFile!("agent:s1", "Read this", file, () => "level")).toBe("level");
+  expect(await s.work.sendFile!("buddy", "Read this", file, () => null)).toBe("no_chat");
+  expect(s.routeFile).not.toHaveBeenCalled();
+  expect(await s.work.sendFile!("agent:s1", "Read this", file, () => null)).toBeNull();
+  const [id, text, handed] = s.routeFile.mock.calls[0]!;
+  expect([id, text, handed.name]).toEqual(["s1", "Read this", "notes.txt"]);
+  expect(handed.text).not.toContain(key);
+  expect(handed.text).toContain("••••");
+  s.routeFile.mockResolvedValueOnce("not_taken");
+  expect(await s.work.sendFile!("agent:s1", "Read this", file, () => null)).toBe("not_taken");
 });
