@@ -515,7 +515,9 @@ export function createWorkflows(deps: WorkflowDeps) {
     if (ev.outcome === "error") return endRun(l.run, "failed", "turn", error);
     if (ev.outcome === "interrupted") return endRun(l.run, "stopped", "interrupted");
     if (ev.outcome !== "done") return endRun(l.run, "failed", "ended", error);
-    finished(file, l);
+    // a turn end held through a reconnect carries the answer it completed with (`held_answer`), so a later turn's answer from the
+    // same outage never picks this step's branch (CodeRabbit on #600)
+    finished(file, l, typeof ev.held_answer === "string" ? ev.held_answer : undefined);
   };
 
   /** The agent's last answer in `sid`'s chat, for an `if` step; empty when it has none. */
@@ -540,16 +542,16 @@ export function createWorkflows(deps: WorkflowDeps) {
 
   /** Step `l.step` ended done: that is kept first (item 272), so a restart from here goes on with the next step, and the run then
    *  goes on from the step after it. */
-  const finished = (file: string, l: LiveRun) => {
+  const finished = (file: string, l: LiveRun, answer?: string) => {
     if (l.step >= 0) patchRun(l.run, { done: l.step + 1 });
-    advance(file, l, l.step + 1);
+    advance(file, l, l.step + 1, answer);
   };
 
   /** Run `l` of `file` goes on from step `from` (0-based; "end" or past the last: done): each `if` on the way chooses the next
    *  step from the agent's last answer, and the walk stops at the first message (sent), ask or wait. Every jump goes forward
    *  (file.ts), so no step is seen twice and the walk ends. Stop after this step and Workflows turned off are heard first, as
    *  a step's end is where a run stops. */
-  const advance = (file: string, l: LiveRun, from: number | "end") => {
+  const advance = (file: string, l: LiveRun, from: number | "end", answer?: string) => {
     if (l.stopAfter) return endRun(l.run, "stopped", l.stopAfter);
     if (!workflowSettings().on) return endRun(l.run, "stopped", "off");
     const sid = l.session;
@@ -559,7 +561,7 @@ export function createWorkflows(deps: WorkflowDeps) {
       if (i === "end" || i >= l.steps.length) return endRun(l.run, "done");
       const s = l.steps[i];
       if (s.kind !== "if") break;
-      const to = holds(lastAnswer(sid), s.has) ? s.yes : s.no;
+      const to = holds(answer ?? lastAnswer(sid), s.has) ? s.yes : s.no;
       i = to === "end" ? "end" : to - 1;
     }
     const step = l.steps[i];

@@ -1499,3 +1499,24 @@ fn item_267b_a_reply_never_slips_between_the_events_a_reattach_hands_on() {
     assert_eq!(seen.iter().filter(|e| *e == "held").count(), 2000);
     assert_eq!(seen.last().map(String::as_str), Some("reply"), "the reply came before the end of the drain");
 }
+
+/// CodeRabbit on #600: between a reattach listing the new lane and opening its gate, the page's input can already emit. Its events
+/// go through the gate's own sink, so they arrive after the held replay and not ahead of it.
+#[test]
+fn item_267b_an_input_event_before_the_gate_opens_arrives_after_the_held_replay() {
+    let seen = Arc::new(Mutex::new(Vec::<String>::new()));
+    let log = seen.clone();
+    let to: Sink = Arc::new(Mutex::new(Box::new(move |out| {
+        if let ChatOut::Event(e) = out {
+            log.lock().unwrap().push(s(&e, "event").to_string());
+        }
+    })));
+    let gate = Gate::new(to);
+    let replay = gate.sink();
+    let input = gate.sink();
+    (replay.lock().unwrap())(ChatOut::Event(json!({"event": "replayed"})));
+    (input.lock().unwrap())(ChatOut::Event(json!({"event": "input"})));
+    gate.open();
+    (input.lock().unwrap())(ChatOut::Event(json!({"event": "after"})));
+    assert_eq!(*seen.lock().unwrap(), ["replayed", "input", "after"]);
+}

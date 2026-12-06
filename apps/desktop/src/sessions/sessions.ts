@@ -771,16 +771,26 @@ export function createSessions(host: SessionHost, store: () => Store = getStore,
         // The lane takes input now (`handle` cleared `replaying`), so what the replay held may send its next step or interrupt.
         const held = proc.gapHeld ?? [];
         proc.gapHeld = undefined;
-        for (const one of held) deliver(one);
+        for (const one of held) {
+          // A watcher that closes the session on the first event leaves the rest with no process to hear them (CodeRabbit on #600).
+          if (procs.get(id) !== proc) break;
+          deliver(one);
+        }
         return;
       }
-      // A reconnect that failed ends the replay without a `session.live`: nothing is left to act on, so what was held is dropped.
-      if (current && ev.event === "session.kept" && ev.history_missing === true) proc.gapHeld = undefined;
+      // A reconnect that failed ends the replay without a `session.live`, but what was held stays: its ordinal is already recorded, so
+      // the retry's replay of it is skipped as seen and only this list can still deliver it, at the next `session.live` (CodeRabbit on #600).
       if (!current || (ev.replay === true && !gap) || ev.event === "session.kept") return;
       // `input` refuses everything until `session.live`, so an event that would act now (a workflow's next `say`, a budget's
       // interrupt) waits for it, in order.
       if (gap && proc.replaying) {
-        (proc.gapHeld ??= []).push(ev);
+        // A turn end carries the answer it completed with: by the drain a later turn of the outage may have replaced the chat's last
+        // answer, and a workflow's `if` step must branch on this turn's (CodeRabbit on #600).
+        const key = keys.get(id);
+        const msgs = key ? (store().getState().chats[key]?.messages ?? []) : [];
+        let answer: string | undefined;
+        if (ev.event === "turn.end") for (let i = msgs.length - 1; i >= 0 && answer === undefined; i--) if (msgs[i].role === "assistant") answer = msgs[i].text;
+        (proc.gapHeld ??= []).push(answer === undefined ? ev : { ...ev, held_answer: answer });
         return;
       }
       deliver(ev);

@@ -391,3 +391,61 @@ test("267b: what a reconnect's replay held is heard only after the lane takes in
   t.host.keptEvent(hostId, { event: "session.live" });
   await vi.waitFor(() => expect(sent).toEqual([true]));
 });
+
+// CodeRabbit on #600: a watcher that closes the session on the first held event leaves the rest with no process to hear them.
+test("267b: closing the session in the first held event's watcher stops the drain", async () => {
+  const t = await rig();
+  const hostId = t.calls().find((c) => c.op === "chat.start")!.id as number;
+  const id = t.sessions.getState().list[0]!.id;
+  const lane = "lane-s1-0123456789abcdef";
+  t.host.keptEvent(hostId, { event: "session.kept", history_missing: true, idle: false, adopted: true, reconnecting: true });
+  t.host.keptEvent(hostId, { event: "session.kept", history_missing: false, idle: false, adopted: true });
+  const heard: unknown[] = [];
+  t.sessions.onChatEvent((sid, ev) => {
+    if (sid !== id || ev.event !== "turn.end") return;
+    heard.push(ev.daemon_event);
+    t.sessions.close(id);
+  });
+  t.host.keptEvent(hostId, { event: "turn.end", outcome: "done", daemon_event: `${lane}:5`, replay: true });
+  t.host.keptEvent(hostId, { event: "turn.end", outcome: "done", daemon_event: `${lane}:6`, replay: true });
+  t.host.keptEvent(hostId, { event: "session.live" });
+  expect(heard).toEqual([`${lane}:5`]);
+});
+
+// CodeRabbit on #600: a reconnect that fails after the page held an unseen event must not lose it, since the retry's replay of the
+// same ordinal is skipped as already seen.
+test("267b: an event held through a failed reconnect is still heard at the retry's session.live", async () => {
+  const t = await rig();
+  const hostId = t.calls().find((c) => c.op === "chat.start")!.id as number;
+  const lane = "lane-s1-0123456789abcdef";
+  t.host.keptEvent(hostId, { event: "session.kept", history_missing: true, idle: false, adopted: true, reconnecting: true });
+  t.host.keptEvent(hostId, { event: "session.kept", history_missing: false, idle: false, adopted: true });
+  t.host.keptEvent(hostId, { event: "turn.end", outcome: "done", daemon_event: `${lane}:7`, replay: true });
+  t.host.keptEvent(hostId, { event: "session.kept", history_missing: true, idle: false, adopted: true });
+  t.host.keptEvent(hostId, { event: "session.kept", history_missing: true, idle: false, adopted: true, reconnecting: true });
+  t.host.keptEvent(hostId, { event: "session.kept", history_missing: false, idle: false, adopted: true });
+  t.host.keptEvent(hostId, { event: "turn.end", outcome: "done", daemon_event: `${lane}:7`, replay: true });
+  expect(t.watch).not.toHaveBeenCalled();
+  t.host.keptEvent(hostId, { event: "session.live" });
+  expect(t.watch.mock.calls.map(([, ev]) => (ev as ChatEvent).daemon_event)).toEqual([`${lane}:7`]);
+});
+
+// CodeRabbit on #600: two turns that ended during the outage are both stored before the drain, so the first turn end must carry its
+// own answer for a workflow's `if` step.
+test("267b: a held turn end carries the answer of its own turn, not a later one", async () => {
+  const t = await rig();
+  const hostId = t.calls().find((c) => c.op === "chat.start")!.id as number;
+  const lane = "lane-s1-0123456789abcdef";
+  t.host.keptEvent(hostId, { event: "session.kept", history_missing: true, idle: false, adopted: true, reconnecting: true });
+  t.host.keptEvent(hostId, { event: "session.kept", history_missing: false, idle: false, adopted: true });
+  const replay = (ev: ChatEvent, n: number) => t.host.keptEvent(hostId, { ...ev, daemon_event: `${lane}:${n}`, replay: true });
+  replay({ event: "turn.start", turn_id: "t-a" }, 10);
+  replay({ event: "message", id: "ma", text: "All tests pass" }, 11);
+  replay({ event: "turn.end", outcome: "done" }, 12);
+  replay({ event: "turn.start", turn_id: "t-b" }, 13);
+  replay({ event: "message", id: "mb", text: "The task finished." }, 14);
+  replay({ event: "turn.end", outcome: "done" }, 15);
+  t.host.keptEvent(hostId, { event: "session.live" });
+  const ends = t.watch.mock.calls.map(([, ev]) => ev as ChatEvent).filter((ev) => ev.event === "turn.end");
+  expect(ends.map((ev) => ev.held_answer)).toEqual(["All tests pass", "The task finished."]);
+});

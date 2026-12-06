@@ -961,7 +961,10 @@ impl ChatSessions {
                 record,
                 client: client.clone(),
                 state,
-                sink: old.sink.clone(),
+                // The page's input finds this lane in the list from here on, but the held replay is not delivered yet. Its events go
+                // through the same gate, behind what is held, so a stamped event of an input can never reach the page ahead of a
+                // lower ordinal of the replay, which the page would drop as stale (CodeRabbit on #600).
+                sink: gate.sink(),
             },
         );
         drop(remotes);
