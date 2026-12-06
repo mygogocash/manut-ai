@@ -790,13 +790,20 @@ export function createSessions(host: SessionHost, store: () => Store = getStore,
         patchRec(id, { historyMissing: ev.history_missing === true || undefined, paused: undefined });
         return;
       }
-      patchRec(id, { daemonKept: true, historyMissing: ev.history_missing === true || undefined, paused: undefined });
+      // A reconnect (item 267) says so first, and its replay's own `session.kept` then clears it, or a plain one if it failed.
+      // A replay that follows a reconnect keeps the row offline until its `session.live`: between the two the chat box would take a
+      // message that `input` refuses and marks as not sent. A reconnect that failed says history_missing again, which ends it here.
+      const holding = rec(id)?.reconnecting === true && ev.history_missing !== true;
+      const reconnecting = (ev.history_missing === true && ev.reconnecting === true) || holding;
+      patchRec(id, { daemonKept: true, historyMissing: ev.history_missing === true || holding || undefined, reconnecting: reconnecting || undefined, paused: undefined });
       // an issue lane taken up again that the helper says is idle has no first turn to end: its place is back (item 259)
       if (ev.idle === true) giveBack(id);
       return;
     }
     if (ev.event === "session.live") {
       proc.replaying = false;
+      // the replay of a reconnect is over: the row is live again and takes input (item 267)
+      if (rec(id)?.reconnecting) patchRec(id, { historyMissing: undefined, reconnecting: undefined });
       // Only asks that survived the replay belong in the bounded table. Historical asks must never evict a waiting ask.
       const key = keys.get(id);
       if (key) {
@@ -847,6 +854,10 @@ export function createSessions(host: SessionHost, store: () => Store = getStore,
           replayVerdicts.set(got.ask.request_id, dialVerdict(got.ask, got.ctx));
         }
         dispatchChat(id, ev, true);
+        // What the lane's work showed comes back with it (item 267): its test runs and whether a file changed since, read from the replayed
+        // events as from live ones, so after a restart or a reconnect its Tests view has the last run again. The lane store only
+        // reads; it runs nothing. Its time is not in the replay, so the run is marked as replayed and says so.
+        noteLaneEvent(keys.get(id) ?? "", ev, Date.now(), laneWhere(id));
         // a turn end whose notification no page has given yet (item 216b): this page asks the core for it, which gives it once. Its
         // work waits in the outbox, which this page takes once the chat is live (item 219), so nothing else runs for it here.
         if (ev.event === "turn.end" && ev.notice === true && proc.local) takeNotice(id, proc, ev);
@@ -994,7 +1005,7 @@ export function createSessions(host: SessionHost, store: () => Store = getStore,
         // code 0 is an orderly close: whatever the program printed (a start-up warning) is not why it ended
         const error = proc.noChat ?? (code !== 0 && typeof ev.error === "string" ? signedOutSaid(ev.error.trim()) : "");
         // a kept lane that ended (while the app was away, or since) is simply ended: no Stop or Resume of a history
-        patchRec(id, { status: "exited", exitCode: code, historyMissing: undefined, daemonKept: undefined, ...(error ? { error } : {}) });
+        patchRec(id, { status: "exited", exitCode: code, historyMissing: undefined, reconnecting: undefined, daemonKept: undefined, ...(error ? { error } : {}) });
         // the turn the exit failed says "Failed after 0s"; its reason is the Ended line's, said once beside Restart
         const key = keys.get(id);
         if (key && error) store().dispatch({ type: "turn.reasonMoved", bot: key, error });
@@ -1162,7 +1173,7 @@ export function createSessions(host: SessionHost, store: () => Store = getStore,
     const kept = r.daemonKept === true;
     const proc: ChatProc = { kind: "agent" };
     procs.set(id, proc);
-    if (!adoptOnly) patchRec(id, { historyMissing: undefined });
+    if (!adoptOnly) patchRec(id, { historyMissing: undefined, reconnecting: undefined });
     // a new process can take back only what it was sent itself (its own rewind)
     if (state.live[id]?.rewind) patchLive(id, { rewind: false });
     // and so no turn kept before it can be rewound: their snapshots go
@@ -1208,14 +1219,14 @@ export function createSessions(host: SessionHost, store: () => Store = getStore,
       // flag, saying why, for a Resume that asks again
       if (errText(e) === KEPT_UNREACHABLE) {
         // a place held for this issue lane stays held, as its flag does: nothing proves its agent ended (item 259)
-        patchRec(id, { status: "exited", paused: true, daemonKept: true, historyMissing: undefined, error: tr("daemon.kept.unreachable") });
+        patchRec(id, { status: "exited", paused: true, daemonKept: true, historyMissing: undefined, reconnecting: undefined, error: tr("daemon.kept.unreachable") });
         return;
       }
       if (adoptOnly) {
         // only a helper that was asked and keeps no lane of it lets the flag go; a list or an attach that failed partway proves
         // nothing of the agent it may still keep, and the shell's connection may be dead for the rest of this launch
         const gone = errText(e) === KEPT_GONE;
-        patchRec(id, { status: "exited", paused: true, historyMissing: undefined, ...(gone ? { daemonKept: undefined } : {}) });
+        patchRec(id, { status: "exited", paused: true, historyMissing: undefined, reconnecting: undefined, ...(gone ? { daemonKept: undefined } : {}) });
         // a place held for an issue lane goes back on the same word and on no other: with the flag kept the agent may still be working, so
         // the place waits for its turn to end, for the person to close the row, or for a Resume that asks the helper again (item 259)
         if (gone) giveBack(id);
@@ -2761,7 +2772,7 @@ export function createSessions(host: SessionHost, store: () => Store = getStore,
     catch (error) { proc.stopping = false; note(id, errText(error)); return false; }
     if (procs.get(id) === proc) procs.delete(id);
     endLiveTurn(id, "interrupted");
-    patchRec(id, { status: "exited", historyMissing: undefined, daemonKept: undefined, exitCode: null });
+    patchRec(id, { status: "exited", historyMissing: undefined, reconnecting: undefined, daemonKept: undefined, exitCode: null });
     // the process is closed, so the place an issue lane held for its first turn is free: the exit that would have returned it arrives
     // after the lane has stopped being current, and the queue is told of no exit that is not current (item 259)
     giveBack(id);
