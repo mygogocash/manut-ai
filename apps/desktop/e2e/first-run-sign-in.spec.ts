@@ -70,8 +70,8 @@ test.describe("on a fresh install, which runs Practice", () => {
   test("speaks the app's other languages: the same two lines, in each one's own words", async ({ page }) => {
     await page.addInitScript(() => localStorage.setItem("manut.lang", "ko"));
     await page.goto("/");
-    await expect(connectedCard(page)).toContainText("내 실제 가게예요.");
-    await expect(practiceCard(page)).toContainText("이 컴퓨터에서 앱을 써 볼 수 있는 샘플 가게예요.");
+    await expect(connectedCard(page)).toContainText("나 또는 내 비즈니스의 실제 계정이에요.");
+    await expect(practiceCard(page)).toContainText("이 컴퓨터에서 앱을 써 볼 수 있는 샘플 워크스페이스예요.");
     await expect(connectedCard(page)).toContainText("이 컴퓨터에는 아직 로그인이 설정되어 있지 않아요.");
   });
 });
