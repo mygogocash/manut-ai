@@ -29,6 +29,7 @@ export * from "./relay";
 export * from "./remote";
 export * from "./search";
 export * from "./session";
+export * from "./sendFile";
 export * from "./threads";
 export * from "./vault";
 export * from "./wire";
