@@ -97,9 +97,10 @@ export function dismissedBriefs(storage?: BriefStorage | null): Set<string> {
 }
 
 /** Keeps a summary dismissed on this device, the newest `KEEP` ids. Returns the set now dismissed, which the screen holds in
- *  its state, so a storage that refuses the write still hides the card until the page is opened again. */
-export function dismissBrief(id: string, storage?: BriefStorage | null): Set<string> {
-  const ids = [...dismissedBriefs(storage)].filter((was) => was !== id);
+ *  its state, so a storage that refuses the write still hides the card until the page is opened again. `held` is that
+ *  state: the ids already dismissed on this page, merged in so a refusing storage does not forget the earlier ones. */
+export function dismissBrief(id: string, storage?: BriefStorage | null, held: ReadonlySet<string> = new Set()): Set<string> {
+  const ids = [...new Set([...dismissedBriefs(storage), ...held])].filter((was) => was !== id);
   ids.push(id);
   const kept = ids.slice(-KEEP);
   try {

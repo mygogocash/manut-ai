@@ -483,7 +483,7 @@ function FrameBody({ s, words, backend, practice, practiceNote, clock = Date.now
       heading?.scrollIntoView?.({ block: "start" });
       heading?.focus();
     };
-    const briefShown = brief ? { card: brief, dismiss: () => setDismissed(dismissBrief(brief.id)) } : null;
+    const briefShown = brief ? { card: brief, dismiss: () => setDismissed(dismissBrief(brief.id, undefined, dismissed)) } : null;
     content = <PhoneHome s={s} words={f} machines={machines} chats={chats} multi={multi} settled={settled} now={now} go={go} feed={feed} cloudNeeds={cloudNeeds} brief={briefShown} openFeed={openFeed} />;
   } else if (page.kind === "needs") {
     content = <NeedsPage s={s} words={f} machines={machines} chats={chats} multi={multi} settled={settled} now={now} go={go} />;

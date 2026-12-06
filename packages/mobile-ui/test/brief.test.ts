@@ -94,6 +94,11 @@ describe("this device's dismissals", () => {
   it("hide the card for now when storage refuses, and read as none when it holds something else", () => {
     const refusing: BriefStorage = { getItem: () => null, setItem: () => { throw new Error("quota"); } };
     expect(dismissBrief("s-1", refusing).has("s-1")).toBe(true);
+    // Earlier dismissals held in the page survive a later one when storage keeps nothing (CodeRabbit, #575).
+    const held = dismissBrief("s-1", refusing);
+    const both = dismissBrief("s-2", refusing, held);
+    expect([...both]).toEqual(["s-1", "s-2"]);
+    expect(dismissBrief("x-40", refusing, new Set(Array.from({ length: 30 }, (_, i) => `x-${i}`))).size).toBe(30);
     const junk = memory();
     junk.data.set("manut.brief.dismissed", "{not json");
     expect(dismissedBriefs(junk).size).toBe(0);

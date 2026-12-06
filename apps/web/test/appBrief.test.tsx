@@ -2,11 +2,11 @@
 // through `webFeed`, never for a person who owns no workspace, and nothing shown when the read fails. Practice's world has a
 // summary for the owned workspace and none for the one the practice person helps, as the API gives a summary to the owner
 // alone.
-import { renderHook, waitFor } from "@testing-library/react";
+import { act, renderHook, waitFor } from "@testing-library/react";
 import { describe, expect, it, vi } from "vitest";
 import type { WebAnswer, WebShop } from "../src/api";
 import { PRACTICE_SHOPS, practiceOwner } from "../src/api/practiceOwner";
-import { useBriefFeed } from "../src/app/brief";
+import { useBriefClock, useBriefFeed } from "../src/app/brief";
 import { stubApi } from "./helpers";
 
 const owned: WebShop = PRACTICE_SHOPS[0]!;
@@ -147,5 +147,38 @@ describe("practice's feed", () => {
     const mine = (await world.feed(owned.id)).body as { posts: { at: string }[] };
     const times = mine.posts.map((p) => Date.parse(p.at));
     expect(times).toEqual([...times].sort((a, b) => b - a));
+  });
+});
+
+describe("the brief's clock (CodeRabbit, #575)", () => {
+  it("moves on by its own timer, with no network refresh, so an offline page still expires the card", () => {
+    vi.useFakeTimers();
+    try {
+      vi.setSystemTime(new Date("2026-12-06T00:00:00Z"));
+      const { result } = renderHook(() => useBriefClock(1000));
+      const first = result.current;
+      act(() => {
+        vi.advanceTimersByTime(25 * 3600_000);
+      });
+      expect(result.current - first).toBeGreaterThanOrEqual(25 * 3600_000);
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it("moves on when the page comes back into view", () => {
+    vi.useFakeTimers();
+    try {
+      vi.setSystemTime(new Date("2026-12-06T00:00:00Z"));
+      const { result } = renderHook(() => useBriefClock(3_600_000));
+      const first = result.current;
+      vi.setSystemTime(new Date("2026-12-07T05:00:00Z"));
+      act(() => {
+        document.dispatchEvent(new Event("visibilitychange"));
+      });
+      expect(result.current).toBeGreaterThan(first);
+    } finally {
+      vi.useRealTimers();
+    }
   });
 });

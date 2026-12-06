@@ -51,6 +51,7 @@ import {
   type TabId,
 } from "@manut/mobile-ui/shell";
 import { whenText } from "../ui/owner";
+import { useBriefClock } from "./brief";
 import { useEffect, useId, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import { ManutThread, type ManutThreadProps } from "./ManutThread";
 import type { ApiMode, PilotApi, WebShop } from "../api";
@@ -265,6 +266,7 @@ function Shell({ s, view, signedIn, waiting, practice, notes, body, home, mac, a
   const title = useRef<HTMLHeadingElement>(null);
   const { prefs } = usePrefs();
   const [dismissed, setDismissed] = useState<ReadonlySet<string>>(() => dismissedBriefs(briefStorage));
+  const briefNow = useBriefClock();
   // Where a view was opened from, where that is not its usual parent: Needs you from More's tile goes Back to More.
   const [via, setVia] = useState<{ view: ShellView; from: ShellView } | null>(null);
   const pinnedViews = new Set(prefs.pinnedTabs.filter((id) => Object.hasOwn(PINNABLE, id) && (signedIn || id === "machines") && (owns || !OWNER_VIEWS.has(PINNABLE[id] ?? ""))));
@@ -455,9 +457,9 @@ function Shell({ s, view, signedIn, waiting, practice, notes, body, home, mac, a
   // The morning brief is item 350a's: today's daily summary is the deck's first card while there is one (brief.ts in
   // mobile-ui chooses it), and with none the deck is empty. It opens the Manut tab, where the summary sits at its time in
   // the conversation, since `/app/` has no page of updates. Dismissing it hides it on this device and tells no one.
-  const brief = signedIn ? briefCardOf(feed, Date.now(), dismissed) : null;
+  const brief = signedIn ? briefCardOf(feed, briefNow, dismissed) : null;
   const deck: HomeCard[] = brief
-    ? [briefCard(brief, { title: w.brief, dismiss: w.briefDismiss }, whenText(s, new Date(brief.at).toISOString()), () => setDismissed(dismissBrief(brief.id, briefStorage)), { kind: "feed" })]
+    ? [briefCard(brief, { title: w.brief, dismiss: w.briefDismiss }, whenText(s, new Date(brief.at).toISOString()), () => setDismissed(dismissBrief(brief.id, briefStorage, dismissed)), { kind: "feed" })]
     : [];
   const homeWords = { "phone.greetNamed": w.greetNamed, "phone.homeAsk": w.homeAsk, "phone.deck": w.deck, "phone.allClear": w.allClear, "phone.needsYouCount": w.needsYouCount };
   const homeView =

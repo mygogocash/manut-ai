@@ -70,3 +70,21 @@ export function useBriefFeed(
   // Only the read of the workspace shown now: another's posts never show after a switch.
   return read && read.shop === id ? read.posts : [];
 }
+
+/// The clock Home's brief card is judged against. It ticks on its own timer and on coming back into view, never on the
+/// network refresh, so a summary that turns 25 hours old while the page is offline or idle leaves Home at once (the feed
+/// stays, for the Manut tab).
+export function useBriefClock(everyMs = 30_000): number {
+  const [now, setNow] = useState(() => Date.now());
+  useEffect(() => {
+    const tick = () => setNow(Date.now());
+    tick();
+    const timer = setInterval(tick, everyMs);
+    document.addEventListener("visibilitychange", tick);
+    return () => {
+      clearInterval(timer);
+      document.removeEventListener("visibilitychange", tick);
+    };
+  }, [everyMs]);
+  return now;
+}
