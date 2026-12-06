@@ -120,7 +120,10 @@ From item 205: the core's masker masks about 150 MiB/s at opt-level 3, 0.40 to 0
   `feed(bytes, now)`, `poll(now)`, `deadline()` and `flush()`, not yet called by the daemon. Where it differs from the
   text above: the held run also takes `.` and `:` (a JSON web token's dots, a Telegram token's colon); what is held and
   what a flush masks are found by reading the line again with made-up continuations rather than from a list of
-  prefixes and names, so every pattern the table has is covered; a breaking control flushes the text before it as a
+  prefixes and names. A flush also tries continuations with the separators a key of several parts needs (dots, a dash, a
+  `@`, an underscore, an exact count); a pattern whose key needs some other separator inside it is not covered until a
+  pad for it is added to `probed`, and the families test (every family of the shared table) is what shows one missing;
+  a breaking control flushes the text before it as a
   time out does; a sequence or a character cut by a read's end is held with the text before it. Its mutants are in
   `check-mask-mutations.py`.
 - **205c. Into the daemon.** `Terminal::output` and the stderr reader mask through it; the ring, replay, ack and

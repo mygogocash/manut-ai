@@ -32,10 +32,14 @@ fn families(s: &str) -> Vec<(String, String)> {
     for p in ["github_pat_", "glpat-", "sk-ant-api03-", "xoxb-", "xoxp-", "sk_live_", "rk_test_", "whsec_", "AIza", "xapp-1-", "npm_", "hf_", "pypi-AgEIcHlwaS5vcmc", "glrt-", "gsk_", "lin_api_", "ntn_", "skey_test_", "r8_", "pplx-", "xai-", "dckr_pat_", "GOCSPX-", "ATATT3", "nfp_"] {
         out.push((p.into(), s.into()));
     }
-    for p in ["shpat_", "shpss_", "dop_v1_", "sbp_"] {
+    for p in ["shpat_", "shpss_", "shpca_", "shppa_", "dop_v1_", "doo_v1_", "dor_v1_", "sbp_"] {
         out.push((p.into(), lower.clone()));
     }
     out.push(("AKIA".into(), s[..16].to_uppercase()));
+    out.push(("ASIA".into(), s[..16].to_uppercase()));
+    out.push(("re_".into(), format!("{}_{s}", &s[..10])));
+    out.push(("PMAK-".into(), format!("{}-{s}", &s[..24])));
+    out.push(("sk.eyJ".into(), format!("{s}.{s}")));
     out.push(("eyJ".into(), format!("{s}.eyJ{s}.{s}")));
     out.push(("SG.".into(), format!("{s}.{s}")));
     out.push(("123456789:AA".into(), s.into()));
@@ -171,12 +175,16 @@ fn a_flush_never_lets_a_held_part_of_a_key_out() {
     let body = g.body();
     // (what comes before the secret, the secret, what comes after it): the families a prefix names, and secrets a name
     // frames, each in a frame the shared patterns mask it in
-    let mut cases: Vec<(String, String, &str)> = families(&body)
-        .into_iter()
-        .filter(|(p, _)| p != "eyJ" && p != "SG." && p != "123456789:AA")
-        .map(|(p, s)| (format!("say {p}"), s, " ok"))
-        .collect();
-    for (head, tail) in [("say token=", " ok"), ("password: ", ""), ("say Authorization: Bearer ", " ok"), ("{\"api_key\": \"", "\"}"), ("say secret='", "' ok")] {
+    let mut cases: Vec<(String, String, &str)> = families(&body).into_iter().map(|(p, s)| (format!("say {p}"), s, " ok")).collect();
+    for (head, tail) in [
+        ("say token=", " ok"),
+        ("password: ", ""),
+        ("say Authorization: Bearer ", " ok"),
+        ("{\"api_key\": \"", "\"}"),
+        ("say secret='", "' ok"),
+        // a value a later `@` makes a URL's password
+        ("say postgres://app:", "@db ok"),
+    ] {
         cases.push((head.to_string(), body.clone(), tail));
     }
     for (k, (head, secret, tail)) in cases.into_iter().enumerate() {
@@ -293,4 +301,74 @@ fn wide_characters_and_cut_sequences() {
     let at = coloured.find(SGR).unwrap() + 3;
     let out = String::from_utf8(masked(&[&bytes[..at], &bytes[at..]])).unwrap();
     assert_eq!(out, format!("k {}{SGR} z\r\n", "•".repeat(key.len())));
+}
+
+/// A hold that ran out is released by the next batch before the batch is read, and a hold is timed from the batch that
+/// brought its earliest byte still held (CodeRabbit on #584), so a suffix that arrives late still waits its HOLD_TIME.
+#[test]
+fn a_hold_is_timed_from_its_own_batch_and_an_overdue_one_leaves_with_the_next() {
+    let (mut m, t0) = (StreamMasker::new(), Instant::now());
+    assert_eq!(m.feed(b"l", t0), b"");
+    let t1 = t0 + HOLD_TIME * 2;
+    assert_eq!(m.feed(b"s", t1), b"l");
+    assert_eq!(m.deadline(), Some(t1 + HOLD_TIME));
+    let (mut m, t0) = (StreamMasker::new(), Instant::now());
+    assert_eq!(m.feed(b"ab", t0), b"");
+    let t1 = t0 + Duration::from_millis(7);
+    assert_eq!(m.feed(b" cd", t1), b"ab ");
+    assert_eq!(m.deadline(), Some(t1 + HOLD_TIME));
+}
+
+/// An unfinished control string counts against HOLD_BYTES as held text does.
+#[test]
+fn a_long_unfinished_control_string_is_not_held_past_the_limit() {
+    let (mut m, t0) = (StreamMasker::new(), Instant::now());
+    let osc = format!("\x1b]0;{}", "x".repeat(HOLD_BYTES + 100));
+    assert_eq!(m.feed(osc.as_bytes(), t0), osc.as_bytes());
+    assert_eq!(m.deadline(), None);
+}
+
+/// A PEM header followed by a breaking control before its line end still opens the block, so its body is masked.
+#[test]
+fn a_key_block_opened_before_a_breaking_control_still_masks_its_body() {
+    let (mut m, t0) = (StreamMasker::new(), Instant::now());
+    let mut out = m.feed(b"-----BEGIN RSA PRIVATE KEY-----\x1b[0K\r\n", t0);
+    out.extend(m.feed(b"QUJDREVGR0hJSktMTU5PUA==\r\n", t0));
+    assert!(String::from_utf8(out).unwrap().ends_with(&format!("{}\r\n", "•".repeat(24))));
+}
+
+/// A character cut by a flush inside a masked value is never handed on as the bytes it had: they are written as a cell and
+/// the rest of the character is dropped.
+#[test]
+fn a_character_cut_by_a_flush_inside_a_value_is_not_shown() {
+    let (mut m, t0) = (StreamMasker::new(), Instant::now());
+    let mut out = m.feed(b"password=\xe5\xaf", t0);
+    out.extend(m.flush());
+    out.extend(m.feed(b"\x86\xe7\xa0\x81x ok\r\n", t0));
+    out.extend(m.flush());
+    let text = String::from_utf8(out).expect("no cut character is left in the output");
+    assert!(!text.contains('密') && !text.contains('码') && text.starts_with("password=•"), "{text:?}");
+}
+
+/// A value longer than the line's kept context stays masked to its end: trimming does not drop its name.
+#[test]
+fn a_value_longer_than_the_kept_context_stays_masked() {
+    let (mut m, t0) = (StreamMasker::new(), Instant::now());
+    let value = Gen(512).body().repeat(100);
+    let mut out = m.feed(b"password=", t0);
+    for part in value.as_bytes().chunks(100) {
+        out.extend(m.feed(part, t0));
+    }
+    out.extend(m.feed(b" done\r\n", t0));
+    let text = String::from_utf8(out).unwrap();
+    assert!(!shows(&text, &value, 12) && text.ends_with(" done\r\n"));
+}
+
+/// A sequence that ends in `m` with a cursor-moving byte inside it is not an SGR: it breaks the text where it stands.
+#[test]
+fn a_colour_with_a_carriage_return_inside_is_a_breaking_control() {
+    let key = format!("ghp_{}", &Gen(7).body()[..36]);
+    let line = format!("k {}\x1b[1;\r31m{} z\r\n", &key[..20], &key[20..]);
+    let out = String::from_utf8(masked(&[line.as_bytes()])).unwrap();
+    assert!(out.starts_with(&format!("k {}\x1b[1;\r31m", "•".repeat(20))), "{out:?}");
 }

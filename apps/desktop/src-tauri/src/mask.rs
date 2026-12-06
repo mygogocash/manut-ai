@@ -282,7 +282,9 @@ fn follow(segs: &[Seg], t: &str, edits: &[Edit], mask: &str) -> Vec<Seg> {
     let mut out = Vec::with_capacity(segs.len() + 2 * edits.len());
     // the stretches of `t[from..to]` as they were, placed `shift` bytes on
     let copy = |out: &mut Vec<Seg>, from: usize, to: usize, shift: isize| {
-        for s in segs.iter().filter(|s| s.cur.0 < to && s.cur.1 > from) {
+        // `segs` is in order, so the first one in range is found by search rather than by reading every one before it
+        let first = segs.partition_point(|s| s.cur.1 <= from);
+        for s in segs[first..].iter().take_while(|s| s.cur.0 < to) {
             let (lo, hi) = (s.cur.0.max(from), s.cur.1.min(to));
             let orig = if s.masked {
                 // a mask a change took part of: what it stood for went with the change
@@ -301,12 +303,21 @@ fn follow(segs: &[Seg], t: &str, edits: &[Edit], mask: &str) -> Vec<Seg> {
         if was == with {
             continue;
         }
+        // a mask in `with` that an earlier pass wrote and this one copied is no part of what this pass changed
+        let copied = |pos: usize| {
+            let k = segs.partition_point(|s| s.cur.0 < pos);
+            segs.get(k).is_some_and(|s| s.masked && s.cur == (pos, pos + mask.len()))
+        };
         let mut p = common_prefix(was, with);
-        if let Some(m) = with.find(mask) {
+        // (when every mask in `with` looks copied, this pass wrote one of them over the same bytes, so the first is its own)
+        let own = |m: &usize| !(*m + mask.len() <= p && copied(from + *m));
+        if let Some(m) = with.match_indices(mask).map(|(m, _)| m).find(own).or_else(|| with.find(mask)) {
             p = p.min(m);
         }
         let mut q = common_suffix(&was[p..], &with[p..]);
-        if let Some(m) = with.rfind(mask) {
+        let own = |m: &usize| !(with.len() - *m <= q && copied(to - (with.len() - *m)));
+        let last = with.rmatch_indices(mask).map(|(m, _)| m).find(own).or_else(|| with.rfind(mask));
+        if let Some(m) = last {
             q = q.min(with.len() - m - mask.len());
         }
         let (a, b, n) = (from + p, to - q, with.len() - p - q);
@@ -1271,6 +1282,16 @@ mod tests {
             assert!(spans.windows(2).all(|w| w[0].end <= w[1].start), "{t:?}");
             assert_eq!(spliced(t, &spans), mask_secrets(t), "{t:?}");
         }
+    }
+
+    /// A pass that frames a value between two masks keeps the framing out of both spans (CodeRabbit on #584): the curl
+    /// pass copies the mask `--password` wrote and writes its own after `-u user:`, and the text between them is no key.
+    #[test]
+    fn a_span_never_covers_the_framing_between_two_masks() {
+        let t = "curl --password alpha -u user:beta";
+        let spans = mask_spans(t);
+        assert_eq!(spliced(t, &spans), mask_secrets(t));
+        assert_eq!(spans.iter().map(|s| &t[s.clone()]).collect::<Vec<_>>(), ["alpha", "beta"]);
     }
 
     /// The package's own cases that are not in the shared table (packages/mask-secrets/test/secrets.test.ts), so the core

@@ -59,7 +59,8 @@ MUTANTS = [
     ("stream-masker-skipped", STREAM, "self.byte(b, &mut out);", "out.push(b);", 1, SPLIT),
     ("stream-holds-nothing-back", STREAM, "let end = self.hold_from(&spans);", "let end = self.line.len();", 1, SPLIT),
     ("colour-treated-as-breaking", STREAM, "[ControlSequence::Csi(_, b'm')] => true,", "[ControlSequence::Csi(_, b'm')] => false,", 1, SPLIT),
-    ("flush-narrowed", STREAM, "all.extend(probed(&self.line).into_iter()", "all.extend(Vec::<Range<usize>>::new().into_iter()", 1, FLUSH),
+    ("flush-narrowed", STREAM, "all.extend(probes.into_iter()", "all.extend(Vec::<Range<usize>>::new().into_iter()", 1, FLUSH),
+    ("flush-without-separators", STREAM, "let extra = joined.iter().filter(|_| deep);", "let extra = joined.iter().filter(|_| false);", 1, FLUSH),
 ]
 
 
@@ -81,9 +82,10 @@ def main():
     if unknown:
         raise SystemExit(f"No such mutant: {', '.join(sorted(unknown))}")
     mutants = [m for m in MUTANTS if not chosen or m[0] in chosen]
-    originals = {path: path.read_bytes() for path in {MASK, LANE, STREAM}}
+    originals = {path: path.read_bytes() for path in {m[1] for m in mutants}}
     # Every anchor is checked before anything is changed, so a moved line fails here and never half-way.
-    for name, path, before, _after, count, _test in MUTANTS:
+    # Only the chosen mutants' anchors: an unrelated one that moved must not stop a targeted run.
+    for name, path, before, _after, count, _test in mutants:
         if anchored(originals[path].decode(), before)[1] != count:
             raise RuntimeError(f"{name}: mutation anchor changed")
     env = dict(os.environ)
