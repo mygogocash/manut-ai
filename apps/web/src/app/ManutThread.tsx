@@ -1,5 +1,5 @@
 import type { OptionEffect } from "@manut/approval-core";
-import { Composer } from "@manut/mobile-ui/shell";
+import { AttachedChip, Composer, useAttach, type Attachment } from "@manut/mobile-ui/shell";
 import { useCallback, useEffect, useLayoutEffect, useRef, useState, type ReactNode } from "react";
 import type { PilotApi, WebShop } from "../api";
 import { langOf } from "../format";
@@ -62,7 +62,7 @@ type Item =
   | { at: number; key: string; ask: Ask; settled: boolean };
 
 /// A message on its way, or one that did not go.
-type Pending = { key: number; text: string; state: "sending" | "failed"; why: CompanionRefusal | null };
+type Pending = { key: number; text: string; file: Attachment | null; state: "sending" | "failed"; why: CompanionRefusal | null };
 
 /// The messages and requests in time order, oldest first, a message before a request of the same moment. A waiting request
 /// is always shown, even one older than every message read so far; a settled one only within what has been read, so an old
@@ -113,6 +113,8 @@ function Thread({ s, api, shops, needs, answered, busy, live, onAnswer, onPassed
   const [problem, setProblem] = useState<CompanionRefusal | null>(null);
   const [loadingOlder, setLoadingOlder] = useState(false);
   const [pending, setPending] = useState<readonly Pending[]>([]);
+  /// The text file going with the next message (item 343), in the page's memory only until it is sent.
+  const [file, setFile] = useState<Attachment | null>(null);
   const pagerNow = useRef<Pager | null>(null);
   pagerNow.current = pager;
   const visibleNow = useRef(visible);
@@ -207,9 +209,12 @@ function Thread({ s, api, shops, needs, answered, busy, live, onAnswer, onPassed
     const was = pagerNow.current;
     if (!shopId || !was) return;
     const key = again?.key ?? nextKey.current++;
+    // The file attached goes with this message, once: it leaves the box with the words, and Try again sends it again.
+    const withFile = again ? again.file : file;
+    if (!again) setFile(null);
     atEnd.current = true;
-    setPending((list) => (again ? list.map((one) => (one.key === key ? { ...one, state: "sending", why: null } : one)) : [...list, { key, text, state: "sending", why: null }]));
-    void sendToCompanion(api, shopId, text, was).then((read) => {
+    setPending((list) => (again ? list.map((one) => (one.key === key ? { ...one, state: "sending", why: null } : one)) : [...list, { key, text, file: withFile, state: "sending", why: null }]));
+    void sendToCompanion(api, shopId, text, was, withFile ?? undefined).then((read) => {
       if (!read.ok) {
         setPending((list) => list.map((one) => (one.key === key ? { ...one, state: "failed", why: read.why } : one)));
         return;
@@ -252,6 +257,11 @@ function Thread({ s, api, shops, needs, answered, busy, live, onAnswer, onPassed
 
   const when = (ms: number) => whenText(s, new Date(ms).toISOString(), now);
   const sending = pending.some((one) => one.state === "sending");
+  const { plus, sheet } = useAttach({ words: w.attach, disabled: sending || !live, held: file !== null, onAttach: setFile });
+  // Seen is shown once, under the person's newest message, and only when the server says it let that message through to the
+  // model (`seenAt`, item 343). A message without one shows nothing: Seen is never assumed, and never on a timer.
+  const newestMine = (pager?.messages ?? []).findLast((one) => one.from === "owner") ?? null;
+  const seenKey = newestMine?.seenAt !== undefined ? newestMine.key : null;
 
   let lead: ReactNode = null;
   if (!shop) lead = <p className="hint pf-flat" data-testid="companion-no-owned">{w.noOwned}</p>;
@@ -284,7 +294,7 @@ function Thread({ s, api, shops, needs, answered, busy, live, onAnswer, onPassed
           {pager && pager.messages.length === 0 && pending.length === 0 && <p className="hint pf-flat">{w.empty}</p>}
           {items.map((item) =>
             "message" in item ? (
-              <Bubble key={item.key} s={s} message={item.message} when={when(item.at)} />
+              <Bubble key={item.key} s={s} message={item.message} when={when(item.at)} seen={item.message.key === seenKey} />
             ) : item.settled ? (
               <Settled key={item.key} s={s} ask={item.ask} outcome={answered.get(askId(item.ask.approval)) ?? null} now={now} />
             ) : (
@@ -307,6 +317,7 @@ function Thread({ s, api, shops, needs, answered, busy, live, onAnswer, onPassed
             <div key={`p${one.key}`} className="pc-out" data-receipt={one.state} data-testid="companion-outgoing">
               <article className="pf-you" aria-label={`${w.you}, ${one.state === "sending" ? w.sending : w.notSent}`}>
                 <p className="pf-text" lang={langOf(one.text)}>{one.text}</p>
+                {one.file && <FileLine s={s} name={one.file.name} chars={[...one.file.text].length} />}
               </article>
               <p className="pc-receipt" role={one.state === "failed" ? "alert" : "status"} data-testid="companion-receipt">
                 {one.state === "sending" ? w.sending : w.notSent}
@@ -321,15 +332,19 @@ function Thread({ s, api, shops, needs, answered, busy, live, onAnswer, onPassed
           ))}
         </div>
       </div>
-      {/* Said once after each answer, apart from the thread, so a screen reader hears Manut's reply without the whole page again. */}
-      <p role="status" aria-live="polite" style={{ position: "absolute", width: 1, height: 1, overflow: "hidden", clip: "rect(0 0 0 0)", whiteSpace: "nowrap" }} data-testid="companion-announce">
+      {/* Said once after each answer, apart from the thread, so a screen reader hears Manut's reply without the whole page again. The kit's `k-vh` hides it, which the layout check also knows is not drawn and so does not measure. */}
+      <p role="status" aria-live="polite" className="k-vh" data-testid="companion-announce">
         {announce}
       </p>
       {shop && pager && (
         <footer className="pf-foot">
+          {/* The sheet and the attached file are rows of the foot's column, above the box: inside `.pf-box`, a row, the
+              sheet squeezed the composer into a sliver beside it (seen in the browser spec's screenshot). */}
+          {sheet}
+          {file && <AttachedChip words={w.attach} file={file} onRemove={() => setFile(null)} />}
           <div className="pf-box">
             <div className="pf-send">
-              <Composer label={w.messageLabel} sendLabel={w.send} locked={sending || !live} send={(text) => send(text)} />
+              <Composer label={w.messageLabel} sendLabel={w.send} locked={sending || !live} attach={plus} send={(text) => send(text)} />
             </div>
           </div>
         </footer>
@@ -344,13 +359,30 @@ function passable(ask: Ask): boolean {
   return ask.shop.role === "helper" && !mayAnswer(ask) && ask.approval.passedOn === null && ask.approval.standing.state === "open";
 }
 
-function Bubble({ s, message, when }: { s: AppStrings; message: CompanionMessage; when: string }) {
+/// The file that went with a message, by name and length: its words are the server's, and are not drawn here.
+function FileLine({ s, name, chars }: { s: AppStrings; name: string; chars: number }) {
+  return (
+    <p className="pc-receipt" data-testid="companion-file">
+      {`${name}, ${s.companion.attach.chars(chars)}`}
+    </p>
+  );
+}
+
+function Bubble({ s, message, when, seen }: { s: AppStrings; message: CompanionMessage; when: string; seen: boolean }) {
   const text = <p className="pf-text" lang={langOf(message.text)}>{message.text}</p>;
   if (message.from === "owner") {
     return (
-      <article className="pf-you" aria-label={`${s.companion.you}, ${when}`} data-message={message.key}>
-        {text}
-      </article>
+      <div className="pc-out" data-testid="companion-mine">
+        <article className="pf-you" aria-label={`${s.companion.you}, ${when}${seen ? `, ${s.companion.seen}` : ""}`} data-message={message.key}>
+          {text}
+          {message.file && <FileLine s={s} name={message.file.name} chars={message.file.chars} />}
+        </article>
+        {seen && (
+          <p className="pc-receipt" data-testid="companion-seen">
+            {s.companion.seen}
+          </p>
+        )}
+      </div>
     );
   }
   return (
