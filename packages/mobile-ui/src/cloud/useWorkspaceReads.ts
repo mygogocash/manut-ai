@@ -153,6 +153,37 @@ export function useWorkspaceReads({ client, workspace, ended, offline, keepWords
     ended();
   }, [ended]);
 
+  /** The requests that wait, read for one workspace. `mine` is the generation it began under: a read that answers after the
+   *  account or workspace changed changes nothing. */
+  const readAsks = useCallback(async (shop: string, mine: number): Promise<void> => {
+    const still = () => live.current && mine === generation.current;
+    setAsks({ state: "loading" });
+    const result = await client.approvals(shop, "open");
+    if (!still()) return;
+    if (!result.ok) return setAsks({ state: "failed", offline: result.refusal.kind === "offline" });
+    const listing = readListing(result.value);
+    if (!listing.ok) {
+      if (listing.why !== "unavailable") over();
+      return setAsks({ state: "failed", offline: false });
+    }
+    const waiting = listing.approvals.filter(isAsk);
+    setAsks({ state: "ok", value: waiting });
+    keep({ asks: waiting });
+  }, [client, keep, over]);
+
+  /** Reads only the requests again (Try again, Check again). The conversation's send and earlier page are the person's own
+   *  work in progress and are left alone: only the account or the workspace changing invalidates them. A fresh check of
+   *  the account is allowed, since this is a new attempt the person asked for. */
+  const retryAsks = useCallback(async () => {
+    if (!workspace) return;
+    endedOnce.current = false;
+    setOutcomes((was) => {
+      const kept = new Map([...was].filter(([, outcome]) => outcome.kind !== "unclear"));
+      return kept.size === was.size ? was : kept;
+    });
+    await readAsks(workspace.id, generation.current);
+  }, [workspace, readAsks]);
+
   const load = useCallback(async () => {
     const mine = ++generation.current;
     endedOnce.current = false;
@@ -218,23 +249,9 @@ export function useWorkspaceReads({ client, workspace, ended, offline, keepWords
         }),
       );
     }
-    setAsks({ state: "loading" });
-    reads.push(
-      client.approvals(shop, "open").then((result) => {
-        if (!still()) return;
-        if (!result.ok) return setAsks({ state: "failed", offline: result.refusal.kind === "offline" });
-        const listing = readListing(result.value);
-        if (!listing.ok) {
-          if (listing.why !== "unavailable") over();
-          return setAsks({ state: "failed", offline: false });
-        }
-        const waiting = listing.approvals.filter(isAsk);
-        setAsks({ state: "ok", value: waiting });
-        keep({ asks: waiting });
-      }),
-    );
+    reads.push(readAsks(shop, mine));
     await Promise.all(reads);
-  }, [client, workspace, owner, feedWords, keep, over]);
+  }, [client, workspace, owner, feedWords, keep, over, readAsks]);
 
   // Read once for each workspace the session names; Retry reads again.
   // oxlint-disable-next-line react/exhaustive-deps
@@ -245,6 +262,8 @@ export function useWorkspaceReads({ client, workspace, ended, offline, keepWords
     // Not while a send is on its way: each ends by replacing the whole conversation, so one would erase the other's result.
     if (!workspace || companion.state !== "ok" || companion.value.done || older === "busy" || sending) return;
     const mine = generation.current;
+    // A new paging attempt may check the account again, as a read of its own; one refusal is still one check.
+    endedOnce.current = false;
     setOlder("busy");
     const read = await readOlder(companionApi(client), workspace.id, companion.value);
     if (!live.current || mine !== generation.current) return;
@@ -294,7 +313,7 @@ export function useWorkspaceReads({ client, workspace, ended, offline, keepWords
     if (outcome.kind === "left" || outcome.kind === "session_ended") over();
   }, [client, workspace, deciding, outcomes, over]);
 
-  return { owner, threads, companion, feed, asks, older, sending, sendError, outcomes, deciding, retry: load, readEarlier, send, decide };
+  return { owner, threads, companion, feed, asks, older, sending, sendError, outcomes, deciding, retry: load, retryAsks, readEarlier, send, decide };
 }
 
 export type WorkspaceReads = ReturnType<typeof useWorkspaceReads>;

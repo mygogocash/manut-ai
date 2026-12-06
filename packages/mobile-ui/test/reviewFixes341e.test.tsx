@@ -281,3 +281,62 @@ describe("the account card around sign-out", () => {
     expect(wipes).toBe(4);
   });
 });
+
+describe("a second round of review of pull request #571", () => {
+  it("retrying the requests leaves a send on its way alone, and its answer still lands", async () => {
+    const api = gated(companionRoutes);
+    const { result } = reads(api.client, OWNER);
+    await waitFor(() => expect(result.current.companion.state).toBe("ok"));
+    api.hold.add("POST /v1/web/chat/messages");
+    act(() => void result.current.send("Hello"));
+    await waitFor(() => expect(result.current.sending).toBe(true));
+    await act(async () => void result.current.retryAsks());
+    expect(result.current.sending).toBe(true);
+    api.release("POST /v1/web/chat/messages");
+    await waitFor(() => expect(result.current.sending).toBe(false));
+    const kept = result.current.companion.state === "ok" ? result.current.companion.value.messages.map((m) => m.text) : [];
+    expect(kept).toContain("Done");
+  });
+
+  it("lets each Show earlier attempt check the account again after a refusal", async () => {
+    let refuse = false;
+    const api = gated((r) => (refuse && r.path === "/v1/web/chat/threads/cmp-1" ? { status: 401, body: { error: "signed_out" } } : companionRoutes(r)));
+    let asked = 0;
+    const { result } = reads(api.client, OWNER, () => void (asked += 1));
+    await waitFor(() => expect(result.current.companion.state).toBe("ok"));
+    refuse = true;
+    await act(async () => void result.current.readEarlier());
+    await waitFor(() => expect(result.current.older).toBe("failed"));
+    const first = asked;
+    expect(first).toBeGreaterThan(0);
+    await act(async () => void result.current.readEarlier());
+    await waitFor(() => expect(asked).toBe(first + 1));
+  });
+
+  it("leaves Checking your account when the server ended the session but this device could not forget its cookie", async () => {
+    const state = { holdChecks: false, release: [] as (() => void)[], shops: 0 };
+    const client = cloudClient({
+      send: async (r) => {
+        if (r.path === "/v1/web/shops") {
+          state.shops += 1;
+          if (state.holdChecks && state.shops > 1) await new Promise<void>((go) => state.release.push(go));
+          return { status: 200, body: { shops: [{ id: "t_1", name: "B", ownerName: "F", role: "owner", you: "o-1", ready: true }] } };
+        }
+        return { status: 200, body: { signedOut: true } };
+      },
+      forget: async () => false,
+    });
+    const hook = renderHook(() => useCloudAccount(client, cloudEn, Date.now, async () => ({ ok: true, value: { on: false, bytes: 0 } })));
+    await waitFor(() => expect(hook.result.current.phase.name).toBe("in"));
+    state.holdChecks = true;
+    act(() => void hook.result.current.check());
+    await waitFor(() => expect(state.release.length).toBe(1));
+    expect(hook.result.current.phase.name).toBe("checking");
+    await act(async () => {
+      await hook.result.current.signOut();
+    });
+    expect(hook.result.current.phase.name).not.toBe("checking");
+    expect(hook.result.current.signOutError).not.toBeNull();
+    await act(async () => state.release.splice(0).forEach((go) => go()));
+  });
+});

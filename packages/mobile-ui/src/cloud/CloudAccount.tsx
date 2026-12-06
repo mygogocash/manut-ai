@@ -324,6 +324,10 @@ export function useCloudAccount(client: CloudClient, w: CloudWords, clock: () =>
         return;
       }
       if (!live.current) return;
+      // The check this sign-out just invalidated can never answer now, so a card still on "Checking your account" would
+      // stay there for good. The server has ended the session, so the card leaves it for the signed-out one; the cleanup
+      // error below is still said where the card shows it, and the next check finishes the cleanup.
+      if (over) setPhase((was) => (was.name === "checking" ? { name: "out" } : was));
       if (!result.ok) {
         setSignOutError(offline(result.refusal) ? w.signOutOffline : w.signOutFailed);
         return;

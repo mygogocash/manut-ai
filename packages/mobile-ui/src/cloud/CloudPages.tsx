@@ -117,7 +117,7 @@ function CloudAsk({ w, approval, role, outcome, busy, decide, refresh }: {
           <p role="status" data-testid="cloud-ask-outcome">
             {outcomeText(w, outcome)}
           </p>
-          {outcome.kind === "unclear" && refresh && (
+          {(outcome.kind === "unclear" || outcome.kind === "changed") && refresh && (
             <Button kind="secondary" onClick={refresh} testId="cloud-ask-refresh">
               {w.checkAgain}
             </Button>
@@ -188,7 +188,7 @@ export function CloudManutPage({ reads, workspace, w, s, manut, now }: {
   }
   const asksBody =
     asks.state === "failed" ? (
-      <ReadError w={w} offline={asks.offline} retry={() => void reads.retry()} testId="cloud-asks-error" />
+      <ReadError w={w} offline={asks.offline} retry={() => void reads.retryAsks()} testId="cloud-asks-error" />
     ) : asks.state === "ok" ? (
       asks.value.map((approval) => {
         const id = approval.record.request.id;
@@ -202,7 +202,7 @@ export function CloudManutPage({ reads, workspace, w, s, manut, now }: {
             outcome={outcome}
             busy={reads.deciding === null ? null : reads.deciding === id ? "this" : "other"}
             decide={(effect) => void reads.decide(approval, effect)}
-            refresh={() => void reads.retry()}
+            refresh={() => void reads.retryAsks()}
           />
         );
       })
