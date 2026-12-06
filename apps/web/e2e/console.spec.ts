@@ -27,9 +27,9 @@ async function openConsole(page: Page): Promise<void> {
 /// went offline then would find a skeleton on the page and no shops "as they were".
 async function openShops(page: Page): Promise<void> {
   await openConsole(page);
-  await page.getByRole("navigation", { name: "Console" }).getByRole("button", { name: "Shops", exact: true }).tap();
-  await page.getByRole("heading", { name: "Shops", exact: true }).waitFor();
-  await expect(page.getByRole("list", { name: "Every shop" }).getByRole("listitem")).not.toHaveCount(0);
+  await page.getByRole("navigation", { name: "Console" }).getByRole("button", { name: "Workspaces", exact: true }).tap();
+  await page.getByRole("heading", { name: "Workspaces", exact: true }).waitFor();
+  await expect(page.getByRole("list", { name: "Every workspace" }).getByRole("listitem")).not.toHaveCount(0);
 }
 
 /// Waits until every shop has been read in full: no state still Checking and no figure still a bar.
@@ -64,10 +64,10 @@ test.describe("the console's first page", () => {
   test("is Shops, as the spec says, before anything is pressed, and holds no customer's name", async ({ page }) => {
     await openConsole(page);
     // No press of Shops here: this is the page the console opens on, not one shop's page.
-    await page.getByRole("heading", { name: "Shops", exact: true }).waitFor();
-    await expect(page.getByRole("navigation", { name: "Console" }).getByRole("button", { name: "Shops", exact: true }))
+    await page.getByRole("heading", { name: "Workspaces", exact: true }).waitFor();
+    await expect(page.getByRole("navigation", { name: "Console" }).getByRole("button", { name: "Workspaces", exact: true }))
       .toHaveAttribute("aria-current", "page");
-    await expect(page.getByRole("list", { name: "Every shop" }).getByRole("listitem")).toHaveCount(2);
+    await expect(page.getByRole("list", { name: "Every workspace" }).getByRole("listitem")).toHaveCount(2);
     // A shop's own page has tabs and this one has none, and there is no page of customers' messages.
     await expect(page.getByRole("tab")).toHaveCount(0);
     await expect(page.getByRole("region", { name: "Customer messages" })).toHaveCount(0);
@@ -77,7 +77,7 @@ test.describe("the console's first page", () => {
 
   test("shows one shop's counts, states and reasons and no customer's name or words, and the shop's page has no Messages tab", async ({ page }) => {
     await openConsole(page);
-    await page.getByRole("list", { name: "Every shop" }).getByRole("button", { name: "Baan Mali", exact: true }).tap();
+    await page.getByRole("list", { name: "Every workspace" }).getByRole("button", { name: "Baan Mali", exact: true }).tap();
     await page.getByRole("heading", { name: "Baan Mali", exact: true }).waitFor();
     await settled(page);
     // The approvals waiting are a count and an age, not what they would send.
@@ -96,7 +96,7 @@ test.describe("the console's first page", () => {
 test.describe("the Shops page at phone width", () => {
   test("is a list of cards, never a table, each with the same four facts", async ({ page }) => {
     await openShops(page);
-    const cards = page.getByRole("list", { name: "Every shop" });
+    const cards = page.getByRole("list", { name: "Every workspace" });
     await expect(cards.getByRole("listitem")).toHaveCount(2);
     await expect(page.getByRole("table")).toHaveCount(0);
     await settled(page);
@@ -119,11 +119,11 @@ test.describe("the Shops page at phone width", () => {
 
   test("opens a shop from its card, and the pause ask fits the screen and starts on Cancel", async ({ page }) => {
     await openShops(page);
-    await page.getByRole("list", { name: "Every shop" }).getByRole("button", { name: "Baan Mali", exact: true }).tap();
+    await page.getByRole("list", { name: "Every workspace" }).getByRole("button", { name: "Baan Mali", exact: true }).tap();
     await page.getByRole("heading", { name: "Baan Mali", exact: true }).waitFor();
     await settled(page);
 
-    await page.getByRole("button", { name: "Pause this shop's team…", exact: true }).tap();
+    await page.getByRole("button", { name: "Pause this workspace's team…", exact: true }).tap();
     const ask = page.getByRole("dialog", { name: "Pause Baan Mali's team?" });
     await ask.waitFor();
     await expect(ask.getByRole("button", { name: "Cancel", exact: true })).toBeFocused();
@@ -138,12 +138,12 @@ test.describe("the Shops page at phone width", () => {
 
     await ask.getByRole("button", { name: "Cancel", exact: true }).tap();
     await expect(ask).toHaveCount(0);
-    await expect(page.getByRole("button", { name: "Pause this shop's team…", exact: true })).toBeFocused();
+    await expect(page.getByRole("button", { name: "Pause this workspace's team…", exact: true })).toBeFocused();
   });
 
   test("lists one shop's approvals waiting a row each, with no customer's name, fitting the screen, and sends the owner's card again", async ({ page }) => {
     await openShops(page);
-    await page.getByRole("list", { name: "Every shop" }).getByRole("button", { name: "Baan Mali", exact: true }).tap();
+    await page.getByRole("list", { name: "Every workspace" }).getByRole("button", { name: "Baan Mali", exact: true }).tap();
     await page.getByRole("heading", { name: "Baan Mali", exact: true }).waitFor();
     await settled(page);
     // The practice world's three replies waiting for Fon, the oldest first: two cards that may not have arrived, each offered again,
@@ -169,12 +169,12 @@ test.describe("the Shops page at phone width", () => {
   test("opens a shop from the keyboard on its card's name, and comes back with focus on that card", async ({ page }) => {
     // The unit tests cannot press a key (jsdom turns no Enter or Space into a click); a browser does, so the keys are pressed here.
     await openShops(page);
-    const name = page.getByRole("list", { name: "Every shop" }).getByRole("button", { name: "Sabai Tea", exact: true });
+    const name = page.getByRole("list", { name: "Every workspace" }).getByRole("button", { name: "Sabai Tea", exact: true });
     await name.focus();
     await expect(name).toBeFocused();
     await page.keyboard.press("Enter");
     await expect(page.getByRole("heading", { name: "Sabai Tea", exact: true })).toBeFocused();
-    await page.getByRole("button", { name: "All shops", exact: true }).press("Enter");
+    await page.getByRole("button", { name: "All workspaces", exact: true }).press("Enter");
     await expect(name).toBeFocused();
     await page.keyboard.press("Space");
     await expect(page.getByRole("heading", { name: "Sabai Tea", exact: true })).toBeFocused();
@@ -182,11 +182,11 @@ test.describe("the Shops page at phone width", () => {
 
   test("says what a pause did in four lines that start at one edge, at every text size", async ({ page }) => {
     await openShops(page);
-    await page.getByRole("list", { name: "Every shop" }).getByRole("button", { name: "Baan Mali", exact: true }).tap();
+    await page.getByRole("list", { name: "Every workspace" }).getByRole("button", { name: "Baan Mali", exact: true }).tap();
     await page.getByRole("heading", { name: "Baan Mali", exact: true }).waitFor();
     await settled(page);
 
-    await page.getByRole("button", { name: "Pause this shop's team…", exact: true }).tap();
+    await page.getByRole("button", { name: "Pause this workspace's team…", exact: true }).tap();
     const ask = page.getByRole("dialog", { name: "Pause Baan Mali's team?" });
     await ask.getByLabel("Reason").fill("Owner asked us to stop");
     await ask.getByRole("button", { name: "Pause", exact: true }).tap();
@@ -212,11 +212,11 @@ test.describe("the Shops page at phone width", () => {
       Object.defineProperty(navigator, "onLine", { configurable: true, get: () => false });
       window.dispatchEvent(new Event("offline"));
     });
-    await expect(page.getByRole("status")).toContainText(/Offline\. Showing shops as of \d\d:\d\d\. Actions are off\./);
+    await expect(page.getByRole("status")).toContainText(/Offline\. Showing workspaces as of \d\d:\d\d\. Actions are off\./);
     await expect(page.getByRole("button", { name: "Refresh", exact: true })).toBeDisabled();
-    await expect(page.getByRole("list", { name: "Every shop" }).getByRole("listitem")).toHaveCount(2);
+    await expect(page.getByRole("list", { name: "Every workspace" }).getByRole("listitem")).toHaveCount(2);
     // A shop's page reads three things when it opens and each would only fail offline, so the table is frozen: its names do not open.
-    await expect(page.getByRole("list", { name: "Every shop" }).getByRole("button", { name: "Baan Mali", exact: true })).toBeDisabled();
+    await expect(page.getByRole("list", { name: "Every workspace" }).getByRole("button", { name: "Baan Mali", exact: true })).toBeDisabled();
     expect(await layoutProblems(page)).toEqual([]);
   });
 });

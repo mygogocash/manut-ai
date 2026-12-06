@@ -1,6 +1,6 @@
 // Practice's people (docs/people.md), so Settings › People can be seen and tried without an API: the design canvas's sample,
 // Fon the owner, Mint a helper who joined three weeks ago and Beam, whose invite waits (People.dc.html). They belong to the
-// person's own shop; at Ran Pa Noi, the sample shop they help at, only Noi, its owner, sees or changes who can help (host.ts).
+// person's own shop; at Noi Photography, the sample shop they help at, only Noi, its owner, sees or changes who can help (host.ts).
 //
 // The rules are the API's, because they are the same code: `@manut/people-rules` decides every change here as it decides it in
 // the shop's record (an invite is for one account and works once, a second invite for the same account is refused while the
@@ -53,7 +53,7 @@ export class PracticePeople {
       shop: "practice:own-shop",
       ownerId: "practice-owner",
       helpers: [{ id: MINT, identity: { kind: "email", address: "mint@example.com" }, joinedAt: (now - 22 * DAY) * 1000, sessions: ["practice-session-mint-1", "practice-session-mint-2"] }],
-      invites: [{ id: BEAM, identity: { kind: "line", id: "beam.baanmali" }, createdAt: made, expiresAt: made + INVITE_LIFETIME_MS, status: "pending" }],
+      invites: [{ id: BEAM, identity: { kind: "line", id: "beam.northlight" }, createdAt: made, expiresAt: made + INVITE_LIFETIME_MS, status: "pending" }],
       away: null,
       passedOn: [],
       removed: [],

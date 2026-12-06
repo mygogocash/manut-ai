@@ -18,7 +18,7 @@ async function setup(delayed = false) {
     onEvent: null, onEnd: null, close: () => {}, request: async (request) => {
       switch (request.t) {
         case "status": return { t: "status", grant, binding: "binding", requests: ["status", "list", "open", "projects", "start", "send", "picture", "revoke"], status: { name: mac.hostId, atOnce: 2, working: 0, waiting: 0, disk: { level: "ok", free: 100 }, agents: [{ id: "claude", name: "Claude", ready: true }] } };
-        case "projects": await ready; return { t: "projects", projects: [{ id: "p", name: "Shop", identity: null }] };
+        case "projects": await ready; return { t: "projects", projects: [{ id: "p", name: "Workspace", identity: null }] };
         case "list": return { t: "chats", chats: [{ chat: "agent:same", title: "Same chat", state: "done", updatedAt: 1 }] };
         case "open": return { t: "chat", cursor: { journal: "j", seq: 0 }, view: { chat: "agent:same", title: "Same chat", state: "done", step: null, messages: [{ id: "same", role: "assistant", text: mac.hostId, ts: 1, pictures: [{ index: 0, name: "same.png" }] }], asks: [] } };
         case "picture": return { t: "picture", picture: { mime: "image/png", total: 8, offset: 0, data: toBase64Url(new Uint8Array(8).fill(mac.hostId === "one" ? 1 : 2)) } };
@@ -37,8 +37,8 @@ it("selects the first project when a delayed list arrives after opening New thre
   expect(screen.getByTestId("machine-chip").textContent).toBe(m.noMachine);
   await act(async () => { f.release(); });
   await waitFor(() => expect(screen.getByTestId("machine-chip").textContent).toBe("Freest: one"));
-  // Two machines each list a project named Shop with no identity, so each says which machine it is on.
-  expect((screen.getByLabelText(m.project) as HTMLSelectElement).selectedOptions[0]?.textContent).toBe(m.projectOn("Shop", "one"));
+  // Two machines each list a project named Workspace with no identity, so each says which machine it is on.
+  expect((screen.getByLabelText(m.project) as HTMLSelectElement).selectedOptions[0]?.textContent).toBe(m.projectOn("Workspace", "one"));
 });
 it("switching hosts discards a picture, message draft and open confirmation even when their chat ids match", async () => {
   await setup();
@@ -86,8 +86,8 @@ async function stage(grant: Grant, hosts: string[] = ["one", "two"], sameProject
       switch (request.t) {
         case "status": return { t: "status", grant, binding: "binding", requests, status: { name: `Machine ${mac.hostId}`, atOnce: 3, ...load.get(mac.hostId)!, disk: { level: "ok", free: 100 }, agents: [{ id: "claude", name: "Claude", ready: true }], ...(roles.has(mac.hostId) ? { role: roles.get(mac.hostId) } : {}) } };
         case "start": await hold.start; if (refuse.start) return { t: "refused", reason: refuse.start }; return { t: "done", chat: "agent:new" };
-        case "projects": return { t: "projects", projects: [{ id: "p", name: "Shop", identity: sameProject ? { remote: "github.com/test/shop", first: "root" } : null }] };
-        case "list": return { t: "chats", chats: [{ chat: "agent:one", title: "Coding chat", state: "working", updatedAt: 1 }, { chat: "buddy", title: "Buddy", state: "needs_you", updatedAt: 1 }] };
+        case "projects": return { t: "projects", projects: [{ id: "p", name: "Workspace", identity: sameProject ? { remote: "github.com/test/shop", first: "root" } : null }] };
+        case "list": return { t: "chats", chats: [{ chat: "agent:one", title: "Coding chat", state: "working", updatedAt: 1 }, { chat: "buddy", title: "Manut", state: "needs_you", updatedAt: 1 }] };
         case "open": return { t: "chat", cursor: { journal: "j", seq: 0 }, view: { chat: String(request.chat), title: "Coding chat", state: "working", step: null, messages: [{ id: "m", role: "assistant", text: "Hello", ts: 1 }], asks: [] } };
         default: return { t: "done" };
       }
@@ -192,7 +192,7 @@ it("keeps the chip as the person was shown it while Start is in flight, and lets
   f.load.set("one", { working: 0, waiting: 0 }); f.load.set("two", { working: 2, waiting: 0 });
   await waitFor(() => expect(f.row("one").textContent).toContain(m.online));
   fireEvent.click(screen.getByRole("button", { name: m.newThread }));
-  await screen.findByRole("option", { name: "Shop" });
+  await screen.findByRole("option", { name: "Workspace" });
   fireEvent.change(screen.getByLabelText(m.agent), { target: { value: "claude" } });
   fireEvent.change(screen.getByLabelText(m.threadTitle), { target: { value: "Check receipts" } });
   fireEvent.change(screen.getByLabelText(m.firstMessage), { target: { value: "Read the tests" } });
@@ -225,14 +225,14 @@ it("tells two projects with no identity apart by their machine, and one shared p
   const shared = await stage(GRANT("work"));
   await waitFor(() => expect(shared.row("one").textContent).toContain(m.online));
   fireEvent.click(screen.getByRole("button", { name: m.newThread }));
-  await screen.findByRole("option", { name: "Shop" });
-  expect(within(screen.getByLabelText(m.project)).getAllByRole("option").map((o) => o.textContent)).toEqual([m.chooseProject, "Shop"]);
+  await screen.findByRole("option", { name: "Workspace" });
+  expect(within(screen.getByLabelText(m.project)).getAllByRole("option").map((o) => o.textContent)).toEqual([m.chooseProject, "Workspace"]);
   cleanup();
   const apart = await stage(GRANT("work"), ["one", "two"], false);
   await waitFor(() => expect(apart.row("one").textContent).toContain(m.online));
   fireEvent.click(screen.getByRole("button", { name: m.newThread }));
-  await screen.findByRole("option", { name: m.projectOn("Shop", "Machine one") });
-  expect(within(screen.getByLabelText(m.project)).getAllByRole("option").map((o) => o.textContent)).toEqual([m.chooseProject, m.projectOn("Shop", "Machine one"), m.projectOn("Shop", "Machine two")]);
+  await screen.findByRole("option", { name: m.projectOn("Workspace", "Machine one") });
+  expect(within(screen.getByLabelText(m.project)).getAllByRole("option").map((o) => o.textContent)).toEqual([m.chooseProject, m.projectOn("Workspace", "Machine one"), m.projectOn("Workspace", "Machine two")]);
 });
 
 it("says Connecting for a machine that has not answered yet, and counts nothing until it has", async () => {
@@ -251,7 +251,7 @@ it("names why a machine was picked by its role, greys a machine kept for other p
   f.load.set("one", { working: 0, waiting: 0 }); f.load.set("two", { working: 0, waiting: 0 });
   f.roles.set("two", { kind: "projects", projects: ["p"] }); f.roles.set("one", { kind: "projects", projects: ["other"] });
   fireEvent.click(screen.getByRole("button", { name: m.newThread }));
-  await screen.findByRole("option", { name: "Shop" });
+  await screen.findByRole("option", { name: "Workspace" });
   fireEvent.change(screen.getByLabelText(m.agent), { target: { value: "claude" } });
   fireEvent.change(screen.getByLabelText(m.threadTitle), { target: { value: "Check receipts" } });
   fireEvent.change(screen.getByLabelText(m.firstMessage), { target: { value: "Read the tests" } });
@@ -259,7 +259,7 @@ it("names why a machine was picked by its role, greys a machine kept for other p
   act(() => { f.clock.advance(5_000); });
   await waitFor(() => expect(chip()).toBe(m.chipKept(m.freestNamed("Machine two"))));
   const options = () => Array.from((screen.getByLabelText(m.machine) as HTMLSelectElement).options);
-  await waitFor(() => expect(options().find((o) => o.textContent?.startsWith("Machine two"))?.textContent).toBe(m.roleOption("Machine two", m.roleProjects("Shop"))));
+  await waitFor(() => expect(options().find((o) => o.textContent?.startsWith("Machine two"))?.textContent).toBe(m.roleOption("Machine two", m.roleProjects("Workspace"))));
   const one = () => options().find((o) => o.textContent?.startsWith("Machine one"))!;
   expect(one().textContent).toBe(m.roleOption("Machine one", m.roleProjectsNone));
   expect(one().disabled).toBe(true);
