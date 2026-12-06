@@ -291,8 +291,10 @@ export function useWorkspaceReads({ client, workspace, ended, offline, keepWords
       setSendError(read.why);
       return false;
     }
-    setCompanion({ state: "ok", value: read.value });
-    keep({ companion: read.value.messages });
+    // The answer's identity is for a caller that announces it; the pager kept is the history alone.
+    const { answer: _answer, ...pager } = read.value;
+    setCompanion({ state: "ok", value: pager });
+    keep({ companion: pager.messages });
     return true;
   }, [client, workspace, owner, companion, sending, older, keep, over]);
 

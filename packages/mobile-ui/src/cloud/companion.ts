@@ -219,7 +219,7 @@ export async function openCompanion(api: CompanionApi, shop: string, want = COMP
 
 /// Sends the owner's words to the companion. On success the pager holds the message and Manut's answer at its end, and
 /// knows the segment they were written to (a new one at a rollover, which needs nothing else from the page).
-export async function sendToCompanion(api: CompanionApi, shop: string, text: string, pager: Pager, file?: { name: string; text: string }): Promise<Read<Pager>> {
+export async function sendToCompanion(api: CompanionApi, shop: string, text: string, pager: Pager, file?: { name: string; text: string }): Promise<Read<Pager & { answer: CompanionMessage | null }>> {
   let read = await ask(() => api.send({ shop, text, ...(file ? { file } : {}) }));
   // As in openCompanion: an ended workspace session is opened again once and the send made again. A 401 means the message
   // was not accepted, so sending it again cannot write it twice.
@@ -236,13 +236,24 @@ export async function sendToCompanion(api: CompanionApi, shop: string, text: str
   if (!thread) return { ok: false, why: "unavailable" };
   const written = [messageOf(thread.id, read.value.message), messageOf(thread.id, read.value.answer)].filter((one): one is CompanionMessage => one !== null);
   const held = new Set(pager.messages.map((one) => one.key));
-  const appended: Read<Pager> = { ok: true, value: { ...pager, messages: [...pager.messages, ...written.filter((one) => !held.has(one.key))], live: thread.id } };
+  // The answer this send wrote is named apart from the history, so a caller announces it and not another tab's later answer
+  // that a reread brought in.
+  const answer = messageOf(thread.id, read.value.answer);
+  const appended = { ok: true as const, value: { ...pager, messages: [...pager.messages, ...written.filter((one) => !held.has(one.key))], live: thread.id, answer } };
   if (continues(pager.messages.at(-1) ?? null, written[0] ?? null)) return appended;
   // Another tab wrote between the last message held and these, or the segment rolled over: appending would leave a hole
   // the pager would never offer to fill, since it may say it is done. The newest page is read again, and the pager comes
   // from that. If that read fails the sent words still show, which beats losing them.
-  const fresh = await openCompanion(api, shop, Math.max(COMPANION_PAGE, written.length + 2));
-  return fresh.ok ? fresh : appended;
+  let fresh = await openCompanion(api, shop, Math.max(COMPANION_PAGE, written.length + 2));
+  // Other exchanges may have finished before that read, pushing this send's own messages below the newest page. The pager
+  // pages backward until they are in it, so the send does not vanish and the messages between stay contiguous.
+  const has = (value: Pager) => written.every((one) => value.messages.some((m) => m.key === one.key));
+  while (fresh.ok && !fresh.value.done && !has(fresh.value)) {
+    const before = fresh.value.messages.length;
+    fresh = await readOlder(api, shop, fresh.value, COMPANION_PAGE);
+    if (fresh.ok && !fresh.value.done && fresh.value.messages.length === before) break;
+  }
+  return fresh.ok && has(fresh.value) ? { ok: true, value: { ...fresh.value, answer } } : appended;
 }
 
 /// Whether `next` follows `last` with nothing between: the same segment and the next number, or the first message of an

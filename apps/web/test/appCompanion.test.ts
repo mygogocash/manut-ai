@@ -124,6 +124,36 @@ describe("sending to the companion", () => {
     );
   });
 
+  it("keeps the send's own messages and names its own answer when more exchanges finish before the reread", async () => {
+    const { companion } = world();
+    const api = stubApi({
+      webCompanion: async (shop) => companion.read(shop),
+      webChatThread: async (shop, id, page) => companion.page(shop, id, page),
+      webCompanionSend: async (input) => {
+        const answer = companion.send(input.shop, input.text, input.file);
+        // Fifteen more exchanges (thirty messages) finish before the newest page is read again.
+        for (let i = 0; i < 15; i++) companion.send(input.shop, `later ${i}`);
+        return answer;
+      },
+    });
+    const open = await openCompanion(api, OWNED, 100);
+    if (!open.ok) throw new Error(open.why);
+    companion.send(OWNED, "from another tab");
+    const after = await sendToCompanion(api, OWNED, "from this tab", open.value);
+    if (!after.ok) throw new Error(after.why);
+    const texts = after.value.messages.map((one) => one.text);
+    expect(texts).toContain("from this tab");
+    expect(after.value.answer?.text).toBe(PRACTICE_ANSWER);
+    expect(after.value.messages.some((one) => one.key === after.value.answer?.key)).toBe(true);
+    // Contiguous: the keys of each segment run on without a hole.
+    const bySegment = new Map<string, number[]>();
+    for (const key of keys(after.value.messages)) {
+      const [segment, id] = key.split("/");
+      bySegment.set(segment!, [...(bySegment.get(segment!) ?? []), Number(id!.slice(1))]);
+    }
+    for (const numbers of bySegment.values()) expect(numbers).toEqual(numbers.map((_, i) => numbers[0]! + i));
+  });
+
   it("goes on in a new segment at a rollover, and the conversation read again is one list in order", async () => {
     const { api } = world();
     let pager = await openCompanion(api, OWNED, 100);

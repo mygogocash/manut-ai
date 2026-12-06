@@ -240,18 +240,18 @@ function Thread({ s, api, shops, needs, answered, busy, live, onAnswer, onPassed
         return;
       }
       setPending((list) => list.filter((one) => one.key !== key));
-      const before = new Set(was.messages.map((one) => one.key));
-      const answer = read.value.messages.findLast((one) => one.from !== "owner" && !before.has(one.key));
+      // This send's own answer is announced, never another tab's answer that a reread of the newest page brought in.
+      const { answer, ...fresh } = read.value;
       if (answer) setAnnounce(answer.text);
       setPager((current) => {
-        if (!current) return read.value;
+        if (!current) return fresh;
         // A send that found a gap came back as the newest page read again; where that page does not reach what is held, it
         // replaces the pager, so no hole is left that nothing would offer to fill.
         const newest = current.messages.at(-1);
-        if (newest && !read.value.messages.some((one) => one.key === newest.key)) return read.value;
+        if (newest && !read.value.messages.some((one) => one.key === newest.key)) return fresh;
         const held = new Set(current.messages.map((one) => one.key));
-        const added = read.value.messages.filter((one) => !held.has(one.key));
-        return { ...current, messages: [...current.messages, ...added], live: read.value.live };
+        const added = fresh.messages.filter((one) => !held.has(one.key));
+        return { ...current, messages: [...current.messages, ...added], live: fresh.live };
       });
     });
   };

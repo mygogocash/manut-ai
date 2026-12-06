@@ -35,4 +35,4 @@ function routes(api: PilotApi): CompanionApi {
 
 export const readOlder = (api: PilotApi, shop: string, pager: Pager, want = COMPANION_PAGE): Promise<Read<Pager>> => readShared(routes(api), shop, pager, want);
 export const openCompanion = (api: PilotApi, shop: string, want = COMPANION_PAGE): Promise<Read<Pager>> => openShared(routes(api), shop, want);
-export const sendToCompanion = (api: PilotApi, shop: string, text: string, pager: Pager, file?: { name: string; text: string }): Promise<Read<Pager>> => sendShared(routes(api), shop, text, pager, file);
+export const sendToCompanion = (api: PilotApi, shop: string, text: string, pager: Pager, file?: { name: string; text: string }): ReturnType<typeof sendShared> => sendShared(routes(api), shop, text, pager, file);
