@@ -824,6 +824,27 @@ describe("cr-sweep.sh's wait file (item 299e)", () => {
   });
 });
 
+describe("cr-sweep.sh's lock on a stop (CodeRabbit on #605)", () => {
+  const sweep = join(dirname(fileURLToPath(import.meta.url)), "cr-sweep.sh");
+  const stopped = (name, body) => {
+    const dir = mkdtempSync(join(scratch, name));
+    writeFileSync(join(dir, "cr-wait.txt"), "");
+    const out = spawnSync("bash", ["-c", `. "$0"; ${body}; kill -TERM $$; sleep 5`, sweep], { env: { ...process.env, MERGE_QUEUE_DIR: dir, CR_SWEEP_SOURCED: "1", HOME: dir }, encoding: "utf8" });
+    return { dir, status: out.status };
+  };
+
+  it("releases a lock the sweep holds when it is stopped", () => {
+    const { dir, status } = stopped("lock-stop-", 'mkdir "$lock"; held=1');
+    assert.equal(status, 143);
+    assert.ok(!existsSync(join(dir, "merge-queue.lock")), "the lock is released");
+  });
+
+  it("leaves a lock the queue holds alone", () => {
+    const { dir } = stopped("lock-other-", 'mkdir "$lock"');
+    assert.ok(existsSync(join(dir, "merge-queue.lock")), "the queue's lock stays");
+  });
+});
+
 describe("cr-sweep.sh's unwait removes one copy (item 299e)", () => {
   it("removes only the first matching line, so a copy the queue moved back in meanwhile is kept", () => {
     const dir = mkdtempSync(join(scratch, "unwait-dup-"));

@@ -17,10 +17,20 @@ turn=0
 # inside the lock, as q-add.sh takes the lock too. When the lock stays busy the entry stays here; q-add.sh adds an entry
 # only once, so the next round queues it again with no harm.
 unwait() { local i got=""
-  for i in $(seq 1 100); do mkdir "$lock" 2>/dev/null && { got=1; break; }; sleep 0.2; done
+  for i in $(seq 1 100); do mkdir "$lock" 2>/dev/null && { got=1; held=1; break; }; sleep 0.2; done
   [ -n "$got" ] || return 1
-  E="$1" awk 'BEGIN { e = ENVIRON["E"] } !done && $0 == e { done = 1; next } { print }' "$W" > "$W.tmp"; mv "$W.tmp" "$W"; rmdir "$lock"
+  E="$1" awk 'BEGIN { e = ENVIRON["E"] } !done && $0 == e { done = 1; next } { print }' "$W" > "$W.tmp"; mv "$W.tmp" "$W"
+  release_lock
 }
+# A sweep stopped while it holds the lock would leave it behind, and q-add.sh and pipeline-q.sh's `locked` would then wait
+# on it for ever ("queue lock stuck"), so the lock is released on exit and on a stop signal. Only a lock this sweep took
+# is removed, never the queue's own (CodeRabbit on #605).
+held=""
+release_lock() { [ -n "$held" ] && rmdir "$lock" 2>/dev/null; held=""; }
+trap release_lock EXIT
+trap 'release_lock; exit 129' HUP
+trap 'release_lock; exit 130' INT
+trap 'release_lock; exit 143' TERM
 log() { echo "$(date -u +%H:%M:%S)Z $*"; }
 # A helper already in the worktree (claude-run.sh execs claude there, so its working folder names it) is left to finish.
 fixing() { local p; for p in $(pgrep -f "claude -p"); do
