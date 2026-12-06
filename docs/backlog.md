@@ -6,9 +6,9 @@ An item's row in the plan and the design document it names are its spec; `docs/b
 an item in flight. Each item is also a GitHub issue titled `[id]`, labelled `backlog: ...` and `area: ...`, on the
 project [Manut AI backlog](https://github.com/orgs/mygogocash/projects/20), kept in step by `github-backlog.py`.
 
-In flight 12, ready to build 7, waiting on another item 5, waiting on the owner 33, later 16, parked 4.
+In flight 13, ready to build 7, waiting on another item 5, waiting on the owner 33, later 16, parked 4.
 
-## In flight (12)
+## In flight (13)
 
 Started on a branch and not merged; the lead reviews each before it merges.
 
@@ -16,6 +16,7 @@ Started on a branch and not merged; the lead reviews each before it merges.
 | --- | --- | --- | --- |
 | 260b | `feat/agent-signin-rest` | Sign-in marks, meters and versions for every agent, slice 2 (row 260, #362's "Left"): one-press sign-in for Claude Code and Codex when a session needs one (a Rust ... | Opus |
 | 298b | `feat/mcp-servers-b` | Manut AI's own MCP servers, slice b: the list handed to every agent when a chat starts (Claude Code through `--mcp-config`, Codex through `-c`, ACP agents through ... | Opus |
+| 300b | `feat/general-words-rest` | No "shop" left anywhere a person looks (the owner, 4 Dec; the rest of item 300): the web app's owner pages, invite and deletion pages, phone web app and operator console ... | Sonnet |
 | 310 | `feat/less-too-early` | Less offered too early (the lead's UX cross-check of 4 Dec 2026 for anyone who works with ChatGPT): Settings › Sharing and access and Machines move under Under the hood ... | Sonnet |
 | 333 | `` | Manut's update feed on the Manut page (redesign; needs proactive updates in the runtime, and a decision on where its items come from). |  |
 | 341 | `` | Dual Cloud Shop Bridge (mobile redesign Phase 2): Swift `URLSession` `manut-api` plugin (`apps/phone/src-tauri/api/`) mirroring `api_link.rs` allowlist, zero-redirect ... | Opus |

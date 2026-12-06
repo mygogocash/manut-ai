@@ -40,7 +40,7 @@ describe("the staged routines", () => {
     expect((await rows()).map((r) => [r.when, r.name])).toEqual([
       ["Every day at 08:00", "Morning brief"],
       ["Every Monday at 08:00", "Weekly growth brief"],
-      ["When stock drops under 5", "Tell me and draft a restock order"],
+      ["When stock drops under 5", "Tell me when supplies run low and draft a reorder"],
       ["On the last day of the month at 18:00", "Send the books to FlowAccount"],
       ["Every night after 21:00", "Answer order-status questions"],
     ]);
@@ -52,7 +52,7 @@ describe("the staged routines", () => {
     expect((await rows()).map((r) => [r.name, r.action, r.asksFirst])).toEqual([
       ["Morning brief", "brief", false],
       ["Weekly growth brief", "brief", false],
-      ["Tell me and draft a restock order", "draft", false],
+      ["Tell me when supplies run low and draft a reorder", "draft", false],
       ["Send the books to FlowAccount", "send", true],
       ["Answer order-status questions", "reply", true],
     ]);

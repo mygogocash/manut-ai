@@ -17,12 +17,12 @@ function keepButton() {
 
 /// Types the shop's name in the field the page starts in, which is what turns Delete forever on.
 function typeName(name = "Baan Mali") {
-  fireEvent.change(screen.getByLabelText("Type the shop's name to confirm"), { target: { value: name } });
+  fireEvent.change(screen.getByLabelText("Type the workspace's name to confirm"), { target: { value: name } });
 }
 
 /// Waits for the ask, types the shop's name, and presses Delete forever.
 async function deleteForever() {
-  await screen.findByLabelText("Type the shop's name to confirm");
+  await screen.findByLabelText("Type the workspace's name to confirm");
   typeName();
   fireEvent.click(deleteButton());
 }
@@ -35,7 +35,7 @@ describe("the owner's deletion page", () => {
     const card = await screen.findByRole("article", { name: "Delete everything Manut AI stores for Baan Mali?" });
     expect(getDeletion).toHaveBeenCalledWith(TOKEN);
     expect(within(card).getAllByRole("listitem").map((item) => item.textContent)).toEqual([
-      "Your shop's details",
+      "Your workspace's details",
       "7 customer messages",
       "6 replies",
       "2 payment records",
@@ -46,15 +46,15 @@ describe("the owner's deletion page", () => {
     expect(keepButton().className).toBe("btn ghost");
     expect(within(card).getByText(/^If you do not answer by \d\d:\d\d (today|tomorrow), nothing is deleted\.$/))
       .toBeTruthy();
-    expect(document.title).toBe("Delete your shop's data");
+    expect(document.title).toBe("Delete your workspace's data");
   });
 
-  it("names only what the shop has, one at a time", async () => {
+  it("names only what the workspace has, one at a time", async () => {
     const view = sampleDeletionView({ goes: { messages: 1, replies: 0, payments: 1, lineConnected: false } });
     renderWithApi(<DeletePage token={TOKEN} />, stubApi({ getDeletion: () => Promise.resolve(view) }));
     const card = await screen.findByRole("article");
     expect(within(card).getAllByRole("listitem").map((item) => item.textContent)).toEqual([
-      "Your shop's details",
+      "Your workspace's details",
       "1 customer message",
       "1 payment record",
     ]);
@@ -93,7 +93,7 @@ describe("the owner's deletion page", () => {
     renderWithApi(<DeletePage token={TOKEN} />,
       stubApi({ getDeletion: () => Promise.resolve(sampleDeletionView()), decideDeletion }));
 
-    await screen.findByLabelText("Type the shop's name to confirm");
+    await screen.findByLabelText("Type the workspace's name to confirm");
     typeName();
     const remove = deleteButton();
     const keep = keepButton();
@@ -107,7 +107,7 @@ describe("the owner's deletion page", () => {
     expect(busy.hasAttribute("disabled")).toBe(true);
     expect(keep.hasAttribute("disabled")).toBe(true);
     // The field stays where the focus is but takes no more typing.
-    expect((screen.getByLabelText("Type the shop's name to confirm") as HTMLInputElement).readOnly).toBe(true);
+    expect((screen.getByLabelText("Type the workspace's name to confirm") as HTMLInputElement).readOnly).toBe(true);
 
     await act(async () => pending.resolve(sampleDeletionView({ state: "deleted", decidedAt: DECIDED_AT })));
     expect(screen.getByText("Done. Baan Mali's data is deleted.")).toBeTruthy();
@@ -184,7 +184,7 @@ describe("the owner's deletion page", () => {
     await act(() => vi.advanceTimersByTimeAsync(0));
     expect(screen.getByRole("heading", { name: text })).toBeTruthy();
     expect(screen.queryByRole("button")).toBeNull();
-    expect(screen.queryByLabelText("Type the shop's name to confirm")).toBeNull();
+    expect(screen.queryByLabelText("Type the workspace's name to confirm")).toBeNull();
     if (state === "expired") expect(screen.getByText("To delete your data, ask the Manut AI team for a new link.")).toBeTruthy();
   });
 
@@ -235,7 +235,7 @@ describe("the owner's deletion page", () => {
     const getDeletion = vi.fn(() => Promise.resolve(sampleDeletionView()));
     const decideDeletion = vi.fn(() => Promise.reject(new ApiError(0, "network")));
     renderWithApi(<DeletePage token={TOKEN} />, stubApi({ getDeletion, decideDeletion }));
-    await screen.findByLabelText("Type the shop's name to confirm");
+    await screen.findByLabelText("Type the workspace's name to confirm");
     fireEvent.click(keepButton());
 
     const alert = await screen.findByRole("alert");
@@ -319,7 +319,7 @@ describe("the deletion page's typed name", () => {
     const decideDeletion = vi.fn(() => Promise.resolve(sampleDeletionView({ state: "deleted", decidedAt: DECIDED_AT })));
     renderWithApi(<DeletePage token={TOKEN} />,
       stubApi({ getDeletion: () => Promise.resolve(sampleDeletionView(overrides)), decideDeletion }));
-    const field = (await screen.findByLabelText("Type the shop's name to confirm")) as HTMLInputElement;
+    const field = (await screen.findByLabelText("Type the workspace's name to confirm")) as HTMLInputElement;
     return { field, decideDeletion };
   }
 
@@ -329,7 +329,7 @@ describe("the deletion page's typed name", () => {
     expect(field.getAttribute("autocapitalize")).toBe("none");
     expect(field.getAttribute("autocomplete")).toBe("off");
     expect((deleteButton() as HTMLButtonElement).disabled).toBe(true);
-    const why = screen.getByText("Type the shop's name to enable");
+    const why = screen.getByText("Type the workspace's name to enable");
     // The field and the disabled button both point at the same words.
     expect(field.getAttribute("aria-describedby")).toBe(why.id);
     expect(deleteButton().getAttribute("aria-describedby")).toBe(why.id);
@@ -344,10 +344,10 @@ describe("the deletion page's typed name", () => {
     typeName("Baan Mali");
     expect((deleteButton() as HTMLButtonElement).disabled).toBe(false);
     expect(screen.getByText("The name matches. Delete forever is on.")).toBeTruthy();
-    expect(screen.queryByText("Type the shop's name to enable")).toBeNull();
+    expect(screen.queryByText("Type the workspace's name to enable")).toBeNull();
     typeName("Baan Malis");
     expect((deleteButton() as HTMLButtonElement).disabled).toBe(true);
-    expect(screen.getByText("Type the shop's name to enable")).toBeTruthy();
+    expect(screen.getByText("Type the workspace's name to enable")).toBeTruthy();
     expect(field.value).toBe("Baan Malis");
   });
 
@@ -426,7 +426,7 @@ describe("the deletion page, offline", () => {
     const decideDeletion = vi.fn(() => Promise.resolve(sampleDeletionView({ state: "deleted", decidedAt: DECIDED_AT })));
     renderWithApi(<DeletePage token={TOKEN} />,
       stubApi({ getDeletion: () => Promise.resolve(sampleDeletionView()), decideDeletion }));
-    await screen.findByLabelText("Type the shop's name to confirm");
+    await screen.findByLabelText("Type the workspace's name to confirm");
     typeName();
     expect((deleteButton() as HTMLButtonElement).disabled).toBe(false);
 
@@ -449,7 +449,7 @@ describe("the deletion page, offline", () => {
   it("opens offline with the answers already off", async () => {
     Object.defineProperty(navigator, "onLine", { configurable: true, get: () => false });
     renderWithApi(<DeletePage token={TOKEN} />, stubApi({ getDeletion: () => Promise.resolve(sampleDeletionView()) }));
-    await screen.findByLabelText("Type the shop's name to confirm");
+    await screen.findByLabelText("Type the workspace's name to confirm");
     expect(screen.getByText("You're offline. Connect to answer.")).toBeTruthy();
     expect((keepButton() as HTMLButtonElement).disabled).toBe(true);
   });
@@ -494,7 +494,7 @@ describe("the deletion page as single cards", () => {
     expect(screen.getByRole("status").getAttribute("aria-busy")).toBe("true");
     expect(screen.getByText("Loading the request")).toBeTruthy();
     await act(async () => pending.resolve(sampleDeletionView()));
-    await expectOneCard("Delete everything Manut AI stores for Baan Mali?", "Delete your shop's data");
+    await expectOneCard("Delete everything Manut AI stores for Baan Mali?", "Delete your workspace's data");
   });
 
   const endings: [Partial<DeletionView>, string][] = [

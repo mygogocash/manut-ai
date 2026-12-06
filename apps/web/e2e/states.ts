@@ -56,7 +56,7 @@ async function signIn(page: Page, code = CODE): Promise<void> {
 }
 
 /// Signed in to the owner's app, on one of its tabs.
-async function appTab(page: Page, tab: "Today" | "Needs you" | "Chat" | "Shops"): Promise<void> {
+async function appTab(page: Page, tab: "Today" | "Needs you" | "Chat" | "Workspaces"): Promise<void> {
   await signIn(page);
   await page.getByRole("heading", { name: /^Good (morning|afternoon|evening), Fon$/ }).waitFor();
   if (tab !== "Today") await page.getByRole("link", { name: tab, exact: true }).tap();
@@ -78,7 +78,7 @@ async function goOffline(page: Page): Promise<void> {
 
 /// The shop's name typed in the deletion page's field, which turns Delete forever on.
 async function typeShopName(page: Page, name: string): Promise<void> {
-  await page.getByLabel("Type the shop's name to confirm").fill(name);
+  await page.getByLabel("Type the workspace's name to confirm").fill(name);
 }
 
 /// Your Mac in practice: a pasted link, Pair, and the pretend Mac's four digits.
@@ -105,7 +105,7 @@ async function macPaired(page: Page): Promise<void> {
 /// One chat open, with its approval and its question.
 async function macChat(page: Page): Promise<void> {
   await macPaired(page);
-  await page.getByRole("button", { name: /October launch plan/ }).tap();
+  await page.getByRole("button", { name: /December client update/ }).tap();
   await page.getByRole("button", { name: "Allow once", exact: true }).waitFor();
 }
 
@@ -225,7 +225,7 @@ export const STATES: PageState[] = [
   },
   {
     page: "approval",
-    name: "the permission step, for a shop with a long Thai name",
+    name: "the permission step, for a workspace with a long Thai name",
     path: "/approve/demo-long-thai",
     reach: (page) => tap(page, "Approve"),
     shows: "Allow Manut AI to send messages for ร้านเทียนหอมและน้ำมันหอมระเหยบ้านสวนมะลิ",
@@ -282,7 +282,7 @@ export const STATES: PageState[] = [
   },
   {
     page: "deletion",
-    name: "the shop's data waits for the owner",
+    name: "the workspace's data waits for the owner",
     path: "/delete/demo-delete",
     shows: "Delete everything Manut AI stores for Khao Soi Nimman?",
     buttons: ["Delete forever", "Keep it"],
@@ -290,7 +290,7 @@ export const STATES: PageState[] = [
   // The name typed, so Delete forever is on; and the phone offline, so both answers wait.
   {
     page: "deletion",
-    name: "the shop's name is typed and Delete forever is on",
+    name: "the workspace's name is typed and Delete forever is on",
     path: "/delete/demo-delete",
     reach: (page) => typeShopName(page, "Khao Soi Nimman"),
     shows: "The name matches. Delete forever is on.",
@@ -353,7 +353,7 @@ export const STATES: PageState[] = [
   // A shop with a long Thai name, whose counts run to the millions.
   {
     page: "deletion",
-    name: "a shop with a long Thai name waits for the owner",
+    name: "a workspace with a long Thai name waits for the owner",
     path: "/delete/demo-delete-long",
     shows: "Delete everything Manut AI stores for ร้านขนมไทยโบราณและเครื่องแกงสดบ้านคุณยายสมศรี",
     buttons: ["Delete forever", "Keep it"],
@@ -382,7 +382,7 @@ export const STATES: PageState[] = [
     name: "an invite asks the person to sign in",
     path: "/join/demo-join",
     reach: typeAddress,
-    shows: "You've been invited to help with a shop on Manut AI",
+    shows: "You've been invited to help with a workspace on Manut AI",
     buttons: ["Send code"],
   },
   {
@@ -395,7 +395,7 @@ export const STATES: PageState[] = [
   },
   {
     page: "join",
-    name: "joined the shop",
+    name: "joined the workspace",
     path: "/join/demo-join",
     reach: signIn,
     shows: "You've joined Khao Soi Nimman.",
@@ -604,10 +604,10 @@ export const STATES: PageState[] = [
   },
   {
     page: "app",
-    name: "needs you, in a shop the person owns and one they help at",
+    name: "needs you, in a workspace the person owns and one they help at",
     path: "/app/",
     reach: (page) => appTab(page, "Needs you"),
-    shows: "Only the owner can approve changes to the shop's own records. It waits for Lek.",
+    shows: "Only the owner can approve changes to the workspace's own records. It waits for Lek.",
     buttons: ["Approve", "Decline"],
   },
   {
@@ -649,9 +649,9 @@ export const STATES: PageState[] = [
   },
   {
     page: "app",
-    name: "the person's shops",
+    name: "the person's workspaces",
     path: "/app/",
-    reach: (page) => appTab(page, "Shops"),
+    reach: (page) => appTab(page, "Workspaces"),
     shows: "You help Lek",
     buttons: ["Sign out"],
   },
@@ -771,7 +771,7 @@ export const STATES: PageState[] = [
     name: "your Mac: a chat with an approval and a question",
     path: "/app/#mac",
     reach: macChat,
-    shows: "Send a LINE broadcast",
+    shows: "Send an email to all clients",
     buttons: ["Allow once", "No", "Send answer", "Stop"],
   },
   {

@@ -16,7 +16,7 @@ import { withoutTags } from "../withoutTags";
 
 const BOOT = new Date(2026, 10, 22, 10, 0).getTime() / 1000;
 const NOW = BOOT * 1000;
-const NAMES: Record<string, string> = { buddy: "Buddy", nam: "Nam", pim: "Pim", ton: "Ton", kit: "Kit" };
+const NAMES: Record<string, string> = { buddy: "Manut", nam: "Nam", pim: "Pim", ton: "Ton", kit: "Kit" };
 const nameOf = (bot: string) => NAMES[bot] ?? bot;
 
 const words = (html: string) =>
@@ -103,9 +103,9 @@ describe("the question", () => {
   it("says how many jobs are running and that what has already gone out stays out, job by job", async () => {
     const text = words(after(await ask(), "pause-dialog"));
     expect(text).toContain("2 jobs are running. What has already gone out stays out.");
-    expect(text).toContain("Replies about weekend orders: 1 of 3 sent.");
+    expect(text).toContain("Replies about project dates: 1 of 3 sent.");
     // a draft sends nothing, so it has no line about what went out
-    expect(text).not.toContain("Captions for the pre-order page:");
+    expect(text).not.toContain("Captions for the portfolio page:");
   });
 
   it("folds what Pause everyone does not do into the question, now that the panel is gone (item 307)", async () => {
@@ -167,8 +167,8 @@ describe("while everyone is paused", () => {
     const { html } = await paused();
     const side = words(after(html, "pause-side"));
     expect(side).toContain("What was running");
-    expect(side).toContain("Replies about weekend orders 1 of 3 sent. 2 are waiting.");
-    expect(side).toContain("Captions for the pre-order page Pim’s work is kept.");
+    expect(side).toContain("Replies about project dates 1 of 3 sent. 2 are waiting.");
+    expect(side).toContain("Captions for the portfolio page Pim’s work is kept.");
   });
 
   it("says what still happens: customers write, live pages stay live, routines skip, no AI budget is used", async () => {
@@ -189,7 +189,7 @@ describe("while everyone is paused", () => {
 
   it("opens a stopped job's page from its line", async () => {
     const { html } = await paused();
-    expect(html).toMatch(/<button[^>]*data-testid="pause-job-weekend-replies"[^>]*>Replies about weekend orders<\/button>/);
+    expect(html).toMatch(/<button[^>]*data-testid="pause-job-weekend-replies"[^>]*>Replies about project dates<\/button>/);
   });
 });
 
