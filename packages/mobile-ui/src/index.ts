@@ -9,6 +9,8 @@ export { answerOf, ApprovalCard, CommandBox, NoteBanner, QuestionCard, SettledAs
 export { MachineActions, NewThread, OperationNote, Picture, SendMessage } from "./mac/MachineWork";
 export { Notify } from "./mac/Notify";
 export { useMachines } from "./mac/useMachines";
+export type { HostSettings, SettingsPrefs, TextSize, Theme } from "./settings/model";
+export { SEARCH_WORD_KEYS, SETTINGS_WORD_KEYS, settingsWordsOf, type SettingsWords } from "./settings/words";
 export {
   cloudClient, webTransport, workspacesOf,
   type CloudAnswer, type CloudClient, type CloudMethod, type CloudRefusal, type CloudReply, type CloudRequest, type CloudResult,
@@ -16,4 +18,11 @@ export {
 } from "./cloud/client";
 export { CloudAccount, codeFrom, normalizeEmail, useCloudAccount, type CloudPhase } from "./cloud/CloudAccount";
 export { cloudEn, type CloudWords } from "./strings/cloud";
+export {
+  entriesOf, keepRead, OFFLINE_MAX_BYTES, scopeOf, sizeText, viewOf,
+  type OfflineEntry, type OfflineFeedItem, type OfflineMessage, type OfflineOpened, type OfflineRead, type OfflineRefusal,
+  type OfflineResult, type OfflineScope, type OfflineStatus, type OfflineStore, type OfflineThread, type OfflineView,
+} from "./offline/model";
+export { OfflineCopyView, OfflineStorage, useOfflineStorage } from "./offline/OfflineStorage";
+export { offlineEn, type OfflineWords } from "./strings/offline";
 export type { MobilePrefsStore } from "./prefsSchema";

@@ -3,7 +3,7 @@
 // styles only the kit's own `k-` and `ui-` classes.
 import "@manut/ui-kit/controls.css";
 import type { MacBackend } from "@manut/machine-client";
-import { MobileHostProvider, type MobileHost, type MobilePrefsStore, type PinnedTab, type YourMacProps } from "@manut/mobile-ui";
+import { MobileHostProvider, useMachines, type HostSettings, type MobileHost, type MobilePrefsStore, type PinnedTab, type YourMacProps } from "@manut/mobile-ui";
 import {
   ChatTitle,
   HomeIcon,
@@ -15,7 +15,11 @@ import {
   MoreAction,
   MoreHub,
   MoreIcon,
+  MorePill,
   NeedsIcon,
+  SearchIcon,
+  SearchOverlay,
+  SettingsSheet,
   ShellDrawer,
   WorkspaceIcon,
   pinTab,
@@ -24,18 +28,23 @@ import {
   partOfDay,
   useKeyboardInset,
   usePrefs,
+  useSettingsPrefs,
   useWide,
   type DrawerRow,
   type HomeCard,
   type MoreTile,
+  type SearchSources,
   type TabId,
 } from "@manut/mobile-ui/shell";
 import { useEffect, useId, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import { ManutThread, type ManutThreadProps } from "./ManutThread";
 import type { ApiMode } from "../api";
+import { detailOf } from "./asks";
 import { MacTab } from "./mac/MacTab";
+import type { Ask } from "./needs";
 import { createWebPrefsStore } from "./prefs";
 import type { PracticeBackend } from "./mac/practice";
+import { isUnknown } from "@manut/approval-core";
 import type { AppStrings } from "./strings";
 
 /// The owner's web app in the mobile shell (item 336, Gate G3), loaded only with its switch on (src/app/shellSwitch.ts).
@@ -101,30 +110,67 @@ export interface OwnerShellProps {
   mode?: ApiMode;
   /// A store to keep the pins in, for a test; else this app's own (src/app/prefs.ts).
   prefs?: MobilePrefsStore;
+  /// The requests that wait, for Search to look through (Search reads what is loaded and asks for nothing).
+  asks?: readonly Ask[];
+  /// What Settings shows of the person: their name and workspace, and signing out. Nothing while signed out.
+  account?: { name?: string; workspace?: string; signOut?: { run: () => void; busy: boolean; error: string | null } };
 }
 
+/// Settings (item 340), with the list of Macs made when it opens: the Macs' status and this browser's Web Push switch are the
+/// Your Mac tab's own, read through the same client, so the sheet shows no second truth. It is its own component so the
+/// sessions to the Macs are made only while the sheet is up.
+function WebSettings({ s, host, mac, close }: { s: AppStrings; host: HostSettings; mac: OwnerShellProps["mac"]; close: () => void }) {
+  const machines = useMachines(mac.backend);
+  const prefs = useSettingsPrefs();
+  return <SettingsSheet words={s.settings} m={s.mac} host={{ ...host, prefs }} machines={machines} close={close} />;
+}
+
+/// What Search looks through on the web: the requests that wait. The web has no chat list or project list of its own yet
+/// (the Manut chat is item 338), so those groups are empty here, never faked.
+function webSources(s: AppStrings, asks: readonly Ask[], open: () => void): SearchSources {
+  return {
+    waiting: asks.map((ask) => {
+      const request = ask.approval.record.request;
+      const kind = isUnknown(request.kind) ? request.kind.raw : request.kind;
+      const detail = detailOf(request);
+      return { id: `${ask.shop.id}\n${request.id}`, title: s.kindTag(kind, detail.operationType), ...(detail.text === undefined ? {} : { text: detail.text }), meta: ask.shop.name, open };
+    }),
+    chats: [],
+    projects: [],
+  };
+}
+
+/// The app's version, for Settings: the number the phone app's own settings show (apps/phone/src/version.ts).
+const VERSION = "0.1.0";
+
 /// The web's MobileHost: its Your Mac tab, with its own words, backend and Practice mode, and the store that keeps the pins
-/// (item 335c). No starting place (the web's pushes open the app on its address), and no Search or Settings until item 340.
-function webHost(s: AppStrings, backend: MacBackend, practice: PracticeBackend | null, prefs: MobilePrefsStore): MobileHost {
+/// (item 335c), and the two ways into Settings and Search (item 340), which the shell draws. No starting place (the web's pushes
+/// open the app on its address).
+function webHost(s: AppStrings, backend: MacBackend, practice: PracticeBackend | null, prefs: MobilePrefsStore, ways: { onSearch: () => void; onSettings: () => void }): MobileHost {
   function YourMac({ machines, chats, now }: YourMacProps) {
     return <MacTab s={s} backend={backend} machines={machines} {...(chats === undefined ? {} : { chats })} practice={practice} now={now} />;
   }
-  return { YourMac, prefs };
+  return { YourMac, prefs, ...ways };
 }
 
 export function OwnerShell(props: OwnerShellProps) {
   // One store for as long as the mode stays the same, so the pins are read once and Practice's stay in memory.
   const { mac, mode, prefs: given } = props;
   const prefs = useMemo(() => given ?? createWebPrefsStore({ mode: mode ?? "live" }), [given, mode]);
-  const host = useMemo(() => webHost(props.s, mac.backend, mac.practice, prefs), [props.s, mac.backend, mac.practice, prefs]);
+  // Settings or Search, over the page: either is modal, and closing it only closes it.
+  const [top, setTop] = useState<"settings" | "search" | null>(null);
+  const host = useMemo(
+    () => webHost(props.s, mac.backend, mac.practice, prefs, { onSearch: () => setTop("search"), onSettings: () => setTop("settings") }),
+    [props.s, mac.backend, mac.practice, prefs],
+  );
   return (
     <MobileHostProvider host={host}>
-      <Shell {...props} />
+      <Shell {...props} top={top} setTop={setTop} />
     </MobileHostProvider>
   );
 }
 
-function Shell({ s, view, signedIn, waiting, practice, notes, body, home, thread = null }: OwnerShellProps) {
+function Shell({ s, view, signedIn, waiting, practice, notes, body, home, mac, asks = [], account, thread = null, top, setTop }: OwnerShellProps & { top: "settings" | "search" | null; setTop: (top: "settings" | "search" | null) => void }) {
   const w = s.shell;
   const wide = useWide();
   const keyboard = useKeyboardInset();
@@ -154,6 +200,13 @@ function Shell({ s, view, signedIn, waiting, practice, notes, body, home, thread
     if (has !== ownHeading) setOwnHeading(has);
   });
   const drawerOpen = !wide && menu;
+  const hostSettings: HostSettings = {
+    version: VERSION,
+    language: "English",
+    ...(account ? { person: { ...(account.name === undefined ? {} : { name: account.name }), ...(account.workspace === undefined ? {} : { workspace: account.workspace }) } } : {}),
+    ...(account && signedIn ? { switchWorkspace: () => { setTop(null); go("shops"); } } : {}),
+    ...(account?.signOut ? { signOut: account.signOut } : {}),
+  };
 
   // A view opened takes the focus on its title, so a screen reader says where it is, and the drawer closes behind it.
   const first = useRef(true);
@@ -183,6 +236,23 @@ function Shell({ s, view, signedIn, waiting, practice, notes, body, home, thread
     backToMenu.current = false;
     document.querySelector<HTMLElement>("[data-menu]")?.focus();
   }, [menu]);
+
+  // Search opened from the drawer: the row it came from is inert once the drawer shuts, and the overlay's own handback to "where
+  // the focus was" cannot land on it, so when Search closes the focus goes to the menu button, as for any drawer close.
+  const searchFromDrawer = useRef(false);
+  const openSearch = () => {
+    searchFromDrawer.current = true;
+    setMenu(false);
+    setTop("search");
+  };
+  useEffect(() => {
+    if (top !== null || !searchFromDrawer.current) return;
+    searchFromDrawer.current = false;
+    // A result that opened a view has already put the focus on that view's title: leave it there.
+    const now = document.activeElement;
+    if (now instanceof HTMLElement && (now === title.current || now.tagName === "H1")) return;
+    document.querySelector<HTMLElement>("[data-menu]")?.focus();
+  }, [top]);
 
   const titleOf: Record<ShellView, string> = {
     today: w.home,
@@ -226,6 +296,8 @@ function Shell({ s, view, signedIn, waiting, practice, notes, body, home, thread
     ...(signedIn ? [{ id: "shops", label: w.workspaces, icon: <MoreIcon />, current: view === "shops", onClick: open("shops") }] : []),
     { id: "mac", label: s.tabs.mac, icon: <MoreIcon />, current: view === "mac", onClick: open("mac") },
     { id: "more", label: w.more, icon: <MoreIcon />, current: view === "more", onClick: open("more") },
+    // Search is an overlay, not a view, so it is never the current row: it closes the drawer and opens over the page.
+    { id: "search", label: w.search, icon: <SearchIcon />, current: false, onClick: openSearch },
   ];
   const drawerWords = { menu: w.menu, closeMenu: w.closeMenu };
 
@@ -304,14 +376,26 @@ function Shell({ s, view, signedIn, waiting, practice, notes, body, home, thread
         practice={practice ? { note: practice } : null}
         // The cloud cannot start a chat from Home until item 338, so the pill slot says so in the phone's one line, by the same
         // rule the phone uses, rather than showing nothing.
-        pill={homeView ? <HomeComposer words={{ "phone.askAnything": "", "phone.cannotStart": w.cannotStart }} state={composerState(false)} onStart={() => go("chat")} /> : null}
+        pill={
+          view === "more" ? (
+            <MorePill words={moreWords} />
+          ) : homeView ? (
+            <HomeComposer words={{ "phone.askAnything": "", "phone.cannotStart": w.cannotStart }} state={composerState(false)} onStart={() => go("chat")} />
+          ) : null
+        }
         notes={notes}
         keyboard={keyboard}
         wide={wide}
-        modal={drawerOpen}
+        modal={drawerOpen || top !== null}
         testId="app-shell"
         sidebar={<ShellDrawer words={drawerWords} brand={s.brand} rows={rows} modal={false} open close={() => setMenu(false)} id={drawerId} />}
         drawer={<ShellDrawer words={drawerWords} brand={s.brand} rows={rows} modal open={menu} close={closeMenu} id={drawerId} />}
+        overlay={
+          <>
+            {top === "settings" && <WebSettings s={s} host={hostSettings} mac={mac} close={() => setTop(null)} />}
+            {top === "search" && <SearchOverlay words={s.settings} sources={webSources(s, asks, () => go("needs"))} close={() => setTop(null)} />}
+          </>
+        }
       >
         {thread && (
           // The conversation scrolls in its own scroller, read upwards a page at a time, with the composer at its foot. It stays
