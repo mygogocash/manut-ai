@@ -5,7 +5,7 @@
 //
 // On a phone Return is a new line, as in any messages app; Send is the button. With a hardware keyboard, Command or Control
 // and Return sends too.
-import { useId, useState, type FormEvent, type KeyboardEvent, type ReactNode } from "react";
+import { useId, useRef, useState, type FormEvent, type KeyboardEvent, type ReactNode } from "react";
 import { SendIcon } from "../frame/icons";
 import "./chat.css";
 
@@ -27,21 +27,28 @@ export function Composer({ label, sendLabel, locked, send, max = MESSAGE_MAX, at
   attach?: ReactNode;
 }) {
   const [text, setText] = useState("");
+  // Counts edits, so a send that went clears the box only when nothing was typed since it began, even when the person
+  // typed and then restored the very words that were sent (CodeRabbit on #571).
+  const edits = useRef(0);
   const id = useId();
   const ready = text.trim() !== "" && !locked;
   const submit = (e?: FormEvent) => {
     e?.preventDefault();
     if (!ready) return;
     const sent = text;
+    const revision = edits.current;
     const result = send(sent);
     if (result instanceof Promise) {
       // Cleared only if it went, and only if the person has not already changed the words meanwhile.
       void result.then((went) => {
-        if (went !== false) setText((now) => (now === sent ? "" : now));
+        if (went !== false && edits.current === revision) setText("");
       }, () => undefined);
       return;
     }
-    if (result !== false) setText("");
+    if (result !== false) {
+      edits.current += 1;
+      setText("");
+    }
   };
   const onKey = (e: KeyboardEvent<HTMLTextAreaElement>) => {
     if (e.key === "Enter" && (e.metaKey || e.ctrlKey)) submit();
@@ -59,7 +66,10 @@ export function Composer({ label, sendLabel, locked, send, max = MESSAGE_MAX, at
         value={text}
         placeholder={label}
         maxLength={max}
-        onChange={(e) => setText(e.target.value)}
+        onChange={(e) => {
+          edits.current += 1;
+          setText(e.target.value);
+        }}
         onKeyDown={onKey}
       />
       <button type="submit" className="pc-send" aria-label={sendLabel} disabled={!ready} data-testid="chat-send">

@@ -240,8 +240,10 @@ export function Drawer({ m, words, chats, cloud = null, page, now, canStart, mul
   const others = chats.filter((c) => !pinnedKeys.has(keyOf(c)));
   const pinnedAll: Entry[] = [...cloudPinned.map((c) => ({ ws: c })), ...pinnedChats.map((c) => ({ mac: c }))];
   const shown = all ? pinnedAll : pinnedAll.slice(0, PINNED_SHOWN);
-  const days = daysOf<Entry>([...others.map((c) => ({ mac: c })), ...cloudOthers.map((c) => ({ ws: c }))],
-    (e) => ("mac" in e ? e.mac.row.updatedAt * 1000 : e.ws.updatedAt), now);
+  const stamp = (e: Entry): number => ("mac" in e ? e.mac.row.updatedAt * 1000 : e.ws.updatedAt);
+  // `daysOf` keeps the order it is given within a day, so the two lists are merged newest first here, as the drawer's days
+  // always read (CodeRabbit on #532). The sort is stable, so equal times keep the workspace chats after the Macs'.
+  const days = daysOf<Entry>([...others.map((c) => ({ mac: c })), ...cloudOthers.map((c) => ({ ws: c }))].sort((a, b) => stamp(b) - stamp(a)), stamp, now);
   const pinCloud = (chat: WorkspaceChat) => {
     if (!workspace) return;
     setSaid("");
@@ -277,7 +279,12 @@ export function Drawer({ m, words, chats, cloud = null, page, now, canStart, mul
           canPin
           open={swiped === key}
           setOpen={(on) => setSwiped(on ? key : (was) => (was === key ? null : was))}
-          go={() => workspace?.open(chat.id)}
+          go={() => {
+            // A Mac's chat closes the drawer through `moveTo`; this one does not pass through it, so the modal drawer is shut
+            // here, and a tablet's sidebar stays (CodeRabbit on #532).
+            if (modal) close();
+            workspace?.open(chat.id);
+          }}
           pin={() => pinCloud(chat)}
         />
       );
