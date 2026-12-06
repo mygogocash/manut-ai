@@ -141,6 +141,18 @@ describe("the Updates page, mounted", () => {
     expect(q("upd-summary-switch")?.getAttribute("aria-checked")).toBe("true");
   });
 
+  it("shows another shop's switch when a save for the shop before it is still on its way", async () => {
+    h.updatesList = (_cursor) => Promise.resolve({ shop: h.st.shops.current, posts: [], next: null });
+    const sw = (on: boolean) => ({ on, hour: 8, minute: 0, timeZone: "Asia/Bangkok", language: "en", maxDailySatang: 2 });
+    h.updatesSummary = () => Promise.resolve({ shop: h.st.shops.current, summary: sw(false) });
+    h.updatesSetSummary = () => new Promise(() => {});
+    await open();
+    await click(q("upd-summary-switch"));
+    // the owner goes to another shop while the first one's save is still out: that shop's own read must be shown
+    await act(async () => setShop("pilot:b"));
+    expect(q("upd-summary-switch")?.getAttribute("aria-checked")).toBe("false");
+  });
+
   it("keeps the loading state of the current shop's older page when another shop's older page answers late", async () => {
     const now = Date.now();
     const page = (shop: string, next: string | null): Feed => ({ shop, next,

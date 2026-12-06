@@ -291,19 +291,20 @@ export function UpdatesPage() {
   const [savingSummary, setSavingSummary] = useState(false);
   const [summaryFailed, setSummaryFailed] = useState(false);
   // A read and a save are separate requests that nothing orders, so a read sent before a save can answer after it. Saves are
-  // counted as they start, and `savePending` says whether one is on its way, so a read is applied only if no save was pending when
-  // it started and none started while it waited: its value would otherwise be older than the one the owner saved.
-  const saveCount = useRef(0);
-  const savePending = useRef(false);
+  // counted as they start, for each shop, and `savePending` names the shops with one on its way, so a read is applied only if no save
+  // of its own shop was pending when it started and none started while it waited: its value would otherwise be older than the one
+  // the owner saved. A save for another shop says nothing about this shop's value, so it never holds a read back.
+  const saveCount = useRef<Record<string, number>>({});
+  const savePending = useRef(new Set<string>());
   useEffect(() => {
     setSummaryFailed(false);
     if (!settled) return;
     let live = true;
-    const startedAfter = saveCount.current;
-    const savePendingAtStart = savePending.current;
+    const startedAfter = saveCount.current[shop] ?? 0;
+    const savePendingAtStart = savePending.current.has(shop);
     void load(() => getStore().actions.updatesSummary()).then((r) => {
       if (!live || shopNow().shop !== shop) return;
-      if (savePendingAtStart || saveCount.current !== startedAfter) return;
+      if (savePendingAtStart || (saveCount.current[shop] ?? 0) !== startedAfter) return;
       setSummary(r.kind === "ready" && r.value.summary !== null ? { shop, read: r.value.shop, value: r.value.summary } : null);
     });
     return () => {
@@ -314,11 +315,11 @@ export function UpdatesPage() {
     if (savingSummary || summary === null || summary.shop !== shop) return;
     setSavingSummary(true);
     setSummaryFailed(false);
-    saveCount.current += 1;
-    savePending.current = true;
+    saveCount.current[shop] = (saveCount.current[shop] ?? 0) + 1;
+    savePending.current.add(shop);
     // The write names the shop the owner acted on, so a shop switched to in between is refused by the host, never written.
     const r = await load(() => getStore().actions.updatesSetSummary({ ...change, shop: summary.read }));
-    savePending.current = false;
+    savePending.current.delete(shop);
     setSavingSummary(false);
     if (shopNow().shop !== shop) return;
     // A change the runtime answered for another shop than the switch was read for is not this switch's.

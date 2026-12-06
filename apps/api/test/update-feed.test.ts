@@ -202,6 +202,24 @@ describe("the store", () => {
     expect(second.body.posts.map((one) => one.params.taskId)).toEqual(["worker-task-b", "worker-task-a"]);
   });
 
+  it("hides no unread post that shares the boundary's time when the boundary post itself moves up", async () => {
+    const { shop, owner } = await ownedShop();
+    const at = Date.UTC(2026, 11, 5, 15, 0, 0);
+    const night = { kind: "night.replied", member: "nam", opens: { routine: "rt-a" }, params: { routineId: "rt-a", count: 1 },
+      merge: "night:rt-a:2026-12-05" };
+    // Newest first: C (t+1), N (t), B (t), A (t-1); N and B share a time.
+    await post(shop.tenant, jobDone(at - 60_000, "worker-task-a"));
+    await post(shop.tenant, jobDone(at, "worker-task-b"));
+    await post(shop.tenant, { ...night, at });
+    await post(shop.tenant, jobDone(at + 60_000, "worker-task-c"));
+    const first = await feed(owner, "?limit=2");
+    expect(first.body.posts.map((one) => one.kind)).toEqual(["job.done", "night.replied"]);
+    // Another reply moves N, the boundary post, above C: B was never shown and must still come next.
+    await post(shop.tenant, { ...night, at: at + 120_000 });
+    const second = await feed(owner, `?limit=2&before=${first.body.next}`);
+    expect(second.body.posts.map((one) => one.params.taskId)).toEqual(["worker-task-b", "worker-task-a"]);
+  });
+
   it("answers the export's updates read with a refusal, not an exception, when the record cannot be read", async () => {
     const { shop } = await ownedShop();
     await runInDurableObject(tenantStub(bindings, shop.tenant), async (_instance, state) => {

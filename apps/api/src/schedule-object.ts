@@ -56,16 +56,32 @@ type SummaryClock = { tenant: string; hour: number; minute: number; timeZone: st
 const SUMMARY_CLOCK = "sumclock";
 const EVERY_DAY = [1, 2, 3, 4, 5, 6, 7];
 
-/// The day before a summary's instant, in the shop's zone: from its midnight to the next (DST included, through the same
-/// `latestDueInstant` the clocks use), and its date as `YYYY-MM-DD`. A zone whose midnight a clock change skips falls back to
-/// the 24 hours before.
+/// The day before a summary's instant, in the shop's zone: from the start of its calendar day to the start of the next (DST
+/// included), and its date as `YYYY-MM-DD`. The start of a day is the first moment whose local date is that day, so a zone whose
+/// clock change skips local midnight (Santiago on 6 September 2026) still labels the day it names and never reaches into the one
+/// before it.
 export function summaryDay(timeZone: string, instant: number): SummaryDay {
-  const today = latestDueInstant(0, 0, EVERY_DAY, timeZone, instant, 0) ?? instant - 24 * 3600 * 1000;
-  const yesterday = latestDueInstant(0, 0, EVERY_DAY, timeZone, today - 1, 0) ?? today - 24 * 3600 * 1000;
-  const parts = new Intl.DateTimeFormat("en-US", { timeZone, year: "numeric", month: "2-digit", day: "2-digit" })
-    .formatToParts(new Date(yesterday));
-  const get = (type: string) => parts.find((part) => part.type === type)?.value ?? "";
-  return { fromMs: yesterday, toMs: today, day: `${get("year")}-${get("month")}-${get("day")}` };
+  const format = new Intl.DateTimeFormat("en-CA", { timeZone, year: "numeric", month: "2-digit", day: "2-digit" });
+  const dateOf = (ms: number): string => {
+    const parts = format.formatToParts(new Date(ms));
+    const get = (type: string) => parts.find((part) => part.type === type)?.value ?? "";
+    return `${get("year")}-${get("month")}-${get("day")}`;
+  };
+  // Local midnight is within 14 hours either side of the date's own UTC midnight, so the first moment of the date is found in
+  // that window, by halving, since the local date never goes back as the instant goes forward.
+  const startOf = (date: string): number => {
+    let low = Date.parse(`${date}T00:00:00Z`) - 15 * 3600 * 1000;
+    let high = low + 30 * 3600 * 1000;
+    while (low < high) {
+      const middle = Math.floor((low + high) / 2);
+      if (dateOf(middle) >= date) high = middle;
+      else low = middle + 1;
+    }
+    return low;
+  };
+  const today = dateOf(instant);
+  const yesterday = new Date(Date.parse(`${today}T00:00:00Z`) - 24 * 3600 * 1000).toISOString().slice(0, 10);
+  return { fromMs: startOf(yesterday), toMs: startOf(today), day: yesterday };
 }
 
 /// A month and a day: how far back the routine timer looks for its latest instant, so a monthly routine still finds
@@ -821,12 +837,17 @@ export class ScheduleObject extends DurableObject {
     return outcome;
   }
 
-  /// The newest 30 days' records, as a schedule keeps its newest 30 occurrences.
+  /// The newest 30 occurrence records, as a schedule keeps its newest 30, and the newest 60 day claims apart from them: a claim
+  /// pruned with the occurrences would let an owner who moves the hour often get a second model call for a day already run.
+  /// A claim's key is its date, so the newest are the last in key order.
   private async pruneSummaryOccurrences(): Promise<void> {
     const all = await this.ctx.storage.list<{ at: string }>({ prefix: "socc:" });
-    if (all.size <= 30) return;
-    const oldest = [...all.entries()].sort((a, b) => a[1].at.localeCompare(b[1].at)).slice(0, all.size - 30).map(([k]) => k);
-    await this.ctx.storage.delete(oldest);
+    const claims = [...all.keys()].filter((key) => key.startsWith("socc:day:")).sort();
+    const records = [...all.entries()].filter(([key]) => !key.startsWith("socc:day:"));
+    const oldest = records.length > 30
+      ? records.sort((a, b) => a[1].at.localeCompare(b[1].at)).slice(0, records.length - 30).map(([key]) => key) : [];
+    const oldClaims = claims.length > 60 ? claims.slice(0, claims.length - 60) : [];
+    if (oldest.length + oldClaims.length > 0) await this.ctx.storage.delete([...oldest, ...oldClaims]);
   }
 
   private runRoutine(tenant: string, routineId: string, instant: number, late: boolean): Promise<OccurrenceOutcome> {

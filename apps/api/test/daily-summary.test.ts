@@ -206,6 +206,95 @@ describe("the daily run", () => {
     expect(after.rev).not.toBe((before as { rev?: string }).rev);
   });
 
+  /// The bindings with every call to a tenant's or a schedule object's stub passed through `around`, which may delay, replace or
+  /// follow the real call, so a test can order two devices' requests as it needs.
+  function viaHooks(around: { tenant?: (request: Request, call: () => Promise<Response>) => Promise<Response>;
+    schedule?: (request: Request, call: () => Promise<Response>) => Promise<Response> }): typeof bindings {
+    const wrap = (space: DurableObjectNamespace, hook: typeof around.tenant) => ({ idFromName: (id: string) => space.idFromName(id),
+      get: (id: DurableObjectId) => {
+        const stub = space.get(id);
+        return { fetch: (input: RequestInfo | URL, init?: RequestInit) => {
+          const request = new Request(input, init);
+          return hook ? hook(request, () => stub.fetch(request)) : stub.fetch(request);
+        } };
+      } } as unknown as DurableObjectNamespace);
+    return { ...bindings, TENANT: wrap(bindings.TENANT, around.tenant), SCHEDULES: wrap(bindings.SCHEDULES, around.schedule) };
+  }
+
+  const post = (owner: { authorization: string }, env: typeof bindings, body: unknown) =>
+    summaryRoute(new Request("https://x/v1/feed/summary", { method: "POST", headers: { ...owner, "content-type": "application/json" },
+      body: JSON.stringify(body) }), new URL("https://x/v1/feed/summary"), env);
+
+  it("puts the clock back at the hour the switch still says when a change of hour could not be written", async () => {
+    const { shop, owner } = await ownedShop();
+    expect((await set(owner, { on: true, hour: 8 })).status).toBe(200);
+    const failing = viaHooks({ tenant: async (request, call) => {
+      if (request.method === "POST" && new URL(request.url).pathname === "/summary") return new Response("no", { status: 500 });
+      return call();
+    } });
+    expect((await post(owner, failing, { on: true, hour: 9 }))?.status).toBe(503);
+    expect((await read(owner)).body.hour).toBe(8);
+    expect((await clockOf(shop.tenant))?.hour).toBe(8);
+  });
+
+  it("keeps a clock for a switch turned on while another device's turning it off removes the clock after its read", async () => {
+    const { shop, owner } = await ownedShop();
+    expect((await set(owner, { on: true })).status).toBe(200);
+    let clockMade!: () => void;
+    const firstClock = new Promise<void>((resolve) => { clockMade = resolve; });
+    let offRead!: () => void;
+    const offReadDone = new Promise<void>((resolve) => { offRead = resolve; });
+    const device: { enabling: Promise<Response | null> | null } = { enabling: null };
+    let removing = false;
+    // Device two turns it on: its clock is made first, then it waits until device one has removed the clock and read the switch.
+    const two = viaHooks({
+      schedule: async (request, call) => {
+        const answer = await call();
+        if (request.method === "POST") clockMade();
+        return answer;
+      },
+      tenant: async (request, call) => {
+        if (request.method === "POST" && new URL(request.url).pathname === "/summary") await offReadDone;
+        return call();
+      },
+    });
+    // Device one turns it off: after its switch write, device two starts, and one's removal comes after two's clock.
+    const one = viaHooks({
+      schedule: async (request, call) => {
+        if (request.method === "DELETE") {
+          device.enabling = post(owner, two, { on: true });
+          await firstClock;
+          removing = true;
+        }
+        return call();
+      },
+      tenant: async (request, call) => {
+        const answer = await call();
+        if (request.method === "GET" && removing) offRead();
+        return answer;
+      },
+    });
+    expect((await post(owner, one, { on: false }))?.status).toBe(200);
+    expect((await device.enabling)?.status).toBe(200);
+    expect((await read(owner)).body.on).toBe(true);
+    expect(await clockOf(shop.tenant)).toBeDefined();
+  });
+
+  it("keeps a day's claim after the occurrence records of thirty later hours are pruned", async () => {
+    const { shop, owner, instant } = await summaryOn();
+    const model = provider();
+    expect(await sweep(shop.tenant, instant + 60_000, model.provider)).toBe("posted");
+    // Moving the clock through later quarter hours makes an occurrence record each; none may take the day's claim with it.
+    for (let slot = 1; slot <= 31; slot++) {
+      expect((await set(owner, { on: true, hour: 8 + Math.floor(slot / 4) % 12, minute: (slot % 4) * 15 })).status).toBe(200);
+      await sweep(shop.tenant, instant + slot * 15 * 60_000 + 60_000, model.provider);
+    }
+    expect(model.requests.length).toBe(1);
+    const claims = await runInDurableObject(scheduleStub(bindings, shop.tenant), async (_instance, state) =>
+      [...(await state.storage.list({ prefix: "socc:day:" })).keys()]);
+    expect(claims.length).toBe(1);
+  });
+
   it("makes a clock again for a switch another device turned on while this one turned it off", async () => {
     const { shop, owner } = await ownedShop();
     expect((await set(owner, { on: true })).status).toBe(200);
@@ -369,5 +458,12 @@ describe("the call's size", () => {
     const instant = Date.UTC(2026, 11, 5, 1, 0, 0); // 08:00 on 5 December in Bangkok
     expect(summaryDay(ZONE, instant)).toEqual({ fromMs: Date.UTC(2026, 11, 3, 17, 0, 0), toMs: Date.UTC(2026, 11, 4, 17, 0, 0),
       day: "2026-12-04" });
+  });
+
+  it("labels the day it names when the zone's clock change skips local midnight", () => {
+    // Santiago went from 23:59 on 5 September 2026 to 01:00 on the 6th: 08:00 on the 6th summarises the 5th, which ends at 01:00.
+    const instant = Date.UTC(2026, 8, 6, 11, 0, 0);
+    expect(summaryDay("America/Santiago", instant)).toEqual({ fromMs: Date.UTC(2026, 8, 5, 4, 0, 0), toMs: Date.UTC(2026, 8, 6, 4, 0, 0),
+      day: "2026-09-05" });
   });
 });

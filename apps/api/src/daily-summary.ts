@@ -113,9 +113,16 @@ export async function summaryRoute(request: Request, url: URL, env: SummaryEnv):
       headers: { "content-type": "application/json", "x-summary": "1" }, body: JSON.stringify({ tenant: shop.tenant, ...next }) });
     if (!written.ok) {
       await written.body?.cancel();
+      // The switch still says what it said, so the clock goes back to that hour: the hour a run happens at is the hour the
+      // owner's app reads. A switch that was off had no clock to go back to, and the one just made finds it off and removes itself.
+      if (next.on && current.on) await setClock(env, shop.tenant, current);
       return json({ error: "summary_unavailable" }, 503);
     }
     const kept = (await written.json()) as SummarySwitch;
+    // A device turning the summary off at the same moment can remove the clock made above after this switch write is still to
+    // come, and its own read then finds the switch off and leaves it. The clock is made once more now the switch is on, so the
+    // last of the two requests to finish leaves them agreeing.
+    if (next.on && !(await setClock(env, shop.tenant, next))) return json({ error: "summary_unavailable" }, 503);
     if (!next.on) {
       await removeClock(env, shop.tenant);
       // Another device can turn the summary on between this switch write and the removal above, and the removal would then take

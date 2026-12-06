@@ -413,23 +413,25 @@ function forReader(reader: Reader, one: UpdatePost): UpdatePost {
   return one;
 }
 
-/// A page's cursor: the boundary post's time in ms and its id, `1733000000000.upd-...`. The time is what keeps the boundary
-/// where it was when the cursor was made, so a post that moves up the feed (a night's count merging a later reply) neither
-/// repeats on the next page nor hides one. A bare id, the cursor before this, still works and is found by its place now.
+/// A page's cursor: the boundary post's time in ms and its id, `1733000000000.upd-...`. The feed is ordered by time and then by
+/// id, newest first, so the cursor is a point in that order and is compared on its own: a post that moves up the feed (a night's
+/// count merging a later reply), even the boundary post itself, neither repeats on the next page nor hides an unread one that
+/// shared its time. A bare id, the cursor before this, still works and is found by its place now.
 const CURSOR = /^([0-9]{10,16})\.(.+)$/;
 
 function readPage(kv: SyncKvStorage, tenant: string, reader: Reader, page: Page): { posts: UpdatePost[]; next: string | null } {
-  const newestFirst = readPosts(kv, tenant).filter((kept) => mayRead(reader, kept.kind)).reverse();
+  const newestFirst = readPosts(kv, tenant).filter((kept) => mayRead(reader, kept.kind))
+    .sort((a, b) => Date.parse(b.at) - Date.parse(a.at) || (a.id < b.id ? 1 : a.id > b.id ? -1 : 0));
   let start = 0;
   if (page.before !== null) {
     const cursor = CURSOR.exec(page.before);
     if (cursor) {
       const boundaryAt = Number(cursor[1]);
-      const boundary = newestFirst.findIndex((kept) => kept.id === cursor[2]);
-      // Posts strictly older than the boundary's time follow it. Posts of the very same time follow it only by their place
-      // behind the boundary post, when that post still has that time; otherwise they were shown or are not told apart.
-      const sameTime = boundary >= 0 && Date.parse(newestFirst[boundary]!.at) === boundaryAt;
-      const first = newestFirst.findIndex((kept, i) => Date.parse(kept.at) < boundaryAt || (sameTime && i > boundary && Date.parse(kept.at) === boundaryAt));
+      // Posts after the boundary in the feed's order: strictly older, or of the very same time and an id below the boundary's.
+      const first = newestFirst.findIndex((kept) => {
+        const at = Date.parse(kept.at);
+        return at < boundaryAt || (at === boundaryAt && kept.id < cursor[2]!);
+      });
       start = first < 0 ? newestFirst.length : first;
     } else {
       const index = newestFirst.findIndex((kept) => kept.id === page.before);
