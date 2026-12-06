@@ -260,8 +260,8 @@ describe("Settings and Search in the shell (item 340)", () => {
   });
 });
 
-// The live More and Settings controls (item 344a), in the shell, on the practice world's two workspaces: Fon owns Baan Mali and
-// Noi helps at Khao Soi Nimman. The owner's workspace has Scheduled and Customize tiles and a Budget; the helper's has none of them,
+// The live More and Settings controls (item 344a), in the shell, on the practice world's two workspaces: Fon owns Northlight Studio and
+// Noi helps at Noi Photography. The owner's workspace has Scheduled and Customize tiles and a Budget; the helper's has none of them,
 // and they are left out, never greyed.
 describe("the live controls (item 344a)", () => {
   async function drawIn(view: ShellView, who: "owner" | "helper" = "owner") {
@@ -322,9 +322,9 @@ describe("the live controls (item 344a)", () => {
     expect(screen.getByTestId("settings-budget-limit").textContent).toContain("฿500");
     expect(within(screen.getByTestId("settings-workspaces")).getAllByRole("radio")).toHaveLength(2);
     // Choosing the helper's workspace: its budget is not the person's to see, so the group goes, and so do the owner's tiles.
-    fireEvent.click(within(screen.getByTestId("settings-workspaces")).getByText("Khao Soi Nimman"));
+    fireEvent.click(within(screen.getByTestId("settings-workspaces")).getByText("Noi Photography"));
     await waitFor(() => expect(screen.queryByTestId("settings-budget-used")).toBeNull());
-    expect(within(screen.getByTestId("settings-workspace")).getByText("Khao Soi Nimman")).toBeTruthy();
+    expect(within(screen.getByTestId("settings-workspace")).getByText("Noi Photography")).toBeTruthy();
     fireEvent.keyDown(document, { key: "Escape" });
     await waitFor(() => expect(screen.queryByTestId("settings-sheet")).toBeNull());
     expect(titles()).toEqual([s.tabs.needs, s.shell.workspaces, s.tabs.mac]);
@@ -468,6 +468,38 @@ describe("the drawer's focus", () => {
     fireEvent.click(menu);
     fireEvent.click(screen.getByTestId("shell-drawer-close"));
     expect(document.activeElement).toBe(menu);
+  });
+
+  it("goes back to the menu button when the row of the page already on screen is chosen, with no view change to take it (CodeRabbit on #505)", () => {
+    draw("today");
+    const menu = screen.getByTestId("phone-menu");
+    fireEvent.click(menu);
+    const row = screen.getByTestId("shell-row-today");
+    row.focus();
+    fireEvent.click(row);
+    expect(screen.getByTestId("shell-drawer").hasAttribute("inert")).toBe(true);
+    expect(document.activeElement).toBe(menu);
+  });
+
+  it("gives the new view's title the focus once the drawer has closed, when the view changes under an open drawer (CodeRabbit on #505)", () => {
+    const pretend = practiceBackend();
+    const mac = { backend: pretend, practice: pretend };
+    const at = (view: ShellView) => <OwnerShell s={s} view={view} signedIn waiting={0} practice={null} body={<p>page</p>} mac={mac} />;
+    const { rerender } = render(at("today"));
+    fireEvent.click(screen.getByTestId("phone-menu"));
+    // jsdom does not keep focus out of an inert page, so what the test reads is the drawer at the moment the title is focused
+    const title = screen.getByTestId("phone-title");
+    const seen: boolean[] = [];
+    const real = title.focus.bind(title);
+    title.focus = () => {
+      seen.push(screen.getByTestId("shell-drawer").hasAttribute("inert"));
+      real();
+    };
+    // browser Back: the view changes while the drawer is open and the page is inert
+    rerender(at("more"));
+    expect(screen.getByTestId("shell-drawer").hasAttribute("inert")).toBe(true);
+    expect(seen).toEqual([true]);
+    expect(document.activeElement).toBe(title);
   });
 });
 

@@ -15,15 +15,15 @@ import { approvalJson, decided, HELPED, listing, OWNED, T0 } from "./appKit";
 import { renderWithApi, stubApi } from "./helpers";
 
 const GREETING = /^Good (morning|afternoon|evening), Fon$/;
-const REPLY = "ขออภัยที่พัสดุล่าช้านะคะ ของออกจากคลังแล้วค่ะ";
-const BOOKS = "Append the books for 2026-10 to the Google Sheet \"Manut AI books: Baan Mali\", tab \"Books\": a header row, then 47 rows.";
+const REPLY = "ขออภัยที่ส่งงานล่าช้านะคะ ไฟล์พร้อมแล้วค่ะ";
+const BOOKS = "Append the books for 2026-10 to the Google Sheet \"Manut AI books: Northlight Studio\", tab \"Books\": a header row, then 47 rows.";
 const HELPER_BOOKS = "Ton asks to append the books for 2026-10 to the owner's Google Sheet. Only the owner sees the books and can approve it.";
 
 afterEach(() => {
   vi.restoreAllMocks();
 });
 
-/// An API for a person who owns Baan Mali and helps at Khao Soi Nimman, each with requests waiting.
+/// An API for a person who owns Northlight Studio and helps at Noi Photography, each with requests waiting.
 function twoShops(over: Partial<PilotApi> = {}) {
   const decisions: WebDecision[] = [];
   const api = stubApi({
@@ -100,12 +100,12 @@ describe("signing in", () => {
       requestEmailCode,
     });
     renderWithApi(<OwnerApp />, api);
-    fireEvent.change(await screen.findByLabelText("Email"), { target: { value: " Fon@BaanMali.example " } });
+    fireEvent.change(await screen.findByLabelText("Email"), { target: { value: " Fon@northlight.example " } });
     fireEvent.click(screen.getByRole("button", { name: "Send code" }));
     expect(await screen.findByRole("heading", { name: "Check your email" })).toBeTruthy();
-    expect(requestEmailCode).toHaveBeenCalledWith("fon@baanmali.example");
+    expect(requestEmailCode).toHaveBeenCalledWith("fon@northlight.example");
     fireEvent.change(screen.getByLabelText("6-digit code"), { target: { value: "Your code is 482915." } });
-    await waitFor(() => expect(webSignIn).toHaveBeenCalledWith({ email: "fon@baanmali.example", code: "482915" }));
+    await waitFor(() => expect(webSignIn).toHaveBeenCalledWith({ email: "fon@northlight.example", code: "482915" }));
     expect(await screen.findByRole("heading", { name: GREETING })).toBeTruthy();
   });
 
@@ -116,7 +116,7 @@ describe("signing in", () => {
       webSignIn: async () => Promise.reject(new ApiError(401, "wrong_code", undefined, { triesLeft: 2 })),
     });
     renderWithApi(<OwnerApp />, api);
-    fireEvent.change(await screen.findByLabelText("Email"), { target: { value: "fon@baanmali.example" } });
+    fireEvent.change(await screen.findByLabelText("Email"), { target: { value: "fon@northlight.example" } });
     fireEvent.click(screen.getByRole("button", { name: "Send code" }));
     fireEvent.change(await screen.findByLabelText("6-digit code"), { target: { value: "111111" } });
     expect(await screen.findByText("That code does not match. 2 tries left. Check the newest email from Manut AI.")).toBeTruthy();
@@ -146,7 +146,7 @@ describe("what waits across the workspaces", () => {
     expect(within(reply).getByTestId("ask-words").textContent).toBe(REPLY);
     expect(within(reply).getByTestId("ask-words").getAttribute("lang")).toBe("th");
     expect(within(reply).getByText("LINE reply")).toBeTruthy();
-    expect(within(reply).getByText(/^Baan Mali, asked /)).toBeTruthy();
+    expect(within(reply).getByText(/^Northlight Studio, asked /)).toBeTruthy();
     expect(within(reply).getByRole("button", { name: "Approve" })).toBeTruthy();
     expect(within(reply).getByRole("button", { name: "Decline" })).toBeTruthy();
     // The owner decides their books; the sentence is the control plane's own.
@@ -160,7 +160,7 @@ describe("what waits across the workspaces", () => {
     renderWithApi(<OwnerApp />, twoShops().api);
     await openNeeds();
     const helped = card("ksn-books");
-    expect(within(helped).getByText(/^Khao Soi Nimman, asked /)).toBeTruthy();
+    expect(within(helped).getByText(/^Noi Photography, asked /)).toBeTruthy();
     expect(within(helped).getByTestId("ask-words").textContent).toBe(HELPER_BOOKS);
     expect(within(helped).getByText("Only the owner can approve changes to the workspace's own records. It waits for Lek.")).toBeTruthy();
     expect(within(helped).queryByRole("button")).toBeNull();
@@ -321,11 +321,11 @@ describe("every answer, in words", () => {
     expect(words({ kind: "expired", at: null })).toBe("Nobody answered in time, so nothing was done.");
     expect(words({ kind: "not_permitted" }, ask({ kind: "money" }, HELPED))).toBe("Only the owner can approve money. It waits for Lek.");
     expect(words({ kind: "not_permitted" }, ask({ kind: "public_post" }, HELPED))).toBe("Only the owner can approve public posts. It waits for Lek.");
-    expect(words({ kind: "consent_required" })).toBe("Baan Mali hasn't agreed yet to let Manut AI send for it. Nothing was decided.");
+    expect(words({ kind: "consent_required" })).toBe("Northlight Studio hasn't agreed yet to let Manut AI send for it. Nothing was decided.");
     expect(words({ kind: "switched_off" })).toBe(s.switchedOff);
     expect(words({ kind: "not_offered" })).toBe(s.notOffered);
     expect(words({ kind: "gone" })).toBe(s.gone);
-    expect(words({ kind: "left", left: { why: "removed", at: null } })).toBe("The owner removed you from Baan Mali. Ask them if this is a mistake.");
+    expect(words({ kind: "left", left: { why: "removed", at: null } })).toBe("The owner removed you from Northlight Studio. Ask them if this is a mistake.");
     expect(words({ kind: "unclear" })).toBe(s.unclear);
   });
 });
@@ -335,7 +335,7 @@ describe("what the app keeps", () => {
     const api = createFakeApi({ pagePath: () => "/app/", pageSearch: () => "" });
     window.history.replaceState(null, "", "/app/");
     renderWithApi(<OwnerApp />, api, "fake");
-    fireEvent.change(await screen.findByLabelText("Email"), { target: { value: "fon@baanmali.example" } });
+    fireEvent.change(await screen.findByLabelText("Email"), { target: { value: "fon@northlight.example" } });
     fireEvent.click(screen.getByRole("button", { name: "Send code" }));
     expect(await screen.findByText(`Practice mode: no email was sent. Your code is ${PRACTICE_SIGN_IN_CODE}.`)).toBeTruthy();
     fireEvent.change(screen.getByLabelText("6-digit code"), { target: { value: PRACTICE_SIGN_IN_CODE } });

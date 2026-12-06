@@ -157,6 +157,8 @@ export function createSessions(host: SessionHost, store: () => Store = getStore,
   const keys = new Map<string, string>();
   let seq = 0;
   let localSeq = 0;
+  /** Counts the drains of events held through a reconnect, so a watcher can tell that two ends came out of one drain. */
+  let drainSeq = 0;
   let resetDone: Promise<void> | null = null;
   let restored = false;
   /** The account a session starts with and its conversation is looked for in: the one it was made with or ran with
@@ -727,6 +729,11 @@ export function createSessions(host: SessionHost, store: () => Store = getStore,
     const handle = handleAgentEvent(id, proc, new Map());
     return (ev: ChatEvent) => {
       const current = procs.get(id) === proc;
+      // A reconnect (item 267) begins with `session.kept` saying `reconnecting`, its replay's own `session.kept` keeps it, and it ends at
+      // `session.live` or at a `session.kept` that says the reconnect failed.
+      if (current && ev.event === "session.kept") proc.reconnectReplay = ev.reconnecting === true || (proc.reconnectReplay === true && ev.history_missing !== true);
+      if (current && ev.event === "session.live") proc.reconnectReplay = false;
+      let unseen = false;
       if (current && typeof ev.daemon_event === "string") {
         const split = ev.daemon_event.lastIndexOf(":");
         const process = ev.daemon_event.slice(0, split);
@@ -734,6 +741,7 @@ export function createSessions(host: SessionHost, store: () => Store = getStore,
         if (split > 0 && Number.isSafeInteger(ordinal) && ordinal > 0) {
           if (ordinal <= (daemonEventHigh.get(process) ?? 0)) return;
           daemonEventHigh.set(process, ordinal);
+          unseen = true;
           if (ev.replay === true && !daemonReplayStarted.has(process)) {
             daemonReplayStarted.add(process);
             const messages = daemonSavedMessages.get(id);
@@ -754,10 +762,45 @@ export function createSessions(host: SessionHost, store: () => Store = getStore,
         }
       }
       handle(ev);
-      if (!current || ev.replay === true || ev.event === "session.kept" || ev.event === "session.live") return;
-      // a helper lane's budget, its Stop and its end read its events once the chat has them (item 102h)
-      runs.event(id, ev);
-      for (const w of [...chatWatchers]) w(id, ev);
+      // A replayed event is history, except in a reconnect's replay one this page never saw: a turn that ended or an ask that came
+      // while the connection was down, in this very run, which a workflow step (its item 272 `asked` marker) or a helper run's end
+      // and budget still wait for (267b review). Its notification stays the replay's to skip, as `handleAgentEvent` decides.
+      const gap = ev.replay === true && proc.reconnectReplay === true && unseen;
+      const deliver = (one: ChatEvent) => {
+        // a helper lane's budget, its Stop and its end read its events once the chat has them (item 102h)
+        runs.event(id, one);
+        for (const w of [...chatWatchers]) w(id, one);
+      };
+      if (current && ev.event === "session.live") {
+        // The lane takes input now (`handle` cleared `replaying`), so what the replay held may send its next step or interrupt.
+        const held = proc.gapHeld ?? [];
+        proc.gapHeld = undefined;
+        // Every event of one drain is history from before anything a watcher sends while the drain runs, so each carries the
+        // drain's number: a workflow takes only the first turn end of a drain as its step's (CodeRabbit on #600).
+        const drain = ++drainSeq;
+        for (const one of held) {
+          // A watcher that closes the session on the first event leaves the rest with no process to hear them (CodeRabbit on #600).
+          if (procs.get(id) !== proc) break;
+          deliver({ ...one, held_drain: drain });
+        }
+        return;
+      }
+      // A reconnect that failed ends the replay without a `session.live`, but what was held stays: its ordinal is already recorded, so
+      // the retry's replay of it is skipped as seen and only this list can still deliver it, at the next `session.live` (CodeRabbit on #600).
+      if (!current || (ev.replay === true && !gap) || ev.event === "session.kept") return;
+      // `input` refuses everything until `session.live`, so an event that would act now (a workflow's next `say`, a budget's
+      // interrupt) waits for it, in order.
+      if (gap && proc.replaying) {
+        // A turn end carries the answer it completed with: by the drain a later turn of the outage may have replaced the chat's last
+        // answer, and a workflow's `if` step must branch on this turn's (CodeRabbit on #600).
+        const key = keys.get(id);
+        const msgs = key ? (store().getState().chats[key]?.messages ?? []) : [];
+        let answer: string | undefined;
+        if (ev.event === "turn.end") for (let i = msgs.length - 1; i >= 0 && answer === undefined; i--) if (msgs[i].role === "assistant") answer = msgs[i].text;
+        (proc.gapHeld ??= []).push(answer === undefined ? ev : { ...ev, held_answer: answer });
+        return;
+      }
+      deliver(ev);
     };
   };
 

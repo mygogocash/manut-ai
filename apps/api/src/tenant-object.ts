@@ -4,6 +4,7 @@ import { artifactTenantRoute, wipeArtifactsTenant } from "./artifact-store";
 import { actorOr, auditPut, auditTenantRoute, wipeAuditTenant } from "./audit-log";
 import { readJsonBody } from "./body";
 import { chatTenantRoute, wipeChatTenant } from "./chat-store";
+import { chatLinkTenantRoute, wipeChatLinksTenant } from "./chat-link-store";
 import { isValidTenant } from "./companies";
 import { FEED_CLOSE, ShopFeed } from "./feed";
 import type { AttentionItem } from "./inbound";
@@ -316,6 +317,11 @@ export class TenantObject extends DurableObject {
     if (url.pathname === "/artifacts" || url.pathname.startsWith("/artifacts/")) {
       return artifactTenantRoute(this.ctx.storage, request, url, this.ctx.id.toString());
     }
+    // The shop's chat links: read-only copies of its conversations, which anyone with the link can read for seven days, and
+    // the public read's lookup (chat-link-store.ts). A link names this object by its own id, as an artifact link does.
+    if (url.pathname === "/chat-links" || url.pathname.startsWith("/chat-links/")) {
+      return chatLinkTenantRoute(this.ctx.storage, request, url, this.ctx.id.toString());
+    }
     // Which task holds each of the shop's approval requests, and which may still be open (approval-index.ts).
     if (request.method === "POST" && url.pathname === "/approvals/backfill") {
       return this.backfillStep(request);
@@ -573,7 +579,7 @@ export class TenantObject extends DurableObject {
   /// forgotten texts), people (helpers, invites and every helper
   /// session, so no helper can open a deleted shop), artifact links (every
   /// page and its way in, so no link of the shop opens again), Buddy's chat
-  /// (every thread, every message and the hour's count) and Manut's update
+  /// (every thread, every message and the hour's count), its chat links (every copy and its way in), Manut's update
   /// feed (every post and the keys of those posted once) and the daily
   /// summary's switch, then writes a tombstone.
   /// Sessions are wiped by AuthObject through the worker; the tombstone
@@ -599,9 +605,12 @@ export class TenantObject extends DurableObject {
     await wipeModelTenant(this.ctx.storage, body.tenant);
     await wipeMemoryTenant(this.ctx.storage, body.tenant);
     await wipePeopleTenant(this.ctx.storage, body.tenant);
-    await wipeAuditTenant(this.ctx.storage, body.tenant);
     await wipeArtifactsTenant(this.ctx.storage, body.tenant);
     await wipeChatTenant(this.ctx.storage, body.tenant);
+    await wipeChatLinksTenant(this.ctx.storage, body.tenant);
+    // The audit wipe runs after the chat and link wipes: a link create that was still waiting on its digest and commits before
+    // the thread is removed has written its audit row by now, so this wipe lists it and deletes it.
+    await wipeAuditTenant(this.ctx.storage, body.tenant);
     wipeNotifyTenant(this.ctx.storage, body.tenant);
     await wipeUpdatesTenant(this.ctx.storage, body.tenant);
     await wipeSummaryTenant(this.ctx.storage, body.tenant);

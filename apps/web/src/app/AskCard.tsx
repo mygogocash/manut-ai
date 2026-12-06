@@ -3,7 +3,7 @@ import type { ReactNode } from "react";
 import { langOf } from "../format";
 import { CheckIcon } from "../ui/marks";
 import { OWNER_CARD as CARD, OWNER_TOUCH as TOUCH, Pulse, whenText } from "../ui/owner";
-import { answerable, detailOf, type Outcome } from "./asks";
+import { answerable, detailOf, outcomeSettles, type Outcome } from "./asks";
 import { whoDecided, type Ask, type NeedsRead } from "./needs";
 import type { AppStrings } from "./strings";
 
@@ -117,8 +117,7 @@ export function AskCard({
   const known = !isUnknown(request.kind);
   const permitted = !isUnknown(request.kind) && mayDecide(ask.shop.role, request.kind);
   const decides = permitted && answerable(ask.approval) !== null;
-  const settled = outcome !== null && outcome.outcome.kind !== "unclear" && outcome.outcome.kind !== "not_offered" &&
-    outcome.outcome.kind !== "consent_required" && outcome.outcome.kind !== "switched_off" && outcome.outcome.kind !== "session_ended";
+  const settled = outcomeSettles(outcome?.outcome);
   const offers = decides && live && !settled && outcome?.outcome.kind !== "not_permitted";
   const titleId = `ask-${encodeURIComponent(ask.shop.id)}-${encodeURIComponent(request.id)}`;
   return (

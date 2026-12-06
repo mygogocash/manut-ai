@@ -497,8 +497,8 @@ export const CHART = `<style>
   @keyframes grow { from { transform: scaleY(0) } to { transform: scaleY(1) } }
   text { font: 13px -apple-system, sans-serif; fill: #5c5b57 } .t { font-size: 16px; fill: #1f2022; font-weight: 600 }
 </style>
-<svg viewBox="0 0 640 280" role="img" aria-label="Pre-orders by day">
-  <text class="t" x="24" y="32">Pre-orders this week</text>
+<svg viewBox="0 0 640 280" role="img" aria-label="Invoices by day">
+  <text class="t" x="24" y="32">Invoices this week</text>
   <line x1="24" y1="240" x2="616" y2="240" stroke="#d9d8d2"/>
   ${[42, 68, 55, 90, 120, 150, 98]
     .map((v, i) => `<rect class="bar" x="${40 + i * 82}" y="${240 - v}" width="48" height="${v}" rx="4"/><text x="${64 + i * 82}" y="262" text-anchor="middle">${["Mon", "Tue", "Wed", "Thu", "Fri", "Sat", "Sun"][i]}</text>`)
@@ -553,7 +553,7 @@ export function chatDrawingUiCases({ engine, layout }: { engine: "chromium" | "w
     test("a chart: Show drawing under its block, the card with the app's band and line, the closed box at the chart's shape, Open larger, Hide", async ({ page }) => {
       await answer(chartAnswer());
       const bubble = lastAnswer(page);
-      await expect(bubble.locator("pre")).toContainText("Pre-orders this week");
+      await expect(bubble.locator("pre")).toContainText("Invoices this week");
       await expect(bubble.getByTestId("copy-code")).toHaveCount(1);
       await expect(bubble.getByTestId("drawing-card")).toHaveCount(0);
       await expect(page.locator("iframe")).toHaveCount(0);
@@ -570,7 +570,7 @@ export function chatDrawingUiCases({ engine, layout }: { engine: "chromium" | "w
       await expect(frame).toHaveAttribute("sandbox", "");
       await expect(frame).toHaveAttribute("title", "A drawing by Kami");
       expect(await frame.getAttribute("srcdoc")).toMatch(/^<!doctype html><html><head><meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'none';/);
-      await expect(card.frameLocator("iframe").frameLocator("iframe").locator("text.t")).toHaveText("Pre-orders this week");
+      await expect(card.frameLocator("iframe").frameLocator("iframe").locator("text.t")).toHaveText("Invoices this week");
       // its height is the chart's own shape at the card's width (640 by 280)
       const box = (await frame.boundingBox())!;
       expect(Math.abs(box.height - Math.round(box.width * (280 / 640)))).toBeLessThanOrEqual(2);
@@ -591,7 +591,7 @@ export function chatDrawingUiCases({ engine, layout }: { engine: "chromium" | "w
       const big = sheet.getByTestId("drawing-frame");
       await expect(big).toHaveAttribute("sandbox", "");
       expect(await big.getAttribute("srcdoc")).toBe(await frame.getAttribute("srcdoc"));
-      await expect(sheet.frameLocator("iframe").frameLocator("iframe").locator("text.t")).toHaveText("Pre-orders this week");
+      await expect(sheet.frameLocator("iframe").frameLocator("iframe").locator("text.t")).toHaveText("Invoices this week");
       expect((await big.boundingBox())!.height).toBeGreaterThan(box.height);
       await page.keyboard.press("Escape");
       await expect(sheet).toHaveCount(0);
@@ -704,7 +704,7 @@ export function chatDrawingUiCases({ engine, layout }: { engine: "chromium" | "w
       );
       expect(moving).toBe(0);
       const inner = card.frameLocator("iframe").frameLocator("iframe");
-      await expect(inner.locator("text.t")).toHaveText("Pre-orders this week");
+      await expect(inner.locator("text.t")).toHaveText("Invoices this week");
       expect(await inner.locator("animate").count()).toBe(0);
       expect(await inner.locator("rect.bar").first().evaluate((el) => getComputedStyle(el).animationName)).toBe("none");
     });
@@ -728,7 +728,7 @@ export function chatDrawingUiCases({ engine, layout }: { engine: "chromium" | "w
             await lastAnswer(page).getByTestId("drawing-show").click();
             // the chart's own card (the answers that follow take the newest place)
             const card = page.getByTestId("drawing-card").first();
-            await expect(card.frameLocator("iframe").frameLocator("iframe").locator("text.t")).toHaveText("Pre-orders this week");
+            await expect(card.frameLocator("iframe").frameLocator("iframe").locator("text.t")).toHaveText("Invoices this week");
             expect(await page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth)).toBe(true);
             await card.scrollIntoViewIfNeeded();
             // a frame that was out of view is painted a moment after it comes in

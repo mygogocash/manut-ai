@@ -33,6 +33,7 @@ export const onb = {
   "onb.does.service": "Offer a service",
   "onb.does.food": "Food and drink",
   "onb.does.content": "Make content",
+  "onb.does.coding": "Write code",
   "onb.does.other": "Something else",
   "onb.ch.line": "LINE",
   "onb.ch.facebook": "Facebook",
@@ -50,7 +51,8 @@ export const onb = {
   "onb.starter.service": "Draft a reply to someone asking about my prices",
   "onb.starter.food": "Plan this week's menu post",
   "onb.starter.content": "Give me three post ideas for this week",
-  "onb.starter.other": "Help me plan my week",
+  "onb.starter.coding": "Help me with a coding task in my project",
+  "onb.starter.other":"Help me plan my week",
   // What each member of the practice team drafts (runtime/mission.ts)
   "onb.team.sales": "Drafts replies to customers' messages",
   "onb.team.content": "Drafts posts and captions",

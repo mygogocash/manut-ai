@@ -23,7 +23,7 @@ const where = { cwd: "/w/shop", root: "/w/shop", branch: "kit/promptpay-qr" };
 
 describe("the turns a chat can rewind", () => {
   it("are the messages whose files were kept, newest first, named by their words", () => {
-    const items = [user("local-s1", "Fix stock sync with Shopee"), bot("m1", "Done"), user("local-s2", "PromptPay QR at checkout"), user("local-s3", "Thai date format"), user("local-s4", "no snapshot")];
+    const items = [user("local-s1", "Fix invoice sync with Xero"), bot("m1", "Done"), user("local-s2", "PromptPay QR at checkout"), user("local-s3", "Thai date format"), user("local-s4", "no snapshot")];
     const marks: TurnMark[] = [
       { id: "local-s1", n: 1 },
       { id: "local-s2", n: 2 },
@@ -33,7 +33,7 @@ describe("the turns a chat can rewind", () => {
     expect(rewindable(items, marks)).toEqual([
       { id: "local-s3", title: "Thai date format" },
       { id: "local-s2", title: "PromptPay QR at checkout" },
-      { id: "local-s1", title: "Fix stock sync with Shopee" },
+      { id: "local-s1", title: "Fix invoice sync with Xero" },
     ]);
     expect(rewindable(items, [])).toEqual([]);
   });

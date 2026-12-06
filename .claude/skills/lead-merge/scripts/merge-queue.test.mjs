@@ -37,6 +37,7 @@ case "$1 $2" in
   "run view") f="${dir}/run-$3.json"; [ -f "$f" ] || exit 1 ;;
   "workflow run") [ -f "${dir}/dispatch.fail" ] && exit 1; exit 0 ;;
   "run rerun") exit 0 ;;
+  "api -X") exit 0 ;;
   *) echo "unexpected gh $*" >&2; exit 3 ;;
 esac
 if [ -n "$q" ]; then jq -r "$q" < "$f"; else cat "$f"; fi
@@ -93,6 +94,27 @@ describe("the merge queue's CI step (item 299b)", () => {
     w.runs([run(8, "workflow_dispatch", "in_progress", null)]);
     assert.deepEqual([w.step(1).ready, w.step(1).inflight], ["", "#41"]);
     assert.equal(dispatches(w), 0);
+  });
+
+  it("force-cancels a going run whose job has waited for a runner over STUCK_MIN minutes, and leaves a fresh one alone", () => {
+    const w = world("stuck");
+    w.runs([run(21, "workflow_dispatch", "in_progress", null)]);
+    const long = new Date(Date.now() - 45 * 60 * 1000).toISOString().replace(/\.\d+Z$/, "Z");
+    const fresh = new Date(Date.now() - 5 * 60 * 1000).toISOString().replace(/\.\d+Z$/, "Z");
+    writeFileSync(join(w.dir, "run-21.json"), JSON.stringify({ jobs: [
+      { status: "completed", conclusion: "success", startedAt: long },
+      { status: "queued", conclusion: null, startedAt: fresh },
+    ] }));
+    assert.equal(w.step(1).inflight, "#41");
+    assert.ok(!w.calls().some((c) => c.includes("force-cancel")));
+    writeFileSync(join(w.dir, "run-21.json"), JSON.stringify({ jobs: [
+      { status: "completed", conclusion: "success", startedAt: long },
+      { status: "queued", conclusion: null, startedAt: long },
+    ] }));
+    const stuck = w.step(1);
+    assert.equal(stuck.inflight, "#41");
+    assert.match(stuck.log, /#41: run 21 had a job waiting for a runner over 30 minutes; force-cancelled it/);
+    assert.ok(w.calls().includes("api -X POST repos/mygogocash/manut-ai/actions/runs/21/force-cancel"));
   });
 
   it("answers a cancelled run with a fresh one on the head, once for that run, keeping its one re-run", () => {

@@ -165,3 +165,25 @@ export const SendIcon = () => (
     <path d="M12 19V5M6 11l6-6 6 6" />
   </Icon>
 );
+
+/** The microphone, on the composer's and Home's pill (item 346b). */
+export const MicIcon = () => (
+  <Icon>
+    <rect x="9" y="3" width="6" height="11" rx="3" />
+    <path d="M5 11a7 7 0 0 0 14 0M12 18v3" />
+  </Icon>
+);
+
+/** Voice, Home's top right: a few bars, as a voice's level. */
+export const VoiceIcon = () => (
+  <Icon>
+    <path d="M5 10v4M9 7v10M13 4v16M17 8v8M21 11v2" />
+  </Icon>
+);
+
+/** Call, the Manut chat's top right. */
+export const CallIcon = () => (
+  <Icon>
+    <path d="M5 4h4l2 5-2.5 1.5a11 11 0 0 0 5 5L15 13l5 2v4a1 1 0 0 1-1 1A15 15 0 0 1 4 5a1 1 0 0 1 1-1Z" />
+  </Icon>
+);
