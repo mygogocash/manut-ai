@@ -11,6 +11,7 @@ import { Banner, Button, Field } from "@manut/ui-kit";
 import { createContext, useContext, useEffect, useMemo, useRef, useState, type FormEvent, type ReactNode } from "react";
 import { useMobileHost } from "../host";
 import { cloudEn, type CloudWords } from "../strings/cloud";
+import { offlineErasing, type OfflineStore } from "../offline/model";
 import { cloudClient, type CloudClient, type CloudRefusal, type CloudWorkspace } from "./client";
 
 /** A sign-in code is exactly six digits. */
@@ -76,15 +77,26 @@ function codeWords(w: CloudWords, r: CloudRefusal): CodeError {
   return { text: w.failed, ended: false };
 }
 
+/** Erases the offline copy for a session that is over: whatever shows it hides first and any read still on its way will
+ *  not write, then the store deletes the copy and its key. */
+function forgetOffline(store: OfflineStore): Promise<unknown> {
+  offlineErasing(store);
+  return store.clear();
+}
+
 /** The card's state and what each press does, apart from the drawing, so a test can read it whole. */
 export function useCloudAccount(client: CloudClient, w: CloudWords, clock: () => number = Date.now, forgetCopy?: () => Promise<unknown>) {
   /** Deletes the phone's offline copy and wipes its key (item 345) once the device holds no session: after a sign-out, and
    *  when the API says the session has ended. The copy was read under that session and is nobody's to read after it. */
   async function signedOut(): Promise<void> {
     try {
-      await forgetCopy?.();
+      const result = await forgetCopy?.();
+      // A refused wipe (the native file removal failed) leaves the copy and its key where they were: it is asked again at the
+      // next check, and at the next sign-out, and not taken for done.
+      wipePending.current = typeof result === "object" && result !== null && "ok" in result && result.ok === false;
     } catch {
       // The store answers every call; a throw is a store that is not there, which keeps nothing.
+      wipePending.current = false;
     }
   }
   const [phase, setPhase] = useState<CloudPhase>({ name: "checking" });
@@ -101,6 +113,8 @@ export function useCloudAccount(client: CloudClient, w: CloudWords, clock: () =>
   const inFlight = useRef(false);
   // A check that answers after the card has gone, or after a newer one began, changes nothing.
   const seq = useRef(0);
+  // Whether the last wipe of the offline copy was refused and so still has to be done.
+  const wipePending = useRef(false);
   const live = useRef(true);
   // Whether the code now asked for has already been typed in full once. After that, a correction is sent only by Sign in.
   const hadFull = useRef(false);
@@ -128,15 +142,17 @@ export function useCloudAccount(client: CloudClient, w: CloudWords, clock: () =>
   async function check(): Promise<void> {
     const mine = ++seq.current;
     setPhase({ name: "checking" });
+    if (wipePending.current) await signedOut();
     const result = await client.workspaces();
-    if (!live.current || mine !== seq.current) return;
+    // A newer check owns the answer; an old one must not wipe a copy the newer one may find signed in.
+    if (mine !== seq.current) return;
+    // Signed out on the API's word (a session it ended, or none on this device): no copy outlives it, and that holds
+    // whether or not the card is still on the screen to say so.
+    if (result.ok && !result.value.signedIn) void signedOut();
+    if (!live.current) return;
     if (!result.ok) setPhase({ name: "unreachable", offline: offline(result.refusal) });
     else if (result.value.signedIn) setPhase({ name: "in", workspaces: result.value.workspaces });
-    else {
-      // Signed out on the API's word (a session it ended, or none on this device): no copy outlives it.
-      void signedOut();
-      setPhase(result.value.emailSignIn ? { name: "out" } : { name: "off" });
-    }
+    else setPhase(result.value.emailSignIn ? { name: "out" } : { name: "off" });
   }
 
   // Reads who is signed in once, when the card first shows.
@@ -292,16 +308,27 @@ export function useCloudAccount(client: CloudClient, w: CloudWords, clock: () =>
       setSignOutError(null);
       const result = await client.signOut();
       // The copy goes with the session, whether or not the card is still on the screen to say so.
-      if (result.ok) await signedOut();
+      // The server ending the session is what ends the copy, even when this device could not forget its own cookie.
+      const over = result.ok || (result.refusal.kind === "failed" && result.refusal.sessionEnded);
+      // The session is over from here on, so a check that began before it and answers signed in (from an older cookie the
+      // jar has since dropped) is not allowed to put the card back. A check begun after a later sign-in is a newer one.
+      if (over) seq.current += 1;
+      if (over) await signedOut();
+      // A connection that dropped after the server's answer can have emptied the jar already, so the card is made to match
+      // the jar and not left offering Sign out for a session that is gone. The copy goes with an empty jar even when the
+      // card has been closed meanwhile.
+      if (!result.ok && offline(result.refusal) && (await client.jarEmpty())) {
+        seq.current += 1;
+        await signedOut();
+        if (live.current) setPhase({ name: "out" });
+        return;
+      }
       if (!live.current) return;
+      // The check this sign-out just invalidated can never answer now, so a card still on "Checking your account" would
+      // stay there for good. The server has ended the session, so the card leaves it for the signed-out one; the cleanup
+      // error below is still said where the card shows it, and the next check finishes the cleanup.
+      if (over) setPhase((was) => (was.name === "checking" ? { name: "out" } : was));
       if (!result.ok) {
-        // A connection that dropped after the server's answer can have emptied the jar already, so the card is made to match
-        // the jar and not left offering Sign out for a session that is gone.
-        if (offline(result.refusal) && (await client.jarEmpty())) {
-          await signedOut();
-          if (live.current) setPhase({ name: "out" });
-          return;
-        }
         setSignOutError(offline(result.refusal) ? w.signOutOffline : w.signOutFailed);
         return;
       }
@@ -335,7 +362,7 @@ export function CloudSessionProvider({ words = cloudEn, clock, children }: { wor
   const { cloud, offline: copy } = useMobileHost();
   const client = useMemo(() => (cloud ? cloudClient(cloud) : null), [cloud]);
   if (!client) return <>{children}</>;
-  const forgetCopy = copy ? () => copy.clear() : undefined;
+  const forgetCopy = copy ? () => forgetOffline(copy) : undefined;
   return (
     <SessionHolder key={keyOf(client)} client={client} w={words} {...(clock ? { clock } : {})} {...(forgetCopy ? { forgetCopy } : {})}>
       {children}
@@ -360,7 +387,7 @@ export function CloudAccount({ words = cloudEn, clock }: { words?: CloudWords; c
   if (session) return <AccountView a={session.account} w={words} />;
   // Keyed by the client, so a host that changes its transport gets a card that checks again from the start.
   if (!client) return null;
-  const forgetCopy = copy ? () => copy.clear() : undefined;
+  const forgetCopy = copy ? () => forgetOffline(copy) : undefined;
   return <AccountCard key={keyOf(client)} client={client} w={words} {...(clock ? { clock } : {})} {...(forgetCopy ? { forgetCopy } : {})} />;
 }
 

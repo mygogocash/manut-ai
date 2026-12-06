@@ -120,8 +120,10 @@ public final class OfflineCopy {
     return OfflineStatus(on: toggle.on, bytes: size())
   }
 
-  /// Turns the switch on, making the key first (Face ID asks then), so a person who closes the sheet leaves it off.
+  /// Turns the switch on: Face ID is confirmed first, then the key is made, so a person who closes the sheet leaves it
+  /// off and no key. The confirmation runs before the lock is taken, because it waits on the person.
   public func turnOn() throws -> OfflineStatus {
+    try keys.confirm()
     lock.lock()
     defer { lock.unlock() }
     _ = try keys.key(make: true)
@@ -156,7 +158,7 @@ public final class OfflineCopy {
     guard toggle.on else { throw OfflineError.off }
     guard scope.valid, entries.allSatisfy(\.valid) else { throw OfflineError.invalid }
     guard let key = try keys.key(make: true) else { throw OfflineError.failed }
-    let kept = load(scope: scope, key: key)?.entries ?? []
+    let kept = try load(scope: scope, key: key)?.entries ?? []
     var merged: [String: OfflineEntry] = [:]
     for entry in kept + entries { merged["\(entry.kind)\u{0}\(entry.id)"] = entry }
     let newestFirst = merged.values.sorted { $0.at != $1.at ? $0.at > $1.at : ($0.kind, $0.id) < ($1.kind, $1.id) }
@@ -182,7 +184,7 @@ public final class OfflineCopy {
       return nil
     }
     let scope = asked ?? kept
-    guard let key = try keys.key(make: false), let snapshot = load(scope: scope, key: key) else {
+    guard let key = try keys.key(make: false), let snapshot = try load(scope: scope, key: key) else {
       if scope == kept { try? FileManager.default.removeItem(at: file) }
       return nil
     }
@@ -202,6 +204,10 @@ public final class OfflineCopy {
   }
 
   private func forget() throws {
+    // Whose copy it is goes first, before anything that can fail: `read` treats a file kept for no one as unreadable and
+    // never opens it, and the scope is persisted, so a removal or a key wipe that fails (or an app restart after it) can
+    // never leave the signed-out person's copy readable. The deletion is then retried by the next read or Clear.
+    toggle.scope = nil
     do {
       try FileManager.default.removeItem(at: file)
     } catch CocoaError.fileNoSuchFile {
@@ -209,12 +215,21 @@ public final class OfflineCopy {
     } catch {
       throw OfflineError.failed
     }
-    toggle.scope = nil
     try keys.wipe()
   }
 
-  private func load(scope: OfflineScope, key: SymmetricKey) -> OfflineSnapshot? {
-    guard let sealed = try? Data(contentsOf: file), sealed.count <= cap else { return nil }
+  /// Nil is for a copy that is absent or that is confirmed not to open. A failed read of a file that is there (a
+  /// temporary I/O error) throws instead, so a copy that may be sound is never deleted or replaced on a guess.
+  private func load(scope: OfflineScope, key: SymmetricKey) throws -> OfflineSnapshot? {
+    let sealed: Data
+    do {
+      sealed = try Data(contentsOf: file)
+    } catch CocoaError.fileReadNoSuchFile, CocoaError.fileNoSuchFile {
+      return nil
+    } catch {
+      throw OfflineError.failed
+    }
+    guard sealed.count <= cap else { return nil }
     guard let plain = Seal.open(sealed, scope: scope, key: key),
       let snapshot = try? JSONDecoder().decode(OfflineSnapshot.self, from: plain),
       snapshot.v == Self.version
@@ -231,10 +246,13 @@ public final class OfflineCopy {
     var used = 0
     var keep: [OfflineEntry] = []
     for entry in newestFirst {
-      let cost = try Self.encoder.encode(entry).count + (keep.isEmpty ? 0 : 1)
-      // An entry that could never fit, even alone, is left out. Otherwise the first that does not fit ends the copy: every
-      // entry older than it is dropped too, so what is kept is always the newest of what was read.
-      if cost > room { continue }
+      let alone = try Self.encoder.encode(entry).count
+      let cost = alone + (keep.isEmpty ? 0 : 1)
+      // An entry that could never fit, even alone, is left out; the comma is not counted in this test, or an entry that
+      // fits alone but not beside the others would be skipped and an older one kept in its place. Otherwise the first that
+      // does not fit ends the copy: every entry older than it is dropped too, so what is kept is always the newest of what
+      // was read.
+      if alone > room { continue }
       if used + cost > room { break }
       used += cost
       keep.append(entry)
@@ -244,6 +262,9 @@ public final class OfflineCopy {
       keep.removeLast()
       snapshot = OfflineSnapshot(v: Self.version, savedAt: savedAt, entries: keep)
     }
+    // Even with nothing kept the sealed file must fit, or it would be written and then rejected and deleted by the next
+    // read; refusing here leaves the copy already on the disk as it was.
+    guard try Self.encoder.encode(snapshot).count + Seal.overhead <= cap else { throw OfflineError.failed }
     return snapshot
   }
 

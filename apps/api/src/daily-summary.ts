@@ -83,7 +83,7 @@ export async function summaryRoute(request: Request, url: URL, env: SummaryEnv):
     const parsed = await readJsonBody<unknown>(request, MAX_BODY_BYTES);
     if (!parsed.ok) return json({ error: parsed.error }, parsed.status);
     const body = parsed.value;
-    if (!isRecord(body) || typeof body.on !== "boolean" || !Object.keys(body).every((name) => BODY_KEYS.includes(name)) ||
+    if (!isRecord(body) || (body.on !== undefined && typeof body.on !== "boolean") || Object.keys(body).length === 0 || !Object.keys(body).every((name) => BODY_KEYS.includes(name)) ||
         (body.hour !== undefined && !isHour(body.hour)) || (body.minute !== undefined && !isMinute(body.minute)) ||
         (body.language !== undefined && !isLanguage(body.language)) ||
         (body.timeZone !== undefined && !isTimeZone(body.timeZone))) {
@@ -99,7 +99,9 @@ export async function summaryRoute(request: Request, url: URL, env: SummaryEnv):
     if (!current) return json({ error: "summary_unavailable" }, 503);
     if (change === null) return json(viewOf(current, env));
     const next = {
-      on: change.on as boolean,
+      // A body without `on` is an edit of the hour or language alone: the switch stays as the store holds it now, so a device
+      // that read it earlier can never turn the summary on again by moving the hour.
+      on: (change.on as boolean | undefined) ?? current.on,
       hour: (change.hour as number | undefined) ?? current.hour,
       minute: (change.minute as number | undefined) ?? current.minute,
       timeZone: (change.timeZone as string | undefined) ?? current.timeZone,
@@ -110,13 +112,35 @@ export async function summaryRoute(request: Request, url: URL, env: SummaryEnv):
     // stops even if the clock cannot be told now.
     if (next.on && !(await setClock(env, shop.tenant, next))) return json({ error: "summary_unavailable" }, 503);
     const written = await tenantCall(env, shop.tenant, "/summary", { method: "POST",
-      headers: { "content-type": "application/json", "x-summary": "1" }, body: JSON.stringify({ tenant: shop.tenant, ...next }) });
-    if (!written.ok) {
-      await written.body?.cancel();
+      headers: { "content-type": "application/json", "x-summary": "1" }, body: JSON.stringify({ tenant: shop.tenant, ...change }) }).catch(() => null);
+    if (!written?.ok) {
+      await written?.body?.cancel();
+      if (next.on) {
+        // A refused write leaves the switch as it was, but a request that never answered may have committed, so the clock goes to
+        // the hour the store holds now: the hour a run happens at is the hour the owner's app reads. When that cannot be read,
+        // the clock keeps the new hour, which is what a committed write would have wanted. A switch that was off has no clock to
+        // go back to, and the one just made finds it off and removes itself.
+        const persisted = await readSwitchOf(env, shop.tenant);
+        if (persisted?.on) await setClock(env, shop.tenant, persisted);
+      }
       return json({ error: "summary_unavailable" }, 503);
     }
     const kept = (await written.json()) as SummarySwitch;
-    if (!next.on) await removeClock(env, shop.tenant);
+    // A device turning the summary off at the same moment can remove the clock made above after this switch write is still to
+    // come, and its own read then finds the switch off and leaves it. The clock is made once more now the switch is on, so the
+    // last of the two requests to finish leaves them agreeing. The switch is committed by now and the first clock is armed at
+    // the same hour, so a failure here is not a failed save: the answer says what was kept.
+    // The clock follows the record the store committed, not `next`: an edit that left the switch out may have met a turn-off that
+    // finished after this request read the record, and the store kept that.
+    if (kept.on) await setClock(env, shop.tenant, kept);
+    if (!kept.on) {
+      await removeClock(env, shop.tenant);
+      // Another device can turn the summary on between this switch write and the removal above, and the removal would then take
+      // the clock that enable just made: the switch is on and nothing ever runs. The switch is read again once the clock is gone,
+      // and a clock is made again for a switch that is on, so the last of the two requests to finish leaves them agreeing.
+      const now = await readSwitchOf(env, shop.tenant);
+      if (now?.on) await setClock(env, shop.tenant, now);
+    }
     return json(viewOf(kept, env));
   } catch {
     return json({ error: "summary_unavailable" }, 503);

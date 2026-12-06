@@ -1841,12 +1841,14 @@ const OPS = {
     const page = updatePosts.slice(from, from + 50);
     return { shop: "pilot:mock", posts: page, next: from + 50 < updatePosts.length ? page[page.length - 1].id : null };
   },
-  "updates.summary": () => ({ shop: "pilot:mock", summary: summarySwitch }),
+  // The shop named is the one the person is in, as the runtime answers for its current shop; the page refuses an answer for another.
+  "updates.summary": () => ({ shop: shops.current ?? "", summary: summarySwitch }),
   "updates.setSummary": (p) => {
     if (summarySwitch === null) throw new OpError("owner_only", "Only the owner can change this.");
-    summarySwitch = { ...summarySwitch, on: p.on === true, ...(Number.isInteger(p.hour) ? { hour: p.hour } : {}),
+    // `on` is optional in the contract: a change of hour alone leaves the switch as it was.
+    summarySwitch = { ...summarySwitch, ...(typeof p.on === "boolean" ? { on: p.on } : {}), ...(Number.isInteger(p.hour) ? { hour: p.hour } : {}),
       ...(Number.isInteger(p.minute) ? { minute: p.minute } : {}) };
-    return { shop: "pilot:mock", summary: summarySwitch };
+    return { shop: shops.current ?? "", summary: summarySwitch };
   },
   "automations.add": (p) => {
     const b = needWritable(p);

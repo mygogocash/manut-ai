@@ -1,6 +1,7 @@
 import { decodeRecord, encodeRecord, encodeStanding, InMemoryApprovalStore, requestStanding, type ApprovalKind, type ApprovalOption, type DecideResult, type Role } from "@manut/approval-core";
 import { practiceCompanion, type PracticeCompanion } from "./practiceCompanion";
-import type { WebAnswer, WebApprovalsState, WebDecision, WebPassOn, WebShop } from "./types";
+import { practiceControls } from "./practiceControls";
+import type { WebAnswer, WebApprovalsState, WebDecision, WebPassOn, WebShop, WebShopCall } from "./types";
 
 /// The owner's web app in practice mode (src/app; docs/web-app.md): the shops a practice sign-in is in, and each shop's
 /// requests as approval-core records in approval-core's own in-memory store, so a decision here is settled or refused by
@@ -120,6 +121,8 @@ const REFUSAL_STATUS: Readonly<Record<string, number>> = {
 export type PracticeOwner = {
   approvals(shop: string, state: WebApprovalsState): Promise<WebAnswer>;
   decide(input: WebDecision): Promise<WebAnswer>;
+  /// The Scheduled, Customize and Budget routes (practiceControls.ts).
+  shop(call: WebShopCall): Promise<WebAnswer>;
   /// A helper passing a request on to the owner, as `POST /v1/approvals/{requestId}/pass-on` answers it.
   passOn(input: WebPassOn): Promise<WebAnswer>;
   /// The owned shop's lifelong conversation with Manut (item 342; practiceCompanion.ts).
@@ -137,6 +140,7 @@ export async function practiceOwner(now: () => number): Promise<PracticeOwner> {
   /// Where each approved request's send stands, as the action's state after a decision.
   const actions = new Map<string, string>();
   const signedInAt = now();
+  const controls = practiceControls(PRACTICE_SHOPS, clock);
   /// The notes a helper passed on, by `<shop>/<request>`, shown with the request as the API's listing shows `passedOn`.
   const passed = new Map<string, { by: string; name: string; note: string; at: string }>();
 
@@ -183,6 +187,8 @@ export async function practiceOwner(now: () => number): Promise<PracticeOwner> {
       });
       return { status: 200, body: { state, approvals: sorted } };
     },
+
+    shop: (call) => controls(call),
 
     async decide(input) {
       const store = stores.get(input.shop);

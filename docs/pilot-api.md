@@ -2349,7 +2349,7 @@ AI budget only while the owner has it on (the owner, 5 Dec 2026).
 - **The switch** is `{ on, hour, minute, timeZone, language, updatedAt }`, kept in the shop's TenantObject: off, 08:00,
   `Asia/Bangkok` and English until the owner sets it (`updatedAt` null). `GET` answers it with `maxDailySatang`, the most one
   day's summary can cost (the call's 1,500 input and 200 output tokens at chat's model's price, rounded up; null when the
-  gateway's settings cannot be read). `POST { on, hour?, minute?, language?, timeZone? }` sets it: `hour` 0 to 23, `minute`
+  gateway's settings cannot be read). `POST { on?, hour?, minute?, language?, timeZone? }` (at least one key; a body without `on` leaves the switch as it is) sets it: `hour` 0 to 23, `minute`
   0, 15, 30 or 45, `language` one of `en`, `ja`, `ko`, `zh`, `th`, `timeZone` an IANA zone; what is left out stays as it was.
   `GET /v1/tenant/export` carries it as `dailySummary`, and every wipe of the tenant removes it and its clock.
 - **Who.** The owner's own shop session alone: a helper is refused 403 `owner_only` whatever the owner lets them see, and a
@@ -3746,6 +3746,7 @@ settle-once rules run identically to the desktop.
 | `POST /v1/web/chat/threads/removal` | `{ shop, id, title }` | `POST /v1/chat/threads/removal` (owner only; approval-core step 1) |
 | `POST /v1/web/chat/threads/removal/decision` | `{ shop, approval, seenRevision, approve }` | `POST /v1/chat/threads/removal/decision` (owner only; approval-core step 2) |
 | `POST /v1/web/chat/threads/remove` | `{ shop, id, approval }` | `POST /v1/chat/threads/remove` (owner only; approval-core step 3) |
+| `POST /v1/web/chat/threads/pin` | `{ shop, id, pinned }` | `POST /v1/chat/threads/pin` (owner only; item 343) |
 | `GET /v1/web/routines` | `?shop=` | `GET /v1/routines` (owner only) |
 | `POST /v1/web/routines` | `{ shop, name, action, trigger, timeZone?, asksFirst?, member? }` | `POST /v1/routines` (owner only) |
 | `GET /v1/web/schedules` | `?shop=` | `GET /v1/schedules` (owner only) |
@@ -4215,6 +4216,7 @@ is abuse control, not accounting. The binding is in every environment (`apps/api
 | `POST /v1/chat/threads/removal` | exactly `{ id, title }`, the conversation id and the title the owner saw | `{ request: ApprovalRequest }`: a pending approval-core `command`, revision 1, lasting ten minutes; nothing deleted |
 | `POST /v1/chat/threads/removal/decision` | exactly `{ approval, seenRevision, approve }`, `approve` a boolean | `{ decision: SettledDecision }`: the requesting owner's yes or no, through approval-core's settle-once rules; nothing deleted |
 | `POST /v1/chat/threads/remove` | exactly `{ id, approval }` | `{ id }`: consumes the matching settled yes and deletes the thread and every message in the same transaction |
+| `POST /v1/chat/threads/pin` | exactly `{ id, pinned }`, `pinned` a boolean | `{ thread: Thread }`: the task thread with its pin set (`pinned: true`) or cleared (no `pinned`); 404 `thread_not_found`, 409 `not_pinnable` for a companion segment. Open with the switch off |
 
 **Removal approvals (item 172).** The request's `detail` is `{ action: "chat.thread.remove", tenant, shopName, threadId, title }`,
 with masked shop name and displayed title. The shop and requesting owner identity come only from the verified session. The title is
@@ -4371,6 +4373,17 @@ turns read for the model is given the rest from the segment it continues. Compan
 so a busy companion never blocks a new task chat; they have their own cap of 10 (10,000 messages), and past it the next message is
 refused 409 `companion_full` with `maxSegments: 10`, before the model is asked, until the owner removes a segment through the
 removal approval above. The export carries every segment with its `companion`, `segment` and `continues`.
+
+**Pins and Seen** (item 343; `docs/decisions/343-attach-pins-seen.md`). A task thread carries `pinned: true` while the owner has it
+pinned (`POST /v1/chat/threads/pin`), so a pin follows the owner to every device they sign in on; it is left out when there is
+none. A pin is not a write to the conversation: it keeps the thread's place in the list, sends and deletes nothing, and so asks
+nothing. Setting a pin that is set changes nothing. Each change writes `chat.thread_pinned` or `chat.thread_unpinned` naming the
+thread by its id, and pings the shop's live feed. A companion segment is never pinned (409 `not_pinnable`): the companion is the
+Manut tab. An owner's message kept since item 343 carries `seenAt`, the moment the shop's object let it through to the model
+(after the switch, the shop, its consent, the thread's room and the hour's limit), which is what the app's "Seen" says. Only a
+message the model was then given is kept, so a message refused at any of those steps, or whose model call failed, has none; a
+message kept before item 343 has none either, because no one recorded when it was let through. Buddy's answer never has one.
+`seenAt` lies between the message's `at` and the answer's.
 
 **Export and deletion.** The tenant export carries `chat: { threads }`, each thread with every message, oldest first
 (`Thread` with `messages: Message[]`), the owner's words and the `sentOnFrom` and `noted` the views carry, and nothing of any note. Every tenant wipe removes every thread, message, removal approval and the hour's count:

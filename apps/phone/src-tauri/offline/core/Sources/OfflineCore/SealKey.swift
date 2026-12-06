@@ -20,6 +20,10 @@ public enum OfflineError: String, Error, Equatable {
 /// Where the seal's key lives: a protocol, so the copy's tests hand it a key of their own and the app hands it the
 /// Keychain's item (`KeychainSealKey`).
 public protocol SealKeyStore {
+  /// Asks the person to confirm with Face ID or the passcode, and returns only once they have. Throws `cancelled` or
+  /// `locked`, as a refused read does. The Keychain's own prompt comes on a later read, never on adding the item, so the
+  /// enable step asks here and then makes the key.
+  func confirm() throws
   /// The key. When none is kept, a new one is made and kept first if `make` is set; else nil.
   func key(make: Bool) throws -> SymmetricKey?
   /// Deletes the key, so nothing sealed with it opens again. Deleting one that is not there is not an error.
@@ -103,6 +107,28 @@ public final class KeychainSealKey: SealKeyStore {
       kSecUseDataProtectionKeychain as String: true,
       kSecAttrSynchronizable as String: false,
     ]
+  }
+
+  public func confirm() throws {
+    // Called before any lock is taken: the sheet can stay up as long as the person likes, and a Clear in the meantime
+    // must not wait behind it. The call comes in on a worker queue, never the main thread, so waiting here is safe.
+    let done = DispatchSemaphore(value: 0)
+    var failure: Error?
+    context.evaluatePolicy(.deviceOwnerAuthentication, localizedReason: context.localizedReason.isEmpty ? "Manut AI" : context.localizedReason) { ok, error in
+      if !ok { failure = error ?? OfflineError.failed }
+      done.signal()
+    }
+    done.wait()
+    if let failure { throw Self.confirmError(failure) }
+  }
+
+  static func confirmError(_ error: Error) -> OfflineError {
+    if let known = error as? OfflineError { return known }
+    switch (error as? LAError)?.code {
+    case .userCancel, .appCancel, .systemCancel: return .cancelled
+    case .passcodeNotSet, .biometryLockout, .authenticationFailed, .userFallback: return .locked
+    default: return .failed
+    }
   }
 
   public func key(make: Bool) throws -> SymmetricKey? {

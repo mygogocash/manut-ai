@@ -1,7 +1,7 @@
 // The shared mobile views (item 335b, Gate G3): the ask cards, the Mac pages' words and forms, and the MobileHost, for the
 // iPhone app (apps/phone) and the owner's web app at `/app/` (apps/web/app/index.html). The phone's chat frame is the
 // "./frame" entry (src/frame/index.ts). README.md says what lives here and the rules test/boundaries.test.ts holds.
-export { MobileHostProvider, useMobileHost, type MobileHost, type ShellStart, type YourMacProps } from "./host";
+export { MobileHostProvider, useMobileHost, type HostHaptics, type MobileHost, type ShellStart, type WorkspaceChat, type WorkspaceChats, type YourMacProps } from "./host";
 export type { PinnedTab } from "./shell/model";
 export { FRAME_WORD_KEYS, fill, shellWordsOf, type FrameWordKey, type FrameWords, type MobileStrings, type MobileWords } from "./strings/frame";
 export { fileWords, machineManagementWords, macEn, previewWords, simWords, type MacStrings } from "./strings/mac";
@@ -9,6 +9,9 @@ export { answerOf, ApprovalCard, CommandBox, NoteBanner, QuestionCard, SettledAs
 export { MachineActions, NewThread, OperationNote, Picture, SendMessage } from "./mac/MachineWork";
 export { Notify } from "./mac/Notify";
 export { useMachines } from "./mac/useMachines";
+export type { HostSettings, SettingsPrefs, TextSize, Theme } from "./settings/model";
+export { SEARCH_WORD_KEYS, SETTINGS_WORD_KEYS, settingsWordsOf, type SettingsWords } from "./settings/words";
+export type { ControlsWords } from "./controls/words";
 export {
   cloudClient, webTransport, workspacesOf,
   type CloudAnswer, type CloudClient, type CloudMethod, type CloudRefusal, type CloudReply, type CloudRequest, type CloudResult,
@@ -28,7 +31,7 @@ export {
   type CloudMessage, type CloudThread, type FeedKind, type FeedPost, type FeedWords, type ReadOf, type ThreadPage,
 } from "./cloud/reads";
 export {
-  COMPANION_THREAD, decideInCloud, mayAnswerHere, offlineReadOf, useWorkspaceReads, workspaceOf,
+  COMPANION_THREAD, askKey, decideInCloud, mayAnswerHere, offlineReadOf, useWorkspaceReads, workspaceOf,
   type KeepWords, type Part, type WorkspaceReads, type WorkspaceReadsInput,
 } from "./cloud/useWorkspaceReads";
 export { CloudChatPage, CloudManutPage, FeedCard, ReadError } from "./cloud/CloudPages";
@@ -38,11 +41,13 @@ export {
 } from "./cloud/brief";
 export { cloudReadsEn, type CloudReadsWords } from "./strings/cloudReads";
 export { cloudEn, type CloudWords } from "./strings/cloud";
-export type { MobilePrefsStore } from "./prefsSchema";
 export {
-  entriesOf, keepRead, OFFLINE_MAX_BYTES, scopeOf, sizeText, viewOf,
+  entriesOf, keepRead, offlineErasing, OFFLINE_MAX_BYTES, scopeOf, sizeText, viewOf,
   type OfflineEntry, type OfflineFeedItem, type OfflineMessage, type OfflineOpened, type OfflineRead, type OfflineRefusal,
   type OfflineResult, type OfflineScope, type OfflineStatus, type OfflineStore, type OfflineThread, type OfflineView,
 } from "./offline/model";
 export { OfflineCopyView, OfflineStorage, useOfflineStorage } from "./offline/OfflineStorage";
 export { offlineEn, type OfflineWords } from "./strings/offline";
+export type { MobilePrefsStore } from "./prefsSchema";
+// The words of the composer's + sheet (item 343), for a host's strings table.
+export type { AttachWords } from "./chat/Attach";

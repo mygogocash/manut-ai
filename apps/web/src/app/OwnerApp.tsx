@@ -15,7 +15,7 @@ import { askId, type Outcome } from "./asks";
 import { apiErrorOf, pilotTransport } from "./cloud";
 import { MacTab } from "./mac/MacTab";
 import { macSetup, takeOpenedLink, type OpenedLink } from "./mac/setup";
-import { decideAsk, isOver, readInFull, readNeeds, type Ask, type NeedsRead } from "./needs";
+import { decideAsk, isOver, readInFull, readNeeds, searchableAsks, type Ask, type NeedsRead } from "./needs";
 import type { ShellView } from "./OwnerShell";
 import { MOBILE_SHELL } from "./shellSwitch";
 import { appStrings, type AppStrings } from "./strings";
@@ -56,8 +56,14 @@ export function tabOf(hash: string): Tab {
 }
 
 /// The mobile shell's view the address names (item 336): a tab's view, or `#more`, which only the shell has.
-export function shellViewOf(hash: string): ShellView {
-  return hash.replace(/^#/, "") === "more" ? "more" : tabOf(hash);
+///
+/// Signed out, Needs you and Workspaces have nothing to show but the sign-in form, and the shell's drawer already leaves
+/// them out. An address still naming one (after Sign out from Workspaces, or an old link) is drawn as Home, which holds
+/// the sign-in, so the page never shows the form under a "Workspaces" title with a Back button and More marked.
+export function shellViewOf(hash: string, signedIn = true): ShellView {
+  const name = hash.replace(/^#/, "");
+  const view = name === "more" || name === "scheduled" || name === "customize" ? name : tabOf(hash);
+  return !signedIn && (view === "needs" || view === "shops" || view === "scheduled" || view === "customize") ? "today" : view;
 }
 
 /// The address's part after `#`, followed as it changes.
@@ -191,6 +197,8 @@ export function OwnerApp({ cloud: transport }: {
       if (seq !== readSeq.current) return;
       if (!next.ok && next.why === "signed_out") {
         flow.reset(s.signedOutBody);
+        // What the last read held belongs to the session that has just ended.
+        setNeeds(null);
         setPhase({ name: "signIn" });
         return;
       }
@@ -338,7 +346,7 @@ export function OwnerApp({ cloud: transport }: {
   if (OwnerShell) {
     // The mobile shell (item 336), behind its switch: the same views, in its places. Its Workspaces view is the Shops view
     // with the words that name a workspace.
-    const view = shellViewOf(hash);
+    const view = shellViewOf(hash, phase.name === "in");
     const shellBody =
       phase.name === "in" && view === "shops" ? (
         <SignedIn
@@ -381,6 +389,9 @@ export function OwnerApp({ cloud: transport }: {
                 : null
             }
             mac={mac}
+            asks={searchableAsks(phase.name === "in", needs)}
+            {...(phase.name === "in" ? { workspaces: { shops: phase.shops, api } } : {})}
+            {...(phase.name === "in" ? { account: shellAccount(phase.shops, online && !offline, signingOut, signOutError, () => void signOut()) } : {})}
             // The Manut tab's conversation, and in it the requests Needs you reads, answered through the same `answer`
             // (item 342): one road for every answer on this page.
             thread={phase.name === "in" ? {
@@ -689,4 +700,16 @@ function Shops({ s, shops, signingOut, signOutError, onSignOut, live }: SignedIn
       )}
     </>
   );
+}
+
+/// What Settings shows of the person in the mobile shell: their name and workspace (the first workspace they own, else the
+/// first they are in), and signing out, which is left out while offline as the Workspaces view disables its button then.
+function shellAccount(shops: WebShop[], live: boolean, busy: boolean, error: string | null, run: () => void) {
+  const shop = shops.find((one) => one.role === "owner") ?? shops[0];
+  return {
+    // `you` is the person's id in the workspace, not a name to show; the owner's name is the one the API sends.
+    ...(shop?.role === "owner" ? { name: shop.ownerName } : {}),
+    ...(shop ? { workspace: shop.name } : {}),
+    ...(live ? { signOut: { run, busy, error } } : {}),
+  };
 }

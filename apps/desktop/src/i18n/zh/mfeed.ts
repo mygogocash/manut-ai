@@ -14,7 +14,7 @@ export const mfeed: Record<keyof typeof en, string> = {
   "mfeed.device.out": "让它退出登录",
   "mfeed.device.seen": "你已确认这是你。",
   "mfeed.err.unavailable": "现在无法读取动态。",
-  "mfeed.err.noShop": "还没有可以读取动态的店铺。",
+  "mfeed.err.noShop": "还没有可以读取动态的工作区。",
   "mfeed.kind.job.done": "{who} 完成了一项工作。",
   "mfeed.kind.job.failed": "{who} 没能完成一项工作。",
   "mfeed.kind.routine.done": "{who} 运行了一个例行任务。",
@@ -33,5 +33,5 @@ export const mfeed: Record<keyof typeof en, string> = {
   "mfeed.summary.costUnknown": "从你的 AI 预算中支出。",
   "mfeed.summary.off": "关闭：不写任何内容，也不花钱。",
   "mfeed.summary.failed": "无法更改每日总结，请重试。",
-  "mfeed.summary.ownerOnly": "只有店主可以更改每日总结。",
+  "mfeed.summary.ownerOnly": "只有工作区的所有者可以更改每日总结。",
 };

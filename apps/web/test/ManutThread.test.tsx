@@ -3,7 +3,7 @@
 // elsewhere says how; a helper passes a request on with a note, which decides nothing; and earlier messages are read as the
 // person scrolls up. Over the practice world (src/api/practiceOwner.ts), which answers as the API's routes do.
 import type { OptionEffect } from "@manut/approval-core";
-import { act, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
+import { act, cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { describe, expect, it, vi } from "vitest";
 import type { PilotApi, WebAnswer } from "../src/api";
 import { PRACTICE_SHOPS, practiceOwner } from "../src/api/practiceOwner";
@@ -26,7 +26,7 @@ async function world(over: Partial<PilotApi> = {}) {
     webPassOn: passOn,
     webCompanion: async (shop) => practice.companion.read(shop),
     webChatThread: async (shop, id, page) => practice.companion.page(shop, id, page),
-    webCompanionSend: async (input) => practice.companion.send(input.shop, input.text),
+    webCompanionSend: async (input) => practice.companion.send(input.shop, input.text, input.file),
     ...over,
   });
   const needs = await readNeeds(api, PRACTICE_SHOPS);
@@ -339,6 +339,123 @@ describe("the timeline's order", () => {
   });
 });
 
+describe("Seen and the + sheet (item 343)", () => {
+  const page = (messages: { id: string; from: "owner" | "buddy"; text: string; seenAt?: string; file?: { name: string; chars: number } }[]) => ({
+    webCompanion: async () => ({ status: 200, body: { current: { id: "cht-x", segment: 1 }, earlier: [] } }),
+    webChatThread: async () => ({ status: 200, body: { thread: { id: "cht-x", segment: 1 }, next: null,
+      messages: messages.map((one, i) => ({ ...one, at: new Date(NOW - (messages.length - i) * 60_000).toISOString() })) } }),
+  });
+
+  it("shows Seen under the person's newest message only when the server says it let it through", async () => {
+    const { api, needs } = await world(page([
+      { id: "m1", from: "owner", text: "first", seenAt: new Date(NOW - 299_000).toISOString() },
+      { id: "m2", from: "buddy", text: "answer" },
+      { id: "m3", from: "owner", text: "second", seenAt: new Date(NOW - 119_000).toISOString() },
+      { id: "m4", from: "buddy", text: "answer" },
+    ]));
+    show(api, needs);
+    const seen = await screen.findAllByTestId("companion-seen");
+    expect(seen).toHaveLength(1);
+    expect(seen[0]!.textContent).toBe(s.companion.seen);
+    expect(seen[0]!.closest("[data-testid=companion-mine]")!.querySelector("[data-message]")!.getAttribute("data-message")).toBe("cht-x/m3");
+    expect(document.querySelector('[data-message="cht-x/m3"]')!.getAttribute("aria-label")).toContain(s.companion.seen);
+  });
+
+  it("never shows Seen on a message the server gave no seenAt, nor on Manut's answer, nor from a seenAt it cannot read", async () => {
+    const { api, needs } = await world(page([
+      { id: "m1", from: "owner", text: "kept before item 343", seenAt: new Date(NOW - 299_000).toISOString() },
+      { id: "m2", from: "buddy", text: "answer", seenAt: new Date(NOW - 200_000).toISOString() },
+      { id: "m3", from: "owner", text: "no seenAt" },
+    ]));
+    show(api, needs);
+    await waitFor(() => expect(order()).toContain("cht-x/m3"));
+    expect(screen.queryByTestId("companion-seen")).toBeNull();
+    const { api: garbled } = await world(page([{ id: "m1", from: "owner", text: "hi", seenAt: "not a time" }]));
+    cleanup();
+    show(garbled, needs);
+    await waitFor(() => expect(order()).toContain("cht-x/m1"));
+    expect(screen.queryByTestId("companion-seen")).toBeNull();
+  });
+
+  it("shows no Seen while a message is on its way or after it did not go: only Sending or Didn't send", async () => {
+    let release: (answer: WebAnswer) => void = () => undefined;
+    const { api, needs } = await world({ ...page([]), webCompanionSend: () => new Promise<WebAnswer>((done) => (release = done)) });
+    show(api, needs);
+    fireEvent.change(await screen.findByRole("textbox", { name: s.companion.messageLabel }), { target: { value: "hello" } });
+    await act(async () => {
+      fireEvent.click(screen.getByRole("button", { name: s.companion.send }));
+    });
+    expect(screen.getByTestId("companion-receipt").textContent).toBe(s.companion.sending);
+    expect(screen.queryByTestId("companion-seen")).toBeNull();
+    await act(async () => release({ status: 503, body: { error: "provider_error", retryable: true } }));
+    expect(screen.getByTestId("companion-receipt").textContent).toContain(s.companion.notSent);
+    expect(screen.queryByTestId("companion-seen")).toBeNull();
+  });
+
+  it("shows Seen once the server answers the send with the message's seenAt", async () => {
+    const { api, needs } = await world();
+    show(api, needs);
+    fireEvent.change(await screen.findByRole("textbox", { name: s.companion.messageLabel }), { target: { value: "ส่งฟรีเลย" } });
+    expect(screen.queryByTestId("companion-seen")).toBeNull();
+    await act(async () => {
+      fireEvent.click(screen.getByRole("button", { name: s.companion.send }));
+    });
+    const seen = await screen.findByTestId("companion-seen");
+    expect(seen.closest("[data-testid=companion-mine]")!.querySelector("[data-message]")!.getAttribute("data-message")).toBe("cht-practice-2/m5");
+  });
+
+  it("attaches pasted text from the + sheet, sends it once with the next message, and shows its name and length", async () => {
+    const sent: unknown[] = [];
+    const { api, needs } = await world();
+    const recording: PilotApi = { ...api, webCompanionSend: async (input) => (sent.push(input), api.webCompanionSend(input)) };
+    show(recording, needs);
+    fireEvent.click(await screen.findByRole("button", { name: s.companion.attach.attach }));
+    expect(screen.getByTestId("chat-attach-sheet").textContent).toContain(s.companion.attach.textOnly);
+    fireEvent.change(screen.getByTestId("chat-attach-text"), { target: { value: "rice,48\neggs,5" } });
+    fireEvent.change(screen.getByTestId("chat-attach-name"), { target: { value: "prices.csv" } });
+    fireEvent.click(screen.getByTestId("chat-attach-add"));
+    expect(screen.getByTestId("chat-attached").textContent).toContain("prices.csv");
+    fireEvent.change(screen.getByRole("textbox", { name: s.companion.messageLabel }), { target: { value: "What changed?" } });
+    await act(async () => {
+      fireEvent.click(screen.getByRole("button", { name: s.companion.send }));
+    });
+    expect(sent).toEqual([{ shop: PRACTICE_SHOPS[0]!.id, text: "What changed?", file: { name: "prices.csv", text: "rice,48\neggs,5" } }]);
+    expect(screen.queryByTestId("chat-attached")).toBeNull();
+    const line = await screen.findByTestId("companion-file");
+    expect(line.textContent).toBe(`prices.csv, ${s.companion.attach.chars(14)}`);
+    // the next message goes without it
+    fireEvent.change(screen.getByRole("textbox", { name: s.companion.messageLabel }), { target: { value: "Thanks" } });
+    await act(async () => {
+      fireEvent.click(screen.getByRole("button", { name: s.companion.send }));
+    });
+    expect(sent[1]).toEqual({ shop: PRACTICE_SHOPS[0]!.id, text: "Thanks" });
+  });
+
+  it("refuses a picture in the sheet and sends nothing for it", async () => {
+    const sent: unknown[] = [];
+    const { api, needs } = await world();
+    show({ ...api, webCompanionSend: async (input) => (sent.push(input), api.webCompanionSend(input)) }, needs);
+    fireEvent.click(await screen.findByRole("button", { name: s.companion.attach.attach }));
+    await act(async () => {
+      fireEvent.change(screen.getByTestId("chat-attach-input"), { target: { files: [new File(["\u0089PNG"], "shop.png", { type: "image/png" })] } });
+    });
+    expect(screen.getByTestId("chat-attach-refused").textContent).toBe(s.companion.attach.why.binary);
+    expect(screen.queryByTestId("chat-attached")).toBeNull();
+    expect(sent).toEqual([]);
+  });
+
+  it("says why when the server refuses the file, with no Try again", async () => {
+    const { api, needs } = await world({ webCompanionSend: async () => ({ status: 400, body: { error: "file_too_long", maxChars: 20_000 } }) });
+    show(api, needs);
+    fireEvent.change(await screen.findByRole("textbox", { name: s.companion.messageLabel }), { target: { value: "hello" } });
+    await act(async () => {
+      fireEvent.click(screen.getByRole("button", { name: s.companion.send }));
+    });
+    expect((await screen.findByTestId("companion-receipt")).textContent).toBe(`${s.companion.notSent}. ${s.companion.why.bad_file}`);
+    expect(screen.queryByTestId("companion-again")).toBeNull();
+  });
+});
+
 describe("what review of #520 found, round 5", () => {
   it("draws a request found in both lists only in its settled form, even one too old to be drawn", async () => {
     const { needs } = await world();
@@ -461,5 +578,84 @@ describe("what review of #520 found, round 7", () => {
     });
     expect(await screen.findByTestId("companion-passed")).toBeTruthy();
     expect(calls).toEqual(["pass", "shops", "pass"]);
+  });
+});
+
+describe("what review of #569 found", () => {
+  it("matches a kept answer to its settled record by request, whichever revision each is of", async () => {
+    const { needs } = await world();
+    if (!needs.ok) throw new Error("needs");
+    const open = needs.asks[0]!;
+    const settled = structuredClone(open) as { approval: { record: { request: { revision: number } } } } & Ask;
+    settled.approval.record.request.revision = open.approval.record.request.revision + 1;
+    // The settled record is older than every message read, so only the kept answer's request makes it drawn; the kept answer
+    // is of the earlier revision, so a lookup by the record's own key would miss it and bring the open card back.
+    const kept = new Map([[askId(open.approval), { outcome: { kind: "approved" } as never, tone: "ok" as Tone, text: "Sent.", ask: open }]]);
+    const read: NeedsRead = { ...needs, asks: [open], recent: [settled] };
+    const old = [{ key: "x/m1", from: "owner" as const, text: "hi", at: settled.approval.record.request.createdAt + 60_000 }];
+    const drawn = timelineOf(old, read, kept, false).filter((item) => "ask" in item && item.ask.approval.record.request.id === open.approval.record.request.id);
+    expect(drawn).toHaveLength(1);
+    expect(drawn[0] && "settled" in drawn[0] && drawn[0].settled).toBe(true);
+  });
+
+  it("says why earlier messages did not load, keeps what was read, and reads again from the button", async () => {
+    let fail = true;
+    const { api, needs } = await world({
+      webCompanion: async () => ({ status: 200, body: { current: { id: "cht-b", segment: 2 }, earlier: [{ id: "cht-a", segment: 1 }] } }),
+      webChatThread: async (_shop, id, page) => {
+        const all = Array.from({ length: 40 }, (_, i) => ({ id: `m${i + 1}`, from: i % 2 ? "buddy" : "owner", text: `${id} ${i + 1}`, at: new Date(NOW - (40 - i) * 60_000).toISOString() }));
+        if (page?.before && fail) throw new Error("offline");
+        const end = page?.before ? all.findIndex((one) => one.id === page.before) : all.length;
+        const start = Math.max(0, end - (page?.limit ?? 50));
+        return { status: 200, body: { messages: all.slice(start, end), next: start > 0 ? all[start]!.id : null } };
+      },
+    });
+    show(api, needs);
+    await waitFor(() => expect(order()).toContain("cht-b/m40"));
+    const held = order().filter((key) => key.startsWith("cht-"));
+    await act(async () => {
+      fireEvent.click(screen.getByTestId("companion-earlier"));
+    });
+    expect((await screen.findByTestId("companion-earlier-why")).textContent).toBe(s.companion.why.offline);
+    expect(order().filter((key) => key.startsWith("cht-"))).toEqual(held);
+    fail = false;
+    await act(async () => {
+      fireEvent.click(screen.getByTestId("companion-earlier"));
+    });
+    await waitFor(() => expect(order().filter((key) => key.startsWith("cht-")).length).toBeGreaterThan(held.length));
+    expect(screen.queryByTestId("companion-earlier-why")).toBeNull();
+  });
+
+  it("stops the box at the API's 8,000 characters, so a longer message is never cleared into a receipt that cannot be sent again", async () => {
+    const { api, needs } = await world();
+    show(api, needs);
+    const box = (await screen.findByRole("textbox", { name: s.companion.messageLabel })) as HTMLTextAreaElement;
+    expect(box.maxLength).toBe(8000);
+  });
+
+  it("does not say nothing was sent when the answer to a send never came", async () => {
+    const { api, needs } = await world({ webCompanionSend: async () => Promise.reject(new Error("connection lost")) });
+    show(api, needs);
+    fireEvent.change(await screen.findByRole("textbox", { name: s.companion.messageLabel }), { target: { value: "hello" } });
+    await act(async () => {
+      fireEvent.click(screen.getByRole("button", { name: s.companion.send }));
+    });
+    const receipt = (await screen.findByTestId("companion-receipt")).textContent ?? "";
+    expect(receipt).toContain(s.companion.why.offline);
+    expect(receipt).not.toMatch(/nothing was sent/i);
+    expect(receipt).toMatch(/could not confirm/i);
+  });
+
+  it("keeps what a settled request was in the history when it carries no text", async () => {
+    const { api, needs } = await world();
+    if (!needs.ok) throw new Error("needs");
+    const bare = structuredClone(needs.recent[0]!) as Ask;
+    const detail = bare.approval.record.request.detail as Record<string, unknown>;
+    delete detail.text;
+    detail.operationType = "command.run";
+    detail.targetResourceId = "bookings";
+    show(api, { ...needs, recent: [bare] });
+    const card = (await screen.findAllByTestId("companion-settled")).find((el) => el.getAttribute("data-ask") === bare.approval.record.request.id)!;
+    expect(card.textContent).toContain(s.otherAction("command.run", "bookings"));
   });
 });

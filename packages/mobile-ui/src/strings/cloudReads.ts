@@ -32,6 +32,9 @@ export const cloudReadsEn = {
   already: "Someone answered this first.",
   over: "This request has ended.",
   unclear: "We couldn't tell whether your answer arrived. Try again in a moment.",
+  checkAgain: "Check again",
+  /** What a request without a sentence would do, by its operation and where it goes, as the web app's card says it. */
+  otherAction: (operation: string, target: string): string => `${operation} on ${target}`,
   notAllowed: "You can't answer this one.",
   update: "Update Manut AI to answer this request.",
   sendFailed: (why: CompanionRefusal): string => SEND_FAILED[why],
@@ -49,6 +52,7 @@ const SEND_FAILED: Readonly<Record<CompanionRefusal, string>> = {
   companion_full: "Didn't send: this conversation is full.",
   not_configured: "Didn't send: chat isn't set up for this workspace yet.",
   too_long: "Didn't send: that message is too long.",
+  bad_file: "Didn't send: that file can't be sent.",
   unavailable: "Didn't send. Try again in a moment.",
 };
 

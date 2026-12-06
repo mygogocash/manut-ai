@@ -6,6 +6,7 @@
 // words over (apps/phone/src/strings.ts); a dictionary that lost a key would fail the phone's type check there.
 import type { WhenWords } from "@manut/format";
 import type { FeedWords } from "../cloud/reads";
+import type { SettingsWords } from "../settings/words";
 import type { MacStrings } from "./mac";
 
 export const FRAME_WORD_KEYS = [
@@ -61,6 +62,7 @@ export const FRAME_WORD_KEYS = [
   "phone.unpinChat",
   "phone.chatActions",
   "phone.pinsFull",
+  "phone.pinFailed",
   "phone.search",
   "phone.settings",
   "phone.account",
@@ -84,6 +86,8 @@ export interface MobileWords {
   /** The update feed's words (item 341e), the desktop's `mfeed` area as the phone hands it over. With none, Home shows no
    *  feed card. */
   feed?: FeedWords;
+  /** Settings' and Search's words (item 340). A host that gives none has neither screen. */
+  settings?: SettingsWords;
 }
 
 /** What the shared views read of the app's strings table: the Mac pages' words, and the words for when something happened.

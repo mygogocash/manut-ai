@@ -90,8 +90,8 @@ describe("the offline plugin's page side", () => {
   it("is the live phone's only: practice has none", () => {
     const store = phoneOffline(plugin({}).call);
     const backend = {} as MacBackend;
-    expect(phoneHost(phoneStrings(), backend, null, null, undefined, undefined, undefined, store).offline).toBe(store);
-    expect(phoneHost(phoneStrings(), backend, { kind: "practice" } as never, null, undefined, undefined, undefined, store).offline).toBeNull();
+    expect(phoneHost(phoneStrings(), backend, null, null, undefined, undefined, store).offline).toBe(store);
+    expect(phoneHost(phoneStrings(), backend, { kind: "practice" } as never, null, undefined, undefined, store).offline).toBeNull();
     expect(phoneHost(phoneStrings(), backend, null).offline).toBeNull();
   });
 });

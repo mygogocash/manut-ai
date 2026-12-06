@@ -21,6 +21,8 @@ const h = vi.hoisted(() => {
     listeners,
     kitRows: [] as unknown[],
     updatesList: undefined as unknown as (cursor?: string) => Promise<unknown>,
+    updatesSummary: undefined as unknown as () => Promise<unknown>,
+    updatesSetSummary: undefined as unknown as (p: unknown) => Promise<unknown>,
   };
 });
 vi.mock("../state/store", () => ({
@@ -31,7 +33,8 @@ vi.mock("../state/store", () => ({
     );
     return { ...JSON.parse(snap), closeSettings: () => {} };
   },
-  getStore: () => ({ getState: () => h.st, actions: { updatesList: (c?: string) => h.updatesList(c) } }),
+  getStore: () => ({ getState: () => h.st, actions: { updatesList: (c?: string) => h.updatesList(c), updatesSummary: () => h.updatesSummary(),
+    updatesSetSummary: (p: unknown) => h.updatesSetSummary(p) } }),
 }));
 // The face is the avatar's own business (it reads the store's chat targets and pictures); the page only places it.
 vi.mock("../ui", async (importOriginal) => ({ ...(await importOriginal<typeof import("../ui")>()), Avatar: () => null }));
@@ -103,6 +106,98 @@ describe("the Updates page, mounted", () => {
     expect(ids()).toBe(UPDATES_SHOWN);
     expect(host.innerHTML).not.toContain("late");
     expect(q("upd-older")).not.toBeNull();
+  });
+
+  it("keeps the owner's saved switch when a read sent before the save answers after it", async () => {
+    h.updatesList = (_cursor) => Promise.resolve({ shop: h.st.shops.current, posts: [], next: null });
+    const sw = (on: boolean) => ({ on, hour: 8, minute: 0, timeZone: "Asia/Bangkok", language: "en", maxDailySatang: 2 });
+    const reads: ((v: unknown) => void)[] = [];
+    let first = true;
+    h.updatesSummary = () => {
+      if (first) {
+        first = false;
+        return Promise.resolve({ shop: "pilot:a", summary: sw(false) });
+      }
+      return new Promise((done) => reads.push(done));
+    };
+    let finishSave: (v: unknown) => void = () => {};
+    let sent: unknown = null;
+    h.updatesSetSummary = (p) => {
+      sent = p;
+      return new Promise((done) => (finishSave = done));
+    };
+    await open();
+    // a second read is on its way (the shop went away and came back) when the owner presses the switch
+    await act(async () => setShop("pilot:b"));
+    await act(async () => setShop("pilot:a"));
+    expect(reads.length).toBe(2);
+    await click(q("upd-summary-switch"));
+    // the write names the shop the owner acted on
+    expect(sent).toMatchObject({ shop: "pilot:a", on: true });
+    await act(async () => finishSave({ shop: "pilot:a", summary: sw(true) }));
+    expect(q("upd-summary-switch")?.getAttribute("aria-checked")).toBe("true");
+    // the older read answers last, with the value from before the save: it must not undo it
+    await act(async () => reads[1]!({ shop: "pilot:a", summary: sw(false) }));
+    expect(q("upd-summary-switch")?.getAttribute("aria-checked")).toBe("true");
+  });
+
+  it("shows another shop's switch when a save for the shop before it is still on its way", async () => {
+    h.updatesList = (_cursor) => Promise.resolve({ shop: h.st.shops.current, posts: [], next: null });
+    const sw = (on: boolean) => ({ on, hour: 8, minute: 0, timeZone: "Asia/Bangkok", language: "en", maxDailySatang: 2 });
+    h.updatesSummary = () => Promise.resolve({ shop: h.st.shops.current, summary: sw(false) });
+    h.updatesSetSummary = () => new Promise(() => {});
+    await open();
+    await click(q("upd-summary-switch"));
+    // the owner goes to another shop while the first one's save is still out: that shop's own read must be shown
+    await act(async () => setShop("pilot:b"));
+    expect(q("upd-summary-switch")?.getAttribute("aria-checked")).toBe("false");
+  });
+
+  it("shows the current shop's card and its error when a save fails after the owner went to another shop and back", async () => {
+    h.updatesList = (_cursor) => Promise.resolve({ shop: h.st.shops.current, posts: [], next: null });
+    const sw = (on: boolean) => ({ on, hour: 8, minute: 0, timeZone: "Asia/Bangkok", language: "en", maxDailySatang: 2 });
+    let summaryReads = 0;
+    h.updatesSummary = () => {
+      summaryReads += 1;
+      return Promise.resolve({ shop: h.st.shops.current, summary: sw(false) });
+    };
+    let failSave: (e: Error) => void = () => {};
+    h.updatesSetSummary = () => new Promise((_done, fail) => (failSave = fail));
+    await open();
+    await click(q("upd-summary-switch"));
+    // B's switch is read and shown; A's read on the way back is dropped because A's save is still out
+    await act(async () => setShop("pilot:b"));
+    await act(async () => setShop("pilot:a"));
+    expect(q("upd-summary-switch")).toBeNull();
+    const before = summaryReads;
+    await act(async () => failSave(new Error("down")));
+    // A's own switch is read again, so its card and the error are there with no retry needed
+    expect(summaryReads).toBe(before + 1);
+    expect(q("upd-summary-switch")).not.toBeNull();
+    expect(q("upd-summary-failed")).not.toBeNull();
+  });
+
+  it("shows no switch when the runtime answers the read for another shop than the page's", async () => {
+    h.updatesList = (_cursor) => Promise.resolve({ shop: h.st.shops.current, posts: [], next: null });
+    h.updatesSummary = () => Promise.resolve({ shop: "pilot:other", summary: { on: true, hour: 8, minute: 0,
+      timeZone: "Asia/Bangkok", language: "en", maxDailySatang: 2 } });
+    await open();
+    expect(q("upd-summary-switch")).toBeNull();
+  });
+
+  it("reads the switch again after every failed save, since the server may have saved it", async () => {
+    h.updatesList = (_cursor) => Promise.resolve({ shop: h.st.shops.current, posts: [], next: null });
+    const sw = { on: false, hour: 8, minute: 0, timeZone: "Asia/Bangkok", language: "en", maxDailySatang: 2 };
+    let summaryReads = 0;
+    h.updatesSummary = () => {
+      summaryReads += 1;
+      return Promise.resolve({ shop: h.st.shops.current, summary: sw });
+    };
+    h.updatesSetSummary = () => Promise.reject(new Error("down"));
+    await open();
+    await click(q("upd-summary-switch"));
+    expect(summaryReads).toBe(2);
+    expect(q("upd-summary-failed")).not.toBeNull();
   });
 
   it("keeps the loading state of the current shop's older page when another shop's older page answers late", async () => {

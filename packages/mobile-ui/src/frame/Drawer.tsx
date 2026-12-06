@@ -3,6 +3,8 @@
 // all); the chats by day, a blue dot while one is working, an amber one while it waits, and the Mac's name when there is more
 // than one; and at its foot a floating New pill and a joined Search and Account pill. A swipe left on a chat offers Pin. It
 // offers no Remove: a Mac's chat has no remote removal (remote_gate_table.json has none), and `/app/` lists no chats yet.
+// A host signed in to the cloud gives the workspace's chats too (item 343, `MobileHost.workspace`): they are listed by day beside
+// the Macs', and their pins are the server's, so they follow the person; a Mac chat's pin stays this device's own.
 // On a phone it slides over the page from the left, from the menu or a swipe from the screen's edge, and a swipe back, a tap
 // outside it, its Close button or Escape closes it; on a tablet it stays open beside the page as a sidebar. Both are
 // translucent and blurred (frame.css), solid when the person asked for less transparency.
@@ -14,9 +16,10 @@
 // The design's Search and My team rows are left out: the phone has neither page, and a page a person cannot use is left
 // out of their menu, not greyed (the design system's No permission pattern). New chat shows only where a Mac lets this
 // phone start one: Work, which the app allows since item 342 (apps/phone/src/grantFloor.ts) when the Mac gives it.
+import type { ChatState } from "@manut/machine-client";
 import { BrandMark, Button } from "@manut/ui-kit";
 import { useEffect, useId, useRef, useState, type KeyboardEvent, type ReactNode } from "react";
-import { useMobileHost } from "../host";
+import { useMobileHost, type WorkspaceChat } from "../host";
 import { PINNED_SHOWN, chatPinId, pinnedChatsOf, toggleChat } from "../more/pins";
 import { usePrefs } from "../more/usePrefs";
 import type { MacStrings } from "../strings/mac";
@@ -25,7 +28,7 @@ import { keepTab } from "./AskSheet";
 import { MemberFace } from "./Face";
 import { useSwipe } from "./hooks";
 import { AccountIcon, CloseIcon, HomeIcon, MoreIcon, NeedsIcon, NewChatIcon, PinIcon, SearchIcon } from "./icons";
-import { byDay, samePlace, type ChatPlace, type PhoneChat } from "./model";
+import { daysOf, samePlace, type ChatPlace, type PhoneChat } from "./model";
 
 /** Where the person is. `cloud` is a chat kept in the workspace's cloud (item 341e), by its id. */
 export type Page =
@@ -65,16 +68,34 @@ function Row({ icon, label, name, current, badge, onClick, testId }: {
 }
 
 const keyOf = (chat: PhoneChat): string => `${chat.host}\n${chat.row.chat}`;
+/** A chat the drawer lists: a Mac's, or the workspace's in the cloud. */
+type Entry = { readonly mac: PhoneChat } | { readonly ws: WorkspaceChat };
 const pinIdOf = (chat: PhoneChat): string | null => chatPinId(chat.host, chat.row.chat);
+
+/** What the drawer shows of one chat, a Mac's or the workspace's (item 343). */
+interface Shown {
+  readonly title: string;
+  /** The line under the title: the Mac it is on, when there is more than one. */
+  readonly sub: string | null;
+  readonly state: ChatState | null;
+  /** `data-chat`: the Mac chat's id, or `ws:` and the workspace thread's. */
+  readonly id: string;
+}
+
+const shownOf = (chat: PhoneChat, words: FrameWords, multi: boolean): Shown => ({
+  title: chat.row.title,
+  sub: multi && chat.machine ? fill(words["phone.onMachine"], { machine: chat.machine }) : null,
+  state: chat.row.state,
+  id: chat.row.chat,
+});
 
 /** One chat of the drawer: the row that opens it, and under it, a swipe to the left away, what a person may do with it (Pin,
  *  and only that: see the top of this file). The swipe is the row's own, so it does not close the drawer. A keyboard reaches
  *  the same with the Left arrow, and a screen reader with the button that names the chat's actions. */
-function ChatItem({ chat, words, m, multi, here, pinned, canPin, open, setOpen, go, pin }: {
-  chat: PhoneChat;
+function ChatItem({ chat, words, m, here, pinned, canPin, open, setOpen, go, pin }: {
+  chat: Shown;
   words: FrameWords;
   m: MacStrings;
-  multi: boolean;
   here: boolean;
   pinned: boolean;
   canPin: boolean;
@@ -83,7 +104,7 @@ function ChatItem({ chat, words, m, multi, here, pinned, canPin, open, setOpen, 
   go: () => void;
   pin: () => void;
 }) {
-  const state = chat.row.state;
+  const state = chat.state;
   const swipe = useSwipe((way) => {
     if (!canPin) return;
     if (way === "close") setOpen(true);
@@ -132,8 +153,8 @@ function ChatItem({ chat, words, m, multi, here, pinned, canPin, open, setOpen, 
           type="button"
           className="pf-row pf-chat"
           aria-current={here ? "page" : undefined}
-          data-chat={chat.row.chat}
-          data-state={state}
+          data-chat={chat.id}
+          data-state={state ?? undefined}
           data-pinned={pinned || undefined}
           onClick={() => {
             if (open) setOpen(false);
@@ -141,8 +162,8 @@ function ChatItem({ chat, words, m, multi, here, pinned, canPin, open, setOpen, 
           }}
         >
           <span className="pf-row-main">
-            <span className="pf-row-title">{chat.row.title}</span>
-            {multi && chat.machine && <span className="pf-row-sub">{fill(words["phone.onMachine"], { machine: chat.machine })}</span>}
+            <span className="pf-row-title">{chat.title}</span>
+            {chat.sub && <span className="pf-row-sub">{chat.sub}</span>}
           </span>
           {state === "needs_you" && <span className="pf-dot" role="img" aria-label={m.states.needs_you} />}
           {state === "working" && <span className="pf-dot pf-dot-work" role="img" aria-label={m.states.working} />}
@@ -152,7 +173,7 @@ function ChatItem({ chat, words, m, multi, here, pinned, canPin, open, setOpen, 
             type="button"
             className="pf-act-sr k-vh"
             aria-expanded={open}
-            aria-label={fill(words["phone.chatActions"], { title: chat.row.title })}
+            aria-label={fill(words["phone.chatActions"], { title: chat.title })}
             onClick={() => setOpen(!open)}
           />
         )}
@@ -166,6 +187,8 @@ export interface CloudChats {
   /** "In the cloud", the line under each, as a Mac's chat says which Mac it is on. */
   where: string;
   chats: readonly { readonly id: string; readonly title: string }[];
+  /** The chats could not be read: the line to say so and the button that reads again. A failed read is not an empty list. */
+  failed?: { readonly text: string; readonly retryLabel: string; readonly retry: () => void };
 }
 
 export function Drawer({ m, words, chats, cloud = null, page, now, canStart, multi, go, modal, open, close, id, inert = false }: {
@@ -192,7 +215,7 @@ export function Drawer({ m, words, chats, cloud = null, page, now, canStart, mul
 }) {
   const panel = useRef<HTMLDivElement>(null);
   const base = useId();
-  const { onSearch, onSettings } = useMobileHost();
+  const { onSearch, onSettings, workspace } = useMobileHost();
   const { prefs, update } = usePrefs();
   const [swiped, setSwiped] = useState<string | null>(null);
   const [all, setAll] = useState(false);
@@ -206,11 +229,29 @@ export function Drawer({ m, words, chats, cloud = null, page, now, canStart, mul
     if (modal && open) panel.current?.querySelector<HTMLElement>(".pf-row")?.focus();
     if (!open) setSwiped(null);
   }, [modal, open]);
+  // Two kinds of pin (item 343): a workspace chat's is the server's, so it follows the person to every device; a Mac chat's
+  // is this device's own (`pinnedIds`, item 339), since a Mac keeps no pins. The workspace's pinned chats come first.
+  const wsChats = workspace?.chats ?? [];
+  const cloudPinned = wsChats.filter((c) => c.pinned);
+  const cloudOthers = wsChats.filter((c) => !c.pinned);
   const pinnedChats = pinnedChatsOf(chats, prefs.pinnedIds, pinIdOf);
   // A pinned chat is listed once, under Pinned, and not again among the days.
   const pinnedKeys = new Set(pinnedChats.map(keyOf));
   const others = chats.filter((c) => !pinnedKeys.has(keyOf(c)));
-  const shown = all ? pinnedChats : pinnedChats.slice(0, PINNED_SHOWN);
+  const pinnedAll: Entry[] = [...cloudPinned.map((c) => ({ ws: c })), ...pinnedChats.map((c) => ({ mac: c }))];
+  const shown = all ? pinnedAll : pinnedAll.slice(0, PINNED_SHOWN);
+  const days = daysOf<Entry>([...others.map((c) => ({ mac: c })), ...cloudOthers.map((c) => ({ ws: c }))],
+    (e) => ("mac" in e ? e.mac.row.updatedAt * 1000 : e.ws.updatedAt), now);
+  const pinCloud = (chat: WorkspaceChat) => {
+    if (!workspace) return;
+    setSaid("");
+    void workspace.pin(chat.id, !chat.pinned).then(
+      (took) => {
+        if (!took) setSaid(words["phone.pinFailed"]);
+      },
+      () => setSaid(words["phone.pinFailed"]),
+    );
+  };
   const pinOf = (chat: PhoneChat) => {
     const pinId = pinIdOf(chat);
     if (pinId === null) return;
@@ -221,16 +262,35 @@ export function Drawer({ m, words, chats, cloud = null, page, now, canStart, mul
       update({ pinnedIds: next.ids });
     }
   };
-  const item = (chat: PhoneChat) => {
+  const item = (entry: Entry) => {
+    if ("ws" in entry) {
+      const chat = entry.ws;
+      const key = `ws\n${chat.id}`;
+      return (
+        <ChatItem
+          key={key}
+          chat={{ title: chat.title, sub: null, state: null, id: `ws:${chat.id}` }}
+          words={words}
+          m={m}
+          here={false}
+          pinned={chat.pinned}
+          canPin
+          open={swiped === key}
+          setOpen={(on) => setSwiped(on ? key : (was) => (was === key ? null : was))}
+          go={() => workspace?.open(chat.id)}
+          pin={() => pinCloud(chat)}
+        />
+      );
+    }
+    const chat = entry.mac;
     const key = keyOf(chat);
     const pinId = pinIdOf(chat);
     return (
       <ChatItem
         key={key}
-        chat={chat}
+        chat={shownOf(chat, words, multi)}
         words={words}
         m={m}
-        multi={multi}
         here={page?.kind === "chat" && samePlace(page.place, placeOf(chat))}
         pinned={pinId !== null && prefs.pinnedIds.includes(pinId)}
         canPin={pinId !== null}
@@ -274,7 +334,7 @@ export function Drawer({ m, words, chats, cloud = null, page, now, canStart, mul
           <Row icon={<MoreIcon />} label={words["phone.more"]} current={page?.kind === "more"} onClick={() => go({ kind: "more" })} testId="phone-row-more" />
         </li>
       </ul>
-      {pinnedChats.length > 0 && (
+      {pinnedAll.length > 0 && (
         <section aria-labelledby={`${base}-pinned`} data-testid="phone-pinned">
           <h2 id={`${base}-pinned`} className="pf-day">
             <span className="pf-day-icon">
@@ -283,7 +343,7 @@ export function Drawer({ m, words, chats, cloud = null, page, now, canStart, mul
             {words["phone.pinned"]}
           </h2>
           <ul className="pf-rows">{shown.map(item)}</ul>
-          {pinnedChats.length > PINNED_SHOWN && (
+          {pinnedAll.length > PINNED_SHOWN && (
             <button type="button" className="pf-row pf-seeall" aria-expanded={all} onClick={() => setAll(!all)} data-testid="phone-pinned-all">
               {all ? words["phone.showLess"] : words["phone.seeAll"]}
             </button>
@@ -295,8 +355,8 @@ export function Drawer({ m, words, chats, cloud = null, page, now, canStart, mul
           {said}
         </p>
       )}
-      {(others.length > 0 || (cloud?.chats.length ?? 0) > 0) && <h2 className="pf-day pf-chats">{words["phone.chats"]}</h2>}
-      {byDay(others, now).map(({ day, chats: rows }) => (
+      {(days.length > 0 || (cloud?.chats.length ?? 0) > 0 || cloud?.failed) && <h2 className="pf-day pf-chats">{words["phone.chats"]}</h2>}
+      {days.map(({ day, chats: rows }) => (
         <section key={day} aria-labelledby={`${base}-${day}`}>
           <h3 id={`${base}-${day}`} className="pf-day pf-day-sub">
             {words[`phone.${day}`]}
@@ -304,6 +364,14 @@ export function Drawer({ m, words, chats, cloud = null, page, now, canStart, mul
           <ul className="pf-rows">{rows.map(item)}</ul>
         </section>
       ))}
+      {cloud?.failed && (
+        <div className="pf-line" role="alert" data-testid="phone-cloud-chats-error">
+          <p>{cloud.failed.text}</p>
+          <button type="button" className="pf-row" onClick={cloud.failed.retry} data-testid="phone-cloud-chats-retry">
+            {cloud.failed.retryLabel}
+          </button>
+        </div>
+      )}
       {cloud && cloud.chats.length > 0 && (
         <section aria-labelledby={`${base}-cloud`} data-testid="phone-cloud-chats">
           <h3 id={`${base}-cloud`} className="pf-day pf-day-sub">

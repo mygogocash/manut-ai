@@ -69,6 +69,12 @@
   backdrop-filter: blur(16px) saturate(1.4);
 }
 
+/* On a tablet the Practice pill shares the title's row, after the title, instead of taking a row of its own. */
+.ps-slot-practice {
+  align-items: center;
+  min-width: 0;
+}
+
 /* ---- Practice: one compact pill ------------------------------------------------------------------------------------ */
 .ps-practice {
   display: inline-flex;

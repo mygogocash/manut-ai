@@ -18,7 +18,7 @@ import { choicesOf, detailOf, type Outcome, type ShopApproval } from "./asks";
 import type { CloudClient, CloudWorkspace } from "./client";
 import { briefsOf, threadWithBriefs, type Brief } from "./brief";
 import { feedSentence, readAnswer, threadPageOf, type CloudMessage, type FeedPost, type FeedWords } from "./reads";
-import { mayAnswerHere, offlineReadOf, type KeepWords, type Part, type WorkspaceReads } from "./useWorkspaceReads";
+import { askKey, mayAnswerHere, offlineReadOf, type KeepWords, type Part, type WorkspaceReads } from "./useWorkspaceReads";
 
 const iso = (ms: number) => new Date(ms).toISOString();
 
@@ -105,7 +105,7 @@ function outcomeText(w: CloudReadsWords, outcome: Outcome): string {
 }
 
 /** One request in the conversation: its words, and its answers where this person may give them. */
-function CloudAsk({ w, approval, role, outcome, busy, decide }: {
+function CloudAsk({ w, approval, role, outcome, busy, decide, refresh }: {
   w: CloudReadsWords;
   approval: ShopApproval;
   role: CloudWorkspace["role"];
@@ -113,9 +113,14 @@ function CloudAsk({ w, approval, role, outcome, busy, decide }: {
   /** An answer is on its way: this one's (`"this"`) or another's (`"other"`). */
   busy: "this" | "other" | null;
   decide: (effect: "approve" | "decline") => void;
+  /** Reads the requests again: an answer that may not have arrived is shown for what it is only after a fresh read. */
+  refresh?: () => void;
 }) {
   const request = approval.record.request;
-  const text = detailOf(request).text ?? "";
+  // What the buttons would authorize is always on the card: the sentence when there is one, else the operation and where it
+  // goes, as `/app/`'s card says it. A request with neither shows only its tag, and may not be answered blind.
+  const detail = detailOf(request);
+  const text = detail.text ?? (detail.operationType && detail.targetResourceId ? w.otherAction(detail.operationType, detail.targetResourceId) : "");
   const choices = choicesOf(approval);
   const may = mayAnswerHere(role, approval);
   return (
@@ -123,15 +128,22 @@ function CloudAsk({ w, approval, role, outcome, busy, decide }: {
       <Tag tone="wait">{w.waiting}</Tag>
       {text && <p className="pf-ask-text">{text}</p>}
       {outcome ? (
-        <p role="status" data-testid="cloud-ask-outcome">
-          {outcomeText(w, outcome)}
-        </p>
+        <>
+          <p role="status" data-testid="cloud-ask-outcome">
+            {outcomeText(w, outcome)}
+          </p>
+          {(outcome.kind === "unclear" || outcome.kind === "changed") && refresh && (
+            <Button kind="secondary" onClick={refresh} testId="cloud-ask-refresh">
+              {w.checkAgain}
+            </Button>
+          )}
+        </>
       ) : busy === "this" ? (
         <p role="status">
           <Pulse />
           {w.answering}
         </p>
-      ) : may ? (
+      ) : may && text ? (
         <div className="chips">
           {choices.map((effect) => (
             <Button key={effect} kind={effect === "approve" ? "primary" : "secondary"} disabled={busy !== null} onClick={() => decide(effect)} testId={`cloud-ask-${effect}`}>
@@ -140,7 +152,7 @@ function CloudAsk({ w, approval, role, outcome, busy, decide }: {
           ))}
         </div>
       ) : (
-        <p className="hint">{choices.length === 0 && role === "owner" ? w.update : w.waitsForOwner}</p>
+        <p className="hint">{(choices.length === 0 || !text) && role === "owner" ? w.update : w.waitsForOwner}</p>
       )}
     </article>
   );
@@ -203,11 +215,11 @@ export function CloudManutPage({ reads, workspace, w, s, manut, now, briefMark }
   }
   const asksBody =
     asks.state === "failed" ? (
-      <ReadError w={w} offline={asks.offline} retry={() => void reads.retry()} testId="cloud-asks-error" />
+      <ReadError w={w} offline={asks.offline} retry={() => void reads.retryAsks()} testId="cloud-asks-error" />
     ) : asks.state === "ok" ? (
       asks.value.map((approval) => {
         const id = approval.record.request.id;
-        const outcome = reads.outcomes.get(id);
+        const outcome = reads.outcomes.get(askKey(workspace.id, approval));
         return (
           <CloudAsk
             key={`${id}@${approval.record.request.revision}`}
@@ -217,6 +229,7 @@ export function CloudManutPage({ reads, workspace, w, s, manut, now, briefMark }
             outcome={outcome}
             busy={reads.deciding === null ? null : reads.deciding === id ? "this" : "other"}
             decide={(effect) => void reads.decide(approval, effect)}
+            refresh={() => void reads.retryAsks()}
           />
         );
       })
@@ -238,7 +251,7 @@ export function CloudManutPage({ reads, workspace, w, s, manut, now, briefMark }
           )}
           <div className="pf-box">
             <div className="pf-send">
-              <Composer label={w.messageLabel} sendLabel={w.send} locked={reads.sending} send={(text) => void reads.send(text)} />
+              <Composer label={w.messageLabel} sendLabel={w.send} locked={reads.sending} send={(text) => reads.send(text)} />
             </div>
           </div>
         </footer>
@@ -267,6 +280,9 @@ export function CloudChatPage({ client, workspace, thread, title, w, s, manut, n
   const [part, setPart] = useState<Part<{ messages: CloudMessage[]; next: string | null }>>({ state: "loading" });
   const [older, setOlder] = useState<"idle" | "busy" | "failed">("idle");
   const live = useRef(true);
+  // Which workspace and chat a read was made for: each load starts a new one, so an answer to the previous workspace's or
+  // chat's request that finishes last is dropped and never shown or kept under the current ones.
+  const reading = useRef(0);
   useEffect(() => {
     live.current = true;
     return () => {
@@ -281,9 +297,11 @@ export function CloudChatPage({ client, workspace, thread, title, w, s, manut, n
     [offline, workspace.id, workspace.you, keepWords, thread, title, reason, clock],
   );
   const load = useCallback(async () => {
+    const mine = ++reading.current;
     setPart({ state: "loading" });
+    setOlder("idle");
     const read = readAnswer(await client.thread(workspace.id, thread, { limit: 50 }), threadPageOf);
-    if (!live.current) return;
+    if (!live.current || mine !== reading.current) return;
     if (!read.ok) {
       if (read.why === "ended") ended();
       setPart({ state: "failed", offline: read.why === "offline" });
@@ -296,9 +314,10 @@ export function CloudChatPage({ client, workspace, thread, title, w, s, manut, n
   useEffect(() => void load(), [client, workspace.id, thread]);
   const earlier = async () => {
     if (part.state !== "ok" || part.value.next === null || older === "busy") return;
+    const mine = reading.current;
     setOlder("busy");
     const read = readAnswer(await client.thread(workspace.id, thread, { before: part.value.next, limit: 50 }), threadPageOf);
-    if (!live.current) return;
+    if (!live.current || mine !== reading.current) return;
     if (!read.ok) {
       if (read.why === "ended") ended();
       setOlder("failed");

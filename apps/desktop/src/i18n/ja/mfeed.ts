@@ -14,7 +14,7 @@ export const mfeed: Record<keyof typeof en, string> = {
   "mfeed.device.out": "サインアウトさせる",
   "mfeed.device.seen": "自分だと確認済みです。",
   "mfeed.err.unavailable": "今はお知らせを読み込めません。",
-  "mfeed.err.noShop": "お知らせを読むお店がまだありません。",
+  "mfeed.err.noShop": "お知らせを読むワークスペースがまだありません。",
   "mfeed.kind.job.done": "{who} が仕事を終えました。",
   "mfeed.kind.job.failed": "{who} は仕事を終えられませんでした。",
   "mfeed.kind.routine.done": "{who} がルーティンを実行しました。",
@@ -33,5 +33,5 @@ export const mfeed: Record<keyof typeof en, string> = {
   "mfeed.summary.costUnknown": "AI 予算から使います。",
   "mfeed.summary.off": "オフ：何も書かず、何も使いません。",
   "mfeed.summary.failed": "毎日のまとめを変更できませんでした。もう一度お試しください。",
-  "mfeed.summary.ownerOnly": "毎日のまとめを変更できるのはお店のオーナーだけです。",
+  "mfeed.summary.ownerOnly": "毎日のまとめを変更できるのはワークスペースのオーナーだけです。",
 };

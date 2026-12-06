@@ -223,6 +223,15 @@ const SHOP_ROUTES: ReadonlyMap<string, ShopRouteEntry> = new Map([
       target: callChat,
     },
   }],
+  // The owner's pin on a task thread (item 343), kept with the thread so it follows them to every device.
+  ["/v1/web/chat/threads/pin", {
+    POST: {
+      method: "POST",
+      innerPath: "/v1/chat/threads/pin",
+      keys: { exact: ["id", "pinned"] },
+      target: callChat,
+    },
+  }],
   ["/v1/web/chat/threads/remove", {
     POST: {
       method: "POST",
@@ -346,6 +355,7 @@ const SHOP_ROUTES: ReadonlyMap<string, ShopRouteEntry> = new Map([
 
   // Manut's update feed (item 333a): the posts only. The live socket stays the desktop's, opened with its own ticket.
   ["/v1/web/feed", { GET: { innerPath: "/v1/feed", query: ["before", "limit"], target: callUpdates } }],
+
   // Search (item 348a): the words, the scope and the limit, and nothing else.
   // The words travel in the body, never the URL: Cloudflare's request logs keep each URL. A GET is refused (405).
   [WEB_SEARCH_PATH, {

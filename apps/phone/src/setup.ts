@@ -6,8 +6,8 @@
 import { browserConnect, healthOf, liveBackend, phoneName, type MacBackend, type NativePush, type PhoneConnect } from "@manut/machine-client";
 import type { CloudTransport, OfflineStore } from "@manut/mobile-ui";
 import { practiceBackend, type PracticeBackend } from "../../web/src/app/mac/practice";
-import { phoneApi, phoneTransport, type PhoneApi } from "./api";
 import { PHONE_MOST, grantFloor } from "./grantFloor";
+import { phoneApi, phoneTransport, type PhoneApi } from "./api";
 import { phoneOffline } from "./offline";
 import { keychainVault, nativeKeychain, type KeychainItem, type VaultRefusal } from "./keychain";
 import { nativePush } from "./nativePush";

@@ -148,9 +148,10 @@ function copy() {
   return { store, state };
 }
 
-function show({ role = "owner", paired = false, feedStatus = 200 }: { role?: "owner" | "helper"; paired?: boolean; feedStatus?: number } = {}) {
+function show({ role = "owner", paired = false, feedStatus = 200, threadsStatus = 200 }: { role?: "owner" | "helper"; paired?: boolean; feedStatus?: number; threadsStatus?: number } = {}) {
   const api = cloud(role);
   api.state.feedStatus = feedStatus;
+  api.state.threadsStatus = threadsStatus;
   const kept = copy();
   const pretend = practiceBackend({ paired });
   render(<PhoneFrame s={s} words={phoneWords} backend={grantFloor(pretend)} practice={null} cloud={api.transport} offline={kept.store} />);
@@ -234,6 +235,18 @@ describe("the chat list", () => {
     expect(within(macRows[0]!).getByText(/^On /)).toBeTruthy();
     fireEvent.click(within(cloudRow).getByRole("button"));
     expect(await within(await screen.findByTestId("cloud-chat")).findByText("Rice 2")).toBeTruthy();
+  });
+
+  it("says a failed read of the chats is a failure, not an empty list, and reads again only when pressed", async () => {
+    show({ paired: true, threadsStatus: 503 });
+    fireEvent.click(await screen.findByTestId("phone-menu"));
+    const drawer = await screen.findByRole("dialog", { name: f["phone.menu"] });
+    const error = await within(drawer).findByTestId("phone-cloud-chats-error");
+    expect(within(error).getByText(w.failed)).toBeTruthy();
+    expect(within(drawer).queryByTestId("phone-cloud-chat")).toBeNull();
+    fireEvent.click(within(error).getByTestId("phone-cloud-chats-retry"));
+    // Still failing: the line stays, which is the same read asked again by hand and answered the same.
+    expect(await within(drawer).findByTestId("phone-cloud-chats-error")).toBeTruthy();
   });
 });
 

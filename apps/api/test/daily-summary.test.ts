@@ -1,6 +1,6 @@
 import { runInDurableObject } from "cloudflare:test";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { maxDailySatang, SUMMARY_MAX_INPUT_TOKENS, SUMMARY_MAX_OUTPUT_TOKENS, summaryRequest, type SummaryOutcome }
+import { maxDailySatang, summaryRoute, SUMMARY_MAX_INPUT_TOKENS, SUMMARY_MAX_OUTPUT_TOKENS, summaryRequest, type SummaryOutcome }
   from "../src/daily-summary";
 import { bangkokMonth, estimateInputTokens } from "../src/model-price";
 import { ProviderError, type ChatRequest, type ModelProvider } from "../src/model-provider";
@@ -70,9 +70,10 @@ async function posts(tenant: string): Promise<UpdatePost[]> {
 }
 
 /// The schedule object's sweep of the summary at `nowMs`, as its alarm runs it at the current time.
-async function sweep(tenant: string, nowMs: number, model?: ModelProvider): Promise<SummaryOutcome | "missed" | null> {
+/// `pinned` also makes the run's own clock (the budget's month, a post's time) the sweep's, for a test about a month.
+async function sweep(tenant: string, nowMs: number, model?: ModelProvider, pinned = false): Promise<SummaryOutcome | "missed" | null> {
   return runInDurableObject(scheduleStub(bindings, tenant), (instance: ScheduleObject) =>
-    instance.summarySweep(nowMs, model ? { provider: model } : {}));
+    instance.summarySweep(nowMs, { ...(model ? { provider: model } : {}), ...(pinned ? { now: () => nowMs } : {}) }));
 }
 
 /// The summary's clock as the schedule object keeps it, or undefined.
@@ -186,6 +187,239 @@ describe("the daily run", () => {
     expect((await posts(shop.tenant)).map((post) => post.kind)).toEqual(["job.done"]);
   });
 
+  it("makes no second call for a day when the owner moves the hour after its run", async () => {
+    const { shop, owner, instant } = await summaryOn();
+    const model = provider();
+    expect(await sweep(shop.tenant, instant + 60_000, model.provider)).toBe("posted");
+    const calls = model.requests.length;
+    // The hour moves from 08:00 to 09:00 the same day: a new occurrence, but the same day it would summarise.
+    expect((await set(owner, { on: true, hour: 9 })).status).toBe(200);
+    expect(await sweep(shop.tenant, instant + 3_600_000 + 60_000, model.provider)).toBeNull();
+    expect(model.requests.length).toBe(calls);
+  });
+
+  it("writes a new generation of the clock at every set, which a run removes only its own by", async () => {
+    const { shop, owner } = await summaryOn();
+    const before = await clockOf(shop.tenant);
+    expect((await set(owner, { on: true, hour: 8 })).status).toBe(200);
+    const after = await clockOf(shop.tenant) as { rev?: string };
+    expect(after.rev).toBeDefined();
+    expect(after.rev).not.toBe((before as { rev?: string }).rev);
+  });
+
+  /// The bindings with every call to a tenant's or a schedule object's stub passed through `around`, which may delay, replace or
+  /// follow the real call, so a test can order two devices' requests as it needs.
+  function viaHooks(around: { tenant?: (request: Request, call: () => Promise<Response>) => Promise<Response>;
+    schedule?: (request: Request, call: () => Promise<Response>) => Promise<Response> }): typeof bindings {
+    const wrap = (space: DurableObjectNamespace, hook: typeof around.tenant) => ({ idFromName: (id: string) => space.idFromName(id),
+      get: (id: DurableObjectId) => {
+        const stub = space.get(id);
+        return { fetch: (input: RequestInfo | URL, init?: RequestInit) => {
+          const request = new Request(input, init);
+          return hook ? hook(request, () => stub.fetch(request)) : stub.fetch(request);
+        } };
+      } } as unknown as DurableObjectNamespace);
+    return { ...bindings, TENANT: wrap(bindings.TENANT, around.tenant), SCHEDULES: wrap(bindings.SCHEDULES, around.schedule) };
+  }
+
+  const post = (owner: { authorization: string }, env: typeof bindings, body: unknown) =>
+    summaryRoute(new Request("https://x/v1/feed/summary", { method: "POST", headers: { ...owner, "content-type": "application/json" },
+      body: JSON.stringify(body) }), new URL("https://x/v1/feed/summary"), env);
+
+  it("puts the clock back at the hour the switch still says when a change of hour could not be written", async () => {
+    const { shop, owner } = await ownedShop();
+    expect((await set(owner, { on: true, hour: 8 })).status).toBe(200);
+    const failing = viaHooks({ tenant: async (request, call) => {
+      if (request.method === "POST" && new URL(request.url).pathname === "/summary") return new Response("no", { status: 500 });
+      return call();
+    } });
+    expect((await post(owner, failing, { on: true, hour: 9 }))?.status).toBe(503);
+    expect((await read(owner)).body.hour).toBe(8);
+    expect((await clockOf(shop.tenant))?.hour).toBe(8);
+  });
+
+  it("puts the clock back at the stored hour when the write of a change of hour never answers", async () => {
+    const { shop, owner } = await ownedShop();
+    expect((await set(owner, { on: true, hour: 8 })).status).toBe(200);
+    const dropped = viaHooks({ tenant: async (request, call) => {
+      if (request.method === "POST" && new URL(request.url).pathname === "/summary") throw new Error("connection lost");
+      return call();
+    } });
+    expect((await post(owner, dropped, { on: true, hour: 9 }))?.status).toBe(503);
+    expect((await read(owner)).body.hour).toBe(8);
+    expect((await clockOf(shop.tenant))?.hour).toBe(8);
+  });
+
+  it("answers a committed turn-on as kept when only the second clock request fails", async () => {
+    const { shop, owner } = await ownedShop();
+    let clocks = 0;
+    const flaky = viaHooks({ schedule: async (request, call) => {
+      if (request.method === "POST" && new URL(request.url).pathname === "/summary-clock" && ++clocks === 2) {
+        throw new Error("connection lost");
+      }
+      return call();
+    } });
+    const answer = await post(owner, flaky, { on: true, hour: 9 });
+    expect(answer?.status).toBe(200);
+    expect(((await answer!.json()) as View).on).toBe(true);
+    expect((await clockOf(shop.tenant))?.hour).toBe(9);
+  });
+
+  it("leaves the switch as the store holds it when only the hour is edited", async () => {
+    const { owner } = await ownedShop();
+    expect((await set(owner, { on: true })).status).toBe(200);
+    // Another device turns it off; this one, which still shows it on, moves the hour without naming the switch.
+    expect((await set(owner, { on: false })).status).toBe(200);
+    const edited = await set(owner, { hour: 9, minute: 0 });
+    expect(edited.status).toBe(200);
+    expect(edited.body).toMatchObject({ on: false, hour: 9 });
+    expect((await read(owner)).body.on).toBe(false);
+  });
+
+  it("keeps a turn-off another device finished after an hour-only edit read the switch, and its clock stays removed", async () => {
+    const { shop, owner } = await ownedShop();
+    expect((await set(owner, { on: true })).status).toBe(200);
+    let turnedOff = false;
+    // The edit has read the switch as on; the other device's turn-off completes before the edit's write reaches the store.
+    const paused = viaHooks({ tenant: async (request, call) => {
+      const answer = await call();
+      if (request.method === "GET" && new URL(request.url).pathname === "/summary" && !turnedOff) {
+        turnedOff = true;
+        expect((await set(owner, { on: false })).status).toBe(200);
+      }
+      return answer;
+    } });
+    const answer = await post(owner, paused, { hour: 9, minute: 0 });
+    expect(answer?.status).toBe(200);
+    expect(((await answer!.json()) as View)).toMatchObject({ on: false, hour: 9 });
+    expect((await read(owner)).body).toMatchObject({ on: false, hour: 9 });
+    expect(await clockOf(shop.tenant)).toBeUndefined();
+  });
+
+  it("keeps a clock for a switch turned on while another device's turning it off removes the clock after its read", async () => {
+    const { shop, owner } = await ownedShop();
+    expect((await set(owner, { on: true })).status).toBe(200);
+    let clockMade!: () => void;
+    const firstClock = new Promise<void>((resolve) => { clockMade = resolve; });
+    let offRead!: () => void;
+    const offReadDone = new Promise<void>((resolve) => { offRead = resolve; });
+    const device: { enabling: Promise<Response | null> | null } = { enabling: null };
+    let removing = false;
+    // Device two turns it on: its clock is made first, then it waits until device one has removed the clock and read the switch.
+    const two = viaHooks({
+      schedule: async (request, call) => {
+        const answer = await call();
+        if (request.method === "POST") clockMade();
+        return answer;
+      },
+      tenant: async (request, call) => {
+        if (request.method === "POST" && new URL(request.url).pathname === "/summary") await offReadDone;
+        return call();
+      },
+    });
+    // Device one turns it off: after its switch write, device two starts, and one's removal comes after two's clock.
+    const one = viaHooks({
+      schedule: async (request, call) => {
+        if (request.method === "DELETE") {
+          device.enabling = post(owner, two, { on: true });
+          await firstClock;
+          removing = true;
+        }
+        return call();
+      },
+      tenant: async (request, call) => {
+        const answer = await call();
+        if (request.method === "GET" && removing) offRead();
+        return answer;
+      },
+    });
+    expect((await post(owner, one, { on: false }))?.status).toBe(200);
+    expect((await device.enabling)?.status).toBe(200);
+    expect((await read(owner)).body.on).toBe(true);
+    expect(await clockOf(shop.tenant)).toBeDefined();
+  });
+
+  it("keeps a day's claim after the occurrence records of thirty later hours are pruned", async () => {
+    const { shop, owner, instant } = await summaryOn();
+    const model = provider();
+    expect(await sweep(shop.tenant, instant + 60_000, model.provider)).toBe("posted");
+    // Moving the clock through later quarter hours makes an occurrence record each; none may take the day's claim with it.
+    for (let slot = 1; slot <= 31; slot++) {
+      expect((await set(owner, { on: true, hour: 8 + Math.floor(slot / 4) % 12, minute: (slot % 4) * 15 })).status).toBe(200);
+      await sweep(shop.tenant, instant + slot * 15 * 60_000 + 60_000, model.provider);
+    }
+    expect(model.requests.length).toBe(1);
+    const claims = await runInDurableObject(scheduleStub(bindings, shop.tenant), async (_instance, state) =>
+      [...(await state.storage.list({ prefix: "socc:day:" })).keys()]);
+    expect(claims.length).toBe(1);
+  });
+
+  it("makes a clock again for a switch another device turned on while this one turned it off", async () => {
+    const { shop, owner } = await ownedShop();
+    expect((await set(owner, { on: true })).status).toBe(200);
+    // The first device's switch write is done and its clock removal is on the way when the second device turns it on.
+    const racing = { ...bindings, SCHEDULES: { idFromName: (id: string) => bindings.SCHEDULES.idFromName(id),
+      get: (id: DurableObjectId) => {
+        const stub = bindings.SCHEDULES.get(id);
+        return { fetch: async (input: RequestInfo | URL, init?: RequestInit) => {
+          const request = new Request(input, init);
+          if (request.method === "DELETE") expect((await set(owner, { on: true })).status).toBe(200);
+          return stub.fetch(request);
+        } };
+      } } as unknown as DurableObjectNamespace };
+    const response = await summaryRoute(new Request("https://x/v1/feed/summary", { method: "POST",
+      headers: { ...owner, "content-type": "application/json" }, body: JSON.stringify({ on: false }) }),
+    new URL("https://x/v1/feed/summary"), racing);
+    expect(response?.status).toBe(200);
+    // The switch ends on, as the second device left it, and so does its clock.
+    expect((await read(owner)).body.on).toBe(true);
+    expect(await clockOf(shop.tenant)).toBeDefined();
+  });
+
+  it("writes no record back for a shop wiped while its model call was out", async () => {
+    const { shop, instant } = await summaryOn();
+    const model = provider();
+    const wiping: ModelProvider = { ...model.provider, complete: async (request: ChatRequest) => {
+      const wiped = await scheduleStub(bindings, shop.tenant).fetch(new Request("https://schedules/tenant-wipe", { method: "POST",
+        headers: { "content-type": "application/json", "x-wipe": "1" }, body: JSON.stringify({ tenant: shop.tenant }) }));
+      expect(wiped.status).toBe(200);
+      return model.provider.complete(request);
+    } } as ModelProvider;
+    await sweep(shop.tenant, instant + 60_000, wiping);
+    const left = await runInDurableObject(scheduleStub(bindings, shop.tenant), async (_i, state) => [...(await state.storage.list({ prefix: "socc:" })).keys()]);
+    expect(left).toEqual([]);
+  });
+
+  it("keeps the day's claim when the owner turns the summary off while its model call is out", async () => {
+    const { shop, owner, instant } = await summaryOn();
+    const model = provider();
+    const disabling: ModelProvider = { ...model.provider, complete: async (request: ChatRequest) => {
+      expect((await set(owner, { on: false })).status).toBe(200);
+      return model.provider.complete(request);
+    } } as ModelProvider;
+    await sweep(shop.tenant, instant + 60_000, disabling);
+    expect(await clockOf(shop.tenant)).toBeUndefined();
+    const claims = await runInDurableObject(scheduleStub(bindings, shop.tenant), async (_i, state) =>
+      [...(await state.storage.list({ prefix: "socc:day:" })).keys()]);
+    expect(claims).toEqual([`socc:day:${summaryDay(ZONE, instant).day}`]);
+  });
+
+  it("sweeps the summary again after the routines, so a run past the hour still attempts today's", async () => {
+    const { shop, instant } = await summaryOn();
+    const model = provider();
+    const outcomes = await runInDurableObject(scheduleStub(bindings, shop.tenant), async (instance: ScheduleObject) => {
+      const real = instance.summarySweep.bind(instance);
+      let calls = 0;
+      // The first sweep, at the alarm's start, finds nothing due yet; the second, before the alarm is armed, is when it is due.
+      vi.spyOn(instance, "summarySweep").mockImplementation(async (_nowMs, options) =>
+        ++calls === 1 ? null : real(instant + 60_000, { ...options, provider: model.provider }));
+      await instance.alarm();
+      return calls;
+    });
+    expect(outcomes).toBe(2);
+    expect(model.requests.length).toBe(1);
+  });
+
   it("makes exactly one call a day at the hour, from counts only, and posts one summary", async () => {
     const { shop, instant } = await summaryOn();
     const model = provider();
@@ -229,12 +463,12 @@ describe("the daily run", () => {
     await jobDone(shop.tenant, summaryDay(ZONE, second).fromMs + 3600 * 1000);
     expect((await admin("PUT", "/v1/admin/model/cap", { tenant: shop.tenant, capSatang: 0 })).status).toBe(200);
     const model = provider();
-    expect(await sweep(shop.tenant, first + 60_000, model.provider)).toBe("budget");
-    expect(await sweep(shop.tenant, second + 60_000, model.provider)).toBe("budget");
+    expect(await sweep(shop.tenant, first + 60_000, model.provider, true)).toBe("budget");
+    expect(await sweep(shop.tenant, second + 60_000, model.provider, true)).toBe("budget");
     expect(model.requests).toEqual([]);
     const skipped = (await posts(shop.tenant)).filter((post) => post.kind.startsWith("summary"));
     expect(skipped).toEqual([expect.objectContaining({ kind: "summary.skipped", params: { reason: "budget_used",
-      month: expect.stringMatching(/^\d{4}-\d{2}$/) }, opens: { page: "budget" } })]);
+      month: bangkokMonth(first + 60_000) }, opens: { page: "budget" } })]);
     expect(skipped[0]).not.toHaveProperty("text");
     const usage = await admin<{ counts: Record<string, number> }>("GET", `/v1/admin/model/usage?tenant=${enc(shop.tenant)}`);
     expect(usage.body.counts).toEqual({ ok: 0, failed: 0, unreadable: 0, abandoned: 0, refused: 0 });
@@ -313,5 +547,12 @@ describe("the call's size", () => {
     const instant = Date.UTC(2026, 11, 5, 1, 0, 0); // 08:00 on 5 December in Bangkok
     expect(summaryDay(ZONE, instant)).toEqual({ fromMs: Date.UTC(2026, 11, 3, 17, 0, 0), toMs: Date.UTC(2026, 11, 4, 17, 0, 0),
       day: "2026-12-04" });
+  });
+
+  it("labels the day it names when the zone's clock change skips local midnight", () => {
+    // Santiago went from 23:59 on 5 September 2026 to 01:00 on the 6th: 08:00 on the 6th summarises the 5th, which ends at 01:00.
+    const instant = Date.UTC(2026, 8, 6, 11, 0, 0);
+    expect(summaryDay("America/Santiago", instant)).toEqual({ fromMs: Date.UTC(2026, 8, 5, 4, 0, 0), toMs: Date.UTC(2026, 8, 6, 4, 0, 0),
+      day: "2026-09-05" });
   });
 });

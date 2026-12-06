@@ -15,7 +15,7 @@ export const mfeed = {
   "mfeed.device.out": "Sign it out",
   "mfeed.device.seen": "You said this was you.",
   "mfeed.err.unavailable": "Updates could not be read right now.",
-  "mfeed.err.noShop": "There is no shop to read updates for yet.",
+  "mfeed.err.noShop": "There is no workspace to read updates for yet.",
   "mfeed.kind.job.done": "{who} finished a job.",
   "mfeed.kind.job.failed": "{who} could not finish a job.",
   "mfeed.kind.routine.done": "{who} ran a routine.",
@@ -35,5 +35,5 @@ export const mfeed = {
   "mfeed.summary.costUnknown": "Spends from your AI budget.",
   "mfeed.summary.off": "Off: nothing is written or spent.",
   "mfeed.summary.failed": "Couldn't change the daily summary. Try again.",
-  "mfeed.summary.ownerOnly": "Only the shop's owner can change the daily summary.",
+  "mfeed.summary.ownerOnly": "Only the workspace's owner can change the daily summary.",
 };
