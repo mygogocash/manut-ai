@@ -2,7 +2,7 @@
 // companion, and the honest receipt of a message the person sent, which never claims it was seen.
 import type { MessageView } from "@manut/machine-client";
 import { describe, expect, it } from "vitest";
-import { answerStyle, isCompanion, landed, receiptOf, reconcile, reconciledKeys, stillOutgoing, withReceipt, type Outgoing } from "../src/chat/model";
+import { answerStyle, finalRefusal, isCompanion, landed, receiptOf, reconcile, reconciledKeys, stillOutgoing, withReceipt, type Outgoing } from "../src/chat/model";
 
 const mine = (id: string, text: string): MessageView => ({ id, role: "user", text, ts: 1 });
 const theirs = (id: string, text: string): MessageView => ({ id, role: "assistant", text, ts: 1 });
@@ -36,6 +36,13 @@ describe("a receipt", () => {
   it("changes for the one message it belongs to", () => {
     const list = [out(0, "a", "sending"), out(1, "b", "sending")];
     expect(withReceipt(list, 1, "queued").map((o) => o.receipt)).toEqual(["sending", "queued"]);
+  });
+});
+
+describe("a refusal sending again cannot change (item 342)", () => {
+  it("is the Mac's level, a passkey not given or not accepted, and a Mac that forgot this phone; never a missed answer", () => {
+    for (const note of ["level", "passkey_failed", "passkey_refused", "forgotten"]) expect(finalRefusal(note)).toBe(true);
+    for (const note of ["no_answer", "late", "busy", "in_use", "done", null, undefined]) expect(finalRefusal(note)).toBe(false);
   });
 });
 
