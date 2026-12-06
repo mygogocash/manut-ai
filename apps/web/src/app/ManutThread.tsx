@@ -278,7 +278,7 @@ function Thread({ s, api, shops, needs, answered, busy, live, onAnswer, onPassed
       return;
     }
     if (atEnd.current) el.scrollTop = el.scrollHeight;
-  }, [pager?.messages.length, lastKey, visible]);
+  }, [pager?.messages.length, lastKey, items.length, visible]);
 
   const onScroll = () => {
     const el = scroller.current;

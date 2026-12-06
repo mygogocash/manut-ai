@@ -244,7 +244,8 @@ export async function practiceOwner(now: () => number): Promise<PracticeOwner> {
         { id: `practice-feed-${shop}-job`, kind: "job.done", member: "nam", at: at(40), opens: { task: "practice-task" }, params: { taskId: "practice-task" } },
       ];
       if (one.role === "owner") {
-        posts.unshift({
+        // The summary is older than the job, so it follows it: the feed is newest first.
+        posts.push({
           id: `practice-feed-${shop}-summary`, kind: "summary", member: "manut", at: at(120), opens: { page: "team" },
           params: { day: new Date(signedInAt - 24 * HOUR).toISOString().slice(0, 10) },
           text: "Practice summary: yesterday Nam answered 6 customer questions and Pim drafted one post. Two requests wait for you.",

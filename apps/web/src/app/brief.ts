@@ -1,38 +1,71 @@
 import { feedOf, type FeedPost } from "@manut/mobile-ui";
 import { useEffect, useState } from "react";
-import type { PilotApi, WebShop } from "../api";
+import type { PilotApi, WebAnswer, WebShop } from "../api";
+
+/// The most pages one read follows. The feed is newest first and the route's page is 50 posts, so ten pages reach back over
+/// 500 posts, far more than a day of an owner's workspace; a feed with no summary in them shows no brief rather than
+/// reading for ever.
+const MAX_PAGES = 10;
 
 /// The morning brief on `/app/` (item 350a, docs/decisions/350a-morning-brief.md): the update feed of the workspace the
-/// person owns, read once a sign-in, so Home can show today's daily summary as its first card and the Manut tab can draw
-/// each summary at its time. The summary is the API's `summary` post, written once a day and masked and capped there; the
-/// API gives it to the owner alone, and a person who owns no workspace has no conversation, so nothing is read for them.
+/// person owns, read when a sign-in starts and again with the app's own refresh (every minute in view, and on coming back
+/// into view), so Home can show today's daily summary as its first card and the Manut tab can draw each summary at its time.
+/// The summary is the API's `summary` post, written once a day and masked and capped there; the API gives it to the owner
+/// alone, and a person who owns no workspace has no conversation, so nothing is read for them.
 ///
-/// A failed read shows nothing and is not tried again by itself: the brief is a nicety, and Home and the conversation stand
-/// without it. It is read again when the workspace changes or the app opens again.
-export function useBriefFeed(api: PilotApi, shops: readonly WebShop[] | null, online: boolean): readonly FeedPost[] {
+/// The summary shares the feed with every other post and the feed's page is 50, so a busy day can push it off the first
+/// page: the read follows `next` until it holds a summary. A failed read shows nothing and keeps what an earlier read held;
+/// the next refresh tries again. What was read is dropped when the sign-in ends, so a new sign-in never shows the last one's.
+///
+/// `refresh` is a number the app raises on each refresh of its own; a change reads again.
+export function useBriefFeed(
+  api: PilotApi,
+  shops: readonly WebShop[] | null,
+  online: boolean,
+  refresh = 0,
+): readonly FeedPost[] {
   // The workspace whose conversation the Manut tab shows (ManutThread.tsx `companionShopOf`), written out here so the app's
   // first load does not take the thread's module, which the shell loads lazily.
   const shop = shops?.find((one) => one.role === "owner" && one.ready) ?? null;
   const [read, setRead] = useState<{ shop: string; posts: readonly FeedPost[] } | null>(null);
   const id = shop?.id ?? null;
-  const done = read !== null && read.shop === id;
   useEffect(() => {
-    if (!id || !online || done) return;
+    // Signed out, or no workspace owned: what was read belonged to the sign-in that has ended.
+    if (!id) {
+      setRead(null);
+      return;
+    }
+    if (!online) return;
     let live = true;
-    api.webFeed(id).then(
-      (answer) => {
+    void (async () => {
+      const posts: FeedPost[] = [];
+      let before: string | undefined;
+      for (let page = 0; page < MAX_PAGES; page++) {
+        let answer: WebAnswer;
+        try {
+          answer = await (before === undefined ? api.webFeed(id) : api.webFeed(id, { before }));
+        } catch {
+          // Offline or refused: nothing more to show; the next refresh reads again.
+          return;
+        }
         if (!live) return;
         const body = answer.status === 200 && answer.body && typeof answer.body === "object" ? (answer.body as Record<string, unknown>) : null;
-        setRead({ shop: id, posts: (body && feedOf(body)?.posts) ?? [] });
-      },
-      () => {
-        // Offline or refused: nothing to show; the next opening reads again.
-      },
-    );
+        const got = body ? feedOf(body) : null;
+        if (!got) {
+          // A first page that did not read leaves what an earlier read held; a later one ends the walk with what it has.
+          if (page === 0) return;
+          break;
+        }
+        posts.push(...got.posts);
+        if (got.next === null || posts.some((one) => one.kind === "summary")) break;
+        before = got.next;
+      }
+      setRead({ shop: id, posts });
+    })();
     return () => {
       live = false;
     };
-  }, [api, id, online, done]);
+  }, [api, id, online, refresh]);
   // Only the read of the workspace shown now: another's posts never show after a switch.
   return read && read.shop === id ? read.posts : [];
 }

@@ -178,7 +178,11 @@ export function CloudManutPage({ reads, workspace, w, s, manut, now, briefMark }
   const briefs = reads.owner && briefMark && reads.feed.state === "ok" ? briefsOf(reads.feed.value) : [];
   const count = companion.state === "ok" ? companion.value.messages.length : 0;
   // A new message at the foot is scrolled to; earlier ones arriving at the top keep the reader where they were.
-  const last = companion.state === "ok" ? companion.value.messages.at(-1)?.key : undefined;
+  // The foot is the last entry drawn, a summary too: one arriving after the last message (the feed answering after the
+  // conversation) is the new foot, while earlier history arriving at the top leaves it as it was.
+  const entries = companion.state === "ok" ? threadWithBriefs(companion.value.messages, briefs, companion.value.done) : [];
+  const lastEntry = entries.at(-1);
+  const last = lastEntry ? (lastEntry.kind === "brief" ? `brief/${lastEntry.brief.id}` : lastEntry.message.key) : undefined;
   useEffect(() => {
     const el = scroller.current;
     if (el && typeof el.scrollTo === "function") el.scrollTo({ top: el.scrollHeight });
@@ -203,7 +207,7 @@ export function CloudManutPage({ reads, workspace, w, s, manut, now, briefMark }
         {pager && count === 0 && <p className="hint pf-flat">{w.empty}</p>}
         {!reads.owner && <p className="hint pf-flat">{w.helperNote}</p>}
         {pager &&
-          threadWithBriefs(pager.messages, briefs, pager.done).map((entry) =>
+          entries.map((entry) =>
             entry.kind === "brief" ? (
               <BriefMessage key={`brief/${entry.brief.id}`} brief={entry.brief} mark={briefMark ?? ""} manut={manut} s={s} now={now} />
             ) : (

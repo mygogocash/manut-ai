@@ -1110,8 +1110,8 @@ export interface PilotApi {
   webCompanionSend(input: WebCompanionSend): Promise<WebAnswer>;
   /// `GET /v1/web/feed?shop=`: Manut's updates for the shop, newest first (item 333a), a helper's as the owner's switches
   /// allow; the daily summary (item 333b) is the owner's alone. Resolves as `webApprovals` does. Read for the morning brief
-  /// (item 350a).
-  webFeed(shop: string): Promise<WebAnswer>;
+  /// (item 350a). `page.before` is the `next` cursor of the page before, as the route allows.
+  webFeed(shop: string, page?: { before?: string }): Promise<WebAnswer>;
   /// `POST /v1/web/chat/threads/pin` with exactly `{ shop, id, pinned }` (item 343): the owner pins a task thread, or unpins
   /// it, on the server, so the pin follows them. Resolves as `webApprovals` does.
   webChatPin(input: { shop: string; id: string; pinned: boolean }): Promise<WebAnswer>;

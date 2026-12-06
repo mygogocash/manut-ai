@@ -659,3 +659,24 @@ describe("what review of #569 found", () => {
     expect(card.textContent).toContain(s.otherAction("command.run", "bookings"));
   });
 });
+
+describe("a summary inserted among the messages already read (CodeRabbit, #575)", () => {
+  it("keeps a reader at the end at the end", async () => {
+    const { api, needs } = await world();
+    const props = { s, api, shops: PRACTICE_SHOPS, needs, answered: new Map(), busy: null, live: true, onAnswer: vi.fn(), onPassedOn: vi.fn(), now: NOW };
+    let height = 5000;
+    const spy = vi.spyOn(HTMLElement.prototype, "scrollHeight", "get").mockImplementation(() => height);
+    try {
+      const view = render(<ManutThread {...props} briefs={[]} />);
+      await screen.findAllByTestId("companion-ask");
+      const scroller = screen.getByTestId("companion-scroll");
+      expect(scroller.scrollTop).toBe(5000);
+      // The summary lands between two messages, so the last entry and the message count are as they were.
+      height = 6000;
+      view.rerender(<ManutThread {...props} briefs={[{ id: "s-mid", text: "A quiet day.", at: NOW - 30 * 60_000 }]} />);
+      expect(scroller.scrollTop).toBe(6000);
+    } finally {
+      spy.mockRestore();
+    }
+  });
+});

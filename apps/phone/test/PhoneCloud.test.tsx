@@ -60,6 +60,8 @@ function cloud(role: "owner" | "helper" = "owner") {
     threadsStatus: 200,
     // Posts put above the three every feed read has: the morning brief's tests' daily summaries (item 350a).
     feedExtra: [] as Record<string, unknown>[],
+    // When set, the feed's answer waits for it, so a test can have the conversation read first.
+    feedGate: null as Promise<void> | null,
     decided: 0,
   };
   const route = (r: CloudRequest): CloudReply => {
@@ -125,7 +127,14 @@ function cloud(role: "owner" | "helper" = "owner") {
     }
   };
   const transport: CloudTransport = {
-    send: async (r) => (sent.push(r), route(r)),
+    send: async (r) => {
+      sent.push(r);
+      if (r.path === "/v1/web/feed") {
+        await Promise.resolve();
+        if (state.feedGate) await state.feedGate;
+      }
+      return route(r);
+    },
     forget: async () => ((state.signedIn = false), true),
     mayHaveSession: async () => state.signedIn,
   };
@@ -435,6 +444,30 @@ describe("the morning brief in the Manut thread (item 350a)", () => {
     expect(within(thread).queryByTestId("cloud-brief")).toBeNull();
     fireEvent.click(within(thread).getByTestId("cloud-earlier"));
     expect(await within(thread).findByTestId("cloud-brief")).toBeTruthy();
+  });
+
+  it("scrolls to a summary that arrives after the last message, once the conversation has been read (CodeRabbit, #575)", async () => {
+    const scrolls: boolean[] = [];
+    const original = HTMLElement.prototype.scrollTo;
+    HTMLElement.prototype.scrollTo = function (this: HTMLElement) {
+      scrolls.push(this.querySelector("[data-brief]") !== null);
+    } as typeof HTMLElement.prototype.scrollTo;
+    try {
+      let release = () => {};
+      const { api } = (() => {
+        const shown = show();
+        shown.api.state.feedGate = new Promise<void>((go) => (release = go));
+        return shown;
+      })();
+      const thread = await screen.findByTestId("cloud-manut");
+      await within(thread).findByText("Live 4");
+      api.state.feedExtra = [summary("s-new", T0 - 1 * 60_000, BRIEF)];
+      release();
+      await within(thread).findByTestId("cloud-brief");
+      expect(scrolls.at(-1)).toBe(true);
+    } finally {
+      HTMLElement.prototype.scrollTo = original;
+    }
   });
 
   it("is not drawn for a helper, whose page has no conversation", async () => {

@@ -598,7 +598,8 @@ export function createHttpApi(options: HttpApiOptions): PilotApi {
         body: { shop: input.shop, text: input.text, thread: "companion", ...(input.file ? { file: { name: input.file.name, text: input.file.text } } : {}) } })),
     webChatPin: (input) =>
       answerOf(send({ method: "POST", path: "/v1/web/chat/threads/pin", body: { shop: input.shop, id: input.id, pinned: input.pinned }, web: true })),
-    webFeed: (shop) => answerOf(send({ method: "GET", path: "/v1/web/feed", query: { shop }, web: true })),
+    webFeed: (shop, page) =>
+      answerOf(send({ method: "GET", path: "/v1/web/feed", query: { shop, ...(page?.before === undefined ? {} : { before: page.before }) }, web: true })),
     webSignOut: async () => {
       await request<unknown>({ method: "POST", path: "/v1/web/sign-out", body: {}, web: true });
     },

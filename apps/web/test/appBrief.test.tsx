@@ -47,6 +47,61 @@ describe("the brief's feed read", () => {
   });
 });
 
+describe("the brief's feed read, reaching and refreshing (CodeRabbit, #575)", () => {
+  const shopsOwned = [owned];
+  const filler = (n: number, from: number) =>
+    Array.from({ length: n }, (_, i) => ({ id: `j-${from + i}`, kind: "job.done", member: "nam", at: "2026-12-06T02:00:00Z", opens: { task: "t" }, params: { taskId: "t" } }));
+
+  it("follows next until it reaches the summary a full page of newer posts pushed off the first page", async () => {
+    const webFeed = vi.fn(async (_shop: string, page?: { before?: string }): Promise<WebAnswer> =>
+      page?.before === undefined
+        ? { status: 200, body: { posts: filler(50, 0), next: "c1" } }
+        : { status: 200, body: { posts: [post], next: null } });
+    const api = stubApi({ webFeed });
+    const shops = [owned];
+    const { result } = renderHook(() => useBriefFeed(api, shops, true));
+    await waitFor(() => expect(result.current.some((p) => p.id === "s-1")).toBe(true));
+    expect(webFeed).toHaveBeenNthCalledWith(2, owned.id, { before: "c1" });
+  });
+
+  it("stops after ten pages when no summary is there", async () => {
+    const webFeed = vi.fn(async (): Promise<WebAnswer> => ({ status: 200, body: { posts: filler(1, 0), next: "more" } }));
+    const api = stubApi({ webFeed });
+    const shops = [owned];
+    const { result } = renderHook(() => useBriefFeed(api, shops, true));
+    await waitFor(() => expect(result.current).toHaveLength(10));
+    expect(webFeed).toHaveBeenCalledTimes(10);
+  });
+
+  it("reads again when the app refreshes, so a summary published after it opened arrives, and keeps the old read when that fails", async () => {
+    let answer: WebAnswer = { status: 200, body: { posts: [], next: null } };
+    const webFeed = vi.fn(async (): Promise<WebAnswer> => answer);
+    const api = stubApi({ webFeed });
+    const { result, rerender } = renderHook(({ tick }) => useBriefFeed(api, shopsOwned, true, tick), { initialProps: { tick: 0 } });
+    await waitFor(() => expect(webFeed).toHaveBeenCalledTimes(1));
+    answer = { status: 200, body: { posts: [post], next: null } };
+    rerender({ tick: 1 });
+    await waitFor(() => expect(result.current.map((p) => p.id)).toEqual(["s-1"]));
+    answer = { status: 503, body: { error: "unavailable" } };
+    rerender({ tick: 2 });
+    await waitFor(() => expect(webFeed).toHaveBeenCalledTimes(3));
+    expect(result.current.map((p) => p.id)).toEqual(["s-1"]);
+  });
+
+  it("drops the read when the sign-in ends, so the same workspace signed into again is read afresh", async () => {
+    let answer: WebAnswer = { status: 200, body: { posts: [], next: null } };
+    const webFeed = vi.fn(async (): Promise<WebAnswer> => answer);
+    const api = stubApi({ webFeed });
+    const { result, rerender } = renderHook(({ shops }: { shops: readonly WebShop[] | null }) => useBriefFeed(api, shops, true), { initialProps: { shops: shopsOwned as readonly WebShop[] | null } });
+    await waitFor(() => expect(webFeed).toHaveBeenCalledTimes(1));
+    rerender({ shops: null });
+    answer = { status: 200, body: { posts: [post], next: null } };
+    rerender({ shops: shopsOwned });
+    await waitFor(() => expect(result.current.map((p) => p.id)).toEqual(["s-1"]));
+    expect(webFeed).toHaveBeenCalledTimes(2);
+  });
+});
+
 describe("practice's feed", () => {
   it("has this morning's summary for the owned workspace, saying it is practice, and none for the helped one", async () => {
     const world = await practiceOwner(() => Date.parse("2026-12-06T03:00:00Z"));
@@ -56,5 +111,12 @@ describe("practice's feed", () => {
     expect(brief?.text).toMatch(/^Practice summary:/);
     expect(theirs.posts.some((p) => p.kind === "summary")).toBe(false);
     expect((await world.feed("someone-else")).status).toBe(403);
+  });
+
+  it("keeps its posts newest first, the job before the older summary (CodeRabbit, #575)", async () => {
+    const world = await practiceOwner(() => Date.parse("2026-12-06T03:00:00Z"));
+    const mine = (await world.feed(owned.id)).body as { posts: { at: string }[] };
+    const times = mine.posts.map((p) => Date.parse(p.at));
+    expect(times).toEqual([...times].sort((a, b) => b - a));
   });
 });

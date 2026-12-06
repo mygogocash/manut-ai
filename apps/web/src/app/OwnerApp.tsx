@@ -186,7 +186,9 @@ export function OwnerApp({ cloud: transport }: {
 
   const shops = phase.name === "in" ? phase.shops : null;
   // The owned workspace's update feed, for the morning brief on Home and in the Manut tab (item 350a, brief.ts).
-  const briefFeed = useBriefFeed(api, shops, online);
+  // The brief reads again with each refresh of the app's own below, so a summary published after the app opened arrives.
+  const [briefTick, setBriefTick] = useState(0);
+  const briefFeed = useBriefFeed(api, shops, online, briefTick);
 
   async function read(): Promise<void> {
     if (!shops) return;
@@ -226,10 +228,16 @@ export function OwnerApp({ cloud: transport }: {
     if (!shops || !online) return;
     void readNow.current();
     const timer = setInterval(() => {
-      if (document.visibilityState !== "hidden") void readNow.current();
+      if (document.visibilityState !== "hidden") {
+        void readNow.current();
+        setBriefTick((n) => n + 1);
+      }
     }, REFRESH_MS);
     const visible = () => {
-      if (document.visibilityState === "visible") void readNow.current();
+      if (document.visibilityState === "visible") {
+        void readNow.current();
+        setBriefTick((n) => n + 1);
+      }
     };
     document.addEventListener("visibilitychange", visible);
     return () => {
