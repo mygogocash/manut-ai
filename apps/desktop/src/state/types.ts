@@ -233,6 +233,8 @@ export type ApprovalItem = {
   outside?: boolean;
   /** This app cannot answer it (a kind or a state this version does not know): no answer is offered, and the card says
    *  to update the app. */
+  /** The core's stamp for this ask (`ask_gen`), sent back with each press so it never settles a later ask that reused the request id. */
+  ask_gen?: number;
   outdated?: boolean;
   resolved?: ApprovalChoice;
   /** Who settled it, when it was not the person at this Mac: a paired phone's device id (src/remote/serve.ts). */
@@ -261,6 +263,7 @@ export type ClarifyItem = {
   multi?: boolean;
   /** An interview: every question of the ask (2-5), answered in one card. */
   questions?: ClarifyQuestion[];
+  ask_gen?: number;
   subagent?: AskSubagent;
   outside?: boolean;
   answer?: string;
