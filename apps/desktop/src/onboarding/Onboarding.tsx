@@ -39,6 +39,7 @@ const DOES_WORDS: Record<Does, Key> = {
   service: "onb.does.service",
   food: "onb.does.food",
   content: "onb.does.content",
+  coding: "onb.does.coding",
   other: "onb.does.other",
 };
 
