@@ -270,11 +270,22 @@ export async function sendToCompanion(api: CompanionApi, shop: string, text: str
   };
   const fresh = await Promise.race([reread(), gave]);
   clearTimeout(timer);
-  if (fresh?.ok) return { ok: true, value: { ...fresh.value, answer } };
+  if (fresh?.ok) return { ok: true, value: { ...joinHeld(pager, fresh.value), answer } };
   // The send committed, but the reread may have found the session over. That refusal is kept beside the success, so a
   // caller that checks the account for it on any other read still does, and keeps nothing of the old scope.
   const why = fresh?.why;
   return why === "signed_out" || why === "session_ended" ? { ok: true, value: { ...appended.value, ended: why } } : appended;
+}
+
+/// The pager a reread gives, with what the phone had already loaded kept. When the newest page read overlaps the history
+/// held, the held messages older than the overlap stay above it and the held pager's own place in the older pages stays,
+/// so a send never takes away messages the person scrolled up to load. When the two do not overlap, the reread alone is
+/// the truth, as its pager says, because a hole between them could never be offered to fill.
+function joinHeld(held: Pager, fresh: Pager): Pager {
+  const first = fresh.messages[0];
+  const at = first ? held.messages.findIndex((one) => one.key === first.key) : -1;
+  if (at <= 0) return fresh;
+  return { ...fresh, messages: [...held.messages.slice(0, at), ...fresh.messages], queue: held.queue, cursor: held.cursor, done: held.done };
 }
 
 /// Whether `next` follows `last` with nothing between: the same segment and the next number, or the first message of an

@@ -157,6 +157,27 @@ describe("sending to the companion", () => {
     for (const numbers of bySegment.values()) expect(numbers).toEqual(numbers.map((_, i) => numbers[0]! + i));
   });
 
+  it("keeps the older history already loaded when the reread overlaps it, and its place in the older pages", async () => {
+    const { api, companion } = world();
+    // Twenty exchanges roll the practice companion into several segments, so more is held than one reread page.
+    for (let i = 0; i < 20; i++) companion.send(OWNED, `before ${i}`);
+    const open = await openCompanion(api, OWNED, 200);
+    if (!open.ok) throw new Error(open.why);
+    const held = keys(open.value.messages);
+    expect(held.length).toBeGreaterThan(40);
+    companion.send(OWNED, "from another tab");
+    const after = await sendToCompanion(api, OWNED, "from this tab", open.value);
+    if (!after.ok) throw new Error(after.why);
+    const now = keys(after.value.messages);
+    // Nothing loaded disappears, nothing repeats, and the order holds: the held history first, then what is new.
+    expect(now.slice(0, held.length)).toEqual(held);
+    expect(new Set(now).size).toBe(now.length);
+    expect(after.value.messages.some((one) => one.text === "from this tab")).toBe(true);
+    // The older pages are as the held pager had them, not as a newest-page read leaves them.
+    expect(after.value.done).toBe(open.value.done);
+    expect(after.value.cursor).toEqual(open.value.cursor);
+  });
+
   it("keeps the send when the reread after it finds the session over, and says so apart from the success", async () => {
     const { companion } = world();
     let sentOnce = false;
