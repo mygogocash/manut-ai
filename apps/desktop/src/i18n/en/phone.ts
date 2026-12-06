@@ -45,6 +45,7 @@ export const phone = {
   // a message the person sent from the phone (item 338): honest receipts only, never a read mark
   "phone.sending": "Sending",
   "phone.queued": "Queued",
+  "phone.seen": "Seen",
   "phone.notSent": "Didn't send",
   "phone.tryAgain": "Try again",
   // the approval's sheet: closing it is not an answer

@@ -11,7 +11,7 @@ import { Banner, Button, Switch } from "@manut/ui-kit";
 import { useEffect, useRef, useState } from "react";
 import { useMobileHost } from "../host";
 import { offlineEn, type OfflineWords } from "../strings/offline";
-import { OFFLINE_MAX_BYTES, sizeText, viewOf, type OfflineRefusal, type OfflineStatus, type OfflineStore, type OfflineView } from "./model";
+import { OFFLINE_MAX_BYTES, offlineErasures, onOfflineErased, sizeText, viewOf, type OfflineRefusal, type OfflineStatus, type OfflineStore, type OfflineView } from "./model";
 
 type Busy = null | "on" | "off" | "clear" | "read";
 
@@ -52,6 +52,9 @@ export function useOfflineStorage(store: OfflineStore, w: OfflineWords) {
       live.current = false;
     };
   }, [store, attempt]);
+
+  // The copy erased from outside this card (sign-out): what it shows is gone with it, and a read still on its way is dropped.
+  useEffect(() => onOfflineErased(store, () => setView(null)), [store]);
 
   async function once(kind: Busy, work: () => Promise<void>): Promise<void> {
     if (inFlight.current) return;
@@ -106,8 +109,9 @@ export function useOfflineStorage(store: OfflineStore, w: OfflineWords) {
 
   function open(): Promise<void> {
     return once("read", async () => {
+      const erased = offlineErasures(store);
       const result = await store.read(w.reason);
-      if (!live.current) return;
+      if (!live.current || offlineErasures(store) !== erased) return;
       if (!result.ok) {
         setNote({ text: refusalWords(w, result.refusal), error: true });
         return;

@@ -370,6 +370,7 @@ export const machines: Record<keyof typeof en, string> = {
   "machines.note.not_editable": "머신은 이 파일을 원격으로 저장하지 않습니다. 가려졌거나, 잘렸거나, 텍스트가 아니기 때문입니다. 아무것도 쓰지 않았습니다.",
   "machines.note.too_large": "이 텍스트는 저장할 수 있는 256 KiB를 넘습니다. 아무것도 쓰지 않았습니다.",
   "machines.note.displaced_kept": "머신이 초안을 썼을 수 있으며, 더 새로운 버전의 파일은 옆의 .manut-edit 파일에 보관했습니다. 다시 저장하기 전에 파일을 확인하세요. 편집 내용은 여기 남아 있습니다.",
+  "machines.note.bad_file": "머신이 그 파일을 받지 않았습니다. 20,000자 이하의 텍스트 파일을 첨부하세요.",
   "machines.note.unwritten": "머신이 파일을 쓰지 못했습니다. 아무것도 쓰지 않았고 편집 내용은 여기 남아 있습니다.",
   "machines.touch.file_read": "{machine}에서 파일 읽기",
   "machines.editor.title": "{machine}의 편집기에서 열기",

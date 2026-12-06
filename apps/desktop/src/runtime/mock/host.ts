@@ -33,6 +33,7 @@ import type {
   Msg,
   OpMap,
   ShopRow,
+  TurnUsage,
 } from "../../lib/protocol";
 import type { NodeSessionResult } from "../../harness/session";
 import { firstWords, type ThreadEvent, type ThreadOps } from "../../threads/types";
@@ -820,7 +821,11 @@ export class MockHost {
       withdrawn: (agentId) => {
         for (const [id, w] of this.pending) if (w.key === key && w.agent === agentId) this.dropAgentAsk(id, w);
       },
-      end: (outcome) => live() && this.endTurn(key, outcome),
+      end: (outcome, usage) => live() && this.endTurn(key, outcome, { usage }),
+      // after Stop the turn is over here; its usage goes out on its own event, and only while no newer turn has started in this chat
+      late: (usage) => {
+        if (!this.turns[key]) this.ev(key, "turn.usage", { usage });
+      },
     };
     this.mind.send({ key, text, before: this.before(key, text), prompt: this.buddyInstructions() }, out);
   }
@@ -862,7 +867,7 @@ export class MockHost {
       });
   }
 
-  private endTurn(key: string, outcome: "done" | "interrupted" | "error", { drop = false } = {}): void {
+  private endTurn(key: string, outcome: "done" | "interrupted" | "error", { drop = false, usage }: { drop?: boolean; usage?: TurnUsage | null } = {}): void {
     const t = this.turns[key];
     if (!t) return;
     t.timers.forEach(clearTimeout);
@@ -873,7 +878,8 @@ export class MockHost {
     const [bot, session] = splitKey(key);
     if (session === undefined) this.bots[bot].running = false;
     if (drop) this.queues[key] = [];
-    this.ev(key, "turn.end", { outcome });
+    // what the turn used, when Buddy's agent said (item 247); a scripted turn calls no model and says nothing
+    this.ev(key, "turn.end", { outcome, ...(usage ? { usage } : {}) });
     this.ev(key, "bot.status", { status: this.bots[bot].status, running: false });
     // A member Pause everyone stopped starts nothing, so a message that waited behind this turn keeps waiting for
     // Resume everyone (`startQueued` then sends it).
@@ -1635,6 +1641,11 @@ export class MockHost {
     // ---- Manut's update feed (item 333a): Practice has no shop in the cloud to post from, so its feed is empty, and the Manut page
     // shows only Kit's coding jobs on this Mac.
     "updates.list": () => ({ shop: this.shop, posts: [], next: null }),
+    // The daily summary (item 333b) spends from a shop's AI budget, which Practice has none of, so its switch is not shown.
+    "updates.summary": () => ({ shop: this.shop, summary: null }),
+    "updates.setSummary": () => {
+      throw new OpError("unavailable", t("mfeed.err.unavailable"));
+    },
 
     // ---- Settings › People: the sample owner, helper and invite, which only the person's own shop has. The list is the shop
     // being viewed; a change acts on the shop its list was read for, as on the connected runtime.

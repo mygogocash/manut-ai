@@ -19,6 +19,10 @@ import { pullRequest, setOpen, standInGh } from "../../.claude/skills/lead-merge
 import "../../.claude/skills/lead-merge/scripts/item-pr.test.mjs";
 // The merge queue's CI step (item 299b), tested beside its script for the same reason.
 import "../../.claude/skills/lead-merge/scripts/merge-queue.test.mjs";
+// The orchestrator's skills (5 Dec 2026): their tests live beside their scripts and run here, with the lead's.
+import "../../.claude/skills/stacked-items/scripts/stacked-items.test.mjs";
+import "../../.claude/skills/qa-pass/scripts/qa-pass.test.mjs";
+import "../../.claude/skills/codex-review/scripts/codex-review.test.mjs";
 
 const scripts = join(dirname(fileURLToPath(import.meta.url)), "..", "..", ".claude", "skills", "lead-merge", "scripts");
 const scratch = mkdtempSync(join(tmpdir(), "lead-merge-"));
