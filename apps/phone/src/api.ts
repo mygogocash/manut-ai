@@ -32,7 +32,8 @@ export interface PhoneApi {
   /** Empties the plugin's jar, after the server's sign-out answered or when the session is in a state the page cannot
    *  use. False when the jar's item could not be removed. */
   clear(): Promise<boolean>;
-  /** Whether the jar holds a live sign-in, which is all the page may know of it. */
+  /** Whether the jar holds a live sign-in, which is all the page may know of it. It rejects when the jar could not be
+   *  asked, so a failed question is never mistaken for a confirmed empty jar (the client then asks the server). */
   signedIn(): Promise<boolean>;
 }
 
@@ -82,12 +83,10 @@ export function phoneApi(call: PluginCall = invoke): PhoneApi {
       }
     },
     signedIn: async () => {
-      try {
-        const answer = await call(command("signed_in"));
-        return isRecord(answer) && answer.signedIn === true;
-      } catch {
-        return false;
-      }
+      // No catch: a plugin that is missing or refuses leaves the question unanswered, and only a jar that said it holds
+      // no sign-in may end the session and delete the offline copy with it.
+      const answer = await call(command("signed_in"));
+      return isRecord(answer) && answer.signedIn === true;
     },
   };
 }
