@@ -118,4 +118,53 @@ describe("the store as a phone sees it", () => {
     expect(source.items[4]).toMatchObject({ kind: "clarify", questions: [{ id: "a", question: "A", choices: ["x"], multi: true }] });
     expect(sourceOf(state, "nope")).toBeNull();
   });
+
+  it("keeps a message still preparing its hand-over, or failed, out of what a phone sees (item 343b, CodeRabbit PR 537)", () => {
+    const state = {
+      bots: [],
+      chats: {
+        buddy: {
+          turn: null,
+          items: [
+            { kind: "user", id: "ok", ts: 1, text: "Sent" },
+            { kind: "user", id: "prep", ts: 2, text: "Preparing", preparing: true },
+            { kind: "user", id: "bad", ts: 3, text: "Refused", error: "not_taken" },
+          ],
+        },
+      },
+    } as unknown as AppState;
+    expect(sourceOf(state, "buddy")!.items.map((i) => i.id)).toEqual(["ok"]);
+  });
+
+  it("says of the person's messages what the agent's session did with them, and names a file without its words (item 343b)", () => {
+    const state = {
+      bots: [],
+      chats: {
+        "agent:s1": {
+          turn,
+          items: [
+            { kind: "user", id: "taken", ts: 10, text: "First", readAt: 10_500 },
+            { kind: "user", id: "waits", ts: 11, text: "Second", wait: "queued" },
+            { kind: "user", id: "dropped", ts: 12, text: "Third", wait: "dropped" },
+            // A history read back while running says 0, and a steer's mark is the steer's acceptance: neither is a read.
+            { kind: "user", id: "history", ts: 13, text: "Old", readAt: 0 },
+            { kind: "user", id: "steer", ts: 14, text: "Steer", steered: true, readAt: 14_000 },
+            { kind: "user", id: "file", ts: 15, text: "", files: [{ name: "notes.txt", size: 5, kind: "file", url: null }] },
+            { kind: "assistant", id: "a1", ts: 16, text: "On it", readAt: 16_000 },
+          ],
+        },
+      },
+    } as unknown as AppState;
+    const items = sourceOf(state, "agent:s1")!.items;
+    const byId = (id: string) => items.find((i) => i.id === id) as unknown as Record<string, unknown>;
+    expect(byId("taken")).toMatchObject({ seenAt: 10_500 });
+    expect(byId("taken").queued).toBeUndefined();
+    expect(byId("waits")).toMatchObject({ queued: true });
+    expect(byId("waits").seenAt).toBeUndefined();
+    for (const id of ["dropped", "history", "steer", "a1"]) {
+      expect(byId(id).seenAt, id).toBeUndefined();
+      expect(byId(id).queued, id).toBeUndefined();
+    }
+    expect(byId("file")).toMatchObject({ files: [{ name: "notes.txt" }] });
+  });
 });
