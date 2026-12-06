@@ -862,6 +862,15 @@ export function CustomizePage() {
       if (removeIntent.current !== held) return;
       // An opening that failed is cached by its intent, so the next Remove would only repeat it: the question stays open on a
       // new intent. A failure after the yes was sent keeps its intent, so that press consumes the same approval.
+      // A routine that is gone (another window removed it before the question opened) is not asked about again: its row goes, as
+      // `routineDo` takes a row away on `not_found`, its question closes, and the list is read again (CodeRabbit, 6 Dec 2026).
+      if (held.intent.failedToOpen && (e as { code?: string })?.code === "not_found") {
+        removeIntent.current = null;
+        if (rows.kind === "ready") setRows({ kind: "ready", value: { shop: rows.value.shop, items: rows.value.items.filter((r) => r.id !== row.id) } });
+        routinesDispatch({ type: "done", what: "remove" });
+        void rereadRows(viewingRef.current);
+        return;
+      }
       if (held.intent.failedToOpen && rows.kind === "ready") removeIntent.current = openRemoval(rows.value.shop, row);
       routinesDispatch({ type: "failed", message: (e as Error)?.message || t("rt.change.refused") });
     }

@@ -85,6 +85,37 @@ describe("a removal confirmation", () => {
     expect(consume).not.toHaveBeenCalled();
   });
 
+  it("a Cancel that came while opening was pending settles no and never sends a yes", async () => {
+    let finish!: (value: { id: string; revision: number }) => void;
+    const decide = vi.fn(async () => undefined);
+    const intent = new RemovalIntent({ open: () => new Promise(resolve => { finish = resolve; }), decide });
+    const pressed = intent.approve();
+    const refused = pressed.then(() => null, (e: Error) => e);
+    await intent.cancel();
+    finish(approval);
+    expect(await refused).toBeInstanceOf(Error);
+    expect(decide.mock.calls).toEqual([[approval, false]]);
+  });
+
+  it("a no that failed in transit after a Cancel during opening is retried by the press, then reported if it fails again", async () => {
+    const fail = async (): Promise<void> => { throw { code: "offline", message: "offline" }; };
+    for (const [again, settles] of [[async () => undefined, true], [fail, false]] as const) {
+      let finish!: (value: { id: string; revision: number }) => void;
+      const decide = vi.fn(again).mockImplementationOnce(fail);
+      const consume = vi.fn(async () => undefined);
+      const intent = new RemovalIntent({ open: () => new Promise(resolve => { finish = resolve; }), decide });
+      const pressed = intent.perform(() => true, consume);
+      const outcome = pressed.then(value => ({ value }), (error: unknown) => ({ error }));
+      await intent.cancel();
+      finish(approval);
+      const result = await outcome;
+      if (settles) expect(result).toEqual({ value: false });
+      else expect(result).toMatchObject({ error: { code: "offline" } });
+      expect(decide.mock.calls).toEqual([[approval, false], [approval, false]]);
+      expect(consume).not.toHaveBeenCalled();
+    }
+  });
+
   it("an uncertain yes followed by terminal Cancel closes without a consume", async () => {
     const decide = vi.fn().mockRejectedValueOnce({ code: "offline", message: "lost yes" }).mockRejectedValueOnce({ code: "already_decided", message: "settled" });
     const intent = new RemovalIntent({ open: async () => approval, decide });

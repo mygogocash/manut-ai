@@ -1489,13 +1489,18 @@ export class HttpHost {
   /** Takes one of `shop`'s routines away, with its runs and its clock: `POST /v1/routines/remove` with exactly `{ routineId, approval }`,
    *  the settled yes this runtime holds for that shop and that routine (item 238b). Without one nothing is sent. Only a routine the
    *  read lists for that shop is sent. Its answer names the routine that went and holds none of it. A lost answer keeps the yes, so
-   *  the owner's next press consumes the same approval and never asks for a new one. */
+   *  the owner's next press consumes the same approval and never asks for a new one. If the read that followed the lost answer no
+   *  longer lists the routine, it went: the yes is dropped and the press is told "not found", as the page reads it (CodeRabbit, 6 Dec 2026). */
   private async removeRoutine(p: OpMap["routine.remove"]["params"]): Promise<{ routine: string }> {
     this.noTeam(p.shop);
     const { shop, work } = this.ownedTeam(p.shop);
     const routineId = p.routine;
-    if (typeof routineId !== "string" || !work.routines.some((r) => r.id === routineId)) throw notFound();
+    if (typeof routineId !== "string") throw notFound();
     const held = typeof p.approval === "string" ? this.routineRemovals.get(p.approval, shop.id, routineId) : null;
+    if (!work.routines.some((r) => r.id === routineId)) {
+      if (held?.approved) this.routineRemovals.consumed(p.approval as string);
+      throw notFound();
+    }
     if (!held?.approved) throw new OpError("approval_required", t("rt.change.refused"));
     if (held.request.expiresAt! <= Date.now()) throw new OpError("approval_expired", t("rt.change.refused"));
     const json = (await this.change(shop, REMOVE_ROUTINE_PATH, { routineId, approval: p.approval }, routineWords)) as { removed?: unknown } | null;
