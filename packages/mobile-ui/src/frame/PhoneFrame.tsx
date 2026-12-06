@@ -18,6 +18,7 @@ import { CloudAccount, CloudSessionProvider, useCloudSession } from "../cloud/Cl
 import { cloudClient, type CloudWorkspace } from "../cloud/client";
 import { CloudChatPage, CloudManutPage, FeedCard } from "../cloud/CloudPages";
 import { useWorkspaceReads, workspaceOf } from "../cloud/useWorkspaceReads";
+import { detailOf } from "../cloud/asks";
 import { offlineEn } from "../strings/offline";
 import { cloudReadsEn } from "../strings/cloudReads";
 import { OfflineStorage } from "../offline/OfflineStorage";
@@ -418,7 +419,10 @@ function FrameBody({ s, words, backend, practice, practiceNote, clock = Date.now
       );
   } else if (page.kind === "home") {
     const feed = cloudOn && words.feed ? <FeedCard feed={reads.feed} words={words.feed} w={cloudReadsEn} s={s} now={now} retry={() => void reads.retry()} /> : null;
-    content = <PhoneHome s={s} words={f} machines={machines} chats={chats} multi={multi} settled={settled} now={now} go={go} feed={feed} />;
+    const waiting = cloudOn && reads.asks.state === "ok" ? reads.asks.value : [];
+    const first = waiting[0] ? (detailOf(waiting[0].record.request).text ?? cloudReadsEn.waiting) : "";
+    const cloudNeeds = waiting.length > 0 ? { count: waiting.length, title: first, open: () => go({ kind: "manut" }) } : null;
+    content = <PhoneHome s={s} words={f} machines={machines} chats={chats} multi={multi} settled={settled} now={now} go={go} feed={feed} cloudNeeds={cloudNeeds} />;
   } else if (page.kind === "needs") {
     content = <NeedsPage s={s} words={f} machines={machines} chats={chats} multi={multi} settled={settled} now={now} go={go} />;
   } else if (page.kind === "more") {

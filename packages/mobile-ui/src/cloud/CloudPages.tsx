@@ -9,6 +9,7 @@ import { whenText } from "@manut/format";
 import { Button, Pulse, Skeleton, Tag } from "@manut/ui-kit";
 import { useCallback, useEffect, useRef, useState, type ReactNode } from "react";
 import { Composer } from "../chat/Composer";
+import "./cloud.css";
 import { MemberFace } from "../frame/Face";
 import { keepRead, type OfflineStore } from "../offline/model";
 import type { MobileStrings } from "../strings/frame";
@@ -32,12 +33,30 @@ export function ReadError({ w, offline, retry, testId }: { w: CloudReadsWords; o
   );
 }
 
-function Message({ m, w, message, s, now }: { m: MobileStrings["mac"]; w: { manut: string }; message: { key: string; from: "owner" | "buddy"; text: string; at: number }; s: MobileStrings; now: number }) {
+/** A message: the person's on the right; Manut's a bubble in the lifelong conversation and, in a task chat, full width under
+ *  Manut's face and name (item 338's rule for the two). */
+function Message({ m, w, message, s, now, flat = false }: { m: MobileStrings["mac"]; w: { manut: string }; message: { key: string; from: "owner" | "buddy"; text: string; at: number }; s: MobileStrings; now: number; flat?: boolean }) {
   const when = whenText(s, iso(message.at), now);
   if (message.from === "owner") {
     return (
       <article className="pf-you" aria-label={`${m.you}, ${when}`} data-message={message.key}>
         <p className="pf-text">{message.text}</p>
+      </article>
+    );
+  }
+  if (flat) {
+    return (
+      <article className="pf-reply pc-flat" data-message={message.key} data-style="flat">
+        <div className="pc-who-row">
+          <MemberFace member="manut" size={24} />
+          <p className="pf-who">
+            {w.manut}
+            <span className="pf-when">{`, ${when}`}</span>
+          </p>
+        </div>
+        <div className="pf-reply-body">
+          <p className="pf-text">{message.text}</p>
+        </div>
       </article>
     );
   }
@@ -87,7 +106,7 @@ function CloudAsk({ w, approval, role, outcome, busy, decide }: {
   return (
     <article className="box pf-ask" aria-label={w.waiting} data-ask={request.id} data-testid="cloud-ask">
       <Tag tone="wait">{w.waiting}</Tag>
-      {text && <p className="big">{text}</p>}
+      {text && <p className="pf-ask-text">{text}</p>}
       {outcome ? (
         <p role="status" data-testid="cloud-ask-outcome">
           {outcomeText(w, outcome)}
@@ -278,7 +297,7 @@ export function CloudChatPage({ client, workspace, thread, title, w, s, manut, n
         )}
         {part.value.messages.length === 0 && <p className="hint pf-flat">{w.noChat}</p>}
         {part.value.messages.map((message) => (
-          <Message key={message.id} m={s.mac} w={{ manut }} message={{ ...message, key: message.id }} s={s} now={now} />
+          <Message key={message.id} m={s.mac} w={{ manut }} message={{ ...message, key: message.id }} s={s} now={now} flat />
         ))}
       </>
     );

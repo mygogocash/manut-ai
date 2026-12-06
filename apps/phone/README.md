@@ -27,7 +27,7 @@ it is named for the device's role, not one platform.
 | `src/scanner.ts` | The camera QR reader (item 347): `nativeScanner()` (`available`, `scan(signal)`) and `pairingFromScan`, the one place a scanned text is read, by `readPairingLink`. Wired into no screen yet (items 336 and 339) |
 | `src/api.ts` | The page's side of the API plugin (item 341a): `request`, `clear` and `signedIn`, the web app's `/v1/web/*` contract with no host, header or cookie in the page, and `phoneTransport`, the shared cloud client's transport over it (item 341c), through which the account card on the pairing screen and More signs in, lists the workspaces and signs out |
 | `src/passkeys.ts` | The passkey seam that item 243 fills |
-| `src/strings.ts` | The app's words, and the pages' few words about a browser or a tab said for the app |
+| `src/strings.ts` | The app's words, and the pages' few words about a browser or a tab said for the app, with the desktop's `mfeed` area for Home's feed card (item 341e) |
 | `src/tour.ts` | The Simulator tour's taps (pairing, Practice, the sheet, the chat, the drawer, Needs you, More) and its Live Activity stops (a build made with `VITE_PHONE_TOUR=1` only) |
 | `spike/` | Item 240's spikes: Web Crypto, the secure context, the channel's handshake and Practice mode in the iOS web view |
 | `src-tauri/` | The Tauri shell: `tauri.conf.json` (the content policy, iOS 17), `capabilities/default.json`, and `gen/apple`, the Xcode project, with its `Info.plist`, entitlements and icon set |
