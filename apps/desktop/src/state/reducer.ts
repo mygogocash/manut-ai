@@ -504,17 +504,22 @@ function reduceEvent(state: AppState, ev: BridgeEvent, now: number): AppState {
         // the note now lives in its own row: it is not the answer still being written
         return note ? patchTurn(base, (t) => ({ ...t, streaming: "", cut: undefined, askNote: undefined })) : base;
       });
-    case "prompt.expired":
+    case "prompt.expired": {
+      // An undelivered expiry names the generation of the press that failed: an adapter may have opened a new ask under the same
+      // request id since, and that one stays open (CodeRabbit, PR 428). An expiry with no generation closes by id, as before.
+      const gen = typeof ev.ask_gen === "number" ? ev.ask_gen : undefined;
+      const mine = (i: { ask_gen?: number }) => gen === undefined || i.ask_gen === gen;
       return touchChat(state, bot, (c) =>
         withItems(
           c,
           c.items.map((i) => {
-            if (i.kind === "approval" && i.request_id === ev.request_id && !i.resolved) return { ...i, expired: ev.reason, ...(ev.note ? { expiredNote: ev.note } : {}) };
-            if (i.kind === "clarify" && i.request_id === ev.request_id && i.answer === undefined) return { ...i, expired: ev.reason };
+            if (i.kind === "approval" && i.request_id === ev.request_id && !i.resolved && mine(i)) return { ...i, expired: ev.reason, ...(ev.note ? { expiredNote: ev.note } : {}) };
+            if (i.kind === "clarify" && i.request_id === ev.request_id && i.answer === undefined && mine(i)) return { ...i, expired: ev.reason };
             return i;
           }),
         ),
       );
+    }
     case "turn.end":
       return touchChat(state, bot, (c) => {
         let base = c;

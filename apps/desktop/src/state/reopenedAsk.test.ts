@@ -91,3 +91,22 @@ it("a question reopened with no context drops the old question's context row", (
   expect(s.chats[BOT]!.items.filter((i) => i.id === "clarify-note-q1")).toHaveLength(0);
   expect(clarifies(s)).toHaveLength(1);
 });
+
+// CodeRabbit on #428 (rule: a late event names the generation it closes): an undelivered expiry carries the press's `ask_gen`, so the
+// failed press never marks the card of an ask that reused its request id as expired. One with no generation keeps closing by id.
+it("an undelivered expiry of the old ask leaves the reopened approval and question open, and one of the same generation closes it", () => {
+  const ask = (gen: number) => ({ event: "approval.request", request_id: "r1", title: "Allow?", command: "", choices: ["deny", "once"], ask_gen: gen });
+  const expired = (id: string, gen?: number) => ({ event: "prompt.expired", request_id: id, reason: "cancelled", undelivered: true, ...(gen === undefined ? {} : { ask_gen: gen }) });
+  let s = event(event(opened(), ask(1)), ask(2));
+  s = event(s, expired("r1", 1));
+  expect(approvals(s)[0]).not.toHaveProperty("expired");
+  s = event(s, expired("r1", 2));
+  expect(approvals(s)[0]).toMatchObject({ expired: "cancelled" });
+
+  const q = (gen: number) => ({ event: "clarify.request", request_id: "q1", question: "Which?", ask_gen: gen });
+  let t = event(event(opened(), q(5)), q(6));
+  t = event(t, expired("q1", 5));
+  expect(clarifies(t)[0]).not.toHaveProperty("expired");
+  t = event(t, expired("q1"));
+  expect(clarifies(t)[0]).toMatchObject({ expired: "cancelled" });
+});

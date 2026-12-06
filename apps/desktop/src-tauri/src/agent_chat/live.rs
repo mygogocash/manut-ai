@@ -122,6 +122,16 @@ fn write_lines(stdin: &ChatInputQueue, lines: &[String]) -> Result<(), String> {
 }
 
 /// Adjacent `delta` events of one read window become one, so a fast token stream is a few UI messages.
+/// The event that tells every page an ask is over because its press was decided and not delivered. It names the generation the
+/// press was on, so a newer ask that reused the request id is not closed by it; a press with no generation names none.
+fn undelivered_expiry(request_id: &str, ask_gen: Option<u64>) -> serde_json::Value {
+    let mut expired = json!({"request_id": request_id, "reason": "cancelled", "undelivered": true});
+    if let Some(g) = ask_gen {
+        expired["ask_gen"] = json!(g);
+    }
+    expired
+}
+
 fn merge_deltas(events: Vec<Event>) -> Vec<Event> {
     // streamed answer text, and streamed thinking text, each joined with the piece right before it of its own kind
     let joinable = |e: &Event| e.as_object().is_some_and(|m| m.len() == 2 && matches!(s(e, "event").as_str(), "delta" | "thinking") && m.get("text").is_some_and(Value::is_string));
@@ -1398,7 +1408,8 @@ impl ChatSessions {
         if let (Receipt::Undelivered { .. }, false) = (&receipt, replayed) {
             // Every page that shows the ask, and any that takes the chat up later, learns it is over: decided, and not delivered.
             // The words are the page's (`undelivered`); the ask is never sent again.
-            deliver(&sink, vec![ev("prompt.expired", json!({"request_id": a.request_id, "reason": "cancelled", "undelivered": true}))]);
+            // It names the generation the press was on, so a newer ask that reused the request id is not closed by it.
+            deliver(&sink, vec![ev("prompt.expired", undelivered_expiry(&a.request_id, a.ask_gen))]);
         }
         Ok(receipt)
     }
@@ -1545,6 +1556,12 @@ fn stop(s: ChatLive, grace: Duration) {
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn an_undelivered_expiry_names_the_generation_of_the_press_it_closes() {
+        assert_eq!(super::undelivered_expiry("r1", Some(3)), json!({"request_id": "r1", "reason": "cancelled", "undelivered": true, "ask_gen": 3}));
+        assert_eq!(super::undelivered_expiry("r1", None), json!({"request_id": "r1", "reason": "cancelled", "undelivered": true}));
+    }
+
     use super::*;
     use crate::agent_chat::subagents::thinking_event;
     use crate::agent_chat::claude::Claude;
