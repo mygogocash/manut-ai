@@ -171,9 +171,12 @@ export const AUDIT_ACTIONS = [
   "artifact.removed",
   // Buddy's chat with the owner (chat-store.ts, docs/connected-chat.md): an exchange kept, the owner's message and Buddy's
   // answer, and a thread the owner deleted. Each names the thread and the owner's message by their ids, never a word of
-  // either, a thread's title or what the model was sent.
+  // either, a thread's title or what the model was sent. A pin the owner set or cleared on a thread (item 343) names the
+  // thread by its id alone.
   "chat.message_sent",
   "chat.thread_deleted",
+  "chat.thread_pinned",
+  "chat.thread_unpinned",
   // Stripe payment links for the shop's subscription (stripe-payments.ts): an operator makes a link, which sends nothing;
   // a payment Stripe reports is written as `subscription_payment.recorded` by the system, and a signed report that cannot
   // count (a checkout the shop never made, another currency or amount) as refused, with why. Each names the checkout by

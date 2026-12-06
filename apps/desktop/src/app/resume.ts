@@ -349,7 +349,8 @@ export interface CoreList {
 /**
  * The snapshot to restore when the core holds the session list (item 218): the view from the page's own storage (`raw`), and the
  * sessions from the core, each read by the same `parseSession` as before. A snapshot that holds the list itself (one written
- * before item 218, or after a save to the core failed, which carries no `sessionsIn`) wins when it is newer than the core's * list or the core has none yet, which is how the list first moves there. With no view saved, the core's sessions come back
+ * before item 218, or after a save to the core failed, which carries no `sessionsIn`) wins when it is as new as or newer than the core's
+ * list or the core has none yet, which is how the list first moves there. With no view saved, the core's sessions come back
  * with an empty view.
  */
 export function joinResume(raw: string | null | undefined, core: CoreList | null): ResumeSnap | null {

@@ -110,6 +110,7 @@ export const phone: Record<keyof typeof en, string> = {
   "phone.unpinChat": "고정 해제",
   "phone.chatActions": "{title} 작업",
   "phone.pinsFull": "대화는 20개까지 고정할 수 있어요. 먼저 하나를 해제하세요.",
+  "phone.pinFailed": "고정을 바꾸지 못했어요. 연결을 확인하고 다시 시도하세요.",
   "phone.search": "검색",
   "phone.settings": "설정",
   "phone.account": "계정",

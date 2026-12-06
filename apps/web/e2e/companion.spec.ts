@@ -28,9 +28,10 @@ async function openManut(page: Page): Promise<void> {
 
 const card = (page: Page, id: string) => page.getByTestId("companion-ask").filter({ has: page.locator(`[data-ask='${id}']`) });
 // An answer makes the page read what waits again, and once that read lands the shop's settled record replaces the card. So a
-// receipt is the card's own words or, if the refresh got there first, that record: never only the card, which may be gone.
-const receipt = (page: Page, id: string, words: string | RegExp) =>
-  card(page, id).getByText(words).or(page.locator(`[data-testid='companion-settled'][data-ask='${id}']`));
+// receipt is the card's own words or, if the refresh got there first, that record saying the same outcome in its own words
+// (`settledWords`): never only the card, which may be gone, and never a record of a different outcome.
+const receipt = (page: Page, id: string, words: string | RegExp, settledWords: RegExp) =>
+  card(page, id).getByText(words).or(page.locator(`[data-testid='companion-settled'][data-ask='${id}']`).filter({ hasText: settledWords }));
 
 test("reads as one conversation across a rollover, with the waiting requests where they were asked", async ({ page }) => {
   await openManut(page);
@@ -76,7 +77,7 @@ test("answers a request only by its own buttons: scrolling and swiping answer no
   expect(decisions).toEqual([]);
 
   await late.getByRole("button", { name: "Approve" }).tap();
-  await expect(receipt(page, "practice-bm-late", "Approved and sent.")).toBeVisible();
+  await expect(receipt(page, "practice-bm-late", "Approved and sent.", /Approved by/)).toBeVisible();
   await expect(page.locator("[data-ask='practice-bm-late']").getByRole("button", { name: "Approve" })).toHaveCount(0);
 });
 
@@ -84,7 +85,7 @@ test("a request someone else answered first says so, and sends nothing twice", a
   await openManut(page);
   const taken = card(page, "practice-ksn-taken");
   await taken.getByRole("button", { name: "Approve" }).tap();
-  await expect(receipt(page, "practice-ksn-taken", /Lek already approved this from the LINE link/)).toBeVisible();
+  await expect(receipt(page, "practice-ksn-taken", /Lek already approved this from the LINE link/, /Approved by Lek from the LINE link/)).toBeVisible();
   await expect(page.locator("[data-ask='practice-ksn-taken']").getByRole("button", { name: "Approve" })).toHaveCount(0);
 });
 
@@ -136,3 +137,41 @@ for (const scheme of ["light", "dark"] as const) {
     }
   });
 }
+
+// Item 343: the + sheet open above the box, a text file attached and sent, and Seen under the message the server let through.
+test("attaches pasted text from the + sheet, sends it, and shows Seen only under the message sent", async ({ page }, info) => {
+  await openManut(page);
+  await expect(page.getByTestId("companion-seen")).toHaveCount(0);
+  await page.getByRole("button", { name: "Attach a text file" }).tap();
+  const sheet = page.getByTestId("chat-attach-sheet");
+  await expect(sheet).toContainText("pictures and other files can't be sent yet");
+  await page.getByTestId("chat-attach-text").fill("ข้าว,48\nไข่,5");
+  await page.getByTestId("chat-attach-name").fill("ราคา.csv");
+  const screen = page.viewportSize()?.width ?? 0;
+  const shot = async (what: string) => {
+    if (shots) await page.screenshot({ path: `${shots}/${`${info.project.name}-manut-${what}`.replace(/[^\w%-]+/g, "_")}.png` });
+  };
+  // The composer keeps the foot's width beside the open sheet: the sheet is a row above it, never a column beside it.
+  const box = await page.getByTestId("chat-composer").boundingBox();
+  expect(box!.width).toBeGreaterThan(screen * 0.75);
+  await shot("attach-sheet");
+  await page.getByTestId("chat-attach-add").tap();
+  await expect(page.getByTestId("chat-attached")).toContainText("ราคา.csv");
+  await shot("attached");
+  await page.getByRole("textbox", { name: "Message Manut" }).fill("ราคาเปลี่ยนไหม");
+  await page.getByRole("button", { name: "Send" }).tap();
+  await expect(page.getByTestId("companion-seen")).toHaveCount(1);
+  await expect(page.getByTestId("companion-file")).toContainText("ราคา.csv");
+  await expect(page.getByTestId("chat-attached")).toHaveCount(0);
+  await shot("seen");
+  // Open the sheet again and measure the whole page laid out at its full height, as the layout test above measures it.
+  await page.getByRole("button", { name: "Attach a text file" }).tap();
+  await page.addStyleTag({
+    content: ".pf.pf-shell, .pf-shell .pf-main, .pf-shell .ps-body, .pf-shell .pf-scroll { height: auto !important; max-height: none !important; overflow: visible !important; }",
+  });
+  for (const scale of TEXT_SCALES) {
+    await page.evaluate((f) => document.documentElement.style.setProperty("--ui-scale", String(f)), scale);
+    await setTextScale(page, scale);
+    expect.soft(await findProblems(page, screen), `with Seen and the sheet open, at ${percent(scale)} text`).toEqual([]);
+  }
+});

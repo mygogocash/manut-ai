@@ -90,3 +90,32 @@ test("lists posts as articles the keyboard walks one by one, and a click opens t
   await page.getByTestId("upd-open").nth(2).click();
   await expect(page.getByTestId("upd-post")).toHaveCount(0);
 });
+
+// Manut's daily summary (item 333b): the owner's switch above the posts, off by default at 08:00 with the line on what it spends; on
+// it says so and keeps a new hour; a summary post says Manut's own words; and a helper's page shows nothing of the switch.
+test("the owner turns the daily summary on and moves its hour; a summary post says Manut's words", async ({ page }) => {
+  await mock("mock.updates", { posts: [{ id: "upd-9", kind: "summary", member: "manut", at: Date.now() - HOUR, opens: { page: "team" },
+    params: { day: "2026-12-04" }, text: "A calm day: the team finished two jobs." }] });
+  await openUpdates(page);
+  const sw = page.getByRole("switch", { name: "Daily summary" });
+  await expect(sw).toHaveAttribute("aria-checked", "false");
+  await expect(page.getByTestId("upd-summary-cost")).toContainText("Off: nothing is written or spent.");
+  await expect(page.getByTestId("upd-summary-hour")).toHaveValue("8");
+  await expect(page.getByRole("article")).toContainText("A calm day: the team finished two jobs.");
+  await page.screenshot({ path: `${SHOTS}/updates-summary-off.png` });
+  await sw.click();
+  await expect(sw).toHaveAttribute("aria-checked", "true");
+  await expect(page.getByTestId("upd-summary-cost")).not.toContainText("Off:");
+  await page.getByTestId("upd-summary-hour").selectOption("19");
+  await expect(page.getByTestId("upd-summary-hour")).toHaveValue("19");
+  await expect(sw).toHaveAttribute("aria-checked", "true");
+  await expect(sw).toBeEnabled();
+  await page.screenshot({ path: `${SHOTS}/updates-summary-on.png`, animations: "disabled" });
+});
+
+test("a helper's page shows nothing of the daily summary's switch", async ({ page }) => {
+  await mock("mock.summary", { helper: true });
+  await openUpdates(page);
+  await expect(page.getByTestId("upd-empty")).toBeVisible();
+  await expect(page.getByTestId("upd-summary")).toHaveCount(0);
+});

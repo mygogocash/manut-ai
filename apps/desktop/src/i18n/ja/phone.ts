@@ -110,6 +110,7 @@ export const phone: Record<keyof typeof en, string> = {
   "phone.unpinChat": "ピン留めを外す",
   "phone.chatActions": "{title} の操作",
   "phone.pinsFull": "ピン留めできるチャットは 20 件までです。先にどれかを外してください。",
+  "phone.pinFailed": "ピン留めを変更できませんでした。接続を確認して、もう一度お試しください。",
   "phone.search": "検索",
   "phone.settings": "設定",
   "phone.account": "アカウント",

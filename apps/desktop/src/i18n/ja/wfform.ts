@@ -7,7 +7,7 @@ export const wfform: Record<keyof typeof en, string> = {
   "wfform.hint": "ワークフローフォルダーに JSON ファイルを 1 つ書きます。手で書けるのと同じファイルです。新しいファイルとして保存され、既存のファイルは置き換えません。手順を読んで許可するまで実行されません。",
   "wfform.name": "名前",
   "wfform.project": "プロジェクトフォルダー",
-  "wfform.project.ph": "/Users/you/code/shop",
+  "wfform.project.ph": "/Users/you/code/site",
   "wfform.agent": "エージェント",
   "wfform.agent.pick": "エージェントを選ぶ",
   "wfform.agent.gone": "{id}(利用できません)",
