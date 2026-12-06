@@ -1,7 +1,7 @@
 // Practice's vault and outposts (docs/browser-control.md, "The owner's Connections"), so Customize › Connections can be
 // seen and tried without an API: two sample sign-ins, one of them refused by its site this morning, as the design canvas's
 // states board draws them, and two sample outposts, a Mac at the front desk and a cloud outpost. They belong to the person's
-// own shop; at Ran Pa Noi, the sample shop they help at, a helper sees none (host.ts).
+// own shop; at Noi Photography, the sample shop they help at, a helper sees none (host.ts).
 //
 // The rules are the API's (apps/api/src/sign-in-vault.ts), said again for Practice: a password is 1 to 1,024 characters, an
 // outpost's name is 1 to 80 letters once trimmed, with no control characters, and a new sign-in, who may use one and a
@@ -57,15 +57,15 @@ export class PracticeVault {
   /** How many sign-ins were added here, so each gets an id of its own. */
   private added = 0;
 
-  /** The sample vault as it stands at `now` (seconds): the Shopee sign-in used by Nam 40 minutes ago, the carrier portal's
+  /** The sample vault as it stands at `now` (seconds): the project board sign-in used by Nam 40 minutes ago, the accounting portal's
    *  refused by its site 25 minutes ago, the front desk's Mac online and the cloud outpost asleep. */
   constructor(now: number) {
     this.signIns = [
       {
-        id: "practice-signin-shopee",
-        site: "Shopee Seller Centre",
-        username: "baan.mali@example.com",
-        origins: ["https://seller.shopee.co.th", "https://accounts.shopee.co.th"],
+        id: "practice-signin-board",
+        site: "Project board",
+        username: "hello@northlight.example",
+        origins: ["https://board.example", "https://accounts.board.example"],
         members: ["nam", "ton"],
         state: "working",
         passwordSetAt: now - 20 * DAY,
@@ -77,9 +77,9 @@ export class PracticeVault {
       },
       {
         id: "practice-signin-carrier",
-        site: "Carrier portal",
-        username: "baanmali",
-        origins: ["https://track.carrier.example"],
+        site: "Accounting portal",
+        username: "northlight",
+        origins: ["https://books.example"],
         members: ["nam"],
         state: "broken",
         passwordSetAt: now - 12 * DAY,

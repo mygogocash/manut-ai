@@ -52,7 +52,7 @@ describe("the Switches page", () => {
     await screen.findByRole("list", { name: "Switches" });
     fireEvent.click(screen.getByRole("button", { name: "Turn on Manut's chat" }));
     const question = screen.getByRole("dialog", { name: "Turn on Manut's chat?" });
-    expect(question.textContent).toContain("Each message is one model call billed to the shop's monthly cap");
+    expect(question.textContent).toContain("Each message is one model call billed to the workspace's monthly cap");
     expect(setFlag).not.toHaveBeenCalled();
     // Keeping it as it is sends nothing.
     fireEvent.click(within(question).getByRole("button", { name: "Keep it as it is" }));

@@ -61,7 +61,7 @@ export function PaymentsTab({ shop }: { shop: Shop }) {
         </p>
         <div style={{ display: "flex", flexWrap: "wrap", gap: 12 }}>
           <div className="field" style={{ flex: "1 1 220px" }}>
-            <label htmlFor="pp-id">Shop's PromptPay id</label>
+            <label htmlFor="pp-id">Workspace's PromptPay id</label>
             <input
               id="pp-id"
               className="input"
@@ -116,7 +116,7 @@ export function PaymentsTab({ shop }: { shop: Shop }) {
               <QrIcon />
             </span>
             <h3>No code yet</h3>
-            <p>Enter the shop's PromptPay id to make a code.</p>
+            <p>Enter the workspace's PromptPay id to make a code.</p>
           </div>
         )}
       </section>
@@ -163,7 +163,7 @@ function RecordPayment({
     const found: { order?: string; amount?: string; id?: string } = {};
     if (!orderRef.trim()) found.order = "Write the order number, like SP-2301.";
     if (amountSatang === null) found.amount = BAD_AMOUNT;
-    if (!id || buildQr(id, "").kind !== "ready") found.id = "Enter the shop's PromptPay id in the QR section first.";
+    if (!id || buildQr(id, "").kind !== "ready") found.id = "Enter the workspace's PromptPay id in the QR section first.";
     setProblems(found);
     setRecorded(null);
     setError(null);

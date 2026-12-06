@@ -41,7 +41,7 @@ function renderGate(gate: PilotGate | (() => Promise<PilotGate>), onForget = () 
 
 /// Each body row of the cohort table: the shop, then its cells, as an operator reads them.
 function tableRows(): string[][] {
-  const table = screen.getByRole("table", { name: "Shops" });
+  const table = screen.getByRole("table", { name: "Workspaces" });
   return within(table).getAllByRole("row").slice(1).map((row) => [
     within(row).getByRole("rowheader").textContent ?? "",
     ...within(row).getAllByRole("cell").map((cell) => cell.textContent ?? ""),
@@ -49,17 +49,17 @@ function tableRows(): string[][] {
 }
 
 describe("the Pilot gate view", () => {
-  it("shows the two shares against their lines and every shop's trial, payment and activity", async () => {
+  it("shows the two shares against their lines and every workspace's trial, payment and activity", async () => {
     renderGate(gateOf([BAAN_MALI, SABAI_TEA, SOM_TAM, KANOM_JEEN], { counted: 2, paid: measure(1, 50, 25, true),
       active: measure(1, 50, 50, true), status: "on_track" }));
 
     expect(await screen.findByText("On track")).toBeTruthy();
-    expect(screen.getByText("Both shares are at or above their lines, counting 2 shops.")).toBeTruthy();
-    expect(screen.getByText(/Phase 1 passes when at least 25% of shops pay ฿499 after their 14 free days, and at least 50% are still active on day 14\./)).toBeTruthy();
+    expect(screen.getByText("Both shares are at or above their lines, counting 2 workspaces.")).toBeTruthy();
+    expect(screen.getByText(/Phase 1 passes when at least 25% of workspaces pay ฿499 after their 14 free days, and at least 50% are still active on day 14\./)).toBeTruthy();
 
     const paid = screen.getByRole("region", { name: "Paid ฿499" });
     expect(within(paid).getByText("50%")).toBeTruthy();
-    expect(within(paid).getByText("1 of 2 shops.")).toBeTruthy();
+    expect(within(paid).getByText("1 of 2 workspaces.")).toBeTruthy();
     expect(within(paid).getByText("At or above 25%")).toBeTruthy();
     const active = screen.getByRole("region", { name: "Active on day 14" });
     expect(within(active).getByText("50%")).toBeTruthy();
@@ -67,8 +67,8 @@ describe("the Pilot gate view", () => {
     expect(within(active).getByText("The owner decided a reply in the 7 days up to and including day 14.")).toBeTruthy();
 
     expect(screen.getByText("2 of 4 counted")).toBeTruthy();
-    const table = screen.getByRole("table", { name: "Shops" });
-    expect(within(table).getAllByRole("columnheader").map((cell) => cell.textContent)).toEqual(["Shop", "Trial started",
+    const table = screen.getByRole("table", { name: "Workspaces" });
+    expect(within(table).getAllByRole("columnheader").map((cell) => cell.textContent)).toEqual(["Workspace", "Trial started",
       "Today", "Paid", "Active on day 14", "Owner's last decision"]);
     expect(tableRows()).toEqual([
       ["Baan Mali", "7 December", "Day 16 Trial ended", "Paid 21 December", "Yes", "20 December 15:00"],
@@ -80,7 +80,7 @@ describe("the Pilot gate view", () => {
     expect(screen.queryByRole("region", { name: "Left out of the count" })).toBeNull();
   });
 
-  it("lists a shop its owner made in the app as not counted, past its day 14 and paid, and says when an operator added one", async () => {
+  it("lists a workspace its owner made in the app as not counted, past its day 14 and paid, and says when an operator added one", async () => {
     const own = shop({ tenant: "t5", name: "Khao Hom", trialStartedAt: "2026-12-07T03:00:00.000Z", day: 16, trialEnded: true,
       paid: true, paidAt: "2026-12-21T05:00:00.000Z", paidSatang: 49900, activeOnDay14: "yes", selfServe: true, inCohort: false });
     const added = shop({ tenant: "t6", name: "Baan Fon", selfServe: true, inCohort: true });
@@ -95,7 +95,7 @@ describe("the Pilot gate view", () => {
     expect(screen.queryByRole("button", { name: "Count Baan Mali in the pilot gate" })).toBeNull();
   });
 
-  it("counts a shop its owner made when the operator adds it, reads the gate again, and says so when the change fails", async () => {
+  it("counts a workspace its owner made when the operator adds it, reads the gate again, and says so when the change fails", async () => {
     const own = shop({ tenant: "t5", name: "Khao Hom", selfServe: true, inCohort: false });
     const left = gateOf([own], { counted: 0, paid: measure(0, null, 25, false), active: measure(0, null, 50, false),
       status: "not_enough_data" });
@@ -112,7 +112,7 @@ describe("the Pilot gate view", () => {
     expect(screen.getByText("Counted: an operator added it")).toBeTruthy();
   });
 
-  it("counts a shop its owner made only once an operator adds it, in practice as on the API", async () => {
+  it("counts a workspace its owner made only once an operator adds it, in practice as on the API", async () => {
     const { pilotGate } = await import("../src/api/gate");
     const ended = { name: "Khao Hom", trialStartedAt: "2026-12-07T03:00:00.000Z", decisions: ["2026-12-18T05:00:00.000Z"],
       subscriptionPayments: [] };
@@ -123,7 +123,7 @@ describe("the Pilot gate view", () => {
     expect(pilotGate([{ tenant: "t2", ...ended, selfServe: true, addedToCohort: true }], now, []).cohort.counted).toBe(1);
   });
 
-  it("leaves a shop out from its owner's yes to deleting it and names it, in practice as on the API", async () => {
+  it("leaves a workspace out from its owner's yes to deleting it and names it, in practice as on the API", async () => {
     const { pilotGate } = await import("../src/api/gate");
     const ended = { trialStartedAt: "2026-12-07T03:00:00.000Z", decisions: ["2026-12-18T05:00:00.000Z"],
       subscriptionPayments: [] };
@@ -144,7 +144,7 @@ describe("the Pilot gate view", () => {
     ]);
   });
 
-  it("names each shop left out because its owner said yes to deleting it, and why, under the shops it counts", async () => {
+  it("names each workspace left out because its owner said yes to deleting it, and why, under the workspaces it counts", async () => {
     const gate = gateOf([BAAN_MALI, SOM_TAM], { counted: 1, paid: measure(1, 100, 25, true), active: measure(1, 100, 50, true),
       status: "on_track" });
     renderGate({ ...gate, leftOut: [
@@ -154,9 +154,9 @@ describe("the Pilot gate view", () => {
     ] });
 
     const left = await screen.findByRole("region", { name: "Left out of the count" });
-    expect(within(left).getByText("2 shops")).toBeTruthy();
+    expect(within(left).getByText("2 workspaces")).toBeTruthy();
     expect(within(left).getByText(
-      "A shop leaves the count once its owner says yes to deleting its data, even before the deletion finishes. The shares above do not include these shops.",
+      "A workspace leaves the count once its owner says yes to deleting its data, even before the deletion finishes. The shares above do not include these workspaces.",
     )).toBeTruthy();
     const items = within(within(left).getByRole("list", { name: "Left out of the count" })).getAllByRole("listitem");
     expect(items.map((item) => item.textContent)).toEqual([
@@ -171,31 +171,31 @@ describe("the Pilot gate view", () => {
     renderGate(gateOf([SABAI_TEA], { counted: 1, paid: measure(0, 0, 25, false), active: measure(0, 0, 50, false),
       status: "below_line" }));
     expect(await screen.findByText("Below the line")).toBeTruthy();
-    expect(screen.getByText("Paying shops are under 25% and shops active on day 14 under 50%, counting 1 shop."))
+    expect(screen.getByText("Paying workspaces are under 25% and workspaces active on day 14 under 50%, counting 1 workspace."))
       .toBeTruthy();
     const paid = screen.getByRole("region", { name: "Paid ฿499" });
     expect(within(paid).getByText("0%")).toBeTruthy();
-    expect(within(paid).getByText("0 of 1 shop.")).toBeTruthy();
+    expect(within(paid).getByText("0 of 1 workspace.")).toBeTruthy();
     expect(within(paid).getByText("Under 25%")).toBeTruthy();
     expect(within(screen.getByRole("region", { name: "Active on day 14" })).getByText("Under 50%")).toBeTruthy();
   });
 
-  it("counts nothing until some shop's day 14 has passed, and shows no share before then", async () => {
+  it("counts nothing until some workspace's day 14 has passed, and shows no share before then", async () => {
     const none = measure(0, null, 25, false);
     renderGate(gateOf([SOM_TAM, KANOM_JEEN], { counted: 0, paid: none, active: { ...none, thresholdPercent: 50 },
       status: "not_enough_data" }));
     expect(await screen.findByText("Not enough data yet")).toBeTruthy();
-    expect(screen.getByText("No shop has reached the end of day 14 yet, so nothing is counted.")).toBeTruthy();
+    expect(screen.getByText("No workspace has reached the end of day 14 yet, so nothing is counted.")).toBeTruthy();
     for (const name of ["Paid ฿499", "Active on day 14"]) {
       const tile = screen.getByRole("region", { name });
-      expect(within(tile).getByText("No shops yet")).toBeTruthy();
-      expect(within(tile).getByText("No shop has finished its free days.")).toBeTruthy();
+      expect(within(tile).getByText("No workspaces yet")).toBeTruthy();
+      expect(within(tile).getByText("No workspace has finished its free days.")).toBeTruthy();
       expect(within(tile).queryByText(/^(Under|At or above) /)).toBeNull();
     }
     expect(screen.getByText("0 of 2 counted")).toBeTruthy();
   });
 
-  it("says the gate was not measured rather than show a cohort with a shop left out, and tries again", async () => {
+  it("says the gate was not measured rather than show a cohort with a workspace left out, and tries again", async () => {
     let calls = 0;
     const { getGate } = renderGate(() => {
       calls += 1;
@@ -203,7 +203,7 @@ describe("the Pilot gate view", () => {
         { counted: 0, paid: measure(0, null, 25, false), active: measure(0, null, 50, false), status: "not_enough_data" }));
     });
     expect((await screen.findByRole("alert")).textContent).toMatch(
-      /The API could not read every shop's records, so it did not measure the gate rather than leave a shop out\./);
+      /The API could not read every workspace's records, so it did not measure the gate rather than leave a workspace out\./);
     expect(screen.queryByRole("table")).toBeNull();
     fireEvent.click(screen.getByRole("button", { name: "Try again" }));
     expect(await screen.findByText("Not enough data yet")).toBeTruthy();
@@ -244,11 +244,11 @@ describe("the Pilot gate in the console", () => {
     const { nav, form } = await openGate();
     expect(nav.getAttribute("aria-current")).toBe("page");
     expect(screen.getByRole("heading", { level: 1, name: "Pilot gate" })).toBeTruthy();
-    expect(screen.getByText("Paying shops are under 25%, counting 1 shop.")).toBeTruthy();
+    expect(screen.getByText("Paying workspaces are under 25%, counting 1 workspace.")).toBeTruthy();
     expect(tableRows()[0]).toEqual(["Baan Mali", "10 November", "Day 15 Trial ended", "Not yet", "Yes", "23 November 05:18"]);
     // Customers' order payments stay in each shop's PromptPay tab: this form is the shop paying Manut AI.
     expect(screen.queryByRole("tab", { name: "PromptPay" })).toBeNull();
-    expect((within(form).getByLabelText("Shop") as HTMLSelectElement).value).toBe("shop_baanmali");
+    expect((within(form).getByLabelText("Workspace") as HTMLSelectElement).value).toBe("shop_baanmali");
     expect((within(form).getByLabelText("Amount in baht") as HTMLInputElement).value).toBe("499");
     const list = within(form.parentElement!).getByRole("region", { name: "Baan Mali's payments to Manut AI" });
     expect(await within(list).findByText("None recorded yet.")).toBeTruthy();
@@ -284,7 +284,7 @@ describe("the Pilot gate in the console", () => {
     expect(await api.listSubscriptionPayments("shop_baanmali")).toHaveLength(1);
   });
 
-  it("leaves Baan Mali out once Fon says yes to deleting it and names it, never a deletion page's demo shop", async () => {
+  it("leaves Baan Mali out once Fon says yes to deleting it and names it, never a deletion page's demo workspace", async () => {
     const { api } = await openGate();
     expect(tableRows().map((row) => row[0])).toContain("Baan Mali");
     const asked = await api.deleteShop({ tenant: "shop_baanmali", confirmName: "Baan Mali" });
@@ -303,12 +303,12 @@ describe("the Pilot gate in the console", () => {
     // Baan Mali was the one shop past its day 14, so nothing is counted now, and its payments are no longer offered.
     expect(screen.getByText("Not enough data yet")).toBeTruthy();
     const form = screen.getByRole("form", { name: "Record a subscription payment" });
-    expect((within(form).getByLabelText("Shop") as HTMLSelectElement).value).not.toBe("shop_baanmali");
+    expect((within(form).getByLabelText("Workspace") as HTMLSelectElement).value).not.toBe("shop_baanmali");
   });
 
-  it("shows each shop's own payments, and a shop in the side menu goes back to its own page", async () => {
+  it("shows each workspace's own payments, and a workspace in the side menu goes back to its own page", async () => {
     const { nav, form } = await openGate();
-    fireEvent.change(within(form).getByLabelText("Shop"), { target: { value: "shop_sabaitea" } });
+    fireEvent.change(within(form).getByLabelText("Workspace"), { target: { value: "shop_sabaitea" } });
     const other = within(form.parentElement!).getByRole("region", { name: "Sabai Tea's payments to Manut AI" });
     expect(await within(other).findByText("None recorded yet.")).toBeTruthy();
 
@@ -356,7 +356,7 @@ describe("the Pilot gate's payment link", () => {
     }
   });
 
-  it("makes one link for the chosen shop on a double press, shows it to copy, and says nothing was sent", async () => {
+  it("makes one link for the chosen workspace on a double press, shows it to copy, and says nothing was sent", async () => {
     const create = vi.fn(() => Promise.resolve(LINK));
     renderWith({ getFlags: () => Promise.resolve(ON), createSubscriptionCheckout: create });
     const section = await screen.findByRole("region", { name: "Payment link" });
@@ -375,7 +375,7 @@ describe("the Pilot gate's payment link", () => {
 
     // A link is one shop's: choosing another shop puts it away.
     const form = screen.getByRole("form", { name: "Record a subscription payment" });
-    fireEvent.change(within(form).getByLabelText("Shop"), { target: { value: "t2" } });
+    fireEvent.change(within(form).getByLabelText("Workspace"), { target: { value: "t2" } });
     expect(within(section).queryByLabelText(/^Payment link for/)).toBeNull();
     expect(within(section).getByRole("button", { name: "Make a payment link for Sabai Tea" })).toBeTruthy();
   });
