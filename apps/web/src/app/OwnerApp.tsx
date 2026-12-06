@@ -296,6 +296,8 @@ export function OwnerApp({ cloud: transport }: {
     setReading(false);
     setNeeds(null);
     setReadAt(null);
+    // An answer still on its way is the deleted account's too: a new epoch makes it fail the guard in `answer`, as Sign out does.
+    sessionEpoch.current += 1;
     setAnswered(new Map());
     flow.reset();
     setPhase({ name: "signIn" });

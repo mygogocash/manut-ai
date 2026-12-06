@@ -182,6 +182,73 @@ describe("the Manut tab's conversation", () => {
     await waitFor(() => expect(order().at(-2)).toBe("cht-practice-2/m5"));
   });
 
+  it("offers Earlier after a send into a conversation that was held empty when another tab has written more since", async () => {
+    let sentOnce = false;
+    const row = (id: string, n: number) => ({ id: `m${n}`, from: n % 2 ? "owner" : "buddy", text: `${id} ${n}`, at: new Date(NOW - (100 - n) * 60_000).toISOString() });
+    const { api, needs } = await world({
+      webCompanion: async () => ({ status: 200, body: sentOnce ? { current: { id: "cht-b", segment: 2 }, earlier: [{ id: "cht-a", segment: 1 }] } : { current: null, earlier: [] } }),
+      webChatThread: async (_shop, id, page) => {
+        const all = Array.from({ length: id === "cht-b" ? 42 : 40 }, (_, i) => row(id, i + 1));
+        const end = page?.before ? all.findIndex((one) => one.id === page.before) : all.length;
+        const start = Math.max(0, end - (page?.limit ?? 50));
+        return { status: 200, body: { messages: all.slice(start, end), next: start > 0 ? all[start]!.id : null } };
+      },
+      webCompanionSend: async () => {
+        sentOnce = true;
+        return { status: 200, body: { thread: { id: "cht-b", segment: 2 }, message: row("cht-b", 41), answer: row("cht-b", 42) } };
+      },
+    });
+    show(api, needs);
+    const box = await screen.findByRole("textbox", { name: s.companion.messageLabel });
+    fireEvent.change(box, { target: { value: "hello" } });
+    await act(async () => {
+      fireEvent.click(screen.getByRole("button", { name: s.companion.send }));
+    });
+    await waitFor(() => expect(order()).toContain("cht-b/m42"));
+    expect(screen.getByTestId("companion-earlier")).toBeTruthy();
+  });
+
+  it("drops an earlier page that was read for a pager a send has since replaced, so no hole is hidden", async () => {
+    let total = 120;
+    let sentOnce = false;
+    let release: () => void = () => undefined;
+    const row = (n: number) => ({ id: `m${n}`, from: n % 2 ? "owner" : "buddy", text: `cht-b ${n}`, at: new Date(NOW - (200 - n) * 60_000).toISOString() });
+    const { api, needs } = await world({
+      webCompanion: async () => ({ status: 200, body: { current: { id: "cht-b", segment: 1 }, earlier: [] } }),
+      webChatThread: async (_shop, _id, page) => {
+        const all = Array.from({ length: total }, (_, i) => row(i + 1));
+        const end = page?.before ? all.findIndex((one) => one.id === page.before) : all.length;
+        const start = Math.max(0, end - (page?.limit ?? 50));
+        const body = { status: 200, body: { messages: all.slice(start, end), next: start > 0 ? all[start]!.id : null } };
+        // The first earlier read is held, as one still on its way when the send finishes.
+        if (page?.before && !sentOnce) await new Promise<void>((resolve) => { release = resolve; });
+        return body;
+      },
+      webCompanionSend: async () => {
+        sentOnce = true;
+        total = 160;
+        return { status: 200, body: { thread: { id: "cht-b", segment: 1 }, message: row(159), answer: row(160) } };
+      },
+    });
+    show(api, needs);
+    await waitFor(() => expect(order()).toContain("cht-b/m120"));
+    await act(async () => {
+      fireEvent.click(screen.getByTestId("companion-earlier"));
+    });
+    fireEvent.change(await screen.findByRole("textbox", { name: s.companion.messageLabel }), { target: { value: "hello" } });
+    await act(async () => {
+      fireEvent.click(screen.getByRole("button", { name: s.companion.send }));
+    });
+    await waitFor(() => expect(order()).toContain("cht-b/m160"));
+    await act(async () => {
+      release();
+      await new Promise((resolve) => setTimeout(resolve, 20));
+    });
+    // The page for the old pager (m61 to m90) did not go in above the replacement, which would have left m91 to m130 unread.
+    expect(order()).not.toContain("cht-b/m90");
+    expect(screen.getByTestId("companion-earlier")).toBeTruthy();
+  });
+
   it("says why a message did not go, with Try again only where sending again could change it", async () => {
     const { api, needs } = await world({ webCompanionSend: async () => ({ status: 403, body: { error: "feature_disabled", feature: "buddyChat" } }) });
     show(api, needs);

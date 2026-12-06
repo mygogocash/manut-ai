@@ -141,7 +141,7 @@ function Thread({ s, api, shops, needs, answered, busy, live, onAnswer, onPassed
   /// Where the reader was before earlier messages arrived above them: the scroller's height and position then.
   const anchor = useRef<{ height: number; top: number } | null>(null);
   /// A page of earlier messages that arrived while the thread was hidden, held until it shows.
-  const parked = useRef<Pager | null>(null);
+  const parked = useRef<{ page: Pager; from: Pager } | null>(null);
   const nextKey = useRef(0);
   const shopId = shop?.id ?? null;
   /// Counts the person's tries to open the conversation again after it failed, so a try runs the opening effect once more.
@@ -176,7 +176,12 @@ function Thread({ s, api, shops, needs, answered, busy, live, onAnswer, onPassed
 
   /// Puts a page of earlier messages above what is held. The reader's place is taken now, as the page goes in, not when it was
   /// asked for: they may have scrolled while it came.
-  const putOlder = useCallback((page: Pager) => {
+  const putOlder = useCallback((page: Pager, from: Pager) => {
+    // A read that began on a pager since replaced (a send found a gap and took the newest page again) carries pagination
+    // that belongs to the old one: its cursor could end the history early and hide the messages between. It is dropped, and
+    // Earlier reads again from the pager held.
+    const now = pagerNow.current;
+    if (now && (now.done !== from.done || JSON.stringify(now.cursor) !== JSON.stringify(from.cursor))) return;
     const at = scroller.current;
     // A place is kept only when the page adds messages above the held ones. An empty page (every segment left was removed)
     // changes no dependency of the layout effect, so a place kept for it would be used by the next send and move the
@@ -207,21 +212,21 @@ function Thread({ s, api, shops, needs, answered, busy, live, onAnswer, onPassed
       // Hidden, the scroller reports zero height, so no place can be taken from it, and the browser keeps its old scrollTop
       // across the toggle while the page would push the content down. The page waits and goes in when the thread shows.
       if (!visibleNow.current) {
-        parked.current = read.value;
+        parked.current = { page: read.value, from: was };
         return;
       }
       setLoadingOlder(false);
-      putOlder(read.value);
+      putOlder(read.value, was);
     });
   }, [api, shopId, loadingOlder, putOlder]);
 
   // A page that arrived while the thread was hidden goes in now, with the reader's place taken just before it does.
   useEffect(() => {
     if (!visible || !parked.current) return;
-    const page = parked.current;
+    const { page, from } = parked.current;
     parked.current = null;
     setLoadingOlder(false);
-    putOlder(page);
+    putOlder(page, from);
   }, [visible, putOlder]);
 
   const send = (text: string, again?: Pending) => {
@@ -248,7 +253,7 @@ function Thread({ s, api, shops, needs, answered, busy, live, onAnswer, onPassed
         // A send that found a gap came back as the newest page read again; where that page does not reach what is held, it
         // replaces the pager, so no hole is left that nothing would offer to fill.
         const newest = current.messages.at(-1);
-        if (newest && !read.value.messages.some((one) => one.key === newest.key)) return fresh;
+        if (!newest || !read.value.messages.some((one) => one.key === newest.key)) return fresh;
         const held = new Set(current.messages.map((one) => one.key));
         const added = fresh.messages.filter((one) => !held.has(one.key));
         return { ...current, messages: [...current.messages, ...added], live: fresh.live };

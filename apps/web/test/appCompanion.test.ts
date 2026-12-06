@@ -5,6 +5,7 @@ import { describe, expect, it, vi } from "vitest";
 import type { PilotApi, WebAnswer } from "../src/api";
 import { PRACTICE_ANSWER, PRACTICE_SEGMENT_MAX, practiceCompanion } from "../src/api/practiceCompanion";
 import { PRACTICE_SHOPS } from "../src/api/practiceOwner";
+import { RECONCILE_MS } from "@manut/mobile-ui";
 import { finalCompanionRefusal, openCompanion, readOlder, refusalOf, sendToCompanion } from "../src/app/companion";
 import { stubApi } from "./helpers";
 
@@ -144,6 +145,8 @@ describe("sending to the companion", () => {
     const texts = after.value.messages.map((one) => one.text);
     expect(texts).toContain("from this tab");
     expect(after.value.answer?.text).toBe(PRACTICE_ANSWER);
+    // This send's own answer, by key: the later answers in the refreshed history have the same text.
+    expect(after.value.answer?.key).toBe("cht-practice-2/m8");
     expect(after.value.messages.some((one) => one.key === after.value.answer?.key)).toBe(true);
     // Contiguous: the keys of each segment run on without a hole.
     const bySegment = new Map<string, number[]>();
@@ -152,6 +155,55 @@ describe("sending to the companion", () => {
       bySegment.set(segment!, [...(bySegment.get(segment!) ?? []), Number(id!.slice(1))]);
     }
     for (const numbers of bySegment.values()) expect(numbers).toEqual(numbers.map((_, i) => numbers[0]! + i));
+  });
+
+  it("keeps the send when the reread after it finds the session over, and says so apart from the success", async () => {
+    const { companion } = world();
+    let sentOnce = false;
+    const api = stubApi({
+      webCompanion: async (shop) => (sentOnce ? { status: 401, body: { error: "signed_out" } } : companion.read(shop)),
+      webChatThread: async (shop, id, page) => companion.page(shop, id, page),
+      webCompanionSend: async (input) => {
+        sentOnce = true;
+        return companion.send(input.shop, input.text, input.file);
+      },
+    });
+    const open = await openCompanion(api, OWNED, 100);
+    if (!open.ok) throw new Error(open.why);
+    sentOnce = false;
+    companion.send(OWNED, "from another tab");
+    const after = await sendToCompanion(api, OWNED, "from this tab", open.value);
+    if (!after.ok) throw new Error(after.why);
+    expect(after.value.messages.some((one) => one.text === "from this tab")).toBe(true);
+    expect(after.value.ended).toBe("signed_out");
+  });
+
+  it("gives the receipt once the reread outlasts its deadline, with the sent words shown", async () => {
+    vi.useFakeTimers();
+    try {
+      const { companion } = world();
+      let sentOnce = false;
+      const api = stubApi({
+        webCompanion: async (shop) => (sentOnce ? new Promise<WebAnswer>(() => undefined) : companion.read(shop)),
+        webChatThread: async (shop, id, page) => companion.page(shop, id, page),
+        webCompanionSend: async (input) => {
+          sentOnce = true;
+          return companion.send(input.shop, input.text, input.file);
+        },
+      });
+      const open = await openCompanion(api, OWNED, 100);
+      if (!open.ok) throw new Error(open.why);
+      sentOnce = false;
+      companion.send(OWNED, "from another tab");
+      const pending = sendToCompanion(api, OWNED, "from this tab", open.value);
+      await vi.advanceTimersByTimeAsync(RECONCILE_MS + 1);
+      const after = await pending;
+      if (!after.ok) throw new Error(after.why);
+      expect(after.value.messages.some((one) => one.text === "from this tab")).toBe(true);
+      expect(after.value.ended).toBeUndefined();
+    } finally {
+      vi.useRealTimers();
+    }
   });
 
   it("goes on in a new segment at a rollover, and the conversation read again is one list in order", async () => {

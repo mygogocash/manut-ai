@@ -217,9 +217,13 @@ export async function openCompanion(api: CompanionApi, shop: string, want = COMP
   return queue.length === 0 ? { ok: true, value: empty } : readOlder(api, shop, empty, want);
 }
 
+/// How long, and how many pages, a send waits on the reread of history after the server has taken its words.
+export const RECONCILE_MS = 8000;
+const RECONCILE_PAGES = 10;
+
 /// Sends the owner's words to the companion. On success the pager holds the message and Manut's answer at its end, and
 /// knows the segment they were written to (a new one at a rollover, which needs nothing else from the page).
-export async function sendToCompanion(api: CompanionApi, shop: string, text: string, pager: Pager, file?: { name: string; text: string }): Promise<Read<Pager & { answer: CompanionMessage | null }>> {
+export async function sendToCompanion(api: CompanionApi, shop: string, text: string, pager: Pager, file?: { name: string; text: string }): Promise<Read<Pager & { answer: CompanionMessage | null; ended?: CompanionRefusal }>> {
   let read = await ask(() => api.send({ shop, text, ...(file ? { file } : {}) }));
   // As in openCompanion: an ended workspace session is opened again once and the send made again. A 401 means the message
   // was not accepted, so sending it again cannot write it twice.
@@ -244,16 +248,31 @@ export async function sendToCompanion(api: CompanionApi, shop: string, text: str
   // Another tab wrote between the last message held and these, or the segment rolled over: appending would leave a hole
   // the pager would never offer to fill, since it may say it is done. The newest page is read again, and the pager comes
   // from that. If that read fails the sent words still show, which beats losing them.
-  let fresh = await openCompanion(api, shop, Math.max(COMPANION_PAGE, written.length + 2));
-  // Other exchanges may have finished before that read, pushing this send's own messages below the newest page. The pager
-  // pages backward until they are in it, so the send does not vanish and the messages between stay contiguous.
-  const has = (value: Pager) => written.every((one) => value.messages.some((m) => m.key === one.key));
-  while (fresh.ok && !fresh.value.done && !has(fresh.value)) {
-    const before = fresh.value.messages.length;
-    fresh = await readOlder(api, shop, fresh.value, COMPANION_PAGE);
-    if (fresh.ok && !fresh.value.done && fresh.value.messages.length === before) break;
-  }
-  return fresh.ok && has(fresh.value) ? { ok: true, value: { ...fresh.value, answer } } : appended;
+  // The send is already committed, so the receipt must not wait on history without a bound: the reread has a page budget
+  // and a deadline, and past either the appended pager is the answer, as when the read fails.
+  let timer: ReturnType<typeof setTimeout> | undefined;
+  const gave = new Promise<null>((done) => {
+    timer = setTimeout(() => done(null), RECONCILE_MS);
+  });
+  const reread = async (): Promise<Read<Pager>> => {
+    let fresh = await openCompanion(api, shop, Math.max(COMPANION_PAGE, written.length + 2));
+    // Other exchanges may have finished before that read, pushing this send's own messages below the newest page. The pager
+    // pages backward until they are in it, so the send does not vanish and the messages between stay contiguous.
+    const has = (value: Pager) => written.every((one) => value.messages.some((m) => m.key === one.key));
+    for (let pages = 0; fresh.ok && !fresh.value.done && !has(fresh.value) && pages < RECONCILE_PAGES; pages++) {
+      const before = fresh.value.messages.length;
+      fresh = await readOlder(api, shop, fresh.value, COMPANION_PAGE);
+      if (fresh.ok && !fresh.value.done && fresh.value.messages.length === before) break;
+    }
+    return fresh.ok && !has(fresh.value) ? { ok: false, why: "unavailable" } : fresh;
+  };
+  const fresh = await Promise.race([reread(), gave]);
+  clearTimeout(timer);
+  if (fresh?.ok) return { ok: true, value: { ...fresh.value, answer } };
+  // The send committed, but the reread may have found the session over. That refusal is kept beside the success, so a
+  // caller that checks the account for it on any other read still does, and keeps nothing of the old scope.
+  const why = fresh?.why;
+  return why === "signed_out" || why === "session_ended" ? { ok: true, value: { ...appended.value, ended: why } } : appended;
 }
 
 /// Whether `next` follows `last` with nothing between: the same segment and the next number, or the first message of an
