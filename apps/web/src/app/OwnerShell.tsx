@@ -37,6 +37,7 @@ import {
   type TabId,
 } from "@manut/mobile-ui/shell";
 import { useEffect, useId, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from "react";
+import { ManutThread, type ManutThreadProps } from "./ManutThread";
 import type { ApiMode } from "../api";
 import { detailOf } from "./asks";
 import { MacTab } from "./mac/MacTab";
@@ -102,6 +103,9 @@ export interface OwnerShellProps {
   /// What Home draws from (signed in only); the other views read none of it.
   home?: ShellHome | null;
   mac: { backend: MacBackend; practice: PracticeBackend | null };
+  /// The Manut tab's conversation and the requests in it (item 342), for a signed-in person; null otherwise, when the
+  /// Chat view shows the app's Chat view as before.
+  thread?: Omit<ManutThreadProps, "s"> | null;
   /// Practice mode keeps what a person pins in memory only and writes nothing; the real app keeps it on this device.
   mode?: ApiMode;
   /// A store to keep the pins in, for a test; else this app's own (src/app/prefs.ts).
@@ -166,7 +170,7 @@ export function OwnerShell(props: OwnerShellProps) {
   );
 }
 
-function Shell({ s, view, signedIn, waiting, practice, notes, body, home, mac, asks = [], account, top, setTop }: OwnerShellProps & { top: "settings" | "search" | null; setTop: (top: "settings" | "search" | null) => void }) {
+function Shell({ s, view, signedIn, waiting, practice, notes, body, home, mac, asks = [], account, thread = null, top, setTop }: OwnerShellProps & { top: "settings" | "search" | null; setTop: (top: "settings" | "search" | null) => void }) {
   const w = s.shell;
   const wide = useWide();
   const keyboard = useKeyboardInset();
@@ -361,8 +365,8 @@ function Shell({ s, view, signedIn, waiting, practice, notes, body, home, mac, a
         onTab={onTab}
         action={view === "more" ? <MoreAction words={moreWords} /> : undefined}
         // The Chat view is the web's own chat with Manut, the companion (item 338): Manut's face and name float at the top
-        // centre over the one blur, with no bar. What it holds is the app's Chat view as before; the lifelong thread that
-        // fills it is item 342's.
+        // centre over the one blur, with no bar. For a signed-in person it holds the lifelong conversation with the requests
+        // inline (item 342, ManutThread.tsx); before signing in, the app's Chat view as before.
         title={view === "chat" ? <ChatTitle companion name={w.manut} title={w.manut} /> : titleOf[view]}
         float={view === "chat"}
         titleRef={title}
@@ -393,10 +397,19 @@ function Shell({ s, view, signedIn, waiting, practice, notes, body, home, mac, a
           </>
         }
       >
+        {thread && (
+          // The conversation scrolls in its own scroller, read upwards a page at a time, with the composer at its foot. It stays
+          // mounted when the person opens another tab, only hidden: a message still on its way, or waiting to be sent again,
+          // would otherwise be lost with the thread, and its failure would land on an instance nobody sees. Sign-out and a
+          // changed workspace still clear it (`thread` goes null; ManutThread is keyed by workspace).
+          <div style={{ display: view === "chat" ? "contents" : "none" }} data-testid="companion-slot">
+            <ManutThread s={s} {...thread} visible={view === "chat"} />
+          </div>
+        )}
         {homeView ??
           (view === "more" ? (
             <MoreHub words={moreWords} tiles={tiles} />
-          ) : (
+          ) : view === "chat" && thread ? null : (
           <div className="pf-scroll">
             {/* As the owner's other pages (OWNER_MAIN): a word with nowhere to break breaks at its card's edge. */}
             <div ref={page} className="pf-page" aria-live="polite" style={{ overflowWrap: "anywhere" }}>

@@ -1,11 +1,11 @@
 // Settings and Search in the phone's frame (item 340: packages/mobile-ui/src/settings/, opened from More and the drawer by
-// src/frame/PhoneFrame.tsx), over the pretend Mac and the app's Watch and Answer floor. Every request the page sends is
+// src/frame/PhoneFrame.tsx), over the pretend Mac and the app's grant floor. Every request the page sends is
 // recorded, so "answers nothing" and "reaches no Mac action that stays on the machine" are read from what left the phone.
 import type { MacBackend, MacLink, Message } from "@manut/machine-client";
 import { fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { practiceBackend } from "../../web/src/app/mac/practice";
-import { answerOnly } from "../src/answerOnly";
+import { grantFloor } from "../src/grantFloor";
 import { createMemoryPrefsStore } from "@manut/mobile-ui/prefs";
 import { PhoneFrame, type PhoneFrameProps } from "../src/host";
 import { phoneStrings, phoneWords } from "../src/strings";
@@ -49,7 +49,7 @@ function show(extra: Partial<Pick<PhoneFrameProps, "practiceNote" | "prefs">> = 
   vi.setSystemTime(Date.parse("2026-12-05T03:00:00Z"));
   const pretend = practiceBackend({ paired: true });
   const sent: Message[] = [];
-  render(<PhoneFrame s={s} words={phoneWords} backend={recording(answerOnly(pretend), sent)} practice={pretend} {...extra} />);
+  render(<PhoneFrame s={s} words={phoneWords} backend={recording(grantFloor(pretend), sent)} practice={pretend} {...extra} />);
   return { sent };
 }
 
@@ -206,12 +206,12 @@ describe("Search", () => {
     await screen.findByTestId("search-overlay");
     fireEvent.change(screen.getByTestId("search-input"), { target: { value: "launch" } });
     const waiting = screen.getByTestId("search-waiting");
-    const hit = within(waiting).getByRole("button", { name: /Shop launch plan/ });
+    const hit = within(waiting).getByRole("button", { name: /October launch plan/ });
     fireEvent.click(hit);
     await waitFor(() => expect(screen.queryByTestId("search-overlay")).toBeNull());
     // the chat opened on top of More, with Back, and its own sheet is up for the person to answer there
     await sheetOf();
-    expect(title()).toBe("Shop launch plan");
+    expect(title()).toBe("October launch plan");
     expect(screen.getByTestId("shell-back")).toBeTruthy();
     expect(answers(sent).length).toBe(before);
   });

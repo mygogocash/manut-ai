@@ -66,7 +66,9 @@ export interface LaneActions {
   send(): Promise<Outcome>;
   stop(): Promise<Outcome>;
   /** Answers an ask with one of the choices it offers. One at a time for each ask. */
-  answer(itemId: string, choiceId: string): Promise<Outcome>;
+  /** Answers an ask with one of the choices it offers. One at a time for each ask. `text` is the person's own words, for a question's text
+   *  option only (item 265); main refuses words with any other choice. */
+  answer(itemId: string, choiceId: string, text?: string): Promise<Outcome>;
   /** Passes on any words not yet held by main, then asks main to give the lane back. The lane is not returned when the words could not be
    *  passed on, since the window would take them with it. */
   giveBack(): Promise<Outcome>;
@@ -244,7 +246,7 @@ export function createLaneActions(deps: LaneActionsDeps): LaneActions {
       set({ stopping: false, note: outcome.kind === "refused" && outcome.reason === "not_available" ? "nothing_to_stop" : null });
       return outcome;
     },
-    async answer(itemId, choiceId) {
+    async answer(itemId, choiceId, text = "") {
       if (state.answering.includes(itemId)) return { kind: "unavailable" };
       const { [itemId]: _gone, ...rest } = state.askNotes;
       set({ answering: [...state.answering, itemId], askNotes: rest });
@@ -253,7 +255,9 @@ export function createLaneActions(deps: LaneActionsDeps): LaneActions {
       const outcome = await run((view) => {
         const row = askOf(view, itemId);
         if (!row || row.state !== "open" || !row.options.some((o) => o.id === choiceId)) return null;
-        return { kind: "approval-response", itemId: row.itemId, requestId: row.requestId, renderReceipt: row.renderReceipt, presentationVersion: row.presentationVersion, choiceId };
+        const ref = { itemId: row.itemId, requestId: row.requestId, renderReceipt: row.renderReceipt, presentationVersion: row.presentationVersion, choiceId };
+        // a question carries the words typed for its text option, and nothing for a choice (item 265)
+        return row.askKind === "clarification" ? { kind: "clarification-response", ...ref, text } : { kind: "approval-response", ...ref };
       });
       const answering = state.answering.filter((id) => id !== itemId);
       // an answer that was carried out needs no note: the ask's own row says what became of it
