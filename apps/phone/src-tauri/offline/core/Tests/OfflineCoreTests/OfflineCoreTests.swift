@@ -347,6 +347,28 @@ final class OfflineCopyTests: XCTestCase {
   }
 }
 
+extension OfflineCopyTests {
+  func testAFailedDeletionAtSignOutLeavesNothingReadableNowOrAfterARestart() throws {
+    let keys = MemoryKeys()
+    let toggle = MemorySwitch()
+    let c = makeCopy(keys: keys, toggle: toggle)
+    _ = try c.turnOn()
+    _ = try c.put([entry("m1", at: 1)], scope: scope, now: 1)
+    // A folder nobody may write to refuses the removal of the file in it.
+    let folder = c.file.deletingLastPathComponent()
+    try FileManager.default.setAttributes([.posixPermissions: 0o500], ofItemAtPath: folder.path)
+    defer { try? FileManager.default.setAttributes([.posixPermissions: 0o700], ofItemAtPath: folder.path) }
+    XCTAssertThrowsError(try c.clear()) { XCTAssertEqual($0 as? OfflineError, .failed) }
+    XCTAssertTrue(FileManager.default.fileExists(atPath: c.file.path), "the removal was refused, so the file is still there")
+    XCTAssertNil(toggle.scope, "but nobody's copy is kept any more")
+    XCTAssertNotNil(keys.held, "the key was not wiped, so only the missing scope keeps the file closed")
+    // Neither a read for no scope (the launch) nor one for the old scope opens it, with the same switch state a restart finds.
+    let restarted = OfflineCopy(file: c.file, keys: keys, toggle: toggle)
+    XCTAssertNil(try restarted.read())
+    XCTAssertNil(try restarted.read(scope: scope))
+  }
+}
+
 final class KeychainSealKeyTests: XCTestCase {
   func store(_ calls: FakeKeychain, random: @escaping (Int) -> Data? = KeychainSealKey.systemRandom) -> KeychainSealKey {
     KeychainSealKey(calls: calls, context: LAContext(), makeAccess: { accessible, flags in
