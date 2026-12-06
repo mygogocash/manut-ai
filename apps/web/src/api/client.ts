@@ -624,6 +624,11 @@ export function createHttpApi(options: HttpApiOptions): PilotApi {
     webSignOut: async () => {
       await request<unknown>({ method: "POST", path: "/v1/web/sign-out", body: {}, web: true });
     },
+    webNotify: (shop) => answerOf(send({ method: "GET", path: "/v1/web/notify", query: { shop }, web: true })),
+    webNotifyPrefs: (shop, on) => answerOf(send({ method: "PUT", path: "/v1/web/notify/prefs", body: { shop, on }, web: true })),
+    webNotifyDevice: (shop, web) =>
+      answerOf(send({ method: "POST", path: "/v1/web/notify/device",
+        body: { shop, web: web === null ? null : { endpoint: web.endpoint, p256dh: web.p256dh, auth: web.auth } }, web: true })),
     // A route outside `WEB_SHOP_ROUTES` is never sent, even if a caller got past the type. The shop goes in the query of a read and
     // in the body of a change, where the API takes it; a field of the caller's own named `shop` cannot replace it.
     webShop: (call) => {

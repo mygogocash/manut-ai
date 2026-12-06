@@ -120,8 +120,15 @@ async function vapidAuthorization(config: WebPushConfig, audience: string, now =
 /// the address.
 export type WebPushOutcome = "sent" | "gone" | "failed";
 
-/// Sends one push with no payload to `address`, which the caller already checked with `webPushAddress`.
-export async function sendWebPush(config: WebPushConfig, address: string, fetchImpl: typeof fetch = fetch): Promise<WebPushOutcome> {
+/// What a push other than the relay's own may change (item 349, workspace-push.ts): its coalescing `topic`, so a workspace
+/// push never replaces a Mac's waiting one or the other way round, and `sealed`, a body already encrypted for this very
+/// subscription (web-push-payload.ts), sent with RFC 8188's `aes128gcm` coding. The relay's pushes set neither.
+export type WebPushExtras = { readonly topic?: string; readonly sealed?: Uint8Array };
+
+/// Sends one push to `address`, which the caller already checked with `webPushAddress`: with no payload, as the relay
+/// sends, or with `extras.sealed` as its encrypted body.
+export async function sendWebPush(config: WebPushConfig, address: string, fetchImpl: typeof fetch = fetch,
+  extras: WebPushExtras = {}): Promise<WebPushOutcome> {
   try {
     const authorization = await vapidAuthorization(config, new URL(address).origin);
     const response = await fetchImpl(address, {
@@ -130,10 +137,11 @@ export async function sendWebPush(config: WebPushConfig, address: string, fetchI
         authorization,
         ttl: String(WEB_PUSH_TTL_SECONDS),
         urgency: "high",
-        topic: WEB_PUSH_TOPIC,
+        topic: extras.topic ?? WEB_PUSH_TOPIC,
+        ...(extras.sealed ? { "content-encoding": "aes128gcm", "content-type": "application/octet-stream" } : {}),
       },
       // An empty body of known length: the request says `content-length: 0`, which a push service may require.
-      body: new Uint8Array(0),
+      body: extras.sealed ? (extras.sealed as Uint8Array<ArrayBuffer>) : new Uint8Array(0),
       redirect: "manual",
       signal: AbortSignal.timeout(SEND_TIMEOUT_MS),
     });
