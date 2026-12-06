@@ -74,7 +74,9 @@ export function plainAsk(item: ApprovalItem): PlainAsk {
       case "read":
         return said(sentence(paths, "card.plain.read", "card.plain.readN", "card.plain.readAny"), above);
       case "fetch":
-        return said(t("card.plain.fetch"));
+        // With no command block under the sentence the title is the only copy of the address, so it stays above the buttons
+        // as the shell wrote it (CodeRabbit, #466); a command block already shows it.
+        return said(t("card.plain.fetch"), item.command.trim() || !title || RUN.test(title) || TOOL.test(title) ? [] : [title]);
       // any other tool is reworded only from the shell's own "Allow <tool>?" below: a title in words of its own (a
       // connector's "Add a row to Books?") already says more than the tool's name would
     }

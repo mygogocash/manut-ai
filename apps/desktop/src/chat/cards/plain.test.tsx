@@ -74,6 +74,10 @@ describe("an approval card's one sentence", () => {
     expect(files({ title: "Allow Write to change notes.txt?", tool: tool({ kind: "write", name: "Write" }) })).toEqual(["notes.txt"]);
     expect(files({ title: "Delete `old.ts`", tool: tool({ kind: "edit" }) })).toEqual(["Delete `old.ts`"]);
     expect(files({ title: "Run this command?", tool: tool({ kind: "edit" }) })).toEqual([]);
+    // a fetch whose address is only its title keeps it above the buttons; a command block, or a generic title, needs no copy
+    expect(files({ title: "https://example.com", tool: tool({ kind: "fetch" }) })).toEqual(["https://example.com"]);
+    expect(files({ title: "https://example.com", command: "https://example.com", tool: tool({ kind: "fetch" }) })).toEqual([]);
+    expect(files({ title: "Run this command?", tool: tool({ kind: "fetch" }) })).toEqual([]);
   });
 
   it("reads the shell's own words for an ask that named no step, and says nothing it cannot read whole", () => {
@@ -158,6 +162,8 @@ describe("the card", () => {
     const list = /<ul class="card-files" data-testid="card-files"[^>]*>([\s\S]*?)<\/ul>/.exec(html)?.[1] ?? "";
     expect([...list.matchAll(/<li>([^<]*)<\/li>/g)].map((m) => m[1])).toEqual(paths);
     expect(at(html, 'data-testid="card-files"')).toBeLessThan(firstButton(html));
+    // a long list is scrolled by keyboard too, so it takes a Tab stop
+    expect(html).toMatch(/<ul class="card-files"[^>]*tabindex="0"/);
     expect(html).not.toMatch(/<details[^>]*open/);
   });
 

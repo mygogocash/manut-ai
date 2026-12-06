@@ -124,10 +124,11 @@ function AgentWords({ item, cwd }: { item: ApprovalItem; cwd: ReactNode }) {
 }
 
 /** Every file a reworded step names, above the buttons and never cut (item 309): one name to a line, and a long list
- *  scrolls inside its box as a long command does. */
+ *  scrolls inside its box as a long command does. It takes a Tab stop so the
+ *  keyboard can scroll it too: a name below the first rows must be readable before the person approves (CodeRabbit, #466). */
 function FileList({ files }: { files: string[] }) {
   return (
-    <ul className="card-files" data-testid="card-files" aria-label={t("card.files")}>
+    <ul className="card-files" data-testid="card-files" aria-label={t("card.files")} tabIndex={0}>
       {files.map((f, i) => (
         <li key={i}>{revealHidden(f)}</li>
       ))}
