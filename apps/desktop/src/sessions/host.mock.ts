@@ -1427,6 +1427,9 @@ export class MockHost implements SessionHost, BuddyHost, OwnKeyHost {
     if (there === "full") throw new Error("not_empty");
     if (there === "file") throw new Error("not_a_folder");
     (this.g.__manutFolders ??= {})[p] = "full";
+    // the shell starts git in it, so the folder is a repository a lane can be made in (CodeRabbit on #526); the default is the one
+    // `laneWorktree` falls back to, and a branch the fixture already gave it stays
+    ((this.g.__manutBranches ??= { "/home/you/code/manut": "feat/session-controls" }))[p] ??= "main";
     this.log({ op: "project.new", path: p });
     return { folder: p, name: p.slice(p.lastIndexOf("/") + 1), existed: there === "empty" };
   }
@@ -1440,6 +1443,7 @@ export class MockHost implements SessionHost, BuddyHost, OwnKeyHost {
     if (g.__manutCloneHold) await g.__manutCloneHold;
     if (g.__manutCloneFails?.includes(`${m[1]}/${m[2]}`)) {
       delete this.g.__manutFolders?.[made.folder];
+      if (!made.existed) delete this.g.__manutBranches?.[made.folder];
       throw new Error("clone_failed:fatal: repository not found");
     }
     this.log({ op: "project.clone", path: made.folder, name: `${m[1]}/${m[2]}` });

@@ -160,4 +160,5 @@ export const ss: Record<keyof typeof en, string> = {
   "ss.projectFiles": "이 폴더에는 {agent}용 자체 설정({what})이 있어서, 아무것도 묻기 전에 프로그램을 실행하거나 도구를 쓸 수 있기 때문에 시작하지 않았어요. 그것들을 쓰려면 이 폴더를 {agent}의 터미널 세션에서 여세요(거기서는 직접 물어봐요). 쓰지 않으려면 필요한 것을 내 {agent} 설정으로 옮기고 {what}을(를) 지운 뒤 채팅을 다시 시작하세요.",
   "ss.shellReturn": "Press {key} in the terminal to start a new shell.",
   "ss.plan": "Your {agent} plan",
+  "ss.termCloseRefused": "터미널 프로그램을 닫지 못해 터미널 보기에 머물러요. 터미널에서 끝낸 뒤 채팅으로 돌아오세요.",
 };

@@ -161,4 +161,5 @@ export const ss = {
   "ss.projectFiles": "{agent} did not start because this folder holds its own settings for it ({what}), which could run a program or let a tool run before anything asks you. To use them, open this folder in a terminal session of {agent}, which asks its own questions; otherwise move what you need into your own {agent} settings, remove {what}, then start the chat again.",
   "ss.shellReturn": "Press {key} in the terminal to start a new shell.",
   "ss.plan": "Your {agent} plan",
+  "ss.termCloseRefused": "The terminal's program could not be closed, so this stays in the terminal. Close it there, then go back to the chat.",
 };

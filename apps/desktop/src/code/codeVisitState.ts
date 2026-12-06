@@ -40,7 +40,7 @@ export function parseCodePreferences(raw: string | null): Pick<Snapshot, "projec
   let prefs: Partial<CodePreferences> = {};
   try { prefs = JSON.parse(raw ?? "{}") ?? {}; } catch { /* An unreadable preference chooses nothing. */ }
   return {
-    project: typeof prefs.project === "string" && prefs.project.startsWith("/") ? prefs.project : null,
+    project: typeof prefs.project === "string" && /^(?:\/|[A-Za-z]:[\\/]|\\\\)/.test(prefs.project) ? prefs.project : null,
     agent: typeof prefs.agent === "string" && asksFirst(prefs.agent as AgentId) ? prefs.agent as AgentId : null,
   };
 }
