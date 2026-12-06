@@ -128,6 +128,18 @@ describe("hiding details", () => {
     expect(hideDetails("Send to somchai.500USD@example.com")).toBe(`Send to ${HIDDEN}`);
   });
 
+  it("hides a phone number written with a parenthesized area code", () => {
+    expect(hideDetails("Send to (081) 234-5678")).toBe(`Send to ${HIDDEN}`);
+    expect(hideDetails("Send to (02) 123 4567 now")).toBe(`Send to ${HIDDEN} now`);
+    expect(hideDetails("Send to 081-234-5678")).toBe(`Send to ${HIDDEN}`);
+  });
+
+  it("hides a long amount whole and not only the part a recipient pattern would take", () => {
+    expect(hideDetails("Pay USD 12345678.90 now")).toBe(`Pay ${HIDDEN} now`);
+    expect(hideDetails("Pay 12345678.90 baht now")).toBe(`Pay ${HIDDEN} now`);
+    expect(hideDetails("Account 12345678 now")).toBe(`Account ${HIDDEN} now`);
+  });
+
   it("reads a long run of digits or letters in one pass, not again from each character", () => {
     const started = performance.now();
     hideDetails("1".repeat(8000) + " " + "a".repeat(8000));

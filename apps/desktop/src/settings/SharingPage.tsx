@@ -157,6 +157,12 @@ export async function readLinks(publish: boolean, chats: boolean, actions: Pick<
   return { rows, error: failed ? message(failed.reason, t("shr.err.list")) : null };
 }
 
+/** The intent the next Stop sharing press uses. An opening that failed is cached by its intent, so repeating it would only
+ *  repeat the error: a new one is made. A failure after the yes was sent keeps its intent, so the retry uses that approval. */
+export function intentAfterFailure(held: RemovalIntent, fresh: () => RemovalIntent): RemovalIntent {
+  return held.failedToOpen ? fresh() : held;
+}
+
 /** Whether a removal question is open for a row that a freshly read list no longer holds. */
 export function questionLost(asked: string | null, rows: readonly SharedRow[]): boolean {
   return asked !== null && !rows.some((r) => r.key === asked);
@@ -211,16 +217,20 @@ export function SharingPage() {
   // A question left open when the page goes settles no.
   useEffect(() => () => void intent.current?.cancel().catch(() => undefined), []);
 
+  const openRemoval = (row: SharedRow) => {
+    const actions = getStore().actions;
+    const plan = { shop: row.shop, id: row.id, title: row.title, url: null };
+    return new RemovalIntent({
+      open: () => actions.artifactsRemoval(plan),
+      decide: (approval, approve) => actions.artifactsRemovalDecision(approval, approve).then(() => undefined),
+    });
+  };
+
   const stop = async (row: SharedRow) => {
     if (busy || offline) return;
     setError(null);
     if (row.kind !== "chat") {
-      const actions = getStore().actions;
-      const plan = { shop: row.shop, id: row.id, title: row.title, url: null };
-      intent.current = new RemovalIntent({
-        open: () => actions.artifactsRemoval(plan),
-        decide: (approval, approve) => actions.artifactsRemovalDecision(approval, approve).then(() => undefined),
-      });
+      intent.current = openRemoval(row);
       setAsking(row);
       return;
     }
@@ -248,6 +258,7 @@ export function SharingPage() {
       setAsking(null);
       await load();
     } catch (e) {
+      if (intent.current === held && asking) intent.current = intentAfterFailure(held, () => openRemoval(asking));
       setError(message(e, t("shr.err.stop")));
     } finally {
       setBusy(null);

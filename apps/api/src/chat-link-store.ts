@@ -139,18 +139,22 @@ const AMOUNT = new RegExp(
 const RECIPIENT = new RegExp(
   "(?<![\\p{L}\\p{N}._%+-])[\\p{L}\\p{N}._%+-]+@[\\p{L}\\p{N}.-]+\\.[\\p{L}]{2,}" +
   "|\\+\\d{1,3}[\\s-]?\\d{1,4}(?:[\\s-]?\\d{2,4}){2,3}" +
+  "|(?<![\\p{L}\\p{N}])\\(0\\d{1,2}\\)[\\s-]?\\d{3}[\\s-]?\\d{3,4}\\b" +
   "|\\b0\\d{1,2}[\\s-]?\\d{3}[\\s-]?\\d{3,4}\\b" +
   "|(?<![\\p{L}\\p{N}])@[\\p{L}\\p{N}._-]{2,}" +
-  "|\\b\\d(?:-?\\d){7,}\\b",
+  // A run of digits with decimals after it is an amount (`12345678.90`), which the amount pattern reads whole.
+  "|\\b\\d(?:-?\\d){7,}\\b(?!\\.\\d)",
   "gu");
+/// Both in one pass over the original words, so each span is found in the text as written: the people first at any one
+/// place (an address with an amount-like piece inside it), and an amount that starts earlier (`USD 12345678.90`) is read
+/// whole and not cut by a recipient pattern first.
+const DETAILS = new RegExp(`${RECIPIENT.source}|${AMOUNT.source}`, "giu");
 
 /// The words with amounts of money and the people things go to taken out, each replaced by `HIDDEN`: what a copy keeps of a
 /// message when "Include details" is not ticked. It reads the words, not a record, so a name with nothing around it to
 /// mark it as one (a customer called by name alone) stays; docs/decisions/gap-share-chat.md says so.
 export function hideDetails(text: string): string {
-  // The people go first: an amount-like piece inside an address (`somchai.500USD@example.com`) would otherwise be cut out
-  // and leave the rest of the address too short to be read as one, and part of it would stay.
-  return text.replace(RECIPIENT, HIDDEN).replace(AMOUNT, HIDDEN);
+  return text.replace(DETAILS, HIDDEN);
 }
 
 /// A title for a copy without details. The title is the first message cut at a length, so its currency word may be cut away

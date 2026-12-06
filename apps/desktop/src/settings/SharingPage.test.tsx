@@ -6,7 +6,8 @@ import { renderToString } from "react-dom/server";
 import { beforeEach, describe, expect, it } from "vitest";
 import { LANGS, setLang, t } from "../i18n";
 import { APP_PAGES } from "./pages";
-import { artifactRows, chatRows, opensWords, questionLost, readLinks, SharingView, timeLeft, type SharingViewProps } from "./SharingPage";
+import { RemovalIntent } from "../runtime/removalIntent";
+import { artifactRows, chatRows, intentAfterFailure, opensWords, questionLost, readLinks, SharingView, timeLeft, type SharingViewProps } from "./SharingPage";
 
 const NOW = 1_800_000_000;
 const CHAT = { id: "chl-1", thread: "cht-1", title: "Christmas post", includeDetails: false, createdAt: NOW - 86_400, expiresAt: NOW + 3 * 86_400 + 60, opens: 4, messages: 6 };
@@ -46,6 +47,15 @@ describe("Settings › Sharing", () => {
   it("keeps the connection note in a status region that is there before the note is", () => {
     expect(draw({ offline: false })).toContain('<div role="status"></div>');
     expect(draw({ offline: true })).toMatch(/<div role="status"><div[^>]*data-testid="sharing-offline"/);
+  });
+
+  it("makes a new intent after an opening that failed, and keeps one whose yes was already sent", async () => {
+    const failed = new RemovalIntent({ open: () => Promise.reject(new Error("down")), decide: async () => undefined });
+    await failed.approve().catch(() => undefined);
+    expect(failed.failedToOpen).toBe(true);
+    const fresh = new RemovalIntent({ open: async () => ({ id: "a", revision: 1 }), decide: async () => undefined });
+    expect(intentAfterFailure(failed, () => fresh)).toBe(fresh);
+    expect(intentAfterFailure(fresh, () => failed)).toBe(fresh);
   });
 
   it("takes a question back only when its row is gone from the list read again", () => {

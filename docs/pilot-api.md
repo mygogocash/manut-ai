@@ -4138,7 +4138,7 @@ characters) and `<secret>` 24 random bytes (32 characters). It never carries the
 minute per source address group, 429 `rate_limited` past it), as artifact links do. It answers `{ title, createdAt,
 expiresAt, cut, messages }`, each message `{ from, text, at, file? }`, and counts the open. A link that was stopped, or whose
 chat was deleted, answers 410 `{ error: "switched_off" }`; one past its seven days 410 `{ error: "expired" }`; a stopped or
-ended link's record is kept 30 days so it can say so, then it too is the 404. Every other key, a malformed path, and every
+ended link's record is kept 30 days so it can say so, then it too is the 404 (sooner when a shop holds 200 records: creating a link then removes the oldest ended records first). Every other key, a malformed path, and every
 link while the switch is off answer one 404 `not_found`. A method other than GET answers 405. Every answer carries
 `cache-control: no-store`, `x-robots-tag: noindex, nofollow`, `referrer-policy: no-referrer`, `x-content-type-options:
 nosniff` and a `sandbox` content security policy. The Worker keeps its read of the switch for 30 seconds. The web app's page
