@@ -218,6 +218,9 @@ importers:
       '@manut/member-grants':
         specifier: workspace:*
         version: link:../../packages/member-grants
+      '@manut/notify-rules':
+        specifier: workspace:*
+        version: link:../../packages/notify-rules
       '@manut/people-rules':
         specifier: workspace:*
         version: link:../../packages/people-rules
