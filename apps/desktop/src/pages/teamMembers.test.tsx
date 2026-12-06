@@ -123,7 +123,8 @@ describe("adding a member on the Team page", () => {
     await Promise.resolve();
     expect(decideLate.mock.calls).toEqual([[approval, true]]);
     expect(removeLate).toHaveBeenCalledOnce();
-    await expect(late.perform(() => true, removeLate)).rejects.toThrow();
+    // A press on an intent Keep already cancelled is simply not carried out (it no longer throws since #395's cancel handling).
+    expect(await late.perform(() => true, removeLate)).toBe(false);
     expect(removeLate).toHaveBeenCalledOnce();
   });
 

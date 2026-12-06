@@ -118,6 +118,22 @@ describe("the Security page, with answers in a different order", () => {
     expect(ids(page)).toEqual(["a", "b"]);
     expect(page.ui.busy).toBe(true);
     await act(async () => take("people.signOutDevice").resolve({ helper: "helper-mint", device: "b" }));
+    // The failed read is still the latest word on the list, so it is shown with its retry once B's sign-out ends.
+    expect(page.state.kind).toBe("unavailable");
+    expect(page.ui.busy).toBe(false);
+  });
+
+  it("reads again when a sign-out that worked supersedes a recovery read still on its way", async () => {
+    await signOut("a");
+    await act(async () => take("people.signOutDevice").reject(gone));
+    const first = take("people.security");
+    await signOut("b");
+    await act(async () => take("people.signOutDevice").resolve({ helper: "helper-mint", device: "b" }));
     expect(ids(page)).toEqual(["a"]);
+    // The older read answers after B's sign-out worked, so it is dropped and a fresh one is started.
+    await act(async () => first.resolve(list("b")));
+    expect(ids(page)).toEqual(["a"]);
+    await act(async () => take("people.security").resolve(list()));
+    expect(ids(page)).toEqual([]);
   });
 });

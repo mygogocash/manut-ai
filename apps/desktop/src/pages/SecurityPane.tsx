@@ -290,11 +290,17 @@ export function useSecurity(shop: string | null): SecurityProps {
             setUi(SECURITY_START);
           }
         }
-        const began = signedOut.current;
-        if (step.reread) {
+        // A recovery read that a later successful sign-out supersedes is run again, because the list that sign-out left on screen
+        // still holds the device this read would have removed, and nothing else would read it before the next visit.
+        const recover = () => {
+          const began = signedOut.current;
           const turn = ++rereads.current;
           void read().then((r) => {
-            if (viewing.current !== shop || visits.current !== visit || signedOut.current !== began || rereads.current !== turn) return;
+            if (viewing.current !== shop || visits.current !== visit || rereads.current !== turn) return;
+            if (signedOut.current !== began) {
+              recover();
+              return;
+            }
             if (r.kind === "ready") {
               held.current.clear();
               setState(r);
@@ -312,7 +318,8 @@ export function useSecurity(shop: string | null): SecurityProps {
             setState(r);
             setUi(SECURITY_START);
           });
-        }
+        };
+        if (step.reread) recover();
       });
     },
     onRetry: () => {
