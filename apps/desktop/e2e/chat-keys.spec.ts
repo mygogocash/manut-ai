@@ -85,13 +85,13 @@ test.describe("Home's box", () => {
 
   test("Cmd+Enter in Make starts Kit's thread without opening it, and the line opens that thread", async ({ page }) => {
     await page.getByTestId("nc-strip").getByRole("radio", { name: /^Make with / }).click();
-    await ask(page).fill("Build a pre-order page");
+    await ask(page).fill("Build a client portal page");
     await ask(page).press(CMD);
-    await expect(page.getByTestId("home-started")).toContainText("Sent to Kit: Build a pre-order page");
+    await expect(page.getByTestId("home-started")).toContainText("Sent to Kit: Build a client portal page");
     await expect(page.getByTestId("page-home")).toBeVisible();
     await page.getByTestId("home-started-open").click();
     await expect(page.getByTestId("thread-chat")).toBeVisible();
-    await expect(page.getByTestId("bubble-user").first()).toContainText("Build a pre-order page");
+    await expect(page.getByTestId("bubble-user").first()).toContainText("Build a client portal page");
   });
 
   test("Settings › General › Chat box swaps them: Enter stays, Cmd+Enter opens", async ({ page }) => {
@@ -317,7 +317,7 @@ test.describe("Drafts at the top of Home", () => {
 });
 
 test.describe("send when the limit resets", () => {
-  const ROOT = "/home/you/code/baanmali-preorder";
+  const ROOT = "/home/you/code/northlight-portal";
   type SessionCall = { op: string; input?: { kind: string; text?: string } };
   const sessionSends = (page: Page) =>
     page.evaluate(() => ((window as unknown as { __manutSessionCalls?: SessionCall[] }).__manutSessionCalls ?? []).filter((c) => c.op === "chat.input" && c.input?.kind === "send").map((c) => c.input!.text));

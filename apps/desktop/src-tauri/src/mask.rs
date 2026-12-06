@@ -124,30 +124,80 @@ struct Pattern {
     wide: bool,
 }
 
+/// One replacement a pass makes: the bytes `from..to` of the text it read, and what stands there after it.
+type Edit = (usize, usize, String);
+
+/// `t` with each of `edits` (in order, none overlapping) made.
+fn splice(t: &str, edits: &[Edit]) -> String {
+    let mut out = String::with_capacity(t.len());
+    let mut last = 0;
+    for (from, to, with) in edits {
+        out += &t[last..*from];
+        out += with;
+        last = *to;
+    }
+    out + &t[last..]
+}
+
 impl Pattern {
     /// `t` with each match replaced by what `f` makes of it, the matches found as JavaScript's `replace` with a global
     /// RegExp finds them. `f` is also given where in `t` the stretch the match was found in starts, so the match's own
     /// offsets plus that are its place in `t`.
-    fn replace_all(&self, t: &str, mut f: impl FnMut(&Caps, usize) -> String) -> String {
+    fn replace_all(&self, t: &str, f: impl FnMut(&Caps, usize) -> String) -> String {
+        splice(t, &self.edits(t, f))
+    }
+
+    /// The replacements [`Pattern::replace_all`] makes in `t`, each with its place in `t`, in order. [`mask_spans`] reads
+    /// them to follow each byte of a text through the passes; every other caller splices them at once.
+    fn edits(&self, t: &str, mut f: impl FnMut(&Caps, usize) -> String) -> Vec<Edit> {
+        let mut out = Vec::new();
         if !self.lines || !(t.contains(['\u{2028}', '\u{2029}']) || (self.starts && t.contains("\r\n"))) {
-            return self.replace_in(t, 0, &mut f);
+            self.replace_in(t, 0, &mut f, &mut out);
+            return out;
         }
         let b = t.as_bytes();
         let cut = |&(at, ch): &(usize, char)| matches!(ch, '\u{2028}' | '\u{2029}') || (self.starts && ch == '\n' && at > 0 && b[at - 1] == b'\r');
-        let mut out = String::with_capacity(t.len());
         let mut from = 0;
         for (at, ch) in t.char_indices().filter(cut) {
-            out += &self.replace_in(&t[from..at], from, &mut f);
-            out.push(ch);
+            self.replace_in(&t[from..at], from, &mut f, &mut out);
             from = at + ch.len_utf8();
         }
-        out + &self.replace_in(&t[from..], from, &mut f)
+        self.replace_in(&t[from..], from, &mut f, &mut out);
+        out
     }
 
-    /// One stretch of [`Pattern::replace_all`], which starts at `base` in the whole text.
-    fn replace_in(&self, t: &str, base: usize, f: &mut impl FnMut(&Caps, usize) -> String) -> String {
+    /// Whether [`Pattern::edits`] could find any match in `t`: the same stretches, read by `is_match` alone, which builds
+    /// no captures and no edits. A stretch read in its UTF-16 view is answered yes without reading it, so a no is always
+    /// exact and a yes only means the passes must run. [`masked`] reads it to skip a text no pattern finds anything in.
+    fn finds(&self, t: &str) -> bool {
+        let stretch = |t: &str| (self.wide && t.chars().any(|ch| u32::from(ch) > 0xFFFF)) || self.rx.is_match(t);
+        if !self.lines || !(t.contains(['\u{2028}', '\u{2029}']) || (self.starts && t.contains("\r\n"))) {
+            return stretch(t);
+        }
+        // cut where `edits` cuts, so `^` and `$` stand where they stand there
+        let b = t.as_bytes();
+        let cut = |&(at, ch): &(usize, char)| matches!(ch, '\u{2028}' | '\u{2029}') || (self.starts && ch == '\n' && at > 0 && b[at - 1] == b'\r');
+        let mut from = 0;
+        for (at, ch) in t.char_indices().filter(cut) {
+            if stretch(&t[from..at]) {
+                return true;
+            }
+            from = at + ch.len_utf8();
+        }
+        stretch(&t[from..])
+    }
+
+    /// One stretch of [`Pattern::edits`], which starts at `base` in the whole text: its replacements, placed in the whole
+    /// text, added to `out`.
+    fn replace_in(&self, t: &str, base: usize, f: &mut impl FnMut(&Caps, usize) -> String, out: &mut Vec<Edit>) {
         if !(self.wide && t.chars().any(|ch| u32::from(ch) > 0xFFFF)) {
-            return self.rx.replace_all(t, |c: &regex::Captures| f(&Caps::of(t, c), base)).into_owned();
+            // as regex's own `replace_all` walks its matches, so the text it made is what these splice to
+            for c in self.rx.captures_iter(t) {
+                let caps = Caps::of(t, &c);
+                let (from, to) = caps.span();
+                out.push((base + from, base + to, f(&caps, base)));
+            }
+            return;
         }
         // The UTF-16 view: each character outside the BMP as two UNITs. `back` holds, for each character of the view, where
         // it starts there, where the character it stands for starts in `t`, and whether it is the second half of one.
@@ -171,25 +221,132 @@ impl Pattern {
             (_, at, true) => at + t[at..].chars().next().map_or(0, char::len_utf8),
             (_, at, false) => at,
         };
-        let mut out = String::with_capacity(t.len());
         let mut last = 0;
         for c in self.rx.captures_iter(&w) {
             let m = c.get(0).expect("match");
             let split = c.iter().flatten().any(|g| place(g.start()).2 || place(g.end()).2);
             let (from, to) = (down(m.start()).max(last), up(m.end()));
-            out += &t[last..from];
-            if split {
+            let with = if split {
                 // JavaScript would cut a character in two here, which no text can show. The whole match, widened to whole
                 // characters, is masked, so this only ever hides more than the package.
-                out += mask_mark();
+                mask_mark().to_string()
             } else {
                 let groups = c.iter().map(|g| g.map(|g| (down(g.start()), up(g.end())))).collect();
-                out += &f(&Caps { text: t, groups }, base);
-            }
+                f(&Caps { text: t, groups }, base)
+            };
             last = to.max(from);
+            out.push((base + from, base + last, with));
         }
-        out + &t[last..]
     }
+}
+
+/// A stretch of a text being masked, as [`mask_spans`] follows it through the passes: where it is in the text as it stands
+/// (`cur`) and the bytes of the text first handed in that it stands for (`orig`). The stretches cover the text end to end,
+/// and a `masked` one is a mask some pass wrote.
+struct Seg {
+    cur: (usize, usize),
+    orig: (usize, usize),
+    masked: bool,
+}
+
+/// A text through [`mask_secrets`]' passes, with, when asked for, where each part of it came from.
+struct Track {
+    t: String,
+    segs: Option<Vec<Seg>>,
+}
+
+impl Track {
+    fn new(t: &str, follow: bool) -> Self {
+        let segs = follow.then(|| vec![Seg { cur: (0, t.len()), orig: (0, t.len()), masked: false }]);
+        Track { t: t.to_string(), segs }
+    }
+
+    /// One pass: each match of `rx` replaced by what `f` makes of it (`f` reads the text as it stood before the pass).
+    fn pass(&mut self, rx: &Pattern, mut f: impl FnMut(&Caps, usize, &str) -> String) {
+        let t = std::mem::take(&mut self.t);
+        let edits = rx.edits(&t, |c, base| f(c, base, &t));
+        if let Some(segs) = self.segs.take() {
+            self.segs = Some(follow(&segs, &t, &edits, &secrets().mask));
+        }
+        self.t = splice(&t, &edits);
+    }
+}
+
+/// How many leading bytes `a` and `b` share, in whole characters.
+fn common_prefix(a: &str, b: &str) -> usize {
+    a.chars().zip(b.chars()).take_while(|(x, y)| x == y).map(|(x, _)| x.len_utf8()).sum()
+}
+
+/// How many trailing bytes `a` and `b` share, in whole characters.
+fn common_suffix(a: &str, b: &str) -> usize {
+    a.chars().rev().zip(b.chars().rev()).take_while(|(x, y)| x == y).map(|(x, _)| x.len_utf8()).sum()
+}
+
+/// `segs` after a pass made `edits` in `t`. A replacement keeps what it framed (`token=` before a masked value, a quote
+/// after it), so each is narrowed to the part it changed: the bytes before and after that it left as they were, but never
+/// into the mask it wrote. The part it changed becomes one masked stretch standing for every original byte under it. Where
+/// that part starts or ends inside an earlier mask, it takes the whole of what that mask stood for, so a span only ever
+/// grows.
+fn follow(segs: &[Seg], t: &str, edits: &[Edit], mask: &str) -> Vec<Seg> {
+    // where a place in `t` is in the original: inside a mask, its start for a change's start and its end for a change's end
+    let orig_at = |pos: usize, start: bool| -> usize {
+        let k = segs.partition_point(|s| s.cur.1 < pos).min(segs.len() - 1);
+        let s = &segs[k];
+        if !s.masked {
+            s.orig.0 + (pos - s.cur.0).min(s.orig.1 - s.orig.0)
+        } else if pos == s.cur.0 || (start && pos < s.cur.1) {
+            s.orig.0
+        } else {
+            s.orig.1
+        }
+    };
+    let mut out = Vec::with_capacity(segs.len() + 2 * edits.len());
+    // the stretches of `t[from..to]` as they were, placed `shift` bytes on
+    let copy = |out: &mut Vec<Seg>, from: usize, to: usize, shift: isize| {
+        for s in segs.iter().filter(|s| s.cur.0 < to && s.cur.1 > from) {
+            let (lo, hi) = (s.cur.0.max(from), s.cur.1.min(to));
+            let orig = if s.masked {
+                // a mask a change took part of: what it stood for went with the change
+                if (lo, hi) == s.cur { s.orig } else if lo > s.cur.0 { (s.orig.1, s.orig.1) } else { (s.orig.0, s.orig.0) }
+            } else {
+                (s.orig.0 + (lo - s.cur.0), s.orig.0 + (hi - s.cur.0))
+            };
+            let at = |x: usize| x.saturating_add_signed(shift);
+            out.push(Seg { cur: (at(lo), at(hi)), orig, masked: s.masked });
+        }
+    };
+    let mut shift: isize = 0;
+    let mut pos = 0;
+    for (from, to, with) in edits {
+        let was = &t[*from..*to];
+        if was == with {
+            continue;
+        }
+        let mut p = common_prefix(was, with);
+        if let Some(m) = with.find(mask) {
+            p = p.min(m);
+        }
+        let mut q = common_suffix(&was[p..], &with[p..]);
+        if let Some(m) = with.rfind(mask) {
+            q = q.min(with.len() - m - mask.len());
+        }
+        let (a, b, n) = (from + p, to - q, with.len() - p - q);
+        copy(&mut out, pos, a, shift);
+        let at = a.saturating_add_signed(shift);
+        out.push(Seg { cur: (at, at + n), orig: (orig_at(a, true), orig_at(b, false)), masked: true });
+        shift += n as isize - (b - a) as isize;
+        pos = b;
+    }
+    copy(&mut out, pos, t.len(), shift);
+    out
+}
+
+/// The byte ranges of `t` that [`mask_secrets`] replaces, in order: replacing each with the mask gives [`mask_secrets`]'
+/// text exactly (the test below holds it on the shared table and on generated texts). The terminal's stream masker
+/// (`term_daemon/mask_stream.rs`, item 205b) reads them, so it masks what every other surface masks, writing each as
+/// cells rather than as the mask.
+pub fn mask_spans(t: &str) -> Vec<std::ops::Range<usize>> {
+    masked(t, true).1
 }
 
 /// A pattern of secrets.json as the package compiles it: `{names}` and `{prefixes}` filled in, its flags (`i`, `m`), and
@@ -483,6 +640,13 @@ fn js_class(c: &[char], mut i: usize, fold: bool) -> (String, usize, bool) {
     (format!("[{}{body}]", if negated { "^" } else { "" }), i, wide)
 }
 
+/// Whether `line` opens a private key block (secrets.json `blockBegin`) that it does not also close (`blockEnd`), so the
+/// lines after it are its body. The terminal's stream masker masks such a body a line at a time as it streams (item 205b).
+pub fn opens_key_block(line: &str) -> bool {
+    let s = secrets();
+    s.block_begin.find(line).is_some_and(|m| !s.block_end.is_match(&line[m.end()..]))
+}
+
 /// The mask a masked secret becomes (`••••`, secrets.json `mask`), so a caller can count what [`mask_secrets`] hid.
 pub fn mask_mark() -> &'static str {
     &secrets().mask
@@ -598,17 +762,16 @@ fn in_path(t: &str, (from, to): (usize, usize)) -> bool {
 
 /// `t`'s `whole` matches masked; in a command (`command`), not a key block, which [`mask_blocks`] masked first, nor a word
 /// that is part of a path.
-fn mask_whole(s: &Secrets, mut t: String, command: bool) -> String {
+fn mask_whole(s: &Secrets, tr: &mut Track, command: bool) {
     for (rx, kind) in &s.whole {
         if command && kind == "block" {
             continue;
         }
-        t = rx.replace_all(&t, |c, base| {
+        tr.pass(rx, |c, base, t| {
             let at = placed(c, base);
-            if kind == "word" && (!alone(s, &t, at) || (command && in_path(&t, at))) { c[0].to_string() } else { s.mask.clone() }
+            if kind == "word" && (!alone(s, t, at) || (command && in_path(t, at))) { c[0].to_string() } else { s.mask.clone() }
         });
     }
-    t
 }
 
 /// A command read as the shell reads it (packages/mask-secrets `lex`, step for step): its words as byte ranges, and for each byte
@@ -909,11 +1072,11 @@ fn mask_blocks(s: &Secrets, mut t: String) -> String {
 
 /// `t`'s token matches of `rx` masked, when they stand alone and have a key's shape; in a command (`command`), not one that
 /// is part of a path.
-fn mask_tokens(s: &Secrets, rx: &Pattern, t: String, command: bool) -> String {
-    rx.replace_all(&t, |c, base| {
+fn mask_tokens(s: &Secrets, rx: &Pattern, tr: &mut Track, command: bool) {
+    tr.pass(rx, |c, base, t| {
         let at = placed(c, base);
-        if alone(s, &t, at) && !(command && in_path(&t, at)) && key_shaped(s, &c[0]) { s.mask.clone() } else { c[0].to_string() }
-    })
+        if alone(s, t, at) && !(command && in_path(t, at)) && key_shaped(s, &c[0]) { s.mask.clone() } else { c[0].to_string() }
+    });
 }
 
 /// A `split` match: the prefix and the body's pieces up to exactly `n` token characters become `mask` (the pieces
@@ -938,21 +1101,48 @@ fn split_token(c: &Caps, n: usize, mask: &str) -> String {
 /// keeps its name and what frames it (`token=••••`, `"password": "••••"`, `Authorization: Bearer ••••`). For text that never
 /// runs: what an approval shows goes through [`mask_command`].
 pub fn mask_secrets(t: &str) -> String {
+    masked(t, false).0
+}
+
+/// [`mask_secrets`]' text and, with `follow`, [`mask_spans`]' ranges, from the one run of the passes, so the two cannot
+/// drift.
+fn masked(t: &str, follow: bool) -> (String, Vec<std::ops::Range<usize>>) {
+    // Each pass below changes the text only where its pattern matches, so when no pattern matches the text as it is, no
+    // pass changes it and every later pass reads it unchanged too: the result is the text itself with no spans, exactly.
+    // The terminal masks every line a program writes through here (item 205b), and a line no pattern touches is nearly
+    // every line; the passes cost a copy of the text and of its spans each even when they find nothing, which made
+    // `yes` take seven seconds per 2 MiB in a debug build and the credit test miss its deadline on CI (item 205e).
     let s = secrets();
-    let mut t = mask_whole(s, t.to_string(), false);
+    let passes = s.whole.iter().map(|(rx, _)| rx).chain(s.split.iter().map(|(rx, _)| rx)).chain([&s.tokens]).chain(&s.kept).chain([&s.assigned]);
+    if !passes.into_iter().any(|rx| rx.finds(t)) {
+        return (t.to_string(), Vec::new());
+    }
+    masked_passes(t, follow)
+}
+
+/// [`masked`] without its shortcut: every pass, always.
+fn masked_passes(t: &str, follow: bool) -> (String, Vec<std::ops::Range<usize>>) {
+    let s = secrets();
+    let mut tr = Track::new(t, follow);
+    mask_whole(s, &mut tr, false);
     for (rx, n) in &s.split {
-        t = rx.replace_all(&t, |c, _| split_token(c, *n, &s.mask));
+        tr.pass(rx, |c, _, _| split_token(c, *n, &s.mask));
     }
-    t = mask_tokens(s, &s.tokens, t, false);
+    mask_tokens(s, &s.tokens, &mut tr, false);
     for rx in &s.kept {
-        t = rx.replace_all(&t, |c, _| if a_key(s, &c[2]) { format!("{}{}{}", &c[1], s.mask, &c[3]) } else { c[0].to_string() });
+        tr.pass(rx, |c, _, _| if a_key(s, &c[2]) { format!("{}{}{}", &c[1], s.mask, &c[3]) } else { c[0].to_string() });
     }
-    s.assigned.replace_all(&t, |c, _| if a_key(s, &c[0][c[1].len() + 1..]) { format!("{}={}", &c[1], s.mask) } else { c[0].to_string() })
+    tr.pass(&s.assigned, |c, _, _| if a_key(s, &c[0][c[1].len() + 1..]) { format!("{}={}", &c[1], s.mask) } else { c[0].to_string() });
+    let spans = tr.segs.unwrap_or_default().into_iter().filter(|g| g.masked).map(|g| g.orig.0..g.orig.1).collect();
+    (tr.t, spans)
 }
 
 /// One line of a command, masked as [`mask_command`] says. A value that already holds the mask (a key block's) is left as it is.
 fn command_line(s: &Secrets, line: &str) -> String {
-    let mut t = mask_tokens(s, &s.word, mask_whole(s, line.to_string(), true), true);
+    let mut tr = Track::new(line, false);
+    mask_whole(s, &mut tr, true);
+    mask_tokens(s, &s.word, &mut tr, true);
+    let mut t = tr.t;
     for rx in &s.kept {
         t = rx.replace_all(&t, |c, _| {
             let v = &c[2];
@@ -1076,6 +1266,71 @@ mod tests {
         let key = format!("sk-{}", "0a1b2c3d".repeat(4));
         assert_eq!(mask_secrets(&format!("deepseek {key} done")), "deepseek •••• done");
         assert_eq!(mask_command(&format!("DEEPSEEK={key} pnpm test")), "DEEPSEEK=•••• pnpm test");
+    }
+
+    /// `t` with each of `spans` replaced by the mask: what [`mask_spans`] says [`mask_secrets`] does.
+    fn spliced(t: &str, spans: &[std::ops::Range<usize>]) -> String {
+        let edits: Vec<Edit> = spans.iter().map(|r| (r.start, r.end, mask_mark().to_string())).collect();
+        splice(t, &edits)
+    }
+
+    /// [`mask_spans`] is [`mask_secrets`] exactly (item 205b): replacing each span with the mask gives the masked text, on
+    /// every text of the shared table and on generated texts of every family, frame and block with the characters
+    /// JavaScript and Rust read differently around them. The spans are in order and never overlap, so the terminal can
+    /// write each as cells.
+    #[test]
+    fn mask_spans_are_mask_secrets_exactly() {
+        let v: Value = serde_json::from_str(include_str!("../../../../packages/mask-secrets/test/secrets.cases.json")).unwrap();
+        let mut texts: Vec<String> = ["cases", "command", "reveal"]
+            .iter()
+            .flat_map(|k| v[k].as_array().unwrap().iter().map(|c| c[0].as_str().unwrap().to_string()))
+            .collect();
+        let mut g = Gen(205);
+        let x = |n: usize| "X".repeat(n);
+        for _ in 0..400 {
+            let (body, before, after) = (g.body(), g.context(), g.context());
+            let key = match g.below(8) {
+                0 => format!("ghp_{}", &body[..36]),
+                1 => format!("ghp_{}\n{}", &body[..12], &body[12..36]),
+                2 => format!("eyJ{body}.eyJ{body}.{body}"),
+                3 => format!("token={body}"),
+                4 => format!("\"password\": \"{body}\""),
+                5 => format!("-----BEGIN RSA PRIVATE KEY-----\r\n{body}\r\n-----END RSA PRIVATE KEY-----"),
+                6 => format!("AKIA{} sk-ant-{body}", x(16)),
+                _ => format!("Authorization: Bearer {body}"),
+            };
+            texts.push(format!("{before}{key}{after}"));
+            texts.push(format!("{before}{key} {key}\n{after}"));
+        }
+        // Texts the shortcut answers alone: nothing in them for any pattern, with the line ends and characters its cutting
+        // and its UTF-16 view read differently.
+        for plain in ["x\r\n", "", "\r\n\r\n", "Compiling serde_json v1.0.128\r\n", "a\u{2028}b\u{2029}c", "emoji \u{1F600} here\r\n"] {
+            texts.push(plain.to_string());
+        }
+        for t in &texts {
+            let spans = mask_spans(t);
+            assert!(spans.windows(2).all(|w| w[0].end <= w[1].start), "{t:?}");
+            assert_eq!(spliced(t, &spans), mask_secrets(t), "{t:?}");
+            // the shortcut is exact: the same text and spans as every pass (item 205e)
+            assert_eq!(masked(t, true), masked_passes(t, true), "{t:?}");
+            assert_eq!(masked(t, false), masked_passes(t, false), "{t:?}");
+        }
+    }
+
+    /// The shortcut is taken only when no pattern finds anything (item 205e): a line with no key is answered by it, and
+    /// a key on any family's pattern still goes through the passes and is masked.
+    #[test]
+    fn a_text_no_pattern_finds_skips_the_passes_and_a_key_never_does() {
+        let s = secrets();
+        let all: Vec<&Pattern> = s.whole.iter().map(|(rx, _)| rx).chain(s.split.iter().map(|(rx, _)| rx)).chain([&s.tokens]).chain(&s.kept).chain([&s.assigned]).collect();
+        for plain in ["x\r\n", "Compiling serde_json v1.0.128 (registry+https://github.com/rust-lang/crates.io-index)\r\n"] {
+            assert!(!all.iter().any(|rx| rx.finds(plain)), "{plain:?}");
+        }
+        let x = |n: usize| "X".repeat(n);
+        for key in [format!("ghp_{}\r\n", x(36)), "token=abc123def\r\n".to_string(), "PASSWORD=hunter2 make\r\n".to_string()] {
+            assert!(all.iter().any(|rx| rx.finds(&key)), "{key:?}");
+            assert!(!mask_spans(&key).is_empty(), "{key:?}");
+        }
     }
 
     /// The package's own cases that are not in the shared table (packages/mask-secrets/test/secrets.test.ts), so the core

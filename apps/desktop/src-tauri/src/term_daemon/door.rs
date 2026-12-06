@@ -975,7 +975,7 @@ fn serve(path: &Path, key: &Zeroizing<[u8; 32]>, initial: Option<Terminals>) -> 
                     .map(|p| (p.stream.as_raw_fd(), true, p.sent < p.output.len())),
             );
             descriptors.extend(sessions.descriptors());
-            wake.wait(&descriptors)?;
+            wake.wait(&descriptors, sessions.deadline())?;
         }
         Ok(())
     })();

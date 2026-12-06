@@ -15,18 +15,18 @@ const shows = (page: Page, text: string | RegExp) => expect(page.getByText(text)
 test("Approve asks for the one-time permission, Not now goes back, and Allow sends the reply", async ({ page }) => {
   await page.goto("/approve/demo");
   await tap(page, "Approve");
-  await shows(page, "Allow Manut AI to send messages for Baan Mali on LINE");
+  await shows(page, "Allow Manut AI to send messages for Northlight Studio on LINE");
 
   // Not now: back to the request, nothing sent, and the question is still there to answer.
   await tap(page, "Not now");
-  await shows(page, "Sends a reply to Khun Ploy on LINE.");
+  await shows(page, "Sends a reply to Ploy on LINE.");
   await expect(page.getByRole("button", { name: "Approve", exact: true })).toBeEnabled();
 
   // Approve again, give the permission, and the reply goes: under way first, then sent.
   await tap(page, "Approve");
   await tap(page, "Allow and send this reply");
-  await shows(page, "Approved. Sending the reply to Khun Ploy.");
-  await shows(page, "Approved. Nam sent the reply to Khun Ploy.");
+  await shows(page, "Approved. Sending the reply to Ploy.");
+  await shows(page, "Approved. Nam sent the reply to Ploy.");
   await expect(page.getByRole("button")).toHaveCount(0);
 
   // The permission is given once: another reply of the same shop goes without asking again.
@@ -38,7 +38,7 @@ test("Approve asks for the one-time permission, Not now goes back, and Allow sen
 test("No declines the reply, and nothing is sent", async ({ page }) => {
   await page.goto("/approve/demo");
   await tap(page, "No");
-  await shows(page, "You said no. Nothing was sent to Khun Ploy.");
+  await shows(page, "You said no. Nothing was sent to Ploy.");
   await expect(page.getByRole("button")).toHaveCount(0);
 });
 
@@ -60,10 +60,10 @@ test("Delete forever waits for the workspace's name, then deletes the workspace'
   // Almost the name is not the name, and nothing is sent by pressing a button that is off.
   await field.fill("Khao Soi Nimma");
   await expect(remove).toBeDisabled();
-  await field.fill("  Khao Soi Nimman ");
+  await field.fill("  Noi Photography ");
   await expect(remove).toBeEnabled();
   await remove.tap();
-  await shows(page, "Done. Khao Soi Nimman's data is deleted.");
+  await shows(page, "Done. Noi Photography's data is deleted.");
   await expect(page.getByRole("button")).toHaveCount(0);
 });
 
@@ -119,7 +119,7 @@ test("the owner's app: Sign out goes back to signing in", async ({ page }) => {
 test("the join page: Switch account goes back to signing in", async ({ page }) => {
   await page.goto("/join/demo-join-wrong");
   await signIn(page);
-  await shows(page, "This invite to Khao Soi Nimman is for another email address");
+  await shows(page, "This invite to Noi Photography is for another email address");
   // The one thing to do has the focus, so a keyboard or a screen reader starts on it (the flow's last block).
   await expect(page.getByRole("button", { name: "Switch account", exact: true })).toBeFocused();
   await tap(page, "Switch account");
@@ -129,7 +129,7 @@ test("the join page: Switch account goes back to signing in", async ({ page }) =
 test("the join page: Continue in the browser opens the owner's app, which asks to sign in as it does for anyone", async ({ page }) => {
   await page.goto("/join/demo-join");
   await signIn(page);
-  await shows(page, "You've joined Khao Soi Nimman.");
+  await shows(page, "You've joined Noi Photography.");
   const next = page.getByRole("link", { name: "Continue in the browser", exact: true });
   await expect(next).toBeFocused();
   await next.tap();

@@ -11,9 +11,12 @@
 // The screen draws what it is handed and decides nothing about an ask. The composer pill is a separate piece
 // (`HomeComposer`) because the shell docks it above the tab bar, outside the page's scroll.
 import { Tag } from "@manut/ui-kit";
-import type { ReactNode } from "react";
+import { useState, type ReactNode } from "react";
+import { MESSAGE_MAX } from "../../chat/Composer";
 import { NewChatIcon } from "../../frame/icons";
 import { fill, type FrameWords } from "../../strings/frame";
+import { useMic } from "../../voiceui/useVoice";
+import { MicButton } from "../../voiceui/VoiceUi";
 
 /** The words Home reads, a part of the frame's: the web names the same keys from its own table. */
 export type HomeWords = Pick<FrameWords, "phone.greetNamed" | "phone.homeAsk" | "phone.deck" | "phone.allClear" | "phone.needsYouCount">;
@@ -126,8 +129,14 @@ export function HomeScreen(props: HomeScreenProps) {
 
 /** The composer pill, above the tab bar (the shell's `pill` slot): "Ask anything", which starts a new chat where the person
  *  may start one now. Where they may not (the phone's watch-and-answer cap until item 342), there is no pill and one plain line
- *  says why. The `+`, the mic and Voice are not drawn: attachments are item 343, voice item 346. */
-export function HomeComposer({ words, state, onStart }: { words: ComposerWords; state: ComposerState; onStart: () => void }) {
+ *  says why. The `+` is not drawn: attachments are item 343.
+ *
+ *  With `mic` (item 346b: the host has a voice engine and the person may start a chat), a microphone sits beside the pill. The
+ *  pill is a button, not a field, so the words heard appear in it as they are heard and go into New chat's first message when
+ *  the pill is pressed: nothing is sent by itself, and the microphone stops when the pill is pressed. */
+export function HomeComposer({ words, state, onStart, mic = false }: { words: ComposerWords; state: ComposerState; onStart: (message?: string) => void; mic?: boolean }) {
+  const [said, setSaid] = useState("");
+  const voice = useMic({ enabled: mic && state === "start", text: said, setText: setSaid, asking: false, max: MESSAGE_MAX });
   if (state === "reason") {
     return (
       <p className="hs-reason" data-testid="home-composer-reason">
@@ -135,10 +144,29 @@ export function HomeComposer({ words, state, onStart }: { words: ComposerWords; 
       </p>
     );
   }
-  return (
-    <button type="button" className="pf-pill hs-ask" data-testid="home-composer" onClick={onStart}>
+  const pill = (
+    <button
+      type="button"
+      className="pf-pill hs-ask"
+      data-testid="home-composer"
+      onClick={() => {
+        voice.cancel();
+        onStart(said.trim() === "" ? undefined : said);
+      }}
+    >
       <NewChatIcon />
-      <span>{words["phone.askAnything"]}</span>
+      <span>{said.trim() === "" ? words["phone.askAnything"] : said}</span>
     </button>
+  );
+  if (!mic) return pill;
+  return (
+    <div className="vu-home">
+      {voice.card}
+      {voice.line}
+      <div className="vu-home-row">
+        {pill}
+        {voice.available && <MicButton on={voice.on} onPress={voice.press} testId="home-mic" />}
+      </div>
+    </div>
   );
 }

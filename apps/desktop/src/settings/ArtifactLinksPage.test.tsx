@@ -50,6 +50,8 @@ describe("Settings › Artifacts", () => {
     for (const step of ["1. Choose a file to share", "2. Copy the public link", "3. Manage it"]) expect(text).toContain(step);
     // the second switch, for skills, is off by default too
     expect(html).toMatch(/role="switch"[^>]*aria-checked="false"[^>]*aria-label="Allow sharing skills by link"/);
+    // the third, for chats (gap-share-chat), is off by default as well
+    expect(html).toMatch(/role="switch"[^>]*aria-checked="false"[^>]*aria-label="Allow sharing chats by link"/);
   });
 
   it("saves the switch on this computer, and reads anything but a saved yes as off", () => {
@@ -66,18 +68,28 @@ describe("Settings › Artifacts", () => {
   it("keeps skills apart: pages on leaves skills off, and only a saved yes turns skills on", () => {
     vi.stubGlobal("localStorage", fakeStorage());
     setArtifactSettings({ publish: true });
-    expect(artifactSettings()).toEqual({ publish: true, skills: false });
+    expect(artifactSettings()).toEqual({ publish: true, skills: false, chats: false });
     setArtifactSettings({ skills: true });
-    expect(artifactSettings()).toEqual({ publish: true, skills: true });
+    expect(artifactSettings()).toEqual({ publish: true, skills: true, chats: false });
     for (const saved of ['{"skills":"yes"}', '{"skills":1}', '{"publish":true}']) {
       expect(parseArtifactSettings(saved).skills, saved).toBe(false);
     }
   });
 
+  it("keeps chats apart: pages and skills on leave chats off, and only a saved yes turns chats on", () => {
+    vi.stubGlobal("localStorage", fakeStorage());
+    setArtifactSettings({ publish: true, skills: true });
+    expect(artifactSettings().chats).toBe(false);
+    setArtifactSettings({ chats: true });
+    expect(artifactSettings().chats).toBe(true);
+    for (const saved of ['{"chats":"yes"}', '{"chats":1}', '{"publish":true}']) expect(parseArtifactSettings(saved).chats, saved).toBe(false);
+  });
+
   it("tells its owner the new value when pressed", () => {
     const changes: boolean[] = [];
     const skills: boolean[] = [];
-    const view = ArtifactLinksView({ publish: false, skills: false, onPublish: (on) => changes.push(on), onSkills: (on) => skills.push(on), onOpen: () => {} });
+    const chats: boolean[] = [];
+    const view = ArtifactLinksView({ publish: false, skills: false, chats: false, onPublish: (on) => changes.push(on), onSkills: (on) => skills.push(on), onChats: (on) => chats.push(on), onOpen: () => {} });
     const toggle = find(view, (el) => el.type === Toggle);
     expect(toggle?.props.testId).toBe("art-set-publish");
     (toggle!.props as { onChange: (on: boolean) => void }).onChange(true);
@@ -85,5 +97,8 @@ describe("Settings › Artifacts", () => {
     const second = find(view, (el) => el.type === Toggle && el.props.testId === "art-set-skills");
     (second!.props as { onChange: (on: boolean) => void }).onChange(true);
     expect(skills).toEqual([true]);
+    const third = find(view, (el) => el.type === Toggle && el.props.testId === "art-set-chats");
+    (third!.props as { onChange: (on: boolean) => void }).onChange(true);
+    expect(chats).toEqual([true]);
   });
 });

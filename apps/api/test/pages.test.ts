@@ -134,6 +134,8 @@ describe("the pages Worker", () => {
     expect((await page("/approve/tok_123")).response.headers.get("cache-control")).toBe("no-store");
     expect((await page("/delete/tok_123")).response.headers.get("cache-control")).toBe("no-store");
     expect((await page("/join/inv_123")).response.headers.get("cache-control")).toBe("no-store");
+    // A chat link's page carries its secret in its path too (chat-links.ts).
+    expect((await page("/shared/abc.def")).response.headers.get("cache-control")).toBe("no-store");
     expect((await page("/ops")).response.headers.get("cache-control")).toBeNull();
     expect((await page("/joined")).response.headers.get("cache-control")).toBeNull();
   });
