@@ -168,9 +168,29 @@ no longer takes one entry at a time. Each minute it:
   alpha's run on the first (`merge-merged.txt` records how each alpha head was made), so at most one combination is
   ever unchecked.
 
-A red entry is re-run once and then held in `merge-held.txt`, as before. A conflict taking alpha in holds it too, except one in `docs/backlog.md` alone, which the queue settles by writing the backlog again with `backlog.py` (item 299d). Every merge uses the entry's message file in
+A red entry is re-run once and then held in `merge-held.txt`, as before. A conflict taking alpha in holds it too, except one in `docs/backlog.md` alone, which the queue settles by writing the backlog again with `backlog.py` (item 299d), and one in `docs/plan.md` (2c). Every merge uses the entry's message file in
 `merge-msgs/` (with its Co-Authored-By lines), never merges into main and never forces. Restart the queue after a change
 to it; the tests are `scripts/merge-queue.test.mjs`.
+
+## 2c. What the queue settles on its own (item 299e, 6 Dec 2026)
+
+- **A conflict in `docs/plan.md`**, alone or with `docs/backlog.md`, is settled by rows with `scripts/plan-merge.py
+  <item>` (the third field of the entry): alpha's side of each hunk, except the entry's own row, which keeps the
+  branch's version, and each of the branch's rows that alpha lacks goes back after the row it followed. The backlog is
+  then written again from the merged plan, and the log says "docs/plan.md merged by rows; CI again". A hunk with a line
+  that is not a plan row, a marker left, a row twice, or a conflict in any other file still holds the entry, with the
+  merge aborted. The lead can run the same script by hand in a held worktree: `python3
+  .claude/skills/lead-merge/scripts/plan-merge.py <item>` during the merge, then `git add docs/plan.md`.
+- **An entry already merged or closed on GitHub** (merged by hand, or contained in another) is dropped when it comes
+  within the lookahead: "#N is already merged on GitHub: dropped". The queue asks `gh pr view N --json state` for those
+  entries only, once a pass.
+- **Alpha's health** reads every finished run of alpha's newest head, push or dispatch: alpha is green when any of them
+  succeeded, so a red push run beside a green re-run no longer holds the queue (5 Dec, head 5cea5ab7).
+- **CodeRabbit's review is read before every merge**, with `scripts/cr-state.sh <pr>`, because `requeue.sh` puts held
+  entries back without asking it and CodeRabbit posts new findings on the heads the queue makes by taking alpha in. The
+  queue merges only on `clean`. On `open N` the entry moves from `merge-queue.txt` to `cr-wait.txt` in the queue's folder
+  ("#N has N open CodeRabbit findings: back to cr-wait"), for `cr-sweep.sh` to hand on. On anything else (`pending`,
+  `none`, GitHub not readable) it stays queued and nothing merges that pass.
 
 ## 3. Merge, mark, push, clean up
 
