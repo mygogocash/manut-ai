@@ -82,4 +82,10 @@ export const look: Record<keyof typeof en, string> = {
   "look.faces": "头像动效",
   "look.facesHint": "成员工作时头像会动，加入时会挥手。",
   "look.facesReduced": "电脑已开启“减弱动态效果”，因此关闭。",
+  // the interface font (item 99e); the two names stay as the fonts are called
+  "look.font": "字体",
+  "look.fontHint": "电脑自带的字体，或应用附带的字体。",
+  "look.fontSystem": "系统",
+  "look.fontGeist": "Geist",
+  "look.fontSerif": "Source Serif",
 };

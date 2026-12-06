@@ -6,7 +6,7 @@ An item's row in the plan and the design document it names are its spec; `docs/b
 an item in flight. Each item is also a GitHub issue titled `[id]`, labelled `backlog: ...` and `area: ...`, on the
 project [Manut AI backlog](https://github.com/orgs/mygogocash/projects/20), kept in step by `github-backlog.py`.
 
-In flight 13, ready to build 8, waiting on another item 5, waiting on the owner 34, later 16, parked 4.
+In flight 13, ready to build 7, waiting on another item 3, waiting on the owner 34, later 16, parked 4.
 
 ## In flight (13)
 
@@ -28,13 +28,12 @@ Started on a branch and not merged; the lead reviews each before it merges.
 | 348 | `feat/search-api` | Full-text global search API (mobile redesign Phase 3): `POST /v1/search` and `POST /v1/web/search` (the words in a body, never a URL; rate-limited, tenant and role ... | Opus |
 | 349 | `feat/cloud-push` | Cloud shop push notifications and notification prefs (mobile redesign Phase 3): extend APNs and Web Push from `RelayObject` (Macs) to `TenantObject` shop events ... | Opus |
 
-## Ready to build (8)
+## Ready to build (7)
 
 Everything each depends on is done, and nothing waits on the owner.
 
 | Item | What | Model |
 | --- | --- | --- |
-| 205b | The stream masker, alone (`docs/terminal-masking.md`, "Rows"): `term_daemon/mask_stream.rs`, the text view over the scanner, `mask_spans` in `mask.rs` with its equality ... | Opus |
 | 206b | The rest of the phone session host in the desktop's Rust core (after 206's first slice, #429): move the passkey check, the channel, device control and simulator acts ... | Opus |
 | 214 | Adopt, do not reset: terminals the page started (item 207): `session_close_all` on load gives way to an adoption, with a ring of each terminal's output and its modes ... | Sonnet |
 | 237c | The canvas brought to what the app does on purpose (standing permission 3; the lead, or a helper given the canvas, each board backed up first as row 168 did): Main ... | Sonnet |
@@ -43,12 +42,10 @@ Everything each depends on is done, and nothing waits on the owner.
 | 238h | A member's name and face (6): `POST /v1/team/name` (64 characters, one line, masked), `POST /v1/team/face` (PNG, JPEG or WebP by their first bytes, never SVG, 320 KiB) ... | Sonnet |
 | 247 | What each runtime reports, drawn where the canvas puts it: the chat header's Answer, Used and Steps tabs and its cost line (row 85f, "Not built"), a lane's trace with ... | Opus |
 
-## Waiting on another item (5)
+## Waiting on another item (3)
 
 | Item | What | Waits for | Model |
 | --- | --- | --- | --- |
-| 205c | The stream masker into the daemon: `Terminal::output` and the stderr reader mask through it; the ring, replay, ack and handover tests; the page's note that the alternate ... | 205b | Sonnet |
-| 205d | The alternate screen masked by cell: a shadow emulator (a registry check first), cells masked after each batch. Size M | 205c | Opus |
 | 264 | Grok, OpenCode and pi beside the others (rows 101d, 106b): use outside Manut AI read for each (Grok's fields once real files show whether they are per turn or running ... | 184 | Sonnet |
 | 279 | Manut AI's MCP server past threads (`docs/paradev-parity.md:200`, row 103): tools for terminals, tasks and hosts, each held to the same asks as the app's own buttons. ... | 285 | Opus |
 | 350 | Mobile roadmap convergence (mobile redesign Phase 3): wire proactive Morning Brief (333) into Home Card Deck and `Manut`; load approved Thai dictionary (334) and ... | 333, 334, 243, 244, 346, 347, 348, 349 | Opus |

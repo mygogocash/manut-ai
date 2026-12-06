@@ -23,7 +23,7 @@ export function useResolvedTheme(theme: Theme): "dark" | "light" {
 }
 
 /** Writes the look (bubble style, text size, chat width, whether the faces move) to <html data-bubbles|data-text|
- *  data-chat-width|data-faces>. The colours are src/theme/apply.ts's: it writes data-palette with the theme it draws, which
+ *  data-chat-width|data-faces|data-font>. The colours are src/theme/apply.ts's: it writes data-palette with the theme it draws, which
  *  is the brand's when the one saved is gone. `data-faces="still"` stands every face on its still drawing
  *  (@manut/faces/faces.css). */
 export function useLookAttributes(look: Look) {
@@ -33,7 +33,8 @@ export function useLookAttributes(look: Look) {
     d.text = look.text;
     d.chatWidth = look.width;
     d.faces = look.faces;
-  }, [look.bubbles, look.text, look.width, look.faces]);
+    d.font = look.font;
+  }, [look.bubbles, look.text, look.width, look.faces, look.font]);
 }
 
 const motionQuery = () => (typeof window !== "undefined" && window.matchMedia ? window.matchMedia("(prefers-reduced-motion: reduce)") : null);

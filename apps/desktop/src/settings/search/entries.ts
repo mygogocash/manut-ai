@@ -116,6 +116,7 @@ export const SEARCH_PAGES: Readonly<Record<string, SearchPage>> = {
         ["look.bubbles"],
         ["look.size", "look.sizeHint"],
         ["look.width", "look.widthHint"],
+        ["look.font", "look.fontHint"],
         // Faces move (item 322), the row between the chat's width and the colours
         ["look.faces", "look.facesHint"],
         ["look.colours", "look.coloursHint"],

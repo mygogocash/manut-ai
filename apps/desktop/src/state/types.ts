@@ -462,12 +462,17 @@ export const CHAT_WIDTHS: ChatWidth[] = ["narrow", "medium", "wide"];
  *  done or joins play its once-only move; "still" stands every face on its state's still drawing, as the system's reduced
  *  motion does. */
 export type FaceMoves = "move" | "still";
+/** The interface font (item 99e, the owner's choice of 6 Dec 2026): the computer's own ("system", the default), Geist, or
+ *  Source Serif 4. Geist and Source Serif are bundled (src/theme/fonts.css), so the choice works offline. */
+export type FontChoice = "system" | "geist" | "serif";
+export const FONT_CHOICES: FontChoice[] = ["system", "geist", "serif"];
 export interface Look {
   palette: Palette;
   bubbles: BubbleStyle;
   text: TextSize;
   width: ChatWidth;
   faces: FaceMoves;
+  font: FontChoice;
 }
 /** The looks the app itself has: the brand's. The person's own themes are kept beside it on this Mac (src/theme/library.ts). */
 export const PALETTES: Palette[] = ["manut"];

@@ -239,7 +239,7 @@ describe("Settings with a query typed", () => {
     // the hood's entry has nothing to open or shut while a search is on, and says so
     expect(list).toMatch(/aria-disabled="true"[^>]*data-testid="settings-hood"/);
     expect(list).toMatch(/data-testid="settings-nav-terminal"[^>]*>.*?<span class="st-count">2<\/span>/);
-    for (const p of [...EVERYDAY_PAGES, ...HOOD_PAGES].filter((p) => p.id !== "terminal")) expect(list, p.id).not.toContain(`settings-nav-${p.id}"`);
+    for (const p of [...EVERYDAY_PAGES, ...HOOD_PAGES].filter((p) => p.id !== "terminal" && p.id !== "appearance")) expect(list, p.id).not.toContain(`settings-nav-${p.id}"`);
     // the team and the shop's people have no rows to find: they leave the list while a search is on
     expect(list).not.toContain("settings-nav-bots");
     expect(list).not.toContain("settings-nav-people");
@@ -259,7 +259,7 @@ describe("Settings with a query typed", () => {
     vi.stubGlobal("localStorage", fakeStorage());
     setSettingsQuery("font");
     const page = body(draw("terminal"));
-    expect(words(page.slice(0, page.indexOf("st-page")))).toContain("2 results for “font” Clear");
+    expect(words(page.slice(0, page.indexOf("st-page")))).toContain("3 results for “font” Clear");
     expect(page).toContain('<mark class="st-mark">Font</mark>');
     expect(page).toContain("data-find-row");
     for (const other of ["term.cursorStyle", "term.scrollback", "term.copyOnSelect", "term.keepHistory"] as const) expect(page, other).not.toContain(`>${t(other)}<`);

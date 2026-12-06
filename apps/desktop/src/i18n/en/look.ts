@@ -81,4 +81,10 @@ export const look = {
   "look.faces": "Faces move",
   "look.facesHint": "A member's face moves while they work and waves when they join",
   "look.facesReduced": "Off while your computer is set to reduce motion",
+  // the interface font (item 99e); the two names stay as the fonts are called
+  "look.font": "Font",
+  "look.fontHint": "The computer's own, or one that comes with the app",
+  "look.fontSystem": "System",
+  "look.fontGeist": "Geist",
+  "look.fontSerif": "Source Serif",
 };

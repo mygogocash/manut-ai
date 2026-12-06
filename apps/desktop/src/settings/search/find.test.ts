@@ -89,9 +89,11 @@ describe("the count on each page", () => {
     const font = searchSettings("font");
     expect(font.active).toBe(true);
     expect(font.counts.terminal).toBe(2);
-    expect(Object.keys(font.counts)).toEqual(["terminal"]);
-    expect(font.pages).toEqual(["terminal"]);
-    expect(font.total).toBe(2);
+    // Appearance's Font row (item 99e) is the one more page that holds the word
+    expect(font.counts.appearance).toBe(1);
+    expect(Object.keys(font.counts).sort()).toEqual(["appearance", "terminal"]);
+    expect(font.pages).toEqual(SEARCH_PAGE_IDS.filter((p) => font.counts[p]));
+    expect(font.total).toBe(3);
     expect(searchSettings("font size").counts.terminal).toBe(1);
   });
 
