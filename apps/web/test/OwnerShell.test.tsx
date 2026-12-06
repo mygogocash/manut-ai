@@ -36,8 +36,8 @@ describe("the switch", () => {
 });
 
 describe("the shell's places", () => {
-  it("puts Today and Needs you under Home, Chat under Manut, and Workspaces and Your machines under More", () => {
-    expect((["today", "needs", "chat", "shops", "mac", "more"] as const).map((v) => tabOfView(v))).toEqual(["home", "home", "manut", "more", "more", "more"]);
+  it("puts Today under Home, Needs you under no tab, Chat under Manut, and Workspaces and Your machines under More", () => {
+    expect((["today", "needs", "chat", "shops", "mac", "more"] as const).map((v) => tabOfView(v))).toEqual(["home", null, "manut", "more", "more", "more"]);
   });
 
   it("draws the view's own content under the shell's title and tab", () => {
@@ -64,6 +64,12 @@ describe("the shell's places", () => {
     expect(screen.getByTestId("chat-face").querySelector("[data-face='manut']")).not.toBeNull();
     expect(screen.getAllByTestId("shell-blur")).toHaveLength(1);
     expect(current()).toBe("manut");
+  });
+
+  it("highlights no tab on Needs you, which is not one of the tabs, and a pinned Needs you is its own tab", () => {
+    draw("needs");
+    expect(current()).toBeUndefined();
+    expect(screen.getByTestId("shell-tabs").querySelectorAll("[aria-current]")).toHaveLength(0);
   });
 
   it("floats no title and draws no blur on a page that is not the chat", () => {
