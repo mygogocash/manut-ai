@@ -327,6 +327,9 @@ merged_as() {
 to_cr_wait() { drop "$1"; printf '%s\n' "$1" >> "$cr_wait"; }
 cr_clear() {
   local st
+  # CR_GATE=off (the owner, 6 Dec 2026: "for pending pr if ci pass merge it"): green CI alone merges; CodeRabbit's
+  # findings are still fixed afterwards, in follow-up pull requests.
+  [ "${CR_GATE:-on}" = off ] && return 0
   st=$(bash "$here/cr-state.sh" "$ready_pr" 2>/dev/null) || st=""
   case "$st" in
     clean) return 0 ;;
