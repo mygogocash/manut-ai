@@ -4,7 +4,7 @@ import { useCallback, useEffect, useLayoutEffect, useRef, useState, type ReactNo
 import type { PilotApi, WebShop } from "../api";
 import { langOf } from "../format";
 import { Loading, OWNER_TOUCH as TOUCH, Pulse, whenText } from "../ui/owner";
-import { answeredWords, AskCard, NeedsNotices, type Tone } from "./AskCard";
+import { answeredWords, AskCard, askParts, NeedsNotices, type Tone } from "./AskCard";
 import { askId, type Outcome } from "./asks";
 import {
   finalCompanionRefusal,
@@ -61,6 +61,10 @@ type Item =
   | { at: number; key: string; message: CompanionMessage }
   | { at: number; key: string; ask: Ask; settled: boolean };
 
+/// The most characters the companion's API takes in one message. The composer stops the box here, so a longer message is never
+/// cleared from it into a receipt that cannot be sent again.
+export const COMPANION_MESSAGE_MAX = 8000;
+
 /// A message on its way, or one that did not go.
 type Pending = { key: number; text: string; file: Attachment | null; state: "sending" | "failed"; why: CompanionRefusal | null };
 
@@ -85,15 +89,25 @@ export function timelineOf(messages: readonly CompanionMessage[], needs: NeedsRe
     for (const ask of needs.asks) if (!recent.has(`${ask.shop.id}/${ask.approval.record.request.id}`)) add(ask, false);
     // The shop's own record of a settled request is authoritative: when an answer kept here (one that came back unclear) is
     // now in the recent list, the record is drawn and the old open card is not, so Approve and Decline never come back.
+    // An answer is kept under its revision, and the settled record carries the revision it was settled at, so the two are matched
+    // on the request, as the lists above are.
+    const answeredRequests = new Set(Array.from(answered.values(), (one) => `${one.ask.shop.id}/${one.ask.approval.record.request.id}`));
     const from = done || messages.length === 0 ? Number.NEGATIVE_INFINITY : messages[0]!.at;
     for (const ask of needs.recent) {
-      const id = askId(ask.approval);
-      if (ask.approval.record.request.createdAt >= from || answered.has(id)) add(ask, true);
+      if (ask.approval.record.request.createdAt >= from || answeredRequests.has(`${ask.shop.id}/${ask.approval.record.request.id}`)) add(ask, true);
     }
     // Answered here since the last read: still a card, with what the answer came to.
     for (const one of answered.values()) add(one.ask, false);
   }
   return items.toSorted((a, b) => a.at - b.at || Number("ask" in a) - Number("ask" in b));
+}
+
+/// What was kept of the person's own answer to this request, found by the request and not its revision (a settled record is
+/// of the revision it settled at, an answer of the one the person saw).
+function keptFor(answered: ReadonlyMap<string, Answered & { ask: Ask }>, ask: Ask): (Answered & { ask: Ask }) | null {
+  const id = `${ask.shop.id}/${ask.approval.record.request.id}`;
+  for (const one of answered.values()) if (`${one.ask.shop.id}/${one.ask.approval.record.request.id}` === id) return one;
+  return null;
 }
 
 /// The owned workspace whose companion this is: the first one the person owns that is open now.
@@ -112,6 +126,9 @@ function Thread({ s, api, shops, needs, answered, busy, live, onAnswer, onPassed
   const [pager, setPager] = useState<Pager | null>(null);
   const [problem, setProblem] = useState<CompanionRefusal | null>(null);
   const [loadingOlder, setLoadingOlder] = useState(false);
+  // Why the last read of earlier messages failed. The messages already read stay; the button reads again, and scrolling
+  // alone does not, so a failing read is not repeated on every scroll event.
+  const [olderWhy, setOlderWhy] = useState<CompanionRefusal | null>(null);
   const [pending, setPending] = useState<readonly Pending[]>([]);
   /// The text file going with the next message (item 343), in the page's memory only until it is sent.
   const [file, setFile] = useState<Attachment | null>(null);
@@ -180,9 +197,11 @@ function Thread({ s, api, shops, needs, answered, busy, live, onAnswer, onPassed
     const was = pagerNow.current;
     if (!shopId || !was || was.done || loadingOlder) return;
     setLoadingOlder(true);
+    setOlderWhy(null);
     void readOlder(api, shopId, was).then((read) => {
       if (!read.ok) {
         setLoadingOlder(false);
+        setOlderWhy(read.why);
         return;
       }
       // Hidden, the scroller reports zero height, so no place can be taken from it, and the browser keeps its old scrollTop
@@ -252,7 +271,7 @@ function Thread({ s, api, shops, needs, answered, busy, live, onAnswer, onPassed
     const el = scroller.current;
     if (!el) return;
     atEnd.current = el.scrollTop + el.clientHeight >= el.scrollHeight - 80;
-    if (el.scrollTop < 160) older();
+    if (el.scrollTop < 160 && olderWhy === null) older();
   };
 
   const when = (ms: number) => whenText(s, new Date(ms).toISOString(), now);
@@ -282,11 +301,16 @@ function Thread({ s, api, shops, needs, answered, busy, live, onAnswer, onPassed
       <div ref={scroller} className="pf-scroll pc-scroll" onScroll={onScroll} data-testid="companion-scroll">
         <div className="pf-thread" data-style="bubble" data-testid="companion-thread" style={{ overflowWrap: "anywhere" }}>
           {pager && !pager.done && (
-            <div style={{ display: "flex", justifyContent: "center" }}>
+            <div style={{ display: "flex", flexDirection: "column", alignItems: "center", gap: 8 }}>
               <button type="button" className="btn" style={TOUCH} onClick={older} disabled={loadingOlder} aria-busy={loadingOlder || undefined} data-testid="companion-earlier">
                 {loadingOlder ? <Pulse /> : null}
                 {w.earlier}
               </button>
+              {olderWhy && (
+                <p className="hint pf-flat" role="alert" data-testid="companion-earlier-why">
+                  {w.why[olderWhy]}
+                </p>
+              )}
             </div>
           )}
           {lead}
@@ -296,7 +320,7 @@ function Thread({ s, api, shops, needs, answered, busy, live, onAnswer, onPassed
             "message" in item ? (
               <Bubble key={item.key} s={s} message={item.message} when={when(item.at)} seen={item.message.key === seenKey} />
             ) : item.settled ? (
-              <Settled key={item.key} s={s} ask={item.ask} outcome={answered.get(askId(item.ask.approval)) ?? null} now={now} />
+              <Settled key={item.key} s={s} ask={item.ask} outcome={keptFor(answered, item.ask)} now={now} />
             ) : (
               <div key={item.key} className="pf-ask" data-testid="companion-ask">
                 <AskCard
@@ -344,7 +368,7 @@ function Thread({ s, api, shops, needs, answered, busy, live, onAnswer, onPassed
           {file && <AttachedChip words={w.attach} file={file} onRemove={() => setFile(null)} />}
           <div className="pf-box">
             <div className="pf-send">
-              <Composer label={w.messageLabel} sendLabel={w.send} locked={sending || !live} attach={plus} send={(text) => send(text)} />
+              <Composer label={w.messageLabel} sendLabel={w.send} max={COMPANION_MESSAGE_MAX} locked={sending || !live} attach={plus} send={(text) => send(text)} />
             </div>
           </div>
         </footer>
@@ -397,8 +421,8 @@ function Bubble({ s, message, when, seen }: { s: AppStrings; message: CompanionM
 /// build does not know), since the record says only that it was approved. An answer that came back unclear is not kept: the
 /// record being drawn here is the proof that it settled, so "we could not tell" would no longer be true.
 function Settled({ s, ask, outcome, now }: { s: AppStrings; ask: Ask; outcome: Answered | null; now: number }) {
-  const detail = ask.approval.record.request.detail as { text?: unknown } | undefined;
-  const words = typeof detail?.text === "string" ? detail.text : "";
+  // What the card said, with its fallbacks for a request that carries no text, so a settled entry still names the action.
+  const words = askParts(s, ask).words;
   return (
     <div className="box" style={{ padding: "10px 12px", display: "flex", flexDirection: "column", gap: 4 }} data-testid="companion-settled" data-ask={ask.approval.record.request.id}>
       <span className="mut" style={{ fontSize: 12.5 }}>
