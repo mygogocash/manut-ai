@@ -3,9 +3,11 @@
 // The web's transport is the browser's own fetch, on the API's origin, with its cookies and the app's header; the phone's
 // is the `manut-api` plugin (apps/phone/src/api.ts), which keeps the cookies in the Keychain. Neither hands the page a
 // token or a cookie, and this client never asks for one: it reads a status and a JSON body, and reads that body field by
-// field, so nothing an answer carries beyond the contract (a token above all) reaches a caller. The one exception is the approvals' two calls (`approvals`, `decide`): their answers
-// are passed on whole, as `CloudAnswer`, because every answer to them is one to show; a caller reads what it needs from
-// that body and never renders it unread.
+// field, so nothing an answer carries beyond the contract (a token above all) reaches a caller. The one exception is the
+// approvals' two calls (`approvals`, `decide`) and the workspace's reads (`threads`, `thread`, `companion`,
+// `companionSend`, `feed`, item 341e): their answers are passed on whole, as `CloudAnswer`, because every answer to them is
+// one to show; a caller reads what it needs from that body field by field (asks.ts, companion.ts, reads.ts) and never
+// renders it unread.
 //
 // Answers and refusals are typed the same on both platforms. Item 341c moved `/app/`'s sign-in, sign-out and list of
 // workspaces onto it; later items move the rest of `/app/`'s calls, and add the other `/v1/web/*` routes as they need them.
@@ -44,7 +46,8 @@ export interface CloudTransport {
 /** Why a call came to nothing: no network, no usable answer, or the API's own refusal with what the contract puts in it. */
 export type CloudRefusal =
   | { readonly kind: "offline" }
-  | { readonly kind: "failed" }
+  /** `sessionEnded` is set by a sign-out the server did end but whose device-side forgetting failed. */
+  | { readonly kind: "failed"; readonly sessionEnded?: true }
   | {
       readonly kind: "refused";
       readonly status: number;
@@ -106,6 +109,16 @@ export interface CloudClient {
   approvals(workspace: string, state: "open" | "recent"): Promise<CloudResult<CloudAnswer>>;
   /** `POST /v1/web/approvals/{requestId}/decision` with exactly `{ shop, optionId, seenRevision }`: as `approvals`. */
   decide(input: { workspace: string; requestId: string; optionId: string; seenRevision: number }): Promise<CloudResult<CloudAnswer>>;
+  /** `GET /v1/web/chat/threads?shop=` (owner only): the workspace's conversations, as `approvals`. Item 341e. */
+  threads(workspace: string): Promise<CloudResult<CloudAnswer>>;
+  /** `GET /v1/web/chat/threads/{id}?shop=[&before=&limit=]` (owner only): a page of one conversation, as `approvals`. */
+  thread(workspace: string, id: string, page?: { before?: string; limit?: number }): Promise<CloudResult<CloudAnswer>>;
+  /** `GET /v1/web/chat/companion?shop=` (owner only): the lifelong conversation's segments, as `approvals`. */
+  companion(workspace: string): Promise<CloudResult<CloudAnswer>>;
+  /** `POST /v1/web/chat/messages` with exactly `{ shop, thread: "companion", text }` (owner only), as `approvals`. */
+  companionSend(workspace: string, text: string): Promise<CloudResult<CloudAnswer>>;
+  /** `GET /v1/web/feed?shop=[&before=]`: Manut's updates (item 333a), a helper's as the owner's switches allow, as `approvals`. */
+  feed(workspace: string, before?: string): Promise<CloudResult<CloudAnswer>>;
 }
 
 function isRecord(value: unknown): value is Record<string, unknown> {
@@ -236,7 +249,9 @@ export function cloudClient(transport: CloudTransport): CloudClient {
       } catch {
         forgotten = false;
       }
-      return forgotten ? ok(true as const) : no({ kind: "failed" });
+      // The server has ended the session even when this device could not forget it, and the caller needs to know that to
+      // delete what was read under it.
+      return forgotten ? ok(true as const) : no({ kind: "failed", sessionEnded: true });
     },
 
     approvals: (workspace, state) => answer({ method: "GET", path: "/v1/web/approvals", query: { shop: workspace, state } }),
@@ -247,6 +262,28 @@ export function cloudClient(transport: CloudTransport): CloudClient {
         path: `/v1/web/approvals/${encodeURIComponent(input.requestId)}/decision`,
         body: { shop: input.workspace, optionId: input.optionId, seenRevision: input.seenRevision },
       }),
+
+    threads: (workspace) => answer({ method: "GET", path: "/v1/web/chat/threads", query: { shop: workspace } }),
+
+    thread: (workspace, id, page) =>
+      answer({
+        method: "GET",
+        path: `/v1/web/chat/threads/${encodeURIComponent(id)}`,
+        // Only the keys the route allows, each once, as `/app/`'s `webChatThread` sends them; the route refuses any other.
+        query: {
+          shop: workspace,
+          ...(page?.before === undefined ? {} : { before: page.before }),
+          ...(page?.limit === undefined ? {} : { limit: String(page.limit) }),
+        },
+      }),
+
+    companion: (workspace) => answer({ method: "GET", path: "/v1/web/chat/companion", query: { shop: workspace } }),
+
+    companionSend: (workspace, text) =>
+      answer({ method: "POST", path: "/v1/web/chat/messages", body: { shop: workspace, thread: "companion", text } }),
+
+    feed: (workspace, before) =>
+      answer({ method: "GET", path: "/v1/web/feed", query: { shop: workspace, ...(before === undefined ? {} : { before }) } }),
   };
 }
 

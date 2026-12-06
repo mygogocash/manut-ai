@@ -118,6 +118,7 @@ export const lane = {
   "lane.pane.tests.none": "No tests have run in this lane yet.",
   "lane.pane.tests.running": "A test run is in progress.",
   "lane.pane.tests.at": "Finished at {time}.",
+  "lane.pane.tests.atReplayed": "Finished before this lane was taken up again.",
   "lane.pane.tests.stale": "A file changed after this run, so the result is of older code.",
   "lane.pane.tests.output": "The end of what the run printed",
   "lane.pane.why.no_output": "The agent did not hand on what the run printed.",

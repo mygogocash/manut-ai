@@ -5,8 +5,9 @@
 /// on the phone") gives the greeting, "{n} need you", Buddy's morning brief and the tabs; a request's card says what it
 /// does and shows its exact words, as the approval page does. Signing in uses the join page's words (join/strings.ts).
 
-import { macEn, type MacStrings } from "@manut/mobile-ui";
+import { macEn, type ControlsWords, type MacStrings, type SettingsWords } from "@manut/mobile-ui";
 import type { CompanionRefusal } from "./companion";
+import type { AttachWords } from "@manut/mobile-ui";
 
 export type AppStrings = {
   locale: string;
@@ -65,6 +66,11 @@ export type AppStrings = {
     allClear: string;
     needsYouCount: string;
   };
+  /// The words of Settings and Search in the mobile shell (item 340), under the same keys the phone's dictionaries use
+  /// (apps/desktop/src/i18n/<lang>/phone.ts), so the one screen is drawn with either. Workspace, never shop.
+  settings: SettingsWords;
+  /// The words of Scheduled and Customize (item 344a). English, as the app's other words are until its Thai table (item 334).
+  controls: ControlsWords;
   greeting:(part: "morning" | "afternoon" | "evening", name: string | null) => string;
 
   briefTitle: string;
@@ -96,6 +102,10 @@ export type AppStrings = {
     passedOn: (owner: string) => string;
     passOnBadNote: string;
     passOnFailed: string;
+    /// Under the person's message the server let through to the model (item 343): never on a timer, never assumed.
+    seen: string;
+    /// The composer's + and its sheet (item 343).
+    attach: AttachWords;
   };
 
   shopsTitle: string;
@@ -287,6 +297,112 @@ export const en: AppStrings = {
     allClear: "Nothing needs you",
     needsYouCount: "Needs you, {count} waiting",
   },
+  controls: {
+    scheduled: "Scheduled",
+    scheduledHint: "What your team does on its own, and when. Pause one any time.",
+    scheduledEmpty: "Nothing is scheduled yet.",
+    customize: "Customize",
+    customizeHint: "What Manut remembers about your business. You can read, correct and remove all of it.",
+    customizeEmpty: "Nothing remembered yet.",
+    loading: "Loading…",
+    loadFailed: "This did not load. Try again.",
+    retry: "Try again",
+    changeFailed: "That did not work. Check the list to see where things stand now.",
+    paused: "Paused",
+    nextRun: "Next: {when}",
+    pause: "Pause",
+    resume: "Resume",
+    pauseNamed: "Pause {name}",
+    resumeNamed: "Resume {name}",
+    nightLabel: "Night replies without asking",
+    nightSays:
+      "From {from} to {to}, replies that only say where a customer's order is go out without asking you. Anything about money, refunds, or an order that cannot be found still asks first.",
+    nightTurnOn: "Turn on",
+    nightCancel: "Cancel",
+    nightIsOn: "Order-status replies go out on their own from {from} to {to}. Anything else still asks first.",
+    nightNotReply: "Night replies are only for a routine that replies to customers.",
+    nightNotNight: "Night replies are only for a routine that runs in a window crossing midnight, such as 21:00 to 08:00.",
+    remove: "Remove",
+    removeNamed: "Remove {name}",
+    removeAsk: "Remove this routine? It stops running and its past runs are deleted. This cannot be undone.",
+    removeYes: "Remove it",
+    keepRoutine: "Keep it",
+    notFound: "That is gone already.",
+    ownerOnly: "Only the owner can do this.",
+    waiting: "Waiting for your OK",
+    waitingNote: "A fact waiting for your OK is not used until you confirm it.",
+    itsTrue: "It's true",
+    correct: "Correct",
+    forget: "Forget",
+    itsTrueNamed: "It's true: {text}",
+    correctNamed: "Correct: {text}",
+    forgetNamed: "Forget: {text}",
+    remember: "Remember",
+    rememberLabel: "Tell Manut something to remember",
+    correctLabel: "New words for this fact",
+    save: "Save",
+    cancel: "Cancel",
+    forgetAsk: "Forget “{text}”? Manut stops using it and does not learn it again unless you say it yourself.",
+    forgetYes: "Forget it",
+    keep: "Keep it",
+    sourceOwner: "You told Manut",
+    sourceLearned: "Learned by Manut",
+    corrected: "Corrected by you",
+    alreadyKnown: "Manut already knows this.",
+    invalidText: "Say it in 1 to 280 characters.",
+    full: "Manut already holds {max} facts. Forget one first.",
+    factGone: "That fact is gone already.",
+    factChanged: "That fact changed while you were looking. Look again.",
+    askEnded: "That question ran out, so nothing was forgotten. Press Forget to ask again.",
+    forgotten: "Forgotten.",
+  },
+  settings: {
+    "phone.set.title": "Settings",
+    "phone.set.close": "Close settings",
+    "phone.set.about": "About this app",
+    "phone.set.version": "Version {version}",
+    "phone.set.you": "You",
+    "phone.set.workspace": "Workspace",
+    "phone.set.switchWorkspace": "Switch workspace",
+    "phone.set.general": "General",
+    "phone.set.theme": "Theme",
+    "phone.set.themeLight": "Light",
+    "phone.set.themeDark": "Dark",
+    "phone.set.themeSystem": "System",
+    "phone.set.oled": "Pure black in dark",
+    "phone.set.textSize": "Text size",
+    "phone.set.textSmall": "Small",
+    "phone.set.textNormal": "Medium",
+    "phone.set.textLarge": "Large",
+    "phone.set.language": "Language",
+    "phone.set.budget": "Budget",
+    "phone.set.budgetUsed": "Used this month",
+    "phone.set.budgetLimit": "Monthly limit",
+    "phone.set.notifications": "Notifications",
+    "phone.set.on": "On",
+    "phone.set.off": "Off",
+    "phone.set.security": "Security and login",
+    "phone.set.pairedMacs": "Paired Macs",
+    "phone.set.noMacs": "No Mac is paired",
+    "phone.set.faceId": "Face ID",
+    "phone.set.faceIdBody": "Face ID guards the keys this phone holds for your paired Macs.",
+    "phone.set.code": "Code and machines",
+    "phone.set.codeLive": "Connected",
+    "phone.set.codeAway": "Away",
+    "phone.set.storage": "Storage",
+    "phone.set.storageBody": "Chats are kept in memory only. They go when you close this page.",
+    "phone.set.signOut": "Sign out",
+    "phone.set.signingOut": "Signing out",
+    "phone.set.exitPractice": "Exit Practice",
+    "phone.find.search": "Search",
+    "phone.find.close": "Close search",
+    "phone.find.empty": "Search what waits for you, your chats and your projects",
+    "phone.find.none": "Nothing found for \u201c{query}\u201d",
+    "phone.find.waiting": "Waiting for you",
+    "phone.find.chats": "Chats",
+    "phone.find.projects": "Projects",
+    "phone.find.results": "{count} results",
+  },
   greeting:(part, name) => `Good ${part}${name ? `, ${name}` : ""}`,
 
   briefTitle: "Manut's morning brief",
@@ -309,7 +425,7 @@ export const en: AppStrings = {
     empty: "Say hello to Manut. Anything public, costly or final still asks you first, here in this chat.",
     noOwned: "Chatting with Manut belongs to a workspace's owner. What waits for you is here.",
     why: {
-      offline: "You're offline, so nothing was sent. Try again once you're back online.",
+      offline: "Manut AI could not confirm this was sent, as the connection failed. Check your chat before you try again.",
       signed_out: "You're signed out. Sign in again to chat with Manut.",
       session_ended: "Manut AI could not open this workspace just now. Try again in a moment.",
       owner_only: "Only the workspace's owner chats with Manut.",
@@ -320,6 +436,7 @@ export const en: AppStrings = {
       companion_full: "Your chat with Manut is full. Remove an old part of it to go on.",
       not_configured: "Manut can't answer yet: the AI model isn't set up for this workspace.",
       too_long: "That message is too long. Send it in parts.",
+      bad_file: "That file can't be sent. Attach a text file of up to 20,000 characters.",
       unavailable: "Manut couldn't answer just now. Try again in a moment.",
     },
     passOnNote: (owner) => `A note for ${owner}`,
@@ -328,6 +445,25 @@ export const en: AppStrings = {
     passedOn: (owner) => `Passed on to ${owner}. It waits for them.`,
     passOnBadNote: "Write a note of up to 500 characters.",
     passOnFailed: "It could not be passed on just now. Try again in a moment.",
+    seen: "Seen",
+    attach: {
+      attach: "Attach a text file",
+      title: "Attach to your next message",
+      chooseFile: "Choose a text file",
+      pasteLabel: "Or paste text",
+      nameLabel: "Name it (optional)",
+      addPasted: "Attach the text",
+      cancel: "Cancel",
+      textOnly: "Text files only for now: pictures and other files can't be sent yet.",
+      remove: (name) => `Remove ${name}`,
+      chars: (count) => `${count.toLocaleString("en-GB")} characters`,
+      why: {
+        binary: "Only a text file can be attached. Pictures and other files can't be sent yet.",
+        too_long: "That's more than 20,000 characters. Attach a shorter part.",
+        empty: "There's nothing in it to attach.",
+        bad_name: "That name can't be used. Use up to 120 characters on one line, with no double quotes.",
+      },
+    },
   },
 
   shopsTitle: "Your shops",

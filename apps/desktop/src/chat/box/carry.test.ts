@@ -270,7 +270,7 @@ describe("drawn", () => {
     expect(html.match(/data-testid="carry-chip"/g)).toHaveLength(3);
     expect(html).toContain("“Pay by QR” · ask");
     expect(html).toContain('data-refused="true"');
-    expect(html).toContain("Made in another shop, so it will not be sent here");
+    expect(html).toContain("Made in another workspace, so it will not be sent here");
     expect(html.match(/data-testid="carry-remove"/g)).toHaveLength(3);
     // a chat's context opens to show its text; nothing is open at first
     expect(html).toContain('data-testid="carry-open"');

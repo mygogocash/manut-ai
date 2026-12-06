@@ -38,6 +38,12 @@ export function readInFull(read: NeedsRead | null | undefined): boolean {
   return read?.ok === true && read.problems.length === 0 && read.unreadable === 0;
 }
 
+/// The requests Search may read. Customer text in a request is not removed by secret masking, so once the sign-in has ended
+/// no request goes to Search, even if the last read still sits in memory: another person may now hold the same tab.
+export function searchableAsks(signedIn: boolean, read: NeedsRead | null | undefined): Ask[] {
+  return signedIn && read?.ok ? read.asks : [];
+}
+
 /// How many answered requests "Answered lately" shows.
 const RECENT_SHOWN = 6;
 

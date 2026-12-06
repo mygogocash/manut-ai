@@ -146,3 +146,33 @@ test("without the switch, /app/ is as it was: its own five tabs and no shell", a
   await expect(page.getByTestId("shell-tabs")).toHaveCount(0);
   await expect(page.getByRole("navigation", { name: "Sections" }).getByRole("link")).toHaveCount(2);
 });
+
+// The iPad keeps one way to move between tabs (fix/ipad-tab-bar): where the sidebar is drawn permanently (600px and wider,
+// frame/hooks.ts TABLET) the floating tab bar is not drawn, and where the sidebar goes the bar comes back. The config has no
+// iPad project, so each phone project is resized to an iPad Air 11-inch's portrait width, then to a Split View's.
+test("the tab bar is drawn exactly where the sidebar is not", async ({ page }) => {
+  await page.goto("/app/?shell=1");
+  await page.getByLabel("Email").fill(EMAIL);
+  await page.getByRole("button", { name: "Send code", exact: true }).tap();
+  await page.getByLabel("6-digit code").fill(CODE);
+  await page.getByTestId("shell-tab-home").waitFor();
+  const shotTo = async (name: string) => {
+    if (shots) await page.screenshot({ path: `${shots}/ipadbar-${name}.png` });
+  };
+  await page.setViewportSize({ width: 820, height: 1180 });
+  await expect(page.getByTestId("shell-drawer")).toBeVisible();
+  await expect(page.getByTestId("shell-tabs")).toHaveCount(0);
+  await expect(page.getByTestId("phone-menu")).toHaveCount(0);
+  await shotTo("ipad-820");
+  // a Split View narrow enough to drop the sidebar
+  await page.setViewportSize({ width: 420, height: 1180 });
+  await expect(page.getByTestId("shell-tabs")).toBeVisible();
+  // the drawer is back over the page, closed (off screen and inert), not a sidebar beside it
+  await expect(page.getByTestId("shell-drawer")).toHaveAttribute("data-open", "false");
+  await expect(page.getByTestId("phone-menu")).toBeVisible();
+  await shotTo("narrow-420");
+  await page.setViewportSize({ width: 599, height: 900 });
+  await expect(page.getByTestId("shell-tabs")).toBeVisible();
+  await page.setViewportSize({ width: 600, height: 900 });
+  await expect(page.getByTestId("shell-tabs")).toHaveCount(0);
+});
