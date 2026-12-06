@@ -25,8 +25,9 @@ const PAGE_HEADERS: Record<string, string> = {
 };
 
 /// The page an approval or deletion link opens names exactly one thing the owner may decide, and the page an invite link
-/// opens carries the invite's token in its path, so no browser or proxy keeps any of them.
-const NEVER_STORED = /^\/(approve|delete|join)\//;
+/// opens carries the invite's token in its path, and so does the page a chat link opens (`/shared/`), so no browser or proxy
+/// keeps any of them.
+const NEVER_STORED = /^\/(approve|delete|join|shared)\//;
 
 const APP_PAGES = /^\/app(\/|$)/;
 const JOIN_PAGES = /^\/join\//;

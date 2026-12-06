@@ -147,6 +147,10 @@ async function assembleExport(env: TenantDataEnv, tenant: string): Promise<Respo
   const chatResp = await tenantCall(env, tenant, `/chat/export?${query}`);
   if (!chatResp.ok) failed.push("chat");
   const chat = (chatResp.ok ? await chatResp.json() : {}) as { threads?: unknown[] };
+  // Its chat links: every copy still kept, open or ended, with its messages, and never the link itself (chat-link-store.ts).
+  const chatLinksResp = await tenantCall(env, tenant, `/chat-links/export?${query}`, { headers: { "x-chat-links": "1" } });
+  if (!chatLinksResp.ok) failed.push("chatLinks");
+  const chatLinks = (chatLinksResp.ok ? await chatLinksResp.json() : {}) as { links?: unknown[] };
   // Manut's update feed: every post kept, newest first, which holds only counts, ids and times (update-store.ts).
   const updatesResp = await tenantCall(env, tenant, `/updates/export?${query}`);
   if (!updatesResp.ok) failed.push("updates");
@@ -187,6 +191,7 @@ async function assembleExport(env: TenantDataEnv, tenant: string): Promise<Respo
     people,
     artifacts: artifacts.artifacts ?? [],
     chat: { threads: chat.threads ?? [] },
+    chatLinks: chatLinks.links ?? [],
     updates: updates.posts ?? [],
     dailySummary,
     ...(tomb.tombstone ? { deletedAt: tomb.tombstone.deletedAt } : {}),

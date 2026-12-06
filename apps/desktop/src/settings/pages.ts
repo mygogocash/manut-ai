@@ -15,6 +15,7 @@ import { ReportPage } from "../report/ReportPage";
 import { WorktreesPage } from "./WorktreesPage";
 import { SourceControlPage } from "./SourceControlPage";
 import { ArtifactLinksPage } from "./ArtifactLinksPage";
+import { SharingPage } from "./SharingPage";
 import { RemotePage } from "./RemotePage";
 import { MachinesPage } from "./MachinesPage";
 import { VoicePage } from "./VoicePage";
@@ -66,6 +67,9 @@ export const PAGES: Page[] = [
   { id: "remote", label: "set.remote", icon: "smartphone", where: "hood", view: RemotePage },
   // the machines this desktop paired with: each one's state, Pair a machine, Forget and Revoke (item 108e, MachinesPage.tsx)
   { id: "machines", label: "set.machines", icon: "hard-drive", where: "hood", view: MachinesPage },
+  // every live link of the shop, the artifacts' and the chats', with Stop sharing for each (gap-share-chat, SharingPage.tsx). In the
+  // Shop group, after the team, its people and its permission: the links are the shop's.
+  { id: "sharing", label: "shr.page", icon: "globe", where: "everyday", group: "shop", view: SharingPage },
   { id: "terminal", label: "set.terminal", icon: "terminal", where: "hood", view: TerminalPage },
   { id: "code", label: "codevisit.settings", icon: "laptop", where: "hood", view: CodeView },
   // every coding agent: on or off, its program, home, arguments and variables; your own agents; the accounts (item 74)

@@ -47,6 +47,9 @@ test("the everyday pages come first; the developer pages wait under one entry, w
   const names = await page.locator(".st-nav button").allTextContents();
   expect(names.slice(0, 5)).toEqual(["General", "Appearance", "Shortcuts", "Manut's AI", "Voice"]);
   expect(names.at(-1)).toBe("Under the hood");
+  // Sharing (the shop's live links, gap-share-chat) stays an everyday Shop page above the App's Updates; only Sharing and
+  // access and Machines went under the hood in item 310
+  expect(names.slice(-3)).toEqual(["Sharing", "Updates", "Under the hood"]);
 
   // the chevron turns with the Switch move, as the kit's accordion's does
   const chevron = hood.locator(".st-hood-ic");

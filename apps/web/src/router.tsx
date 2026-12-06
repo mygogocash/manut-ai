@@ -10,6 +10,7 @@ export type Route =
   | { name: "join"; token: string }
   | { name: "receipt"; token: string }
   | { name: "open"; token: string }
+  | { name: "shared"; token: string }
   | { name: "ops" }
   | { name: "app" }
   | { name: "paid" }
@@ -25,11 +26,11 @@ export function matchRoute(pathname: string): Route {
   if (path === "/paid") return { name: "paid" };
   // The kinds of link with a token in their path: the owner's reply to approve, the owner's deletion of the shop's data to
   // confirm, an invite for a helper to join the shop, and the two practice-only pages (a receipt, and the hand-off to the app),
-  // which App.tsx draws for sample data only.
-  const linked = /^\/(approve|delete|join|receipt|open)\/([^/]+)$/.exec(path);
+  // which App.tsx draws for sample data only, and a chat shared by link (shared/SharedChatPage.tsx).
+  const linked = /^\/(approve|delete|join|receipt|open|shared)\/([^/]+)$/.exec(path);
   if (linked?.[1] && linked[2]) {
     try {
-      const name = linked[1] as "approve" | "delete" | "join" | "receipt" | "open";
+      const name = linked[1] as "approve" | "delete" | "join" | "receipt" | "open" | "shared";
       return { name, token: decodeURIComponent(linked[2]) };
     } catch {
       return { name: "notFound" };
