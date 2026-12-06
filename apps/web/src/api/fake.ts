@@ -2673,7 +2673,7 @@ function seed(at: number): FakeDb {
         orderRef: "SP-2301",
         amountSatang: 129000,
         promptPayId: "0812345678",
-        slipNote: "Slip time 14:02, seen in the shop's bank app",
+        slipNote: "Slip time 14:02, seen in the workspace's bank app",
         confirmedAt: ago(120),
       },
     ],
@@ -3301,7 +3301,7 @@ const SHOP_TEMPLATES: ShopTemplate[] = [
   {
     id: "fashion",
     name: "Clothes and accessories",
-    fits: "Shops selling clothes, bags and accessories in sizes.",
+    fits: "Workspaces selling clothes, bags and accessories in sizes.",
     team: ["nam", "pim", "ton"],
     routines: [
       { when: "Every day at 08:00", does: "Morning brief", asksFirst: false },
@@ -3319,7 +3319,7 @@ const SHOP_TEMPLATES: ShopTemplate[] = [
   {
     id: "food",
     name: "Packaged food and drinks",
-    fits: "Shops selling packaged food and drinks that keep for a limited time.",
+    fits: "Workspaces selling packaged food and drinks that keep for a limited time.",
     team: ["nam", "ton"],
     routines: [
       { when: "Every day at 08:00", does: "Morning brief", asksFirst: false },

@@ -171,7 +171,7 @@ describe("answering", () => {
   });
 });
 
-describe("a shop's listing through the web routes", () => {
+describe("a workspace's listing through the web routes", () => {
   it("reads a list, an ended session, a removal or an unlinking, and anything else as unreadable, never as nothing waiting", () => {
     const listed = readListing({ status: 200, body: { state: "open", approvals: [approvalJson(), "junk"] } });
     expect(listed.ok && listed.approvals.map((a) => a.record.request.id)).toEqual(["action-1"]);

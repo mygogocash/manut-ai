@@ -37,7 +37,7 @@ const footButtons = (html: string) =>
 describe("Welcome", () => {
   afterEach(() => setLang("en"));
 
-  it("offers two ways in, Connected and Practice, each named for anyone's work, and keeps the canvas's promise", () => {
+  it("offers two ways in, Connected and Practice, each named with what it means for a person, and keeps the canvas's promise", () => {
     const html = draw("welcome");
     const text = words(html);
     expect(html).toContain('data-testid="first-run"');
@@ -88,9 +88,8 @@ describe("Welcome", () => {
     }
     // not English standing in for a language that has its own words
     const ja = words(draw("welcome", { lang: "ja" }));
-    expect(ja).toContain("サンプルのワークスペースです。");
-    expect(ja).not.toContain("お店");
-    expect(ja).not.toContain("A sample workspace");
+    expect(ja).toContain("あなた自身、またはあなたのビジネスの本物のアカウントです。");
+    expect(ja).not.toContain("Your real account");
   });
 
   it("offers the app's own languages, each in its own words, with the one in use pressed", () => {
