@@ -1,5 +1,5 @@
 import { describe, expect, it, vi } from "vitest";
-import { createHttpApi, WEB_HEADERS_DEADLINE_MS } from "../src/api/client";
+import { createHttpApi, WEB_CHAT_DEADLINE_MS, WEB_HEADERS_DEADLINE_MS, WEB_SETTLE_GRACE_MS } from "../src/api/client";
 import { ApiError, type NewRoutine, type PilotApi } from "../src/api/types";
 // The API's own sources, read as text (they run in the Worker and cannot be imported): the routes the client calls must be ones the
 // API's admin gate and handlers still have.
@@ -615,9 +615,71 @@ describe("the API client", () => {
       expect(n).toBe(1);
       await vi.advanceTimersByTimeAsync(1);
       expect(await first).toMatchObject({ status: 0, code: "network" });
+      // The fetch is kept for the grace so a renewal's cookies can still land, then taken back, and only then does the queue go on.
+      expect(signal?.aborted).toBe(false);
+      expect(n).toBe(1);
+      await vi.advanceTimersByTimeAsync(WEB_SETTLE_GRACE_MS);
       expect(signal?.aborted).toBe(true);
       await expect(second).resolves.toBeDefined();
       expect(n).toBe(2);
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it("does not start the next web request while a cut-off one may still land its renewed cookies", async () => {
+    vi.useFakeTimers();
+    try {
+      let n = 0;
+      let answerFirst: (r: Response) => void = () => {};
+      let signal: AbortSignal | undefined;
+      const api = createHttpApi({
+        origin: "https://api.example.test",
+        operatorKey: () => null,
+        fetch: (_input, init) => {
+          if (++n === 1) {
+            signal = init?.signal ?? undefined;
+            return new Promise<Response>((done) => { answerFirst = done; });
+          }
+          return Promise.resolve(json({}));
+        },
+      });
+      const first = api.webFeed("s").catch((e: unknown) => e);
+      const second = api.webFeed("s");
+      await vi.advanceTimersByTimeAsync(WEB_HEADERS_DEADLINE_MS);
+      expect(await first).toMatchObject({ code: "network" });
+      // Headers arrive after the caller gave up, inside the grace: the browser stores the cookies, the fetch is not aborted
+      // before that, and the second request then starts with the newest cookie.
+      expect(signal?.aborted).toBe(false);
+      expect(n).toBe(1);
+      answerFirst(json({}));
+      await expect(second).resolves.toBeDefined();
+      expect(n).toBe(2);
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it("gives a chat send the time a model reply needs, and the other web routes only the short deadline", async () => {
+    vi.useFakeTimers();
+    try {
+      let answerChat: (r: Response) => void = () => {};
+      const api = createHttpApi({
+        origin: "https://api.example.test",
+        operatorKey: () => null,
+        fetch: (input) =>
+          String(input).includes("/chat/messages")
+            ? new Promise<Response>((done) => { answerChat = done; })
+            : Promise.resolve(json({})),
+      });
+      let settled = false;
+      const send = api.webCompanionSend({ shop: "s", text: "hi" }).finally(() => { settled = true; });
+      send.catch(() => {});
+      await vi.advanceTimersByTimeAsync(WEB_HEADERS_DEADLINE_MS + 15_000);
+      expect(settled).toBe(false);
+      answerChat(json({}));
+      await send;
+      expect(WEB_CHAT_DEADLINE_MS).toBeGreaterThan(10 * 60_000);
     } finally {
       vi.useRealTimers();
     }

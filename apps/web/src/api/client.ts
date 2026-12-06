@@ -88,6 +88,8 @@ type Request = {
   empty?: boolean;
   /// One of the owner's web app's routes: it sends the browser's cookies for this origin and the app's header.
   web?: boolean;
+  /// How long a web request may wait for its answer's headers; `WEB_HEADERS_DEADLINE_MS` when left out.
+  deadlineMs?: number;
   /// The answer holds a secret the page shows once, so the request asks the browser to keep no copy of it. The API says the
   /// same in the answer's `cache-control`; this is the other half.
   noStore?: boolean;
@@ -155,6 +157,18 @@ const WEB_SHOP_ROUTES: ReadonlySet<string> = new Set<WebShopRoute>([
 /// API's slowest web route; a body that is still arriving after the headers no longer holds the queue.
 export const WEB_HEADERS_DEADLINE_MS = 30_000;
 
+/// The chat send's own deadline. The API waits for the model before it answers (its provider timeout is ten minutes), so a
+/// reply that takes a minute is a supported answer, not a stuck request; eleven minutes leaves the provider's own limit
+/// room to answer first.
+export const WEB_CHAT_DEADLINE_MS = 11 * 60_000;
+
+/// How much longer a request whose caller has already been told "network" keeps its fetch (and the queue) after its
+/// deadline. The first web request after an access cookie expires renews it, which spends the single-use refresh token
+/// before the shop call runs; the replacement cookies reach the browser only with the answer's headers. Aborting at the
+/// deadline would leave the browser holding a spent token and the person signed out, so the fetch is given this long to
+/// land its cookies before it is taken back.
+export const WEB_SETTLE_GRACE_MS = 60_000;
+
 /// The real client. Admin routes carry `Authorization: Bearer <operator key>` and send cookies, so a
 /// Cloudflare Access session for the API host travels with them. The owner's routes carry neither: the
 /// token in the path is their only credential. The join page's routes carry neither too: their credential is the
@@ -213,6 +227,9 @@ export function createHttpApi(options: HttpApiOptions): PilotApi {
     // fetch is aborted and also raced, so the queue is released even where a stand-in fetch ignores its signal.
     let timer: ReturnType<typeof setTimeout> | undefined;
     let onCallerAbort: (() => void) | undefined;
+    // Set when the deadline passed: the caller is told "network" at once, but the queue is released only when the fetch
+    // has settled (its cookies stored) or the grace is over (see WEB_SETTLE_GRACE_MS).
+    let cutOff: { cut: AbortController; settled: Promise<unknown> } | undefined;
     try {
       if (!req.web) return await doFetch(`${origin}${req.path}${query}`, init);
       const cut = new AbortController();
@@ -224,15 +241,15 @@ export function createHttpApi(options: HttpApiOptions): PilotApi {
         }
       }
       init.signal = cut.signal;
-      const deadline = new Promise<never>((_, reject) => {
-        timer = setTimeout(() => {
-          cut.abort();
-          reject(new ApiError(0, "network"));
-        }, WEB_HEADERS_DEADLINE_MS);
-      });
       const answer = doFetch(`${origin}${req.path}${query}`, init);
       // A late answer to a request that was cut off changes nothing: its rejection is taken here, not left unhandled.
-      answer.catch(() => {});
+      const settled = answer.then(() => {}, () => {});
+      const deadline = new Promise<never>((_, reject) => {
+        timer = setTimeout(() => {
+          cutOff = { cut, settled };
+          reject(new ApiError(0, "network"));
+        }, req.deadlineMs ?? WEB_HEADERS_DEADLINE_MS);
+      });
       return await Promise.race([answer, deadline]);
     } catch (error) {
       if (error instanceof ApiError) throw error;
@@ -240,7 +257,16 @@ export function createHttpApi(options: HttpApiOptions): PilotApi {
     } finally {
       if (timer !== undefined) clearTimeout(timer);
       if (onCallerAbort) req.signal?.removeEventListener("abort", onCallerAbort);
-      release();
+      if (cutOff) {
+        const { cut, settled } = cutOff;
+        let grace: ReturnType<typeof setTimeout> | undefined;
+        // The queue waits here, not the caller. Whichever comes first lets it go; a fetch still out after the grace is taken back.
+        void Promise.race([settled, new Promise<void>((done) => { grace = setTimeout(done, WEB_SETTLE_GRACE_MS); })]).then(() => {
+          clearTimeout(grace);
+          cut.abort();
+          release();
+        });
+      } else release();
     }
   }
 
@@ -661,7 +687,7 @@ export function createHttpApi(options: HttpApiOptions): PilotApi {
         web: true,
       })),
     webCompanionSend: (input) =>
-      answerOf(send({ method: "POST", path: "/v1/web/chat/messages", web: true,
+      answerOf(send({ method: "POST", path: "/v1/web/chat/messages", web: true, deadlineMs: WEB_CHAT_DEADLINE_MS,
         // Exactly the keys the route allows: a file only when one is attached, and only its name and words.
         body: { shop: input.shop, text: input.text, thread: "companion", ...(input.file ? { file: { name: input.file.name, text: input.file.text } } : {}) } })),
     webChatPin: (input) =>
