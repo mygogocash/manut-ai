@@ -649,6 +649,33 @@ describe("pings", () => {
     }
   }, 30_000);
 
+  it("come after a new post of Manut's feed, from another object or from deep in the shop's own, and not for one posted before",
+    async () => {
+    const shop = await setupShop();
+    const owner = await linkedOwner(shop);
+    const feed = await openFeed(owner.headers);
+    const post = (draft: Record<string, unknown>) => tenantCall(bindings, shop.tenant, "/updates/post", { method: "POST",
+      headers: { "content-type": "application/json", "x-updates": "1" }, body: JSON.stringify({ tenant: shop.tenant, ...draft }) });
+    // A fixed December time, before the meter's January one below, so the order checked at the end holds on any day.
+    const budget = { kind: "budget.near", member: "manut", at: Date.UTC(2026, 11, 20), opens: { page: "budget" },
+      params: { percent: 80, month: "2026-12" }, once: "budget:2026-12" };
+    expect((await post(budget)).status).toBe(200);
+    expect(await feed.next()).toEqual(PING);
+    expect((await post(budget)).status).toBe(200);
+    expect(await feed.next(600)).toBeNull();
+    // The model meter's crossing of 80% posts from inside its own store, which has no way to the feed: the object pings.
+    const meter = async (path: string, body: Record<string, unknown>) => (await tenantCall(bindings, shop.tenant, path,
+      { method: "POST", headers: { "content-type": "application/json", "x-model": "1" },
+        body: JSON.stringify({ tenant: shop.tenant, ...body }) })).json() as Promise<{ callId: string }>;
+    const nowMs = Date.UTC(2027, 0, 10);
+    const { callId } = await meter("/model/reserve", { model: "claude-sonnet-5-5", worstMillisatang: 17_000_000,
+      defaultCapSatang: 20_000, nowMs });
+    await meter("/model/settle", { callId, inputTokens: 1, outputTokens: 1, millisatang: 17_000_000, nowMs });
+    expect(await feed.next()).toEqual(PING);
+    const posts = await asSession<{ posts: { kind: string; params: Record<string, unknown> }[] }>(owner.headers, "GET", FEED_PATH);
+    expect(posts.body.posts.map((one) => one.params.month)).toEqual(["2027-01", "2026-12"]);
+  });
+
   it("never come from a write that changed nothing: a task indexed again, or a delivery seen before", async () => {
     const shop = await setupShop();
     const owner = await linkedOwner(shop);
@@ -674,7 +701,7 @@ describe("pings", () => {
     while (await feed.next(300)) { /* what the decision itself took */ }
     // Everything the desktop reads each minute with its session, each of which checks the session first.
     for (const path of ["/v1/approvals?state=open", "/v1/approvals?state=recent", "/v1/tasks", "/v1/schedules",
-      "/v1/inbound/attention", "/v1/routines", "/v1/people/devices"]) {
+      "/v1/inbound/attention", "/v1/routines", "/v1/people/devices", "/v1/feed"]) {
       expect((await asSession(owner.headers, "GET", path)).status, path).toBe(200);
     }
     // And the ticket the desktop mints each time it opens a socket, a write the object keeps in memory only.

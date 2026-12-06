@@ -1,7 +1,7 @@
 import type { google as en } from "../en/google";
 
 export const google: Record<keyof typeof en, string> = {
-  // Customize › Connections, Google Sheets for Ton's books, for the shop's owner (src/pages/GooglePane.tsx,
+  // Customize › Connections, Google Sheets for Ton's books, for the workspace's owner (src/pages/GooglePane.tsx,
   // src/pages/google.ts, src/runtime/http/google.ts, src/runtime/mock/google.ts)
   "google.title": "Google 表格",
   "google.hint": "Ton 可以把每个月的账目整理到你 Google 云端硬盘里的 Google 表格中。Ton 每次都会先问你。",
@@ -60,20 +60,20 @@ export const google: Record<keyof typeof en, string> = {
   "google.fail.sheetBusy": "Ton 还在创建表格。请稍后重试。",
   "google.fail.sheetNotMade": "Google 没有创建表格。没有发送任何内容。请稍后重试。",
   "google.fail.tabMissing": "你的表格里已经没有 Books 工作表，所以 Ton 无法添加。没有发送任何内容。",
-  "google.fail.budget": "这家店目前的 AI 预算已用完。没有发送任何内容。",
+  "google.fail.budget": "这个工作区目前的 AI 预算已用完。没有发送任何内容。",
   "google.fail.generic": "Ton 暂时无法处理那个月。没有发送任何内容。请稍后重试。",
-  "google.err.ownerOnly": "只有店主可以查看和更改 Google 表格。",
-  "google.err.noShop": "你的账户还没有关联任何店铺，所以这里没有可设置的 Google 表格。",
-  "google.err.notFound": "它已经不是你的店铺了。",
+  "google.err.ownerOnly": "只有工作区的所有者可以查看和更改 Google 表格。",
+  "google.err.noShop": "你的账户还没有关联任何工作区，所以这里没有可设置的 Google 表格。",
+  "google.err.notFound": "它已经不是你的工作区了。",
   "google.err.notConnected": "Google 表格没有连接。",
   "google.err.month": "请选择已结束的月份。",
   "google.err.paused": "你的团队已暂停，所以 Ton 不会开始新的工作。请先恢复团队，再重新请求。",
-  "google.err.memberOff": "这家店里 Ton 已关闭。",
+  "google.err.memberOff": "这个工作区里 Ton 已关闭。",
   "google.err.memberPaused": "Ton 已暂停，所以不会开始新的工作。请先在“我的团队”中恢复 Ton，再重新请求。",
-  "google.err.consent": "在店主许可之前，Ton 不能为这家店做云端工作。",
+  "google.err.consent": "在所有者许可之前，Ton 不能为这个工作区做云端工作。",
   "google.err.switchedOff": "云端工作目前已关闭。",
   "google.err.failed": "没有成功。请稍后重试。",
   "google.err.unavailable": "Google 表格没有响应。请稍后重试。",
   "google.err.unreadable": "这个版本的应用读不懂这个回复。",
-  "google.err.practiceShop": "你在练习中创建的店铺没有示例 Google 表格。请切换回你自己的店铺再试。",
+  "google.err.practiceShop": "你在练习中创建的工作区没有示例 Google 表格。请切换回你自己的工作区再试。",
 };

@@ -664,6 +664,9 @@ importers:
 
   packages/mobile-ui:
     dependencies:
+      '@manut/approval-core':
+        specifier: workspace:*
+        version: link:../approval-core
       '@manut/faces':
         specifier: workspace:*
         version: link:../faces
@@ -673,6 +676,9 @@ importers:
       '@manut/machine-client':
         specifier: workspace:*
         version: link:../machine-client
+      '@manut/mask-secrets':
+        specifier: workspace:*
+        version: link:../mask-secrets
       '@manut/ui-kit':
         specifier: workspace:*
         version: link:../ui-kit

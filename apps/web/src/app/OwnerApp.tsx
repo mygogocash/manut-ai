@@ -1,6 +1,7 @@
 import type { OptionEffect } from "@manut/approval-core";
-import { lazy, Suspense, useCallback, useEffect, useRef, useState, type ReactNode } from "react";
-import { ApiError, useApiSetup, type PilotApi, type WebShop } from "../api";
+import { cloudClient, type CloudClient, type CloudTransport } from "@manut/mobile-ui";
+import { lazy, Suspense, useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from "react";
+import { useApiSetup, type PilotApi, type WebShop } from "../api";
 import { SHOP_TIME_ZONE } from "../format";
 import { joinStrings } from "../join/strings";
 import { CodeStep, EmailStep } from "../signin/CodeSteps";
@@ -8,12 +9,13 @@ import { useCodeSignIn } from "../signin/useCodeSignIn";
 import { BrandMark, ChatIcon, CloudOffIcon, useColorScheme } from "../ui/marks";
 import { useOnline } from "../ui/online";
 import { Loading, Notice, OWNER_CARD as CARD, Pulse, whenText } from "../ui/owner";
-import { answeredWords, askParts, AskCard, outcomeWords, type Tone } from "./AskCard";
+import { answeredWords, askParts, AskCard, NeedsNotices, outcomeWords, type Tone } from "./AskCard";
 import { askId, type Outcome } from "./asks";
+import { apiErrorOf, pilotTransport } from "./cloud";
 import { MacTab } from "./mac/MacTab";
 import { browserSubscriber, type Subscriber, WorkspaceNotify } from "./WorkspaceNotify";
 import { macSetup, takeOpenedLink, type OpenedLink } from "./mac/setup";
-import { decideAsk, isOver, readInFull, readNeeds, type Ask, type NeedsRead } from "./needs";
+import { decideAsk, isOver, readInFull, readNeeds, searchableAsks, type Ask, type NeedsRead } from "./needs";
 import type { ShellView } from "./OwnerShell";
 import { MOBILE_SHELL } from "./shellSwitch";
 import { appStrings, type AppStrings } from "./strings";
@@ -54,8 +56,14 @@ export function tabOf(hash: string): Tab {
 }
 
 /// The mobile shell's view the address names (item 336): a tab's view, or `#more`, which only the shell has.
-export function shellViewOf(hash: string): ShellView {
-  return hash.replace(/^#/, "") === "more" ? "more" : tabOf(hash);
+///
+/// Signed out, Needs you and Workspaces have nothing to show but the sign-in form, and the shell's drawer already leaves
+/// them out. An address still naming one (after Sign out from Workspaces, or an old link) is drawn as Home, which holds
+/// the sign-in, so the page never shows the form under a "Workspaces" title with a Back button and More marked.
+export function shellViewOf(hash: string, signedIn = true): ShellView {
+  const name = hash.replace(/^#/, "");
+  const view = name === "more" || name === "scheduled" || name === "customize" ? name : tabOf(hash);
+  return !signedIn && (view === "needs" || view === "shops" || view === "scheduled" || view === "customize") ? "today" : view;
 }
 
 /// The address's part after `#`, followed as it changes.
@@ -75,16 +83,14 @@ const OwnerShell = MOBILE_SHELL ? lazy(() => import("./OwnerShell").then((mod) =
 /// Who is signed in, read from the API once at opening: their shops, or the sign-in, or that signing in is off. A signed-out
 /// answer is read twice before it is believed: two of the person's tabs opening at once refresh one sign-in, and the
 /// second can be refused while the first sets the cookie that works.
-async function openSession(api: PilotApi): Promise<Phase> {
+async function openSession(cloud: CloudClient): Promise<Phase> {
   for (let attempt = 0; ; attempt += 1) {
-    try {
-      const session = await api.webShops();
-      if (session.signedIn) return { name: "in", shops: session.shops };
-      if (!session.emailSignIn) return { name: "off" };
-      if (attempt > 0) return { name: "signIn" };
-    } catch (err) {
-      return { name: "unreachable", offline: err instanceof ApiError && err.status === 0 };
-    }
+    const read = await cloud.workspaces();
+    if (!read.ok) return { name: "unreachable", offline: read.refusal.kind === "offline" };
+    const session = read.value;
+    if (session.signedIn) return { name: "in", shops: [...session.workspaces] };
+    if (!session.emailSignIn) return { name: "off" };
+    if (attempt > 0) return { name: "signIn" };
   }
 }
 
@@ -97,8 +103,14 @@ function partOfDay(now: number): "morning" | "afternoon" | "evening" {
 
 type Answered = { ask: Ask; outcome: Outcome; tone: Tone; text: string };
 
-export function OwnerApp() {
+export function OwnerApp({ cloud: transport }: {
+  /** The live app's way to the API (`webTransport`, main.tsx). Without one, as in practice mode and the tests, the shared
+   *  client's calls are answered by the `PilotApi` the page already has (src/app/cloud.ts). */
+  cloud?: CloudTransport;
+} = {}) {
   const { api, mode } = useApiSetup();
+  // Sign-in, sign-out and the list of workspaces go through the shared cloud client (item 341c), as on the phone.
+  const cloud = useMemo(() => cloudClient(transport ?? pilotTransport(api)), [transport, api]);
   const s = appStrings();
   // The owner's app keeps its own words in English (docs/web-app.md), so its sign-in steps read the English table, whatever
   // language the link pages next door speak.
@@ -135,19 +147,23 @@ export function OwnerApp() {
     window.addEventListener("hashchange", take);
     return () => window.removeEventListener("hashchange", take);
   }, []);
-  // Reads who is signed in and what that opens. One function for an `api`, so the effects that start it follow the api
+  // Reads who is signed in and what that opens. One function for a client, so the effects that start it follow the client
   // alone.
   const start = useCallback(async (): Promise<void> => {
-    const next = await openSession(api);
+    const next = await openSession(cloud);
     setPhase(next);
     if (next.name !== "in") {
       setNeeds(null);
       setReadAt(null);
     }
-  }, [api]);
+  }, [cloud]);
   const flow = useCodeSignIn(js, {
     api,
-    exchange: (address, code) => api.webSignIn({ email: address, code }),
+    // The steps read a refusal as `ApiError`, so the client's typed refusal is said in those terms.
+    exchange: async (address, code) => {
+      const signedIn = await cloud.signIn(address, code);
+      if (!signedIn.ok) throw apiErrorOf(signedIn.refusal);
+    },
     onSignedIn: () => void start(),
     onOff: () => setPhase({ name: "off" }),
   });
@@ -181,6 +197,8 @@ export function OwnerApp() {
       if (seq !== readSeq.current) return;
       if (!next.ok && next.why === "signed_out") {
         flow.reset(s.signedOutBody);
+        // What the last read held belongs to the session that has just ended.
+        setNeeds(null);
         setPhase({ name: "signIn" });
         return;
       }
@@ -249,7 +267,11 @@ export function OwnerApp() {
     setSigningOut(true);
     setSignOutError(null);
     try {
-      await api.webSignOut();
+      const ended = await cloud.signOut();
+      if (!ended.ok) {
+        setSignOutError(ended.refusal.kind === "offline" ? s.signOutOffline : s.signOutFailed);
+        return;
+      }
       setNeeds(null);
       setReadAt(null);
       setAnswered(new Map());
@@ -258,8 +280,6 @@ export function OwnerApp() {
       // it, as a sign-in that merely ended should.)
       flow.typeEmail("");
       setPhase({ name: "signIn" });
-    } catch (err) {
-      setSignOutError(err instanceof ApiError && err.status === 0 ? s.signOutOffline : s.signOutFailed);
     } finally {
       setSigningOut(false);
     }
@@ -328,7 +348,7 @@ export function OwnerApp() {
   if (OwnerShell) {
     // The mobile shell (item 336), behind its switch: the same views, in its places. Its Workspaces view is the Shops view
     // with the words that name a workspace.
-    const view = shellViewOf(hash);
+    const view = shellViewOf(hash, phase.name === "in");
     const shellBody =
       phase.name === "in" && view === "shops" ? (
         <SignedIn
@@ -373,6 +393,21 @@ export function OwnerApp() {
                 : null
             }
             mac={mac}
+            asks={searchableAsks(phase.name === "in", needs)}
+            {...(phase.name === "in" ? { workspaces: { shops: phase.shops, api } } : {})}
+            {...(phase.name === "in" ? { account: shellAccount(phase.shops, online && !offline, signingOut, signOutError, () => void signOut()) } : {})}
+            // The Manut tab's conversation, and in it the requests Needs you reads, answered through the same `answer`
+            // (item 342): one road for every answer on this page.
+            thread={phase.name === "in" ? {
+              api,
+              shops: phase.shops,
+              needs,
+              answered,
+              busy,
+              live: online && !offline,
+              onAnswer: (ask, effect) => void answer(ask, effect),
+              onPassedOn: () => void read(),
+            } : null}
             mode={mode}
           />
         </Suspense>
@@ -538,20 +573,7 @@ function Needs({ s, needs, readAt, live, answered, busy, onAnswer, limit }: Sign
   const asks = limit === undefined ? needs.asks : needs.asks.slice(0, limit);
   return (
     <>
-      {limit === undefined && needs.problems.map((problem) => (
-        <div key={problem.shop.id} className={`banner ${problem.why === "left" ? "err" : "warn"}`} role="status">
-          <span className="grow">
-            {problem.why === "left"
-              ? s.shopLeft(problem.shop.name, problem.left.why, problem.left.at === null ? null : whenText(s, new Date(problem.left.at).toISOString()))
-              : s.shopUnreadable(problem.shop.name)}
-          </span>
-        </div>
-      ))}
-      {limit === undefined && needs.unreadable > 0 && (
-        <p className="hint" style={{ margin: 0 }}>
-          {s.unreadable(needs.unreadable)}
-        </p>
-      )}
+      {limit === undefined && <NeedsNotices s={s} needs={needs} />}
       {limit === undefined && held.map((one) => (
         <AskCard key={`held-${askId(one.ask.approval)}`} s={s} ask={one.ask} outcome={one} busy={null} live={false}
           onAnswer={() => undefined} />
@@ -685,4 +707,16 @@ function Shops({ s, shops, signingOut, signOutError, onSignOut, live, api, subsc
       )}
     </>
   );
+}
+
+/// What Settings shows of the person in the mobile shell: their name and workspace (the first workspace they own, else the
+/// first they are in), and signing out, which is left out while offline as the Workspaces view disables its button then.
+function shellAccount(shops: WebShop[], live: boolean, busy: boolean, error: string | null, run: () => void) {
+  const shop = shops.find((one) => one.role === "owner") ?? shops[0];
+  return {
+    // `you` is the person's id in the workspace, not a name to show; the owner's name is the one the API sends.
+    ...(shop?.role === "owner" ? { name: shop.ownerName } : {}),
+    ...(shop ? { workspace: shop.name } : {}),
+    ...(live ? { signOut: { run, busy, error } } : {}),
+  };
 }

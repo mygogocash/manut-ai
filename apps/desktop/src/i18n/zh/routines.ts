@@ -56,11 +56,11 @@ export const routines: Record<keyof typeof en, string> = {
   "routines.removeAsk": "要删除这个定时任务吗？它会停止运行，过去的运行记录也会被删除。此操作无法撤销。",
   "routines.removeYes": "删除它",
   "routines.keep": "保留",
-  "routines.err.noShop": "你的账户还没有关联任何店铺，所以没有可以安排定时任务的团队。",
+  "routines.err.noShop": "你的账户还没有关联任何工作区，所以没有可以安排定时任务的团队。",
   "routines.err.full": "团队已经有 {max} 个定时任务，这是上限。请先删除一个。",
   "routines.night.label": "夜间不用先问就回复",
   "routines.night.says":
-    "从 {from} 到 {to}，只说明顾客订单到哪了的回复，会直接发出，不再先问你。涉及金额、退款，或店里找不到的订单，仍会先问你。",
+    "从 {from} 到 {to}，只说明顾客订单到哪了的回复，会直接发出，不再先问你。涉及金额、退款，或找不到的订单，仍会先问你。",
   "routines.night.turnOn": "开启",
   "routines.night.cancel": "取消",
   "routines.night.isOn": "从 {from} 到 {to}，订单进度的回复会自动发出。其他回复仍会先问你。",

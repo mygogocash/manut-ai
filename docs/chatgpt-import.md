@@ -1,0 +1,49 @@
+# Bringing over from ChatGPT (item 311)
+
+The audience already works in ChatGPT (the owner, 4 Dec 2026), so the first thing they want here is their past chats and
+what ChatGPT remembers about them. Code: `apps/desktop/src/chatgpt/`.
+
+## What a person sees
+
+- **Settings › General › Bring over from ChatGPT** has two rows: *Your ChatGPT chats* (Choose file…) and *What ChatGPT
+  remembers about you* (Paste…).
+- **The import.** One line says how to get the file (ChatGPT › Settings › Data controls › Export data, which emails a
+  .zip) and one sentence says nothing is uploaded. The chosen .zip is read with a progress bar; the dialog then shows how
+  many chats it holds, their dates, how many are in History already and how many held nothing to show. Nothing is kept
+  until Import. Afterwards the chats are Chat rows in History marked *From ChatGPT*, found by the search (title, last
+  message, the word ChatGPT, as the other rows are found). With nothing typed History lists the newest 50 and says the
+  search finds the rest; a search lists up to 200.
+- **An imported chat** opens read-only, with its files' names (never their bytes) and *Continue with Manut*, which puts
+  the chat into Manut's chat box as words for the person to send. Nothing is sent by importing, opening or continuing:
+  only the person's own Send takes it to a model.
+- **What ChatGPT remembers.** The export does not hold ChatGPT's memory. The person copies the list from ChatGPT ›
+  Settings › Personalization › Memory › Manage and pastes it; each line becomes one fact shown for editing or removal;
+  *Keep* tells Manut each one through `memory.remember`, the op Customize's Remember box uses, so `@manut/shop-memory`'s
+  rules (280 characters, known already, at most 200 facts) apply in the runtime, and the facts show in Customize.
+
+## How it reads the file
+
+- `zip.ts` finds the zip's central directory from the file's tail (Zip64 too) and streams one entry through the webview's
+  own `DecompressionStream("deflate-raw")`, in slices of the person's `File`. No zip library, no Rust, no upload.
+- `jsonItems.ts` splits `conversations.json` (one big array) into one conversation's text at a time, so a file of
+  hundreds of megabytes is never held whole; `read.ts` gives the window a turn every 16 ms of work and writes 100 chats
+  per IndexedDB transaction.
+- `conversation.ts` walks each conversation's tree (`mapping`, `parent`, `children`) up from `current_node` (or the newest
+  leaf when an export has none), so an edited question or a regenerated answer leaves only the branch the chat was left
+  on. System and tool nodes, answers addressed to a tool, hidden context and thoughts are left out.
+- `store.ts` keeps the chats in the webview's IndexedDB (`manut-chatgpt`: `heads` for History, `chats` for the messages),
+  keyed by the export's conversation id, so importing the same file again writes over the same records.
+
+## Tests
+
+`src/chatgpt/*.test.ts(x)` with a hand-made export (`testExport.ts`, no real data, zipped in the test): the tree walk
+(branches, an edit, a regenerated answer), tools and thoughts left out, a file's name kept, duplicates, bad files, 5,000
+chats, History's rows and search, Continue, the memory paste, and the dialogs. `e2e/chatgpt-import.spec.ts` drives the
+whole flow in the browser, both themes.
+
+## Left
+
+- The first-launch screens' optional step, beside where item 310 moves Bring over Claude Code: 310 has not landed and
+  item 300 rewrites those screens, so the row waits for both.
+- Search inside every message of an imported chat (item 302's message index reads the runtime's threads only).
+- Removing imported chats (a Settings row that asks first).
