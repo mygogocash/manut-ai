@@ -8,6 +8,9 @@ export function standIn(over: Partial<HearStatus> = {}, opts: { slowStart?: bool
   const log = { listens: [] as { lang: string; apple: boolean }[], cancelled: 0, stopped: 0, aborted: 0, spoken: [] as string[], hushed: 0 };
   let begin: (() => void) | null = null;
   let on: HearCallbacks | null = null;
+  // The callbacks of the newest recognition, kept after it is cancelled or ended: a real platform can still deliver a result
+  // or an end event late, and a test must be able to send them to see them refused.
+  let last: HearCallbacks | null = null;
   let listening = false;
   let finish: (() => void) | null = null;
   let done: (() => void) | null = null;
@@ -18,6 +21,7 @@ export function standIn(over: Partial<HearStatus> = {}, opts: { slowStart?: bool
       async listen(lang, apple, cb, signal) {
         log.listens.push({ lang, apple });
         on = cb;
+        last = cb;
         listening = true;
         if (opts.slowStart) {
           await new Promise<void>((go, no) => {
@@ -72,6 +76,11 @@ export function standIn(over: Partial<HearStatus> = {}, opts: { slowStart?: bool
     log,
     /** The platform hears `text` (a partial result, or the last with `final`). Nothing when no recognition runs. */
     hear: (text: string, final = false) => on?.heard(text, final),
+    /** A late result and end from the newest recognition, delivered even though it was cancelled or has ended. */
+    late: (text: string, final = true) => {
+      last?.heard(text, final);
+      last?.ended();
+    },
     /** A slow start finishes: the handle comes. */
     begin: () => begin?.(),
     /** The held end of a stopped recognition comes. */

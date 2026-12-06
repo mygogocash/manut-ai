@@ -444,7 +444,9 @@ export function ChatPage({ s, words, remote, place, now, companion = false, call
                 locked={paired.operation.busy || !!paired.operation.confirm || !open?.loaded}
                 attach={takesFile ? plus : null}
                 send={(text) => send(text)}
-                mic={{ asking, off: voice.on || (call?.on ?? false) }}
+                // Until the chat is loaded and current, an ask may already wait on the Mac that this view has not read yet, so the
+                // microphone stays off (the draft is kept, and dictation under way is cancelled).
+                mic={{ asking, off: voice.on || (call?.on ?? false), unsure: !open?.loaded || !open.current }}
               />
             </div>
           ) : (

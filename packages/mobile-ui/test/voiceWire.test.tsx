@@ -489,6 +489,8 @@ describe("voice mode", () => {
     expect(engine.log.stopped).toBe(1);
     change({ asking: true });
     act(() => engine.end());
+    // The cancelled session's own last words and end still arrive late; they must be refused.
+    act(() => engine.late("yes, approve it"));
     act(() => void vi.advanceTimersByTime(PAUSE_MS * 3));
     expect(sent).toEqual([]);
     expect(engine.listening()).toBe(false);
@@ -558,14 +560,14 @@ describe("voice mode", () => {
 
 describe("Call, on a chat", () => {
   const approval = (id: string): ApprovalAsk => ({ kind: "approval", id, revision: 1, open: true, ts: SEC - 10, title: "Send a LINE broadcast", command: "line push --all", offers: ["once", "deny"] });
-  const chatView = (over: { state?: string; messages?: MessageView[]; asks?: ApprovalAsk[] } = {}): MacView => {
+  const chatView = (over: { state?: string; messages?: MessageView[]; asks?: ApprovalAsk[]; loaded?: boolean; current?: boolean } = {}): MacView => {
     const open: OpenChat = {
       view: { chat: "agent:kit", title: "Shop launch plan", state: over.state ?? "done", step: null, messages: over.messages ?? [], asks: over.asks ?? [] },
       asks: new Map(),
       stopping: false,
       stopNote: null,
-      loaded: true,
-      current: true,
+      loaded: over.loaded ?? true,
+      current: over.current ?? true,
       asOf: NOW,
       slow: false,
     } as unknown as OpenChat;
@@ -583,6 +585,20 @@ describe("Call, on a chat", () => {
     const view = render(ui(chatView(), false));
     return { spies, set, show: (v: MacView, on = true, may = true) => view.rerender(ui(v, on, may)), unmount: view.unmount };
   }
+
+  it("withholds the microphone until the chat is loaded and current, since an ask may already wait on the Mac (CodeRabbit, #531)", async () => {
+    const engine = standIn();
+    const { show } = call(engine);
+    show(chatView({ loaded: false }), false);
+    await settle();
+    expect(screen.queryByTestId("chat-mic")).toBeNull();
+    show(chatView({ current: false }), false);
+    await settle();
+    expect(screen.queryByTestId("chat-mic")).toBeNull();
+    show(chatView(), false);
+    await settle();
+    expect(screen.getByTestId("chat-mic")).not.toBeNull();
+  });
 
   it("runs voice mode on this chat: what is said goes through the chat's own send, with its receipt", async () => {
     vi.useFakeTimers({ toFake: ["setInterval", "clearInterval", "Date"] });

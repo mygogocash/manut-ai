@@ -537,9 +537,10 @@ function Shell({ s, view, signedIn, waiting, practice, notes, body, home, mac, a
           // The conversation scrolls in its own scroller, read upwards a page at a time, with the composer at its foot. It stays
           // mounted when the person opens another tab, only hidden: a message still on its way, or waiting to be sent again,
           // would otherwise be lost with the thread, and its failure would land on an instance nobody sees. Sign-out and a
-          // changed workspace still clear it (`thread` goes null; ManutThread is keyed by workspace).
+          // changed workspace still clear it (`thread` goes null; ManutThread is keyed by workspace). A Call request made on Home
+          // waits in `callFor` and reaches the thread only once Chat shows, so the microphone never opens on a hidden view.
           <div style={{ display: view === "chat" ? "contents" : "none" }} data-testid="companion-slot">
-            <ManutThread s={s} {...thread} visible={view === "chat"} call={{ on: calling, set: setCalling }} />
+            <ManutThread s={s} {...thread} visible={view === "chat"} call={{ on: calling && view === "chat", set: setCalling }} />
           </div>
         )}
         {homeView ??

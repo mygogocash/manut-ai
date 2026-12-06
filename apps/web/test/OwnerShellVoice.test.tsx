@@ -5,6 +5,7 @@ import { PAUSE_MS, PREF_KEYS, voiceWords as consentWords } from "@manut/voice";
 import { act, fireEvent, render, screen } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { standIn } from "../../../packages/mobile-ui/test/voiceStandIn";
+import { practiceCompanion } from "../src/api/practiceCompanion";
 import { PRACTICE_SHOPS, practiceOwner } from "../src/api/practiceOwner";
 import { practiceBackend } from "../src/app/mac/practice";
 import { mayAnswer, readNeeds, type NeedsRead } from "../src/app/needs";
@@ -88,7 +89,7 @@ describe("where voice is offered", () => {
     draw("chat", quiet(w));
     await flush();
     expect(screen.getByTestId("chat-call").getAttribute("aria-pressed")).toBe("false");
-    expect(screen.getByTestId("chat-mic")).not.toBeNull();
+    expect(await screen.findByTestId("chat-mic")).not.toBeNull();
   });
 
   it("offers neither while offline, when nothing can be sent", async () => {
@@ -218,10 +219,25 @@ describe("Call and the workspace it was asked for (CodeRabbit, #531)", () => {
     await flush();
     expect(engine.log.listens).toHaveLength(1);
     // a session refresh makes another owned workspace the companion: the first one is no longer open
+    // The replacement is a workspace the practice API knows: a second owned workspace, in the API's own shop list and in the
+    // test's, so its conversation really loads and a leaked Call flag would have started it listening.
     const other = { ...PRACTICE_SHOPS[0]!, id: "shop_other", name: "Other" };
-    const shops = [{ ...PRACTICE_SHOPS[0]!, ready: false }, other, PRACTICE_SHOPS[1]!];
-    view.rerender(tree("chat", { ...w, shops }, vi.fn(), pretend));
+    const known = [PRACTICE_SHOPS[0]!, other];
+    const companion = practiceCompanion(() => NOW, known);
+    const api = stubApi({
+      webApprovals: w.api.webApprovals,
+      webDecide: w.api.webDecide,
+      webCompanion: async (shop) => companion.read(shop),
+      webChatThread: async (shop, id, page) => companion.page(shop, id, page),
+      webCompanionSend: w.send,
+    });
+    const shops = [{ ...PRACTICE_SHOPS[0]!, ready: false }, other];
+    view.rerender(tree("chat", { ...w, api, shops }, vi.fn(), pretend));
     await flush();
+    // The new conversation is open and its composer is ready, so a leaked flag would have started it listening.
+    expect(await screen.findByTestId("companion-thread")).not.toBeNull();
+    expect(await screen.findByTestId("chat-composer")).not.toBeNull();
+    expect(await screen.findByTestId("chat-mic")).not.toBeNull();
     expect(screen.getByTestId("chat-call").getAttribute("aria-pressed")).toBe("false");
     expect(engine.log.listens).toHaveLength(1);
     expect(engine.listening()).toBe(false);
@@ -289,7 +305,7 @@ describe("Call and the workspace it was asked for (CodeRabbit, #531)", () => {
     expect(screen.queryByTestId("chat-mic")).toBeNull();
     view.rerender(tree("chat", w, vi.fn(), pretend));
     await flush();
-    expect(screen.getByTestId("chat-mic")).not.toBeNull();
+    expect(await screen.findByTestId("chat-mic")).not.toBeNull();
   });
 
   it("Home's Voice keeps its request while the view is still Home, and starts Call when Chat shows (CodeRabbit, #531)", async () => {
@@ -301,6 +317,8 @@ describe("Call and the workspace it was asked for (CodeRabbit, #531)", () => {
     await flush();
     fireEvent.click(screen.getByTestId("home-voice"));
     await flush();
+    // The request is held, but nothing listens while Chat is hidden.
+    expect(engine.log.listens).toHaveLength(0);
     view.rerender(tree("chat", w, vi.fn(), pretend));
     await flush();
     expect(screen.getByTestId("chat-call").getAttribute("aria-pressed")).toBe("true");
