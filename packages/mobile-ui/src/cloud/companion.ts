@@ -236,5 +236,66 @@ export async function sendToCompanion(api: CompanionApi, shop: string, text: str
   if (!thread) return { ok: false, why: "unavailable" };
   const written = [messageOf(thread.id, read.value.message), messageOf(thread.id, read.value.answer)].filter((one): one is CompanionMessage => one !== null);
   const held = new Set(pager.messages.map((one) => one.key));
-  return { ok: true, value: { ...pager, messages: [...pager.messages, ...written.filter((one) => !held.has(one.key))], live: thread.id } };
+  const fresh = written.filter((one) => !held.has(one.key));
+  if (fresh.length === 0 || continues(pager.messages.at(-1), thread.id, fresh[0]!)) {
+    return { ok: true, value: { ...pager, messages: [...pager.messages, ...fresh], live: thread.id } };
+  }
+  // Another device wrote between what this page last read and this exchange (or the segment rolled over meanwhile): the
+  // exchange does not follow the last message held, and the older-messages cursor can only fill gaps above the first one, so
+  // the missing messages are read now and the whole tail merged by id.
+  const missing = await readTail(api, shop, pager.messages.at(-1)?.key.split("/")[0], thread.id, held);
+  if (missing === null) {
+    // The exchange is written whatever this read says: the person's words and Manut's answer are kept, appended as before.
+    return { ok: true, value: { ...pager, messages: [...pager.messages, ...fresh], live: thread.id } };
+  }
+  const merged = new Set(held);
+  const tail = [...missing, ...fresh].filter((one) => !merged.has(one.key) && (merged.add(one.key), true));
+  return { ok: true, value: { ...pager, messages: [...pager.messages, ...tail], live: thread.id } };
+}
+
+/// The number in a message's id (`m33` is 33), or null for an id this build cannot order.
+const numberOf = (key: string): number | null => {
+  const match = /^m(\d+)$/.exec(key.slice(key.indexOf("/") + 1));
+  return match ? Number(match[1]) : null;
+};
+
+/// Whether `first` follows `tail` with nothing between: the next number in the same segment, or the first message of an empty
+/// conversation. A new segment (a rollover) is never taken on trust, since the old one may have grown after `tail`.
+function continues(tail: CompanionMessage | undefined, segment: string, first: CompanionMessage): boolean {
+  const at = numberOf(first.key);
+  if (!tail) return at === 1;
+  if (!tail.key.startsWith(`${segment}/`)) return false;
+  const was = numberOf(tail.key);
+  return at !== null && was !== null && at === was + 1;
+}
+
+/// The newest pages of a segment, read back until one holds a message already held (or the segment's start): what the page
+/// has not seen of it, oldest first. Null when a read failed, so the caller keeps what it has.
+async function readNewest(api: CompanionApi, shop: string, segment: string, held: ReadonlySet<string>): Promise<CompanionMessage[] | null> {
+  const pages: CompanionMessage[][] = [];
+  let before = "";
+  // A segment holds at most 1,000 messages, so five pages of 200 reach its start; the bound only guards a bad answer.
+  for (let round = 0; round < 6; round += 1) {
+    const read = await ask(() => api.thread(shop, segment, { ...(before ? { before } : {}), limit: 200 }));
+    if (!read.ok) return null;
+    const page = (Array.isArray(read.value.messages) ? read.value.messages : []).map((one) => messageOf(segment, one)).filter((one): one is CompanionMessage => one !== null);
+    pages.push(page.filter((one) => !held.has(one.key)));
+    const next = read.value.next;
+    if (page.some((one) => held.has(one.key)) || typeof next !== "string" || next === "" || page.length === 0) break;
+    before = next;
+  }
+  return pages.toReversed().flat();
+}
+
+/// What the page missed: the segment it last read to its end first (so a rollover leaves nothing behind), then the segment
+/// the exchange was written to when that is another.
+async function readTail(api: CompanionApi, shop: string, tailSegment: string | undefined, written: string, held: ReadonlySet<string>): Promise<CompanionMessage[] | null> {
+  const segments = tailSegment && tailSegment !== written ? [tailSegment, written] : [written];
+  const out: CompanionMessage[] = [];
+  for (const segment of segments) {
+    const more = await readNewest(api, shop, segment, held);
+    if (more === null) return null;
+    out.push(...more);
+  }
+  return out;
 }
