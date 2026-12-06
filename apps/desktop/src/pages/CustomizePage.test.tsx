@@ -99,10 +99,10 @@ describe("the board, as the canvas draws it, on the demo runtime", () => {
     const known = words(between(html, "memory-known", "memory-waiting"));
     expect(known).toContain("What your team knows");
     expect(known).toContain("Where it came from");
-    expect(known).toContain("Free shipping on orders over ฿800 From your price list, 3 November");
+    expect(known).toContain("Rush work costs 25% more From your rate card, 3 November");
     expect(known).toContain("Reply warmly and end with ค่ะ Learned from 12 of your edits");
-    expect(known).toContain("Jasmine is the best seller From the last 90 days of orders");
-    expect(known).toContain("A jasmine candle costs ฿118 to make From your cost sheet in Google Sheets");
+    expect(known).toContain("Brand identity is the most asked for project From the last 90 days of orders");
+    expect(known).toContain("A logo project takes about 12 hours From your time sheet in Google Sheets");
     expect(count(between(html, "memory-known", "memory-waiting"), 'data-testid="fact"')).toBe(4);
     expect(count(between(html, "memory-known", "memory-waiting"), 'data-testid="fact-correct"')).toBe(4);
     expect(count(between(html, "memory-known", "memory-waiting"), 'data-testid="fact-forget"')).toBe(4);
@@ -110,7 +110,7 @@ describe("the board, as the canvas draws it, on the demo runtime", () => {
 
   it("keeps the order the runtime gave", async () => {
     const text = words(await drawDemo());
-    const order = ["Free shipping", "Reply warmly", "Jasmine is the best", "A jasmine candle"].map((s) => text.indexOf(s));
+    const order = ["Rush work", "Reply warmly", "Brand identity", "A logo project"].map((s) => text.indexOf(s));
     expect(order).toEqual([...order].sort((a, b) => a - b));
     expect(order.every((i) => i >= 0)).toBe(true);
   });
@@ -149,7 +149,7 @@ describe("the board, as the canvas draws it, on the demo runtime", () => {
     expect(side).toContain("What your team does on its own schedule.");
     expect(side).toContain("Every day at 08:00 Morning brief");
     expect(side).toContain("Every Monday at 08:00 Weekly growth brief");
-    expect(side).toContain("When stock drops under 5 Tell me and draft a restock order");
+    expect(side).toContain("When stock drops under 5 Tell me when supplies run low and draft a reorder");
     expect(side).toContain("On the last day of the month at 18:00 Send the books to FlowAccount. Asks first.");
     expect(side).toContain("Every night after 21:00 Answer order-status questions. Asks first.");
     expect(count(html, 'data-testid="routine"')).toBe(5);
@@ -164,7 +164,7 @@ describe("the board, as the canvas draws it, on the demo runtime", () => {
       expect(side).toContain("Every day at 08:00 (Bangkok time) Morning brief Next: Monday 08:00 (Bangkok time)");
       expect(side).toContain("Every night after 21:00 (Bangkok time) Answer order-status questions. Asks first. Next: Today 21:00 (Bangkok time)");
       // an event has no clock time, and the zone is not said of it
-      expect(side).toContain("When stock drops under 5 Tell me and draft a restock order");
+      expect(side).toContain("When stock drops under 5 Tell me when supplies run low and draft a reorder");
       pinComputerZone("Asia/Bangkok");
       expect(words(between(await drawDemo(), "routines"))).not.toContain("Bangkok time");
     } finally {
@@ -252,11 +252,11 @@ describe("Forget leaves none of the words", () => {
   it("draws no trace of a forgotten fact once the runtime has dropped it, in the text, a label or an open question", async () => {
     const rt = await demo();
     const target = (await factsOf(rt))[2];
-    expect(target.text).toBe("Jasmine is the best seller");
+    expect(target.text).toBe("Brand identity is the most asked for project");
     await forgetFact(rt, target.id);
     // The question about it was open; a page that kept it would draw the fact's words once more.
     const html = await drawDemo({ ask: null }, {}, rt);
-    expect(html).not.toContain("Jasmine is the best seller");
+    expect(html).not.toContain("Brand identity is the most asked for project");
     expect(html).not.toContain("best seller");
     expect(html).not.toContain(target.id === "f1" ? "never" : `data-fact="${target.id}"`);
     expect(count(html, 'data-testid="fact"')).toBe(3);
@@ -291,7 +291,7 @@ describe("Correct and Forget ask once more, in place", () => {
     const [first] = await factsOf(rt);
     const html = await drawDemo({ ask: { kind: "correct", fact: first.id, draft: first.text } }, {}, rt);
     expect(count(html, 'data-testid="correct-input"')).toBe(1);
-    expect(html).toMatch(/<input[^>]*data-testid="correct-input"[^>]*value="Free shipping on orders over ฿800"|value="Free shipping on orders over ฿800"[^>]*data-testid="correct-input"/);
+    expect(html).toMatch(/<input[^>]*data-testid="correct-input"[^>]*value="Rush work costs 25% more"|value="Rush work costs 25% more"[^>]*data-testid="correct-input"/);
     expect(html).toMatch(/<label[^>]*>New words for this fact<\/label>/);
     expect(html).toMatch(/<button[^>]*data-testid="correct-save"[^>]*>Save<\/button>/);
     expect(html).toMatch(/<button[^>]*data-testid="correct-cancel"[^>]*>Cancel<\/button>/);
@@ -306,7 +306,7 @@ describe("Correct and Forget ask once more, in place", () => {
     const [first] = await factsOf(rt);
     const same = await drawDemo({ ask: { kind: "correct", fact: first.id, draft: first.text } }, {}, rt);
     expect(same).toMatch(/<button[^>]*disabled=""[^>]*data-testid="correct-save"|<button[^>]*data-testid="correct-save"[^>]*disabled=""/);
-    const changed = await drawDemo({ ask: { kind: "correct", fact: first.id, draft: "Free shipping on orders over ฿900" } }, {}, rt);
+    const changed = await drawDemo({ ask: { kind: "correct", fact: first.id, draft: "Rush work costs 25% more ฿900" } }, {}, rt);
     expect(changed).not.toMatch(/disabled=""[^>]*data-testid="correct-save"|data-testid="correct-save"[^>]*disabled=""/);
   });
 
@@ -364,10 +364,10 @@ describe("a corrected fact", () => {
   it("says it was corrected, and when, instead of where it first came from", async () => {
     const rt = await demo();
     const [first] = await factsOf(rt);
-    await rt.request("memory.correct", { shop: OWN_SHOP, fact: first.id, text: "Free shipping on orders over ฿1,000" });
+    await rt.request("memory.correct", { shop: OWN_SHOP, fact: first.id, text: "Rush work costs 25% more ฿1,000" });
     const known = words(between(await drawDemo({}, {}, rt), "memory-known", "memory-waiting"));
-    expect(known).toContain("Free shipping on orders over ฿1,000 Corrected by you, 22 November");
-    expect(known).not.toContain("From your price list");
+    expect(known).toContain("Rush work costs 25% more ฿1,000 Corrected by you, 22 November");
+    expect(known).not.toContain("From your rate card");
   });
 });
 
@@ -680,7 +680,7 @@ describe("every language", () => {
       expect(count(html, 'data-testid="fact"'), l).toBe(4);
       expect(count(html, 'data-testid="fact-waiting"'), l).toBe(1);
       expect(count(html, 'data-testid="routine"'), l).toBe(5);
-      expect(words(html), l).toContain("Free shipping on orders over ฿800");
+      expect(words(html), l).toContain("Rush work costs 25% more");
       expect(words(html), l).toContain(t("memory.lead"));
       expect(words(html), l).toContain(t("routines.title"));
       expect(words(html), l).toContain(t("routines.hint"));
@@ -716,11 +716,11 @@ describe("the owner's journey, through the page's own steps on the demo runtime"
   it("forgets a fact: the question comes first, and once they say yes no word of it is drawn anywhere", async () => {
     const actions = await demoStore();
     let facts = (await actions.memoryList()).facts;
-    const target = facts.find((f) => f.text.startsWith("Jasmine")) as MemoryFact;
+    const target = facts.find((f) => f.text.startsWith("Brand identity")) as MemoryFact;
     let ui = memoryReduce(MEMORY_START, { type: "forget", fact: target.id });
     const asked = draw(memoryPane(ready(facts), {}, ui), routinesPane(ready([])));
     expect(words(asked)).toContain("Forget this?");
-    expect(words(asked)).toContain("Jasmine is the best seller");
+    expect(words(asked)).toContain("Brand identity is the most asked for project");
     ui = memoryReduce(ui, { type: "begin" });
     const approval = await actions.memoryRemoval(OWN_SHOP, target.id, target.text);
     await actions.memoryRemovalDecision(OWN_SHOP, approval, true);
@@ -729,9 +729,9 @@ describe("the owner's journey, through the page's own steps on the demo runtime"
     ui = memoryReduce(ui, step.action);
     expect(ui).toEqual(MEMORY_START);
     const after = draw(memoryPane(ready(facts), {}, ui), routinesPane(ready([])));
-    expect(after).not.toContain("Jasmine");
+    expect(after).not.toContain(target.text);
     expect(after).not.toContain('data-testid="forget-question"');
-    expect(JSON.stringify(await actions.memoryList())).not.toContain("Jasmine is the best seller");
+    expect(JSON.stringify(await actions.memoryList())).not.toContain("Brand identity is the most asked for project");
   });
 
   it("corrects a fact: the editor comes first, and the fact then says it was corrected", async () => {
@@ -739,14 +739,14 @@ describe("the owner's journey, through the page's own steps on the demo runtime"
     let facts = (await actions.memoryList()).facts;
     const first = facts[0];
     let ui = memoryReduce(MEMORY_START, { type: "correct", fact: first.id, text: first.text });
-    ui = memoryReduce(ui, { type: "draft", text: "Free shipping on orders over ฿900" });
-    expect(draw(memoryPane(ready(facts), {}, ui), routinesPane(ready([])))).toMatch(/value="Free shipping on orders over ฿900"/);
+    ui = memoryReduce(ui, { type: "draft", text: "Rush work costs 25% more ฿900" });
+    expect(draw(memoryPane(ready(facts), {}, ui), routinesPane(ready([])))).toMatch(/value="Rush work costs 25% more ฿900"/);
     ui = memoryReduce(ui, { type: "begin" });
-    const step = await memoryDo(memoryCallsFor(actions, OWN_SHOP), facts, { what: "correct", fact: first.id, text: "Free shipping on orders over ฿900" });
+    const step = await memoryDo(memoryCallsFor(actions, OWN_SHOP), facts, { what: "correct", fact: first.id, text: "Rush work costs 25% more ฿900" });
     facts = step.facts;
     ui = memoryReduce(ui, step.action);
     const known = words(between(draw(memoryPane(ready(facts), {}, ui), routinesPane(ready([]))), "memory-known", "memory-waiting"));
-    expect(known).toContain("Free shipping on orders over ฿900 Corrected by you");
+    expect(known).toContain("Rush work costs 25% more ฿900 Corrected by you");
     expect(known).not.toContain("over ฿800");
   });
 
@@ -766,13 +766,13 @@ describe("the owner's journey, through the page's own steps on the demo runtime"
   it("says why a fact was not remembered, and keeps what was typed", async () => {
     const actions = await demoStore();
     const facts = (await actions.memoryList()).facts;
-    let ui = memoryReduce(MEMORY_START, { type: "add", text: "jasmine is the best seller" });
+    let ui = memoryReduce(MEMORY_START, { type: "add", text: "brand identity is the most asked for project" });
     ui = memoryReduce(ui, { type: "begin" });
     const step = await memoryDo(memoryCallsFor(actions, OWN_SHOP), facts, { what: "remember", text: ui.add });
     ui = memoryReduce(ui, step.action);
     const html = draw(memoryPane(ready(step.facts), {}, ui), routinesPane(ready([])));
     expect(words(between(html, "memory-error"))).toContain("Your team already knows this.");
-    expect(html).toMatch(/value="jasmine is the best seller"/);
+    expect(html).toMatch(/value="brand identity is the most asked for project"/);
     expect(count(html, 'data-testid="fact"')).toBe(4);
   });
 

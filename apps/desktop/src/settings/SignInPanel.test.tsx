@@ -186,7 +186,7 @@ describe("the words for a signed-out state", () => {
 describe("Practice and Connected in an owner's words", () => {
   const line = (id: string, html: string) => rowsOf(html).find((r) => r.includes(`data-testid="${id}"`)) ?? "";
 
-  it("says what each means for the person's work in one line, under its name", () => {
+  it("says what each means for a person in one line, under its name", () => {
     const html = renderToString(<RuntimeWords />);
     expect(words(line("signin-practice", html))).toBe("Practice A sample workspace to try the app on this computer. Nothing in it reaches anyone real.");
     expect(words(line("signin-connected", html))).toBe(

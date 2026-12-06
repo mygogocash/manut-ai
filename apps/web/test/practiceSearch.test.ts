@@ -21,7 +21,7 @@ describe("Practice's search", () => {
     const link = await practiceLink();
     const status = await link.request({ t: "status", id: 1 });
     expect(status?.requests).toContain("search");
-    const found = readFound(await link.request({ t: "search", id: 2, q: "October" }))!;
+    const found = readFound(await link.request({ t: "search", id: 2, q: "December" }))!;
     expect(found.partial).toBe(false);
     expect(found.hits.length).toBeGreaterThan(1);
     const waiting = found.hits.filter((h) => h.waiting);
@@ -30,7 +30,7 @@ describe("Practice's search", () => {
     expect(rest).toEqual([...rest].sort((a, b) => b - a));
     expect(found.hits.some((h) => h.chat === "launch" && h.kind === "ask" && h.ref === "broadcast" && h.waiting)).toBe(true);
     expect(readFound(await link.request({ t: "search", id: 3, q: "nothing like this" }))).toEqual({ hits: [], partial: false });
-    expect(readFound(await link.request({ t: "search", id: 4, q: "October", limit: 1 }))!.hits).toHaveLength(1);
+    expect(readFound(await link.request({ t: "search", id: 4, q: "December", limit: 1 }))!.hits).toHaveLength(1);
     link.close();
   });
 

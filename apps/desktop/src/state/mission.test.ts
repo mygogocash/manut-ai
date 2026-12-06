@@ -89,7 +89,7 @@ describe("what the store asks of the runtime for Mission Control", () => {
     const { actions } = await demoStore();
     const { jobs } = await actions.missionJobs();
     expect(jobs.map((j) => j.id)).toContain("late-parcels");
-    expect((await actions.missionJob("late-parcels")).title).toBe("Replies about late parcels");
+    expect((await actions.missionJob("late-parcels")).title).toBe("Replies about overdue invoices");
     const log = await actions.missionActivity();
     expect(log.events.length).toBeGreaterThan(0);
     expect(log.keptMonths).toBe(12);

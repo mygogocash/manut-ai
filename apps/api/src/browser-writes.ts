@@ -83,7 +83,7 @@ const ACTION_WORDS: Readonly<Record<SubmitAction, string>> = {
   change_order: "Change an order",
   refund: "Make a refund",
   publish_post: "Publish a post",
-  change_setting: "Change a shop setting",
+  change_setting: "Change a workspace setting",
 };
 
 /// One value a write types or chooses: the field it goes into, as a selector, and exactly what goes there.

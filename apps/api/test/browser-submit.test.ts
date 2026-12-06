@@ -273,6 +273,21 @@ describe("the table from a write's action to its approval kind", () => {
 });
 
 describe("asking to submit", () => {
+  // Item 300b (the owner, 4 Dec 2026): the words an owner reads never say "shop"; a setting belongs to a workspace.
+  it("words a change of setting for a workspace, and says shop nowhere in what the owner reads", async () => {
+    const s = await shop();
+    const signInId = await addSignIn(s.tenant, { members: ["kit"] });
+    await outpost(s.tenant);
+    const kit = await attempt(s, "kit");
+    const write: SubmitWrite = { action: "change_setting", signInId, url: RETURNS, form: "form#settings",
+      values: [{ field: "input[name=\"hours\"]", value: "9 to 18" }] };
+    const requestId = await asked(kit, write);
+    const { record } = await stored(s, requestId);
+    const { text } =record.request.detail as SubmitDetail;
+    expect(text.startsWith(`Change a workspace setting on ${SITE} (${SELLER}).`)).toBe(true);
+    expect(text).not.toMatch(/\bshops?\b/i);
+  });
+
   it("raises one approval-core request naming the site, the page and every value, of the table's kind", async () => {
     const { s, signInId } = await ready();
     const ton = await attempt(s, "ton");
