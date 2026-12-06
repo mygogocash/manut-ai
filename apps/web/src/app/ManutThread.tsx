@@ -159,6 +159,9 @@ function Thread({ s, api, shops, needs, answered, busy, live, onAnswer, onPassed
 
   /// What the latest separate read of the chat switch said, or null before one (the opening read's value then stands).
   const [switchNow, setSwitch] = useState<boolean | null>(null);
+  /// Counts the server's `switched_off` refusals. A switch read that began before a refusal is older than it, so its answer
+  /// is dropped; a read that began after one may still turn the switch back on.
+  const refusals = useRef(0);
 
   // Opening the tab reads the conversation once; a workspace changing reads it again.
   useEffect(() => {
@@ -185,8 +188,9 @@ function Thread({ s, api, shops, needs, answered, busy, live, onAnswer, onPassed
     if (!shopId || !opened || !visible) return;
     let gone = false;
     const refresh = () => {
+      const began = refusals.current;
       void readCanSend(api, shopId).then((can) => {
-        if (!gone && can !== null) setSwitch(can);
+        if (!gone && can !== null && began === refusals.current) setSwitch(can);
       });
     };
     const timer = setInterval(refresh, CAN_SEND_REFRESH_MS);
@@ -274,7 +278,10 @@ function Thread({ s, api, shops, needs, answered, busy, live, onAnswer, onPassed
         setPending((list) => list.map((one) => (one.key === key ? { ...one, state: "failed", why: read.why } : one)));
         // The server has just said the switch is off, so Voice, Call and dictation stop being offered now; the periodic read
         // brings them back when it is turned on again.
-        if (read.why === "switched_off") setSwitch(false);
+        if (read.why === "switched_off") {
+          refusals.current += 1;
+          setSwitch(false);
+        }
         return;
       }
       setPending((list) => list.filter((one) => one.key !== key));
