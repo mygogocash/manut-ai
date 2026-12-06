@@ -446,3 +446,12 @@
   scrollbar-width: thin;
   scrollbar-color: var(--scrollbar) transparent;
 }
+
+/* A question's own words (item 265): a field and its Answer on one line under the choices. */
+.lane-ask-own {
+  display: flex;
+  gap: 8px;
+}
+.lane-ask-own .lane-input {
+  flex: 1;
+}

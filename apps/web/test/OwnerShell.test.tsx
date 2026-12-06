@@ -2,10 +2,12 @@
 // test run (src/app/shellSwitch.ts), so OwnerApp.test.tsx keeps checking `/app/` exactly as it is without the shell. Here the
 // app's views sit in the shell's places: Today and Needs you under Home, Chat under Manut, Workspaces and Your machines
 // under More, with Back from a view opened from another, and the words name a workspace, never a shop.
-import { fireEvent, render, screen, waitFor, within } from "@testing-library/react";
+import { act, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { describe, expect, it, vi } from "vitest";
 import { createFakeApi, PRACTICE_SIGN_IN_CODE } from "../src/api/fake";
 import { PRACTICE_SHOPS } from "../src/api/practiceOwner";
+import { readNeeds } from "../src/app/needs";
+import { stubApi } from "./helpers";
 import { practiceBackend } from "../src/app/mac/practice";
 import { shellViewOf, tabOf } from "../src/app/OwnerApp";
 import { OwnerShell, tabOfView, type ShellView } from "../src/app/OwnerShell";
@@ -32,6 +34,22 @@ describe("the switch", () => {
     expect(shellViewOf("#needs")).toBe("needs");
     expect(shellViewOf("#pair=AQID")).toBe("mac");
   });
+
+  it("draws Needs you and Workspaces as Home when signed out, where the sign-in is, and nothing else", () => {
+    expect(shellViewOf("#shops", false)).toBe("today");
+    expect(shellViewOf("#needs", false)).toBe("today");
+    expect(shellViewOf("#chat", false)).toBe("chat");
+    expect(shellViewOf("#mac", false)).toBe("mac");
+    expect(shellViewOf("#more", false)).toBe("more");
+    expect(shellViewOf("#shops", true)).toBe("shops");
+  });
+
+  it("draws Scheduled and Customize as Home when signed out, and keeps them signed in", () => {
+    expect(shellViewOf("#scheduled", false)).toBe("today");
+    expect(shellViewOf("#customize", false)).toBe("today");
+    expect(shellViewOf("#scheduled", true)).toBe("scheduled");
+    expect(shellViewOf("#customize", true)).toBe("customize");
+  });
 });
 
 describe("the shell's places", () => {
@@ -45,6 +63,30 @@ describe("the shell's places", () => {
     expect(screen.getByTestId("phone-title").textContent).toBe(s.shell.home);
     expect(current()).toBe("home");
     expect(screen.queryByTestId("shell-back")).toBeNull();
+  });
+
+  it("says in one line why Home has no composer yet, in the shell's pill slot", () => {
+    const pretend = practiceBackend();
+    render(
+      <OwnerShell s={s} view="today" signedIn waiting={0} practice={null} body={null} home={{ name: null, waiting: 0, oldest: null, read: true }} mac={{ backend: pretend, practice: pretend }} />,
+    );
+    expect(screen.getByTestId("home-composer-reason").textContent).toBe(s.shell.cannotStart);
+    expect(screen.queryByTestId("home-composer")).toBeNull();
+  });
+
+  it("draws Chat as the companion: Manut's face and name floating over one blur, with no bar, and the view's own content", () => {
+    draw("chat");
+    expect(screen.getByTestId("view-body")).toBeTruthy();
+    expect(screen.getByTestId("phone-title").textContent).toBe(s.shell.manut);
+    expect(screen.getByTestId("chat-face").querySelector("[data-face='manut']")).not.toBeNull();
+    expect(screen.getAllByTestId("shell-blur")).toHaveLength(1);
+    expect(current()).toBe("manut");
+  });
+
+  it("floats no title and draws no blur on a page that is not the chat", () => {
+    draw("today");
+    expect(screen.queryByTestId("shell-blur")).toBeNull();
+    expect(screen.queryByTestId("chat-face")).toBeNull();
   });
 
   it("goes to a tab's root by its address", () => {
@@ -84,7 +126,10 @@ describe("the shell's places", () => {
   it("keeps the drawer's rows, with what waits counted on Needs you", () => {
     draw("today");
     const rows = [...screen.getByTestId("shell-drawer").querySelectorAll("[data-testid^=shell-row-]")].map((el) => el.getAttribute("data-testid"));
-    expect(rows).toEqual(["shell-row-today", "shell-row-needs", "shell-row-chat", "shell-row-shops", "shell-row-mac", "shell-row-more"]);
+    expect(rows).toEqual(["shell-row-today", "shell-row-needs", "shell-row-chat", "shell-row-shops", "shell-row-mac", "shell-row-more", "shell-row-search"]);
+    fireEvent.click(screen.getByTestId("shell-row-search"));
+    expect(screen.getByTestId("search-overlay")).toBeTruthy();
+    expect(screen.getByTestId("shell-drawer").hasAttribute("inert")).toBe(true);
     expect(within(screen.getByTestId("shell-row-needs")).getByText("3")).toBeTruthy();
   });
 });
@@ -372,5 +417,90 @@ describe("Sites and Data controls (item 344b)", () => {
   it("never says shop in the words of the two pages", () => {
     const flat = (o: unknown): string[] => (typeof o === "string" ? [o] : Object.values(o as object).flatMap(flat));
     for (const text of [...flat(s.sites), ...flat(s.data)]) expect(text).not.toMatch(/\bshops?\b/i);
+  });
+});
+
+describe("the drawer's focus", () => {
+  it("goes back to the menu button when the drawer is closed without going anywhere", () => {
+    draw("today");
+    const menu = screen.getByTestId("phone-menu");
+    fireEvent.click(menu);
+    fireEvent.click(screen.getByTestId("shell-drawer-close"));
+    expect(document.activeElement).toBe(menu);
+  });
+});
+
+describe("the page's heading", () => {
+  const drawWith = (body: React.ReactNode, view: ShellView = "needs") => {
+    const pretend = practiceBackend();
+    return render(<OwnerShell s={s} view={view} signedIn waiting={0} practice={null} body={body} mac={{ backend: pretend, practice: pretend }} />);
+  };
+
+  it("is the one level-one heading a screen reader hears when the page draws its own, the shell's title staying on screen", () => {
+    drawWith(<h1>{s.needsTitle}</h1>);
+    expect(screen.getAllByRole("heading", { level: 1 }).map((h) => h.textContent)).toEqual([s.needsTitle]);
+    const title = screen.getByTestId("phone-title");
+    expect(title.getAttribute("aria-hidden")).toBe("true");
+    expect(title.textContent).toBe(s.tabs.needs);
+  });
+
+  it("takes the focus from the shell's title when it arrives late, before the title is hidden", () => {
+    const pretend = practiceBackend();
+    const mac = { backend: pretend, practice: pretend };
+    const { rerender } = render(<OwnerShell s={s} view="today" signedIn waiting={0} practice={null} body={null} mac={mac} />);
+    rerender(<OwnerShell s={s} view="needs" signedIn waiting={0} practice={null} body={<p>loading</p>} mac={mac} />);
+    expect(document.activeElement).toBe(screen.getByTestId("phone-title"));
+    rerender(<OwnerShell s={s} view="needs" signedIn waiting={0} practice={null} body={<h1>{s.needsTitle}</h1>} mac={mac} />);
+    expect(screen.getByTestId("phone-title").getAttribute("aria-hidden")).toBe("true");
+    expect(document.activeElement).toBe(screen.getByRole("heading", { level: 1, name: s.needsTitle, hidden: false }));
+  });
+
+  it("does not move the focus when the user has already chosen another control", () => {
+    const pretend = practiceBackend();
+    const mac = { backend: pretend, practice: pretend };
+    const { rerender } = render(<OwnerShell s={s} view="today" signedIn waiting={0} practice={null} body={null} mac={mac} />);
+    rerender(<OwnerShell s={s} view="needs" signedIn waiting={0} practice={null} body={<>{null}<button type="button">go</button></>} mac={mac} />);
+    const other = screen.getByRole("button", { name: "go" });
+    other.focus();
+    rerender(<OwnerShell s={s} view="needs" signedIn waiting={0} practice={null} body={<><h1>{s.needsTitle}</h1><button type="button">go</button></>} mac={mac} />);
+    expect(document.activeElement).toBe(screen.getByRole("button", { name: "go" }));
+  });
+
+  it("is the shell's title when the page draws none", () => {
+    drawWith(<p>no heading</p>, "more");
+    expect(screen.getAllByRole("heading", { level: 1 }).map((h) => h.textContent)).toEqual([s.shell.more]);
+    expect(screen.getByTestId("phone-title").getAttribute("aria-hidden")).toBeNull();
+  });
+});
+
+describe("the Manut tab's conversation across tabs", () => {
+  it("keeps a message that did not go, and its Try again, when the person opens Home and comes back", async () => {
+    const pretend = practiceBackend();
+    const mac = { backend: pretend, practice: pretend };
+    let calls = 0;
+    const api = stubApi({
+      webApprovals: async () => ({ status: 200, body: { asks: [] } }),
+      webCompanion: async () => ({ status: 200, body: { current: { id: "cht-1", segment: 1 }, earlier: [] } }),
+      webChatThread: async () => ({ status: 200, body: { messages: [], next: null } }),
+      // A send that fails for want of a connection, so it offers Try again.
+      webCompanionSend: async () => {
+        calls += 1;
+        return { status: 503, body: {} };
+      },
+    });
+    const needs = await readNeeds(api, PRACTICE_SHOPS);
+    const thread = { api, shops: PRACTICE_SHOPS, needs, answered: new Map(), busy: null, live: true, onAnswer: () => undefined, onPassedOn: () => undefined };
+    const at = (view: ShellView) => <OwnerShell s={s} view={view} signedIn waiting={0} practice={null} body={<p>page</p>} mac={mac} thread={thread} />;
+    const { rerender } = render(at("chat"));
+    fireEvent.change(await screen.findByRole("textbox", { name: s.companion.messageLabel }), { target: { value: "hello" } });
+    await act(async () => {
+      fireEvent.click(screen.getByRole("button", { name: s.companion.send }));
+    });
+    await waitFor(() => expect(calls).toBe(1));
+    rerender(at("today"));
+    expect(screen.getByTestId("companion-slot").style.display).toBe("none");
+    rerender(at("chat"));
+    expect(screen.getByTestId("companion-slot").style.display).toBe("contents");
+    expect((await screen.findByTestId("companion-receipt")).textContent).toContain(s.companion.notSent);
   });
 });

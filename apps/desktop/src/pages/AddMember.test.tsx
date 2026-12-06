@@ -7,6 +7,7 @@ import { setLang } from "../i18n";
 import { createStore } from "../state/store";
 import { MockHost, MockRuntime } from "../runtime/mock";
 import type { AddMemberOffer } from "./addMemberRules";
+import { withoutTags } from "../withoutTags";
 
 const fixture = vi.hoisted(() => ({ snapshot: null as unknown }));
 vi.mock("../state/store", async (original) => {
@@ -16,7 +17,7 @@ vi.mock("../state/store", async (original) => {
 });
 const { AddMemberCard } = await import("./AddMember");
 
-const words = (html: string) => html.replace(/<[^>]*>/g, " ").replace(/&#x27;/g, "'").replace(/&quot;/g, '"').replace(/\s+/g, " ").trim();
+const words = (html: string) => withoutTags(html).replace(/&#x27;/g, "'").replace(/&quot;/g, '"').replace(/\s+/g, " ").trim();
 const noop = () => {};
 
 const offer = (over: Partial<AddMemberOffer> = {}): AddMemberOffer => ({

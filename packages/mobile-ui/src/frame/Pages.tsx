@@ -5,8 +5,10 @@ import { whenText } from "@manut/format";
 import type { Machines } from "@manut/machine-client";
 import { Banner, BrokenLinkIcon, Button, CloudOffIcon, EmptyState, Pulse, Skeleton, Tag, type TagTone } from "@manut/ui-kit";
 import type { ReactNode } from "react";
+import { CloudAccount } from "../cloud/CloudAccount";
 import { useMobileHost } from "../host";
 import { NewThread } from "../mac/MachineWork";
+import { OfflineStorage } from "../offline/OfflineStorage";
 import { Notify } from "../mac/Notify";
 import { fill, type FrameWords, type MobileStrings } from "../strings/frame";
 import type { MacStrings } from "../strings/mac";
@@ -202,82 +204,17 @@ export function NeedsPage({ s, words, machines, chats, multi, settled, now, go }
   );
 }
 
-/** Home, the shell's first tab (item 336): what Needs you and Manut's greeting showed, in one place. Whatever waits comes
- *  first, oldest first, each card opening its chat with its approval up as a sheet; then the greeting with the latest chats
- *  that do not wait, and the notifications switch. Item 337 draws it anew; this keeps everything a person could do. */
-export function HomePage({ s, words, machines, chats, multi, settled, now, go }: {
-  s: MobileStrings;
-  words: FrameWords;
-  machines: Machines;
-  chats: readonly PhoneChat[];
-  multi: boolean;
-  settled: boolean;
-  now: number;
-  go: (page: Page, again?: boolean) => void;
-}) {
-  const m = s.mac;
-  const waiting = waitingChats(chats);
-  const rest = suggestions(chats.filter((c) => c.row.state !== "needs_you"));
-  const clear = allClear(machines, chats);
-  return (
-    <div className="pf-scroll">
-      <div className="pf-page">
-        <MacNotes s={s} words={words} machines={machines} multi={multi} go={go} />
-        {waiting.length > 0 && (
-          <section aria-labelledby="pf-home-needs" className="pf-section" data-testid="phone-home-needs">
-            <h2 id="pf-home-needs" className="pf-day">
-              {fill(words["phone.needsYouCount"], { count: waiting.length })}
-            </h2>
-            <ul className="pf-cards">
-              {waiting.map((chat) => (
-                <li key={`${chat.host}\n${chat.row.chat}`}>
-                  <ChatCard s={s} words={words} chat={chat} multi={multi} now={now} go={() => go({ kind: "chat", place: placeOf(chat) }, true)} />
-                </li>
-              ))}
-            </ul>
-          </section>
-        )}
-        <div className="pf-hello">
-          <MemberFace member="manut" state={waiting.length > 0 ? "ask" : "idle"} size={56} />
-          <h2 className="pf-hello-title">{words[`phone.${greetingAt(now)}`]}</h2>
-          {(waiting.length > 0 || clear) && (
-            <p className="pf-hello-line" role="status">
-              {waiting.length === 0 ? words["phone.allClear"] : waiting.length === 1 ? words["phone.waitingOne"] : fill(words["phone.waitingMany"], { count: waiting.length })}
-            </p>
-          )}
-        </div>
-        {rest.length > 0 ? (
-          <section aria-labelledby="pf-home-recent" className="pf-section">
-            <h3 id="pf-home-recent" className="pf-day">
-              {words["phone.recent"]}
-            </h3>
-            <ul className="pf-cards">
-              {rest.map((chat) => (
-                <li key={`${chat.host}\n${chat.row.chat}`}>
-                  <ChatCard s={s} words={words} chat={chat} multi={multi} now={now} go={() => go({ kind: "chat", place: placeOf(chat) }, true)} />
-                </li>
-              ))}
-            </ul>
-          </section>
-        ) : clear && chats.length === 0 ? (
-          <p className="hint pf-flat">{m.noChatsBody}</p>
-        ) : settled ? null : (
-          <Skeleton label={m.loadingChats} lines={["100%", "100%"]} />
-        )}
-        <Notify m={m} notify={machines.notify} remote={machines} />
-      </div>
-    </div>
-  );
-}
-
 /** More: the Your Mac page as it was (the Macs, pairing another, each one's controls), with no chat list of its own, since
- *  the drawer has them. The page is the host's (host.tsx `YourMac`). */
+ *  the drawer has them. The page is the host's (host.tsx `YourMac`). Below it, the account card and Settings › Storage
+ *  (item 345), each drawn only where the host has a cloud or a store. */
 export function MorePage({ machines, now }: { machines: Machines; now: () => number }) {
   const { YourMac } = useMobileHost();
   return (
     <div className="pf-scroll">
       <div className="pf-page pf-more">
         <YourMac machines={machines} chats={false} now={now} />
+        <CloudAccount />
+        <OfflineStorage />
       </div>
     </div>
   );

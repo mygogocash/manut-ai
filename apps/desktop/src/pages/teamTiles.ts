@@ -189,20 +189,23 @@ export function keepTileCount(n: number, store: Keep | null = keep()): void {
 /** The two ways the page's own entries join what the runtime offers a member (team.ts `memberActions`): in the flow's order,
  *  Message, Edit look, Pause, then Pin and Restart, which the flow does not draw but the members have, and Remove… last, after
  *  a line. `look` is null for Manut, whose face is the logo; `pause` is null for Manut, which only Pause everyone stops; `remove`
- *  is null where the runtime does not let the owner choose the team, and for Manut. Pause is drawn with its reason: no runtime
- *  pauses one member alone. Remove waits for a connection, as it has to reach the runtime (the flow's Offline). */
+ *  is null where the runtime does not let the owner choose the team, and for Manut. Pause is Resume for a member the owner paused
+ *  alone; `run` is null where the runtime cannot pause one member, and the entry is drawn with that reason rather than hidden.
+ *  Pause and Remove wait for a connection, as both have to reach the runtime and a press offline is never kept to send later. */
 export function memberMenu(i: {
   own: readonly MemberMenuItem[];
   look: (() => void) | null;
-  pause: boolean;
+  pause: { paused: boolean; run: (() => void) | null } | null;
   remove: (() => void) | null;
   offline: boolean;
 }): MemberMenuItem[] {
   const first = i.own[0]?.action === "new" ? 1 : 0;
+  const pause = i.pause;
+  const pauseWhy = pause && !pause.run ? t("team.menu.pauseWhy") : i.offline ? t("team.why.offline") : null;
   return [
     ...i.own.slice(0, first),
     ...(i.look ? [{ action: "look" as const, run: i.look }] : []),
-    ...(i.pause ? [{ action: "pause" as const, run: () => {}, why: t("team.menu.pauseWhy") }] : []),
+    ...(pause ? [{ action: pause.paused ? ("resume" as const) : ("pause" as const), run: pause.run ?? (() => {}), ...(pauseWhy ? { why: pauseWhy } : {}) }] : []),
     ...i.own.slice(first),
     ...(i.remove ? [{ action: "remove" as const, run: i.remove, ...(i.offline ? { why: t("team.why.offline") } : {}) }] : []),
   ];

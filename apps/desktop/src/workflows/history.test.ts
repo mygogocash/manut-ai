@@ -1,7 +1,7 @@
 // A workflow's history (item 77b): its bounds, the skipped runs kept as Settings says, what an earlier run of the app left going,
 // and the reason's words with any key hidden.
 import { describe, expect, it } from "vitest";
-import { DETAIL_MAX, detailOf, keepRuns, parseRuns, resumable, resumePlan, RUNS_KEPT, settleLeftovers, type RunRec } from "./history";
+import { canGoOn, DETAIL_MAX, detailOf, keepRuns, parseRuns, resumable, resumePlan, RUNS_KEPT, settleLeftovers, type RunRec } from "./history";
 import { parseWorkflowSettings, SKIPPED_KEPT_MAX, WORKFLOW_DEFAULTS } from "./settings";
 
 const run = (i: number, over: Partial<RunRec> = {}): RunRec => ({ id: `r${i}`, file: "a.json", name: "A", by: "schedule", at: 1000 + i, steps: 2, reached: 2, state: "done", ...over });
@@ -69,6 +69,9 @@ describe("what is saved", () => {
     const old = run(2, { state: "running", reached: 1, session: "s2" });
     expect(resumable(going)).toBe(true);
     expect(resumable(old)).toBe(false);
+    // a stored count past the steps (a damaged record) would select a step that does not exist, so it is not resumed
+    expect(resumable({ ...going, steps: 3, reached: 4 })).toBe(false);
+    expect(resumable({ ...going, steps: 3, reached: 3 })).toBe(true);
     const [a, b] = settleLeftovers([going, old], 5000, false);
     expect(a.state).toBe("running");
     expect(b).toMatchObject({ state: "stopped", why: "app_closed" });
@@ -125,5 +128,20 @@ describe("Settings › Workflows' choices", () => {
     expect(parseWorkflowSettings(JSON.stringify({ on: true, skippedKept: 0 }))).toEqual({ on: true, skippedKept: 0 });
     expect(parseWorkflowSettings(JSON.stringify({ on: true, skippedKept: SKIPPED_KEPT_MAX + 1 })).skippedKept).toBe(50);
     expect(parseWorkflowSettings(JSON.stringify({ on: true, skippedKept: 2.5 })).skippedKept).toBe(50);
+  });
+});
+
+describe("when the person may go on from the next step (item 272b)", () => {
+  const stopped = (over: Partial<RunRec> = {}) => run(1, { state: "stopped", why: "resume_asked", steps: 3, reached: 2, session: "s1", digest: "a".repeat(64), done: 1, ...over });
+  it("offers it only for a run that left a step unsent on purpose, with a step after it", () => {
+    expect(canGoOn(stopped())).toBe(true);
+    expect(canGoOn(stopped({ why: "resume_unsure" }))).toBe(true);
+    expect(canGoOn(stopped({ why: "person" }))).toBe(false);
+    expect(canGoOn(stopped({ why: "app_closed" }))).toBe(false);
+    expect(canGoOn(stopped({ state: "running" }))).toBe(false);
+    // the step left was the last: nothing is after it
+    expect(canGoOn(stopped({ reached: 3 }))).toBe(false);
+    expect(canGoOn(stopped({ session: undefined }))).toBe(false);
+    expect(canGoOn(stopped({ digest: undefined }))).toBe(false);
   });
 });

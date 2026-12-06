@@ -18,7 +18,7 @@ import { getDraft } from "../app/drafts";
 import { followUp as savedFollowUp, type FollowUp } from "../chat/box/keys";
 import { moveInSidebar } from "./order";
 import { LANG_KEY, setLang, t as tr, type Lang } from "../i18n";
-import { flowReduce, ONBOARDED_KEY, startFlow, type FlowEvent } from "../onboarding/flow";
+import { flowReduce, ONBOARDED_KEY, problemsOf, startFlow, unanswered, type FlowEvent } from "../onboarding/flow";
 import { cleanShop, SHOP_KEY, type ShopProfile } from "../onboarding/shop";
 import type {
   LinkPlaces,
@@ -63,9 +63,10 @@ import {
   type Look,
   type MenuPage,
   type AppState,
+  type CanvasRef,
 } from "./types";
 import { PENDING_TURN_MS, STEER_REFUSED } from "./activity";
-import { savedLook, ROSTER_KEY, seedRoster, saveList, writeStored, initialState, FACES_KEY } from "./prefs";
+import { savedLook, ROSTER_KEY, seedRoster, saveList, writeStored, readStored, initialState, FACES_KEY } from "./prefs";
 import type { FacePick } from "@manut/faces";
 import { setChatRoute, chatRoute, folderKey, isSessionChat, chatTarget } from "./chatRoutes";
 import { editBack, queueReady, mustHold } from "./queue";
@@ -74,7 +75,7 @@ import { reduce, type Action } from "./reducer";
 import { AddUnsure, settledAdd } from "./teamAdd";
 import { createNavigation } from "./navigation";
 import { askDisplay } from "../windows/askDisplay";
-import { bringChatForward, bringLaneForward, laneAway, returnBeforeScopeChange } from "../windows/holder";
+import { bringChatForward, bringSessionForward, returnBeforeScopeChange, sessionAwayAnywhere } from "../windows/holder";
 
 // ---- store ----------------------------------------------------------------------------------
 
@@ -100,7 +101,7 @@ export interface Actions {
   /** Put (or clear, with null) the composer's "Reply there" chip for a bot. Sends nothing. */
   setReplyTo(chip: ReplyChip | null, bot?: string): void;
   /** Attach each file in order (`chat.attach`), then send. Rejects, sending nothing, if any attach fails. */
-  sendWithFiles(text: string, files: OutFile[], how?: FollowUp): Promise<void>;
+  sendWithFiles(text: string, files: OutFile[], how?: FollowUp, bot?: string): Promise<void>;
   /** A message with files in `bot`'s thread `thread`, as `sendWithFiles` sends one in a main chat. */
   threadSendWithFiles(bot: string, thread: string, text: string, files: OutFile[], how?: FollowUp): Promise<void>;
   /** Stops the running turn of `bot`'s chat (the selected bot's by default), as the chat's Stop does. */
@@ -140,8 +141,13 @@ export interface Actions {
   openTasks(): void;
   /** Open one of the side menu's pages; `find` (the palette's "Search History for ...") also focuses History's search box, with `query` in it. */
   openPage(page: MenuPage, opts?: { find?: boolean; query?: string }): void;
-  /** Open one job's page (`jobs.list`'s id), and the shop's activity log. Each returns to where it was opened from. */
+  /** Open one job (`jobs.list`'s id) as the canvas beside the place shown (item 325), with its steps; `openDraft` opens the
+   *  same job leading with the draft it wrote; `closeCanvas` closes either. The shop's activity log is a page, and returns to
+   *  where it was opened from. */
   openJob(job: string): void;
+  openDraft(job: string): void;
+  openCanvas(canvas: CanvasRef | null): void;
+  closeCanvas(): void;
   openActivity(): void;
   /** Mission Control's reads and Pause everyone, straight from the runtime (never cached in the store: a page keeps its
    *  own copy). They reject with the runtime's own error, as the connected runtime's "not yet" for a team it is not told of
@@ -163,6 +169,10 @@ export interface Actions {
    *  `bots.update`. */
   teamPause(): Promise<TeamState>;
   teamResume(): Promise<TeamState>;
+  /** Pauses one member (never the lead), or resumes it: Pause everyone's hold for that member alone, held as the team's writes are.
+   *  Its asks stay in Needs you, answerable. */
+  teamPauseMember(member: string): Promise<TeamState>;
+  teamResumeMember(member: string): Promise<TeamState>;
   /** Adds a member to the viewed shop's team from its template (item 237e), and answers the team as it now stands. */
   teamAdd(member: string): Promise<TeamState>;
   /** Gives a member just added the name the owner chose (`bots.rename`), held as the team's writes are: refused while a switch of shops is on
@@ -187,12 +197,18 @@ export interface Actions {
   routineCreate(shop: string | null, params: NewRoutine): Promise<{ routine: RoutineRow }>;
   routinePause(shop: string | null, routine: string): Promise<{ routine: RoutineRow }>;
   routineResume(shop: string | null, routine: string): Promise<{ routine: RoutineRow }>;
+  routineRemoval(shop: string | null, routine: string, name: string): Promise<OpMap["routine.removal"]["result"]>;
+  routineRemovalDecision(shop: string | null, approval: OpMap["routine.removal"]["result"], approve: boolean): Promise<Record<string, never>>;
+  routineRemove(shop: string | null, routine: string, approval?: string): Promise<{ routine: string }>;
   routineAllowNightReplies(shop: string | null, routine: string): Promise<{ routine: RoutineRow }>;
   routineStopNightReplies(shop: string | null, routine: string): Promise<{ routine: RoutineRow }>;
-  routineRemove(shop: string | null, routine: string): Promise<{ routine: string }>;
   /** The Artifacts page (item 83): the shop's public links, and a publish or a removal of one by the id of the ask the person
    *  settled with a yes (src/runtime/artifactAsks.ts). Nothing else can publish or remove a link. */
   artifactsList(): Promise<OpMap["artifacts.list"]["result"]>;
+  /** Manut's update feed (item 333a): a page of the posts of the shop the switcher shows, newest first, older than `before`. */
+  updatesList(before?: string): Promise<OpMap["updates.list"]["result"]>;
+  /** Opens Manut's updates (pages/UpdatesPage.tsx), which returns to where it was opened from. */
+  openUpdates(): void;
   artifactsPublish(ask: string): Promise<OpMap["artifacts.publish"]["result"]>;
   /** A bundle of skills (item 84), by the id of the ask the person settled with a yes after looking at every file. */
   artifactsPublishSkills(ask: string): Promise<OpMap["artifacts.publishSkills"]["result"]>;
@@ -209,7 +225,7 @@ export interface Actions {
   sendTo(bot: string, text: string, files?: OutFile[]): Promise<void>;
   /** The bot's own `cron.manage` through the bridge: pause, resume or remove one job, or add one. Rejects with
    *  the bridge's error (Hermes' own text when it refused). */
-  automationDo(bot: string, job: string, action: "pause" | "resume" | "remove"): Promise<void>;
+  automationDo(bot: string, job: string, action: "pause" | "resume" | "remove", approval?: string): Promise<void>;
   addAutomation(p: OpMap["automations.add"]["params"]): Promise<{ job: string; name: string }>;
   /** Plugins: reads and the bot's own `plugins.manage` (the page keeps its own copy). */
   pluginsList(bot: string): Promise<PluginRow[]>;
@@ -221,13 +237,19 @@ export interface Actions {
   pluginsRemove(bot: string, name: string): Promise<void>;
   /** Settings › General › Language: saved on this computer, applied at once (no restart). */
   setLanguage(lang: Lang): void;
-  /** First-run setup (src/onboarding/flow.ts): one move. A Next that leaves a step keeps what was typed so far on this
+  /** First-run setup (src/onboarding/flow.ts): one move. The name's Continue keeps what was typed so far on this
    *  computer, so quitting halfway loses nothing; Back and typing write nothing. */
   firstRunDo(e: FlowEvent): void;
-  /** Skip for now, and Open Manut AI on the last step: keeps what was typed, marks the setup done so it never opens on
-   *  its own again, and opens Home. */
+  /** Continue or Skip on the setup's last page: makes the workspace (keeps the profile and marks the setup done, so it
+   *  never opens on its own again) and opens Home with Manut's hello. If this computer cannot keep it, the page says so and
+   *  keeps what was typed. */
+  firstRunMake(): Promise<void>;
+  /** Ends the setup as it stands, with no hello: keeps what was typed, marks it done and opens Home. Nothing in the setup's
+   *  own pages calls it (Continue and Skip make the workspace); the app's specs use it to get past a first run. */
   firstRunEnd(): void;
-  /** Settings › General: open the setup again on Your shop, holding what was saved. */
+  /** The first chat's hello is over (a message went, or the person left Home). */
+  endHello(): void;
+  /** Settings › General: open the setup again on the name, holding what was saved. */
   openFirstRun(): void;
   loadModels(bot?: string): Promise<void>;
   /** Read the chat box's own choices of `bot`'s main chat, or of its thread `thread` (`agent.box`). */
@@ -1237,8 +1259,10 @@ export function createStore(bridge: BridgeLike, opts: StoreOptions = {}): Store 
       const b = botArg(bot);
       if (b) dispatch({ type: "reply.set", bot: b, chip });
     },
-    async sendWithFiles(text, files, how) {
-      const bot = state.selectedBot;
+    async sendWithFiles(text, files, how, to) {
+      // A box names its own chat: its send checks the files first, and the person may pick another member meanwhile, so the selection
+      // read now would send this chat's words and files to the wrong one (CodeRabbit, 5 Dec 2026).
+      const bot = to ?? state.selectedBot;
       if (!bot) return;
       return sendFilesIn(bot, text, files, how);
     },
@@ -1407,7 +1431,10 @@ export function createStore(bridge: BridgeLike, opts: StoreOptions = {}): Store 
     },
     openTasks: () => dispatch({ type: "ui.tasks" }),
     openPage: (page, opts) => dispatch({ type: "ui.page", page, find: opts?.find, query: opts?.query }),
-    openJob: (job) => dispatch({ type: "ui.job", job }),
+    openJob: (job) => dispatch({ type: "ui.canvas", canvas: { kind: "job", job } }),
+    openDraft: (job) => dispatch({ type: "ui.canvas", canvas: { kind: "draft", job } }),
+    openCanvas: (canvas) => dispatch({ type: "ui.canvas", canvas }),
+    closeCanvas: () => dispatch({ type: "ui.canvas", canvas: null }),
     openActivity: () => dispatch({ type: "ui.activity" }),
     missionJobs: () => bridge.request("jobs.list", {}),
     missionJob: (job) => bridge.request("jobs.get", { job }),
@@ -1420,6 +1447,8 @@ export function createStore(bridge: BridgeLike, opts: StoreOptions = {}): Store 
     teamState: () => whileShown(() => bridge.request("team.state", {}), false),
     teamPause: () => whileShown(() => bridge.request("team.pause", {})),
     teamResume: () => whileShown(() => bridge.request("team.resume", {})),
+    teamPauseMember: (member) => whileShown(() => bridge.request("team.pauseMember", { member })),
+    teamResumeMember: (member) => whileShown(() => bridge.request("team.resumeMember", { member })),
     teamAdd: (member) =>
       whileShown(async () => {
         // the shop the add is made in, to know it again when the add is answered or the team is read after it was not
@@ -1443,7 +1472,10 @@ export function createStore(bridge: BridgeLike, opts: StoreOptions = {}): Store 
         // The sidebar and the Team page both read the roster the person lists, and the later `bots.update` only seeds an EMPTY one
         // (`ensureRoster`), so a member the owner just added is listed here, not left to that event (CodeRabbit, 4 Dec 2026). Not when the
         // shop moved meanwhile: the roster in the store is then another shop's, which has its own member list read for it (`readShop`), and
-        // a member made in the shop that was left is not listed in it.
+        // a member made in the shop that was left is not listed in it. The sidebar shows only a member the bot list knows, so the list is
+        // read first, for a runtime that sends no `bots.update` for an add; a read that fails leaves that event to bring it, and the add
+        // stands (item 237e).
+        if (shopMoves === at) await reloadBots().catch(() => undefined);
         if (shopMoves === at) {
           listBot(member, true);
           addedAt.set(member, at);
@@ -1480,10 +1512,14 @@ export function createStore(bridge: BridgeLike, opts: StoreOptions = {}): Store 
     routineCreate: (shop, params) => bridge.request("routine.create", { shop, ...params }),
     routinePause: (shop, routine) => bridge.request("routine.pause", { shop, routine }),
     routineResume: (shop, routine) => bridge.request("routine.resume", { shop, routine }),
-    routineRemove: (shop, routine) => bridge.request("routine.remove", { shop, routine }),
+    routineRemoval: (shop, routine, name) => bridge.request("routine.removal", { shop, routine, name }),
+    routineRemovalDecision: (shop, approval, approve) => bridge.request("routine.removalDecision", { shop, approval, approve }),
+    routineRemove: (shop, routine, approval) => bridge.request("routine.remove", { shop, routine, approval }),
     routineAllowNightReplies: (shop, routine) => bridge.request("routine.allowNightReplies", { shop, routine }),
     routineStopNightReplies: (shop, routine) => bridge.request("routine.stopNightReplies", { shop, routine }),
     artifactsList: () => bridge.request("artifacts.list", {}),
+    updatesList: (before) => bridge.request("updates.list", before === undefined ? {} : { before }),
+    openUpdates: () => dispatch({ type: "ui.updates" }),
     artifactsPublish: (ask) => bridge.request("artifacts.publish", { ask }),
     artifactsPublishSkills: (ask) => bridge.request("artifacts.publishSkills", { ask }),
     artifactsRemoval: (plan) => bridge.request("artifacts.removal", { plan }),
@@ -1530,8 +1566,8 @@ export function createStore(bridge: BridgeLike, opts: StoreOptions = {}): Store 
       // it loads, and the words were meant for this one (Home's Chat ask, a page's box, Run now).
       await (files?.length ? sendFilesIn(bot, text, files, undefined, attached) : sendIn(bot, text, undefined, false));
     },
-    async automationDo(bot, job, action) {
-      await bridge.request(`automations.${action}` as "automations.pause", { bot, job });
+    async automationDo(bot, job, action, approval) {
+      await bridge.request(`automations.${action}` as "automations.remove", approval ? { bot, job, approval } : { bot, job });
       await loadAutomations();
     },
     async addAutomation(p) {
@@ -1564,8 +1600,35 @@ export function createStore(bridge: BridgeLike, opts: StoreOptions = {}): Store 
       const next = flowReduce(cur, e);
       if (next === cur) return;
       dispatch({ type: "ui.firstRun", flow: next });
-      // Welcome holds nothing typed, so only a step's own Next keeps anything.
-      if (e.type === "next" && cur.screen !== "welcome" && next.screen !== cur.screen) keepShop(next.draft);
+      // Welcome holds nothing typed, so only the name's own Continue keeps anything: quitting after it resumes with the name kept.
+      if (e.type === "next" && cur.screen === "name" && next.screen === "about") keepShop(next.draft);
+    },
+    async firstRunMake() {
+      const cur = state.ui.firstRun;
+      if (!cur || cur.screen !== "about" || cur.making === "making" || problemsOf("name", cur.draft).length) return;
+      const first = readStored(ONBOARDED_KEY) !== "1";
+      dispatch({ type: "ui.firstRun", flow: { ...cur, making: "making" } });
+      // One turn of the event loop, so the ring on Continue is drawn before the work, which on this computer is a single write.
+      await new Promise((r) => setTimeout(r, 0));
+      const shop = cleanShop(cur.draft);
+      writeStored(SHOP_KEY, JSON.stringify(shop));
+      // The completion marker is written only after the profile reads back: a store that takes the small marker but drops the larger
+      // profile would otherwise skip the setup at the next start with no shop, and a retry would read `first` as false (CodeRabbit).
+      if (readStored(SHOP_KEY) === JSON.stringify(shop)) writeStored(ONBOARDED_KEY, "1");
+      // The workspace exists once this computer holds it. A computer that cannot keep it (no storage, or full) says so and keeps
+      // what was typed, rather than say it was made and ask again at the next start.
+      if (readStored(SHOP_KEY) !== JSON.stringify(shop) || readStored(ONBOARDED_KEY) !== "1") {
+        const now = state.ui.firstRun;
+        if (now) dispatch({ type: "ui.firstRun", flow: { ...now, making: "failed" } });
+        return;
+      }
+      dispatch({ type: "ui.shop", shop });
+      dispatch({ type: "ui.firstRun", flow: null });
+      // The first chat says hello once, after a first run only; Settings opening the setup again goes back to where it was.
+      dispatch({ type: "ui.hello", hello: first ? { asks: unanswered(shop) } : null });
+      // The setup ends on Home, the first chat, wherever the app was behind it.
+      navigation.clear();
+      dispatch({ type: "ui.page", page: "home" }, false);
     },
     firstRunEnd() {
       const cur = state.ui.firstRun;
@@ -1573,11 +1636,11 @@ export function createStore(bridge: BridgeLike, opts: StoreOptions = {}): Store 
       keepShop(cur.draft);
       writeStored(ONBOARDED_KEY, "1");
       dispatch({ type: "ui.firstRun", flow: null });
-      // The setup ends on Home, as the canvas's Open Manut AI does, wherever the app was behind it.
       navigation.clear();
       dispatch({ type: "ui.page", page: "home" }, false);
     },
-    openFirstRun: () => dispatch({ type: "ui.firstRun", flow: startFlow("shop", state.ui.shop) }),
+    endHello: () => dispatch({ type: "ui.hello", hello: null }),
+    openFirstRun: () => dispatch({ type: "ui.firstRun", flow: startFlow("name", state.ui.shop) }),
     async peek(sessionId, limit, bot) {
       const b =
         bot ?? Object.keys(state.elsewhere).find((n) => state.elsewhere[n].some((a) => a.id === sessionId)) ?? state.selectedBot;
@@ -1677,12 +1740,14 @@ export function createStore(bridge: BridgeLike, opts: StoreOptions = {}): Store 
       else if (state.selectedBot !== bot || state.ui.view !== "chat") await selectBot(bot);
     },
     openSession(id, options) {
-      // Opening a lane that is in the second window takes the person to that window, and main stays where it is; main goes to the lane
+      // Opening a lane or a terminal that is in the second window takes the person to that window, and main stays where it is; main goes to the lane
       // only when the window cannot come forward (item 163l, windows/holder.ts). Any other session opens as it always did, and so does
       // one main opens by itself (`automatic`): that is not a person asking for the lane, and brings no window forward.
-      if (id && !options?.automatic && laneAway(id)) {
-        void bringLaneForward(id).then((forward) => {
-          if (!forward) dispatch({ type: "ui.session", id });
+      if (id && !options?.automatic && sessionAwayAnywhere(id)) {
+        // the person may open something else while the window is asked, so a late refusal must not replace what they chose since
+        const { view: viewThen, session: sessionThen } = state.ui;
+        void bringSessionForward(id).then((forward) => {
+          if (!forward && state.ui.view === viewThen && state.ui.session === sessionThen) dispatch({ type: "ui.session", id });
         });
         return;
       }

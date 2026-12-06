@@ -13,6 +13,7 @@ import type { Machines } from "@manut/machine-client";
 import { formatMoney } from "@manut/format";
 import { Button, CheckIcon, Segmented, Switch } from "@manut/ui-kit";
 import { useEffect, useId, useLayoutEffect, useRef, useState, type ReactNode } from "react";
+import { keepTab } from "../frame/AskSheet";
 import { useSwipe } from "../frame/hooks";
 import { ChevronIcon, CloseIcon, InfoIcon } from "../frame/icons";
 import type { MacStrings } from "../strings/mac";
@@ -140,6 +141,7 @@ export function SettingsSheet({ words: w, m, host, machines, practice, close }: 
         aria-labelledby={`${id}-title`}
         data-open={open || undefined}
         data-testid="settings-sheet"
+        onKeyDown={(e) => keepTab(e, sheet.current)}
         {...swipe}
       >
         <header className="pm-head">
@@ -173,12 +175,32 @@ export function SettingsSheet({ words: w, m, host, machines, practice, close }: 
           {switcher && (
             <Group title={w["phone.set.switchWorkspace"]} id={`${id}-workspaces`}>
               <li className="pm-li" role="none">
-                <div role="radiogroup" aria-label={w["phone.set.switchWorkspace"]} data-testid="settings-workspaces">
+                <div
+                  role="radiogroup"
+                  aria-label={w["phone.set.switchWorkspace"]}
+                  data-testid="settings-workspaces"
+                  // The arrow keys a radio group is expected to answer to: they move the choice to the next or previous workspace
+                  // and the focus with it, wrapping at the ends.
+                  onKeyDown={(event) => {
+                    const step = event.key === "ArrowDown" || event.key === "ArrowRight" ? 1 : event.key === "ArrowUp" || event.key === "ArrowLeft" ? -1 : 0;
+                    if (step === 0) return;
+                    event.preventDefault();
+                    const count = switcher.options.length;
+                    const at = switcher.options.findIndex((o) => o.id === switcher.current);
+                    const next = switcher.options[(at + step + count) % count];
+                    if (!next || next.id === switcher.current) return;
+                    switcher.choose(next.id);
+                    const radios = event.currentTarget.querySelectorAll<HTMLElement>('[role="radio"]');
+                    radios[(at + step + count) % count]?.focus();
+                  }}
+                >
                   {switcher.options.map((option) => (
                     <button
                       key={option.id}
                       type="button"
                       role="radio"
+                      // Roving tab stop: Tab reaches the checked option only, and the arrows move within the group.
+                      tabIndex={option.id === switcher.current ? 0 : -1}
                       aria-checked={option.id === switcher.current}
                       className="pm-row pm-press pm-option"
                       onClick={() => option.id !== switcher.current && switcher.choose(option.id)}

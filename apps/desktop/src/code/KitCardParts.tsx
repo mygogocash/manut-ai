@@ -4,24 +4,25 @@
 // chat/cards/Cards.slot.tsx's, and every button settles through its one path, `settleApproval`.
 import "./kit.css";
 import { useEffect } from "react";
-import { t, type Key } from "../i18n";
+import { t } from "../i18n";
+import { ANSWER_BUTTONS, type CardButton } from "../chat/cards/respond";
 import type { ApprovalChoice } from "../lib/protocol";
-import { getSessions } from "../sessions/sessions";
+import { getSessions, type SessionsStore } from "../sessions/sessions";
 import { workDir } from "./laneBranch";
 import type { ApprovalItem } from "../state/store";
 import { askOfItem, kitAnswered, kitCard, useKeysVersion, type AskContext, type KitCard } from "./kitAsks";
 import { useKitProjects } from "./project";
 import { scriptRun } from "./command";
-import { readPreview, usePreviewRecord } from "./previewStore";
+import { previewRecord, readPreview, usePreviewRecord } from "./previewStore";
 
 /** Where a coding session's ask is asked, from its chat key (`agent:<id>`); null for any other chat. */
-function sessionContext(chat: string): AskContext | null {
+function sessionContext(chat: string, sessions: Pick<SessionsStore, "getState"> = getSessions()): AskContext | null {
   if (!chat.startsWith("agent:")) return null;
-  const ss = getSessions().getState();
+  const ss = sessions.getState();
   const id = chat.slice("agent:".length);
   const r = ss.list.find((x) => x.id === id);
   // a lane's asks are read inside its own folder; the project, whose settings the dial keeps, is the session's folder
-  return r?.cwd ? { chat, root: workDir(r), project: r.cwd, home: ss.home, branch: ss.live[id]?.branch, ...(r.workflow ? { careful: true } : {}) } : null;
+  return r?.cwd ? { chat, root: workDir(r), project: r.cwd, home: ss.home, branch: ss.live[id]?.branch, ...(r.workflow ? { careful: true } : {}), ...(r.workflow && r.workflowLevel ? { level: r.workflowLevel } : {}) } : null;
 }
 
 /** Kit's reading of an open ask of chat `chat`, read again when a project's settings or a session's keys change; null
@@ -45,13 +46,33 @@ export function useKitCard(chat: string, item: ApprovalItem): KitCard | null {
   return kitCard(askOfItem(chat, item), ctx, record.dir === dir ? record.project?.packageJson : null);
 }
 
-/** A button of Kit's card. "Always allow in this project" allows this one ask once, then keeps the rule. */
-export interface KitButton {
-  choice: ApprovalChoice;
-  label: Key;
-  key: string;
-  keep?: true;
+/** Kit's reading of an open ask as it is now, for code that is not drawn: a lane's own window publishes the card's words and buttons from it
+ *  (item 265, windows/owner.ts). It reads what `useKitCard` reads, without asking for the lane's folder to be read: a script's line shows
+ *  in the window once main has read it, and the card's words change with it, which is a new presentation of the ask. */
+export function kitCardNow(chat: string, item: ApprovalItem, sessions: Pick<SessionsStore, "getState"> = getSessions()): KitCard | null {
+  if (item.resolved || item.expired || item.outdated) return null;
+  const ctx = sessionContext(chat, sessions);
+  if (!ctx) return null;
+  const record = previewRecord(chat);
+  return kitCard(askOfItem(chat, item), ctx, record.dir === ctx.root ? record.project?.packageJson : null);
 }
+
+/** The words Kit's card says under the command (`KitSays`), as lines of text. */
+export function kitSaysLines(card: KitCard): string[] {
+  const lines = [t(card.say.key, card.say.vars)];
+  if (card.script) lines.push(t("kit.ask.script", { name: card.script.name, text: card.script.text }));
+  if (card.keys.length > 0) lines.push(t("kit.ask.key", { files: card.keys.join(", ") }));
+  return lines;
+}
+
+/** The buttons an ask's card shows: Kit's for a coding session's ask it reads, the card's own otherwise, only those the ask offers.
+ *  The card and a lane's own window both draw these, so the window answers everything the card does (item 265). */
+export function cardButtons(card: KitCard | null, choices: readonly ApprovalChoice[]): CardButton[] {
+  return card ? kitButtons(card, choices) : ANSWER_BUTTONS.filter((b) => choices.includes(b.choice));
+}
+
+/** A button of Kit's card. "Always allow in this project" allows this one ask once, then keeps the rule. */
+export type KitButton = CardButton;
 
 /** The canvas's buttons, the safe answer first, as every ask card here orders them (Allow once is drawn as the card's
  *  one black button, chat/cards/cards.css; the order is this). */

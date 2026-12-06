@@ -30,11 +30,20 @@ export const phone: Record<keyof typeof en, string> = {
   "phone.allClear": "対応が必要なものはありません",
   "phone.allClearBody": "チームが何かをする前に確認するときは、ここに表示されます。",
   "phone.recent": "最近のチャット",
+  "phone.greetNamed": "{greeting}、{name}さん",
+  "phone.homeAsk": "今日は何に取り組みますか?",
+  "phone.deck": "いま",
+  "phone.askAnything": "何でも聞いてください",
+  "phone.cannotStart": "この iPhone では見ることと返答はできますが、チャットはまだ始められません。",
   // the chat
   "phone.boxLocked": "メッセージは Mac から送ってください。この電話では見ることと答えることができます。",
   "phone.showAll": "すべて表示",
   "phone.showLess": "折りたたむ",
   "phone.backOnline": "オンラインに戻りました。",
+  "phone.sending": "送信中",
+  "phone.queued": "順番待ち",
+  "phone.notSent": "送信できませんでした",
+  "phone.tryAgain": "もう一度",
   // the approval's sheet
   "phone.answerLater": "あとで答える",
   // Settings and Search (item 340): the page sheet's rows and the overlay's words. No Thai yet (item 334).
@@ -101,6 +110,7 @@ export const phone: Record<keyof typeof en, string> = {
   "phone.unpinChat": "ピン留めを外す",
   "phone.chatActions": "{title} の操作",
   "phone.pinsFull": "ピン留めできるチャットは 20 件までです。先にどれかを外してください。",
+  "phone.pinFailed": "ピン留めを変更できませんでした。接続を確認して、もう一度お試しください。",
   "phone.search": "検索",
   "phone.settings": "設定",
   "phone.account": "アカウント",

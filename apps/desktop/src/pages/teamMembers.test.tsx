@@ -11,9 +11,10 @@ import type { TeamState } from "../runtime/mission";
 import { createStore } from "../state/store";
 import { PAUSE_START } from "./pause";
 import { TeamView, type TeamAddProps, type TeamPauseProps, type TeamRosterProps, type TeamRow } from "./TeamPage";
+import { withoutTags } from "../withoutTags";
 
 const noop = () => {};
-const words = (html: string) => html.replace(/<[^>]*>/g, " ").replace(/&#x27;/g, "'").replace(/\s+/g, " ");
+const words = (html: string) => withoutTags(html).replace(/&#x27;/g, "'").replace(/\s+/g, " ");
 
 /** Every element the view itself draws, without running the components it nests (those may hold hooks). */
 function drawn(node: ReactNode): ReactElement<Record<string, unknown>>[] {
@@ -77,7 +78,7 @@ describe("adding a member on the Team page", () => {
     const alone = TeamView({ members: [lead], pause: pause(team({ members: [] })), add: add({ onOpen }) });
     const html = renderToString(<TeamView members={[lead]} pause={pause(team({ members: [] }))} add={add()} />);
     expect(html).toContain('data-testid="team-suggest"');
-    expect(words(html)).toContain("Most shops start with:");
+    expect(words(html)).toContain("Most teams start with:");
     expect(words(html)).toContain("Writes posts");
     (byId(alone, "team-suggest-ton")[0].props.onClick as () => void)();
     expect(onOpen).toHaveBeenCalledWith("ton");
@@ -86,7 +87,7 @@ describe("adding a member on the Team page", () => {
   it("gives the caption a class of its own: the kit's .hint is a tooltip's where one is used, and it took the words off the page", () => {
     setLang("en");
     const html = renderToString(<TeamView members={[lead]} pause={pause(team({ members: [] }))} add={add()} />);
-    expect(html).toMatch(/<h2 id="team-suggest-title" class="tsug-title">Most shops start with:<\/h2>/);
+    expect(html).toMatch(/<h2 id="team-suggest-title" class="tsug-title">Most teams start with:<\/h2>/);
   });
 
   it("suggests nothing once the team has another member, and keeps the tile", () => {

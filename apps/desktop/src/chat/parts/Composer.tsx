@@ -131,7 +131,7 @@ export function Composer({
   onSend: (text: string, how?: FollowUp, key?: "enter" | "cmd") => void | boolean | Promise<boolean | void>;
   /** Files with the text (a bot's main chat, a SESSIONS chat agent). Without it there is no +, drop or file paste. It throws
    *  when a file cannot go, or resolves to `false` when nothing was sent, and the box then keeps the text and the chips. */
-  onSendFiles?: (text: string, files: OutFile[], how?: FollowUp, key?: "enter" | "cmd") => Promise<boolean | void>;
+  onSendFiles?: (text: string, files: OutFile[], how?: FollowUp, key?: "enter" | "cmd", taken?: string) => Promise<boolean | void>;
   /** A send with files has begun (`true`), before its files are checked and handed over, and has ended (`false`), went or not. Told
    *  even after the box has gone, as a send outlives its box: Home keeps no Drafts row of words a send still holds. */
   onSendingFiles?: (on: boolean) => void;
@@ -979,7 +979,9 @@ export function Composer({
       // only this box's own entry changes: a box for the same chat opened meanwhile keeps its words. A box that has gone keeps nothing more.
       if (mounted.current) keepUnsent();
       else setUnsentWords(bot.name, [], owner);
-      if ((await onSendFiles(body, good, how, key)) === false) {
+      // `taken` is what the box held when Send was pressed, so a caller that clears its own copy of the draft clears only that, not words
+      // typed while the files were checked
+      if ((await onSendFiles(body, good, how, key, taken)) === false) {
         releaseFailed();
         return;
       }
@@ -1271,6 +1273,9 @@ export function Composer({
   /** Attach as file: the words past the limit go as a text file among the box's chips, and the box is empty for a line about
    *  it. Until that file is sent its words are still this chat's: leaving the chat puts them back as its draft (above). */
   const asFile = () => {
+    // A send on its way owns the words in the box (it took them when it was pressed), so they are not made into a file: the file would
+    // hold the sent words again and the next send would carry them twice (CodeRabbit, 5 Dec 2026). Typing and pasting stay open.
+    if (sending) return;
     // The files already in the box are counted from `latest`, which `add` keeps ahead of the render: a file added in the task before this
     // press has not drawn yet, and counted from the last draw the box would make a twenty-first.
     const [chip] = chipsFor([new File([text], "message.txt", { type: "text/plain" })], latest.current.filter((c) => !c.reason).length);
@@ -1455,7 +1460,7 @@ export function Composer({
         <div className="cmp-keys cmp-later cmp-long" role="alert" data-testid="composer-too-long">
           <span>{t("cmp.tooLong", { max: num(maxChars) })}</span>
           {onSendFiles && wordsAsFile() && (
-            <button type="button" className="card-btn" onClick={asFile} data-testid="composer-as-file">
+            <button type="button" className="card-btn" onClick={asFile} disabled={sending} data-testid="composer-as-file">
               {t("cmp.asFile")}
             </button>
           )}

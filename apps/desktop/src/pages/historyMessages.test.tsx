@@ -34,6 +34,29 @@ describe("a chat found by a message in it", () => {
     expect(found[0].line).toBe("Refunds go back to the card.");
   });
 
+  it("finds a job through a message in its thread, in the one row the job already has", async () => {
+    const store = await storeWithChats();
+    const index = new MessageIndex();
+    index.set("buddy:c1", "s", [{ id: "m1", text: "Item ZX-42 is out of stock." }]);
+    const hits = index.search("zx-42", ["buddy:c1", "buddy:c2"]);
+    const job = { id: "c1", title: "Inventory", bot: "buddy", stage: "sent" as const, at: Date.now() / 1000 };
+    const found = rows(historyDays(store.getSnapshot(), "zx-42", Date.now(), [job], "all", {}, [], undefined, hits)).filter((r) => r.bot === "buddy");
+    expect(found.map((r) => [r.key, r.title])).toEqual([["job:c1", "Inventory"]]);
+    expect(found[0].line).toBe("Item ZX-42 is out of stock.");
+  });
+
+  it("finds a job run by another member through the message in its thread, which Buddy lists", async () => {
+    const store = await storeWithChats();
+    const index = new MessageIndex();
+    index.set("buddy:c1", "s", [{ id: "m1", text: "Item ZX-42 is out of stock." }]);
+    const hits = index.search("zx-42", ["buddy:c1", "buddy:c2"]);
+    // the job's own bot is the member that ran it, while its backing thread stays under Buddy
+    const job = { id: "c1", title: "Inventory", bot: "kit", stage: "sent" as const, at: Date.now() / 1000 };
+    const found = rows(historyDays(store.getSnapshot(), "zx-42", Date.now(), [job], "all", {}, [], undefined, hits)).filter((r) => r.key === "job:c1");
+    expect(found.map((r) => r.title)).toEqual(["Inventory"]);
+    expect(found[0].line).toBe("Item ZX-42 is out of stock.");
+  });
+
   it("opens the chat at that message: the thread is shown and its timeline is asked for the message", async () => {
     const store = await storeWithChats();
     const index = new MessageIndex();

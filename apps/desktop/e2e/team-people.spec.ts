@@ -133,6 +133,12 @@ test("Remove asks naming the helper with the focus on Keep, and Keep or Escape l
   await page.keyboard.press("Escape");
   await expect(question).toHaveCount(0);
   await expect(mint(page)).toBeVisible();
+  // the keyboard is back on the button that asked, not on the page (QA of 5 Dec 2026), for Keep as for Escape
+  await expect(mint(page).getByTestId("team-people-remove")).toBeFocused();
+  await mint(page).getByTestId("team-people-remove").click();
+  await page.getByTestId("team-people-remove-keep").click();
+  await expect(question).toHaveCount(0);
+  await expect(mint(page).getByTestId("team-people-remove")).toBeFocused();
   await mint(page).getByTestId("team-people-remove").click();
   await page.getByTestId("team-people-remove-yes").click();
   await expect(mint(page)).toHaveCount(0);
@@ -179,7 +185,7 @@ test("the invite is a dialog: its focus, what makes it ready, the link to send, 
 
   // Mint, Beam and Tum take the shop's three places: the button waits and says why, and cancelling an invite frees one
   await expect(open).toHaveAttribute("aria-disabled", "true");
-  await expect(open).toHaveAccessibleDescription("This shop has its 3 helpers. Remove a helper or cancel an invite to invite someone else.");
+  await expect(open).toHaveAccessibleDescription("This workspace has its 3 helpers. Remove a helper or cancel an invite to invite someone else.");
   await page.getByRole("button", { name: "Cancel invite: Beam" }).click();
   await expect(page.locator('[data-testid="team-people-invite"]')).toHaveCount(1);
   await expect(open).not.toHaveAttribute("aria-disabled", "true");

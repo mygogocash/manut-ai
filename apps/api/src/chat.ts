@@ -7,7 +7,11 @@
 ///   route would let anyone holding the operator key spend from outside. This route keeps what that rule protected: only the
 ///   shop's owner, from their own session, spends, only on their own shop, inside its own cap, and the operator key, a helper,
 ///   a link and an outpost are each refused before the gateway is asked. Its own switch (`buddyChat`) is off by default.
-/// - The thread reads and the three removal routes stay open with the switch off. Removal opens an exact command
+/// - `thread: "companion"` sends to the shop's lifelong conversation with Manut, kept as segments that roll over past a
+///   thread's cap (item 342a; chat-store.ts, "The companion"), and `GET /v1/chat/companion` reads its segments.
+/// - `POST /v1/chat/threads/pin` with `{ id, pinned }` sets or clears a task thread's pin (item 343), and each owner's message
+///   kept since then carries `seenAt`, when the model was given it.
+/// - The thread reads, the pin and the three removal routes stay open with the switch off. Removal opens an exact command
 ///   approval, settles the owner's answer through approval-core and consumes a matching yes transactionally with deletion.
 ///
 /// Buddy's messages only talk. They start no task or dispatch and decide nothing; a message saying "Approve the reply"
@@ -49,6 +53,7 @@ import {
   MESSAGE_ID,
   PAGE_MAX,
   THREAD_ID,
+  COMPANION,
   type KeptFile,
   type MessageView,
   type ThreadView,
@@ -71,9 +76,11 @@ const CHAT_MAX_OUTPUT_TOKENS = 1_024;
 
 const CHAT_MESSAGES_PATH = "/v1/chat/messages";
 const CHAT_THREADS_PATH = "/v1/chat/threads";
+const CHAT_COMPANION_PATH = "/v1/chat/companion";
 const CHAT_REMOVE_PATH = "/v1/chat/threads/remove";
 const CHAT_REMOVAL_PATH = "/v1/chat/threads/removal";
 const CHAT_REMOVAL_DECISION_PATH = `${CHAT_REMOVAL_PATH}/decision`;
+const CHAT_PIN_PATH = "/v1/chat/threads/pin";
 const THREAD_PATH = /^\/v1\/chat\/threads\/([^/]+)$/;
 /// The removal steps' bodies are a few short fields: this is the limit they have always had.
 const MAX_BODY_BYTES = 64 * 1024;
@@ -164,7 +171,7 @@ function chatWrite(env: Pick<ChatEnv, "TENANT">, tenant: string, path: string, b
 /// Whether the shop has the owner's consent to cloud work: the record job-flow.ts's `consented` reads, read here so the
 /// chat's imports name nothing of the job flow. What goes to the model holds the shop's facts and a customer's words, so it
 /// needs the consent the team's work needs.
-async function shopConsented(env: Pick<ChatEnv, "TENANT">, tenant: string): Promise<boolean | null> {
+export async function shopConsented(env: Pick<ChatEnv, "TENANT">, tenant: string): Promise<boolean | null> {
   const response = await tenantCall(env, tenant, `/consent?tenant=${encodeURIComponent(tenant)}`).catch(() => null);
   if (!response?.ok) {
     await response?.body?.cancel();
@@ -189,16 +196,20 @@ export async function chatRoute(request: Request, url: URL, env: ChatEnv, flags:
   Promise<Response | null> {
   if (!isChatPath(url.pathname)) return null;
   const removing = [CHAT_REMOVE_PATH, CHAT_REMOVAL_PATH, CHAT_REMOVAL_DECISION_PATH].includes(url.pathname);
-  const threadMatch = removing ? null : THREAD_PATH.exec(url.pathname);
-  if (url.pathname !== CHAT_MESSAGES_PATH && url.pathname !== CHAT_THREADS_PATH && !removing && !threadMatch) {
+  const pinning = url.pathname === CHAT_PIN_PATH;
+  // `/threads/pin` is a static path, so it is never read as a thread named "pin".
+  const threadMatch = removing || pinning ? null : THREAD_PATH.exec(url.pathname);
+  const reading = url.pathname === CHAT_THREADS_PATH || url.pathname === CHAT_COMPANION_PATH;
+  if (url.pathname !== CHAT_MESSAGES_PATH && !reading && !removing && !pinning && !threadMatch) {
     return json({ error: "not_found" }, 404);
   }
   const caller = await callerOf(request, env);
   if (caller instanceof Response) return caller;
   if (caller.role !== "owner") return json({ error: "owner_only" }, 403);
   if (url.pathname === CHAT_MESSAGES_PATH) return sendMessage(request, url, env, flags, caller, options);
-  if (url.pathname === CHAT_THREADS_PATH) return listThreads(request, url, env, caller.shop);
+  if (reading) return listThreads(request, url, env, caller.shop, url.pathname === CHAT_COMPANION_PATH ? "companion" : "threads");
   if (removing) return removeThread(request, url, env, caller);
+  if (pinning) return pinThread(request, url, env, caller);
   return readThread(request, url, env, caller.shop, threadMatch![1]!);
 }
 
@@ -231,7 +242,10 @@ async function sendMessage(request: Request, url: URL, env: ChatEnv, flags: Chat
     return json({ error: "invalid_request" }, 400);
   }
   const thread = body.thread === undefined || body.thread === null ? null : body.thread;
-  if (thread !== null && (typeof thread !== "string" || !THREAD_ID.test(thread))) return json({ error: "invalid_request" }, 400);
+  // `"companion"` sends to the shop's lifelong conversation with Manut (item 342a); chat-store.ts finds its live segment.
+  if (thread !== null && (typeof thread !== "string" || !(THREAD_ID.test(thread) || thread === COMPANION))) {
+    return json({ error: "invalid_request" }, 400);
+  }
   // `note` and `sentOnFrom` are left out when there is none, never null: a field that is there must be a whole note, or a title.
   if (body.note !== undefined && !isWholeNote(body.note)) return json({ error: "invalid_request" }, 400);
   const sentOnFrom = body.sentOnFrom === undefined ? undefined : sentOnFromOf(body.sentOnFrom);
@@ -265,6 +279,9 @@ async function sendMessage(request: Request, url: URL, env: ChatEnv, flags: Chat
     const retryAfter = admitted.headers.get("retry-after");
     return json(await admitted.json(), admitted.status, retryAfter ? { "retry-after": retryAfter } : {});
   }
+  // The moment the shop's object let the message through to the model (item 343): what the person's "Seen" says, and only
+  // ever said of a message the model was then given. A refusal above, or a failed call below, keeps nothing, so no Seen.
+  const seenAtMs = Math.max(now(), sentAtMs);
   const { history } = (await admitted.json()) as
     { history: { from: "owner" | "buddy"; text: string; sentOnFrom?: string; file?: KeptFile }[] };
   const built = buildBuddyChat({
@@ -294,9 +311,10 @@ async function sendMessage(request: Request, url: URL, env: ChatEnv, flags: Chat
     ...(body.note !== undefined ? { noted: true } : {}),
     ...(file !== undefined ? { file } : {}),
     sentAtMs,
+    seenAtMs,
     answer: [...maskSecrets(answered.text)].slice(0, MAX_ANSWER_CHARS).join(""),
     stopReason: answered.stopReason,
-    nowMs: Math.max(now(), sentAtMs),
+    nowMs: Math.max(now(), seenAtMs),
     actor: ownerActor(caller),
   }).catch(() => null);
   if (!kept || !ANSWERED.has(kept.status)) {
@@ -319,14 +337,17 @@ function gatewayRefusal(result: Exclude<ModelCallResult, { ok: true }>): Respons
   return json(answer, status);
 }
 
-/// `GET /v1/chat/threads`: the shop's threads, newest first. There are at most 50, so there is no page.
-async function listThreads(request: Request, url: URL, env: ChatEnv, tenant: string): Promise<Response> {
+/// `GET /v1/chat/threads`: the shop's threads, newest first, each companion segment marked `companion: true`. There are at
+/// most 50 task threads and 10 segments, so there is no page. `GET /v1/chat/companion` (item 342a): the companion's live
+/// segment (`current`, null before the first message) and its earlier ones (`earlier`, newest first); it makes nothing.
+async function listThreads(request: Request, url: URL, env: ChatEnv, tenant: string, which: "threads" | "companion"):
+  Promise<Response> {
   if (request.method !== "GET") return json({ error: "method_not_allowed" }, 405);
   if (url.search !== "") return json({ error: "invalid_request" }, 400);
   const shop = await shopOf(env, tenant);
   if (shop instanceof Response) return shop;
   if (!shop) return json({ error: "not_found" }, 404);
-  const response = await tenantCall(env, tenant, `/chat/threads?tenant=${encodeURIComponent(tenant)}`).catch(() => null);
+  const response = await tenantCall(env, tenant, `/chat/${which}?tenant=${encodeURIComponent(tenant)}`).catch(() => null);
   if (!response?.ok) {
     await response?.body?.cancel();
     return json({ error: "chat_unavailable" }, 503);
@@ -384,6 +405,33 @@ async function removeThread(request: Request, url: URL, env: ChatEnv, caller: Ow
       ...(caller.accountId ? { ownerSessionHash: await sha256Hex(bearer(request)) } : {}),
       ...(opening ? { title: maskSecrets(body.title as string), shopName: maskSecrets(shop.name) } : {}), actor: ownerActor(caller) })
     .catch(() => null));
+}
+
+/// `POST /v1/chat/threads/pin` with exactly `{ id, pinned }` (item 343): the owner pins a task thread, or unpins it, so the
+/// pin follows them to every device they sign in on. Owner only (the role was checked in `chatRoute`), open with the switch
+/// off as the other thread routes are, and audited by the thread's id alone. A pin sends, posts, pays and deletes nothing,
+/// so it asks nothing: it is the owner arranging their own list. Answers the thread as it is now, or 404 `thread_not_found`,
+/// or 409 `not_pinnable` for a companion segment.
+async function pinThread(request: Request, url: URL, env: ChatEnv, caller: Owner): Promise<Response> {
+  if (request.method !== "POST") return json({ error: "method_not_allowed" }, 405);
+  if (url.search !== "") return json({ error: "invalid_request" }, 400);
+  const parsed = await readJsonBody<unknown>(request, MAX_BODY_BYTES);
+  if (!parsed.ok) return json({ error: parsed.error }, parsed.status);
+  const body = parsed.value;
+  if (!isRecord(body) || !hasExactly(body, ["id", "pinned"]) || typeof body.id !== "string" || typeof body.pinned !== "boolean") {
+    return json({ error: "invalid_request" }, 400);
+  }
+  const shop = await shopOf(env, caller.shop);
+  if (shop instanceof Response) return shop;
+  if (!shop) return json({ error: "not_found" }, 404);
+  if (!THREAD_ID.test(body.id)) return json({ error: "thread_not_found" }, 404);
+  const response = await chatWrite(env, caller.shop, "/chat/pin", { thread: body.id, pinned: body.pinned, actor: ownerActor(caller) })
+    .catch(() => null);
+  if (!response || ![200, 404, 409].includes(response.status)) {
+    await response?.body?.cancel();
+    return json({ error: "chat_unavailable" }, 503);
+  }
+  return json(await response.json(), response.status);
 }
 
 /// What the shop's object answered to a read or a removal of one thread: the thread, or 404 `thread_not_found`. Anything

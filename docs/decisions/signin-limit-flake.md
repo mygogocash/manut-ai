@@ -1,0 +1,6 @@
+# Fix: the sign-in limit test no longer flakes
+
+| Date | Decision | Why | By | Undo by |
+| --- | --- | --- | --- | --- |
+| 5 Dec 2026 | The `agent_signin` tests that run a script they just wrote go through a `run_script` helper that retries only when the exec fails with "Text file busy". The retry is in the tests, not in `run_quiet`. | On Linux a thread of another test that forks while this test still holds its fake CLI open for writing makes the exec fail with ETXTBSY, so `unwrap()` panicked on CI run 47515214165 and not on the rerun. I could not reproduce it on macOS (400 runs, none failed), so this is the cause that fits the code and the pass-on-rerun, not one I watched fail. The retry waits on the kernel's own error, never a guessed sleep. Production code keeps its single honest error. | Claude | `agent_signin.rs`, the tests module |
+| 5 Dec 2026 | `a_sign_in_left_open_is_stopped_at_the_limit` runs `exec sleep 60` and asserts it returned in under 30 seconds. | `exec` makes the sleeper the child, so without the stop `run_quiet`'s final wait blocks the full minute and the test fails (shown once by removing `child.kill()`: failed after 60 s). The bound sits between the 300 ms limit and the 60 s sleep, so load cannot push a passing run to either. Replaces the old 30 s sleep against a 10 s bound, which a loaded runner could crowd. | Claude | same |

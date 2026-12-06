@@ -53,8 +53,9 @@ export const wf = {
   "wf.why.off": "Workflows was turned off.",
   "wf.why.closed_lane": "Its lane was closed.",
   "wf.why.app_closed": "The app closed while it ran.",
-  "wf.why.resume_asked": "The app closed during a step that had asked before doing something, so that step was not sent again. Look at its lane, then run the workflow again if you want it.",
+  "wf.why.resume_asked": "The app closed during a step that had asked before doing something, so that step was not sent again. Look at its lane, then press \"Go on from the next step\" under this run if you want it to carry on.",
   "wf.why.resume_unsure": "The app closed during a step, and whether it finished is not known, so it was not sent again. Look at its lane.",
+  "wf.goOn": "Go on from the next step",
   "wf.resumed": "went on after the app opened again",
   "wf.why.closed": "The app was not open.",
   "wf.why.asleep": "The Mac was asleep, or the app could not check the clock.",
@@ -70,7 +71,7 @@ export const wf = {
   "wf.file.version": "Its version is not one this app reads.",
   "wf.file.field": "It has a field this app does not know: {detail}.",
   "wf.file.name": "Its name: 1 to 80 characters.",
-  "wf.file.project": "Its project: a full folder path, such as /Users/you/code/shop.",
+  "wf.file.project": "Its project: a full folder path, such as /Users/you/code/my-app.",
   "wf.file.agent": "Its agent: an agent's id, such as claude or codex.",
   "wf.file.steps": "Its steps: a list of 1 to 20 messages.",
   "wf.file.step": "Step {detail} is empty or longer than 4,000 characters.",
@@ -147,6 +148,12 @@ export const wf = {
   // item 109b: an address whose secret the server can no longer open
   "wf.hook.unreadable.github": "The server can no longer read this address's secret, so it turns every delivery away. Press New secret and paste the new one into the webhook on GitHub.",
   "wf.hook.unreadable.stripe": "The server can no longer read this address's secret, so it turns every delivery away. Paste the signing secret Stripe shows for this endpoint again.",
+  // item 273: steps that ask, wait or choose, and a workflow's own level
+  "wf.why.asked": "You ended it at one of its questions.",
+  "wf.file.stepform": "Step {detail} is not a message, an ask, a wait of 1 to 1,440 minutes, or an if with yes and no.",
+  "wf.file.first": "Step 1 must be a message to the agent.",
+  "wf.file.jump": "Step {detail} goes to a step that is not after it. Use a later step's number, or \"end\".",
+  "wf.file.level": "Its level: asks_every_time, edits_alone or edits_and_safe_commands.",
   // item 274: the webhook-only link
   "wf.hook.only.ask": "Webhooks only",
   "wf.hook.only.consent": "This Mac keeps a link open to this app's server, and webhook deliveries come to it that way. No phone can reach this Mac over it: none is let in, paired or told anything. It stays on when the app starts again, until you turn it off here.",

@@ -6,9 +6,9 @@ import { t } from "../i18n";
 import type { MenuPage } from "../state/store";
 import "./menuPages.css";
 
-/** The pages that use the frame: the menu's own, and the two places opened from them (a job's page and the activity log,
- *  which return to where they were opened from and so carry a back arrow in `lead`). */
-export type FramePage = MenuPage | "job" | "activity";
+/** The pages that use the frame: the menu's own, and the activity log opened from them (a job opens beside them as the canvas,
+ *  item 325), which returns to where it was opened from and so carries a back arrow in `lead`. */
+export type FramePage = MenuPage | "activity" | "updates";
 
 export function MenuPageFrame({
   page,

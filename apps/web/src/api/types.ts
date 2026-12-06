@@ -536,6 +536,13 @@ export type WebApprovalsState = "open" | "recent";
 /// A decision on one of a shop's requests: the request, and the option and revision the person saw.
 export type WebDecision = { shop: string; requestId: string; optionId: string; seenRevision: number };
 
+/// A helper handing the owner a request they may not decide, with a note of 1 to 500 characters. It decides nothing.
+export type WebPassOn = { shop: string; requestId: string; note: string };
+
+/// A message to the shop's lifelong conversation with Manut (item 342): the owner's words alone.
+/// A text file may go with it (item 343): exactly `{ name, text }`, which the API masks and limits (docs/pilot-api.md, "Chat").
+export type WebCompanionSend = { shop: string; text: string; file?: { name: string; text: string } };
+
 /// A shop route's answer as the web routes pass it on: its status and its JSON body, which the app reads field by field
 /// (src/app/asks.ts), since every answer of the decision route's table is one to show.
 export type WebAnswer = { status: number; body: unknown };
@@ -737,7 +744,7 @@ export type RoutineTrigger =
 export type RoutineAction = "brief" | "draft" | "reply" | "send" | "pay" | "delete";
 
 /// How one run of a routine stands. `running` is a run that started and whose end was not written down. `reason` is a code
-/// (`routine_paused`, `team_paused`, `member_off`, `not_counted_in`, `routines_off`, `cloud_off`, `consent_required`,
+/// (`routine_paused`, `team_paused`, `member_off`, `member_paused`, `not_counted_in`, `routines_off`, `cloud_off`, `consent_required`,
 /// `nothing_to_answer`, or the job's own reason for failing), which this console puts in words and shows as it is when it does
 /// not know the code yet, so it is kept a string.
 export type RoutineRun = {
@@ -1109,6 +1116,22 @@ export interface PilotApi {
   /// `POST /v1/web/approvals/{requestId}/decision` with exactly `{ shop, optionId, seenRevision }`: resolves as
   /// `webApprovals` does, since a refusal (already decided, expired, not permitted) is an answer to show.
   webDecide(input: WebDecision): Promise<WebAnswer>;
+  /// `POST /v1/web/approvals/{requestId}/pass-on` with exactly `{ shop, note }`: resolves as `webApprovals` does, since a
+  /// refusal (`decide_yourself`, `not_a_helper`, `bad_note`) is an answer to show.
+  webPassOn(input: WebPassOn): Promise<WebAnswer>;
+  /// `GET /v1/web/chat/companion?shop=`: the shop's lifelong conversation with Manut, `{ current, earlier }` (item 342a).
+  /// Resolves as `webApprovals` does.
+  webCompanion(shop: string): Promise<WebAnswer>;
+  /// `GET /v1/web/chat/threads/{id}?shop=[&before=][&limit=]`: a page of one thread (a companion segment here), oldest first,
+  /// with `next` for the page before. Resolves as `webApprovals` does.
+  webChatThread(shop: string, id: string, page?: { before?: string; limit?: number }): Promise<WebAnswer>;
+  /// `POST /v1/web/chat/messages` with exactly `{ shop, text, thread: "companion" }`, and `file` when one is attached (item 343).
+  /// Resolves as `webApprovals` does,
+  /// since every refusal of the chat's table is an answer to show.
+  webCompanionSend(input: WebCompanionSend): Promise<WebAnswer>;
+  /// `POST /v1/web/chat/threads/pin` with exactly `{ shop, id, pinned }` (item 343): the owner pins a task thread, or unpins
+  /// it, on the server, so the pin follows them. Resolves as `webApprovals` does.
+  webChatPin(input: { shop: string; id: string; pinned: boolean }): Promise<WebAnswer>;
   /// `POST /v1/web/sign-out` with `{}`: ends every session the browser holds and clears its cookies.
   webSignOut(): Promise<void>;
   /// One of `WebShopRoute` for one shop (item 344a): a read as `GET ...?shop=`, a change as a `POST` of `{ shop, ...fields }`. As

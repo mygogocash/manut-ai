@@ -32,6 +32,8 @@ export type EndWhy =
   | "off"
   /** the lane was closed */
   | "closed_lane"
+  /** item 273: the person pressed End the run at one of its ask steps */
+  | "asked"
   /** the app closed while it ran, and the run could not go on after it opened again (item 272: Workflows off, an old record, or
    *  its lane did not come back running) */
   | "app_closed"
@@ -102,13 +104,13 @@ export interface RunRec {
   asked?: number;
   /** item 272: the person pressed Stop after this step while the run went. Kept with the run, so a restart in the middle of that
    *  step ends the run when it ends, as the person asked, and does not send the next. */
-  stop?: "person";
+  stop?: "person" | "off";
   /** item 272: how many times the run went on after the app opened again */
   resumed?: number;
 }
 
 const STATES: readonly RunState[] = ["running", "done", "failed", "stopped", "skipped"];
-const WHYS: readonly string[] = ["agent", "start", "send", "turn", "ended", "interrupted", "person", "off", "closed_lane", "app_closed", "resume_asked", "resume_unsure", "closed", "asleep", "busy", "not_allowed", "changed", "missing", "link", "too_broad", "app_folder", "not_repo", "no_git", "unchecked", "moved", "no_lane", "config", "event", "unreadable", "withdrawn", "swapped"];
+const WHYS: readonly string[] = ["agent", "start", "send", "turn", "ended", "interrupted", "person", "off", "closed_lane", "app_closed", "resume_asked", "resume_unsure", "closed", "asleep", "busy", "not_allowed", "changed", "missing", "link", "too_broad", "app_folder", "not_repo", "no_git", "unchecked", "moved", "no_lane", "config", "event", "unreadable", "withdrawn", "swapped", "asked"];
 const BY: readonly string[] = ["person", "schedule", "webhook"];
 const num = (v: unknown): v is number => typeof v === "number" && Number.isFinite(v);
 const short = (v: unknown, max: number): string | undefined => (typeof v === "string" && v && v.length <= max ? v : undefined);
@@ -141,7 +143,7 @@ function parseRun(v: unknown): RunRec | null {
   const count = (v: unknown): v is number => num(v) && Number.isInteger(v) && v >= 0 && v <= r.steps;
   if (count(o.done)) r.done = o.done;
   if (count(o.asked) && (o.asked as number) > 0) r.asked = o.asked as number;
-  if (o.stop === "person") r.stop = "person";
+  if (o.stop === "person" || o.stop === "off") r.stop = o.stop;
   if (num(o.resumed) && Number.isInteger(o.resumed) && o.resumed > 0) r.resumed = o.resumed;
   return r;
 }
@@ -174,7 +176,7 @@ export function keepRuns(list: readonly RunRec[], skippedKept: number): RunRec[]
 /** Item 272: whether a run an earlier run of the app left going could go on now. It needs its lane's session, the digest of the
  *  file it started from and its count of finished steps; a record from before item 272 has no count, so where it stood is not
  *  known and it is settled as before. */
-export const resumable = (r: RunRec): boolean => r.state === "running" && !!r.session && !!r.digest && r.done !== undefined && r.reached > 0;
+export const resumable = (r: RunRec): boolean => r.state === "running" && !!r.session && !!r.digest && r.done !== undefined && r.reached > 0 && r.reached <= r.steps;
 
 /** Runs saved as still going by an earlier run of the app that cannot go on (`resumable`): it closed while they ran, so they
  *  ended then. `all`: every run still going, as when Workflows is off. `barred`: ids of runs whose step asked but whose `asked`
@@ -214,3 +216,9 @@ export function resumePlan(r: RunRec, lane: { turn: boolean; kept: boolean }): R
   if (lane.kept) return { go: "end", why: "resume_unsure" };
   return { go: "send", step: r.reached - 1 };
 }
+
+/** Item 272b: whether the person may choose to go on from the step after one the run did not send again. The run ended
+ *  `resume_asked` or `resume_unsure`, so a step was left unsent on purpose; it is never sent again, and the run goes on from the
+ *  step after it. Needs its lane's session and the digest, as `resumable` does, and a step after the one left. */
+export const canGoOn = (r: RunRec): boolean =>
+  r.state === "stopped" && (r.why === "resume_asked" || r.why === "resume_unsure") && !!r.session && !!r.digest && r.reached > 0 && r.reached < r.steps;

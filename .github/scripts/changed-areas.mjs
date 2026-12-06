@@ -122,10 +122,12 @@ function areasOfPath(path) {
   if (path.startsWith("packages/mask-secrets/") || path === "packages/approval-core/test/cases.json") {
     return only("typecheck", "packages", "api", "web", "phones", "desktop", "e2e", "rust");
   }
-  // The shared mobile views (item 335b) reach only the iPhone app and the web's `/app/`: the desktop and the API never import
-  // them (packages/mobile-ui/test/boundaries.test.ts holds the desktop to that), so a change there runs its own tests, the
-  // web job (which runs the phone's tests too) and Web on phones, and not the desktop's jobs, its shards or Rust.
-  if (path.startsWith("packages/mobile-ui/")) return only("typecheck", "packages", "web", "phones");
+  // The shared mobile views (item 335b) reach only the iPhone app and the web's `/app/`: the desktop never imports them
+  // (packages/mobile-ui/test/boundaries.test.ts holds it to that), so a change there runs its own tests, the web job (which
+  // runs the phone's tests too) and Web on phones, and not the desktop's jobs, its shards or Rust. The API's job runs too:
+  // it starts the pages Worker on the web app's production build (its one-origin contract), and that build bundles MacTab,
+  // which imports this package (item 335d, answering a review on #501).
+  if (path.startsWith("packages/mobile-ui/")) return only("typecheck", "packages", "api", "web", "phones");
   // A shared package reaches every app that imports it.
   if (path.startsWith("packages/")) return only("typecheck", "packages", "api", "web", "phones", "desktop", "e2e");
   if (path.startsWith("apps/api/")) return only("typecheck", "api");

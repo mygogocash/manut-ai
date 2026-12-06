@@ -121,6 +121,7 @@ it("takes exactly one of a port and a simulator for a view", async () => {
 function shellStandIn(overrides: Partial<SimulatorShell> = {}): SimulatorShell {
   return {
     found: async () => ({ ios: true, android: true }),
+    versions: async () => undefined,
     list: async () => LISTING,
     start: vi.fn(async () => {}),
     stop: vi.fn(async () => {}),

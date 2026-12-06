@@ -55,8 +55,9 @@ import { bangkokDay } from "./pilot-gate";
 import type { InboundMessage, PilotShopRecord } from "./pilot-store";
 import type { AttemptJSON, DraftJSON, TaskDocJSON, TaskEventJSON } from "./task-object";
 import { readRoutines } from "./routine-setup";
-import { memberOn } from "./routine-store";
+import { heldFor } from "./routine-store";
 import { credStub, tenantCall, type TenantDataEnv } from "./tenant-data";
+import { postUpdate } from "./update-store";
 
 const WORKER_MEMBERS = ["nam", "pim", "ton"] as const;
 export type WorkerMember = (typeof WORKER_MEMBERS)[number];
@@ -143,6 +144,9 @@ export type WorkerRunInput = {
   /// the day it first ran for, not of yesterday again), and the owner's note, which the model reads as the owner's words.
   /// No new task is made: the run is a new attempt on this one.
   again?: { taskId: string; day: string; note: string };
+  /// The routine runner's own job: its routine's run posts how it ended to Manut's feed (routine-store.ts), so the job does
+  /// not post a second line about the same work.
+  quiet?: true;
 };
 
 /// How a job went. `member` is who did it: the member asked, or the one it was passed to, with `passedFrom` naming
@@ -150,6 +154,10 @@ export type WorkerRunInput = {
 export type WorkerRun =
   | { ok: true; taskId: string; member: WorkerMember; passedFrom?: WorkerMember; outcome: "done"; draft: DraftJSON }
   | { ok: true; taskId: string; member: WorkerMember; passedFrom?: WorkerMember; outcome: "failed"; reason: string }
+  /// Pause everyone stopped the job once it had started (item 239): at a step of its attempt, or at the pass-on to the
+  /// next member, which starts nothing while paused. Nothing went wrong, so it is not a failure.
+  | { ok: true; taskId: string; member: WorkerMember; passedFrom?: WorkerMember; outcome: "cancelled";
+    reason: "team_paused" | "member_paused" }
   /// The member asked the owner for an approval and stopped: the request's id and kind. Approving it sends the write.
   | { ok: true; taskId: string; member: WorkerMember; passedFrom?: WorkerMember; outcome: "asked"; requestId: string;
     kind: string }
@@ -160,6 +168,19 @@ type Inputs = { shop: PilotShopRecord; message: InboundMessage | null; day: stri
 
 /// Runs one job for a shop. See the module note for the order of things.
 export async function runWorker(env: JobFlowEnv, input: WorkerRunInput, options: JobOptions): Promise<WorkerRun> {
+  const run = await runJob(env, input, options);
+  // Manut's feed says how a job that started ended, from the member who did it (update-store.ts): its task's id, and a
+  // failure's code, never the draft. A refusal started nothing and says nothing there, and an ask is in Needs you already.
+  // The post waits for its answer only so a test can read it at once; it never throws and never changes the job's answer.
+  if (!input.quiet && run.ok && (run.outcome === "done" || run.outcome === "failed")) {
+    await postUpdate(env, input.tenant, { kind: run.outcome === "done" ? "job.done" : "job.failed", member: run.member,
+      at: Date.now(), opens: { task: run.taskId }, params: { taskId: run.taskId,
+        ...(run.outcome === "failed" && /^[a-z][a-z0-9_]{0,63}$/.test(run.reason) ? { reason: run.reason } : {}) } });
+  }
+  return run;
+}
+
+async function runJob(env: JobFlowEnv, input: WorkerRunInput, options: JobOptions): Promise<WorkerRun> {
   const { tenant, job } = input;
   const refused = await workGate(env, tenant, options.flags, false);
   if (refused) return refused;
@@ -189,12 +210,18 @@ export async function runWorker(env: JobFlowEnv, input: WorkerRunInput, options:
     const by = passedFrom !== undefined ? { passedFrom } : {};
     if (!started.ok) {
       // The job's first attempt is refused as the run is. Once one member has passed the job on, the run did start,
-      // so the refusal is how it ended.
+      // so the refusal is how it ended: a pause cancelled it, anything else failed it.
       if (passedFrom === undefined) return started;
+      if (started.error === "team_paused" || started.error === "member_paused") {
+        return { ok: true, taskId, member, ...by, outcome: "cancelled", reason: started.error };
+      }
       return { ok: true, taskId, member, ...by, outcome: "failed", reason: started.error };
     }
     const worked = await work(env, workerPort(env, started.job, options), member, job, inputs, passedFrom !== undefined);
     if (worked.outcome === "done") return { ok: true, taskId, member, ...by, outcome: "done", draft: worked.draft };
+    if (worked.outcome === "failed" && (worked.reason === "team_paused" || worked.reason === "member_paused")) {
+      return { ok: true, taskId, member, ...by, outcome: "cancelled", reason: worked.reason };
+    }
     if (worked.outcome === "failed") return { ok: true, taskId, member, ...by, outcome: "failed", reason: worked.reason };
     if (worked.outcome === "asked") {
       return { ok: true, taskId, member, ...by, outcome: "asked", requestId: worked.requestId, kind: worked.kind };
@@ -366,7 +393,13 @@ async function appendBooks(port: WorkerPort, month: string, steps: Steps): Promi
     return steps.fail(asked.error, asked);
   }
   const closed = await port.report([{ type: "turnCompleted", status: "completed" }]);
-  if (!closed.ok) return steps.fail(closed.error, closed);
+  // A pause that lands after the request was stored refuses this report, but the request is the owner's to decide: the
+  // ordinary failure cleanup would end the attempt and supersede it, so the attempt goes on to wait for the owner.
+  // A refusal that already ended the attempt (the pause cancelled it because the owner had declined the request first)
+  // has nothing left to wait on, and is reported as the cancellation it was.
+  const pausedWithRequest = !closed.ok && !closed.ended && asked.value.outcome !== "draft_only" &&
+    (closed.error === "team_paused" || closed.error === "member_paused");
+  if (!closed.ok && !pausedWithRequest) return steps.fail(closed.error, closed);
   if (asked.value.outcome === "draft_only") {
     const finished = await port.finish("done");
     if (!finished.ok) return { outcome: "failed", reason: finished.error };
@@ -835,13 +868,13 @@ export async function workersAdminRoute(
   if (!isWorkerMember(body.member)) return json({ error: "unknown_member" }, 400);
   const job = parseJob(body.job);
   if (!job) return json({ error: "invalid_job" }, 400);
-  // Pause everyone, and a member the shop's template left off, start nothing new. The team's routines already skip a run
-  // then (routine-store.ts), and the operator's own start keeps the same rule, with the same reasons, so the Team page's
-  // "Starts nothing new" holds whoever starts the job. A team that cannot be read starts nothing either.
+  // Pause everyone, a member the shop's template left off, and a member the owner paused alone start nothing new. The
+  // team's routines already skip a run then (routine-store.ts, `heldFor`), and the operator's own start keeps the same
+  // rule, with the same reasons, so the Team page's "Starts nothing new" holds whoever starts the job. A team that cannot be read starts nothing either.
   const routines = await readRoutines(env, body.tenant);
   if (!routines) return json({ error: "unavailable" }, 503);
-  if (routines.team.paused) return json({ error: "team_paused" }, 409);
-  if (!memberOn(routines.team, body.member)) return json({ error: "member_off" }, 409);
+  const held = heldFor(routines.team, body.member);
+  if (held) return json({ error: held }, 409);
   const run = await runWorker(env, { tenant: body.tenant, member: body.member, job,
     startedBy: { kind: "operator", email: await operatorIdentity(ctx) } }, { flags });
   if (!run.ok) return json({ error: run.error, ...(run.feature ? { feature: run.feature } : {}) }, run.status);

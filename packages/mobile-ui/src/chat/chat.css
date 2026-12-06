@@ -1,0 +1,288 @@
+/* The mobile chat screen (item 338, Gate G7; ChatPage.tsx, ChatTitle.tsx, Composer.tsx): the floating title, answers in
+   bubbles in the companion and full width in a task or code chat, the receipt under a message the person sent, and the
+   composer's pill. It sits on frame.css (`.pf-thread`, `.pf-you`, `.pf-foot`) and shell.css (`.ps-blur`, the one blur the
+   page scrolls under, and `--ps-top-h`, the floating top's height), and draws only with the kit's variables and moves.
+
+   Nothing here blurs: the chat scrolls under the shell's one blurred layer, never under a blur per message. Every control is
+   at least 44 points, the composer's 48. Text is on the shared --fs-* scale with a line height of at least 1.45, for Thai. */
+
+/* ---- the floating title ------------------------------------------------------------------------------------------- */
+.pc-head {
+  display: inline-flex;
+  flex-direction: column;
+  align-items: center;
+  max-width: 100%;
+  min-width: 0;
+  vertical-align: middle;
+}
+/* An AI member's face is a rounded square (people are circles). */
+.pc-head-face {
+  display: inline-flex;
+  overflow: hidden;
+  border-radius: 10px;
+  box-shadow: var(--sh);
+}
+/* A long title, or a larger text size, wraps onto another line rather than being cut: the top's height is measured, so the
+   thread still starts below it (shell.css `--ps-top-h`). */
+.pc-head-pill {
+  max-width: 100%;
+  min-width: 0;
+  padding: 2px 12px;
+  border: 1px solid var(--glass-border);
+  border-radius: 14px;
+  background: var(--glass-bg);
+  color: var(--ink);
+  font-size: var(--fs-13);
+  font-weight: 600;
+  line-height: 1.45;
+  text-align: center;
+  white-space: normal;
+  overflow-wrap: anywhere;
+}
+/* The companion's pill sits on the foot of Manut's face, as a name tag. */
+.pc-head[data-companion] .pc-head-pill {
+  position: relative;
+  margin-top: -8px;
+}
+
+/* ---- the thread ----------------------------------------------------------------------------------------------------- */
+/* The link's note stays in view just under the floating title while the thread scrolls beneath it. */
+.pc-link {
+  position: sticky;
+  top: 0;
+  z-index: 1;
+}
+.pc-link:empty {
+  display: none;
+}
+.pc-link > .pf-status {
+  padding: 4px 0;
+}
+.pc-link > .pf-banner {
+  padding: 0 0 8px;
+}
+/* A task or code chat's answer: the member's face and name on a line, then the answer the whole width of the thread. */
+.pf-reply.pc-flat {
+  flex-direction: column;
+  align-items: stretch;
+  gap: 4px;
+}
+.pc-who-row {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  min-width: 0;
+}
+.pc-who-row > .pf-who {
+  margin: 0;
+}
+.pc-flat .pf-face-gap {
+  width: 0;
+}
+/* The companion's answer: a bubble on the left, as warm as a message from a friend (Gate G7). */
+.pf-reply.pc-bubbled {
+  display: flex;
+}
+.pc-bubble {
+  max-width: 85%;
+  min-width: 0;
+  padding: 8px 14px;
+  border: 1px solid var(--line);
+  border-radius: var(--rad-xl);
+  background: var(--soft);
+}
+/* A message the person sent from here, with its receipt under it on their own side. */
+.pc-out {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-end;
+  gap: 4px;
+}
+.pc-receipt {
+  margin: 0;
+  color: var(--mut);
+  font-size: var(--fs-12-5);
+  line-height: 1.45;
+  text-align: right;
+  overflow-wrap: anywhere;
+}
+.pc-out[data-receipt="failed"] .pc-receipt {
+  color: var(--aui-danger);
+}
+.pc-out .pc-again {
+  min-height: 44px;
+}
+
+/* ---- the composer: the shell's pill, 48 points, its send button at 48 ------------------------------------------------- */
+.pc-composer {
+  display: flex;
+  align-items: flex-end;
+  gap: 4px;
+  min-height: 48px;
+  padding: 0 0 0 16px;
+  border: 1px solid var(--line);
+  border-radius: 24px;
+  background: var(--soft);
+}
+.pc-composer:focus-within {
+  border-color: var(--aui-focus);
+}
+.pc-input {
+  flex: 1 1 auto;
+  min-width: 0;
+  min-height: 48px;
+  /* About six lines at the default size, in px so the touch-target gate (rule 5) can read that it never caps under 48px. */
+  max-height: 144px;
+  margin: 0;
+  padding: 12px 0;
+  border: 0;
+  background: transparent;
+  color: var(--ink);
+  font: inherit;
+  font-size: var(--fs-15);
+  line-height: 1.45;
+  resize: none;
+  field-sizing: content;
+  outline: none;
+}
+.pc-input::placeholder {
+  color: var(--mut);
+}
+.pc-send {
+  flex: none;
+  display: grid;
+  place-items: center;
+  width: 48px;
+  height: 48px;
+  min-height: 48px;
+  border: 0;
+  border-radius: 50%;
+  background: transparent;
+  color: var(--ink);
+}
+.pc-send:not(:disabled) {
+  background: var(--pri);
+  color: var(--onpri);
+}
+.pc-send:disabled {
+  color: var(--mut);
+}
+.pc-send:focus-visible {
+  outline: 2px solid var(--aui-focus);
+  outline-offset: 2px;
+}
+
+/* ---- the + and the sheet it opens (item 343, Attach.tsx): in the foot, above the box; it never slides or covers the page */
+.pc-composer:has(> .pc-plus) {
+  padding-left: 0;
+}
+.pc-plus {
+  flex: none;
+  display: grid;
+  place-items: center;
+  width: 48px;
+  height: 48px;
+  min-height: 48px;
+  border: 0;
+  border-radius: 50%;
+  background: transparent;
+  color: var(--ink);
+  font: inherit;
+}
+.pc-plus:disabled {
+  color: var(--mut);
+}
+.pc-plus:focus-visible,
+.pc-attach-btn:focus-visible,
+.pc-chip-x:focus-visible {
+  outline: 2px solid var(--aui-focus);
+  outline-offset: 2px;
+}
+.pc-attach {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  padding: 12px;
+  border: 1px solid var(--line);
+  border-radius: 16px;
+  background: var(--soft);
+}
+.pc-attach-title {
+  margin: 0;
+  font-size: var(--fs-15);
+  font-weight: 600;
+}
+.pc-attach-label,
+.pc-attach-note,
+.pc-attach-said {
+  margin: 0;
+  color: var(--mut);
+  font-size: var(--fs-12-5);
+  line-height: 1.45;
+}
+.pc-attach-said {
+  color: var(--aui-danger);
+}
+.pc-field {
+  min-height: 48px;
+  padding: 12px;
+  border: 1px solid var(--line);
+  border-radius: 12px;
+  background: var(--main);
+  color: var(--ink);
+  font: inherit;
+  font-size: var(--fs-15);
+}
+.pc-attach-acts {
+  display: flex;
+  justify-content: flex-end;
+  gap: 8px;
+}
+.pc-attach-btn {
+  min-height: 48px;
+  padding: 0 16px;
+  border: 1px solid var(--line);
+  border-radius: 24px;
+  background: var(--main);
+  color: var(--ink);
+  font: inherit;
+}
+.pc-attach-btn:disabled {
+  color: var(--mut);
+}
+.pc-chip {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 0 0 0 12px;
+  border: 1px solid var(--line);
+  border-radius: 24px;
+  background: var(--soft);
+  font-size: var(--fs-12-5);
+}
+.pc-chip-name {
+  flex: 1 1 auto;
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+.pc-chip-size {
+  color: var(--mut);
+}
+.pc-chip-x {
+  flex: none;
+  width: 44px;
+  height: 44px;
+  min-height: 44px;
+  border: 0;
+  border-radius: 50%;
+  background: transparent;
+  color: var(--ink);
+  font: inherit;
+}
+
+/* ---- what the person asked of their phone -------------------------------------------------------------------------- */
+@media (prefers-reduced-transparency: reduce) {
+  .pc-head-pill {
+    background: var(--aui-overlay);
+  }
+}

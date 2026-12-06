@@ -71,6 +71,14 @@ export const CloseIcon = () => (
   </Icon>
 );
 
+
+// The composer's + (item 343), which opens the sheet that attaches a text file.
+export const PlusIcon = () => (
+  <Icon>
+    <path d="M12 5v14M5 12h14" />
+  </Icon>
+);
+
 /** Your Mac, a tile of More (item 339). */
 export const MacIcon = () => (
   <Icon size={26}>
@@ -148,5 +156,12 @@ export const CustomizeIcon = () => (
     <path d="M5 8h14M5 16h14" />
     <circle cx="9" cy="8" r="2.2" />
     <circle cx="15" cy="16" r="2.2" />
+  </Icon>
+);
+
+// The composer's send button (item 338): an arrow up, the way a message leaves.
+export const SendIcon = () => (
+  <Icon>
+    <path d="M12 19V5M6 11l6-6 6 6" />
   </Icon>
 );

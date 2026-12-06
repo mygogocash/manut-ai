@@ -2,9 +2,10 @@
 //! person keeps there (its name, the project, the coding agent, the steps and an optional time); the page reads and checks
 //! each one (`src/workflows/file.ts`) and runs it as a lane of its own, through the same chat start a person's own lane uses.
 //!
-//! The shell reads here, makes the folder when the page's Show folder asks for it, and writes one NEW file when the form's
-//! Save asks ([`write_new`], item 271). It never replaces, renames or deletes a file in the folder, so a file it cannot read
-//! stays exactly as the person left it, listed with the reason:
+//! The shell reads here, makes the folder when the page's Show folder asks for it, writes one NEW file when the form's
+//! Save asks ([`write_new`], item 271), and replaces one file when the form's Save is an edit ([`replace`], item 271b), only
+//! while that file is still the very text the form opened. It never renames or deletes a file in the folder, so a file it
+//! cannot read stays exactly as the person left it, listed with the reason:
 //!
 //! - only the folder's own files are read: dot-files and subfolders are left alone, and so is a file whose name does not
 //!   end in `.json` (a note or a README beside the workflows is not a workflow);
@@ -27,6 +28,7 @@
 //! shell reads that file now, and the project's real path from its own check. And since item 235 a workflow's lane is made only
 //! from the folder its run checked, looked at again once git has made the lane's folder (lane.rs `Start::checked`).
 
+use std::io::Read;
 use std::collections::BTreeMap;
 use std::fs;
 use std::path::{Component, Path, PathBuf};
@@ -173,6 +175,27 @@ pub fn make(home: &Path) -> Result<PathBuf, String> {
     Ok(dir)
 }
 
+/// Writes `text` to a temporary dot-file in `dir` and answers its path. A dot-file name is never listed, so a leftover of a
+/// crash is never read as a workflow. The name is unique to this call (process id and a counter), so two saves of the same
+/// workflow at once never share a file, and `create_new` then fails only on a leftover that is not ours: a failure to make the
+/// file removes nothing, and a failure after it was made removes only the file this call made.
+fn stage(dir: &Path, name: &str, text: &str) -> std::io::Result<PathBuf> {
+    static NEXT: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
+    let n = NEXT.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+    let tmp = dir.join(format!(".{name}.{}.{n}.tmp", std::process::id()));
+    let mut o = std::fs::OpenOptions::new();
+    o.write(true).create_new(true);
+    #[cfg(unix)]
+    std::os::unix::fs::OpenOptionsExt::mode(&mut o, 0o600);
+    let mut f = o.open(&tmp)?;
+    if let Err(e) = std::io::Write::write_all(&mut f, text.as_bytes()) {
+        drop(f);
+        let _ = std::fs::remove_file(&tmp);
+        return Err(e);
+    }
+    Ok(tmp)
+}
+
 /// The form's Save (item 271): writes a NEW workflow file `name` holding `text`, and answers its path. It never replaces,
 /// renames or deletes a file: the text goes to a temporary file first and is then hard-linked to its name, which fails when
 /// the name is taken, so a person's own file is never overwritten, not even by a race, and the folder never holds a
@@ -190,20 +213,60 @@ pub fn write_new(home: &Path, name: &str, text: &str) -> Result<PathBuf, &'stati
     if std::fs::symlink_metadata(&dst).is_ok() {
         return Err("exists");
     }
-    // a dot-file name is never listed, so a leftover of a crash is never read as a workflow
-    let tmp = dir.join(format!(".{name}.{}.tmp", std::process::id()));
-    let mut o = std::fs::OpenOptions::new();
-    o.write(true).create_new(true);
-    #[cfg(unix)]
-    std::os::unix::fs::OpenOptionsExt::mode(&mut o, 0o600);
-    let wrote = o.open(&tmp).and_then(|mut f| std::io::Write::write_all(&mut f, text.as_bytes()));
-    let linked = wrote.and_then(|_| std::fs::hard_link(&tmp, &dst));
-    let _ = std::fs::remove_file(&tmp);
+    let linked = stage(&dir, name, text).and_then(|tmp| {
+        let r = std::fs::hard_link(&tmp, &dst);
+        let _ = std::fs::remove_file(&tmp);
+        r
+    });
     match linked {
         Ok(()) => Ok(dst),
         Err(e) if e.kind() == std::io::ErrorKind::AlreadyExists => Err("exists"),
         Err(_) => Err("unwritable"),
     }
+}
+
+/// The form's Save when it edits a workflow (item 271b): replaces the file `name` with `text`, and answers its path, but only
+/// while the file on disk is still the text whose SHA-256 (lowercase hex) is `was`, the digest the page drew the card from.
+/// So an edit never overwrites a change made by the person's editor or another program since the card was read, and a file
+/// that is not there, a link or not a plain file is never made or followed here. The text goes to a temporary dot-file and is
+/// renamed over the name, so a reader sees the old file or the new one, never half of one. Codes: `name`, `too_big`, `link`,
+/// `missing`, `changed`, `unwritable`. Nothing here allows the new text to run: its digest is not the one the person allowed.
+pub fn replace(home: &Path, name: &str, text: &str, was: &str) -> Result<PathBuf, &'static str> {
+    if !plain_name(name) {
+        return Err("name");
+    }
+    if text.len() as u64 > FILE_MAX {
+        return Err("too_big");
+    }
+    let dir = folder(home);
+    for p in [home.join(".manut"), dir.clone()] {
+        if std::fs::symlink_metadata(&p).is_ok_and(|m| m.file_type().is_symlink()) {
+            return Err("link");
+        }
+    }
+    let dst = dir.join(name);
+    let meta = std::fs::symlink_metadata(&dst).map_err(|_| "missing")?;
+    if meta.file_type().is_symlink() {
+        return Err("link");
+    }
+    if !meta.is_file() {
+        return Err("missing");
+    }
+    // Read at most one byte past the cap: a file swapped for a huge one after the card was drawn must not be loaded whole
+    // just to be refused as changed.
+    let mut now = Vec::new();
+    std::fs::File::open(&dst)
+        .and_then(|f| f.take(FILE_MAX + 1).read_to_end(&mut now))
+        .map_err(|_| "unwritable")?;
+    if now.len() as u64 > FILE_MAX || sha2::Sha256::digest(&now).iter().map(|b| format!("{b:02x}")).collect::<String>() != was {
+        return Err("changed");
+    }
+    let tmp = stage(&dir, name, text).map_err(|_| "unwritable")?;
+    if std::fs::rename(&tmp, &dst).is_err() {
+        let _ = std::fs::remove_file(&tmp);
+        return Err("unwritable");
+    }
+    Ok(dst)
 }
 
 /// The longest project path read.
@@ -578,6 +641,24 @@ mod tests {
     }
 
     #[test]
+    fn two_saves_of_one_name_at_once_leave_one_file_and_one_refusal() {
+        for round in 0..20 {
+            let h = Home::new(&format!("race{round}"));
+            let home = h.0.clone();
+            let go = |text: &'static str| {
+                let home = home.clone();
+                std::thread::spawn(move || write_new(&home, "a.json", text))
+            };
+            let (a, b) = (go("{\"name\":\"A\"}"), go("{\"name\":\"B\"}"));
+            let mut got = [a.join().unwrap().is_ok(), b.join().unwrap().is_ok()];
+            got.sort();
+            // exactly one wins, the other is told the name is taken (never "unwritable"), and no temporary file is left
+            assert_eq!(got, [false, true], "round {round}");
+            assert_eq!(std::fs::read_dir(folder(&h.0)).unwrap().count(), 1);
+        }
+    }
+
+    #[test]
     fn save_writes_a_new_file_and_never_replaces_one() {
         let h = Home::new("write");
         let text = "{\"name\":\"A\"}\n";
@@ -616,6 +697,76 @@ mod tests {
         let dir = h.dir();
         std::os::unix::fs::symlink(h.0.join("nowhere"), dir.join("b.json")).unwrap();
         assert_eq!(write_new(&h.0, "b.json", "{}"), Err("exists"));
+    }
+
+    #[test]
+    fn an_edit_replaces_a_file_only_while_it_is_the_text_the_card_was_read_from() {
+        use sha2::Digest;
+        let hex = |t: &str| sha2::Sha256::digest(t.as_bytes()).iter().map(|b| format!("{b:02x}")).collect::<String>();
+        let h = Home::new("replace");
+        write_new(&h.0, "a.json", "old\n").unwrap();
+        let path = replace(&h.0, "a.json", "new\n", &hex("old\n")).unwrap();
+        assert_eq!(std::fs::read_to_string(path).unwrap(), "new\n");
+        // no temporary leftover
+        assert_eq!(std::fs::read_dir(folder(&h.0)).unwrap().count(), 1);
+        // the file was changed elsewhere since the card was read: refused, and that text stays
+        assert_eq!(replace(&h.0, "a.json", "third\n", &hex("old\n")), Err("changed"));
+        assert_eq!(std::fs::read_to_string(folder(&h.0).join("a.json")).unwrap(), "new\n");
+        // a file that is not there is never made by an edit
+        assert_eq!(replace(&h.0, "b.json", "x", &hex("")), Err("missing"));
+        assert!(!folder(&h.0).join("b.json").exists());
+    }
+
+    #[test]
+    fn a_save_never_removes_a_staging_file_it_did_not_make() {
+        use sha2::Digest;
+        let h = Home::new("staging");
+        let dir = h.dir();
+        // what a save of the same name in this process, still in flight, would hold under the old shared name
+        let other = dir.join(format!(".a.json.{}.tmp", std::process::id()));
+        std::fs::write(&other, "in flight").unwrap();
+        let path = write_new(&h.0, "a.json", "one").unwrap();
+        assert_eq!(std::fs::read_to_string(&path).unwrap(), "one");
+        let was = sha2::Sha256::digest(b"one").iter().map(|b| format!("{b:02x}")).collect::<String>();
+        replace(&h.0, "a.json", "two", &was).unwrap();
+        assert_eq!(std::fs::read_to_string(&other).unwrap(), "in flight");
+    }
+
+    #[test]
+    fn an_edit_refuses_a_bad_name_and_a_file_over_the_cap() {
+        let h = Home::new("replace-bad");
+        write_new(&h.0, "a.json", "old").unwrap();
+        for bad in ["a.txt", ".a.json", "../a.json", "a/b.json", ""] {
+            assert_eq!(replace(&h.0, bad, "{}", "0"), Err("name"), "{bad}");
+        }
+        assert_eq!(replace(&h.0, "a.json", &"x".repeat(FILE_MAX as usize + 1), "0"), Err("too_big"));
+        assert_eq!(std::fs::read_to_string(folder(&h.0).join("a.json")).unwrap(), "old");
+    }
+
+    #[test]
+    fn an_edit_refuses_a_file_swapped_for_one_over_the_cap_as_changed() {
+        let h = Home::new("replace-swapped-big");
+        write_new(&h.0, "a.json", "old").unwrap();
+        std::fs::write(folder(&h.0).join("a.json"), "x".repeat(FILE_MAX as usize + 10)).unwrap();
+        assert_eq!(replace(&h.0, "a.json", "new", "0"), Err("changed"));
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn an_edit_never_follows_a_link() {
+        use sha2::Digest;
+        let h = Home::new("replace-link");
+        let dir = h.dir();
+        let real = h.0.join("elsewhere.json");
+        std::fs::write(&real, "keep").unwrap();
+        std::os::unix::fs::symlink(&real, dir.join("l.json")).unwrap();
+        let was: String = sha2::Sha256::digest(b"keep").iter().map(|b| format!("{b:02x}")).collect();
+        assert_eq!(replace(&h.0, "l.json", "x", &was), Err("link"));
+        assert_eq!(std::fs::read_to_string(&real).unwrap(), "keep");
+        // a folder that is a link is not written in
+        std::fs::remove_dir_all(&dir).unwrap();
+        std::os::unix::fs::symlink(h.0.join("nowhere"), &dir).unwrap();
+        assert_eq!(replace(&h.0, "l.json", "x", &was), Err("link"));
     }
 
     /// Item 91: every folder a workflow's `project` may name, as the disk has it, and what the check says of each. Only a

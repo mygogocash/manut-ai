@@ -16,6 +16,7 @@ import type { MakeShopOps } from "../runtime/makeShop";
 import type { OwnerCodeOps } from "../runtime/ownerCode";
 import type { PeopleOps } from "../runtime/people";
 import type { RoutineOps } from "../runtime/routines";
+import type { UpdateOps } from "../runtime/updates";
 import type { AgentRunSummary, CliAgent, CliAgentStatus, NodePr, RunDetail } from "./runs";
 
 export type BotStatus = "online" | "offline" | "starting";
@@ -121,6 +122,17 @@ export interface Msg {
   steer_read?: number;
   /** steered rows: the first line the bot wrote after it in that turn (its note or its answer). */
   steer_reply?: string;
+  /** assistant rows about one of the team's jobs (item 325): the job (a `jobs.list` id), and whether the row is the draft that
+   *  job wrote. The answer then carries a card that opens the draft, or the job's steps, in the canvas beside the chat. */
+  job?: MsgJob;
+}
+
+export interface MsgJob {
+  id: string;
+  draft: boolean;
+  /** the member who wrote the draft, by name, when it is not whoever the chat is with: on Connected every task's thread is
+   *  Manut's while its draft is Nam's or Pim's, so the card says whose draft it is rather than the chat's name */
+  who?: string;
 }
 
 /** The automation whose delivered result a Bot Chat answer replies to: its name and when it came in (unix s). */
@@ -400,7 +412,7 @@ export interface FolderResumeResult extends FolderOpenResult {
  *  vault and outposts, in `src/runtime/connections.ts`; Settings › People, the helpers around the shop, in
  *  `src/runtime/people.ts`; Settings › Permission, the shop's consent to cloud work, in `src/runtime/consent.ts`; and the
  *  owner's link code, in `src/runtime/ownerCode.ts`). */
-export interface OpMap extends MissionOps, MemoryOps, RoutineOps, ConnectionOps, PeopleOps, GoogleOps, ConsentOps, MakeShopOps, OwnerCodeOps, ArtifactOps {
+export interface OpMap extends MissionOps, MemoryOps, RoutineOps, ConnectionOps, PeopleOps, GoogleOps, ConsentOps, MakeShopOps, OwnerCodeOps, ArtifactOps, UpdateOps {
   hello: { params: Record<string, never>; result: HelloResult };
   "bots.list": { params: Record<string, never>; result: { bots: Bot[] } };
   "chat.open": { params: { bot: string; existing_only?: boolean }; result: ChatOpenResult };
@@ -461,7 +473,9 @@ export interface OpMap extends MissionOps, MemoryOps, RoutineOps, ConnectionOps,
   };
   "automations.pause": { params: { bot: string; job: string }; result: { job: string } };
   "automations.resume": { params: { bot: string; job: string }; result: { job: string } };
-  "automations.remove": { params: { bot: string; job: string }; result: { job: string } };
+  /** On Connected the row is one of the team's routines and `approval` is the settled yes its Delete question holds (item 238c);
+   *  without it nothing is removed. Hermes' bots ignore it. */
+  "automations.remove": { params: { bot: string; job: string; approval?: string }; result: { job: string } };
   /** The bot's installed plugins, through its own `plugins.manage list`. */
   "plugins.list": { params: { bot: string }; result: { plugins: PluginRow[] } };
   /** The curated catalog from the profile's cache file (read-only), official tier first. */
@@ -853,6 +867,8 @@ export type BridgeEvent =
       pass_on?: boolean;
       /** A note a helper passed on with it, shown with the ask. */
       passed_on?: PassedOnNote;
+      /** The generation the core stamped on this ask of an app chat (`AgentAsks::stamp`); a press carries it back so it can settle only this ask. */
+      ask_gen?: number;
     })
   | (EventBase & {
       event: "clarify.request";
@@ -864,6 +880,8 @@ export type BridgeEvent =
       /** Set when the bot asks several questions at once (an interview); `question` is then the first. */
       questions?: ClarifyQuestion[];
       timeout_s?: number;
+      /** The generation the core stamped on this ask; see `approval.request`. */
+      ask_gen?: number;
     })
   /** An approval or question is no longer waiting (timed out, withdrawn, or answered somewhere else). `note`, when the
    *  runtime knows more than the reason, says it in words ("Already decided by Mint at 19:42"). */

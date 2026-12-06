@@ -55,6 +55,15 @@ describe("the sheet", () => {
     expect(document.activeElement).toBe(screen.getByTestId("settings-close"));
   });
 
+  it("keeps Shift+Tab inside the dialog: from the close button to the last control", () => {
+    draw();
+    const close = screen.getByTestId("settings-close");
+    expect(document.activeElement).toBe(close);
+    fireEvent.keyDown(close, { key: "Tab", shiftKey: true });
+    expect(sheet().contains(document.activeElement)).toBe(true);
+    expect(document.activeElement).not.toBe(close);
+  });
+
   it("slides up on the next frame, and is simply there under reduced motion's stylesheet", async () => {
     vi.useFakeTimers();
     draw();
@@ -306,6 +315,19 @@ describe("the workspace switcher and the budget (item 344a)", () => {
     expect(choose).toHaveBeenCalledWith("shop_b");
     // The list replaces the one row that only went to the Workspaces page.
     expect(screen.queryByTestId("settings-switch")).toBeNull();
+  });
+
+  it("answers the arrow keys like a radio group: the next workspace is chosen and focused, the checked one alone takes Tab", () => {
+    const choose = vi.fn();
+    draw({ person: { name: "Fon", workspace: "Baan Mali" }, switchWorkspace: vi.fn(), workspaces: { current: "shop_a", options, choose } });
+    const radios = within(screen.getByTestId("settings-workspaces")).getAllByRole("radio");
+    expect(radios.map((r) => r.tabIndex)).toEqual([0, -1]);
+    radios[0]!.focus();
+    fireEvent.keyDown(radios[0]!, { key: "ArrowDown" });
+    expect(choose).toHaveBeenCalledWith("shop_b");
+    expect(document.activeElement).toBe(radios[1]);
+    fireEvent.keyDown(radios[0]!, { key: "ArrowUp" });
+    expect(choose).toHaveBeenLastCalledWith("shop_b");
   });
 
   it("draws no list for one workspace, where there is nothing to switch to", () => {

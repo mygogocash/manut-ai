@@ -1,7 +1,7 @@
 /* the line under an empty sidebar section */
 .onb-hint {
   padding: 6px var(--side-x) 0;
-  font-size: var(--fs-11-5);
+  font-size: var(--fs-12);
   line-height: 1.45;
   color: var(--muted);
 }

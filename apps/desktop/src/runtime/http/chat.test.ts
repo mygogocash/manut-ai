@@ -292,7 +292,7 @@ describe("a refused message", () => {
   });
 
   it("says the words the brief names, in English", () => {
-    expect(t("rt.chat.disabled")).toBe("Manut's chat is not on for this shop yet.");
+    expect(t("rt.chat.disabled")).toBe("Manut's chat is not on for this workspace yet.");
     expect(t("rt.chat.notConfigured")).toBe("Manut cannot answer yet: the team's model is not set up.");
     expect(t("rt.chat.rateLimited", { perHour: 60, time: "14:25" })).toBe("Manut takes at most 60 messages an hour. Try again at 14:25.");
   });
@@ -849,6 +849,12 @@ describe("reading the API's answers", () => {
     expect(decodeChatPage({ thread, messages: [owner, { ...buddy, from: "kit" }], next: null })).toBeNull();
     expect(decodeChatThreads({ threads: [thread, { id: "x" }] })?.map((v) => v.id)).toEqual([chatId(1)]);
     expect(decodeChatThreads({ nothing: [] })).toBeNull();
+  });
+
+  it("leaves companion segments out of the list of conversations, and keeps every task chat", () => {
+    const segment = { ...thread, id: chatId(2), companion: true, segment: 1 };
+    expect(decodeChatThreads({ threads: [segment, thread] })?.map((v) => v.id)).toEqual([chatId(1)]);
+    expect(decodeExchange({ thread: segment, message: owner, answer: buddy })).toBeNull();
   });
 
   it("says Manut's words as they came, but for an answer refused with nothing said or one cut short", () => {

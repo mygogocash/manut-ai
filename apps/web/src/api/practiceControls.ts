@@ -71,6 +71,7 @@ export function practiceControls(shops: readonly WebShop[], now: () => number): 
   /// Which fact each forget request names, and whether its single use is spent.
   const asks = new Map<string, { shop: string; fact: string; text: string; spent: boolean }>();
   let asked = 0;
+  let remembered = 0;
   let allowed = 0;
   if (ownerShop) {
     routines.set(ownerShop.id, seedRoutines(now()));
@@ -134,7 +135,9 @@ export function practiceControls(shops: readonly WebShop[], now: () => number): 
         const text = named("text").trim();
         if (text.length < 1 || text.length > 280) return refusal(400, "invalid_text");
         if (known.some((f) => f.text === text)) return refusal(409, "already_known");
-        const fact: Fact = { id: `f${known.length + 10 + asked}`, text, status: "confirmed", createdAt: now(), updatedAt: now(), source: { kind: "owner" } };
+        // A counter of its own, never the list's length: a forget in between shrinks the list, and the next fact would
+        // take the id of one that is still there.
+        const fact: Fact = { id: `f${10 + ++remembered}`, text, status: "confirmed", createdAt: now(), updatedAt: now(), source: { kind: "owner" } };
         known.push(fact);
         facts.set(shop.id, known);
         return { status: 200, body: fact };
@@ -177,6 +180,8 @@ export function practiceControls(shops: readonly WebShop[], now: () => number): 
         const fact = known.find((f) => f.id === named("id"));
         if (!ask || ask.shop !== shop.id) return refusal(404, "approval_not_found");
         if (!fact || ask.fact !== fact.id) return refusal(409, "approval_mismatch");
+        // The approval named this text; a correction since then makes it a different fact, as removal also refuses.
+        if (fact.text !== ask.text) return refusal(409, "fact_changed");
         const record = await store.get(named("approval"));
         if (!record || record.status !== "decided") return refusal(409, "approval_required");
         if (record.decision.optionId !== "remove") return refusal(409, "approval_declined");

@@ -8,7 +8,7 @@
 // Home shows only what the store already holds. The box is the chat's own (HomeBox.tsx, item 248), so it adds files and
 // names the model as a chat's does. Automations moved under More in the menu (item 323), so Home no longer offers them, and the
 // shop's name is the menu's (its workspace row); a helper still reads whose shop they are in, under the greeting.
-import { useMemo, useRef, useState, type ReactNode } from "react";
+import { useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import { Banner, EmptyState, Segmented } from "@manut/ui-kit";
 import { firstWords } from "../threads/types";
 import { useAfterSend } from "../chat/box/keys";
@@ -33,9 +33,11 @@ import { homeBot } from "../sidebar/menu";
 import { BrandMark } from "../sidebar/menuIcons";
 import { SessionFace } from "../sessions/SessionFace";
 import { Avatar } from "../ui";
+import { useMacKit } from "./macKit";
 import { RecentWorkList, recentRows, useJobs, type RecentRow } from "./RecentWork";
 import { StarterCards, type Starters } from "./StarterCards";
 import { greeting } from "./greeting";
+import { helloLine, helloStarters } from "./firstHello";
 import {
   askLines,
   askRoute,
@@ -101,6 +103,8 @@ export interface HomeViewProps {
   /** The page's h1: the part of the day and the person's name (greeting.ts), worked out when the screen opens, so it does
    *  not change mid-session. */
   greeting: string;
+  /** One quiet line under the greeting: on the first chat after a skipped setup, Manut's question (firstHello.ts). */
+  hint?: string;
   mode: HomeMode;
   /** the modes the team can take (home.ts `offeredModes`): the strip shows only when there is a choice */
   modes: readonly HomeMode[];
@@ -171,6 +175,12 @@ export function HomeView(p: HomeViewProps) {
           <h1 id="page-home-title" className="nc-hi" data-testid="nc-greeting">
             {p.greeting}
           </h1>
+          {/* The first chat's one question, when the setup's chips were skipped (pages/firstHello.ts). */}
+          {p.hint && (
+            <p className="nc-for" data-testid="nc-hello-asks">
+              {p.hint}
+            </p>
+          )}
           {p.helped?.owner && (
             <p className="nc-for" data-testid="home-shop">
               {t("home.forHelped", { shop: p.helped.name || t("shops.aShop"), owner: p.helped.owner })}
@@ -381,11 +391,15 @@ export function HomePage() {
   const names = listed.map((b) => b.name);
   const home = homeBot(s.bots, names);
   const kit = kitOf(names);
-  const modes = offeredModes(kit);
+  // Where the team has no Kit (Connected's), this Mac's own Kit may take Make instead: a lane here, in the project and with the
+  // agent chosen on Code's first visit (item 251f). A team's Kit is asked first, so Practice's Make is as it was.
+  const mac = useMacKit(names.length > 0);
+  const modes = offeredModes(kit, mac);
   const [picked, setPicked] = useState<HomeMode>(FIRST_MODE);
-  // A mode that is no longer offered (Kit left the team) gives way to the first one.
+  // A mode that is no longer offered (Kit left the team, or the agent signed out) gives way to the first one.
   const mode = modes.includes(picked) ? picked : FIRST_MODE;
-  const [started, setStarted] = useState<{ sent: Sent; words: string } | null>(null);
+  // A lane opens in front, so only a send to the team can leave the person here with a line to say where it went.
+  const [started, setStarted] = useState<{ sent: Exclude<Sent, { to: "lane" }>; words: string } | null>(null);
   const after = useAfterSend();
   const [done, setDone] = useState<DoneHere[]>([]);
   const [rowStates, setRowStates] = useState<Record<string, RowState>>({});
@@ -393,7 +407,7 @@ export function HomePage() {
   const asks = selectAsks(s);
   // Ages and working times move on while something waits or works.
   const now = useNow(asks.length > 0 || listed.some((b) => b.running || !!s.chats[b.name]?.turn), 5_000);
-  const route = askRoute(mode, home, kit);
+  const route = askRoute(mode, home, kit, mac);
   const jobs = useJobs();
   const helped = helpedShop(s.shops);
   // The greeting's part of the day is the one the screen opened in: it changes at 05:00, 12:00 and 18:00, never mid-session.
@@ -405,6 +419,14 @@ export function HomePage() {
   const offline = conn.offline;
 
   const nameOf = (bot: string) => memberName(s.bots, bot);
+
+  // The first chat after a first run says hello once (firstHello.ts). It is read when the page opens, so a send, or leaving Home,
+  // can end it without the page changing under the person's eyes before then.
+  const [hello] = useState(() => s.ui.hello);
+  useEffect(() => {
+    // Ended on leaving Home, on the first send (onBegin below) or when this page is closed.
+    return () => getStore().actions.endHello();
+  }, []);
 
   const approve = async (a: Ask) => {
     const key = askKey(a);
@@ -421,7 +443,8 @@ export function HomePage() {
 
   return (
     <HomeView
-      greeting={greeting(hour, s.ui.shop.person)}
+      greeting={hello ? helloLine(s.ui.shop.shop) : greeting(hour, s.ui.shop.person)}
+      hint={hello?.asks ? t("onb.hello.asks") : undefined}
       mode={mode}
       modes={modes}
       // The focus stays on the mode just chosen, so a keyboard can move on through the strip; a starter card, which puts words
@@ -435,12 +458,15 @@ export function HomePage() {
           route={route}
           after={after}
           away={conn.away}
-          onBegin={() => setStarted(null)}
+          onBegin={() => {
+            setStarted(null);
+            getStore().actions.endHello();
+          }}
           // Cmd+Enter left the person here: the box is ready for the next one, and a line says where this one went, in the
           // words the person typed: a note or another chat's context the box carried goes first in the message, and is not
           // what names it (`bareText`, as a thread's title is named)
           onSent={(sent, words, stay) => {
-            if (stay) setStarted({ sent, words: firstWords(bareText(words) || words) });
+            if (stay && sent.to !== "lane") setStarted({ sent, words: firstWords(bareText(words) || words) });
           }}
         />
       }
@@ -456,7 +482,7 @@ export function HomePage() {
           },
         }
       }
-      starters={MODE_WORDS[mode].starters.map((k) => t(k))}
+      starters={hello ? helloStarters(s.ui.shop) : MODE_WORDS[mode].starters.map((k) => t(k))}
       // the box takes the words, and the focus with the cursor at their end, as any text the app puts in a chat's box
       onStarter={(words) => getStore().dispatch({ type: "ui.draft", bot: HOME_BOX, text: words })}
       asks={needsYouRows(s, done, rowStates, now, (a) => void approve(a))}

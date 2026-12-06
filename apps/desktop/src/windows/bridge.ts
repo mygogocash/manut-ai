@@ -1,4 +1,5 @@
 import { invoke } from "@tauri-apps/api/core";
+import { hearHint } from "./hearHints";
 import { listenQuietly } from "./quietListen";
 import { decodeTarget, isRefusal, PROTOCOL_VERSION, type Generation, type Intent, type Receipt, type Result, type Snapshot, type SnapshotIdentity, type Target } from "./protocol";
 
@@ -81,7 +82,8 @@ export const shellBridge: WindowBridge = {
   drain: () => command("windows_drain"),
   complete: (input) => command("windows_complete", { input }),
   forget: (seen, through) => command("windows_forget", { seen, through }),
-  listen: (wake) => listenQuietly("windows-changed", wake),
+  // the second window hears it on the channel it gives the shell, main as the event (hearHints.ts)
+  listen: async (wake) => (await hearHint("changed", wake)) ?? listenQuietly("windows-changed", wake),
   // A hint carries no data and no authority: an event does not say who sent it (docs/second-window.md). The windows read
   // their state through the commands above on a hint, on focus and on a slow timer, so a hint that is lost or that reaches
   // the wrong window costs only time. It goes by command (item 163o): the shell names the event and sends it to the other window, so no

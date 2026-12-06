@@ -8,6 +8,7 @@
 // A result only opens a page. Nothing here answers an ask: a waiting request opens its chat, where its own buttons are.
 import { Button } from "@manut/ui-kit";
 import { useEffect, useId, useMemo, useRef, useState } from "react";
+import { keepTab } from "../frame/AskSheet";
 import { CloseIcon, SearchIcon } from "../frame/icons";
 import { fill } from "../strings/frame";
 import { searchOf, type SearchGroup, type SearchSources } from "./model";
@@ -23,6 +24,7 @@ export interface SearchOverlayProps {
 export function SearchOverlay({ words: w, sources, close }: SearchOverlayProps) {
   const id = useId();
   const input = useRef<HTMLInputElement>(null);
+  const box = useRef<HTMLDivElement>(null);
   const [query, setQuery] = useState("");
   const groups = useMemo(() => searchOf(sources, query), [sources, query]);
   const count = groups.reduce((n, g) => n + g.hits.length, 0);
@@ -47,7 +49,7 @@ export function SearchOverlay({ words: w, sources, close }: SearchOverlayProps) 
   }, [close]);
 
   return (
-    <div className="pm-search" role="dialog" aria-modal="true" aria-label={w["phone.find.search"]} data-testid="search-overlay">
+    <div ref={box} onKeyDown={(e) => keepTab(e, box.current)} className="pm-search" role="dialog" aria-modal="true" aria-label={w["phone.find.search"]} data-testid="search-overlay">
       <div className="pm-results">
         {!typed ? (
           <div className="pm-empty" data-testid="search-empty">

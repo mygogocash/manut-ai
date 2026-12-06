@@ -26,7 +26,7 @@ import { sessionFor } from "../runtime/http";
 import { useStore } from "../state/store";
 import type { SignInState } from "../runtime/http/session";
 import { pendingRestart, restartApp, saveRuntimeChoice, useSignIn } from "../runtime/link";
-import { parseOrigin, readRuntimeSetting, type OriginRefusal, type RuntimeSetting } from "../runtime/setting";
+import { builtInOrigin, parseOrigin, readRuntimeSetting, type OriginRefusal, type RuntimeSetting } from "../runtime/setting";
 import { Row } from "./DevRow";
 import { EmailSignIn } from "./EmailSignIn";
 import { RestartRow, RuntimeWords, SignedInRow, signedOutNotice } from "./SignInPanel";
@@ -35,7 +35,6 @@ import { EditorSetting } from "./EditorSetting";
 import { getHost } from "../sessions/host";
 import { Toggle } from "../pages/kit";
 import { setSecondWindowOn, useSecondWindowOn } from "../windows/secondWindowSetting";
-import { AppServersRow } from "./mcp/AppServersRow";
 
 type Mode = RuntimeSetting["mode"];
 
@@ -70,9 +69,6 @@ export interface DeveloperViewProps {
   editor?: ReactNode;
   /** the second window's switch (`SecondWindowRow`, item 163n), drawn in a group of its own; none when absent */
   secondWindow?: ReactNode;
-  /** the switch that shows Manut AI's own MCP servers on Settings › MCP and Skills (`AppServersRow`, slice a of docs/mcp-servers.md), drawn last in a
-   *  group of its own; none when absent */
-  appServers?: ReactNode;
 }
 
 /** What the top row says under "Not signed in", for either way in: that the API ended the session, that a sign-out could
@@ -214,14 +210,6 @@ export function DeveloperView(p: DeveloperViewProps) {
           </div>
         </>
       )}
-      {p.appServers && (
-        <>
-          <div className="st-gh">{t("dev.appServers")}</div>
-          <div className="st-grp" data-testid="dev-app-servers-group">
-            {p.appServers}
-          </div>
-        </>
-      )}
     </div>
   );
 }
@@ -239,7 +227,8 @@ export function SecondWindowRow() {
 export function DeveloperPage() {
   const [saved, setSaved] = useState<RuntimeSetting>(() => readRuntimeSetting());
   const [mode, setMode] = useState<Mode>(saved.mode);
-  const [originText, setOriginText] = useState(saved.mode === "connected" ? saved.origin : "");
+  // The build's own address (item 305) fills the field until another is saved: Developer is where it is overridden.
+  const [originText, setOriginText] = useState(saved.mode === "connected" ? saved.origin : (builtInOrigin() ?? ""));
   const [originError, setOriginError] = useState<OriginRefusal | null>(null);
   const [token, setToken] = useState("");
   const [nonce, setNonce] = useState("");
@@ -289,7 +278,6 @@ export function DeveloperPage() {
       email={<EmailSignIn key={origin ?? "practice"} origin={origin} held={signingIn} />}
       editor={<EditorSetting host={getHost()} />}
       secondWindow={<SecondWindowRow />}
-      appServers={<AppServersRow />}
       make={offer ? <MakeShop key={origin ?? "practice"} practice={offer === "practice"} onMade={() => setMade(true)} /> : undefined}
       onMode={pick}
       onOriginText={setOriginText}

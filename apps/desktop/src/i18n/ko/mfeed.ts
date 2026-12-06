@@ -1,0 +1,28 @@
+import type { mfeed as en } from "../en/mfeed";
+
+export const mfeed: Record<keyof typeof en, string> = {
+  "mfeed.title": "소식",
+  "mfeed.open": "소식",
+  "mfeed.back": "Manut로 돌아가기",
+  "mfeed.empty": "모두 확인했어요. 알릴 만한 일이 생기면 여기에 올릴게요.",
+  "mfeed.failed": "소식을 불러오지 못했어요",
+  "mfeed.retry": "다시 시도",
+  "mfeed.older": "이전 소식 보기",
+  "mfeed.loading": "소식을 불러오는 중",
+  "mfeed.article": "{who}, {when}",
+  "mfeed.device.me": "제가 맞아요",
+  "mfeed.device.out": "로그아웃시키기",
+  "mfeed.device.seen": "본인이라고 확인했어요.",
+  "mfeed.err.unavailable": "지금은 소식을 불러올 수 없어요.",
+  "mfeed.err.noShop": "소식을 읽을 워크스페이스가 아직 없어요.",
+  "mfeed.kind.job.done": "{who}이(가) 작업을 마쳤어요.",
+  "mfeed.kind.job.failed": "{who}이(가) 작업을 마치지 못했어요.",
+  "mfeed.kind.routine.done": "{who}이(가) 루틴을 실행했어요.",
+  "mfeed.kind.routine.failed": "{who}의 루틴이 끝나지 않았어요.",
+  "mfeed.kind.night.replied": "{who}이(가) 밤사이 허용하신 범위에서 주문 문의 {count}건에 답했어요.",
+  "mfeed.kind.team.paused_long": "모두 {hours}시간째 멈춰 있어요. 준비되면 다시 시작하세요.",
+  "mfeed.kind.device.new": "새 로그인: 도우미가 새 기기에서 로그인했어요.",
+  "mfeed.kind.budget.near": "이번 달 AI 예산의 {percent}%를 썼어요.",
+  "mfeed.kind.kit.done": "{who}이(가) 코딩 작업을 마쳤어요.",
+  "mfeed.kind.kit.stopped": "{who}이(가) 코딩 작업 중에 멈췄어요.",
+};

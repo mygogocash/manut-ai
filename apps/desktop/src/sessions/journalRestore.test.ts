@@ -9,6 +9,7 @@ import { MockHost, type ChatEvent, type HeldChat, type JournalRead, type Session
 import type { SavedSession } from "../app/resume";
 import type { Entry } from "./journalProtocol.gen";
 import { setLang } from "../i18n";
+import { SENT_FILES_KEY } from "./attach";
 
 const bridge: BridgeLike = { connect: async () => undefined, onAny: () => () => {}, onStatus: () => () => {}, request: (async () => ({})) as BridgeLike["request"] };
 const T0 = 1_800_000_000_000;
@@ -34,17 +35,18 @@ const snapshot = (n: number, keep: number) =>
     { id: `m${i}`, role: "assistant" as const, text: `answer ${i}`, ts: 1 },
   ]);
 
-async function rig(saved: SavedSession[], options: { held?: HeldChat[]; read?: (session: string) => Promise<JournalRead>; slowFiles?: boolean } = {}) {
+async function rig(saved: SavedSession[], options: { setup?: (host: SessionHost) => void; held?: HeldChat[]; read?: (session: string, before?: number) => Promise<JournalRead>; slowFiles?: boolean } = {}) {
   const g: ConstructorParameters<typeof MockHost>[0] = { __manutMockAgents: ["claude", "codex"] };
   const host: SessionHost = new MockHost(g);
   host.reset = async () => undefined;
   // a saved copy that takes a while to read, so the chat opens after the journal has been read
   if (options.slowFiles) host.readFile = async () => { await new Promise<void>((done) => setTimeout(done, 50)); return new Uint8Array([1, 2, 3]); };
+  options.setup?.(host);
   const reads: string[] = [];
   const prunes: string[][] = [];
-  host.journalRead = async (session: string) => {
+  host.journalRead = async (session: string, before?: number) => {
     reads.push(session);
-    return options.read ? options.read(session) : { entries: journal(session, 30), more: false };
+    return options.read ? options.read(session, before) : { entries: journal(session, 30), more: false };
   };
   host.journalPrune = async (keep: string[]) => { prunes.push(keep); };
   host.chatList = async () => options.held ?? [];
@@ -76,6 +78,14 @@ test("a chat the app started again shows its whole conversation, the journal's o
   expect(t.notify).not.toHaveBeenCalled();
 });
 
+test("a chat restored twice does not draw the journal's messages again: ids that carry the r- of two restores still match", async () => {
+  const twice = row({ messages: snapshot(30, 20).map((m) => ({ ...m, id: `r-r-${m.id}` })) });
+  const t = await rig([twice]);
+  await vi.waitFor(() => expect(t.reads).toEqual(["s1"]));
+  await vi.waitFor(() => expect(t.texts("s1")).toHaveLength(60));
+  expect(new Set(t.ids("s1")).size).toBe(60);
+});
+
 test("a journal that holds nothing older, or a read that fails, leaves the snapshot's messages as they were", async () => {
   const same = await rig([row({ messages: snapshot(3, 3) })], { read: async (s) => ({ entries: journal(s, 3), more: false }) });
   await vi.waitFor(() => expect(same.reads).toEqual(["s1"]));
@@ -105,6 +115,45 @@ test("a row kept in the terminal helper is not read from the journal: the helper
   expect(t.reads).toEqual([]);
 });
 
+test("the first send after a restore never reuses the id of a restored message", async () => {
+  const saved = row({ messages: [{ id: "local-s1", role: "user", text: "old question", ts: 1 }, { id: "local-s2", role: "user", text: "older still", ts: 1 }] });
+  const t = await rig([saved], { read: async () => ({ entries: [], more: false }) });
+  await t.sessions.send("s1", "new question");
+  const mine = t.ids("s1").filter((id) => id.startsWith("local-s"));
+  expect(new Set(mine).size, `ids: ${t.ids("s1").join(",")}`).toBe(t.ids("s1").filter((id) => id.startsWith("local-s")).length);
+  expect(t.ids("s1")).toContain("local-s3");
+});
+
+// CodeRabbit on #422: a journal larger than one page is read back through its cursor, not only its newest page.
+test("a journal of several pages draws every page, newest first by cursor, and stops when a page does not reach further back", async () => {
+  const all = journal("s1", 30);
+  const page = (before?: number): JournalRead => {
+    const upto = all.filter((e) => before === undefined || e.seq < before);
+    const entries = upto.slice(-40);
+    return { entries, more: entries.length < upto.length };
+  };
+  const t = await rig([row()], { read: async (_s, before) => page(before) });
+  await vi.waitFor(() => expect(t.texts("s1")).toHaveLength(60));
+  expect(t.reads.length).toBe(3);
+  const stuck = await rig([row()], { read: async () => ({ entries: all.slice(-40), more: true }) });
+  await vi.waitFor(() => expect(stuck.reads.length).toBe(2));
+  expect(stuck.texts("s1").length).toBeLessThan(60);
+});
+
+// CodeRabbit on #422: a chat restored with saved files opens only after its files are read back, and the journal's older messages go
+// above that chat, not nowhere because the journal answered first.
+test("a chat restored with sent files still gets the journal's older messages when the journal answers before its files are read", async () => {
+  let release!: () => void;
+  const gate = new Promise<void>((done) => { release = done; });
+  const book = { s1: { "1": { ts: 1, text: "question 29", files: [{ name: "a.png", size: 3, kind: "image", path: "/saved/a.png" }] } } };
+  (globalThis as { localStorage?: unknown }).localStorage = { getItem: (k: string) => (k === SENT_FILES_KEY ? JSON.stringify(book) : null), setItem: () => {}, removeItem: () => {} };
+  const t = await rig([row()], { setup: (h) => { h.readFile = async () => { await gate; return new Uint8Array([1, 2, 3]); }; } });
+  await vi.waitFor(() => expect(t.reads).toEqual(["s1"]));
+  await new Promise<void>((done) => setTimeout(done, 0));
+  release();
+  await vi.waitFor(() => expect(t.texts("s1").filter((x) => x.startsWith("question") || x.startsWith("answer")).length).toBeGreaterThanOrEqual(60));
+});
+
 test("a chat restored a second time still finds its older messages: the restore's prefix is not stacked", async () => {
   // what the first restart left in the snapshot: every id already carries the restore's `r-`
   const again = row({ messages: snapshot(30, 20).map((m) => ({ ...m, id: `r-${m.id}` })) });
@@ -122,4 +171,13 @@ test("a chat with saved sent files is filled from the journal after its files ar
   await vi.waitFor(() => expect(t.reads).toEqual(["s1"]));
   await vi.waitFor(() => expect(t.texts("s1")).toContain("question 1"));
   expect(t.texts("s1")).toHaveLength(61);
+});
+
+test("a chat that could not be taken up also shows the answer the journal kept after the snapshot was saved", async () => {
+  const running = row({ running: true, agentSession: "11111111-2222-4333-8444-555555555555" });
+  const t = await rig([running], { held: [], read: async (s) => ({ entries: journal(s, 31), more: false }) });
+  await vi.waitFor(() => expect(t.texts("s1")).toHaveLength(62));
+  const want = Array.from({ length: 31 }, (_, k) => [`question ${k + 1}`, `answer ${k + 1}`]).flat();
+  expect(t.texts("s1")).toEqual(want);
+  expect(new Set(t.ids("s1")).size).toBe(62);
 });

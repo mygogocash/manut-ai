@@ -18,6 +18,8 @@ export interface SessionsState {
   /** null until the first look-up */
   agents: AgentInfo[] | null;
   home: string | null;
+  /** The app's scratch folder (`sessions_scratch_folder`), where a chat with no recent folder starts; null until known, or when it cannot be made. */
+  scratch: string | null;
   list: SessionRec[];
   recent: Recent[];
   /** How the person last opened each agent (Chat or Terminal), kept on this computer. */
@@ -113,8 +115,6 @@ export interface ChatProc {
   /** A chat of the app's own process this page took up after a reload (item 213), not a lane the terminal helper keeps: its adapter
    *  went on with it, so its asks are answered even when its history is not whole. */
   local?: boolean;
-  /** Turn ends handled before the shell gave this process's id (an adoption's replay comes first), acknowledged once it has. */
-  acks?: number[];
   /** Turn ends whose notice the core holds, met before the shell gave this process's id, taken once it has (item 216b). */
   notices?: number[];
   /** Its first event has come. A lane the terminal helper keeps says `session.kept` before anything else, so a process whose first

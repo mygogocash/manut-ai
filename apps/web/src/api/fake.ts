@@ -2105,6 +2105,27 @@ export function createFakeApi(options: FakeApiOptions = {}): PilotApi & { reset(
       if (answer.status === 200) webSession = null;
       return answer;
     },
+    webPassOn: async (input) => {
+      await quiet(() => undefined);
+      return webSession ? webSession.world.passOn(input) : { status: 401, body: { error: "session_ended", shop: input.shop } };
+    },
+    webCompanion: async (shop) => {
+      await quiet(() => undefined);
+      return webSession ? webSession.world.companion.read(shop) : { status: 401, body: { error: "session_ended", shop } };
+    },
+    webChatThread: async (shop, id, page) => {
+      await quiet(() => undefined);
+      return webSession ? webSession.world.companion.page(shop, id, page) : { status: 401, body: { error: "session_ended", shop } };
+    },
+    webCompanionSend: async (input) => {
+      await quiet(() => undefined);
+      return webSession ? webSession.world.companion.send(input.shop, input.text, input.file) : { status: 401, body: { error: "session_ended", shop: input.shop } };
+    },
+    // Practice keeps no task threads, only the companion, which is never pinned (item 343): every pin names no thread.
+    webChatPin: async (input) => {
+      await quiet(() => undefined);
+      return webSession ? { status: 404, body: { error: "thread_not_found" } } : { status: 401, body: { error: "session_ended", shop: input.shop } };
+    },
     webSignOut: async () => {
       await quiet(() => {
         webSession = null;

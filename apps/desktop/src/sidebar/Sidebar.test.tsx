@@ -9,9 +9,10 @@ import { forgetKeys, KEYS_KEY, setKeys } from "../app/keys";
 import { getStore, selectSidebarBots } from "../state/store";
 import { SideMenu, Sidebar, type Budget, type RecentItem, type SideMenuProps } from "./Sidebar";
 import type { SideRow } from "./menu";
+import { withoutTags } from "../withoutTags";
 
 /** The words drawn, without each chat's "⋯" (its menu button's glyph). */
-const words = (html: string) => html.replace(/<[^>]*>/g, " ").replace(/⋯/g, " ").replace(/\s+/g, " ");
+const words = (html: string) => withoutTags(html).replace(/⋯/g, " ").replace(/\s+/g, " ");
 const count = (html: string, needle: string) => html.split(needle).length - 1;
 const noop = () => {};
 
@@ -38,7 +39,7 @@ describe("the side menu", () => {
   it("has the redesign's order: the workspace, New chat, Manut, Search, Needs you, My team, the chats, then More, Code and the person", () => {
     const html = menu();
     expect(html).toContain('data-testid="sidebar"');
-    expect(words(html)).toMatch(/Your shop New chat Manut Search Needs you My team .*More Code Y You $/);
+    expect(words(html)).toMatch(/Your workspace New chat Manut Search Needs you My team .*More Code Y You $/);
     // Manut's row has Manut's own mark, unchanged, at 16px
     expect(html).toMatch(/data-testid="menu-manut"[^>]*><svg class="sb-mark" width="16" height="16"/);
     // the old brand button, and the rows that moved into More, are not rows any more
@@ -115,7 +116,7 @@ describe("the side menu", () => {
     const html = menu({ workspace: "Baan Mali", helping: true });
     expect(html).toMatch(/<button type="button" class="sb-ws" aria-haspopup="menu" aria-expanded="false" aria-label="Workspace: Baan Mali" title="Baan Mali" data-testid="shop-switch">/);
     expect(html).toMatch(/<span class="sb-ws-sq" aria-hidden="true">B<\/span><span class="sb-ws-n">Baan Mali<\/span><span class="acct-role" data-testid="acct-role">Helper<\/span>/);
-    expect(menu()).toMatch(/aria-label="Workspace: Your shop"/);
+    expect(menu()).toMatch(/aria-label="Workspace: Your workspace"/);
     expect(menu()).not.toContain("acct-role");
   });
 
@@ -178,19 +179,17 @@ describe("the menu on the app's store", () => {
     expect(count(html, 'class="nav"')).toBe(7);
   });
 
-  it("names the person the first-run setup kept as soon as a step's Next keeps them, and the shop at the top", async () => {
+  it("shows the workspace the first run kept at the top as soon as the name's Continue keeps it, and the account row says You, which the setup no longer asks for", async () => {
     setLang("en");
     const store = getStore();
     await store.actions.init();
     const a = store.actions;
     a.openFirstRun();
-    a.firstRunDo({ type: "edit", field: "person", value: "Fon" });
-    a.firstRunDo({ type: "edit", field: "shop", value: "Baan Mali" });
-    a.firstRunDo({ type: "place", channel: "line" });
+    a.firstRunDo({ type: "name", value: "Baan Mali" });
     expect(words(renderToString(<Sidebar />))).not.toContain("Baan Mali");
     a.firstRunDo({ type: "next" });
     const html = renderToString(<Sidebar />);
-    expect(html).toMatch(/<span class="av" aria-hidden="true">F<\/span><span class="acct-n">Fon<\/span>/);
+    expect(html).toMatch(/<span class="av" aria-hidden="true">Y<\/span><span class="acct-n">You<\/span>/);
     expect(html).toMatch(/<span class="sb-ws-n">Baan Mali<\/span>/);
     a.firstRunEnd();
   });

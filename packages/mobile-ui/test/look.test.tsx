@@ -63,3 +63,60 @@ describe("useSettingsPrefs", () => {
     expect(store.get().theme).toBe("dark");
   });
 });
+
+describe("a host that gives no prefs store", () => {
+  it("shares one fallback store between Settings and the page, so a change in Settings reaches the look", async () => {
+    const view = render(
+      <MobileHostProvider host={{ YourMac: () => null }}>
+        <div className="r" data-t="light" data-testid="root">
+          <AppliedLook />
+          <Probe />
+        </div>
+      </MobileHostProvider>,
+    );
+    await act(async () => {
+      view.getByTestId("dark").click();
+    });
+    expect(view.getByTestId("root").getAttribute("data-t")).toBe("dark");
+  });
+});
+
+function Probe() {
+  const prefs = useSettingsPrefs();
+  return <button data-testid="dark" onClick={() => prefs.set({ theme: "dark" })} />;
+}
+
+describe("an OS theme change while Light or Dark is chosen", () => {
+  it("does not replace the explicit choice, and gives back the host's value once the choice ends", async () => {
+    const { store, root } = page();
+    await act(async () => {
+      await store.update({ theme: "dark" });
+    });
+    // The host's own writer follows the OS setting, as OwnerApp's `data-t={scheme}` does.
+    await act(async () => {
+      root.setAttribute("data-t", "light");
+      await Promise.resolve();
+    });
+    expect(root.getAttribute("data-t")).toBe("dark");
+    await act(async () => {
+      await store.update({ theme: "system" });
+    });
+    expect(root.getAttribute("data-t")).toBe("light");
+  });
+
+  it("keeps a host change that matches the explicit choice as the value to give back", async () => {
+    const { store, root } = page();
+    await act(async () => {
+      await store.update({ theme: "dark" });
+    });
+    // The host goes Dark while the person has Dark chosen: the attribute already reads dark, but this is the host's newest value.
+    await act(async () => {
+      root.setAttribute("data-t", "dark");
+      await Promise.resolve();
+    });
+    await act(async () => {
+      await store.update({ theme: "system" });
+    });
+    expect(root.getAttribute("data-t")).toBe("dark");
+  });
+});

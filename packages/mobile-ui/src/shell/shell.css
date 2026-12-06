@@ -69,6 +69,12 @@
   backdrop-filter: blur(16px) saturate(1.4);
 }
 
+/* On a tablet the Practice pill shares the title's row, after the title, instead of taking a row of its own. */
+.ps-slot-practice {
+  align-items: center;
+  min-width: 0;
+}
+
 /* ---- Practice: one compact pill ------------------------------------------------------------------------------------ */
 .ps-practice {
   display: inline-flex;
@@ -130,6 +136,54 @@
   --pf-safe-b: 0px;
 }
 
+/* ---- a page that scrolls under the top (a chat, item 338) ---------------------------------------------------------- */
+/* The top floats over the page, which runs to the top of the screen and starts its first line below the top's measured
+   height (MobileShell.tsx `useTopHeight` sets --ps-top-h on `main`; this is its value before the first measure). */
+.pf-shell {
+  --ps-top-h: 64px;
+}
+.pf-shell[data-float] .ps-top {
+  position: absolute;
+  top: 0;
+  right: 0;
+  left: 0;
+  z-index: 2;
+}
+.pf-shell[data-float] .ps-title {
+  display: flex;
+  justify-content: center;
+  overflow: visible;
+}
+.ps-notes {
+  width: 100%;
+}
+.pf-shell[data-float] .ps-body .pf-scroll {
+  padding-top: var(--ps-top-h);
+  scroll-padding-top: var(--ps-top-h);
+}
+/* The chat's link note sticks just under the floating top (chat.css `.pc-link`). */
+.pf-shell[data-float] .pc-link {
+  top: var(--ps-top-h);
+}
+/* The one blur behind the top: a single layer of its own on the compositor (`translateZ`), however long the thread under it,
+   never a blur per message. Its mask fades it out below the top, so the page goes soft as it scrolls under rather than
+   being cut at an edge. */
+.ps-blur {
+  position: absolute;
+  top: 0;
+  right: 0;
+  left: 0;
+  z-index: 1;
+  height: calc(var(--ps-top-h) + 20px);
+  pointer-events: none;
+  background: var(--glass-bg);
+  -webkit-backdrop-filter: blur(20px) saturate(1.4);
+  backdrop-filter: blur(20px) saturate(1.4);
+  -webkit-mask-image: linear-gradient(to bottom, currentColor calc(100% - 20px), transparent);
+  mask-image: linear-gradient(to bottom, currentColor calc(100% - 20px), transparent);
+  transform: translateZ(0);
+}
+
 /* ---- the page's pill, and the tab bar ------------------------------------------------------------------------------ */
 .ps-pill {
   flex: none;
@@ -138,7 +192,7 @@
 /* With the keyboard up, the bar tucks away and the pill docks just above the keyboard (model.ts DOCK_GAP_PX). The page
    already ends where the keyboard begins (frame.css `.pf-main` takes --pf-kb at its foot). */
 .pf-shell[data-kb] .ps-pill {
-  padding-bottom: var(--ps-dock);
+  padding-bottom: calc(var(--ps-dock) + max(0px, env(safe-area-inset-bottom, 0px) - var(--pf-kb, 0px)));
 }
 .ps-tabs {
   flex: none;
@@ -151,7 +205,18 @@
 }
 .ps-tab-list {
   display: flex;
+  /* The row never outgrows the bar: with two pins and a long label, or on a tablet's half-width column, the tabs give way
+     (their labels shrink, below) instead of centring past both edges. */
+  min-width: 0;
+  /* The list never grows past the bar, so with pinned tabs beside the three roots a label truncates (its own ellipsis) and
+     all five tabs stay on screen at 360px; a flex item would otherwise keep its content's width. */
+  box-sizing: border-box;
+  max-width: 100%;
   gap: 4px;
+  /* The list may be no wider than the bar and may shrink, so two long pinned labels ellipsize instead of pushing a tab off
+     a 375 point screen. Five tabs at 56 points still fit. */
+  min-width: 0;
+  max-width: 100%;
   margin: 0;
   padding: 4px;
   list-style: none;
@@ -163,6 +228,7 @@
 }
 .ps-tab-item {
   display: flex;
+  min-width: 44px;
 }
 /* A tab: 56 by 44 points, a soft pill on the one the person is on, never blue (Gate G1: blue means Working only). */
 .ps-tab {
@@ -170,9 +236,10 @@
   display: inline-flex;
   align-items: center;
   justify-content: center;
-  min-width: 56px;
+  /* 56 points when there is room, never under 44: labels truncate inside the floor, and five tabs of 44 fit 360px. */
+  min-width: 44px;
   min-height: 44px;
-  padding: 0 12px;
+  padding: 0 8px;
   border-radius: var(--rad-pill);
   color: var(--mut);
   font-size: var(--fs-12-5);
@@ -198,6 +265,7 @@
   border-radius: 8px;
 }
 .ps-tab-word {
+  min-width: 0;
   max-width: 9em;
   overflow: hidden;
   text-overflow: ellipsis;
@@ -236,6 +304,15 @@
     -webkit-backdrop-filter: none;
     backdrop-filter: none;
     background: var(--aui-overlay);
+  }
+  /* The page's own ground, solid behind the top and cut at its foot: nothing shows through it. */
+  .ps-blur {
+    height: var(--ps-top-h);
+    -webkit-backdrop-filter: none;
+    backdrop-filter: none;
+    background: var(--main);
+    -webkit-mask-image: none;
+    mask-image: none;
   }
 }
 /* Less motion: the tab's fill is there or not, at once (motion.css ends every move too; this keeps the rule here). */

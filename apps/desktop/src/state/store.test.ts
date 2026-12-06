@@ -1089,7 +1089,7 @@ describe("store", () => {
       ] as const;
     const teamCalls = (f: { calls: { op: string; params: Record<string, unknown> }[] }) => f.calls.filter((c) => c.op.startsWith("team.") || c.op === "bots.rename");
     const allRefused = async (a: Actions) => {
-      for (const [, run] of ops(a)) await expect(run()).rejects.toMatchObject({ code: "shop_switching", message: "Switching shops. Try again in a moment." });
+      for (const [, run] of ops(a)) await expect(run()).rejects.toMatchObject({ code: "shop_switching", message: "Switching workspaces. Try again in a moment." });
     };
 
     it("refuses every team op, the read too, in words and without asking the runtime, until the switch is answered and the shop shown; then each goes out as asked and answers as the contract says", async () => {
@@ -1212,7 +1212,7 @@ describe("store", () => {
         await switching;
         expect(store.getState().shops.current).toBe("b");
         slowGate.open();
-        expect(await outcome).toMatchObject({ code: "shop_moved", message: "The shop changed before the answer came. Check My team in that shop to see whether it was done." });
+        expect(await outcome).toMatchObject({ code: "shop_moved", message: "The workspace changed before the answer came. Check My team in that workspace to see whether it was done." });
       } finally {
         vi.useRealTimers();
       }
@@ -1398,6 +1398,17 @@ describe("store", () => {
     expect(store.getState().lastError).toBeNull();
     await store.actions.slashCommands("friren");
     expect(f.calls.filter((c) => c.op === "commands.list" && c.params.bot === "friren")).toHaveLength(2);
+  });
+
+  it("sendWithFiles goes to the chat the box names, not to the member selected by the time it runs", async () => {
+    const f = fakeBridge();
+    const store = createStore(f.bridge, { now: () => T0 });
+    await store.actions.init();
+    const other = store.getState().bots.find((b) => b.name !== store.getState().selectedBot)!.name;
+    const picked = store.getState().selectedBot;
+    await store.actions.sendWithFiles("for them", [{ name: "a.png", size: 3, kind: "file" as const, url: null, attach: "image" as const, read: async () => "QUJD" }], undefined, other);
+    expect(f.calls.filter((c) => c.op === "chat.attach" || c.op === "chat.send").map((c) => c.params.bot)).toEqual([other, other]);
+    expect(other).not.toBe(picked);
   });
 
   it("sendWithFiles attaches each file in order, then sends once; a failed attach sends nothing", async () => {

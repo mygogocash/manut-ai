@@ -51,11 +51,26 @@ describe("fillIndex", () => {
 
   it("takes an open chat's messages from the store with no request", async () => {
     const index = new MessageIndex();
-    const open = { loaded: true, messages: [{ id: "m9", role: "user", text: "already here", ts: 1 }] } as unknown as Chat;
+    const open = {
+      loaded: true,
+      messages: [
+        { id: "m9", role: "user", text: "already here", ts: 1 },
+        { id: "m10", role: "assistant", text: "and answered", ts: 2 },
+      ],
+    } as unknown as Chat;
     let reads = 0;
     await fillIndex(index, [entry("a")], { "fold:buddy:a": open }, async () => (reads++, []), () => {});
     expect(reads).toBe(0);
     expect(index.search("already", ["buddy:a"]).get("buddy:a")?.id).toBe("m9");
+  });
+
+  it("reads a thread whose open chat holds fewer messages than its row counts (a reconnect left the chat behind)", async () => {
+    const index = new MessageIndex();
+    const behind = { loaded: true, messages: [{ id: "m1", role: "user", text: "old words", ts: 1 }] } as unknown as Chat;
+    let reads = 0;
+    await fillIndex(index, [entry("a")], { "fold:buddy:a": behind }, async () => (reads++, [{ id: "m2", text: "ZX-42 from another client" }]), () => {});
+    expect(reads).toBe(1);
+    expect(index.search("ZX-42", ["buddy:a"]).get("buddy:a")?.id).toBe("m2");
   });
 
   it("forgets a thread that left the list", async () => {

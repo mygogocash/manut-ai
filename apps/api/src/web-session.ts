@@ -48,8 +48,10 @@ import { googleRoute, type GoogleRouteEnv } from "./google-connect";
 import { memoryRoute } from "./memory";
 import { hasExactly } from "./people";
 import { routinesRoute, type RoutineEnv } from "./routines";
+import { SEARCH_PATH, searchRoute } from "./search";
 import { signUpsOpen, type SelfServeEnv } from "./self-serve";
 import { budgetRoute, type BudgetEnv } from "./shop-budget";
+import { readUpdates } from "./updates";
 import { shopsRoute } from "./shops";
 import type { VaultEnv } from "./sign-in-vault";
 import { authCall, type TenantDataEnv } from "./tenant-data";
@@ -76,6 +78,8 @@ export const SIGN_IN_COOKIE = "__Host-manut-sign-in";
 export const ACCESS_COOKIE = "__Host-manut-access";
 export const SHOP_COOKIE_PREFIX = "__Host-manut-shop-";
 export const WEB_ACCOUNT_DELETION_PATH = "/v1/web/account/deletion";
+/// The web app's search (item 348a). The Worker's ingress gate counts it in `CHAT_LIMITER` with `POST /v1/search`.
+export const WEB_SEARCH_PATH = "/v1/web/search";
 
 /// Whether a path is the web app's chat proxy: `/v1/web/chat` and everything under `/v1/web/chat/`. The Worker's ingress
 /// gate counts every call to one of these against `CHAT_LIMITER`, matching `isChatPath`, so the web proxy can never bypass
@@ -117,7 +121,7 @@ type Role = "owner" | "helper";
 type Jar = {
   signIn: { deviceId: string; refresh: string } | null;
   access: string | null;
-  shops: Map<string, { as: string; token: string }>;
+  shops: Map<string, { as: string; token: string; device: string | null }>;
 };
 
 /// A shop as the app is told of it: who owns it, the person's role there and the id their decisions name, and whether a
@@ -170,12 +174,16 @@ const callMemory = (env: WebSessionEnv, ctx: ExecutionContext, _flags: WebSessio
   (request, url) => memoryRoute(request, url, env, ctx);
 const callBudget = (env: WebSessionEnv, _ctx: ExecutionContext, _flags: WebSessionFlags): InnerCall =>
   (request, url) => budgetRoute(request, url, env);
+const callUpdates = (env: WebSessionEnv, _ctx: ExecutionContext, _flags: WebSessionFlags): InnerCall =>
+  (request, url) => readUpdates(request, url, env);
 const callVault = (env: WebSessionEnv, _ctx: ExecutionContext, _flags: WebSessionFlags): InnerCall =>
   (request, url) => ownerVaultRoute(request, url, env);
 const callGoogle = (env: WebSessionEnv, _ctx: ExecutionContext, flags: WebSessionFlags): InnerCall =>
   (request, url) => googleRoute(request, url, env, { flags });
 const callShops = (env: WebSessionEnv, ctx: ExecutionContext, _flags: WebSessionFlags): InnerCall =>
   (request, url) => shopsRoute(request, url, env, ctx);
+const callSearch = (env: WebSessionEnv, _ctx: ExecutionContext, _flags: WebSessionFlags): InnerCall =>
+  (request, url) => searchRoute(request, url, env);
 
 /// Every static shop-scoped proxy route under `/v1/web/*`. Each checks `stillSignedIn` before using the shop's cookie,
 /// validates the query or body keys before forwarding, and passes the inner route's answer back through `passOn`.
@@ -185,6 +193,9 @@ const SHOP_ROUTES: ReadonlyMap<string, ShopRouteEntry> = new Map([
 
   // Chat (static paths live here so `/removal` and `/remove` are never matched as a thread id)
   ["/v1/web/chat/threads", { GET: { innerPath: "/v1/chat/threads", query: [], target: callChat } }],
+  // The shop's lifelong conversation with Manut (item 342a). Messages to it go through `/v1/web/chat/messages` with
+  // `thread: "companion"`, a value the field already carries, so that route's allowlist is unchanged.
+  ["/v1/web/chat/companion", { GET: { innerPath: "/v1/chat/companion", query: [], target: callChat } }],
   ["/v1/web/chat/messages", {
     POST: {
       method: "POST",
@@ -209,6 +220,15 @@ const SHOP_ROUTES: ReadonlyMap<string, ShopRouteEntry> = new Map([
       innerPath: "/v1/chat/threads/removal/decision",
       keys: { exact: ["approval", "seenRevision", "approve"] },
       maxBytes: CHAT_REMOVAL_BODY_BYTES,
+      target: callChat,
+    },
+  }],
+  // The owner's pin on a task thread (item 343), kept with the thread so it follows them to every device.
+  ["/v1/web/chat/threads/pin", {
+    POST: {
+      method: "POST",
+      innerPath: "/v1/chat/threads/pin",
+      keys: { exact: ["id", "pinned"] },
       target: callChat,
     },
   }],
@@ -239,8 +259,21 @@ const SHOP_ROUTES: ReadonlyMap<string, ShopRouteEntry> = new Map([
   ["/v1/web/routines/resume", {
     POST: { method: "POST", innerPath: "/v1/routines/resume", keys: { exact: ["routineId"] }, target: callRoutines },
   }],
+  // A routine's removal is the same three-step ask as a team member's: the exact routine and the name the owner saw, the
+  // owner's one press, then the removal that consumes that yes (routines.ts, removal-approval.ts).
+  ["/v1/web/routines/removal", {
+    POST: { method: "POST", innerPath: "/v1/routines/removal", keys: { exact: ["routineId", "name"] }, target: callRoutines },
+  }],
+  ["/v1/web/routines/removal/decision", {
+    POST: {
+      method: "POST",
+      innerPath: "/v1/routines/removal/decision",
+      keys: { exact: ["approval", "seenRevision", "approve"] },
+      target: callRoutines,
+    },
+  }],
   ["/v1/web/routines/remove", {
-    POST: { method: "POST", innerPath: "/v1/routines/remove", keys: { exact: ["routineId"] }, target: callRoutines },
+    POST: { method: "POST", innerPath: "/v1/routines/remove", keys: { exact: ["routineId", "approval"] }, target: callRoutines },
   }],
   ["/v1/web/routines/allowance", {
     POST: {
@@ -263,6 +296,12 @@ const SHOP_ROUTES: ReadonlyMap<string, ShopRouteEntry> = new Map([
   }],
   ["/v1/web/team/resume", {
     POST: { method: "POST", innerPath: "/v1/team/resume", keys: { exact: [] }, target: callRoutines },
+  }],
+  ["/v1/web/team/member/pause", {
+    POST: { method: "POST", innerPath: "/v1/team/member/pause", keys: { exact: ["member"] }, target: callRoutines },
+  }],
+  ["/v1/web/team/member/resume", {
+    POST: { method: "POST", innerPath: "/v1/team/member/resume", keys: { exact: ["member"] }, target: callRoutines },
   }],
   ["/v1/web/team/add", {
     POST: { method: "POST", innerPath: "/v1/team/add", keys: { exact: ["member"] }, target: callRoutines },
@@ -313,6 +352,20 @@ const SHOP_ROUTES: ReadonlyMap<string, ShopRouteEntry> = new Map([
 
   // Budget & limits
   ["/v1/web/budget", { GET: { innerPath: "/v1/budget", query: [], target: callBudget } }],
+
+  // Manut's update feed (item 333a): the posts only. The live socket stays the desktop's, opened with its own ticket.
+  ["/v1/web/feed", { GET: { innerPath: "/v1/feed", query: ["before", "limit"], target: callUpdates } }],
+
+  // Search (item 348a): the words, the scope and the limit, and nothing else.
+  // The words travel in the body, never the URL: Cloudflare's request logs keep each URL. A GET is refused (405).
+  [WEB_SEARCH_PATH, {
+    POST: {
+      method: "POST",
+      innerPath: SEARCH_PATH,
+      keys: { allowed: ["q", "scope", "limit"], required: ["q"] },
+      target: callSearch,
+    },
+  }],
 
   // Vault sign-ins and outposts (owner Connections)
   ["/v1/web/vault/sign-ins", {
@@ -475,10 +528,16 @@ function cookiesOf(request: Request): Jar {
     } else if (name === ACCESS_COOKIE && !jar.access) {
       if (LIFTED_TOKEN.test(value)) jar.access = value;
     } else if (name.startsWith(SHOP_COOKIE_PREFIX) && !jar.shops.has(name)) {
-      const tilde = value.indexOf("~");
-      const as = value.slice(0, tilde);
-      const token = value.slice(tilde + 1);
-      if (tilde > 0 && DECIDER.test(as) && SHOP_TOKEN.test(token)) jar.shops.set(name, { as, token });
+      // A value is `<device>!<as>~<token>`, bound to the sign-in that opened it. One without the binding (from before it
+      // existed) reads as unbound and is never used: the shops listing replaces it.
+      const bang = value.indexOf("!");
+      const bound = bang > 0 && WEB_DEVICE.test(value.slice(0, bang));
+      const device = bound ? value.slice(0, bang) : null;
+      const rest = bound ? value.slice(bang + 1) : value;
+      const tilde = rest.indexOf("~");
+      const as = rest.slice(0, tilde);
+      const token = rest.slice(tilde + 1);
+      if (tilde > 0 && DECIDER.test(as) && SHOP_TOKEN.test(token)) jar.shops.set(name, { as, token, device });
     }
   }
   return jar;
@@ -670,11 +729,24 @@ function signedOut(env: WebSessionEnv, jar: Jar): Response {
     [clearCookie(ACCESS_COOKIE), ...[...jar.shops.keys()].map(clearCookie)]);
 }
 
+/// A shop cookie's value, bound to the sign-in whose device id is in the jar. A response that lands after the browser
+/// switched accounts would otherwise install the previous person's shop session beside the new person's sign-in, and
+/// `stillSignedIn` alone would let it through. Each sign-in has its own random device id, which a refresh keeps. With no
+/// sign-in to bind to the value is left unbound, which `boundToSignIn` never accepts.
+function shopValue(jar: Jar, as: string, token: string): string {
+  return jar.signIn ? `${jar.signIn.deviceId}!${as}~${token}` : `${as}~${token}`;
+}
+
+/// Whether a held shop session was opened under the sign-in the browser holds now.
+function boundToSignIn(jar: Jar, held: { device: string | null }): boolean {
+  return held.device !== null && jar.signIn !== null && held.device === jar.signIn.deviceId;
+}
+
 /// The session the browser holds for `shop`, with its cookie's name, or null.
 async function heldFor(jar: Jar, shop: string): Promise<{ name: string; token: string } | null> {
   const name = await shopCookieName(shop);
   const held = jar.shops.get(name);
-  return held && tokenShop(held.token) === shop ? { name, token: held.token } : null;
+  return held && tokenShop(held.token) === shop && boundToSignIn(jar, held) ? { name, token: held.token } : null;
 }
 
 /// A shop route's answer, passed on as it was, with its shop named on a 401, and the cookies a refresh of the sign-in set
@@ -830,7 +902,7 @@ async function shops(request: Request, url: URL, env: WebSessionEnv, ctx: Execut
       ...(typeof entry.teamWaits === "string" ? { teamWaits: entry.teamWaits } : {}),
     };
     const held = jar.shops.get(name);
-    if (held && tokenShop(held.token) === shop.id) {
+    if (held && tokenShop(held.token) === shop.id && boundToSignIn(jar, held)) {
       views.push({ ...shop, you: held.as, ready: true });
       continue;
     }
@@ -845,7 +917,7 @@ async function shops(request: Request, url: URL, env: WebSessionEnv, ctx: Execut
     if (opened?.ok && typeof token === "string" && tokenShop(token) === shop.id && typeof expiresAt === "string" &&
         (role === "owner" || role === "helper") && typeof as === "string" && DECIDER.test(as)) {
       const seconds = (Date.parse(expiresAt) - Date.now()) / 1000 - SHOP_EARLY_SECONDS;
-      cookies.push(setCookie(name, `${as}~${token}`, seconds));
+      cookies.push(setCookie(name, shopValue(jar, as, token), seconds));
       views.push({ ...shop, role, you: as, ready: true });
     } else {
       views.push({ ...shop, you: null, ready: false });
@@ -872,6 +944,11 @@ async function newShop(request: Request, url: URL, env: WebSessionEnv, ctx: Exec
   const cookies: string[] = [];
   const response = await withPersonSession(env, jar, cookies, (access) => {
     const create = inner(url, "/v1/shops/new", "POST", access, body);
+    // The inner route counts every make against the source it came from (self-serve.ts, `SELF_SERVE_MAKES_PER_SOURCE_DAY`)
+    // and makes nothing when it cannot read one, so the browser's own address, which Cloudflare set on the outer request,
+    // goes with it. A browser cannot set this header on the outer request: Cloudflare replaces it at the edge.
+    const ip = request.headers.get("cf-connecting-ip");
+    if (ip !== null) create.request.headers.set("cf-connecting-ip", ip);
     return shopsRoute(create.request, create.url, env, ctx);
   });
   if (!response) return signedOut(env, jar);
@@ -890,7 +967,7 @@ async function newShop(request: Request, url: URL, env: WebSessionEnv, ctx: Exec
     return answer({ error: "web_unavailable" }, 503, cookies);
   }
   const seconds = (Date.parse(expiresAt) - Date.now()) / 1000 - SHOP_EARLY_SECONDS;
-  cookies.push(setCookie(await shopCookieName(shopId), `${as}~${token}`, seconds));
+  cookies.push(setCookie(await shopCookieName(shopId), shopValue(jar, as, token), seconds));
   return answer({
     shop: { id: shopId, name: shop.name, ownerName: shop.ownerName, template: shop.template ?? null },
     role: "owner",

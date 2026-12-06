@@ -56,6 +56,8 @@ export const WRITE_OPS = [
   "jobs.stop",
   "team.pause",
   "team.resume",
+  "team.pauseMember",
+  "team.resumeMember",
   "memory.remember",
   "memory.confirm",
   "memory.correct",
@@ -63,6 +65,8 @@ export const WRITE_OPS = [
   "routine.create",
   "routine.pause",
   "routine.resume",
+  "routine.removal",
+  "routine.removalDecision",
   "routine.allowNightReplies",
   "routine.stopNightReplies",
   "routine.remove",
@@ -696,7 +700,7 @@ export interface ShopWorkJson {
   tasks: unknown[];
   schedules: unknown[];
   attention: unknown[];
-  team: { paused: boolean; since: string | null; members: string[] };
+  team: { paused: boolean; since: string | null; members: string[]; jobs?: "safe_point"; pausedMembers?: Record<string, string> };
   routines: Record<string, unknown>[];
   questions: QuestionJson[];
 }
@@ -914,6 +918,21 @@ function teamMemberRoutes(api: FakeApi, owned: Owned, now: () => number): void {
     w.team = { ...w.team, members: ROSTER.filter((m) => m === member || w.team.members.includes(m)) };
     return { status: 200, json: { team: w.team } };
   }));
+  // Pausing one member, or resuming it (apps/api's `/routines/team/member`): only a member on, the field left out once nobody is
+  // paused alone, and a second press changing nothing.
+  for (const [path, paused] of [["/v1/team/member/pause", true], ["/v1/team/member/resume", false]] as const) {
+    api.on("POST", path, (req) => owned(req, (_shop, w) => {
+      if (!exact(req.body, ["member"]) || !ROSTER.includes(req.body.member as string)) return { status: 400, json: { error: "invalid_request" } };
+      const member = req.body.member as string;
+      if (!w.team.members.includes(member)) return { status: 404, json: { error: "not_on_team" } };
+      const { pausedMembers, ...rest } = w.team;
+      const next = { ...pausedMembers };
+      if (paused) next[member] ??= iso(now());
+      else delete next[member];
+      w.team = Object.keys(next).length > 0 ? { ...rest, pausedMembers: next } : rest;
+      return { status: 200, json: { team: w.team } };
+    }));
+  }
   api.on("POST", "/v1/team/removal", (req) => owned(req, (shop, w) => {
     if (!exact(req.body, ["member"])) return { status: 400, json: { error: "invalid_request" } };
     const member = req.body.member as string;
@@ -946,6 +965,7 @@ function teamMemberRoutes(api: FakeApi, owned: Owned, now: () => number): void {
     if ((held.record.request.detail as { memberId: string }).memberId !== body.member) return { status: 409, json: { error: "approval_mismatch" } };
     if (held.consumed) return { status: 409, json: { error: "approval_consumed" } };
     if (held.record.status !== "decided" || held.record.decision.optionId !== "remove") return { status: 409, json: { error: "approval_required" } };
+    if ((held.record.request.expiresAt ?? Infinity) <= now()) return { status: 409, json: { error: "approval_expired" } };
     held.consumed = true;
     w.team = { ...w.team, members: w.team.members.filter((m) => m !== body.member) };
     return { status: 200, json: { team: w.team } };
@@ -1284,14 +1304,59 @@ function ownerRoutineRoutes(api: FakeApi, owned: Owned, now: () => number): void
       return { status: 200, json: { routine } };
     }),
   );
+  // Removing one takes the shared removal approval (item 238b): `/v1/routines/removal` opens the exact ask, `/removal/decision`
+  // settles it once, and `/v1/routines/remove` takes exactly `{ routineId, approval }` and consumes the yes with the removal.
+  const exact = (body: unknown, keys: readonly string[]): body is Record<string, unknown> =>
+    !!body && typeof body === "object" && !Array.isArray(body) && Object.keys(body).length === keys.length && keys.every((k) => k in body);
+  const removals = new Map<string, { shop: string; record: ApprovalRecord; consumed: boolean }>();
+  let seq = 0;
+  api.on("POST", "/v1/routines/removal", (req) =>
+    owned(req, (shop, w) => {
+      if (!exact(req.body, ["routineId", "name"]) || typeof req.body.routineId !== "string") return { status: 400, json: { error: "invalid_request" } };
+      const body = req.body as { routineId: string; name: string };
+      const routine = w.routines.find((r) => r.id === body.routineId);
+      if (!routine) return { status: 404, json: { error: "not_found" } };
+      if (routine.name !== body.name) return { status: 409, json: { error: "routine_changed" } };
+      const id = `routine-removal-${++seq}`;
+      const opened = openTransition(undefined, { id, kind: "command", expiresAt: Date.now() + 600_000,
+        detail: { action: "routine.remove", tenant: shop, shopName: shop, routineId: body.routineId, name: body.name },
+        options: [{ id: "remove", label: "Remove routine", effect: "approve" }, { id: "keep", label: "Cancel", effect: "decline" }],
+      }, Date.now());
+      if (!opened.result.ok || !opened.next) throw new Error("not_opened");
+      removals.set(id, { shop, record: opened.next, consumed: false });
+      return { status: 200, json: { request: opened.result.request } };
+    }),
+  );
+  api.on("POST", "/v1/routines/removal/decision", (req) =>
+    owned(req, (shop) => {
+      if (!exact(req.body, ["approval", "seenRevision", "approve"])) return { status: 400, json: { error: "invalid_request" } };
+      const body = req.body as { approval: string; seenRevision: number; approve: boolean };
+      const held = removals.get(body.approval);
+      if (!held || held.shop !== shop) return { status: 404, json: { error: "approval_not_found" } };
+      const decided = decideTransition(held.record, { requestId: body.approval, seenRevision: body.seenRevision,
+        optionId: body.approve ? "remove" : "keep", decidedBy: "test-owner", role: "owner" }, { now: Date.now(), running: {} });
+      if (!decided.result.ok) return { status: decided.result.refused === "expired" ? 410 : 409,
+        json: { error: decided.result.refused === "expired" ? "approval_expired" : decided.result.refused } };
+      if (decided.next) held.record = decided.next;
+      return { status: 200, json: { decision: decided.result.decision } };
+    }),
+  );
   api.on("POST", "/v1/routines/remove", (req) =>
-    owned(req, (_shop, w) => {
+    owned(req, (shop, w) => {
       const body = req.body as Record<string, unknown> | undefined;
-      if (!body || typeof body !== "object" || Object.keys(body).length !== 1 || typeof body.routineId !== "string" || !/^rt-[0-9a-z-]{1,64}$/.test(body.routineId)) {
+      if (!exact(body, ["routineId", "approval"]) || typeof body.routineId !== "string" || !/^rt-[0-9a-z-]{1,64}$/.test(body.routineId) ||
+          typeof body.approval !== "string") {
         return { status: 400, json: { error: "invalid_request" } };
       }
+      const held = removals.get(body.approval);
+      if (!held || held.shop !== shop) return { status: 404, json: { error: "approval_not_found" } };
+      if ((held.record.request.detail as { routineId: string }).routineId !== body.routineId) return { status: 409, json: { error: "approval_mismatch" } };
+      if (held.consumed) return { status: 409, json: { error: "approval_consumed" } };
+      if (held.record.request.expiresAt! <= Date.now()) return { status: 410, json: { error: "approval_expired" } };
+      if (held.record.status !== "decided" || held.record.decision.optionId !== "remove") return { status: 409, json: { error: "approval_required" } };
       const at = w.routines.findIndex((r) => r.id === body.routineId);
       if (at < 0) return { status: 404, json: { error: "not_found" } };
+      held.consumed = true;
       w.routines.splice(at, 1);
       return { status: 200, json: { removed: body.routineId } };
     }),

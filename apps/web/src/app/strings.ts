@@ -6,6 +6,8 @@
 /// does and shows its exact words, as the approval page does. Signing in uses the join page's words (join/strings.ts).
 
 import { macEn, type ControlsWords, type DataWords, type MacStrings, type SettingsWords, type SitesWords } from "@manut/mobile-ui";
+import type { CompanionRefusal } from "./companion";
+import type { AttachWords } from "@manut/mobile-ui";
 
 export type AppStrings = {
   locale: string;
@@ -56,6 +58,13 @@ export type AppStrings = {
     unpinned: string;
     search: string;
     settings: string;
+    /// Home (item 337), under the keys the phone's dictionaries use (`phone.greetNamed` and the rest).
+    greetNamed: string;
+    homeAsk: string;
+    cannotStart: string;
+    deck: string;
+    allClear: string;
+    needsYouCount: string;
   };
   /// The words of Settings and Search in the mobile shell (item 340), under the same keys the phone's dictionaries use
   /// (apps/desktop/src/i18n/<lang>/phone.ts), so the one screen is drawn with either. Workspace, never shop.
@@ -74,6 +83,33 @@ export type AppStrings = {
 
   chatTitle: string;
   chatBody: string;
+  /// The Manut tab's lifelong conversation (item 342), in the mobile shell.
+  companion: {
+    messageLabel: string;
+    send: string;
+    you: string;
+    sending: string;
+    notSent: string;
+    tryAgain: string;
+    earlier: string;
+    loading: string;
+    empty: string;
+    /// The person owns no workspace that is open now: the conversation is an owner's.
+    noOwned: string;
+    /// Why it could not be read, or a message not sent.
+    why: Record<CompanionRefusal, string>;
+    /// A helper handing the owner a request they may not decide.
+    passOnNote: (owner: string) => string;
+    passOn: (owner: string) => string;
+    passingOn: string;
+    passedOn: (owner: string) => string;
+    passOnBadNote: string;
+    passOnFailed: string;
+    /// Under the person's message the server let through to the model (item 343): never on a timer, never assumed.
+    seen: string;
+    /// The composer's + and its sheet (item 343).
+    attach: AttachWords;
+  };
 
   shopsTitle: string;
   youOwn: string;
@@ -257,6 +293,12 @@ export const en: AppStrings = {
     unpinned: "{name} is no longer pinned.",
     search: "Search",
     settings: "Settings",
+    greetNamed: "{greeting}, {name}",
+    homeAsk: "What would you like to work on?",
+    cannotStart: "Chatting with Manut is not available yet. It comes once the team's AI model is switched on.",
+    deck: "Right now",
+    allClear: "Nothing needs you",
+    needsYouCount: "Needs you, {count} waiting",
   },
   controls: {
     scheduled: "Scheduled",
@@ -268,7 +310,7 @@ export const en: AppStrings = {
     loading: "Loading…",
     loadFailed: "This did not load. Try again.",
     retry: "Try again",
-    changeFailed: "That did not work. Nothing was changed.",
+    changeFailed: "That did not work. Check the list to see where things stand now.",
     paused: "Paused",
     nextRun: "Next: {when}",
     pause: "Pause",
@@ -513,6 +555,58 @@ export const en: AppStrings = {
   chatTitle: "Chat with Manut",
   chatBody:
     "Chatting with Manut comes once the team's AI model is switched on. Until then, the team asks before anything public, costly or final, and you answer in Needs you.",
+  companion: {
+    messageLabel: "Message Manut",
+    send: "Send",
+    you: "You",
+    sending: "Sending",
+    notSent: "Didn't send",
+    tryAgain: "Try again",
+    earlier: "Show earlier messages",
+    loading: "Opening your chat with Manut",
+    empty: "Say hello to Manut. Anything public, costly or final still asks you first, here in this chat.",
+    noOwned: "Chatting with Manut belongs to a workspace's owner. What waits for you is here.",
+    why: {
+      offline: "Manut AI could not confirm this was sent, as the connection failed. Check your chat before you try again.",
+      signed_out: "You're signed out. Sign in again to chat with Manut.",
+      session_ended: "Manut AI could not open this workspace just now. Try again in a moment.",
+      owner_only: "Only the workspace's owner chats with Manut.",
+      switched_off: "Chatting with Manut isn't switched on for this workspace yet.",
+      consent_required: "Manut needs your consent to work in the cloud before it can answer.",
+      rate_limited: "That's a lot of messages this hour. Try again in a few minutes.",
+      budget_exceeded: "This month's AI budget is used up, so Manut can't answer until it's raised.",
+      companion_full: "Your chat with Manut is full. Remove an old part of it to go on.",
+      not_configured: "Manut can't answer yet: the AI model isn't set up for this workspace.",
+      too_long: "That message is too long. Send it in parts.",
+      bad_file: "That file can't be sent. Attach a text file of up to 20,000 characters.",
+      unavailable: "Manut couldn't answer just now. Try again in a moment.",
+    },
+    passOnNote: (owner) => `A note for ${owner}`,
+    passOn: (owner) => `Pass on to ${owner}`,
+    passingOn: "Passing on",
+    passedOn: (owner) => `Passed on to ${owner}. It waits for them.`,
+    passOnBadNote: "Write a note of up to 500 characters.",
+    passOnFailed: "It could not be passed on just now. Try again in a moment.",
+    seen: "Seen",
+    attach: {
+      attach: "Attach a text file",
+      title: "Attach to your next message",
+      chooseFile: "Choose a text file",
+      pasteLabel: "Or paste text",
+      nameLabel: "Name it (optional)",
+      addPasted: "Attach the text",
+      cancel: "Cancel",
+      textOnly: "Text files only for now: pictures and other files can't be sent yet.",
+      remove: (name) => `Remove ${name}`,
+      chars: (count) => `${count.toLocaleString("en-GB")} characters`,
+      why: {
+        binary: "Only a text file can be attached. Pictures and other files can't be sent yet.",
+        too_long: "That's more than 20,000 characters. Attach a shorter part.",
+        empty: "There's nothing in it to attach.",
+        bad_name: "That name can't be used. Use up to 120 characters on one line, with no double quotes.",
+      },
+    },
+  },
 
   shopsTitle: "Your shops",
   youOwn: "You own this shop",

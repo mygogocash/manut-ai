@@ -84,14 +84,15 @@ import { memoryHandlers } from "./memory";
 import { addPage, askOlder, dropOlder, forgetAsk, keepOlder, nextCursor, olderOf, type TaskList } from "./older";
 import { ownerCodeHandlers } from "./ownerCode";
 import { peopleHandlers } from "./people";
+import { RemovalRequests } from "./removal";
+import type { RemovalApproval } from "../removalIntent";
 import { parseQuestionRef, pendingQuestions, QUESTION_ANSWER_PATH, questionsLeft, questionWords } from "./questions";
 import { artifactHandlers } from "./artifacts";
+import { updateHandlers } from "./updates";
 import { isShopTemplateId, MADE_SHOPS_LIMIT, shopNameOf, type MakeShopRefusal } from "../makeShop";
 import type { OlderState, TeamState } from "../mission";
 import { MAX_ROUTINES, newRoutineRefusal, problemWords, triggerBody, type RoutineRow } from "../routines";
 import type { ApiSession, SignInState } from "./session";
-import { RemovalRequests } from "./removal";
-import type { RemovalApproval } from "../removalIntent";
 import { decodeTeam, decodeTeamRoutines, ROSTER_ORDER, readShop, readTaskPage, type ReadFailure, type ShopPart, type ShopRead, type ShopSnapshot, type ShopTeam, type ShopWork, type TeamRoutine } from "./shop";
 import { departureOf, listShops, ShopSessions, type Departure, type Left, type ShopAnswer } from "./shops";
 import { attentionRows, automationRows, memberName, onTeam, pendingAsks, routineRows, taskOpen, team, TEAM, threadRows } from "./view";
@@ -154,6 +155,10 @@ export interface HostOptions {
   /** How the live feed opens a socket (feed.ts): the page's own WebSocket in the app. Without it, or for an origin the
    *  app's CSP gives no socket, there is no feed and the minute's read is all there is. */
   feed?: { open: OpenSocket };
+  /** Whether a read that finds the person in no workspace asks the API to make their first one (item 305, `landInFirst`).
+   *  The app's own host does (`sharedHttpHost`); a host made without it does not, so a test of something else sees only the
+   *  requests it is about. */
+  landInFirst?: boolean;
 }
 
 const notFound = () => new OpError("not_found", t("rt.notFound"));
@@ -171,7 +176,7 @@ const notYetShow = (): never => {
 const FAILURE_TEXT: Record<ReadFailure, Parameters<typeof t>[0]> = { signed_out: "rt.signedOut", offline: "rt.offline", unavailable: "rt.unavailable" };
 /** The API's refusals of a shop of one's own that the page has words for; any other is the API not making it. */
 const MAKE_REFUSALS: ReadonlySet<string> = new Set(["sign_ups_closed", "invalid_name", "invalid_owner_name", "unknown_template", "too_many_shops",
-  "sign_ups_full"]);
+  "sign_ups_full", "too_many_from_here"]);
 /** What a shop the person helps at answers about its team: it is its owner's to see and change. */
 const ownerOnly = (shop: ShopRow) => new OpError("owner_only", t("rt.ownerOnly", { owner: shop.owner, shop: shop.name }));
 
@@ -182,6 +187,9 @@ const PASS_ON_PATH = (requestId: string) => `/v1/approvals/${encodeURIComponent(
 /** The team's routines: `POST` makes one (`GET` lists them, with the shop's read), and `/remove` takes one away. */
 const ROUTINES_PATH = "/v1/routines";
 const REMOVE_ROUTINE_PATH = "/v1/routines/remove";
+/** The removal ask and its settling, before `REMOVE_ROUTINE_PATH` consumes the yes (item 238b). */
+const ROUTINE_REMOVAL_PATH = "/v1/routines/removal";
+const ROUTINE_REMOVAL_DECISION_PATH = "/v1/routines/removal/decision";
 /** What the API's refusals of a new routine say in words of their own: its limit, and the package's and the API's own reasons for
  *  what is wrong with one. Any other is "did not make this change" (`not_found` is the generic 404's). */
 const routineWords = (code: string): string | null => (code === "full" ? t("routines.err.full", { max: MAX_ROUTINES }) : problemWords(code));
@@ -270,7 +278,7 @@ const memberWords = (code: string): string | null =>
     : code === "approval_expired" ? t("team.members.expired") : null;
 
 /** The writes the owner makes to a shop's team (`change`): refused while only a kept read is shown, as every write is. */
-const TEAM_CHANGES = new Set(["jobs.stop", "team.pause", "team.resume", "team.add", "team.removal", "team.removalDecision", "team.remove", "routine.create", "routine.pause", "routine.resume", "routine.allowNightReplies", "routine.stopNightReplies", "routine.remove", "automations.pause", "automations.resume"]);
+const TEAM_CHANGES = new Set(["jobs.stop", "team.pause", "team.resume", "team.pauseMember", "team.resumeMember", "team.add", "team.removal", "team.removalDecision", "team.remove", "routine.create", "routine.pause", "routine.resume", "routine.allowNightReplies", "routine.stopNightReplies", "routine.removal", "routine.removalDecision", "routine.remove", "automations.pause", "automations.resume", "automations.remove"]);
 /** Buddy's chat's writes (chat.ts): a message, a conversation prepared, and a conversation removed. Refused while only a kept read is
  *  shown, as every write is (a steer too, though live it only says `rejected`): a conversation made then could not be sent to, a message is never held to be sent later, and a removal
  *  needs the live API to delete anything. */
@@ -288,6 +296,8 @@ export class HttpHost {
   /** The removal approvals for team members this runtime opened, held live until each is consumed (removal.ts). */
   private readonly memberRemovals = new RemovalRequests();
   private readonly devices: DeviceWatch;
+  /** The routine removal asks this runtime opened and how each was settled, live only (removal.ts). */
+  private readonly routineRemovals = new RemovalRequests();
   /** What the screens are answered from: the latest good read, or while the API cannot be reached the kept one. */
   private snapshot: ShopSnapshot | null = null;
   /** The shop the person chose to view, when they are in several; the first one listed until they choose. */
@@ -295,6 +305,10 @@ export class HttpHost {
   /** The shops the person's place in ended while this ran, newest first: the account row says so until the app starts
    *  again, and their asks close in these words. */
   private departed: { shop: ShopRow; departure: Departure }[] = [];
+  /** Whether this sign-in already asked the API for the person's first workspace (item 305), so a read that finds them in
+   *  none asks once, not every minute: a refusal (sign-ups closed, a limit) stands until the next sign-in or start. */
+  private firstAsked = false;
+  private readonly asksFirst: boolean;
   /** The read an earlier run kept, looked at once for the outage that is on, and for whom (a new sign-in is a new look). */
   private onDisk: { tenant: string; read: CachedRead } | null = null;
   private clients = 0;
@@ -330,6 +344,7 @@ export class HttpHost {
     this.keeping = opts.keeping ?? (() => true);
     this.shopSessions = opts.shops ?? new ShopSessions(opts.session, this.now);
     this.devices = opts.devices ?? new DeviceWatch();
+    this.asksFirst = opts.landInFirst === true;
     const url = opts.feed ? feedUrl(opts.session.origin) : null;
     this.feeds = opts.feed && url
       ? new ShopFeeds({ url, open: opts.feed.open, now: this.now, link: { look: (shop) => this.lookAtFeed(shop), ping: () => this.onFeedPing() } })
@@ -403,6 +418,7 @@ export class HttpHost {
     this.forgotten += 1;
     this.viewing = null;
     this.departed = [];
+    this.firstAsked = false;
     this.attempt = 0;
     this.show("connecting", NO_CACHE);
   }
@@ -422,6 +438,7 @@ export class HttpHost {
       this.forgotten += 1;
       this.viewing = null;
       this.departed = [];
+      this.firstAsked = false;
       this.show("signed_out", NO_CACHE);
       // The shops listed were the session's: the account row and the switcher stop naming them (a deleted account's shop
       // above all, item 124).
@@ -498,14 +515,42 @@ export class HttpHost {
    *  some, each one's asks with its own session, and the one viewed as the pages' shop. A shop the person's place in
    *  ended on the way is said so at once (`depart`), whatever else the read finds. */
   private async readAll(): Promise<ShopRead> {
-    const listed = await listShops(this.session);
+    let listed = await listShops(this.session);
     if (!listed.ok) return { ok: false, failure: listed.failure };
-    const read = await this.shopSessions.readAll(listed.shops);
+    let read = await this.shopSessions.readAll(listed.shops);
     this.depart(read.left, listed.shops);
+    // After the departures of this very read are recorded, so a shop the person's place in ended on the way, which the list
+    // already leaves out, can never read as "in none" and make a new one in its place.
+    if (read.ok && (await this.landInFirst(listed.shops))) {
+      listed = await listShops(this.session);
+      if (!listed.ok) return { ok: false, failure: listed.failure };
+      // A "has a workspace" answer can come while the other device's make is still counting, when the list does not have it
+      // yet. If that make then fails and gives its slot back, nobody asks again, so the next read asks once more.
+      if (!listed.shops.length) this.firstAsked = false;
+      read = await this.shopSessions.readAll(listed.shops);
+      this.depart(read.left, listed.shops);
+    }
     if (!read.ok) return { ok: false, failure: read.failure };
     if (read.parts.length) return { ok: true, snapshot: this.atShops(read.parts, read.unreadable, this.now()) };
     // In no shop, or every one left in this very read: the signed-in tenant, as before shops.
     return readShop(this.session, this.now);
+  }
+
+  /** Signing in lands a person in a workspace of their own (item 305; docs/pilot-api.md, "Your first workspace"): the first read
+   *  of a sign-in that finds them in none asks the API once to make one, named in their language, and views it. Answers
+   *  whether the list should be read again: a workspace was made, or the API says they already have one (another device made
+   *  it a moment ago, or is still making it). Nothing is asked for a person whose place in a workspace ended while this ran: they left it, and a new
+   *  one appearing in its place would be a surprise. Any refusal (sign-ups closed, a limit, an API from before the route)
+   *  leaves the screens as they were for someone in no workspace. */
+  private async landInFirst(shops: readonly ShopRow[]): Promise<boolean> {
+    if (!this.asksFirst || shops.length || this.firstAsked || this.departed.length) return false;
+    this.firstAsked = true;
+    const made = await this.shopSessions.first({ name: t("signup.name"), ownerName: t("signup.ownerName") });
+    if (made.kind === "made") {
+      this.viewing = made.shop.id;
+      return true;
+    }
+    return made.kind === "refused" && made.code === "has_workspace";
   }
 
   /** A read of several shops, viewing the one the person chose while it is still theirs, else the first listed. The pages
@@ -1206,7 +1251,8 @@ export class HttpHost {
   }
 
   /** Pause everyone, or Resume everyone: `POST /v1/team/pause` or `/v1/team/resume` with exactly `{}`, for the shop viewed.
-   *  apps/api's pause holds the team's routines and nothing else, and its answer is the team as it now stands, shown at once. */
+   *  apps/api's pause holds the team's routines and, since item 239, stops each running job at its next safe point unless a
+   *  request of it waits for the owner (`jobs: "safe_point"`). Its answer is the team as it now stands, shown at once. */
   private async pauseTeam(paused: boolean): Promise<TeamState> {
     const { shop } = this.ownedTeam(this.snapshot?.viewing);
     const answered = decodeTeam(await this.change(shop, paused ? "/v1/team/pause" : "/v1/team/resume", {}));
@@ -1298,6 +1344,16 @@ export class HttpHost {
     return this.showMembers(shop, await this.change(shop, "/v1/team/add", { member }, memberWords));
   }
 
+  /** Pauses or resumes one member of the shop viewed: `POST /v1/team/member/pause` or `/resume` with exactly `{ member }`. It is
+   *  apps/api's Pause everyone for that member alone (the same hold, `pauseHold`): its routines skip, nothing new starts for it and a
+   *  job of its already running stops at its next safe point, and its requests stay in Needs you, answerable. Only a member the read lists on the team is
+   *  sent; Buddy, the lead, is never paused alone. The answer is the team as it now stands, shown at once. */
+  private async pauseMember(member: unknown, paused: boolean): Promise<TeamState> {
+    const { shop } = this.teamMember(member, true);
+    return this.showMembers(shop, await this.change(shop, paused ? "/v1/team/member/pause" : "/v1/team/member/resume",
+      { member }, memberWords));
+  }
+
   /** Opens the shared removal approval for exactly this member: `POST /v1/team/removal` with `{ member }`. The request is held
    *  here, live, until the member is removed; nothing of it is kept offline. */
   private async memberRemoval(member: unknown): Promise<RemovalApproval> {
@@ -1384,25 +1440,92 @@ export class HttpHost {
     return { routine: teamRoutineRow(routine) };
   }
 
-  /** Takes one of `shop`'s routines away, with its runs and its clock: `POST /v1/routines/remove` with exactly `{ routineId }`. Only a
-   *  routine the read lists for that shop is sent. Its answer names the routine that went and holds none of it. */
+  /** Opens the exact removal ask for one of `shop`'s routines (item 238b): `POST /v1/routines/removal` with exactly `{ routineId, name }`,
+   *  the name the owner saw. Only a routine the read lists for that shop is sent. The ask the API opened is kept here, live and never
+   *  in the offline read, and only one naming this shop, this routine and that name is taken. Nothing is removed, so nothing is read
+   *  again. */
+  private async openRoutineRemoval(p: OpMap["routine.removal"]["params"]): Promise<RemovalApproval> {
+    this.noTeam(p.shop);
+    const { shop, work } = this.ownedTeam(p.shop);
+    const routineId = p.routine;
+    // A schedule of the shop's own is on the Automations page but is no routine: the owner is told why, as pause, resume and
+    // remove tell them through `routineOfRow`, and nothing is sent. Only an id that is neither is "not found".
+    if (typeof routineId === "string" && !work.routines.some((r) => r.id === routineId) && work.schedules.some((x) => x.id === routineId)) {
+      throw new OpError("not_yet", t("rt.notRoutine"));
+    }
+    if (typeof routineId !== "string" || !work.routines.some((r) => r.id === routineId)) throw notFound();
+    if (typeof p.name !== "string" || p.name.length === 0) throw new OpError("bad_request", t("rt.change.refused"));
+    const json = await this.removalStep(shop, ROUTINE_REMOVAL_PATH, { routineId, name: p.name });
+    const approval = this.routineRemovals.opened(json, shop.id, routineId, { action: "routine.remove", routineId, name: p.name });
+    if (!approval) throw new OpError("unavailable", t("rt.change.unreadable"));
+    return approval;
+  }
+
+  /** One step of a removal ask that removes nothing: the API's answer, or its refusal in words. Nothing changed when it was
+   *  answered, so nothing is read again then; a refusal (a routine gone since the list was read, an ask that expired) is followed
+   *  by a read, as every change is, so the list the page asks for next is the API's. */
+  private async removalStep(shop: ShopRow, path: string, body: Record<string, unknown>): Promise<unknown> {
+    const answer = await this.shopSessions.write(shop.id, path, body);
+    if (answer.kind === "ok") return answer.json;
+    const follow = this.refresh().catch(() => undefined);
+    if (answer.kind === "unavailable" || answer.kind === "offline") await follow;
+    throw this.changeRefused(shop, answer, routineWords);
+  }
+
+  /** Settles the ask this runtime opened, once: `POST /v1/routines/removal/decision` with exactly `{ approval, seenRevision, approve }`.
+   *  An ask it did not open, or at another revision, is refused with nothing sent. */
+  private async decideRoutineRemoval(p: OpMap["routine.removalDecision"]["params"]): Promise<Record<string, never>> {
+    this.noTeam(p.shop);
+    const { shop } = this.ownedTeam(p.shop);
+    const held = isObj(p.approval) && typeof p.approval.id === "string" ? this.routineRemovals.get(p.approval.id, shop.id) : null;
+    if (!held || held.request.revision !== p.approval.revision) throw new OpError("approval_required", t("rt.change.refused"));
+    const json = await this.removalStep(shop, ROUTINE_REMOVAL_DECISION_PATH,
+      { approval: p.approval.id, seenRevision: p.approval.revision, approve: p.approve === true });
+    if (!this.routineRemovals.decided(p.approval.id, json, p.approve === true)) throw new OpError("unavailable", t("rt.change.unreadable"));
+    return {};
+  }
+
+  /** Takes one of `shop`'s routines away, with its runs and its clock: `POST /v1/routines/remove` with exactly `{ routineId, approval }`,
+   *  the settled yes this runtime holds for that shop and that routine (item 238b). Without one nothing is sent. Only a routine the
+   *  read lists for that shop is sent. Its answer names the routine that went and holds none of it. A lost answer keeps the yes, so
+   *  the owner's next press consumes the same approval and never asks for a new one. */
   private async removeRoutine(p: OpMap["routine.remove"]["params"]): Promise<{ routine: string }> {
     this.noTeam(p.shop);
     const { shop, work } = this.ownedTeam(p.shop);
     const routineId = p.routine;
     if (typeof routineId !== "string" || !work.routines.some((r) => r.id === routineId)) throw notFound();
-    const json = (await this.change(shop, REMOVE_ROUTINE_PATH, { routineId }, routineWords)) as { removed?: unknown } | null;
+    const held = typeof p.approval === "string" ? this.routineRemovals.get(p.approval, shop.id, routineId) : null;
+    if (!held?.approved) throw new OpError("approval_required", t("rt.change.refused"));
+    if (held.request.expiresAt! <= Date.now()) throw new OpError("approval_expired", t("rt.change.refused"));
+    const json = (await this.change(shop, REMOVE_ROUTINE_PATH, { routineId, approval: p.approval }, routineWords)) as { removed?: unknown } | null;
     if (!json || json.removed !== routineId) throw new OpError("unavailable", t("rt.change.unreadable"));
+    this.routineRemovals.consumed(p.approval!);
     this.showTeam(shop.id, (w) => ({ ...w, routines: w.routines.filter((r) => r.id !== routineId) }));
     return { routine: routineId };
   }
 
-  /** The Automations page pausing or resuming a row: one of the team's routines goes the same way as from Customize, for the shop
-   *  viewed. A schedule of the shop's own is not the owner's to change from a session (the API answers it 401), so it is not yet. */
-  private async switchAutomation(p: { bot?: unknown; job?: unknown }, on: boolean): Promise<{ job: string }> {
+  /** The routine an Automations row stands for, at the shop viewed: the row's `job` is the routine's id and its `bot` the routine's
+   *  member. A row that is none (a schedule of the shop's own, which the API refuses a session on purpose, since a schedule that
+   *  fires mints work) is not the owner's to change here, and the page is told why in words, never the generic "not yet". */
+  private routineOfRow(p: { bot?: unknown; job?: unknown }): TeamRoutine {
     const routine = this.snapshot?.routines?.find((r) => r.id === p.job && r.member === p.bot);
-    if (!routine) return notYet();
+    if (!routine) throw new OpError("not_yet", t("rt.notRoutine"));
+    return routine;
+  }
+
+  /** The Automations page pausing or resuming a row: one of the team's routines goes the same way as from Customize, for the shop
+   *  viewed. */
+  private async switchAutomation(p: { bot?: unknown; job?: unknown }, on: boolean): Promise<{ job: string }> {
+    const routine = this.routineOfRow(p);
     await this.switchRoutine(this.snapshot?.viewing, routine.id, on);
+    return { job: routine.id };
+  }
+
+  /** The Automations page's Delete (item 238c): finds the row's routine as `switchAutomation` does and goes through `removeRoutine`,
+   *  so both pages take the one path and the one approval (238b). Without the settled yes its question holds, nothing is sent. */
+  private async removeAutomation(p: OpMap["automations.remove"]["params"]): Promise<{ job: string }> {
+    const routine = this.routineOfRow(p);
+    await this.removeRoutine({ shop: this.snapshot?.viewing ?? null, routine: routine.id, approval: p.approval });
     return { job: routine.id };
   }
 
@@ -1712,7 +1835,7 @@ export class HttpHost {
       "automations.add": notYet,
       "automations.pause": (p) => this.switchAutomation(p, false),
       "automations.resume": (p) => this.switchAutomation(p, true),
-      "automations.remove": notYet,
+      "automations.remove": (p) => this.removeAutomation(p),
       "plugins.inspect": notYet,
       "plugins.install": notYet,
       "plugins.toggle": notYet,
@@ -1768,6 +1891,8 @@ export class HttpHost {
       "jobs.stop": (p) => this.stopJob(p.job),
       "team.pause": () => this.pauseTeam(true),
       "team.resume": () => this.pauseTeam(false),
+      "team.pauseMember": (p) => this.pauseMember(p.member, true),
+      "team.resumeMember": (p) => this.pauseMember(p.member, false),
       "team.add": (p) => this.addMember(p.member),
       "team.removal": (p) => this.memberRemoval(p.member),
       "team.removalDecision": (p) => this.decideMemberRemoval(p.approval, p.approve),
@@ -1787,6 +1912,8 @@ export class HttpHost {
       "routine.create": (p) => this.makeRoutine(p),
       "routine.pause": async (p) => ({ routine: await this.switchRoutine(p.shop, p.routine, false) }),
       "routine.resume": async (p) => ({ routine: await this.switchRoutine(p.shop, p.routine, true) }),
+      "routine.removal": (p) => this.openRoutineRemoval(p),
+      "routine.removalDecision": (p) => this.decideRoutineRemoval(p),
       "routine.allowNightReplies": async (p) => ({ routine: await this.allowNightReplies(p.shop, p.routine, true) }),
       "routine.stopNightReplies": async (p) => ({ routine: await this.allowNightReplies(p.shop, p.routine, false) }),
       "routine.remove": (p) => this.removeRoutine(p),
@@ -1804,6 +1931,8 @@ export class HttpHost {
       // The Artifacts page: the shop's public links, each publish and removal only after its ask settled with a yes, and nothing
       // at all while Settings › Artifacts is off (artifacts.ts).
       ...artifactHandlers(this.ownerLink()),
+      // Manut's update feed (updates.ts, item 333a): the posts of the shop the switcher shows, with its own session.
+      ...updateHandlers(this.ownerLink()),
     };
   })();
 }
