@@ -406,7 +406,7 @@ describe("the memory when it cannot be shown as a list", () => {
   it("says in the canvas's words that there is nothing remembered yet, and still offers the box", () => {
     const html = draw(memoryPane(ready([])), routinesPane(ready([])));
     expect(words(between(html, "customize-empty"))).toContain("Nothing remembered yet");
-    expect(words(between(html, "customize-empty"))).toContain("What your team learns about your shop shows here.");
+    expect(words(between(html, "customize-empty"))).toContain("What your team learns about your business shows here.");
     expect(html).toContain('data-testid="remember-form"');
     expect(html).not.toContain('data-testid="fact"');
   });
@@ -1016,7 +1016,7 @@ describe("night replies on a routine's card", () => {
     return { rows, view: <CustomizeView memory={memoryPane(ready([]))} routines={routinesPane(ready(rows), over, routinesUi)} /> };
   }
   const night = (rows: RoutineRow[]) => rows.find((r) => r.nightRepliesAllowable) as RoutineRow;
-  const SAYS = "From 21:00 to 08:00, replies that only say where a customer's order is go out without asking you. Anything about money, refunds, or an order the shop cannot find still asks first.";
+  const SAYS = "From 21:00 to 08:00, replies that only say where a customer's order is go out without asking you. Anything about money, refunds, or an order that cannot be found still asks first.";
 
   it("offers the switch on the one routine that may have it, never on a brief, a send or a schedule, and still says it asks first", async () => {
     const { rows, view: v } = await view({});

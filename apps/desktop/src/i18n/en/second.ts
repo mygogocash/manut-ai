@@ -40,8 +40,8 @@ export const second = {
   "second.noteOpenFailed": "This lane could not be opened in its own window, so it stays here.",
   "second.noteNotReady": "The new window did not come up, so the lane is back here.",
   "second.noteClosed": "The window was closed. The lane is back here, with what you typed.",
-  "second.noteScope": "The shop or the connection changed, so the lane is back here.",
-  "second.switchWait": "The lane's window was still finishing something you asked for, so the shop did not change. Try again in a moment.",
+  "second.noteScope": "The workspace or the connection changed, so the lane is back here.",
+  "second.switchWait": "The lane's window was still finishing something you asked for, so the workspace did not change. Try again in a moment.",
   "second.dismiss": "Dismiss",
 
   // The pane beside a lane in its own window (item 163h, src/windows/PaneView.tsx).

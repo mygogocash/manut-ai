@@ -33,7 +33,7 @@ test.beforeEach(async ({ page }) => {
   });
 });
 
-/** Opens Settings › Permission as a person does: Settings, then Permission under Shop. */
+/** Opens Settings › Permission as a person does: Settings, then Permission under Workspace. */
 async function openConsent(page: Page): Promise<void> {
   await page.goto("/");
   await settingsFromMenu(page);
@@ -47,7 +47,7 @@ const today = (page: Page) => page.evaluate(() => new Date().toLocaleDateString(
 const TAKE_BACK =
   "If you take it back, Manut AI stops working for Baan Mali in the cloud: nothing new starts, work already under way stops at its next step, replies waiting for you cannot be sent until you allow it again, and a reply already being sent still arrives.";
 
-test("shows the shop's permission in the approval link's words, given, under Shop after People", async ({ page }) => {
+test("shows the shop's permission in the approval link's words, given, under Workspace after People", async ({ page }) => {
   await openConsent(page);
   const order = await page.locator(".st-nav").evaluate((nav) => [...nav.querySelectorAll("[data-testid]")].map((e) => e.getAttribute("data-testid")));
   expect(order.indexOf("settings-nav-consent")).toBe(order.indexOf("settings-nav-people") + 1);
@@ -115,13 +115,13 @@ test("giving it is the switch alone, with no question, as the link's Allow is", 
   await expect(page.getByTestId("consent-state")).toHaveText(`Allowed on ${await today(page)}.`);
 });
 
-test("a shop listed with no name reads as your shop in the link's words, in the words' own language", async ({ page }) => {
+test("a workspace listed with no name reads as your workspace in the link's words, in the words' own language", async ({ page }) => {
   await page.addInitScript(() => localStorage.removeItem("manut.shop"));
   await openConsent(page);
-  await expect(page.getByTestId("consent-switch")).toHaveAttribute("aria-label", "Allow Manut AI to send messages for your shop on LINE");
-  await expect(page.getByTestId("consent-intro")).toContainText("Nam writes replies to your shop's customers.");
+  await expect(page.getByTestId("consent-switch")).toHaveAttribute("aria-label", "Allow Manut AI to send messages for your workspace on LINE");
+  await expect(page.getByTestId("consent-intro")).toContainText("Nam writes replies to your workspace's customers.");
   await page.getByTestId("consent-switch").click();
-  await expect(page.getByTestId("consent-question")).toContainText("Manut AI stops working for your shop in the cloud");
+  await expect(page.getByTestId("consent-question")).toContainText("Manut AI stops working for your workspace in the cloud");
 });
 
 test("a shop the person only helps at has no Permission: no entry, and nothing of it on the page", async ({ page }) => {
