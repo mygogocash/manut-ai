@@ -21,10 +21,10 @@ export const text = (v: unknown): string | null => (typeof v === "string" ? v : 
 
 /** One call, as a `Done`: a 200 whose body `read` can read is the value, anything else is the API's own error code (or `bad_response`,
  *  or `network` for no answer at all). */
-export async function call<T>(api: PilotApi, shop: string, route: WebShopRoute, fields: Record<string, unknown> | undefined, read: (body: unknown) => T | null): Promise<Done<T>> {
+export async function call<T>(api: PilotApi, shopId: string, route: WebShopRoute, fields: Record<string, unknown> | undefined, read: (body: unknown) => T | null): Promise<Done<T>> {
   let answer: WebAnswer;
   try {
-    answer = await api.webShop({ shop, route, ...(fields ? { fields } : {}) });
+    answer = await api.webShop({ shop: shopId, route, ...(fields ? { fields } : {}) });
   } catch {
     return { ok: false, code: "network" };
   }

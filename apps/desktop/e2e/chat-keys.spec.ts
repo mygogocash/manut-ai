@@ -432,7 +432,7 @@ test.describe("shots", () => {
       await page.addInitScript((t) => localStorage.setItem("manut.theme", t), theme);
       // Home: a send that stayed, and three drafts
       await practice(page);
-      for (const words of ["Plan the 12.12 sale", "Reply to Khun Mali about the late parcel", "Price list for the jasmine candles"]) {
+      for (const words of ["Plan the 12.12 sale", "Reply to Mali about the late parcel", "Price list for the jasmine candles"]) {
         await ask(page).fill(words);
         await ask(page).press("ControlOrMeta+s");
       }

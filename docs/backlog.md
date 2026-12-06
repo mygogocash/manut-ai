@@ -6,9 +6,9 @@ An item's row in the plan and the design document it names are its spec; `docs/b
 an item in flight. Each item is also a GitHub issue titled `[id]`, labelled `backlog: ...` and `area: ...`, on the
 project [Manut AI backlog](https://github.com/orgs/mygogocash/projects/20), kept in step by `github-backlog.py`.
 
-In flight 10, ready to build 7, waiting on another item 6, waiting on the owner 33, later 16, parked 4.
+In flight 13, ready to build 8, waiting on another item 5, waiting on the owner 34, later 16, parked 4.
 
-## In flight (10)
+## In flight (13)
 
 Started on a branch and not merged; the lead reviews each before it merges.
 
@@ -16,22 +16,26 @@ Started on a branch and not merged; the lead reviews each before it merges.
 | --- | --- | --- | --- |
 | 260b | `feat/agent-signin-rest` | Sign-in marks, meters and versions for every agent, slice 2 (row 260, #362's "Left"): one-press sign-in for Claude Code and Codex when a session needs one (a Rust ... | Opus |
 | 298b | `feat/mcp-servers-b` | Manut AI's own MCP servers, slice b: the list handed to every agent when a chat starts (Claude Code through `--mcp-config`, Codex through `-c`, ACP agents through ... | Opus |
+| 300b | `feat/general-words-rest` | No "shop" left anywhere a person looks (the owner, 4 Dec; the rest of item 300): the web app's owner pages, invite and deletion pages, phone web app and operator console ... | Sonnet |
+| 309 | `feat/plain-approvals` | Approval cards in one plain sentence (the lead's UX cross-check, 4 Dec 2026, for anyone who already uses ChatGPT for work): a coding agent's ask says the business action ... | Opus |
 | 333 | `` | Manut's update feed on the Manut page (redesign; needs proactive updates in the runtime, and a decision on where its items come from). |  |
 | 341 | `` | Dual Cloud Shop Bridge (mobile redesign Phase 2): Swift `URLSession` `manut-api` plugin (`apps/phone/src-tauri/api/`) mirroring `api_link.rs` allowlist, zero-redirect ... | Opus |
 | 342 | `feat/companion-ui` | Lift `answerOnly.ts`, companion rollover and unified timeline (mobile redesign Phase 2, Gate G4): replace watch-and-answer cap with grant-aware composer in ... | Opus |
-| 343 | `feat/attach-pins-seen` | Attachments (`+` sheet), server `pinned` metadata and honest `Seen` receipts (mobile redesign Phase 2): wire Cloud text attachments (up to 20k chars, masked via ... | Opus |
+| 343 | `` | Attachments (`+` sheet), server `pinned` metadata and honest `Seen` receipts (mobile redesign Phase 2): wire Cloud text attachments (up to 20k chars, masked via ... | Opus |
 | 344 | `feat/live-controls` | Live `More` and `Settings` controls (mobile redesign Phase 2): wire Workspace switcher, `Scheduled` routines (including night `order_status_reply` allowance via ... | Sonnet |
 | 346 | `feat/mobile-voice` | Mobile voice dictation, Voice Mode and Call UI (mobile redesign Phase 3, Gate G6, `docs/voice.md`): Swift `manut-voice` (`SFSpeechRecognizer` and `AVSpeechSynthesizer` ... | Opus |
 | 347 | `` | Native iOS haptics and camera QR scanner (mobile redesign Phase 3): Swift `manut-haptics` (`UIImpactFeedbackGenerator`, respecting `prefers-reduced-motion`, zero haptics ... | Sonnet |
 | 348 | `feat/search-api` | Full-text global search API (mobile redesign Phase 3): `POST /v1/search` and `POST /v1/web/search` (the words in a body, never a URL; rate-limited, tenant and role ... | Opus |
+| 349 | `feat/cloud-push` | Cloud shop push notifications and notification prefs (mobile redesign Phase 3): extend APNs and Web Push from `RelayObject` (Macs) to `TenantObject` shop events ... | Opus |
 
-## Ready to build (7)
+## Ready to build (8)
 
 Everything each depends on is done, and nothing waits on the owner.
 
 | Item | What | Model |
 | --- | --- | --- |
 | 205b | The stream masker, alone (`docs/terminal-masking.md`, "Rows"): `term_daemon/mask_stream.rs`, the text view over the scanner, `mask_spans` in `mask.rs` with its equality ... | Opus |
+| 206b | The rest of the phone session host in the desktop's Rust core (after 206's first slice, #429): move the passkey check, the channel, device control and simulator acts ... | Opus |
 | 214 | Adopt, do not reset: terminals the page started (item 207): `session_close_all` on load gives way to an adoption, with a ring of each terminal's output and its modes ... | Sonnet |
 | 237c | The canvas brought to what the app does on purpose (standing permission 3; the lead, or a helper given the canvas, each board backed up first as row 168 did): Main ... | Sonnet |
 | 237d | The rest of row 237: the boards no document quotes, read with the canvas open. Row 237 could not open the canvas (the Artifact tool is refused in a helper's session, and ... | Opus |
@@ -39,7 +43,7 @@ Everything each depends on is done, and nothing waits on the owner.
 | 238h | A member's name and face (6): `POST /v1/team/name` (64 characters, one line, masked), `POST /v1/team/face` (PNG, JPEG or WebP by their first bytes, never SVG, 320 KiB) ... | Sonnet |
 | 247 | What each runtime reports, drawn where the canvas puts it: the chat header's Answer, Used and Steps tabs and its cost line (row 85f, "Not built"), a lane's trace with ... | Opus |
 
-## Waiting on another item (6)
+## Waiting on another item (5)
 
 | Item | What | Waits for | Model |
 | --- | --- | --- | --- |
@@ -47,10 +51,9 @@ Everything each depends on is done, and nothing waits on the owner.
 | 205d | The alternate screen masked by cell: a shadow emulator (a registry check first), cells masked after each batch. Size M | 205c | Opus |
 | 264 | Grok, OpenCode and pi beside the others (rows 101d, 106b): use outside Manut AI read for each (Grok's fields once real files show whether they are per turn or running ... | 184 | Sonnet |
 | 279 | Manut AI's MCP server past threads (`docs/paradev-parity.md:200`, row 103): tools for terminals, tasks and hosts, each held to the same asks as the app's own buttons. ... | 285 | Opus |
-| 349 | Cloud shop push notifications and notification prefs (mobile redesign Phase 3): extend APNs and Web Push from `RelayObject` (Macs) to `TenantObject` shop events ... | 341, 243 | Opus |
 | 350 | Mobile roadmap convergence (mobile redesign Phase 3): wire proactive Morning Brief (333) into Home Card Deck and `Manut`; load approved Thai dictionary (334) and ... | 333, 334, 243, 244, 346, 347, 348, 349 | Opus |
 
-## Waiting on the owner (33)
+## Waiting on the owner (34)
 
 | Item | What | Waits for |
 | --- | --- | --- |
@@ -87,6 +90,7 @@ Everything each depends on is done, and nothing waits on the owner.
 | 291 | The phone link's words and cost: the consent sheet's marked sentence on who runs the relay (78b), the relay's Workers Paid cost, and the Tailscale road's words (78f-2). | the owner |
 | 292 | The coding agents' open questions, answered with real sign-ins on the owner's Mac (`docs/code-editor.md:1258`, `:1278`, `:2435`, `:2629`, `:2668-2678`, `:2749`, `:2771` ... | the owner |
 | 293 | Product calls the documents leave to the owner with no row (`docs/code-editor.md:72`, `:124`, `:142`, `:166`, `:510`, `:3325`, `:3385`): where a developer's secrets live ... | the owner |
+| 305b | Self-serve sign-up, the owner's calls (`docs/decisions/305-self-serve-signup.md`): which API addresses a release or nightly build carries (`MANUT_API_ORIGIN`), when ... | the owner |
 
 ## Later (16)
 
@@ -118,7 +122,7 @@ Everything each depends on is done, and nothing waits on the owner.
 | 188 | LINE: the owner cards and the morning brief on `feat/owner-line-cards` (not reviewed or merged), and the dry run on dev with a test LINE Official Account ... |
 | 189 | Payments: the owner's billing page and anything new about payments, slips or refunds. Parked by the owner, 23 Nov |
 
-## Checks left on merged items (14)
+## Checks left on merged items (21)
 
 What a merged row says was not verified or is left, usually a real device, account or signed build.
 
@@ -136,5 +140,12 @@ What a merged row says was not verified or is left, usually a real device, accou
 | 110a | 110b |
 | 163e | a question's answer from a window, Look first focusing it |
 | 203 | a comment in `secrets.test.ts` and two sentences of its decisions file lost their escape text |
+| 206 | the passkey check, channel, device control and simulator acts move into the shell (row 206b) |
 | 211 | `no-unnecessary-type-assertion` (968 casts) |
+| 258 | OpenCode, Grok and Gemini still start a fresh terminal view when switching (`docs/decisions/258-start-sessions.md`) |
 | 265 | multi-pick questions and multi-question interviews (the window shows them as words; main's card answers them) |
+| 271 | a browser spec (the rest merged as 271b) |
+| 272b | telling a harmless ask from a risky one by Kit's verdict |
+| 281 | the picture-and-measure pass in a real window, in light and dark (the type floor, the switch and the progress bar are done in 281b) |
+| 299c | the lead restarts the queue so it runs the merged `pipeline-q.sh` |
+| 311 | the first-launch ChatGPT import step waits for 310 |

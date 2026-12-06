@@ -42,21 +42,21 @@ test("No declines the reply, and nothing is sent", async ({ page }) => {
   await expect(page.getByRole("button")).toHaveCount(0);
 });
 
-test("Keep it keeps the shop's data, with nothing typed", async ({ page }) => {
+test("Keep it keeps the workspace's data, with nothing typed", async ({ page }) => {
   await page.goto("/delete/demo-delete");
   await tap(page, "Keep it");
   await shows(page, "You kept your data. Nothing was deleted.");
   await expect(page.getByRole("button")).toHaveCount(0);
 });
 
-test("Delete forever waits for the shop's name, then deletes the shop's data (a practice shop's)", async ({ page }) => {
+test("Delete forever waits for the workspace's name, then deletes the workspace's data (a practice workspace's)", async ({ page }) => {
   await page.goto("/delete/demo-delete");
   // The focus starts in the name field, and the button that is off says why.
-  const field = page.getByLabel("Type the shop's name to confirm");
+  const field = page.getByLabel("Type the workspace's name to confirm");
   await expect(field).toBeFocused();
   const remove = page.getByRole("button", { name: "Delete forever", exact: true });
   await expect(remove).toBeDisabled();
-  await shows(page, "Type the shop's name to enable");
+  await shows(page, "Type the workspace's name to enable");
   // Almost the name is not the name, and nothing is sent by pressing a button that is off.
   await field.fill("Khao Soi Nimma");
   await expect(remove).toBeDisabled();
@@ -104,14 +104,14 @@ test("the owner's app: Approve sends a reply, Decline says no, and a helper's bo
   await card("practice-ksn-hours").getByRole("button", { name: "Decline", exact: true }).tap();
   await expect(card("practice-ksn-hours").getByText("You said no. Nothing was sent.")).toBeVisible();
   // Ton's books at the shop Noi helps at: approval-core's rule leaves them to the owner, so there is nothing to press.
-  await shows(page, "Only the owner can approve changes to the shop's own records. It waits for Lek.");
+  await shows(page, "Only the owner can approve changes to the workspace's own records. It waits for Lek.");
   await expect(card("practice-ksn-books").getByRole("button")).toHaveCount(0);
 });
 
 test("the owner's app: Sign out goes back to signing in", async ({ page }) => {
   await page.goto("/app/");
   await signIn(page);
-  await page.getByRole("link", { name: "Shops", exact: true }).tap();
+  await page.getByRole("link", { name: "Workspaces", exact: true }).tap();
   await tap(page, "Sign out");
   await shows(page, "Sign in to Manut AI");
 });
@@ -123,7 +123,7 @@ test("the join page: Switch account goes back to signing in", async ({ page }) =
   // The one thing to do has the focus, so a keyboard or a screen reader starts on it (the flow's last block).
   await expect(page.getByRole("button", { name: "Switch account", exact: true })).toBeFocused();
   await tap(page, "Switch account");
-  await shows(page, "You've been invited to help with a shop on Manut AI");
+  await shows(page, "You've been invited to help with a workspace on Manut AI");
 });
 
 test("the join page: Continue in the browser opens the owner's app, which asks to sign in as it does for anyone", async ({ page }) => {
