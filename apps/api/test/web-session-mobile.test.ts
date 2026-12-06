@@ -4,6 +4,7 @@ import { codeKey, emailAccount, emailTenant } from "../src/email-code";
 import { testOutbox } from "../src/email-sender";
 import worker, { type Env } from "../src/index";
 import { proposeFact } from "../src/memory";
+import { tenantCall } from "../src/tenant-data";
 import { ACCESS_COOKIE, SHOP_COOKIE_PREFIX, SIGN_IN_COOKIE, shopCookieName } from "../src/web-session";
 import { callbackPath, googleEnv, installGoogle, lastMonth, world } from "./google-fixtures";
 import {
@@ -207,7 +208,9 @@ describe("CSRF, origin, method, headers and rate limits across all new mobile ro
     ["GET", `/v1/web/schedules?shop=${encodeURIComponent(sampleShop)}`],
     ["POST", "/v1/web/routines/pause", { shop: sampleShop, routineId: "rt-1" }],
     ["POST", "/v1/web/routines/resume", { shop: sampleShop, routineId: "rt-1" }],
-    ["POST", "/v1/web/routines/remove", { shop: sampleShop, routineId: "rt-1" }],
+    ["POST", "/v1/web/routines/removal", { shop: sampleShop, routineId: "rt-1", name: "Morning" }],
+    ["POST", "/v1/web/routines/removal/decision", { shop: sampleShop, approval: "ap-1", seenRevision: 1, approve: true }],
+    ["POST", "/v1/web/routines/remove", { shop: sampleShop, routineId: "rt-1", approval: "ap-1" }],
     ["POST", "/v1/web/routines/allowance", { shop: sampleShop, routineId: "rt-1", scope: "order_status_reply" }],
     ["POST", "/v1/web/routines/allowance/revoke", { shop: sampleShop, routineId: "rt-1" }],
     ["POST", "/v1/web/team/pause", { shop: sampleShop }],
@@ -227,6 +230,7 @@ describe("CSRF, origin, method, headers and rate limits across all new mobile ro
     ["POST", "/v1/web/memory/removal/decision", { shop: sampleShop, approval: "ap-1", seenRevision: 1, approve: true }],
     ["POST", "/v1/web/memory/forget", { shop: sampleShop, id: "f-1", approval: "ap-1" }],
     ["GET", `/v1/web/budget?shop=${encodeURIComponent(sampleShop)}`],
+    ["GET", `/v1/web/feed?shop=${encodeURIComponent(sampleShop)}&limit=20`],
     ["GET", `/v1/web/vault/sign-ins?shop=${encodeURIComponent(sampleShop)}`],
     ["POST", "/v1/web/vault/sign-ins", { shop: sampleShop, site: "Shopee", origins: ["https://seller.shopee.co.th"], username: "a", password: "b", members: ["nam"] }],
     ["POST", "/v1/web/vault/sign-ins/password", { shop: sampleShop, signInId: "si-1", password: "b" }],
@@ -278,6 +282,7 @@ describe("CSRF, origin, method, headers and rate limits across all new mobile ro
       ["DELETE", "/v1/web/routines", { shop: sampleShop }],
       ["POST", "/v1/web/schedules", { shop: sampleShop }],
       ["POST", "/v1/web/budget", { shop: sampleShop }],
+      ["POST", "/v1/web/feed", { shop: sampleShop }],
       ["POST", "/v1/web/vault/outposts", { shop: sampleShop }],
       ["POST", "/v1/web/consent/cloud", { shop: sampleShop, enabled: true }],
       ["POST", "/v1/web/tenant/export", { shop: sampleShop }],
@@ -708,7 +713,18 @@ describe("routines, schedules, team, questions and night allowance", () => {
     expect((revokedTwice.body.routine as { allowance: unknown }).allowance).toBeNull();
 
     // Remove the routine.
-    const removedRoutine = await browser.send("POST", "/v1/web/routines/remove", { shop: owned.tenant, routineId: routine.id });
+    // A bare remove is refused: removal needs the owner's settled yes for this exact routine.
+    expect((await browser.send("POST", "/v1/web/routines/remove", { shop: owned.tenant, routineId: routine.id })).status).toBe(400);
+    const openRoutine = await browser.send("POST", "/v1/web/routines/removal", { shop: owned.tenant, routineId: routine.id, name: "Night replies" });
+    expect(openRoutine.status).toBe(200);
+    const routineReq = openRoutine.body.request as { id: string; revision: number };
+    const settleRoutine = await browser.send("POST", "/v1/web/routines/removal/decision", {
+      shop: owned.tenant, approval: routineReq.id, seenRevision: routineReq.revision, approve: true,
+    });
+    expect(settleRoutine.status).toBe(200);
+    const removedRoutine = await browser.send("POST", "/v1/web/routines/remove", {
+      shop: owned.tenant, routineId: routine.id, approval: routineReq.id,
+    });
     expect(removedRoutine.status).toBe(200);
     expect(removedRoutine.body).toEqual({ removed: routine.id });
 
@@ -772,7 +788,9 @@ describe("routines, schedules, team, questions and night allowance", () => {
       ["GET", `/v1/web/schedules?shop=${encodeURIComponent(helped.tenant)}`],
       ["POST", "/v1/web/routines/pause", { shop: helped.tenant, routineId: routine.id }],
       ["POST", "/v1/web/routines/resume", { shop: helped.tenant, routineId: routine.id }],
-      ["POST", "/v1/web/routines/remove", { shop: helped.tenant, routineId: routine.id }],
+      ["POST", "/v1/web/routines/removal", { shop: helped.tenant, routineId: routine.id, name: "Night replies" }],
+      ["POST", "/v1/web/routines/removal/decision", { shop: helped.tenant, approval: routineReq.id, seenRevision: 1, approve: true }],
+      ["POST", "/v1/web/routines/remove", { shop: helped.tenant, routineId: routine.id, approval: routineReq.id }],
       ["POST", "/v1/web/routines/allowance", { shop: helped.tenant, routineId: routine.id, scope: "order_status_reply" }],
       ["POST", "/v1/web/routines/allowance/revoke", { shop: helped.tenant, routineId: routine.id }],
       ["POST", "/v1/web/team/pause", { shop: helped.tenant }],
@@ -878,6 +896,30 @@ describe("customize and memory", () => {
     ] as [string, string, unknown?][]) {
       const refused = await browser.send(method, path, body);
       expect([method, path, refused.status, refused.body]).toEqual([method, path, 403, { error: "owner_only" }]);
+    }
+  });
+});
+
+describe("Manut's update feed", () => {
+  it("reads the owner's posts a page at a time, shows a helper none of the owner's, and passes on no other query", async () => {
+    const { owned, helped, browser } = await ownerAndHelper();
+    for (const [shop, at] of [[owned.tenant, 1], [helped.tenant, 2]] as const) {
+      const posted = await tenantCall(bindings, shop, "/updates/post", { method: "POST",
+        headers: { "content-type": "application/json", "x-updates": "1" }, body: JSON.stringify({ tenant: shop,
+          kind: "routine.done", member: "ton", at: Date.now() + at, opens: { routine: "rt-a" }, params: { routineId: "rt-a" } }) });
+      expect(posted.status).toBe(200);
+    }
+    const read = await browser.send("GET", `/v1/web/feed?shop=${encodeURIComponent(owned.tenant)}&limit=1`);
+    expect(read.status).toBe(200);
+    expect(read.body).toMatchObject({ posts: [{ kind: "routine.done", member: "ton", opens: { routine: "rt-a" } }],
+      next: null });
+    // At the shop the person only helps at, a routine is the owner's: the helper reads nothing of it, nor of their own
+    // sign-in there.
+    const helping = await browser.send("GET", `/v1/web/feed?shop=${encodeURIComponent(helped.tenant)}`);
+    expect(helping).toMatchObject({ status: 200, body: { posts: [], next: null } });
+    for (const query of ["&tenant=x", "&role=owner", "&since=1"]) {
+      const refused = await browser.send("GET", `/v1/web/feed?shop=${encodeURIComponent(owned.tenant)}${query}`);
+      expect([query, refused.status]).toEqual([query, 400]);
     }
   });
 });

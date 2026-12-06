@@ -80,7 +80,8 @@ import { ForkLaneAction } from "./ForkLaneAction";
 import { AgentContinue, ContinueLines, useLaneWait } from "./ContinueMenu";
 import { usePlace } from "../palette/places";
 import { useLaneAway } from "../windows/displayState";
-import { LaneDisplayNote, MovedLane, OpenLaneAction } from "../windows/MovedLane";
+import { sessionAway, useSessionAway } from "../windows/termPlacement";
+import { LaneDisplayNote, MovedLane, MovedTerminal, OpenLaneAction } from "../windows/MovedLane";
 
 const STATUS: Record<string, Key> = { starting: "ss.starting", running: "ss.running", exited: "ss.ended", failed: "ss.couldNotStart" };
 
@@ -88,7 +89,14 @@ const STATUS: Record<string, Key> = { starting: "ss.starting", running: "ss.runn
  *  `background_tasks_changed` lists them beside its background commands). OmO counts commands only. */
 const COUNTS_BACKGROUND_SUBAGENTS: readonly AgentId[] = ["claude"];
 
-function TerminalPane({ rec, splits }: { rec: SessionRec; splits?: boolean }) {
+/** A session's terminal. While it is in its own window (item 266) its pane is the placeholder where it was, and no terminal is drawn whose keys
+ *  are refused; the terminal itself is kept, and comes back here when the window gives it back. */
+function TerminalPane(props: { rec: SessionRec; splits?: boolean }) {
+  const away = useSessionAway(props.rec.id);
+  return away ? <MovedTerminal sessionId={props.rec.id} /> : <TerminalPaneBody {...props} />;
+}
+
+function TerminalPaneBody({ rec, splits }: { rec: SessionRec; splits?: boolean }) {
   const s = useStore();
   const box = useRef<HTMLDivElement>(null);
   const wrap = useRef<HTMLDivElement>(null);
@@ -870,10 +878,12 @@ export function SessionView() {
   // and when the window comes back to it
   const shown = rec?.id ?? null;
   const unseen = shown ? ss.unseen[shown] : undefined;
+  // while the terminal is in the second window main shows a placeholder, which sees nothing; the effect runs again when it comes back
+  const termAway = useSessionAway(shown ?? "");
   useEffect(() => {
     if (!shown) return;
     const see = () => {
-      if (windowWatched()) getSessions().seen(shown);
+      if (windowWatched() && !sessionAway(shown)) getSessions().seen(shown);
     };
     see();
     window.addEventListener("focus", see);
@@ -882,7 +892,7 @@ export function SessionView() {
       window.removeEventListener("focus", see);
       document.removeEventListener("visibilitychange", see);
     };
-  }, [shown, unseen]);
+  }, [shown, unseen, termAway]);
   // The palette's Open this session in <editor>: the session's own folder (a lane's when it has one), through the store's host
   const editable = rec?.cwd ? shown : null;
   const editorAction = useMemo(() => (editable ? { open: () => void getSessions().openInEditor(editable), folder: rec?.cwd } : null), [editable, rec?.cwd]);

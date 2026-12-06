@@ -326,6 +326,10 @@ describe("what a lane learns from its events", () => {
     expect(noteLane(done, { event: "turn.end", outcome: "interrupted" }, 12_000).endedAt).toBe(12_000);
     const running = feed([start("t2", "pnpm test")]);
     expect(noteLane(running, { event: "turn.end", outcome: "interrupted" }, 5)).toMatchObject({ steps: {}, endedAt: 5 });
+    // an error end is remembered as one, and a later good end forgets it
+    const errored = noteLane(done, { event: "turn.end", outcome: "error" }, 13_000);
+    expect(errored).toMatchObject({ endedAt: 13_000, endedInError: true });
+    expect(noteLane(errored, { event: "turn.end", outcome: "done" }, 14_000).endedInError).toBeUndefined();
     // a new turn does not take it away: the line is only read while the person has not looked, and the next turn clears that
     expect(noteLane(done, { event: "turn.start" }, 20_000).endedAt).toBe(9_999);
   });
