@@ -60,6 +60,7 @@ import {
   type WorkerMember,
 } from "./types";
 import { pilotGate, type GateDeletionInput } from "./gate";
+import { practiceChatByLink } from "./practiceChatLink";
 import { PRACTICE_SHOPS, practiceOwner, type PracticeOwner } from "./practiceOwner";
 import { isCode, normalizeEmail } from "./email";
 import { endOfShopDay, formatIsoDate } from "../format";
@@ -2171,6 +2172,12 @@ export function createFakeApi(options: FakeApiOptions = {}): PilotApi & { reset(
       await quiet(() => {
         webSession = null;
       });
+    },
+    webChatByLink: async (shop, thread) => {
+      await quiet(() => undefined);
+      return webSession
+        ? practiceChatByLink(PRACTICE_SHOPS, shop, thread, now())
+        : { status: 401, body: { error: "signed_out", emailSignIn: !signInOff() } };
     },
     // Practice mode keeps the toggle in memory, and has no push key: nothing can reach a phone from a pretend workspace.
     webNotify: async (shop) => {
