@@ -370,6 +370,7 @@ export const machines: Record<keyof typeof en, string> = {
   "machines.note.not_editable": "该机器不从远处保存此文件：它显示为已遮盖、被截断或不是文本。没有写入任何内容。",
   "machines.note.too_large": "此文本超过了一次保存可携带的 256 KiB。没有写入任何内容。",
   "machines.note.displaced_kept": "该机器可能已写入你的草稿，较新版本的文件保存在旁边的 .manut-edit 文件中。再次保存前请先查看该文件。你的修改仍在这里。",
+  "machines.note.bad_file": "该机器不接受这个文件。请附加不超过 20,000 个字符的文本文件。",
   "machines.note.unwritten": "该机器无法写入此文件。没有写入任何内容，你的修改仍在这里。",
   "machines.touch.file_read": "读取 {machine} 上的文件",
   "machines.editor.title": "在 {machine} 的编辑器中打开",

@@ -115,6 +115,11 @@
       "permission": null,
       "passkey": "session"
     },
+    "send_file": {
+      "level": "work",
+      "permission": null,
+      "passkey": "session"
+    },
     "set_level": {
       "level": "work",
       "permission": "manage",
