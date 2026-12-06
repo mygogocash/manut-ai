@@ -17,20 +17,26 @@ query($owner:String!,$name:String!,$pr:Int!){repository(owner:$owner,name:$name)
   headRefOid
   reviews(last:50){nodes{author{login} commit{oid}}}
   comments(last:30){nodes{author{login} body}}
+  first: comments(first:50){nodes{author{login} body}}
   reviewThreads(first:100){nodes{isResolved isOutdated comments(first:1){nodes{author{login}}}}}}}}')
 head=$(jq -r '.data.repository.pullRequest.headRefOid' <<< "$data")
+# CodeRabbit's account, by its exact login: an account whose name only contains "coderabbit" is not CodeRabbit, and its
+# words never count as a review (CodeRabbit on #568).
+bot=${CODERABBIT_LOGIN:-coderabbitai}
 # A review of any earlier head counts once its threads are settled: CodeRabbit reviews only what is new, and a push of
 # nothing but fixes may draw no new review at all.
 # CodeRabbit sometimes answers with only a summary comment ("No actionable comments") and no review object, or says it
-# "already reviewed the last commit"; either counts as a review, so such a pull request is not left waiting forever.
-reviewed=$(jq '([.data.repository.pullRequest.reviews.nodes[] | select(.author.login | test("coderabbit"))] | length) +
-  ([.data.repository.pullRequest.comments.nodes[] | select(.author.login | test("coderabbit")) |
+# "already reviewed the last commit"; either counts as a review, so such a pull request is not left waiting forever. Its
+# summary is among the pull request's first comments, which are read as well as the last 30, so it stays counted however
+# many comments come after it (CodeRabbit on #568). A comment in both lists is counted twice, which only matters as > 0.
+reviewed=$(jq --arg bot "$bot" '([.data.repository.pullRequest.reviews.nodes[] | select(.author.login == $bot)] | length) +
+  ([.data.repository.pullRequest.first.nodes[], .data.repository.pullRequest.comments.nodes[] | select(.author.login == $bot) |
     select(.body | test("No actionable comments|Already reviewed the last commit"; "i"))] | length)' <<< "$data")
-processing=$(jq '[.data.repository.pullRequest.comments.nodes[] | select(.author.login | test("coderabbit")) |
+processing=$(jq --arg bot "$bot" '[.data.repository.pullRequest.comments.nodes[] | select(.author.login == $bot) |
   select(.body | test("Currently processing new changes|review in progress"; "i"))] | length' <<< "$data")
-open=$(jq '[.data.repository.pullRequest.reviewThreads.nodes[] | select(.isResolved | not) | select(.isOutdated | not) |
-  select(.comments.nodes[0].author.login | test("coderabbit"))] | length' <<< "$data")
-on_head=$(jq --arg h "$head" '[.data.repository.pullRequest.reviews.nodes[] | select(.author.login | test("coderabbit")) |
+open=$(jq --arg bot "$bot" '[.data.repository.pullRequest.reviewThreads.nodes[] | select(.isResolved | not) | select(.isOutdated | not) |
+  select(.comments.nodes[0].author.login == $bot)] | length' <<< "$data")
+on_head=$(jq --arg h "$head" --arg bot "$bot" '[.data.repository.pullRequest.reviews.nodes[] | select(.author.login == $bot) |
   select(.commit.oid == $h)] | length' <<< "$data")
 if [ "$on_head" -eq 0 ] && [ "$processing" -gt 0 ]; then echo pending
 elif [ "$reviewed" -eq 0 ]; then
@@ -38,7 +44,7 @@ elif [ "$reviewed" -eq 0 ]; then
     mark="/tmp/lead-cc/cr-asked-$pr-$head"
     # CodeRabbit drops an ask past its hourly limit of chat messages ("Rate Limit Exceeded ... Send it again after <time>
     # UTC") and never comes back to it, so an ask it refused is sent again once that time has passed.
-    again=$(jq -r '[.data.repository.pullRequest.comments.nodes[] | select(.author.login | test("coderabbit"))] | last |
+    again=$(jq -r --arg bot "$bot" '[.data.repository.pullRequest.comments.nodes[] | select(.author.login == $bot)] | last |
       .body // "" | select(test("Rate Limit Exceeded")) | capture("after \\*\\*(?<t>[0-9-]+ [0-9:]+) UTC") | .t' <<< "$data" 2>/dev/null)
     if [ -n "$again" ] && [ -e "$mark" ]; then
       [ "$(date -u '+%Y-%m-%d %H:%M:%S')" \> "$again" ] && rm -f "$mark"

@@ -230,8 +230,13 @@ refresh() {
       log "#$3 took alpha ${alpha:0:8} ($(git -C "$d" rev-parse --short HEAD)); docs/backlog.md rebuilt; CI again"
     return 0
   fi
-  git -C "$d" merge --abort 2>/dev/null
+  # A rebuild that failed after writing the backlog leaves it unlike the index, and the abort would then refuse: put the
+  # index's copy back first (a no-op when nothing was rebuilt), and say so if the merge is still going (CodeRabbit on #568).
+  [ "$files" = "docs/backlog.md " ] && git -C "$d" checkout -q -- docs/backlog.md 2>/dev/null
   REASON="conflict taking alpha in: ${files:-the merge would not start (local changes?)}"
+  git -C "$d" merge --abort 2>/dev/null || {
+    git -C "$d" rev-parse -q --verify MERGE_HEAD > /dev/null && REASON="$REASON; the merge is still in progress in $d (abort it by hand)"
+  }
   return 1
 }
 
