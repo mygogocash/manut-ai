@@ -60,8 +60,9 @@ export function tabOf(hash: string): Tab {
 /// them out. An address still naming one (after Sign out from Workspaces, or an old link) is drawn as Home, which holds
 /// the sign-in, so the page never shows the form under a "Workspaces" title with a Back button and More marked.
 export function shellViewOf(hash: string, signedIn = true): ShellView {
-  const view = hash.replace(/^#/, "") === "more" ? "more" : tabOf(hash);
-  return !signedIn && (view === "needs" || view === "shops") ? "today" : view;
+  const name = hash.replace(/^#/, "");
+  const view = name === "more" || name === "scheduled" || name === "customize" ? name : tabOf(hash);
+  return !signedIn && (view === "needs" || view === "shops" || view === "scheduled" || view === "customize") ? "today" : view;
 }
 
 /// The address's part after `#`, followed as it changes.
@@ -384,6 +385,7 @@ export function OwnerApp({ cloud: transport }: {
             }
             mac={mac}
             asks={searchableAsks(phase.name === "in", needs)}
+            {...(phase.name === "in" ? { workspaces: { shops: phase.shops, api } } : {})}
             {...(phase.name === "in" ? { account: shellAccount(phase.shops, online && !offline, signingOut, signOutError, () => void signOut()) } : {})}
             // The Manut tab's conversation, and in it the requests Needs you reads, answered through the same `answer`
             // (item 342): one road for every answer on this page.

@@ -4,6 +4,7 @@
 // under More, with Back from a view opened from another, and the words name a workspace, never a shop.
 import { act, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { describe, expect, it, vi } from "vitest";
+import { createFakeApi, PRACTICE_SIGN_IN_CODE } from "../src/api/fake";
 import { PRACTICE_SHOPS } from "../src/api/practiceOwner";
 import { readNeeds } from "../src/app/needs";
 import { stubApi } from "./helpers";
@@ -41,6 +42,13 @@ describe("the switch", () => {
     expect(shellViewOf("#mac", false)).toBe("mac");
     expect(shellViewOf("#more", false)).toBe("more");
     expect(shellViewOf("#shops", true)).toBe("shops");
+  });
+
+  it("draws Scheduled and Customize as Home when signed out, and keeps them signed in", () => {
+    expect(shellViewOf("#scheduled", false)).toBe("today");
+    expect(shellViewOf("#customize", false)).toBe("today");
+    expect(shellViewOf("#scheduled", true)).toBe("scheduled");
+    expect(shellViewOf("#customize", true)).toBe("customize");
   });
 });
 
@@ -254,6 +262,90 @@ describe("Settings and Search in the shell (item 340)", () => {
 
   it("never says shop in the words of the two screens", () => {
     for (const [key, text] of Object.entries(s.settings)) expect(text, key).not.toMatch(/\bshops?\b/i);
+  });
+});
+
+// The live More and Settings controls (item 344a), in the shell, on the practice world's two workspaces: Fon owns Baan Mali and
+// Noi helps at Khao Soi Nimman. The owner's workspace has Scheduled and Customize tiles and a Budget; the helper's has none of them,
+// and they are left out, never greyed.
+describe("the live controls (item 344a)", () => {
+  async function drawIn(view: ShellView, who: "owner" | "helper" = "owner") {
+    const api = createFakeApi({ pagePath: () => "/app/", pageSearch: () => "" });
+    await api.requestEmailCode("fon@baanmali.example");
+    await api.webSignIn({ email: "fon@baanmali.example", code: PRACTICE_SIGN_IN_CODE });
+    const shops = who === "owner" ? [...PRACTICE_SHOPS] : [PRACTICE_SHOPS[1]!];
+    const pretend = practiceBackend();
+    const view$ = render(
+      <OwnerShell s={s} view={view} signedIn waiting={0} practice={null} mode="live" body={<p data-testid="view-body">the view</p>} mac={{ backend: pretend, practice: pretend }}
+        account={{ name: "Fon", workspace: shops[0]!.name }} workspaces={{ shops, api }} />,
+    );
+    return { api, ...view$ };
+  }
+  const titles = () => [...screen.getByTestId("more-grid").querySelectorAll(".mh-tile .mh-title")].map((t) => t.textContent);
+
+  it("names the new views under More, with Back to More", () => {
+    expect((["scheduled", "customize"] as const).map((v) => tabOfView(v))).toEqual(["more", "more"]);
+    expect(shellViewOf("#scheduled")).toBe("scheduled");
+    expect(shellViewOf("#customize")).toBe("customize");
+  });
+
+  it("gives the owner's workspace Scheduled and Customize tiles, and a helper's workspace neither", async () => {
+    const owner = await drawIn("more");
+    expect(titles()).toEqual([s.tabs.needs, s.shell.workspaces, s.controls.scheduled, s.controls.customize, s.tabs.mac]);
+    owner.unmount();
+    await drawIn("more", "helper");
+    expect(titles()).toEqual([s.tabs.needs, s.shell.workspaces, s.tabs.mac]);
+    expect(screen.queryByTestId("more-tile-scheduled")).toBeNull();
+    expect(screen.queryByTestId("more-tile-customize")).toBeNull();
+  });
+
+  it("draws the routines of the owner's workspace on Scheduled, under its own title, and pauses one", async () => {
+    await drawIn("scheduled");
+    expect(screen.getByTestId("phone-title").textContent).toBe(s.controls.scheduled);
+    await screen.findAllByTestId("routine");
+    fireEvent.click(within(document.querySelector<HTMLElement>('[data-routine="practice-rt-brief"]')!).getByTestId("routine-pause"));
+    await waitFor(() => expect(document.querySelector('[data-routine="practice-rt-brief"] [data-testid=routine-state]')!.textContent).toBe(s.controls.paused));
+  });
+
+  it("draws what Manut remembers on Customize", async () => {
+    await drawIn("customize");
+    expect(screen.getByTestId("phone-title").textContent).toBe(s.controls.customize);
+    await screen.findAllByTestId("fact");
+    expect(document.querySelectorAll("[data-fact]")).toHaveLength(3);
+  });
+
+  it("sends a helper's address for an owner's page back to More instead of drawing the other page's body", async () => {
+    await drawIn("scheduled", "helper");
+    await waitFor(() => expect(window.location.hash).toBe("#more"));
+    expect(screen.queryByTestId("scheduled")).toBeNull();
+  });
+
+  it("shows the owner's budget in Settings in satang, and the workspace list switches what the controls work on", async () => {
+    await drawIn("more");
+    fireEvent.click(screen.getByTestId("more-settings"));
+    expect((await screen.findByTestId("settings-budget-used")).textContent).toContain("฿187.25");
+    expect(screen.getByTestId("settings-budget-limit").textContent).toContain("฿500");
+    expect(within(screen.getByTestId("settings-workspaces")).getAllByRole("radio")).toHaveLength(2);
+    // Choosing the helper's workspace: its budget is not the person's to see, so the group goes, and so do the owner's tiles.
+    fireEvent.click(within(screen.getByTestId("settings-workspaces")).getByText("Khao Soi Nimman"));
+    await waitFor(() => expect(screen.queryByTestId("settings-budget-used")).toBeNull());
+    expect(within(screen.getByTestId("settings-workspace")).getByText("Khao Soi Nimman")).toBeTruthy();
+    fireEvent.keyDown(document, { key: "Escape" });
+    await waitFor(() => expect(screen.queryByTestId("settings-sheet")).toBeNull());
+    expect(titles()).toEqual([s.tabs.needs, s.shell.workspaces, s.tabs.mac]);
+  });
+
+  it("sends nothing to a workspace when Settings is only opened and closed, but the one budget read", async () => {
+    const { api } = await drawIn("more");
+    const call = vi.spyOn(api, "webShop");
+    fireEvent.click(screen.getByTestId("more-settings"));
+    await screen.findByTestId("settings-budget-used");
+    fireEvent.keyDown(document, { key: "Escape" });
+    expect(call.mock.calls.map(([c]) => c.route)).toEqual(["GET /v1/web/budget"]);
+  });
+
+  it("never says shop in the words of the two pages", () => {
+    for (const [key, text] of Object.entries(s.controls)) expect(text, key).not.toMatch(/\bshops?\b/i);
   });
 });
 
