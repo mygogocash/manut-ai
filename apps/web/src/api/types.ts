@@ -560,9 +560,9 @@ export type WebCompanionSend = { shop: string; text: string; file?: { name: stri
 /// (src/app/asks.ts), since every answer of the decision route's table is one to show.
 export type WebAnswer = { status: number; body: unknown };
 
-/// The shop routes `webShop` may call (item 344a): the ones the Scheduled, Customize and Budget controls use, each exactly as
-/// docs/pilot-api.md's `/v1/web/*` table has it. A path outside this list cannot be written, so a control cannot reach a route
-/// it was not built for (vault, Google, export and account deletion are slice b).
+/// The shop routes `webShop` may call (items 344a and 344b): the ones the Scheduled, Customize, Budget, Sites and Data controls
+/// use, each exactly as docs/pilot-api.md's `/v1/web/*` table has it. A path outside this list cannot be written, so a control
+/// cannot reach a route it was not built for (the team's, the chat's messages, consent).
 export type WebShopRoute =
   | "GET /v1/web/routines"
   | "POST /v1/web/routines/pause"
@@ -577,7 +577,28 @@ export type WebShopRoute =
   | "POST /v1/web/memory/removal"
   | "POST /v1/web/memory/removal/decision"
   | "POST /v1/web/memory/forget"
-  | "GET /v1/web/budget";
+  | "GET /v1/web/budget"
+  // Sites and Data controls (item 344b): the owner's vault, Google, the workspace's export and a chat's three-step removal. The
+  // account's deletion is not a workspace's route and has its own method (`webAccountDeletion`).
+  | "GET /v1/web/vault/sign-ins"
+  | "POST /v1/web/vault/sign-ins"
+  | "POST /v1/web/vault/sign-ins/password"
+  | "POST /v1/web/vault/sign-ins/members"
+  | "POST /v1/web/vault/sign-ins/rename"
+  | "POST /v1/web/vault/sign-ins/change"
+  | "POST /v1/web/vault/sign-ins/remove"
+  | "GET /v1/web/vault/outposts"
+  | "POST /v1/web/vault/outposts/rename"
+  | "POST /v1/web/vault/outposts/remove"
+  | "GET /v1/web/google"
+  | "POST /v1/web/google/connect"
+  | "POST /v1/web/google/disconnect"
+  | "POST /v1/web/google/books"
+  | "GET /v1/web/tenant/export"
+  | "GET /v1/web/chat/threads"
+  | "POST /v1/web/chat/threads/removal"
+  | "POST /v1/web/chat/threads/removal/decision"
+  | "POST /v1/web/chat/threads/remove";
 
 /// One call to a shop's route, as the person's session for that shop makes it. `fields` are the inner route's own fields, with
 /// no `shop` (the client adds it, as the API strips it).
@@ -1134,6 +1155,9 @@ export interface PilotApi {
   /// `webApprovals`, every answer with a JSON body resolves as it is, since a refusal (`owner_only`, `session_ended`, an approval
   /// refused) is an answer to show; only no answer, or one with no JSON, rejects.
   webShop(call: WebShopCall): Promise<WebAnswer>;
+  /// `POST /v1/web/account/deletion` with exactly `{ owned }` (item 344b): deletes the signed-in account. As `webShop`, every answer
+  /// with a JSON body resolves as it is (`name_mismatch`, `owned_changed`, `deletion_incomplete` are answers to show).
+  webAccountDeletion(owned: readonly { shop: string; name: string }[]): Promise<WebAnswer>;
 
   /// Owner messages on LINE (docs/pilot-api.md): whether they are on, and Manut AI's own account.
   getOwnerLine(): Promise<OwnerLineStatus>;

@@ -2132,6 +2132,14 @@ export function createFakeApi(options: FakeApiOptions = {}): PilotApi & { reset(
       await quiet(() => undefined);
       return webSession ? webSession.world.shop(call) : { status: 401, body: { error: "session_ended", shop: call.shop } };
     },
+    // As the API: a yes clears every cookie, so the practice sign-in ends with it; a refusal keeps it, to correct a name or retry.
+    webAccountDeletion: async (owned) => {
+      await quiet(() => undefined);
+      if (!webSession) return { status: 401, body: { error: "signed_out" } };
+      const answer = await webSession.world.deleteAccount(owned);
+      if (answer.status === 200) webSession = null;
+      return answer;
+    },
     webPassOn: async (input) => {
       await quiet(() => undefined);
       return webSession ? webSession.world.passOn(input) : { status: 401, body: { error: "session_ended", shop: input.shop } };
