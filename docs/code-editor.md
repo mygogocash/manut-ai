@@ -362,9 +362,9 @@ program or reaches the network. What it does not understand is `unknown`, and as
   (`printf -v PATH …` sets a variable, PATH among them, for every later word) asks; any other builtin that sets one
   (`read`, `declare`, `typeset`, `print -v`) already did, as did an assignment to anything but a harmless variable.
 - **A reading program's own output file.** uniq and xxd each have their own options that take a value, so a second file
-  (the one they write) is always seen; yq's `--split-exp`, terraform's `plan -out` and `-generate-config-out`, helm's
-  `--output-dir`, pulumi's `preview --save-plan`, kubectl's `--cache-dir` and `--profile`, lsof's device cache and
-  `docker compose config -o` are changes, and helm's `--post-renderer` asks. `cdk synth` and `cdk diff` run the project's
+  (the one they write) is always seen; yq's `--split-exp`, helm's `--output-dir`, kubectl's `--cache-dir` and
+  `--profile`, lsof's device cache and `docker compose config -o` are changes (terraform's `plan -out` and pulumi's
+  `preview --save-plan` were too, until item 293 made every plan and preview ask: see "Not reads"), and helm's `--post-renderer` asks. `cdk synth` and `cdk diff` run the project's
   app and write `cdk.out`, so they are a build, not a read. Each program the reader calls a read was checked against its
   own manual for an option or a file it writes; diff, cmp, comm, cut, tr, nl, od, hexdump, strings, column, fold, rev, wc,
   stat, du, df, ls, file (but `-C`), head, tail and cat have none.
@@ -393,7 +393,7 @@ Some reads print a key kept outside the project without naming a path. They are 
 `--worktree`, `--file`), `git var -l`, `ps` with `-E` or BSD's `e` (`ps eww`, `ps aeux`; `-e` alone is every process),
 yq's `load` and its kinds and its `env` read after `eval` or `eval-all` too, and a package manager's `config` but a
 `get` of a setting whose name says nothing of a key (a listing, a `get` of a token, any option after `config`). Each
-plain twin (`kubectl get pods`, `terraform plan`, `docker ps`, `git config --get user.name`, `ps aux`) stays a read.
+plain twin (`kubectl get pods`, `terraform validate`, `docker ps`, `git config --get user.name`, `ps aux`) stays a read.
 `pnpm config list` and a bare `yarn config` now ask.
 
 Since item 120 these ask too: git's own `git config get` with `--regexp` or `--url` (a listing; its other options are read
@@ -549,9 +549,18 @@ below), but the dial does not rely on any agent:
 `command.hostile.test.ts` holds over 300 such lines, each beside the plain line it imitates, which reads as it did, and
 221 everyday commands, each pinned to what it read as before item 112 (only `cdk synth` moved, to a build).
 
-Still read as reads or checks, for the owner to decide (a design question, not a reading): a check, `terraform plan` and
-`pulumi preview` run the project's own code, which an agent may have edited at Edits alone, and `terraform plan`,
-`go list -m all` and a check that fetches what it needs reach the network with what the person is signed in to.
+**Not reads (item 293).** The owner decided on 6 Dec 2026 that a command that runs the project's own code or reaches the
+network with what the person is signed in to is not a read, so it asks. `terraform plan`, `tofu plan` and `pulumi preview`,
+with any option and a saved plan too, run the project's own configuration or program (which an agent may have edited at
+Edits alone) and ask the cloud what would change: each is now `unknown` with its own words, "Runs the project's own code
+with terraform, which can reach the internet with your sign-ins." (`kit.say.runsProject`), so it asks at every level and
+no ask offers Always allow. `go list -m all` fetches each module's go.mod through the proxy when the cache lacks it, and
+asks as a send. `terraform validate` and `show`, `go list ./...` and `go list -m` stay reads.
+`command.hostile.test.ts` ("item 293") checks each of them in every cell of the dial. Left as they were, each for a
+reason: the checks (tests, type checks) run the project's code too, but "reading and checks never ask" is the asking
+table's own rule and item 287 settles when an edited test asks; and reads that reach a service the person is signed in to
+but run no code of the project's (`gh pr list`, `kubectl get pods`, `helm list`, `npm view`) were not in the question.
+Both are in Left for later.
 A jq or yq filter that prints the environment (`env`, `$ENV`, yq's `env(NAME)` and `strenv`) asks, as `printenv` does;
 a field or key called env is only a name. jq's `--arg`, `--argjson`, `--slurpfile` and `--rawfile` are read with their
 two values, so the word after them is not taken for the filter.

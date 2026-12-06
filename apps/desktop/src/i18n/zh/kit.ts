@@ -90,6 +90,7 @@ export const kit: Record<keyof typeof en, string> = {
   "kit.say.phoneRemove": "从手机上删除一个应用及其数据。",
   "kit.say.script": "运行项目的 {name} 脚本，该脚本未经事先检查。",
   "kit.say.unknown": "运行 {program}，该程序未经事先检查。",
+  "kit.say.runsProject": "用 {program} 运行项目自己的代码，它可能会用你的登录连接互联网。",
   "kit.say.opaque": "运行一条无法事先读懂的命令。",
   "kit.say.gitRuns": "运行 git 设置中指定的程序，该程序未经事先检查。",
   "kit.say.gitKey": "显示保存在 git 设置中的密钥。",

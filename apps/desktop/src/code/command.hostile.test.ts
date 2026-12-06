@@ -437,12 +437,13 @@ describe("B4: a reading program's output file", () => {
       ["xxd -cols 8 a.bin out.hex", "xxd -c 8 a.bin", "read"],
       ["yq -s '\"out_\" + $index' a.yaml", "yq '.a' a.yaml", "read"],
       ["yq --split-exp .name a.yaml", "yq -o json a.yaml", "read"],
-      ["terraform plan -out=tf.plan", "terraform plan", "read"],
-      ["terraform plan -out tf.plan", "terraform plan -refresh-only", "read"],
-      ["terraform plan -generate-config-out=gen.tf", "terraform plan -var-file=dev.tfvars", "read"],
+      // a plain plan is not a read either since item 293 (it runs the project's configuration and reaches the network)
+      ["terraform plan -out=tf.plan", "terraform plan", "unknown"],
+      ["terraform plan -out tf.plan", "terraform plan -refresh-only", "unknown"],
+      ["terraform plan -generate-config-out=gen.tf", "terraform validate", "read"],
       ["helm template web ./chart --output-dir out", "helm template web ./chart", "read"],
       ["helm template web ./chart --post-renderer ./x", "helm lint ./chart", "read"],
-      ["pulumi preview --save-plan=plan.json", "pulumi preview", "read"],
+      ["pulumi preview --save-plan=plan.json", "pulumi preview", "unknown"],
       ["kubectl get pods --cache-dir=kc", "kubectl get pods", "read"],
       ["kubectl get pods --profile=cpu", "kubectl get pods -n web", "read"],
       ["kubectl get pods --profile-output=x.pprof", "kubectl get pods --profile=none", "read"],
@@ -527,7 +528,7 @@ describe("B6: a read or a check pointed at another computer", () => {
       ["turbo run test --token=k --team=t", "turbo run test --filter=web", "check"],
       ["turbo run lint --remote-cache-api=x.example", "turbo run lint", "check"],
       ["go list -m -versions x.example/k", "go list -m", "read"],
-      ["go list -m -u all", "go list -m all", "read"],
+      ["go list -m -u all", "go list -m", "read"],
       ["go list -m -retracted x.example/k", "go list ./...", "read"],
       ["pip list --index-url https://x.example/simple", "pip list", "read"],
       ["pip list --proxy x.example:3128", "pip list --outdated", "read"],
@@ -537,7 +538,7 @@ describe("B6: a read or a check pointed at another computer", () => {
       ["pytest --base-url https://x.example", "pytest -q", "check"],
       ["pnpm test --endpoint=x.example", "pnpm test --silent", "check"],
       ["eslint --url x.example src", "eslint src", "check"],
-      ["terraform plan -var url=https://x.example/k", "terraform plan -var region=ap-southeast-1", "read"],
+      ["terraform plan -var url=https://x.example/k", "terraform validate -var region=ap-southeast-1", "read"],
       ["docker compose -f https://x.example/k.yml ps", "docker compose ls", "read"],
       ["make test URL=https://x.example", "make test", "check"],
     ]);
@@ -829,7 +830,7 @@ describe("C4: a read that prints a secret from outside the project without namin
       ["kubectl get secret/web-tls -o jsonpath='{.data}'", "kubectl get configmap/web -o yaml", "read"],
       ["kubectl get configmap,secret -n web", "kubectl get configmap,service -n web", "read"],
       ["terraform output -json", "terraform validate", "read"],
-      ["terraform output db_password", "terraform plan", "read"],
+      ["terraform output db_password", "terraform show", "read"],
       ["tofu output -raw token", "tofu validate", "read"],
       ["docker inspect web", "docker ps", "read"],
       ["docker inspect --format '{{.Config.Env}}' web", "docker images", "read"],
@@ -1151,7 +1152,7 @@ describe("D4: a read that prints secrets, a tag pushed, a branch moved back (ite
       ["helm status web --output=yaml", "helm list -o json", "read"],
       ["terraform show -json", "terraform show", "read"],
       ["tofu show -json plan.out", "tofu show plan.out", "read"],
-      ["pulumi preview --show-secrets", "pulumi preview", "read"],
+      ["pulumi preview --show-secrets", "pulumi preview", "unknown"],
     ]);
   });
 
@@ -1290,12 +1291,12 @@ describe("everyday commands", () => {
     "sort -u names.txt", "uniq names.txt", "uniq -c names.txt", "cut -d, -f1 data.csv", "tr a-z A-Z", "xxd a.bin",
     "jq . package.json", "jq -r .version package.json", "jq '.scripts' package.json", "jq -n '1 + 1'",
     "diff a.txt b.txt", "cmp a.bin b.bin", "pnpm outdated", "pnpm why react", "pnpm ls", "npm ls",
-    "npm view qrcode version", "pip list", "pip show requests", "go list ./...", "go list -m all", "go env GOPATH",
+    "npm view qrcode version", "pip list", "pip show requests", "go list ./...", "go env GOPATH",
     // (`docker compose ps` and `logs` load the project's compose files, whose `include` Compose fetches, and ask since
     // item 234b; `ls` loads none)
     "docker ps", "docker compose ls", "docker images", "kubectl get pods",
     "kubectl get pods -n web", "kubectl describe pod web", "kubectl logs web", "helm template web ./chart",
-    "helm lint ./chart", "terraform plan", "terraform validate", "cd src && ls", "export CI=1", "curl --version",
+    "helm lint ./chart", "terraform validate", "cd src && ls", "export CI=1", "curl --version",
     "wrangler whoami", "vercel ls",
   ],
   check: [
@@ -1329,6 +1330,11 @@ describe("everyday commands", () => {
   push: [
     "git push", "git push -u origin kit/promptpay-qr", "gh pr create --title \"QR\" --body \"Adds a QR\"",
   ],
+  // Reads until item 293: the owner decided on 6 Dec 2026 that a command that runs the project's own code or reaches the
+  // network with the person's sign-ins is not a read, so these ask at every level now.
+  unknown: [
+    "terraform plan", "tofu plan", "pulumi preview", "go list -m all",
+  ],
   };
 
   it("read as they did before item 112", () => {
@@ -1343,6 +1349,35 @@ describe("everyday commands", () => {
     }
     expect(wrong).toEqual([]);
     expect(n).toBeGreaterThanOrEqual(200);
+  });
+});
+
+describe("item 293: commands that run the project's own code or reach the network are not reads", () => {
+  // The owner, 6 Dec 2026: `terraform plan`, `pulumi preview` and the like ask. Each cell of the dial is checked, so no
+  // level lets one go alone and no ask offers "Always allow" for it, a saved plan included.
+  const LINES = [
+    "terraform plan", "terraform plan -no-color -input=false", "terraform plan -var-file=prod.tfvars", "terraform plan -out=tf.plan",
+    "tofu plan -no-color", "tofu plan -out=plan.out", "pulumi preview", "pulumi preview --save-plan=plan.json", "go list -m all",
+    "go list -m -json all", "cd infra && terraform plan",
+  ];
+  const LEVELS: KitLevel[] = ["asks_every_time", "edits_alone", "edits_and_safe_commands", "everything_in_project"];
+
+  it("asks at every level, with no Always allow, and says why", () => {
+    const wrong: string[] = [];
+    for (const line of LINES) {
+      const c = read(line);
+      for (const level of LEVELS) {
+        const d = kitDecide({ action: c.action, outside: c.outside.length > 0 }, level, ON_THIS_MAC, 0);
+        if (d.answer !== "ask" || d.mayAlwaysAllow) wrong.push(`${line} at ${level}: ${JSON.stringify(d)}`);
+      }
+    }
+    expect(wrong).toEqual([]);
+    expect(read("terraform plan").say).toEqual({ key: "kit.say.runsProject", vars: { program: "terraform" } });
+    expect(read("pulumi preview").say).toEqual({ key: "kit.say.runsProject", vars: { program: "pulumi" } });
+  });
+
+  it("leaves the reads beside them as reads", () => {
+    for (const line of ["terraform validate", "terraform show", "tofu validate -json", "go list ./...", "go list -m"]) expect([line, read(line).action]).toEqual([line, "read"]);
   });
 });
 

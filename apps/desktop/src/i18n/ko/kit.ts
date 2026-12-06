@@ -90,6 +90,7 @@ export const kit: Record<keyof typeof en, string> = {
   "kit.say.phoneRemove": "휴대폰에서 앱을 데이터와 함께 지워요.",
   "kit.say.script": "프로젝트의 {name} 스크립트를 실행해요. 미리 확인되지 않은 스크립트예요.",
   "kit.say.unknown": "{program}을(를) 실행해요. 미리 확인되지 않은 프로그램이에요.",
+  "kit.say.runsProject": "{program}(으)로 프로젝트의 코드를 실행해요. 내 로그인으로 인터넷에 연결될 수 있어요.",
   "kit.say.opaque": "미리 읽을 수 없는 명령을 실행해요.",
   "kit.say.gitRuns": "git 설정에 적힌 프로그램을 실행해요. 미리 확인되지 않은 프로그램이에요.",
   "kit.say.gitKey": "git 설정에 저장된 키를 보여 줘요.",

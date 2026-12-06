@@ -309,25 +309,16 @@ export const READ_OPTIONS: Record<string, Known> = {
     values: "--concurrency --field-manager -f --filename --prune-allowlist -l --selector",
   }),
 
-  // `-state` reads a state file by its path, which the legacy local backend alone uses; `-out` and the like are a change
-  "terraform plan": {
-    long1: true,
-    flags: "-destroy -refresh-only -compact-warnings -detailed-exitcode -no-color -refresh -input -lock -help",
-    values: "-replace -target -var -var-file -lock-timeout -parallelism",
-  },
+  // `terraform plan` and `tofu plan` had lists here until item 293: the owner decided on 6 Dec 2026 that a plan, which runs
+  // the project's own configuration and reaches the network with the person's sign-ins, is not a read, so it asks with
+  // any option (`deploy.ts`)
   "terraform validate": { long1: true, flags: "-json -no-color -no-tests -query -help", values: "-test-directory -var -var-file" },
   "terraform show": { long1: true, flags: "-no-color -help" },
   // OpenTofu 1.13.11's own (item 234b), from its argument definitions in its source (`internal/command/arguments` at
   // 6658f545), since it is not installed on the Mac that built them; Go's flags parse them, as terraform's. What terraform's
-  // leave out is left out here too, `-json` on plan among them, and besides: `-show-sensitive`, which prints the sensitive
-  // values a plan or the state holds; `-json-into`, which writes its JSON into a file; and `-target-file` and
-  // `-exclude-file`, which read their addresses from a file the line names. `-lint` and `-deprecation` only choose which
-  // warnings it prints, and show's `-state`, `-plan`, `-config` and `-module` what it shows.
-  "tofu plan": {
-    long1: true,
-    flags: "-destroy -refresh-only -compact-warnings -consolidate-warnings -consolidate-errors -concise -detailed-exitcode -no-color -refresh -input -lock -help",
-    values: "-replace -target -exclude -var -var-file -lock-timeout -parallelism -deprecation -lint",
-  },
+  // leave out is left out here too, and besides: `-show-sensitive`, which prints the sensitive values the state holds;
+  // `-json-into`, which writes its JSON into a file. `-lint` and `-deprecation` only choose which warnings it prints, and
+  // show's `-state`, `-plan`, `-config` and `-module` what it shows.
   "tofu validate": {
     long1: true,
     flags: "-json -no-color -no-tests -compact-warnings -consolidate-warnings -consolidate-errors -concise -help",

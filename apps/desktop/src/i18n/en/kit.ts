@@ -92,6 +92,8 @@ export const kit = {
   "kit.say.phoneRemove": "Removes an app from a phone, with its data.",
   "kit.say.script": "Runs the project's {name} script, which is not checked in advance.",
   "kit.say.unknown": "Runs {program}, which is not checked in advance.",
+  // item 293: terraform plan and pulumi preview run the project's own code and reach the network, so they ask
+  "kit.say.runsProject": "Runs the project's own code with {program}, which can reach the internet with your sign-ins.",
   "kit.say.opaque": "Runs a command that can't be read in advance.",
   "kit.say.gitRuns": "Runs a program that git's settings name, which is not checked in advance.",
   "kit.say.gitKey": "Shows a key kept in git's settings.",
