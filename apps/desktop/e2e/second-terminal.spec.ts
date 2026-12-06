@@ -46,11 +46,13 @@ async function shell(page: Page) {
     w.__intents = [];
     w.__failReads = false;
     const callbacks: Record<number, (event: object) => void> = {};
-    const listeners: ((event: object) => void)[] = [];
+    // the shell's hints come down the channel the page gave `windows_hear` (item 266), each message written with its index
+    const channels: number[] = [];
+    let sent = 0;
+    const hint = (word: string) => channels.forEach((id) => callbacks[id]?.({ message: word, index: sent++ }));
     // the menu's Close Window (item 163l): the shell's hint to this window, and the one request it keeps for it, taken once
-    const menuListeners: ((event: object) => void)[] = [];
     w.__request = false;
-    w.__menuHint = () => menuListeners.forEach((listener) => listener({ event: "menu-close", id: 2, payload: null }));
+    w.__menuHint = () => hint("menu");
     let n = 0;
     let sequence = 0;
     let current: object | null = null;
@@ -58,7 +60,7 @@ async function shell(page: Page) {
     const secondary = { label: "secondary", role: "secondary", target, lifecycle: "ready", ownerEpoch: 1, scopeGeneration: 1, displayGeneration: 2 };
     w.__publish = (view: object) => {
       current = { kind: "snapshot", identity: { version: 1, ownerEpoch: 1, scopeGeneration: 1, displayGeneration: 2, target, sequence: ++sequence }, view };
-      for (const listener of listeners) listener({ event: "windows-changed", id: 1, payload: null });
+      hint("changed");
     };
     w.__TAURI_INTERNALS__ = {
       metadata: { currentWindow: { label: "secondary" }, currentWebview: { label: "secondary", windowLabel: "secondary" } },
@@ -66,7 +68,7 @@ async function shell(page: Page) {
         callbacks[++n] = callback;
         return n;
       },
-      invoke: async (cmd: string, args: { input?: Intent; event?: string; handler?: number }) => {
+      invoke: async (cmd: string, args: { input?: Intent; onHint?: { id: number } }) => {
         w.__commands.push(cmd);
         switch (cmd) {
           case "windows_bootstrap":
@@ -85,10 +87,9 @@ async function shell(page: Page) {
             w.__request = false;
             return asked ? "close" : null;
           }
-          case "plugin:event|listen":
-            if (args.event === "windows-changed" && args.handler) listeners.push(callbacks[args.handler]);
-            if (args.event === "menu-close" && args.handler) menuListeners.push(callbacks[args.handler]);
-            return args.handler ?? null;
+          case "windows_hear":
+            channels.push(args.onHint!.id);
+            return null;
           default:
             return null;
         }
@@ -310,7 +311,7 @@ test("calls nothing but the window commands, whatever happens", async ({ page })
   await publish(page, { t: "end", why: "returned" });
   await expect(screenOf(page)).toHaveAttribute("data-phase", "end");
   const seen = await commands(page);
-  expect(new Set(seen)).toEqual(new Set(["windows_bootstrap", "windows_snapshot", "windows_enqueue", "windows_hint", "plugin:event|listen"]));
+  expect(new Set(seen)).toEqual(new Set(["windows_bootstrap", "windows_snapshot", "windows_enqueue", "windows_hint", "windows_hear"]));
   expect(seen[0]).toBe("windows_bootstrap");
   // and it drew its own screen and not the app
   await expect(page.getByTestId("page-home")).toHaveCount(0);
@@ -358,5 +359,5 @@ test("Close Window closes the window of a terminal that has no screen yet, and o
   await expect.poll(async () => (await commands(page)).filter((c) => c === "windows_close_self").length).toBe(2);
   expect(await intents(page, "return")).toEqual([]);
   // still only the window's own commands: its hints to main go by `windows_hint`, never an emit (item 163o)
-  expect(new Set(await commands(page))).toEqual(new Set(["windows_bootstrap", "windows_snapshot", "windows_enqueue", "windows_menu_take", "windows_close_self", "plugin:event|listen", "windows_hint"]));
+  expect(new Set(await commands(page))).toEqual(new Set(["windows_bootstrap", "windows_snapshot", "windows_enqueue", "windows_menu_take", "windows_close_self", "windows_hear", "windows_hint"]));
 });

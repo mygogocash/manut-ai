@@ -141,6 +141,7 @@ export const rt: Record<keyof typeof en, string> = {
   "rt.question.full": "团队已经记住了 {max} 条。请先在自定义 › 记忆与定时任务 里忘掉一条。",
   // Mission Control: the job view, the activity log and Pause everyone (src/pages/Job*, Activity*, Pause*)
   "rt.notYetShow": "暂时还不行：连接模式目前无法显示这些内容。之后的版本会提供。",
+  "rt.notRoutine": "This schedule is not one of your team's routines, so it cannot be changed from here.",
   // Manut's chat on the connected runtime (item 102l-2, src/runtime/http/chat.ts): a refused message is marked not sent with these
   "rt.chat.disabled": "Manut's chat is not on for this shop yet.",
   "rt.chat.notConfigured": "Manut cannot answer yet: the team's model is not set up.",

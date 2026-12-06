@@ -10,6 +10,12 @@
 /// `not_found`. A helper's session is refused, because the team's routines are the owner's. Making, pausing, resuming
 /// or removing a routine needs neither a switch nor consent: nothing runs then. Each run reads both again.
 ///
+/// Removing one is a delete, so a session removes it only through the shared removal approval (item 238b, docs/connected-
+/// writes.md, 2; removal-approval.ts): `POST /v1/routines/removal` with `{ routineId, name }` opens the exact ask,
+/// `/removal/decision` settles the owner's press once, and `POST /v1/routines/remove` with exactly `{ routineId, approval }`
+/// consumes the yes in the write that removes the routine. The operator's `POST /v1/admin/routines/remove` stays as it was,
+/// as item 175 kept the console's Forget.
+///
 /// The same session also answers the questions Buddy asks in the first week (item 238a, docs/connected-writes.md, 1): its
 /// read of the routines lists the ones not answered yet, and `POST /v1/questions/answer` is the operator's own relay
 /// (`answerQuestion`) made by the owner, whose words become the owner's own fact at once, as `POST /v1/memory/remember`
@@ -27,19 +33,19 @@
 ///    and what asking needs is the approvals' (approval-core), after the owner has read the draft.
 /// 4. How the job ended, written on the run with its audit entry.
 
+import { maskSecrets } from "@manut/mask-secrets";
 import { templates, type ShopTemplate } from "@manut/shop-templates";
 import type { Fact } from "@manut/shop-memory";
 import { appendAudit, type AuditActor } from "./audit-log";
+import { sha256Hex } from "./auth";
 import { readJsonBody } from "./body";
 import { readPayments } from "./books-sheet";
 import { isValidTenant } from "./companies";
 import { workGate, type JobFlowEnv } from "./job-flow";
 import type { ModelProvider } from "./model-provider";
-import { maskSecrets } from "@manut/mask-secrets";
-import { sha256Hex } from "./auth";
 import { orderStatusClaim } from "./night-replies";
 import { ownerCardOnProposal } from "./owner-line";
-import { bearer, callerOf, hasExactly, ownerActor, OWNER_SESSION, type PeopleEnv } from "./people";
+import { bearer, callerOf, hasExactly, OWNER_SESSION, ownerActor, type PeopleEnv } from "./people";
 import { operatorIdentity, proposeRoutineReply, sendAllowedReply, type PilotEnv } from "./pilot";
 import type { InboundMessage, PilotShopRecord } from "./pilot-store";
 import type { ClaimAnswer, Question, RoutineRun, RoutineState, StoredRoutine, Team } from "./routine-store";
@@ -110,8 +116,17 @@ const MEMBER_ROUTES: Readonly<Record<string, { path: string; keys: string[]; set
 
 /// A session's routes: its own routines, its own team, and the answer to one of its own first-week questions.
 const SESSION_ROUTES = new Set(["GET /v1/routines", "POST /v1/routines", "POST /v1/routines/pause",
-  "POST /v1/routines/resume", "POST /v1/routines/remove", "POST /v1/team/pause", "POST /v1/team/resume",
-  "POST /v1/questions/answer", "POST /v1/routines/allowance", "POST /v1/routines/allowance/revoke", ...Object.keys(MEMBER_ROUTES)]);
+  "POST /v1/routines/resume", "POST /v1/routines/removal", "POST /v1/routines/removal/decision", "POST /v1/routines/remove",
+  "POST /v1/team/pause", "POST /v1/team/resume", "POST /v1/questions/answer", "POST /v1/routines/allowance",
+  "POST /v1/routines/allowance/revoke", ...Object.keys(MEMBER_ROUTES)]);
+
+/// The owner's three removal steps and the exact fields each takes (item 238b, docs/connected-writes.md, 2). The shop and
+/// the owner are the session's, so nothing else is read, and `{ routineId }` alone is refused.
+const REMOVAL_FIELDS: Readonly<Record<string, readonly string[]>> = {
+  "POST /v1/routines/removal": ["routineId", "name"],
+  "POST /v1/routines/removal/decision": ["approval", "seenRevision", "approve"],
+  "POST /v1/routines/remove": ["routineId", "approval"],
+};
 
 /// Entry point from the Worker, after the ingress gates and the admin gate. Answers null for any other path.
 export async function routinesRoute(request: Request, url: URL, env: RoutineEnv, ctx: ExecutionContext):
@@ -131,6 +146,8 @@ export async function routinesRoute(request: Request, url: URL, env: RoutineEnv,
     if (read instanceof Response) return read;
     // The shop is the session's: a body that names one is refused rather than read as another shop.
     if ("tenant" in read) return json({ error: "invalid_request" }, 400);
+    const fields = REMOVAL_FIELDS[route];
+    if (fields && !removalBodyFits(route, read, fields)) return json({ error: "invalid_request" }, 400);
     body = read;
   }
   // Routines are a pilot shop's. A person's own sign-in is the owner of its own tenant, which is no shop: it has no team,
@@ -140,6 +157,11 @@ export async function routinesRoute(request: Request, url: URL, env: RoutineEnv,
   if (shop === undefined) return json({ error: "shop_unavailable" }, 503);
   if (shop === null) return json({ error: "not_found" }, 404);
   if (!body) return listRoutines(env, tenant, true);
+  if (REMOVAL_FIELDS[route]) {
+    return ownerRemoval(route, env, tenant, body, { owner: caller.accountId ?? OWNER_SESSION,
+      ...(caller.accountId ? { ownerSessionHash: await sha256Hex(bearer(request)) } : {}),
+      ...(route === "POST /v1/routines/removal" ? { shopName: maskSecrets(shop.name) } : {}), actor: ownerActor(caller) });
+  }
   const memberRoute = MEMBER_ROUTES[route];
   if (memberRoute) {
     if (!hasExactly(body, memberRoute.keys)) return json({ error: "invalid_request" }, 400);
@@ -198,6 +220,36 @@ async function allowanceChange(route: string, env: RoutineEnv, tenant: string, b
     return json({ error: "owner_only" }, 403);
   }
   return routineAnswer(answer, nowMs);
+}
+
+/// Whether a removal step's body is exactly its fields, each of the shape the shop's object takes: a routine's id, the
+/// name as a routine keeps it (1 to 80 characters), an approval's id, a revision from 1 and a yes or a no.
+function removalBodyFits(route: string, body: Record<string, unknown>, fields: readonly string[]): boolean {
+  if (!hasExactly(body, fields)) return false;
+  const bounded = (value: unknown) => typeof value === "string" && /^[a-zA-Z0-9._-]{1,64}$/.test(value);
+  if ("routineId" in body && (typeof body.routineId !== "string" || !ROUTINE_ID.test(body.routineId))) return false;
+  if ("approval" in body && !bounded(body.approval)) return false;
+  if ("name" in body && (typeof body.name !== "string" || [...body.name].length < 1 || [...body.name].length > 80)) return false;
+  if (route === "POST /v1/routines/removal/decision" && (typeof body.approve !== "boolean" ||
+      !Number.isSafeInteger(body.seenRevision) || Number(body.seenRevision) < 1)) return false;
+  return true;
+}
+
+/// One of the owner's removal steps in the shop's object, which applies approval-core's transitions and commits the
+/// consumption with the deletion (routine-store.ts, `removal`). A yes consumed there takes the routine's clock away after,
+/// as the operator's removal does. The gate's refusals keep their codes for the desktop; anything else fails closed.
+async function ownerRemoval(route: string, env: RoutineEnv, tenant: string, body: Record<string, unknown>,
+  authority: Record<string, unknown>): Promise<Response> {
+  const path = route.slice("/v1".length + "POST ".length);
+  const response = await routineWrite(env, tenant, path, { ...body, ...authority });
+  if (!response || ![200, 400, 403, 404, 409, 410].includes(response.status)) {
+    await response?.body?.cancel();
+    return json({ error: "routines_unavailable" }, 503);
+  }
+  const answer = await response.json().catch(() => null);
+  if (answer === null) return json({ error: "routines_unavailable" }, 503);
+  if (response.ok && route === "POST /v1/routines/remove") await removeClock(env, tenant, body.routineId as string);
+  return json(answer, response.status);
 }
 
 async function bodyOf(request: Request): Promise<Record<string, unknown> | Response> {
@@ -314,7 +366,8 @@ async function routineAnswer(response: Response | null, nowMs: number): Promise<
   return json({ routine: routineView(routine, team, lastRun, nowMs) });
 }
 
-/// The routine and its runs go, then its clock (routine-setup.ts, the module note).
+/// The operator's removal (a session's goes through `ownerRemoval`): the routine and its runs go, then its clock
+/// (routine-setup.ts, the module note).
 async function removeRoutine(env: RoutineEnv, tenant: string, body: Record<string, unknown>, actor: AuditActor):
   Promise<Response> {
   if (typeof body.routineId !== "string" || !ROUTINE_ID.test(body.routineId)) return json({ error: "invalid_request" }, 400);
