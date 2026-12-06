@@ -70,9 +70,10 @@ async function posts(tenant: string): Promise<UpdatePost[]> {
 }
 
 /// The schedule object's sweep of the summary at `nowMs`, as its alarm runs it at the current time.
-async function sweep(tenant: string, nowMs: number, model?: ModelProvider): Promise<SummaryOutcome | "missed" | null> {
+/// `pinned` also makes the run's own clock (the budget's month, a post's time) the sweep's, for a test about a month.
+async function sweep(tenant: string, nowMs: number, model?: ModelProvider, pinned = false): Promise<SummaryOutcome | "missed" | null> {
   return runInDurableObject(scheduleStub(bindings, tenant), (instance: ScheduleObject) =>
-    instance.summarySweep(nowMs, model ? { provider: model } : {}));
+    instance.summarySweep(nowMs, { ...(model ? { provider: model } : {}), ...(pinned ? { now: () => nowMs } : {}) }));
 }
 
 /// The summary's clock as the schedule object keeps it, or undefined.
@@ -462,12 +463,12 @@ describe("the daily run", () => {
     await jobDone(shop.tenant, summaryDay(ZONE, second).fromMs + 3600 * 1000);
     expect((await admin("PUT", "/v1/admin/model/cap", { tenant: shop.tenant, capSatang: 0 })).status).toBe(200);
     const model = provider();
-    expect(await sweep(shop.tenant, first + 60_000, model.provider)).toBe("budget");
-    expect(await sweep(shop.tenant, second + 60_000, model.provider)).toBe("budget");
+    expect(await sweep(shop.tenant, first + 60_000, model.provider, true)).toBe("budget");
+    expect(await sweep(shop.tenant, second + 60_000, model.provider, true)).toBe("budget");
     expect(model.requests).toEqual([]);
     const skipped = (await posts(shop.tenant)).filter((post) => post.kind.startsWith("summary"));
     expect(skipped).toEqual([expect.objectContaining({ kind: "summary.skipped", params: { reason: "budget_used",
-      month: expect.stringMatching(/^\d{4}-\d{2}$/) }, opens: { page: "budget" } })]);
+      month: bangkokMonth(first + 60_000) }, opens: { page: "budget" } })]);
     expect(skipped[0]).not.toHaveProperty("text");
     const usage = await admin<{ counts: Record<string, number> }>("GET", `/v1/admin/model/usage?tenant=${enc(shop.tenant)}`);
     expect(usage.body.counts).toEqual({ ok: 0, failed: 0, unreadable: 0, abandoned: 0, refused: 0 });

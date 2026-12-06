@@ -177,7 +177,15 @@ describe("the Updates page, mounted", () => {
     expect(q("upd-summary-failed")).not.toBeNull();
   });
 
-  it("reads the switch again after a failed save only when the card is not already this shop's", async () => {
+  it("shows no switch when the runtime answers the read for another shop than the page's", async () => {
+    h.updatesList = (_cursor) => Promise.resolve({ shop: h.st.shops.current, posts: [], next: null });
+    h.updatesSummary = () => Promise.resolve({ shop: "pilot:other", summary: { on: true, hour: 8, minute: 0,
+      timeZone: "Asia/Bangkok", language: "en", maxDailySatang: 2 } });
+    await open();
+    expect(q("upd-summary-switch")).toBeNull();
+  });
+
+  it("reads the switch again after every failed save, since the server may have saved it", async () => {
     h.updatesList = (_cursor) => Promise.resolve({ shop: h.st.shops.current, posts: [], next: null });
     const sw = { on: false, hour: 8, minute: 0, timeZone: "Asia/Bangkok", language: "en", maxDailySatang: 2 };
     let summaryReads = 0;
@@ -188,7 +196,7 @@ describe("the Updates page, mounted", () => {
     h.updatesSetSummary = () => Promise.reject(new Error("down"));
     await open();
     await click(q("upd-summary-switch"));
-    expect(summaryReads).toBe(1);
+    expect(summaryReads).toBe(2);
     expect(q("upd-summary-failed")).not.toBeNull();
   });
 

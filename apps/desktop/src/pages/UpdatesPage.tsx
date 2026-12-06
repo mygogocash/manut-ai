@@ -292,8 +292,6 @@ export function UpdatesPage() {
   const [summaryFailed, setSummaryFailed] = useState(false);
   // Counts the reads of the switch alone, for the one a failed save asks for.
   const [summaryReads, setSummaryReads] = useState(0);
-  const summaryNow = useRef(summary);
-  summaryNow.current = summary;
   // A read and a save are separate requests that nothing orders, so a read sent before a save can answer after it. Saves are
   // counted as they start, for each shop, and `savePending` names the shops with one on its way, so a read is applied only if no save
   // of its own shop was pending when it started and none started while it waited: its value would otherwise be older than the one
@@ -312,7 +310,7 @@ export function UpdatesPage() {
     void load(() => getStore().actions.updatesSummary()).then((r) => {
       if (!live || shopNow().shop !== shop) return;
       if (savePendingAtStart || (saveCount.current[shop] ?? 0) !== startedAfter) return;
-      setSummary(r.kind === "ready" && r.value.summary !== null ? { shop, read: r.value.shop, value: r.value.summary } : null);
+      setSummary(r.kind === "ready" && r.value.shop === shop && r.value.summary !== null ? { shop, read: r.value.shop, value: r.value.summary } : null);
     });
     return () => {
       live = false;
@@ -333,9 +331,9 @@ export function UpdatesPage() {
     if (r.kind === "ready" && r.value.shop === summary.read) setSummary({ ...summary, value: r.value.summary });
     else {
       setSummaryFailed(true);
-      // This shop's own read may have been dropped while the save was out, and the card then still holds another shop's switch,
-      // which hides this shop's card and its error. The switch is read again, now that no save is pending.
-      if (summaryNow.current?.shop !== shop) setSummaryReads((n) => n + 1);
+      // The save may have committed before its answer was lost, and this shop's own read may have been dropped while it was out.
+      // Either way the switch is read again, now that no save is pending, so the card shows what the server holds.
+      setSummaryReads((n) => n + 1);
     }
   }, [savingSummary, summary, shop]);
   // Kit's coding jobs, read from the lanes as they are now: the page is read when it opens, as the cloud's posts are, and read
