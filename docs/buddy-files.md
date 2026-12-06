@@ -37,6 +37,26 @@ converts a phone's HEIC to JPEG before it is sent), and any file whose size cann
   the root `/Pages` object's `/Count`. If either cannot be read, or they differ, the PDF is refused 400 `unreadable_pdf`
   rather than guessed at, since a low guess is a small hold for a large call.
 
+## How the measuring is built (row 238j1)
+
+`measureChatFile(bytes, mediaType)` in `apps/api/src/chat-files.ts` answers either the kind, the measure for the hold
+and the bytes to send, or one of the refusals in "The API" below. The size limit is checked before a byte is read, then
+the first bytes, which must name the type the caller sent. Nothing is decoded: a picture's size comes from its header,
+and its pixels are copied as they are.
+
+- **Pictures.** Each walk moves forward through the file's chunks or segments and checks every length against what is
+  left. A PNG's IHDR must be its first chunk and it must reach IEND; a JPEG's segments are walked to EOI, its scans
+  copied byte for byte; a WebP's chunks must fill its RIFF length. Bytes after IEND or EOI are dropped. A moving PNG or
+  WebP is refused as a GIF is, and so is a JPEG with a second frame. Two things the metadata list above would drop are
+  kept: an Adobe APP14 (how the colours are coded, nothing else), and the EXIF Orientation, written back as an EXIF of
+  that one tag so a phone photo is not read on its side.
+- **PDFs** (`apps/api/src/chat-pdf.ts`). The file is scanned forward for its objects and trailers, jumping over every
+  stream's body. Only object streams are inflated, all of them together to at most 8 MiB, fed to the inflater a
+  kilobyte at a time, so a decompression bomb stops at the budget. The newest trailer's root leads to the page tree,
+  which is walked once (a loop or a shared node is refused) under fixed ceilings. More than ten leaves is
+  `pdf_too_long` whatever `/Count` says; fewer that disagree with `/Count`, an `/Encrypt`, a missing object or a filter
+  other than Flate is `unreadable_pdf`.
+
 ## The worst cost (built)
 
 `apps/api/src/model-price.ts` holds each file at an upper bound of its input tokens, worked out from the gateway's own
@@ -155,7 +175,7 @@ a team switch; the chat box's spec.
 | Order | Work | Waits on | Model |
 | --- | --- | --- | --- |
 | built | 238j. The design (this file) and the gateway's cost hold: `attachmentInputTokens` and `worstCaseMillisatang`'s `attachments` in `apps/api/src/model-price.ts`, with tests | 238d; the owner's yes | Opus |
-| next | 238j1. Measuring a picture or a PDF (`apps/api/src/chat-files.ts`): first check the four constants against Anthropic's vision and PDF pages; then type by first bytes, size, pixel size, page count, metadata stripped, each refusal; the tests above | 238j | Opus |
+| built | 238j1. Measuring a picture or a PDF (`apps/api/src/chat-files.ts`, `apps/api/src/chat-pdf.ts`): type by first bytes, size, pixel size, page count, metadata stripped, each refusal; the tests above (`apps/api/test/chat-files.test.ts`). The four constants were not checked again (the pages were out of reach on 6 Dec), so they stay as set | 238j | Opus |
 | next | 238j2. The gateway and the Anthropic provider carry one file: `attachment` on the newest message, the hold with its measure, the content list with the material line | 238j1 | Sonnet |
 | next | 238j3. `POST /v1/chat/messages` takes a picture or a PDF: the second `file` shape, the route's limit, measures kept and bytes never, the line in later turns, export and wipe | 238j2 | Opus |
 | next | 238j4. The desktop sends a picture or a PDF on Connected: `chat.attach` takes the four types, HEIC converted to JPEG, the line about masking, the held bytes' life | 238j3 | Sonnet |
