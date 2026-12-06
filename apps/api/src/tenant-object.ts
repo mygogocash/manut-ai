@@ -228,7 +228,16 @@ export class TenantObject extends DurableObject {
     }
     // Manut AI pilot records for this tenant (pilot-store.ts).
     if (url.pathname.startsWith("/pilot/")) {
-      return pilotTenantRoute(this.ctx.storage, request, url);
+      // A new shop made from a template stores its first-week questions in this one write, so the push hears of them here
+      // as well as from `/routines/template` (item 349).
+      const makesShop = request.method === "POST" && url.pathname === "/pilot/shop";
+      const tenant = makesShop ? await tenantNamed(request.clone()) : null;
+      const questionsBefore = tenant === null ? 0 : unansweredQuestions(this.ctx.storage.kv, tenant);
+      const response = await pilotTenantRoute(this.ctx.storage, request, url);
+      if (tenant !== null && response.ok && unansweredQuestions(this.ctx.storage.kv, tenant) > questionsBefore) {
+        await this.pushEvent(tenant, "question").catch(() => undefined);
+      }
+      return response;
     }
     // The model gateway's ledger for this tenant: cap, monthly spend, open
     // reservations and one metering record per call (model-meter.ts). A write
@@ -318,9 +327,11 @@ export class TenantObject extends DurableObject {
       // the read that learned it already answered from the tasks, so a ping would only make reads beget reads.
       if (request.method === "POST" && url.pathname === "/approvals/asked" && response.ok) {
         this.feed.touch();
-        // And it waits for the owner and the helpers, who hear of it by push (item 349).
+        // And it waits for the owner and the helpers, who hear of it by push (item 349). Only the write that made the
+        // lookup's entry counts: a retry after a lost answer finds it there and is not a second approval.
         const tenant = await tenantNamed(askedCopy);
-        if (tenant !== null) await this.pushEvent(tenant, "approval");
+        const made = (await response.clone().json().catch(() => ({}))) as { created?: unknown };
+        if (tenant !== null && made.created === true) await this.pushEvent(tenant, "approval");
       }
       return response;
     }
@@ -392,7 +403,7 @@ export class TenantObject extends DurableObject {
       const { status, reason } = body.run ?? {};
       // The owner's own pauses, and a workspace an operator has not counted in yet, are not news: nothing stopped.
       const expected = reason === "routine_paused" || reason === "team_paused" || reason === "member_off" ||
-        reason === "not_counted_in";
+        reason === "member_paused" || reason === "not_counted_in";
       if (status === "missed" || (status === "skipped" && !expected)) await this.pushEvent(tenant, "routine_stopped");
     }
     if (unansweredQuestions(this.ctx.storage.kv, tenant) > questionsBefore) await this.pushEvent(tenant, "question");

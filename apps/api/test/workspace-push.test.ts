@@ -584,6 +584,44 @@ describe("where events come from", () => {
     expect(await pending(tenant)).toEqual({ question: 1, routine_stopped: 1, job_failed: 1 });
   });
 
+  it("counts the first-week questions a new shop is made with, and none from a shop made without a template", async () => {
+    const make = (tenant: string, setup: Record<string, unknown> | null) => tenantStub(bindings, tenant).fetch("https://tenant/pilot/shop",
+      { method: "POST", headers: { "content-type": "application/json", "x-pilot": "1" },
+        body: JSON.stringify({ tenant, name: "Baan Mali", ownerName: "Fon", taskId: `pilot-task-${crypto.randomUUID()}`,
+          ...(setup ? { template: "cafe", setup } : {}) }) });
+    const withQuestions = fresh();
+    expect((await make(withQuestions, { template: "cafe", members: ["pim"], routines: [routine],
+      questions: [{ id: "q1", text: "What time do you open?" }] })).status).toBe(200);
+    expect(await pending(withQuestions)).toEqual({ question: 1 });
+    const plain = fresh();
+    expect((await make(plain, null)).status).toBe(200);
+    expect(await pending(plain)).toBeUndefined();
+  });
+
+  it("does not call an individually paused member's skipped run a stopped routine", async () => {
+    const tenant = fresh();
+    await (await routines(tenant, "/routines/template", { template: "cafe", members: ["pim"], routines: [routine],
+      questions: [{ id: "q1", text: "What time do you open?" }] })).body?.cancel();
+    const paused = await routines(tenant, "/routines/team/member", { member: "pim", paused: true, nowMs: Date.now() });
+    expect(paused.status).toBe(200);
+    const now = Date.now();
+    const skipped = await routines(tenant, "/routines/claim", { routineId: routine.id, instant: now, late: false, gate: null, nowMs: now });
+    expect(await skipped.json()).toMatchObject({ outcome: "settled", run: { status: "skipped", reason: "member_paused" } });
+    expect(await pending(tenant)).toEqual({ question: 1 });
+  });
+
+  it("counts an approval once when its index write is repeated", async () => {
+    const tenant = fresh();
+    const asked = (requestId: string) => tenantStub(bindings, tenant).fetch("https://tenant/approvals/asked", { method: "POST",
+      headers: { "content-type": "application/json", "x-approvals": "1" },
+      body: JSON.stringify({ tenant, requestId, taskId: "task-349-retry" }) });
+    expect(await (await asked("req-349-a")).json()).toEqual({ indexed: true, created: true });
+    expect(await (await asked("req-349-a")).json()).toEqual({ indexed: true, created: false });
+    expect(await pending(tenant)).toEqual({ approval: 1 });
+    await (await asked("req-349-b")).body?.cancel();
+    expect(await pending(tenant)).toEqual({ approval: 2 });
+  });
+
   it("counts a task that fails, once, from the task object itself", async () => {
     const shop = await setupShop();
     const taskId = await shopTask(shop.tenant);
