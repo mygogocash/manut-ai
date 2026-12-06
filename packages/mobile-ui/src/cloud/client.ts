@@ -187,11 +187,46 @@ export function cloudClient(transport: CloudTransport): CloudClient {
     return value === null ? no({ kind: "failed" }) : ok(value);
   }
 
-  /** A call whose every answer is passed on, whatever its status. */
-  async function answer(request: CloudRequest): Promise<CloudResult<CloudAnswer>> {
+  /** One send whose every answer is passed on, whatever its status. */
+  async function plain(request: CloudRequest): Promise<CloudResult<CloudAnswer>> {
     const reply = await send(request);
     if ("error" in reply) return no({ kind: reply.error });
     return ok({ status: reply.status, body: reply.body });
+  }
+
+  // The web proxy renews an expired access cookie from the sign-in cookie inside the request that finds it expired
+  // (apps/api/src/web-session.ts `accessOf`), and a renewal spends the sign-in cookie's refresh grant: reads started
+  // together all present the same grant, the first wins and the others are refused as signed out. So until one read has
+  // been answered with the session still standing, the reads go one at a time, and the next ones then carry the renewed
+  // cookies. `warm` is that knowledge; `leading` is the read that is finding out.
+  let warm = false;
+  let leading: Promise<unknown> | null = null;
+
+  const signedOut = (result: CloudResult<CloudAnswer>): boolean =>
+    result.ok && result.value.status === 401 && isRecord(result.value.body) && result.value.body.error === "signed_out";
+
+  async function gated(request: CloudRequest): Promise<CloudResult<CloudAnswer>> {
+    // `plain` never rejects, so waiting on the leader cannot throw; whoever wakes first and finds nobody leading leads next.
+    while (!warm && leading) await leading;
+    if (warm) return plain(request);
+    const mine = plain(request);
+    leading = mine;
+    const result = await mine;
+    if (leading === mine) leading = null;
+    // A 401 for a workspace session (`session_ended`) or any other answer below 500 still proves the person's sign-in held.
+    if (result.ok && result.value.status < 500 && !signedOut(result)) warm = true;
+    return result;
+  }
+
+  /** A call whose every answer is passed on, whatever its status. A read answered "signed out" asks once more through the
+   *  gate: it may have lost the race above, or the access cookie may have run out since the last read, and then the renewal
+   *  by whichever read goes first has already given the jar its new cookies. A sign-in that is really over is refused
+   *  again by that renewal and stays an answer of signed out. Only a read is asked again: a write's 401 is shown as it came. */
+  async function answer(request: CloudRequest): Promise<CloudResult<CloudAnswer>> {
+    const first = await gated(request);
+    if (request.method !== "GET" || !signedOut(first)) return first;
+    warm = false;
+    return gated(request);
   }
 
   return {
@@ -203,7 +238,11 @@ export function cloudClient(transport: CloudTransport): CloudClient {
         return expiresIn === undefined || resendIn === undefined ? null : { expiresIn, resendIn };
       }),
 
-    signIn: (email, code) => call({ method: "POST", path: "/v1/web/sign-in", body: { email, code } }, () => true as const),
+    signIn: (email, code) => {
+      // A new sign-in is a new session: the first reads under it find out again whether it stands.
+      warm = false;
+      return call({ method: "POST", path: "/v1/web/sign-in", body: { email, code } }, () => true as const);
+    },
 
     workspaces: async () => {
       if (transport.mayHaveSession) {
@@ -243,6 +282,7 @@ export function cloudClient(transport: CloudTransport): CloudClient {
       // sign-out that worked. Any other refusal keeps it: the person is told, and can try again.
       const ended = good(reply.status) || (reply.status === 401 && isRecord(reply.body) && reply.body.error === "signed_out");
       if (!ended) return no(refusalOf(reply));
+      warm = false;
       let forgotten = false;
       try {
         forgotten = await transport.forget();

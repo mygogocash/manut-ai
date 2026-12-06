@@ -156,6 +156,10 @@
   pointer-events: none;
 }
 .brain .lk {
+  /* a link is a target: 24px tall at least (QA round 2); its ::after reached past that, but the box itself was 20px */
+  display: inline-flex;
+  align-items: center;
+  min-height: 24px;
   position: relative;
   font-size: var(--fs-13);
   font-weight: 500;
