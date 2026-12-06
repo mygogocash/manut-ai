@@ -9,6 +9,8 @@
 // withdrawn, expired, still waiting or already used publishes nothing. So there is no other way to a public link from this app.
 // An agent that asks to share a file is shown this same ask, with the file's text in it, and nothing is published until the
 // person says yes to that (item 246, src/jobs/shareChats.ts).
+// A chat shared as a read-only link (gap-share-chat) is asked the same way, as a `public_post` whose detail names the conversation
+// and whether its details are included; the API makes the copy from the conversation it keeps.
 //
 // On this Mac the person is the owner of the shop whose links they manage: the runtime refuses a shop they only help at before
 // anything is asked.
@@ -18,6 +20,7 @@
 // that they looked at every file (fileReview.ts), so an unreviewed bundle cannot reach a yes whatever the page draws.
 import { InMemoryApprovalStore, type ApprovalOption, type ApprovalRecord } from "@manut/approval-core";
 import type { RemovePlan, SharePlan } from "./artifacts";
+import type { ChatSharePlan } from "./chatLinks";
 import { FileReview } from "./fileReview";
 import { fileKeys, type SkillsPlan } from "./skillBundle";
 
@@ -33,7 +36,8 @@ const DECIDED_BY = "this-mac";
 /** How long an ask waits for its answer. One left open longer is refused as expired and asked again. */
 export const ASK_WAITS_MS = 15 * 60 * 1000;
 
-type Detail = { what: "publish"; plan: SharePlan } | { what: "remove"; plan: RemovePlan } | { what: "skills"; plan: SkillsPlan };
+type Detail = { what: "publish"; plan: SharePlan } | { what: "remove"; plan: RemovePlan } | { what: "skills"; plan: SkillsPlan }
+  | { what: "chat"; plan: ChatSharePlan };
 
 let clock: () => number = () => Date.now();
 let store = new InMemoryApprovalStore({ now: () => clock() });
@@ -74,6 +78,10 @@ export async function askToShareSkills(plan: SkillsPlan): Promise<string> {
  *  other ask. */
 export const reviewOf = (id: string): FileReview | null => reviews.get(id) ?? null;
 
+/** Opens the ask to share a chat as `plan` says (gap-share-chat): the conversation, its title and size now, and whether details are
+ *  included. A `public_post`, as every link anyone can open is. Nothing is sent. */
+export const askToShareChat = (plan: ChatSharePlan): Promise<string> => open("public_post", { what: "chat", plan: { ...plan } });
+
 /** Opens the ask to remove the link `plan` names, and answers its id. Nothing is sent. */
 export const askToRemove = (plan: RemovePlan): Promise<string> => open("command", { what: "remove", plan: { ...plan } });
 
@@ -105,9 +113,10 @@ export function artifactAskRecord(id: string): Promise<ApprovalRecord | undefine
 /** The plan ask `id` allows, for the one runtime op that acts on it: its own detail, when approval-core settled it with a yes, it is an
  *  ask of this kind, and it was not used before. It is then used, so a second call answers null whatever the first one did. */
 export async function takeSettled(id: unknown, what: "publish"): Promise<SharePlan | null>;
+export async function takeSettled(id: unknown, what: "chat"): Promise<ChatSharePlan | null>;
 export async function takeSettled(id: unknown, what: "remove"): Promise<RemovePlan | null>;
 export async function takeSettled(id: unknown, what: "skills"): Promise<SkillsPlan | null>;
-export async function takeSettled(id: unknown, what: "publish" | "remove" | "skills"): Promise<SharePlan | RemovePlan | SkillsPlan | null> {
+export async function takeSettled(id: unknown, what: Detail["what"]): Promise<SharePlan | RemovePlan | SkillsPlan | ChatSharePlan | null> {
   if (typeof id !== "string") return null;
   const record = await store.get(id);
   // From here to the end nothing waits, so two calls for one ask cannot both find it unused.

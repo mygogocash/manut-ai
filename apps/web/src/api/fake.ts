@@ -20,6 +20,7 @@ import {
   type DeletionRequest,
   type DeletionState,
   type DeletionView,
+  type SharedChatView,
   type EmailCodeSent,
   type EmailSignIn,
   type Fact,
@@ -230,7 +231,7 @@ type FakeConnection = {
 /// nothing in practice that is not so (Qodo's review of 1 Dec 2026).
 function practiceFlags(): FeatureFlags {
   return { officeCloud: true, officeRoutines: false, officeExternalWrites: true, officeInbound: true,
-    officeSharing: false, shopFeed: false, artifactLinks: false, skillLinks: false, buddyChat: false, ownerLine: true,
+    officeSharing: false, shopFeed: false, artifactLinks: false, skillLinks: false, chatLinks: false, buddyChat: false, ownerLine: true,
     stripePayments: false };
 }
 type FakeMessage = InboundMessage & { tenant: string; webhookEventId?: string };
@@ -454,6 +455,31 @@ export const DEMO_DELETION_TOKENS = {
   /// A link that cannot be read, as on a phone with no connection.
   offline: "demo-delete-offline",
 } as const;
+
+/// The practice's chat links (gap-share-chat): one that opens, one stopped, one past its seven days and one that cannot be
+/// read on a dead connection. Any other key is the one 404 every unknown link gets.
+export const DEMO_SHARED_TOKENS = {
+  live: "demo-shared",
+  stopped: "demo-shared-stopped",
+  expired: "demo-shared-expired",
+  offline: "demo-shared-offline",
+} as const;
+
+/// The chat the live practice link shows, as the API would send it: masked, details left out, a day into its seven.
+function demoSharedChat(nowMs: number): SharedChatView {
+  const created = nowMs - 86_400_000;
+  return {
+    title: "Christmas post",
+    createdAt: created,
+    expiresAt: created + 7 * 86_400_000,
+    cut: false,
+    messages: [
+      { from: "owner", text: "Can you write a Christmas post for us?", at: created - 600_000 },
+      { from: "buddy", text: "Here is a draft: \"Our Christmas cakes are back. Order by 20 December for •••.\"", at: created - 540_000 },
+      { from: "owner", text: "Good. Post it on Friday morning.", at: created - 480_000 },
+    ],
+  };
+}
 
 export function createFakeApi(options: FakeApiOptions = {}): PilotApi & { reset(): void } {
   const now = options.now ?? (() => Date.now());
@@ -1477,6 +1503,15 @@ export function createFakeApi(options: FakeApiOptions = {}): PilotApi & { reset(
       }),
 
     getDeletion: (token) => run(() => deletionViewOf(confirmationByToken(token))),
+
+    getSharedChat: (key) =>
+      quiet(() => {
+        if (key === DEMO_SHARED_TOKENS.offline) throw new ApiError(0, "network");
+        if (key === DEMO_SHARED_TOKENS.stopped) throw new ApiError(410, "switched_off");
+        if (key === DEMO_SHARED_TOKENS.expired) throw new ApiError(410, "expired");
+        if (key !== DEMO_SHARED_TOKENS.live) throw new ApiError(404, "not_found");
+        return demoSharedChat(now());
+      }),
 
     decideDeletion: (token, approve) =>
       run(() => {

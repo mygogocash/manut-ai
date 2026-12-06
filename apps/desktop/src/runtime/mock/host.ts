@@ -1640,6 +1640,11 @@ export class MockHost {
     "artifacts.removal": () => this.practiceLinks(),
     "artifacts.removalDecision": () => this.practiceLinks(),
     "artifacts.remove": () => this.practiceLinks(),
+    // Practice keeps no chat on the API, so it shares none (gap-share-chat).
+    "chatLinks.target": () => this.practiceLinks(),
+    "chatLinks.list": () => this.practiceLinks(),
+    "chatLinks.create": () => this.practiceLinks(),
+    "chatLinks.stop": () => this.practiceLinks(),
 
     // ---- Manut's update feed (item 333a): Practice has no shop in the cloud to post from, so its feed is empty, and the Manut page
     // shows only Kit's coding jobs on this Mac.
