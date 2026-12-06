@@ -12,6 +12,7 @@ import { practiceBackend } from "../src/app/mac/practice";
 import { shellViewOf, tabOf } from "../src/app/OwnerApp";
 import { OwnerShell, tabOfView, type ShellView } from "../src/app/OwnerShell";
 import { MOBILE_SHELL } from "../src/app/shellSwitch";
+import { forgetHeldDeletion, dataApi } from "../src/app/sites";
 import { en as s } from "../src/app/strings";
 
 function draw(view: ShellView, signedIn = true, mode: "fake" | "live" = "live") {
@@ -291,7 +292,7 @@ describe("the live controls (item 344a)", () => {
 
   it("gives the owner's workspace Scheduled and Customize tiles, and a helper's workspace neither", async () => {
     const owner = await drawIn("more");
-    expect(titles()).toEqual([s.tabs.needs, s.shell.workspaces, s.controls.scheduled, s.controls.customize, s.tabs.mac]);
+    expect(titles()).toEqual([s.tabs.needs, s.shell.workspaces, s.controls.scheduled, s.controls.customize, s.sites.sites, s.tabs.mac]);
     owner.unmount();
     await drawIn("more", "helper");
     expect(titles()).toEqual([s.tabs.needs, s.shell.workspaces, s.tabs.mac]);
@@ -346,6 +347,123 @@ describe("the live controls (item 344a)", () => {
 
   it("never says shop in the words of the two pages", () => {
     for (const [key, text] of Object.entries(s.controls)) expect(text, key).not.toMatch(/\bshops?\b/i);
+  });
+});
+
+// Sites and Data controls (item 344b), in the shell, on the practice world: the owner's workspace has a Sites tile and a Data
+// controls row in Settings; the helper's workspace has neither, and they are left out, never greyed.
+describe("Sites and Data controls (item 344b)", () => {
+  async function drawIn(view: ShellView, who: "owner" | "helper" = "owner", onAccountDeleted = () => {}) {
+    const api = createFakeApi({ pagePath: () => "/app/", pageSearch: () => "" });
+    await api.requestEmailCode("fon@baanmali.example");
+    await api.webSignIn({ email: "fon@baanmali.example", code: PRACTICE_SIGN_IN_CODE });
+    const shops = who === "owner" ? [...PRACTICE_SHOPS] : [PRACTICE_SHOPS[1]!];
+    const pretend = practiceBackend();
+    const view$ = render(
+      <OwnerShell s={s} view={view} signedIn waiting={0} practice={null} mode="live" body={<p data-testid="view-body">the view</p>} mac={{ backend: pretend, practice: pretend }}
+        account={{ name: "Fon", workspace: shops[0]!.name }} workspaces={{ shops, api }} onAccountDeleted={onAccountDeleted} />,
+    );
+    return { api, ...view$ };
+  }
+
+  it("names Sites and Data controls as views under More", () => {
+    expect(shellViewOf("#sites")).toBe("sites");
+    expect(shellViewOf("#data")).toBe("data");
+    expect((["sites", "data"] as const).map((v) => tabOfView(v))).toEqual(["more", "more"]);
+  });
+
+  it("gives the owner a Sites tile that has no pin menu, and a helper none", async () => {
+    const owner = await drawIn("more");
+    expect(screen.getByTestId("more-tile-sites")).toBeTruthy();
+    expect(screen.queryByTestId("more-options-sites")).toBeNull();
+    owner.unmount();
+    await drawIn("more", "helper");
+    expect(screen.queryByTestId("more-tile-sites")).toBeNull();
+  });
+
+  it("gives the owner a Data controls row in Settings that opens the page and sends nothing on the way", async () => {
+    const { api } = await drawIn("more");
+    const call = vi.spyOn(api, "webShop");
+    fireEvent.click(screen.getByTestId("more-settings"));
+    fireEvent.click(await screen.findByTestId("settings-data"));
+    expect(window.location.hash).toBe("#data");
+    expect(call.mock.calls.map(([c]) => c.route).filter((r) => r !== "GET /v1/web/budget")).toEqual([]);
+  });
+
+  it("gives a helper no Data controls row, and sends an address for either page back to More", async () => {
+    const helper = await drawIn("more", "helper");
+    fireEvent.click(screen.getByTestId("more-settings"));
+    await screen.findByTestId("settings-sheet");
+    expect(screen.queryByTestId("settings-data")).toBeNull();
+    helper.unmount();
+    await drawIn("sites", "helper");
+    await waitFor(() => expect(window.location.hash).toBe("#more"));
+    expect(screen.queryByTestId("sites")).toBeNull();
+  });
+
+  it("draws the owner's saved sign-ins, machines and Google on Sites, and no password anywhere", async () => {
+    await drawIn("sites");
+    expect(screen.getByTestId("phone-title").textContent).toBe(s.sites.sites);
+    await screen.findAllByTestId("sign-in");
+    await screen.findAllByTestId("outpost");
+    await screen.findByTestId("google-state");
+    expect(screen.getAllByTestId("sign-in-password")[0]!.textContent).toMatch(/^Password set /);
+  });
+
+  it("draws Data controls and signs the app out once the account is deleted", async () => {
+    const onDeleted = vi.fn();
+    await drawIn("data", "owner", onDeleted);
+    expect(screen.getByTestId("phone-title").textContent).toBe(s.data.data);
+    await screen.findAllByTestId("chat");
+    const field = screen.getByLabelText(`Type ${PRACTICE_SHOPS[0]!.name}`);
+    fireEvent.change(field, { target: { value: PRACTICE_SHOPS[0]!.name } });
+    fireEvent.click(screen.getByTestId("account-delete"));
+    await waitFor(() => expect(onDeleted).toHaveBeenCalledTimes(1));
+  });
+
+  it("keeps an open chat-removal question answerable through an unrelated redraw that hands over a new workspaces object", async () => {
+    const api = createFakeApi({ pagePath: () => "/app/", pageSearch: () => "" });
+    await api.requestEmailCode("fon@baanmali.example");
+    await api.webSignIn({ email: "fon@baanmali.example", code: PRACTICE_SIGN_IN_CODE });
+    const shops = [...PRACTICE_SHOPS];
+    const pretend = practiceBackend();
+    const element = () => (
+      <OwnerShell s={s} view="data" signedIn waiting={0} practice={null} mode="live" body={<p>the view</p>} mac={{ backend: pretend, practice: pretend }}
+        account={{ name: "Fon", workspace: shops[0]!.name }} workspaces={{ shops, api }} onAccountDeleted={() => {}} />
+    );
+    const { rerender } = render(element());
+    const removes = await screen.findAllByTestId("chat-delete");
+    const before = screen.getAllByTestId("chat").length;
+    fireEvent.click(removes[0]!);
+    const confirm = await screen.findByTestId("chat-delete-yes");
+    // A new `workspaces` object, as OwnerApp builds at every drawing, with the same workspaces and client.
+    rerender(element());
+    fireEvent.click(confirm);
+    await waitFor(() => expect(screen.getAllByTestId("chat").length).toBe(before - 1));
+  });
+
+  it("keeps a stopped account deletion reachable for a person who now owns no workspace, with only the account section", async () => {
+    // The stopped deletion already removed the workspaces; the retry still needs the confirmation held, so the page stays open.
+    const confirmation = [{ shop: PRACTICE_SHOPS[0]!.id, name: PRACTICE_SHOPS[0]!.name }];
+    const stopped = stubApi({ webAccountDeletion: async () => ({ status: 500, body: { error: "deletion_incomplete" } }) });
+    try {
+      await dataApi(stopped, PRACTICE_SHOPS[0]!.id, [], { onDeleted: () => {} }).deleteAccount(confirmation);
+      await drawIn("data", "helper");
+      expect(await screen.findByTestId("data-account")).toBeTruthy();
+      expect(screen.getByTestId("account-finish")).toBeTruthy();
+      expect(screen.queryByTestId("data-export")).toBeNull();
+      expect(screen.queryByTestId("data-chats")).toBeNull();
+      expect(window.location.hash).not.toBe("#more");
+      // Sites stays with an owned workspace.
+      expect(screen.queryByTestId("more-tile-sites")).toBeNull();
+    } finally {
+      forgetHeldDeletion();
+    }
+  });
+
+  it("never says shop in the words of the two pages", () => {
+    const flat = (o: unknown): string[] => (typeof o === "string" ? [o] : Object.values(o as object).flatMap(flat));
+    for (const text of [...flat(s.sites), ...flat(s.data)]) expect(text).not.toMatch(/\bshops?\b/i);
   });
 });
 

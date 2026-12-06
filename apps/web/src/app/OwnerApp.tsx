@@ -61,8 +61,8 @@ export function tabOf(hash: string): Tab {
 /// the sign-in, so the page never shows the form under a "Workspaces" title with a Back button and More marked.
 export function shellViewOf(hash: string, signedIn = true): ShellView {
   const name = hash.replace(/^#/, "");
-  const view = name === "more" || name === "scheduled" || name === "customize" ? name : tabOf(hash);
-  return !signedIn && (view === "needs" || view === "shops" || view === "scheduled" || view === "customize") ? "today" : view;
+  const view = name === "more" || name === "scheduled" || name === "customize" || name === "sites" || name === "data" ? name : tabOf(hash);
+  return !signedIn && (view === "needs" || view === "shops" || view === "scheduled" || view === "customize" || view === "sites" || view === "data") ? "today" : view;
 }
 
 /// The address's part after `#`, followed as it changes.
@@ -287,6 +287,21 @@ export function OwnerApp({ cloud: transport }: {
     if (isOver(outcome) || outcome.kind === "unclear" || outcome.kind === "session_ended") await read();
   }
 
+  /// The account was deleted from Data controls (item 344b): the API cleared every cookie with its yes, so the app is signed out
+  /// as it is after Sign out, with nothing more sent, and the address leaves the deleted account's page.
+  function accountDeleted(): void {
+    // A read still out belongs to the account that is gone: moving the count on makes its late answer fail the guard in `read`, so
+    // it cannot set the requests again or reopen the signed-in session.
+    readSeq.current += 1;
+    setReading(false);
+    setNeeds(null);
+    setReadAt(null);
+    setAnswered(new Map());
+    flow.reset();
+    setPhase({ name: "signIn" });
+    window.location.hash = "today";
+  }
+
   async function signOut(): Promise<void> {
     if (signingOut) return;
     setSigningOut(true);
@@ -416,7 +431,7 @@ export function OwnerApp({ cloud: transport }: {
             }
             mac={mac}
             asks={searchableAsks(phase.name === "in", needs)}
-            {...(phase.name === "in" ? { workspaces: { shops: phase.shops, api } } : {})}
+            {...(phase.name === "in" ? { workspaces: { shops: phase.shops, api }, onAccountDeleted: accountDeleted } : {})}
             {...(phase.name === "in" ? { account: shellAccount(phase.shops, online && !offline, signingOut, signOutError, () => void signOut()) } : {})}
             // The Manut tab's conversation, and in it the requests Needs you reads, answered through the same `answer`
             // (item 342): one road for every answer on this page.
