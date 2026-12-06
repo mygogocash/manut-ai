@@ -332,6 +332,9 @@ struct State {
     /// Where a Claude Code lane's live `rate_limit_event`s are recorded (the person's home, the account), as a local chat's are
     /// through `UsageTap`, so the sidebar's meter goes on with the switch on (153h review).
     usage: Option<(PathBuf, String)>,
+    /// An ACP lane's MCP servers as the app read them at its start or at its reopening (item 268b, [`State::hand_servers`]), held
+    /// here in memory only: the seed and the tape never keep a server, whose command, variables and headers may hold a key.
+    servers: Option<crate::acp_mcp::Approved>,
 }
 
 /// The person's home and the account a Claude Code lane's folder names, for its usage record; none for Codex.
@@ -365,9 +368,20 @@ impl State {
                 id: String::new(),
                 event_seq: 0,
                 usage,
+                servers: None,
             },
             first,
         ))
+    }
+
+    /// Hand the lane's adapter the MCP servers the app read now (item 268b): at a kept ACP lane's start, before the agent answers
+    /// `initialize`, so its first `session/new` carries what the person approved; and at each reopening, before the replay, so a
+    /// conversation the agent opens after it (its answer to `initialize` came while the app was away, or a resume it refused
+    /// falls back to a new one) carries what is approved then, and never a server whose approval was taken back since. The
+    /// replay itself discards every write, so the servers change none of its events.
+    pub(super) fn hand_servers(&mut self, servers: crate::acp_mcp::Approved) {
+        self.adapter.hand_servers(servers.clone());
+        self.servers = Some(servers);
     }
 
     fn stamp(&mut self, events: Vec<Event>) -> Vec<Event> {
@@ -516,6 +530,10 @@ impl State {
         }
         fresh.history_missing = missing;
         fresh.stderr = std::mem::take(&mut self.stderr);
+        // The adapter made from the tape's seed has no server: the ones this lane was handed go on to it, after its replay.
+        if let Some(servers) = self.servers.take() {
+            fresh.hand_servers(servers);
+        }
         *self = fresh;
         emitted.insert(0, ev(
             "session.kept",
@@ -931,9 +949,17 @@ impl ChatSessions {
         if record.label != old.record.label || record.folder != old.record.folder {
             return false;
         }
-        let seed = old.state.lock().unwrap().expected.clone();
+        let (seed, servers) = {
+            let old = old.state.lock().unwrap();
+            (old.expected.clone(), old.servers.clone())
+        };
         // The fresh adapter's own start (Claude Code's `initialize`) is never sent: the agent had it at its real start (rule S3).
         let Ok((mut state, _)) = State::new(seed, true) else { return false };
+        // An ACP lane taken up again after its connection ended keeps the servers this app read at its start or reopening (item
+        // 268b): the app never closed, so nothing was reopened, and the person's approvals are the ones read then.
+        if let Some(servers) = servers {
+            state.hand_servers(servers);
+        }
         state.id = record.id.clone();
         let state = Arc::new(Mutex::new(state));
         // The helper's answer to the attach comes after the replay has run, so the replay's `session.live` would reach the page while
@@ -1034,6 +1060,13 @@ impl ChatSessions {
             Err(e) => return Some(Err(e)),
         };
         let mut state = state;
+        // A running ACP lane reopened has its MCP servers asked again (item 268b, the owner's choice of 6 Dec 2026): the person's
+        // approvals and the app's own list are read now, as a new start reads them, never seeded by name, so a server whose
+        // approval was taken back while the app was away is not handed to a conversation the agent opens from here on. An ended
+        // lane opens nothing, so nothing is read for it.
+        if matches!(keepable(agent), Some(Kind::Acp | Kind::Custom)) && matches!(record.status, SessionState::Running {}) {
+            state.hand_servers(self.reask_servers(agent, cwd, account_env));
+        }
         state.id = record.id.clone();
         let state = Arc::new(Mutex::new(state));
         let (st, output, connection, daemon_id) = (
@@ -1056,6 +1089,7 @@ impl ChatSessions {
     pub(super) fn spawn_lane<F>(
         &self,
         seed: Seed,
+        servers: Option<crate::acp_mcp::Approved>,
         argv: Vec<OsString>,
         cwd: &Path,
         path_env: Option<OsString>,
@@ -1101,6 +1135,11 @@ impl ChatSessions {
         let reconstruction = serde_json::to_vec(&seed).map_err(|e| e.to_string())?;
         let (state, first) = State::new(seed.clone(), false)?;
         let mut state = state;
+        // An ACP lane's servers, read by its start, reach the agent's first `session/new` from memory (item 268b): the seed the
+        // adapter is made from holds only their names.
+        if let Some(servers) = servers {
+            state.hand_servers(servers);
+        }
         let sink: Sink = Arc::new(Mutex::new(Box::new(sink)));
         let suffix = crate::term_daemon::client::session_id(0)
             .rsplit_once('-')

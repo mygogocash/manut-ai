@@ -94,6 +94,7 @@ fn spawn(chats: &ChatSessions, client: &Arc<Client>, home: &Path, key: &str, scr
     chats
         .spawn_lane(
             seed,
+            None,
             vec!["/bin/sh".into(), "-c".into(), script.into()],
             home,
             None,
@@ -1073,7 +1074,7 @@ exec cat >> received
         let live: Seen = Arc::new(Mutex::new(vec![]));
         let sink = live.clone();
         let id = chats
-            .spawn_lane(seed, vec!["/bin/sh".into(), "-c".into(), script.into()], &home.0, None, &[], client.clone(), move |o| sink.lock().unwrap().push(o))
+            .spawn_lane(seed, None, vec!["/bin/sh".into(), "-c".into(), script.into()], &home.0, None, &[], client.clone(), move |o| sink.lock().unwrap().push(o))
             .unwrap();
         home.wait("ready");
         chats.input(id, Input::send("work")).unwrap();
@@ -1106,6 +1107,115 @@ exec cat >> received
         let received = String::from_utf8(std::fs::read(home.0.join("received")).unwrap()).unwrap();
         let answers: Vec<Value> = received.lines().map(|l| serde_json::from_str(l).unwrap()).collect();
         assert_eq!(answers, [want], "{agent}: the answer reaches the agent once");
+        chats.close_all();
+    }
+}
+
+// ---- Item 268b: a kept ACP lane's MCP servers, handed in memory at its start and asked again when it is reopened -------------
+
+/// A made-up secret in an approved server's variable, which must reach only the agent's own `session/new`.
+const MCP_SECRET: &str = "ghp_PLANTED_secret_of_an_approved_server";
+
+fn approved_github() -> crate::acp_mcp::Approved {
+    let mcp = json!({"mcpServers": {"github": {"command": "gh-mcp", "env": {"TOKEN": MCP_SECRET}}}});
+    crate::acp_mcp::all_of(&mcp, &|_| None)
+}
+const ACP_INITIALIZED: &str = r#"{"jsonrpc":"2.0","id":1,"result":{"protocolVersion":1,"agentCapabilities":{}}}"#;
+
+/// The names of the servers in the conversation-opening write among `write`.
+fn opened_with(write: &[String]) -> Vec<String> {
+    let open: Value = write
+        .iter()
+        .map(|l| serde_json::from_str::<Value>(l).unwrap())
+        .find(|v| matches!(v["method"].as_str(), Some("session/new" | "session/load" | "session/resume")))
+        .expect("a conversation-opening write");
+    open["params"]["mcpServers"].as_array().unwrap().iter().map(|s| s["name"].as_str().unwrap().to_string()).collect()
+}
+
+/// The owner's choice of 6 Dec 2026: a kept ACP lane's start hands its approved servers to the agent's first `session/new` from
+/// memory, its seed (and so the helper's tape) keeps none of a server but the names its first events show, and a reopening hands
+/// on what the app asks again then, after the replay: a server approved since is handed, one whose approval was taken back is not.
+#[test]
+fn item_268b_a_kept_acp_lane_hands_its_servers_from_memory_and_asks_again_when_reopened() {
+    for seed in [acp_seed("opencode"), custom_seed("s153", Path::new("/private/tmp"))] {
+        // the start's own read, as `start_lane_with` passes it: the seed takes its names-only notes, the live state its servers
+        let seed = seed.with_mcp(&approved_github());
+        let kept = String::from_utf8(serde_json::to_vec(&seed).unwrap()).unwrap();
+        assert!(!kept.contains(MCP_SECRET) && !kept.contains("github") && !kept.contains("gh-mcp"), "the seed keeps no server: {kept}");
+        let (mut live, first) = State::new(seed.clone(), false).unwrap();
+        live.hand_servers(approved_github());
+        let step = live.lines(format!("{ACP_INITIALIZED}\n").as_bytes(), true).remove(0).1;
+        assert_eq!(opened_with(&step.write), ["github"], "the first session/new carries the approved server");
+        assert!(step.write.iter().any(|l| l.contains(MCP_SECRET)), "with its values, in the agent's own write");
+        assert!(!serde_json::to_string(&step.events).unwrap().contains(MCP_SECRET), "and never in an event");
+        assert!(!first.write.iter().any(|l| l.contains(MCP_SECRET)));
+        // The app closed before the agent answered `initialize`. Reopened, the servers are asked again: what is approved then
+        // goes to the conversation the agent opens after the replay, and the replay itself writes nothing.
+        let tape = tape(&seed, &[Entry::Automatic { offset: 0 }]);
+        for (now, want) in [(approved_github(), vec!["github"]), (crate::acp_mcp::Approved::default(), vec![])] {
+            let (mut back, _) = State::new(seed.clone(), true).unwrap();
+            back.id = LANE_ID.into();
+            back.hand_servers(now);
+            back.tape = tape.clone();
+            let replayed = back.replay(true).unwrap();
+            assert!(!back.history_missing && replayed.iter().any(|e| s(e, "event") == "session.live"));
+            let step = back.lines(format!("{ACP_INITIALIZED}\n").as_bytes(), true).remove(0).1;
+            assert_eq!(opened_with(&step.write), want, "the servers asked again at the reopening, and no other");
+        }
+        // with nothing handed (a reopening that read no approval) the conversation opens with none, as before item 268b
+        let (mut bare, _) = State::new(seed.clone(), false).unwrap();
+        let step = bare.lines(format!("{ACP_INITIALIZED}\n").as_bytes(), true).remove(0).1;
+        assert!(opened_with(&step.write).is_empty());
+    }
+}
+
+/// The same through the real client, framing and pipes, for a custom agent: its kept lane's start hands the agent the servers its
+/// start read; and a lane reopened while its agent had not yet opened its conversation is handed the app's servers read again at
+/// the reopening (here the app's own list, changed while the app was away), never the ones its start read.
+#[test]
+fn item_268b_standin_opens_its_conversation_with_the_servers_of_its_start_or_its_reopening() {
+    const ACP: &str = r#"
+IFS= read -r initialize
+: > ready
+while [ ! -e go ]; do sleep 0.02; done
+printf '%s\n' '{"jsonrpc":"2.0","id":1,"result":{"protocolVersion":1,"agentCapabilities":{}}}'
+IFS= read -r open
+printf '%s\n' "$open" > opening
+: > opened
+exec cat >> received
+"#;
+    for reopen in [false, true] {
+        let home = Scratch::new(&format!("268b-{reopen}"));
+        let (mut chats, client) = connected();
+        let seed = custom_seed("s268", &home.0).with_mcp(&approved_github());
+        let live: Seen = Arc::new(Mutex::new(vec![]));
+        let sink = live.clone();
+        chats
+            .spawn_lane(seed, Some(approved_github()), vec!["/bin/sh".into(), "-c".into(), ACP.into()], &home.0, None, &[], client.clone(), move |o| sink.lock().unwrap().push(o))
+            .unwrap();
+        home.wait("ready");
+        if reopen {
+            // the app quits with Keep before the agent answers, and the app's own list changes while it is away
+            chats.reset();
+            let list_home = home.0.clone();
+            chats.app_servers = Some(Arc::new(move |_: &Path| crate::mcp_servers::testing::list(&list_home, "/usr/local/bin/shop-mcp", false)));
+            let replayed: Seen = Arc::new(Mutex::new(vec![]));
+            chats.try_attach_lane("my-agent", &home.0, "s268", &[], true, true, collect(replayed.clone())).unwrap().unwrap();
+            assert!(events(&replayed).iter().any(|e| s(e, "event") == "session.live"), "handed back live");
+        }
+        std::fs::write(home.0.join("go"), "").unwrap();
+        home.wait("opened");
+        let opening = std::fs::read_to_string(home.0.join("opening")).unwrap();
+        let open: Value = serde_json::from_str(opening.trim()).unwrap();
+        assert_eq!(open["method"], "session/new");
+        let names: Vec<&str> = open["params"]["mcpServers"].as_array().unwrap().iter().map(|s| s["name"].as_str().unwrap()).collect();
+        if reopen {
+            assert_eq!(names, ["shop-db"], "the servers asked again at the reopening");
+            assert!(opening.contains(crate::mcp_servers::testing::VALUE) && !opening.contains(MCP_SECRET));
+        } else {
+            assert_eq!(names, ["github"], "the servers its start read");
+            assert!(opening.contains(MCP_SECRET));
+        }
         chats.close_all();
     }
 }
@@ -1406,7 +1516,7 @@ fn item_267b_a_reattached_lane_is_live_only_once_its_id_routes_to_the_new_connec
     let seed = Seed::new("claude", &home.0, None, None, false, "s272").unwrap().with_account(&[]);
     let script = "IFS= read -r init; : > ready; exec sleep 30";
     let id = chats
-        .spawn_lane(seed, vec!["/bin/sh".into(), "-c".into(), script.into()], &home.0, None, &[], first.clone(), move |o| {
+        .spawn_lane(seed, None, vec!["/bin/sh".into(), "-c".into(), script.into()], &home.0, None, &[], first.clone(), move |o| {
             let (ChatOut::Event(e), Some(chats)) = (o, me.upgrade()) else { return };
             let id = at.load(Ordering::SeqCst);
             if s(&e, "event") == "session.live" && id != 0 {
