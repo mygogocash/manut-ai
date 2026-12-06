@@ -6,6 +6,7 @@ export const sessions: Record<keyof typeof en, string> = {
   "sessions.recent": "最近",
   "sessions.back": "戻る",
   "sessions.new": "新しいチャットかターミナル",
+  "sessions.newBand": "このリストにチャットかターミナルを追加",
   "sessions.home": "ホーム",
   "sessions.start": "開始",
   "sessions.agent": "エージェント",

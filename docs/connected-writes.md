@@ -150,7 +150,8 @@ and faces, and Buddy's model, are settings an owner may never touch.
 - **What the owner sees.** As the team's writes do now: the routine listed or gone at once, then the read. A refusal in
   words (the routines' own: `full`, and the package's reasons for a routine that is wrong); no answer: "No reply from the
   API. Checking whether it changed." A removal's question behaves as a conversation's does: a transient failure keeps it
-  open with its reason, and a lost answer to the last step reuses the same approval, never a new yes.
+  open with its reason, and a lost answer to the last step reuses the same approval, never a new yes. If the read after that lost answer no longer lists the routine, it was removed: the
+  held yes is dropped and the press says "not found", and the page takes the row away.
 - **Practice instead.** `automations.add` and `automations.remove` answer "The demo runtime does not do this yet."
   (`mock/host.ts:1224-1227`), and its routines are made and removed in Customize, over the demo.
 - **Built (item 238b, 4 Dec 2026): the removal approval.** The API half is `apps/api/src/routines.ts` (`ownerRemoval`, the exact
