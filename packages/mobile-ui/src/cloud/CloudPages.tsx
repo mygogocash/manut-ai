@@ -373,8 +373,10 @@ function shownPosts(posts: readonly FeedPost[], pinned?: string): FeedPost[] {
 }
 
 /** Home's feed card: Manut's updates for the workspace, newest first, each its one sentence and when. */
-export function FeedCard({ feed, words, w, s, now, retry, pinned }: {
+export function FeedCard({ feed, words, w, s, now, retry, pinned, partial = false }: {
   feed: Part<FeedPost[]>;
+  /** A later page of the feed failed: the posts read are drawn, with Try again beneath them. */
+  partial?: boolean;
   /** The post the brief card opens to: shown even when newer posts push it past the five lines, so opening the card lands on it. */
   pinned?: string | undefined;
   words: FeedWords;
@@ -410,6 +412,7 @@ export function FeedCard({ feed, words, w, s, now, retry, pinned }: {
         {words["mfeed.title"]}
       </h3>
       {body}
+      {partial && feed.state === "ok" ? <ReadError w={w} offline={false} retry={retry} testId="feed-partial" /> : null}
     </section>
   );
 }
