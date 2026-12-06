@@ -63,7 +63,7 @@ describe("a journal folded into a chat", () => {
       { event: "message", id: "pi-m1", text: "second run" },
       { event: "turn.end", outcome: "done" },
     ]));
-    expect(got.map((m) => [m.id, m.text])).toEqual([["pi-m1#1", "first run, updated"], ["pi-m1", "second run"]]);
+    expect(got.map((m) => [m.id, m.text])).toEqual([["pi-m1#2", "first run, updated"], ["pi-m1", "second run"]]);
     expect(olderThan(got, ["pi-m1"]).map((m) => m.text)).toEqual(["first run, updated"]);
   });
 
@@ -147,5 +147,29 @@ describe("newerThan", () => {
     expect(newerThan(folded, ["a", "b", "c"]).map((m) => m.id)).toEqual(["d"]);
     expect(newerThan(folded, ["a", "b", "c", "d"])).toEqual([]);
     expect(newerThan(folded, [])).toEqual([]);
+  });
+});
+
+describe("compaction and the suffix of a renamed answer", () => {
+  const run = (text: string) => [
+    { event: "turn.start" },
+    { event: "message", id: "acp-m1", text },
+    { event: "turn.end", outcome: "done" },
+  ];
+  const all = entries([...run("one"), ...run("two"), ...run("three")]);
+
+  it("keeps the id of a middle run when compaction drops the run before it", () => {
+    const ids = foldJournal(all).map((m) => m.id);
+    const middle = ids[1]!;
+    expect(ids[2]).toBe("acp-m1");
+    // the first run is compacted away; entries keep the sequence they were journalled with
+    const after = foldJournal(all.slice(3)).map((m) => m.id);
+    expect(after).toEqual([middle, "acp-m1"]);
+  });
+
+  it("draws the journal below a chat that holds nothing of it, once compaction removed every message the chat held", () => {
+    const folded = foldJournal(entries([{ event: "user.message", id: "x", text: "1" }, { event: "message", id: "y", text: "2" }]));
+    expect(newerThan(folded, ["gone-1", "gone-2"]).map((m) => m.id)).toEqual(["x", "y"]);
+    expect(olderThan(folded, ["gone-1", "gone-2"])).toEqual([]);
   });
 });

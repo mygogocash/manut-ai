@@ -19,6 +19,9 @@ export interface Keep {
 export interface LaneAccess {
   /** Names the runtime and shop the lane is read under; a change of it ends this binding's right to publish or act. */
   scope(): string;
+  /** False while the shop part of `scope` is not known yet, because the shops list has not loaded: a carried lane is not back before
+   *  then, and its scope must not be compared with the one the window was moved under. Absent means always known. */
+  scopeKnown?(): boolean;
   read(target: LaneTarget): LanePresentation | null;
   subscribe(wake: () => void): () => void;
   draft(target: LaneTarget, text: string): void;

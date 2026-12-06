@@ -654,6 +654,9 @@ struct Entry {
     body: Vec<u8>,
     reserved: usize,
     finished: bool,
+    /// The receipt has already outlived one carry (`Registry::carry_secondary`): a second carry lets it go, so a window that is
+    /// carried again and again keeps only the receipts of the last page's operations and never fills the shell's caps.
+    outlived_carry: bool,
 }
 /// What main may read of the secondary it made (item 163g): which target the shell gave it, whether the shell still holds it as a
 /// ready window, and whether its page has been given a snapshot yet. Main alone can ask. It is a fact about the window and nothing
@@ -683,6 +686,10 @@ struct Slot {
     /// A page of main that started again kept this window for the page after it, which has not taken it up yet (item 221,
     /// `Registry::carry_secondary`). Taken once, by `take_carried`.
     carried: bool,
+    /// `take_carried` has handed the carried window to the page that is up. Kept apart from `carried`, which is the window's
+    /// eligibility to be carried again: a window the new page took up but whose own page has not read the new snapshot yet is still
+    /// the one the person sees, so a second reload must keep it, while a second take in one epoch still finds nothing.
+    claimed: bool,
 }
 
 /// What a page of main's start did to the window the page before it made (items 163m and 221).
@@ -832,9 +839,30 @@ impl Registry {
                 e.finished = true;
             }
         }
+        // Reservations of finished operations are released here, not by the new binding's own completions (which would free them
+        // only after five of its operations): each finished entry gives back its reserved bytes, and loses its body, which only a
+        // retry under the old identity compared and that identity is refused now. The receipt record stays for one carry, so the
+        // window's page can still read the final receipt of the operation it was waiting for (`receipt`), and goes at the next.
+        let mut freed = 0;
+        s.entries.retain(|_, e| {
+            if !e.finished {
+                return true;
+            }
+            if e.outlived_carry {
+                freed += e.reserved;
+                return false;
+            }
+            freed += e.reserved;
+            e.reserved = 0;
+            e.body = Vec::new();
+            e.outlived_carry = true;
+            true
+        });
+        s.retained_bytes -= freed;
         s.snapshot = None;
         s.viewed = false;
         s.carried = true;
+        s.claimed = false;
         s.registration.owner_epoch = epoch;
     }
     /// The lane window the page before this one kept for it (item 221), once: the registration the new page binds to, or nothing when
@@ -843,7 +871,7 @@ impl Registry {
         self.owner(caller)?;
         Ok(self.secondary.as_mut().and_then(|s| {
             let ready = s.registration.lifecycle == Lifecycle::Ready;
-            (std::mem::replace(&mut s.carried, false) && ready).then(|| s.registration.clone())
+            (s.carried && ready && !std::mem::replace(&mut s.claimed, true)).then(|| s.registration.clone())
         }))
     }
     /// Main's window is gone for good (item 163m): its close set to quit, or a system with no tray to hide it in. Nothing may act as the
@@ -927,6 +955,7 @@ impl Registry {
             queued_bytes: 0,
             viewed: false,
             carried: false,
+            claimed: false,
         });
         // a new window has neither the keyboard nor a request or a title of its predecessor's
         self.focus.forget_secondary();
@@ -1066,6 +1095,7 @@ impl Registry {
                 body,
                 reserved,
                 finished: false,
+                outlived_carry: false,
             },
         );
         Ok(receipt)
@@ -1128,11 +1158,26 @@ impl Registry {
     fn receipt(&self, caller: &str, seen: &Identity, operation_id: u64) -> Result<Receipt> {
         let s = self.child(caller)?;
         seen.validate()?;
-        seen.generation(&s.assigned())?;
+        // A carry moves the owner epoch on, which refuses every old identity for enqueue and completion. Reading is different: the
+        // window's page may still be waiting for the final receipt of an operation it sent under the epoch before, and the receipt of
+        // that exact operation, on that exact display, is a fact the carry did not change (an operation still running at the carry
+        // is unknown there, never accepted). So an older epoch alone does not refuse a read; every other part of the identity must
+        // still match, and an epoch from the future is refused as before.
+        let current = s.assigned();
+        let older_owner = seen.owner_epoch < current.owner_epoch;
+        if older_owner {
+            Identity { owner_epoch: current.owner_epoch, ..seen.clone() }.generation(&current)?;
+        } else {
+            seen.generation(&current)?;
+        }
         if !(1..=SAFE_INTEGER).contains(&operation_id) {
             return Err(Refusal::Malformed);
         }
         if let Some(e) = s.entries.get(&operation_id) {
+            if older_owner && e.delivery.receipt.identity.owner_epoch != seen.owner_epoch {
+                // an operation the old owner did not send under this identity is not one it may read
+                return Err(Refusal::StaleOwner);
+            }
             return Ok(e.delivery.receipt.clone());
         }
         if operation_id > s.high_water {
@@ -3192,7 +3237,9 @@ mod tests {
             r.enqueue(SECONDARY, intent(&old, 4), 1000).unwrap_err(),
             Refusal::StaleOwner
         );
-        assert_eq!(r.receipt(SECONDARY, &old, 1).unwrap_err(), Refusal::StaleOwner);
+        // reading is not asking: the window's page may still read the final receipt of what it sent under the old epoch
+        let read = r.receipt(SECONDARY, &old, 1).unwrap();
+        assert_eq!((read.state.as_str(), read.reason.as_str()), ("unknown", "owner_timeout"));
         // the old page's last calls change nothing
         assert_eq!(
             r.complete(crate::MAIN, completed(&old, 1)).unwrap_err(),
@@ -3252,6 +3299,89 @@ mod tests {
         r3.close_secondary(crate::MAIN).unwrap();
         assert_eq!(r3.take_carried(crate::MAIN), Ok(None));
         assert!(r3.register_secondary(target()).is_ok());
+    }
+
+    /// A window that came up, with `n` operations sent under epoch 1 and finished as accepted, and one more still active.
+    fn carried_after(n: u64, text: &str) -> (Registry, Identity) {
+        let mut r = Registry::default();
+        r.owner_start(crate::MAIN).unwrap();
+        r.register_secondary(target()).unwrap();
+        let old = r.secondary.as_ref().unwrap().assigned();
+        r.publish(crate::MAIN, snapshot(&old)).unwrap();
+        r.snapshot(SECONDARY, &old).unwrap();
+        for id in 1..=n {
+            let mut i = intent(&old, id);
+            i["action"]["text"] = json!(text);
+            r.enqueue(SECONDARY, i, 1000).unwrap();
+            assert!(r.drain(crate::MAIN, 1000).unwrap().is_some());
+            r.complete(crate::MAIN, completed(&old, id)).unwrap();
+        }
+        (r, old)
+    }
+
+    /// Thread: carried windows kept draft reservations. Each carry gives back what finished operations reserved at once, so repeated
+    /// reloads never fill `retainedBytes` or `retainedReceipts`.
+    #[test]
+    fn a_carry_releases_the_reservations_of_finished_operations_so_repeated_reloads_never_fill_the_caps() {
+        let text = "x".repeat(20_000);
+        let (mut r, _) = carried_after(4, &text);
+        assert!(r.secondary.as_ref().unwrap().retained_bytes > 80_000);
+        r.owner_start(crate::MAIN).unwrap();
+        assert_eq!(r.secondary.as_ref().unwrap().retained_bytes, 0);
+        // many more reloads, each after more finished work, stay bounded
+        for _ in 0..40 {
+            let id = r.secondary.as_ref().unwrap().high_water + 1;
+            let now = r.secondary.as_ref().unwrap().assigned();
+            r.take_carried(crate::MAIN).unwrap();
+            r.publish(crate::MAIN, snapshot(&now)).unwrap();
+            let mut i = intent(&now, id);
+            i["action"]["text"] = json!(text);
+            r.enqueue(SECONDARY, i, 1000).unwrap();
+            assert!(r.drain(crate::MAIN, 1000).unwrap().is_some());
+            r.complete(crate::MAIN, completed(&now, id)).unwrap();
+            r.owner_start(crate::MAIN).unwrap();
+            let s = r.secondary.as_ref().unwrap();
+            assert_eq!(s.retained_bytes, 0);
+            assert!(s.entries.len() <= 2, "a receipt lives for one carry only");
+        }
+    }
+
+    /// Thread: the window's page polls with the identity it sent under. After a carry it still reads the final receipt of that exact
+    /// operation, an operation running at the reload is unknown, and enqueue and completion keep refusing the old epoch.
+    #[test]
+    fn after_a_carry_the_window_reads_the_final_receipt_of_its_own_operation_and_nothing_is_retryable() {
+        let (mut r, old) = carried_after(1, "hi");
+        r.enqueue(SECONDARY, intent(&old, 2), 1000).unwrap();
+        assert!(r.drain(crate::MAIN, 1000).unwrap().is_some());
+        r.owner_start(crate::MAIN).unwrap();
+        let done = r.receipt(SECONDARY, &old, 1).unwrap();
+        assert_eq!((done.state.as_str(), done.reason.as_str()), ("accepted", "completed"));
+        let running = r.receipt(SECONDARY, &old, 2).unwrap();
+        assert_eq!((running.state.as_str(), running.reason.as_str()), ("unknown", "owner_timeout"));
+        // another display or scope is still refused, and so are enqueue and completion under the old epoch
+        let mut other = old.clone();
+        other.display_generation += 1;
+        assert_eq!(r.receipt(SECONDARY, &other, 1).unwrap_err(), Refusal::StaleDisplay);
+        assert_eq!(r.enqueue(SECONDARY, intent(&old, 9), 1000).unwrap_err(), Refusal::StaleOwner);
+        assert_eq!(r.complete(crate::MAIN, completed(&old, 2)).unwrap_err(), Refusal::StaleOwner);
+        // an epoch from the future is no identity of this window
+        let mut future = old.clone();
+        future.owner_epoch = 9;
+        assert_eq!(r.receipt(SECONDARY, &future, 1).unwrap_err(), Refusal::StaleOwner);
+    }
+
+    /// Thread: a window the new page took up, whose page has not read the new snapshot, is carried again by a second reload; a second
+    /// take in one epoch still finds nothing.
+    #[test]
+    fn a_window_taken_up_but_not_yet_read_survives_a_second_reload_and_is_taken_once_per_epoch() {
+        let (mut r, _) = carried_after(0, "");
+        r.owner_start(crate::MAIN).unwrap();
+        assert!(r.take_carried(crate::MAIN).unwrap().is_some());
+        assert_eq!(r.take_carried(crate::MAIN), Ok(None));
+        let (third, start) = r.owner_start(crate::MAIN).unwrap();
+        assert_eq!((third.owner_epoch, start), (3, OwnerStart::Carried));
+        assert_eq!(r.take_carried(crate::MAIN).unwrap().unwrap().owner_epoch, 3);
+        assert_eq!(r.take_carried(crate::MAIN), Ok(None));
     }
 
     /// Item 221 keeps lane windows only: a terminal's screen was carried by main's page, so its window is ended as before (row 214

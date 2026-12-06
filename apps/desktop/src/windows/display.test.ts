@@ -10,7 +10,7 @@ const target = { kind: "lane", laneId: "lane-1" } as const;
 const made: Registration = { label: "secondary", role: "secondary", target, lifecycle: "ready", ownerEpoch: 1, scopeGeneration: 1, displayGeneration: 2 };
 const ready = (over: Partial<DisplayView> = {}): DisplayView => ({ target, lifecycle: "ready", displayGeneration: 2, viewed: true, focused: false, ...over });
 
-function rig(over: { open?: () => Promise<Registration>; close?: () => Promise<void>; read?: () => Promise<DisplayView | null>; bind?: () => Promise<DisplayBinding>; quiesce?: () => Promise<void>; lingering?: () => Promise<void> | null; lanes?: string[]; carried?: Registration | null; memo?: string | null } = {}) {
+function rig(over: { open?: () => Promise<Registration>; close?: () => Promise<void>; read?: () => Promise<DisplayView | null>; bind?: () => Promise<DisplayBinding>; quiesce?: () => Promise<void>; lingering?: () => Promise<void> | null; lanes?: string[]; carried?: Registration | null; memo?: string | null; shopKnown?: boolean } = {}) {
   const log: string[] = [];
   const store = createDisplayState();
   // what the pane in main shows, at each step: so "the old display loses its buttons before the new one has them" is read off the log
@@ -19,6 +19,7 @@ function rig(over: { open?: () => Promise<Registration>; close?: () => Promise<v
   let focusAnswer = true;
   let mainFails = false;
   let scope = "mock|shop-a";
+  let shopKnown = over.shopKnown ?? true;
   let carried = over.carried ?? null;
   // the scope kept across a load of main's page (item 221), in memory here
   const memo = { value: over.memo ?? null, get: () => memo.value, set: (s: string | null) => void (memo.value = s) };
@@ -73,7 +74,7 @@ function rig(over: { open?: () => Promise<Registration>; close?: () => Promise<v
   const display = createDisplay(
     {
       shell,
-      access: { scope: () => scope, read: ({ laneId }) => (lanes.has(laneId) ? { title: "Lane", draft: "", shop: null, items: [] } : null) },
+      access: { scope: () => (shopKnown ? scope : "mock|null"), scopeKnown: () => shopKnown, read: ({ laneId }) => (lanes.has(laneId) ? { title: "Lane", draft: "", shop: null, items: [] } : null) },
       bind: async (registration, h) => {
         seen("bind");
         expect(registration).toBe(made);
@@ -103,6 +104,7 @@ function rig(over: { open?: () => Promise<Registration>; close?: () => Promise<v
     lose: (id: string) => lanes.delete(id),
     /** The lane is back in this page's sessions (item 221). */
     regain: (id: string) => lanes.add(id),
+    shopsLoaded: () => (shopKnown = true),
     askToReturn: () => hooks!.requestReturn(),
     /** The shell holds the window for the lane, or does not (a window that is gone brings nothing forward). */
     holds: (answer: boolean) => (focusAnswer = answer),
@@ -600,6 +602,18 @@ describe("a window kept through a load of main's page", () => {
     await r.display.giveBack();
     expect(r.store.get()).toMatchObject({ phase: "main", away: false });
     expect(r.memo.get()).toBeNull();
+  });
+
+  it("does not compare the scope while the shop is unknown: the lane waits for the shops list and is then taken up, not given back", async () => {
+    const r = rig({ carried: made, memo: scope, shopKnown: false });
+    const taking = r.display.adopt();
+    await flush(FAST_MS * 4);
+    // the lane's record is readable, but the shop is not known yet, so nothing was bound or given back
+    expect(r.log).toEqual(["take [main]"]);
+    r.shopsLoaded();
+    await flush(FAST_MS);
+    expect(await taking).toBe("taken");
+    expect(r.log).toEqual(["take [main]", "bind [opening]"]);
   });
 
   it("waits for the lane to come back with this page's sessions, and gives the window back with no note when it does not", async () => {

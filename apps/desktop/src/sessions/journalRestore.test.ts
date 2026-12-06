@@ -181,3 +181,36 @@ test("a chat that could not be taken up also shows the answer the journal kept a
   expect(t.texts("s1")).toEqual(want);
   expect(new Set(t.ids("s1")).size).toBe(62);
 });
+
+// CodeRabbit on #428: ids the journal recovered after the snapshot are taken before the next send, and a Resume waits for the recovery.
+const tailJournal = (session: string): Entry[] =>
+  [
+    { event: "user.message", id: "local-s1", text: "old question" },
+    { event: "message", id: "m1", text: "old answer" },
+    { event: "user.message", id: "local-s2", text: "asked after the snapshot" },
+    { event: "message", id: "m2", text: "answered after the snapshot" },
+  ].map((event, i) => ({ cursor: i + 1, session, seq: i + 1, at: T0 + i * 1000, event: event as Entry["event"] }));
+const tailRow = () => row({ running: true, agentSession: "11111111-2222-4333-8444-555555555555", messages: [{ id: "local-s1", role: "user", text: "old question", ts: 1 }, { id: "m1", role: "assistant", text: "old answer", ts: 1 }] });
+
+test("a message the journal recovered after the snapshot reserves its id, so a later send never reuses it", async () => {
+  const t = await rig([tailRow()], { held: [], read: async (s) => ({ entries: tailJournal(s), more: false }) });
+  await vi.waitFor(() => expect(t.texts("s1")).toContain("asked after the snapshot"));
+  await t.sessions.send("s1", "a new question").catch(() => undefined);
+  const mine = t.ids("s1").filter((id) => /local-s\d/.test(id));
+  expect(t.ids("s1")).not.toContain("local-s2");
+  expect(new Set(mine).size).toBe(mine.length);
+});
+
+test("a Resume waits for the journal recovery, so the recovered exchange is never drawn under what is sent next", async () => {
+  let release: () => void = () => {};
+  const gate = new Promise<void>((done) => { release = done; });
+  const t = await rig([tailRow()], { held: [], read: async (s) => { await gate; return { entries: tailJournal(s), more: false }; } });
+  await vi.waitFor(() => expect(t.sessions.getState().list.find((r) => r.id === "s1")?.paused).toBe(true));
+  const resumed = t.sessions.resume("s1");
+  await new Promise<void>((done) => setTimeout(done, 30));
+  // the recovery has not finished, so the row has not started again
+  expect(t.sessions.getState().list.find((r) => r.id === "s1")?.paused).toBe(true);
+  release();
+  await resumed;
+  expect(t.texts("s1").slice(0, 4)).toEqual(["old question", "old answer", "asked after the snapshot", "answered after the snapshot"]);
+});

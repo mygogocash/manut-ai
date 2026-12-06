@@ -56,7 +56,10 @@ function earlierRunsRenamed(entries: readonly Entry[]): Map<Entry, string> {
     instances.set(ev.id, list);
   }
   const renamed = new Map<Entry, string>();
-  for (const [id, list] of instances) list.slice(0, -1).forEach((group, n) => group.forEach((e) => renamed.set(e, `${id}#${n + 1}`)));
+  // The suffix is the journal sequence of the instance's first entry, which compaction never changes, and not the instance's place
+  // among those retained: with three runs, dropping the first would otherwise turn the middle run's `#2` into `#1` and the id a
+  // saved snapshot kept would no longer be found.
+  for (const [id, list] of instances) list.slice(0, -1).forEach((group) => group.forEach((e) => renamed.set(e, `${id}#${group[0]!.seq}`)));
   return renamed;
 }
 
@@ -111,11 +114,14 @@ export function olderThan(folded: readonly FoldedMsg[], held: readonly string[])
 }
 
 /** The folded messages that belong below `held`: every message after the last one the chat holds. Used only where a chat could not
- *  be taken up live, so an answer the agent kept in the journal after the snapshot was saved still shows. With none in common
- *  nothing is below, since `olderThan` already put all of it above. */
+ *  be taken up live, so an answer the agent kept in the journal after the snapshot was saved still shows. A chat that holds nothing
+ *  has nothing below, since `olderThan` already put all of it above. A chat that holds messages the journal no longer has (compaction
+ *  removed every one of them) shares no anchor, and `olderThan` drew nothing; the journal then holds only what came after the
+ *  snapshot, so all of it goes below the chat. */
 export function newerThan(folded: readonly FoldedMsg[], held: readonly string[]): FoldedMsg[] {
+  if (!held.length) return [];
   const have = new Set(held);
   let last = -1;
   folded.forEach((m, i) => { if (have.has(m.id)) last = i; });
-  return last < 0 ? [] : folded.slice(last + 1);
+  return last < 0 ? [...folded] : folded.slice(last + 1);
 }

@@ -294,7 +294,16 @@ impl Page {
     {
         self.held().out = Some(Box::new(out));
         let inner = self.inner.clone();
-        move |o| inner.lock().unwrap_or_else(|e| e.into_inner()).take(o)
+        move |o| {
+            // The Rewind scan reads the workspace, so it runs before the record's lock is taken: a page that reloads meanwhile
+            // (`detach_pages` takes that lock) is not held up by git or the disk. The chat's events come from one reader, so
+            // the end is still recorded and published only after its Rewind point is kept.
+            let job = inner.lock().unwrap_or_else(|e| e.into_inner()).rewind_job(&o);
+            if let Some((te, session, replayed)) = job {
+                te.rewind(&session, replayed);
+            }
+            inner.lock().unwrap_or_else(|e| e.into_inner()).take(o)
+        }
     }
 
     /// Keep nothing more for this chat, and forget what was kept: it cannot be adopted.
@@ -400,6 +409,17 @@ impl Page {
 }
 
 impl Held {
+    /// The Rewind point a turn end needs kept before it is recorded: the core's turn-end worker, the session, and whether the end
+    /// is a replay. None for any other event, or when this chat's turn ends are not worked in the core.
+    fn rewind_job(&self, o: &ChatOut) -> Option<(Arc<crate::session_core::turn_end::TurnEnd>, String, bool)> {
+        let ChatOut::Event(e) = o else { return None };
+        if !self.recording || s(e, "event") != "turn.end" {
+            return None;
+        }
+        let (te, session) = (self.turn_end.clone()?, self.session.clone()?);
+        Some((te, session, e.get("replay").and_then(Value::as_bool) == Some(true)))
+    }
+
     fn take(&mut self, o: ChatOut) {
         match o {
             ChatOut::Event(mut e) => {
@@ -428,7 +448,7 @@ impl Held {
                             // takes its notice (item 216b)
                             e["chat_seq"] = json!(n);
                             if let (Some(te), Some(session)) = (&self.turn_end, &self.session) {
-                                let ids = te.ended(session, n, &s(&e, "outcome"), e.get("replay").and_then(Value::as_bool) == Some(true));
+                                let ids = te.ended(session, n, &s(&e, "outcome"));
                                 e["outbox"] = json!(ids);
                             }
                             self.ends.push_back((n, e.clone()));
@@ -713,6 +733,31 @@ mod tests {
         let late = outbox.take("main", "s7");
         assert_eq!(late.len(), 3, "an interrupted turn runs no title");
         assert!(late.iter().all(|e| e.outcome == "interrupted"));
+    }
+
+    #[test]
+    fn the_rewind_scan_runs_without_the_chat_record_locked() {
+        use crate::session_core::{outbox::Outbox, turn_end::TurnEnd};
+        let page_cell: Arc<Mutex<Option<Arc<Page>>>> = Arc::default();
+        let c2 = page_cell.clone();
+        let te = Arc::new(TurnEnd::new(
+            Arc::new(Outbox::default()),
+            Some(Box::new(move |_: &str| {
+                // a page reloading meanwhile detaches, which needs the record's lock; it must not wait for this scan
+                let p = c2.lock().unwrap().clone().unwrap();
+                let (tx, rx) = std::sync::mpsc::channel();
+                std::thread::spawn(move || {
+                    p.detach();
+                    let _ = tx.send(());
+                });
+                assert!(rx.recv_timeout(std::time::Duration::from_secs(5)).is_ok(), "detach waited for the scan");
+            })),
+        ));
+        let p = Arc::new(Page::bounded("claude", Some("s7"), CHAT_RECORD).with_turn_end(Some(te)));
+        *page_cell.lock().unwrap() = Some(p.clone());
+        let mut sink = p.recorder(|_| {});
+        sink(ChatOut::Event(ev("turn.end", json!({"outcome": "done"}))));
+        assert_eq!(p.held_ends(), 1, "the end is recorded after the scan");
     }
 
     #[test]

@@ -170,7 +170,9 @@ export interface SessionHost extends HistoryHost {
   chatAdopt?(id: number, session: string, onEvent: (ev: ChatEvent) => void): Promise<number>;
   /** Take SESSIONS row `session`'s turn-end work from the core's outbox, each effect marked taken by this page first (item 219,
    *  `session_core/outbox.rs`). A host without it has no outbox, and the page works each turn's end as it hears it. */
-  outboxTake?(session: string): Promise<OutboxEffect[]>;
+  outboxTake?(session: string, again?: boolean): Promise<OutboxEffect[]>;
+  // `again`: the last take got no answer, so the core may have marked effects taken that this page never saw; it hands the work
+  // that only reads over once more.
   /** The effects `ids` have run; the outbox forgets them (item 219). */
   outboxDone?(ids: string[]): Promise<void>;
   /** One page of SESSIONS row `session`'s journal, oldest first: the newest entries before seq `before` (all, when none), as the

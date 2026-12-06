@@ -392,3 +392,35 @@ test("an adopted lead keeps its helper restart card when the replay draws its ch
   const t = await rig({ saved: [saved({ messages, helperRounds: rounds })], replay: marked([{ event: "turn.start" }]) });
   expect(t.store.getState().chats["agent:s1"]!.items.filter((i) => i.kind === "helpersRestart")).toHaveLength(1);
 });
+
+// CodeRabbit on #428: a take that failed is tried again, and says so, since the core may have marked work taken before the reply was lost.
+test("an outbox take that fails stays pending and is tried again, asking for what the lost reply may have claimed", async () => {
+  const t = await rig();
+  const calls: [string, boolean | undefined][] = [];
+  t.host.outboxTake = async (session: string, again?: boolean) => {
+    calls.push([session, again]);
+    if (calls.length === 1) throw new Error("reply lost");
+    return work(3);
+  };
+  await t.sessions.send("s1", "hello");
+  const sink = t.sinks.get(7)!;
+  sink({ event: "turn.start" });
+  sink({ event: "turn.end", outcome: "done", chat_seq: 3, outbox: ids(work(3)) });
+  await vi.waitFor(() => expect(t.done).toEqual(ids(work(3))), { timeout: 3000 });
+  expect(calls).toEqual([["s1", false], ["s1", true]]);
+});
+
+test("the finished mark of a turn is not set after a newer turn has started while its work was being taken", async () => {
+  const t = await rig();
+  let give: (e: OutboxEffect[]) => void = () => {};
+  t.host.outboxTake = () => new Promise<OutboxEffect[]>((done) => { give = done; });
+  await t.sessions.send("s1", "hello");
+  const sink = t.sinks.get(7)!;
+  sink({ event: "turn.start" });
+  sink({ event: "turn.end", outcome: "done", chat_seq: 3, outbox: ids(work(3)) });
+  // the next turn begins before the take answers
+  sink({ event: "turn.start" });
+  give(work(3));
+  await vi.waitFor(() => expect(t.done).toEqual(ids(work(3))));
+  expect(t.sessions.getState().unseen["s1"]).toBeUndefined();
+});

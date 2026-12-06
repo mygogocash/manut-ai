@@ -54,7 +54,7 @@ export interface DisplayBinding {
 interface DisplayDeps {
   readonly shell: DisplayShell;
   /** The lane as main has it: whether it runs as a chat, and the runtime and shop it is under. */
-  readonly access: Pick<LaneAccess, "scope" | "read">;
+  readonly access: Pick<LaneAccess, "scope" | "scopeKnown" | "read">;
   /** Binds the owner's side of the lane to the window the shell made (owner.ts). `requestReturn` is what the window's Return calls. */
   bind(made: Registration, hooks: { requestReturn(): void }): Promise<DisplayBinding>;
   /** Hears the shell's hints that the windows changed. Returns how to stop. */
@@ -289,8 +289,10 @@ export function createDisplay(deps: DisplayDeps, store: DisplayStore = displaySt
     for (const since = now(); ; await pause(FAST_MS)) {
       let back = false;
       try {
+        // The lane record comes from the restored session list, but the shop is set later, when the shops list loads. Until it
+        // has, the scope reads a null shop, which never matches the memo, so the lane is not back and nothing is compared yet.
         scope = deps.access.scope();
-        back = !!deps.access.read(target);
+        back = (deps.access.scopeKnown?.() ?? true) && !!deps.access.read(target);
       } catch {
         /* not back yet */
       }
@@ -450,7 +452,7 @@ export function getDisplay(): Display {
   const lane = () => (access ??= ownerLaneAccess());
   shared = createDisplay({
     shell: stand?.shell ?? shellDisplay,
-    access: { scope: () => lane().scope(), read: (target) => lane().read(target) },
+    access: { scope: () => lane().scope(), scopeKnown: () => lane().scopeKnown?.() ?? true, read: (target) => lane().read(target) },
     bind: (made, hooks) => bindOwnerLane(made, hooks, stand ? { bridge: stand.bridge } : {}),
     listen: (wake) => (stand?.bridge ?? shellBridge).listen(wake),
   });

@@ -52,9 +52,9 @@ export class TauriHost implements SessionHost, BuddyHost, OwnKeyHost {
     ch.onmessage = (ev) => onEvent(ev);
     return invoke<number>("chat_adopt", { id, session, onEvent: ch });
   }
-  async outboxTake(session: string) {
+  async outboxTake(session: string, again?: boolean) {
     const { invoke } = await this.core();
-    return invoke<OutboxEffect[]>("core_outbox_take", { session });
+    return invoke<OutboxEffect[]>("core_outbox_take", again ? { session, again } : { session });
   }
   async outboxDone(ids: string[]) {
     const { invoke } = await this.core();

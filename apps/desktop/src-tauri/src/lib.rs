@@ -2269,9 +2269,10 @@ async fn chat_adopt(webview: tauri::Webview, shell: State<'_, Shell>, id: u32, s
 /// waits, marked taken by this page before it is handed over, each uncertain one to offer, and each card the person has not
 /// settled to show. It replaces row 213's `chat_ack`.
 #[tauri::command]
-fn core_outbox_take(webview: tauri::Webview, shell: State<'_, Shell>, session: String) -> Result<Vec<session_core::outbox::Effect>, String> {
+fn core_outbox_take(webview: tauri::Webview, shell: State<'_, Shell>, session: String, again: Option<bool>) -> Result<Vec<session_core::outbox::Effect>, String> {
     main_only(&webview)?;
-    Ok(shell.outbox.take(webview.label(), &session))
+    // `again`: the page's last take got no answer, so reading work it may already hold is handed over once more (`Outbox::retake`)
+    Ok(if again == Some(true) { shell.outbox.retake(webview.label(), &session) } else { shell.outbox.take(webview.label(), &session) })
 }
 
 /// Main's page ran (or the person dismissed) the effects `ids`; the outbox forgets them. Returns how many went.
