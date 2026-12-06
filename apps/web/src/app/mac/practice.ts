@@ -14,6 +14,10 @@ import {
   type MacLink,
   type Message,
   type PairStep,
+  readLimit,
+  readQuery,
+  type SearchChat,
+  searchChats,
   type SessionEnd,
   systemTimers,
   type Timers,
@@ -200,7 +204,7 @@ class PracticeLink implements MacLink {
     const chat = typeof message.chat === "string" ? this.#chats.find((c) => c.chat === message.chat) : undefined;
     const refuse = (reason: string) => ({ t: "refused", request: message.t, reason });
     switch (message.t) {
-      case "status": return { t: "status", status: { name: this.#mac.hostId.startsWith("P") ? "Practice Mac" : "Practice Mac mini", memory: null, atOnce: 2, working: this.#chats.filter((c) => c.state === "working").length, waiting: 0, disk: { level: "ok", free: 100_000_000_000 }, ...PRACTICE_REPORT, asks: this.#chats.reduce((n, c) => n + c.asks.filter((a) => a.open).length, 0), agents: [{ id: "claude", name: "Claude Code", ready: true, installed: true, enabled: true, signedIn: true }] }, grant: this.#grant(), requests: ["list", "open", "catchup", "allow", "reply", "stop", "notify", "status", "projects", "start", "send", "picture", "revoke", "view_open", "view_input", "view_close", "sim_list", "sim_power"], binding: JSON.stringify(["machine-work", JSON.stringify([this.#mac.deviceId, this.#journal])]) };
+      case "status": return { t: "status", status: { name: this.#mac.hostId.startsWith("P") ? "Practice Mac" : "Practice Mac mini", memory: null, atOnce: 2, working: this.#chats.filter((c) => c.state === "working").length, waiting: 0, disk: { level: "ok", free: 100_000_000_000 }, ...PRACTICE_REPORT, asks: this.#chats.reduce((n, c) => n + c.asks.filter((a) => a.open).length, 0), agents: [{ id: "claude", name: "Claude Code", ready: true, installed: true, enabled: true, signedIn: true }] }, grant: this.#grant(), requests: ["list", "open", "catchup", "search", "allow", "reply", "stop", "notify", "status", "projects", "start", "send", "picture", "revoke", "view_open", "view_input", "view_close", "sim_list", "sim_power"], binding: JSON.stringify(["machine-work", JSON.stringify([this.#mac.deviceId, this.#journal])]) };
       case "projects": return { t: "projects", projects: [{ id: "website", name: "Website", identity: { remote: "github.com/practice/website", first: "first" } }] };
       case "start":
       case "send":
@@ -266,6 +270,14 @@ class PracticeLink implements MacLink {
       case "picture": return { t: "picture", picture: { mime: "image/png", data: "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8_x8AAwMCAO-5l9sAAAAASUVORK5CYII", offset: 0, total: 68 } };
       case "list":
         return { t: "chats", chats: this.#chats.map((c) => ({ chat: c.chat, title: c.title, state: c.state, updatedAt: Math.max(...c.messages.map((x) => x.ts), ...c.asks.map((x) => x.ts)) })) };
+      // Finding words in the pretend chats (item 348b) by the real Mac's rule, order and bounds, at any level as there.
+      case "search": {
+        const q = readQuery(message.q);
+        const limit = readLimit(message.limit);
+        if (q === null || limit === null || Object.keys(message).some((k) => !["t", "id", "q", "limit"].includes(k))) return refuse("malformed");
+        const found = searchChats(this.#chats.map(practiceTexts), q, { limit, now: () => Date.now(), mask: (text) => text });
+        return { t: "found", hits: [...found.hits], partial: found.partial };
+      }
       case "open":
       case "catchup":
         if (!chat) return refuse("no_chat");
@@ -301,6 +313,26 @@ class PracticeLink implements MacLink {
         return refuse("unknown_request");
     }
   }
+}
+
+/// What a search reads of one pretend chat, as the real Mac reads a chat's view (apps/desktop/src/remote/project.ts
+/// `searchTexts`): its title at its newest time, its messages' words, and each ask's words as its card shows them, an open
+/// one waiting. Practice's chats hold no keys and nothing typed here leaves the page, so its snippets pass unmasked: the web
+/// app carries no masker, and adding the app's for pretend words would only grow the page.
+function practiceTexts(view: ChatView): SearchChat {
+  const newest = Math.max(0, ...view.messages.map((m) => m.ts), ...view.asks.map((a) => a.ts));
+  const askWords = (a: AskView) =>
+    (a.kind === "approval" ? [a.title, a.command, a.cwd, a.plan, a.from] : [a.question, ...(a.choices ?? []), ...(a.questions ?? []).flatMap((q) => [q.question, ...(q.choices ?? [])]), a.from])
+      .filter((x) => !!x)
+      .join("\n");
+  return {
+    chat: view.chat,
+    texts: [
+      { kind: "title", ref: null, ts: newest, waiting: false, text: () => view.title },
+      ...view.messages.map((m) => ({ kind: "message" as const, ref: m.id, ts: m.ts, waiting: false, text: () => m.text })),
+      ...view.asks.map((a) => ({ kind: "ask" as const, ref: a.id, ts: a.ts, waiting: a.open, text: () => askWords(a) })),
+    ],
+  };
 }
 
 /// A passkey that is never the browser's: practice asks for no Face ID.
