@@ -33,7 +33,7 @@ import { getHost } from "./host";
 import { fgName, TermRowMark } from "./TermRowMark";
 import { terminalMark, TerminalStateMark } from "./terminalState";
 import { SessionFace } from "./SessionFace";
-import { KeptHistory } from "./KeptHistory";
+import { boxStops, KeptHistory } from "./KeptHistory";
 import { agentDef, agentLabel, asksFirst, continues, GONE, isCustom, isGone, STOPS_BACKGROUND, draftOpen, folderChoices, folderName, hermesOnly, missingNote, opensAs, parentPath, sessionMode, termFallbackName, termMarkAgent, terminalNote, tildePath, type AgentId, type OpenAs, type SessionRec, isShell } from "./agents";
 import { pickTitle } from "./titles";
 import { t as tr, tx, type Key } from "../i18n";
@@ -202,7 +202,7 @@ function ChatPaneBody({ rec, chatKey }: { rec: SessionRec; chatKey: string }) {
     status: rec.status === "running" ? "online" : rec.status === "starting" ? "starting" : "offline",
     running: !!chat?.turn,
   };
-  const offlineText = rec.historyMissing ? t("resume.historyMissing") : rec.paused
+  const offlineText = rec.historyMissing ? t(rec.reconnecting ? "resume.reconnecting" : "resume.historyMissing") : rec.paused
     ? tr("ss.isPaused", { agent: label })
     : rec.status === "failed"
       ? tr("ss.agentCouldNotStart", { agent: label })
@@ -241,7 +241,7 @@ function ChatPaneBody({ rec, chatKey }: { rec: SessionRec; chatKey: string }) {
         onEditLast={ss.live[rec.id]?.rewind && rec.status === "running" && !chat?.turn ? () => void getSessions().rewind(rec.id) : undefined}
       />
       {rec.paused ? <Paused rec={rec} /> : ended && <Ended rec={rec} />}
-      {rec.historyMissing && <KeptHistory stop={() => void getSessions().stopHistory(rec.id)} resume={() => void getSessions().resumeHistory(rec.id)} />}
+      {rec.historyMissing && <KeptHistory reconnecting={rec.reconnecting} stop={() => void getSessions().stopHistory(rec.id)} resume={() => void getSessions().resumeHistory(rec.id)} />}
       <OwnApprovals agent={rec.agent} />
       {/* the chat this one continued in or from (item 97), each with Open */}
       <ContinueLines rec={rec} />
@@ -250,7 +250,7 @@ function ChatPaneBody({ rec, chatKey }: { rec: SessionRec; chatKey: string }) {
       <Composer
         key={chatKey}
         bot={bot}
-        running={!!chat?.turn}
+        running={boxStops(!!chat?.turn, rec.reconnecting)}
         asking={asksIn(s, chatKey).length > 0}
         offline={rec.status !== "running" || !!rec.historyMissing}
         offlineText={offlineText}

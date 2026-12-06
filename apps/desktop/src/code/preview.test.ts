@@ -185,8 +185,8 @@ describe("what a project's sessions need", () => {
 describe("the words, from the canvas", () => {
   it("say what the canvas says, in English", () => {
     expect(t("kit.sample.tag")).toBe("Sample");
-    expect(t("kit.sample.shop_id")).toBe("The preview has no shop ID yet, so the QR code is a sample.");
-    expect(t("kit.sample.add.shop_id")).toBe("Add the shop ID");
+    expect(t("kit.sample.shop_id")).toBe("The preview has no merchant ID yet, so the QR code is a sample.");
+    expect(t("kit.sample.add.shop_id")).toBe("Add the merchant ID");
   });
 
   it("say that the vault comes later, and that a test payment cannot reach the owner's account", () => {

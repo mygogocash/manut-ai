@@ -324,6 +324,9 @@ struct State {
     history: Vec<u8>,
     stderr: String,
     exited: bool,
+    /// Its connection to the helper ended under it, and the lanes' reconnect (item 267) has not taken it up again yet. Only such a
+    /// lane is reattached: one the helper let go of alone (its queue full) stays as it is until the person's Stop or Resume.
+    lost: bool,
     id: String,
     event_seq: u64,
     /// Where a Claude Code lane's live `rate_limit_event`s are recorded (the person's home, the account), as a local chat's are
@@ -358,6 +361,7 @@ impl State {
                 history: vec![],
                 stderr: String::new(),
                 exited: false,
+                lost: false,
                 id: String::new(),
                 event_seq: 0,
                 usage,
@@ -595,6 +599,18 @@ fn without_history(sink: &Sink) {
     );
 }
 
+/// The page learns that this process's connection to the helper ended and is being made again (item 267): the row says so, with
+/// no Stop or Resume yet, since the replay that follows makes it live again by itself. Nothing is stopped and nothing is sent.
+fn reconnecting(sink: &Sink) {
+    emit(
+        sink,
+        vec![ev(
+            "session.kept",
+            json!({"history_missing": true, "idle": false, "adopted": true, "reconnecting": true}),
+        )],
+    );
+}
+
 fn receive(state: &Arc<Mutex<State>>, sink: &Sink, client: &Client, id: &str, output: LaneOut) {
     let mut state = state.lock().unwrap();
     match output {
@@ -665,13 +681,22 @@ fn receive(state: &Arc<Mutex<State>>, sink: &Sink, client: &Client, id: &str, ou
                 }
             }
         }
-        LaneOut::Unavailable => {
+        LaneOut::Unavailable | LaneOut::Released => {
             state.replaying = false;
             state.history_missing = true;
             state.pending.clear();
             state.tape.clear();
             state.history.clear();
-            without_history(sink);
+            // The whole connection ended, and the lanes' reconnect waits for that end (item 267): the row says it is reconnecting,
+            // and takes no input meanwhile, as one without history takes none. The reconnect then replays it or, failing, says it
+            // runs without history. A lane the helper let go of (`Released`) says so at once, whatever became of the connection
+            // meanwhile: it is another attach's now, and taking it up again would be a second reader of one lane.
+            if matches!(output, LaneOut::Unavailable) && !client.alive() && client.watched() {
+                state.lost = true;
+                reconnecting(sink);
+            } else {
+                without_history(sink);
+            }
         }
         LaneOut::Exit(code) => {
             state.exited = true;
@@ -746,6 +771,146 @@ impl ChatSessions {
 
     fn closed(&self, remote: &Remote) {
         self.closed_lanes.lock().unwrap().insert(remote.record.id.clone());
+    }
+
+    /// Asks for the lanes' reconnect when `client`'s connection ends (item 267), once a connection. Before this item a lane whose
+    /// connection ended showed "Running without history" until the next launch (153e's rule). The hook holds this app's sessions
+    /// weakly, so it keeps nothing alive, and a ChatSessions made without [`ChatSessions::new`] (a test's) asks for none.
+    fn watch(&self, client: &Arc<Client>) {
+        let me = self.me.clone();
+        if me.strong_count() == 0 {
+            return;
+        }
+        let dead = Arc::downgrade(client);
+        client.on_end_once(move || {
+            // its own thread: the hook runs on the thread that read the connection, and the reconnect waits on a new one
+            thread::spawn(move || {
+                if let (Some(chats), Some(dead)) = (me.upgrade(), dead.upgrade()) {
+                    chats.reconnect_lanes(&dead);
+                }
+            });
+        });
+    }
+
+    /// Puts a lane in the list under the page's id and asks for its connection's reconnect (item 267). The connection can end
+    /// between the lane's attach and this insert: its end then marked the lane lost and ran the one hook before the lane was in
+    /// the list, so that reconnect found nothing and the row would say "reconnecting" for good. Asking again once the lane is
+    /// listed covers it; a reconnect that has nothing lost to take up returns at once, and they run one at a time.
+    fn publish(&self, id: u32, remote: Remote) {
+        let client = remote.client.clone();
+        self.watch(&client);
+        self.remote.lock().unwrap().insert(id, remote);
+        if !client.alive() {
+            let me = self.me.clone();
+            thread::spawn(move || {
+                if let Some(chats) = me.upgrade() {
+                    chats.reconnect_lanes(&client);
+                }
+            });
+        }
+    }
+
+    /// The lanes' reconnect (item 267): after the connection `dead` ended, reaches the same helper again ([`Backend::redial`],
+    /// trying for [`REDIAL_FOR`], never starting one) and takes each lane that heard that end up again under the id the page
+    /// already has, through the same attach and replay as a page that comes back ([`ChatSessions::try_attach_lane`]). It never
+    /// starts an agent and never sends one a byte of input: an attach is a message to the helper, and the replay rebuilds the
+    /// lane's adapter from the helper's record without writing anything (rule S3). A lane it cannot take up again says it runs
+    /// without history, as every lane did before this item, and keeps its Stop and Resume.
+    ///
+    /// [`Backend::redial`]: crate::term_daemon::client::Backend::redial
+    /// [`REDIAL_FOR`]: crate::term_daemon::client::REDIAL_FOR
+    pub(super) fn reconnect_lanes(&self, dead: &Arc<Client>) {
+        let _one = self.reconnecting.lock().unwrap();
+        let lost = || -> Vec<(u32, Remote)> {
+            self.remote
+                .lock()
+                .unwrap()
+                .iter()
+                .filter(|(_, r)| Arc::ptr_eq(&r.client, dead) && r.state.lock().unwrap().lost)
+                .map(|(id, r)| (*id, r.clone()))
+                .collect()
+        };
+        if lost().is_empty() {
+            return;
+        }
+        let window = self.redial_for();
+        let until = Instant::now() + window;
+        let mut wait = Duration::from_millis(50);
+        let client = loop {
+            let reached = self.daemon.lock().unwrap().as_mut().and_then(|b| b.redial(dead));
+            if reached.is_some() || Instant::now() + wait > until {
+                break reached;
+            }
+            thread::sleep(wait);
+            wait = (wait * 2).min(Duration::from_secs(2));
+        };
+        // Each lane taken up again is on the new connection, whose own end asks for the next reconnect: asked before any attach, so
+        // a lane that hears that end in the middle of this one waits for it too.
+        if let Some(client) = &client {
+            self.watch(client);
+        }
+        // read again: a person's Stop may have closed one while the helper was being reached
+        for (id, old) in lost() {
+            let back = client.as_ref().is_some_and(|client| self.reattach(id, &old, client));
+            if !back {
+                old.state.lock().unwrap().lost = false;
+                without_history(&old.sink);
+            }
+        }
+    }
+
+    /// How long a reconnect tries to reach the helper: [`REDIAL_FOR`](crate::term_daemon::client::REDIAL_FOR), or a test's own.
+    fn redial_for(&self) -> Duration {
+        #[cfg(test)]
+        if let Some(window) = *self.redial_window.lock().unwrap() {
+            return window;
+        }
+        crate::term_daemon::client::REDIAL_FOR
+    }
+
+    /// One lost lane taken up again on `client`, under the page's id `id`, with the page's own sink: true when the helper handed it
+    /// back. It must be the very process the lane ran (its record by the helper's id, its agent and folder) and not one this app
+    /// closed; one that ended while the connection was down is attached all the same, so its replay and its exit reach the row.
+    fn reattach(&self, id: u32, old: &Remote, client: &Arc<Client>) -> bool {
+        if self.closed_lanes.lock().unwrap().contains(&old.record.id) {
+            return false;
+        }
+        let Ok(records) = client.list() else { return false };
+        let Some(record) = records.into_iter().find(|r| r.id == old.record.id && r.kind == SessionKind::Lane) else {
+            return false;
+        };
+        if record.label != old.record.label || record.folder != old.record.folder {
+            return false;
+        }
+        let seed = old.state.lock().unwrap().expected.clone();
+        // The fresh adapter's own start (Claude Code's `initialize`) is never sent: the agent had it at its real start (rule S3).
+        let Ok((mut state, _)) = State::new(seed, true) else { return false };
+        state.id = record.id.clone();
+        let state = Arc::new(Mutex::new(state));
+        let (st, output, connection, daemon_id) = (state.clone(), old.sink.clone(), client.clone(), record.id.clone());
+        if client
+            .attach_lane(&record.id, move |out| receive(&st, &output, &connection, &daemon_id, out))
+            .is_err()
+        {
+            return false;
+        }
+        let mut remotes = self.remote.lock().unwrap();
+        // A person's Stop that came while the helper replayed took the lane out of the list: it stays out, and this attach goes.
+        if !remotes.get(&id).is_some_and(|r| Arc::ptr_eq(&r.client, &old.client)) {
+            drop(remotes);
+            let _ = client.detach(&record.id);
+            return true;
+        }
+        remotes.insert(
+            id,
+            Remote {
+                record,
+                client: client.clone(),
+                state,
+                sink: old.sink.clone(),
+            },
+        );
+        true
     }
 
     /// The lane the helper keeps for session `key`, handed back. `must_reach`: the page knows the helper may keep it (it saved
@@ -824,15 +989,7 @@ impl ChatSessions {
             return Some(Err(e));
         }
         let id = self.next.fetch_add(1, Ordering::SeqCst) + 1;
-        self.remote.lock().unwrap().insert(
-            id,
-            Remote {
-                record,
-                client,
-                state,
-                sink,
-            },
-        );
+        self.publish(id, Remote { record, client, state, sink });
         Some(Ok(id))
     }
 
@@ -933,15 +1090,7 @@ impl ChatSessions {
         emit(&sink, first_events);
         emit(&sink, vec![ev("session.live", json!({}))]);
         let id = self.next.fetch_add(1, Ordering::SeqCst) + 1;
-        self.remote.lock().unwrap().insert(
-            id,
-            Remote {
-                record,
-                client,
-                state,
-                sink,
-            },
-        );
+        self.publish(id, Remote { record, client, state, sink });
         Ok(id)
     }
 

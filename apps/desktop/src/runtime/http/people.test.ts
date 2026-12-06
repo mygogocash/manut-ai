@@ -559,7 +559,7 @@ describe("what one helper may see (item 237i)", () => {
     api.on("POST", INVITE_PATH, { status: 409, json: { error: "helper_limit" } });
     expect(await refusal(ask("people.invite", { shop: SHOP_A.id, name: "Nok", identity: { kind: "line", id: "nok" } }))).toEqual({
       code: "helper_limit",
-      message: "A shop can have up to 3 helpers, and invites that wait count too. Remove a helper or cancel an invite first.",
+      message: "A workspace can have up to 3 helpers, and invites that wait count too. Remove a helper or cancel an invite first.",
     });
   });
 });

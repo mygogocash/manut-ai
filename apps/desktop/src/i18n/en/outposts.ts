@@ -1,6 +1,6 @@
 export const outposts = {
-  "outposts.title": "Your shop's outposts",
-  "outposts.hint": "Every machine your shop has, by the name it was given. Rename one so you can tell them apart. Removing one stops its work at once.",
+  "outposts.title": "Your workspace's outposts",
+  "outposts.hint": "Every machine in your workspace, by the name it was given. Rename one so you can tell them apart. Removing one stops its work at once.",
   "outposts.empty": "No outposts yet.",
   "outposts.noOther": "No other outposts yet.",
   "outposts.mac": "A Mac with the app, added {day}",

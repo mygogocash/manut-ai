@@ -15,7 +15,7 @@ export const mfeed = {
   "mfeed.device.out": "Sign it out",
   "mfeed.device.seen": "You said this was you.",
   "mfeed.err.unavailable": "Updates could not be read right now.",
-  "mfeed.err.noShop": "There is no shop to read updates for yet.",
+  "mfeed.err.noShop": "There is no workspace to read updates for yet.",
   "mfeed.kind.job.done": "{who} finished a job.",
   "mfeed.kind.job.failed": "{who} could not finish a job.",
   "mfeed.kind.routine.done": "{who} ran a routine.",
