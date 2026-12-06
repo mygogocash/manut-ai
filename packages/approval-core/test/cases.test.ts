@@ -42,6 +42,10 @@ approvalStoreContract("cases", (now) => {
   return recordingStore(now, steps);
 });
 
+let fresh: string | undefined;
+/** The file's text as the package answers now, made once, after the contract tests have recorded their cases. */
+const freshText = (): string => (fresh ??= writeCases(generate()));
+
 function generate(): Cases {
   const model = new Map<string, ModelCase>();
   const report = explore((world, op, code) => {
@@ -115,9 +119,8 @@ describe("cases.json, the rules' one case file", () => {
   // The search's reductions decide which steps are kept, so the file is written from the gate's
   // search; the deep run checks the rules and leaves the file alone.
   it.skipIf(DEEP)("is exactly what the package answers now", { timeout: 30_000 }, async () => {
-    const text = writeCases(generate());
+    const text = freshText();
     if (UPDATE) {
-      cases = parseCases(text);
       // Node's own module, imported by a name the type check does not resolve, since the package
       // has no Node types (raw.d.ts) and only this one path, run by hand, writes a file.
       const fs = (await import(/* @vite-ignore */ "node:fs" as string)) as { writeFileSync(path: URL, text: string): void };
@@ -128,9 +131,15 @@ describe("cases.json, the rules' one case file", () => {
     expect(difference, "cases.json is not current: run UPDATE_APPROVAL_CASES=1 vitest run test/cases.test.ts").toBeUndefined();
   });
 
-  // In update mode the file is rewritten when the first test runs, after the contract tests have recorded their calls, and
-  // the same text is then what is replayed. Otherwise the committed file is, and the first test above checks it for drift.
-  let cases: Cases = parseCases(casesText);
+  // In update mode the file was just rewritten from the search, so the same text is what is replayed; otherwise the committed
+  // file is, and the first test above checks it for drift. It is read when a test first needs it, not while the tests are being
+  // collected, since the contract cases it holds are recorded by the contract tests as they run.
+  let loaded: Cases | undefined;
+  const load = (): Cases => (loaded ??= parseCases(UPDATE ? freshText() : casesText));
+  const cases = {
+    get contract() { return load().contract; },
+    get model() { return load().model; },
+  };
 
   it("holds every contract test and the search's classes", () => {
     expect(cases.contract.length).toBeGreaterThanOrEqual(30);

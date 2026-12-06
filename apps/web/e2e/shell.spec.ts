@@ -43,7 +43,7 @@ const PLACES: Place[] = [
     },
     shows: "Only the owner can approve changes to the shop's own records. It waits for Lek.",
   },
-  { name: "manut", open: (page) => page.getByTestId("shell-tab-manut").tap(), shows: "Chat with Manut" },
+  { name: "manut", open: (page) => page.getByTestId("shell-tab-manut").tap(), shows: "Any time." },
   { name: "more", open: (page) => page.getByTestId("shell-tab-more").tap(), shows: "Workspaces" },
   {
     name: "workspaces, opened from more",
@@ -67,7 +67,8 @@ for (const scheme of ["light", "dark"] as const) {
         await page.getByLabel("6-digit code").fill(CODE);
         await page.getByRole("heading", { name: /^Good (morning|afternoon|evening), Fon$/ }).waitFor();
         await place.open(page);
-        await page.getByText(place.shows).first().waitFor({ state: "visible", timeout: 15_000 });
+        // Only the visible match: the Manut tab keeps its thread mounted, hidden, and it holds the same requests (item 342).
+        await page.getByText(place.shows).filter({ visible: true }).first().waitFor({ state: "visible", timeout: 15_000 });
         // The shell is on screen: the three tabs, with the one the page belongs to marked.
         const tabs = page.getByRole("navigation", { name: "Sections" });
         await expect(tabs.getByRole("button")).toHaveCount(3);
@@ -93,7 +94,8 @@ for (const scheme of ["light", "dark"] as const) {
       await page.getByLabel("6-digit code").fill(CODE);
       await page.getByTestId("shell-tab-home").waitFor();
       await page.getByTestId("phone-home-needs").tap();
-      const thai = page.getByText(/ขออภัยที่พัสดุล่าช้า/).first();
+      // The visible one: the hidden Manut thread holds the same request (item 342).
+      const thai = page.getByText(/ขออภัยที่พัสดุล่าช้า/).filter({ visible: true }).first();
       await thai.waitFor();
       // the normal size first, which the helper measures every later size against
       await scaleText(page, 1);
@@ -143,4 +145,34 @@ test("without the switch, /app/ is as it was: its own five tabs and no shell", a
   await page.getByLabel("Email").waitFor();
   await expect(page.getByTestId("shell-tabs")).toHaveCount(0);
   await expect(page.getByRole("navigation", { name: "Sections" }).getByRole("link")).toHaveCount(2);
+});
+
+// The iPad keeps one way to move between tabs (fix/ipad-tab-bar): where the sidebar is drawn permanently (600px and wider,
+// frame/hooks.ts TABLET) the floating tab bar is not drawn, and where the sidebar goes the bar comes back. The config has no
+// iPad project, so each phone project is resized to an iPad Air 11-inch's portrait width, then to a Split View's.
+test("the tab bar is drawn exactly where the sidebar is not", async ({ page }) => {
+  await page.goto("/app/?shell=1");
+  await page.getByLabel("Email").fill(EMAIL);
+  await page.getByRole("button", { name: "Send code", exact: true }).tap();
+  await page.getByLabel("6-digit code").fill(CODE);
+  await page.getByTestId("shell-tab-home").waitFor();
+  const shotTo = async (name: string) => {
+    if (shots) await page.screenshot({ path: `${shots}/ipadbar-${name}.png` });
+  };
+  await page.setViewportSize({ width: 820, height: 1180 });
+  await expect(page.getByTestId("shell-drawer")).toBeVisible();
+  await expect(page.getByTestId("shell-tabs")).toHaveCount(0);
+  await expect(page.getByTestId("phone-menu")).toHaveCount(0);
+  await shotTo("ipad-820");
+  // a Split View narrow enough to drop the sidebar
+  await page.setViewportSize({ width: 420, height: 1180 });
+  await expect(page.getByTestId("shell-tabs")).toBeVisible();
+  // the drawer is back over the page, closed (off screen and inert), not a sidebar beside it
+  await expect(page.getByTestId("shell-drawer")).toHaveAttribute("data-open", "false");
+  await expect(page.getByTestId("phone-menu")).toBeVisible();
+  await shotTo("narrow-420");
+  await page.setViewportSize({ width: 599, height: 900 });
+  await expect(page.getByTestId("shell-tabs")).toBeVisible();
+  await page.setViewportSize({ width: 600, height: 900 });
+  await expect(page.getByTestId("shell-tabs")).toHaveCount(0);
 });

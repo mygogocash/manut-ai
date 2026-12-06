@@ -36,6 +36,8 @@ export interface HomeScreenProps {
   loading?: ReactNode;
   /** Said when nothing waits and every source is connected: "Nothing needs you". */
   clear: boolean;
+  /** Under the deck: Manut's updates for a signed-in workspace (item 341e, `FeedCard`), where there are any to read. */
+  feed?: ReactNode;
   /** Under the deck: the notifications switch. */
   foot?: ReactNode;
   /** The Needs you card's open: the oldest ask's chat on the phone, the Needs you view on the web. Only moves the person. */
@@ -115,6 +117,7 @@ export function HomeScreen(props: HomeScreenProps) {
         ) : (
           props.loading
         )}
+        {props.feed}
         {props.foot}
       </div>
     </div>

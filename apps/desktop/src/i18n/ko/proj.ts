@@ -27,7 +27,7 @@ export const proj: Record<keyof typeof en, string> = {
   "proj.created": "GitHub에 {repo}을(를) 만들었습니다. 아무것도 푸시하지 않았습니다.",
   "proj.failed": "GitHub에서 만들지 못했습니다: {error}",
   "proj.check": "확인 후 폴더가 바뀌어서 (origin이 생겼거나 없어짐) 아무것도 만들지 않았습니다.",
-  "proj.why.bad_path": "~/code/shop-site처럼 폴더 경로 전체를 적어 주세요.",
+  "proj.why.bad_path": "~/code/my-site처럼 폴더 경로 전체를 적어 주세요.",
   "proj.why.outside_home": "새 프로젝트는 홈 폴더 안의 새 폴더에 만듭니다.",
   "proj.why.not_empty": "그 폴더에는 이미 파일이 있습니다. 새 폴더나 빈 폴더를 선택하세요.",
   "proj.why.not_a_folder": "그것은 폴더가 아니라 파일입니다.",

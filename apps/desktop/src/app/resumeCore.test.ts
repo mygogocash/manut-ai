@@ -225,7 +225,45 @@ describe("the boot reads the list from the core", () => {
   });
 });
 
+describe("what is stored while the core has not confirmed", () => {
+  it("keeps the whole snapshot until the core holds the list, then only the view", async () => {
+    f.list = [{ id: "s1", agent: "claude", cwd: "/w/till", startedAt: 1, view: "chat", status: "running" }];
+    stored([], 3, true);
+    let release!: () => void;
+    const gate = new Promise<void>((r) => { release = r; });
+    const c = core([row("s1")], 2);
+    const slow: CoreSessionsPort = { read: c.port.read, save: async (when, l) => { await gate; await c.port.save(when, l); } };
+    const boot = await import("./resumeBoot");
+    await boot.bootResume(slow);
+    f.list = [...f.list, { id: "s2", agent: "codex", cwd: "/w/till", startedAt: 2, view: "chat", status: "draft" }];
+    boot.saveResumeNow();
+    expect(parseResume(values.get(RESUME_KEY))?.sessions.map((s) => s.id)).toEqual(["s1", "s2"]);
+    release();
+    await settle();
+    expect(kept()).toMatchObject({ sessions: [], sessionsIn: SESSIONS_IN_CORE });
+  });
+
+  // Item 219's branch stored nothing here; the base (item 218 as alpha holds it, `listUnknown`) stores the view alone, still
+  // marked as leaving the list to the core. Either way an empty list never becomes the page's own, newer than the core's, which
+  // is what this checks.
+  it("never makes an empty list its own when the core cannot be read but the page's storage says it holds the list", async () => {
+    stored([], 3, true);
+    const c = core([row("s9")], 9, { read: "fails" });
+    const boot = await import("./resumeBoot");
+    await boot.bootResume(c.port);
+    boot.saveResumeNow();
+    await settle();
+    expect(c.port.save).not.toHaveBeenCalled();
+    expect(kept()).toMatchObject({ sessions: [], sessionsIn: SESSIONS_IN_CORE });
+  });
+});
+
 describe("joinResume", () => {
+  it("takes the page's own list when it is as new as the core's, so a change kept after a failed save is not undone", () => {
+    stored([row("s7")], 50);
+    expect(joinResume(values.get(RESUME_KEY), { saved: true, at: 50, list: [row("s1")] })?.sessions.map((s) => s.id)).toEqual(["s7"]);
+  });
+
   const list = [row("s1"), row("s2")];
   it("takes the core's list when the page's snapshot says the core holds it, however their times compare", () => {
     stored([], 50, true);

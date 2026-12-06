@@ -168,7 +168,7 @@ no longer takes one entry at a time. Each minute it:
   alpha's run on the first (`merge-merged.txt` records how each alpha head was made), so at most one combination is
   ever unchecked.
 
-A red entry is re-run once and then held in `merge-held.txt`, as before. Every merge uses the entry's message file in
+A red entry is re-run once and then held in `merge-held.txt`, as before. A conflict taking alpha in holds it too, except one in `docs/backlog.md` alone, which the queue settles by writing the backlog again with `backlog.py` (item 299d). Every merge uses the entry's message file in
 `merge-msgs/` (with its Co-Authored-By lines), never merges into main and never forces. Restart the queue after a change
 to it; the tests are `scripts/merge-queue.test.mjs`.
 

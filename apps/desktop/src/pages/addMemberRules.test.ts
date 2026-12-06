@@ -145,8 +145,8 @@ describe("the roles on offer", () => {
     setLang("en");
     const offer = addMemberOffer(base);
     expect(offer.roles).toEqual([
-      { name: "pim", displayName: "Pim", role: "Drafts posts and captions for your shop" },
-      { name: "ton", displayName: "Ton", role: "Drafts the daily sales summary and flags refunds" },
+      { name: "pim", displayName: "Pim", role: "Drafts posts and captions" },
+      { name: "ton", displayName: "Ton", role: "Drafts a daily summary of your numbers and flags what needs a look" },
     ]);
     expect(offer).toMatchObject({ why: null, failed: false, names: ["Buddy", "Nam"], renames: true });
   });
@@ -210,7 +210,7 @@ describe("the steps", () => {
 
 describe("the role the dialog holds while the team is read again (CodeRabbit, 5 Dec 2026)", () => {
   const nam = { name: "nam", displayName: "Nam", role: "Drafts replies to customers" };
-  const pim = { name: "pim", displayName: "Pim", role: "Drafts posts and captions for your shop" };
+  const pim = { name: "pim", displayName: "Pim", role: "Drafts posts and captions" };
 
   it("is none before a role is picked", () => {
     expect(heldRole(null, [nam, pim])).toEqual({ role: null, gone: false });
