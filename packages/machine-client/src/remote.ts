@@ -46,6 +46,7 @@ import { PasskeyCancelled, type Passkeys } from "./passkeys";
 import type { Timers } from "./relay";
 import { SEARCH_MS, readFound, readLimit, readQuery, type SearchFound } from "./search";
 import { REQUEST_MS } from "./session";
+import { readSentFile, type SentFile } from "./sendFile";
 import type { MacLink, Message, SessionEnd } from "./session";
 import type { PairedMac, PhoneVault, Road } from "./vault";
 import {
@@ -188,7 +189,9 @@ export type AskNote =
   /// The machine could not write the file; nothing was written (item 278i).
   | "unwritten"
   /// The save may have landed, and a newer local edit was kept in a temporary entry beside the file (item 278m).
-  | "displaced_kept";
+  | "displaced_kept"
+  /// The machine would not take the file sent with a message (item 343b): too long, or not a text file it can keep.
+  | "bad_file";
 
 export interface AskState {
   readonly busy: "allow" | "no" | "answer" | null;
@@ -403,6 +406,10 @@ export function noteFor(reason: unknown, request?: string): AskNote {
       return "unwritten";
     case "displaced_kept":
       return "displaced_kept";
+    // A file sent with a message (item 343b): sending the same file again cannot change either.
+    case "bad_file":
+    case "file_too_long":
+      return "bad_file";
     default:
       // Every passkey refusal (wrong_credential, no_verification, counter, bad_signature, ...).
       return "passkey_refused";
@@ -1455,10 +1462,16 @@ export class MacRemote {
   async startThread(payload: WorkStart): Promise<Message | null> {
     return this.#operate("start", { ...startPayload(payload) });
   }
-  async sendMessage(message: string): Promise<Message | null> {
+  /// Words to the open coding chat, and with `file` one text file (item 343b), sent as `send_file` only to a machine that lists
+  /// it. A file the machine would refuse is never sent, so it never costs the person a passkey; the payload is built field by
+  /// field in the order the machine signs it.
+  async sendMessage(message: string, file?: SentFile): Promise<Message | null> {
     const open = this.#view.phase === "paired" ? this.#view.open : null;
-    if (!open || !open.view.chat.startsWith("agent:") || !message.trim()) return null;
-    return this.#operate("send", { chat: open.view.chat, message });
+    if (!open || !open.view.chat.startsWith("agent:")) return null;
+    if (!file) return message.trim() ? this.#operate("send", { chat: open.view.chat, message }) : null;
+    const read = readSentFile(file);
+    if (!read.ok) return null;
+    return this.#operate("send_file", { chat: open.view.chat, message, file: { name: read.file.name, text: read.file.text } });
   }
   async revoke(device: string): Promise<Message | null> {
     const own = device === this.#mac?.deviceId;
@@ -1769,7 +1782,7 @@ export class MacRemote {
       if (!current() || this.#backend.now() >= (first.expiresAt as number)) return finish(null);
       state({ busy: true, note: null, confirm: null });
       try {
-        const passkey = await this.#backend.passkeys.get({ rpId: mac.rpId, challenge: signed, credentialId: mac.credentialId, ...(["start", "send", "view_open", "view_input", "term_open", "move_out", "move_in", "revoke", "update", "pair_code", "pair_allow", "set_level", "file_read", "file_save", "editor_open"].includes(name) ? { purpose: name as import("./passkeys").PasskeyPurpose } : {}) });
+        const passkey = await this.#backend.passkeys.get({ rpId: mac.rpId, challenge: signed, credentialId: mac.credentialId, ...(name === "send_file" ? { purpose: "send" as const } : ["start", "send", "view_open", "view_input", "term_open", "move_out", "move_in", "revoke", "update", "pair_code", "pair_allow", "set_level", "file_read", "file_save", "editor_open"].includes(name) ? { purpose: name as import("./passkeys").PasskeyPurpose } : {}) });
         if (!current()) return finish(null);
         if (sent) sent.maybe = true;
         return finish(await this.#ask({ ...request, passkey: proofOf(first.nonce as string, passkey) }, ms ?? (name === "revoke" ? REQUEST_MS : undefined)));
