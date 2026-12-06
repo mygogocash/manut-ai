@@ -27,8 +27,11 @@ export interface Hearing {
 
 export interface Ears {
   status(lang: Spoken): Promise<HearStatus>;
-  /** Rejects with a refusal code (rules.ts `Refusal`) when it cannot start. */
-  listen(lang: Spoken, apple: boolean, on: HearCallbacks): Promise<Hearing>;
+  /** Rejects with a refusal code (rules.ts `Refusal`) when it cannot start. `signal` aborts a recognition that has not yet
+   *  resolved (the browser's handle exists only once capture has begun, so a drop in between could not reach it otherwise):
+   *  an engine that can stop a pending start does, and its promise then rejects. One that cannot ignores it, and the caller
+   *  cancels the late `Hearing` as it arrives. */
+  listen(lang: Spoken, apple: boolean, on: HearCallbacks, signal?: AbortSignal): Promise<Hearing>;
 }
 
 /** A voice the system offers for reading aloud. The desktop's name for it is kept, since its pages say it. */

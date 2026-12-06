@@ -2,9 +2,12 @@
 // them (apps/phone/src/main.tsx). The app without the shell never loads this chunk, so its pages are as before; the sheet
 // styles only the kit's own `k-` and `ui-` classes.
 import "@manut/ui-kit/controls.css";
+import { Button } from "@manut/ui-kit";
 import type { MacBackend } from "@manut/machine-client";
-import { MobileHostProvider, useMachines, type HostSettings, type MobileHost, type MobilePrefsStore, type PinnedTab, type YourMacProps } from "@manut/mobile-ui";
+import { webSpeechVoice } from "@manut/mobile-ui/voice";
+import { MobileHostProvider, useMachines, useMobileHost, type HostSettings, type MobileHost, type MobilePrefsStore, type PinnedTab, type YourMacProps } from "@manut/mobile-ui";
 import {
+  CallIcon,
   ChatTitle,
   CustomizeIcon,
   CustomizePage,
@@ -27,6 +30,7 @@ import {
   SearchOverlay,
   SettingsSheet,
   ShellDrawer,
+  VoiceIcon,
   SitesPage,
   WorkspaceIcon,
   pinTab,
@@ -37,14 +41,15 @@ import {
   usePrefs,
   useSettingsPrefs,
   useWide,
+  voiceWords,
   type DrawerRow,
   type HomeCard,
   type MoreTile,
   type SearchSources,
   type TabId,
 } from "@manut/mobile-ui/shell";
-import { useEffect, useId, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from "react";
-import { ManutThread, type ManutThreadProps } from "./ManutThread";
+import { useCallback, useEffect, useId, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from "react";
+import { companionShopOf, ManutThread, type ManutThreadProps } from "./ManutThread";
 import type { ApiMode, PilotApi, WebShop } from "../api";
 import { detailOf } from "./asks";
 import { customizeApi, readBudget, scheduledApi } from "./controls";
@@ -185,11 +190,12 @@ const VERSION = "0.1.0";
 /// The web's MobileHost: its Your Mac tab, with its own words, backend and Practice mode, and the store that keeps the pins
 /// (item 335c), and the two ways into Settings and Search (item 340), which the shell draws. No starting place (the web's pushes
 /// open the app on its address).
-function webHost(s: AppStrings, backend: MacBackend, practice: PracticeBackend | null, prefs: MobilePrefsStore, ways: { onSearch: () => void; onSettings: () => void }): MobileHost {
+function webHost(s: AppStrings, backend: MacBackend, practice: PracticeBackend | null, prefs: MobilePrefsStore, ways: { onSearch: () => void; onSettings: () => void }, voice: ReturnType<typeof webSpeechVoice>): MobileHost {
   function YourMac({ machines, chats, now }: YourMacProps) {
     return <MacTab s={s} backend={backend} machines={machines} {...(chats === undefined ? {} : { chats })} practice={practice} now={now} />;
   }
-  return { YourMac, prefs, ...ways };
+  // The browser's speech (item 346b): none where the browser cannot listen, and then no microphone, Voice or Call shows.
+  return { YourMac, prefs, voice, voicePlatform: "web", ...ways };
 }
 
 export function OwnerShell(props: OwnerShellProps) {
@@ -198,9 +204,10 @@ export function OwnerShell(props: OwnerShellProps) {
   const prefs = useMemo(() => given ?? createWebPrefsStore({ mode: mode ?? "live" }), [given, mode]);
   // Settings or Search, over the page: either is modal, and closing it only closes it.
   const [top, setTop] = useState<"settings" | "search" | null>(null);
+  const voice = useMemo(() => webSpeechVoice(), []);
   const host = useMemo(
-    () => webHost(props.s, mac.backend, mac.practice, prefs, { onSearch: () => setTop("search"), onSettings: () => setTop("settings") }),
-    [props.s, mac.backend, mac.practice, prefs],
+    () => webHost(props.s, mac.backend, mac.practice, prefs, { onSearch: () => setTop("search"), onSettings: () => setTop("settings") }, voice),
+    [props.s, mac.backend, mac.practice, prefs, voice],
   );
   return (
     <MobileHostProvider host={host}>
@@ -273,6 +280,29 @@ function Shell({ s, view, signedIn, waiting, practice, notes, body, home, mac, a
     if (has !== ownHeading) setOwnHeading(has);
   });
   const drawerOpen = !wide && menu;
+  // Voice (item 346b): Call is voice mode on the Manut view's conversation, and Home's Voice opens that view with it on. Both
+  // are shown only where the browser can listen and the person owns a workspace whose conversation they may send to.
+  const voice = useMobileHost().voice ?? null;
+  // A Call request names the workspace it was made for. If the companion changes to another (a session refresh chooses a different one),
+  // the new conversation, mounted afresh, must not inherit it: it is on only while the workspace is the one asked for.
+  const companionId = thread !== null ? (companionShopOf(thread.shops)?.id ?? null) : null;
+  const [callFor, setCallFor] = useState<string | null>(null);
+  const calling = callFor !== null && callFor === companionId;
+  const setCalling = useCallback((on: boolean) => setCallFor(on ? companionId : null), [companionId]);
+  // Whether the companion's API accepts a message, as the conversation's own read said (ManutThread). Until it is read, or while
+  // the operator's chat switch is off, Voice and Call are not offered: each utterance would be refused 403 `feature_disabled`.
+  const [sendable, setSendable] = useState<{ shop: string; can: boolean | null } | null>(null);
+  const canSend = sendable !== null && sendable.shop === companionId && sendable.can === true;
+  const onCanSend = useCallback((shop: string, can: boolean | null) => setSendable({ shop, can }), []);
+  const mayTalk = voice !== null && signedIn && thread !== null && thread.live && companionShopOf(thread.shops) !== null && canSend;
+  // The connection to the conversation. A request made while it is down must not wait for it to return and then start listening
+  // with no new press; while it is up, a request waits as long as the approvals read takes.
+  const threadLive = thread?.live ?? false;
+  useEffect(() => {
+    // Read through the update, not the closure: Home's Voice sets the flag before the hash change shows Chat, and this effect
+    // must not run again for the flag itself and clear the request while the view is still Home.
+    setCallFor((on) => (view !== "chat" || !threadLive || !canSend || (on !== null && on !== companionId) ? null : on));
+  }, [view, companionId, threadLive, canSend]);
   const hostSettings: HostSettings = {
     version: VERSION,
     language: "English",
@@ -462,12 +492,24 @@ function Shell({ s, view, signedIn, waiting, practice, notes, body, home, mac, a
         pinned={pinnedTabs}
         pinnable={(id) => Object.hasOwn(PINNABLE, id)}
         onTab={onTab}
-        action={view === "more" ? <MoreAction words={moreWords} /> : undefined}
         // The Chat view is the web's own chat with Manut, the companion (item 338): Manut's face and name float at the top
         // centre over the one blur, with no bar. For a signed-in person it holds the lifelong conversation with the requests
         // inline (item 342, ManutThread.tsx); before signing in, the app's Chat view as before.
         title={view === "chat" ? <ChatTitle companion name={w.manut} title={w.manut} /> : titleOf[view]}
         float={view === "chat"}
+        action={
+          mayTalk && view === "today" ? (
+            <Button kind="icon" label={voiceWords.voice} className="ps-round" onClick={() => { go("chat"); setCalling(true); }} testId="home-voice">
+              <VoiceIcon />
+            </Button>
+          ) : mayTalk && view === "chat" ? (
+            <Button kind="icon" label={calling ? voiceWords.endCall : voiceWords.call} className="ps-round" aria-pressed={calling} onClick={() => setCalling(!calling)} testId="chat-call">
+              <CallIcon />
+            </Button>
+          ) : view === "more" ? (
+            <MoreAction words={moreWords} />
+          ) : null
+        }
         titleRef={title}
         titleHidden={ownHeading}
         back={parent ? () => go(parent) : null}
@@ -500,9 +542,10 @@ function Shell({ s, view, signedIn, waiting, practice, notes, body, home, mac, a
           // The conversation scrolls in its own scroller, read upwards a page at a time, with the composer at its foot. It stays
           // mounted when the person opens another tab, only hidden: a message still on its way, or waiting to be sent again,
           // would otherwise be lost with the thread, and its failure would land on an instance nobody sees. Sign-out and a
-          // changed workspace still clear it (`thread` goes null; ManutThread is keyed by workspace).
+          // changed workspace still clear it (`thread` goes null; ManutThread is keyed by workspace). A Call request made on Home
+          // waits in `callFor` and reaches the thread only once Chat shows, so the microphone never opens on a hidden view.
           <div style={{ display: view === "chat" ? "contents" : "none" }} data-testid="companion-slot">
-            <ManutThread s={s} {...thread} visible={view === "chat"} />
+            <ManutThread s={s} {...thread} visible={view === "chat"} call={{ on: calling && view === "chat", set: setCalling }} onCanSend={onCanSend} />
           </div>
         )}
         {homeView ??

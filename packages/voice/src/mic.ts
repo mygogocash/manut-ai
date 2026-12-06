@@ -23,6 +23,8 @@ export function createMic(d: MicDeps) {
   let hearing: Hearing | null = null;
   // each start is a session of its own: callbacks of one that was dropped are ignored
   let session = 0;
+  // Aborts the start in flight, so an engine whose handle comes late can still stop the platform recognizer at once.
+  let pending: AbortController | null = null;
   const set = (v: MicView) => {
     view = v;
     d.onView(v);
@@ -30,6 +32,8 @@ export function createMic(d: MicDeps) {
   const cancel = () => {
     if (view.kind === "off") return;
     session += 1;
+    pending?.abort();
+    pending = null;
     hearing?.cancel();
     hearing = null;
     set({ kind: "off" });
@@ -46,6 +50,8 @@ export function createMic(d: MicDeps) {
       const base = d.text();
       let heardAny = false;
       set({ kind: "starting" });
+      const abort = new AbortController();
+      pending = abort;
       try {
         const h = await d.ears.listen(lang, apple, {
           heard(words) {
@@ -60,7 +66,8 @@ export function createMic(d: MicDeps) {
             set({ kind: "off" });
             if (!heardAny) d.onRefusal(error ? refusalOf(error) : "nothing");
           },
-        });
+        }, abort.signal);
+        if (pending === abort) pending = null;
         if (mine !== session) {
           // dropped while it was starting (typing, sending, leaving)
           h.cancel();
