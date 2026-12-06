@@ -738,6 +738,87 @@ describe("what review of #569 found", () => {
     expect(box.maxLength).toBe(8000);
   });
 
+  it("keeps Voice and Call off when a switch read that began before a refusal answers after it", async () => {
+    vi.useFakeTimers({ toFake: ["setInterval", "clearInterval"] });
+    try {
+      const practice = await practiceOwner(() => NOW);
+      let release: () => void = () => undefined;
+      let reads = 0;
+      const api = stubApi({
+        webApprovals: (shop, state) => practice.approvals(shop, state),
+        webCompanion: async (shop) => {
+          reads += 1;
+          // The opening read answers at once; the periodic read that follows is held until the test lets it go.
+          if (reads > 1) await new Promise<void>((resolve) => (release = resolve));
+          return practice.companion.read(shop);
+        },
+        webChatThread: async (shop, id, page) => practice.companion.page(shop, id, page),
+        webCompanionSend: async () => ({ status: 403, body: { error: "feature_disabled", feature: "buddyChat" } }),
+      });
+      const needs = await readNeeds(api, PRACTICE_SHOPS);
+      const onCanSend = vi.fn();
+      render(<ManutThread s={s} api={api} shops={PRACTICE_SHOPS} needs={needs} answered={new Map()} busy={null} live onAnswer={vi.fn()} onPassedOn={vi.fn()} now={NOW} onCanSend={onCanSend} />);
+      fireEvent.change(await screen.findByRole("textbox", { name: s.companion.messageLabel }), { target: { value: "hello" } });
+      await act(async () => {
+        await vi.advanceTimersByTimeAsync(30_000);
+      });
+      expect(reads).toBe(2);
+      await act(async () => {
+        fireEvent.click(screen.getByRole("button", { name: s.companion.send }));
+      });
+      await screen.findByTestId("companion-receipt");
+      await act(async () => {
+        release();
+      });
+      expect(onCanSend).toHaveBeenLastCalledWith(expect.any(String), false);
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it("keeps a newer switch read's answer when an older read answers after it", async () => {
+    vi.useFakeTimers({ toFake: ["setInterval", "clearInterval"] });
+    try {
+      const practice = await practiceOwner(() => NOW);
+      const held: Array<() => void> = [];
+      let reads = 0;
+      const api = stubApi({
+        webApprovals: (shop, state) => practice.approvals(shop, state),
+        webCompanion: async (shop) => {
+          reads += 1;
+          const mine = reads;
+          const answer = await practice.companion.read(shop);
+          // The opening read answers at once. Poll A (second) is held and says on; poll B (third) answers off at once.
+          if (mine === 2) {
+            await new Promise<void>((resolve) => held.push(resolve));
+            return answer;
+          }
+          return mine === 3 ? { ...answer, body: { ...(answer.body as object), canSend: false } } : answer;
+        },
+        webChatThread: async (shop, id, page) => practice.companion.page(shop, id, page),
+      });
+      const needs = await readNeeds(api, PRACTICE_SHOPS);
+      const onCanSend = vi.fn();
+      render(<ManutThread s={s} api={api} shops={PRACTICE_SHOPS} needs={needs} answered={new Map()} busy={null} live onAnswer={vi.fn()} onPassedOn={vi.fn()} now={NOW} onCanSend={onCanSend} />);
+      await screen.findByRole("textbox", { name: s.companion.messageLabel });
+      await act(async () => {
+        await vi.advanceTimersByTimeAsync(30_000);
+      });
+      await act(async () => {
+        await vi.advanceTimersByTimeAsync(30_000);
+      });
+      expect(reads).toBe(3);
+      // Poll B's answer lands through real promise turns, so wait for it rather than assume the timer advance flushed it.
+      await waitFor(() => expect(onCanSend).toHaveBeenLastCalledWith(expect.any(String), false));
+      await act(async () => {
+        held.forEach((release) => release());
+      });
+      expect(onCanSend).toHaveBeenLastCalledWith(expect.any(String), false);
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
   it("does not say nothing was sent when the answer to a send never came", async () => {
     const { api, needs } = await world({ webCompanionSend: async () => Promise.reject(new Error("connection lost")) });
     show(api, needs);
