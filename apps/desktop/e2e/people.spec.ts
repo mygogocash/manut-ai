@@ -310,7 +310,8 @@ test("People sits in the Workspace group of the Settings list, after the team an
   expect(headings.map((h) => h.trim())).toEqual(["You", "Workspace", "App"]);
   const shop = await page.getByTestId("settings-group-shop").locator("[data-testid^=settings-nav-]").evaluateAll((els) => els.map((e) => e.getAttribute("data-testid")));
   expect(shop[0]).toBe("settings-nav-bots");
-  expect(shop.slice(-2)).toEqual(["settings-nav-people", "settings-nav-consent"]);
+  // the workspace's live links come last, after its team, people and permission (gap-share-chat)
+  expect(shop.slice(-3)).toEqual(["settings-nav-people", "settings-nav-consent", "settings-nav-sharing"]);
   // the workspace's Permission follows its People (item 232), and the developer pages' one entry comes after the groups (item 85h)
   const order = await page.locator(".st-nav").evaluate((nav) => [...nav.querySelectorAll("[data-testid]")].map((e) => e.getAttribute("data-testid")));
   expect(order.indexOf("settings-nav-consent")).toBe(order.indexOf("settings-nav-people") + 1);

@@ -12,7 +12,7 @@ import { renderWithApi, stubApi } from "./helpers";
 // only after a question in its row, one request at a time, and read again after every change, whether it went through or not.
 
 const OFF: FeatureFlags = { officeCloud: false, officeRoutines: false, officeExternalWrites: false, officeInbound: false,
-  officeSharing: false, shopFeed: false, artifactLinks: false, skillLinks: false, buddyChat: false, ownerLine: false,
+  officeSharing: false, shopFeed: false, artifactLinks: false, skillLinks: false, chatLinks: false, buddyChat: false, ownerLine: false,
   stripePayments: false };
 
 /// An API whose switches start as `start` and change as the API changes them. `reads.fail` makes every read from then on fail.

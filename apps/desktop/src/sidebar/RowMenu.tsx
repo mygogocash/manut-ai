@@ -10,9 +10,11 @@
 //
 // A chat's menu has the chat-first redesign's order (item 323, chat.md "Rename, pin, share or delete a chat"): Rename, Pin and
 // Share… first, then the inbox's own choices after a divider (Snooze, Done for now, Archive: no feature leaves), and Delete…
-// last, in red, after another divider, through the one removal question (threads/RemoveConversation.tsx). Rename and Share… are
-// drawn as the design has them but cannot be pressed yet: the runtime has no way to rename a chat or share it as a link, so each
-// says so and waits for an item of its own (docs/decisions/323-redesign-sidebar.md).
+// last, in red, after another divider, through the one removal question (threads/RemoveConversation.tsx). Rename is drawn as the
+// design has it but cannot be pressed yet: the runtime has no way to rename a chat, so it says so and waits for an item of its own
+// (docs/decisions/323-redesign-sidebar.md). Share… opens the share dialog for a conversation with Manut the API keeps, while
+// Settings › Artifacts › Allow sharing chats by link is on and the API can be reached, and is drawn unavailable with why otherwise
+// (gap-share-chat, ShareChat.tsx).
 import { useCallback, useEffect, useRef, useState, type MouseEvent as ReactMouseEvent, type ReactNode } from "react";
 import { t, type Key } from "../i18n";
 import { MenuIcon } from "../ui/MenuIcon";
@@ -43,6 +45,10 @@ const LABEL: Record<RowChoice, Key> = {
 
 /** One line of a chat's menu: a choice, Rename or Share… (drawn, not yet working), or a divider. */
 export type ChatLine = RowChoice | "rename" | "share" | "sep";
+
+/** What Share… does on a chat's row (gap-share-chat, ShareChat.tsx `shareLine`): opens the dialog, or is drawn unavailable with why. None:
+ *  "Not available yet". */
+export type ShareLine = { open?: () => void; why?: string };
 
 /** A chat's menu for its `choices` (`rowChoices`): Rename, then Pin or Unpin when it is offered, then Share…, then the other choices
  *  after a divider. An archived chat's one choice, Restore, sits after the divider too. Delete… is the row's `extra`, after it. */
@@ -117,7 +123,7 @@ export function pickStart(now: number): { date: string; time: string } {
 /** `onDismiss(back)`: the menu closes; `back` when it closed by a choice or Escape, so the focus goes back to the row (where ⌘Z undoes
  *  what was just done), and not when the person clicked somewhere else. `working`: the row's turn runs, so Snooze also offers
  *  "Until it finishes". `extra`: more rows after the choices, given a function that closes the menu. `keys`: several selected rows the menu acts on at once (item 94), which `name` then counts. */
-export function RowMenu({ rowKey, kind, mark, name, at, onDismiss, extra, working = false, keys }: { rowKey: string; kind: RowKind; mark: RowMark | undefined; name: string; at: { x: number; y: number }; onDismiss: (back?: boolean) => void; extra?: ReactNode | ((done: () => void) => ReactNode); working?: boolean; keys?: readonly string[] }) {
+export function RowMenu({ rowKey, kind, mark, name, at, onDismiss, extra, working = false, keys, share }: { rowKey: string; kind: RowKind; mark: RowMark | undefined; name: string; at: { x: number; y: number }; onDismiss: (back?: boolean) => void; extra?: ReactNode | ((done: () => void) => ReactNode); working?: boolean; keys?: readonly string[]; share?: ShareLine }) {
   const ref = useRef<HTMLDivElement>(null);
   const [step, setStep] = useState<"main" | "snooze" | "pick">("main");
   const [pick, setPick] = useState(() => pickStart(Date.now()));
@@ -227,9 +233,17 @@ export function RowMenu({ rowKey, kind, mark, name, at, onDismiss, extra, workin
           {(kind === "chat" && !many ? chatLines(choices) : choices).map((c, i) =>
             c === "sep" ? (
               <div key={`sep-${i}`} className="row-sep" role="separator" />
+            ) : c === "share" && share?.open ? (
+              // Share… on a conversation the API keeps, with sharing chats on and a connection (gap-share-chat, ShareChat.tsx): it closes
+              // the menu and opens the dialog, which shows what will be shared and asks first
+              <button key={c} type="button" role="menuitem" className="row-mi" aria-haspopup="dialog" onClick={() => (onDismiss(true), share.open!())} data-testid="row-share">
+                <MenuIcon name="link" />
+                {t("row.share")}
+              </button>
             ) : c === "rename" || c === "share" ? (
-              // drawn as the redesign has it, and said to be coming: the runtime cannot rename or share a chat yet
-              <button key={c} type="button" role="menuitem" className="row-mi soon" aria-disabled="true" title={t("row.soon")} aria-description={t("row.soon")} data-testid={`row-${c}`}>
+              // drawn as the redesign has it, unavailable with why: the runtime cannot rename a chat yet, and Share… needs a conversation
+              // with Manut, sharing chats turned on and a connection (`share.why`)
+              <button key={c} type="button" role="menuitem" className="row-mi soon" aria-disabled="true" title={(c === "share" && share?.why) || t("row.soon")} aria-description={(c === "share" && share?.why) || t("row.soon")} data-testid={`row-${c}`}>
                 <MenuIcon name={c === "rename" ? "pencil" : "link"} />
                 {t(c === "rename" ? "row.rename" : "row.share")}
               </button>
@@ -248,7 +262,7 @@ export function RowMenu({ rowKey, kind, mark, name, at, onDismiss, extra, workin
 }
 
 /** A row's menu state: `open(x, y)` shows it, `menu` is the element to draw inside the row, `onContextMenu` opens it at the pointer. */
-export function useRowMenu(props: { rowKey: string; kind: RowKind; mark: RowMark | undefined; name: string; working?: boolean; keys?: readonly string[]; extra?: ReactNode | ((done: () => void) => ReactNode) }) {
+export function useRowMenu(props: { rowKey: string; kind: RowKind; mark: RowMark | undefined; name: string; working?: boolean; keys?: readonly string[]; extra?: ReactNode | ((done: () => void) => ReactNode); share?: ShareLine }) {
   const [at, setAt] = useState<{ x: number; y: number } | null>(null);
   // what had the focus when the menu opened (its "more" button), or the row a right-click opened it on: where the focus goes back
   const opener = useRef<HTMLElement | null>(null);
