@@ -64,6 +64,8 @@ test("Activity's rows are 24px tall at least", async ({ page }) => {
   await page.goto("/");
   await openMore(page, "activity");
   await expect(page.getByTestId("page-activity")).toBeVisible();
+  // The rows load after the page shell, and a scan before them finds no control and passes without measuring anything.
+  await expect(page.getByTestId("act-row").first()).toBeVisible();
   expect(await small(page, '[data-testid="page-activity"]')).toEqual([]);
 });
 
@@ -71,5 +73,8 @@ test("Customize's links (Correct, Forget, Remove) are 24px tall at least", async
   await page.goto("/");
   await openMore(page, "customize");
   await expect(page.getByTestId("page-customize")).toBeVisible();
+  // Memory and routines load after the shell too, so wait for both panes to stop being busy before the scan.
+  await expect(page.getByTestId("memory-pane")).not.toHaveAttribute("aria-busy", "true");
+  await expect(page.getByTestId("routines")).not.toHaveAttribute("aria-busy", "true");
   expect(await small(page, '[data-testid="page-customize"]')).toEqual([]);
 });
