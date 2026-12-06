@@ -180,7 +180,7 @@ function TestsPane({ tests, time, outputOpen, onOutputOpen }: { tests: LaneTests
             </details>
           )}
           <div className="mut" data-testid="lane-tests-at">
-            {t("lane.pane.tests.at", { time: time(last.at) })}
+            {last.replayed ? t("lane.pane.tests.atReplayed") : t("lane.pane.tests.at", { time: time(last.at) })}
           </div>
         </div>
       )}
