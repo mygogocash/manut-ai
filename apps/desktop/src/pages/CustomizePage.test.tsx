@@ -1016,7 +1016,7 @@ describe("night replies on a routine's card", () => {
     return { rows, view: <CustomizeView memory={memoryPane(ready([]))} routines={routinesPane(ready(rows), over, routinesUi)} /> };
   }
   const night = (rows: RoutineRow[]) => rows.find((r) => r.nightRepliesAllowable) as RoutineRow;
-  const SAYS = "From 21:00 to 08:00, replies that only say where a customer's order is go out without asking you. Anything about money, refunds, or an order that cannot be found still asks first.";
+  const SAYS = "From 21:00 to 08:00, replies that only say where a customer's project stands go out without asking you. Anything about money, refunds, or a project that cannot be found still asks first.";
 
   it("offers the switch on the one routine that may have it, never on a brief, a send or a schedule, and still says it asks first", async () => {
     const { rows, view: v } = await view({});
@@ -1067,13 +1067,13 @@ describe("night replies on a routine's card", () => {
     expect(dispatch).toHaveBeenCalledWith({ type: "nightKeep" });
   });
 
-  it("says once it is on that order-status replies go out on their own in that window, and Turn off acts at once with no confirm", async () => {
+  it("says once it is on that project-status replies go out on their own in that window, and Turn off acts at once with no confirm", async () => {
     const onNight = vi.fn();
     const dispatch = vi.fn();
     const on = (rows: RoutineRow[]) => rows.map((r) => (r.nightRepliesAllowable ? { ...r, nightReplies: { from: "21:00", to: "08:00", timeZone: "Asia/Bangkok", since: BOOT } } : r));
     const { rows, view: v } = await view({}, { onNight, dispatch }, on);
     const html = draw(memoryPane(ready([])), routinesPane(ready(rows)));
-    expect(words(between(html, "routine-night-on"))).toContain("Order-status replies go out on their own from 21:00 to 08:00. Anything else still asks first.");
+    expect(words(between(html, "routine-night-on"))).toContain("Project-status replies go out on their own from 21:00 to 08:00. Anything else still asks first.");
     expect(html).not.toContain('data-testid="routine-night"');
     expect(html).not.toContain('data-testid="routine-night-confirm"');
     press(byTestId(v, "routine-night-off")[0]);

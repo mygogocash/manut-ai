@@ -37,7 +37,7 @@ describe("what an owner is shown", () => {
   it("is You (their details, their keys, their voice), the Shop's team, people and permission, then the App's own pages", () => {
     expect(pagesOf("you", owner)).toEqual(["general", "appearance", "shortcuts", "ai", "voice"]);
     expect(pagesOf("shop", owner)).toEqual(["bots", "people", "consent", "sharing"]);
-    expect(pagesOf("app", owner)).toEqual(["updates", "remote", "machines"]);
+    expect(pagesOf("app", owner)).toEqual(["updates"]);
   });
 
   it("leaves out the people and the permission where the runtime has none, and keeps the team", () => {

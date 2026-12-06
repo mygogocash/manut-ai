@@ -279,8 +279,8 @@ describe("Settings and Search in the shell (item 340)", () => {
   });
 });
 
-// The live More and Settings controls (item 344a), in the shell, on the practice world's two workspaces: Fon owns Baan Mali and
-// Noi helps at Khao Soi Nimman. The owner's workspace has Scheduled and Customize tiles and a Budget; the helper's has none of them,
+// The live More and Settings controls (item 344a), in the shell, on the practice world's two workspaces: Fon owns Northlight Studio and
+// Noi helps at Noi Photography. The owner's workspace has Scheduled and Customize tiles and a Budget; the helper's has none of them,
 // and they are left out, never greyed.
 describe("the live controls (item 344a)", () => {
   async function drawIn(view: ShellView, who: "owner" | "helper" = "owner") {
@@ -341,9 +341,9 @@ describe("the live controls (item 344a)", () => {
     expect(screen.getByTestId("settings-budget-limit").textContent).toContain("฿500");
     expect(within(screen.getByTestId("settings-workspaces")).getAllByRole("radio")).toHaveLength(2);
     // Choosing the helper's workspace: its budget is not the person's to see, so the group goes, and so do the owner's tiles.
-    fireEvent.click(within(screen.getByTestId("settings-workspaces")).getByText("Khao Soi Nimman"));
+    fireEvent.click(within(screen.getByTestId("settings-workspaces")).getByText("Noi Photography"));
     await waitFor(() => expect(screen.queryByTestId("settings-budget-used")).toBeNull());
-    expect(within(screen.getByTestId("settings-workspace")).getByText("Khao Soi Nimman")).toBeTruthy();
+    expect(within(screen.getByTestId("settings-workspace")).getByText("Noi Photography")).toBeTruthy();
     fireEvent.keyDown(document, { key: "Escape" });
     await waitFor(() => expect(screen.queryByTestId("settings-sheet")).toBeNull());
     expect(titles()).toEqual([s.tabs.needs, s.shell.workspaces, s.tabs.mac]);

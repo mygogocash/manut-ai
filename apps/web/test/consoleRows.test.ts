@@ -163,8 +163,8 @@ describe("baht with two decimals, from satang", () => {
 });
 
 const SHOPS: Shop[] = [
-  { tenant: "t1", name: "Baan Mali", ownerName: "Fon", consent: true },
-  { tenant: "t2", name: "Sabai Tea", ownerName: "Dao", consent: false },
+  { tenant: "t1", name: "Northlight Studio", ownerName: "Fon", consent: true },
+  { tenant: "t2", name: "Willow Tutoring", ownerName: "Dao", consent: false },
   { tenant: "t3", name: "ร้านกาแฟฝ้าย", ownerName: "Ploy", consent: true, selfServe: true },
 ];
 
@@ -207,7 +207,7 @@ describe("a row's four facts, from the shop list, the gate and each shop's reads
       t2: { usage: ok(usage(120400, 200000)), routines: ok(view({ routines: [routine("a", run("failed", "2026-12-04T01:00:00.000Z"))] })) },
       t3: { usage: ok(usage(8800, 100000)), routines: ok(view({ paused: true })) },
     }));
-    expect(rows.map((row) => row.name)).toEqual(["Baan Mali", "Sabai Tea", "ร้านกาแฟฝ้าย"]);
+    expect(rows.map((row) => row.name)).toEqual(["Northlight Studio", "Willow Tutoring", "ร้านกาแฟฝ้าย"]);
     expect(rows[0]!.plan).toEqual({ kind: "trial", day: 5, days: 14, paidSatang: 0, priceSatang: 49900 });
     expect(rows[1]!.plan).toEqual({ kind: "paid", at: "2026-11-20T03:00:00.000Z" });
     expect(rows[2]!.plan).toEqual({ kind: "not_started" });
@@ -326,21 +326,21 @@ describe("searching the shops by name", () => {
   });
 
   it("finds a name by any part of it, in any case, and ignores the spaces around what was typed", () => {
-    expect(filterRows(sampleRows(), " SABAI ").map((row) => row.name)).toEqual(["Sabai Tea"]);
-    expect(filterRows(sampleRows(), "a").map((row) => row.name)).toEqual(["Baan Mali", "Sabai Tea"]);
+    expect(filterRows(sampleRows(), " WILLOW ").map((row) => row.name)).toEqual(["Willow Tutoring"]);
+    expect(filterRows(sampleRows(), "i").map((row) => row.name)).toEqual(["Northlight Studio", "Willow Tutoring"]);
     expect(filterRows(sampleRows(), "กาแฟ").map((row) => row.name)).toEqual(["ร้านกาแฟฝ้าย"]);
   });
 
-  it("finds a name the same way whatever casing locale the browser has, so a browser set to Turkish finds \"Sabai Tea\" by \"SABAI\" too", () => {
-    // `toLocaleLowerCase()` with no locale follows the browser's, and in Turkish an "I" becomes a dotless "ı": "SABAI" would be "sabaı"
+  it("finds a name the same way whatever casing locale the browser has, so a browser set to Turkish finds \"Willow Tutoring\" by \"WILLOW\" too", () => {
+    // `toLocaleLowerCase()` with no locale follows the browser's, and in Turkish an "I" becomes a dotless "ı": "WILLOW" would be "wıllow"
     // and find nothing. A test cannot change the locale it runs in, so the method is made to do what it does in a browser set to Turkish.
     const lower = String.prototype.toLocaleLowerCase;
     const turkish = vi.spyOn(String.prototype, "toLocaleLowerCase").mockImplementation(function (this: string) {
       return lower.call(this, "tr");
     });
     try {
-      expect(filterRows(sampleRows(), "SABAI").map((row) => row.name)).toEqual(["Sabai Tea"]);
-      expect(filterRows(sampleRows(), "sabai").map((row) => row.name)).toEqual(["Sabai Tea"]);
+      expect(filterRows(sampleRows(), "WILLOW").map((row) => row.name)).toEqual(["Willow Tutoring"]);
+      expect(filterRows(sampleRows(), "willow").map((row) => row.name)).toEqual(["Willow Tutoring"]);
     } finally {
       turkish.mockRestore();
     }
@@ -361,7 +361,7 @@ describe("sorting by a column", () => {
     const rows = sampleRows();
     const ascending = sortRows(rows, { column: "shop", direction: "ascending" }).map((row) => row.name);
     // Where Thai falls among Latin names is the collation's own rule, so only the order within each script is pinned.
-    expect(ascending.filter((name) => /^[A-Za-z]/.test(name))).toEqual(["Baan Mali", "Sabai Tea"]);
+    expect(ascending.filter((name) => /^[A-Za-z]/.test(name))).toEqual(["Northlight Studio", "Willow Tutoring"]);
     expect(ascending).toHaveLength(3);
     expect(sortRows(rows, { column: "shop", direction: "descending" }).map((row) => row.name)).toEqual([...ascending].reverse());
   });

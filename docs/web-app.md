@@ -190,7 +190,7 @@ Signing in happens in the installed app, which keeps its own cookies.
 ## Practice mode
 
 With no `VITE_API_ORIGIN`, the app runs on the in-memory fake (`apps/web/src/api/practiceOwner.ts`): any address, the
-pretend code 123456 (said on the screen), and a person who owns Baan Mali and helps at Khao Soi Nimman, with requests
+pretend code 123456 (said on the screen), and a person who owns Northlight Studio and helps at Noi Photography, with requests
 whose answers show each outcome: sent, refused by LINE, not sure it was sent, answered first from the LINE link, and
 Ton's books, which a helper sees wait for the owner and can pass on with a note. approval-core's own store decides each one. The owner's Manut conversation (`src/api/practiceCompanion.ts`) starts with two segments; a practice segment holds eight messages, so the third message sent rolls over, and Manut answers with one fixed line, since no model is asked. `/app/?demo=sign-in-off`
 shows what a real environment shows today. Practice keeps its sign-in in the page's memory, so a reload signs out.

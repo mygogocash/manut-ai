@@ -668,6 +668,7 @@ const AUDIT_ACTIONS: Readonly<Record<string, (entry: AuditEntry, context: AuditC
   "chat.link_stopped": () => "stopped sharing a chat link",
   "chat.thread_pinned": () => "pinned a chat with Manut",
   "chat.thread_unpinned": () => "unpinned a chat with Manut",
+  "chat.model_changed": () => "chose the model Manut answers with",
   // Stripe payment links (docs/pilot-api.md, "Stripe payment links"): a link made, which sends nothing, and a payment Stripe
   // reported that could not count. A payment Stripe confirmed is `subscription_payment.recorded`, by Manut AI.
   "subscription_checkout.created": (entry) => `made a Stripe payment link for the subscription${amountOf(entry)}`,
@@ -973,6 +974,8 @@ const SUBJECT_LABELS: readonly (readonly [string, string])[] = [
   ["access", "helper may see"],
   // The owner's standing allowance for night order-status replies, by its id (`alw-…`).
   ["allowanceId", "allowance"],
+  // The model the owner chose for Manut's chat, by its name in the price table.
+  ["model", "chat model"],
 ];
 
 export function auditSubjectText(subject: Record<string, string>): string {
@@ -1849,7 +1852,7 @@ export const draftsWords = {
 } as const;
 
 const MEMBER_NAMES: Readonly<Record<string, string>> = { nam: "Nam", pim: "Pim", ton: "Ton" };
-const MEMBER_ROLES: Readonly<Record<string, string>> = { nam: "sales chat", pim: "content", ton: "books" };
+const MEMBER_ROLES: Readonly<Record<string, string>> = { nam: "customer messages", pim: "content", ton: "books" };
 
 /// A member as people say them: "Nam". One this console does not know yet is shown as the API sent it.
 export function memberName(member: string): string {
