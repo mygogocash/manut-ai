@@ -41,7 +41,7 @@ const PLACES: Place[] = [
       await page.getByTestId("phone-home-needs").tap();
       await page.getByTestId("shell-back").waitFor();
     },
-    shows: "Only the owner can approve changes to the shop's own records. It waits for Lek.",
+    shows: "Only the owner can approve changes to the workspace's own records. It waits for Lek.",
   },
   { name: "manut", open: (page) => page.getByTestId("shell-tab-manut").tap(), shows: "Any time." },
   { name: "more", open: (page) => page.getByTestId("shell-tab-more").tap(), shows: "Workspaces" },
