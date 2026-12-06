@@ -6,7 +6,7 @@
 // Keychain, or Practice mode's pretend Mac) and Practice mode, as it was before the move: its pairing, passkeys, camera and
 // terminal are the platform's, and it stays in the web app until a later item moves it (docs/decisions/335b-mobile-ui.md).
 import type { MacBackend } from "@manut/machine-client";
-import { MobileHostProvider, type CloudTransport, type MobileHost, type MobilePrefsStore, type OfflineStore, type PinnedTab, type ShellStart, type YourMacProps } from "@manut/mobile-ui";
+import { MobileHostProvider, type CloudTransport, type HostSettings, type MobileHost, type MobilePrefsStore, type OfflineStore, type PinnedTab, type ShellStart, type YourMacProps } from "@manut/mobile-ui";
 import { PhoneFrame as SharedFrame, type FrameProps } from "@manut/mobile-ui/frame";
 import { useMemo } from "react";
 import { haptics as deviceHaptics } from "./haptics";
@@ -14,6 +14,7 @@ import { pairingScanner, type PairingScanner } from "./scanner";
 import { MacTab } from "../../web/src/app/mac/MacTab";
 import type { PracticeBackend } from "../../web/src/app/mac/practice";
 import type { AppStrings } from "../../web/src/app/strings";
+import { APP_VERSION } from "./version";
 import { phoneVoice } from "./voice";
 
 export { BareFrame, SETTLE_MS } from "@manut/mobile-ui/frame";
@@ -42,6 +43,7 @@ export function phoneHost(
   pinnedTabs?: readonly PinnedTab[],
   offline: OfflineStore | null = null,
   prefs?: MobilePrefsStore,
+  settings?: HostSettings,
   phone: PhoneDevice = realDevice(),
 ): MobileHost {
   function YourMac({ machines, chats, now }: YourMacProps) {
@@ -52,7 +54,7 @@ export function phoneHost(
   return {
     YourMac, voice: phoneVoice(), cloud: practice ? null : cloud, offline: practice ? null : offline,
     ...(phone.haptics ? { haptics: phone.haptics } : {}),
-    ...(start ? { start } : {}), ...(pinnedTabs ? { pinnedTabs } : {}), ...(prefs ? { prefs } : {}),
+    ...(start ? { start } : {}), ...(pinnedTabs ? { pinnedTabs } : {}), ...(prefs ? { prefs } : {}), ...(settings ? { settings } : {}),
   };
 }
 
@@ -81,9 +83,18 @@ export function PhoneFrame({ s, backend, practice, cloud = null, offline = null,
   // One host for as long as the words, the backend, Practice mode, the cloud, the copy, the device and the starting place stay
   // the same, so the Your Mac page is not drawn anew on every render of the frame.
   const startHost = start?.host, startChat = start?.chat;
+  // What Settings shows that only this app knows: its version, its language (English today), and, with the real vault and not
+  // Practice's pretend Mac, that Face ID guards the keys to the paired Macs. It has no sign-in, workspace or budget yet
+  // (items 341 and 344), so those rows are not drawn; the look prefs are the store above, read by the frame.
+  const live = practice === null;
   const host = useMemo(
-    () => phoneHost(s, backend, practice, cloud, startHost !== undefined && startChat !== undefined ? { host: startHost, chat: startChat } : undefined, pinnedTabs, offline, prefs, given),
-    [s, backend, practice, cloud, startHost, startChat, pinnedTabs, offline, prefs, given],
+    () =>
+      phoneHost(s, backend, practice, cloud, startHost !== undefined && startChat !== undefined ? { host: startHost, chat: startChat } : undefined, pinnedTabs, offline, prefs, {
+        version: APP_VERSION,
+        language: "English",
+        ...(live ? { faceId: true } : {}),
+      }, given),
+    [s, backend, practice, cloud, startHost, startChat, pinnedTabs, offline, prefs, live, given],
   );
   return (
     <MobileHostProvider host={host}>

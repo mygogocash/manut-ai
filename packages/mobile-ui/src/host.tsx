@@ -6,10 +6,11 @@
 // each as a field of its own when it is built.
 import type { Machines } from "@manut/machine-client";
 import type { VoiceEngines } from "@manut/voice";
-import { createContext, useContext, type ComponentType, type ReactNode } from "react";
+import { createContext, useContext, useMemo, useState, type ComponentType, type ReactNode } from "react";
 import type { CloudTransport } from "./cloud/client";
 import type { OfflineStore } from "./offline/model";
-import type { MobilePrefsStore } from "./prefsSchema";
+import type { HostSettings } from "./settings/model";
+import { createMemoryPrefsStore, type MobilePrefsStore } from "./prefsSchema";
 import type { PinnedTab } from "./shell/model";
 
 /** What the frame hands the host's Your Mac page. */
@@ -65,6 +66,9 @@ export interface MobileHost {
   pinnedTabs?: readonly PinnedTab[];
   /** One starting place, read when the shell first opens (a notification's tap). */
   start?: ShellStart;
+  /** What Settings (item 340) shows that only the host knows: the person, the look prefs, the budget, Face ID, signing out.
+   *  Each is given only where it works now; with none given the sheet shows what the Macs say and the storage note. */
+  settings?: HostSettings;
   /** The phone's non-secret preferences (item 335c): the tabs and chats a person pinned, kept between runs. A host with none
    *  still pins, for as long as the page is open (more/usePrefs.ts). */
   prefs?: MobilePrefsStore;
@@ -80,8 +84,13 @@ export interface MobileHost {
 
 const HostContext = createContext<MobileHost | null>(null);
 
+/** A host that gives no preferences store gets one in memory, made once for this provider, so every view under it (Settings in
+ *  the frame, the look the shell applies, a pin on More) reads and changes the same one. A store made per hook call would let
+ *  Settings change a store that nothing else reads. A nested provider copies the outer host, so it inherits the same store. */
 export function MobileHostProvider({ host, children }: { host: MobileHost; children: ReactNode }) {
-  return <HostContext.Provider value={host}>{children}</HostContext.Provider>;
+  const [fallback] = useState(createMemoryPrefsStore);
+  const value = useMemo(() => (host.prefs ? host : { ...host, prefs: fallback }), [host, fallback]);
+  return <HostContext.Provider value={value}>{children}</HostContext.Provider>;
 }
 
 /** The host the views run in. A view drawn with none is a mistake in the host, said at once rather than drawn half. */

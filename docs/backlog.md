@@ -6,7 +6,7 @@ An item's row in the plan and the design document it names are its spec; `docs/b
 an item in flight. Each item is also a GitHub issue titled `[id]`, labelled `backlog: ...` and `area: ...`, on the
 project [Manut AI backlog](https://github.com/orgs/mygogocash/projects/20), kept in step by `github-backlog.py`.
 
-In flight 31, ready to build 25, waiting on another item 16, waiting on the owner 33, later 16, parked 4.
+In flight 31, ready to build 26, waiting on another item 16, waiting on the owner 33, later 16, parked 4.
 
 ## In flight (31)
 
@@ -46,7 +46,7 @@ Started on a branch and not merged; the lead reviews each before it merges.
 | 347 | `` | Native iOS haptics and camera QR scanner (mobile redesign Phase 3): Swift `manut-haptics` (`UIImpactFeedbackGenerator`, respecting `prefers-reduced-motion`, zero haptics ... | Sonnet |
 | 348 | `feat/search-api` | Full-text global search API (mobile redesign Phase 3): `POST /v1/search` and `POST /v1/web/search` (the words in a body, never a URL; rate-limited, tenant and role ... | Opus |
 
-## Ready to build (25)
+## Ready to build (26)
 
 Everything each depends on is done, and nothing waits on the owner.
 
@@ -67,6 +67,7 @@ Everything each depends on is done, and nothing waits on the owner.
 | 251d | The owner's one button: in the owner's view the top bar's button is `nextStep`'s, pressed through `pressStep` and settled by `answerReviewAsk` as today, in an owner's ... | Opus |
 | 251f | Asking Kit from Home on Connected (open question 3): Home's Make mode offered on Connected while this Mac has the project and a signed-in agent chosen on Code's first ... | Sonnet |
 | 262 | Titles and words by a model, the rest of row 96: commit messages, and agents other than Claude Code for titles and pull request words (`src-tauri/src/title_run.rs`). ... | Sonnet |
+| 262b | The rest of 262, from its helper's "Left": a commit message for the developer's own folder as well as a lane's (done), and titles and pull request words by Codex and ... | Sonnet |
 | 269 | The lane preview, the rest (`docs/code-editor.md:3368-3374`): the shell's hook telling the frame from the window, so the window loads only the app's own pages and the ... | Opus |
 | 270 | What keeps running, the rest (`docs/code-editor.md:2848`, `:3365-3368`): shown inside an open session; commands an agent runs other than by `sh -c` (OpenCode, the ACP ... | Sonnet |
 | 272b | A run's step that asked, the rest (item 272, "Left"): a "Go on from the next step" button on a run that stopped because its step had asked, which the person chooses and ... | Sonnet |
