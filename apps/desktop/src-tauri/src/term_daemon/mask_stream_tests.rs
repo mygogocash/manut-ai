@@ -317,6 +317,9 @@ fn a_composite_key_cut_in_its_first_part_is_masked_at_a_time_out() {
         out.extend(m.poll(t0 + HOLD_TIME));
         let text = String::from_utf8(out).unwrap();
         assert!(!shows(&text, part, 4), "{head}");
+        // the time out released the held text (all of it, as cells), and nothing is left waiting
+        assert_eq!(text.chars().count(), format!("say {head}{part}").chars().count(), "{head}");
+        assert!(m.deadline().is_none(), "{head}");
     }
 }
 
@@ -338,4 +341,48 @@ fn a_long_value_stays_masked_after_its_name_is_trimmed() {
     // the value ends at a space, and what follows is read as any text is
     let after = m.feed(b" done\r\n", t0);
     assert_eq!(after, b" done\r\n");
+}
+
+/// A value whose name was trimmed away is read twice when a batch ends it and also ends in a long run: the first read must
+/// not end the continuation before the flush that follows it has masked the value's rest.
+#[test]
+fn a_continued_value_is_masked_when_the_batch_that_ends_it_overflows_the_hold() {
+    let (mut m, t0) = (StreamMasker::new(), Instant::now());
+    m.line = "qwerty".into();
+    m.cont = true;
+    let mut batch = String::from("asdfgh done ");
+    batch.push_str(&"q".repeat(HOLD_BYTES + 8));
+    let mut out = m.feed(batch.as_bytes(), t0);
+    out.extend(m.flush());
+    let text = String::from_utf8(out).unwrap();
+    assert!(!text.contains("asdfgh"), "{text}");
+}
+
+/// An unfinished OSC replaced again and again keeps no more scanner events than a transparent control can have.
+#[test]
+fn an_unfinished_control_replaced_again_and_again_keeps_few_events() {
+    let (mut m, t0) = (StreamMasker::new(), Instant::now());
+    m.feed(b"\x1b]0;", t0);
+    m.poll(t0 + HOLD_TIME);
+    for _ in 0..20_000 {
+        m.feed(b"\x1b]0;a", t0);
+    }
+    assert!(m.events.len() <= EVENTS_MAX, "{}", m.events.len());
+}
+
+/// A successor reads the ring's last line for what the predecessor knew: a row of only cells is a key block's row, so the
+/// base64 rows after it are masked; a value that ends in cells and is unended goes on to the next space.
+#[test]
+fn a_masker_resumed_from_a_ring_goes_on_with_a_key_block_and_a_value() {
+    let t0 = Instant::now();
+    let mut m = StreamMasker::resumed("$ cat key\r\n•••••••••••••••••••••••••••\r\n".as_bytes());
+    let mut out = m.feed(b"YWJjZGVmZ2hpamtsbW5vcHFyc3R1dnd4eXo=\r\nplain words\r\n", t0);
+    out.extend(m.flush());
+    assert_eq!(String::from_utf8(out).unwrap(), format!("{}\r\nplain words\r\n", "•".repeat(36)));
+    let mut m = StreamMasker::resumed("export token=•••••".as_bytes());
+    let mut out = m.feed(b"asdfgh done\r\n", t0);
+    out.extend(m.flush());
+    assert_eq!(String::from_utf8(out).unwrap(), "•••••• done\r\n");
+    let mut m = StreamMasker::resumed(b"$ ls\r\n");
+    assert_eq!(m.feed(b"YWJjZGVm\r\n", t0), b"YWJjZGVm\r\n");
 }

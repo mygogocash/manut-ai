@@ -41,6 +41,9 @@ pub const HOLD_TIME: Duration = Duration::from_millis(8);
 const CONTEXT_KEEP: usize = 1024;
 const CONTEXT_MAX: usize = 4096;
 
+/// The most scanner events kept for one control sequence: more than the two a transparent control has.
+const EVENTS_MAX: usize = 3;
+
 /// The current line's state, apart from the scanner's.
 pub struct StreamMasker {
     scanner: ControlSequenceScanner,
@@ -92,6 +95,23 @@ impl StreamMasker {
         }
     }
 
+    /// A masker for a terminal adopted in a handover, from the masked bytes its ring holds. The predecessor's state does not
+    /// travel, so what the ring's last line shows is read for it: a line of only `•` is taken for a key block's row, so
+    /// the body rows after it are masked as one, and an unended line that ends in `•` is taken for a value still arriving,
+    /// so what follows it up to a space or a quote stays masked. This hides more than it must, never less.
+    pub fn resumed(replay: &[u8]) -> Self {
+        let mut m = Self::new();
+        let tail = &replay[replay.len().saturating_sub(CONTEXT_MAX)..];
+        let text = String::from_utf8_lossy(tail);
+        let plain = ansi_controls().replace_all(&text, "");
+        let mark = mask::mask_mark().chars().next().unwrap_or('*');
+        let unended = !plain.ends_with('\n');
+        let last = plain.trim_end_matches(['\r', '\n']).rsplit('\n').next().unwrap_or("").trim_end_matches('\r');
+        m.block = !last.is_empty() && last.chars().all(|c| c == mark);
+        m.cont = unended && last.ends_with(mark);
+        m
+    }
+
     /// One batch of a terminal's output, read at `now`: what may be handed on now, masked. The end of the current line is
     /// held back while it could still be part of a key: its last run of token characters (letters, digits, `_`, `-`, `+`,
     /// `/`, `=`, `.`), anything a key's continuation would make the patterns mask (a value after a secret's name and `=`
@@ -103,9 +123,13 @@ impl StreamMasker {
             self.byte(b, &mut out);
         }
         if self.line.len() > self.sent {
+            // Reading the line's spans may end a value's continuation; a flush that follows must read them again with
+            // it still in force, or the rest of the value would pass as plain text.
+            let cont = self.cont;
             let spans = self.line_spans();
             let end = self.hold_from(&spans);
             if self.line.len() - end > HOLD_BYTES {
+                self.cont = cont;
                 self.flush_into(&mut out);
             } else {
                 self.emit(&spans, end, &mut out);
@@ -154,7 +178,13 @@ impl StreamMasker {
     fn byte(&mut self, b: u8, out: &mut Vec<u8>) {
         let in_char = self.scanner.in_char();
         let events = &mut self.events;
-        self.scanner.feed(&[b], |e| events.push(e));
+        // Only the first few events can make a control transparent (`transparent` reads at most two), so the rest are not
+        // kept: an unfinished OSC replaced again and again must not grow them without end.
+        self.scanner.feed(&[b], |e| {
+            if events.len() < EVENTS_MAX {
+                events.push(e)
+            }
+        });
         if !self.run.is_empty() || self.run_sent {
             if self.run_sent {
                 out.push(b);
@@ -396,6 +426,12 @@ impl StreamMasker {
             c.0 -= cut;
         }
     }
+}
+
+/// A CSI or OSC sequence, to leave out of a ring's text when its last line is read.
+fn ansi_controls() -> &'static Regex {
+    static RE: OnceLock<Regex> = OnceLock::new();
+    RE.get_or_init(|| Regex::new(r"\x1b\[[0-9;?]*[ -/]*[@-~]|\x1b\][^\x07\x1b]*(?:\x07|\x1b\\)?").expect("controls"))
 }
 
 /// Whether a control sequence's events are a transparent control: SGR (`CSI ... m`) or an OSC 8 hyperlink, ended by BEL

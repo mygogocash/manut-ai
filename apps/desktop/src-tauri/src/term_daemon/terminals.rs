@@ -263,6 +263,7 @@ impl Terminals {
             }
             let ring =
                 History::restore(&entry, &bytes, &error, &tape).map_err(|_| os::refused())?;
+            let stderr_tail = error;
             let mut record = entry.session;
             record.attached = false;
             // The successor's masker starts from the ring, which holds only masked bytes: on the alternate screen its
@@ -307,7 +308,7 @@ impl Terminals {
                     progress: Instant::now(),
                     closing: None,
                     masker,
-                    stderr_masker: StreamMasker::new(),
+                    stderr_masker: StreamMasker::resumed(&stderr_tail),
                 },
             );
         }

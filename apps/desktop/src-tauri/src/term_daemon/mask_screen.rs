@@ -98,12 +98,19 @@ impl ScreenMasker {
     /// the switch to the alternate screen has left the ring, `alternate` (the ring's own record of its modes) says so.
     pub fn resumed(size: Size, replay: &[u8], alternate: bool) -> Self {
         let mut m = Self::new(size);
-        m.shadow.process(replay);
+        m.stream = StreamMasker::resumed(replay);
+        // The replay is read as the live bytes were: mode 1047 is the 47 vt100 knows, with its clearing on leaving.
+        let replay = shadow_replay(replay);
+        m.shadow.process(&replay);
         if alternate && !m.shadow.screen().alternate_screen() {
             let (rows, cols) = dims(size);
             m.shadow = vt100::Parser::new(rows, cols, 0);
             m.shadow.process(b"\x1b[?1049h");
-            m.shadow.process(replay);
+            m.shadow.process(&replay);
+        } else if !alternate && m.shadow.screen().alternate_screen() {
+            // The ring says the program left the alternate screen, so the shell's output belongs to the stream masker.
+            let (rows, cols) = dims(size);
+            m.shadow = vt100::Parser::new(rows, cols, 0);
         }
         m.alt = m.shadow.screen().alternate_screen();
         if m.alt {
@@ -135,7 +142,14 @@ impl ScreenMasker {
         for (i, &b) in bytes.iter().enumerate() {
             let in_char = self.scanner.in_char();
             let events = &mut self.events;
-            self.scanner.feed(&[b], |e| events.push(e));
+            // A sequence being skipped keeps no events: a program that replaces an unfinished OSC again and again would
+            // otherwise grow them without end, since the scanner does not return to Ground between the replacements.
+            let skipping = self.overflow;
+            self.scanner.feed(&[b], |e| {
+                if !skipping {
+                    events.push(e)
+                }
+            });
             let ground = self.scanner.state() == State::Ground;
             if self.overflow {
                 if ground && !self.scanner.in_char() {
@@ -149,7 +163,9 @@ impl ScreenMasker {
                 if self.run.len() > RUN_MAX {
                     self.run.clear();
                     self.events.clear();
-                    self.overflow = true;
+                    // A byte that already ended the sequence leaves nothing to skip: setting the flag in Ground would
+                    // swallow the next sequence's end, and a switch of screens with it.
+                    self.overflow = !(ground && !self.scanner.in_char());
                     continue;
                 }
                 if ground && !self.scanner.in_char() {
@@ -302,6 +318,11 @@ impl ScreenMasker {
                 self.since = None;
                 return true;
             }
+            // The terminal stays on the alternate screen, so a mode set in the same sequence (mouse tracking beside 1049)
+            // still reaches the page, as it would have alone.
+            if let Some(passed) = passes(&run, &events) {
+                self.controls.extend(passed);
+            }
             self.dirty = true;
             return false;
         }
@@ -322,9 +343,7 @@ impl ScreenMasker {
                 run.to_vec()
             }
             [ControlSequence::Csi(s, f @ (b'h' | b'l'))] if s.starts_with('?') && params(s).any(|p| p == "1047") => {
-                let kept: Vec<&str> = params(s).map(|p| if p == "1047" { "47" } else { p }).collect();
-                let clear = if *f == b'l' { "\x1b[2J" } else { "" };
-                format!("{clear}\x1b[?{}{}", kept.join(";"), char::from(*f)).into_bytes()
+                mode_1047(s, *f)
             }
             _ => run.to_vec(),
         }
@@ -401,7 +420,14 @@ impl ScreenMasker {
             let edge = |r: u16, c: u16| {
                 screen.cell(r, c).and_then(|x| x.contents().chars().next()).is_some_and(mask_stream::token_char)
             };
-            let joined = r + 1 < rows && (screen.row_wrapped(r) || (edge(r, cols - 1) && edge(r + 1, 0)));
+            // A PEM boundary row (`-----BEGIN` or `-----END`) is read by itself: joined at the edge to the base64 row beside
+            // it, the pair is read before the block's state is known and the body row is taken for ordinary text.
+            let pem = |r: u16| {
+                let row: String = (0..cols).filter_map(|c| screen.cell(r, c)).map(|x| x.contents().to_owned()).collect();
+                row.trim_start().starts_with("-----")
+            };
+            let joined = r + 1 < rows
+                && (screen.row_wrapped(r) || (edge(r, cols - 1) && edge(r + 1, 0) && !pem(r) && !pem(r + 1)));
             if !joined {
                 texts.push((std::mem::take(&mut text), std::mem::take(&mut at)));
             }
@@ -531,6 +557,29 @@ fn passes(run: &[u8], events: &[ControlSequence]) -> Option<Vec<u8>> {
         }
         _ => None,
     }
+}
+
+/// The bytes vt100 is given for `CSI ? s f` when `s` holds mode 1047: the 47 it knows, with xterm's clearing on leaving.
+fn mode_1047(s: &str, f: u8) -> Vec<u8> {
+    let kept: Vec<&str> = params(s).map(|p| if p == "1047" { "47" } else { p }).collect();
+    let clear = if f == b'l' { "\x1b[2J" } else { "" };
+    format!("{clear}\x1b[?{}{}", kept.join(";"), char::from(f)).into_bytes()
+}
+
+/// A ring's replay as the shadow reads it: every `CSI ? ... h/l` that holds mode 1047 translated as the live masker
+/// translates it, the rest as it was.
+fn shadow_replay(replay: &[u8]) -> Vec<u8> {
+    static MODE: std::sync::OnceLock<regex::bytes::Regex> = std::sync::OnceLock::new();
+    let re = MODE.get_or_init(|| regex::bytes::Regex::new(r"\x1b\[(\?[0-9;]*)([hl])").expect("mode sequence"));
+    re.replace_all(replay, |c: &regex::bytes::Captures| {
+        let s = String::from_utf8_lossy(&c[1]).into_owned();
+        if params(&s).any(|p| p == "1047") {
+            mode_1047(&s, c[2][0])
+        } else {
+            c[0].to_vec()
+        }
+    })
+    .into_owned()
 }
 
 /// The numeric parameters of a CSI sequence's text, its private marker and intermediates left out.

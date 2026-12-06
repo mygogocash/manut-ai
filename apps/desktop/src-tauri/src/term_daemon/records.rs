@@ -53,9 +53,14 @@ pub struct Size {
     pub cols: u16,
 }
 
+/// The most cells (rows times columns) a terminal may have: well past any real window, far under the `u16` pair's 4 billion.
+pub const MAX_CELLS: u32 = 1 << 20;
+
 impl Size {
     pub fn validate(&self) -> Result<(), Error> {
-        if self.rows == 0 || self.cols == 0 {
+        // The masker's shadow screen holds a cell for every row and column, so the daemon refuses a size whose cells
+        // would take its memory before the pty or the shadow is made.
+        if self.rows == 0 || self.cols == 0 || u32::from(self.rows) * u32::from(self.cols) > MAX_CELLS {
             Err(Error::InvalidRecord)
         } else {
             Ok(())

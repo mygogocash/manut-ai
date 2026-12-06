@@ -338,3 +338,78 @@ fn a_private_key_block_drawn_on_separate_rows_is_masked() {
     }
     assert!(shown.contains("after the key"));
 }
+
+/// An OSC whose terminator is the byte that passes the cap has ended: the flag that skips an oversized control must not
+/// stay set into the next sequence, whose end (here a switch to the normal screen) would be swallowed with it.
+#[test]
+fn a_control_ending_on_the_cap_does_not_swallow_the_next_switch() {
+    let start = Instant::now();
+    let (mut m, _) = on_alt(start);
+    let mut osc = b"\x1b]0;".to_vec();
+    osc.resize(RUN_MAX, b'x');
+    osc.push(0x07);
+    m.feed(&osc, start);
+    assert!(!m.overflow);
+    m.feed(b"\x1b[?1049l", start);
+    assert!(!m.alternate());
+}
+
+/// While an oversized control is skipped no event is kept, so an OSC replaced again and again cannot grow them.
+#[test]
+fn an_oversized_control_replaced_again_and_again_keeps_no_events() {
+    let start = Instant::now();
+    let (mut m, _) = on_alt(start);
+    let mut osc = b"\x1b]0;".to_vec();
+    osc.resize(RUN_MAX + 8, b'x');
+    m.feed(&osc, start);
+    assert!(m.overflow);
+    for _ in 0..20_000 {
+        m.feed(b"\x1b]0;a", start);
+    }
+    assert!(m.events.is_empty(), "{}", m.events.len());
+}
+
+/// Mouse tracking set in the same sequence as 1049 on a program already on the alternate screen reaches the page.
+#[test]
+fn a_mode_set_beside_1049_on_the_alternate_screen_reaches_the_page() {
+    let start = Instant::now();
+    let (mut m, _) = on_alt(start);
+    m.feed(b"\x1b[?1049;1000h", start);
+    let out = String::from_utf8(m.flush()).unwrap();
+    assert!(out.contains("\x1b[?1000h"), "{out:?}");
+    assert!(m.alternate());
+}
+
+/// A ring that entered by mode 47 and left by 1047 is on the normal screen, and a ring on the alternate screen whose
+/// entry has aged out still is.
+#[test]
+fn a_ring_that_left_by_mode_1047_resumes_on_the_normal_screen() {
+    let ring = b"$ vi\r\n\x1b[?47h\x1b[Hdrawing\x1b[?1047l$ ";
+    assert!(!ScreenMasker::resumed(SIZE, ring, false).alternate());
+    let ring = b"$ vi\r\n\x1b[?1047h\x1b[Hdrawing";
+    assert!(ScreenMasker::resumed(SIZE, ring, true).alternate());
+    // the ring's own record wins when the replay's last mode says the other
+    assert!(!ScreenMasker::resumed(SIZE, b"\x1b[?47hdrawing", false).alternate());
+}
+
+/// A header that fills its row and a body that starts the next one are read apart, so the body is a key block's body.
+#[test]
+fn a_key_block_whose_rows_meet_at_the_screen_edge_is_masked_whole() {
+    let size = Size { rows: 6, cols: 27 };
+    let (header, footer) = ("-----BEGIN PRIVATE KEY-----", "-----END PRIVATE KEY-----");
+    let body = ["YWJjZGVmZ2hpamtsbW5vcHFyc3R", "bW5vcHFyc3R1dnd4eXphYmNkZWZ"];
+    assert_eq!(header.len(), 27);
+    let start = Instant::now();
+    let mut m = ScreenMasker::new(size);
+    let mut out = m.feed(b"\x1b[?1049h", start);
+    let draw = format!("{}{header}{}{}{}{}{}{footer}", cup(0, 0), cup(1, 0), body[0], cup(2, 0), body[1], cup(3, 0));
+    out.extend(m.feed(draw.as_bytes(), start));
+    out.extend(m.flush());
+    let mut p = vt100::Parser::new(NonZeroU16::new(6).unwrap(), NonZeroU16::new(27).unwrap(), 0);
+    p.process(&out);
+    for r in [1usize, 2] {
+        let shown = p.screen().rows(0, 27).nth(r).unwrap();
+        assert!(!shown.contains("YWJj") && !shown.contains("bW5v"), "row {r}: {shown}");
+        assert!(shown.starts_with("•"), "row {r}: {shown}");
+    }
+}

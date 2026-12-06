@@ -413,3 +413,14 @@ fn hello_ack_says_the_daemons_health_as_a_word_and_nothing_else_is_taken_for_it(
     old["message"]["trustd_healthy"] = json!(true);
     assert!(decode_value(&old).is_err());
 }
+
+/// The masker's shadow screen holds a cell for every row and column, so a size past the cell budget is refused before
+/// anything is allocated, and the real sizes are not.
+#[test]
+fn a_size_past_the_cell_budget_is_refused() {
+    assert!(Size { rows: 50, cols: 300 }.validate().is_ok());
+    assert!(Size { rows: 1024, cols: 1024 }.validate().is_ok());
+    assert!(Size { rows: u16::MAX, cols: u16::MAX }.validate().is_err());
+    assert!(Size { rows: 1025, cols: 1024 }.validate().is_err());
+    assert!(Size { rows: 0, cols: 80 }.validate().is_err());
+}

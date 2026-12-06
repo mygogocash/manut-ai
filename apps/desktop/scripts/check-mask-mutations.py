@@ -89,9 +89,11 @@ def main():
     if unknown:
         raise SystemExit(f"No such mutant: {', '.join(sorted(unknown))}")
     mutants = [m for m in MUTANTS if not chosen or m[0] in chosen]
-    originals = {path: path.read_bytes() for path in {MASK, LANE, STREAM, SCREEN}}
+    # Only the files the chosen mutants change are read, and only their anchors are checked, so a moved line in an
+    # unrelated mutant's file does not stop a named run.
+    originals = {m[1]: m[1].read_bytes() for m in mutants}
     # Every anchor is checked before anything is changed, so a moved line fails here and never half-way.
-    for name, path, before, _after, count, _test in MUTANTS:
+    for name, path, before, _after, count, _test in mutants:
         if anchored(originals[path].decode(), before)[1] != count:
             raise RuntimeError(f"{name}: mutation anchor changed")
     env = dict(os.environ)
