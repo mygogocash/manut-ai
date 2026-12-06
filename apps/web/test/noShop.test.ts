@@ -1,7 +1,7 @@
 // Item 300b (the owner, 4 Dec 2026: "never say shop to a person"): the web app is for anyone who works with AI and for
 // businesses of any kind, so no word a person reads here says "shop": not on the owner's pages, the invite and deletion
-// pages, the phone web app or the operator console. The app has one language (English, `locale: "en-GB"`), so one check
-// covers every language it has; when a second table is added, add its words here too. Internal names (`shopId`,
+// pages, the phone web app or the operator console. The shell has one language (English, `locale: "en-GB"`); the join and
+// deletion pages also have four more, which the last but one test reads for the word each used for a shop. Internal names (`shopId`,
 // `shop_not_found`, `/v1/shops`, a type called `Shop`) stay, so a token with a slash or an underscore is not read, a
 // text with no space in it is not a sentence, and comments are cut out first.
 import { describe, expect, it } from "vitest";
@@ -47,6 +47,22 @@ describe("no word of the web app says shop", () => {
   it("in any sentence of any page, string table or console view", () => {
     const found = Object.entries(SOURCES).flatMap(([path, source]) =>
       prose(source).filter(says).map((text) => `${path.replace("../src/", "")}: ${text.slice(0, 120)}`));
+    expect(found).toEqual([]);
+  });
+
+  it("in the link pages' Thai, Japanese, Korean and Chinese tables, where the word for a shop is another word", () => {
+    // The tables are picked from the browser's language, so each one is read for the word its language used for a shop.
+    // A sentence in these languages has no spaces, so the whole file is read, with its comments cut out first.
+    const SHOP_WORDS: Record<string, RegExp> = { th: /ร้าน/, ja: /お店|ショップ/, ko: /가게|상점/, zh: /店铺|店主|商店/ };
+    expect(SHOP_WORDS.ja!.test("お店に参加")).toBe(true);
+    expect(SHOP_WORDS.zh!.test("工作区")).toBe(false);
+    const tables = Object.entries(SOURCES).filter(([path]) => /\/strings\.(th|ja|ko|zh)\.ts$/.test(path));
+    expect(tables.length).toBeGreaterThanOrEqual(20);
+    const found = tables.flatMap(([path, source]) => {
+      const lang = /strings\.(th|ja|ko|zh)\.ts$/.exec(path)?.[1] as string;
+      const code = source.replace(/\/\*[\s\S]*?\*\//g, "").replace(/^\s*\/\/.*$/gm, "");
+      return code.split("\n").filter((line) => (SHOP_WORDS[lang] as RegExp).test(line)).map((line) => `${path.replace("../src/", "")}: ${line.trim().slice(0, 80)}`);
+    });
     expect(found).toEqual([]);
   });
 

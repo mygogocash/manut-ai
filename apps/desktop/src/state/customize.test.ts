@@ -75,7 +75,7 @@ describe("what the store asks of the runtime for the team's routines", () => {
       "Weekly growth brief",
       "Tell me when supplies run low and draft a reorder",
       "Send the books to FlowAccount",
-      "Answer project-status questions",
+      "Answer order-status questions",
     ]);
     // every one of the team's routines can be removed
     expect(routines.every((r) => r.removable)).toBe(true);

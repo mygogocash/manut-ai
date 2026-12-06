@@ -301,7 +301,7 @@ export const ROUTINE_SEED: readonly RoutineInput[] = [
   { id: "weekly-growth-brief", name: "Weekly growth brief", action: "brief", trigger: { kind: "weekly", weekdays: [1], at: "08:00" } },
   { id: "restock-alert", name: "Tell me when supplies run low and draft a reorder", action: "draft", trigger: { kind: "stockBelow", threshold: 5 } },
   { id: "monthly-books", name: "Send the books to FlowAccount", action: "send", trigger: { kind: "monthly", day: "last", at: "18:00" } },
-  { id: "night-replies", name: "Answer project-status questions", action: "reply", trigger: { kind: "window", from: "21:00", to: "08:00" } },
+  { id: "night-replies", name: "Answer order-status questions", action: "reply", trigger: { kind: "window", from: "21:00", to: "08:00" } },
 ];
 
 /** A fact as it is staged: `ago` is the seconds before the runtime started. The runtime teaches them to the package one by
