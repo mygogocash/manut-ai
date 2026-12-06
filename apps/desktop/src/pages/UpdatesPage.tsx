@@ -61,6 +61,9 @@ export interface UpdatesViewProps {
   onItWasMe: (post: string) => void;
   /** the owner's daily summary switch, or undefined where it is not shown (a helper, Practice, not read yet or not readable) */
   summary?: SummaryCardProps;
+  /** Set while the owner's summary switch could not be read and no card is held: the page then says so with Try again, which reads
+   *  the switch alone. A helper's page, which has no switch, never sets it. */
+  onRetrySummary?: () => void;
 }
 
 function Post({ post, p }: { post: UpdatePost; p: UpdatesViewProps }) {
@@ -187,6 +190,15 @@ export function UpdatesView(p: UpdatesViewProps) {
   return frame(
     <div className="col mfeed" data-testid="updates">
       {p.summary && <SummaryCard s={p.summary} />}
+      {!p.summary && p.onRetrySummary && !failed && (
+        // The feed below is fine, so the page's own Try again is not there: the switch's failure and its retry stand alone.
+        <div className="banner err" role="alert" data-testid="upd-summary-unread">
+          <span className="grow">{t("mfeed.summary.unread")}</span>
+          <button type="button" className="btn" onClick={p.onRetrySummary} data-testid="upd-summary-retry">
+            {words.retry()}
+          </button>
+        </div>
+      )}
       {failed && (
         <div className="banner err" role="alert" data-testid="upd-failed">
           <span className="grow">{words.failed()}</span>
@@ -290,6 +302,9 @@ export function UpdatesPage() {
   const [summary, setSummary] = useState<{ shop: string; read: string; value: SummarySwitch } | null>(null);
   const [savingSummary, setSavingSummary] = useState(false);
   const [summaryFailed, setSummaryFailed] = useState(false);
+  // The shop whose switch the last read could not read. It is kept apart from `summary`, which a read that fails leaves as it was:
+  // a failed save's own re-read that also fails must not take the card, and its alert, away (CodeRabbit on #535).
+  const [summaryUnread, setSummaryUnread] = useState<string | null>(null);
   // Counts the reads of the switch alone, for the one a failed save asks for.
   const [summaryReads, setSummaryReads] = useState(0);
   // A read and a save are separate requests that nothing orders, so a read sent before a save can answer after it. Saves are
@@ -310,7 +325,13 @@ export function UpdatesPage() {
     void load(() => getStore().actions.updatesSummary()).then((r) => {
       if (!live || shopNow().shop !== shop) return;
       if (savePendingAtStart || (saveCount.current[shop] ?? 0) !== startedAfter) return;
-      setSummary(r.kind === "ready" && r.value.shop === shop && r.value.summary !== null ? { shop, read: r.value.shop, value: r.value.summary } : null);
+      if (r.kind !== "ready") {
+        // Unreadable, not absent: what is held for this shop stays, and the page says it could not read it.
+        setSummaryUnread(shop);
+        return;
+      }
+      setSummaryUnread(null);
+      setSummary(r.value.shop === shop && r.value.summary !== null ? { shop, read: r.value.shop, value: r.value.summary } : null);
     });
     return () => {
       live = false;
@@ -358,7 +379,10 @@ export function UpdatesPage() {
     setReading(true);
     setOlderFailed(false);
     const r = await load(() => getStore().actions.updatesList(feed.value.next ?? undefined));
-    if (asked.current === mine) setReading(false);
+    // An answer that is no longer the newest request's (another older page was asked, or the shop changed) writes nothing:
+    // its failure would otherwise put an error banner on a feed whose own request is still on its way (CodeRabbit on #525).
+    if (asked.current !== mine) return;
+    setReading(false);
     // A page that came back after the shop changed, or that the runtime answered for another shop, is not this feed's.
     const now = shopNow();
     if (now.shop !== shop || !now.settled) return;
@@ -396,6 +420,8 @@ export function UpdatesPage() {
       summary={summary !== null && summary.shop === shop && settled
         ? { summary: summary.value, saving: savingSummary, failed: summaryFailed, onSet: (change) => void setSummaryTo(change) }
         : undefined}
+      onRetrySummary={summaryUnread === shop && settled && !(summary !== null && summary.shop === shop)
+        ? () => setSummaryReads((n) => n + 1) : undefined}
     />
   );
 }

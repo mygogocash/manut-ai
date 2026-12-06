@@ -112,7 +112,7 @@ export function App() {
   // A canvas in a room too narrow for both is drawn over the page (item 325), so the page under it takes no focus, as under
   // Settings: Shift+Tab out of the canvas would otherwise reach a chat control nobody can see. Beside it, both take the keys.
   const [covered, setCovered] = useState(false);
-  const shown = settingsOpen ? (s.ui.back === "session" && !s.ui.session ? "chat" : s.ui.back) : s.ui.view;
+  const shown = settingsOpen ? (s.ui.under ?? (s.ui.back === "session" && !s.ui.session ? "chat" : s.ui.back)) : s.ui.view;
   // the terminal panel's next tab starts in the open thread's folder (the bot's main chat: home)
   const threadCwd = shown === "chat" && bot && s.ui.thread ? ((s.threads[bot.name] ?? []).find((r) => r.thread === s.ui.thread)?.cwd ?? null) : null;
   useEffect(() => setTerminalCwd(threadCwd), [threadCwd]);

@@ -132,7 +132,20 @@ export async function summaryRoute(request: Request, url: URL, env: SummaryEnv):
     // the same hour, so a failure here is not a failed save: the answer says what was kept.
     // The clock follows the record the store committed, not `next`: an edit that left the switch out may have met a turn-off that
     // finished after this request read the record, and the store kept that.
-    if (kept.on) await setClock(env, shop.tenant, kept);
+    // A turn-on is never answered as on with no clock behind it: nothing would ever run, and the owner would believe it did.
+    // The clock is tried once more; if that fails too the switch is put back off (only if it is still the very record this
+    // request wrote, so another device's later change is never undone) and the answer is a failed save, which the app shows
+    // and reads the switch again after. The first clock, if it was armed, finds the switch off at its hour and removes itself.
+    if (kept.on && !(await setClock(env, shop.tenant, kept)) && !(await setClock(env, shop.tenant, kept))) {
+      const stored = await readSwitchOf(env, shop.tenant);
+      if (stored?.on && stored.updatedAt === kept.updatedAt) {
+        const back = await tenantCall(env, shop.tenant, "/summary", { method: "POST",
+          headers: { "content-type": "application/json", "x-summary": "1" },
+          body: JSON.stringify({ tenant: shop.tenant, on: false }) }).catch(() => null);
+        await back?.body?.cancel();
+      }
+      return json({ error: "summary_unavailable" }, 503);
+    }
     if (!kept.on) {
       await removeClock(env, shop.tenant);
       // Another device can turn the summary on between this switch write and the removal above, and the removal would then take

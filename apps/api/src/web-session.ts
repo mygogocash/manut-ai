@@ -811,7 +811,9 @@ async function shopGet(request: Request, url: URL, env: WebSessionEnv, jar: Jar,
   const query = new URLSearchParams();
   for (const name of spec.query) {
     const value = url.searchParams.get(name);
-    if (value !== null) query.set(name, value);
+    // An empty `before` is the first page, as no `before` is: a client that always writes the parameter and leaves it empty
+    // on its first request must not be refused by the inner route for an id that is not one (CodeRabbit on #525).
+    if (value !== null && !(name === "before" && value === "")) query.set(name, value);
   }
   const targetPath = query.size > 0 ? `${spec.innerPath}?${query.toString()}` : spec.innerPath;
   const sent = inner(url, targetPath, "GET", held.token);

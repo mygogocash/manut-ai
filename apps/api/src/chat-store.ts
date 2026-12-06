@@ -617,7 +617,9 @@ export type ChatSearchHit =
 
 /// One thread's place in the scan: the messages read from it and not yet compared, the key the next page ends before, and
 /// the newest time any message still unread there can have (its newest message's at first, then the last one compared).
-type Cursor = { thread: ThreadRecord; buffered: MessageRecord[]; end: string | null; done: boolean; bound: number };
+/// `read` counts the records loaded from the thread, so a page that ends exactly on its first message is known to be the
+/// last without another read (a thread's `count` is the number of message keys it holds).
+type Cursor = { thread: ThreadRecord; buffered: MessageRecord[]; end: string | null; done: boolean; bound: number; read: number };
 
 /// The chat's part of a search: thread titles (one key, read whole), then messages newest first across every thread, merged
 /// by time, until `limit` messages matched or a bound was reached. Read only, so it needs no transaction: a message written
@@ -632,7 +634,7 @@ export function searchChat(kv: SyncKvStorage, tenant: string, needle: string, li
     if (snippet !== null) hits.push({ kind: "thread", threadId: thread.id, at: thread.updatedAt, snippet });
   }
   const cursors: Cursor[] = threads.map((thread) => ({ thread, buffered: [], end: null, done: thread.count === 0,
-    bound: thread.updatedAt }));
+    bound: thread.updatedAt, read: 0 }));
   let keysRead = 0;
   let chars = 0;
   let found = 0;
@@ -663,8 +665,10 @@ export function searchChat(kv: SyncKvStorage, tenant: string, needle: string, li
       }
       next.end = page[page.length - 1]![0];
       next.buffered = page.map(([, message]) => message);
-      // A short page is the thread's first message reached.
-      if (page.length < want) next.done = true;
+      // A short page, or one that brings the records read to the thread's count, is its first message reached. The count
+      // matters when the last page fills `want` exactly: without it the key guard would answer partial with nothing unread.
+      next.read += page.length;
+      if (page.length < want || next.read >= next.thread.count) next.done = true;
       next.bound = next.buffered[0]!.at;
       continue;
     }

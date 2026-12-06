@@ -505,6 +505,10 @@ export interface Ui {
   view: "chat" | "settings" | "session" | "automations" | "plugins" | "tasks" | "activity" | "updates" | MenuPage;
   /** Where a page's back arrow (and Settings' ×) returns: the chat, the session or the menu page it was opened from. */
   back: "chat" | "session" | MenuPage;
+  /** The page Settings was opened over while that page is no menu page, chat or session (Updates, Automations, Plugins, Tasks,
+   *  Activity): it stays mounted behind the window, and the window's own close returns to it, with its loaded pages and
+   *  scroll. `back` stays where the page itself returns. Read only while `view` is "settings". */
+  under?: "automations" | "plugins" | "tasks" | "activity" | "updates";
   /** Bumped by the command palette's "Search History for ..." row: the History page's search box takes the focus on each new value. */
   findSeq: number;
   /** The words the last such press carried; History puts them in its box when it takes the focus. */

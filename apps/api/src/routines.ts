@@ -735,6 +735,9 @@ export async function replyUnderAllowance(env: RoutineEnv, tenant: string, routi
   if (!answer.ok || !settled) return asks("unavailable");
   if (!settled.settled) return asks(codeOf(settled.reason ?? settled.refused ?? "not_covered"));
   const confirmed = await sendAllowedReply(env, tenant, taskId, settled.action);
+  // The moment the send was confirmed, taken before the audit write: that write can end after Bangkok's noon, and the reply
+  // belongs to the night it was confirmed in (CodeRabbit on #525).
+  const confirmedAt = Date.now();
   await appendAudit(env, tenant, { actor: { kind: "system" }, action: "reply.allowed",
     subject: { routineId, taskId, actionId, messageId, allowanceId: allowance.id }, outcome: "approved" });
   // Manut's feed counts the night's replies the owner's allowance sent, one line a night and day for each routine (update-store.ts,
@@ -742,9 +745,8 @@ export async function replyUnderAllowance(env: RoutineEnv, tenant: string, routi
   // own record. It never throws, so the reply above stands whatever happens to the post. Only a reply the send confirmed
   // is counted: one that failed or whose end is unknown stays in its action's own state, not in "answered".
   if (confirmed) {
-    const nowMs = Date.now();
-    await postUpdate(env, tenant, { kind: "night.replied", member: "nam", at: nowMs, opens: { routine: routineId },
-      params: { routineId, count: 1 }, merge: nightReplyKey(routineId, nowMs) });
+    await postUpdate(env, tenant, { kind: "night.replied", member: "nam", at: confirmedAt, opens: { routine: routineId },
+      params: { routineId, count: 1 }, merge: nightReplyKey(routineId, confirmedAt) });
   }
   return { result: "sent", actionId, confirmed };
 }
