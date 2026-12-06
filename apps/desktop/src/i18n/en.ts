@@ -55,6 +55,7 @@ import { find } from "./en/find";
 import { gate } from "./en/gate";
 import { gathered } from "./en/gathered";
 import { google } from "./en/google";
+import { gpt } from "./en/gpt";
 import { graph } from "./en/graph";
 import { harness } from "./en/harness";
 import { head } from "./en/head";
@@ -250,6 +251,7 @@ export const en = {
   ...gate,
   ...gathered,
   ...google,
+  ...gpt,
   ...graph,
   ...harness,
   ...head,

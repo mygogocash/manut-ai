@@ -1,6 +1,7 @@
 import type { OptionEffect } from "@manut/approval-core";
-import { lazy, Suspense, useCallback, useEffect, useRef, useState, type ReactNode } from "react";
-import { ApiError, useApiSetup, type PilotApi, type WebShop } from "../api";
+import { cloudClient, type CloudClient, type CloudTransport } from "@manut/mobile-ui";
+import { lazy, Suspense, useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from "react";
+import { useApiSetup, type WebShop } from "../api";
 import { SHOP_TIME_ZONE } from "../format";
 import { joinStrings } from "../join/strings";
 import { CodeStep, EmailStep } from "../signin/CodeSteps";
@@ -10,6 +11,7 @@ import { useOnline } from "../ui/online";
 import { Loading, Notice, OWNER_CARD as CARD, Pulse, whenText } from "../ui/owner";
 import { answeredWords, askParts, AskCard, NeedsNotices, outcomeWords, type Tone } from "./AskCard";
 import { askId, type Outcome } from "./asks";
+import { apiErrorOf, pilotTransport } from "./cloud";
 import { MacTab } from "./mac/MacTab";
 import { macSetup, takeOpenedLink, type OpenedLink } from "./mac/setup";
 import { decideAsk, isOver, readInFull, readNeeds, type Ask, type NeedsRead } from "./needs";
@@ -74,16 +76,14 @@ const OwnerShell = MOBILE_SHELL ? lazy(() => import("./OwnerShell").then((mod) =
 /// Who is signed in, read from the API once at opening: their shops, or the sign-in, or that signing in is off. A signed-out
 /// answer is read twice before it is believed: two of the person's tabs opening at once refresh one sign-in, and the
 /// second can be refused while the first sets the cookie that works.
-async function openSession(api: PilotApi): Promise<Phase> {
+async function openSession(cloud: CloudClient): Promise<Phase> {
   for (let attempt = 0; ; attempt += 1) {
-    try {
-      const session = await api.webShops();
-      if (session.signedIn) return { name: "in", shops: session.shops };
-      if (!session.emailSignIn) return { name: "off" };
-      if (attempt > 0) return { name: "signIn" };
-    } catch (err) {
-      return { name: "unreachable", offline: err instanceof ApiError && err.status === 0 };
-    }
+    const read = await cloud.workspaces();
+    if (!read.ok) return { name: "unreachable", offline: read.refusal.kind === "offline" };
+    const session = read.value;
+    if (session.signedIn) return { name: "in", shops: [...session.workspaces] };
+    if (!session.emailSignIn) return { name: "off" };
+    if (attempt > 0) return { name: "signIn" };
   }
 }
 
@@ -96,8 +96,14 @@ function partOfDay(now: number): "morning" | "afternoon" | "evening" {
 
 type Answered = { ask: Ask; outcome: Outcome; tone: Tone; text: string };
 
-export function OwnerApp() {
+export function OwnerApp({ cloud: transport }: {
+  /** The live app's way to the API (`webTransport`, main.tsx). Without one, as in practice mode and the tests, the shared
+   *  client's calls are answered by the `PilotApi` the page already has (src/app/cloud.ts). */
+  cloud?: CloudTransport;
+} = {}) {
   const { api, mode } = useApiSetup();
+  // Sign-in, sign-out and the list of workspaces go through the shared cloud client (item 341c), as on the phone.
+  const cloud = useMemo(() => cloudClient(transport ?? pilotTransport(api)), [transport, api]);
   const s = appStrings();
   // The owner's app keeps its own words in English (docs/web-app.md), so its sign-in steps read the English table, whatever
   // language the link pages next door speak.
@@ -132,19 +138,23 @@ export function OwnerApp() {
     window.addEventListener("hashchange", take);
     return () => window.removeEventListener("hashchange", take);
   }, []);
-  // Reads who is signed in and what that opens. One function for an `api`, so the effects that start it follow the api
+  // Reads who is signed in and what that opens. One function for a client, so the effects that start it follow the client
   // alone.
   const start = useCallback(async (): Promise<void> => {
-    const next = await openSession(api);
+    const next = await openSession(cloud);
     setPhase(next);
     if (next.name !== "in") {
       setNeeds(null);
       setReadAt(null);
     }
-  }, [api]);
+  }, [cloud]);
   const flow = useCodeSignIn(js, {
     api,
-    exchange: (address, code) => api.webSignIn({ email: address, code }),
+    // The steps read a refusal as `ApiError`, so the client's typed refusal is said in those terms.
+    exchange: async (address, code) => {
+      const signedIn = await cloud.signIn(address, code);
+      if (!signedIn.ok) throw apiErrorOf(signedIn.refusal);
+    },
     onSignedIn: () => void start(),
     onOff: () => setPhase({ name: "off" }),
   });
@@ -246,7 +256,11 @@ export function OwnerApp() {
     setSigningOut(true);
     setSignOutError(null);
     try {
-      await api.webSignOut();
+      const ended = await cloud.signOut();
+      if (!ended.ok) {
+        setSignOutError(ended.refusal.kind === "offline" ? s.signOutOffline : s.signOutFailed);
+        return;
+      }
       setNeeds(null);
       setReadAt(null);
       setAnswered(new Map());
@@ -255,8 +269,6 @@ export function OwnerApp() {
       // it, as a sign-in that merely ended should.)
       flow.typeEmail("");
       setPhase({ name: "signIn" });
-    } catch (err) {
-      setSignOutError(err instanceof ApiError && err.status === 0 ? s.signOutOffline : s.signOutFailed);
     } finally {
       setSigningOut(false);
     }

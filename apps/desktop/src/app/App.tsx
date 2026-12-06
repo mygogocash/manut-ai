@@ -45,6 +45,7 @@ import { ActivityPage } from "../pages/ActivityPage";
 import { Onboarding } from "../onboarding/Onboarding";
 import { isFirstRunOpen } from "../onboarding/flow";
 import { ImportPast, useImportOffer } from "../importPast/ImportPast";
+import { Chatgpt } from "../chatgpt/Chatgpt";
 import { RemoveConversation } from "../threads/RemoveConversation";
 import { McpCards } from "../threadsMcp/Cards";
 import { LaneScriptCards } from "../code/LaneScriptCards";
@@ -241,6 +242,8 @@ export function App() {
       <KeySheet />
       {/* Bring over's offer, over whatever is showing: once on a first launch, then from History */}
       <ImportPast />
+      {/* bringing over from ChatGPT: the import of an export, what it remembers, and an imported chat read (item 311) */}
+      <Chatgpt />
       {/* the question before a conversation with Buddy is removed for good, over whatever is showing (item 102l-6) */}
       <RemoveConversation />
       {/* a program outside Manut AI asking to be let in, to read a chat or to send one a message, over whatever is showing (item 103) */}

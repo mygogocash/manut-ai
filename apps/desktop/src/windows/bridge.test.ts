@@ -3,7 +3,12 @@
 import { beforeEach, describe, expect, it, vi } from "vitest";
 
 const shell = vi.hoisted(() => ({ invoke: vi.fn(), emitTo: vi.fn(), listen: vi.fn() }));
-vi.mock("@tauri-apps/api/core", () => ({ invoke: shell.invoke }));
+vi.mock("@tauri-apps/api/core", () => ({
+  Channel: class {
+    onmessage: (word: unknown) => void = () => {};
+  },
+  invoke: shell.invoke,
+}));
 vi.mock("@tauri-apps/api/event", () => ({ emitTo: shell.emitTo, listen: shell.listen }));
 
 import { assignment, registration, shellBridge } from "./bridge";
@@ -109,7 +114,9 @@ describe("the shell's commands", () => {
 });
 
 describe("hints", () => {
-  it("wake a window with no data, whatever the event carried", async () => {
+  it("wake a window with no data, whatever the event carried (main's, which the shell gives no hint channel, item 266)", async () => {
+    // main is refused `windows_hear`, so it hears the event; the second window's channel is hearHints.test.ts
+    shell.invoke.mockRejectedValueOnce("not_available");
     let handler: (event: unknown) => void = () => {};
     shell.listen.mockImplementation(async (_name: string, fn: (event: unknown) => void) => {
       handler = fn;
