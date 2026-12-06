@@ -178,7 +178,7 @@ test("All bots: a card per bot with status, model and places; search filters; a 
   await expect(grid.locator(".bot-card")).toHaveCount(1);
   await expect(page.getByTestId("bot-card-friren")).toBeVisible();
   await page.getByTestId("bots-search").fill("zzz");
-  await expect(grid).toContainText("No bot matches");
+  await expect(grid).toContainText("No team member matches");
   await page.getByTestId("bots-search").fill("");
 
   await kami.click();
