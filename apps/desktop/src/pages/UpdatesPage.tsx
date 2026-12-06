@@ -135,7 +135,7 @@ export function SummaryCard({ s }: { s: SummaryCardProps }) {
           className="input mfeed-summary-hour"
           value={sw.hour}
           disabled={busy}
-          onChange={(e) => s.onSet({ on: sw.on, hour: Number(e.target.value), minute: 0 })}
+          onChange={(e) => s.onSet({ hour: Number(e.target.value), minute: 0 })}
           data-testid="upd-summary-hour"
         >
           {hourOptions(sw).map((o) => (
@@ -163,7 +163,7 @@ export interface SummaryCardProps {
   saving: boolean;
   /** the last change could not be made; the switch shows what the API last said */
   failed: boolean;
-  onSet: (change: { on: boolean; hour?: number; minute?: number }) => void;
+  onSet: (change: { on?: boolean; hour?: number; minute?: number }) => void;
 }
 
 export function UpdatesView(p: UpdatesViewProps) {
@@ -311,7 +311,7 @@ export function UpdatesPage() {
       live = false;
     };
   }, [reads, shop, settled]);
-  const setSummaryTo = useCallback(async (change: { on: boolean; hour?: number; minute?: number }) => {
+  const setSummaryTo = useCallback(async (change: { on?: boolean; hour?: number; minute?: number }) => {
     if (savingSummary || summary === null || summary.shop !== shop) return;
     setSavingSummary(true);
     setSummaryFailed(false);

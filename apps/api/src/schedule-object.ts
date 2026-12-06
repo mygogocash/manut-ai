@@ -291,6 +291,14 @@ export class ScheduleObject extends DurableObject {
     }
     // The routine timer runs under the same switches and the same consent as the schedules above.
     if (consent && (await this.routineSweep(Date.now()))) needsRetry = true;
+    // Routine work can run past the summary's hour. Swept once more before the alarm is armed, a summary still inside its grace
+    // window is attempted today, where rearm would otherwise pick tomorrow's hour and leave today's neither run nor recorded.
+    // The occurrence and the day claim keep this from making a second call.
+    try {
+      await this.summarySweep(Date.now());
+    } catch (error) {
+      console.error("summary clock failed", errorCode(error));
+    }
     const soonest = await this.rearm();
     if (needsRetry) {
       const retryAt = Date.now() + 60_000;
@@ -821,7 +829,9 @@ export class ScheduleObject extends DurableObject {
     const outcome = await runDailySummary(this.env as unknown as SummaryEnv, clock.tenant, day, options);
     // A shop wiped while the model call was out has no clock any more: its records stay gone rather than being written back.
     if (!(await this.ctx.storage.get(SUMMARY_CLOCK))) {
-      await this.ctx.storage.delete([key, dayKey]);
+      // Only a run that found the switch off made no call, so only it releases the day; any other may have spent the budget,
+      // and an owner who turns the summary on again must not get a second call for the same day.
+      if (outcome === "off") await this.ctx.storage.delete([key, dayKey]);
       return outcome;
     }
     await this.ctx.storage.put(key, { status: outcome, at: new Date().toISOString() });

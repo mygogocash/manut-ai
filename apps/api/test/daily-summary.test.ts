@@ -237,6 +237,44 @@ describe("the daily run", () => {
     expect((await clockOf(shop.tenant))?.hour).toBe(8);
   });
 
+  it("puts the clock back at the stored hour when the write of a change of hour never answers", async () => {
+    const { shop, owner } = await ownedShop();
+    expect((await set(owner, { on: true, hour: 8 })).status).toBe(200);
+    const dropped = viaHooks({ tenant: async (request, call) => {
+      if (request.method === "POST" && new URL(request.url).pathname === "/summary") throw new Error("connection lost");
+      return call();
+    } });
+    expect((await post(owner, dropped, { on: true, hour: 9 }))?.status).toBe(503);
+    expect((await read(owner)).body.hour).toBe(8);
+    expect((await clockOf(shop.tenant))?.hour).toBe(8);
+  });
+
+  it("answers a committed turn-on as kept when only the second clock request fails", async () => {
+    const { shop, owner } = await ownedShop();
+    let clocks = 0;
+    const flaky = viaHooks({ schedule: async (request, call) => {
+      if (request.method === "POST" && new URL(request.url).pathname === "/summary-clock" && ++clocks === 2) {
+        throw new Error("connection lost");
+      }
+      return call();
+    } });
+    const answer = await post(owner, flaky, { on: true, hour: 9 });
+    expect(answer?.status).toBe(200);
+    expect(((await answer!.json()) as View).on).toBe(true);
+    expect((await clockOf(shop.tenant))?.hour).toBe(9);
+  });
+
+  it("leaves the switch as the store holds it when only the hour is edited", async () => {
+    const { owner } = await ownedShop();
+    expect((await set(owner, { on: true })).status).toBe(200);
+    // Another device turns it off; this one, which still shows it on, moves the hour without naming the switch.
+    expect((await set(owner, { on: false })).status).toBe(200);
+    const edited = await set(owner, { hour: 9, minute: 0 });
+    expect(edited.status).toBe(200);
+    expect(edited.body).toMatchObject({ on: false, hour: 9 });
+    expect((await read(owner)).body.on).toBe(false);
+  });
+
   it("keeps a clock for a switch turned on while another device's turning it off removes the clock after its read", async () => {
     const { shop, owner } = await ownedShop();
     expect((await set(owner, { on: true })).status).toBe(200);
@@ -329,6 +367,36 @@ describe("the daily run", () => {
     await sweep(shop.tenant, instant + 60_000, wiping);
     const left = await runInDurableObject(scheduleStub(bindings, shop.tenant), async (_i, state) => [...(await state.storage.list({ prefix: "socc:" })).keys()]);
     expect(left).toEqual([]);
+  });
+
+  it("keeps the day's claim when the owner turns the summary off while its model call is out", async () => {
+    const { shop, owner, instant } = await summaryOn();
+    const model = provider();
+    const disabling: ModelProvider = { ...model.provider, complete: async (request: ChatRequest) => {
+      expect((await set(owner, { on: false })).status).toBe(200);
+      return model.provider.complete(request);
+    } } as ModelProvider;
+    await sweep(shop.tenant, instant + 60_000, disabling);
+    expect(await clockOf(shop.tenant)).toBeUndefined();
+    const claims = await runInDurableObject(scheduleStub(bindings, shop.tenant), async (_i, state) =>
+      [...(await state.storage.list({ prefix: "socc:day:" })).keys()]);
+    expect(claims).toEqual([`socc:day:${summaryDay(ZONE, instant).day}`]);
+  });
+
+  it("sweeps the summary again after the routines, so a run past the hour still attempts today's", async () => {
+    const { shop, instant } = await summaryOn();
+    const model = provider();
+    const outcomes = await runInDurableObject(scheduleStub(bindings, shop.tenant), async (instance: ScheduleObject) => {
+      const real = instance.summarySweep.bind(instance);
+      let calls = 0;
+      // The first sweep, at the alarm's start, finds nothing due yet; the second, before the alarm is armed, is when it is due.
+      vi.spyOn(instance, "summarySweep").mockImplementation(async (_nowMs, options) =>
+        ++calls === 1 ? null : real(instant + 60_000, { ...options, provider: model.provider }));
+      await instance.alarm();
+      return calls;
+    });
+    expect(outcomes).toBe(2);
+    expect(model.requests.length).toBe(1);
   });
 
   it("makes exactly one call a day at the hour, from counts only, and posts one summary", async () => {

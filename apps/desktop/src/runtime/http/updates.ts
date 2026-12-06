@@ -109,7 +109,10 @@ export function updateHandlers(link: OwnerLink): Handlers {
       // The write is for the shop the owner acted on: if the switcher moved on after the click, nothing is written to the new one.
       if (viewed.shop !== p.shop) throw new OpError("no_shop", t("mfeed.err.noShop"));
       if (viewed.role !== "owner") throw new OpError("owner_only", t("mfeed.summary.ownerOnly"));
-      const body: Record<string, unknown> = { on: p.on };
+      // An edit of the hour alone leaves `on` out, so the API keeps the switch as it holds it now and a stale read here can
+      // never turn the summary back on.
+      const body: Record<string, unknown> = {};
+      if (p.on !== undefined) body.on = p.on;
       if (p.hour !== undefined) body.hour = p.hour;
       if (p.minute !== undefined) body.minute = p.minute;
       if (p.language !== undefined) body.language = p.language;

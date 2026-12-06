@@ -50,7 +50,7 @@ export interface UpdateOps {
    *  not theirs (`summary: null`) and the API is not asked. */
   "updates.summary": { params: Record<string, never>; result: { shop: string; summary: SummarySwitch | null } };
   /** The owner turns the summary on or off, or moves its hour. Answers the switch as the API kept it. */
-  "updates.setSummary": { params: { shop: string; on: boolean; hour?: number; minute?: number; language?: SummaryLanguage };
+  "updates.setSummary": { params: { shop: string; on?: boolean; hour?: number; minute?: number; language?: SummaryLanguage };
     result: { shop: string; summary: SummarySwitch } };
 }
 

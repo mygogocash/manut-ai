@@ -2349,7 +2349,7 @@ AI budget only while the owner has it on (the owner, 5 Dec 2026).
 - **The switch** is `{ on, hour, minute, timeZone, language, updatedAt }`, kept in the shop's TenantObject: off, 08:00,
   `Asia/Bangkok` and English until the owner sets it (`updatedAt` null). `GET` answers it with `maxDailySatang`, the most one
   day's summary can cost (the call's 1,500 input and 200 output tokens at chat's model's price, rounded up; null when the
-  gateway's settings cannot be read). `POST { on, hour?, minute?, language?, timeZone? }` sets it: `hour` 0 to 23, `minute`
+  gateway's settings cannot be read). `POST { on?, hour?, minute?, language?, timeZone? }` (at least one key; a body without `on` leaves the switch as it is) sets it: `hour` 0 to 23, `minute`
   0, 15, 30 or 45, `language` one of `en`, `ja`, `ko`, `zh`, `th`, `timeZone` an IANA zone; what is left out stays as it was.
   `GET /v1/tenant/export` carries it as `dailySummary`, and every wipe of the tenant removes it and its clock.
 - **Who.** The owner's own shop session alone: a helper is refused 403 `owner_only` whatever the owner lets them see, and a

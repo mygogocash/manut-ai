@@ -96,6 +96,13 @@ describe("the daily summary", () => {
     expect(sent.map((c) => [c.bearer, c.body])).toEqual([[shopToken(SHOP_A.id, "owner"), { on: true, hour: 19, minute: 0 }]]);
   });
 
+  it("sends no switch value for an edit of the hour alone, so a stale read cannot turn the summary on", async () => {
+    const { api, req } = await opened();
+    api.on("POST", SUMMARY_PATH, { status: 200, json: { ...SWITCH, hour: 9 } });
+    await req("updates.setSummary", { shop: SHOP_A.id, hour: 9, minute: 0 });
+    expect(api.to("POST", SUMMARY_PATH).map((c) => c.body)).toEqual([{ hour: 9, minute: 0 }]);
+  });
+
   it("refuses a write for a shop that is no longer the one on screen, before anything is sent", async () => {
     const { api, req } = await opened();
     await req("shops.switch", { shop: SHOP_B.id });
