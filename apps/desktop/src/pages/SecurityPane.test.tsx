@@ -82,7 +82,7 @@ describe("the Security page, drawn", () => {
   });
 
   it("says when there are no helpers, while it reads, and why it could not, with Try again only where it could help", () => {
-    expect(words(renderToString(<SecurityView p={props({ state: { kind: "ready", value: { shop: SHOP, helpers: [] } } })} />))).toContain("This shop has no helpers yet.");
+    expect(words(renderToString(<SecurityView p={props({ state: { kind: "ready", value: { shop: SHOP, helpers: [] } } })} />))).toContain("This workspace has no helpers yet.");
     expect(byTestId(props({ state: LOADING }), "security-loading")).toHaveLength(1);
     const owner = props({ state: { kind: "unavailable", code: "owner_only", message: "x" } });
     expect(words(renderToString(<SecurityView p={owner} />))).toContain("Only the workspace's owner");

@@ -411,7 +411,7 @@ describe("a helper's own usual hours", () => {
     const saved: string[] = [];
     const ready = helperPage(mine({ from: "18:00", to: "22:00", onSave: () => saved.push("save") }));
     const html = words(view(ready));
-    expect(html).toContain("Your usual hours In the shop's time (Bangkok). Noi sees them on the People page as words only");
+    expect(html).toContain("Your usual hours In the workspace's time (Bangkok). Noi sees them on the People page as words only");
     expect(html).toContain("You have not set usual hours.");
     expect(byTestId(ready, "people-mine-save")[0]?.props.disabled).toBe(false);
     expect(byTestId(ready, "people-mine-clear")).toEqual([]);
