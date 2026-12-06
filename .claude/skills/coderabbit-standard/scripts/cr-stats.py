@@ -13,6 +13,8 @@ import json
 import re
 import statistics
 
+from cr_safe import write_atomically
+
 # CodeRabbit heads each inline finding with "<icon> Severity** · **Category** · ... · **Effort**", then its title in
 # bold on a line of its own. A security finding puts its kind (e.g. "Sensitive Data Exposure") first and the specific
 # title after its Reachability, Exploitability and CWE lines.
@@ -44,8 +46,11 @@ def finding(row):
 
 
 def settled(row):
+    # An unresolved thread is open whatever its replies say: a question back to CodeRabbit is not a fix.
+    if not row.get("resolved"):
+        return "open"
     if not row.get("replies"):
-        return "no reply" if row.get("resolved") else "open"
+        return "no reply"
     return "answered without a change" if SETTLED_WITHOUT_CHANGE.search(" ".join(row["replies"])[:300]) else "fixed"
 
 
@@ -88,9 +93,9 @@ def main():
     text, found = report(rows)
     print(text)
     if a.tsv:
-        with open(a.tsv, "w") as f:
-            for x in found:
-                f.write("\t".join(str(x[k]) for k in ("pr", "severity", "category", "area", "title")) + "\n")
+        # A tab or a line break inside a field would add a column or a line, so each becomes a space.
+        field = lambda v: re.sub(r"[\t\r\n]+", " ", str(v))
+        write_atomically(a.tsv, ("\t".join(field(x[k]) for k in ("pr", "severity", "category", "area", "title")) + "\n" for x in found))
 
 
 if __name__ == "__main__":

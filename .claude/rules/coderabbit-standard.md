@@ -11,8 +11,10 @@ one add the rules for the user interface, Rust, the API, scripts and docs, and e
    sign-out, a workspace switch, a member's removal and a dialog's close each invalidate their own pending work. 282
    findings.
 2. **A failure leaves things as they were.** Before an attempt that can fail, capture the exact prior state (the draft,
-   the selection, the list, the busy flag), and restore exactly that on failure, with an error and a way to retry. Clear
-   busy flags in `finally`. Say "Saved" or "Sent" only after the write resolves. Never replace a good list with an empty
+   the selection, the list, the busy flag). On a failure that is known to have changed nothing (a refusal, a local
+   error, a request that never left), restore exactly that, with an error and a way to retry. When the outcome is
+   unknown (the request went out and its answer was lost), do not restore or retry: keep it as unknown and re-read
+   first (rule 7). Clear busy flags in `finally`. Say "Saved" or "Sent" only after the write resolves. Never replace a good list with an empty
    one because a read failed: "the read failed" and "there is nothing" are two states, shown differently. 267 findings.
 3. **A second delivery does nothing.** Every effect, message and request has a stable id, recorded before the effect
    runs. A replay, retry or reload checks the record and skips what is done, and a handler run twice gives the same state

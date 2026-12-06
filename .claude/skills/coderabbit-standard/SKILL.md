@@ -47,10 +47,12 @@ the screens, `-rust`, `-api`, `-scripts` and `-docs`. The ten general rules cove
 1. Pull the findings and count them:
    ```bash
    S=.claude/skills/coderabbit-standard/scripts
-   python3 $S/cr-pull.py /tmp/lead-cc/cr-study/all.jsonl --max 400
-   python3 $S/cr-stats.py /tmp/lead-cc/cr-study/all.jsonl --tsv /tmp/lead-cc/cr-study/dataset.tsv
+   python3 $S/cr-pull.py /tmp/lead-cc/cr-study/all.jsonl --max 400 &&
+     python3 $S/cr-stats.py /tmp/lead-cc/cr-study/all.jsonl --tsv /tmp/lead-cc/cr-study/dataset.tsv
    ```
-   `--max 60` reads only the newest pull requests, which shows whether the rounds are coming down since the rules
+   Both write through `cr_safe.py`. It makes a missing folder private, refuses a folder or file that is a link or not
+   yours, and replaces the file only when the read succeeded. A failed pull exits nonzero and leaves the previous file
+   whole, and the `&&` stops the count from running on it. `cr-pull.py --max 60` reads only the newest pull requests, which shows whether the rounds are coming down since the rules
    landed. The baseline is a median of 3 and a mean of 3.4.
 2. Sort the findings into root causes with one Sonnet helper, using `templates/classify-brief.md`. It reads the TSV and
    writes a taxonomy like the reference. The lead stays out of the 2,000 titles. Render the brief with the codex-review
@@ -60,6 +62,8 @@ the screens, `-rust`, `-api`, `-scripts` and `-docs`. The ten general rules cove
      TSV=/tmp/lead-cc/cr-study/dataset.tsv PREVIOUS=study-2026-12-06.md OUT=/tmp/lead-cc/cr-study/taxonomy.md \
      > /tmp/lead-cc/briefs/cr-classify.md
    ```
+   `/tmp/lead-cc/briefs` is the lead's private folder, which `claude-run.sh` checks; on a machine without it, make it
+   first with `mkdir -m 700`.
 3. Compare its patterns with the reference. Add a rule for a new pattern, sharpen one that still draws findings, and
    drop one that no longer does. Keep `coderabbit-standard.md` short, because it loads in every session; area detail goes
    in the area files. Save the new study as `reference/study-<date>.md`.

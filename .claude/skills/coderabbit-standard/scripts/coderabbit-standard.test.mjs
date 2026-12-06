@@ -3,7 +3,7 @@
 // Run alone: node --test <this file>
 import assert from "node:assert/strict";
 import { spawnSync } from "node:child_process";
-import { chmodSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { chmodSync, mkdirSync, mkdtempSync, readFileSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { after, describe, it } from "node:test";
@@ -48,8 +48,16 @@ function standInGh(name) {
   mkdirSync(dir, { recursive: true });
   writeFileSync(join(dir, "p1.json"), JSON.stringify(page1));
   writeFileSync(join(dir, "p2.json"), JSON.stringify(page2));
-  // The stand-in records its arguments and serves the second page only when asked for the first page's cursor.
-  writeFileSync(join(dir, "gh"), `#!/bin/bash\nprintf '%s\\n' "$@" >> "${dir}/args"\ncase " $* " in *" cursor=C1 "*) cat "${dir}/p2.json" ;; *) cat "${dir}/p1.json" ;; esac\n`);
+  // The stand-in records its arguments and serves the second page only when asked for the first page's cursor, and the
+  // rest of a pull request's threads or of a thread's comments for their cursors; it fails the second page while
+  // fail-p2 exists.
+  writeFileSync(join(dir, "gh"), `#!/bin/bash\nprintf '%s\\n' "$@" >> "${dir}/args"
+case " $* " in
+  *" cursor=C1 "*) [ -f "${dir}/fail-p2" ] && { echo "gh: HTTP 502" >&2; exit 1; }; cat "${dir}/p2.json" ;;
+  *" after=T1 "*) cat "${dir}/more-threads.json" ;;
+  *" after=K1 "*) cat "${dir}/more-comments.json" ;;
+  *) cat "${dir}/p1.json" ;;
+esac\n`);
   chmodSync(join(dir, "gh"), 0o755);
   return dir;
 }
@@ -73,6 +81,51 @@ describe("cr-pull.py", () => {
     assert.match(args, /^name=shop$/m);
     assert.match(args, /^base=alpha$/m);
     assert.match(args, /^cursor=C1$/m);
+  });
+
+  it("pages a pull request's threads and a thread's comments to the end", () => {
+    const dir = standInGh("pull-nested");
+    const p = structuredClone(page1);
+    const threads = p.data.repository.pullRequests.nodes[0].reviewThreads;
+    threads.pageInfo = { hasNextPage: true, endCursor: "T1" };
+    threads.nodes[0].id = "TH1";
+    threads.nodes[0].comments = { pageInfo: { hasNextPage: true, endCursor: "K1" }, nodes: threads.nodes[0].comments.nodes.slice(0, 1) };
+    writeFileSync(join(dir, "p1.json"), JSON.stringify(p));
+    writeFileSync(join(dir, "more-threads.json"), JSON.stringify({ data: { repository: { pullRequest: { reviewThreads: {
+      pageInfo: { hasNextPage: false, endCursor: null },
+      nodes: [{ id: "TH9", isResolved: false, isOutdated: false, path: "apps/web/src/late.ts", line: 1, comments: { nodes: [{ author: cr, body: inline("Minor", "Functional Correctness", "The 101st thread.") }] } }] } } } } }));
+    writeFileSync(join(dir, "more-comments.json"), JSON.stringify({ data: { node: { comments: {
+      pageInfo: { hasNextPage: false, endCursor: null }, nodes: [{ author: me, body: "Fixed on the next page." }] } } } }));
+    const out = join(dir, "all.jsonl");
+    const r = run([join(here, "cr-pull.py"), out], { ...process.env, PATH: `${dir}:${process.env.PATH}` });
+    assert.equal(r.status, 0, r.err);
+    const rows = readFileSync(out, "utf8").trim().split("\n").map((l) => JSON.parse(l));
+    assert.ok(rows.some((x) => x.path === "apps/web/src/late.ts"), "the next page of threads is read");
+    assert.deepEqual(rows.find((x) => x.path === "apps/web/src/a.ts").replies, ["Fixed on the next page."]);
+    const args = readFileSync(join(dir, "args"), "utf8");
+    assert.match(args, /^id=TH1$/m);
+    assert.match(args, /^pr=10$/m);
+  });
+
+  it("leaves the previous file whole and exits nonzero when a read fails part way", () => {
+    const dir = standInGh("pull-fail");
+    const out = join(dir, "all.jsonl");
+    writeFileSync(out, "the previous pull\n");
+    writeFileSync(join(dir, "fail-p2"), "");
+    const r = run([join(here, "cr-pull.py"), out], { ...process.env, PATH: `${dir}:${process.env.PATH}` });
+    assert.notEqual(r.status, 0);
+    assert.equal(readFileSync(out, "utf8"), "the previous pull\n");
+  });
+
+  it("refuses an output that is a link, writing through nothing", () => {
+    const dir = standInGh("pull-link");
+    const target = join(dir, "someone-elses.txt");
+    writeFileSync(target, "keep\n");
+    symlinkSync(target, join(dir, "all.jsonl"));
+    const r = run([join(here, "cr-pull.py"), join(dir, "all.jsonl")], { ...process.env, PATH: `${dir}:${process.env.PATH}` });
+    assert.notEqual(r.status, 0);
+    assert.match(r.err, /is a link: nothing written/);
+    assert.equal(readFileSync(target, "utf8"), "keep\n");
   });
 
   it("stops at --max pull requests", () => {
@@ -103,6 +156,21 @@ describe("cr-stats.py", () => {
     assert.match(r.out, /^security: Sensitive Data Exposure 1$/m);
     // #10 had two rounds with findings and one clean; #11 had one.
     assert.match(r.out, /^rounds with findings per pull request: median 1\.5, mean 1\.5, max 2, four or more 0 of 2$/m);
+  });
+
+  it("counts an unresolved thread as open whatever its replies say", () => {
+    const rows = join(dir, "unresolved.jsonl");
+    writeFileSync(rows, JSON.stringify({ pr: 1, kind: "thread", path: "a/b.ts", resolved: false, outdated: false,
+      body: inline("Minor", "Functional Correctness", "A finding."), replies: ["Can you give a reproduction?"] }) + "\n");
+    assert.match(run([join(here, "cr-stats.py"), rows]).out, /^settled: open 1$/m);
+  });
+
+  it("turns a tab or a line break inside a title into a space, so each line keeps five fields", () => {
+    const rows = join(dir, "tabbed.jsonl"), tsv = join(dir, "tabbed.tsv");
+    writeFileSync(rows, JSON.stringify({ pr: 2, kind: "thread", path: "a/b.ts", resolved: true, outdated: false,
+      body: inline("Minor", "Functional Correctness", "A\ttabbed title"), replies: [] }) + "\n");
+    assert.equal(run([join(here, "cr-stats.py"), rows, "--tsv", tsv]).status, 0);
+    assert.deepEqual(readFileSync(tsv, "utf8").split("\n")[0].split("\t"), ["2", "Minor", "Functional Correctness", "a/b.ts", "A tabbed title"]);
   });
 
   it("writes one line a finding with its title, the security title after its kind, and no title from a details block", () => {
