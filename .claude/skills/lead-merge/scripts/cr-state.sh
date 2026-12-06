@@ -17,7 +17,7 @@ query($owner:String!,$name:String!,$pr:Int!){repository(owner:$owner,name:$name)
   headRefOid
   commits(last:100){nodes{commit{oid committedDate parents{totalCount}}}}
   reviews(last:50){nodes{author{login} commit{oid} body}}
-  comments(last:30){nodes{author{login} body createdAt}}
+  comments(last:30){nodes{author{login} body createdAt updatedAt}}
   first: comments(first:50){nodes{author{login} body createdAt}}
   reviewThreads(first:100){nodes{isResolved isOutdated comments(first:1){nodes{author{login}}}}}}}}')
 head=$(jq -r '.data.repository.pullRequest.headRefOid' <<< "$data")
@@ -46,19 +46,30 @@ reviewed=$(jq --arg bot "$bot" '
   | if ($cs | length) == 0 then ($reviews | length) + ($quiet | length)
     else
       ([$cs | to_entries[] | select(.value.parents.totalCount < 2) | .key] | last) as $real
-      | if $real == null then 1
+      | ([$reviews[] | .commit.oid // empty]
+         + [$said[] | .body | scan("Last reviewed commit: `?([0-9a-f]{7,40})") | .[0]]
+         + [$said[] | .body | scan("\"coveredCommitId\":\"([0-9a-f]{7,40})\"") | .[0]]) as $oids
+      # A history of merges only counts as reviewed only once CodeRabbit has reviewed something, since a merge can carry
+      # an edit of its own (CodeRabbit on #605).
+      | if $real == null then (if ($oids | length) + ($quiet | length) > 0 then 1 else 0 end)
         else
-          ([$reviews[] | .commit.oid // empty]
-           + [$said[] | .body | scan("Last reviewed commit: `?([0-9a-f]{7,40})") | .[0]]
-           + [$said[] | .body | scan("\"coveredCommitId\":\"([0-9a-f]{7,40})\"") | .[0]]) as $oids
-          | ([$cs | to_entries[] | .value.oid as $o | select(any($oids[]; . as $r | $o | startswith($r))) | .key] | max // -1) as $seen
+          ([$cs | to_entries[] | .value.oid as $o | select(any($oids[]; . as $r | $o | startswith($r))) | .key] | max // -1) as $seen
           | if $seen >= $real then 1
             elif any($quiet[]; (.createdAt // "") >= $cs[$real].committedDate) then 1
             else 0 end
         end
     end' <<< "$data")
-processing=$(jq --arg bot "$bot" '[.data.repository.pullRequest.comments.nodes[] | select(.author.login == $bot) |
-  select(.body | test("Currently processing new changes|review in progress"; "i"))] | length' <<< "$data")
+# Still reviewing means a "Currently processing" or "review in progress" comment of CodeRabbit's that changed after the
+# newest commit that is not a merge, and within the last CR_PENDING_MINUTES (30). Its summary comment is edited in place
+# and can keep those words long after it stopped, which would hold a pull request at "pending" with nothing ever asked
+# (CodeRabbit on #605).
+processing=$(jq --arg bot "$bot" --argjson mins "${CR_PENDING_MINUTES:-30}" '
+  .data.repository.pullRequest as $p
+  | ([($p.commits.nodes // [])[] | .commit | select(.parents.totalCount < 2) | .committedDate] | last // "") as $since
+  | [($p.comments.nodes // [])[] | select(.author.login == $bot)
+     | select(.body | test("Currently processing new changes|review in progress"; "i"))
+     | (.updatedAt // .createdAt // "") as $at
+     | select($at != "" and $at >= $since and (now - ($at | fromdateiso8601)) < $mins * 60)] | length' <<< "$data")
 open=$(jq --arg bot "$bot" '[.data.repository.pullRequest.reviewThreads.nodes[] | select(.isResolved | not) | select(.isOutdated | not) |
   select(.comments.nodes[0].author.login == $bot)] | length' <<< "$data")
 on_head=$(jq --arg h "$head" --arg bot "$bot" '[.data.repository.pullRequest.reviews.nodes[] | select(.author.login == $bot) |

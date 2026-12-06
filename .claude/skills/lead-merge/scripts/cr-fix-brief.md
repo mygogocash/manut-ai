@@ -14,7 +14,9 @@ thread (`gh api graphql -f query='mutation{resolveReviewThread(input:{threadId:"
 an approval, a secret's handling or a test to satisfy a comment.
 Fix the class, not the instance: CodeRabbit finds the siblings of a mistake in its next review, so for each finding
 search the whole diff for the same mistake and fix every case in this push. The patterns it finds most here, and how to
-write each, are in `.claude/rules/coderabbit-*.md` (the coderabbit-standard skill). Name the rule in your reply.
+write each, are in `.claude/rules/coderabbit-*.md` (the coderabbit-standard skill, item crstd). If your worktree has
+no such files yet, read them with `git show origin/chore/coderabbit-standard:.claude/rules/coderabbit-standard.md`, or
+from alpha once that item has merged. Name the rule in your reply.
 Never answer a real bug with "its own item" or "later": the owner wants every real finding fixed on this pull request
 (5 Dec 2026), however much it touches. A security finding is always fixed here.
 

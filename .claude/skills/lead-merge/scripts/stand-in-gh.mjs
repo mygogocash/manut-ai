@@ -149,13 +149,15 @@ export const setPull = (dir, number, pr, read) =>
  *  for the rule that a review must cover the newest commit that is not a merge; without them the head "h" is reviewed. */
 export const setReview = (dir, number, { open = 0, pending = false, commits, reviews, comments } = {}) => {
   const bot = { login: "coderabbitai" };
-  const said = (comments ?? []).map((c) => ({ author: bot, body: c.body, createdAt: c.at ?? "2026-12-06T00:00:00Z" }));
+  const said = (comments ?? []).map((c) => ({ author: bot, body: c.body, createdAt: c.at ?? "2026-12-06T00:00:00Z", updatedAt: c.at ?? "2026-12-06T00:00:00Z" }));
+  // A "still reviewing" comment counts only while it is recent, so the stand-in's is written now, to the second.
+  const justNow = new Date().toISOString().replace(/\.\d+Z$/, "Z");
   const pr = {
     headRefOid: commits ? commits[commits.length - 1].oid : "h",
     commits: { nodes: (commits ?? []).map((c) => ({ commit: { oid: c.oid, committedDate: c.at ?? "2026-12-06T00:00:00Z", parents: { totalCount: c.merge ? 2 : 1 } } })) },
     reviews: { nodes: reviews ? reviews.map((r) => ({ author: bot, commit: { oid: r.oid }, body: r.body ?? "" }))
       : pending ? [] : [{ author: bot, commit: { oid: "h" }, body: "## Actionable comments" }] },
-    comments: { nodes: [...said, ...(pending ? [{ author: bot, body: "Currently processing new changes in this PR.", createdAt: "2026-12-06T00:00:00Z" }] : [])] },
+    comments: { nodes: [...said, ...(pending ? [{ author: bot, body: "Currently processing new changes in this PR.", createdAt: justNow, updatedAt: justNow }] : [])] },
     first: { nodes: [] },
     reviewThreads: { nodes: Array.from({ length: open }, () => ({ isResolved: false, isOutdated: false, comments: { nodes: [{ author: bot }] } })) },
   };

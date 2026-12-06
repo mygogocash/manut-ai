@@ -773,6 +773,23 @@ describe("cr-state.sh: a review must cover the newest commit that is not a merge
     assert.equal(read("quiet-before", { commits, reviews: [review("c1")], comments: [quiet("2026-12-06T07:30:00Z")] }).out, "none");
   });
 
+  it("reads a history of merges only as reviewed only once CodeRabbit has reviewed something", () => {
+    assert.equal(read("merges-only-unreviewed", { commits: [merge("m1"), merge("m2")], reviews: [reply("m2")] }).out, "none");
+    assert.equal(read("merges-only-reviewed", { commits: [merge("m1"), merge("m2")], reviews: [review("m1")] }).out, "clean");
+  });
+
+  it("is pending only while a \"still reviewing\" comment is recent, and asks once it has gone stale", () => {
+    const at = (minutesAgo) => new Date(Date.now() - minutesAgo * 60000).toISOString().replace(/\.\d+Z$/, "Z");
+    const marker = (minutesAgo) => ({ body: "Currently processing new changes in this PR.", at: at(minutesAgo) });
+    const history = { commits: [real("c1", at(120)), real("c2", at(90))], reviews: [review("c1"), reply("c2")] };
+    assert.equal(read("marker-fresh", { ...history, comments: [marker(5)] }, "--ask").out, "pending");
+    const stale = read("marker-stale", { ...history, comments: [marker(60)] }, "--ask");
+    assert.equal(stale.out, "none");
+    assert.equal(stale.asks, 1);
+    // A marker older than the newest real commit is about an earlier head.
+    assert.equal(read("marker-before-commit", { commits: [real("c1", at(120)), real("c2", at(3))], reviews: [review("c1")], comments: [marker(10)] }).out, "none");
+  });
+
   it("reads open threads only once the newest real commit is reviewed", () => {
     assert.equal(read("open", { open: 2, commits: [real("c1"), merge("m1")], reviews: [review("c1")] }).out, "open 2");
   });
