@@ -15,7 +15,7 @@
 //! find, and also anything a key's continuation would make them find. A private key block is masked a line at a time as
 //! it streams, so a block of kilobytes needs no holdback of kilobytes.
 //!
-//! Nothing uses it yet: item 205c puts it in the daemon's `Terminal::output` and the stderr reader.
+//! The daemon masks a terminal through it on the normal screen (item 205c), inside `mask_screen.rs`'s masker (item 205d).
 use std::ops::Range;
 use std::sync::OnceLock;
 use std::time::{Duration, Instant};
@@ -391,7 +391,7 @@ fn transparent(events: &[ControlSequence]) -> bool {
 /// A character a key's run is made of. `.` and `:` are too, past the design's list: a JSON web token's parts are joined by
 /// dots and a Telegram bot's token starts with its number and a colon, so a key cut just after either is held whole
 /// rather than sent up to the cut. Holding more only waits longer.
-fn token_char(c: char) -> bool {
+pub(super) fn token_char(c: char) -> bool {
     c.is_ascii_alphanumeric() || matches!(c, '_' | '-' | '+' | '/' | '=' | '.' | ':')
 }
 
@@ -408,7 +408,7 @@ fn block_body(line: &str) -> bool {
 /// double or a single quote, as a quoted value after a secret's name is), each read by [`mask::mask_spans`]. Each is 72
 /// characters, past the longest count the shared patterns ask of a body (60, xAI's). Built here, so no scanner reads the
 /// source as holding a key.
-fn probed(line: &str) -> Vec<Range<usize>> {
+pub(super) fn probed(line: &str) -> Vec<Range<usize>> {
     static PADS: OnceLock<[String; 6]> = OnceLock::new();
     let pads = PADS.get_or_init(|| {
         let mixed = "aB3dE5gH7jK9".repeat(6);
@@ -418,7 +418,7 @@ fn probed(line: &str) -> Vec<Range<usize>> {
 }
 
 /// `spans` in order, with those that overlap or touch made one.
-fn merged(mut spans: Vec<Range<usize>>) -> Vec<Range<usize>> {
+pub(super) fn merged(mut spans: Vec<Range<usize>>) -> Vec<Range<usize>> {
     spans.sort_by_key(|s| s.start);
     let mut out: Vec<Range<usize>> = Vec::with_capacity(spans.len());
     for s in spans {

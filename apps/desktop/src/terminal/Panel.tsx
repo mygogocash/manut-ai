@@ -16,7 +16,7 @@ import { t } from "../i18n";
 import { FindBar } from "../sessions/term/find-bar";
 import { FIND_EVENT, type FindRequest } from "../sessions/term/engine-find";
 import { addTerminalTab, closePane, closeTerminalTab, equalizePanes, focusBeforePanel, focusPane, getTermPanel, leafName, movePane, movePaneFocus, pickTerminalTab, returnPane, seenTerminalTab, setPaneRatio, splitPane, stepPaneFocus, toggleTerminal, useTermPanel, zoomPane, type TermPane, type TermTab } from "./state";
-import { ALT_SCREEN_EVENT, attachTerm, disposeTerm, dropOnPane, focusTerm, relookTerms, showTerm, wireFileDrop } from "./terms";
+import { attachTerm, disposeTerm, dropOnPane, focusTerm, relookTerms, showTerm, wireFileDrop } from "./terms";
 import { clampRatio, isPane, MAX_PANES, panesOf, PANE_MIN_ROWS, PANE_MIN_W, type Layout } from "./layout";
 import { readTermSettings } from "../sessions/term/settings";
 import { useDimStyle } from "../sessions/SplitView";
@@ -112,15 +112,6 @@ function PaneBody({ pane, tab, front, shown, split, mode, focus }: NodeProps & {
       undo();
     };
   }, [pane.id]);
-  // The alternate screen is not masked yet (item 205c): while a full-screen program is on it, the pane says so.
-  const [alt, setAlt] = useState(false);
-  useEffect(() => {
-    const el = wrap.current;
-    if (!el) return;
-    const on = (e: Event) => setAlt((e as CustomEvent<boolean>).detail);
-    el.addEventListener(ALT_SCREEN_EVENT, on);
-    return () => el.removeEventListener(ALT_SCREEN_EVENT, on);
-  }, [pane.id]);
   const focused = tab.focus === pane.id;
   // a terminal that is in the second window is not on this page: it is neither shown nor given the keyboard here
   useEffect(() => showTerm(pane.id, shown && !away), [shown, away, pane.id]);
@@ -148,11 +139,6 @@ function PaneBody({ pane, tab, front, shown, split, mode, focus }: NodeProps & {
       onPointerDownCapture={() => focusPane(pane.id)}
     >
       {away ? <PanePlaceholder /> : <div className="term-box" ref={box} />}
-      {alt && !away && (
-        <p className="termpanel-altnote" role="status" data-testid="termpanel-altnote">
-          {t("termpanel.altNotMasked")}
-        </p>
-      )}
       {find && shown && !away && <FindBar req={find} onClose={() => setFind(null)} />}
     </div>
   );

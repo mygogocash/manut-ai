@@ -1,0 +1,544 @@
+//! The terminal's masker for both screens (item 205d, `docs/terminal-masking.md`, "The alternate screen").
+//!
+//! On the normal screen a terminal's output is a stream of lines, and [`StreamMasker`] masks it as it passes. A
+//! full-screen program (an editor, a pager, `htop`) paints the alternate screen by cursor address instead, so a key on it
+//! can be drawn in pieces, in any order and over several reads, and no stretch of the bytes holds it whole. So while the
+//! program is on the alternate screen its drawing never reaches the page: the daemon keeps a shadow of the screen (doy's
+//! vt100), feeds it every byte, and the page is drawn from that shadow with every key's cells written as `•`, through
+//! the escape codes vt100 writes to turn the screen the page has into the masked one (`contents_diff`). Only the
+//! controls that draw nothing (a mode the page must know, a query the page answers, a title) are handed on as the
+//! program wrote them, after the drawing.
+//!
+//! A row's keys are found as the stream masker finds a line's: the shared patterns (`mask::mask_spans`) and, at the end
+//! of each run of a key's characters, the same made-up continuations a flush reads (`mask_stream::probed`), so the head
+//! of a key whose tail is not drawn yet is masked too. The tail drawn before its head is the one order a single screen
+//! cannot tell from ordinary text, so the drawing is held [`HOLD_TIME`] after the read that changed the screen and the
+//! screen read then, as the stream masker holds a line's end: a key drawn within one hold in any order is masked whole.
+use std::collections::HashMap;
+use std::fmt::Write as _;
+use std::num::NonZeroU16;
+use std::ops::Range;
+use std::time::Instant;
+
+use super::mask_stream::{self, StreamMasker, HOLD_TIME};
+use super::records::Size;
+use super::scanner::{ControlSequence, ControlSequenceScanner, State};
+use crate::mask;
+
+/// The most drawing-free controls kept for the next render before it is drawn at once, so a program that only sends
+/// titles or queries cannot grow the daemon's memory.
+const CONTROLS_MAX: usize = 64 * 1024;
+
+/// The most rows' masks kept by their text. A screen that scrolls shows again rows it showed a moment ago, so each is read
+/// by the patterns once.
+const ROWS_KEPT: usize = 2048;
+
+/// Private modes the page is not handed while on the alternate screen, because the shadow draws their effect itself:
+/// origin mode, wrapping, the cursor shown (its diff carries that), the screens themselves and saving the cursor.
+const DRAWING_MODES: [&str; 7] = ["6", "7", "25", "47", "1047", "1048", "1049"];
+
+pub struct ScreenMasker {
+    stream: StreamMasker,
+    /// Reads the bytes for where each control sequence ends, so a switch of screens is found at its byte.
+    scanner: ControlSequenceScanner,
+    run: Vec<u8>,
+    events: Vec<ControlSequence>,
+    /// A UTF-8 character begun in text and not yet ended.
+    ch: Vec<u8>,
+    /// The program's screen as it drew it, unmasked. It never leaves this struct.
+    shadow: vt100::Parser,
+    /// Bytes for the shadow not yet given to it.
+    input: Vec<u8>,
+    /// Whether G0 and G1 hold DEC's line-drawing set, and whether G1 is shifted in. vt100 has no character sets, so text
+    /// in that set is given to the shadow as the box characters the page would show.
+    graphics: [bool; 2],
+    shifted: bool,
+    /// Whether the program is on the alternate screen, as the shadow sees it.
+    alt: bool,
+    /// The masked screen the page has now; none when the page must be drawn whole (the screen was entered or resized).
+    sent: Option<vt100::Screen>,
+    /// Drawing-free controls waiting to follow the next render.
+    controls: Vec<u8>,
+    dirty: bool,
+    since: Option<Instant>,
+    rows: HashMap<String, Vec<Range<usize>>>,
+}
+
+impl ScreenMasker {
+    pub fn new(size: Size) -> Self {
+        let (rows, cols) = dims(size);
+        ScreenMasker {
+            stream: StreamMasker::new(),
+            scanner: ControlSequenceScanner::default(),
+            run: Vec::new(),
+            events: Vec::new(),
+            ch: Vec::new(),
+            shadow: vt100::Parser::new(rows, cols, 0),
+            input: Vec::new(),
+            graphics: [false; 2],
+            shifted: false,
+            alt: false,
+            sent: None,
+            controls: Vec::new(),
+            dirty: false,
+            since: None,
+            rows: HashMap::new(),
+        }
+    }
+
+    /// A masker for a terminal adopted in a handover, from its ring's replay: the bytes the page was handed, which are
+    /// already masked, so the shadow starts as the screen the page shows and nothing unmasked crosses the handover. When
+    /// the switch to the alternate screen has left the ring, `alternate` (the ring's own record of its modes) says so.
+    pub fn resumed(size: Size, replay: &[u8], alternate: bool) -> Self {
+        let mut m = Self::new(size);
+        m.shadow.process(replay);
+        if alternate && !m.shadow.screen().alternate_screen() {
+            let (rows, cols) = dims(size);
+            m.shadow = vt100::Parser::new(rows, cols, 0);
+            m.shadow.process(b"\x1b[?1049h");
+            m.shadow.process(replay);
+        }
+        m.alt = m.shadow.screen().alternate_screen();
+        if m.alt {
+            m.sent = Some(m.shadow.screen().clone());
+        }
+        m
+    }
+
+    /// The terminal was given a new size: the shadow takes it, and the next render draws the page whole.
+    pub fn resize(&mut self, size: Size) {
+        let (rows, cols) = dims(size);
+        self.process();
+        self.shadow.set_size(rows, cols);
+        self.sent = None;
+        self.dirty |= self.alt;
+    }
+
+    /// One batch of output, read at `now`: what may be handed on now. On the normal screen it is the stream masker's; on
+    /// the alternate screen nothing of the program's drawing is, and the render follows at [`Self::deadline`].
+    pub fn feed(&mut self, bytes: &[u8], now: Instant) -> Vec<u8> {
+        let mut out = Vec::new();
+        // the first byte not yet given to the stream masker
+        let mut seg = 0;
+        for (i, &b) in bytes.iter().enumerate() {
+            let in_char = self.scanner.in_char();
+            let events = &mut self.events;
+            self.scanner.feed(&[b], |e| events.push(e));
+            let ground = self.scanner.state() == State::Ground;
+            if !self.run.is_empty() {
+                self.run.push(b);
+                if ground && !self.scanner.in_char() {
+                    if self.sequence_end(&bytes[seg..=i], now, &mut out) {
+                        seg = i + 1;
+                    }
+                }
+                continue;
+            }
+            if !self.ch.is_empty() {
+                if in_char && (0x80..=0xbf).contains(&b) {
+                    self.ch.push(b);
+                    if !ground {
+                        // a C1 control written in UTF-8 opened a sequence
+                        self.run = std::mem::take(&mut self.ch);
+                    } else if !self.scanner.in_char() {
+                        let ch = std::mem::take(&mut self.ch);
+                        self.text(&ch);
+                    }
+                    continue;
+                }
+                // cut short: the shadow reads it as the page does
+                let ch = std::mem::take(&mut self.ch);
+                self.text(&ch);
+            }
+            if !ground {
+                self.run.push(b);
+            } else if self.scanner.in_char() {
+                self.ch.push(b);
+            } else {
+                self.ground(b);
+            }
+        }
+        self.process();
+        if !self.alt {
+            out.extend(self.stream.feed(&bytes[seg..], now));
+        } else {
+            if self.dirty || !self.controls.is_empty() {
+                self.since.get_or_insert(now);
+            }
+            if self.controls.len() > CONTROLS_MAX {
+                self.render(&mut out);
+            }
+        }
+        out
+    }
+
+    /// When what is held must be handed on, if anything is held.
+    pub fn deadline(&self) -> Option<Instant> {
+        let screen = self.since.map(|t| t + HOLD_TIME);
+        match (screen, self.stream.deadline()) {
+            (Some(a), Some(b)) => Some(a.min(b)),
+            (a, b) => a.or(b),
+        }
+    }
+
+    /// What is held, handed on when its time is up at `now`.
+    pub fn poll(&mut self, now: Instant) -> Vec<u8> {
+        let mut out = self.stream.poll(now);
+        if self.since.is_some_and(|t| t + HOLD_TIME <= now) {
+            self.render(&mut out);
+        }
+        out
+    }
+
+    /// Everything held, handed on now (before a handover, when the program ends): the stream masker's flush, and the
+    /// alternate screen drawn masked as it stands.
+    pub fn flush(&mut self) -> Vec<u8> {
+        let mut out = self.stream.flush();
+        if self.alt && (self.dirty || !self.controls.is_empty() || self.sent.is_none()) {
+            self.render(&mut out);
+        }
+        out
+    }
+
+    /// Whether the program is on the alternate screen.
+    #[cfg(test)]
+    pub fn alternate(&self) -> bool {
+        self.alt
+    }
+
+    /// A byte in text: printable, or a C0 control.
+    fn ground(&mut self, b: u8) {
+        match b {
+            0x0e => self.shifted = true,
+            0x0f => self.shifted = false,
+            0x07 if self.alt => self.controls.push(b),
+            _ => {}
+        }
+        self.text(&[b]);
+    }
+
+    /// Text for the shadow. On the normal screen the shadow is given none: the stream masker reads that screen, and a
+    /// shell's output is the daemon's busiest path, so the shadow is not made to draw what it never renders.
+    fn text(&mut self, bytes: &[u8]) {
+        if !self.alt {
+            return;
+        }
+        let set = self.graphics[usize::from(self.shifted)];
+        match bytes {
+            [b @ 0x5f..=0x7e] if set => {
+                let mut c = [0; 4];
+                self.input.extend_from_slice(line_drawing(*b).encode_utf8(&mut c).as_bytes());
+            }
+            _ => self.input.extend_from_slice(bytes),
+        }
+        self.dirty |= self.alt;
+    }
+
+    /// A control sequence has ended, its last byte the last of `upto` (the bytes since the stream masker was last given
+    /// any). Whether the screen switched at it, so the stream masker is given only the bytes after it.
+    fn sequence_end(&mut self, upto: &[u8], now: Instant, out: &mut Vec<u8>) -> bool {
+        let run = std::mem::take(&mut self.run);
+        let events = std::mem::take(&mut self.events);
+        let shadow = self.for_shadow(&run, &events);
+        let switch = switches(&events);
+        if !self.alt {
+            // Of the normal screen the shadow is given only private modes (the screens among them, and the cursor
+            // shown or hidden, which a program often sets just before it switches) and full resets.
+            let mode = matches!(events.as_slice(), [ControlSequence::Csi(s, b'h' | b'l')] if s.starts_with('?'));
+            if mode || switch {
+                self.input.extend(shadow);
+            }
+            if switch {
+                self.process();
+                if self.shadow.screen().alternate_screen() {
+                    // The switch is a breaking control to the stream masker: it hands on the text before it and the
+                    // switch itself, and holds nothing after.
+                    out.extend(self.stream.feed(upto, now));
+                    out.extend(self.stream.flush());
+                    self.alt = true;
+                    self.sent = None;
+                    self.dirty = true;
+                    return true;
+                }
+            }
+            return false;
+        }
+        if switch {
+            // The screen as it stands goes out before the program leaves it.
+            self.process();
+            self.render(out);
+            self.input.extend(shadow);
+            self.process();
+            if !self.shadow.screen().alternate_screen() {
+                out.extend(&run);
+                self.alt = false;
+                self.sent = None;
+                self.dirty = false;
+                self.since = None;
+                return true;
+            }
+            self.dirty = true;
+            return false;
+        }
+        if let Some(passed) = passes(&run, &events) {
+            self.controls.extend(passed);
+        }
+        self.input.extend(shadow);
+        self.dirty = true;
+        false
+    }
+
+    /// The bytes the shadow is given for a sequence: as written, but for the character sets, which are noted here, and
+    /// mode 1047, which vt100 does not know and is given as the 47 it is plus the clearing xterm does on leaving it.
+    fn for_shadow(&mut self, run: &[u8], events: &[ControlSequence]) -> Vec<u8> {
+        match events {
+            [ControlSequence::Escape(i, f)] if i == "(" || i == ")" => {
+                self.graphics[usize::from(i == ")")] = *f == b'0';
+                run.to_vec()
+            }
+            [ControlSequence::Csi(s, f @ (b'h' | b'l'))] if s.starts_with('?') && params(s).any(|p| p == "1047") => {
+                let kept: Vec<&str> = params(s).map(|p| if p == "1047" { "47" } else { p }).collect();
+                let clear = if *f == b'l' { "\x1b[2J" } else { "" };
+                format!("{clear}\x1b[?{}{}", kept.join(";"), char::from(*f)).into_bytes()
+            }
+            _ => run.to_vec(),
+        }
+    }
+
+    fn process(&mut self) {
+        if !self.input.is_empty() {
+            self.shadow.process(&self.input);
+            self.input.clear();
+        }
+    }
+
+    /// The page is brought to the masked screen, then handed the controls that waited.
+    fn render(&mut self, out: &mut Vec<u8>) {
+        self.process();
+        let masked = self.masked();
+        let drawing = match &self.sent {
+            Some(prev) => masked.contents_diff(prev),
+            // Drawn whole: the page's character set is put back to ASCII first, since the box characters come as text.
+            None => format!("\x1b(B\x0f{}", masked.contents_formatted()),
+        };
+        out.extend_from_slice(drawing.as_bytes());
+        out.append(&mut self.controls);
+        self.sent = Some(masked);
+        self.dirty = false;
+        self.since = None;
+    }
+
+    /// The shadow with every key's cells written as `•` in the key's own colours. The cursor and the colours being drawn
+    /// with are put back as they were, so the page's cursor stands where the program's does.
+    fn masked(&mut self) -> vt100::Screen {
+        let cells = self.masked_cells();
+        let screen = self.shadow.screen();
+        if cells.is_empty() {
+            return screen.clone();
+        }
+        let (rows, cols) = screen.size();
+        let mark = mask::mask_mark().chars().next().unwrap_or('*');
+        let mut w = String::from("\x1b7\x1b[?6l");
+        for (r, c) in cells {
+            let _ = write!(w, "\x1b[{};{}H", r + 1, c + 1);
+            if let Some(cell) = screen.cell(r, c) {
+                w.push_str(&sgr(cell));
+            }
+            w.push(mark);
+        }
+        w.push_str("\x1b8");
+        let mut p = vt100::Parser::new(rows, cols, 0);
+        *p.screen_mut() = screen.clone();
+        p.process(w.as_bytes());
+        p.screen().clone()
+    }
+
+    /// The cells of every key on the screen, row by row. A row that wraps onto the next, or ends in a key's character
+    /// where the next starts with one, is read with it as one text, so a key the program breaks at the edge is one key.
+    fn masked_cells(&mut self) -> Vec<(u16, u16)> {
+        let screen = self.shadow.screen();
+        let (rows, cols) = (screen.size().0.get(), screen.size().1.get());
+        let mut texts: Vec<(String, Vec<(usize, u16, u16, bool)>)> = Vec::new();
+        let mut text = String::new();
+        let mut at = Vec::new();
+        for r in 0..rows {
+            for c in 0..cols {
+                let Some(cell) = screen.cell(r, c) else { continue };
+                if cell.is_wide_continuation() {
+                    continue;
+                }
+                at.push((text.len(), r, c, cell.is_wide()));
+                match cell.contents() {
+                    "" => text.push(' '),
+                    s => text.push_str(s),
+                }
+            }
+            let edge = |r: u16, c: u16| {
+                screen.cell(r, c).and_then(|x| x.contents().chars().next()).is_some_and(mask_stream::token_char)
+            };
+            let joined = r + 1 < rows && (screen.row_wrapped(r) || (edge(r, cols - 1) && edge(r + 1, 0)));
+            if !joined {
+                texts.push((std::mem::take(&mut text), std::mem::take(&mut at)));
+            }
+        }
+        let mut out = Vec::new();
+        for (text, at) in texts {
+            let spans = self.spans(&text);
+            if spans.is_empty() {
+                continue;
+            }
+            for (off, r, c, wide) in at {
+                if spans.iter().any(|s| s.contains(&off)) {
+                    out.push((r, c));
+                    if wide && c + 1 < cols {
+                        out.push((r, c + 1));
+                    }
+                }
+            }
+        }
+        out
+    }
+
+    /// What is masked in one row's text, read once for each text.
+    fn spans(&mut self, text: &str) -> Vec<Range<usize>> {
+        if let Some(s) = self.rows.get(text) {
+            return s.clone();
+        }
+        let spans = row_spans(text);
+        if self.rows.len() >= ROWS_KEPT {
+            self.rows.clear();
+        }
+        self.rows.insert(text.to_owned(), spans.clone());
+        spans
+    }
+}
+
+/// What a row's text has masked: what the patterns find, and at the end of each run of a key's characters, what a key's
+/// continuation would make them find, as a flush masks a line's held end. A blank row needs no reading.
+pub(super) fn row_spans(text: &str) -> Vec<Range<usize>> {
+    if text.trim().is_empty() {
+        return Vec::new();
+    }
+    let mut all = mask::mask_spans(text);
+    let mut i = 0;
+    while i < text.len() {
+        let Some(start) = text[i..].find(mask_stream::token_char).map(|k| i + k) else { break };
+        let end = text[start..].find(|c| !mask_stream::token_char(c)).map_or(text.len(), |k| start + k);
+        let from = window(text, start);
+        all.extend(
+            mask_stream::probed(&text[from..end])
+                .into_iter()
+                .filter(|s| s.start < end - from)
+                .map(|s| from + s.start..from + s.end.min(end - from)),
+        );
+        i = end;
+    }
+    mask_stream::merged(all)
+}
+
+/// Where the text read before a run starts: up to 128 bytes back, from just after a space, so a secret's name and its
+/// `=` are read with the value after them and no key's prefix is cut in two.
+fn window(text: &str, start: usize) -> usize {
+    let mut floor = start.saturating_sub(128);
+    if floor == 0 {
+        return 0;
+    }
+    while !text.is_char_boundary(floor) {
+        floor += 1;
+    }
+    text[floor..start].find(' ').map_or(start, |k| floor + k + 1)
+}
+
+/// Whether a sequence switches screens, or may: a private mode 47, 1047 or 1049 set or reset, or a full reset.
+fn switches(events: &[ControlSequence]) -> bool {
+    events.iter().any(|e| match e {
+        ControlSequence::Csi(s, b'h' | b'l') => {
+            s.starts_with('?') && params(s).any(|p| matches!(p, "47" | "1047" | "1049"))
+        }
+        ControlSequence::Escape(i, b'c') => i.is_empty(),
+        _ => false,
+    })
+}
+
+/// The bytes of a sequence handed to the page while on the alternate screen, if any: those that draw nothing. A query
+/// the page answers (device attributes and status, a mode's state, the window, the version), a private mode that is not
+/// one of [`DRAWING_MODES`], the keypad, the cursor's shape, a soft reset, the keyboard's protocol, a title or a colour
+/// (OSC but a hyperlink, which vt100 does not keep), a device control string. Every sequence that draws, moves the
+/// cursor, sets colours or a character set, and any the masker does not know, is not handed on: the shadow's render
+/// draws what it did.
+fn passes(run: &[u8], events: &[ControlSequence]) -> Option<Vec<u8>> {
+    // C0 controls inside a sequence run as they come; the page is given none of them but BEL, which ends an OSC.
+    let clean = || run.iter().copied().filter(|&b| b >= 0x20 || b == 0x1b || b == 0x07).collect::<Vec<u8>>();
+    let string = run.starts_with(b"\x1bP") || run.starts_with("\u{90}".as_bytes());
+    match events {
+        [ControlSequence::Escape(i, b'\\')] if i.is_empty() && string => Some(clean()),
+        [ControlSequence::Osc(s)] | [ControlSequence::Osc(s), ControlSequence::Escape(_, b'\\')] => {
+            (!s.starts_with("8;")).then(clean)
+        }
+        [ControlSequence::Escape(i, b'=' | b'>')] if i.is_empty() => Some(clean()),
+        [ControlSequence::Csi(s, f)] => {
+            let marker = s.chars().next().filter(|c| "?<=>".contains(*c));
+            let inter: String = s.chars().rev().take_while(|c| (' '..='/').contains(c)).collect();
+            match (marker, inter.as_str(), *f) {
+                (Some('?'), "", b'h' | b'l') => {
+                    let kept: Vec<&str> = params(s).filter(|p| !DRAWING_MODES.contains(p)).collect();
+                    (!kept.is_empty()).then(|| format!("\x1b[?{}{}", kept.join(";"), char::from(*f)).into_bytes())
+                }
+                (Some('?'), "", b'n' | b'u') | (Some('?'), "$", b'p') => Some(clean()),
+                (Some('<' | '=' | '>'), _, _) => Some(clean()),
+                (None, "", b'c' | b'n' | b't') | (None, " ", b'q') | (None, "!" | "$", b'p') => Some(clean()),
+                _ => None,
+            }
+        }
+        _ => None,
+    }
+}
+
+/// The numeric parameters of a CSI sequence's text, its private marker and intermediates left out.
+fn params(s: &str) -> impl Iterator<Item = &str> {
+    s.trim_start_matches(['?', '<', '=', '>'])
+        .trim_end_matches(|c: char| (' '..='/').contains(&c))
+        .split(';')
+}
+
+/// The SGR that draws a cell as it is drawn: its weight, slant, underline, inversion and colours.
+fn sgr(cell: &vt100::Cell) -> String {
+    let mut s = String::from("\x1b[0");
+    for (on, code) in [(cell.bold(), "1"), (cell.dim(), "2"), (cell.italic(), "3"), (cell.underline(), "4"), (cell.inverse(), "7")] {
+        if on {
+            s.push(';');
+            s.push_str(code);
+        }
+    }
+    for (color, base) in [(cell.fgcolor(), 38), (cell.bgcolor(), 48)] {
+        match color {
+            vt100::Color::Default => {}
+            vt100::Color::Idx(n) => {
+                let _ = write!(s, ";{base};5;{n}");
+            }
+            vt100::Color::Rgb(r, g, b) => {
+                let _ = write!(s, ";{base};2;{r};{g};{b}");
+            }
+        }
+    }
+    s.push('m');
+    s
+}
+
+/// DEC's line-drawing set, as xterm shows it.
+fn line_drawing(b: u8) -> char {
+    const SET: [char; 32] = [
+        ' ', '◆', '▒', '␉', '␌', '␍', '␊', '°', '±', '␤', '␋', '┘', '┐', '┌', '└', '┼', '⎺', '⎻', '─', '⎼', '⎽', '├', '┤',
+        '┴', '┬', '│', '≤', '≥', 'π', '≠', '£', '·',
+    ];
+    SET[usize::from(b - 0x5f)]
+}
+
+fn dims(size: Size) -> (NonZeroU16, NonZeroU16) {
+    let n = |v: u16| NonZeroU16::new(v).unwrap_or(NonZeroU16::MIN);
+    (n(size.rows), n(size.cols))
+}
+
+#[cfg(test)]
+#[path = "mask_screen_tests.rs"]
+mod tests;

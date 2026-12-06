@@ -18,5 +18,4 @@ export const termpanel: Record<keyof typeof en, string> = {
   "termpanel.splitRightAction": "Split right",
   "termpanel.splitDownAction": "Split down",
   "termpanel.shellReturn": "Press {key} to start a new shell.",
-  "termpanel.altNotMasked": "Manut はフルスクリーンのプログラムの画面ではまだキーを隠しません。ターミナルのほかの場所では隠します。",
 };

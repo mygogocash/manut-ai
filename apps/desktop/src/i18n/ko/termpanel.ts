@@ -18,5 +18,4 @@ export const termpanel: Record<keyof typeof en, string> = {
   "termpanel.splitRightAction": "Split right",
   "termpanel.splitDownAction": "Split down",
   "termpanel.shellReturn": "Press {key} to start a new shell.",
-  "termpanel.altNotMasked": "Manut은 전체 화면 프로그램의 화면에서는 아직 키를 가리지 않습니다. 터미널의 다른 곳에서는 가립니다.",
 };

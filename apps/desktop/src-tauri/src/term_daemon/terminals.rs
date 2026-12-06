@@ -5,7 +5,7 @@ use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
 use super::messages::{CloseSignal, ErrorCode, Message, OpenRequest};
 use super::records::*;
-use super::{history::History, mask_stream::StreamMasker, os};
+use super::{history::History, mask_screen::ScreenMasker, mask_stream::StreamMasker, os};
 
 pub const ACK_WAIT: Duration = Duration::from_secs(30);
 const INPUT_BYTES: usize = 256 * 1024;
@@ -51,14 +51,15 @@ struct Terminal {
     blocked: bool,
     progress: Instant,
     closing: Option<Instant>,
-    /// Masks a terminal's output; none for a lane, whose stdout the core parses (see [`Terminal::output`]).
-    masker: Option<StreamMasker>,
+    /// Masks a terminal's output on both screens (items 205c and 205d); none for a lane, whose stdout the core parses (see
+    /// [`Terminal::output`]).
+    masker: Option<ScreenMasker>,
     /// Masks a pipe lane's stderr; idle for a terminal, which has no second stream.
     stderr_masker: StreamMasker,
 }
 impl Terminal {
-    fn masker_for(kind: SessionKind) -> Option<StreamMasker> {
-        (kind == SessionKind::Terminal).then(StreamMasker::new)
+    fn masker_for(kind: SessionKind, size: Size) -> Option<ScreenMasker> {
+        (kind == SessionKind::Terminal).then(|| ScreenMasker::new(size))
     }
     fn detach(&mut self) {
         self.attached = None;
@@ -264,7 +265,11 @@ impl Terminals {
                 History::restore(&entry, &bytes, &error, &tape).map_err(|_| os::refused())?;
             let mut record = entry.session;
             record.attached = false;
-            let kind = record.kind;
+            // The successor's masker starts from the ring, which holds only masked bytes: on the alternate screen its
+            // shadow is the screen the page shows, so its diffs go on from there and nothing unmasked crossed (item 205d).
+            // The stream masker's scanner starts afresh, as item 205c decided.
+            let masker = (record.kind == SessionKind::Terminal)
+                .then(|| ScreenMasker::resumed(record.size, &ring.replay(), ring.alternate()));
             let running = matches!(record.status, SessionState::Running {});
             let pty = if running {
                 Some(match record.kind {
@@ -301,7 +306,7 @@ impl Terminals {
                     blocked: false,
                     progress: Instant::now(),
                     closing: None,
-                    masker: Terminal::masker_for(kind),
+                    masker,
                     stderr_masker: StreamMasker::new(),
                 },
             );
@@ -465,7 +470,7 @@ impl Terminals {
                         blocked: false,
                         progress: now,
                         closing: None,
-                        masker: Terminal::masker_for(kind),
+                        masker: Terminal::masker_for(kind, size),
                         stderr_masker: StreamMasker::new(),
                     },
                 );
@@ -590,6 +595,9 @@ impl Terminals {
                 };
                 if t.pty.as_ref().is_some_and(|pty| pty.resize(size).is_ok()) {
                     t.record.size = size;
+                    if let Some(masker) = &mut t.masker {
+                        masker.resize(size);
+                    }
                 }
             }
             Message::Foreground { id } => {
@@ -641,6 +649,15 @@ impl Terminals {
             t.release_held(now, true, &mut out);
         }
         self.pending.extend(out);
+    }
+    /// The soonest a masker's held output is due, so the loop wakes for it rather than at its next 25 ms wait: the
+    /// alternate screen's drawing waits for its hold (item 205d), and should wait no longer.
+    pub fn deadline(&self) -> Option<Instant> {
+        self.live
+            .values()
+            .flat_map(|t| [t.masker.as_ref().and_then(|m| m.deadline()), t.stderr_masker.deadline()])
+            .flatten()
+            .min()
     }
     pub fn tick(&mut self, now: Instant) -> Vec<Delivery> {
         let mut out = std::mem::take(&mut self.pending);

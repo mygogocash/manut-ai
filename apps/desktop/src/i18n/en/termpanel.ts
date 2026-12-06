@@ -16,5 +16,4 @@ export const termpanel = {
   "termpanel.splitRightAction": "Split right",
   "termpanel.splitDownAction": "Split down",
   "termpanel.shellReturn": "Press {key} to start a new shell.",
-  "termpanel.altNotMasked": "Manut does not hide keys on a full-screen program's screen yet. Keys elsewhere in the terminal are hidden.",
 };

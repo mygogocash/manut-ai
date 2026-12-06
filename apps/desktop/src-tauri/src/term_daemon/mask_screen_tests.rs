@@ -1,0 +1,286 @@
+//! The alternate screen's masker (item 205d). A second vt100 parser stands in for the page: it is fed exactly what the
+//! masker hands on, and what it shows is checked. No key here is real: each is built from made-up pieces, and the first
+//! test checks the shared patterns find each, so a changed pattern cannot make a test pass by hiding nothing.
+use std::time::Duration;
+
+use super::*;
+
+const SIZE: Size = Size { rows: 24, cols: 80 };
+
+fn keys() -> Vec<String> {
+    vec![
+        format!("ghp_{}", "a1B2".repeat(9)),
+        format!("AKIA{}", "Q7W2E9R4T6Y1U3I5"),
+        format!("sk-proj-{}", "Zx9Kq3Lm7Np2Rt5Vw8Yb4Cd6Fg1Hj0".repeat(2)),
+        format!("xoxb-{}", "1234567890-abcdefABCDEF0123456789"),
+    ]
+}
+
+/// No stretch of six bytes of `key` past its first four (a prefix is no secret) is in `bytes`.
+fn shows_no_part_of(bytes: &[u8], key: &str) -> bool {
+    key.as_bytes()[4..].windows(6).all(|w| !bytes.windows(6).any(|t| t == w))
+}
+
+/// What a page fed `bytes` from the start shows.
+fn page(bytes: &[u8]) -> vt100::Parser {
+    let mut p = vt100::Parser::new(NonZeroU16::new(SIZE.rows).unwrap(), NonZeroU16::new(SIZE.cols).unwrap(), 0);
+    p.process(bytes);
+    p
+}
+
+fn row(p: &vt100::Parser, r: u16) -> String {
+    p.screen().rows(0, SIZE.cols).nth(usize::from(r)).unwrap_or_default()
+}
+
+fn cup(r: u16, c: u16) -> String {
+    format!("\x1b[{};{}H", r + 1, c + 1)
+}
+
+/// A masker already on the alternate screen, with what it handed on so far.
+fn on_alt(now: Instant) -> (ScreenMasker, Vec<u8>) {
+    let mut m = ScreenMasker::new(SIZE);
+    let out = m.feed(b"$ vim\r\n\x1b[?1049h\x1b[H\x1b[2J", now);
+    assert!(m.alternate());
+    (m, out)
+}
+
+/// Every batch, each a `gap` after the last, then everything held: what the page was handed.
+fn run(batches: &[String], gap: Duration) -> Vec<u8> {
+    let start = Instant::now();
+    let (mut m, mut out) = on_alt(start);
+    let mut now = start;
+    for b in batches {
+        out.extend(m.feed(b.as_bytes(), now));
+        now += gap;
+        out.extend(m.poll(now));
+    }
+    out.extend(m.flush());
+    out
+}
+
+#[test]
+fn the_keys_are_ones_the_shared_patterns_find() {
+    for key in keys() {
+        assert!(!mask::mask_secrets(&format!("token {key}")).contains(&key[4..]), "{key} is not found");
+    }
+}
+
+#[test]
+fn a_key_drawn_in_one_read_never_reaches_the_page_and_the_rest_is_drawn() {
+    for key in keys() {
+        let out = run(&[format!("{}title: notes{}token {key} end{}", cup(0, 0), cup(5, 2), cup(23, 0))], Duration::ZERO);
+        assert!(shows_no_part_of(&out, &key), "{key}");
+        let p = page(&out);
+        assert_eq!(row(&p, 0).trim_end(), "title: notes");
+        let shown = row(&p, 5);
+        assert!(shown.starts_with("  token "), "{shown}");
+        // A cell for each of the key's characters, so every column after it stays where it was. The word after the key
+        // may be masked too, as a flush masks what a key's continuation could reach: hiding more, never less.
+        let masked = shown.chars().filter(|&c| c == '•').count();
+        assert!(masked >= key.chars().count() - 4, "{shown}");
+        assert_eq!(shown.trim_end().chars().count(), "  token ".len() + key.len() + " end".len(), "{shown}");
+        assert_eq!(p.screen().cursor_position(), (23, 0));
+    }
+}
+
+#[test]
+fn a_key_split_across_two_reads_at_every_byte_is_never_shown() {
+    for key in keys() {
+        let text = format!("{}token {key} end", cup(3, 1));
+        for cut in 1..text.len() {
+            if !text.is_char_boundary(cut) {
+                continue;
+            }
+            // straight after, and with the hold's time out between the two reads
+            for gap in [Duration::ZERO, HOLD_TIME * 2] {
+                let out = run(&[text[..cut].to_string(), text[cut..].to_string()], gap);
+                assert!(shows_no_part_of(&out, &key), "cut at {cut}, gap {gap:?}");
+            }
+        }
+    }
+}
+
+#[test]
+fn a_key_drawn_out_of_order_by_cursor_moves_is_never_shown() {
+    for key in keys() {
+        let chars: Vec<char> = key.chars().collect();
+        // Each character on its own, by its own cursor move: last to first, then from the middle outwards.
+        let backwards: String = (0..chars.len()).rev().map(|i| format!("{}{}", cup(7, 10 + i as u16), chars[i])).collect();
+        let mut middle: Vec<usize> = (0..chars.len()).collect();
+        middle.sort_by_key(|&i| (i as isize - chars.len() as isize / 2).abs());
+        let outwards: String = middle.iter().map(|&i| format!("{}{}", cup(7, 10 + i as u16), chars[i])).collect();
+        // the tail first and the head after, as two pieces
+        let half = chars.len() / 2;
+        let tail = format!("{}{}", cup(9, 10 + half as u16), chars[half..].iter().collect::<String>());
+        let head = format!("{}{}", cup(9, 10), chars[..half].iter().collect::<String>());
+        for drawing in [&backwards, &outwards] {
+            let out = run(&[drawing.clone()], Duration::ZERO);
+            assert!(shows_no_part_of(&out, &key), "one read");
+            assert_eq!(row(&page(&out), 7).trim().chars().filter(|&c| c == '•').count(), chars.len());
+        }
+        // A read for each character, all within one hold.
+        let reads: Vec<String> = (0..chars.len()).rev().map(|i| format!("{}{}", cup(7, 10 + i as u16), chars[i])).collect();
+        let out = run(&reads, Duration::ZERO);
+        let shown: String = String::from_utf8_lossy(&out).chars().filter(|c| c.is_ascii_alphanumeric()).collect();
+        assert!(!shown.contains(&key[key.len() - 6..]), "a read a character");
+        assert!(shows_no_part_of(&out, &key));
+        for gap in [Duration::ZERO, HOLD_TIME / 2] {
+            let out = run(&[tail.clone(), head.clone()], gap);
+            assert!(shows_no_part_of(&out, &key), "tail then head, gap {gap:?}");
+        }
+        // The head first: it is masked when drawn, whatever comes after and however late.
+        let out = run(&[head.clone(), tail.clone()], HOLD_TIME * 10);
+        assert!(shows_no_part_of(&out, &key), "head then tail, late");
+    }
+}
+
+#[test]
+fn a_key_the_program_breaks_at_the_screen_edge_is_one_key() {
+    for key in keys() {
+        let cut = 6;
+        let first = &key[..cut];
+        let rest = &key[cut..];
+        let out = run(&[format!("{}{first}{}{rest}", cup(4, SIZE.cols - cut as u16), cup(5, 0))], Duration::ZERO);
+        assert!(shows_no_part_of(&out, &key), "{key}");
+    }
+}
+
+#[test]
+fn controls_that_draw_nothing_reach_the_page_and_drawing_ones_do_not() {
+    let start = Instant::now();
+    let (mut m, _) = on_alt(start);
+    let mut out = m.feed(b"\x1b[?2004h\x1b[?1000;1006h\x1b[c\x1b[6n\x1b]0;notes\x07\x1b=\x1b[2 q\x1b[>1u", start);
+    out.extend(m.feed(b"\x1b[5;5Hhi\x1b[?25l\x1b[4h\x1b(0\x1b]8;;https://example.com\x07", start));
+    assert!(out.is_empty(), "held until the render");
+    out.extend(m.poll(start + HOLD_TIME));
+    let text = String::from_utf8_lossy(&out);
+    for passed in ["\x1b[?2004h", "\x1b[?1000;1006h", "\x1b[c", "\x1b[6n", "\x1b]0;notes\x07", "\x1b=", "\x1b[2 q", "\x1b[>1u"] {
+        assert!(text.contains(passed), "{passed:?} was not handed on");
+    }
+    for kept in ["\x1b[4h", "\x1b(0", "\x1b]8;"] {
+        assert!(!text.contains(kept), "{kept:?} was handed on");
+    }
+    // The drawing comes from the shadow instead, and the cursor is hidden by its diff.
+    let p = page(&[b"\x1b[?1049h".as_slice(), &out].concat());
+    assert_eq!(&row(&p, 4)[4..6], "hi");
+    assert!(p.screen().hide_cursor());
+}
+
+#[test]
+fn line_drawing_reaches_the_page_as_box_characters() {
+    let out = run(&[format!("{}\x1b(0lqqk\x1b(B ok", cup(0, 0))], Duration::ZERO);
+    assert!(row(&page(&out), 0).starts_with("┌──┐ ok"));
+}
+
+#[test]
+fn leaving_the_alternate_screen_hands_the_stream_back_to_the_stream_masker() {
+    let key = &keys()[0];
+    let start = Instant::now();
+    let (mut m, mut out) = on_alt(start);
+    out.extend(m.feed(format!("{}editing", cup(2, 0)).as_bytes(), start));
+    out.extend(m.feed(format!("\x1b[?1049l$ echo token {key}\r\n").as_bytes(), start));
+    assert!(!m.alternate());
+    out.extend(m.flush());
+    assert!(shows_no_part_of(&out, key));
+    let text = String::from_utf8_lossy(&out);
+    // the screen as it stood went out before the switch, and the switch is handed on as the program wrote it
+    let drawn = text.find("editing").expect("drawn before leaving");
+    let left = text.find("\x1b[?1049l").expect("left");
+    assert!(drawn < left);
+    assert!(text[left..].contains("$ echo token "));
+}
+
+#[test]
+fn mode_1047_and_47_are_alternate_screens_too() {
+    for (enter, leave) in [("\x1b[?1047h", "\x1b[?1047l"), ("\x1b[?47h", "\x1b[?47l")] {
+        let key = &keys()[1];
+        let start = Instant::now();
+        let mut m = ScreenMasker::new(SIZE);
+        let mut out = m.feed(enter.as_bytes(), start);
+        assert!(m.alternate(), "{enter:?}");
+        let half = key.len() / 2;
+        out.extend(m.feed(format!("{}{}{}{}", cup(1, 10 + half as u16), &key[half..], cup(1, 10), &key[..half]).as_bytes(), start));
+        out.extend(m.feed(leave.as_bytes(), start));
+        assert!(!m.alternate(), "{leave:?}");
+        assert!(shows_no_part_of(&out, key));
+    }
+}
+
+#[test]
+fn a_resize_draws_the_page_whole_at_the_new_size() {
+    let start = Instant::now();
+    let (mut m, mut out) = on_alt(start);
+    out.extend(m.feed(format!("{}left", cup(0, 0)).as_bytes(), start));
+    out.extend(m.flush());
+    m.resize(Size { rows: 10, cols: 40 });
+    let after = m.feed(format!("{}right", cup(9, 30)).as_bytes(), start);
+    assert!(after.is_empty());
+    let after = m.flush();
+    // drawn whole: the screen cleared and every cell written again
+    assert!(String::from_utf8_lossy(&after).contains("\x1b[H\x1b[J"));
+    let mut p = vt100::Parser::new(NonZeroU16::new(10).unwrap(), NonZeroU16::new(40).unwrap(), 0);
+    p.process(&after);
+    assert!(p.screen().contents().contains("left"));
+    assert!(p.screen().contents().contains("right"));
+}
+
+#[test]
+fn a_masker_resumed_from_the_ring_after_a_handover_goes_on_from_the_page_s_screen() {
+    let key = &keys()[2];
+    let start = Instant::now();
+    let (mut m, mut ring) = on_alt(start);
+    ring.extend(m.feed(format!("{}token {key}{}status", cup(1, 0), cup(2, 0)).as_bytes(), start));
+    ring.extend(m.flush());
+    assert!(shows_no_part_of(&ring, key));
+    // The successor is given only the ring, which holds no key, and draws on from it with a diff.
+    let mut next = ScreenMasker::resumed(SIZE, &ring, true);
+    assert!(next.alternate());
+    let more = [next.feed(format!("{}more", cup(3, 0)).as_bytes(), start), next.flush()].concat();
+    assert!(!String::from_utf8_lossy(&more).contains("\x1b[J"), "not drawn whole");
+    let p = page(&[ring.as_slice(), &more].concat());
+    assert!(row(&p, 2).starts_with("status"));
+    assert!(row(&p, 3).starts_with("more"));
+    assert!(row(&p, 1).starts_with("token •"));
+    // A ring whose switch to the alternate screen has left it still resumes there.
+    assert!(ScreenMasker::resumed(SIZE, b"plain text", true).alternate());
+    assert!(!ScreenMasker::resumed(SIZE, b"plain text", false).alternate());
+}
+
+#[test]
+fn ordinary_text_on_the_alternate_screen_is_shown_as_written() {
+    let lines = ["fn main() {", "    let total = price * count; // satang", "    println!(\"{total}\");", "}"];
+    let drawing: String = lines.iter().enumerate().map(|(i, l)| format!("{}{l}", cup(i as u16, 0))).collect();
+    let p = page(&run(&[drawing], Duration::ZERO));
+    for (i, l) in lines.iter().enumerate() {
+        assert_eq!(row(&p, i as u16).trim_end(), *l);
+    }
+}
+
+#[test]
+fn a_full_screen_of_new_text_is_read_in_good_time() {
+    // 50 rows of 200 columns of words, none a key, every row new: the worst a render reads.
+    let size = Size { rows: 50, cols: 200 };
+    let words = ["alpha", "beta_2", "gamma-ray", "x=42", "path/to/file.rs:10", "Delta", "eps"];
+    let mut drawing = String::new();
+    for r in 0..size.rows {
+        drawing.push_str(&format!("\x1b[{};1H", r + 1));
+        let mut line = String::new();
+        let mut i = r as usize;
+        while line.len() + 20 < size.cols as usize {
+            line.push_str(words[i % words.len()]);
+            line.push_str(&format!("{r}{i} "));
+            i += 3;
+        }
+        drawing.push_str(&line);
+    }
+    let start = Instant::now();
+    let mut m = ScreenMasker::new(size);
+    m.feed(b"\x1b[?1049h", start);
+    let t = Instant::now();
+    m.feed(drawing.as_bytes(), start);
+    let out = m.flush();
+    let took = t.elapsed();
+    eprintln!("a new screen of {} rows read and drawn in {took:?}", size.rows);
+    assert!(!out.is_empty());
+    assert!(took < Duration::from_secs(2), "{took:?}");
+}

@@ -51,7 +51,7 @@ fn bare(kind: SessionKind) -> Terminal {
         blocked: false,
         progress: Instant::now(),
         closing: None,
-        masker: Terminal::masker_for(kind),
+        masker: Terminal::masker_for(kind, Size { rows: 24, cols: 80 }),
         stderr_masker: StreamMasker::new(),
     }
 }
@@ -249,4 +249,40 @@ fn a_handover_flushes_what_is_held_masked_into_what_crosses_and_the_page_still_g
     assert!(sent(&terminals.tick(now)).is_empty());
     // The count is of masked bytes, before and after the flush alike.
     assert_eq!(terminals.live[&id].unacked, crossing.len() as u64);
+}
+
+/// Item 205d: a key a full-screen program draws in pieces, its tail before its head and in two reads, reaches no
+/// delivery, no ring byte, no replay and no handover, and the ack count is of the masked bytes.
+#[test]
+fn a_key_drawn_out_of_order_on_the_alternate_screen_is_in_no_delivery_ring_replay_or_handover() {
+    for key in keys() {
+        let mut terminals = Terminals::default();
+        let mut t = bare(SessionKind::Terminal);
+        let now = Instant::now();
+        let mut out = vec![];
+        let half = key.len() / 2;
+        t.output(b"\x1b[?1049h\x1b[H\x1b[2J".to_vec(), now, &mut out);
+        t.output(format!("\x1b[6;{}H{}", 11 + half, &key[half..]).into_bytes(), now, &mut out);
+        t.output(format!("\x1b[6;11H{}\x1b[24;1H", &key[..half]).into_bytes(), now, &mut out);
+        assert!(shows_no_part_of(&sent(&out), &key));
+        // The drawing waits for its hold, then goes out masked, and the loop is told when.
+        let id = t.record.id.clone();
+        terminals.live.insert(id.clone(), t);
+        assert_eq!(terminals.deadline(), Some(now + HOLD_TIME));
+        let t = terminals.live.get_mut(&id).unwrap();
+        t.release_held(now + HOLD_TIME / 2, false, &mut out);
+        assert!(!String::from_utf8_lossy(&sent(&out)).contains('•'), "not before its time");
+        // `tick` releases it for a terminal with a program; this one has none, so the test releases it as `tick` would.
+        t.release_held(now + HOLD_TIME, false, &mut out);
+        let shown = sent(&out);
+        assert!(shows_no_part_of(&shown, &key), "{key}");
+        assert!(String::from_utf8_lossy(&shown).contains('•'));
+        let t = &terminals.live[&id];
+        assert_eq!(t.ring.bytes(), shown, "the ring is what was delivered");
+        assert_eq!(t.unacked, shown.len() as u64);
+        let replay = terminals.command(2, Message::Attach { id: id.clone(), replay: true }, &[], now);
+        assert!(shows_no_part_of(&sent(&replay), &key));
+        terminals.flush_held(now);
+        assert!(shows_no_part_of(&terminals.snapshot().unwrap().output.concat(), &key));
+    }
 }

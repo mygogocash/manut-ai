@@ -23,6 +23,9 @@ STREAM = ROOT / "src/term_daemon/mask_stream.rs"
 SPANS = "mask::tests::mask_spans_are_mask_secrets_exactly"
 SPLIT = "term_daemon::mask_stream::tests::a_key_split_at_every_byte_or_coloured_anywhere_is_never_shown"
 FLUSH = "term_daemon::mask_stream::tests::a_flush_never_lets_a_held_part_of_a_key_out"
+SCREEN = ROOT / "src/term_daemon/mask_screen.rs"
+ONE_READ = "term_daemon::mask_screen::tests::a_key_drawn_in_one_read_never_reaches_the_page_and_the_rest_is_drawn"
+ORDER = "term_daemon::mask_screen::tests::a_key_drawn_out_of_order_by_cursor_moves_is_never_shown"
 B = "\\"
 # The last four characters of a capture group, as a mutant that keeps the key's end shows them.
 END = "[{g}.char_indices().rev().nth(3).map_or(0, |(i, _)| i)..]"
@@ -60,6 +63,11 @@ MUTANTS = [
     ("stream-holds-nothing-back", STREAM, "let end = self.hold_from(&spans);", "let end = self.line.len();", 1, SPLIT),
     ("colour-treated-as-breaking", STREAM, "[ControlSequence::Csi(_, b'm')] => true,", "[ControlSequence::Csi(_, b'm')] => false,", 1, SPLIT),
     ("flush-narrowed", STREAM, "all.extend(probed(&self.line).into_iter()", "all.extend(Vec::<Range<usize>>::new().into_iter()", 1, FLUSH),
+    # Item 205d: the alternate screen drawn from its shadow with no cell masked, a row read without the continuations
+    # that find a key's head before its tail is drawn, and the drawing sent at once rather than held for a tail drawn first.
+    ("screen-cells-not-masked", SCREEN, "let cells = self.masked_cells();", "let cells: Vec<(u16, u16)> = Vec::new();", 1, ONE_READ),
+    ("screen-heads-not-probed", SCREEN, "mask_stream::probed(&text[from..end])", "Vec::<Range<usize>>::new()", 1, ORDER),
+    ("screen-holds-nothing-back", SCREEN, "if self.since.is_some_and(|t| t + HOLD_TIME <= now) {", "if self.since.is_some() {", 1, ORDER),
 ]
 
 
@@ -81,7 +89,7 @@ def main():
     if unknown:
         raise SystemExit(f"No such mutant: {', '.join(sorted(unknown))}")
     mutants = [m for m in MUTANTS if not chosen or m[0] in chosen]
-    originals = {path: path.read_bytes() for path in {MASK, LANE, STREAM}}
+    originals = {path: path.read_bytes() for path in {MASK, LANE, STREAM, SCREEN}}
     # Every anchor is checked before anything is changed, so a moved line fails here and never half-way.
     for name, path, before, _after, count, _test in MUTANTS:
         if anchored(originals[path].decode(), before)[1] != count:
