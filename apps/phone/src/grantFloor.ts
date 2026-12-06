@@ -43,8 +43,10 @@ export function phoneMay(message: Message, deviceId: string): boolean {
 function capStatus(message: Message): Message;
 function capStatus(message: Message | null): Message | null;
 function capStatus(message: Message | null): Message | null {
-  if (!message || message.t !== "status" || !isGrant(message.grant)) return message;
-  return { ...message, grant: capGrant(message.grant) };
+  // A status naming a grant this build cannot read still goes through capGrant, so it is held as Watch and never leaves the
+  // previous Work grant standing. A status with no grant at all says nothing about the level, and passes as it is.
+  if (!message || message.t !== "status" || message.grant === undefined) return message;
+  return { ...message, grant: capGrant(message.grant as Grant) };
 }
 
 /** One session to a Mac, with the app's floor under it. `deviceId` is this phone's id with that Mac. */

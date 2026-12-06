@@ -75,7 +75,7 @@
   white-space: nowrap;
   font: inherit;
   font-family: var(--mono);
-  font-size: var(--fs-11-5);
+  font-size: var(--fs-12);
   color: inherit;
 }
 .termpanel-tab-x,
@@ -174,7 +174,7 @@
 }
 .termpanel-tab-n {
   margin-left: 4px;
-  font-size: var(--fs-10);
+  font-size: var(--fs-12);
   color: var(--muted);
 }
 /* a shell in the tab rang while the tab was not in front (TERMINALS' bell colour) */

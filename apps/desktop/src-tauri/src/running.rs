@@ -127,6 +127,18 @@ pub trait Procs {
     }
     /// Only the metrics sampler calls this, after checking the attributed process's identity again.
     fn counters(&self, _pid: u32) -> Option<Counters> { None }
+    /// Every process this user can see, or none where the reader cannot list them. Only [`detached`] calls it, to find a
+    /// command that left its parent (item 270); everything else walks down from a session's program.
+    fn all(&self) -> Vec<u32> { Vec::new() }
+    /// The process group and the session `pid` belongs to; `None` when it is gone or the system would not say.
+    fn groups(&self, _pid: u32) -> Option<Groups> { None }
+}
+
+/// The process group and session of one process (`getpgid`, `getsid`).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct Groups {
+    pub pgid: u32,
+    pub sid: u32,
 }
 
 /// Read once while a newly spawned child cannot yet have been reaped. This identity travels with its session root.
@@ -506,8 +518,50 @@ fn command_roots(os: &dyn Procs, root: u32) -> Vec<(u32, Info)> {
     let mut seen = HashSet::from([root]);
     let mut budget = MAX_PROCS;
     walk(os, root, under, 0, &mut seen, &mut budget, &mut out);
+    if matches!(under, Under::Shell) {
+        out.extend(detached(os, root));
+    }
     out.truncate(MAX_ROWS);
     out
+}
+
+/// The commands of a terminal that left their parent for good (item 270): a program its person started with `nohup … &`
+/// or a double fork is adopted by the system's first process, so a walk down from the shell never finds it, but it keeps the
+/// process group or the session the shell gave it. Only a terminal's shell that leads its own session (a pty's does) is
+/// asked, and only a process that kept that group or session and is no longer under the shell counts, so an agent's helpers,
+/// which no person ran, and a chat's program, which shares the app's own group, are never read this way. A process that
+/// started a new session (`setsid`, a real daemon) is out of reach by either, and is said so in the docs. Of the
+/// processes found only the top of each tree is a command, as in a walk: what it started belongs to it.
+fn detached(os: &dyn Procs, root: u32) -> Vec<(u32, Info)> {
+    let leads = os.groups(root).is_some_and(|g| g.sid == root);
+    if !leads {
+        return Vec::new();
+    }
+    let me = std::process::id();
+    let inside: HashSet<u32> = subtree(os, root).into_iter().collect();
+    let kept: Vec<u32> = os
+        .all()
+        .into_iter()
+        .take(MAX_PROCS * 10)
+        .filter(|p| *p != me && !inside.contains(p))
+        .filter(|p| os.groups(*p).is_some_and(|g| g.sid == root || g.pgid == root))
+        .collect();
+    // what a kept process started is its own: only a process no other kept one started is a command
+    let below: HashSet<u32> = kept.iter().flat_map(|p| subtree(os, *p).into_iter().skip(1)).collect();
+    let mut found = Vec::new();
+    for pid in kept.into_iter().filter(|p| !below.contains(p)) {
+        let Some(info) = os.info(pid) else { continue };
+        // a shell that waits for its person is no command, but what it ran is, as under the terminal's own shell
+        if classify(&info) == Class::Launcher {
+            let mut seen = HashSet::from([pid]);
+            let mut budget = MAX_PROCS;
+            walk(os, pid, Under::Shell, 1, &mut seen, &mut budget, &mut found);
+        } else {
+            found.push((pid, info));
+        }
+    }
+    found.sort_by_key(|(pid, info)| (info.started, *pid));
+    found
 }
 
 /// `pid` and every process it started, the command's own first and each parent before its children. Bounded as the walk is.
@@ -644,7 +698,7 @@ mod system {
 
     use std::net::{IpAddr, Ipv4Addr, Ipv6Addr};
 
-    use super::{same, to_stop, Counters, Info, Listener, Procs, Root, Target};
+    use super::{same, to_stop, Counters, Groups, Info, Listener, Procs, Root, Target};
 
     /// An IPv4 address an IPv6 socket carries in its mapped form (`::ffff:127.0.0.1`) is that IPv4 address: one program
     /// listens on it, whichever family the system names it by, and the gate compares addresses by value.
@@ -813,6 +867,19 @@ mod system {
             #[cfg(not(target_os = "macos"))]
             return linux::counters(pid);
         }
+
+        fn all(&self) -> Vec<u32> {
+            #[cfg(target_os = "macos")]
+            return macos::all();
+            #[cfg(not(target_os = "macos"))]
+            return linux::all();
+        }
+
+        fn groups(&self, pid: u32) -> Option<Groups> {
+            let p = libc::pid_t::try_from(pid).ok()?;
+            let (pgid, sid) = unsafe { (libc::getpgid(p), libc::getsid(p)) };
+            (pgid > 0 && sid > 0).then(|| Groups { pgid: pgid as u32, sid: sid as u32 })
+        }
     }
 
     /// SIGTERM to a command and everything it started, then, off this thread, SIGKILL to whatever is still the same
@@ -946,6 +1013,21 @@ mod system {
         pub fn children(pid: u32) -> Vec<u32> {
             let mut buf = [0 as libc::pid_t; super::MAX_CHILDREN];
             let n = unsafe { libc::proc_listchildpids(pid as libc::pid_t, buf.as_mut_ptr().cast(), std::mem::size_of_val(&buf) as libc::c_int) };
+            if n <= 0 {
+                return Vec::new();
+            }
+            buf.iter().take(n as usize).filter(|p| **p > 0).map(|p| *p as u32).collect()
+        }
+
+        /// Every process id this user can see (`proc_listallpids`): asked for its count first, then read with room to spare
+        /// for processes that start between the two calls.
+        pub fn all() -> Vec<u32> {
+            let count = unsafe { libc::proc_listallpids(std::ptr::null_mut(), 0) };
+            if count <= 0 {
+                return Vec::new();
+            }
+            let mut buf = vec![0 as libc::pid_t; count as usize + 64];
+            let n = unsafe { libc::proc_listallpids(buf.as_mut_ptr().cast(), (buf.len() * std::mem::size_of::<libc::pid_t>()) as libc::c_int) };
             if n <= 0 {
                 return Vec::new();
             }
@@ -1161,6 +1243,12 @@ mod system {
             map
         }
 
+        /// Every process id in `/proc`.
+        pub fn all() -> Vec<u32> {
+            let Ok(dir) = std::fs::read_dir("/proc") else { return Vec::new() };
+            dir.flatten().filter_map(|e| e.file_name().to_str()?.parse::<u32>().ok()).collect()
+        }
+
         /// When the computer started, seconds since the epoch (`btime` of `/proc/stat`): it does not change while this runs.
         fn boot_time() -> Option<u64> {
             static BTIME: OnceLock<Option<u64>> = OnceLock::new();
@@ -1275,6 +1363,8 @@ mod tests {
         walked: std::cell::Cell<bool>,
         /// The name the last socket the test made was given: each one gets the next, as the kernel names each for itself.
         named: u64,
+        /// The process group and session of each process the test says one for.
+        groups: HashMap<u32, Groups>,
     }
 
     impl Fake {
@@ -1320,6 +1410,14 @@ mod tests {
         fn counters(&self, pid: u32) -> Option<Counters> {
             self.reads.borrow_mut().push(pid);
             self.metrics.get(&pid).copied()
+        }
+        fn all(&self) -> Vec<u32> {
+            let mut all: Vec<u32> = self.info.keys().copied().collect();
+            all.sort_unstable();
+            all
+        }
+        fn groups(&self, pid: u32) -> Option<Groups> {
+            self.groups.get(&pid).copied()
         }
     }
 
@@ -1595,6 +1693,80 @@ mod tests {
         // the same number as a chat's is another kind: a chat's Stop never reaches a preview, nor the other way round
         assert_eq!(Kind::parse("preview"), Some(Kind::Preview));
         assert!(to_stop(&f, std::slice::from_ref(&lane), &Target { kind: Kind::Chat, session: 1, pid: 30, started: Some(4_000) }).is_none());
+    }
+
+    /// The terminal of `shell_terminal` (a session leader, pid 10), with `nohup vite &` left behind: its parent is gone, so the
+    /// system's first process (1) has it, and it kept the terminal's session and its own group.
+    fn terminal_with_a_detached_server() -> Fake {
+        let mut f = shell_terminal();
+        f.groups.insert(10, Groups { pgid: 10, sid: 10 });
+        f.add(1, 30, "/opt/homebrew/bin/node", &["node", "/code/app/node_modules/vite/bin/vite.js"], 4_000);
+        f.add(30, 31, "/bin/sh", &["sh", "-c", "esbuild --service"], 4_010);
+        f.listen(30, &[5174]);
+        f.groups.insert(30, Groups { pgid: 30, sid: 10 });
+        f.groups.insert(31, Groups { pgid: 30, sid: 10 });
+        f
+    }
+
+    #[test]
+    fn a_command_that_left_its_shell_is_found_by_the_session_it_kept() {
+        let f = terminal_with_a_detached_server();
+        let rows = commands(&f, &[root(Kind::Pty, 1, 10)]);
+        let pids: Vec<u32> = rows.iter().map(|r| r.pid).collect();
+        // the tree's own command first, then the one that left; what the leftover started is its own, not a row
+        assert_eq!(pids, [11, 30]);
+        assert_eq!(rows[1].ports, [5174]);
+    }
+
+    #[test]
+    fn a_command_that_left_is_found_by_the_group_it_kept_but_a_daemon_of_its_own_session_and_group_is_not() {
+        let mut f = terminal_with_a_detached_server();
+        // a real daemon (`setsid`): another session and another group, out of reach, and not listed
+        f.add(1, 40, "/usr/bin/daemon", &["daemon"], 4_100);
+        f.groups.insert(40, Groups { pgid: 40, sid: 40 });
+        // kept the group of the terminal's shell, but moved to another session
+        f.add(1, 41, "/usr/bin/sleep", &["sleep", "99"], 4_200);
+        f.groups.insert(41, Groups { pgid: 10, sid: 41 });
+        let pids: Vec<u32> = commands(&f, &[root(Kind::Pty, 1, 10)]).iter().map(|r| r.pid).collect();
+        assert_eq!(pids, [11, 30, 41]);
+    }
+
+    #[test]
+    fn a_shell_that_left_is_no_command_but_what_it_ran_is() {
+        let mut f = terminal_with_a_detached_server();
+        f.add(1, 50, "/bin/bash", &["bash"], 5_000);
+        f.groups.insert(50, Groups { pgid: 50, sid: 10 });
+        f.add(50, 51, "/bin/sleep", &["sleep", "30"], 5_100);
+        f.groups.insert(51, Groups { pgid: 51, sid: 10 });
+        let pids: Vec<u32> = commands(&f, &[root(Kind::Pty, 1, 10)]).iter().map(|r| r.pid).collect();
+        assert_eq!(pids, [11, 30, 51]);
+    }
+
+    #[test]
+    fn only_a_terminal_that_leads_its_session_is_read_for_leavers() {
+        // a chat's agent shares the app's own session: nothing that shares it is its command
+        let mut f = terminal_with_a_detached_server();
+        f.groups.insert(10, Groups { pgid: 10, sid: 7 });
+        let pids: Vec<u32> = commands(&f, &[root(Kind::Pty, 1, 10)]).iter().map(|r| r.pid).collect();
+        assert_eq!(pids, [11]);
+        // and an agent is never read this way, whatever its group says: its helpers are not commands
+        let mut g = Fake::default();
+        g.info.insert(20, Info { exe: "/usr/local/bin/claude".into(), argv: vec!["claude".into()], started: Some(1) });
+        g.groups.insert(20, Groups { pgid: 20, sid: 20 });
+        g.add(1, 21, "/usr/bin/node", &["node", "mcp-server"], 2);
+        g.groups.insert(21, Groups { pgid: 21, sid: 20 });
+        assert!(commands(&g, &[root(Kind::Chat, 2, 20)]).is_empty());
+    }
+
+    #[test]
+    fn stop_takes_a_command_that_left_and_what_it_started() {
+        let f = terminal_with_a_detached_server();
+        let t = target(Kind::Pty, 1, 30, Some(4_000));
+        let pids: Vec<u32> = to_stop(&f, &[root(Kind::Pty, 1, 10)], &t).unwrap().iter().map(|(p, _)| *p).collect();
+        assert_eq!(pids, [30, 31]);
+        // another session's number, or a leftover that is not the one listed, is refused
+        assert!(to_stop(&f, &[root(Kind::Pty, 1, 10)], &target(Kind::Pty, 1, 30, Some(4_001))).is_none());
+        assert!(to_stop(&f, &[root(Kind::Pty, 1, 10)], &target(Kind::Pty, 1, 31, Some(4_010))).is_none());
     }
 
     #[test]
@@ -1923,6 +2095,16 @@ mod tests {
             let started = row.started.expect("the system says when it started");
             assert!(now >= started.saturating_sub(2_000) && now - started.min(now) < 20_000, "started {started}, now {now}");
             reap(session);
+        }
+
+        #[test]
+        fn the_real_list_holds_this_process_and_says_its_group_and_session() {
+            let os = system::System::new();
+            let me = std::process::id();
+            assert!(os.all().contains(&me));
+            let g = os.groups(me).expect("this process has a group");
+            assert!(g.pgid > 0 && g.sid > 0);
+            assert_eq!(os.groups(u32::MAX), None);
         }
 
         #[test]

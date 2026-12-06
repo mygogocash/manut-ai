@@ -6,9 +6,10 @@ import { renderToString } from "react-dom/server";
 import { describe, expect, it } from "vitest";
 import { Bubble } from "../chat/parts/Bubble";
 import { fromProgramText, PROGRAM_FENCE, readFromProgram } from "./list";
+import { withoutTags } from "../withoutTags";
 
 const draw = (el: ReturnType<typeof createElement>) => renderToString(el).replace(/<!-- -->/g, "");
-const text = (html: string) => html.replace(/<[^>]*>/g, " ").replace(/&#x27;/g, "'").replace(/&quot;/g, '"').replace(/&amp;/g, "&").replace(/\s+/g, " ").trim();
+const text = (html: string) => withoutTags(html).replace(/&#x27;/g, "'").replace(/&quot;/g, '"').replace(/&amp;/g, "&").replace(/\s+/g, " ").trim();
 
 describe("a message from a program", () => {
   it("names the program, says it gives no permission, and reads back whole", () => {

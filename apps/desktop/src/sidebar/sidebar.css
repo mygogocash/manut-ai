@@ -164,7 +164,7 @@
   cursor: text;
 }
 .side-sh {
-  font-size: var(--fs-10-5);
+  font-size: var(--fs-12);
   font-weight: 500;
   color: var(--muted);
   letter-spacing: 0.06em;
@@ -248,7 +248,7 @@
 }
 .bot-t {
   color: var(--muted);
-  font-size: var(--fs-11);
+  font-size: var(--fs-12);
   line-height: 18px;
   font-variant-numeric: tabular-nums;
   flex: none;
@@ -303,7 +303,7 @@
 /* the live step's command or path in mono, as the activity line shows it */
 .bot-p.live code {
   font-family: var(--mono);
-  font-size: var(--fs-11);
+  font-size: var(--fs-12);
   color: var(--body);
 }
 .badge {
@@ -313,7 +313,7 @@
   border-radius: 8px;
   background: var(--g-accent);
   color: #fff;
-  font-size: var(--fs-10);
+  font-size: var(--fs-12);
   font-weight: 700;
   display: grid;
   place-items: center;
@@ -399,7 +399,7 @@
   min-width: 12px;
   padding: 0 2px;
   border-radius: 6px;
-  font-size: var(--fs-9-5);
+  font-size: var(--fs-12);
   line-height: 12px;
   font-weight: 600;
   text-align: center;
@@ -461,7 +461,7 @@
   margin-left: auto;
   padding: 1px 5px;
   border-radius: 4px;
-  font-size: var(--fs-10);
+  font-size: var(--fs-12);
   font-weight: 600;
   letter-spacing: 0.02em;
   color: var(--muted);
@@ -473,7 +473,7 @@
 }
 .nav-count {
   margin-left: auto;
-  font-size: var(--fs-11);
+  font-size: var(--fs-12);
   color: var(--muted);
   font-variant-numeric: tabular-nums;
 }
@@ -525,7 +525,7 @@
   gap: 6px;
   padding: 2px 8px;
   border-radius: 999px;
-  font-size: var(--fs-10-5);
+  font-size: var(--fs-12);
   line-height: 14px;
   font-weight: 600;
   white-space: nowrap;
@@ -622,7 +622,7 @@ button.upd:hover {
 .upd-err {
   flex-basis: 100%;
   padding-left: 30px;
-  font-size: var(--fs-11);
+  font-size: var(--fs-12);
   color: var(--danger);
   overflow: hidden;
   text-overflow: ellipsis;
@@ -635,7 +635,7 @@ button.upd:hover {
   background: var(--raise2);
   display: grid;
   place-items: center;
-  font-size: var(--fs-9-5);
+  font-size: var(--fs-12);
   color: var(--muted);
   flex: none;
 }
@@ -764,7 +764,7 @@ button.upd:hover {
 }
 .uc-plan {
   margin-left: auto;
-  font-size: var(--fs-11);
+  font-size: var(--fs-12);
   color: var(--muted);
 }
 .uc-w {
@@ -810,12 +810,12 @@ button.upd:hover {
 .uc-note {
   margin-top: 4px;
   color: var(--muted);
-  font-size: var(--fs-11);
+  font-size: var(--fs-12);
   white-space: nowrap;
 }
 .uc-state {
   color: var(--muted);
-  font-size: var(--fs-11-5);
+  font-size: var(--fs-12);
 }
 .uc-state.st-limited {
   color: var(--usage-red);
@@ -828,7 +828,7 @@ button.upd:hover {
 }
 .uc-ah {
   color: var(--muted);
-  font-size: var(--fs-11);
+  font-size: var(--fs-12);
   margin-bottom: 2px;
 }
 .uc-a {
@@ -837,7 +837,7 @@ button.upd:hover {
   justify-content: space-between;
   gap: 8px;
   margin-top: 4px;
-  font-size: var(--fs-11-5);
+  font-size: var(--fs-12);
 }
 .uc-who {
   min-width: 0;
@@ -848,7 +848,7 @@ button.upd:hover {
 }
 .uc-a .uc-state {
   flex: none;
-  font-size: var(--fs-11);
+  font-size: var(--fs-12);
 }
 
 /* ---- Needs you: approvals and questions waiting on the person ------------------------------------
@@ -957,7 +957,7 @@ button.upd:hover {
   display: inline-block;
 }
 .needs-k {
-  font-size: var(--fs-10-5);
+  font-size: var(--fs-12);
   font-weight: 500;
   color: var(--muted);
 }
@@ -986,7 +986,7 @@ button.upd:hover {
 .bot-p.ask code,
 .needs-q code {
   font-family: var(--mono);
-  font-size: var(--fs-11);
+  font-size: var(--fs-12);
   padding: 0 2px;
   margin-right: 1px;
   border-radius: 3px;
@@ -1058,14 +1058,14 @@ button.upd:hover {
   height: 15px;
   padding: 0 4px;
   border-radius: var(--r-sm);
-  font-size: var(--fs-10);
+  font-size: var(--fs-12);
   font-weight: 600;
   line-height: 15px;
   color: var(--muted);
   box-shadow: inset 0 0 0 1px var(--line-strong);
 }
 .needs-q {
-  font-size: var(--fs-11-5);
+  font-size: var(--fs-12);
   line-height: 15px;
   color: var(--body);
   display: -webkit-box;
@@ -1077,7 +1077,7 @@ button.upd:hover {
 }
 .needs-age {
   margin-left: auto;
-  font-size: var(--fs-11);
+  font-size: var(--fs-12);
   color: var(--muted);
   font-variant-numeric: tabular-nums;
   flex: none;

@@ -10,6 +10,11 @@
       "permission": null,
       "passkey": "none"
     },
+    "editor_open": {
+      "level": "work",
+      "permission": "terminal",
+      "passkey": "each"
+    },
     "file_read": {
       "level": "work",
       "permission": null,
@@ -99,6 +104,11 @@
         "permission": null,
         "passkey": "none"
       }
+    },
+    "search": {
+      "level": "watch",
+      "permission": null,
+      "passkey": "none"
     },
     "send": {
       "level": "work",

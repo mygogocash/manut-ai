@@ -207,11 +207,15 @@ describe("CSRF, origin, method, headers and rate limits across all new mobile ro
     ["GET", `/v1/web/schedules?shop=${encodeURIComponent(sampleShop)}`],
     ["POST", "/v1/web/routines/pause", { shop: sampleShop, routineId: "rt-1" }],
     ["POST", "/v1/web/routines/resume", { shop: sampleShop, routineId: "rt-1" }],
-    ["POST", "/v1/web/routines/remove", { shop: sampleShop, routineId: "rt-1" }],
+    ["POST", "/v1/web/routines/removal", { shop: sampleShop, routineId: "rt-1", name: "Morning" }],
+    ["POST", "/v1/web/routines/removal/decision", { shop: sampleShop, approval: "ap-1", seenRevision: 1, approve: true }],
+    ["POST", "/v1/web/routines/remove", { shop: sampleShop, routineId: "rt-1", approval: "ap-1" }],
     ["POST", "/v1/web/routines/allowance", { shop: sampleShop, routineId: "rt-1", scope: "order_status_reply" }],
     ["POST", "/v1/web/routines/allowance/revoke", { shop: sampleShop, routineId: "rt-1" }],
     ["POST", "/v1/web/team/pause", { shop: sampleShop }],
     ["POST", "/v1/web/team/resume", { shop: sampleShop }],
+    ["POST", "/v1/web/team/member/pause", { shop: sampleShop, member: "pim" }],
+    ["POST", "/v1/web/team/member/resume", { shop: sampleShop, member: "pim" }],
     ["POST", "/v1/web/team/add", { shop: sampleShop, member: "pim" }],
     ["POST", "/v1/web/team/removal", { shop: sampleShop, member: "pim" }],
     ["POST", "/v1/web/team/removal/decision", { shop: sampleShop, approval: "ap-1", seenRevision: 1, approve: true }],
@@ -706,7 +710,18 @@ describe("routines, schedules, team, questions and night allowance", () => {
     expect((revokedTwice.body.routine as { allowance: unknown }).allowance).toBeNull();
 
     // Remove the routine.
-    const removedRoutine = await browser.send("POST", "/v1/web/routines/remove", { shop: owned.tenant, routineId: routine.id });
+    // A bare remove is refused: removal needs the owner's settled yes for this exact routine.
+    expect((await browser.send("POST", "/v1/web/routines/remove", { shop: owned.tenant, routineId: routine.id })).status).toBe(400);
+    const openRoutine = await browser.send("POST", "/v1/web/routines/removal", { shop: owned.tenant, routineId: routine.id, name: "Night replies" });
+    expect(openRoutine.status).toBe(200);
+    const routineReq = openRoutine.body.request as { id: string; revision: number };
+    const settleRoutine = await browser.send("POST", "/v1/web/routines/removal/decision", {
+      shop: owned.tenant, approval: routineReq.id, seenRevision: routineReq.revision, approve: true,
+    });
+    expect(settleRoutine.status).toBe(200);
+    const removedRoutine = await browser.send("POST", "/v1/web/routines/remove", {
+      shop: owned.tenant, routineId: routine.id, approval: routineReq.id,
+    });
     expect(removedRoutine.status).toBe(200);
     expect(removedRoutine.body).toEqual({ removed: routine.id });
 
@@ -770,11 +785,15 @@ describe("routines, schedules, team, questions and night allowance", () => {
       ["GET", `/v1/web/schedules?shop=${encodeURIComponent(helped.tenant)}`],
       ["POST", "/v1/web/routines/pause", { shop: helped.tenant, routineId: routine.id }],
       ["POST", "/v1/web/routines/resume", { shop: helped.tenant, routineId: routine.id }],
-      ["POST", "/v1/web/routines/remove", { shop: helped.tenant, routineId: routine.id }],
+      ["POST", "/v1/web/routines/removal", { shop: helped.tenant, routineId: routine.id, name: "Night replies" }],
+      ["POST", "/v1/web/routines/removal/decision", { shop: helped.tenant, approval: routineReq.id, seenRevision: 1, approve: true }],
+      ["POST", "/v1/web/routines/remove", { shop: helped.tenant, routineId: routine.id, approval: routineReq.id }],
       ["POST", "/v1/web/routines/allowance", { shop: helped.tenant, routineId: routine.id, scope: "order_status_reply" }],
       ["POST", "/v1/web/routines/allowance/revoke", { shop: helped.tenant, routineId: routine.id }],
       ["POST", "/v1/web/team/pause", { shop: helped.tenant }],
       ["POST", "/v1/web/team/resume", { shop: helped.tenant }],
+      ["POST", "/v1/web/team/member/pause", { shop: helped.tenant, member: "pim" }],
+      ["POST", "/v1/web/team/member/resume", { shop: helped.tenant, member: "pim" }],
       ["POST", "/v1/web/team/add", { shop: helped.tenant, member: "pim" }],
       ["POST", "/v1/web/team/removal", { shop: helped.tenant, member: "pim" }],
       ["POST", "/v1/web/team/removal/decision", { shop: helped.tenant, approval: memberReq.id, seenRevision: 1, approve: true }],
@@ -1134,6 +1153,25 @@ describe("self-serve shop creation, owner link code, consent, export and account
     expect(code.status).toBe(200);
     expect(code.body.code).toMatch(/^[0-9A-HJKMNP-TV-Z]{4}-[0-9A-HJKMNP-TV-Z]{4}$/);
     expect(typeof code.body.expiresAt).toBe("string");
+  });
+
+  it("counts web makes against the browser's own source, the same day cap the desktop's makes share", async () => {
+    // The proxy carries the browser's address to the inner route, so three people on one network make three shops and
+    // a fourth from there is refused, while another network still makes one (item 305's per-source cap).
+    const here = freshIp();
+    const shop = { name: "Khao Hom", ownerName: "Dao", template: "food" };
+    for (let i = 0; i < 3; i++) {
+      const browser = new Browser();
+      expect((await browser.signIn(address(`net-${i}`))).status).toBe(200);
+      expect((await browser.send("POST", "/v1/web/shops/new", shop, { ip: here })).status).toBe(201);
+    }
+    const fourth = new Browser();
+    expect((await fourth.signIn(address("net-3"))).status).toBe(200);
+    const refused = await fourth.send("POST", "/v1/web/shops/new", shop, { ip: here });
+    expect(refused.status).toBe(429);
+    expect(refused.body.error).toBe("too_many_from_here");
+    expect(refused.headers.get("retry-after")).toMatch(/^\d+$/);
+    expect((await fourth.send("POST", "/v1/web/shops/new", shop)).status).toBe(201);
   });
 
   it("reads and updates cloud consent and exports shop data for the owner, refusing helpers", async () => {

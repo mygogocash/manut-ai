@@ -1,6 +1,7 @@
 // Work uses the sessions store, never a second agent transport. Project ids and picture indexes select only things this
 // machine already lists; a request never supplies a filesystem path, agent mode, shell command or arbitrary fetch URL.
 import { toBase64Url } from "@manut/remote-channel";
+import { readToolVersions, type ToolVersions } from "@manut/machine-client";
 import { splitMedia } from "../chat/parts/mediaLines";
 import { diskWarn } from "../lib/disk";
 import { maskSecrets } from "../lib/secrets";
@@ -27,9 +28,13 @@ export interface MachineDeps {
   identity(cwd: string): Promise<ProjectIdentity | null>;
   signedIn(agent: AgentId): Promise<boolean>;
   telemetry?(): Promise<Pick<MachineStatus, "version" | "keepAwake" | "update"> & { name?: string }>;
+  /** Which simulator tools this machine has (item 277), read from the shell's cheap look for them, which starts no tool. */
+  tools?(): Promise<{ ios: boolean; android: boolean; versions?: ToolVersions } | null>;
   /** What this machine is kept for (part 14, item 278e), read at each use: from the machine's page storage in the app (role.ts `readRole`).
    *  Left out, the machine is for Anything. */
   role?(): MachineRole;
+  /** The ids of item 107's editors installed here, for `status` (item 278k, editorsHost.ts `installed`). Left out, status names none. */
+  editors?(): Promise<string[]>;
 }
 
 /** The update's idle rule reads every chat, including an empty one that has already started its first turn. */
@@ -128,14 +133,18 @@ export function fromMachine(d: MachineDeps, image = raster): MachineWork {
     projects: async () => (await projects()).map(({ cwd: _cwd, ...project }) => project),
     role,
     status: async () => {
-      const [memory, disk, ready] = await Promise.all([d.host.machineMemory?.() ?? null, d.host.diskWatch(diskWarn()), agents()]);
+      const [memory, disk, ready, editors] = await Promise.all([d.host.machineMemory?.() ?? null, d.host.diskWatch(diskWarn()), agents(), d.editors?.().catch(() => []) ?? null]);
       const activity = machineActivity(d);
       const telemetry = await d.telemetry?.();
+      // A shell that cannot say leaves the field out, so a client reads "unknown" and not "has none".
+      const tools = await d.tools?.().catch(() => null) ?? null;
+      // Versions are read again here whatever the shell handed over, so only plain numbers ever leave this machine (item 277b).
+      const versions = readToolVersions(tools?.versions);
       // The ids a role names are read against what this machine lists now, so only "These projects only" pays for the listing.
       const kept = role();
       const listed = kept.kind === "projects" ? (await knownProjects()).map((v) => v.id) : [];
       return { memory, atOnce: agentsAtOnce(memory), ...d.sessions.machineLoad(), disk: { level: disk.level, free: disk.free_bytes }, agents: ready,
-        asks: activity.asks, lanes: activity.turns, ...telemetry, name: machineText(telemetry?.name ?? "") || t("rm.work.machine"), role: roleStatus(kept, listed) };
+        asks: activity.asks, lanes: activity.turns, ...(tools ? { tools: { ios: tools.ios, android: tools.android, ...(versions ? { versions } : {}) } } : {}), ...telemetry, name: machineText(telemetry?.name ?? "") || t("rm.work.machine"), role: roleStatus(kept, listed), ...(editors ? { editors } : {}) };
     },
     start: async (p, may) => {
       const project = (await knownProjects()).find((v) => v.id === p.project);

@@ -9,7 +9,10 @@ export { MAX_PINNED, ROOT_TABS, canGoBack, pinTab, pinnedOf, popOff, pushOnto, r
 export { useKeyboardInset, useWide } from "../frame/hooks";
 export { CallIcon, HomeIcon, MoreIcon, NeedsIcon, VoiceIcon } from "../frame/icons";
 export { MemberFace } from "../frame/Face";
-export { HomeComposer, HomeScreen, greetName, partOfDay, type HomeCard, type HomeScreenProps } from "../screens/home";
+export { MoreAction, MoreHub, MorePill, usePrefs, type Hue, type MoreTile } from "../more";
+export { moreWordsOf, type MoreWords } from "../strings/frame";
+export { MacIcon, WorkspaceIcon } from "../frame/icons";
+export { HomeComposer, HomeScreen, composerState, greetName, partOfDay, type HomeCard, type HomeScreenProps } from "../screens/home";
 // The chat's floating title (item 338), which the web's `/app/` puts over its own chat with Manut, the companion.
 export { ChatTitle } from "../chat/ChatTitle";
 export { Composer, MESSAGE_MAX } from "../chat/Composer";
