@@ -511,6 +511,16 @@ describe("a conflict in docs/plan.md, settled by rows (item 299e)", () => {
     assert.equal(l.file("merge-held.txt"), "", "nothing held");
   });
 
+  it("holds, keeping an unstaged edit to the backlog that the merge did not touch (CodeRabbit on #595)", () => {
+    const { l } = plans("plan-backlog-edit");
+    writeFileSync(join(l.wt(1), "docs", "backlog.md"), "my unsaved backlog edit\n");
+    const p = l.pass();
+    assert.equal(p.rc, 0, p.err);
+    assert.match(l.file("merge-held.txt"), /conflict taking alpha in: docs\/plan\.md/);
+    assert.doesNotMatch(p.log, /merged by rows/);
+    assert.equal(readFileSync(join(l.wt(1), "docs", "backlog.md"), "utf8"), "my unsaved backlog edit\n");
+  });
+
   it("settles a conflict in the plan and the backlog together", () => {
     const { l } = plans("plan-and-backlog", { itemFiles: { "docs/backlog.md": "backlog of: item\n" }, alphaFiles: { "docs/backlog.md": "backlog of: alpha\n" } });
     const p = l.pass();

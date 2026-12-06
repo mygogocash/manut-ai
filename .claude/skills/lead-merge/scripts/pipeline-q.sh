@@ -268,9 +268,13 @@ refresh() {
   # A conflict in docs/plan.md comes from rows whose status changed on both sides, and the lead settled every one by hand
   # with plan-merge.py's rule (alpha's rows, the item's own row as the branch has it, the branch's new rows kept), so the
   # queue runs it (item 299e). A conflict in any other file still holds: that needs a person's judgement.
+  # An unstaged edit to docs/backlog.md that the merge did not touch would be overwritten by the rebuild, and by the restore
+  # below, so the entry is held with the edit left in place (CodeRabbit on #595).
+  local edited=
+  case "$files" in *docs/backlog.md*) ;; *) git -C "$d" diff --quiet -- docs/backlog.md 2>/dev/null || edited=1 ;; esac
   case "$files" in
     "docs/plan.md "|"docs/backlog.md docs/plan.md ")
-      if [ -n "$item" ] && plan_merged "$d" "$item"; then
+      if [ -z "$edited" ] && [ -n "$item" ] && plan_merged "$d" "$item"; then
         git -C "$d" push -q origin "HEAD:$br" 2>/dev/null &&
           log "#$pr took alpha ${alpha:0:8} ($(git -C "$d" rev-parse --short HEAD)); docs/plan.md merged by rows; CI again"
         return 0
@@ -282,7 +286,7 @@ refresh() {
   # refuses) or staged (a no-op), and restoring it would destroy an unstaged plan edit in the worktree (CodeRabbit on #595).
   case "$files" in
     *docs/backlog.md*|*docs/plan.md*)
-      git -C "$d" checkout -q -- docs/backlog.md 2>/dev/null ;;
+      [ -n "$edited" ] || git -C "$d" checkout -q -- docs/backlog.md 2>/dev/null ;;
   esac
   REASON="conflict taking alpha in: ${files:-the merge would not start (local changes?)}"
   git -C "$d" merge --abort 2>/dev/null || {
