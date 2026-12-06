@@ -56,7 +56,8 @@ import { TenantObject } from "./tenant-object";
 import { testWorker } from "./test-origin";
 import { isValidCompanyId, isValidSharedItemId, isValidTenant, GRANTS } from "./companies";
 import { workersAdminRoute } from "./workers";
-import { fromThisApp, isWebChatPath, WEB_ACCOUNT_DELETION_PATH, webSessionRoute } from "./web-session";
+import { fromThisApp, isWebChatPath, WEB_ACCOUNT_DELETION_PATH, WEB_SEARCH_PATH, webSessionRoute } from "./web-session";
+import { SEARCH_PATH, searchRoute } from "./search";
 
 export { ApnsTokenObject, AuthObject, CompanyObject, CredObject, HookIndexObject, HookObject, RelayObject, ScheduleObject, TaskObject, TenantObject };
 
@@ -312,6 +313,10 @@ async function ingressRateGate(request: Request, pathname: string, env: Env, art
   // wakes the AuthObject or the shop's object for every call, so every try under /v1/chat/ or /v1/web/chat/ counts, any
   // method and any path, before the session is read: past the limit nothing is read, and the gateway is never asked.
   else if (isChatPath(pathname) || isWebChatPath(pathname)) binding = env.CHAT_LIMITER;
+  // The shop's search (search.ts, and its web proxy) reads the session and then scans the chat, so every try counts, any
+  // method, before the session is read. It shares the chat's bucket rather than a new binding: it reads what the chat keeps,
+  // and the overlay asks once its typing pauses, far below 60 a minute (docs/decisions/348a-search-api.md).
+  else if (pathname === SEARCH_PATH || pathname === WEB_SEARCH_PATH) binding = env.CHAT_LIMITER;
   // Manut's hosted allowance (buddy-hosted.ts) reads the owner's session, so while it is on every try counts in the chat's
   // bucket; while it is off the routes touch nothing, so nothing is counted either.
   else if ((pathname === BUDDY_HOSTED_PATH || pathname === BUDDY_HOSTED_CHAT_PATH) && buddyHostedSwitchedOn(env)) {
@@ -1000,6 +1005,9 @@ export default {
     // the owner's own session only, behind its own switch; and the owner's reads and deletion of what it kept.
     const chat = await chatRoute(request, url, env, () => featureFlags(env));
     if (chat) return chat;
+    // The shop's search (search.ts): what the session's role may read, bounded, masked, and never kept.
+    const found = await searchRoute(request, url, env);
+    if (found) return found;
     // Buddy's hosted free allowance (buddy-hosted.ts): off until BUDDY_HOSTED is "on"; the owner's own session only, and
     // every call goes through the gateway's hold.
     const buddyHosted = await buddyHostedRoute(request, url, env);
