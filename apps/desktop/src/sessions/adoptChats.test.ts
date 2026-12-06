@@ -57,8 +57,8 @@ async function rig(
     missing?: boolean;
     /** The first `chat_list` fails, as a shell that cannot answer it does; later ones answer. */
     listFails?: boolean;
-    /** `chat_adopt` refuses. */
-    adoptFails?: boolean;
+    /** `chat_adopt` refuses; "superseded" is the refusal of an adoption that began before a newer page load. */
+    adoptFails?: boolean | "superseded";
     /** Runs right after the restore, before the reset is done. */
     before?: (sessions: ReturnType<typeof createSessions>) => void;
     /** The core's notices (item 216b), shared by every page that asks, as the one shell is. */
@@ -83,6 +83,7 @@ async function rig(
   const close = host.chatClose.bind(host);
   host.chatClose = async (id: number) => { closed.push(id); await close(id).catch(() => undefined); };
   host.chatAdopt = async (id: number, session: string, on: (e: ChatEvent) => void) => {
+    if (options.adoptFails === "superseded") throw new Error("a newer page load began");
     if (options.adoptFails) throw new Error("the chat is already taken up");
     adopted.push([id, session]);
     sinks.set(id, on);
@@ -136,6 +137,12 @@ test("a kept chat is closed in the shell when its adoption is refused", async ()
   const t = await rig({ adoptFails: true });
   expect(t.sessions.getState().list.find((r) => r.id === "s1")).toMatchObject({ status: "exited", paused: true });
   expect(t.closed).toEqual([7]);
+  expect(t.starts()).toEqual([]);
+});
+
+test("an adoption a newer page load superseded does not stop the chat the newer page takes up", async () => {
+  const t = await rig({ adoptFails: "superseded" });
+  expect(t.closed).toEqual([]);
   expect(t.starts()).toEqual([]);
 });
 
@@ -341,6 +348,17 @@ test("helper lanes, other agents and a restart that starts nothing are not named
   const t = await rig({ saved: [saved({ id: "s2", helperOf: { lead: "s9", job: "j1", round: "r1", index: 1 } }), saved({ id: "s3", agent: "opencode" })], held: [] });
   expect(t.resets).toEqual([undefined]);
   expect(t.adopted).toEqual([]);
+});
+
+// The page's counter for its own message ids starts at 0 after a load, while the chat it takes up still holds the `local-s1` it sent
+// before: the reducer updates every user message with the id an event names, so a reused id would show the new message's queued or
+// failed state on the old row.
+test("a message sent after a chat is taken up never reuses the id of a retained one", async () => {
+  const t = await rig({ saved: [saved({ messages: [{ id: "local-s1", role: "user", text: "before the load", ts: 1 }, { id: "local-s2", role: "user", text: "and this", ts: 2 }] })] });
+  await t.sessions.send("s1", "after the load");
+  const sent = t.inputs().map((c) => ("input" in c ? c.input : undefined)).filter((i) => i && "id" in i && typeof i.id === "string").map((i) => (i as { id: string }).id);
+  expect(sent).toHaveLength(1);
+  expect(["local-s1", "local-s2"]).not.toContain(sent[0]);
 });
 
 // CodeRabbit on #422: main's start calls the store's reset before the restore has named the chats to keep. That reset must wait for the

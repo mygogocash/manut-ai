@@ -1387,3 +1387,136 @@ fn item_267_a_connection_that_ended_before_its_lane_was_listed_still_reconnects_
         other.close(&r.id);
     }
 }
+
+/// 267b review: when a reattached lane's replay tells the page it is live, the page's id already routes to the lane on the new
+/// connection, so an answer pressed at once reaches the agent instead of being refused by the dead lane after the page's ask record
+/// has settled it. The sink looks at the list at the very moment each `session.live` reaches it.
+#[test]
+fn item_267b_a_reattached_lane_is_live_only_once_its_id_routes_to_the_new_connection() {
+    let _turn = crate::term_daemon::serial();
+    let home = Scratch::new("live-routes");
+    let helper = Arc::new(crate::term_daemon::terminals::TestHelper::new());
+    let first = helper.connect();
+    let chats = ChatSessions::new();
+    let dial = helper.clone();
+    *chats.daemon.lock().unwrap() = Some(crate::term_daemon::client::Backend::redialing(first.clone(), move || Some(dial.connect())));
+    let page = Arc::new(AtomicU32::new(0));
+    let routed = Arc::new(Mutex::new(Vec::<bool>::new()));
+    let (me, at, heard, old) = (Arc::downgrade(&chats), page.clone(), routed.clone(), first.clone());
+    let seed = Seed::new("claude", &home.0, None, None, false, "s272").unwrap().with_account(&[]);
+    let script = "IFS= read -r init; : > ready; exec sleep 30";
+    let id = chats
+        .spawn_lane(seed, vec!["/bin/sh".into(), "-c".into(), script.into()], &home.0, None, &[], first.clone(), move |o| {
+            let (ChatOut::Event(e), Some(chats)) = (o, me.upgrade()) else { return };
+            let id = at.load(Ordering::SeqCst);
+            if s(&e, "event") == "session.live" && id != 0 {
+                let new = chats.remote.lock().unwrap().get(&id).is_some_and(|r| !Arc::ptr_eq(&r.client, &old) && r.client.alive());
+                heard.lock().unwrap().push(new);
+            }
+        })
+        .unwrap();
+    page.store(id, Ordering::SeqCst);
+    home.wait("ready");
+    helper.cut();
+    until("the reattach's session.live", || !routed.lock().unwrap().is_empty());
+    assert_eq!(*routed.lock().unwrap(), [true], "the page heard it was live while its id still routed to the dead lane");
+    let remote = chats.remote.lock().unwrap().get(&id).cloned().unwrap();
+    assert!(!remote.state.lock().unwrap().history_missing, "the lane takes input once it is live");
+    chats.close_all();
+}
+
+/// 267b review: a new connection that ends while a lane is being reattached on it (here before its list) refused nothing, so the
+/// lane stays lost and the helper is reached again within the window, instead of the lane being left without history.
+#[test]
+fn item_267b_a_replacement_that_ends_under_the_reattach_is_dialed_past() {
+    let _turn = crate::term_daemon::serial();
+    let home = Scratch::new("replacement-ends");
+    let helper = Arc::new(crate::term_daemon::terminals::TestHelper::new());
+    let first = helper.connect();
+    let chats = ChatSessions::new();
+    let dials = Arc::new(AtomicU32::new(0));
+    let (counted, dial) = (dials.clone(), helper.clone());
+    *chats.daemon.lock().unwrap() = Some(crate::term_daemon::client::Backend::redialing(first.clone(), move || {
+        // the first connection made again ends before the reattach can use it; the next one serves
+        Some(if counted.fetch_add(1, Ordering::SeqCst) == 0 { ended_client() } else { dial.connect() })
+    }));
+    let live: Seen = Arc::new(Mutex::new(vec![]));
+    let id = spawn(&chats, &first, &home.0, "s273", "IFS= read -r init; : > ready; exec sleep 30", live.clone());
+    home.wait("ready");
+    helper.cut();
+    until("the lane to be live again or given up", || {
+        kept_events(&live).last().is_some_and(|e| e["history_missing"] == true && e.get("reconnecting").is_none())
+            || events(&live).iter().filter(|e| s(e, "event") == "session.live").count() >= 2
+    });
+    let kept = kept_events(&live);
+    assert_eq!(kept.last().unwrap()["history_missing"], false, "the lane was left without history: {kept:?}");
+    assert!(dials.load(Ordering::SeqCst) >= 2);
+    let remote = chats.remote.lock().unwrap().get(&id).cloned().unwrap();
+    assert!(!Arc::ptr_eq(&remote.client, &first) && remote.client.alive());
+    assert!(!remote.state.lock().unwrap().history_missing);
+    chats.close_all();
+}
+
+/// 267b review: a reply the page's input makes goes to the page's sink directly, so while a reattach hands on what it held, that
+/// sink stays locked for the whole drain. A reply that got in between two held events would carry a higher ordinal than the event
+/// after it, and the page drops that one as stale.
+#[test]
+fn item_267b_a_reply_never_slips_between_the_events_a_reattach_hands_on() {
+    let seen = Arc::new(Mutex::new(Vec::<String>::new()));
+    let log = seen.clone();
+    let started = Arc::new(AtomicBool::new(false));
+    let begun = started.clone();
+    let to: Sink = Arc::new(Mutex::new(Box::new(move |out| {
+        if let ChatOut::Event(e) = out {
+            log.lock().unwrap().push(s(&e, "event").to_string());
+            begun.store(true, Ordering::SeqCst);
+        }
+    })));
+    let gate = Gate::new(to.clone());
+    let held = gate.sink();
+    for _ in 0..2000 {
+        (held.lock().unwrap())(ChatOut::Event(json!({"event": "held"})));
+    }
+    let racer = {
+        let (to, started) = (to.clone(), started.clone());
+        thread::spawn(move || loop {
+            // A reply is given at the first moment the destination is free once the drain has begun, as the page's input would.
+            if !started.load(Ordering::SeqCst) {
+                thread::yield_now();
+                continue;
+            }
+            if let Ok(mut sink) = to.try_lock() {
+                (*sink)(ChatOut::Event(json!({"event": "reply"})));
+                return;
+            }
+            thread::yield_now();
+        })
+    };
+    gate.open();
+    racer.join().unwrap();
+    let seen = seen.lock().unwrap();
+    assert_eq!(seen.len(), 2001);
+    assert_eq!(seen.iter().filter(|e| *e == "held").count(), 2000);
+    assert_eq!(seen.last().map(String::as_str), Some("reply"), "the reply came before the end of the drain");
+}
+
+/// CodeRabbit on #600: between a reattach listing the new lane and opening its gate, the page's input can already emit. Its events
+/// go through the gate's own sink, so they arrive after the held replay and not ahead of it.
+#[test]
+fn item_267b_an_input_event_before_the_gate_opens_arrives_after_the_held_replay() {
+    let seen = Arc::new(Mutex::new(Vec::<String>::new()));
+    let log = seen.clone();
+    let to: Sink = Arc::new(Mutex::new(Box::new(move |out| {
+        if let ChatOut::Event(e) = out {
+            log.lock().unwrap().push(s(&e, "event").to_string());
+        }
+    })));
+    let gate = Gate::new(to);
+    let replay = gate.sink();
+    let input = gate.sink();
+    (replay.lock().unwrap())(ChatOut::Event(json!({"event": "replayed"})));
+    (input.lock().unwrap())(ChatOut::Event(json!({"event": "input"})));
+    gate.open();
+    (input.lock().unwrap())(ChatOut::Event(json!({"event": "after"})));
+    assert_eq!(*seen.lock().unwrap(), ["replayed", "input", "after"]);
+}
