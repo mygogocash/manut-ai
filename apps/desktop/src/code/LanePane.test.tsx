@@ -535,8 +535,8 @@ describe("Preview", () => {
   it("shows a Sample row for each secret Kit's changed code reads, as the Code page does", () => {
     const out = words(preview({ needs: [SHOP, STRIPE] }));
     expect(out).toContain("Sample");
-    expect(out).toContain("The preview has no shop ID yet, so the QR code is a sample.");
-    expect(out).toContain("Add the shop ID");
+    expect(out).toContain("The preview has no merchant ID yet, so the QR code is a sample.");
+    expect(out).toContain("Add the merchant ID");
     expect(out).toContain("The preview has no value for STRIPE_SECRET_KEY yet, so what needs it is a sample.");
     expect(byId(preview({ needs: [SHOP, STRIPE] }), "kit-sample")).toHaveLength(2);
   });
@@ -546,7 +546,7 @@ describe("Preview", () => {
     expect(html(preview({ needs: [SHOP] }))).not.toContain('class="band"');
   });
 
-  it("answers Add the shop ID with the vault's note under that secret only, and nothing is added", () => {
+  it("answers Add the merchant ID with the vault's note under that secret only, and nothing is added", () => {
     const p = preview({ needs: [SHOP, STRIPE] });
     (byId(p, "kit-sample-add")[0].props.onClick as () => void)();
     expect(p.onAdd).toHaveBeenCalledWith("PROMPTPAY_SHOP_ID");
@@ -663,6 +663,14 @@ describe("Tests", () => {
     expect(words(first)).toContain("A test run is in progress.");
     expect(words(first)).not.toContain("No tests have run in this lane yet.");
     expect(html(first)).not.toContain("lane-tests-last");
+  });
+
+  it("says a run that came back with the lane's replay finished before the lane was taken up again, not at a time it never had (item 267)", () => {
+    const replayed = tests(ran("pnpm test", true, PASS14).map((ev) => ({ ...ev, replay: true })));
+    expect(words(replayed)).toContain("Tests 14 passed (14)");
+    expect(words(replayed)).toContain("Finished before this lane was taken up again.");
+    expect(words(replayed)).not.toContain("Finished at");
+    expect(words(tests(ran("pnpm test", true, PASS14)))).toContain("Finished at");
   });
 
   it("never shows a key: not in the command that ran, nor the one that runs, nor a test's name", () => {

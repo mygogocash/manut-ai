@@ -126,7 +126,7 @@ test("Preview names the command with Start, shows a Sample for the secret the co
   const sample = page.getByTestId("kit-sample");
   await expect(sample).toHaveCount(1);
   await expect(sample).toContainText("Sample");
-  await expect(sample).toContainText("The preview has no shop ID yet, so the QR code is a sample.");
+  await expect(sample).toContainText("The preview has no merchant ID yet, so the QR code is a sample.");
   await expect(page.getByTestId("lane-preview")).toBeVisible();
   const before = await calls(page);
   await page.getByTestId("kit-sample-add").click();
