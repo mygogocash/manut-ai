@@ -39,6 +39,25 @@ export interface ShellStart {
   readonly chat: string;
 }
 
+/** One of the workspace's chats with Manut in the cloud (item 343): a task thread of `GET /v1/web/chat/threads`, never a
+ *  companion segment, which is the Manut tab's. `pinned` is the server's, so it follows the person to every device. */
+export interface WorkspaceChat {
+  readonly id: string;
+  readonly title: string;
+  readonly pinned: boolean;
+  /** When it was last written, in milliseconds. */
+  readonly updatedAt: number;
+}
+
+/** The workspace's chats, for a host signed in to the cloud. The drawer lists them beside the Macs' and pins them through
+ *  `pin`, which sets or clears the server's pin (`POST /v1/web/chat/threads/pin`) and answers whether it took; the host then
+ *  gives the list again with the pin as the server keeps it. */
+export interface WorkspaceChats {
+  readonly chats: readonly WorkspaceChat[];
+  pin(id: string, pinned: boolean): Promise<boolean>;
+  open(id: string): void;
+}
+
 export interface MobileHost {
   /** The Your Mac page: pairing with a Mac, the Macs paired, and each one's controls. It is the web app's own tab
    *  (apps/web/src/app/mac/MacTab.tsx), which the host draws with its own words, backend and Practice mode, since its
@@ -77,6 +96,9 @@ export interface MobileHost {
   onSearch?: () => void;
   /** Opens Settings (item 340), from the gear at the top right of More and the Account button in the drawer. None until 340. */
   onSettings?: () => void;
+  /** The workspace's chats in the cloud, with their server pins (item 343). None while the host is not signed in to the
+   *  cloud: the drawer then lists the Macs' chats alone, pinned on this device. */
+  workspace?: WorkspaceChats;
   /** The person's own name, where the host knows it, for Home's greeting (item 337). Never guessed: left out, Home greets
    *  without a name. The phone app knows none yet (a Mac pairing names the Mac, not the person). */
   userName?: string;
