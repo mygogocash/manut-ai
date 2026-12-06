@@ -69,6 +69,10 @@ struct Inner {
     on_end: Mutex<Option<Vec<EndHook>>>,
     /// Whether a hook was given already: the lanes' reconnect is asked for once a connection, however many lanes share it.
     watched: AtomicBool,
+    /// What runs when the helper reports that a program ended, by the helper's id for it (the release of an MCP file the program
+    /// reads, item 214). Only the helper's own `exit` runs one: the synthetic ends a sink hears (the connection's, a page that
+    /// reloads and is told its terminal went on elsewhere) say nothing about the program, which keeps running then.
+    process_ends: Mutex<HashMap<String, EndHook>>,
 }
 type EndHook = Box<dyn FnOnce() + Send>;
 
@@ -117,6 +121,7 @@ impl Client {
             io: AtomicU64::new(0),
             on_end: Mutex::new(Some(Vec::new())),
             watched: AtomicBool::new(false),
+            process_ends: Mutex::new(HashMap::new()),
         });
         let weak = Arc::downgrade(&inner);
         std::thread::Builder::new()
@@ -267,6 +272,12 @@ impl Client {
         self.inner.lanes.lock().unwrap().remove(id);
         Ok(())
     }
+    /// Run `ended` once when the helper reports that the program of session `id` ended. A hang-up the helper answered runs it
+    /// too (the program was signalled). A lost connection or a page's detach does not: the program runs on.
+    pub fn on_process_end(&self, id: &str, ended: impl FnOnce() + Send + 'static) {
+        self.inner.process_ends.lock().unwrap().insert(id.into(), Box::new(ended));
+    }
+
     /// Hang up one session at a person's press (Stop everything, a degraded helper's Restart). When the helper answers
     /// `closed`, the page's terminal or lane for it hears that it ended, and its sink goes: the helper lets the app go of a
     /// session before it signals it, so no `exit` of its own would ever come, and the app's count of what runs would stay where
@@ -282,6 +293,10 @@ impl Client {
             Ok(Message::Closed { .. })
         );
         if closed {
+            let ended = self.inner.process_ends.lock().unwrap().remove(id);
+            if let Some(ended) = ended {
+                ended();
+            }
             let sink = self.inner.sinks.lock().unwrap().remove(id);
             if let Some(sink) = sink {
                 (sink.lock().unwrap())(crate::sessions::Output::Exit(None));
@@ -526,6 +541,10 @@ fn read_loop(mut stream: UnixStream, weak: Weak<Inner>) {
                         }
                     }
                     Message::Exit { id, code } => {
+                        let ended = inner.process_ends.lock().unwrap().remove(&id);
+                        if let Some(ended) = ended {
+                            ended();
+                        }
                         let lane = inner.lanes.lock().unwrap().remove(&id);
                         if let Some(sink) = lane {
                             (sink.lock().unwrap())(LaneOut::Exit(code));
