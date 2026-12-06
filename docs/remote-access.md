@@ -206,7 +206,7 @@ GitHub's delivery log shows.
   answer is `{"t":"found","id",hits,partial}`, each hit `{chat, kind: "title"|"message"|"ask", ref, ts, snippet,
   waiting?}`: waiting asks first, newest first, then everything else newest first, merged across chats by time. One
   search reads at most 2,000 texts, 400,000 characters of them (a text searched in its first 20,000) and 150 ms by the
-  Mac's clock; stopping at a bound with texts unread says `partial: true`, and filling `limit` does not
+  Mac's clock, checked between texts (one text's masking is not interrupted); stopping at a bound with texts unread says `partial: true`, and filling `limit` does not
   (`docs/decisions/348b-mac-search.md` has the arithmetic). The words are answered and forgotten: never logged, kept,
   put in the journal, a push, a record or a revision. The client's `MacRemote.search(q, opts)` sends only a query the
   Mac takes, and only to a Mac whose `status` lists `search`; Practice mode's pretend Mac answers it with its own chats.

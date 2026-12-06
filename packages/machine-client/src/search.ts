@@ -20,12 +20,15 @@ import type { Message } from "./session";
 
 /// The longest query, in characters (code points) once trimmed, as the API's `MAX_QUERY_CHARS`.
 export const SEARCH_QUERY_CHARS = 100;
+/// The most white space, in UTF-16 units, a request's words may have around them before they are trimmed.
+const SEARCH_QUERY_SPACE = 1_000;
 /// How many hits one answer carries when the request names no `limit`, and the most it may name, as the API's.
 export const SEARCH_LIMIT = 20;
 export const SEARCH_MAX_LIMIT = 50;
 /// What one search reads at most (the arithmetic is in docs/decisions/348b-mac-search.md): this many texts, this many
-/// characters of them, and this long by the machine's clock. A text longer than `SEARCH_TEXT_CHARS` is searched in its
-/// first that many characters, after it was masked whole.
+/// characters of them, and this long by the machine's clock. A text longer than `SEARCH_TEXT_CHARS` (or than the room the
+/// character bound has left) is searched in its first characters, after it was masked whole. The clock is read between texts,
+/// so one text's masking is not cut short by it (docs/decisions/348b-mac-search.md).
 export const SEARCH_MAX_TEXTS = 2_000;
 export const SEARCH_MAX_CHARS = 400_000;
 export const SEARCH_MAX_MS = 150;
@@ -56,7 +59,9 @@ export function foldQuery(query: string): string {
 /// The words of a request as the machine takes them: a string of 1 to `SEARCH_QUERY_CHARS` characters once trimmed, or
 /// null. Counted in code points, so a Thai or an emoji query is held to the same 100 as an English one.
 export function readQuery(value: unknown): string | null {
-  if (typeof value !== "string" || value.length > SEARCH_QUERY_CHARS * 2) return null;
+  // The length rule is for the trimmed words (100 emoji and a space is 201 UTF-16 units and a valid query), so this only bounds the
+  // work of trimming a string no phone's keyboard made, with room for white space around the longest query (CodeRabbit on #524).
+  if (typeof value !== "string" || value.length > SEARCH_QUERY_CHARS * 2 + SEARCH_QUERY_SPACE) return null;
   const q = value.trim();
   const chars = [...q].length;
   return chars >= 1 && chars <= SEARCH_QUERY_CHARS ? q : null;
@@ -174,8 +179,11 @@ export function searchChats(chats: readonly SearchChat[], q: string, options: { 
   const read = (chat: string, t: SearchText): boolean => {
     if (texts >= SEARCH_MAX_TEXTS || chars >= SEARCH_MAX_CHARS || options.now() - began >= SEARCH_MAX_MS) return false;
     texts += 1;
+    // The whole text is masked first (a cut text may hide the start of a key), then cut to the room the character bound has left, so
+    // the characters read never pass `SEARCH_MAX_CHARS` (CodeRabbit on #524).
     const whole = options.mask(t.text());
-    const text = whole.length > SEARCH_TEXT_CHARS ? whole.slice(0, SEARCH_TEXT_CHARS) : whole;
+    const room = Math.min(SEARCH_TEXT_CHARS, SEARCH_MAX_CHARS - chars);
+    const text = whole.length > room ? whole.slice(0, room) : whole;
     chars += text.length;
     const snippet = snippetIn(text, needle, options.mask);
     if (snippet !== null) hits.push({ chat, kind: t.kind, ref: t.ref, ts: t.ts, snippet, ...(t.waiting ? { waiting: true as const } : {}) });
