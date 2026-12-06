@@ -137,3 +137,43 @@ describe("the Security page, with answers in a different order", () => {
     expect(ids(page)).toEqual([]);
   });
 });
+
+describe("the Security page, while the shop switch is not settled", () => {
+  let host: HTMLDivElement;
+  let root: Root;
+  let page: SecurityProps;
+  let settled = false;
+  const Probe = () => {
+    page = useSecurity(SHOP, settled);
+    return null;
+  };
+
+  beforeEach(() => {
+    setLang("en");
+    fixture.pending.length = 0;
+    settled = false;
+    host = document.createElement("div");
+    document.body.append(host);
+    root = createRoot(host);
+  });
+  afterEach(() => {
+    act(() => root.unmount());
+    host.remove();
+  });
+
+  it("asks nothing until the switch has settled", async () => {
+    await act(async () => root.render(<Probe />));
+    expect((fixture.pending as Pending[]).some((p) => p.op === "people.security")).toBe(false);
+    settled = true;
+    await act(async () => root.render(<Probe />));
+    expect((fixture.pending as Pending[]).some((p) => p.op === "people.security")).toBe(true);
+  });
+
+  it("refuses a list that is for another shop than the one the page was set up for", async () => {
+    settled = true;
+    await act(async () => root.render(<Probe />));
+    const i = (fixture.pending as Pending[]).findIndex((p) => p.op === "people.security");
+    await act(async () => (fixture.pending as Pending[]).splice(i, 1)[0]!.resolve({ ...list("a"), shop: "pilot:other" }));
+    expect(page.state.kind).toBe("unavailable");
+  });
+});

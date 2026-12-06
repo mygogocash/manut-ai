@@ -209,7 +209,7 @@ export function heldReadFailure<T>() {
 }
 
 /** The page's state and handlers, read when it is shown and again when the switcher shows another shop. */
-export function useSecurity(shop: string | null): SecurityProps {
+export function useSecurity(shop: string | null, settled = true): SecurityProps {
   const client = useRef<RuntimeAdapter | null>(null);
   const viewing = useRef<string | null>(shop);
   viewing.current = shop;
@@ -242,12 +242,20 @@ export function useSecurity(shop: string | null): SecurityProps {
     if (own.status !== "open") await Promise.race([own.connect().catch(() => undefined), new Promise((resolve) => setTimeout(resolve, 0))]);
     return own.request(op, params);
   };
-  const read = () => load(() => ask("people.security", {}));
+  // While a switch is pending the store still names the old shop but the runtime already answers for the new one, so a list read now
+  // could be shown under the wrong name. A list whose own shop is not the one the page was set up for is refused for the same reason.
+  const read = () =>
+    load(async () => {
+      const data = await ask("people.security", {});
+      if (data.shop !== shop) throw { code: "internal", message: "The list is for another workspace." };
+      return data;
+    });
 
   useEffect(() => {
     visits.current += 1;
     setState(LOADING);
     setUi(SECURITY_START);
+    if (!settled) return;
     let live = true;
     void read().then((r) => live && setState(r));
     return () => {
@@ -255,7 +263,7 @@ export function useSecurity(shop: string | null): SecurityProps {
     };
     // `ask` reads the client from its ref, so it is the same whenever it is called.
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [shop]);
+  }, [shop, settled]);
 
   return {
     state,
@@ -269,7 +277,7 @@ export function useSecurity(shop: string | null): SecurityProps {
     },
     onSignOut: () => {
       const open = ui.ask;
-      if (ui.busy || !open || state.kind !== "ready") return;
+      if (!settled || ui.busy || !open || state.kind !== "ready") return;
       const data = state.value;
       const visit = visits.current;
       setUi({ ...ui, busy: true });
@@ -336,5 +344,5 @@ export function useSecurity(shop: string | null): SecurityProps {
 /** Settings › Security, for the shop the switcher shows. */
 export function SecurityPage() {
   const s = useStore();
-  return <SecurityView p={useSecurity(s.shops.current)} />;
+  return <SecurityView p={useSecurity(s.shops.current, s.shops.switching === null)} />;
 }

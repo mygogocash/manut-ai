@@ -2748,7 +2748,7 @@ type Devices = { devices: { id: string; helperId: string; name: string; openedAt
   ```
 
   `id` is the session's id, as `GET /v1/people/devices` names it: no credential. `kind` is read from the User-Agent of the
-  request that opened the session (`app` for none, which is what the desktop's shell sends), null for a session opened
+  request that opened the session (`app` for none, and for `ManutAI-App`, which is what the desktop's shell sends), null for a session opened
   before it was kept; it is a label, and nothing decides anything by it. `lastSeenAt` moves when a request with the session
   is checked more than ten minutes after it last moved, in a write that logs nothing and pings no desktop.
 - **`POST /v1/people/devices/sign-out`** with `{ helperId, deviceId }` ends that one session as the device's own sign-out
