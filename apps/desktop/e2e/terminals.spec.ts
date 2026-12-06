@@ -15,8 +15,9 @@ import { expect, test, type Page } from "@playwright/test";
 import { mkdirSync } from "node:fs";
 import { join } from "node:path";
 import { openCode, startDone } from "./start";
+import { MOCK_PORT } from "./mockPort";
 
-const MOCK = Number(process.env.MANUT_MOCK_PORT || 5308);
+const MOCK = MOCK_PORT;
 const SHOTS = process.env.MANUT_SHOTS || "";
 
 async function mock(op: string, params: Record<string, unknown> = {}): Promise<any> {
@@ -200,8 +201,8 @@ test("the + menu: Chat with Kit, then In a terminal with the Shell first and the
   // no letter glyphs: every CLI row draws a mark image or svg
   for (const a of ["claude", "codex", "grok"]) await expect(menu.getByTestId(`session-agent-${a}`).locator("svg, img").first()).toBeVisible();
   await expect(page.getByTestId("session-way")).toHaveCount(0);
-  // the folder chip: home with no recent folder; Choose folder… picks another
-  await expect(menu.getByTestId("session-folder")).toHaveAttribute("title", "/home/you");
+  // the folder chip: the app's scratch folder with no recent folder; Choose folder… picks another
+  await expect(menu.getByTestId("session-folder")).toHaveAttribute("title", "/home/you/.manut/scratch");
   await menu.getByTestId("session-folder").click();
   await menu.getByTestId("session-choose").click();
   await expect(menu.getByTestId("session-folder")).toContainText("web-app");
@@ -420,11 +421,14 @@ test("a short window keeps one row of tiles", async ({ page }) => {
   expect(h).toBeLessThan(44 * 2);
 });
 
-test("⌘N / ⌘T open the TERMINALS + menu", async ({ page }) => {
+// New session is ⇧⌘N (Ctrl+Shift+N elsewhere) since item 301, and only on the Code page, where the + menu is: ⌘N is a new chat now,
+// and off the Code page the key is left alone.
+test("⇧⌘N / ⌘T open the TERMINALS + menu", async ({ page }) => {
   await open(page);
+  await openCode(page);
   const mod = process.platform === "darwin" ? "Meta" : "Control";
   await page.locator("body").click({ position: { x: 900, y: 450 } });
-  await page.keyboard.press(`${mod}+n`);
+  await page.keyboard.press(`${mod}+Shift+n`);
   await expect(page.getByTestId("session-menu")).toBeVisible();
   await expect(page.getByTestId("session-agent-shell")).toBeVisible();
 });

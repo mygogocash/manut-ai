@@ -3,7 +3,7 @@
 // several shops says who may decide what the person may not, and who passed a request on with what note.
 import { beforeEach, describe, expect, it } from "vitest";
 import { setLang } from "../i18n";
-import { helpedShop, leftWords, onlyOwnerWords, ownersWords, shopAskLines } from "./shops";
+import { canStopJobs, helpedShop, leftWords, onlyOwnerWords, ownersWords, shopAskLines } from "./shops";
 
 const SUNDAY = Date.UTC(2026, 10, 22, 3, 0, 0) / 1000;
 const HELPED = { id: "pilot:b", name: "Ran Pa Noi", owner: "Noi", role: "helper" as const };
@@ -47,6 +47,13 @@ describe("a shop the person only helps at", () => {
     expect(helpedShop({ list: [], current: null })).toBeNull();
     expect(helpedShop({ list: [HELPED], current: null })).toBeNull();
     expect(helpedShop({ list: [OWNED], current: HELPED.id })).toBeNull();
+  });
+
+  it("draws Stop where the person owns the shop, never at a helper's, and never for a connected person with no shop", () => {
+    expect(canStopJobs({ list: [OWNED, HELPED], current: OWNED.id }, true)).toBe(true);
+    expect(canStopJobs({ list: [OWNED, HELPED], current: HELPED.id }, true)).toBe(false);
+    expect(canStopJobs({ list: [], current: null }, true)).toBe(false);
+    expect(canStopJobs({ list: [], current: null }, false)).toBe(true);
   });
 
   it("says whose each of the owner's pages is, in the owner's and the shop's names, and where what waits is", () => {

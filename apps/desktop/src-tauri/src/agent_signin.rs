@@ -176,6 +176,20 @@ mod tests {
         p
     }
 
+    /// `run_quiet` on a script this test has just written. On Linux, a thread of another test that forks while this
+    /// one still holds the script open for writing makes the exec fail with "Text file busy" (ETXTBSY), which says
+    /// nothing about the code under test. That error is retried until it clears: it is the kernel's event, so no sleep
+    /// guesses how long it lasts, and any other error or result comes back at once.
+    #[cfg(unix)]
+    fn run_script(program: &Path, args: &[&str], limit: Duration) -> Result<bool, String> {
+        loop {
+            match run_quiet(program, args, &[], limit) {
+                Err(e) if e.contains("Text file busy") => std::thread::yield_now(),
+                other => return other,
+            }
+        }
+    }
+
     #[cfg(unix)]
     #[test]
     fn nothing_the_cli_prints_is_read_and_only_whether_it_ended_comes_back() {
@@ -183,22 +197,24 @@ mod tests {
         // a CLI that prints a code and a key-like line, and records its arguments in a file the test reads
         let args_file = dir.join("args");
         let p = script(&dir, &format!("echo \"$@\" > '{}'\necho 'Paste code here: sk-SECRET-never-shown'\necho 'token=abc' >&2\nexit 0", args_file.display()));
-        let ended: bool = run_quiet(&p, &["auth", "login"], &[], Duration::from_secs(10)).unwrap();
+        let ended: bool = run_script(&p, &["auth", "login"], Duration::from_secs(10)).unwrap();
         assert!(ended);
         assert_eq!(std::fs::read_to_string(&args_file).unwrap().trim(), "auth login");
         // its streams are closed: a CLI that reads stdin sees its end at once rather than a question from the app
         let reads = script(&dir, "read line; [ -z \"$line\" ] && exit 0 || exit 3");
-        assert!(run_quiet(&reads, &[], &[], Duration::from_secs(10)).unwrap());
+        assert!(run_script(&reads, &[], Duration::from_secs(10)).unwrap());
     }
 
     #[cfg(unix)]
     #[test]
     fn a_sign_in_left_open_is_stopped_at_the_limit() {
         let dir = tmp("limit");
-        let p = script(&dir, "sleep 30");
+        // `exec` makes the sleeper the child itself, so `run_quiet`'s final wait blocks for the whole minute unless the
+        // stop really killed it. The bound sits halfway between the limit and the minute, so load cannot reach either.
+        let p = script(&dir, "exec sleep 60");
         let t = Instant::now();
-        assert!(!run_quiet(&p, &[], &[], Duration::from_millis(300)).unwrap());
-        assert!(t.elapsed() < Duration::from_secs(10));
+        assert!(!run_script(&p, &[], Duration::from_millis(300)).unwrap());
+        assert!(t.elapsed() < Duration::from_secs(30), "the sign-in was not stopped at its limit");
     }
 
     #[test]

@@ -1,12 +1,15 @@
-// Home: the page the menu's New row and the brand mark open, and the place the app starts. It is the design canvas's
-// Main.dc.html: the ask box with its modes (Chat and Make) and the mode's suggestions, a few of the asks waiting on the person,
-// and the members working now. Its rules are in home.ts; this file draws them.
+// Home is the new-chat screen (item 324, the chat-first redesign the owner approved on 4 Dec 2026;
+// docs/design/redesign/flows/chat.md, "Start a new chat"): the page the menu's New chat row and ⌘N open, and the place the app
+// starts. One centred column: a greeting by the part of the day and the person's name (the page's h1), the strip that picks
+// between talking (Chat) and making something (Make with Kit), the box, and three starter cards. Under them, only while there
+// is something to show: the drafts kept for later, the asks waiting on the person with Approve where Home may settle one, who
+// is working now, and recent work. Its rules are in home.ts; this file draws them.
 //
-// Home shows only what the store already holds. Left out until the runtime has them: the budget pill (no money data),
-// the quick links to Sales, Content, Books and Stock, Updates, Careful (no setting it fits) and speaking. Automations shows,
-// with its count, only when the runtime offers them. The ask box is the chat's own box (HomeBox.tsx, item 248), so it adds
-// files and names the model as a chat's does.
-import { useRef, useState, type ReactNode } from "react";
+// Home shows only what the store already holds. The box is the chat's own (HomeBox.tsx, item 248), so it adds files and
+// names the model as a chat's does. Automations moved under More in the menu (item 323), so Home no longer offers them, and the
+// shop's name is the menu's (its workspace row); a helper still reads whose shop they are in, under the greeting.
+import { useEffect, useMemo, useRef, useState, type ReactNode } from "react";
+import { Banner, EmptyState, Segmented } from "@manut/ui-kit";
 import { firstWords } from "../threads/types";
 import { useAfterSend } from "../chat/box/keys";
 import { bareText } from "../chat/box/carry";
@@ -14,8 +17,8 @@ import { intoChat } from "../app/stash";
 import { HomeDrafts } from "./HomeDrafts";
 import { HomeBox } from "./HomeBox";
 import "./home.css";
+import "./menuPages.css";
 import { t } from "../i18n";
-import { can } from "../runtime";
 import type { ShopRow } from "../lib/protocol";
 import { helpedShop } from "../lib/shops";
 import { memberName } from "../lib/lead";
@@ -24,24 +27,29 @@ import { ALLOW_LABEL, settleApproval } from "../chat/cards/respond";
 import { askDisplay, type Display } from "../windows/askDisplay";
 import { useAskDisplays } from "../windows/useAskDisplay";
 import { useNow } from "../elsewhere/useNow";
+import { useConnection } from "../app/connection";
 import { AskLine, age } from "../sidebar/Needs";
 import { homeBot } from "../sidebar/menu";
 import { BrandMark } from "../sidebar/menuIcons";
 import { SessionFace } from "../sessions/SessionFace";
 import { Avatar } from "../ui";
-import { MenuPageFrame } from "./MenuPage";
-import { ModePicker } from "./ModePicker";
+import { useMacKit } from "./macKit";
 import { RecentWorkList, recentRows, useJobs, type RecentRow } from "./RecentWork";
+import { StarterCards, type Starters } from "./StarterCards";
+import { greeting } from "./greeting";
+import { helloLine, helloStarters } from "./firstHello";
 import {
   askLines,
   askRoute,
   canApproveHere,
   elapsed,
   FIRST_MODE,
+  actClass,
   HOME_BOX,
   homeAsks,
   kitOf,
   MODE_WORDS,
+  modeLabel,
   offeredModes,
   settledAsks,
   type Sent,
@@ -92,116 +100,132 @@ export interface WorkingRow {
 }
 
 export interface HomeViewProps {
+  /** The page's h1: the part of the day and the person's name (greeting.ts), worked out when the screen opens, so it does
+   *  not change mid-session. */
+  greeting: string;
+  /** One quiet line under the greeting: on the first chat after a skipped setup, Manut's question (firstHello.ts). */
+  hint?: string;
   mode: HomeMode;
+  /** the modes the team can take (home.ts `offeredModes`): the strip shows only when there is a choice */
   modes: readonly HomeMode[];
-  /** The ask box (HomeBox.tsx): the chat's own box, with its words, files, model and Send, and the reason an ask did not go. */
-  box: ReactNode;
   onMode: (mode: HomeMode) => void;
+  /** Kit's name as the team calls Kit, for the strip's "Make with Kit" */
+  kit?: string;
+  /** The connection is down: a banner above the greeting says what waits, and Make, which needs the connection, is off with the
+   *  reason. The box still takes words (HomeBox.tsx). */
+  offline?: boolean;
+  /** Chat is switched off for this person: one sentence and who to ask, in place of the box (the flow's "No permission").
+   *  No runtime says so yet, so the app never sets it; the screen is drawn for when one does. */
+  chatOff?: { owner: string } | null;
+  /** The box (HomeBox.tsx): the chat's own box, with its words, files, model and Send, and the reason an ask did not go. */
+  box: ReactNode;
   /** The last send that left the person here: one quiet line that says it went, and opens it. */
   started?: { name: string; words: string; open: () => void } | null;
-  /** The drafts kept for later, drawn at the top of the page (HomeDrafts.tsx). */
+  /** The starter cards (StarterCards.tsx): their words, "loading" while they are written, null when there are none. */
+  starters: Starters;
+  /** a starter card was picked: its words go into the box, and nothing is sent until Send */
+  onStarter: (words: string) => void;
+  /** The drafts kept for later (HomeDrafts.tsx), under the cards; it draws nothing while there are none. */
   drafts?: ReactNode;
-  /** a suggestion was picked: its words go into the box, and nothing is sent until Send */
-  onChip: (words: string) => void;
   asks: HomeAskRow[];
   /** every open ask, as the menu counts them */
   waiting: number;
   onSeeAll: () => void;
   working: WorkingRow[];
   onSeeTeam: () => void;
-  /** offered when the runtime has automations: how many jobs there are, and the page's opener */
-  automations?: { count: number; open: () => void };
-  /** the shop's name as the first-run setup took it; "" or absent until then */
-  shop?: string;
   /** the newest jobs the runtime has, each opening its page; the part is not drawn without any */
   recent?: RecentRow[];
   onSeeHistory?: () => void;
-  /** The shop shown, when the person only helps there: Home says whose shop it is, and in place of who is working (the team is
-   *  the owner's, and a helper's session is not told) says that only the owner sees it. */
+  /** The shop shown, when the person only helps there: one quiet line under the greeting says whose shop it is, and who is
+   *  working is left out (the team is the owner's, and a helper's session is not told). */
   helped?: Pick<ShopRow, "name" | "owner"> | null;
 }
 
-/** The canvas's routines calendar and settled tick, on its 16-unit grid (menuPages.css gives `.ic`). */
-function CalendarGlyph() {
-  return (
-    <Icon name="calendar" />
-  );
-}
+/** The canvas's settled tick, on its 16-unit grid (menuPages.css gives `.ic`). */
 function TickGlyph() {
-  return (
-    <Icon name="check" />
-  );
+  return <Icon name="check" />;
 }
 
 export function HomeView(p: HomeViewProps) {
-  const words = MODE_WORDS[p.mode];
+  // the strip's segments, Make off with the reason while there is no connection (a new thread with Kit needs one)
+  const options = useMemo(
+    () =>
+      p.modes.map((m) => ({
+        value: m,
+        label: modeLabel(m, p.kit ?? "Kit"),
+        ...(m === "make" && p.offline ? { disabled: true, why: t("nc.needsNet") } : {}),
+      })),
+    [p.modes, p.kit, p.offline],
+  );
   return (
-    <MenuPageFrame
-      page="home"
-      title={t("home.title")}
-      // the mode at the top left, as ChatGPT names its model there (the owner, 27 Nov 2026); "Home" stays for screen readers
-      lead={<ModePicker mode={p.mode} modes={p.modes} onMode={p.onMode} />}
-      hideTitle
-      acts={
-        p.automations && (
-          <button type="button" className="btn" onClick={p.automations.open} data-testid="home-automations">
-            <CalendarGlyph />
-            {t("nav.automations")}
-            {p.automations.count > 0 && <span className="tag">{p.automations.count}</span>}
-          </button>
-        )
-      }
-    >
-      <div className="home hero" data-arrive="home" data-arrive-rows=".rows > li">
-        {p.drafts}
-        <div className="lockup">
-          <BrandMark size={46} />
-          <span>Manut AI</span>
-          <span className="mut">{t(words.word)}</span>
-        </div>
-        {/* The desktop's own: the canvas's Home names the person and the shop only in the menu's account row. Home names
-            the shop here too, once the first-run setup took it, so the person sees the app is set up for their shop. */}
-        {p.shop && (
-          <p className="for" data-testid="home-shop">
-            {p.helped?.owner ? t("home.forHelped", { shop: p.shop, owner: p.helped.owner }) : t("home.forShop", { shop: p.shop })}
-          </p>
-        )}
-        {/* The chat's own box (item 248). The mode is picked at the top left (ModePicker.tsx); the box's words say where this goes. */}
-        {p.box}
-        {/* A send that left the person here says it went, once, and opens what it started (item 95). */}
-        {p.started && (
-          <p className="started mo-rise" role="status" data-testid="home-started">
-            <span className="grow">{t("home.started", { name: p.started.name, words: p.started.words })}</span>
-            <button type="button" className="lk" onClick={p.started.open} data-testid="home-started-open">
-              {t("home.open")}
-            </button>
-          </p>
-        )}
-        <div className="wide sugg">
-          <p className="sugg-h" id="home-sugg">
-            {t(words.title)}
-          </p>
-          <div className="chips" role="group" aria-labelledby="home-sugg">
-            {words.chips.map((k) => (
-              <button key={k} type="button" className="chip" onClick={() => p.onChip(t(k))} data-testid="home-chip">
-                {t(k)}
-              </button>
-            ))}
-          </div>
-        </div>
+    <section className="mpage nc-page" aria-labelledby="page-home-title" data-testid="page-home">
+      <div className="mpage-body" data-arrive-body="home">
+        <div className="home nc" data-arrive="home" data-arrive-rows=".rows > li">
+          {/* The flow's Offline: the banner sits above the greeting, says what still works, and goes when the connection is back. */}
+          {p.offline && (
+            <div className="nc-banner">
+              <Banner tone="warn" icon={<Icon name="circle-alert" />} say={t("states.offline.say")} testId="nc-offline">
+                {t("nc.offline")}
+              </Banner>
+            </div>
+          )}
+          <span className="nc-mark" aria-hidden="true">
+            <BrandMark size={44} />
+          </span>
+          <h1 id="page-home-title" className="nc-hi" data-testid="nc-greeting">
+            {p.greeting}
+          </h1>
+          {/* The first chat's one question, when the setup's chips were skipped (pages/firstHello.ts). */}
+          {p.hint && (
+            <p className="nc-for" data-testid="nc-hello-asks">
+              {p.hint}
+            </p>
+          )}
+          {p.helped?.owner && (
+            <p className="nc-for" data-testid="home-shop">
+              {t("home.forHelped", { shop: p.helped.name || t("shops.aShop"), owner: p.helped.owner })}
+            </p>
+          )}
+          {p.chatOff ? (
+            // The flow's No permission: no box, one sentence and who to ask.
+            <div className="nc-off">
+              <EmptyState title={t("nc.offTitle")} line={t("nc.offText", { owner: p.chatOff.owner || t("nc.theOwner") })} level={2} testId="nc-chat-off" />
+            </div>
+          ) : (
+            <>
+              {/* The strip: a radio group moved with the arrow keys, over the box; only when the team can take both. */}
+              {p.modes.length > 1 && (
+                <Segmented label={t("nc.strip")} value={p.mode} options={options} onChange={(v) => p.onMode(v as HomeMode)} testId="nc-strip" className="nc-strip" />
+              )}
+              {/* The chat's own box (item 248); its words say who takes the ask. */}
+              {p.box}
+              {/* A send that left the person here says it went, once, and opens what it started (item 95). */}
+              {p.started && (
+                <p className="started mo-rise" role="status" data-testid="home-started">
+                  <span className="grow">{t("home.started", { name: p.started.name, words: p.started.words })}</span>
+                  <button type="button" className="lk" onClick={p.started.open} data-testid="home-started-open">
+                    {t("home.open")}
+                  </button>
+                </p>
+              )}
+              <StarterCards cards={p.starters} onPick={p.onStarter} />
+            </>
+          )}
+          {p.drafts}
 
-        <section className="wide part" aria-labelledby="home-needs-h" data-testid="home-needs">
-          <div className="band">
-            <h2 id="home-needs-h">{t("menu.needs")}</h2>
-            {p.waiting > 0 ? (
-              <button type="button" className="lk" onClick={p.onSeeAll} data-testid="home-see-all">
-                {t("home.seeAll", { n: p.waiting })}
-              </button>
-            ) : (
-              <span>{t("home.nothingWaiting")}</span>
-            )}
-          </div>
-          {p.asks.length ? (
+          {/* The asks waiting on the person, only while one does, with Approve where Home may settle it (item 95). */}
+          {p.asks.length > 0 && (
+            <section className="wide part" aria-labelledby="home-needs-h" data-testid="home-needs">
+            <div className="band">
+              <h2 id="home-needs-h">{t("menu.needs")}</h2>
+              {p.waiting > 0 ? (
+                <button type="button" className="lk" onClick={p.onSeeAll} data-testid="home-see-all">
+                  {t("home.seeAll", { n: p.waiting })}
+                </button>
+              ) : (
+                <span>{t("home.nothingWaiting")}</span>
+              )}
+            </div>
             <ul className="rows">
               {p.asks.map((r, i) =>
                 r.settled !== null ? (
@@ -212,7 +236,7 @@ export function HomeView(p: HomeViewProps) {
                     </span>
                     <span className="grow">
                       {r.action ? (
-                        <code className={r.whole ? "act whole" : "act"}>{r.action}</code>
+                        <code className={actClass(r.action, r.whole)}>{r.action}</code>
                       ) : (
                         <span className="l2">
                           <AskLine text={r.title} />
@@ -227,7 +251,7 @@ export function HomeView(p: HomeViewProps) {
                       <span className="l1" id={`home-need-${i}`}>
                         <AskLine text={r.title} />
                       </span>
-                      {r.action && <code className={r.whole ? "act whole" : "act"}>{r.action}</code>}
+                      {r.action && <code className={actClass(r.action, r.whole)}>{r.action}</code>}
                       <span className="l2">{[r.who, r.shop, r.age].filter(Boolean).join(" · ")}</span>
                     </span>
                     {/* Approve sends the card's Allow once through the card's own path (respond.ts), and only where
@@ -249,71 +273,58 @@ export function HomeView(p: HomeViewProps) {
                 ),
               )}
             </ul>
-          ) : (
-            // The empty Needs you of the canvas's first-day Home (HomeEmpty.dc.html). Its heading is an h3 under the
-            // section's h2.
-            <div className="empty" data-testid="home-needs-empty">
-              <h3>{t("home.needsEmptyTitle")}</h3>
-              <p>{t("home.needsEmptyText")}</p>
-            </div>
-          )}
-        </section>
-
-        <section className="wide part" aria-labelledby="home-working-h" data-testid="home-working">
-          <div className="band">
-            <h2 id="home-working-h">{t("home.working")}</h2>
-            <button type="button" className="lk" onClick={p.onSeeTeam} data-testid="home-see-team">
-              {t("home.seeTeam")}
-            </button>
-          </div>
-          {p.helped ? (
-            <p className="none" data-testid="home-owners">
-              {t("owners.working", { owner: p.helped.owner || t("owners.theOwner"), shop: p.helped.name || t("shops.aShop") })}
-            </p>
-          ) : p.working.length ? (
-            <ul className="rows">
-              {p.working.map((w) => (
-                <li key={w.name}>
-                  <button type="button" className="rowl" onClick={w.open} data-testid="home-worker">
-                    <Avatar bot={w.name} size={32} live />
-                    <span className="grow">
-                      <span className="l1">{w.displayName}</span>
-                      {w.description && <span className="l2">{w.description}</span>}
-                    </span>
-                    {/* The turn's own words, not the canvas's rolling working words: those are made up, these are
-                        what the member is doing. */}
-                    <span className="think">
-                      <span className="dotst run" aria-hidden="true" />
-                      <span>{w.status || t("thread.st.running")}</span>
-                      {w.elapsed && <span className="when">{w.elapsed}</span>}
-                    </span>
-                  </button>
-                </li>
-              ))}
-            </ul>
-          ) : p.recent?.some((r) => r.cls.split(" ").includes("run")) ? null : (
-            // Nothing says "Nothing is running" above a job its own row calls Working (item 307): Recent work below tells it.
-            <p className="none" data-testid="home-idle">
-              {t("home.idle")}
-            </p>
-          )}
-        </section>
-
-        {p.recent && p.recent.length > 0 && (
-          <section className="wide part" aria-labelledby="home-recent-h" data-testid="home-recent">
-            <div className="band">
-              <h2 id="home-recent-h">{t("home.recent")}</h2>
-              {p.onSeeHistory && (
-                <button type="button" className="lk" onClick={p.onSeeHistory} data-testid="home-see-history">
-                  {t("home.seeHistory")}
-                </button>
-              )}
-            </div>
-            <RecentWorkList rows={p.recent} />
           </section>
-        )}
+          )}
+
+          {/* Who is working now, only while someone is, and never for a helper (the team is the owner's). */}
+          {!p.helped && p.working.length > 0 && (
+            <section className="wide part" aria-labelledby="home-working-h" data-testid="home-working">
+              <div className="band">
+                <h2 id="home-working-h">{t("home.working")}</h2>
+                <button type="button" className="lk" onClick={p.onSeeTeam} data-testid="home-see-team">
+                  {t("home.seeTeam")}
+                </button>
+              </div>
+              <ul className="rows">
+                {p.working.map((w) => (
+                  <li key={w.name}>
+                    <button type="button" className="rowl" onClick={w.open} data-testid="home-worker">
+                      <Avatar bot={w.name} size={32} live />
+                      <span className="grow">
+                        <span className="l1">{w.displayName}</span>
+                        {w.description && <span className="l2">{w.description}</span>}
+                      </span>
+                      {/* The turn's own words, not the canvas's rolling working words: those are made up, these are
+                          what the member is doing. */}
+                      <span className="think">
+                        <span className="dotst run" aria-hidden="true" />
+                        <span>{w.status || t("thread.st.running")}</span>
+                        {w.elapsed && <span className="when">{w.elapsed}</span>}
+                      </span>
+                    </button>
+                  </li>
+                ))}
+              </ul>
+            </section>
+          )}
+
+          {/* The flow's Empty: a new workspace has no Recent work row. */}
+          {p.recent && p.recent.length > 0 && (
+            <section className="wide part" aria-labelledby="home-recent-h" data-testid="home-recent">
+              <div className="band">
+                <h2 id="home-recent-h">{t("home.recent")}</h2>
+                {p.onSeeHistory && (
+                  <button type="button" className="lk" onClick={p.onSeeHistory} data-testid="home-see-history">
+                    {t("home.seeHistory")}
+                  </button>
+                )}
+              </div>
+              <RecentWorkList rows={p.recent} />
+            </section>
+          )}
+        </div>
       </div>
-    </MenuPageFrame>
+    </section>
   );
 }
 
@@ -380,11 +391,15 @@ export function HomePage() {
   const names = listed.map((b) => b.name);
   const home = homeBot(s.bots, names);
   const kit = kitOf(names);
-  const modes = offeredModes(kit);
+  // Where the team has no Kit (Connected's), this Mac's own Kit may take Make instead: a lane here, in the project and with the
+  // agent chosen on Code's first visit (item 251f). A team's Kit is asked first, so Practice's Make is as it was.
+  const mac = useMacKit(names.length > 0);
+  const modes = offeredModes(kit, mac);
   const [picked, setPicked] = useState<HomeMode>(FIRST_MODE);
-  // A mode that is no longer offered (Kit left the team) gives way to the first one.
+  // A mode that is no longer offered (Kit left the team, or the agent signed out) gives way to the first one.
   const mode = modes.includes(picked) ? picked : FIRST_MODE;
-  const [started, setStarted] = useState<{ sent: Sent; words: string } | null>(null);
+  // A lane opens in front, so only a send to the team can leave the person here with a line to say where it went.
+  const [started, setStarted] = useState<{ sent: Exclude<Sent, { to: "lane" }>; words: string } | null>(null);
   const after = useAfterSend();
   const [done, setDone] = useState<DoneHere[]>([]);
   const [rowStates, setRowStates] = useState<Record<string, RowState>>({});
@@ -392,11 +407,26 @@ export function HomePage() {
   const asks = selectAsks(s);
   // Ages and working times move on while something waits or works.
   const now = useNow(asks.length > 0 || listed.some((b) => b.running || !!s.chats[b.name]?.turn), 5_000);
-  const route = askRoute(mode, home, kit);
+  const route = askRoute(mode, home, kit, mac);
   const jobs = useJobs();
   const helped = helpedShop(s.shops);
+  // The greeting's part of the day is the one the screen opened in: it changes at 05:00, 12:00 and 18:00, never mid-session.
+  // The name is read as it stands, so a name the first-run setup takes shows at once.
+  const [hour] = useState(() => new Date().getHours());
+  // No connection for more than a moment, or the screens show a kept copy (app/connection.ts): connecting, as at the start or
+  // between retries, is not offline yet, though the box's Send waits for it
+  const conn = useConnection();
+  const offline = conn.offline;
 
   const nameOf = (bot: string) => memberName(s.bots, bot);
+
+  // The first chat after a first run says hello once (firstHello.ts). It is read when the page opens, so a send, or leaving Home,
+  // can end it without the page changing under the person's eyes before then.
+  const [hello] = useState(() => s.ui.hello);
+  useEffect(() => {
+    // Ended on leaving Home, on the first send (onBegin below) or when this page is closed.
+    return () => getStore().actions.endHello();
+  }, []);
 
   const approve = async (a: Ask) => {
     const key = askKey(a);
@@ -413,22 +443,30 @@ export function HomePage() {
 
   return (
     <HomeView
+      greeting={hello ? helloLine(s.ui.shop.shop) : greeting(hour, s.ui.shop.person)}
+      hint={hello?.asks ? t("onb.hello.asks") : undefined}
       mode={mode}
       modes={modes}
-      // The focus stays on the mode just pressed, so a keyboard can move on through the modes; a suggestion, which
-      // puts words in the box, takes the focus there instead.
+      // The focus stays on the mode just chosen, so a keyboard can move on through the strip; a starter card, which puts words
+      // in the box, takes the focus there instead.
       onMode={setPicked}
+      kit={kit ? nameOf(kit) : undefined}
+      offline={offline}
       box={
         <HomeBox
           mode={mode}
           route={route}
           after={after}
-          onBegin={() => setStarted(null)}
+          away={conn.away}
+          onBegin={() => {
+            setStarted(null);
+            getStore().actions.endHello();
+          }}
           // Cmd+Enter left the person here: the box is ready for the next one, and a line says where this one went, in the
           // words the person typed: a note or another chat's context the box carried goes first in the message, and is not
           // what names it (`bareText`, as a thread's title is named)
           onSent={(sent, words, stay) => {
-            if (stay) setStarted({ sent, words: firstWords(bareText(words) || words) });
+            if (stay && sent.to !== "lane") setStarted({ sent, words: firstWords(bareText(words) || words) });
           }}
         />
       }
@@ -444,17 +482,15 @@ export function HomePage() {
           },
         }
       }
-      // the box takes the words, and the focus, as any text the app puts in a chat's box
-      onChip={(words) => getStore().dispatch({ type: "ui.draft", bot: HOME_BOX, text: words })}
+      starters={hello ? helloStarters(s.ui.shop) : MODE_WORDS[mode].starters.map((k) => t(k))}
+      // the box takes the words, and the focus with the cursor at their end, as any text the app puts in a chat's box
+      onStarter={(words) => getStore().dispatch({ type: "ui.draft", bot: HOME_BOX, text: words })}
       asks={needsYouRows(s, done, rowStates, now, (a) => void approve(a))}
       waiting={asks.length}
       onSeeAll={() => s.openPage("needs")}
       working={workingRows(s, now)}
       onSeeTeam={() => s.openPage("team")}
-      // A shop the person only helps at has no routines they may see, so no count of them is offered.
-      automations={can("automations") && !helped ? { count: s.automations?.length ?? 0, open: () => s.openAutomations() } : undefined}
-      shop={viewedShopName(s)}
-      helped={helped}
+      helped={helped && { ...helped, name: viewedShopName(s) || helped.name }}
       recent={recentRows(jobs, { nameOf, nowMs: now, open: (id) => s.openJob(id) })}
       onSeeHistory={() => s.openPage("history")}
     />

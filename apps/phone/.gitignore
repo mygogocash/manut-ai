@@ -12,3 +12,11 @@ src-tauri/vault/.tauri/
 *.tsbuildinfo
 # The push plugin's build (item 242), as the vault's.
 src-tauri/push/.tauri/
+# The voice plugin's build (item 346a), as the vault's.
+src-tauri/voice/.tauri/
+# The prefs plugin's build (item 335c), as the vault's and push's.
+src-tauri/prefs/.tauri/
+# The API plugin's build (item 341a), as the vault's.
+src-tauri/api/.tauri/
+# The offline copy plugin's build (item 345), as the vault's.
+src-tauri/offline/.tauri/

@@ -2178,6 +2178,24 @@ pub(crate) mod tests {
         d.canonicalize().unwrap()
     }
 
+    /// The line a test writes when a lane was not made. An error from [`make_with`] can carry a setting named in the
+    /// repository's own config (`config:<setting>`), which came from a command's output, so the line says only which case
+    /// failed and how long the error was, never its text: masking is the second line of defence, not the first (CodeQL
+    /// alert 61, `rust/cleartext-logging`).
+    fn not_made(what: &str, error: &str) -> String {
+        format!("{what}: the lane was not made (an error of {} bytes)", error.len())
+    }
+
+    #[test]
+    fn the_line_a_test_writes_for_a_lane_not_made_holds_none_of_the_error() {
+        let secret = "config:credential.helper=!f() { echo hunter2-made-up-token; }; f";
+        let line = not_made("a workflow's lane", secret);
+        assert_eq!(line, format!("a workflow's lane: the lane was not made (an error of {} bytes)", secret.len()));
+        for piece in ["config", "credential", "hunter2", "made-up", "echo"] {
+            assert!(!line.contains(piece), "the line holds `{piece}`");
+        }
+    }
+
     /// Runs git in `dir` for a test's setup, with an identity so a commit works on a machine that has none. A repository it
     /// makes keeps its refs as files whatever the machine's own default (`GIT_DEFAULT_REF_FORMAT`, `init.defaultRefFormat`):
     /// tests write a branch's ref or its lock beside it, and the shell reads a folder's branch from its `HEAD` file, which a
@@ -3915,7 +3933,7 @@ pub(crate) mod tests {
         for (what, start, name, keeps) in
             [("a person's lane", Start::default(), "kit/own", true), ("a lane with nobody there", unattended, "kit/quiet", true), ("a workflow's lane", workflow, "kit/nightly", false)]
         {
-            let wt = PathBuf::from(make_with(&home, &d, &names(&[name]), &start).unwrap_or_else(|e| panic!("{what}: {e}")).worktree);
+            let wt = PathBuf::from(make_with(&home, &d, &names(&[name]), &start).unwrap_or_else(|e| panic!("{}", not_made(what, &e))).worktree);
             let sparse_file = PathBuf::from(sh(&wt, &["rev-parse", "--path-format=absolute", "--git-path", "info/sparse-checkout"]));
             assert_eq!(sparse_file.exists(), keeps, "{what}: its sparse folders");
             assert_eq!(wt.join("apps/web/b.txt").exists(), !keeps, "{what}: a file outside the cone");

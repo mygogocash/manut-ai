@@ -23,7 +23,8 @@ export const job = {
   "job.result.pass": "pass",
   "job.result.fail": "fail",
   "job.result.running": "running",
-  // the job view (src/pages/JobPage.tsx)
+  "job.result.stopped": "stopped",
+  // the job view, the canvas beside the chat since item 325 (src/canvas/JobCanvas.tsx)
   "job.title": "Job",
   "job.loading": "Loading the job…",
   "job.unavailable": "This job cannot be shown",
@@ -45,6 +46,10 @@ export const job = {
   "job.copy": "Copy trace",
   "job.replay": "Replay as a test",
   "job.copyFailed": "Could not copy",
+  "job.stop": "Stop",
+  "job.stopping": "Stopping…",
+  "job.stopped": "Stopped by you",
+  "job.stopAlready": "It had already stopped",
   // Do it again with a note (item 238g): the button, the note box, and how it went
   "job.redo": "Do it again",
   "job.redo.note": "What should be different?",
@@ -57,6 +62,7 @@ export const job = {
   "job.redo.notRedoable": "This job is not done again with a note. Ton's books: ask for the month again.",
   "job.redo.paused": "Everyone is paused.",
   "job.redo.memberOff": "This member is not on your team now.",
+  "job.redo.memberPaused": "This member is paused. Resume them on My team, then ask again.",
   "job.redo.blank": "Write what should be different.",
   "job.redo.long": "The note is too long: at most {max} characters.",
   "job.redo.consent": "Your shop has not agreed to cloud work yet.",

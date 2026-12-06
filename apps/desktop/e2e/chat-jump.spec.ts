@@ -1,4 +1,4 @@
-// The chat timeline's way back (kasaterm's "Jump to bottom" pill and pinned own message): scrolled up more than a
+// The chat timeline's way back (kasaterm's "Jump to latest" pill and pinned own message): scrolled up more than a
 // screen, a pill bottom-centre takes the view back to the bottom ("· N new" once messages came in meanwhile); End or
 // ⌘↓ / Ctrl+End in the timeline does the same. While the person reads the long answer below their last message, that
 // message stays as one muted line at the top; a click brings the bubble back, and it goes when the bubble is in view.
@@ -43,13 +43,13 @@ test("scrolled up: the pill shows, counts new messages, and a click goes back to
   await page.mouse.wheel(0, -2500);
   const pill = page.getByTestId("jump-bottom");
   await expect(pill).toBeVisible();
-  await expect(pill).toHaveText("Jump to bottom");
+  await expect(pill).toHaveText("Jump to latest");
   // a message arrives meanwhile: the view stays where it is and the pill counts it
   const before = await tl(page).evaluate((el) => el.scrollTop);
   await mock("mock.emit", { events: [{ event: "message", bot: "kami", id: "late-1", text: "One more thing about the budget." }] });
-  await expect(pill).toHaveText("Jump to bottom · 1 new");
+  await expect(pill).toHaveText("Jump to latest · 1 new");
   await mock("mock.emit", { events: [{ event: "message", bot: "kami", id: "late-2", text: "And the jitter bounds." }] });
-  await expect(pill).toHaveText("Jump to bottom · 2 new");
+  await expect(pill).toHaveText("Jump to latest · 2 new");
   expect(Math.abs((await tl(page).evaluate((el) => el.scrollTop)) - before)).toBeLessThan(4);
   // the pill is centred over the column, above the composer
   const [pb, cb, tb] = [(await pill.boundingBox())!, (await page.getByTestId("composer").boundingBox())!, (await tl(page).boundingBox())!];
@@ -142,7 +142,7 @@ test("shots: the pill and the pinned header, light", async ({ page }) => {
   await page.mouse.wheel(0, -2500);
   await expect(page.getByTestId("jump-bottom")).toBeVisible();
   await mock("mock.emit", { events: [{ event: "message", bot: "kami", id: "late-1", text: "One more thing." }] });
-  await expect(page.getByTestId("jump-bottom")).toHaveText("Jump to bottom · 1 new");
+  await expect(page.getByTestId("jump-bottom")).toHaveText("Jump to latest · 1 new");
   await page.waitForTimeout(300);
     await page.screenshot({ path: join(SHOTS, "chat-jump-light.png") });
 });

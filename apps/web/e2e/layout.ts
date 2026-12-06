@@ -119,7 +119,9 @@ export async function findProblems(page: Page, screenWidth: number): Promise<str
       const box = element.getBoundingClientRect();
       return style.display !== "none" && style.visibility !== "hidden" && box.width > 0 && box.height > 0;
     };
-    const unread = (element: Element | null): boolean => element?.closest(".vh, [aria-hidden='true']") != null;
+    // `.vh` is the web's own visually hidden text and `.k-vh` the kit's (packages/ui-kit/controls.css), which the mobile
+    // shell's Practice pill uses for the sentence a screen reader hears whole: neither is drawn, so neither is measured.
+    const unread = (element: Element | null): boolean => element?.closest(".vh, .k-vh, [aria-hidden='true']") != null;
     const few = (items: string[]): string =>
       `${items.slice(0, 4).join("; ")}${items.length > 4 ? `; and ${items.length - 4} more` : ""}`;
 

@@ -17,7 +17,7 @@
 // row dragged onto the open terminal splits it there (splitDrag.ts).
 import { ProjectIcon } from "../code/ProjectIcon";
 import { projectWhy } from "../code/NewProject";
-import { makeScratch } from "./scratch";
+import { chatScratchFolders, makeScratch, scratchWhen } from "./scratch";
 import { FromBranch } from "../code/FromBranch";
 import { sourceName, type LaneSource } from "../code/laneBranch";
 import { Fragment, memo, useCallback, useEffect, useLayoutEffect, useRef, useState, useSyncExternalStore, type PointerEvent as ReactPointerEvent, type RefObject } from "react";
@@ -95,7 +95,7 @@ import "./newMenu";
 export async function addTermFolder(): Promise<void> {
   const sx = getSessions();
   const before = sx.getState();
-  const picked = await sx.pickFolder(draftFolder(before.recent, before.home));
+  const picked = await sx.pickFolder(draftFolder(before.recent, before.scratch));
   if (!picked || isTildePath(picked)) return;
   listFolder(picked);
 }
@@ -357,8 +357,8 @@ function NewSessionMenu({ onClose, trigger, start }: { onClose: () => void; trig
   const first = parts ? menuFocus(parts.shown, ss.recent) : null;
   useEffect(() => {
     if (!placed) return;
-    // New lane in the Lanes band asks for the chat choice, so the first Chat with Kit row takes the focus; the + button, ⌘N
-    // and ⌘T keep the terminal row (decisions, 25 Nov 2026)
+    // New lane in the Lanes band asks for the chat choice, so the first Chat with Kit row takes the focus; the + button and ⌘⇧N
+    // keep the terminal row (decisions, 25 Nov 2026)
     const chat = start?.chat ? box.current?.querySelector<HTMLButtonElement>('[data-testid^="session-chat-"][role="menuitem"]') : null;
     if (chat) {
       chat.focus({ preventScroll: true });
@@ -373,7 +373,7 @@ function NewSessionMenu({ onClose, trigger, start }: { onClose: () => void; trig
     onClose();
     if (why === "escape") trigger.current?.focus();
   };
-  const at = folder ?? draftFolder(ss.recent, ss.home);
+  const at = folder ?? draftFolder(ss.recent, ss.scratch);
   const pick = (id: AgentId) => {
     close("pick");
     getSessions().startTerminal(id, at || undefined);
@@ -1015,13 +1015,15 @@ export function SessionList({ needle = "", query = "" }: { needle?: string; quer
   // the ages tick while any terminal runs (as one list-wide clock did before)
   const ticking = terms.some((r) => r.status === "running" || r.status === "starting");
   const added = addedFolders(folders);
-  if (terms.length === 0 && added.length === 0) return <SessionStart />;
+  // a scratch folder with only a chat in it also gets its header, so Keep as a project is reachable (CodeRabbit on #526)
+  const chatScratch = chatScratchFolders(ss.list.filter((r) => !isTerminalRec(ss.agents, r)));
+  if (terms.length === 0 && added.length === 0 && chatScratch.length === 0) return <SessionStart />;
   // pinned rows first in their folder, in the order pinned, then the rest, then the rows set aside as done for now (item 76); a
   // terminal that rang is never set aside (rows.ts `placeOf`)
   const placed = arrange(terms.filter((r) => sessionMatches(r, needle)).map((r) => ({ key: sessionRowKey(r), needs: ss.unseen[r.id] === "bell", r })), marks, Date.now());
   const shown = [...placed.pinned, ...placed.normal, ...placed.settled].map((x) => x.r);
   // an added folder with no session is a group too; a search keeps it only when its path matches
-  const groups = orderFolders(withAdded(folderGroups(shown), needle ? added.filter((c) => c.toLowerCase().includes(needle)) : added), folders.order);
+  const groups = orderFolders(withAdded(folderGroups(shown), needle ? [...added, ...chatScratch].filter((c) => c.toLowerCase().includes(needle)) : [...added, ...chatScratch]), folders.order);
   return (
     <nav ref={navRef} className="bot-list ss-list" aria-label={t("nav.terminals")} data-testid="session-list">
       {needle && groups.length === 0 && (
@@ -1041,6 +1043,7 @@ export function SessionList({ needle = "", query = "" }: { needle?: string; quer
             index={gi}
             all={all.map((x) => x.cwd)}
             added={added.includes(g.cwd)}
+            chatOnly={g.rows.length === 0 && chatScratch.includes(g.cwd)}
             summary={{ ...folderSummary(g.rows.map((r) => termStatus(r, ss.unseen[r.id], 0))), running: g.rows.filter((r) => (r.status === "running" || r.status === "starting") && termMarkAgent(r) !== null).length }}
             flowIds={shut ? g.rows.filter((r) => (r.status === "running" || r.status === "starting") && ss.unseen[r.id] !== "bell").map((r) => r.id) : NO_IDS}
           />
@@ -1162,7 +1165,7 @@ const NO_IDS: readonly string[] = [];
  *  their live summary (the spinner while one prints, the amber dot while one waits for you, a red dot when one
  *  failed). Right-click: New terminal here, Collapse others, Show in Finder, New folder…, and for a folder the person
  *  added (`added`) Remove from list. Drag to reorder. */
-function FolderHead({ cwd, home, shut, index, all, added, summary: base, flowIds }: { cwd: string; home: string | null; shut: boolean; index: number; all: string[]; added: boolean; summary: ReturnType<typeof folderSummary> & { running: number }; flowIds: readonly string[] }) {
+function FolderHead({ cwd, home, shut, index, all, added, chatOnly = false, summary: base, flowIds }: { cwd: string; home: string | null; shut: boolean; index: number; all: string[]; added: boolean; chatOnly?: boolean; summary: ReturnType<typeof folderSummary> & { running: number }; flowIds: readonly string[] }) {
   // the spinner: output flows in one of its running sessions that is not waiting for the person (termStatus's
   // "busy"), followed here and not through the list
   const busy = useAnyFlowing(flowIds);
@@ -1181,7 +1184,9 @@ function FolderHead({ cwd, home, shut, index, all, added, summary: base, flowIds
       live = false;
     };
   }, [cwd]);
-  const name = folderName(cwd);
+  // a scratch folder (a chat with no project, item 258) is named by when it was made, so the person can find it
+  const when = scratchWhen(cwd);
+  const name = when ? t("sessions.scratchName", { when }) : folderName(cwd);
   // a shell asked to start here ran in another folder: this one is no longer on disk (Remove from list still works)
   const gone = useGoneFolders().includes(cwd);
   // its removal stopped half done and its choices could not be put back: the folder stays listed without them, and says so (sessions/removeFromList.ts)
@@ -1197,7 +1202,7 @@ function FolderHead({ cwd, home, shut, index, all, added, summary: base, flowIds
         e.preventDefault();
         const side = e.currentTarget.closest(".side")?.getBoundingClientRect();
         const right = (side?.right ?? innerWidth) - 6;
-        setMenu({ x: Math.max(6, Math.min(e.clientX, right - MENU_W_PX)), y: Math.max(6, Math.min(e.clientY, innerHeight - menuHeight(added ? 5 : 4) - 6)) });
+        setMenu({ x: Math.max(6, Math.min(e.clientX, right - MENU_W_PX)), y: Math.max(6, Math.min(e.clientY, innerHeight - menuHeight((added ? 5 : 4) + (when && !added ? 1 : 0)) - 6)) });
       }}
     >
       <button type="button" className="tg-open" aria-expanded={!shut} aria-label={t(shut ? "term.folderOpen" : "term.folderClose", { name })} onClick={toggle} data-testid="term-group-toggle">
@@ -1245,13 +1250,14 @@ function FolderHead({ cwd, home, shut, index, all, added, summary: base, flowIds
         </div>
       ) : (
         !shut &&
+        !chatOnly &&
         summary.count === 0 && (
           <div className="tg-empty" title={t("term.folderEmpty")} data-testid="term-group-empty">
             {t("term.folderEmpty")}
           </div>
         )
       )}
-      {menu && <FolderMenu at={menu} cwd={cwd} all={all} added={added} onDismiss={() => setMenu(null)} />}
+      {menu && <FolderMenu at={menu} cwd={cwd} all={all} added={added} scratch={!!when} onDismiss={() => setMenu(null)} />}
     </div>
   );
 }
@@ -1259,7 +1265,7 @@ function FolderHead({ cwd, home, shut, index, all, added, summary: base, flowIds
 /** A folder header's right-click menu: New terminal here (the + menu's Shell in that folder), Collapse others,
  *  Show in Finder, New folder… (as the background menu's) and, only for a folder the person added, Remove from list
  *  (the list forgets it; nothing on disk changes and its sessions go on). */
-function FolderMenu({ at, cwd, all, added, onDismiss }: { at: { x: number; y: number }; cwd: string; all: string[]; added: boolean; onDismiss: () => void }) {
+function FolderMenu({ at, cwd, all, added, scratch, onDismiss }: { at: { x: number; y: number }; cwd: string; all: string[]; added: boolean; scratch: boolean; onDismiss: () => void }) {
   const ref = useRef<HTMLDivElement>(null);
   useEffect(() => {
     ref.current?.querySelector<HTMLButtonElement>("button")?.focus();
@@ -1278,6 +1284,9 @@ function FolderMenu({ at, cwd, all, added, onDismiss }: { at: { x: number; y: nu
     ["term-folder-reveal", revealWord(), () => void getHost().reveal(cwd).catch(() => undefined), "folder"],
     ["term-folder-add", t("term.newFolder"), () => void addTermFolder(), "folder-plus"],
     ...(canMove ? ([["term-folder-move", t("move.menu"), () => openMoveProject({ folder: cwd }), "laptop"]] as [string, string, () => void, IconName][]) : []),
+    // a scratch folder not yet kept: Keep as a project lists it as one (a folder the person added), which Remove from list then takes
+    // off again, leaving the files where they are. Nothing here deletes a folder from the disk.
+    ...(scratch && !added ? ([["term-folder-keep", t("sessions.keepProject"), () => setFolderPrefs(addFolder(getFolderPrefs(), cwd)), "folder-plus"]] as [string, string, () => void, IconName][]) : []),
     ...(added ? ([["term-folder-remove", t("term.folderRemove"), () => removeFromList(cwd), "minus"]] as [string, string, () => void, IconName][]) : []),
   ];
   return (

@@ -55,6 +55,10 @@ export const wf: Record<keyof typeof en, string> = {
   "wf.why.off": "워크플로가 꺼졌습니다.",
   "wf.why.closed_lane": "레인이 닫혔습니다.",
   "wf.why.app_closed": "실행 중에 앱이 닫혔습니다.",
+  "wf.why.resume_asked": "무언가를 하기 전에 확인을 요청한 단계 도중에 앱이 닫혀서, 그 단계는 다시 보내지 않았습니다. 레인을 확인한 뒤 계속하려면 이 실행 아래의 \"Go on from the next step\"을 누르세요.",
+  "wf.why.resume_unsure": "단계 도중에 앱이 닫혀 끝났는지 알 수 없어서, 다시 보내지 않았습니다. 레인을 확인하세요.",
+  "wf.goOn": "Go on from the next step",
+  "wf.resumed": "앱을 다시 연 뒤 이어서 진행",
   "wf.why.closed": "앱이 열려 있지 않았습니다.",
   "wf.why.asleep": "Mac이 잠자기 상태였거나 앱이 시계를 확인할 수 없었습니다.",
   "wf.why.busy": "지난 실행이 아직 진행 중이었습니다.",
@@ -146,6 +150,12 @@ export const wf: Record<keyof typeof en, string> = {
   // item 109b: an address whose secret the server can no longer open
   "wf.hook.unreadable.github": "서버가 이 주소의 비밀 값을 더 이상 읽을 수 없어 들어오는 웹훅을 모두 거절합니다. '새 비밀 값'을 눌러 새 값을 GitHub의 웹훅에 붙여 넣으세요.",
   "wf.hook.unreadable.stripe": "서버가 이 주소의 비밀 값을 더 이상 읽을 수 없어 들어오는 웹훅을 모두 거절합니다. 이 엔드포인트에 대해 Stripe가 보여 주는 서명 비밀 값을 다시 붙여 넣으세요.",
+  // item 273: steps that ask, wait or choose, and a workflow's own level
+  "wf.why.asked": "질문 중에 끝냈습니다.",
+  "wf.file.stepform": "{detail}단계가 메시지, 질문, 1~1,440분 대기, 또는 yes와 no가 있는 if 중 어느 것도 아닙니다.",
+  "wf.file.first": "1단계는 에이전트에게 보내는 메시지여야 합니다.",
+  "wf.file.jump": "{detail}단계가 그 뒤에 있지 않은 단계로 이동합니다. 더 뒤 단계의 번호나 \"end\"를 쓰세요.",
+  "wf.file.level": "수준: asks_every_time, edits_alone, edits_and_safe_commands 중 하나.",
   // item 274: the webhook-only link
   "wf.hook.only.ask": "웹훅만",
   "wf.hook.only.consent": "이 Mac은 이 앱의 서버와의 연결을 열어 두고, 웹훅은 그 연결로 들어옵니다. 이 연결로는 어떤 휴대폰도 이 Mac에 접속할 수 없습니다. 휴대폰을 들이지 않고, 페어링하지 않으며, 아무것도 알리지 않습니다. 앱을 다시 시작해도 켜진 채로 있으며, 여기에서 끌 때까지 유지됩니다.",

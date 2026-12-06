@@ -14,4 +14,5 @@ export const sq: Record<keyof typeof en, string> = {
   "sq.unused": "使われませんでした · 回答が先に止まりました",
   "sq.send": "送信",
   "sq.sendTip": "新しいメッセージとして送信します",
+  "sq.queued": "順番待ち: {name} が終わったら送信します",
 };

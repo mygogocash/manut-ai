@@ -25,7 +25,8 @@ export const job: Record<keyof typeof en, string> = {
   "job.result.pass": "通过",
   "job.result.fail": "未通过",
   "job.result.running": "运行中",
-  // the job view (src/pages/JobPage.tsx)
+  "job.result.stopped": "已停止",
+  // the job view, the canvas beside the chat since item 325 (src/canvas/JobCanvas.tsx)
   "job.title": "工作",
   "job.loading": "正在加载工作…",
   "job.unavailable": "无法显示这项工作",
@@ -47,6 +48,10 @@ export const job: Record<keyof typeof en, string> = {
   "job.copy": "复制追踪记录",
   "job.replay": "作为测试重放",
   "job.copyFailed": "无法复制",
+  "job.stop": "Stop",
+  "job.stopping": "Stopping…",
+  "job.stopped": "Stopped by you",
+  "job.stopAlready": "It had already stopped",
   "job.redo": "再做一次",
   "job.redo.note": "要改什么?",
   "job.redo.send": "再请求一次",
@@ -58,6 +63,7 @@ export const job: Record<keyof typeof en, string> = {
   "job.redo.notRedoable": "这项工作不能带备注重做。Ton 的账本:请再请求一次那个月份。",
   "job.redo.paused": "所有人都已暂停。",
   "job.redo.memberOff": "这位成员现在不在你的团队中。",
+  "job.redo.memberPaused": "这位成员已暂停。请先在“我的团队”中恢复，再重新请求。",
   "job.redo.blank": "请写下要改什么。",
   "job.redo.long": "备注太长:最多 {max} 个字符。",
   "job.redo.consent": "你的店铺还没有同意云端工作。",

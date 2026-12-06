@@ -9,8 +9,9 @@ import { expect, test, type Locator, type Page } from "@playwright/test";
 import { mkdirSync } from "node:fs";
 import { join } from "node:path";
 import { chatOpen, startDone, openCode } from "./start";
+import { MOCK_PORT } from "./mockPort";
 
-const MOCK = Number(process.env.MANUT_MOCK_PORT || 5308);
+const MOCK = MOCK_PORT;
 const SHOTS = process.env.STATUS_CAPSULE_SHOTS;
 const ROOT = "/home/you/code/baanmali-preorder";
 
@@ -140,7 +141,10 @@ test("a screen reader hears the capsule once: one status region in the bubble, w
   await emit(STATES[2].event);
   await expect(typingCapsule(page).locator(".capsule-w")).toHaveText("Running");
   expect(await handle!.evaluate((e) => e.isConnected && (e as HTMLElement).getAttribute("data-state"))).toBe("running");
-  await expect(region).toHaveText("Kami is writing. Running");
+  // the pill changed at once; the region is told a changed step at most every 5 seconds (the flow's "updated at most every 5s", ui/paced.ts),
+  // so it follows within that, and the word on the pill is hidden from it
+  await expect(region).toHaveText("Kami is writing. Running", { timeout: 9_000 });
+  expect(await typingCapsule(page).locator(".capsule-w").getAttribute("aria-hidden")).toBe("true");
   await expect(region).toHaveCount(1);
   // the grid and the light are drawn by the stylesheet alone: nothing in the page is rewritten while they move
   const mutations = await page.evaluate(

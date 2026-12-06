@@ -520,9 +520,15 @@ export class AuthObject extends DurableObject {
       const session = await storage.get<SessionRec>(`sat:${accessHash}`);
       if (!session) return Response.json({ ok: false });
       const generation = wipeGeneration(await storage.get(`wiped:${session.tenant}`));
-      if (session.exp <= Date.now() / 1000 || wipeGeneration(session.wipeGeneration) !== generation) {
+      if (wipeGeneration(session.wipeGeneration) !== generation) {
         await storage.delete([`sat:${accessHash}`, `srt:${session.refreshHash}`,
           sessionIndexKey(session.tenant, session.refreshHash)]);
+        return Response.json({ ok: false });
+      }
+      // An access token past its hour removes itself only. Its refresh grant lives 30 days and is what renews the person,
+      // so deleting it here signed out anyone whose request arrived a moment after the hour (a retry after a 401 presents it).
+      if (session.exp <= Date.now() / 1000) {
+        await storage.delete(`sat:${accessHash}`);
         return Response.json({ ok: false });
       }
       // The verified email rides along only for the routes that check who is signed in (people.ts); every other

@@ -2,8 +2,9 @@
 // leave the page, Unicode 11 widths and `feed`'s `done` callbacks. Chromium; the WebKit numbers are in bench/render.
 import { expect, test, type Page } from "@playwright/test";
 import { openCode, startDone } from "./start";
+import { MOCK_PORT } from "./mockPort";
 
-const MOCK = Number(process.env.MANUT_MOCK_PORT || 5308);
+const MOCK = MOCK_PORT;
 
 test.use({ colorScheme: "dark" });
 

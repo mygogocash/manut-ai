@@ -2,33 +2,33 @@
 .att-wrap {
   position: static;
   flex: none;
-  /* centred on the last line of text (textarea: 5px padding + 20px line), level with the send button however
-     many lines the message has */
+  /* level with the send button however many lines the message has */
   align-self: flex-end;
-  margin: 0 6px 2px 2px;
 }
+/* The + (item 324, the design system's Composer): a 34px circle with a hairline, the same size as Send at the bar's other end. */
 .att-plus {
-  width: 26px;
-  height: 26px;
-  border-radius: var(--r);
-  border: 1px solid var(--line-strong);
+  width: 34px;
+  height: 34px;
+  border-radius: var(--rad-pill);
+  border: 1px solid var(--aui-border);
   background: transparent;
-  color: var(--muted);
+  color: var(--aui-ink);
   display: grid;
   place-items: center;
   transition: var(--tr-control);
 }
 .att-plus:not(:disabled):hover,
 .att-plus[aria-expanded="true"] {
-  background: var(--raise2);
-  color: var(--ink);
+  background: var(--hov);
 }
 .att-plus:disabled {
-  opacity: 0.5;
+  opacity: 0.45;
+  cursor: default;
 }
 
-/* the + menu (a bot's chat): two rows, "Add photos and files" and "Plugins ›"; the plugins open in a submenu beside
-   it, bottom edges level. Above the whole composer, from its left edge. */
+/* the + menu: the rows that work in this chat (Files, Folder, Teammate, Skills, Actions, each with its key at the right),
+   Bring context from… and, in a bot's chat, its plugins in a submenu beside it, bottom edges level. Above the whole
+   composer, from its left edge. */
 .att-menu,
 .att-sub {
   padding: 5px;
@@ -90,7 +90,7 @@
   border-radius: 5px;
   display: grid;
   place-items: center;
-  font-size: var(--fs-11);
+  font-size: var(--fs-12);
   font-weight: 600;
   color: #fff;
 }
@@ -104,7 +104,7 @@
 .att-chev {
   margin-left: auto;
   font-family: inherit;
-  font-size: var(--fs-11-5);
+  font-size: var(--fs-12);
   color: var(--muted);
 }
 .att-chev {
@@ -133,21 +133,53 @@
   max-height: 96px;
   overflow-y: auto;
 }
+/* A file above the text (item 324, the design system's .m-file): the soft ground, rad-lg corners, 12.5px words. */
 .att-chip {
   display: flex;
   align-items: center;
-  gap: 7px;
+  gap: 8px;
   max-width: 220px;
   height: 32px;
-  padding: 3px 4px 3px 4px;
-  border: 1px solid var(--line);
-  border-radius: var(--r);
-  background: var(--raise);
-  font-size: var(--fs-12);
+  padding: 3px 6px 3px 6px;
+  border: 1px solid transparent;
+  border-radius: var(--rad-lg);
+  background: var(--soft);
+  font-size: var(--fs-12-5);
+}
+/* a file that could not be read says so in words: room for "Can't read this file" and still the start of the name */
+.att-chip[data-broken] {
+  max-width: 320px;
 }
 .att-chip.bad {
   border-color: color-mix(in srgb, var(--danger) 60%, transparent);
   background: color-mix(in srgb, var(--danger) 10%, var(--raise));
+}
+/* a small ring on a file while the message is on its way and the file is read (the flow's "Reading"); on a picture's tile it sits over
+   the picture */
+.att-reading {
+  flex: none;
+  display: inline-grid;
+  place-items: center;
+}
+.att-chip.tile .att-reading {
+  position: absolute;
+  inset: 0;
+  background: color-mix(in srgb, var(--bg) 45%, transparent);
+}
+/* ten or more files as one chip (the flow's "Many files"): a button that opens the row, drawn as the chips beside it are */
+.att-many {
+  color: var(--ink);
+  cursor: pointer;
+}
+.att-many:hover {
+  background: var(--raise2);
+}
+.att-many svg {
+  flex: none;
+  color: var(--muted);
+}
+.att-many[aria-expanded="true"] svg {
+  transform: rotate(180deg);
 }
 .att-thumb {
   flex: none;
@@ -162,7 +194,7 @@
   display: grid;
   place-items: center;
   color: var(--muted);
-  font-size: 8.5px;
+  font-size: var(--fs-12);
   font-weight: 600;
   letter-spacing: 0.02em;
 }
@@ -182,7 +214,7 @@
   display: grid;
   place-items: center;
   color: #fff;
-  font-size: var(--fs-9);
+  font-size: var(--fs-12);
   text-shadow: 0 0 3px rgba(0, 0, 0, 0.8);
 }
 .att-name {
@@ -195,7 +227,7 @@
 .att-size {
   flex: none;
   color: var(--muted);
-  font-size: var(--fs-11);
+  font-size: var(--fs-12);
 }
 .att-chip.bad .att-size,
 .att-chip.bad .att-badge {
@@ -280,7 +312,7 @@
   }
 }
 .att-err {
-  font-size: var(--fs-11-5);
+  font-size: var(--fs-12);
   color: var(--danger);
   padding: 0 2px;
 }

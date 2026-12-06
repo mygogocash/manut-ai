@@ -2226,8 +2226,9 @@ Cloudflare is in `docs/turning-on.md`.
   `manut-ticket.<ticket>`, beside `manut-feed.v1`, answers 101 with `Sec-WebSocket-Protocol: manut-feed.v1`, never naming the
   ticket. A page's WebSocket can set no `Authorization` header, and Cloudflare's request logs record that protocol header as it
   is, so it carries a ticket and never a session: a ticket that reaches a log was spent by the request that put it there. The
-  upgrade is taken on its ticket alone. An `Authorization` header on it is never read, and a plain `GET /v1/feed`, which the
-  mint replaced as the desktop's look, answers 401 with no ticket. The Worker reads the shop from the ticket and hands that
+  upgrade is taken on its ticket alone. An `Authorization` header on it is never read. A request with an `Upgrade` or a
+  `Sec-WebSocket-Protocol` header is the socket's, and spends its ticket as below; a plain `GET /v1/feed` with neither is
+  Manut's updates since item 333a ("Manut's updates", below), read with a shop's session. The Worker reads the shop from the ticket and hands that
   shop's TenantObject only the SHA-256 of its secret. The object takes the ticket out before anything else, so every request
   that carries one spends it, even one refused afterwards for its method, its upgrade, its query or its protocols. It then
   checks the session behind the ticket once more against the shop's people record, accepts the socket with the hibernation
@@ -2239,10 +2240,12 @@ Cloudflare is in `docs/turning-on.md`.
   `ping`, which the runtime answers `pong` without waking the object; anything else closes the socket with 4400.
 - **What pings.** Each write the shop's TenantObject takes that a screen reads: a task new to the index, a request about to
   open (its entry in the approval lookup), a new attention item, any change to the routines and the team, and any change to
-  the shop's people (a note passed on, a helper's new device, a removal, a device signing out). And a task object's own
+  the shop's people (a note passed on, a helper's new device, a removal, a device signing out), and a chat exchange kept or a
+  chat thread removed (item 342a; never a message refused, an admit or a removal's ask or decision). And a task object's own
   change, which it tells the shop's object in one call (`POST /feed/touch`, `feed-touch.ts`): the task written, a command, a
   run claimed, its asks, its draft and its end, a sweep of runs that ran out, an action proposed, decided, begun or settled,
-  and a request decided. Never a read: a session check, what a read tells the approval lookup and the lookup's backfill ping
+  and a request decided. And a new post in Manut's updates (item 333a), whichever write made it, the model meter's 80% included;
+  a post a once key kept from being posted again pings nothing. Never a read: a session check, what a read tells the approval lookup and the lookup's backfill ping
   nothing, so the reads a ping sets off never set off another. Nor a run's progress (its heartbeats, steps and events), nor
   the model meter, the audit log, what the team knows, consent or the pilot's own records, none of which a desktop reads each
   minute. A write that changed nothing (a task indexed again, a delivery seen before) pings nothing.
@@ -2295,6 +2298,44 @@ Refusals of the upgrade, in this order. Every one after the first two rows comes
 | 403 | `{ error: "feature_disabled", feature: "shopFeed" }` | The shop's object has read the switch off since the ticket was minted |
 | 429 | `{ error: "feed_session_full" }`, `retry-after: 60` | The session already holds 3 sockets |
 | 429 | `{ error: "feed_shop_full" }`, `retry-after: 60` | The shop already holds 50 sockets |
+
+## Manut's updates
+
+`GET /v1/feed?before=&limit=` without an upgrade (`apps/api/src/updates.ts`, `update-store.ts`, item 333a): the short posts the
+Manut page lists, newest first, each one fixed sentence the desktop says from its dictionaries. They are built from events the
+app already records, with no model call and nothing spent (the owner, 5 Dec 2026; `docs/decisions/333a-update-feed.md`).
+
+- **A post** is `{ id, kind, member, at, opens, params }`: `at` an ISO time, `member` one of `manut`, `nam`, `pim`, `ton`,
+  `opens` one of `{ task }`, `{ routine }` or `{ page: "people" | "team" | "budget" }`, and `params` only counts, ids, codes,
+  percents, months and times, each kind's own by name. A post with any other field is refused when it is written, so no post
+  can carry a customer's name or anything typed.
+- **The kinds, and where each is written.** Each is written where its event is already recorded, never as a second record of it:
+  `job.done` and `job.failed` when a member's job ends (`workers.ts`; a routine's own runs are quiet, as the routine posts);
+  `routine.done` and `routine.failed` at `POST /routines/finish`; `night.replied` after a reply under the night allowance's
+  `reply.allowed` audit, one post a night a routine counted up (`count`); `team.paused_long` once a pause, read lazily when
+  the feed is read 24 hours or more after the team paused (`since`, `hours`); `device.new` when a helper's first session on
+  a new device is kept (`helperId`, `sessionId`); `budget.near` when the month's model meter first passes 80%, once a month
+  (`percent`, `month`). Kit's coding jobs are the desktop's own, from its lanes, and never reach the API.
+- **Fail-safe.** A post that cannot be written never fails its event: the store catches every error, and a write from another
+  object answers false rather than throwing.
+- **Kept.** The newest 200 a shop, in its TenantObject. Once keys are remembered (the newest 100) after their post has gone.
+  `GET /v1/tenant/export` carries them as `updates`, newest first, and every wipe of the tenant removes them.
+- **Who sees what.** A shop's session (`callerOf`), owner or helper. The owner sees every post. A helper sees a job's end and
+  the night's replies when the owner lets them see chats, the budget when the owner lets them see sales, and nothing else
+  (routines, a helper's device, a long pause), as each kind's own route decides.
+- **Paging.** `limit` 1 to 100, 50 when left out; `before` the id of the last post of the page before, which `next` gives
+  (`null` at the end). A `before` that fell off the end or names a post the reader may not see ends the feed.
+- **The answer.** 200 `{ posts, next }` with `cache-control: no-store`.
+- **The live feed.** A new post pings the shop's live feed ("The shop's live feed", above).
+- **The web app** reads it as `GET /v1/web/feed?shop=&before=&limit=` ("The web app's session").
+
+| Status | Body | When |
+| --- | --- | --- |
+| 401 | `{ error: "unauthorized" }` | No session, an ended one, or the operator key |
+| 405 | `{ error: "method_not_allowed" }` | Anything but `GET` |
+| 400 | `{ error: "invalid_request" }` | A query naming anything but `before` and `limit`, either twice, or a value out of range |
+| 404 | `{ error: "not_found" }` | A person's own sign-in, which has no shop |
+| 503 | `{ error: "updates_unavailable" }` | The shop's object could not be read, or its record could not |
 
 ## Signing in by email
 
@@ -2756,7 +2797,7 @@ change needs an existing pilot shop (404 `shop_not_found` otherwise), as the con
 
 The shop's own session (the lifted auth's, whose tenant is the shop) has the same routes for its own shop, with no
 `tenant` in the body (a body that names one is refused): `GET /v1/routines`, `POST /v1/routines`,
-`POST /v1/routines/pause`, `POST /v1/routines/resume`, `POST /v1/routines/remove` (each `{ routineId }`), and
+`POST /v1/routines/pause` and `POST /v1/routines/resume` (each `{ routineId }`), the three removal steps below, and
 `POST /v1/team/pause` and `POST /v1/team/resume` (`{}`). The session's read also lists the first-week questions the owner has
 not answered yet, and `POST /v1/questions/answer` answers one (item 238a, "Shop templates", below). No session answers 401
 `unauthorized`, and so does the operator
@@ -2765,6 +2806,20 @@ sign-in, whose tenant is no shop, answers 404 `not_found` (24 Nov 2026), after i
 written: a routine made for it would set a clock that fires for nothing, every time, for good. A pilot shop's tenant can
 never be a session, so its routines are the operator's until the operator links the owner's account: that account's
 owner session then has these routes for its shop ("Several shops", below), and the log names the account's id.
+
+A session removes a routine only through the shared removal approval (item 238b, `apps/api/src/removal-approval.ts`), as a
+conversation, a link and a fact are removed:
+
+| Method and path | Body | Answer |
+| --- | --- | --- |
+| `POST /v1/routines/removal` | exactly `{ routineId, name }`, the name the owner saw | `{ request }`: an approval-core `command` for ten minutes, offering `remove` and `keep`, whose `detail` is `{ action: "routine.remove", tenant, shopName, routineId, name }`. Nothing is removed. 404 `not_found` for a routine the shop does not have, 409 `routine_changed` for a name it does not have |
+| `POST /v1/routines/removal/decision` | exactly `{ approval, seenRevision, approve }` | `{ decision }`, once. 404 `approval_not_found`, 403 `approval_owner_mismatch` for another owner, 409 `already_decided` or a stale revision, 410 `approval_expired` |
+| `POST /v1/routines/remove` | exactly `{ routineId, approval }` | `{ removed: routineId }`: the yes is consumed in the transaction that removes the routine and its runs, and its clock goes after. `{ routineId }` alone is 400 `invalid_request`; 409 `approval_required`, `approval_declined`, `approval_mismatch` (another routine, even one with the same name), `approval_consumed` or `routine_changed`; 410 `approval_expired`; 404 `approval_not_found` (another shop) or `not_found` |
+
+The owner the session names is checked again inside each step's transaction against a live session of the shop, so an unlink or a
+change of owner between the steps carries no yes across. The operator's `POST /v1/admin/routines/remove` stays as it was, on the id
+alone, as item 175 kept the console's Forget; the shop's object refuses an id alone from any other actor. A tenant's deletion wipes
+its removal asks with its routines.
 
 **Choosing the team (item 237e, 4 Dec 2026).** The members are templates the owner adds, not made for them (the owner: "ok
 for agent just make it as template to let user spawn so not prebuilt for them"). A shop its owner makes (`POST /v1/shops/new`)
@@ -2779,7 +2834,18 @@ no operator route:
 | `POST /v1/team/add` | `{ member }` (`nam`, `pim` or `ton`) | `{ team: Team }`; 400 `invalid_request` (a value that is not a member, or any other key in the body); 409 `already_on`; logged `team.member_added` with `{ memberId }` |
 | `POST /v1/team/removal` | `{ member }` | `{ request }`: the shared removal approval (`removal-approval.ts`, kind `member`, action `team.member.remove`, `{ tenant, shopName, memberId, name }`, ten minutes); 404 `not_on_team` |
 | `POST /v1/team/removal/decision` | `{ approval, seenRevision, approve }` | `{ decision }`, settled once by the owner |
-| `POST /v1/team/remove` | `{ member, approval }` | `{ team }`, only with a yes for exactly that member, consumed in the same write (403 `approval_owner_mismatch`; 404 `not_on_team`; 409 `approval_required`, `approval_declined`, `approval_mismatch`, `approval_consumed`; 410 `approval_expired`); logged `team.member_removed`. Nothing of the member's is deleted |
+| `POST /v1/team/remove` | `{ member, approval }` | `{ team }`, only with a yes for exactly that member, consumed in the same write (403 `approval_owner_mismatch`; 404 `not_on_team`; 409 `approval_required`, `approval_declined`, `approval_mismatch`, `approval_consumed`; 410 `approval_expired`); logged `team.member_removed`. Nothing of the member's is deleted, and a member paused alone is no longer paused once removed |
+| `POST /v1/team/member/pause` | `{ member }` | `{ team }`, with `pausedMembers: { [member]: since }` (ISO); 404 `not_on_team`; logged `team.member_paused`. Pausing a paused member changes nothing, keeps its `since` and logs nothing |
+| `POST /v1/team/member/resume` | `{ member }` | `{ team }`, `pausedMembers` left out once nobody is paused alone; 404 `not_on_team`; logged `team.member_resumed`. Resuming a member that is not paused changes nothing |
+
+**Pausing one member (the redesign's "Pause or remove one member", 5 Dec 2026).** It is Pause everyone's hold for one member,
+by the same rules (`heldFor` and `pauseHold` in `routine-store.ts`): its routines skip their runs (`member_paused`), the
+operator's start, the owner's redo, the owner's ask for the books and a new attempt are refused 409 `member_paused` for it, and a
+job of the member's already running stops at its next safe point as Pause everyone stops one (job-flow.ts `pausedStop`, item 239),
+ended as cancelled with the reason `member_paused`, while the rest of the team works. Nothing is unsent, and a request of the
+member's stays open and is decided as any other: pausing never answers or cancels one. Pause everyone comes first (`team_paused`), then a member not on (`member_off`),
+then this. Resume everyone leaves a member paused alone paused. `Team.pausedMembers` is left out of every team read while
+nobody is paused alone. The web session has the same two routes as `/v1/web/team/member/pause` and `/resume`.
 
 The console reads a shop's routines, makes one and pauses, resumes and removes them from its Routines page (the paragraph beside
 the Connections page's, above), each change asked first.
@@ -2818,9 +2884,24 @@ reply.
 
 Pause everyone stops every start of work in the shop, not only the routines' clocks: while the team is paused nothing new starts,
 whether from a routine's clock, an operator's `POST /v1/admin/workers/run` (409 `team_paused`) or the owner's ask for a month of
-the books (`POST /v1/google/books`, 409 `team_paused`, "Google Sheets for Ton's books", below). A job already started is not
-stopped, and a routine keeps its own setting, so Resume puts everything back as it was. The Routines page's question says all of
-this before it is answered.
+the books (`POST /v1/google/books`, 409 `team_paused`, "Google Sheets for Ton's books", below), and no attempt starts
+(`startAttempt` answers 409 `team_paused`), so a job passed on to another member stops there. A job already running stops at
+its next safe point (item 239): the worker's next call to its port ends its attempt as `cancelled` with the reason
+`team_paused`, by the system, and answers it `team_paused` with `ended`. A model call already on its way finishes and is
+billed; what the worker does with it next is refused. Two kinds of attempt are held rather than ended: one with a request
+still waiting for the owner, and one whose request the owner approved and whose action has not begun yet. The task object
+refuses to end either in the same transaction (`unlessWaiting`, 409 `waiting_for_owner` or `approved_not_begun`), since
+ending the first would supersede the request and ending the second would strand a write the owner approved (a browser write
+begins only while its attempt holds the task). A held attempt may only read (its heartbeat, `outcome`, its sign-ins, its
+steps' outcomes) and carry out what the owner approved (a write step naming an approved request, and `outcome`'s begin of
+an approved send), each through the one-use begin gate, so once; every other step (a model call, an ask, a draft, a
+report, a read step on a site) answers `team_paused` without `ended`. The owner decides as always, and the job's next step
+once nothing holds it is its safe point. A request stored as pending past its expiry still holds the attempt, for reads
+only. A request keeps its own expiry. A run the pause stopped after it started (at a step, or at the pass-on to the next
+member) answers `outcome: "cancelled"`, `reason: "team_paused"`, and a routine's run it stopped is skipped with that
+reason. A routine keeps its own setting, and Resume starts nothing: a stopped job
+stays stopped. The team's read says `jobs: "safe_point"` for this. The Routines page's question says all of this before it
+is answered.
 
 ```ts
 type Trigger =
@@ -2862,6 +2943,7 @@ type Team = {
   since: string | null;
   members: ("nam" | "pim" | "ton")[];  // the members on: none at first for a shop its owner makes (they add each); all three
                                        // for a shop kept from before, unless an operator's template turned on fewer
+  jobs: "safe_point";            // Pause everyone stops a running job at its next safe point (item 239)
 };
 
 type RoutinesView = { tenant: string; team: Team; routines: Routine[] };
@@ -3147,6 +3229,11 @@ email's). `template` is `handmade`, `fashion`, `food` or `null` for none. While 
   before anything is written. A make already on its way, finished by asking again, was counted when it began; a make that
   fails still counts, since the cap bounds what can be asked for in a day; an operator's make never counts. The first make
   of a new Bangkok day counts from zero.
+- **At most 3 made in a day from one source** (item 305). The same transaction counts each new make against its source
+  group (an IPv4 address or an IPv6 /64), kept only as an HMAC tag under `APPROVAL_LINK_SECRET` in its own domain
+  (`macMakeSource` in `approval-link.ts`), never the address, and refuses a fourth that Bangkok day with 429
+  `{ error: "too_many_from_here", retryAfter }` and `retry-after`, before anything is written. Without a usable secret or
+  a readable source, nothing is made (503 `shop_unavailable`).
 - **Its team waits until an operator counts it in** (`apps/api/src/shop-waits.ts`). Until an operator adds the shop to
   the pilot gate's cohort (the console's Count it, `POST /v1/admin/pilot/gate/cohort` with `counted: true`, which sets
   `addedToCohortAt`), the model gateway refuses its every call with 403 `not_counted_in` before anything is held or sent
@@ -3156,6 +3243,20 @@ email's). `template` is `handmade`, `fashion`, `food` or `null` for none. While 
   shop in `GET /v1/shops`, until it is counted in. Leaving it out again holds its team again.
 - **The pilot gate** lists a self-serve shop and leaves it out of the cohort unless an operator adds it ("The pilot gate",
   above).
+
+### Your first workspace
+
+Item 305 (`firstShopRoute` in `apps/api/src/self-serve.ts`; `docs/decisions/305-self-serve-signup.md`). Signing in by email
+should land a person in a workspace of their own with no operator and no link code, so the app asks for one right after a
+sign-in finds the person in none. **`POST /v1/shops/first`** with exactly `{ name, ownerName }` and the person's own
+signed-in session is `POST /v1/shops/new` with no template (`template: null`) and one more rule: a person already in a
+workspace on the console's list, as owner or helper, or with a make of their own still counting, is refused 409
+`{ error: "has_workspace" }` and nothing is made. The rule is decided in the AuthObject transaction that takes the slot,
+so two devices signing in at once make one workspace: the second either finds the first's make and finishes that same
+workspace (same names) or is refused `has_workspace`. Every other answer, limit and switch is `/new`'s, above: off while
+`SELF_SERVE_SHOPS` is not `"on"` (403 `sign_ups_closed`), `SELF_SERVE_SHOP_LIMITER` per minute, 3 per account, 3 a day per
+source, 20 a day in all, a self-serve workspace left out of the pilot gate's cohort, and its team waiting until an
+operator counts it in. Link codes still join a person to someone else's workspace.
 
 ### A make that stops part way
 
@@ -3558,6 +3659,16 @@ first-week questions, memory, budget, vault sign-ins and outposts, Google Sheets
 other route keeps taking a bearer and nothing else. Signing in by email is off (`email_not_configured`) until the owner
 turns it on, so the app can sign no one in today.
 
+The iPhone app speaks this same contract through its `manut-api` plugin (`apps/phone/src-tauri/api`, item 341a), since
+its page cannot reach the API with fetch. The plugin is the app's browser: it keeps these cookies in a jar of its own (one
+Keychain item) that the page never sees, and sends each `/v1/web/` request with `x-manut-web: 1`, the API's own origin in
+`Origin` and the jar's cookies, and no `Sec-Fetch-Site`. Outside these routes it reaches only `GET /v1/health` and
+`POST /v1/auth/email/code`, with no cookie.
+
+Both apps call these routes through one typed client, `cloudClient` in `@manut/mobile-ui` (item 341c), over a transport
+each gives: the web's fetch (`webTransport`) or the phone's plugin (`phoneTransport`). Answers and refusals read the same
+on both. The phone signs out with `POST /v1/web/sign-out` and then empties the plugin's jar.
+
 **The cookies.** Each is `__Host-` (this exact host, every path), `Secure`, `HttpOnly` and `SameSite=Strict`:
 
 | Cookie | Value | Lasts |
@@ -3579,7 +3690,7 @@ from the front-door gates) carries `cache-control: no-store` and no CORS headers
 | --- | --- | --- |
 | `POST /v1/web/sign-in` | exactly `{ email, code }` | `{ signedIn: true }` and the sign-in's two cookies. The sessions the browser held before are ended and their cookies cleared first. Refusals as the exchange's: 401 `wrong_code` with `triesLeft`, 401 `code_ended`, 400 `invalid_request` (another field, a `deviceId` above all, or a code that is not six digits), 400 `email_not_configured` |
 | `POST /v1/web/shops` | `{}` or none | `{ shops: WebShop[] }`: the person's shops (`GET /v1/shops`), each with a session ready, one kept from its cookie or opened (`POST /v1/shops/session`) and set. A cookie for a shop no longer listed is cleared. Refreshes the sign-in when the access cookie has gone, or the token is refused. 401 `signed_out` with `emailSignIn` (whether signing in by email is on, so the app can say on opening that it is not) when there is no sign-in or the lifted auth ended it, with every shop cookie and the access cookie cleared (the sign-in cookie is not: another tab's refresh may have set the one that works); 503 `shops_unavailable` |
-| `POST /v1/web/shops/new` | exactly `{ name, ownerName, template }` | Proxies `POST /v1/shops/new` with the person's sign-in (refreshed once on 401). Answers 403 `sign_ups_closed` before waking auth while `SELF_SERVE_SHOPS` is not `"on"`. On 201, stores the newly minted owner session in `__Host-manut-shop-<16 hex>` and strips `session` from the JSON response: `{ shop, role: "owner", account: { id }, you, ready: true, teamWaits? }` |
+| `POST /v1/web/shops/new` | exactly `{ name, ownerName, template }` | Proxies `POST /v1/shops/new` with the person's sign-in (refreshed once on 401). Answers 403 `sign_ups_closed` before waking auth while `SELF_SERVE_SHOPS` is not `"on"`. The browser's own source address goes with it, so a web make counts against the same per-source day as the desktop's (429 `too_many_from_here`). On 201, stores the newly minted owner session in `__Host-manut-shop-<16 hex>` and strips `session` from the JSON response: `{ shop, role: "owner", account: { id }, you, ready: true, teamWaits? }` |
 | `POST /v1/web/shops/owner-code` | `{}` or none | Proxies `POST /v1/shops/owner-code` with the person's sign-in (refreshed once on 401): `{ code, expiresAt }` |
 | `POST /v1/web/sign-out` | `{}` or none | `{ signedOut: true, shopsEnded }`: every shop session ended (`POST /v1/shops/session/end`) and the sign-in (`DELETE /v1/auth/session`, refreshed first when the access cookie has gone), best effort; every cookie cleared whatever happened |
 | `POST /v1/web/account/deletion` | exactly `{ owned: [{ shop, name }] }` | Proxies `POST /v1/account/deletion` with the person's sign-in (refreshed once on 401). On 200, clears every web cookie (`__Host-manut-sign-in`, `__Host-manut-access` and every `__Host-manut-shop-*` cookie) without emitting any refreshed token cookie. On a refusal or incomplete wipe, keeps the cookies so the person can correct a name or retry. If a retry after `deletion_incomplete` answers 401 `signed_out` (AUTH ended the sign-in late in the wipe), sign in again and resubmit the original `owned` confirmation unchanged: do not rebuild it from the current shop list, since the pending record may still name shops already deleted |
@@ -3597,8 +3708,10 @@ settle-once rules run identically to the desktop.
 | `GET /v1/web/approvals` | `?shop=&state=open\|recent[&limit=]` | `GET /v1/approvals` |
 | `POST /v1/web/approvals/{requestId}/decision` | `{ shop, optionId, seenRevision }` | `POST /v1/approvals/{requestId}/decision` |
 | `POST /v1/web/approvals/{requestId}/pass-on` | `{ shop, note }` | `POST /v1/approvals/{requestId}/pass-on` (helper only) |
+| `GET /v1/web/feed` | `?shop=[&before=&limit=]` | `GET /v1/feed` without an upgrade: Manut's updates (item 333a), a helper's as the owner's switches allow |
 | `GET /v1/web/chat/threads` | `?shop=` | `GET /v1/chat/threads` (owner only) |
 | `GET /v1/web/chat/threads/{id}` | `?shop=[&before=&limit=]` | `GET /v1/chat/threads/{id}` (owner only) |
+| `GET /v1/web/chat/companion` | `?shop=` | `GET /v1/chat/companion` (owner only; item 342a). Messages to it go through `POST /v1/web/chat/messages` with `thread: "companion"` |
 | `POST /v1/web/chat/messages` | `{ shop, text, thread?, note?, sentOnFrom?, file? }` | `POST /v1/chat/messages` (owner only; up to 192 KB + shop field; preserves `retry-after`) |
 | `POST /v1/web/chat/threads/removal` | `{ shop, id, title }` | `POST /v1/chat/threads/removal` (owner only; approval-core step 1) |
 | `POST /v1/web/chat/threads/removal/decision` | `{ shop, approval, seenRevision, approve }` | `POST /v1/chat/threads/removal/decision` (owner only; approval-core step 2) |
@@ -3608,11 +3721,15 @@ settle-once rules run identically to the desktop.
 | `GET /v1/web/schedules` | `?shop=` | `GET /v1/schedules` (owner only) |
 | `POST /v1/web/routines/pause` | `{ shop, routineId }` | `POST /v1/routines/pause` (owner only) |
 | `POST /v1/web/routines/resume` | `{ shop, routineId }` | `POST /v1/routines/resume` (owner only) |
-| `POST /v1/web/routines/remove` | `{ shop, routineId }` | `POST /v1/routines/remove` (owner only) |
+| `POST /v1/web/routines/removal` | `{ shop, routineId, name }` | `POST /v1/routines/removal` (owner only; approval-core step 1) |
+| `POST /v1/web/routines/removal/decision` | `{ shop, approval, seenRevision, approve }` | `POST /v1/routines/removal/decision` (owner only; approval-core step 2) |
+| `POST /v1/web/routines/remove` | `{ shop, routineId, approval }` | `POST /v1/routines/remove` (owner only; approval-core step 3) |
 | `POST /v1/web/routines/allowance` | `{ shop, routineId, scope }` | `POST /v1/routines/allowance` (owner only; approval-core allowance) |
 | `POST /v1/web/routines/allowance/revoke` | `{ shop, routineId }` | `POST /v1/routines/allowance/revoke` (owner only; approval-core revoke) |
 | `POST /v1/web/team/pause` | `{ shop }` | `POST /v1/team/pause` (owner only) |
 | `POST /v1/web/team/resume` | `{ shop }` | `POST /v1/team/resume` (owner only) |
+| `POST /v1/web/team/member/pause` | `{ shop, member }` | `POST /v1/team/member/pause` (owner only) |
+| `POST /v1/web/team/member/resume` | `{ shop, member }` | `POST /v1/team/member/resume` (owner only) |
 | `POST /v1/web/team/add` | `{ shop, member }` | `POST /v1/team/add` (owner only) |
 | `POST /v1/web/team/removal` | `{ shop, member }` | `POST /v1/team/removal` (owner only; approval-core step 1) |
 | `POST /v1/web/team/removal/decision` | `{ shop, approval, seenRevision, approve }` | `POST /v1/team/removal/decision` (owner only; approval-core step 2) |
@@ -3626,6 +3743,7 @@ settle-once rules run identically to the desktop.
 | `POST /v1/web/memory/removal/decision` | `{ shop, approval, seenRevision, approve }` | `POST /v1/memory/removal/decision` (owner only; approval-core step 2) |
 | `POST /v1/web/memory/forget` | `{ shop, id, approval }` | `POST /v1/memory/forget` (owner only; approval-core step 3) |
 | `GET /v1/web/budget` | `?shop=` | `GET /v1/budget` (owner, or helper with `sales` grant; integer satang) |
+| `POST /v1/web/search` | `{ shop, q[, scope, limit] }` | `POST /v1/search` (owner; a helper the waiting approvals alone; "Search", below). The words ride in the body, never the URL; a `GET` is 405 |
 | `GET /v1/web/vault/sign-ins` | `?shop=` | `GET /v1/vault/sign-ins` (owner only) |
 | `POST /v1/web/vault/sign-ins` | `{ shop, site, origins, username, password, members }` | `POST /v1/vault/sign-ins` (owner only) |
 | `POST /v1/web/vault/sign-ins/password` | `{ shop, signInId, password }` | `POST /v1/vault/sign-ins/password` (owner only) |
@@ -3669,7 +3787,7 @@ type WebShop = {
   400 `invalid_request`, as on the shop routes.
 - **Limits.** `POST /v1/web/sign-in` counts in the exchange's bucket (`AUTH_EXCHANGE_LIMITER`), `POST /v1/web/shops`,
   `POST /v1/web/shops/owner-code` and `POST /v1/web/sign-out` in the refresh's (`AUTH_SESSION_LIMITER`), any method on
-  `/v1/web/chat` and `/v1/web/chat/*` in `CHAT_LIMITER`, any method on `/v1/web/account/deletion` in
+  `/v1/web/chat`, `/v1/web/chat/*` and `/v1/web/search` in `CHAT_LIMITER`, any method on `/v1/web/account/deletion` in
   `TENANT_DELETE_LIMITER`, and any method on `/v1/web/shops/new` while sign-ups are open in `SELF_SERVE_SHOP_LIMITER`,
   per source address, before anything is read.
 - **What the shops see.** Opening a shop session here is opening one anywhere: an owner's writes `owner.session_opened`,
@@ -4060,8 +4178,9 @@ is abuse control, not accounting. The binding is in every environment (`apps/api
 
 | Method and path | Body or query | Answer |
 | --- | --- | --- |
-| `POST /v1/chat/messages` | `{ text }` (a new thread) or `{ thread, text }` (`thread` may be `null` for a new one), each with `note` and `sentOnFrom` if it has them, and no other key | `{ thread: Thread, message: Message, answer: Message, costSatang }` |
-| `GET /v1/chat/threads` | none | `{ threads: Thread[] }`, newest written first; at most 50, so there is no page |
+| `POST /v1/chat/messages` | `{ text }` (a new thread) or `{ thread, text }` (`thread` may be `null` for a new one, or `"companion"` for the companion below), each with `note` and `sentOnFrom` if it has them, and no other key | `{ thread: Thread, message: Message, answer: Message, costSatang }` |
+| `GET /v1/chat/threads` | none | `{ threads: Thread[] }`, newest written first; at most 50 task threads and 10 companion segments, so there is no page. A companion segment carries `companion: true`, so the drawer leaves it out of Chats |
+| `GET /v1/chat/companion` | none | `{ current: Thread \| null, earlier: Thread[] }`: the companion's live segment (null before its first message) and every earlier one, newest first. It makes nothing |
 | `GET /v1/chat/threads/{id}` | `?limit=` (1 to 200, default 50) and `?before=` (a message id), nothing else | `{ thread: Thread, messages: Message[], next }`: the newest `limit` messages, or the `limit` before `before`, oldest first; `next` is the id to ask the page before with, null at the first message |
 | `POST /v1/chat/threads/removal` | exactly `{ id, title }`, the conversation id and the title the owner saw | `{ request: ApprovalRequest }`: a pending approval-core `command`, revision 1, lasting ten minutes; nothing deleted |
 | `POST /v1/chat/threads/removal/decision` | exactly `{ approval, seenRevision, approve }`, `approve` a boolean | `{ decision: SettledDecision }`: the requesting owner's yes or no, through approval-core's settle-once rules; nothing deleted |
@@ -4097,7 +4216,8 @@ Expected gate refusals preserve these codes; none deletes or consumes anything:
 | 503 | `chat_unavailable` | The object could not perform the operation; nothing is retried automatically |
 
 ```ts
-type Thread = { id: string; title: string; createdAt: string; updatedAt: string; messageCount: number };
+type Thread = { id: string; title: string; createdAt: string; updatedAt: string; messageCount: number;
+  companion?: true; segment?: number; continues?: string }; // the last three on a companion segment only
 type Message = { id: string; from: "owner" | "buddy"; text: string; at: string; stopReason?: string; sentOnFrom?: string; noted?: true;
   file?: { name: string; chars: number } }; // the export's has file?: { name: string; text: string }
 ```
@@ -4151,7 +4271,7 @@ nothing is kept for any refusal:
 | 401, 503 | `unauthorized`, `unlinked`, `removed`, `people_unavailable` | Who is asking (above) |
 | 403 | `owner_only` | A helper's session |
 | 405 | `method_not_allowed` | Not `POST` |
-| 400 | `invalid_request` | Any query; a body with a key other than `thread`, `text`, `note`, `sentOnFrom` and `file`, or with no `text` (a `tenant`, `shop`, `role` or `model` above all); a `thread` that is not a thread id; a `note` that is not a whole note; a `sentOnFrom` that is not a title the route keeps (the last two refused whatever else is wrong with the message, and before the switch is read) |
+| 400 | `invalid_request` | Any query; a body with a key other than `thread`, `text`, `note`, `sentOnFrom` and `file`, or with no `text` (a `tenant`, `shop`, `role` or `model` above all); a `thread` that is not a thread id or exactly `"companion"`; a `note` that is not a whole note; a `sentOnFrom` that is not a title the route keeps (the last two refused whatever else is wrong with the message, and before the switch is read) |
 | 400, 413 | `invalid_json`, `body_too_large` | A body that is not JSON; over 192 KiB (the removal routes: 64 KiB) |
 | 400 | `invalid_text` | `text` missing, not text or blank |
 | 400 | `text_too_long` with `maxChars: 8000` | Over 8,000 characters once trimmed, counted by characters (Thai as any other) |
@@ -4161,7 +4281,8 @@ nothing is kept for any refusal:
 | 403 | `consent_required` | The shop has not the owner's consent to cloud work: what goes to the model holds the shop's facts and customers' words, so it needs the consent the team's work needs |
 | 404 | `thread_not_found` | `thread` names no thread of this shop (another shop's included) |
 | 409 | `thread_full` with `maxMessages: 1000` | The thread cannot take two more messages |
-| 409 | `threads_full` with `maxThreads: 50` | A new thread, and the shop holds 50 |
+| 409 | `threads_full` with `maxThreads: 50` | A new thread, and the shop holds 50 task threads (companion segments not counted) |
+| 409 | `companion_full` with `maxSegments: 10` | A message to the companion, whose live segment is full, and the shop holds 10 segments |
 | 409 | `files_full` with `maxFiles: 10` | A message with a file, and the thread already holds ten |
 | 429 | `rate_limited` with `retryAfter` and `perHour: 60`, and `retry-after` | The shop's 60th message in the last hour has been let through; `retryAfter` is the seconds until the oldest of them is an hour old |
 | 402 | `budget_exceeded` with `month`, `capSatang`, `spentSatang`, `heldSatang`, `neededSatang` | The gateway: the month's cap is reached |
@@ -4207,6 +4328,20 @@ room, because deleting a conversation is the owner's to do. Messages are kept un
 deleted. Each kept exchange writes `chat.message_sent` naming the thread and the owner's message (`threadId`, `messageId`), and
 each removal `chat.thread_deleted` naming the thread, never a word of either. Nothing about a message is logged.
 
+**The companion** (item 342a, Gate G4 of `docs/decisions/2026-12-05-mobile-redesign.md`; `docs/decisions/342a-companion-thread.md`).
+One conversation with Manut is the shop's for life. A message with `thread: "companion"` goes to it, and so does one naming any of
+its segments by id; the first such message makes it. Who may use it is who may use the chat: the owner, as above. It is kept as
+segments, each an ordinary thread (so read, paged and removed as any thread is) that carries `companion: true`, its `segment` number
+from 1 and, after the first, `continues` naming the segment before it (which may be one the owner has since removed). When the live
+segment, the highest number, cannot take the next two messages, or the next file once it holds ten, the exchange is kept in a new
+segment instead, made in the same transaction as the write: at the commit, after Buddy answered, so two messages arriving at the
+boundary make one new segment between them and neither is lost. The answer's `thread` is the segment the exchange was written to.
+Earlier segments are not written while a later one is live, and are never trimmed; removing the live segment (its removal approval) makes the one before it live again, and the message and file caps still apply to it. The model's history crosses the boundary: a segment holding fewer than the 100
+turns read for the model is given the rest from the segment it continues. Companion segments do not count toward the 50 threads,
+so a busy companion never blocks a new task chat; they have their own cap of 10 (10,000 messages), and past it the next message is
+refused 409 `companion_full` with `maxSegments: 10`, before the model is asked, until the owner removes a segment through the
+removal approval above. The export carries every segment with its `companion`, `segment` and `continues`.
+
 **Export and deletion.** The tenant export carries `chat: { threads }`, each thread with every message, oldest first
 (`Thread` with `messages: Message[]`), the owner's words and the `sentOnFrom` and `noted` the views carry, and nothing of any note. Every tenant wipe removes every thread, message, removal approval and the hour's count:
 the owner's yes on the deletion link, the operator's deletion of a shop that never went live, and the
@@ -4233,3 +4368,108 @@ feed is not pinged by a chat write: the desktop reads the conversations each tim
 
 **Real answers (item 102l-4).** On in dev since 3 Dec 2026, where they wait only for the owner's key; staging and production
 wait for the owner's go.
+
+## Search
+
+The shop's full-text search (item 348a; `apps/api/src/search.ts`, `search-match.ts`, `chat-store.ts` `searchChat`), for the
+phone's Search overlay (item 340). The Mac's own search over the remote channel is slice b.
+
+`POST /v1/search` with a shop session (an owner session, the shop's own session, or a helper session) and a JSON body of
+exactly `{ q, scope?, limit? }` (at most 16 KiB), and the same through the web app's cookies as `POST /v1/web/search` with
+`{ shop, q, scope?, limit? }` ("The web app's session", above; a POST, so its origin rule applies). The words are in the
+body and never in a URL, because Cloudflare's request logs keep each request's URL. A `GET` on either path is 405
+`method_not_allowed` and its query is never read; any query string on the `POST` is 400 `invalid_request`.
+
+| Body field | Meaning |
+| --- | --- |
+| `q` | Required string. The words, trimmed: 1 to 100 characters (code points). |
+| `scope` | `all` (when absent), `approvals`, `chat`, `routines` or `memory`. |
+| `limit` | Integer 1 to 50, 20 when absent: the most hits of every kind together. |
+
+Any other key, or a `q` that is not a string, is 400 `invalid_request`; a body that is not JSON is 400 `invalid_json` and one
+over the cap 413. Through the web route `shop` is the only extra key, and `tenant` or `role` is refused.
+
+**What each role searches.** Exactly what its reads show today, through the same code:
+
+- The owner: the waiting approvals as `GET /v1/approvals?state=open` lists them (each request's detail, its fields of ids
+  and hashes left out, and a note a helper passed on with it), the chat's thread titles and messages (a message's words and
+  its file's name), the routines' names, and every remembered fact, waiting ones included.
+- A helper: the waiting approvals alone, as their own `GET /v1/approvals` lists them, so an append of the books carries only
+  what a helper may see. The chat, routines and memory are the owner's (`owner_only` on their routes): `scope=chat`,
+  `routines` or `memory` from a helper is 403 `owner_only`, and `all` never reads them.
+
+**How words match.** Case does not matter, and nor does a character's compatibility form (a full-width letter, Thai's SARA AM
+typed as one character or two): both sides are composed (NFC), then each character folded (NFKC, lower case). The words are
+found anywhere in the text, with no word boundaries, so Thai, written without spaces, matches in the middle of a run of words.
+
+**Order.** Waiting approvals first, newest first by when they were asked; then every other hit newest first.
+
+```ts
+type SearchAnswer = {
+  hits: SearchHit[];
+  partial: boolean;   // true when the chat's scan stopped at a bound with older history unread: "showing recent results"
+};
+
+type SearchHit = {
+  kind: "approval" | "thread" | "message" | "routine" | "fact";
+  id: string;         // the request's id, the thread's id, "<thread>/<message>", the routine's or the fact's id
+  opens:
+    | { kind: "approval"; taskId: string; requestId: string }
+    | { kind: "thread"; threadId: string; messageId?: string }
+    | { kind: "routine"; routineId: string }
+    | { kind: "fact"; factId: string };
+  at: string;         // ISO: asked, written, made, or last changed
+  snippet: string;    // up to 40 characters each side of the first match, one line, "…" where cut, masked
+};
+```
+
+**Masked.** A text is masked whole by the app's one masker (`@manut/mask-secrets`) before the match is looked for again, and
+the snippet is cut from the masked text and masked once more. So no snippet shows a key, and asking for a key's own characters
+finds nothing.
+
+**Bounded.** The chat keeps one key per message, so the shop's object reads it newest first, merged across threads by time,
+and stops at the first of 1,000 message keys, 500,000 characters of text (read, to within one record), or 200 ms by its clock (which workerd moves only
+between I/O, so the two counts are what bind). Stopping there with history unread answers `partial: true`; filling `limit` is
+not partial. The approvals, routines and memory are a few records each. No index is kept: the arithmetic and the reasons are
+in `docs/decisions/348a-search-api.md`.
+
+**Never kept.** The words come in a body, go to the shop's object in a body, and appear in no URL the Worker receives, builds
+or hands on (the web route's inner request included), so Cloudflare's request logs, which keep each URL, never hold them. They
+are written to no record, audit entry or log line; a search writes no audit entry.
+
+**Limits.** Every try at `/v1/search` or `/v1/web/search`, any method, counts against `CHAT_LIMITER` (60 a minute per source
+address, the chat's bucket) before the session is read: 429 `rate_limited` with `retry-after: 60`, 503
+`rate_limit_unavailable`.
+
+Errors, in order: 429 and 503 from the door; 401 `unauthorized`, `removed` or `unlinked`, 503 `people_unavailable`; 405
+`method_not_allowed` (any method but POST); 400 `invalid_request`, `invalid_json`, `query_too_long` (with `maxChars`), `invalid_query` (no words), `invalid_scope`,
+`invalid_limit`; 403 `owner_only`; 404 `not_found` for a person's own sign-in, which is no shop; 503 `search_unavailable` when
+any source cannot be read, never an answer that quietly leaves a kind out. Every answer is `cache-control: no-store`.
+## Buddy's hosted allowance (item 304)
+
+Buddy in the desktop app answers, by default, through a free allowance on Manut AI's own model key. It is built and **off**:
+the allowance's size and the prices are the owner's decisions, not made yet (`apps/api/src/buddy-hosted.ts`). The var
+`BUDDY_HOSTED` must be exactly `"on"` and the gateway must have its provider key (`ANTHROPIC_API_KEY`); no environment sets
+the switch. `BUDDY_FREE_ALLOWANCE_SATANG` (a string of digits, whole satang a shop a Bangkok month) sets the allowance; the
+constant of the same name is 0 until the owner sets it, and a value that is not a whole number reads as 0.
+
+**`GET /v1/buddy/hosted`** answers `{ on, allowanceSatang, spentSatang }` with `cache-control: no-store`, so the desktop can
+show the hosted choice as "coming soon" or available. Off, it answers `{ on: false, allowanceSatang: null, spentSatang: null }`
+and reads nothing, not even a session. On, it needs the owner's session (401 without one, 403 `owner_only` for a helper) and
+answers the smaller of the shop's cap and the allowance, and the shop's spend this month in whole satang (rounded up).
+
+**`POST /v1/buddy/hosted/chat`** with `{ system, messages: [{ role: "user" | "assistant", text }] }`: `system` and each text
+are non-empty (at most 16,000 and 20,000 characters), at most 100 messages, the first from the user, no other keys, the body
+at most 256 KB; anything else is 400 `invalid_request`. Off, it answers 404 `{ "error": "not_enabled" }` before the session,
+the body or any store is read. On, it answers `{ "text": "..." }` in one piece: this slice does not stream. The call is one
+call through the model gateway (`docs/model-gateway.md`) on `claude-haiku-5-5` with at most 1,024 output tokens, so the
+gateway holds the worst case before the provider is asked and settles at the provider's own counts. It needs the shop's consent to cloud work, as the shop's own chat does: 403 `consent_required` before the meter is read or the provider asked. Answers: 402
+`{ "error": "allowance_used" }` (the allowance, or the shop's cap, would be passed; nothing is held or sent), 403
+`not_counted_in`, 502 or 503 `provider_error` with `retryable`, 503 `not_configured` or `hosted_unavailable`.
+
+**How the allowance is enforced.** The gateway's cap is one number per shop, so the allowance is a spend check read from the
+same meter and month just before the gateway's own hold: the month's spend, plus holds, plus this call's worst case must be
+within the allowance, else 402 before anything is held. The gateway's hold then guards the shop's cap as always. Two calls
+racing past the check can overshoot the allowance (never the cap) by one call's worst case, a fraction of a satang. The
+allowance counts all of the shop's model spend this month, the team's calls included, since the meter keeps no per-feature
+total. While on, every try counts in `CHAT_LIMITER`; while off nothing does.

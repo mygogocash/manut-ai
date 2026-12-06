@@ -21,10 +21,10 @@
 import { changes } from "../lib/changes";
 import { paneKey } from "../terminal/layout";
 
-export type KeyAction = "quick-open" | "search" | "find" | "details" | "settings" | "key-sheet" | "next-ask" | "graph" | "new-session" | "session-next" | "session-prev" | "terminal" | "sidebar" | "lane-prev" | "lane-next" | "lane-switcher" | "nav-back" | "nav-forward" | "pane" | "pane-diff" | "pane-preview" | "pane-tests" | "terminal-split-right" | "terminal-split-down" | "member" | "script" | "stop" | "open-window";
+export type KeyAction = "quick-open" | "search" | "find" | "details" | "settings" | "key-sheet" | "next-ask" | "graph" | "new-session" | "new-chat" | "session-next" | "session-prev" | "terminal" | "sidebar" | "lane-prev" | "lane-next" | "lane-switcher" | "nav-back" | "nav-forward" | "pane" | "pane-diff" | "pane-preview" | "pane-tests" | "terminal-split-right" | "terminal-split-down" | "member" | "script" | "stop" | "open-window";
 
 /** In the order Settings lists them: an action added later goes last, so the keys a person set before it stay as they were. */
-export const KEY_ACTIONS: readonly KeyAction[] = ["search", "find", "details", "settings", "key-sheet", "next-ask", "new-session", "session-next", "session-prev", "lane-prev", "lane-next", "lane-switcher", "nav-back", "nav-forward", "sidebar", "graph", "terminal", "pane", "pane-diff", "pane-preview", "pane-tests", "terminal-split-right", "terminal-split-down", "quick-open", "open-window", "member", "script", "stop"];
+export const KEY_ACTIONS: readonly KeyAction[] = ["search", "find", "details", "settings", "key-sheet", "next-ask", "new-session", "session-next", "session-prev", "lane-prev", "lane-next", "lane-switcher", "nav-back", "nav-forward", "sidebar", "graph", "terminal", "pane", "pane-diff", "pane-preview", "pane-tests", "terminal-split-right", "terminal-split-down", "quick-open", "open-window", "member", "script", "stop", "new-chat"];
 
 /** The most keys one action may have: more than a person can tell apart, and what `parseKeys` reads back. */
 export const MAX_KEYS = 4;
@@ -90,8 +90,11 @@ export function defaultKeys(mac: boolean): Keys {
     "key-sheet": [chord("Slash", m)],
     "next-ask": [chord("KeyJ", m)],
     graph: [chord("KeyG", { ...m, shift: true })],
-    // ⌘T too on macOS, like a new tab; Ctrl+T elsewhere stays a terminal program's (transpose)
-    "new-session": mac ? [chord("KeyN", m), chord("KeyT", m)] : [chord("KeyN", m)],
+    // A new coding or terminal session, from the Code page only (item 301): ⌘N belongs to a new chat with Manut, as in ChatGPT.
+    // Ctrl+T elsewhere stays a terminal program's (transpose), so there is no ⌘T either.
+    "new-session": [chord("KeyN", { ...m, shift: true })],
+    // A new chat with Manut (item 301): ⌘N, and ⌘⇧O as ChatGPT has it. It opens Home with the box ready to type in.
+    "new-chat": [chord("KeyN", m), chord("KeyO", { ...m, shift: true })],
     "session-next": [chord("BracketRight", { ...m, shift: true })],
     "session-prev": [chord("BracketLeft", { ...m, shift: true })],
     // Ctrl on macOS too, as in VS Code
@@ -276,7 +279,7 @@ export function chordAria(c: Chord): string {
   return [c.ctrl && "Control", c.alt && "Alt", c.shift && "Shift", c.meta && "Meta", key].filter(Boolean).join("+");
 }
 
-/** An action's keys as Settings shows them: `⌘N · ⌘T`. */
+/** An action's keys as Settings shows them: `⌘N · ⇧⌘O`. */
 export const keysText = (cs: readonly Chord[], mac: boolean) => cs.map((c) => chordText(c, mac)).join(" · ");
 
 /** One of an action's chords as the person reads it: a family's as its first and its last (`⌘1 … ⌘9`), any other as `chordText`. */
@@ -476,7 +479,7 @@ export function setKeys(action: KeyAction, chords: readonly Chord[], mac: boolea
   return { ok: true };
 }
 
-/** Gives an action one more key, beside the ones it has (item 99: ⌘N and ⌘T are both New chat). Only the new chord is checked: the
+/** Gives an action one more key, beside the ones it has (item 99: ⌘N and ⌘⇧O are both New chat). Only the new chord is checked: the
  *  ones it has are the person's, or the defaults, as they stand. A key the action already has is left as it is. */
 export function addKey(action: KeyAction, chord: Chord, mac: boolean = isMacHere()): SetResult {
   const keys = currentKeys(mac);

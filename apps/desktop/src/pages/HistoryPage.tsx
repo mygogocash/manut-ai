@@ -17,6 +17,9 @@ import { rowStatus } from "../threads/ThreadTree";
 import type { ThreadStatus } from "../threads/status";
 import { MenuIcon, SearchGlyph } from "../sidebar/menuIcons";
 import { Avatar } from "../ui";
+import { chatgptRows, GPT_FOUND, GPT_LISTED } from "../chatgpt/history";
+import { openChatgpt } from "../chatgpt/open";
+import { chatgptHeadsNow, useChatgptHeads } from "../chatgpt/store";
 import { Empty, MenuPageFrame } from "./MenuPage";
 import { OwnersOnly } from "./OwnersOnly";
 import { byDay, dayBand, historyEntries, jobLane, lanesPresent, matchWords, threadLane, type HistoryLane, type LaneWho } from "./history";
@@ -40,6 +43,10 @@ import { PROVIDER_NAME } from "../sidebar/usageFormat";
 import { HISTORY_PER_AGENT, useBroughtOver } from "../importPast/broughtOver";
 import { canImport } from "../importPast/ImportPast";
 import { openImport } from "../importPast/offer";
+import { jumpTo } from "../chat/parts/jump";
+import { threadKey } from "../threads/types";
+import { MessageIndex, type MessageHit } from "./messageIndex";
+import { fillIndex, indexKey } from "./historySearch";
 
 /** One thread as its row shows it. */
 export interface HistoryRowView {
@@ -55,6 +62,8 @@ export interface HistoryRowView {
   /** when it last did something ("09:20"); the day is in the band above it */
   time: string;
   open: () => void;
+  /** The line of a message that holds the searched words, when it is the words in a message that found this chat (item 302). */
+  line?: string;
   /** which of History's kinds it is; a row with none draws no kind tag */
   lane?: HistoryLane;
   /** A chat's key for its menu and its marks (sidebar/rows.ts); a job has none. */
@@ -65,8 +74,9 @@ export interface HistoryRowView {
   /** A conversation with Buddy (item 102l-6): its menu ends with Remove, which asks first. None for any other row. */
   remove?: ConversationRef;
   /** "job": a job of the team (its page opens), not a thread. Its tag is its stage's, not a thread's status. "past": a Claude
-   *  Code or Codex conversation of a folder brought over (item 101e), which continues as a session when opened. */
-  kind?: "job" | "past";
+   *  Code or Codex conversation of a folder brought over (item 101e), which continues as a session when opened. "chatgpt": a chat
+   *  brought over from a ChatGPT export (item 311), which opens read-only (src/chatgpt). */
+  kind?: "job" | "past" | "chatgpt";
   /** A past conversation's agent, drawn by its mark in place of a member's face. */
   agent?: PastChat["agent"];
   /** A past conversation's folder, by its name. */
@@ -118,8 +128,12 @@ export function historyLanes(s: AppState & Actions, jobs: readonly JobRow[] = []
     ...threadsNotJobs(s, members, jobs).map((e) => threadLane(e.bot, who)),
     ...jobs.map((j) => jobLane(j.bot, who)),
     ...past.map(() => "code" as const),
+    // the chats brought over from ChatGPT are conversations (item 311)
+    ...(chatgptHeadsNow().length ? (["chat"] as const) : []),
   ]);
 }
+
+const NO_HITS: ReadonlyMap<string, MessageHit> = new Map();
 
 /** A past conversation's agent by its product name (kept in English, as everywhere). */
 const agentName = (a: PastChat["agent"]) => PROVIDER_NAME[a] ?? a;
@@ -136,6 +150,7 @@ export function historyDays(
   marks: RowMarks = {},
   past: readonly PastChat[] = [],
   openPast: (c: PastChat) => void = (c) => void getSessions().continuePast(c),
+  hits: ReadonlyMap<string, MessageHit> = NO_HITS,
 ): HistoryDayView[] {
   const members = selectSidebarBots(s).map((b) => b.name);
   const names = new Map(s.bots.map((b) => [b.name, b.display_name]));
@@ -143,7 +158,8 @@ export function historyDays(
   const who = laneWho(s);
   const nameOf = (bot: string) => names.get(bot) ?? bot;
   const threads = threadsNotJobs(s, members, jobs)
-    .filter((e) => matchWords({ title: e.row.title, preview: e.row.preview, who: nameOf(e.bot) }, query, untitled))
+    // a chat is found by its title, its latest message and who it is with, or by any message kept in it (the index, item 302)
+    .filter((e) => hits.has(indexKey(e.bot, e.row.thread)) || matchWords({ title: e.row.title, preview: e.row.preview, who: nameOf(e.bot) }, query, untitled))
     .map((e) => ({ e, status: rowStatus(s, e.bot, e.row) }))
     // an archived chat leaves the list and is found in the Archive under it (historyArchive)
     .filter((x) => placeOf(marks[threadRowKey(x.e.bot, x.e.row.thread)], x.status === "needs_you", nowMs, x.status === "running") !== "archived")
@@ -160,14 +176,27 @@ export function historyDays(
         who: nameOf(e.bot),
         status,
         time: hhmm(new Date(e.ts * 1000)),
-        open: () => void s.openThread(e.bot, e.row.thread),
+        // found by a message: the chat opens at that message (chat/parts/jump.ts)
+        open: () => {
+          const hit = hits.get(indexKey(e.bot, e.row.thread));
+          if (hit) jumpTo(threadKey(e.bot, e.row.thread), hit.id);
+          void s.openThread(e.bot, e.row.thread);
+        },
+        ...(hits.has(indexKey(e.bot, e.row.thread)) ? { line: hits.get(indexKey(e.bot, e.row.thread))?.line } : {}),
         lane: threadLane(e.bot, who),
         ...(canRemove(e.row) ? { remove: { bot: e.bot, thread: e.row.thread, title: e.row.title || untitled } } : {}),
       } satisfies HistoryRowView,
     }))
     .filter((x) => lane === "all" || x.row.lane === lane);
+  // A job's thread has the job's id (`threadsNotJobs` keeps the one row), so a message found in that thread finds the job. The thread
+  // is listed under Buddy while the job's own bot is the member that ran it, so the hit is looked up by the bot that lists the thread.
+  const jobHits = new Map<string, MessageHit>();
+  for (const e of historyEntries(s.threads, members)) {
+    const hit = hits.get(indexKey(e.bot, e.row.thread));
+    if (hit && !jobHits.has(e.row.thread)) jobHits.set(e.row.thread, hit);
+  }
   const work = jobs
-    .filter((j) => matchWords({ title: j.title, who: nameOf(j.bot) }, query, untitled))
+    .filter((j) => jobHits.has(j.id) || matchWords({ title: j.title, who: nameOf(j.bot) }, query, untitled))
     .map((j) => ({
       ts: j.at,
       row: {
@@ -181,6 +210,7 @@ export function historyDays(
         lane: jobLane(j.bot, who),
         kind: "job" as const,
         tag: stageTag(j.stage),
+        ...(jobHits.has(j.id) ? { line: jobHits.get(j.id)?.line } : {}),
       } satisfies HistoryRowView,
     }))
     .filter((x) => lane === "all" || x.row.lane === lane);
@@ -204,8 +234,10 @@ export function historyDays(
       } satisfies HistoryRowView,
     }))
     .filter((x) => lane === "all" || x.row.lane === lane);
+  // the chats brought over from ChatGPT (item 311), kept on this Mac and read from there (chatgpt/store.ts)
+  const gpt = chatgptRows(chatgptHeadsNow(), query, lane, untitled, (id) => openChatgpt({ kind: "chat", id })).rows;
   // The sort is stable, so a thread and a job of the same moment keep the threads first.
-  return byDay([...threads, ...work, ...brought].sort((a, b) => b.ts - a.ts), nowMs).map((d) => {
+  return byDay([...threads, ...work, ...brought, ...gpt].sort((a, b) => b.ts - a.ts), nowMs).map((d) => {
     const band = dayBand(d, nowMs);
     return { key: String(d.day), label: band.label, date: band.date, rows: d.entries.map((x) => x.row) };
   });
@@ -305,11 +337,16 @@ export function HistoryView({
   archive,
   nowMs = Date.now(),
   helped = null,
+  gptMore = false,
+  gptFoundMore = false,
   onNeeds,
   select = NO_SELECT,
   onImport,
   pastMore = false,
+  reading = false,
 }: {
+  /** Older chats are still being read for the search: a quiet line says the list may grow (item 302). */
+  reading?: boolean;
   /** Bring over… (item 101e): opens the offer of Claude Code and Codex work; not drawn without it */
   onImport?: () => void;
   /** History lists fewer past conversations of an agent than the folders brought over hold: a line under the list says so */
@@ -317,6 +354,10 @@ export function HistoryView({
   /** The shop shown, when the person only helps there: its past work and its activity log are its owner's, so the page says
    *  whose they are in place of the list, the search and the log's button. */
   helped?: Pick<ShopRow, "name" | "owner"> | null;
+  /** More chats were brought over from ChatGPT than the list shows with nothing typed (item 311): a line says the search finds them */
+  gptMore?: boolean;
+  /** A search matched more imported chats than the list shows (item 311): a line asks for more words to narrow it */
+  gptFoundMore?: boolean;
   /** opens Needs you, from the words a helper's shop shows */
   onNeeds?: () => void;
   /** Several chats selected at once (item 94, sidebar/useRowSelect.ts); none: a click opens its row. */
@@ -438,14 +479,30 @@ export function HistoryView({
                           <span className="hist-agent" aria-hidden="true">
                             <AgentMark agent={r.agent} size={18} />
                           </span>
+                        ) : r.kind === "chatgpt" ? (
+                          <span className="hist-gpt" aria-hidden="true">
+                            <MenuIcon row="history" />
+                          </span>
                         ) : (
                           <Avatar bot={r.bot} size={24} />
                         )}
-                        <span className="grow">{r.title}</span>
+                        <span className="grow hist-title">
+                          {r.title}
+                          {r.line && (
+                            <span className="hist-line" data-testid="history-line">
+                              {r.line}
+                            </span>
+                          )}
+                        </span>
                         {r.kind === "job" && jobVaries && <span className="tag">{t("history.kind.job")}</span>}
                         {r.kind === "past" && r.folder && (
                           <span className="tag" data-testid="history-folder">
                             {r.folder}
+                          </span>
+                        )}
+                        {r.kind === "chatgpt" && (
+                          <span className="tag" data-testid="history-from-chatgpt">
+                            {t("gpt.from")}
                           </span>
                         )}
                         <span className="when">{r.who}</span>
@@ -475,9 +532,24 @@ export function HistoryView({
         ) : (
           <Empty icon={<MenuIcon row="history" />} title={t("history.emptyTitle")} text={t("history.emptyText")} testId="history-empty" />
         )}
+        {reading && (
+          <p className="none" role="status" data-testid="history-reading">
+            {t("history.reading")}
+          </p>
+        )}
         {pastMore && (
           <p className="none" data-testid="history-past-more">
             {t("history.pastMore", { n: HISTORY_PER_AGENT })}
+          </p>
+        )}
+        {gptMore && (
+          <p className="none" data-testid="history-gpt-more">
+            {t("gpt.more", { n: GPT_LISTED })}
+          </p>
+        )}
+        {gptFoundMore && (
+          <p className="none" data-testid="history-gpt-found-more">
+            {t("gpt.moreFound", { n: GPT_FOUND })}
           </p>
         )}
         {archive && archive.length > 0 && <HistoryArchive rows={archive} />}
@@ -490,6 +562,38 @@ export function HistoryView({
 /** The last Search press whose focus was given. A History page opened later from its menu row, with no new press,
  *  leaves the focus where it is. */
 let focusedFind = 0;
+
+/** The one index of every kept message, for the page's life and beyond: built on the first search of a session and kept up to date by
+ *  the stamps of the thread rows (historySearch.ts), so closing History and opening it again searches at once. */
+const messageIndex = new MessageIndex();
+
+/** What the typed words find in the messages of every chat, and whether older chats are still being read. Nothing is read until the
+ *  person types: an empty box costs nothing. */
+function useMessageHits(s: AppState & Actions, query: string): { hits: ReadonlyMap<string, MessageHit>; reading: boolean } {
+  const [, setRev] = useState(0);
+  const [reading, setReading] = useState(false);
+  const typed = query.trim() !== "";
+  const members = selectSidebarBots(s).map((b) => b.name);
+  const entries = historyEntries(s.threads, members);
+  // the rows change as threads come, go or see activity; their stamps say which chats must be read again
+  const sig = entries.map((e) => `${e.bot}:${e.row.thread}:${e.row.last ?? e.row.started_at}:${e.row.message_count}`).join("|");
+  const latest = useRef({ s, entries });
+  latest.current = { s, entries };
+  useEffect(() => {
+    if (!typed) return;
+    let stopped = false;
+    setReading(true);
+    const { s: store, entries: rows } = latest.current;
+    void fillIndex(messageIndex, rows, store.chats, (b, th) => store.readThread(b, th), () => !stopped && setRev((n) => n + 1), () => stopped).finally(() => {
+      if (!stopped) setReading(false);
+    });
+    return () => {
+      stopped = true;
+    };
+  }, [typed, sig]);
+  const hits = typed ? messageIndex.search(query, entries.map((e) => indexKey(e.bot, e.row.thread))) : NO_HITS;
+  return { hits, reading: reading && typed };
+}
 
 export function HistoryPage() {
   const s = useStore();
@@ -510,20 +614,25 @@ export function HistoryPage() {
   const more = useShowOlder(reload);
   // the conversations of the folders brought over from Claude Code and Codex (item 101e)
   const past = useBroughtOver();
-  const hasThreads = jobs.length > 0 || past.chats.length > 0 || selectSidebarBots(s).some((b) => (s.threads[b.name]?.length ?? 0) > 0);
+  // the chats brought over from ChatGPT (item 311); `historyDays` reads the same list, and this draws the page again when it changes
+  const gptHeads = useChatgptHeads();
+  const hasThreads = jobs.length > 0 || past.chats.length > 0 || gptHeads.length > 0 || selectSidebarBots(s).some((b) => (s.threads[b.name]?.length ?? 0) > 0);
   // A kind that has no entry any more (its last one went) gives way to All, rather than leaving an empty list under a chip
   // that is gone.
   const [picked, setPicked] = useState<HistoryLane | "all">("all");
   const marks = useRowMarks();
   const lanes = historyLanes(s, jobs, past.chats);
   const lane = picked !== "all" && !lanes.includes(picked) ? "all" : picked;
-  const days = historyDays(s, query, Date.now(), jobs, lane, marks, past.chats);
+  const { hits, reading } = useMessageHits(s, query);
+  const days = historyDays(s, query, Date.now(), jobs, lane, marks, past.chats, undefined, hits);
   // the chats of the days, in the order drawn, are one list to select several in (item 94); a job has no marks
   const select = useRowSelect("history", days.flatMap((d) => d.rows.flatMap((r) => (r.rowKey ? [r.rowKey] : []))));
   useSelectionEscape();
   return (
     <HistoryView
       select={select}
+      gptMore={!query.trim() && (lane === "all" || lane === "chat") && gptHeads.length > GPT_LISTED}
+      gptFoundMore={!!query.trim() && chatgptRows(gptHeads, query, lane, t("thread.untitled"), () => {}).more}
       days={days}
       archive={historyArchive(s, marks)}
       query={query}
@@ -539,6 +648,7 @@ export function HistoryPage() {
       onNeeds={() => s.openPage("needs")}
       onImport={canImport() ? () => openImport() : undefined}
       pastMore={past.more}
+      reading={reading}
     />
   );
 }

@@ -34,9 +34,11 @@ const box = (page: Page) => page.getByTestId("home-box");
 const pictureUrl = (page: Page) => box(page).getByTestId("attach-chip").locator("img").getAttribute("src");
 const canReadPicture = (page: Page, url: string) => page.evaluate((src) => fetch(src).then((r) => r.ok, () => false), url);
 
+/** Chat or Make with Kit on Home's strip, the radio group over the box (item 324; it replaced the mode menu). */
 async function pickMode(page: Page, mode: "chat" | "make") {
-  await page.getByTestId("home-mode-pick").click();
-  await page.getByTestId(`home-mode-${mode}`).click();
+  const choice = page.getByTestId("nc-strip").getByRole("radio", { name: mode === "chat" ? /^Chat/ : /^Make with / });
+  await choice.click();
+  await expect(choice).toHaveAttribute("aria-checked", "true");
 }
 
 /** A picture in Home's box, through the + as a chat's is added. Buddy's + opens a menu (files, a folder, a teammate); Kit's,
@@ -144,8 +146,38 @@ test.describe("Home's box is the chat's own", () => {
     expect((await sentToBuddy(page)).filter((i) => i?.kind === "send")).toEqual([]);
   });
 
+  // item 324: Drafts holds what a chat's draft holds, 20,000 characters as the box counts them, and a box keeps a paste past that whole
+  test("Cmd+S does not take words past what a draft holds: they stay in the box with the reason, and nothing goes to Drafts", async ({ page }) => {
+    const words = "a".repeat(20_001);
+    await homeAsk(page).fill(words);
+    await homeAsk(page).press("ControlOrMeta+s");
+    await expect(box(page).getByTestId("attach-error")).toHaveText("Not put aside · Too long for Drafts to keep. Shorten it first.");
+    // the box was not emptied, so the end of the words was not lost with it
+    await expect(homeAsk(page)).toHaveValue(words);
+    await expect(page.getByTestId("home-drafts")).toHaveCount(0);
+    // as many as a draft holds are put aside, whole, by the same press
+    await homeAsk(page).fill("a".repeat(20_000));
+    await homeAsk(page).press("ControlOrMeta+s");
+    await expect(homeAsk(page)).toHaveValue("");
+    await expect(box(page).getByTestId("attach-error")).toHaveCount(0);
+    await expect(page.getByTestId("home-draft")).toHaveCount(1);
+    await page.getByTestId("home-draft").getByTestId("home-draft-back").click();
+    await expect(homeAsk(page)).toHaveValue("a".repeat(20_000));
+  });
+
+  test("Cmd+S keeps whole the words the box takes whole: 12,000 emoji are 12,000 characters to the box, though 24,000 UTF-16 units", async ({ page }) => {
+    const emoji = "\u{1F600}".repeat(12_000);
+    await homeAsk(page).fill(emoji);
+    await homeAsk(page).press("ControlOrMeta+s");
+    await expect(homeAsk(page)).toHaveValue("");
+    await expect(box(page).getByTestId("attach-error")).toHaveCount(0);
+    await page.getByTestId("home-draft").getByTestId("home-draft-back").click();
+    await expect(homeAsk(page)).toHaveValue(emoji);
+  });
+
   test("a suggestion fills the box once: sent, and Home left and shown again, the box is empty", async ({ page }) => {
-    const chip = page.getByTestId("home-chip").first();
+    // the starter cards under the box (item 324) are Home's suggestions
+    const chip = page.getByTestId("nc-starter").first();
     const words = (await chip.textContent())!.trim();
     await chip.click();
     await expect(homeAsk(page)).toHaveValue(words);
@@ -206,6 +238,32 @@ test.describe("Home's box is the chat's own", () => {
     await expect(first.locator('img[alt="shelf.png"]')).toHaveCount(1);
   });
 
+  test("a Home box opened again while the send was on its way lets go of the words that went, and keeps what was typed after them", async ({ page }) => {
+    await pickMode(page, "make");
+    await hold(page, "newThread");
+    await homeAsk(page).fill("Translate a message");
+    await homeAsk(page).press(CMD);
+    await expect(homeSend(page)).toBeDisabled();
+    // away and back while the send is on its way: the box that opens reads its draft, which still holds the words being sent
+    await openChat(page, "nam", "Nam");
+    await page.getByTestId("menu-new").click();
+    await homeOpen(page);
+    await expect(homeAsk(page)).toHaveValue("Translate a message");
+    await homeAsk(page).press("End");
+    await homeAsk(page).pressSequentially(" Next");
+    await release(page, "newThread");
+    // the send went: the open box no longer holds its words, only what was typed after them, and so does the draft
+    await expect(homeAsk(page)).toHaveValue("Next");
+    await expect.poll(() => homeDraft(page)).toBe("Next");
+    // the next edit does not write the sent words back, and Enter sends only what is left
+    await homeAsk(page).pressSequentially("!");
+    await expect.poll(() => homeDraft(page)).toBe("Next!");
+    await homeAsk(page).press(CMD);
+    await expect(page.getByTestId("home-started")).toContainText(/Sent to .+: Next!/);
+    await expect(page.getByTestId("home-started")).not.toContainText("Translate");
+    await expect(homeAsk(page)).toHaveValue("");
+  });
+
   test("words typed while Enter's send is on its way are in Home's box when the person comes back, not lost with the ones that went", async ({ page }) => {
     await pickMode(page, "make");
     await hold(page, "newThread");
@@ -246,6 +304,278 @@ test.describe("Home's box is the chat's own", () => {
     });
   }
 
+  // The words of a long file, made a file by Attach as file (item 324), are put back as the box's draft when the box is left with the
+  // file unsent. A file a send has taken is the send's, so leaving Home as it goes, or while it is on its way, must put none of it back
+  // as a draft, and a send that then fails gives the words back, since nothing went.
+  /** Words past the limit made a file in Home's box: the file is a chip and the box is empty. */
+  async function pasteAsFile(page: Page) {
+    await homeAsk(page).fill("a".repeat(20_001));
+    await box(page).getByTestId("composer-as-file").click();
+    await expect(homeAsk(page)).toHaveValue("");
+    await expect(box(page).getByTestId("attach-chip")).toContainText("message.txt");
+  }
+  /** What Home's draft holds now, read from the module the box writes it with. */
+  const homeDraft = (page: Page) =>
+    page.evaluate(async () => ((await import(/* @vite-ignore */ "/src/app/drafts.ts" as string)) as { getDraft(key: string): string }).getDraft("home"));
+
+  test("a reload with a file made by Attach as file unsent in Home's box keeps its words in Drafts, in front of what was typed (item 324)", async ({ page }) => {
+    await pasteAsFile(page);
+    await homeAsk(page).fill("Summarise it");
+    await page.reload();
+    await homeOpen(page);
+    // the file went with the page; Home keeps what its box held in Drafts, and that is the file's words as well as what was typed
+    await expect(homeAsk(page)).toHaveValue("");
+    await page.getByTestId("home-draft").getByTestId("home-draft-back").click();
+    await expect(homeAsk(page)).toHaveValue(/^a{19986}\n\nSummarise it$/);
+  });
+
+  test("leaving Home while Send is still checking the file keeps nothing of that send in Drafts, and it then goes", async ({ page }) => {
+    await pasteAsFile(page);
+    await homeAsk(page).fill("Summarise it");
+    // a slow disk: the file's first byte is held until the spec lets it go
+    await page.evaluate(() => {
+      const read = Blob.prototype.arrayBuffer;
+      let open!: () => void;
+      const gate = new Promise<void>((r) => (open = r));
+      (window as unknown as { __letBytesGo: () => void }).__letBytesGo = open;
+      Blob.prototype.arrayBuffer = async function (this: Blob) {
+        await gate;
+        return read.call(this);
+      };
+    });
+    await homeAsk(page).press("Enter");
+    await expect(homeSend(page)).toBeDisabled();
+    await openChat(page, "nam", "Nam");
+    await expect(box(page)).toHaveCount(0);
+    await page.evaluate(() => (window as unknown as { __letBytesGo: () => void }).__letBytesGo());
+    const sentMsg = page.getByTestId("bubble-user").last();
+    await expect(sentMsg).toContainText("Summarise it");
+    await expect(sentMsg.getByTestId("sent-files")).toContainText("message.txt");
+    // the words went, so neither they nor the file's are a draft or a Drafts row
+    await expect.poll(() => homeDraft(page)).toBe("");
+    await page.getByTestId("menu-new").click();
+    await homeOpen(page);
+    await expect(homeAsk(page)).toHaveValue("");
+    await expect(page.getByTestId("home-drafts")).toHaveCount(0);
+  });
+
+  test("a reload while Send is still checking the file keeps the typed words and the file's words in Drafts (item 324)", async ({ page }) => {
+    await pasteAsFile(page);
+    await homeAsk(page).fill("Summarise it");
+    // a slow disk: the file's first byte is held and never let go, so the page closes with the send still checking
+    await page.evaluate(() => {
+      Blob.prototype.arrayBuffer = () => new Promise<ArrayBuffer>(() => undefined);
+    });
+    await homeAsk(page).press("Enter");
+    await expect(homeSend(page)).toBeDisabled();
+    await page.reload();
+    await homeOpen(page);
+    // the send went with the page, so what it held is a Drafts row: the file's words in front of what was typed
+    await expect(homeAsk(page)).toHaveValue("");
+    await page.getByTestId("home-draft").getByTestId("home-draft-back").click();
+    await expect(homeAsk(page)).toHaveValue(/^a{19986}\n\nSummarise it$/);
+  });
+
+  test("leaving Home mid-check and then reloading keeps the typed words and the file's words in Drafts (item 324)", async ({ page }) => {
+    await pasteAsFile(page);
+    await homeAsk(page).fill("Summarise it");
+    // the file's first byte is held and never let go, so the send is still checking when the page closes
+    await page.evaluate(() => {
+      Blob.prototype.arrayBuffer = () => new Promise<ArrayBuffer>(() => undefined);
+    });
+    await homeAsk(page).press("Enter");
+    await expect(homeSend(page)).toBeDisabled();
+    await openChat(page, "nam", "Nam");
+    await expect(box(page)).toHaveCount(0);
+    // Home is gone, so no Home listener of its own is left: the words still have an owner when the app closes
+    await page.reload();
+    await homeOpen(page);
+    await expect(homeAsk(page)).toHaveValue("");
+    await page.getByTestId("home-draft").getByTestId("home-draft-back").click();
+    await expect(homeAsk(page)).toHaveValue(/^a{19986}\n\nSummarise it$/);
+  });
+
+  test("a file made by Attach as file that went with a send leaves none of its words behind as Home's draft, or in Drafts (item 324)", async ({ page }) => {
+    await pasteAsFile(page);
+    await homeAsk(page).fill("Summarise it");
+    await homeAsk(page).press("Enter");
+    await chatOpen(page, "buddy", "Manut");
+    // the words went, and the file with them, in the same message
+    const sentMsg = page.getByTestId("bubble-user").last();
+    await expect(sentMsg).toContainText("Summarise it");
+    await expect(sentMsg.getByTestId("sent-files")).toContainText("message.txt");
+    // Home shown again: the file and the words went, so the box is empty and Drafts holds nothing
+    await page.getByTestId("menu-new").click();
+    await homeOpen(page);
+    await expect(homeAsk(page)).toHaveValue("");
+    await expect(page.getByTestId("home-drafts")).toHaveCount(0);
+    expect(await homeDraft(page)).toBe("");
+  });
+
+  test("the same when the person left Home while the send was on its way and it then went", async ({ page }) => {
+    await pickMode(page, "make");
+    await pasteAsFile(page);
+    await homeAsk(page).fill("Summarise it");
+    await hold(page, "newThread");
+    await homeAsk(page).press("Enter");
+    await expect(homeSend(page)).toBeDisabled();
+    await openChat(page, "nam", "Nam");
+    await expect(box(page)).toHaveCount(0);
+    await release(page, "newThread");
+    // the send went, and with the file: the thread it made opens with the words as its first message and message.txt in it. Waiting for
+    // that is what makes the draft below the draft of a send that went, and not of one that never did
+    const first = page.getByTestId("thread-chat").getByTestId("bubble-user").first();
+    await expect(first).toContainText("Summarise it");
+    await expect(first.getByTestId("sent-files")).toContainText("message.txt");
+    // so neither the words typed nor the file's are left as the draft
+    await expect.poll(() => homeDraft(page)).toBe("");
+    await page.getByTestId("menu-new").click();
+    await homeOpen(page);
+    await expect(homeAsk(page)).toHaveValue("");
+    await expect(page.getByTestId("home-drafts")).toHaveCount(0);
+  });
+
+  for (const failure of ["refuse", "reject"] as const) {
+    test(`the file's words come back as Home's draft, in front of what was typed, when the person left Home and the send then ${failure === "refuse" ? "was refused" : "failed"}`, async ({ page }) => {
+      await pickMode(page, "make");
+      await pasteAsFile(page);
+      await homeAsk(page).fill("Summarise it");
+      await hold(page, "newThread", failure);
+      await homeAsk(page).press("Enter");
+      await expect(homeSend(page)).toBeDisabled();
+      await openChat(page, "nam", "Nam");
+      await expect(box(page)).toHaveCount(0);
+      await release(page, "newThread");
+      // nothing went, and the box with its file is gone: the file's words are the draft, as when a box is left with a file unsent. A
+      // draft holds 20,000 characters, and what was typed takes its room first
+      await expect.poll(async () => (await homeDraft(page)).length).toBe(20_000);
+      await page.getByTestId("menu-new").click();
+      await homeOpen(page);
+      await expect(homeAsk(page)).toHaveValue(/^a{19986}\n\nSummarise it$/);
+      // the file was a character past a draft, so the box says that the end of it was left out
+      await expect(box(page).getByTestId("composer-left-out")).toHaveText("Your text was too long to keep as a draft, so the end of it was left out.");
+    });
+  }
+
+  test("a Home box opened again before the send failed is handed the file's words, whole, in front of what it holds, and its next edit keeps them", async ({ page }) => {
+    await pickMode(page, "make");
+    await pasteAsFile(page);
+    await homeAsk(page).fill("Summarise it");
+    await hold(page, "newThread", "refuse");
+    await homeAsk(page).press("Enter");
+    await expect(homeSend(page)).toBeDisabled();
+    // away and back while the send is still on its way: the box that opens reads its draft, which is what was typed
+    await openChat(page, "nam", "Nam");
+    await page.getByTestId("menu-new").click();
+    await homeOpen(page);
+    await expect(homeAsk(page)).toHaveValue("Summarise it");
+    await release(page, "newThread");
+    // the send was refused: that box is handed the file's words, none cut, in front of what it holds. They are past the limit by
+    // themselves, as they were when they were made a file, so the box is over it and offers the file again; no line says words were left out
+    await expect(homeAsk(page)).toHaveValue(/^a{20001}\n\nSummarise it$/);
+    await expect(box(page).getByTestId("composer-too-long")).toBeVisible();
+    await expect(box(page).getByTestId("composer-as-file")).toBeVisible();
+    await expect(box(page).getByTestId("composer-left-out")).toHaveCount(0);
+    // its draft holds 20,000 characters, and what was typed has its room first: the words give way, not the person's
+    await expect.poll(() => homeDraft(page)).toMatch(/^a{19986}\n\nSummarise it$/);
+    // the next edit keeps them: the box writes what it holds as its draft, and does not write what it read when it opened over them
+    await homeAsk(page).press("Backspace");
+    await expect(homeAsk(page)).toHaveValue(/^a{20001}\n\nSummarise i$/);
+    await expect.poll(() => homeDraft(page)).toMatch(/^a{19987}\n\nSummarise i$/);
+    // left: Home keeps what its box held in Drafts, and what it keeps is that draft, what was typed first and the words that fit
+    await openChat(page, "nam", "Nam");
+    await expect(box(page)).toHaveCount(0);
+    await page.getByTestId("menu-new").click();
+    await homeOpen(page);
+    await expect(homeAsk(page)).toHaveValue("");
+    await page.getByTestId("home-draft").getByTestId("home-draft-back").click();
+    await expect(homeAsk(page)).toHaveValue(/^a{19987}\n\nSummarise i$/);
+  });
+
+  test("a paste past the limit that a Home box opened again took while the send was on its way is kept whole when the file's words come to it", async ({ page }) => {
+    await pickMode(page, "make");
+    await pasteAsFile(page);
+    await homeAsk(page).fill("Summarise it");
+    await hold(page, "newThread", "refuse");
+    await homeAsk(page).press("Enter");
+    await expect(homeSend(page)).toBeDisabled();
+    await openChat(page, "nam", "Nam");
+    await page.getByTestId("menu-new").click();
+    await homeOpen(page);
+    // a paste past the limit is kept whole in a box, though a draft holds 20,000 characters
+    await homeAsk(page).fill("b".repeat(30_000));
+    await expect(box(page).getByTestId("composer-too-long")).toBeVisible();
+    await release(page, "newThread");
+    // the words are put in front of it, and none of its 30,000 is cut to a draft's size
+    await expect(homeAsk(page)).toHaveValue(/^a{20001}\n\nb{30000}$/);
+    // the draft is a box's first 20,000 characters of what was typed, which the 30,000 fill alone: the words give way to all of them
+    await expect.poll(() => homeDraft(page)).toBe("b".repeat(20_000));
+  });
+
+  test("a box handed the file's words that holds a file of its own as well keeps what was typed first when it is left", async ({ page }) => {
+    await pickMode(page, "make");
+    await pasteAsFile(page);
+    await homeAsk(page).fill("Summarise it");
+    await hold(page, "newThread", "refuse");
+    await homeAsk(page).press("Enter");
+    await expect(homeSend(page)).toBeDisabled();
+    await openChat(page, "nam", "Nam");
+    await page.getByTestId("menu-new").click();
+    await homeOpen(page);
+    // a file of its own, made of words past the limit, and a few words typed after it
+    await homeAsk(page).fill("b".repeat(20_001));
+    await box(page).getByTestId("composer-as-file").click();
+    await expect(homeAsk(page)).toHaveValue("");
+    await homeAsk(page).fill("Hi");
+    await release(page, "newThread");
+    await expect(homeAsk(page)).toHaveValue(/^a{20001}\n\nHi$/);
+    // left with that file in it: the words that came back, then the file's, give way together to what was typed, and Home keeps the
+    // draft that makes in Drafts
+    await openChat(page, "nam", "Nam");
+    await expect(box(page)).toHaveCount(0);
+    await page.getByTestId("menu-new").click();
+    await homeOpen(page);
+    await expect(homeAsk(page)).toHaveValue("");
+    await page.getByTestId("home-draft").getByTestId("home-draft-back").click();
+    await expect(homeAsk(page)).toHaveValue(/^a{19996}\n\nHi$/);
+  });
+
+  test("two failed sends that give their words back in one task both reach the box, the later in front of the earlier, and neither is dropped", async ({ page }) => {
+    await homeAsk(page).fill("Summarise it");
+    // Both hand-offs in one task, as two sends that failed together make them, so the box does not draw between the two. The second must
+    // build on what the first made of the box's text, not on the text the box last drew, or it writes over the first's words.
+    const took = await page.evaluate(async () => {
+      const mod = (await import(/* @vite-ignore */ "/src/chat/parts/boxWords.ts" as string)) as { handWords(key: string, words: readonly string[]): boolean };
+      return [mod.handWords("home", ["a".repeat(15_000)]), mod.handWords("home", ["b".repeat(15_000)])];
+    });
+    expect(took).toEqual([true, true]);
+    await expect(homeAsk(page)).toHaveValue(/^b{15000}\n\na{15000}\n\nSummarise it$/);
+    await expect(box(page).getByTestId("composer-too-long")).toBeVisible();
+    // The box remembers both as the words in front of what was typed, so its draft keeps what was typed first and whole and cuts the
+    // words at their end: all of the later ones and what fits of the earlier. With only the later ones remembered it would end at them.
+    await expect.poll(() => homeDraft(page)).toMatch(/^b{15000}\n\na{4984}\n\nSummarise it$/);
+  });
+
+  test("words handed to a Home box in the task it is left in come back as Home's draft, in front of what was typed", async ({ page }) => {
+    await homeAsk(page).fill("Summarise it");
+    // The hand-off and the click that leaves Home share a task, so the box never draws the words it was handed. Its draft is written from
+    // what it holds when it goes, which is the text it accepted last and not the text it last drew.
+    const took = await page.evaluate(async () => {
+      const mod = (await import(/* @vite-ignore */ "/src/chat/parts/boxWords.ts" as string)) as { handWords(key: string, words: readonly string[]): boolean };
+      const handed = mod.handWords("home", ["Words that came back"]);
+      document.querySelector<HTMLElement>('[data-testid="menu-team"]')!.click();
+      return handed;
+    });
+    expect(took).toBe(true);
+    await expect(box(page)).toHaveCount(0);
+    // Home keeps what its box held in Drafts when it is left, and the row puts it back
+    await page.getByTestId("menu-new").click();
+    await homeOpen(page);
+    await expect(homeAsk(page)).toHaveValue("");
+    await page.getByTestId("home-draft").getByTestId("home-draft-back").click();
+    await expect(homeAsk(page)).toHaveValue("Words that came back\n\nSummarise it");
+  });
+
   test("a Chat send whose picture cannot be attached opens no chat: Home keeps the words and the picture with the reason, until the same Send goes", async ({ page }) => {
     await addPicture(page);
     await page.evaluate(() => ((window as unknown as { __manutFileSaveError?: string }).__manutFileSaveError = "the disk is full"));
@@ -281,7 +611,8 @@ test.describe("Home's box is the chat's own", () => {
     await addPicture(page, "shelf.png", { menu: false });
     await homeAsk(page).fill("Translate a message");
     await homeAsk(page).press("Enter");
-    await expect(page.getByTestId("home-send-error")).toHaveText("Not sent · Kit is not connected");
+    // the chat's own words for a send that did not go (item 324)
+    await expect(page.getByTestId("home-send-error")).toHaveText("Didn't send · Kit is not connected");
     await expect(page.getByTestId("page-home")).toBeVisible();
     await expect(homeAsk(page)).toHaveValue("Translate a message");
     await expect(box(page).getByTestId("attach-chip")).toHaveCount(1);
@@ -299,6 +630,29 @@ test.describe("Home's box is the chat's own", () => {
     const first = page.getByTestId("thread-chat").getByTestId("bubble-user").first();
     await expect(first).toContainText("Translate a message!");
     await expect(first.getByTestId("sent-files")).toBeVisible();
+  });
+});
+
+// item 301: not run on the Mac it was written on (no browser is installed there); CI runs it.
+test.describe("A new chat is one keystroke", () => {
+  test.beforeEach(async ({ page }) => practice(page));
+
+  test("Cmd+N from another page opens Home with the cursor in its box; Cmd+Shift+N does nothing off the Code page", async ({ page }) => {
+    await page.getByTestId("menu-team").click();
+    await page.keyboard.press("ControlOrMeta+n");
+    await expect(page.getByTestId("page-home")).toBeVisible();
+    await expect(homeAsk(page)).toBeFocused();
+    await page.keyboard.press("ControlOrMeta+Shift+n");
+    await expect(page.getByTestId("page-home")).toBeVisible();
+    await page.getByTestId("menu-team").click();
+    await page.keyboard.press("ControlOrMeta+Shift+o");
+    await expect(page.getByTestId("page-home")).toBeVisible();
+    await expect(homeAsk(page)).toBeFocused();
+  });
+
+  test("a pasted paragraph keeps its lines in Home's box", async ({ page }) => {
+    await homeAsk(page).fill("Dear Nam,\n\nPlease reply.");
+    await expect(homeAsk(page)).toHaveValue("Dear Nam,\n\nPlease reply.");
   });
 });
 
@@ -334,7 +688,8 @@ test.describe("Home's box carries Manut's model and approval level", () => {
 
   test("Make, whose Kit answers through no agent of the person's, shows no model controls, as Kit's chat shows none", async ({ page }) => {
     await pickMode(page, "make");
-    await expect(box(page).getByTestId("composer")).toHaveAttribute("placeholder", "What should Manut make?");
+    // the box names who takes the ask, in the flow's words (item 324)
+    await expect(box(page).getByTestId("composer")).toHaveAttribute("placeholder", "What should Kit make?");
     await expect(box(page).getByTestId("model-pill")).toHaveCount(0);
     await expect(box(page).getByTestId("box-approval")).toHaveCount(0);
   });

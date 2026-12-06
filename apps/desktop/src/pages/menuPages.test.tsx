@@ -13,11 +13,11 @@ import { resetCodeView, setCodeView } from "../code/codeView";
 import { createStore, getStore, selectAsks, type Ask } from "../state/store";
 import { MockHost, MockRuntime } from "../runtime/mock";
 import { APPROVAL_SEED } from "../runtime/mock/seed";
+import { withoutTags } from "../withoutTags";
 
 /** The text a person would read: tags and attribute values removed, entities decoded where tests compare them. */
 const words = (html: string) =>
-  html
-    .replace(/<[^>]*>/g, " ")
+  withoutTags(html)
     .replace(/&quot;/g, '"')
     .replace(/&#x27;/g, "'")
     .replace(/&amp;/g, "&")
@@ -165,7 +165,7 @@ describe("History", () => {
 
   it("has a search box named for what it does, holding the words typed", () => {
     const html = draw(<HistoryView days={days} query="parcels" hasThreads onQuery={() => {}} />);
-    expect(html).toContain('placeholder="Search titles and latest messages"');
+    expect(html).toContain('placeholder="Search titles and every message"');
     expect(html).toMatch(/<label[^>]*for="history-find"[^>]*>Search history<\/label>/);
     expect(html).toMatch(/<input[^>]*id="history-find"[^>]*value="parcels"/);
   });

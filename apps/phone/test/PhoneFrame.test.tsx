@@ -10,7 +10,7 @@ import type { MacBackend, MacLink, Message } from "@manut/machine-client";
 import { act, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { practiceBackend, type PracticeBackend } from "../../web/src/app/mac/practice";
-import { answerOnly } from "../src/answerOnly";
+import { grantFloor } from "../src/grantFloor";
 import { PhoneFrame, SETTLE_MS } from "../src/host";
 import { fill, phoneStrings, phoneWords } from "../src/strings";
 import { openDrawer } from "../src/tour";
@@ -54,13 +54,15 @@ function recording(backend: MacBackend, sent: Message[], hold?: { when: (message
 const ANSWERING = new Set(["allow", "reply", "stop", "start", "send"]);
 const answers = (sent: readonly Message[]) => sent.filter((message) => ANSWERING.has(String(message.t)));
 
-function show(options: { machines?: number; relay?: "on" | "off"; hold?: { when: (message: Message) => boolean; until: Promise<void> } } = {}) {
+function show(options: { machines?: number; relay?: "on" | "off"; unreachable?: boolean; hold?: { when: (message: Message) => boolean; until: Promise<void> } } = {}) {
   // Only the date is faked: the pretend Mac's timers and the page's waits are real.
   vi.useFakeTimers({ toFake: ["Date"] });
   vi.setSystemTime(Date.parse("2026-12-05T03:00:00Z"));
   const pretend: PracticeBackend = practiceBackend({ paired: true, machines: options.machines ?? 1, ...(options.relay ? { relay: options.relay } : {}) });
   const sent: Message[] = [];
-  const backend = recording(answerOnly(pretend), sent, options.hold);
+  const reached = recording(grantFloor(pretend), sent, options.hold);
+  // A phone that is online while its Mac does not answer: the connect itself ends "lost".
+  const backend: MacBackend = options.unreachable ? { ...reached, connect: async () => ({ ok: false, end: { why: "lost" } }) } : reached;
   const view = render(<PhoneFrame s={s} words={phoneWords} backend={backend} practice={pretend} />);
   return { sent, pretend, view };
 }
@@ -120,7 +122,7 @@ describe("opening", () => {
   it("opens on the chat that needs the person, its messages oldest to newest, its approval up as a sheet", async () => {
     show();
     const sheet = await sheetOf();
-    expect(screen.getByTestId("phone-title").textContent).toBe("Shop launch plan");
+    expect(screen.getByTestId("phone-title").textContent).toBe("October launch plan");
     const ids = [...thread().querySelectorAll("[data-message]")].map((el) => el.getAttribute("data-message"));
     expect(ids).toEqual(["l1", "l2"]);
     // the asks come after the messages that led to them, each in its own card
@@ -131,7 +133,7 @@ describe("opening", () => {
     expect(within(sheet).getByTestId("phone-sheet-command").textContent).toContain("October sale: 20% off everything");
   });
 
-  it("says in the bar that this is practice, and offers no New chat, since the app answers and watches only", async () => {
+  it("says in the bar that this is practice, and offers no New chat where the Mac gives this phone Answer", async () => {
     show();
     await sheetOf();
     expect(screen.getByTestId("phone-practice-tag").textContent).toBe(f["phone.practice"]);
@@ -139,7 +141,7 @@ describe("opening", () => {
     expect(screen.queryByTestId("phone-row-new")).toBeNull();
   });
 
-  it("puts the box at the foot with the words of a phone that cannot send, and nothing to type in", async () => {
+  it("puts the box at the foot with the words of a phone its Mac lets answer only, and nothing to type in", async () => {
     show();
     await sheetOf();
     const foot = document.querySelector("footer.pf-foot")!;
@@ -166,7 +168,7 @@ describe("the approval's sheet", () => {
     const detail = document.getElementById(sheet.getAttribute("aria-describedby") ?? "");
     expect(title?.textContent).toBe("Send a LINE broadcast");
     expect(detail?.textContent).toContain("line broadcast --to all-customers");
-    expect(detail?.textContent).toContain(m.inCwd("/Users/fon/shop"));
+    expect(detail?.textContent).toContain(m.inCwd("/Users/fon/website"));
     const buttons = [m.allowOnce, m.no, f["phone.answerLater"]].map((name) => within(sheet).getByRole("button", { name }));
     expect(within(sheet).getAllByRole("button")).toEqual(buttons);
     // the ask comes first in the sheet, the buttons last
@@ -282,7 +284,7 @@ describe("the drawer", () => {
     expect(menu.getAttribute("aria-label")).toBe(f["phone.menu"]);
   });
 
-  it("opens from the menu button on its first row, and lists Manut, Needs you with its count, the chats by day, then More", async () => {
+  it("opens from the menu button on its first row, and lists Home, Manut, Needs you with its count and More, then the chats by day", async () => {
     show();
     await dismissSheet();
     fireEvent.click(screen.getByTestId("phone-menu"));
@@ -292,7 +294,7 @@ describe("the drawer", () => {
     await waitFor(() => expect(document.activeElement?.closest("[data-testid=phone-drawer]")).toBe(drawer()));
     const rows = [...drawer().querySelectorAll("[data-testid^=phone-row-]")].map((el) => el.getAttribute("data-testid"));
     // this phone neither starts a chat nor searches nor has a team page, so those rows are left out, not greyed
-    expect(rows).toEqual(["phone-row-manut", "phone-row-needs", "phone-row-more"]);
+    expect(rows).toEqual(["phone-row-home", "phone-row-manut", "phone-row-needs", "phone-row-more"]);
     expect(drawer().textContent).not.toMatch(/Search|My team/);
     const needs = screen.getByTestId("phone-row-needs");
     expect(needs.getAttribute("aria-label")).toBe(fill(f["phone.needsYouCount"], { count: 1 }));
@@ -305,8 +307,8 @@ describe("the drawer", () => {
     expect(chats[1]!.hasAttribute("aria-current")).toBe(false);
     // the chat that needs the person says so with a dot that has a name
     expect(within(chats[0] as HTMLElement).getByRole("img", { name: m.states.needs_you })).toBeTruthy();
-    // More is last, after every chat
-    expect(chats.at(-1)!.compareDocumentPosition(screen.getByTestId("phone-row-more")) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+    // More is in the first group, before every chat (item 339)
+    expect(screen.getByTestId("phone-row-more").compareDocumentPosition(chats[0]!) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
   });
 
   it("closes by its Close button, Escape, a tap outside and a swipe to the left, and the focus returns to the menu button", async () => {
@@ -362,8 +364,8 @@ describe("the drawer", () => {
     const { sent } = show();
     await dismissSheet();
     fireEvent.click(screen.getByTestId("phone-menu"));
-    fireEvent.click(within(drawer()).getByText("Tidy the shop's website").closest("button")!);
-    await waitFor(() => expect(screen.getByTestId("phone-title").textContent).toBe("Tidy the shop's website"));
+    fireEvent.click(within(drawer()).getByText("Tidy the website").closest("button")!);
+    await waitFor(() => expect(screen.getByTestId("phone-title").textContent).toBe("Tidy the website"));
     expect(answers(sent)).toEqual([]);
   });
 
@@ -405,11 +407,25 @@ describe("the swipe in from the edge", () => {
     const frame = screen.getByTestId("phone-frame");
     fireEvent.pointerDown(frame, { pointerId: 7, pointerType: "touch", clientX: 5, clientY: 300, button: 0 });
     // While the finger is down, the chat's approval is put up again from its card on Manut's page, a sheet over everything.
-    fireEvent.click(within(screen.getByRole("main")).getByText("Shop launch plan").closest("button")!);
+    fireEvent.click(within(screen.getByRole("main")).getByText("October launch plan").closest("button")!);
     await sheetOf();
     fireEvent.pointerUp(window, { pointerId: 7, pointerType: "touch", clientX: 120, clientY: 304 });
     expect(drawerOpen()).toBe(false);
     expect(screen.getByTestId("phone-sheet")).toBeTruthy();
+  });
+
+  it("hands the focus to Back when the drawer closes over a page that has Back and no menu button", async () => {
+    show();
+    await dismissSheet();
+    fireEvent.click(screen.getByTestId("shell-tab-home"));
+    fireEvent.click(await screen.findByTestId("phone-home-needs"));
+    const back = await screen.findByTestId("shell-back");
+    expect(screen.queryByTestId("phone-menu")).toBeNull();
+    swipe(screen.getByTestId("phone-frame"), [5, 300], [120, 304]);
+    await waitFor(() => expect(drawerOpen()).toBe(true));
+    fireEvent.keyDown(drawer(), { key: "Escape" });
+    expect(drawerOpen()).toBe(false);
+    await waitFor(() => expect(document.activeElement).toBe(back));
   });
 
   it("still opens it from the edge when nothing is in the way", async () => {
@@ -479,7 +495,7 @@ describe("the pages the drawer opens", () => {
     expect(screen.getByText(f["phone.waitingOne"])).toBeTruthy();
     const recent = screen.getByRole("heading", { name: f["phone.recent"] }).closest("section")!;
     const titles = [...recent.querySelectorAll(".pf-card-title")].map((el) => el.textContent);
-    expect(titles).toEqual(["Shop launch plan", "Price list for October", "Tidy the shop's website"]);
+    expect(titles).toEqual(["October launch plan", "Price list for October", "Tidy the website"]);
     // a card says its state in the kit's own words, and when it last changed
     expect(within(recent).getByText(m.states.needs_you)).toBeTruthy();
     expect(within(recent).getAllByText(/^Updated /)).toHaveLength(3);
@@ -491,23 +507,26 @@ describe("the pages the drawer opens", () => {
     expect(screen.getByTestId("phone-title").textContent).toBe(f["phone.needsYou"]);
     const list = screen.getByTestId("phone-needs-list");
     expect(within(list).getAllByRole("button")).toHaveLength(1);
-    fireEvent.click(within(list).getByText("Shop launch plan").closest("button")!);
+    fireEvent.click(within(list).getByText("October launch plan").closest("button")!);
     const sheet = await sheetOf();
     expect(within(sheet).getByRole("heading", { name: "Send a LINE broadcast" })).toBeTruthy();
-    expect(screen.getByTestId("phone-title").textContent).toBe("Shop launch plan");
+    expect(screen.getByTestId("phone-title").textContent).toBe("October launch plan");
   });
 
-  it("More is the Your Mac page as it was, with no list of chats of its own", async () => {
+  it("More is a grid of tiles, and its Your Mac tile opens the Your Mac page as it was, with no list of chats of its own", async () => {
     await toDrawer();
     fireEvent.click(screen.getByTestId("phone-row-more"));
     expect(screen.getByTestId("phone-title").textContent).toBe(f["phone.more"]);
+    expect(screen.getByTestId("more-grid")).toBeTruthy();
+    fireEvent.click(screen.getByTestId("more-tile-machines"));
+    expect(screen.getByTestId("phone-title").textContent).toBe(f["phone.yourMac"]);
     const page = document.querySelector(".pf-more")!;
-    // the page's one first-level heading is the bar's; the Your Mac page's own is hidden by frame.css (test/frameCss.test.ts)
+    // the page's one first-level heading is the bar's; the Your Mac page's own is hidden by frame.css (test/shellCss.test.ts)
     expect(screen.getByTestId("phone-title").tagName).toBe("H1");
     expect(page.querySelector(":scope > h1")).toBeTruthy();
     expect(page.querySelector(".machines-layout")).toBeTruthy();
     expect(page.querySelector("[data-chat]")).toBeNull();
-    expect(page.textContent).not.toContain("Shop launch plan");
+    expect(page.textContent).not.toContain("October launch plan");
   });
 });
 
@@ -529,14 +548,24 @@ describe("two Macs", () => {
 
 describe("when the Mac cannot be reached", () => {
   it("opens on Manut's page with the Mac's own words for why, and does not say that nothing needs the person", async () => {
-    vi.spyOn(navigator, "onLine", "get").mockReturnValue(false);
-    show();
+    show({ unreachable: true });
     expect(await screen.findByTestId("phone-note-down")).toBeTruthy();
     expect(screen.getByTestId("phone-title").textContent).toBe(f["phone.manut"]);
     expect(screen.getByTestId("phone-note-down").textContent).toContain(m.down("lost", null));
     expect(screen.queryByText(f["phone.allClear"])).toBeNull();
     expect(screen.queryByText(m.noChatsBody)).toBeNull();
     // nothing waits to be sent: an answer needs the Mac's own fresh challenge, so there is none to queue
+    expect(screen.queryByTestId("phone-sheet")).toBeNull();
+  });
+
+  it("a phone that opens offline says so at once, without trying the Mac, and still never says that nothing needs the person", async () => {
+    vi.spyOn(navigator, "onLine", "get").mockReturnValue(false);
+    show();
+    expect(await screen.findByTestId("phone-note-down")).toBeTruthy();
+    expect(screen.getByTestId("phone-title").textContent).toBe(f["phone.manut"]);
+    expect(screen.getByTestId("phone-note-down").textContent).toContain(m.down("offline", null));
+    expect(screen.queryByText(f["phone.allClear"])).toBeNull();
+    expect(screen.queryByText(m.noChatsBody)).toBeNull();
     expect(screen.queryByTestId("phone-sheet")).toBeNull();
   });
 
@@ -598,7 +627,7 @@ describe("the loading lines and the opening wait", () => {
     vi.useFakeTimers({ toFake: ["Date", "setTimeout", "clearTimeout"] });
     vi.setSystemTime(Date.parse("2026-12-05T03:00:00Z"));
     const pretend = practiceBackend({ paired: true });
-    const base = answerOnly(pretend);
+    const base = grantFloor(pretend);
     // The Mac answers everything but its list, which does not come: the link is up, and nothing is listed.
     const backend: MacBackend = {
       ...base,

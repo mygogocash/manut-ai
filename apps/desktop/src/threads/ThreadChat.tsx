@@ -11,11 +11,14 @@ import { threadKey } from "./types";
 import { kindWord } from "./kind";
 import { rowStatus } from "./ThreadTree";
 import { StatusGlyph } from "./StatusGlyph";
-import { AgentBoxTools, pickFolder, teammates, useAgentBox } from "../chat/box/AgentBox";
+import { AgentBoxTools, pickFolder, resumeTeam, stateOf, teammates, useAgentBox } from "../chat/box/AgentBox";
 import { chatScope } from "../chat/box/scope";
 import { answersOnSend, runtimeKind } from "../runtime";
 import { BuddyMayReach } from "../jobs/MayReach";
 import { ShowOlderMessages } from "./ShowOlderMessages";
+import { useConnection } from "../app/connection";
+import { boxLimit } from "../chat/parts/length";
+import { ANSWER_FACE } from "../chat/parts/faceSize";
 
 export function ThreadChat({ bot, thread }: { bot: Bot; thread: string }) {
   const s = useStore();
@@ -23,7 +26,9 @@ export function ThreadChat({ bot, thread }: { bot: Bot; thread: string }) {
   const chat = s.chats[key];
   const row = (s.threads[bot.name] ?? []).find((r) => r.thread === thread);
   const title = row?.title || t("thread.untitled");
-  const away = s.conn !== "open";
+  // the connection is away: the box waits as the main chat's does (chat/Chat.tsx), with the same chip once the app is offline
+  const conn = useConnection();
+  const away = !conn.open;
   // a thread that answers through the person's own coding agent has the chat box's own choices, as its main chat does
   const box = useAgentBox(bot.name, thread);
   // the thread's chat stands in for a bot in the timeline and composer (its key, the bot's own picture and model)
@@ -52,9 +57,12 @@ export function ThreadChat({ bot, thread }: { bot: Bot; thread: string }) {
       <div className="pane" data-pane={key} data-testid="thread-chat" data-thread={thread}>
         <Timeline
           bot={as}
-          face={<Avatar bot={bot.name} size={28} />}
+          face={<Avatar bot={bot.name} size={ANSWER_FACE} />}
           connectionNotice={false}
           answersOnSend={answersOnSend()}
+          // Regenerate sends the last message again through the same send the box uses, so its approvals are asked as ever (item 302)
+          onRegenerate={(text) => void s.threadSend(bot.name, thread, text)}
+          onStop={() => void s.threadInterrupt(bot.name, thread)}
           // on Connected, a conversation with more than its newest 50 messages starts with Show older (item 102l-6)
           before={<ShowOlderMessages key={key} bot={bot.name} thread={thread} />}
           emptyHint={
@@ -73,6 +81,8 @@ export function ThreadChat({ bot, thread }: { bot: Bot; thread: string }) {
           history={promptsOf(chat?.items)}
           offline={bot.status === "offline" || away}
           offlineText={away ? t("chat.connecting") : undefined}
+          away={conn.away}
+          maxChars={boxLimit()}
           onSend={(text, how) => void s.threadSend(bot.name, thread, text, how)}
           onStop={() => void s.threadInterrupt(bot.name, thread)}
           // `./thread` here opens a sibling thread under the same bot, as it does in the bot's main chat
@@ -82,9 +92,12 @@ export function ThreadChat({ bot, thread }: { bot: Bot; thread: string }) {
           steers={!box}
           tools={box ? <AgentBoxTools bot={bot.name} thread={thread} box={box} /> : undefined}
           onFolder={box ? pickFolder : undefined}
-          mentions={box ? teammates(s.bots, bot.name) : undefined}
+          mentions={box ? teammates(s.bots, bot.name, stateOf(s)) : undefined}
+          onAddMember={() => s.openPage("team")}
+          onResumeMember={() => resumeTeam(s)}
           actions={!!box}
-          rows={!!box}
+          // two rows, as in every chat (item 324)
+          rows
           voice={!!box}
           // a note or another chat's context made in this shop goes only to this shop's chats (item 97)
           scope={chatScope(key, s.shops.current, null, null)}

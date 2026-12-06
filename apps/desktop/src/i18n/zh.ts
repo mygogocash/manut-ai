@@ -7,6 +7,7 @@ import { acpreg } from "./zh/acpreg";
 import { act } from "./zh/act";
 import { addm } from "./zh/addm";
 import { ag } from "./zh/ag";
+import { ans } from "./zh/ans";
 import { art } from "./zh/art";
 import { ashare } from "./zh/ashare";
 import { ask } from "./zh/ask";
@@ -14,12 +15,14 @@ import { att } from "./zh/att";
 import { auto } from "./zh/auto";
 import { aw } from "./zh/aw";
 import { awake } from "./zh/awake";
+import { bai } from "./zh/bai";
 import { bb } from "./zh/bb";
 import { bot } from "./zh/bot";
 import { box } from "./zh/box";
 import { brief } from "./zh/brief";
 import { bub } from "./zh/bub";
 import { buddy } from "./zh/buddy";
+import { canvas } from "./zh/canvas";
 import { card } from "./zh/card";
 import { carry } from "./zh/carry";
 import { chat } from "./zh/chat";
@@ -51,6 +54,7 @@ import { find } from "./zh/find";
 import { gate } from "./zh/gate";
 import { gathered } from "./zh/gathered";
 import { google } from "./zh/google";
+import { gpt } from "./zh/gpt";
 import { graph } from "./zh/graph";
 import { harness } from "./zh/harness";
 import { head } from "./zh/head";
@@ -86,8 +90,10 @@ import { mention } from "./zh/mention";
 import { menu } from "./zh/menu";
 import { mode } from "./zh/mode";
 import { move } from "./zh/move";
+import { mfeed } from "./zh/mfeed";
 import { mp } from "./zh/mp";
 import { nav } from "./zh/nav";
+import { nc } from "./zh/nc";
 import { needs } from "./zh/needs";
 import { nextstep } from "./zh/nextstep";
 import { note } from "./zh/note";
@@ -143,6 +149,7 @@ import { several } from "./zh/several";
 import { shops } from "./zh/shops";
 import { side } from "./zh/side";
 import { signin } from "./zh/signin";
+import { signup } from "./zh/signup";
 import { sims } from "./zh/sims";
 import { skills } from "./zh/skills";
 import { skl } from "./zh/skl";
@@ -184,6 +191,7 @@ import { voice } from "./zh/voice";
 import { watch } from "./zh/watch";
 import { wf } from "./zh/wf";
 import { wfform } from "./zh/wfform";
+import { wfstep } from "./zh/wfstep";
 import { win } from "./zh/win";
 import { worktrees } from "./zh/worktrees";
 import { zone } from "./zh/zone";
@@ -196,6 +204,7 @@ export const zh: Record<Key, string> = {
   ...act,
   ...addm,
   ...ag,
+  ...ans,
   ...art,
   ...ashare,
   ...ask,
@@ -203,12 +212,14 @@ export const zh: Record<Key, string> = {
   ...auto,
   ...aw,
   ...awake,
+  ...bai,
   ...bb,
   ...bot,
   ...box,
   ...brief,
   ...bub,
   ...buddy,
+  ...canvas,
   ...card,
   ...carry,
   ...chat,
@@ -240,6 +251,7 @@ export const zh: Record<Key, string> = {
   ...gate,
   ...gathered,
   ...google,
+  ...gpt,
   ...graph,
   ...harness,
   ...head,
@@ -275,8 +287,10 @@ export const zh: Record<Key, string> = {
   ...menu,
   ...mode,
   ...move,
+  ...mfeed,
   ...mp,
   ...nav,
+  ...nc,
   ...needs,
   ...nextstep,
   ...note,
@@ -332,6 +346,7 @@ export const zh: Record<Key, string> = {
   ...shops,
   ...side,
   ...signin,
+  ...signup,
   ...sims,
   ...skills,
   ...skl,
@@ -373,6 +388,7 @@ export const zh: Record<Key, string> = {
   ...watch,
   ...wf,
   ...wfform,
+  ...wfstep,
   ...win,
   ...worktrees,
   ...zone,

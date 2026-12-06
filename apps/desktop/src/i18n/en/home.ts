@@ -30,12 +30,12 @@ export const home = {
   "home.seeTeam": "See the team",
   "home.idle": "Nothing is running right now.",
   // the shop the first-run setup took, on Home under the brand
-  "home.forShop": "For {shop}",
   "home.forHelped": "Helping {owner} at {shop}",
   "home.recent": "Recent work",
   "home.seeHistory": "See history",
   "home.sendOpens": "Send and open the chat ({mod}Enter sends and stays here)",
   "home.sendStays": "Send and stay here ({mod}Enter sends and opens the chat)",
+  "home.sendLane": "Start a lane in {folder} with {agent} on this Mac and open it",
   "home.started": "Sent to {name}: {words}",
   "home.open": "Open",
   "home.brand": "Manut AI",

@@ -3,8 +3,9 @@
 // zh-CN, a first run picks the system's language, and Enter that commits an IME composition never submits.
 import { expect, test, type Page } from "@playwright/test";
 import { chatOpen, homeOpen, settingsFromMenu } from "./start";
+import { MOCK_PORT } from "./mockPort";
 
-const MOCK = Number(process.env.MANUT_MOCK_PORT || 5308);
+const MOCK = MOCK_PORT;
 
 test.use({ colorScheme: "dark" });
 
@@ -187,8 +188,10 @@ test("a first run takes the language from the system; an install that already ra
   await expect(p1.getByTestId("frun-lang-zh")).toHaveAttribute("aria-pressed", "true");
   expect(await p1.evaluate(() => document.documentElement.lang)).toBe("zh-CN");
   expect(await p1.evaluate(() => localStorage.getItem("manut.lang"))).toBe("zh");
-  // past the setup (Skip for now, on its first step) the app speaks it too
+  // past the setup (a name, then Skip on the chips' page) the app speaks it too
   await p1.getByTestId("frun-continue").click();
+  await p1.getByTestId("frun-name").fill("Baan Mali");
+  await p1.getByTestId("frun-next").click();
   await p1.getByTestId("frun-skip").click();
   await homeOpen(p1);
   // the sidebar's New chat says it (the foot's row names the person since item 323, not Settings)

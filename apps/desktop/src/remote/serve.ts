@@ -5,6 +5,9 @@
 //   open      one chat: its messages, its current step and its asks, with a cursor into its journal
 //   catchup   what a chat did since a cursor: its events, or with `compact: true` its changes (item 278a), or the whole chat
 //             again when the journal no longer holds the range or the whole chat is smaller
+//   search    words found in the chats as `open` would show them, waiting asks first and then newest first, each hit with
+//             its chat, when and a short masked snippet, within fixed bounds (`partial` when it stopped early), with Watch and
+//             no passkey (item 348b, search.ts). The words are answered and forgotten, never logged or kept
 //   allow     Allow once, in two steps: the Mac issues a one-use challenge bound to the device, the ask, its revision and
 //             the choice, and the phone answers it with a passkey (Face ID or the passcode). Only an answer
 //             `DecisionChallenges.verify` says `ok` to reaches `settleApproval`, with the phone's device id as who decided.
@@ -32,6 +35,9 @@
 //   files_list a lane's files (item 278h, files.ts): the paths its own `git ls-files` lists, naming the chat and never a
 //             folder, with Work and no passkey
 //   file_read one of them, read only, masked and cut by the shell as on this Mac, with Work and the session's passkey
+//   editor_open a lane's chat or a listed project opened in one of item 107's editors on this Mac's own screen (item 278k,
+//             editors.ts), with Work and Terminal and a passkey each time; the folder is this Mac's own for the chat or the
+//             project, and the editor an id of 107's list this Mac has, never a path, a flag or a command
 //   file_save whole text over one of them (item 278i), naming the hash it was opened with, written only by the shell's own
 //             save, with Work, Terminal and the session's passkey. Nothing is created, renamed, moved or deleted from afar
 //
@@ -91,6 +97,7 @@ import {
   RemoteChannelError,
   answerOption,
   fromBase64Url,
+  isRemoteEditorId,
   toBase64Url,
 } from "@manut/remote-channel";
 import { type Cursor, EventJournal, eventBytes } from "./journal";
@@ -107,8 +114,10 @@ import type { ViewAction } from "@manut/machine-client";
 import { MachineTerminals, TERMINAL_REQUESTS, terminalSize, type TerminalOpen } from "./terminals";
 import type { MachineMoves } from "./moves";
 import { FILE_REQUESTS, SAVE_HASH, saveText, type FileSave, type MachineFiles } from "./files";
+import { EDITOR_REQUESTS, type EditorOpen, type EditorTarget, type MachineEditors } from "./editors";
 import type { Timers } from "./link";
 import { type CoreForm, type CoreGate, stricter } from "./coreGate";
+import { answerSearch } from "./search";
 
 /** How long the chats of a device whose last channel closed by itself are held: still numbered in their journals and sent
  *  nothing, so a redial catches up from its cursor rather than taking each chat whole (docs/multi-machine.md, part 13). It
@@ -133,7 +142,7 @@ interface DeviceWatch {
 }
 
 /** The original phone requests and 108c's Work requests. Later phases add handlers for the other table entries. */
-export const REQUESTS =["list", "open", "catchup", "allow", "reply", "stop", "notify", "status", "projects", "start", "send", "picture", "revoke"] as const;
+export const REQUESTS =["list", "open", "catchup", "search", "allow", "reply", "stop", "notify", "status", "projects", "start", "send", "picture", "revoke"] as const;
 type RequestName = (typeof REQUESTS)[number];
 const MANAGE_REQUESTS = ["update", "report", "pair_code", "pair_allow", "set_level"] as const;
 /** The fields each step of a move may carry, besides `t` and `id`. A name or step outside this table, and a field outside its step's
@@ -214,6 +223,9 @@ export interface ServeDeps {
   readonly moves?: MachineMoves;
   /** A remote lane's files (items 278h and 278i, files.ts). Without it `files_list`, `file_read` and `file_save` are not served. */
   readonly files?: MachineFiles;
+  /** Opening a lane or a listed project in an editor on this Mac's screen (item 278k, editors.ts). Without it `editor_open` is not
+   *  served and `status` names no editors. */
+  readonly editors?: MachineEditors;
   /** The road a channel came by, so a move over the relay is held to the relay's smaller limit; null when it is not known, which
    *  counts as the relay. */
   road?(device: string, session: string): "relay" | "door" | null;
@@ -288,6 +300,8 @@ export function laneOf(request: Message): Lane {
 
 /** What a connection needs to read `projects`, from the levels table itself. Null only if the table lost the row, which no connection then passes. */
 const READS_PROJECTS: Rule | null = ruleFor("projects", {});
+/** What a connection needs to open an editor here (item 278k), and so to be told which editors this Mac has. */
+const OPENS_EDITORS: Rule | null = ruleFor("editor_open", {});
 
 /** A role as `status` tells it to a connection that may not read `projects`: its kind, without the project ids (part 14). */
 function kindOnly(role: unknown): unknown {
@@ -355,7 +369,7 @@ export class Server {
   }
 
   get requests(): readonly string[] {
-    return [...REQUESTS, ...(this.#deps.views ? VIEW_REQUESTS : []), ...(this.#deps.simulators ? SIM_REQUESTS : []), ...(this.#deps.terminals ? TERMINAL_REQUESTS : []), ...(this.#deps.moves ? MOVE_REQUESTS : []), ...(this.#deps.files ? FILE_REQUESTS : []), ...(this.#deps.manage ? ["update", "report"] : []), ...(this.#deps.devices ? ["pair_code", "pair_allow", "set_level"] : [])];
+    return [...REQUESTS, ...(this.#deps.views ? VIEW_REQUESTS : []), ...(this.#deps.simulators ? SIM_REQUESTS : []), ...(this.#deps.terminals ? TERMINAL_REQUESTS : []), ...(this.#deps.moves ? MOVE_REQUESTS : []), ...(this.#deps.files ? FILE_REQUESTS : []), ...(this.#deps.editors ? EDITOR_REQUESTS : []), ...(this.#deps.manage ? ["update", "report"] : []), ...(this.#deps.devices ? ["pair_code", "pair_allow", "set_level"] : [])];
   }
 
   /** Answers one message from `deviceId`, the device the channel's handshake proved. */
@@ -437,7 +451,7 @@ export class Server {
       rule = { ...pageRule, passkey: stricter(pageRule.passkey, core.passkey) };
     }
     if ((MOVE_REQUESTS as readonly string[]).includes(name)) return this.#move(deviceId, sessionId, id, name, request, refuse, rule);
-    if (["status", "projects", "start", "send", "picture", "revoke", ...MANAGE_REQUESTS, ...TERMINAL_REQUESTS, ...VIEW_REQUESTS, ...SIM_REQUESTS, ...FILE_REQUESTS].includes(name)) return this.#work(deviceId, sessionId, id, name, request, refuse, rule, epoch);
+    if (["status", "projects", "start", "send", "picture", "revoke", ...MANAGE_REQUESTS, ...TERMINAL_REQUESTS, ...VIEW_REQUESTS, ...SIM_REQUESTS, ...FILE_REQUESTS, ...EDITOR_REQUESTS].includes(name)) return this.#work(deviceId, sessionId, id, name, request, refuse, rule, epoch);
     switch (name as RequestName) {
       case "list":
         return [{ t: "chats", id, chats: this.#deps.chats.list().map(chatRow) }];
@@ -445,6 +459,11 @@ export class Server {
         return this.#open(deviceId, sessionId, id, request, refuse);
       case "catchup":
         return this.#catchUp(deviceId, sessionId, id, request, refuse);
+      case "search": {
+        // Answered and forgotten (search.ts): the words are in this request alone, and nothing here keeps them.
+        const found = answerSearch(this.#deps.chats, request, () => this.#deps.now());
+        return found === "malformed" ? refuse("malformed") : [{ t: "found", id, ...found }];
+      }
       case "allow":
         return this.#allow(deviceId, id, request, refuse, rule);
       case "reply":
@@ -465,12 +484,13 @@ export class Server {
       send: ["chat", "message", "passkey"], picture: ["chat", "message", "index", "offset"], revoke: ["device", "passkey"],
       sim_list: [], sim_power: ["simulator", "action", "passkey"],
       files_list: ["chat"], file_read: ["chat", "path", "passkey"], file_save: ["chat", "path", "content", "hash", "passkey"],
+      editor_open: ["chat", "project", "editor", "passkey"],
       update: ["now", "turns", "passkey"], report: [], pair_code: ["passkey"], pair_allow: ["digits", "grant", "passkey"], set_level: ["device", "grant", "passkey"],
     };
     if (Object.keys(request).some((key) => !["t", "id", ...(fields[name] ?? [])].includes(key))) return refuse("malformed");
     const work = this.#deps.work;
-    if ((!["revoke", ...MANAGE_REQUESTS, ...TERMINAL_REQUESTS, ...VIEW_REQUESTS, ...SIM_REQUESTS, ...FILE_REQUESTS].includes(name) && !work) || (name === "revoke" && !this.#deps.revoke)) return refuse("not_offered");
-    let payload: ViewTarget | { simulator: string; action: SimAction } | { view: string; action: ViewAction } | { view: string } | TerminalOpen | WorkStart | PictureRequest | { chat: string; message: string } | { chat: string; path?: string } | FileSave | { device: string } | { now: boolean; turns: string[] } | { digits: string; grant: Grant } | { device: string; grant: Grant } | Record<string, never> | null = name === "pair_code" ? {} : null;
+    if ((!["revoke", ...MANAGE_REQUESTS, ...TERMINAL_REQUESTS, ...VIEW_REQUESTS, ...SIM_REQUESTS, ...FILE_REQUESTS, ...EDITOR_REQUESTS].includes(name) && !work) || (name === "revoke" && !this.#deps.revoke)) return refuse("not_offered");
+    let payload: ViewTarget | { simulator: string; action: SimAction } | { view: string; action: ViewAction } | { view: string } | TerminalOpen | WorkStart | PictureRequest | { chat: string; message: string } | { chat: string; path?: string } | FileSave | EditorOpen | { device: string } | { now: boolean; turns: string[] } | { digits: string; grant: Grant } | { device: string; grant: Grant } | Record<string, never> | null = name === "pair_code" ? {} : null;
     if ((FILE_REQUESTS as readonly string[]).includes(name)) {
       const chat = text(request.chat), path = request.path;
       if (!chat || name !== "files_list" && (typeof path !== "string" || !path.length || path.length > 4096)) return refuse("malformed");
@@ -490,6 +510,32 @@ export class Server {
       // Built field by field, in the order the client signs them: the passkey binds this exact text and this exact hash.
       payload = name === "files_list" ? { chat } : name === "file_read" ? { chat, path: path as string }
         : { chat, path: path as string, content: request.content as string, hash: request.hash as string };
+    } else if (name === "editor_open") {
+      // Exactly one of a chat and a project, and an editor named by an id of 107's list exactly: a path, a flag, a command or any
+      // other word for the editor refuses the request whole, as a field outside the set did above. The passkey binds the target
+      // and the editor, so an answer for one lane or editor opens no other.
+      if ((request.chat === undefined) === (request.project === undefined) || !isRemoteEditorId(request.editor)) return refuse("malformed");
+      const chat = request.chat === undefined ? null : text(request.chat), project = request.project === undefined ? null : text(request.project, 128);
+      if (request.chat !== undefined && !chat || request.project !== undefined && !project) return refuse("malformed");
+      if (!this.#deps.editors) return refuse("not_offered");
+      const target: EditorTarget = chat !== null ? { chat } : { project: project! };
+      // What the machine can refuse before the person is asked to touch anything (a chat that is no lane here, a project it does
+      // not list, an editor it does not have) is refused here, so such a refusal never costs a touch. `open` checks all of it
+      // again after the sheet.
+      // The Work session is taken before the wait and looked for after it: a channel that closed meanwhile has had it ended
+      // (`endSession`), and the request is refused rather than given a new session below, which would let `may` accept a
+      // launch for a phone that has gone.
+      const preKey = JSON.stringify([device, sessionId]);
+      const held = this.#workSessions.get(preKey);
+      const preSession = held ?? { device, last: null, listing: null };
+      if (!held) this.#workSessions.set(preKey, preSession);
+      const why = await this.#deps.editors.check(target, request.editor);
+      if (this.#workSessions.get(preKey) !== preSession) return refuse("unknown_device");
+      if (why) {
+        if (!held) this.#workSessions.delete(preKey);
+        return refuse(why);
+      }
+      payload = chat !== null ? { chat, editor: request.editor } : { project: project!, editor: request.editor };
     } else if (name === "view_open") {
       // Exactly one of a preview's port and a simulator's id: the passkey binds whichever it is, as it bound the port.
       if ((request.port === undefined) === (request.simulator === undefined)) return refuse("malformed");
@@ -660,6 +706,14 @@ export class Server {
         // whose own passkey was proved begins them, as any proved request does, so the next file opens with no sheet.
         if (proved) await this.#renew(current, device, sessionId, epoch);
         return [{ t: "done", id, file: read.value }];
+      }
+      if ((EDITOR_REQUESTS as readonly string[]).includes(name)) {
+        const editors = this.#deps.editors;
+        if (!editors) return refuse("not_offered");
+        const p = payload as EditorOpen;
+        const why = await editors.open("chat" in p ? { chat: p.chat } : { project: p.project }, p.editor, may);
+        // An opening asks each time, as a terminal's does, so it neither needs nor renews Work's fifteen minutes.
+        return why ? refuse(why) : [{ t: "done", id }];
       }
       if (name === "update") {
         const p = payload as { now: boolean; turns: string[] };
@@ -895,10 +949,13 @@ export class Server {
 
   #statusFor(device: string, status: unknown): unknown {
     if (!status || typeof status !== "object") return status;
-    const { pairing, role, ...row } = status as Record<string, unknown>;
+    const { pairing, role, editors, ...row } = status as Record<string, unknown>;
     const grant = this.#deps.phones.grant(device);
     const out: Record<string, unknown> = { ...row };
     if (grant?.manage && pairing) out.pairing = pairing;
+    // The editors this Mac has (item 278k), ids only, go only to a connection that may open one and only while this Mac serves
+    // `editor_open`: no other connection has a use for them.
+    if (editors !== undefined && this.#deps.editors && grant && OPENS_EDITORS && covers(grant, OPENS_EDITORS)) out.editors = editors;
     // The project ids of a role go only to a connection that may read `projects` (part 14), by the same table row that guards that request,
     // so no connection learns from `status` what it could not read from `projects`; any other is told the kind alone.
     if (role !== undefined) out.role = grant && READS_PROJECTS && covers(grant, READS_PROJECTS) ? role : kindOnly(role);

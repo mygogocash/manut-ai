@@ -5,8 +5,9 @@ import { renderToString } from "react-dom/server";
 import { setLang } from "../i18n";
 import { TITLE_MODEL_DEFAULTS, TITLE_MODEL_KEY, parseTitleModel, setTitleModel, titleModel, titlesFor } from "../lib/titleModel";
 import { TitlesRows } from "./Settings.slot";
+import { withoutTags } from "../withoutTags";
 
-const words = (html: string) => html.replace(/<[^>]*>/g, " ").replace(/&#x27;/g, "'").replace(/\s+/g, " ");
+const words = (html: string) => withoutTags(html).replace(/&#x27;/g, "'").replace(/\s+/g, " ");
 
 function fakeStorage(seed: Record<string, string> = {}): Storage {
   const m = new Map(Object.entries(seed));

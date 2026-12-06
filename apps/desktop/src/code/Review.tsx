@@ -72,6 +72,8 @@ const WHY_CODES = [
   // a merge asked with the owner's view's mark (item 251h): a GitLab rebase, and a mark the shell could not read
   "owner_rebase",
   "bad_mark",
+  // the owner's view's own refusal, before it asks anything (item 251d): its read no longer says the request is ready
+  "owner_wait",
 ] as const;
 
 /** Why a pull request cannot merge now, as the shell says it (`cannot_merge:<why>`). The last six are the owner's rule's, which the
@@ -107,6 +109,13 @@ export function draftOf(draft: ReviewDraft | null, laneTitle: string): { title: 
   const title = commits.length === 1 ? commits[0] : laneTitle.trim() || commits[0] || "";
   const body = commits.length > 1 ? [...commits].reverse().map((c) => `- ${c}`).join("\n") : "";
   return { title, body };
+}
+
+/** What the owner's view tells the flow (item 251d): when the read its mark came from was made, and whether its method step lists no
+ *  rebase. */
+export interface OwnerFlow {
+  markRead: number | null;
+  noRebase: boolean;
 }
 
 export interface ReviewViewProps {
@@ -364,6 +373,12 @@ export class ReviewFlow {
    *  that offered Merge, and the developer's view none, so its merge is asked as it always was. It is read once, when Ask makes the
    *  merge's ask, and the shell keeps it with that ask, so a switch of view while the ask waits changes nothing about it. */
   mark: MergeMark | null = null;
+  /** Set only by the owner's view (item 251d): when the read its mark came from was made (`markRead`), and whether its method step
+   *  lists no rebase (a GitLab request, whose rebase takes no commit to match). Null in the developer's view, which asks as before. */
+  owner: OwnerFlow | null = null;
+  /** The read (`readAt`) whose mark the shell refused as `changed` at the ask: the owner's view offers no Merge from it again and
+   *  waits for a later read. */
+  refusedRead: number | null = null;
 
   /** `root` is the lane's project, whose own source-control choices (Settings › Source control › For one project, item 99) the merge
    *  starts from; without one, every project's are. */
@@ -410,7 +425,18 @@ export class ReviewFlow {
   };
 
   /** Merge: the method, starting from Settings › Source control. Asks nothing. */
-  mergeStart = (): void => this.set({ at: "method", method: startMethod(sourceSettings(this.root)), busy: false, why: null });
+  mergeStart = (): void => this.set({ at: "method", method: this.firstMethod(startMethod(sourceSettings(this.root))), busy: false, why: null });
+
+  /** The methods the step lists: all three, or, for the owner's view of a GitLab request, none that rebases. */
+  get methods(): readonly MergeMethod[] {
+    return this.owner?.noRebase ? MERGE_METHODS.filter((m) => m !== "rebase") : MERGE_METHODS;
+  }
+
+  /** `start`, or the first method the step lists when the step does not list it (the person's own start was a rebase). */
+  private firstMethod(start: MergeMethod): MergeMethod {
+    const listed = this.methods;
+    return listed.includes(start) ? start : listed[0];
+  }
 
   /** The lane's top bar's one button (item 167e): it opens the step it names, the draft or the method, exactly as the row's quiet link
    *  does. A press asks the shell for nothing that writes and answers no ask: the push, the pull request and the merge wait for Ask
@@ -449,8 +475,15 @@ export class ReviewFlow {
     const pull = this.pull;
     const host = this.host;
     const mark = this.mark;
+    const owner = this.owner;
     if (s.at !== "method" || !pull || !host.reviewMerge) return;
     const { method } = s;
+    // The owner's view asks a merge only with its mark, and so only while its read says the request is ready: without one the shell
+    // would apply the developer's rule. A read that turned old while the step was open, or a rebase on GitLab, asks nothing.
+    if (owner && (!mark || !this.methods.includes(method))) {
+      this.set({ ...s, why: mark ? "owner_rebase" : "owner_wait" });
+      return;
+    }
     // the method the person chose is the one "the last one I chose" starts with next time
     setSourceSettings({ lastMethod: method });
     this.set({ ...s, busy: true, why: null });
@@ -458,6 +491,13 @@ export class ReviewFlow {
     // a merge with no mark is asked with exactly today's arguments
     const ask = () => (mark ? host.reviewMerge!(this.worktree, pull.number, method, credits, mark) : host.reviewMerge!(this.worktree, pull.number, method, credits));
     await this.asking(ask, { at: "method", method, busy: false, why: null });
+    // the shell saw another head or update time than the mark's (a push between the button and the ask): the owner's view reads again
+    // and waits, as for any new head
+    const after = this.step;
+    if (owner && after.at === "method" && after.why === "changed") {
+      this.refusedRead = owner.markRead;
+      this.set({ ...after });
+    }
   };
 
   /** The person's Yes or No to the ask shown: approval-core settles it, and only then does the shell hear of it, once. */
@@ -497,7 +537,7 @@ export class ReviewFlow {
     if (s.at !== "ask") return;
     this.drop();
     const a = s.ask;
-    this.set(a.kind === "merge" ? { at: "method", method: a.method || startMethod(sourceSettings(this.root)), busy: false, why: null } : { at: "draft", title: a.title, body: a.body, busy: false, why: null });
+    this.set(a.kind === "merge" ? { at: "method", method: this.firstMethod(a.method || startMethod(sourceSettings(this.root))), busy: false, why: null } : { at: "draft", title: a.title, body: a.body, busy: false, why: null });
   };
 
   /** Suggest: the person's chosen model writes a title and a description from the lane's commits and changed files, and they go into
@@ -523,7 +563,7 @@ export class ReviewFlow {
 /** The steps of the lane whose own folder is `worktree`, kept while it is shown: a new lane gets new steps, and an ask left waiting is
  *  taken back when the lane or the page that shows it goes. `mark` is the owner's view's for a merge (`ReviewFlow.mark`); the
  *  developer's view passes none. */
-export function useReviewFlow(worktree: string, title: string, pull: LanePull | null, root?: string, mark: MergeMark | null = null): ReviewFlow {
+export function useReviewFlow(worktree: string, title: string, pull: LanePull | null, root?: string, mark: MergeMark | null = null, owner: OwnerFlow | null = null): ReviewFlow {
   const [held, setHeld] = useState(() => new ReviewFlow(getHost(), worktree, root));
   let flow = held;
   if (held.worktree !== worktree || held.root !== root) {
@@ -534,6 +574,7 @@ export function useReviewFlow(worktree: string, title: string, pull: LanePull | 
   flow.title = title;
   flow.pull = pull;
   flow.mark = mark;
+  flow.owner = owner;
   useSyncExternalStore(flow.subscribe, flow.get, flow.get);
   useEffect(() => flow.drop, [flow]);
   return flow;
@@ -550,6 +591,8 @@ export function flowProps(flow: ReviewFlow, suggest: boolean): Omit<ReviewViewPr
     ...(suggest ? { onSuggest: () => void flow.suggest() } : {}),
     ...(flow.canMerge ? { onMergeStart: flow.mergeStart } : {}),
     onMethod: flow.method,
+    // the owner's view of a GitLab request lists no rebase (item 251d); every other step lists what it always did
+    ...(flow.owner?.noRebase ? { methods: flow.methods } : {}),
     onMergeAsk: () => void flow.mergeAsk(),
     onYes: () => void flow.answer(true),
     onNo: () => void flow.answer(false),

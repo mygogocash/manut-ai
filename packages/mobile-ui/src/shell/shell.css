@@ -1,0 +1,317 @@
+/* The mobile shell (item 336, MobileShell.tsx): the floating round buttons, the title, the Practice pill, the page's pill
+   above the tab bar, the tab bar, and the tablet's sidebar. It sits on frame.css (`.pf`, `.pf-main`, `--pf-l`, `--pf-r`,
+   `--pf-safe-b`) and draws only with the kit's variables (packages/ui-kit/app.css, `--glass-*` from item 335a) and the
+   moves of docs/motion.md (@manut/ui-kit/motion.css): no colour, no keyframes and no time of its own.
+
+   Every control a finger presses is at least 44 by 44 points. Each edge keeps clear of its own safe area: the top of the
+   status bar, the foot of the Home indicator, and the sides of the camera in landscape. Text uses the shared --fs-* scale,
+   so a larger text size grows every row, and a line height of at least 1.45, so Thai's marks above and below a line are
+   never cut. Glass is blurred only where the person allows transparency, and nothing moves where they asked for less
+   motion. */
+
+/* ---- the frame around the shell ----------------------------------------------------------------------------------- */
+.pf-shell {
+  --ps-round: 44px;
+  --ps-dock: 10px;
+  /* the side gutters, with the camera's inset in landscape */
+  --ps-l: max(12px, env(safe-area-inset-left, 0px));
+  --ps-r: max(12px, env(safe-area-inset-right, 0px));
+}
+.ps-main {
+  position: relative;
+}
+.ps-side {
+  flex: none;
+  display: flex;
+}
+
+/* ---- the top: round buttons over the page's ground, never an opaque bar -------------------------------------------- */
+.ps-top {
+  flex: none;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 6px;
+  padding: calc(env(safe-area-inset-top, 0px) + 6px) var(--ps-r) 6px var(--ps-l);
+  background: transparent;
+}
+.ps-row {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  width: 100%;
+  min-height: 44px;
+}
+.ps-slot {
+  flex: none;
+  display: flex;
+  min-width: var(--ps-round);
+  min-height: var(--ps-round);
+}
+.ps-slot-end {
+  justify-content: flex-end;
+}
+.ps-title {
+  text-align: center;
+  font-size: var(--fs-15);
+  line-height: 1.45;
+}
+/* A round glass button: the kit's icon button, 44 points, on the shared glass. */
+.pf .ui-ib.k-icon.ps-round {
+  width: 44px;
+  height: 44px;
+  min-height: 44px;
+  border: 1px solid var(--glass-border);
+  border-radius: 50%;
+  background: var(--glass-bg);
+  color: var(--ink);
+  -webkit-backdrop-filter: blur(16px) saturate(1.4);
+  backdrop-filter: blur(16px) saturate(1.4);
+}
+
+/* ---- Practice: one compact pill ------------------------------------------------------------------------------------ */
+.ps-practice {
+  display: inline-flex;
+  align-items: center;
+  gap: 2px;
+  min-height: 32px;
+  padding: 0 4px 0 12px;
+  border: 1px solid var(--glass-border);
+  border-radius: var(--rad-pill);
+  background: var(--glass-bg);
+  color: var(--mut);
+  font-size: var(--fs-12-5);
+  line-height: 1.45;
+  -webkit-backdrop-filter: blur(16px);
+  backdrop-filter: blur(16px);
+}
+.ps-practice-word {
+  font-weight: 600;
+}
+.ps-practice-word::after {
+  content: "\00B7";
+  padding: 0 6px;
+  font-weight: 400;
+}
+/* Exit is a 44-point press area, though the pill around it is drawn smaller. */
+.ps-practice-exit {
+  position: relative;
+  min-height: 44px;
+  margin: -6px 0;
+  padding: 0 10px;
+  border-radius: var(--rad-pill);
+  color: var(--ink);
+  font-size: var(--fs-12-5);
+  font-weight: 600;
+  line-height: 1.45;
+}
+.ps-practice:not(:has(.ps-practice-exit)) .ps-practice-word::after {
+  content: none;
+}
+.ps-practice:not(:has(.ps-practice-exit)) {
+  padding-right: 12px;
+}
+.ps-practice-exit:focus-visible,
+.ps-tab:focus-visible {
+  outline: 2px solid var(--aui-focus);
+  outline-offset: -2px;
+}
+
+/* ---- the page ------------------------------------------------------------------------------------------------------- */
+.ps-body {
+  flex: 1 1 auto;
+  min-height: 0;
+  display: flex;
+  flex-direction: column;
+}
+/* The tab bar holds the Home indicator's strip, so the page above it keeps none of its own; with the bar tucked away the
+   keyboard covers that strip anyway (frame.css `--pf-safe-b`). */
+.pf-shell .ps-body {
+  --pf-safe-b: 0px;
+}
+
+/* ---- a page that scrolls under the top (a chat, item 338) ---------------------------------------------------------- */
+/* The top floats over the page, which runs to the top of the screen and starts its first line below the top's measured
+   height (MobileShell.tsx `useTopHeight` sets --ps-top-h on `main`; this is its value before the first measure). */
+.pf-shell {
+  --ps-top-h: 64px;
+}
+.pf-shell[data-float] .ps-top {
+  position: absolute;
+  top: 0;
+  right: 0;
+  left: 0;
+  z-index: 2;
+}
+.pf-shell[data-float] .ps-title {
+  display: flex;
+  justify-content: center;
+  overflow: visible;
+}
+.ps-notes {
+  width: 100%;
+}
+.pf-shell[data-float] .ps-body .pf-scroll {
+  padding-top: var(--ps-top-h);
+  scroll-padding-top: var(--ps-top-h);
+}
+/* The chat's link note sticks just under the floating top (chat.css `.pc-link`). */
+.pf-shell[data-float] .pc-link {
+  top: var(--ps-top-h);
+}
+/* The one blur behind the top: a single layer of its own on the compositor (`translateZ`), however long the thread under it,
+   never a blur per message. Its mask fades it out below the top, so the page goes soft as it scrolls under rather than
+   being cut at an edge. */
+.ps-blur {
+  position: absolute;
+  top: 0;
+  right: 0;
+  left: 0;
+  z-index: 1;
+  height: calc(var(--ps-top-h) + 20px);
+  pointer-events: none;
+  background: var(--glass-bg);
+  -webkit-backdrop-filter: blur(20px) saturate(1.4);
+  backdrop-filter: blur(20px) saturate(1.4);
+  -webkit-mask-image: linear-gradient(to bottom, currentColor calc(100% - 20px), transparent);
+  mask-image: linear-gradient(to bottom, currentColor calc(100% - 20px), transparent);
+  transform: translateZ(0);
+}
+
+/* ---- the page's pill, and the tab bar ------------------------------------------------------------------------------ */
+.ps-pill {
+  flex: none;
+  padding: 4px var(--ps-r) 4px var(--ps-l);
+}
+/* With the keyboard up, the bar tucks away and the pill docks just above the keyboard (model.ts DOCK_GAP_PX). The page
+   already ends where the keyboard begins (frame.css `.pf-main` takes --pf-kb at its foot). */
+.pf-shell[data-kb] .ps-pill {
+  padding-bottom: calc(var(--ps-dock) + max(0px, env(safe-area-inset-bottom, 0px) - var(--pf-kb, 0px)));
+}
+.ps-tabs {
+  flex: none;
+  display: flex;
+  justify-content: center;
+  padding: 4px var(--ps-r) max(8px, env(safe-area-inset-bottom, 0px)) var(--ps-l);
+}
+.ps-tabs[hidden] {
+  display: none;
+}
+.ps-tab-list {
+  display: flex;
+  /* The row never outgrows the bar: with two pins and a long label, or on a tablet's half-width column, the tabs give way
+     (their labels shrink, below) instead of centring past both edges. */
+  min-width: 0;
+  /* The list never grows past the bar, so with pinned tabs beside the three roots a label truncates (its own ellipsis) and
+     all five tabs stay on screen at 360px; a flex item would otherwise keep its content's width. */
+  box-sizing: border-box;
+  max-width: 100%;
+  gap: 4px;
+  /* The list may be no wider than the bar and may shrink, so two long pinned labels ellipsize instead of pushing a tab off
+     a 375 point screen. Five tabs at 56 points still fit. */
+  min-width: 0;
+  max-width: 100%;
+  margin: 0;
+  padding: 4px;
+  list-style: none;
+  border: 1px solid var(--glass-border);
+  border-radius: var(--rad-pill);
+  background: var(--glass-bg);
+  -webkit-backdrop-filter: blur(20px) saturate(1.4);
+  backdrop-filter: blur(20px) saturate(1.4);
+}
+.ps-tab-item {
+  display: flex;
+  min-width: 44px;
+}
+/* A tab: 56 by 44 points, a soft pill on the one the person is on, never blue (Gate G1: blue means Working only). */
+.ps-tab {
+  position: relative;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  /* 56 points when there is room, never under 44: labels truncate inside the floor, and five tabs of 44 fit 360px. */
+  min-width: 44px;
+  min-height: 44px;
+  padding: 0 8px;
+  border-radius: var(--rad-pill);
+  color: var(--mut);
+  font-size: var(--fs-12-5);
+  line-height: 1.45;
+  transition: background-color var(--tr-hover);
+}
+.ps-tab[aria-current="page"] {
+  background: var(--hov);
+  color: var(--ink);
+}
+.ps-tab:active {
+  background: var(--hov);
+}
+@media (hover: hover) {
+  .ps-tab:hover {
+    background: var(--hov);
+  }
+}
+/* Manut's face in a rounded square, as its tab. */
+.ps-tab-face {
+  display: inline-flex;
+  overflow: hidden;
+  border-radius: 8px;
+}
+.ps-tab-word {
+  min-width: 0;
+  max-width: 9em;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  font-weight: 500;
+}
+.ps-tab-badge {
+  display: grid;
+  place-items: center;
+  min-width: 18px;
+  height: 18px;
+  margin-left: 4px;
+  padding: 0 5px;
+  border-radius: var(--rad-pill);
+  background: var(--warnbg);
+  color: var(--aui-warning);
+  font-size: var(--fs-11);
+  font-weight: 600;
+  line-height: 1.45;
+}
+
+/* ---- what the person asked of their phone -------------------------------------------------------------------------- */
+/* Less transparency: solid surfaces and no blur (the --glass-* tokens turn solid too, app.css). */
+@media (prefers-reduced-transparency: reduce) {
+  .pf .ui-ib.k-icon.ps-round {
+    -webkit-backdrop-filter: none;
+    backdrop-filter: none;
+    background: var(--aui-overlay);
+  }
+  .ps-practice {
+    -webkit-backdrop-filter: none;
+    backdrop-filter: none;
+    background: var(--aui-overlay);
+  }
+  .ps-tab-list {
+    -webkit-backdrop-filter: none;
+    backdrop-filter: none;
+    background: var(--aui-overlay);
+  }
+  /* The page's own ground, solid behind the top and cut at its foot: nothing shows through it. */
+  .ps-blur {
+    height: var(--ps-top-h);
+    -webkit-backdrop-filter: none;
+    backdrop-filter: none;
+    background: var(--main);
+    -webkit-mask-image: none;
+    mask-image: none;
+  }
+}
+/* Less motion: the tab's fill is there or not, at once (motion.css ends every move too; this keeps the rule here). */
+@media (prefers-reduced-motion: reduce) {
+  .ps-tab {
+    transition: none;
+  }
+}

@@ -87,7 +87,8 @@ test.describe("Kit's chat", () => {
     await lane(page);
     await page.getByTestId("attach").click();
     const menu = page.getByTestId("attach-menu");
-    await expect(menu.getByRole("menuitem")).toHaveText([/^Add photos and files/, /^Folder/, /Actions and skills/, /^Bring context from…$/]);
+    // the flow's words and keys (item 324); a lane's session box has no `$` list, so no Skills row
+    await expect(menu.getByRole("menuitem")).toHaveText([/^FilesF$/, /^FolderO$/, /^Actions\/$/, /^Bring context from…$/]);
     await expect(page.getByTestId("attach-mention")).toHaveCount(0);
     // Folder: the native picker (the mock's stand-in), a chip, then a line of its own under the text
     await page.evaluate((root) => ((window as any).__manutPickFolder = `${root}/src`), ROOT);
@@ -139,6 +140,9 @@ test.describe("Manut's chat in Practice", () => {
     await expect(page.getByTestId("head-right").getByTestId("model-pill")).toHaveCount(0);
     await expect(box(page).getByTestId("model-label")).toHaveText("Claude Code");
     await expect(page.getByTestId("box-approval")).toHaveText("Ask");
+    // the chip is a button that reads its value (the flow's keyboard line: "Approval level: asks first"), and says it opens a dialog
+    await expect(page.getByTestId("box-approval")).toHaveAttribute("aria-label", "Approval level: Ask");
+    await expect(page.getByRole("button", { name: "Approval level: Ask" })).toHaveAttribute("aria-haspopup", "dialog");
     await box(page).getByTestId("model-pill").click();
     // nothing listed yet: the card says why in the slider's place, and so does the list behind its title
     await expect(page.getByTestId("effort-none")).toHaveText("Claude Code lists its models once it has started. Send a message, then pick one here.");
@@ -170,6 +174,7 @@ test.describe("Manut's chat in Practice", () => {
     await expect(menu).not.toContainText(/Accept edits|bypass|skip|danger/i);
     await page.getByTestId("box-approval-opt").filter({ hasText: "Plan" }).click();
     await expect(page.getByTestId("box-approval")).toHaveText("Plan");
+    await expect(page.getByTestId("box-approval")).toHaveAttribute("aria-label", "Approval level: Plan");
     const sent = (await calls(page)).filter((c) => c.op === "buddy.input").map((c) => c.input);
     expect(sent).toContainEqual({ kind: "model", model: "haiku" });
     expect(sent).toContainEqual({ kind: "effort", effort: "low" });
@@ -208,7 +213,8 @@ test.describe("Manut's chat in Practice", () => {
 
   test("Add context: a file's copy and a folder are named in the message, a teammate by @, and the demo's and agent's actions", async ({ page }) => {
     await page.getByTestId("attach").click();
-    await expect(page.getByTestId("attach-menu").getByRole("menuitem")).toHaveText([/^Add photos and files/, /^Folder/, /Mention a teammate/, /Actions and skills/, /^Bring context from…$/]);
+    // the flow's rows in its order, each with its key (item 324)
+    await expect(page.getByTestId("attach-menu").getByRole("menuitem")).toHaveText([/^FilesF$/, /^FolderO$/, /^Teammate@$/, /^Skills\$$/, /^Actions\/$/, /^Bring context from…$/]);
     // a file: the shell keeps a copy outside Buddy's folder, and the message names it, so the agent asks before reading
     const chooser = page.waitForEvent("filechooser");
     await page.getByTestId("attach-files").click();
@@ -234,5 +240,343 @@ test.describe("Manut's chat in Practice", () => {
     await page.getByTestId("attach-actions").click();
     await expect(page.getByTestId("composer")).toHaveValue("/");
     await expect(page.getByTestId("command-option").first()).toContainText("/approve");
+  });
+
+  test("near the limit a counter, at it no more words, past it (a paste) Send waits and the words go as a file (item 324)", async ({ page }) => {
+    const field = page.getByTestId("composer");
+    const length = () => field.evaluate((e) => (e as HTMLTextAreaElement).value.length);
+    await field.fill("ก".repeat(18_000));
+    await expect(page.getByTestId("composer-count")).toHaveText("18,000 / 20,000");
+    await expect(field).toHaveAttribute("aria-describedby", /.+/);
+    // at the limit a key adds nothing, and what is there stays
+    await field.fill("a".repeat(20_000));
+    await field.press("End");
+    await page.keyboard.type("b");
+    expect(await length()).toBe(20_000);
+    await expect(page.getByTestId("send")).toBeEnabled();
+    // a paste past it is kept whole; Send waits, and the line offers the words as a file
+    await field.fill("a".repeat(20_001));
+    expect(await length()).toBe(20_001);
+    await expect(page.getByTestId("composer-count")).toHaveClass(/over/);
+    await expect(page.getByTestId("send")).toBeDisabled();
+    await expect(page.getByTestId("composer-too-long")).toContainText("Longer than a message can be (20,000 characters). Attach it as a file instead.");
+    await page.getByTestId("composer-as-file").click();
+    await expect(field).toHaveValue("");
+    await expect(page.getByTestId("attach-chip")).toContainText("message.txt");
+    await expect(page.getByTestId("composer-too-long")).toHaveCount(0);
+    await field.fill("read the file");
+    await field.press("Enter");
+    await expect(page.getByTestId("bubble-bot").last()).toContainText("You said:");
+    const c = await calls(page);
+    expect(c.filter((x) => x.op === "buddy.file").map((x) => x.path)).toEqual([expect.stringMatching(/message\.txt$/)]);
+  });
+
+  test("a real paste into a box already at the limit is kept whole and offered as a file, while a key still adds nothing (item 324)", async ({ page, context }) => {
+    await context.grantPermissions(["clipboard-read", "clipboard-write"]);
+    const field = page.getByTestId("composer");
+    const length = () => field.evaluate((e) => (e as HTMLTextAreaElement).value.length);
+    await field.fill("a".repeat(20_000));
+    await page.evaluate(() => navigator.clipboard.writeText("b".repeat(500)));
+    await field.press("End");
+    await page.keyboard.type("c");
+    expect(await length()).toBe(20_000);
+    // the clipboard's words come in as the system pastes them: past the limit, every one kept, Send waiting, and the words go as a file
+    await page.keyboard.press("ControlOrMeta+V");
+    await expect.poll(length).toBe(20_500);
+    await expect(page.getByTestId("composer-count")).toHaveClass(/over/);
+    await expect(page.getByTestId("send")).toBeDisabled();
+    await expect(page.getByTestId("composer-too-long")).toBeVisible();
+    await page.getByTestId("composer-as-file").click();
+    await expect(field).toHaveValue("");
+    await expect(page.getByTestId("attach-chip")).toContainText("message.txt");
+  });
+
+  test("the field is fitted again when the window is made shorter or taller, with the words as they were (item 324)", async ({ page }) => {
+    const field = page.getByTestId("composer");
+    const drawn = () => field.evaluate((e) => ({ height: (e as HTMLTextAreaElement).style.height, overflow: (e as HTMLTextAreaElement).style.overflowY }));
+    await page.setViewportSize({ width: 1280, height: 1000 });
+    // more lines than any cap holds: the field is as tall as the cap, 40% of the window, and scrolls inside it
+    await field.fill(Array.from({ length: 80 }, (_, i) => `line ${i + 1}`).join("\n"));
+    await expect.poll(drawn).toEqual({ height: "400px", overflow: "auto" });
+    // the window made shorter changes the cap and not the words: the field comes down to it
+    await page.setViewportSize({ width: 1280, height: 600 });
+    await expect.poll(drawn).toEqual({ height: "240px", overflow: "auto" });
+    // and taller: it goes up to the new cap, since the words are still more than it holds
+    await page.setViewportSize({ width: 1280, height: 900 });
+    await expect.poll(drawn).toEqual({ height: "360px", overflow: "auto" });
+    // a window so tall that the words fit under the cap: the field is as tall as they are, with nothing to scroll
+    await field.fill("one line");
+    await page.setViewportSize({ width: 1280, height: 1000 });
+    await expect.poll(async () => (await drawn()).overflow).toBe("hidden");
+    expect(parseInt((await drawn()).height)).toBeLessThan(100);
+  });
+
+  /** A paste past the limit, made a file by Attach as file: the box is empty again and the file is a chip above it. */
+  async function pasteAsFile(page: Page, letter: string) {
+    const field = page.getByTestId("composer");
+    await field.fill(letter.repeat(20_001));
+    await page.getByTestId("composer-as-file").click();
+    await expect(field).toHaveValue("");
+  }
+  /** Leaves the chat for the team page and comes back to it, as a person does between two chats. */
+  async function leaveAndReturn(page: Page) {
+    await page.getByTestId("menu-team").click();
+    await expect(page.getByTestId("composer")).toHaveCount(0);
+    await openChat(page, "buddy", "Manut");
+  }
+
+  /** The line the box says when it opens with a draft that came back short of some of a file's words. */
+  const LEFT_OUT = "Your text was too long to keep as a draft, so the end of it was left out.";
+
+  test("the words of a file made by Attach as file come back as the chat's draft when the person leaves before sending, and the box says some did not fit (item 324)", async ({ page }) => {
+    await pasteAsFile(page, "a");
+    await expect(page.getByTestId("attach-chip")).toHaveCount(1);
+    await expect(page.getByTestId("composer-left-out")).toHaveCount(0);
+    await leaveAndReturn(page);
+    // the file is not kept with the box, so its words are (a draft holds 20,000 characters, the most a message does)
+    await expect(page.getByTestId("composer")).toHaveValue("a".repeat(20_000));
+    await expect(page.getByTestId("attach-chip")).toHaveCount(0);
+    // the file was one character past that, so the box says the end of it was left out, as it opens
+    await expect(page.getByTestId("composer-left-out")).toHaveText(LEFT_OUT);
+  });
+
+  test("a reload with a file made by Attach as file unsent brings its words back as the draft, and the line that some were left out with them", async ({ page }) => {
+    await pasteAsFile(page, "a");
+    const typed = "then summarise it";
+    await page.getByTestId("composer").fill(typed);
+    // the app goes with the file still in the box, as a quit or an update restart takes it
+    await page.reload();
+    await openChat(page, "buddy", "Manut");
+    // the file went with the page; its words come back as leaving the chat puts them, in front of what was typed, which keeps its room
+    await expect(page.getByTestId("composer")).toHaveValue("a".repeat(20_000 - typed.length - 2) + "\n\n" + typed);
+    await expect(page.getByTestId("attach-chip")).toHaveCount(0);
+    await expect(page.getByTestId("composer-left-out")).toHaveText(LEFT_OUT);
+  });
+
+  test("while Send checks the files, the file's words are still kept for a restart: nothing has taken them yet", async ({ page }) => {
+    await pasteAsFile(page, "a");
+    const unsent = () =>
+      page.evaluate(async () => ((await import(/* @vite-ignore */ "/src/app/drafts.ts" as string)) as { allUnsentWords(): Record<string, string> }).allUnsentWords());
+    await expect.poll(async () => Object.keys(await unsent())).toEqual(["buddy"]);
+    // a slow disk: each file's first byte is held until the spec lets it go
+    await page.evaluate(() => {
+      const read = Blob.prototype.arrayBuffer;
+      let open!: () => void;
+      const gate = new Promise<void>((r) => (open = r));
+      (window as unknown as { __letBytesGo: () => void }).__letBytesGo = open;
+      Blob.prototype.arrayBuffer = async function (this: Blob) {
+        await gate;
+        return read.call(this);
+      };
+    });
+    await page.getByTestId("composer").fill("then summarise it");
+    await page.getByTestId("composer").press("Enter");
+    await expect(page.getByTestId("send")).toBeDisabled();
+    // the files are still being checked: a quit now must not lose the words
+    await page.waitForTimeout(200);
+    expect(Object.keys(await unsent())).toEqual(["buddy"]);
+    // once the send has the file and it goes, there is nothing left to keep
+    await page.evaluate(() => (window as unknown as { __letBytesGo: () => void }).__letBytesGo());
+    await expect(page.getByTestId("bubble-user").last()).toContainText("then summarise it");
+    await expect.poll(unsent).toEqual({});
+  });
+
+  test("left while Send checks the files, the box keeps their words for a restart, and the box opened again keeps its own when the send goes", async ({ page }) => {
+    await pasteAsFile(page, "a");
+    const unsent = () =>
+      page.evaluate(async () => ((await import(/* @vite-ignore */ "/src/app/drafts.ts" as string)) as { allUnsentWords(): Record<string, string> }).allUnsentWords());
+    await page.evaluate(() => {
+      const read = Blob.prototype.arrayBuffer;
+      let open!: () => void;
+      const gate = new Promise<void>((r) => (open = r));
+      (window as unknown as { __letBytesGo: () => void }).__letBytesGo = open;
+      Blob.prototype.arrayBuffer = async function (this: Blob) {
+        await gate;
+        return read.call(this);
+      };
+    });
+    await page.getByTestId("composer").press("Enter");
+    await expect(page.getByTestId("send")).toBeDisabled();
+    // away and back while the first byte is still being read: nothing has taken the words yet, so they are still kept for a restart
+    await leaveAndReturn(page);
+    expect((await unsent()).buddy).toMatch(/^a+\.?$/);
+    // the box opened again makes a file of its own
+    await page.evaluate(() => {
+      Blob.prototype.arrayBuffer = function (this: Blob) {
+        return new Response(this).arrayBuffer();
+      };
+    });
+    await pasteAsFile(page, "b");
+    await expect(page.getByTestId("attach-chip")).toHaveCount(1);
+    // the first send is given its file and goes: its words leave, and the new box's stay
+    await page.evaluate(() => (window as unknown as { __letBytesGo: () => void }).__letBytesGo());
+    await expect.poll(async () => (await unsent()).buddy ?? "").toMatch(/^b+\.?$/);
+  });
+
+  test("a folder named goes with the words, so it counts against the limit: words at the limit with a folder wait, and go without it", async ({ page }) => {
+    const field = page.getByTestId("composer");
+    await field.fill("a".repeat(20_000));
+    await expect(page.getByTestId("composer-too-long")).toHaveCount(0);
+    await expect(page.getByTestId("send")).toBeEnabled();
+    await page.getByTestId("attach").click();
+    await page.getByTestId("attach-folder").click();
+    await expect(page.getByTestId("folder-chip")).toHaveAttribute("data-path", "/home/you/Shop");
+    // the message is now the words and the folder's line: past the limit, so the box says so and Send waits
+    await expect(page.getByTestId("composer-too-long")).toBeVisible();
+    await expect(page.getByTestId("send")).toBeDisabled();
+    // the folder taken out, the words alone fit again
+    await page.getByTestId("folder-chip").getByRole("button").click();
+    await expect(page.getByTestId("composer-too-long")).toHaveCount(0);
+    await expect(page.getByTestId("send")).toBeEnabled();
+  });
+
+  test("a walk through earlier prompts over a draft that came back short leaves the draft and its line as they were", async ({ page }) => {
+    await page.getByTestId("composer").fill("hello there");
+    await page.getByTestId("composer").press("Enter");
+    await expect(page.getByTestId("bubble-user").last()).toContainText("hello there");
+    await pasteAsFile(page, "a");
+    await leaveAndReturn(page);
+    await expect(page.getByTestId("composer-left-out")).toHaveText(LEFT_OUT);
+    // up shows the prompt sent before; nothing is typed, so the draft is still the one that came back short
+    await page.getByTestId("composer").press("Home");
+    await page.getByTestId("composer").press("ArrowUp");
+    await expect(page.getByTestId("composer")).toHaveValue("hello there");
+    await leaveAndReturn(page);
+    await expect(page.getByTestId("composer")).toHaveValue("a".repeat(20_000));
+    await expect(page.getByTestId("composer-left-out")).toHaveText(LEFT_OUT);
+  });
+
+  test("a draft put back short keeps its line through a reload, until the person changes it", async ({ page }) => {
+    await pasteAsFile(page, "a");
+    await leaveAndReturn(page);
+    await expect(page.getByTestId("composer-left-out")).toHaveText(LEFT_OUT);
+    await page.reload();
+    await openChat(page, "buddy", "Manut");
+    await expect(page.getByTestId("composer")).toHaveValue("a".repeat(20_000));
+    await expect(page.getByTestId("composer-left-out")).toHaveText(LEFT_OUT);
+    await page.getByTestId("composer").fill("a".repeat(100));
+    await expect(page.getByTestId("composer-left-out")).toHaveCount(0);
+    await page.reload();
+    await openChat(page, "buddy", "Manut");
+    await expect(page.getByTestId("composer")).toHaveValue("a".repeat(100));
+    await expect(page.getByTestId("composer-left-out")).toHaveCount(0);
+  });
+
+  test("the line stays through another leave and return, and goes when the person changes the draft", async ({ page }) => {
+    await pasteAsFile(page, "a");
+    await leaveAndReturn(page);
+    await expect(page.getByTestId("composer-left-out")).toHaveText(LEFT_OUT);
+    // leaving again with nothing changed: the draft is still the one that came back short
+    await leaveAndReturn(page);
+    await expect(page.getByTestId("composer")).toHaveValue("a".repeat(20_000));
+    await expect(page.getByTestId("composer-left-out")).toHaveText(LEFT_OUT);
+    // a change is the person's own draft from then on, so the line goes, and stays gone
+    await page.getByTestId("composer").fill("a".repeat(100));
+    await expect(page.getByTestId("composer-left-out")).toHaveCount(0);
+    await leaveAndReturn(page);
+    await expect(page.getByTestId("composer")).toHaveValue("a".repeat(100));
+    await expect(page.getByTestId("composer-left-out")).toHaveCount(0);
+  });
+
+  test("a draft that is only typed words comes back whole and says nothing", async ({ page }) => {
+    await page.getByTestId("composer").fill("then summarise it");
+    await leaveAndReturn(page);
+    await expect(page.getByTestId("composer")).toHaveValue("then summarise it");
+    await expect(page.getByTestId("composer-left-out")).toHaveCount(0);
+  });
+
+  test("of two files made that way, the one taken out on purpose does not come back and the one still in the box does", async ({ page }) => {
+    await pasteAsFile(page, "a");
+    await pasteAsFile(page, "b");
+    await expect(page.getByTestId("attach-chip")).toHaveCount(2);
+    // the first is taken out: had it come back it would fill the whole draft, so the draft being the second's shows it did not
+    await page.getByTestId("attach-chip").nth(0).getByTestId("attach-remove").click();
+    await expect(page.getByTestId("attach-chip")).toHaveCount(1);
+    await leaveAndReturn(page);
+    await expect(page.getByTestId("composer")).toHaveValue("b".repeat(20_000));
+    await expect(page.getByTestId("composer-left-out")).toHaveText(LEFT_OUT);
+  });
+
+  test("of two files made that way and both still unsent, the words come back in the order they were made, as much as a draft holds, and the box says the rest did not fit", async ({ page }) => {
+    await pasteAsFile(page, "a");
+    await pasteAsFile(page, "b");
+    await leaveAndReturn(page);
+    // each file is past the draft's size, so the first fills it: the second's words go with its chip, which no draft can keep
+    await expect(page.getByTestId("composer")).toHaveValue("a".repeat(20_000));
+    await expect(page.getByTestId("composer-left-out")).toHaveText(LEFT_OUT);
+  });
+
+  test("what the person typed after a file made by Attach as file is kept whole when they leave: the file's words give way, not theirs", async ({ page }) => {
+    await pasteAsFile(page, "a");
+    const typed = "then summarise it";
+    await page.getByTestId("composer").fill(typed);
+    await leaveAndReturn(page);
+    // the file's words come first and as much of them as is left of the draft's 20,000 characters, then the person's own, all of them
+    await expect(page.getByTestId("composer")).toHaveValue("a".repeat(20_000 - typed.length - 2) + "\n\n" + typed);
+    await expect(page.getByTestId("composer-left-out")).toHaveText(LEFT_OUT);
+  });
+
+  test("a short typed follow-up survives a converted file far over the limit, and so do its Thai words and its lines", async ({ page }) => {
+    const field = page.getByTestId("composer");
+    // 30,000 characters pasted past the limit and made a file: ten thousand more than a draft could ever hold
+    await field.fill("ก".repeat(30_000));
+    await page.getByTestId("composer-as-file").click();
+    await expect(field).toHaveValue("");
+    const typed = "สรุปให้หน่อย\nแล้วแปลเป็นอังกฤษ";
+    await field.fill(typed);
+    await leaveAndReturn(page);
+    const back = await field.inputValue();
+    expect(back.endsWith(`\n\n${typed}`)).toBe(true);
+    expect([...back]).toHaveLength(20_000);
+    await expect(page.getByTestId("composer-left-out")).toHaveText(LEFT_OUT);
+  });
+
+  test("leaving in the middle of a walk through earlier prompts keeps the file's words and the text typed before the walk, not the prompt on show", async ({ page }) => {
+    const box = page.getByTestId("composer");
+    await box.fill("an earlier prompt");
+    await box.press("Enter");
+    await expect(page.getByTestId("bubble-bot").last()).toContainText("You said:");
+    await pasteAsFile(page, "a");
+    const typed = "then summarise it";
+    await box.fill(typed);
+    // ArrowUp with no line above recalls what was sent before, and the walk is on
+    await box.press("ArrowUp");
+    await expect(box).toHaveValue("an earlier prompt");
+    await leaveAndReturn(page);
+    // one write: the file's words, then the text from before the walk, and nothing of the prompt that was on show
+    await expect(box).toHaveValue("a".repeat(20_000 - typed.length - 2) + "\n\n" + typed);
+    await expect(page.getByTestId("composer-left-out")).toHaveText(LEFT_OUT);
+  });
+
+  test("the + menu by keyboard: Enter opens it on Files, the arrows walk it, a row's key picks it, Esc goes back to the + (item 324)", async ({ page }) => {
+    const plus = page.getByTestId("attach");
+    await plus.focus();
+    await page.keyboard.press("Enter");
+    await expect(page.getByTestId("attach-files")).toBeFocused();
+    await expect(page.getByTestId("attach-files")).toHaveAttribute("aria-keyshortcuts", /^F (Meta|Control)\+O$/);
+    await page.keyboard.press("ArrowDown");
+    await expect(page.getByTestId("attach-folder")).toBeFocused();
+    await page.keyboard.press("End");
+    await expect(page.getByTestId("attach-bring")).toBeFocused();
+    await page.keyboard.press("ArrowDown");
+    await expect(page.getByTestId("attach-files")).toBeFocused();
+    await page.keyboard.press("Escape");
+    await expect(page.getByTestId("attach-menu")).toHaveCount(0);
+    await expect(plus).toBeFocused();
+    // a row's key: @ puts the sign in the box and its menu opens, as typing it does
+    await plus.press("Enter");
+    await page.keyboard.press("@");
+    await expect(page.getByTestId("attach-menu")).toHaveCount(0);
+    await expect(page.getByTestId("composer")).toHaveValue("@");
+    await expect(page.getByTestId("composer")).toBeFocused();
+    await expect(page.getByTestId("mention-option")).toHaveCount(4);
+    // O picks a folder; typed in the box, the same letter is only a letter
+    await page.getByTestId("composer").fill("");
+    await plus.click();
+    await page.keyboard.press("o");
+    await expect(page.getByTestId("folder-chip")).toHaveAttribute("data-path", "/home/you/Shop");
+    await page.getByTestId("composer").pressSequentially("so");
+    await expect(page.getByTestId("composer")).toHaveValue("so");
+    await expect(page.getByTestId("folder-chip")).toHaveCount(1);
   });
 });
