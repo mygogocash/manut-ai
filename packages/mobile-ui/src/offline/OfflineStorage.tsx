@@ -33,10 +33,14 @@ export function useOfflineStorage(store: OfflineStore, w: OfflineWords) {
   // The first press wins: state lands after a render, and this closes the gap for a second press in the same moment.
   const inFlight = useRef(false);
 
+  // Counts each status read and each turn-on, turn-off or Clear; a status answer from before the latest of them is stale.
+  const generation = useRef(0);
+
   useEffect(() => {
     live.current = true;
+    const mine = ++generation.current;
     void store.status().then((result) => {
-      if (!live.current) return;
+      if (!live.current || mine !== generation.current) return;
       // A store that refuses to say is not a store that is off: the copy may still be on, so the card says it cannot tell
       // and offers a retry and a turn-off, rather than the memory-only line that takes the turn-off away.
       if (result.ok) {
@@ -52,6 +56,8 @@ export function useOfflineStorage(store: OfflineStore, w: OfflineWords) {
   async function once(kind: Busy, work: () => Promise<void>): Promise<void> {
     if (inFlight.current) return;
     inFlight.current = true;
+    // A reading Retry started earlier no longer says what the store holds once this press changes it.
+    if (kind !== "read") generation.current++;
     setBusy(kind);
     setNote(null);
     try {

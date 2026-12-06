@@ -269,6 +269,29 @@ final class OfflineCopyTests: XCTestCase {
     XCTAssertEqual(try c.read(scope: scope)?.snapshot.entries.map(\.id), ["a"])
   }
 
+  func testAFailedReadKeepsTheCopyInsteadOfDeletingOrReplacingIt() throws {
+    let c = makeCopy()
+    _ = try c.turnOn()
+    _ = try c.put([entry("m1", at: 1)], scope: scope, now: 1)
+    // A directory where the file was cannot be read as data: the same shape as a temporary I/O error.
+    let held = try Data(contentsOf: c.file)
+    try FileManager.default.removeItem(at: c.file)
+    try FileManager.default.createDirectory(at: c.file, withIntermediateDirectories: false)
+    XCTAssertThrowsError(try c.read(scope: scope)) { XCTAssertEqual($0 as? OfflineError, .failed) }
+    XCTAssertThrowsError(try c.put([entry("m2", at: 2)], scope: scope, now: 2)) { XCTAssertEqual($0 as? OfflineError, .failed) }
+    XCTAssertTrue(FileManager.default.fileExists(atPath: c.file.path), "nothing was deleted on a guess")
+    try FileManager.default.removeItem(at: c.file)
+    try held.write(to: c.file)
+    XCTAssertEqual(try c.read(scope: scope)?.snapshot.entries.map(\.id), ["m1"], "the copy opens once the disk answers")
+  }
+
+  func testACapThatCannotHoldAnEmptyCopyWritesNothing() throws {
+    let c = makeCopy(cap: Seal.overhead)
+    _ = try c.turnOn()
+    XCTAssertThrowsError(try c.put([entry("m1", at: 1)], scope: scope, now: 1)) { XCTAssertEqual($0 as? OfflineError, .failed) }
+    XCTAssertFalse(FileManager.default.fileExists(atPath: c.file.path))
+  }
+
   func testClearAndTurningOffDeleteTheCopyAndWipeTheKey() throws {
     let keys = MemoryKeys()
     let toggle = MemorySwitch()

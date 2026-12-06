@@ -358,6 +358,71 @@ describe("review answers on pull request 557", () => {
     expect(s.state.on).toBe(false);
   });
 
+  it("ignores a status answer that a turn-off has since superseded", async () => {
+    const s = memoryStore();
+    s.state.on = true;
+    let late: (() => void) | null = null;
+    let calls = 0;
+    const store: OfflineStore = {
+      ...s.store,
+      status: () => {
+        calls += 1;
+        if (calls === 1) return Promise.resolve({ ok: false, refusal: "failed" });
+        // The retry's reading was taken while the copy was on, and arrives after Turn off has finished.
+        return new Promise((resolve) => (late = () => resolve({ ok: true, value: { on: true, bytes: 0 } })));
+      },
+    };
+    show(store);
+    fireEvent.click(await screen.findByTestId("offline-retry"));
+    await waitFor(() => expect(late).not.toBeNull());
+    fireEvent.click(screen.getByTestId("offline-turn-off"));
+    await waitFor(() => expect(s.state.on).toBe(false));
+    await waitFor(() => expect(screen.getByTestId("offline-switch").getAttribute("aria-checked")).toBe("false"));
+    await act(async () => late?.());
+    expect(screen.getByRole("switch", { name: w.switchLabel }).getAttribute("aria-checked")).toBe("false");
+  });
+
+  it("still wipes the copy when the workspace check answers signed out after the card has gone", async () => {
+    const s = memoryStore();
+    s.state.on = true;
+    await keepRead(s.store, SCOPE, READ, NOW, w.reason);
+    let answer: (() => void) | null = null;
+    const transport: CloudTransport = {
+      send: () => new Promise((resolve) => (answer = () => resolve({ status: 401, body: { error: "signed_out" } }))),
+      forget: async () => true,
+      mayHaveSession: async () => true,
+    };
+    const view = show(s.store, transport);
+    await waitFor(() => expect(answer).not.toBeNull());
+    view.unmount();
+    await act(async () => answer?.());
+    await waitFor(() => expect(s.calls).toContain("clear"));
+    expect(s.state).toMatchObject({ key: false, entries: [] });
+  });
+
+  it("still wipes the copy when a dropped sign-out had emptied the jar and the card has gone", async () => {
+    const s = memoryStore();
+    s.state.on = true;
+    await keepRead(s.store, SCOPE, READ, NOW, w.reason);
+    const jar = { signedIn: true };
+    let drop: (() => void) | null = null;
+    const transport: CloudTransport = {
+      send: (request) =>
+        request.path === "/v1/web/shops"
+          ? Promise.resolve({ status: 200, body: { shops: [{ id: "t_1", name: "Baan Mali", ownerName: "Fon", role: "owner", you: "owner-1", ready: true }] } })
+          : new Promise((resolve) => (drop = () => ((jar.signedIn = false), resolve({ error: "offline" })))),
+      forget: async () => true,
+      mayHaveSession: async () => jar.signedIn,
+    };
+    const view = show(s.store, transport);
+    fireEvent.click(await screen.findByRole("button", { name: cloudEn.signOut }));
+    await waitFor(() => expect(drop).not.toBeNull());
+    view.unmount();
+    await act(async () => drop?.());
+    await waitFor(() => expect(s.calls).toContain("clear"));
+    expect(s.state.entries).toEqual([]);
+  });
+
   it("deletes the copy when the server ended the session though this device could not forget its cookie", async () => {
     const s = memoryStore();
     s.state.on = true;

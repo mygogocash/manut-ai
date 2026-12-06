@@ -156,7 +156,7 @@ public final class OfflineCopy {
     guard toggle.on else { throw OfflineError.off }
     guard scope.valid, entries.allSatisfy(\.valid) else { throw OfflineError.invalid }
     guard let key = try keys.key(make: true) else { throw OfflineError.failed }
-    let kept = load(scope: scope, key: key)?.entries ?? []
+    let kept = try load(scope: scope, key: key)?.entries ?? []
     var merged: [String: OfflineEntry] = [:]
     for entry in kept + entries { merged["\(entry.kind)\u{0}\(entry.id)"] = entry }
     let newestFirst = merged.values.sorted { $0.at != $1.at ? $0.at > $1.at : ($0.kind, $0.id) < ($1.kind, $1.id) }
@@ -182,7 +182,7 @@ public final class OfflineCopy {
       return nil
     }
     let scope = asked ?? kept
-    guard let key = try keys.key(make: false), let snapshot = load(scope: scope, key: key) else {
+    guard let key = try keys.key(make: false), let snapshot = try load(scope: scope, key: key) else {
       if scope == kept { try? FileManager.default.removeItem(at: file) }
       return nil
     }
@@ -213,8 +213,18 @@ public final class OfflineCopy {
     try keys.wipe()
   }
 
-  private func load(scope: OfflineScope, key: SymmetricKey) -> OfflineSnapshot? {
-    guard let sealed = try? Data(contentsOf: file), sealed.count <= cap else { return nil }
+  /// Nil is for a copy that is absent or that is confirmed not to open. A failed read of a file that is there (a
+  /// temporary I/O error) throws instead, so a copy that may be sound is never deleted or replaced on a guess.
+  private func load(scope: OfflineScope, key: SymmetricKey) throws -> OfflineSnapshot? {
+    let sealed: Data
+    do {
+      sealed = try Data(contentsOf: file)
+    } catch CocoaError.fileReadNoSuchFile, CocoaError.fileNoSuchFile {
+      return nil
+    } catch {
+      throw OfflineError.failed
+    }
+    guard sealed.count <= cap else { return nil }
     guard let plain = Seal.open(sealed, scope: scope, key: key),
       let snapshot = try? JSONDecoder().decode(OfflineSnapshot.self, from: plain),
       snapshot.v == Self.version
@@ -247,6 +257,9 @@ public final class OfflineCopy {
       keep.removeLast()
       snapshot = OfflineSnapshot(v: Self.version, savedAt: savedAt, entries: keep)
     }
+    // Even with nothing kept the sealed file must fit, or it would be written and then rejected and deleted by the next
+    // read; refusing here leaves the copy already on the disk as it was.
+    guard try Self.encoder.encode(snapshot).count + Seal.overhead <= cap else { throw OfflineError.failed }
     return snapshot
   }
 
