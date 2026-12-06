@@ -216,6 +216,8 @@ type Stage = {
   __calls: Call[];
   /** make the next request to `METHOD /path` end as the shell says it ended (`failed` or `offline`); `kept` makes the API keep the change first */
   __lose: (key: string, how: "failed" | "offline", kept: boolean) => void;
+  /** another window removed this routine: the API no longer has it, though the page still lists it */
+  __drop: (routineId: string) => void;
 };
 
 /** The desktop shell is stood in the page, as the connected runtime reaches the API only through its commands: a person who owns Baan Mali
@@ -273,6 +275,7 @@ async function stubShell(page: Page, shops: "one" | "several" = "one") {
       return at0;
     };
     const sessions = new Map<string, { shop: string; role: "owner" | "helper" }>();
+    w.__drop = (routineId: string) => { for (const one of Object.values(world)) one.routines = one.routines.filter((r) => r.id !== routineId); };
     const removals = new Map<string, { shop: string; factId: string; text?: string; expiresAt: number; answer?: boolean; consumed: boolean }>();
     let removalSeq = 0;
     const routineRemovals = new Map<string, { shop: string; routineId: string; name: string; expiresAt: number; answer?: boolean; consumed: boolean }>();
@@ -583,6 +586,20 @@ test.describe("connected to an API", () => {
       ["/v1/routines/removal", OWNER_MALI, { routineId: id?.routineId, name: "Morning brief" }],
       ["/v1/routines/removal/decision", OWNER_MALI, { approval: "routine-removal-1", seenRevision: 1, approve: false }],
     ]);
+  });
+
+  test("a routine another window removed before its question opened is taken off the list and its question closes (CodeRabbit, 6 Dec 2026)", async ({ page }) => {
+    await stubShell(page);
+    await openCustomize(page);
+    await makeRoutine(page, "Remind me about parcels", "draft", "15:00");
+    await expect(routine(page, "Remind me about parcels")).toBeVisible();
+    await page.evaluate(() => (window as unknown as Stage).__drop("rt-made-1"));
+    await routine(page, "Remind me about parcels").getByTestId("routine-remove").click();
+    await expect(page.getByTestId("routine-remove-question")).toBeVisible();
+    await page.getByTestId("routine-remove-yes").click();
+    await expect(routine(page, "Remind me about parcels")).toHaveCount(0);
+    await expect(page.getByTestId("routine-remove-question")).toHaveCount(0);
+    expect((await changes(page)).filter(([path]) => path === "/v1/routines/remove" || path === "/v1/routines/removal/decision")).toEqual([]);
   });
 
   test("says a stock routine waits for a feed that is not connected, and the API still holds it with no next run", async ({ page }) => {

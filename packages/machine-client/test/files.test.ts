@@ -6,7 +6,9 @@ import { answerOption, importSharedSecret, toBase64Url, type Grant } from "@manu
 import { describe, expect, it, vi } from "vitest";
 import { FILES_MAX, SAVE_MAX_BYTES, lanePath, readFileList, readFileView, readSaved, saveFits, textHash } from "../src/files";
 import { PasskeyCancelled } from "../src/passkeys";
-import { CLEAR_MS, MacRemote, type MacBackend, type MacView } from "../src/remote";
+import { CLEAR_MS, MacRemote, noteFor, type MacBackend, type MacView } from "../src/remote";
+import { readSentFile } from "../src/sendFile";
+import { readMessage } from "../src/wire";
 import type { MacLink, Message, SessionEnd } from "../src/session";
 import { memoryVault } from "../src/vault";
 import { ManualClock, StandInPasskeys, settle } from "./kit";
@@ -109,6 +111,9 @@ async function setup() {
       case "open": case "catchup": return { t: "chat", view: { chat: m.chat, title: "", state: "done", step: null, messages: [], asks: [] }, cursor: { journal: "j1", seq: 0 } };
       case "files_list": await state.hold; return state.list();
       case "send": await state.hold; return { t: "done" };
+      case "send_file":
+        if (!m.passkey) return { t: "challenge", binding: BINDING, revision: 1, nonce: toBase64Url(new Uint8Array(32).fill(4)), expiresAt: clock.now + 60_000, option: await answerOption(JSON.stringify(["send_file", { chat: m.chat, message: m.message, file: m.file }])) };
+        await state.hold; return { t: "done" };
       case "file_read":
         // The session's passkey, as the machine asks for it outside Work's grace.
         if (!m.passkey) return { t: "challenge", binding: BINDING, revision: 1, nonce: toBase64Url(new Uint8Array(32).fill(5)), expiresAt: clock.now + 60_000, option: await answerOption(JSON.stringify(["file_read", { chat: m.chat, path: m.path }])) };
@@ -586,5 +591,67 @@ describe("saving a remote lane's file", () => {
     closed.remote.editFile("mine");
     closed.remote.dispose();
     expect(closed.remote.view).toEqual({ phase: "unpaired", failed: null });
+  });
+});
+
+// Item 343b: one text file with a message to a coding chat, sent as `send_file` only to a machine that lists it.
+describe("a text file sent with a message", () => {
+  const note = { name: "notes.txt", text: "Prices for May" };
+
+  it("goes as send_file, field by field, behind the session's passkey, to a machine that lists it", async () => {
+    const s = await setup();
+    try {
+      s.state.requests = [...s.state.requests, "send_file"];
+      s.link().onEvent?.(s.status());
+      await settle();
+      expect(s.remote.may("send_file")).toBe(true);
+      expect(await s.remote.sendMessage("See this", note)).toEqual({ t: "done" });
+      expect(sent(s, "send_file").map(({ id: _id, passkey, ...m }) => [m, passkey !== undefined])).toEqual([
+        [{ t: "send_file", chat: LANE, message: "See this", file: note }, false],
+        [{ t: "send_file", chat: LANE, message: "See this", file: note }, true],
+      ]);
+      expect(sent(s, "send")).toEqual([]);
+      // Words may be empty when a file goes.
+      expect(await s.remote.sendMessage("", note)).toEqual({ t: "done" });
+    } finally { s.remote.dispose(); }
+  });
+
+  it("is never sent to a machine that does not list it, nor when the machine would refuse the file", async () => {
+    const s = await setup();
+    try {
+      expect(s.remote.may("send_file")).toBe(false);
+      expect(await s.remote.sendMessage("See this", note)).toBeNull();
+      s.state.requests = [...s.state.requests, "send_file"];
+      s.link().onEvent?.(s.status());
+      await settle();
+      for (const bad of [{ name: "notes.txt", text: "x".repeat(20_001) }, { name: "a\"b", text: "x" }, { name: "notes.txt", text: "" }, { name: "notes.txt", text: "\u0000" }])
+        expect(await s.remote.sendMessage("See this", bad), bad.name).toBeNull();
+      expect(sent(s, "send_file")).toEqual([]);
+      expect(s.passkeys.signed).toEqual([]);
+    } finally { s.remote.dispose(); }
+  });
+
+  it("says the machine's refusal of a file as one note, which sending again cannot change", () => {
+    expect(noteFor("bad_file", "send_file")).toBe("bad_file");
+    expect(noteFor("file_too_long", "send_file")).toBe("bad_file");
+  });
+});
+
+describe("the file rules both sides share", () => {
+  it("takes a name of up to 120 characters on one line and words of up to 20,000 characters, never trimmed or cut", () => {
+    expect(readSentFile({ name: "n".repeat(120), text: "ก".repeat(20_000) }).ok).toBe(true);
+    expect(readSentFile({ name: "notes.txt", text: "x".repeat(20_001) })).toEqual({ ok: false, why: "file_too_long" });
+    for (const bad of [null, "x", [], { name: "a" }, { name: "a", text: 1 }, { name: "a", text: "t", more: 1 }, { name: "n".repeat(121), text: "t" }, { name: " a", text: "t" }, { name: "a\nb", text: "t" }, { name: "\"", text: "t" }, { name: "a", text: " " }, { name: "a", text: "�" }, { name: "a", text: "\uD800" }])
+      expect(readSentFile(bad), JSON.stringify(bad)).toEqual({ ok: false, why: "bad_file" });
+  });
+
+  it("reads Seen and Queued on the person's messages only, never both, and a file by its name", () => {
+    const m = (over: Record<string, unknown>) => readMessage({ id: "u", role: "user", text: "Hi", ts: 1, ...over });
+    expect(m({ seenAt: 5_000 })).toMatchObject({ seenAt: 5_000 });
+    expect(m({ queued: true })).toMatchObject({ queued: true });
+    expect(m({ seenAt: 5_000, queued: true })).toEqual({ id: "u", role: "user", text: "Hi", ts: 1 });
+    for (const seenAt of [0, -1, 1.5, "5000"]) expect(m({ seenAt })?.seenAt, String(seenAt)).toBeUndefined();
+    expect(readMessage({ id: "a", role: "assistant", text: "Ok", ts: 1, seenAt: 5_000, queued: true })).toEqual({ id: "a", role: "assistant", text: "Ok", ts: 1 });
+    expect(m({ files: [{ name: "notes.txt" }, { size: 3 }, "x"] })?.files).toEqual([{ name: "notes.txt" }]);
   });
 });
