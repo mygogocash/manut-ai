@@ -126,4 +126,13 @@ describe("Settings' list of what a model reads", () => {
     expect(DICT.en["titles.reads.hint"]).toContain("your own folder");
     for (const l of ["ja", "ko", "zh"] as const) expect(DICT[l]["titles.reads.hint"]).not.toBe(DICT.en["titles.reads.hint"]);
   });
+
+  it("says key protection is by pattern and can miss a key kept under an unknown name, in every language", async () => {
+    const { DICT } = await import("../i18n");
+    expect(DICT.en["titles.reads.hint"]).toContain("by pattern");
+    expect(DICT.en["titles.reads.hint"]).toContain("can still be sent");
+    expect(DICT.ja["titles.reads.hint"]).toContain("パターン");
+    expect(DICT.ko["titles.reads.hint"]).toContain("패턴");
+    expect(DICT.zh["titles.reads.hint"]).toContain("模式");
+  });
 });
