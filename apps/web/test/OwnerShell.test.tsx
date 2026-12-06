@@ -276,3 +276,26 @@ describe("the Manut tab's conversation across tabs", () => {
     expect((await screen.findByTestId("companion-receipt")).textContent).toContain(s.companion.notSent);
   });
 });
+
+describe("a chat's own address in the shell", () => {
+  it("draws the linked chat's body and hides the retained companion, which a plain Chat view keeps", async () => {
+    const pretend = practiceBackend();
+    const mac = { backend: pretend, practice: pretend };
+    const api = stubApi({
+      webApprovals: async () => ({ status: 200, body: { asks: [] } }),
+      webCompanion: async () => ({ status: 200, body: { current: { id: "cht-1", segment: 1 }, earlier: [] } }),
+      webChatThread: async () => ({ status: 200, body: { messages: [], next: null } }),
+    });
+    const needs = await readNeeds(api, PRACTICE_SHOPS);
+    const thread = { api, shops: PRACTICE_SHOPS, needs, answered: new Map(), busy: null, live: true, onAnswer: () => undefined, onPassedOn: () => undefined };
+    const at = (linkedChat: boolean) => (
+      <OwnerShell s={s} view="chat" signedIn waiting={0} practice={null} body={<p data-testid="linked-body">the linked chat</p>} mac={mac} thread={thread} linkedChat={linkedChat} />
+    );
+    const { rerender } = render(at(false));
+    expect(screen.queryByTestId("linked-body")).toBeNull();
+    expect(screen.getByTestId("companion-slot").style.display).toBe("contents");
+    rerender(at(true));
+    expect(screen.getByTestId("linked-body")).toBeTruthy();
+    expect(screen.getByTestId("companion-slot").style.display).toBe("none");
+  });
+});

@@ -414,6 +414,7 @@ export function OwnerApp({ cloud: transport }: {
               onAnswer: (ask, effect) => void answer(ask, effect),
               onPassedOn: () => void read(),
             } : null}
+            linkedChat={chatPath}
             mode={mode}
           />
         </Suspense>

@@ -107,6 +107,9 @@ export interface OwnerShellProps {
   /// The Manut tab's conversation and the requests in it (item 342), for a signed-in person; null otherwise, when the
   /// Chat view shows the app's Chat view as before.
   thread?: Omit<ManutThreadProps, "s"> | null;
+  /// The address is one chat's own (`/app/chat/...`): the Chat view then draws `body`, that chat, and keeps the companion
+  /// mounted but hidden, so a message still on its way is not lost. Without it the Chat view is the companion.
+  linkedChat?: boolean;
   /// Practice mode keeps what a person pins in memory only and writes nothing; the real app keeps it on this device.
   mode?: ApiMode;
   /// A store to keep the pins in, for a test; else this app's own (src/app/prefs.ts).
@@ -134,7 +137,7 @@ export function OwnerShell(props: OwnerShellProps) {
   );
 }
 
-function Shell({ s, view, signedIn, waiting, practice, notes, body, home, thread = null }: OwnerShellProps) {
+function Shell({ s, view, signedIn, waiting, practice, notes, body, home, thread = null, linkedChat = false }: OwnerShellProps) {
   const w = s.shell;
   const wide = useWide();
   const keyboard = useKeyboardInset();
@@ -328,14 +331,14 @@ function Shell({ s, view, signedIn, waiting, practice, notes, body, home, thread
           // mounted when the person opens another tab, only hidden: a message still on its way, or waiting to be sent again,
           // would otherwise be lost with the thread, and its failure would land on an instance nobody sees. Sign-out and a
           // changed workspace still clear it (`thread` goes null; ManutThread is keyed by workspace).
-          <div style={{ display: view === "chat" ? "contents" : "none" }} data-testid="companion-slot">
-            <ManutThread s={s} {...thread} visible={view === "chat"} />
+          <div style={{ display: view === "chat" && !linkedChat ? "contents" : "none" }} data-testid="companion-slot">
+            <ManutThread s={s} {...thread} visible={view === "chat" && !linkedChat} />
           </div>
         )}
         {homeView ??
           (view === "more" ? (
             <MoreHub words={moreWords} tiles={tiles} />
-          ) : view === "chat" && thread ? null : (
+          ) : view === "chat" && thread && !linkedChat ? null : (
           <div className="pf-scroll">
             {/* As the owner's other pages (OWNER_MAIN): a word with nowhere to break breaks at its card's edge. */}
             <div ref={page} className="pf-page" aria-live="polite" style={{ overflowWrap: "anywhere" }}>
