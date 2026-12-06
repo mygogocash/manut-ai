@@ -50,7 +50,7 @@ async function setup(page: Page, theme: "dark" | "light" = "light", codes = true
       localStorage.setItem("manut.theme", theme as string);
       localStorage.removeItem("manut.importPast");
       // item 310: the launch looks only for someone who said in the setup that they write code
-      if (codes) localStorage.setItem("manut.shop", JSON.stringify({ person: "", shop: "", does: "", role: "", kinds: ["coding"], members: [] }));
+      if (codes) localStorage.setItem("manut.shop", JSON.stringify({ person: "", shop: "", does: ["coding"], role: "", members: [] }));
       localStorage.removeItem("manut.resume");
       // one project the person added before: found again, it is marked as one already
       localStorage.setItem("manut.term.folders", JSON.stringify({ collapsed: [], order: [site], added: [site] }));
