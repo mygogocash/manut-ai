@@ -1,6 +1,6 @@
 import { createExecutionContext, runInDurableObject, waitOnExecutionContext } from "cloudflare:test";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
-import { HIDDEN, hideDetails, MAX_LIVE_CHAT_LINKS, CHAT_LINK_MS } from "../src/chat-link-store";
+import { CHAT_LINK_MS, EXPORT_SNAPSHOT_CHARS, HIDDEN, hideDetails, MAX_LIVE_CHAT_LINKS, wipeChatLinksTenant } from "../src/chat-link-store";
 import { forgetChatLinkSwitch, PUBLIC_CHAT_HEADERS } from "../src/chat-links";
 import worker, { type Env } from "../src/index";
 import { tenantCall, tenantDelete, tenantExport, tenantStub } from "../src/tenant-data";
@@ -104,6 +104,11 @@ describe("hiding details", () => {
     expect(hideDetails("Send ฿1,250.50 to somchai@example.com or 081-234-5678, LINE @baanmali, account 123-4-56789-0"))
       .toBe(`Send ${HIDDEN} to ${HIDDEN} or ${HIDDEN}, LINE ${HIDDEN}, account ${HIDDEN}`);
     expect(hideDetails("โอน 500 บาท ให้ +66 81 234 5678")).toBe(`โอน ${HIDDEN} ให้ ${HIDDEN}`);
+    // Thai digits are digits too: an amount or an account number written with them is hidden, and 500 still is.
+    expect(hideDetails("โอน ๕๐๐ บาท")).toBe(`โอน ${HIDDEN}`);
+    expect(hideDetails("โอน ๑,๒๕๐.๕๐ บาท วันนี้")).toBe(`โอน ${HIDDEN} วันนี้`);
+    expect(hideDetails("เลขบัญชี ๑๒๓๔๕๖๗๘๙๐")).toBe(`เลขบัญชี ${HIDDEN}`);
+    expect(hideDetails("Pay ฿๕๐๐ now")).toBe(`Pay ${HIDDEN} now`);
     expect(hideDetails("Pay 40 baht or THB 40 or 2,000 satang")).toBe(`Pay ${HIDDEN} or ${HIDDEN} or ${HIDDEN}`);
     expect(hideDetails("Open at 9, 3 dishes, table 12, on 5 Dec")).toBe("Open at 9, 3 dishes, table 12, on 5 Dec");
   });
@@ -310,6 +315,18 @@ describe("when a link stops", () => {
     expect(hidden.title.endsWith("…")).toBe(true);
   });
 
+  it("hides the front of an address the title's cut left behind", async () => {
+    const { shop, owner } = await ownedShop();
+    const thread = await keep(shop, "a".repeat(51) + " somchai.orders@example.com", "Done");
+    const hidden = (await create(owner, thread, false)).body.link as Link;
+    expect(hidden.title).not.toContain("somchai");
+    expect(hidden.title.endsWith("…")).toBe(true);
+    expect((await visit(hidden.url)).body.title).not.toContain("somchai");
+    // A Thai title is cut with no space to drop, and keeps its words.
+    const thai = await keep(shop, "ก".repeat(70), "Done");
+    expect(((await create(owner, thai, false)).body.link as Link).title).toBe("ก".repeat(59) + "…");
+  });
+
   it("hides amounts and recipients in the title too when details are not included", async () => {
     const { shop, owner } = await ownedShop();
     const thread = await keep(shop, "Pay ฿1,250 to 081-234-5678", "Done");
@@ -337,8 +354,8 @@ describe("tombstone retention on the public read", () => {
     await age(shop, expired.id, month + 1000);
     expect((await visit(stopped.url)).status).toBe(404);
     expect((await visit(expired.url)).status).toBe(404);
-    expect((await storedKeys(shop)).filter((k) => k.startsWith("chat-link:") || k.startsWith("chat-link-key:"))
-      .filter((k) => k.endsWith(stopped.id) || k.endsWith(expired.id))).toEqual([]);
+    // Every record and every hash lookup is gone, not only those whose key ends in a link's id (a lookup's key ends in a hash).
+    expect((await storedKeys(shop)).filter((k) => k.startsWith("chat-link:") || k.startsWith("chat-link-key:"))).toEqual([]);
   });
 });
 
@@ -401,5 +418,47 @@ describe("export and deletion", () => {
     expect((await tenantDelete(bindings, shop.tenant)).status).toBe(200);
     expect(await storedKeys(shop)).toEqual([]);
     expect((await visit(link.url)).status).toBe(404);
+  });
+});
+
+describe("export applies time and stays bounded", () => {
+  type Exported = { chatLinks: { id: string; snapshot: unknown[]; snapshotOmitted?: boolean }[] };
+
+  it("exports no messages for an expired link nobody has opened, and nothing for one past its retention", async () => {
+    const { shop, owner } = await ownedShop();
+    const thread = await keep(shop, "Hi", "Hello");
+    const expired = (await create(owner, thread)).body.link as Link;
+    const old = (await create(owner, thread)).body.link as Link;
+    await expire(shop, expired.id);
+    await age(shop, old.id, 31 * 24 * 60 * 60 * 1000);
+    const body = (await (await tenantExport(bindings, shop.tenant)).json()) as Exported;
+    expect(body.chatLinks).toMatchObject([{ id: expired.id, snapshot: [] }]);
+    expect((await storedKeys(shop)).filter((k) => k.startsWith("chat-link-msg:"))).toEqual([]);
+  });
+
+  it("leaves out the copies that would pass the budget, newest kept, and says so", async () => {
+    const { shop, owner } = await ownedShop();
+    let thread: string | null = null;
+    for (let i = 0; i < 30; i++) thread = await keep(shop, "q".repeat(8000), "a".repeat(32000), thread);
+    const ids: string[] = [];
+    for (let i = 0; i < 5; i++) ids.push(((await create(owner, thread!)).body.link as Link).id);
+    const body = (await (await tenantExport(bindings, shop.tenant)).json()) as Exported;
+    expect(body.chatLinks.map((link) => link.id)).toEqual(ids);
+    const kept = body.chatLinks.filter((link) => !link.snapshotOmitted);
+    expect(kept.length).toBeGreaterThan(0);
+    expect(kept.length).toBeLessThan(5);
+    expect(kept.length * 30 * 40000).toBeLessThanOrEqual(EXPORT_SNAPSHOT_CHARS);
+    // The oldest copies are the ones left out, and each still names itself.
+    expect(body.chatLinks.slice(0, 5 - kept.length).every((link) => link.snapshotOmitted && link.snapshot.length === 0)).toBe(true);
+  }, 60_000);
+
+  it("wipes a link that committed while an earlier pass was deleting", async () => {
+    const { shop, owner } = await ownedShop();
+    const thread = await keep(shop, "Hi", "Hello");
+    await create(owner, thread);
+    await runInDurableObject(tenantStub(bindings, shop.tenant), async (_instance, state) => {
+      await wipeChatLinksTenant(state.storage, shop.tenant);
+    });
+    expect(await storedKeys(shop)).toEqual([]);
   });
 });

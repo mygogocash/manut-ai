@@ -130,9 +130,11 @@ const endOf = (link: StoredChatLink) => link.endedAt ?? link.expiresAt;
 /// before it, so a long run of digits is read once and not again from each of its digits. A comma before a number only
 /// forbids a start when a digit comes before the comma too (a grouping comma, as in `1,250`): a comma after a word or a
 /// currency is a list separator, so `100 baht,500 baht` hides both.
+/// A digit is an ASCII one or a Thai one (๐ to ๙), since `\d` alone misses `๕๐๐` and a shop writes amounts both ways.
+const D = "[\\d๐-๙]";
 const AMOUNT = new RegExp(
-  "(?:฿|THB|USD|EUR|US\\$|\\$|€|£|¥)\\s{0,8}-?\\d[\\d,]*(?:\\.\\d+)?" +
-  "|(?<!\\d)(?<!\\d,)\\d[\\d,]*(?:\\.\\d+)?\\s{0,8}(?:บาท|สตางค์|฿|baht|THB|satang|USD|EUR|€|£|¥|US\\$|\\$|dollars?|ドル|円|원|元|块)",
+  "(?:฿|THB|USD|EUR|US\\$|\\$|€|£|¥)\\s{0,8}-?" + D + "[\\d๐-๙,]*(?:\\." + D + "+)?" +
+  "|(?<![\\d๐-๙])(?<![\\d๐-๙],)" + D + "[\\d๐-๙,]*(?:\\." + D + "+)?\\s{0,8}(?:บาท|สตางค์|฿|baht|THB|satang|USD|EUR|€|£|¥|US\\$|\\$|dollars?|ドル|円|원|元|块)",
   "giu");
 /// The people a thing goes to, as far as their words show it: an email address, a phone number (Thai, or any with a `+`
 /// country code) and a LINE id or handle written with `@`.
@@ -146,7 +148,8 @@ const PEOPLE = new RegExp(
 /// A long run of digits such as a bank account or PromptPay number. It is tried last at each place, so an amount that
 /// starts at the same place (`12345678.90 baht`) is read whole, while the same digits with decimals and no currency
 /// (`Account 12345678.90`) are still hidden and not left in the copy.
-const DIGITS = "\\b\\d(?:-?\\d){7,}\\b";
+/// Its edges are lookarounds, not `\b`, because `\b` does not see a Thai digit as a word character.
+const DIGITS = "(?<![\\d๐-๙])" + D + "(?:-?" + D + "){7,}(?![\\d๐-๙])";
 /// All three in one pass over the original words, so each span is found in the text as written: the people first at any
 /// one place (an address with an amount-like piece inside it), then an amount, then a bare digit run. An amount that
 /// starts earlier (`USD 12345678.90`) is read whole and not cut by a recipient pattern first.
@@ -161,9 +164,14 @@ export function hideDetails(text: string): string {
 
 /// A title for a copy without details. The title is the first message cut at a length, so its currency word may be cut away
 /// and leave a bare number, which `hideDetails` cannot know for an amount: a number at a cut end is hidden whatever follows it.
+/// The cut can equally leave the front of an address, a phone number or a handle (`somchai` of `somchai.orders@example.com`),
+/// which no pattern can know either, so a cut title also loses its last word when that is written in printable ASCII, the
+/// only script an address, number or handle is written in. Thai has no spaces, so a Thai word is never dropped on this
+/// account: it would take the whole title.
 function hideTitle(title: string): string {
-  const cut = title.endsWith("…") ? title.replace(/\d[\d,.\s]*\p{L}{0,8}…$/u, `${HIDDEN}…`) : title;
-  return hideDetails(cut);
+  if (!title.endsWith("…")) return hideDetails(title);
+  const whole = title.slice(0, -1).replace(/(?<=^|\s)[\x21-\x7e]+$/u, "").trimEnd();
+  return `${hideDetails(whole.replace(/[\d๐-๙][\d๐-๙,.\s]*\p{L}{0,8}$/u, HIDDEN))}…`;
 }
 
 function stored(kv: SyncKvStorage, tenant: string): StoredChatLink[] {
@@ -229,7 +237,7 @@ export async function chatLinkTenantRoute(storage: DurableObjectStorage, request
       const links = storage.transactionSync(() => sweep(storage.kv, tenant, nowMs));
       return json({ links: links.filter((link) => isLive(link, nowMs) && (by === null || link.by === by)).reverse().map(view) });
     }
-    if (route === "GET /chat-links/export") return json({ links: exportLinks(storage.kv, tenant) });
+    if (route === "GET /chat-links/export") return json({ links: exportLinks(storage, tenant) });
     return json({ error: "not_found" }, 404);
   }
   if (request.method !== "POST") return json({ error: "not_found" }, 404);
@@ -339,21 +347,53 @@ async function open(storage: DurableObjectStorage, secret: string): Promise<Resp
   return json(answer.body, answer.status);
 }
 
+/// The most characters (UTF-16 units) of copied messages one export carries. Copies repeat what the chat already holds, and a
+/// shop may keep 50 open links to one long conversation, so the copies alone could pass the Worker's 128 MB when the tenant
+/// export builds and parses its one response. Links are read newest first, one at a time; the first copy that would pass the
+/// budget, and every older one, is left out and says so (`snapshotOmitted`, with its `messages` count). Its record and the
+/// conversation itself are still in the export, so nothing the owner wrote is lost.
+export const EXPORT_SNAPSHOT_CHARS = 4_000_000;
+
 /// Every record, open or ended, with its copy (empty once ended), for the tenant export: never the secret's hash, so a
-/// live link is not in a file the owner keeps and may pass around.
-function exportLinks(kv: SyncKvStorage, tenant: string) {
-  return stored(kv, tenant).map((link) => ({ ...view(link),
-    ...(link.ended ? { ended: link.ended, endedAt: link.endedAt } : {}),
-    snapshot: [...kv.list<SnapshotMessage>({ prefix: keys.messages(tenant, link.id) })].map(([, message]) => message) }));
+/// live link is not in a file the owner keeps and may pass around. Time is applied first, as a list or a public read would
+/// apply it, so an expired copy is empty here too and a record past its retention is not exported.
+function exportLinks(storage: DurableObjectStorage, tenant: string) {
+  const kv = storage.kv;
+  const records = storage.transactionSync(() => sweep(kv, tenant, Date.now()));
+  let chars = 0;
+  let full = true;
+  const out = [];
+  for (const link of [...records].reverse()) {
+    const head = { ...view(link), ...(link.ended ? { ended: link.ended, endedAt: link.endedAt } : {}) };
+    const snapshot = full ? [...kv.list<SnapshotMessage>({ prefix: keys.messages(tenant, link.id) })].map(([, message]) => message) : [];
+    const size = snapshot.reduce((sum, message) => sum + message.text.length + (message.file?.length ?? 0), 0);
+    if (full && chars + size > EXPORT_SNAPSHOT_CHARS) full = false;
+    if (full) chars += size;
+    out.push(full ? { ...head, snapshot } : { ...head, snapshot: [], snapshotOmitted: link.messages > 0 && !link.cleared });
+  }
+  return out.reverse();
 }
 
 /// Part of the TenantObject's tenant wipe: every record, every copy's messages and every link's way in, so no chat link of
-/// the shop opens after its deletion.
+/// the shop opens after its deletion. A create that was already running when the wipe began commits its record, copy and way
+/// in in one synchronous transaction, so each pass lists and deletes the records in one too and cannot see half of a link;
+/// it then repeats until a pass finds no record, which catches a link that committed while the previous pass was deleting
+/// messages.
 export async function wipeChatLinksTenant(storage: DurableObjectStorage, tenant: string): Promise<void> {
-  const records = await storage.list<StoredChatLink>({ prefix: keys.records(tenant) });
-  const doomed: string[] = [];
-  for (const [key, record] of records) doomed.push(key, keys.link(record.linkHash));
-  for await (const page of keyPages(storage, keys.allMessages(tenant))) doomed.push(...page);
-  // Durable Object storage takes at most 128 keys per delete call.
-  for (let i = 0; i < doomed.length; i += 128) await storage.delete(doomed.slice(i, i + 128));
+  for (;;) {
+    const found = storage.transactionSync(() => {
+      const kv = storage.kv;
+      const records = [...kv.list<StoredChatLink>({ prefix: keys.records(tenant) })];
+      for (const [key, record] of records) {
+        kv.delete(key);
+        kv.delete(keys.link(record.linkHash));
+      }
+      return records.length;
+    });
+    const doomed: string[] = [];
+    for await (const page of keyPages(storage, keys.allMessages(tenant))) doomed.push(...page);
+    // Durable Object storage takes at most 128 keys per delete call.
+    for (let i = 0; i < doomed.length; i += 128) await storage.delete(doomed.slice(i, i + 128));
+    if (found === 0 && doomed.length === 0) return;
+  }
 }

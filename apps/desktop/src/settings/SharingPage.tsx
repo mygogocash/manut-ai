@@ -168,6 +168,16 @@ export function questionLost(asked: string | null, rows: readonly SharedRow[]): 
   return asked !== null && !rows.some((r) => r.key === asked);
 }
 
+/// Hands out one ticket per read of the list; a ticket is the newest only until the next read starts. A read that finishes
+/// after a newer one began (a slow list overtaken by the one a Stop asked for) must not draw its older rows.
+export function newestRead(): () => () => boolean {
+  let latest = 0;
+  return () => {
+    const mine = ++latest;
+    return () => mine === latest;
+  };
+}
+
 export function SharingPage() {
   // The shop whose links these are: a switch while Settings is open reads the new shop's links, not the old one's.
   const shop = useStore().shops.current;
@@ -179,14 +189,18 @@ export function SharingPage() {
   const [asking, setAsking] = useState<SharedRow | null>(null);
   const intent = useRef<RemovalIntent | null>(null);
   const askingKey = useRef<string | null>(null);
+  const newestLoad = useRef(newestRead()).current;
   askingKey.current = asking?.key ?? null;
   const off = !settings.publish && !settings.chats;
 
   const load = useCallback(async () => {
+    const isNewest = newestLoad();
     const { publish, chats } = artifactSettings();
     if (!publish && !chats) return setRows([]);
     const actions = getStore().actions;
     const read = await readLinks(publish, chats, actions);
+    // A read that started later holds the newer list; this one finished late and would put a stopped link back.
+    if (!isNewest()) return;
     setRows(read.rows);
     setError(read.error);
     // A question about a row the new list no longer holds is taken back: Keep is drawn only in its row, so it could not be
@@ -196,7 +210,7 @@ export function SharingPage() {
       intent.current = null;
       setAsking(null);
     }
-  }, []);
+  }, [newestLoad]);
   useEffect(() => void load(), [load, settings.publish, settings.chats, shop]);
   // A question about the old shop's link is taken back when the shop changes: its row is gone, so Keep could not be pressed and
   // every new row's Stop would stay disabled. A change of the switches alone leaves the question open.
@@ -265,6 +279,11 @@ export function SharingPage() {
       setAsking(null);
       await load();
     } catch (e) {
+      // The removal may have committed before its answer was lost, and a retry of the same approval would then fail for good
+      // ("already used"). The list is read again first, so a page that is gone leaves it and its question is taken back; one
+      // that remains keeps its question and the same approval for the next press. The error is shown after, since a load
+      // clears it.
+      await load().catch(() => undefined);
       setError(message(e, t("shr.err.stop")));
     } finally {
       setBusy(null);

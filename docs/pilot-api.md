@@ -4223,7 +4223,8 @@ at `/shared/{key}` (`apps/web/src/shared/SharedChatPage.tsx`) draws the copy as 
 Worker never stores it.
 
 **Export and deletion.** The tenant export carries `chatLinks`, each link's record with its copy, never its key or the key's hash. Deleting a chat switches
-its links off. The tenant wipe removes every link, copy and way in.
+its links off. The tenant wipe removes every link, copy and way in. The export applies expiry and retention first, and carries at most 4,000,000
+characters of copies, newest link first; a link past that has `snapshot: []` and `snapshotOmitted: true`, its record and the chat itself still there.
 
 **Not built yet.** Sharing an artifact's or a chat's link from the phone's share sheet; a helper sharing a chat they made
 (they make none of Buddy's today); and a way for someone who is not the owner to report a link.

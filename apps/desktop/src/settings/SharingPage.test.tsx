@@ -7,7 +7,7 @@ import { beforeEach, describe, expect, it, vi } from "vitest";
 import { LANGS, setLang, t } from "../i18n";
 import { APP_PAGES } from "./pages";
 import { RemovalIntent } from "../runtime/removalIntent";
-import { artifactRows, chatRows, intentAfterFailure, opensWords, questionLost, readLinks, SharingView, timeLeft, type SharingViewProps } from "./SharingPage";
+import { artifactRows, chatRows, intentAfterFailure, newestRead, opensWords, questionLost, readLinks, SharingView, timeLeft, type SharingViewProps } from "./SharingPage";
 
 const NOW = 1_800_000_000;
 const CHAT = { id: "chl-1", thread: "cht-1", title: "Christmas post", includeDetails: false, createdAt: NOW - 86_400, expiresAt: NOW + 3 * 86_400 + 60, opens: 4, messages: 6 };
@@ -118,5 +118,16 @@ describe("Settings › Sharing", () => {
         expect(t(key, { title: "x", n: 2 }), `${lang} ${key}`).not.toBe(key);
       }
     }
+  });
+});
+
+describe("a list read that is overtaken", () => {
+  it("is the newest only until the next read starts, so a slow list cannot put a stopped link back", () => {
+    const start = newestRead();
+    const slow = start();
+    expect(slow()).toBe(true);
+    const afterStop = start();
+    expect(slow()).toBe(false);
+    expect(afterStop()).toBe(true);
   });
 });
