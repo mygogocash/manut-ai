@@ -22,7 +22,7 @@ import { Banner, BrokenLinkIcon, Button, CloudOffIcon, Notice, Pulse, Skeleton }
 import { useEffect, useLayoutEffect, useRef, useState, type ReactNode } from "react";
 import { ApprovalCard, NoteBanner, QuestionCard, SettledAsk } from "../asks/AskCards";
 import { Composer } from "../chat/Composer";
-import { answerStyle, receiptOf, reconcile, stillOutgoing, withReceipt, type AnswerStyle, type Outgoing } from "../chat/model";
+import { answerStyle, finalRefusal, receiptOf, reconcile, stillOutgoing, withReceipt, type AnswerStyle, type Outgoing } from "../chat/model";
 import { Picture } from "../mac/MachineWork";
 import type { FrameWords, MobileStrings } from "../strings/frame";
 import type { MacStrings } from "../strings/mac";
@@ -119,8 +119,9 @@ function Bubble({ m, words, message, member, remote, when, style }: { m: MacStri
 }
 
 /** A message the person sent from this phone that the chat does not hold yet, with its receipt. Didn't send says why, in the
- *  Mac's words where it gave them, and offers Try again; nothing here ever says Seen. */
-function Sent({ m, words, out, why, confirm, again }: { m: MacStrings; words: FrameWords; out: Outgoing; why: string | null; confirm: (() => void) | null; again: () => void }) {
+ *  Mac's words where it gave them, and offers Try again unless the Mac's refusal is one sending again cannot change
+ *  (`finalRefusal`): then the one plain line is all. Nothing here ever says Seen. */
+function Sent({ m, words, out, why, final, confirm, again }: { m: MacStrings; words: FrameWords; out: Outgoing; why: string | null; final: boolean; confirm: (() => void) | null; again: () => void }) {
   const receipt = out.receipt === "sending" ? words["phone.sending"] : out.receipt === "queued" ? words["phone.queued"] : words["phone.notSent"];
   return (
     <div className="pc-out" data-receipt={out.receipt} data-testid="chat-outgoing">
@@ -137,7 +138,7 @@ function Sent({ m, words, out, why, confirm, again }: { m: MacStrings; words: Fr
           {m.confirm}
         </Button>
       )}
-      {out.receipt === "failed" && (
+      {out.receipt === "failed" && !final && (
         <Button kind="secondary" className="pc-again" onClick={again} testId="chat-again">
           {words["phone.tryAgain"]}
         </Button>
@@ -170,7 +171,7 @@ export function ChatPage({ s, words, remote, place, now, companion = false }: {
   const seen = useRef<{ chat: string; ids: Set<string> } | null>(null);
   const [said, setSaid] = useState("");
   const [outgoing, setOutgoing] = useState<readonly Outgoing[]>([]);
-  const [why, setWhy] = useState<ReadonlyMap<number, string | null>>(() => new Map());
+  const [why, setWhy] = useState<ReadonlyMap<number, { text: string | null; final: boolean }>>(() => new Map());
   const nextKey = useRef(0);
   const paired = view.phase === "paired" ? view : null;
   const open = paired?.open?.view.chat === place.chat ? paired.open : null;
@@ -204,11 +205,17 @@ export function ChatPage({ s, words, remote, place, now, companion = false }: {
     const key = again?.key ?? nextKey.current++;
     atEnd.current = true;
     setOutgoing((was) => (again ? withReceipt(was, key, "sending") : [...was, { key, text, receipt: "sending", before: ids }]));
+    const was = remote.view.phase === "paired" ? remote.view.operation : null;
     void remote.sendMessage(text).then((answer) => {
       const after = remote.view;
-      const note = after.phase === "paired" ? after.operation.note : null;
+      // The operation's note belongs to the send that wrote it. A send that came back with no answer and left the operation
+      // as it found it never started one (another was busy, or the grant fell meanwhile), so the note there is an earlier
+      // send's: reading it would hand this send that one's final refusal and take its Try again away.
+      const own = after.phase === "paired" && (answer !== null || after.operation !== was);
+      const note = own && after.phase === "paired" ? after.operation.note : null;
       const receipt = receiptOf(answer);
-      setWhy((was) => new Map(was).set(key, receipt === "failed" ? whyNot(m, note ?? "no_answer") : null));
+      const failed = receipt === "failed";
+      setWhy((was) => new Map(was).set(key, { text: failed ? whyNot(m, note ?? "no_answer") : null, final: failed && finalRefusal(note) }));
       setOutgoing((was) => withReceipt(was, key, receipt));
     });
   };
@@ -320,7 +327,8 @@ export function ChatPage({ s, words, remote, place, now, companion = false }: {
             m={m}
             words={words}
             out={out}
-            why={why.get(out.key) ?? null}
+            why={why.get(out.key)?.text ?? null}
+            final={why.get(out.key)?.final ?? false}
             confirm={paired.operation.confirm}
             again={() => {
               if (!paired.operation.busy) send(out.text, out);

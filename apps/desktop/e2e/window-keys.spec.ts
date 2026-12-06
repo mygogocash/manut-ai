@@ -102,6 +102,9 @@ async function install(page: Page, label: Label, shell: Shell) {
     w.__MANUT_IN_PROCESS__ = true;
     let n = 0;
     const handlers: Record<string, number[]> = {};
+    // the second window hears the shell on a channel it gives `windows_hear` (item 266), and main is refused it and listens for events
+    const channels: string[] = [];
+    const words: Record<string, string> = { "menu-close": "menu", "windows-changed": "changed" };
     w.__TAURI_INTERNALS__ = {
       metadata: { currentWindow: { label: own }, currentWebview: { label: own, windowLabel: own } },
       transformCallback: (callback: unknown) => {
@@ -115,13 +118,24 @@ async function install(page: Page, label: Label, shell: Shell) {
           return args.handler;
         }
         if (command === "plugin:event|unlisten") return null;
+        if (command === "windows_hear") {
+          await w.__shellCall(command, null);
+          if (own !== "secondary") throw "not_available";
+          channels.push(String(args.onHint.id));
+          return null;
+        }
         const answer = await w.__shellCall(command, args ?? null);
         if (answer && "throw" in answer) throw answer.throw;
         return answer ? answer.value : null;
       },
     };
-    w.__hint = (name: string) => (handlers[name] ?? []).forEach((id) => w[`_${id}`]?.({ event: name, id: 0, payload: null }));
-    w.__listening = (name: string) => (handlers[name] ?? []).length;
+    let sent = 0;
+    w.__hint = (name: string) => {
+      (handlers[name] ?? []).forEach((id) => w[`_${id}`]?.({ event: name, id: 0, payload: null }));
+      // a channel carries its callback id, and the shell writes each message with its index
+      for (const channel of channels) w[`_${channel}`]?.({ message: words[name], index: sent++ });
+    };
+    w.__listening = (name: string) => (handlers[name] ?? []).length + channels.length;
   }, label);
 }
 
