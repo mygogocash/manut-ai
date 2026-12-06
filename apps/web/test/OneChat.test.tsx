@@ -69,7 +69,7 @@ describe("one chat a link opens", () => {
   });
 
   it("copies the chat's link, the hand-off page's address, which grants nothing", async () => {
-    const writeText = vi.fn(async () => undefined);
+    const writeText = vi.fn(async (_text: string) => undefined);
     Object.defineProperty(navigator, "clipboard", { configurable: true, value: { writeText } });
     openAt(appPath(CHAT), stubApi({
       webShops: async () => ({ signedIn: true, shops: [OWNED] }),

@@ -133,7 +133,7 @@ export function OneChat({ api, chat, s, onSignedOut, copy = copyText }: Props) {
       <>
         {back}
         <Notice icon={<ChatIcon />} title={w.refusedTitle} body={w.refusedBody}>
-          <Link className="btn pri" href="/app/" style={{ minHeight: 44 }}>
+          <Link className="btn dark" href="/app/" style={{ minHeight: 44 }}>
             {w.goToChats}
           </Link>
         </Notice>

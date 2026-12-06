@@ -722,6 +722,9 @@ function rowOf(conv: Conversation): ThreadRow {
     message_count: conv.count,
     preview: conv.count > 0 ? conv.title : "",
     kind: "chat",
+    // A conversation the API has made can be linked to (item 331b): its workspace and its id there. One still being prepared
+    // here has no id on the API yet, so no link.
+    ...(conv.api !== null ? { link: { workspace: conv.shop, chat: conv.api } } : {}),
   };
 }
 
