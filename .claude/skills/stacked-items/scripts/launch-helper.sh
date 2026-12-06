@@ -30,6 +30,9 @@ done
 [ -r "$part" ] || { echo "launch-helper: the item's brief part $part is not readable: nothing started" >&2; exit 1; }
 [ -r "$template" ] || { echo "launch-helper: the template $template is not readable: nothing started" >&2; exit 1; }
 [ -n "$title" ] || title="[$item] $name"
+# A title is one line: the brief's sed program cannot hold a newline, and a brief without the stacked template would
+# still be started on, so stop before anything is made.
+case "$title" in *$'\n'*) echo "launch-helper: the title has a newline: nothing started" >&2; exit 1 ;; esac
 # A base that is not on origin yet cannot be merged: stop before a worktree is made that would sit unused.
 git -C "$clone" fetch -q origin 2>/dev/null
 for b in $bases; do
@@ -75,7 +78,7 @@ brief=$LEAD_STATE/briefs/$item-$name.md
   awk -v f="$stack" '$0 == "@STACK@" { while ((getline l < f) > 0) print l; next } { print }' "$template" |
     sed -e "s|@WT@|$(sed_esc "$wt")|g; s|@BRANCH@|$(sed_esc "$branch")|g; s|@ITEM@|$(sed_esc "$item")|g" \
         -e "s|@NAME@|$(sed_esc "$name")|g; s|@TITLE@|$(sed_esc "$(shq "$title")")|g; s|@STATE@|$(sed_esc "$LEAD_STATE")|g"
-} > "$brief"
+} > "$brief" || { rm -f "$stack" "$brief"; echo "$item: the brief could not be written: helper not started"; exit 1; }
 rm -f "$stack"; chmod 600 "$brief"
 launch_detached "$LEAD_STATE/launch.log" bash "$CLAUDE_RUN" "$wt" "$brief" "item$item" "$acct" "$model"
 echo "$item: started in $wt on $(basename "$acct") ($model); brief $brief"

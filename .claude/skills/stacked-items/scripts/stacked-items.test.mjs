@@ -237,6 +237,27 @@ describe("heartbeat.sh", () => {
     assert.match(r.out, /ended early/);
   });
 
+  it("ends early when a hold is set, cleared and set again, and not for one held all along", () => {
+    const w = world("heartbeat-again");
+    w.put("mine.txt", "501\n"); w.setState(501, "OPEN");
+    w.put("merge-held.txt", "/wt/a:501:1:first\n");
+    // Call 2 clears the hold and call 3 sets it again: the third poll must end the wait, though 501 was held at the start.
+    sh(join(w.bin, "sleep"), `d=$(dirname "$0"); n=$(cat "$d/slept" 2>/dev/null || echo 0); n=$((n + 1)); echo $n > "$d/slept"
+[ $n = 2 ] && : > "${w.state}/merge-held.txt"
+[ $n = 3 ] && echo "/wt/a:501:1:again" > "${w.state}/merge-held.txt"; exit 0`);
+    const r = run(script("heartbeat.sh"), ["50"], w.env);
+    assert.match(r.out, /ended early/);
+    assert.equal(readFileSync(join(w.bin, "slept"), "utf8").trim(), "3");
+
+    const calm = world("heartbeat-steady");
+    calm.put("mine.txt", "501\n"); calm.setState(501, "OPEN");
+    calm.put("merge-held.txt", "/wt/a:501:1:first\n");
+    sh(join(calm.bin, "sleep"), `d=$(dirname "$0"); echo x >> "$d/slept"; exit 0`);
+    const r2 = run(script("heartbeat.sh"), ["6"], calm.env);
+    assert.doesNotMatch(r2.out, /ended early/);
+    assert.equal(readFileSync(join(calm.bin, "slept"), "utf8").split("\n").filter(Boolean).length, 6);
+  });
+
   it("waits the whole time when nothing is held", () => {
     const w = world("heartbeat-calm");
     w.put("mine.txt", "501\n"); w.setState(501, "OPEN");
@@ -339,6 +360,15 @@ echo "${w.home}/wt-$1-$2"`);
     const argv = spawnSync("bash", ["-c", `printf '%s\\n' ${cmd}`], { encoding: "utf8" }).stdout.split("\n").filter(Boolean);
     assert.deepEqual(argv, ["feat/thing", "1", title, "body.md"]);
     await started(w);
+  });
+
+  it("refuses a title with a newline before making a worktree or a brief", () => {
+    const w = repo("launch-newline");
+    const r = w.launch("--title", "[7] first\nsecond");
+    assert.equal(r.status, 1, r.out);
+    assert.match(r.out, /newline/);
+    assert.equal(existsSync(w.wt), false);
+    assert.equal(existsSync(join(w.state, "briefs", "7-thing.md")), false);
   });
 
   it("refuses a base that is not pushed, before making a worktree", () => {

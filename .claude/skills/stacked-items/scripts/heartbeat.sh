@@ -21,8 +21,16 @@ held() {
 }
 # The held pull requests by identity, so a hold cleared and another set between two polls still shows as new.
 held_ids() { held | awk -F: '{ print $2 }' | sort -u; }
-new_held() { [ -n "$(comm -13 <(printf '%s\n' "$before") <(held_ids))" ]; }
+# Each poll is compared with the poll before it, and then becomes that poll: a pull request held at the start, cleared
+# at one poll and held again at the next is new at the second, and one held all along never ends the wait.
 before=$(held_ids)
+new_held() {
+  local now new
+  now=$(held_ids)
+  new=$(comm -13 <(printf '%s\n' "$before") <(printf '%s\n' "$now"))
+  before=$now
+  [ -n "$new" ]
+}
 i=1
 while [ "$i" -le "$mins" ]; do
   sleep "$tick"
