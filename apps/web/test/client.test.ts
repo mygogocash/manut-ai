@@ -561,6 +561,49 @@ describe("the API client", () => {
     });
     await expect(api.getApproval("t")).rejects.toMatchObject({ status: 0, code: "network" });
   });
+
+  // Two web reads started in one tick would both renew an expired access cookie with one refresh token, and the server
+  // refuses the second, which reads as a lost sign-in (CodeRabbit, #575).
+  it("starts a web request only after the one before it has its answer, so renewals never overlap", async () => {
+    const open: Array<() => void> = [];
+    let running = 0;
+    let most = 0;
+    const api = createHttpApi({
+      origin: "https://api.example.test",
+      operatorKey: () => null,
+      fetch: () => {
+        running += 1;
+        most = Math.max(most, running);
+        return new Promise<Response>((resolve) => {
+          open.push(() => {
+            running -= 1;
+            resolve(json({ ok: true }));
+          });
+        });
+      },
+    });
+    const feed = api.webFeed("shop-1");
+    const approvals = api.webApprovals("shop-1", "open");
+    await vi.waitFor(() => expect(open).toHaveLength(1));
+    open[0]!();
+    await vi.waitFor(() => expect(open).toHaveLength(2));
+    open[1]!();
+    await Promise.all([feed, approvals]);
+    expect(most).toBe(1);
+  });
+
+  it("lets the next web request go when the one before it failed", async () => {
+    let n = 0;
+    const api = createHttpApi({
+      origin: "https://api.example.test",
+      operatorKey: () => null,
+      fetch: () => (++n === 1 ? Promise.reject(new TypeError("offline")) : Promise.resolve(json({}))),
+    });
+    const first = api.webFeed("s").catch((e: unknown) => e);
+    const second = api.webFeed("s");
+    expect(await first).toMatchObject({ code: "network" });
+    await expect(second).resolves.toBeDefined();
+  });
 });
 
 // The owner's people (docs/pilot-api.md, "Helpers", "Operator routes"): six routes under the admin gate. Each change sends

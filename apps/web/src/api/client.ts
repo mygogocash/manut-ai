@@ -160,6 +160,9 @@ export function createHttpApi(options: HttpApiOptions): PilotApi {
   const origin = options.origin.replace(/\/+$/, "");
   const doFetch = options.fetch ?? ((input, init) => globalThis.fetch(input, init));
 
+  /// The end of the line of web requests waiting for their turn (see `send`); it never rejects.
+  let webTail: Promise<void> = Promise.resolve();
+
   /// One request, answered with the response it got, whatever its status; one that never got an answer is ApiError 0
   /// `network`. Every route goes through here, so the key, the cookies and the body are decided in one place.
   async function send(req: Request): Promise<Response> {
@@ -188,10 +191,24 @@ export function createHttpApi(options: HttpApiOptions): PilotApi {
     if (req.noStore) init.cache = "no-store";
     if (req.signal) init.signal = req.signal;
 
+    // The web app's own routes renew an expired access cookie with the refresh cookie, and the server accepts one renewal
+    // per refresh token. Two reads started in the same tick would both renew; the refused one would look like a lost
+    // sign-in. Each web request therefore starts only once the one before it has its answer's headers, which is when the
+    // browser has stored any cookie that answer set, so a later request renews with the newest cookie or none at all.
+    let release: () => void = () => {};
+    if (req.web) {
+      const before = webTail;
+      webTail = new Promise<void>((done) => {
+        release = done;
+      });
+      await before;
+    }
     try {
       return await doFetch(`${origin}${req.path}${query}`, init);
     } catch {
       throw new ApiError(0, "network");
+    } finally {
+      release();
     }
   }
 
