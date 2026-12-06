@@ -28,6 +28,7 @@
     "@manut/books": "workspace:*",
     "@manut/format": "workspace:*",
     "@manut/mask-secrets": "workspace:*",
+    "@manut/notify-rules": "workspace:*",
     "@manut/member-grants": "workspace:*",
     "@manut/people-rules": "workspace:*",
     "@manut/routine-rules": "workspace:*",

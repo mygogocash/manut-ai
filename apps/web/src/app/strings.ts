@@ -120,6 +120,23 @@ export type AppStrings = {
   signingOut: string;
   signOutOffline: string;
   signOutFailed: string;
+  /// Workspace notifications (item 349): the row on each workspace, and the words a workspace push shows (swPush.ts).
+  notify: {
+    title: string;
+    body: string;
+    quiet: (start: string, end: string) => string;
+    loading: string;
+    unsupported: string;
+    unavailable: string;
+    denied: string;
+    failed: string;
+    retry: string;
+    on: string;
+    off: string;
+    pushTitle: string;
+    pushOne: string;
+    pushMany: (n: number) => string;
+  };
 
   needsTitle: string;
   loadingNeeds: string;
@@ -600,6 +617,22 @@ export const en: AppStrings = {
   signingOut: "Signing out",
   signOutOffline: "You're offline. Sign out when you're back online, so this phone keeps nothing.",
   signOutFailed: "Manut AI did not answer, so you're still signed in. Try again.",
+  notify: {
+    title: "Workspace notifications",
+    body: "Tells this phone when something waits for you. It never shows what it is, and nothing is approved from it.",
+    quiet: (start, end) => `Quiet from ${start} to ${end}, Bangkok time. Nothing comes then.`,
+    loading: "Checking notifications",
+    unsupported: "This browser cannot show notifications. On an iPhone, open Manut AI from your Home Screen.",
+    unavailable: "Notifications are not switched on for Manut AI yet.",
+    denied: "Notifications are blocked for Manut AI in this browser's settings.",
+    failed: "That did not work. Try again.",
+    retry: "Try again",
+    on: "On",
+    off: "Off",
+    pushTitle: "Manut AI needs you",
+    pushOne: "One new thing waits for you.",
+    pushMany: (n) => `${n} new things wait for you.`,
+  },
 
   needsTitle: "Needs you",
   loadingNeeds: "Loading what waits for you",
