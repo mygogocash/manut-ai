@@ -17,6 +17,8 @@
 //                                              worktree's HEAD to lead-at-ready, so a test sees it came before the merge,
 //                                              and then runs on-ready when it exists: a test's own commands for what
 //                                              happens while GitHub is asked, such as the lead's worktree changing branch
+//   pr view <N> --json state ...              answers MERGED, CLOSED or OPEN from pr-<N>.json (as setPull writes it),
+//                                              or fails when there is none (the merge queue, 299e)
 //   auth token                                 fails, so the scripts keep the made-up GH_TOKEN the tests give
 //   run list [--branch B] [--commit S] [--event E] ...   answers the runs in runs.json (each with databaseId, attempt,
 //                                              event, status, conclusion, headBranch, headSha and optional jobs) that
@@ -44,6 +46,10 @@ count_read() { local n; n=$(cat "$d/$1" 2>/dev/null || echo 0); n=$((n + 1)); ec
 repo=mygogocash/manut-ai
 case "$1 $2" in
   "auth token") exit 1 ;;
+  "pr view")
+    [ -f "$d/pr-$3.json" ] || exit 1
+    jq '{state: (if .merged then "MERGED" elif .state == "open" then "OPEN" else "CLOSED" end)}' "$d/pr-$3.json" > "$d/pr-viewed.json"
+    answer "$d/pr-viewed.json" ;;
   "api user")
     [ -f "$d/user.fail" ] && { echo "gh: Bad credentials (HTTP 401)" >&2; exit 1; }
     answer "$d/user.json" ;;

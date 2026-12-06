@@ -453,3 +453,162 @@ describe("a conflict in docs/backlog.md alone (item 299d)", () => {
     assert.equal(spawnSync("git", ["-C", l.wt(1), "status", "--porcelain"], { encoding: "utf8" }).stdout, "", "the item's worktree is clean");
   });
 });
+
+describe("a conflict in docs/plan.md, settled by rows (item 299e)", () => {
+  const row = (status, id, work) => `| ${status} | ${id}. ${work} | | Opus |`;
+  const planOf = (rows) => ["# Plan", "", "| Order | Work | Waits on | Model |", "| --- | --- | --- | --- |", ...rows, "", "The end.", ""].join("\n");
+  const base = [
+    row("todo", "299x", "Before"), row("todo", "299z", "Item 1"), row("todo", "300", "Three hundred"),
+    row("todo", "301", "Three hundred and one"), row("todo", "302", "After"),
+  ];
+  /** The plan on alpha before item 1 branches; then item 1 marks its own row 299z and starts 300 (and `extra`, a line after
+   *  300, when given), and alpha marks 300 and 301 merged: one conflicted hunk from 299z to 301. Item 1 is green on its head. */
+  const plans = (name, { extra = row("todo", "300a", "Added by item 1"), itemFiles = {}, alphaFiles = {} } = {}) => {
+    const l = lane(name);
+    l.alpha({ "docs/plan.md": planOf(base), "docs/backlog.md": `backlog of: ${planOf(base)}` });
+    const branchRows = [base[0], row("done (`feat/1`)", "299z", "Item 1"), row("started on the branch", "300", "Three hundred"), extra, base[3], base[4]];
+    const head = l.item(1, { "docs/plan.md": planOf(branchRows), "item-1.txt": "1\n", ...itemFiles });
+    const alphaRows = [base[0], base[1], row("done. Merged 6 Dec", "300", "Three hundred"), row("done. Merged 6 Dec", "301", "Three hundred and one"), base[4]];
+    const before = l.alpha({ "docs/plan.md": planOf(alphaRows), ...alphaFiles });
+    l.queue(1);
+    l.runs([ghRun({ id: 31, branch: "feat/1", sha: head })]);
+    return { l, before };
+  };
+  /** Alpha's rows, the branch's own row 299z, and its new row 300a after 300, the row it followed. */
+  const settled = planOf([
+    row("todo", "299x", "Before"), row("done (`feat/1`)", "299z", "Item 1"), row("done. Merged 6 Dec", "300", "Three hundred"),
+    row("todo", "300a", "Added by item 1"), row("done. Merged 6 Dec", "301", "Three hundred and one"), row("todo", "302", "After"),
+  ]);
+  const clean = (l) => {
+    assert.equal(spawnSync("git", ["-C", l.wt(1), "rev-parse", "-q", "--verify", "MERGE_HEAD"]).status, 1, "no merge left going");
+    assert.equal(spawnSync("git", ["-C", l.wt(1), "status", "--porcelain"], { encoding: "utf8" }).stdout, "", "the item's worktree is clean");
+  };
+
+  it("settles a conflict in the plan alone: alpha's rows, the item's own row as the branch has it, its new row kept", () => {
+    const { l, before } = plans("plan-only");
+    const p = l.pass();
+    assert.equal(p.rc, 0, p.err);
+    assert.match(p.log, /#41 took alpha [0-9a-f]{8} \([0-9a-f]+\); docs\/plan\.md merged by rows; CI again/);
+    assert.ok(l.holds(before, "feat/1"), "alpha is in the item's branch");
+    assert.equal(l.git("show", `${l.remote("feat/1")}:docs/plan.md`) + "\n", settled);
+    assert.equal(l.git("show", `${l.remote("feat/1")}:docs/backlog.md`) + "\n", `backlog of: ${settled}`, "the backlog is written from the settled plan");
+    assert.equal(l.file("merge-held.txt"), "", "nothing held");
+  });
+
+  it("settles a conflict in the plan and the backlog together", () => {
+    const { l } = plans("plan-and-backlog", { itemFiles: { "docs/backlog.md": "backlog of: item\n" }, alphaFiles: { "docs/backlog.md": "backlog of: alpha\n" } });
+    const p = l.pass();
+    assert.equal(p.rc, 0, p.err);
+    assert.match(p.log, /docs\/plan\.md merged by rows; CI again/);
+    assert.equal(l.git("show", `${l.remote("feat/1")}:docs/plan.md`) + "\n", settled);
+    assert.equal(l.git("show", `${l.remote("feat/1")}:docs/backlog.md`) + "\n", `backlog of: ${settled}`);
+    assert.equal(l.file("merge-held.txt"), "");
+  });
+
+  it("still holds when another file conflicts too", () => {
+    const { l, before } = plans("plan-and-more", {
+      itemFiles: { "a.txt": TEN_LINES.replace("line 10\n", "line 10 on the item\n") },
+      alphaFiles: { "a.txt": TEN_LINES.replace("line 10\n", "line ten\n") },
+    });
+    const p = l.pass();
+    assert.equal(p.rc, 0, p.err);
+    assert.match(l.file("merge-held.txt"), /conflict taking alpha in: a\.txt docs\/plan\.md/);
+    assert.doesNotMatch(p.log, /merged by rows/);
+    assert.ok(!l.holds(before, "feat/1"));
+    clean(l);
+  });
+
+  it("holds, with the merge aborted, when a conflicted hunk holds a line that is not a plan row", () => {
+    const { l, before } = plans("plan-prose", { extra: "Some prose the item wrote between the rows." });
+    const p = l.pass();
+    assert.equal(p.rc, 0, p.err);
+    assert.match(l.file("merge-held.txt"), /conflict taking alpha in: docs\/plan\.md/);
+    assert.doesNotMatch(l.file("merge-held.txt"), /still in progress/);
+    assert.doesNotMatch(p.log, /merged by rows/);
+    assert.ok(!l.holds(before, "feat/1"));
+    clean(l);
+  });
+
+  it("holds, with the merge aborted, when the backlog cannot be written after the plan was settled", () => {
+    const { l } = plans("plan-backlog-fails");
+    writeFileSync(join(l.bin, "backlog.fail-after"), "");
+    const p = l.pass();
+    assert.equal(p.rc, 0, p.err);
+    assert.match(l.file("merge-held.txt"), /conflict taking alpha in: docs\/plan\.md/);
+    assert.doesNotMatch(l.file("merge-held.txt"), /still in progress/);
+    clean(l);
+  });
+});
+
+describe("plan-merge.py on its own (item 299e)", () => {
+  const script = join(dirname(fileURLToPath(import.meta.url)), "plan-merge.py");
+  const settle = (name, text, item = "5") => {
+    const f = join(scratch, `${name}.md`);
+    writeFileSync(f, text);
+    const out = spawnSync("python3", [script, item, f], { encoding: "utf8" });
+    return { status: out.status, err: out.stderr, text: readFileSync(f, "utf8") };
+  };
+  it("puts a branch row with no row before it in the hunk before the row it preceded", () => {
+    const r = settle("first-row", "<<<<<<< HEAD\n| todo | 4a. New | | Opus |\n| todo | 5. Mine | | Opus |\n=======\n| done | 5. Alpha's | | Opus |\n>>>>>>> abc\n");
+    assert.equal(r.status, 0, r.err);
+    assert.equal(r.text, "| todo | 4a. New | | Opus |\n| todo | 5. Mine | | Opus |\n");
+  });
+  it("leaves the file as it was when a marker would remain or a row would appear twice", () => {
+    const unfinished = "<<<<<<< HEAD\n| todo | 5. Mine | | Opus |\n";
+    assert.deepEqual([settle("unfinished", unfinished).status, settle("unfinished", unfinished).text], [1, unfinished]);
+    const twice = "| todo | 6. Six | | Opus |\n<<<<<<< HEAD\n| todo | 6. Six moved | | Opus |\n=======\n| todo | 7. Seven | | Opus |\n>>>>>>> abc\n";
+    const r = settle("twice", twice);
+    assert.equal(r.status, 1);
+    assert.match(r.err, /row 6 would appear twice/);
+    assert.equal(r.text, twice);
+  });
+});
+
+describe("entries already merged or closed on GitHub (item 299e)", () => {
+  it("drops an entry within the lookahead whose pull request is merged or closed, and asks only about those", () => {
+    const l = lane("already-done", { lookahead: 2 });
+    const heads = [1, 2, 3, 4].map((k) => l.item(k));
+    setPull(l.bin, 41, pullState({ merged: true, branch: "feat/1", sha: heads[0] }));
+    setPull(l.bin, 42, pullState({ merged: false, open: false, branch: "feat/2", sha: heads[1] }));
+    l.queue(1, 2, 3, 4);
+    const p = l.pass();
+    assert.equal(p.rc, 0, p.err);
+    assert.match(p.log, /#41 is already merged on GitHub: dropped/);
+    assert.match(p.log, /#42 is already closed on GitHub: dropped/);
+    assert.equal(l.file("merge-queue.txt"), "cc-item-3:43:299z:Item 3\ncc-item-4:44:299z:Item 4\n");
+    assert.equal(l.file("merge-held.txt"), "");
+    // the two left are the lookahead now and get their runs; nothing was started for the dropped ones
+    assert.deepEqual(l.dispatchedRefs(), ["feat/3", "feat/4"]);
+    const viewed = () => l.calls().filter((c) => c[0] === "pr" && c[1] === "view").map((c) => c[2]);
+    assert.deepEqual(viewed(), ["41", "42", "43", "44"]);
+    // once each pass, and only within the lookahead: a fifth entry behind it is not asked about
+    l.item(5);
+    l.queue(3, 4, 5);
+    l.pass();
+    assert.deepEqual(viewed().slice(4), ["43", "44"]);
+  });
+});
+
+describe("alpha's health on its newest head (item 299e)", () => {
+  const SHA = "5cea5ab7".padEnd(40, "0");
+  const health = (w) => {
+    const out = spawnSync("bash", ["-c", '. "$0"; alpha_health; echo "red=$alpha_red"', queue], { env: { ...process.env, PATH: `${w.dir}:${process.env.PATH}`, MERGE_QUEUE_DIR: join(w.dir, "q"), MERGE_QUEUE_SOURCED: "1", HOME: w.dir }, encoding: "utf8" });
+    assert.equal(out.status, 0, out.stderr);
+    return /red=(.*)$/.exec(out.stdout.trim())[1];
+  };
+  const alphaRun = (id, event, conclusion, sha = SHA) => ({ databaseId: id, event, status: "completed", conclusion, headSha: sha });
+
+  it("reads green when any finished run on the newest head succeeded, though the newest run is red", () => {
+    const w = world("alpha-two-runs");
+    w.runs([alphaRun(62, "workflow_dispatch", "failure"), alphaRun(61, "push", "success")]);
+    w.jobs(62, ["success", "failure"]);
+    assert.equal(health(w), "");
+  });
+
+  it("reads red when every finished run on the newest head failed, and does not look at an older head", () => {
+    const w = world("alpha-all-red");
+    w.runs([alphaRun(64, "push", "failure"), alphaRun(63, "workflow_dispatch", "failure"), alphaRun(60, "push", "success", "b".repeat(40))]);
+    w.jobs(64, ["failure"]);
+    assert.match(health(w), /^alpha red after 5cea5ab7 \(run 64\)/);
+  });
+});

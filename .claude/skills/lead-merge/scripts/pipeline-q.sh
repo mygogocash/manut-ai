@@ -17,9 +17,11 @@
 #     started, so their runs go on while the front merges. An entry whose run is going, or green, on an older alpha is
 #     left alone: when it reaches the front it may merge with no new run, and alpha moving does not cancel its run.
 # A red run is re-run once (most reds have been runner or install flakes); red again, or a conflict, holds the entry in
-# merge-held.txt with the reason and the queue goes on. A cancelled run is not a red one (item 299b: run 47293651935 spent
-# the re-run on jobs that had been cancelled): the entry gets a fresh run instead, and keeps its re-run. Exits after
-# IDLE_MIN minutes (default 180) with nothing queued.
+# merge-held.txt with the reason and the queue goes on. A conflict in docs/backlog.md alone is settled by writing it again
+# (item 299d), and one in docs/plan.md (with or without the backlog) by plan rows (item 299e). An entry GitHub shows merged
+# or closed is dropped when it comes within the lookahead (item 299e). A cancelled run is not a red one (item 299b: run
+# 47293651935 spent the re-run on jobs that had been cancelled): the entry gets a fresh run instead, and keeps its re-run.
+# Exits after IDLE_MIN minutes (default 180) with nothing queued.
 #
 # Since item 299b (4 Dec 2026) a push of a helper's branch starts no CI run (ci.yml runs on pushes of main and alpha
 # alone), so the queue starts the runs it merges on by `gh workflow run`, once per head (merge-dispatched.txt), and once
@@ -96,22 +98,41 @@ only_cancelled() {
   echo "$st"
 }
 
-# Sets alpha_red to why nothing may merge now, or to "" (item 299c). It reads alpha's newest push run that finished and
-# was not cancelled: red there means the last merges made a bad combination, and merging more on top would only bury it,
-# so the queue waits until a newer run of alpha is green. A run that failed only through cancelled jobs is not red. When
-# GitHub cannot be read, nothing else in the pass can be either, so it does not stop the queue on its own.
+# Sets alpha_red to why nothing may merge now, or to "" (item 299c). It reads alpha's runs (push, or started by hand) that
+# finished and were not cancelled: red there means the last merges made a bad combination, and merging more on top would
+# only bury it, so the queue waits until a newer run of alpha is green. A run that failed only through cancelled jobs is
+# not red. When GitHub cannot be read, nothing else in the pass can be either, so it does not stop the queue on its own.
+#
+# Alpha can have two finished runs on one head, a push and a re-run or a dispatch, and the newest of them need not be the
+# green one: on 5 Dec the queue held on a red run of 5cea5ab7 while another run of that same head was green. So it takes
+# the newest finished run's head, and alpha is green when any finished run on that head succeeded (item 299e).
 alpha_health() {
   local id sha st pr
   alpha_red=""
-  read -r id sha st <<<"$(gh run list --repo "$repo" --workflow ci.yml --branch alpha --event push --limit 10 --json databaseId,headSha,status,conclusion \
-    --jq '[.[] | select(.status == "completed" and .conclusion != "cancelled" and .conclusion != "skipped")][0] |
-          if . == null then "0 none none" else "\(.databaseId) \(.headSha) \(.conclusion)" end' 2>/dev/null || echo "0 none none")"
+  read -r id sha st <<<"$(gh run list --repo "$repo" --workflow ci.yml --branch alpha --limit 20 --json databaseId,event,headSha,status,conclusion \
+    --jq '[.[] | select((.event == "push" or .event == "workflow_dispatch") and .status == "completed"
+                        and .conclusion != "cancelled" and .conclusion != "skipped")] as $r |
+          if ($r | length) == 0 then "0 none none"
+          else $r[0].headSha as $s |
+            if any($r[] | select(.headSha == $s); .conclusion == "success") then "\($r[0].databaseId) \($s) success"
+            else "\($r[0].databaseId) \($s) \($r[0].conclusion)" end
+          end' 2>/dev/null || echo "0 none none")"
   case "${st:-none}" in success|none) return 0 ;; esac
   [ "$(only_cancelled "$id")" = cancelled ] && return 0
   pr=$(awk -v s="$sha" '$1 == s { p = $2 } END { print p }' "$merged_log")
   # The pull request whose merge made that commit, or the commit itself when the queue did not make it.
   if [ -n "$pr" ]; then pr="#$pr"; else pr=${sha:0:8}; fi
   alpha_red="alpha red after $pr (run $id): gh run view $id --repo $repo --log-failed"
+}
+
+# "merged" or "closed" when GitHub shows pull request <pr> so, else "" (open, or GitHub could not be read, when the entry
+# is worked on as before). The lead sometimes merges an entry by hand, or one is contained in another and closed, while it
+# is still queued; the queue then took alpha into a branch that was already done with, or held it on a conflict (item 299e).
+pr_done() {
+  case "$(gh pr view "$1" --repo "$repo" --json state --jq .state 2>/dev/null)" in
+    MERGED) echo merged ;;
+    CLOSED) echo closed ;;
+  esac
 }
 
 # 0 when the current alpha may take a merge that has no CI run of its own: its head was not itself such a merge, or that
@@ -212,27 +233,55 @@ backlog_rebuilt() {
     git -C "$d" add docs/backlog.md && git -C "$d" commit -q --no-edit > /dev/null 2>&1
 }
 
+# Finishes a merge stopped on docs/plan.md (and perhaps docs/backlog.md): plan-merge.py settles the plan by rows for item
+# <item>, then the backlog is written again from it and the merge committed, as backlog_rebuilt does. The conflict is
+# written again in the plain style first, whatever merge.conflictStyle says, because plan-merge.py reads that one alone.
+# plan-merge.py is the queue's own copy, beside this script, so an entry branched before item 299e is settled too. 1, with
+# the merge left for refresh() to abort, when any step fails; plan-merge.py writes nothing when it fails.
+plan_merged() {
+  local d=$1 item=$2
+  git -C "$d" checkout -q --conflict=merge -- docs/plan.md 2>/dev/null &&
+    (cd "$d" && python3 "$here/plan-merge.py" "$item" docs/plan.md > /dev/null 2>&1) &&
+    git -C "$d" add docs/plan.md && backlog_rebuilt "$d"
+}
+
 # Bring alpha into the entry's worktree and push; 1 on a conflict (the merge is aborted). The push starts no run (item
-# 299b): the next pass finds the entry, now on the current alpha, with none, and starts one.
+# 299b): the next pass finds the entry, now on the current alpha, with none, and starts one. <item> is the entry's item id,
+# whose own plan row the branch's version wins.
 refresh() {
-  local d=$1 br=$2 files
+  local d=$1 br=$2 pr=$3 item=${4:-} files
   git -C "$d" merge-base --is-ancestor "$alpha" HEAD && return 0
   if git -C "$d" merge --no-edit -q "$alpha" > /dev/null 2>&1; then
-    git -C "$d" push -q origin "HEAD:$br" 2>/dev/null && log "#$3 took alpha ${alpha:0:8} ($(git -C "$d" rev-parse --short HEAD)); CI again"
+    git -C "$d" push -q origin "HEAD:$br" 2>/dev/null && log "#$pr took alpha ${alpha:0:8} ($(git -C "$d" rev-parse --short HEAD)); CI again"
     return 0
   fi
   files=$(git -C "$d" diff --name-only --diff-filter=U | tr '\n' ' ')
   # docs/backlog.md is written from docs/plan.md by backlog.py, so almost every merge into alpha changes it, and a conflict
-  # in it alone is settled by writing it again from the merged plan (item 299d). Anything else that conflicts still holds:
-  # plan rows, and every other file, need a person's judgement.
+  # in it alone is settled by writing it again from the merged plan (item 299d).
   if [ "$files" = "docs/backlog.md " ] && backlog_rebuilt "$d"; then
     git -C "$d" push -q origin "HEAD:$br" 2>/dev/null &&
-      log "#$3 took alpha ${alpha:0:8} ($(git -C "$d" rev-parse --short HEAD)); docs/backlog.md rebuilt; CI again"
+      log "#$pr took alpha ${alpha:0:8} ($(git -C "$d" rev-parse --short HEAD)); docs/backlog.md rebuilt; CI again"
     return 0
   fi
-  # A rebuild that failed after writing the backlog leaves it unlike the index, and the abort would then refuse: put the
-  # index's copy back first (a no-op when nothing was rebuilt), and say so if the merge is still going (CodeRabbit on #568).
-  [ "$files" = "docs/backlog.md " ] && git -C "$d" checkout -q -- docs/backlog.md 2>/dev/null
+  # A conflict in docs/plan.md comes from rows whose status changed on both sides, and the lead settled every one by hand
+  # with plan-merge.py's rule (alpha's rows, the item's own row as the branch has it, the branch's new rows kept), so the
+  # queue runs it (item 299e). A conflict in any other file still holds: that needs a person's judgement.
+  case "$files" in
+    "docs/plan.md "|"docs/backlog.md docs/plan.md ")
+      if [ -n "$item" ] && plan_merged "$d" "$item"; then
+        git -C "$d" push -q origin "HEAD:$br" 2>/dev/null &&
+          log "#$pr took alpha ${alpha:0:8} ($(git -C "$d" rev-parse --short HEAD)); docs/plan.md merged by rows; CI again"
+        return 0
+      fi ;;
+  esac
+  # A step that failed after writing a file leaves it unlike the index, and the abort would then refuse: put the index's
+  # copy back first (a no-op when nothing was written, and refused harmlessly for a path still unmerged), and say so if the
+  # merge is still going (CodeRabbit on #568). Each path on its own, since one checkout refuses all when one is unmerged.
+  case "$files" in
+    *docs/backlog.md*|*docs/plan.md*)
+      git -C "$d" checkout -q -- docs/backlog.md 2>/dev/null
+      git -C "$d" checkout -q -- docs/plan.md 2>/dev/null ;;
+  esac
   REASON="conflict taking alpha in: ${files:-the merge would not start (local changes?)}"
   git -C "$d" merge --abort 2>/dev/null || {
     git -C "$d" rev-parse -q --verify MERGE_HEAD > /dev/null && REASON="$REASON; the merge is still in progress in $d (abort it by hand)"
@@ -330,10 +379,16 @@ pass() {
 
   snap=$(mktemp); cp "$q" "$snap"
   ready=""; ready_how=""; inflight=""; n=0
-  local refresh_e=() refresh_d=() refresh_br=() refresh_pr=()
+  local refresh_e=() refresh_d=() refresh_br=() refresh_pr=() refresh_item=() done_as
   while IFS= read -r e; do
     [ -n "$e" ] || continue
     IFS=: read -r wt pr item title <<<"$e"
+    # An entry GitHub shows merged or closed leaves the queue before anything is done to its worktree (item 299e). Only
+    # those that would enter the lookahead are asked about, once each pass, so a long queue costs three reads a minute.
+    if [ $((n+1)) -le "$LOOKAHEAD" ]; then
+      done_as=$(pr_done "$pr")
+      if [ -n "$done_as" ]; then locked drop "$e"; log "#$pr is already $done_as on GitHub: dropped"; continue; fi
+    fi
     d="$T/$wt"; br=$(git -C "$d" branch --show-current 2>/dev/null)
     [ -n "$br" ] || { hold "$e" "no worktree or branch at $d"; continue; }
     sync_remote "$d" "$br" || { hold "$e" "the worktree and the branch on GitHub have diverged"; continue; }
@@ -348,7 +403,7 @@ pass() {
     [ "$onalpha" = 1 ] || [ "$window" = 1 ] || continue
     want_refresh=0
     entry_ci "$e" "$pr" "$br" "$head" "$window" "$onalpha" "$front"
-    if [ "$want_refresh" = 1 ]; then refresh_e+=("$e"); refresh_d+=("$d"); refresh_br+=("$br"); refresh_pr+=("$pr"); fi
+    if [ "$want_refresh" = 1 ]; then refresh_e+=("$e"); refresh_d+=("$d"); refresh_br+=("$br"); refresh_pr+=("$pr"); refresh_item+=("$item"); fi
     if [ -n "$ready" ]; then
       ready_d="$d"; ready_pr="$pr"; ready_item="$item"; ready_title="$title"; ready_br="$br"; ready_head="$head"; break
     fi
@@ -367,11 +422,12 @@ pass() {
       [ "$r" = 0 ] && return 0
       refresh_e=("$ready" ${refresh_e[@]+"${refresh_e[@]}"}); refresh_d=("$ready_d" ${refresh_d[@]+"${refresh_d[@]}"})
       refresh_br=("$ready_br" ${refresh_br[@]+"${refresh_br[@]}"}); refresh_pr=("$ready_pr" ${refresh_pr[@]+"${refresh_pr[@]}"})
+      refresh_item=("$ready_item" ${refresh_item[@]+"${refresh_item[@]}"})
     fi
   fi
 
   for i in ${refresh_e[@]+"${!refresh_e[@]}"}; do
-    REASON=""; refresh "${refresh_d[$i]}" "${refresh_br[$i]}" "${refresh_pr[$i]}" || hold "${refresh_e[$i]}" "$REASON"
+    REASON=""; refresh "${refresh_d[$i]}" "${refresh_br[$i]}" "${refresh_pr[$i]}" "${refresh_item[$i]}" || hold "${refresh_e[$i]}" "$REASON"
   done
   return 0
 }
