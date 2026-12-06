@@ -64,6 +64,7 @@ const NOTE_WORDS: Record<AskNote, Key> = {
   too_large: "machines.note.too_large",
   unwritten: "machines.note.unwritten",
   displaced_kept: "machines.note.displaced_kept",
+  bad_file: "machines.note.bad_file",
 };
 
 /** A note's tone: what settled well, what only holds back, and what the person must do or know. */
@@ -102,6 +103,7 @@ const NOTE_TONE: Record<AskNote, "ok" | "info" | "warn"> = {
   too_large: "warn",
   unwritten: "warn",
   displaced_kept: "warn",
+  bad_file: "warn",
 };
 
 function Note({ note }: { note: AskNote }) {

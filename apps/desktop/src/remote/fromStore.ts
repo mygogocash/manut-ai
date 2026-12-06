@@ -60,13 +60,24 @@ export function sourceOf(state: AppState, key: string): ChatSource | null {
     updatedAt = Math.max(updatedAt, item.ts);
     if (item.kind === "user" || item.kind === "assistant") {
       // A message still held on the Mac (the steer queue) has not been sent; the phone sees what the chat holds.
-      if (!item.held) {
+      // A row still preparing its hand-over, or one that failed, never reached the agent: showing it would let the phone match it to
+      // a delivery, drop its own outgoing entry with the file and Try again, and show an ordinary message nobody received
+      // (CodeRabbit, PR 537). A row appears once `local.handoff` clears `preparing`.
+      if (!item.held && !(item.kind === "user" && (item.preparing || item.error))) {
         const files = item.files ?? [];
         const pictures = [
           ...files.flatMap((f, index) => f.kind === "image" && /\.(png|jpe?g|webp)$/i.test(f.name) ? [{ index, name: f.name }] : []),
           ...splitMedia(item.text).paths.flatMap((path, index) => /\.(png|jpe?g|webp)$/i.test(path) ? [{ index: files.length + index, name: fileName(path) }] : []),
         ];
-        items.push({ kind: "message", id: item.id, role: item.kind, text: item.text, ts: item.ts, ...(pictures.length ? { pictures } : {}) });
+        // A file that is not a picture shows by its name alone (item 343b): its words stay on the Mac.
+        const named = files.flatMap((f) => (f.kind === "file" ? [{ name: f.name }] : []));
+        // The person's message as the agent's session holds it (item 343b): waiting behind its turn, or taken, with when. Only
+        // the agent's own events set these (the store's `wait`, and `readAt` from the turn that started with it or the agent's
+        // `message.taken`): a time of 0 says only that a history read back was running, and a steer's mark is the steer's
+        // acceptance rather than a read, so neither is a Seen.
+        const seenAt = item.kind === "user" && !item.wait && !item.steered && item.readAt !== undefined && item.readAt > 0 ? item.readAt : null;
+        const queued = item.kind === "user" && item.wait === "queued";
+        items.push({ kind: "message", id: item.id, role: item.kind, text: item.text, ts: item.ts, ...(pictures.length ? { pictures } : {}), ...(named.length ? { files: named } : {}), ...(seenAt !== null ? { seenAt } : {}), ...(queued ? { queued: true as const } : {}) });
       }
     } else if (item.kind === "approval") items.push(approvalOf(chat, item));
     else if (item.kind === "clarify") items.push(questionOf(chat, item));
