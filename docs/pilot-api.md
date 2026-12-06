@@ -3625,6 +3625,10 @@ Keychain item) that the page never sees, and sends each `/v1/web/` request with 
 `Origin` and the jar's cookies, and no `Sec-Fetch-Site`. Outside these routes it reaches only `GET /v1/health` and
 `POST /v1/auth/email/code`, with no cookie.
 
+Both apps call these routes through one typed client, `cloudClient` in `@manut/mobile-ui` (item 341c), over a transport
+each gives: the web's fetch (`webTransport`) or the phone's plugin (`phoneTransport`). Answers and refusals read the same
+on both. The phone signs out with `POST /v1/web/sign-out` and then empties the plugin's jar.
+
 **The cookies.** Each is `__Host-` (this exact host, every path), `Secure`, `HttpOnly` and `SameSite=Strict`:
 
 | Cookie | Value | Lasts |
