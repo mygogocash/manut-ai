@@ -1689,10 +1689,14 @@ export function createSessions(host: SessionHost, store: () => Store = getStore,
     store().dispatch({ type: "local.user", bot: key, id: lid, text: t, now, files: p.shown, posted: true });
     sentFiles.keep(id, t, p.saved, now);
     try {
-      await input(id, { ...p.input, id: lid }, LOCAL_OWNER, () => may() ?? (rec(id)?.view === "terminal" ? "not_taken" : null));
+      // The rewind snapshot inside `input` awaits too, so a second file that passed the checks above beside the first can find the lane
+      // busy by now: a turn running, or an ask waiting, would let this message join it, which a file never does (CodeRabbit, PR 537).
+      await input(id, { ...p.input, id: lid }, LOCAL_OWNER, () => may() ?? (rec(id)?.view === "terminal" || mustHoldHere(id, key) || asksIn(store().getState(), key).length > 0 ? "not_taken" : null));
       return null;
     } catch (e) {
       store().dispatch({ type: "send.failed", bot: key, id: lid, error: errText(e) });
+      // A message refused before the hand-over was never sent, so its book entry goes too and a restart does not show it as sent.
+      if (e instanceof RefusedSend) sentFiles.drop(id, now);
       return e instanceof RefusedSend ? e.reason : "not_taken";
     }
   };

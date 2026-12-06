@@ -85,6 +85,14 @@ export function createSentFiles(d: SentFilesDeps) {
       save(putSentFiles(book, id, String(now), { ts: now / 1000, text, files: [...saved] }));
     },
 
+    /** Takes back an entry `keep` wrote for a message refused before it reached the agent, so a restart does not show it as sent. */
+    drop(id: string, now: number): void {
+      const mid = String(now);
+      if (!book[id]?.[mid]) return;
+      const { [mid]: _gone, ...rest } = book[id];
+      save({ ...book, [id]: rest });
+    },
+
     /** The bubbles session `id`'s book brings back, one at a time, each file read again from its saved copy (one that cannot
      *  be read is shown as a plain file), leaving out those older than `oldest` (seconds), which the chat no longer keeps. One
      *  at a time, so the caller can stop as soon as its chat has loaded, before the next one's files are read. */

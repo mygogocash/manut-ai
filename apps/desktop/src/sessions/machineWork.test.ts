@@ -235,3 +235,28 @@ it("hands nothing to the agent when the session went to its terminal view while 
   expect(await s.sessions.routeFile(id, "Read this", { name: "notes.txt", text: "words" })).toBe("not_taken");
   expect(s.chatInput).not.toHaveBeenCalled();
 });
+
+it("holds back a file when a turn began during the rewind snapshot, and forgets its book entry (item 343b, CodeRabbit PR 537)", async () => {
+  const stored: string[] = [];
+  const s = await setup();
+  vi.stubGlobal("localStorage", { getItem: () => null, setItem: (_k: string, v: string) => void stored.push(v), removeItem: () => {} });
+  const opened = await s.open();
+  if (!opened.ok) throw new Error("not queued");
+  await vi.waitFor(() => expect(s.chatStart).toHaveBeenCalledTimes(1));
+  const id = opened.id;
+  s.sinks.get(id)!({ event: "turn.start" });
+  s.sinks.get(id)!({ event: "turn.end", reason: "done" } as unknown as ChatEvent);
+  s.chatInput.mockClear();
+  // The first look passes; a turn starts before the second, as the other file's turn would while this one waited on the snapshot.
+  let looks = 0;
+  const may = () => {
+    if (++looks === 2) s.sinks.get(id)!({ event: "turn.start" });
+    return null;
+  };
+  expect(await s.sessions.routeFile(id, "Read this", { name: "notes.txt", text: "words" }, may)).toBe("not_taken");
+  expect(s.chatInput).not.toHaveBeenCalled();
+  // Refused before the hand-over, so a restart must not bring it back as sent: the last write of the book holds no such entry.
+  const last = stored.at(-1) ?? "";
+  expect(stored.some((v) => v.includes("/files/notes.txt"))).toBe(true);
+  expect(last.includes("/files/notes.txt")).toBe(false);
+});
