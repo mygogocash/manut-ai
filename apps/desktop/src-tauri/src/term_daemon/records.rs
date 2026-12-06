@@ -238,6 +238,10 @@ pub struct ManifestSession {
     /// the masker wrote none, so a successor does not replay that history as masked (it may hold a credential).
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub masked: bool,
+    /// Whether a lane's retained stderr went through the stream masker before it was kept. A predecessor from before the
+    /// masker wrote none, so a successor does not replay that stderr (it may hold a credential).
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub stderr_masked: bool,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]

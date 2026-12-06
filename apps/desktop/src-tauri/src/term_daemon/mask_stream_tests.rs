@@ -335,6 +335,9 @@ fn a_long_value_stays_masked_after_its_name_is_trimmed() {
         out.extend(m.feed(value.as_bytes(), t0));
     }
     out.extend(m.feed(value.as_bytes(), t0));
+    // the assignment's name has left the line and the masker carries the value on, so it is the continuation that masks it
+    assert!(!m.line.contains("token="), "the name was not trimmed");
+    assert!(m.cont, "the value is not being continued");
     out.extend(m.flush());
     let text = String::from_utf8(out).unwrap();
     assert!(!shows(&text, &value, 8));
@@ -353,6 +356,8 @@ fn a_quoted_value_with_spaces_stays_masked_through_repeated_trims() {
     for _ in 0..400 {
         out.extend(m.feed(words.as_bytes(), t0));
     }
+    assert!(!m.line.contains("password="), "the name was not trimmed");
+    assert!(m.cont && m.quote == Some('"'), "the quoted value is not being continued");
     out.extend(m.flush());
     let text = String::from_utf8(out).unwrap();
     assert!(!text.contains("qwertyuiop"), "a masked word was shown at byte {}", text.find("qwertyuiop").unwrap_or(0));
@@ -412,4 +417,27 @@ fn a_quoted_value_resumed_from_a_ring_ends_at_its_closing_quote() {
     let shown = String::from_utf8(out).unwrap();
     assert!(!shown.contains("zzqq") && !shown.contains("wxyzv"), "{shown}");
     assert!(shown.ends_with("\" done\r\n"), "{shown}");
+}
+
+/// A long double-quoted value with apostrophes in it ends at the closing double quote: the first trim reads the quote that
+/// opened the value (the character before its span), not an apostrophe inside it, so the text after the value is shown and
+/// every word inside it, before and after an apostrophe, stays masked. The value starts with no apostrophe or with one, so
+/// the span the first trim reads holds an even or an odd number of them whichever way the cut falls.
+#[test]
+fn an_apostrophe_in_a_long_double_quoted_value_does_not_become_its_delimiter() {
+    for lead in ["", "it's ", "a'b'c "] {
+        let (mut m, t0) = (StreamMasker::new(), Instant::now());
+        let words = "qwertyuiop'asdfghjkl zxcvbnmqwerty ";
+        let mut out = m.feed(format!("say password=\"{lead}").as_bytes(), t0);
+        for _ in 0..400 {
+            out.extend(m.feed(words.as_bytes(), t0));
+        }
+        assert!(m.cont, "the value outgrew the kept context");
+        assert_eq!(m.quote, Some('"'), "{lead}");
+        out.extend(m.feed(b"\" visible words\r\n", t0));
+        out.extend(m.flush());
+        let text = String::from_utf8(out).unwrap();
+        assert!(!text.contains("qwertyuiop") && !text.contains("asdfghjkl") && !text.contains("zxcvbnm"), "{lead}: a masked word was shown");
+        assert!(text.ends_with("\" visible words\r\n"), "{lead}: {}", &text[text.len().saturating_sub(40)..]);
+    }
 }

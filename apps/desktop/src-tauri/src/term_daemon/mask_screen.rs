@@ -29,17 +29,28 @@ use crate::mask;
 /// titles or queries cannot grow the daemon's memory.
 const CONTROLS_MAX: usize = 64 * 1024;
 
-/// The most rows' masks kept by their text. A screen that scrolls shows again rows it showed a moment ago, so each is read
-/// by the patterns once.
 /// The most bytes of one unfinished control sequence kept. An OSC with no end must not grow the daemon's memory, so past
 /// this the rest is skipped up to its terminator and the sequence is dropped.
 const RUN_MAX: usize = 64 * 1024;
 
+/// The most bytes of one unfinished inline image kept: the page's image add-on takes a sequence up to 8 MiB, and an image
+/// the page can show must reach it. An image draws nothing in the shadow and holds no key's text, so it is queued as a
+/// control like a title, with the larger bound only for the sequences that open as an image protocol.
+const IMAGE_RUN_MAX: usize = 8 * 1024 * 1024;
+
+/// The most rows' masks kept by their text. A screen that scrolls shows again rows it showed a moment ago, so each is read
+/// by the patterns once.
 const ROWS_KEPT: usize = 2048;
+
+/// How many of a row's last quotes are each tried as the one that opens an unfinished quoted value.
+const QUOTES_PROBED: usize = 8;
 
 /// Private modes the page is not handed while on the alternate screen, because the shadow draws their effect itself:
 /// origin mode, wrapping, the cursor shown (its diff carries that), the screens themselves and saving the cursor.
 const DRAWING_MODES: [&str; 7] = ["6", "7", "25", "47", "1047", "1048", "1049"];
+
+/// A text read from the screen, with the offset, row, column and width of each cell in it.
+type RowText = (String, Vec<(usize, u16, u16, bool)>);
 
 pub struct ScreenMasker {
     stream: StreamMasker,
@@ -74,6 +85,9 @@ pub struct ScreenMasker {
     /// The texts of the rows the last scan read as a private key's body. When the header scrolls off the top, the body
     /// rows left on screen are still a body: a row stays one while its text is in this set and is base64 as before.
     bodies: HashSet<String>,
+    /// Whether the last read of the screen found a key block's header or body on it. While one is on the screen, the
+    /// program's bytes are given to the shadow in steps that read the screen first wherever it could scroll or change.
+    watching: bool,
 }
 
 impl ScreenMasker {
@@ -98,6 +112,7 @@ impl ScreenMasker {
             drawing: Drawing::default(),
             rows: HashMap::new(),
             bodies: HashSet::new(),
+            watching: false,
         }
     }
 
@@ -220,7 +235,7 @@ impl ScreenMasker {
             }
             if !self.run.is_empty() {
                 self.run.push(b);
-                if self.run.len() > RUN_MAX {
+                if self.run.len() > RUN_MAX && !(is_image(&self.run) && self.run.len() <= IMAGE_RUN_MAX) {
                     self.run.clear();
                     self.events.clear();
                     // A byte that already ended the sequence leaves nothing to skip: setting the flag in Ground would
@@ -438,11 +453,45 @@ impl ScreenMasker {
         }
     }
 
+    /// The bytes waiting are given to the shadow. A key block's header that scrolls off, or is drawn over, before the
+    /// screen was read has told nothing of the rows under it, so while a block is on the screen (or the bytes hold
+    /// the dashes of a header) they go in one at a time and the screen is read before each byte that can scroll or erase.
     fn process(&mut self) {
-        if !self.input.is_empty() {
-            self.shadow.process(&self.input);
-            self.input.clear();
+        if self.input.is_empty() {
+            return;
         }
+        let input = std::mem::take(&mut self.input);
+        let heavy = self.shadow.screen().alternate_screen()
+            && (self.watching || input.windows(3).any(|w| w == b"---"));
+        if !heavy {
+            self.shadow.process(&input);
+            return;
+        }
+        for &b in &input {
+            if self.may_change_rows(b) {
+                let texts = self.row_texts();
+                self.classify(&texts);
+            }
+            self.shadow.process(&[b]);
+        }
+    }
+
+    /// Whether byte `b`, given to the shadow now, may scroll the screen or change a row other than by one cell: a line
+    /// feed or its kin, the start of any escape sequence (the sequence's effect comes at its end, so the screen is read
+    /// before it begins), the start of a C1 control written in UTF-8, or a printed character with the cursor on the last
+    /// row of the screen or of the scroll region, where wrapping scrolls.
+    fn may_change_rows(&self, b: u8) -> bool {
+        if matches!(b, 0x0a..=0x0c | 0x1b | 0xc2) {
+            return true;
+        }
+        if b < 0x20 {
+            return false;
+        }
+        let screen = self.shadow.screen();
+        let row = screen.cursor_position().0;
+        let last = screen.size().0.get().saturating_sub(1);
+        let bottom = self.drawing.margins.map_or(last, |(_, bottom)| bottom.saturating_sub(1).min(last));
+        row >= bottom
     }
 
     /// The page is brought to the masked screen, then handed the controls that waited.
@@ -489,9 +538,39 @@ impl ScreenMasker {
     /// The cells of every key on the screen, row by row. A row that wraps onto the next, or ends in a key's character
     /// where the next starts with one, is read with it as one text, so a key the program breaks at the edge is one key.
     fn masked_cells(&mut self) -> Vec<(u16, u16)> {
+        let cols = self.shadow.screen().size().1.get();
+        let texts = self.row_texts();
+        let bodies = self.classify(&texts);
+        let mut out = Vec::new();
+        for ((text, at), body) in texts.into_iter().zip(bodies) {
+            let spans = if body {
+                let trimmed = text.trim_end();
+                let lead = trimmed.len() - trimmed.trim_start().len();
+                vec![lead..trimmed.len()]
+            } else {
+                self.spans(&text)
+            };
+            if spans.is_empty() {
+                continue;
+            }
+            for (off, r, c, wide) in at {
+                if spans.iter().any(|s| s.contains(&off)) {
+                    out.push((r, c));
+                    if wide && c + 1 < cols {
+                        out.push((r, c + 1));
+                    }
+                }
+            }
+        }
+        out
+    }
+
+    /// The screen's texts, one for each row or run of rows that is read as one, with the offset, row, column and width of
+    /// each cell in it.
+    fn row_texts(&self) -> Vec<RowText> {
         let screen = self.shadow.screen();
         let (rows, cols) = (screen.size().0.get(), screen.size().1.get());
-        let mut texts: Vec<(String, Vec<(usize, u16, u16, bool)>)> = Vec::new();
+        let mut texts: Vec<RowText> = Vec::new();
         let mut text = String::new();
         let mut at = Vec::new();
         for r in 0..rows {
@@ -521,12 +600,18 @@ impl ScreenMasker {
                 texts.push((std::mem::take(&mut text), std::mem::take(&mut at)));
             }
         }
-        let mut out = Vec::new();
-        // A key block's body is rows of plain base64 that no pattern finds alone, so the header row that opens a block
-        // makes the rows after it a body, as the stream masker reads lines (a row that is no body ends it).
+        texts
+    }
+
+    /// Which of the texts are a private key's body, read in order. A key block's body is rows of plain base64 that no
+    /// pattern finds alone, so the header row that opens a block makes the rows after it a body, as the stream masker
+    /// reads lines (a row that is no body ends it). Also notes which rows were a body, for the next read.
+    fn classify(&mut self, texts: &[RowText]) -> Vec<bool> {
         let mut block = false;
+        let mut header = false;
         let mut bodies = HashSet::new();
-        for (text, at) in texts {
+        let mut flags = Vec::with_capacity(texts.len());
+        for (text, _) in texts {
             let trimmed = text.trim_end();
             // A row whose text was a body at the last scan is one still, though its header has scrolled off the top, so
             // a base64 row is never shown for the header's leaving. Over-masking a row that repeats a key's text is safe.
@@ -535,29 +620,15 @@ impl ScreenMasker {
             if body && !trimmed.trim().is_empty() {
                 bodies.insert(trimmed.to_owned());
             }
-            let spans = if body {
-                let lead = trimmed.len() - trimmed.trim_start().len();
-                vec![lead..trimmed.len()]
-            } else {
-                self.spans(&text)
-            };
             if !body && mask::opens_key_block(trimmed) {
                 block = true;
+                header = true;
             }
-            if spans.is_empty() {
-                continue;
-            }
-            for (off, r, c, wide) in at {
-                if spans.iter().any(|s| s.contains(&off)) {
-                    out.push((r, c));
-                    if wide && c + 1 < cols {
-                        out.push((r, c + 1));
-                    }
-                }
-            }
+            flags.push(body);
         }
+        self.watching = header || !bodies.is_empty();
         self.bodies = bodies;
-        out
+        flags
     }
 
     /// What is masked in one row's text, read once for each text.
@@ -595,19 +666,15 @@ pub(super) fn row_spans(text: &str) -> Vec<Range<usize>> {
         i = end;
     }
     // A quote opened and not closed on the row: its value may hold no ASCII run at all (a password in Thai or Japanese),
-    // so no run's end is probed. The row is read as if the quote closed here, which is what the closing draw will do.
-    let mut open = None;
-    for (k, c) in text.char_indices() {
-        match open {
-            Some((_, q)) if q == c => open = None,
-            None if c == '"' || c == '\'' => open = Some((k, c)),
-            _ => {}
-        }
-    }
-    if let Some((at, q)) = open {
-        let shown = text.trim_end();
+    // so no run's end is probed. The row is read as if that quote closed here, which is what the closing draw will do.
+    // Which quote is the open one is not read by pairing them from the left: an apostrophe in ordinary text before the
+    // value (`don't`) would take the pairing and leave the value's own `"` unpaired. So each of the last few quotes is
+    // tried as the opener of the value, closed with its own character; a quote that opens nothing adds no span.
+    let shown = text.trim_end();
+    let quotes: Vec<(usize, char)> = shown.char_indices().filter(|(_, c)| matches!(c, '"' | '\'')).collect();
+    for &(at, q) in quotes.iter().rev().take(QUOTES_PROBED) {
         // read from before the quote, so the secret's name and its `=` stand in the text
-        let from = window(shown, at.min(shown.len()));
+        let from = window(shown, at);
         let closed = format!("{}{q}", &shown[from..]);
         all.extend(
             mask::mask_spans(&closed)
@@ -643,6 +710,17 @@ fn switches(events: &[ControlSequence]) -> bool {
     })
 }
 
+/// Whether an unfinished sequence opens as an image the page's add-on draws: iTerm's inline image (`OSC 1337;File=`) or a
+/// sixel (a device control string whose final byte is `q`).
+fn is_image(run: &[u8]) -> bool {
+    let osc = run.strip_prefix(b"\x1b]").or_else(|| run.strip_prefix("\u{9d}".as_bytes()));
+    if osc.is_some_and(|r| r.starts_with(b"1337;File=")) {
+        return true;
+    }
+    let dcs = run.strip_prefix(b"\x1bP").or_else(|| run.strip_prefix("\u{90}".as_bytes()));
+    dcs.is_some_and(|r| r.iter().find(|b| !b.is_ascii_digit() && **b != b';') == Some(&b'q'))
+}
+
 /// The bytes of a sequence handed to the page while on the alternate screen, if any: those that draw nothing. A query
 /// the page answers (device attributes and status, a mode's state, the window, the version), a private mode that is not
 /// one of [`DRAWING_MODES`], the keypad, the cursor's shape, a soft reset, the keyboard's protocol, a title or a colour
@@ -653,6 +731,12 @@ fn passes(run: &[u8], events: &[ControlSequence]) -> Option<Vec<u8>> {
     // C0 controls inside a sequence run as they come; the page is given none of them but BEL, which ends an OSC.
     let clean = || run.iter().copied().filter(|&b| b >= 0x20 || b == 0x1b || b == 0x07).collect::<Vec<u8>>();
     let string = run.starts_with(b"\x1bP") || run.starts_with("\u{90}".as_bytes());
+    // The scanner keeps no event for an OSC of more than 256 characters, so an image of any size gives none (or only the
+    // escape that is its ST). It is handed on whole when it ended as a string ends, and never when something cut it short.
+    let ended = run.ends_with(b"\x07") || run.ends_with(b"\x1b\\") || run.ends_with("\u{9c}".as_bytes());
+    if is_image(run) && ended && matches!(events, [] | [ControlSequence::Escape(_, b'\\')]) {
+        return Some(clean());
+    }
     match events {
         [ControlSequence::Escape(i, b'\\')] if i.is_empty() && string => Some(clean()),
         [ControlSequence::Osc(s)] | [ControlSequence::Osc(s), ControlSequence::Escape(_, b'\\')] => {

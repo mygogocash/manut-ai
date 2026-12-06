@@ -437,8 +437,15 @@ impl StreamMasker {
         // A continuation already under way carries its delimiter: the span of a batch that is only more value has no
         // opening quote in the line, and losing the delimiter here would end the value at its first inner space.
         let carried = if self.cont { self.quote } else { None };
-        // the quote a span's value is inside: one opened and not closed in the span, or the one just before it
+        // the quote a span's value is inside: the one just before a fresh span, or one a carried span leaves open
         let quote_of = |line: &str, s: &Range<usize>| {
+            // A fresh span is a value the patterns found, which starts just after the quote that opened it: that quote is
+            // its delimiter, and an apostrophe inside a double-quoted value must not be read as one.
+            if carried.is_none() {
+                if let Some(q) = line[..s.start].chars().next_back().filter(|c| matches!(c, '"' | '\'')) {
+                    return Some(q);
+                }
+            }
             let mut inside = carried;
             for c in line[s.clone()].chars() {
                 match inside {
@@ -447,10 +454,7 @@ impl StreamMasker {
                     _ => {}
                 }
             }
-            inside.or_else(|| {
-                // a carried delimiter the span closed stays closed; only a fresh span reads the character before it
-                if carried.is_some() { None } else { line[..s.start].chars().next_back().filter(|c| matches!(c, '"' | '\'')) }
-            })
+            inside
         };
         let open = spans.iter().find(|s| s.start < s.end && s.end >= sent);
         let quote = open.and_then(|s| quote_of(&self.line, s));

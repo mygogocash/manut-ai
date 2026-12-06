@@ -315,6 +315,36 @@ fn a_control_without_an_end_is_not_kept_whole() {
     assert!(page(&out).screen().contents().contains("hello"));
 }
 
+/// An inline image the page can show is not lost on the alternate screen for being past the cap that bounds other
+/// controls: an iTerm image of 100 KiB or of 2 KiB (the scanner keeps no event for an OSC past 256 characters) reaches the
+/// page whole, a sixel too, and an unknown OSC of that size is still dropped.
+#[test]
+fn an_inline_image_past_the_control_cap_reaches_the_page() {
+    let start = Instant::now();
+    let (mut m, _) = on_alt(start);
+    let mut image = b"\x1b]1337;File=inline=1:".to_vec();
+    image.resize(100 * 1024, b'A');
+    image.push(0x07);
+    let mut small = b"\x1b]1337;File=inline=1:".to_vec();
+    small.resize(2 * 1024, b'A');
+    small.extend(b"\x1b\\");
+    let mut sixel = b"\x1bPq".to_vec();
+    sixel.resize(100 * 1024, b'~');
+    sixel.extend(b"\x1b\\");
+    for seq in [&image, &small, &sixel] {
+        let mut out = m.feed(seq, start);
+        out.extend(m.flush());
+        assert!(out.windows(seq.len()).any(|w| w == &seq[..]), "the image did not reach the page whole: {} bytes out, {} in, starts {:?}", out.len(), seq.len(), &seq[..6]);
+    }
+    let mut unknown = b"\x1b]52;".to_vec();
+    unknown.resize(100 * 1024, b'x');
+    unknown.push(0x07);
+    let mut out = m.feed(&unknown, start);
+    out.extend(m.flush());
+    assert!(out.len() < 1024, "an oversized unknown control was kept");
+    assert!(!m.overflow && m.run.is_empty());
+}
+
 /// A private key drawn on separate rows, its header on one and its body below, is masked row by row: no row of the body
 /// is a key's shape on its own, so the block's header is what makes the rows after it a body.
 #[test]
@@ -445,6 +475,38 @@ fn a_key_body_stays_masked_after_its_header_scrolls_off() {
     }
 }
 
+/// The header leaves the top before the screen was ever read with it on: the program draws the block and scrolls in one
+/// batch. The rows of the body are still masked, though no render saw the header (a made-up body, no real key).
+#[test]
+fn a_key_body_is_masked_when_its_header_scrolls_off_in_the_batch_that_drew_it() {
+    let size = Size { rows: 6, cols: 40 };
+    let body = ["YWJjZGVmZ2hpamtsbW5vcHFyc3R1dnd4eXo=", "bW5vcHFyc3R1dnd4eXphYmNkZWZnaGlqa2xt"];
+    let start = Instant::now();
+    let mut m = ScreenMasker::new(size);
+    let mut out = m.feed(b"\x1b[?1049h", start);
+    out.extend(m.flush());
+    let batch = format!(
+        "{}-----BEGIN PRIVATE KEY-----{}{}{}{}{}\r\nplain text",
+        cup(0, 0),
+        cup(1, 0),
+        body[0],
+        cup(2, 0),
+        body[1],
+        cup(5, 0)
+    );
+    out.extend(m.feed(batch.as_bytes(), start));
+    out.extend(m.flush());
+    let mut p = vt100::Parser::new(NonZeroU16::new(6).unwrap(), NonZeroU16::new(40).unwrap(), 0);
+    p.process(&out);
+    let shown = p.screen().rows(0, 40).collect::<Vec<_>>().join("\n");
+    assert!(!shown.contains("BEGIN"), "the header should have scrolled off: {shown}");
+    assert!(shown.contains("plain text"), "{shown}");
+    for b in body {
+        assert!(!shown.contains(&b[..8]) && !shown.contains(&b[8..16]), "a body row is shown: {shown}");
+    }
+    assert!(shown.contains("••••••••"), "{shown}");
+}
+
 /// A quoted value with no ASCII letter in it is masked while its closing quote is still to come: when the hold runs out
 /// first, nothing of it has gone to the page. Ordinary text in the same script, with no assignment, is shown.
 #[test]
@@ -460,6 +522,21 @@ fn an_open_quoted_value_with_no_ascii_run_is_masked_at_the_deadline() {
     assert!(!shown.contains("รหัส") && !shown.contains("ลับ"), "{shown}");
     assert!(shown.contains("password=\""), "{shown}");
     assert!(shown.contains("ข้อความธรรมดา"), "{shown}");
+}
+
+/// An ordinary apostrophe earlier on the row does not hide the quote that opens the value: the unfinished double-quoted
+/// password after it is masked at the deadline and the words before it are shown.
+#[test]
+fn an_apostrophe_before_an_open_quoted_value_does_not_hide_the_value() {
+    let start = Instant::now();
+    let (mut m, mut out) = on_alt(start);
+    out.extend(m.feed(format!("{}don't forget password=\"รหัสลับของฉัน", cup(1, 0)).as_bytes(), start));
+    out.extend(m.poll(start + HOLD_TIME * 2));
+    let p = page(&out);
+    let shown = row(&p, 1);
+    assert!(!shown.contains("รหัส") && !shown.contains("ลับ"), "{shown}");
+    assert!(shown.contains("don't forget password=\""), "{shown}");
+    assert!(shown.contains("•"), "{shown}");
 }
 
 /// Mouse tracking beside 1049 on a program that stays on the alternate screen does not end the hold a key's tail waits in.
@@ -512,6 +589,14 @@ fn origin_mode_and_margins_cross_a_handover() {
     assert_eq!(drawing, Drawing { origin: true, margins: Some((3, 10)) });
     let mut next = ScreenMasker::resumed(SIZE, &ring, true, Some(drawing));
     assert_eq!(next.drawing(), Some(drawing));
+    // Before any resize: the shadow itself holds the margins and origin mode, so an address relative to them lands on the
+    // physical row below the margin's top (row 3 of the screen, index 2), as it does in the predecessor.
+    for m in [&mut old, &mut next] {
+        m.feed(b"\x1b[1;1HZ", start);
+        m.process();
+        assert_eq!(m.shadow.screen().cell(2, 0).map(|c| c.contents().to_owned()).as_deref(), Some("Z"));
+        assert_eq!(m.shadow.screen().cell(0, 0).map(|c| c.contents().to_owned()).as_deref(), Some(""));
+    }
     // Both are resized, which clears the margins but not origin mode, and the program sets margins and addresses again.
     let bigger = Size { rows: 30, cols: 100 };
     let step = |m: &mut ScreenMasker| {

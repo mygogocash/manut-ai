@@ -421,3 +421,59 @@ fn the_live_terminals_shadow_cells_are_bounded_together() {
     assert_eq!(t.list().iter().find(|s| s.id == id).unwrap().size, small);
     t.stop(Instant::now());
 }
+
+/// Exited terminals hold no shadow on the live path, so a manifest whose exited terminals' sizes alone pass the budget is
+/// adopted, and the successor builds no masker for them.
+#[test]
+fn exited_terminals_are_outside_the_adoption_budget_and_get_no_masker() {
+    let big = Size { rows: 1000, cols: 1000 };
+    let count = (MAX_TOTAL_CELLS / big.cells() + 2) as usize;
+    let build = || {
+        let mut old = Terminals::default();
+        for i in 0..count {
+            let mut t = bare(SessionKind::Terminal);
+            t.record.id = format!("s{i}-0123456789abcdef");
+            t.record.size = big;
+            t.masker = None;
+            t.record.status = SessionState::Exited { code: Some(0) };
+            t.ring.push(b"done\r\n");
+            old.live.insert(t.record.id.clone(), t);
+        }
+        old.snapshot().unwrap()
+    };
+    let snap = build();
+    let new = Terminals::adopt(snap.manifest, snap.output, snap.stderr, snap.reconstruction, vec![])
+        .expect("exited terminals are not counted");
+    assert_eq!(new.live.len(), count);
+    assert!(new.live.values().all(|t| t.masker.is_none()), "an exited terminal kept a masker");
+}
+
+/// A lane's stderr from a predecessor before the masker may hold a credential, and the successor's stderr masker only
+/// guards what comes next: that stderr is dropped and the replay says it is incomplete. Stderr from a masking
+/// predecessor is adopted whole.
+#[test]
+fn legacy_lane_stderr_is_dropped_and_a_masked_lanes_is_kept() {
+    let key = &keys()[0];
+    for masked in [false, true] {
+        let mut t = bare(SessionKind::Lane);
+        t.record.status = SessionState::Exited { code: Some(0) };
+        t.ring.push(b"out\r\n");
+        t.ring.stderr(format!("token {key}\r\nwarning\r\n").as_bytes());
+        let id = t.record.id.clone();
+        let mut old = Terminals::default();
+        old.live.insert(id.clone(), t);
+        let mut snap = old.snapshot().unwrap();
+        assert!(snap.manifest.sessions[0].stderr_masked, "a masking daemon says so");
+        snap.manifest.sessions[0].stderr_masked = masked;
+        let new = Terminals::adopt(snap.manifest, snap.output, snap.stderr, snap.reconstruction, vec![]).unwrap();
+        let kept = new.live[&id].ring.error_bytes();
+        if masked {
+            assert!(String::from_utf8_lossy(&kept).contains("warning"));
+            assert!(new.live[&id].ring.complete());
+        } else {
+            assert!(kept.is_empty(), "unmasked stderr was kept");
+            assert!(!new.live[&id].ring.complete(), "the lane must say its history is incomplete");
+            assert!(new.live[&id].ring.dropped() > 0);
+        }
+    }
+}

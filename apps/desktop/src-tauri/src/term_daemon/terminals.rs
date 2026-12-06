@@ -210,6 +210,8 @@ impl Terminals {
                 drawing: t.masker.as_ref().and_then(|m| m.drawing()),
                 // Every terminal's ring here holds only bytes the masker handed on, an exited one's included.
                 masked: t.record.kind == SessionKind::Terminal,
+                // Every session's stderr ring here holds only bytes its stream masker handed on.
+                stderr_masked: true,
             });
             output.push(bytes);
             stderr.push(t.ring.error_bytes());
@@ -251,6 +253,8 @@ impl Terminals {
             .sessions
             .iter()
             .filter(|e| e.session.kind == SessionKind::Terminal)
+            // An exited terminal released its shadow when it ended, so it holds no cells here either.
+            .filter(|e| matches!(e.session.status, SessionState::Running {}))
             .map(|e| e.session.size.cells())
             .fold(0, u32::saturating_add);
         if shadows > MAX_TOTAL_CELLS {
@@ -278,6 +282,14 @@ impl Terminals {
                 entry.retained.complete = false;
                 bytes.clear();
             }
+            // The same for a lane's stderr: the predecessor's stderr masker only guards what comes next, so retained
+            // stderr that was never masked is dropped and counted as dropped, and the lane's replay says it is incomplete.
+            let mut error = error;
+            if entry.session.kind == SessionKind::Lane && !entry.stderr_masked && !error.is_empty() {
+                entry.retained.dropped = entry.retained.dropped.saturating_add(error.len() as u64);
+                entry.retained.complete = false;
+                error.clear();
+            }
             let ring =
                 History::restore(&entry, &bytes, &error, &tape).map_err(|_| os::refused())?;
             let stderr_tail = error;
@@ -286,9 +298,10 @@ impl Terminals {
             // The successor's masker starts from the ring, which holds only masked bytes: on the alternate screen its
             // shadow is the screen the page shows, so its diffs go on from there and nothing unmasked crossed (item 205d).
             // The stream masker's scanner starts afresh, as item 205c decided.
-            let masker = (record.kind == SessionKind::Terminal)
-                .then(|| ScreenMasker::resumed(record.size, &ring.replay(), ring.alternate(), entry.drawing));
+            // An exited terminal keeps no masker, as on the live path: it has nothing more to mask and holds no shadow.
             let running = matches!(record.status, SessionState::Running {});
+            let masker = (record.kind == SessionKind::Terminal && running)
+                .then(|| ScreenMasker::resumed(record.size, &ring.replay(), ring.alternate(), entry.drawing));
             let pty = if running {
                 Some(match record.kind {
                     SessionKind::Terminal => os::Program::Terminal(os::Terminal::adopt(

@@ -346,12 +346,13 @@ fn previous_0_1_1_v1_fixture_transfers_modes_retention_metadata_and_tombstone() 
     manifest.sessions[0].session.process = record.process;
     let mut expected = manifest.clone();
     // The fixture is from before the masker, so its retained output may hold a credential: the successor drops it (the
-    // replay is then incomplete), and every terminal it hands on says its ring is masked.
+    // replay is then incomplete), and every session it hands on says its ring and stderr are masked.
     expected.sessions[0].retained.output_bytes = 0;
     expected.sessions[0].retained.dropped += 10;
     expected.sessions[0].retained.complete = false;
     for s in &mut expected.sessions {
         s.masked = true;
+        s.stderr_masked = true;
     }
     let snapshot = Snapshot {
         manifest,
