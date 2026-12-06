@@ -58,6 +58,17 @@ impl ControlSequenceScanner {
         self.value.state == State::Ground && self.value.utf8_remaining == 0
     }
 
+    /// The state the next byte is read in. The stream masker (`mask_stream.rs`, item 205b) feeds a byte at a time and
+    /// reads this, so it knows which bytes were text and which belonged to a sequence.
+    pub fn state(&self) -> State {
+        self.value.state
+    }
+
+    /// Whether a UTF-8 character has begun and not ended, so the next continuation byte belongs to it.
+    pub fn in_char(&self) -> bool {
+        self.value.utf8_remaining > 0
+    }
+
     pub fn feed(&mut self, bytes: &[u8], mut handle: impl FnMut(ControlSequence)) {
         for &byte in bytes {
             if self.value.utf8_remaining > 0 && (0x80..=0xbf).contains(&byte) {
