@@ -4,6 +4,9 @@
 import type { ApprovalAsk, MacRemote, MacView, MessageView, OpenChat } from "@manut/machine-client";
 import { ASSENT, PAUSE_MS, PREF_KEYS, voiceWords as consentWords, type VoiceEngines } from "@manut/voice";
 import { act, fireEvent, render, screen } from "@testing-library/react";
+import { readFileSync } from "node:fs";
+import { dirname, join } from "node:path";
+import { fileURLToPath } from "node:url";
 import { useState } from "react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { ChatPage } from "../src/frame/ChatPage";
@@ -136,6 +139,58 @@ describe("the composer's microphone", () => {
     expect((screen.getByRole("textbox") as HTMLTextAreaElement).value).toBe("hello");
   });
 
+  it("withholds the microphone while the chat cannot say whether an ask waits, and drops a listening when that is lost (CodeRabbit, #531)", async () => {
+    const engine = standIn();
+    const ui = (unsure: boolean) => (
+      <MobileHostProvider host={hostOf(engine.engines)}>
+        <Composer label="Message" sendLabel="Send" locked={false} send={vi.fn()} mic={{ asking: false, unsure }} />
+      </MobileHostProvider>
+    );
+    const view = render(ui(true));
+    expect(screen.queryByTestId("chat-mic")).toBeNull();
+    view.rerender(ui(false));
+    await press();
+    act(() => engine.hear("hello"));
+    expect(engine.listening()).toBe(true);
+    view.rerender(ui(true));
+    expect(engine.listening()).toBe(false);
+    expect(screen.queryByTestId("chat-mic")).toBeNull();
+    // the box keeps what was typed and heard, and the microphone is back after a complete read
+    expect((screen.getByRole("textbox") as HTMLTextAreaElement).value).toBe("hello");
+    view.rerender(ui(false));
+    expect(screen.getByTestId("chat-mic")).not.toBeNull();
+  });
+
+  it("withdraws the open question when the microphone is retired, so it does not return later (CodeRabbit, #531)", async () => {
+    localStorage.setItem(PREF_KEYS.lang, "th-TH");
+    const engine = standIn({ onDevice: false });
+    const ui = (unsure: boolean) => (
+      <MobileHostProvider host={hostOf(engine.engines)}>
+        <Composer label="Message" sendLabel="Send" locked={false} send={vi.fn()} mic={{ asking: false, unsure }} />
+      </MobileHostProvider>
+    );
+    const view = render(ui(false));
+    await press();
+    expect(screen.getByTestId("voice-consent")).not.toBeNull();
+    view.rerender(ui(true));
+    view.rerender(ui(false));
+    expect(screen.queryByTestId("voice-consent")).toBeNull();
+    await press();
+    expect(screen.getByTestId("voice-consent")).not.toBeNull();
+  });
+
+  it("drops a start that has not begun when the box is typed in, so the platform recognizer is aborted at once (CodeRabbit, #531)", async () => {
+    const engine = standIn({}, { slowStart: true });
+    box(engine);
+    await press();
+    expect(engine.log.listens).toHaveLength(1);
+    fireEvent.change(screen.getByRole("textbox"), { target: { value: "typed" } });
+    expect(engine.log.aborted).toBe(1);
+    engine.begin();
+    await settle();
+    expect(engine.listening()).toBe(false);
+  });
+
   it("says so when the status read fails, instead of failing silently (CodeRabbit, #531)", async () => {
     const engine = standIn();
     engine.engines.ears.status = async () => {
@@ -243,6 +298,15 @@ describe("the composer's microphone", () => {
   });
 });
 
+describe("Home's pill, drawn", () => {
+  it("clamps the shown words of a long dictation, so the microphone stays in the row (CodeRabbit, #531)", () => {
+    const css = readFileSync(join(dirname(fileURLToPath(import.meta.url)), "../src/voiceui/voice.css"), "utf8");
+    const rule = /\.vu-home-row > \.hs-ask > span \{([^}]*)\}/.exec(css)?.[1] ?? "";
+    expect(rule).toContain("-webkit-line-clamp");
+    expect(rule).toContain("overflow: hidden");
+  });
+});
+
 describe("Home's pill", () => {
   function pill(engine: ReturnType<typeof standIn> | null, mic = true) {
     const onStart = vi.fn();
@@ -328,7 +392,7 @@ describe("voice mode", () => {
   };
   const line = () => screen.queryByTestId("voice-mode-line")?.textContent ?? "";
 
-  it("listens, sends what was said on a pause of 1.8 seconds, reads the answer aloud without code or addresses, and listens again", async () => {
+  it("listens, sends what was said on a pause of 1.8 seconds, reads the answer aloud without code blocks or addresses, and listens again", async () => {
     vi.useFakeTimers({ toFake: ["setInterval", "clearInterval", "Date"] });
     const engine = standIn();
     const { sent, change } = mode(engine);
@@ -345,16 +409,50 @@ describe("voice mode", () => {
     expect(sent).toEqual(["how are sales"]);
     expect(line()).toContain("Waiting for the answer");
     change({ running: true });
-    change({ running: false, answers: [{ id: "a1", text: "Sales are up. See https://example.com/report and `run it`." }] });
+    change({ running: false, answers: [{ id: "a1", text: "Sales are up this week.\nSee https://example.com/report and `run it`.\n```\nrm -rf shop\n```\nThe best seller was iced coffee." }] });
     expect(engine.log.spoken).toHaveLength(1);
     expect(engine.log.spoken[0]).toContain("Sales are up");
     expect(engine.log.spoken[0]).not.toContain("https://");
     expect(engine.log.spoken[0]).not.toContain("`");
+    // A fenced block is never read, and the prose around it still is. An inline span is read as the plain words it holds
+    // (rules.test.ts, speakable): the backticks are only markup, and a short word in one is part of the sentence.
+    expect(engine.log.spoken[0]).not.toContain("rm -rf");
+    expect(engine.log.spoken[0]).toContain("The best seller was iced coffee.");
+    expect(engine.log.spoken[0]).toContain("run it");
     expect(line()).toContain("Reading the answer aloud");
     await act(async () => engine.finishSpeaking());
     await settle();
     expect(engine.listening()).toBe(true);
     expect(engine.log.listens).toHaveLength(2);
+  });
+
+  it("stops listening at the chat's message limit and sends the words that fit, never a message the chat would refuse (CodeRabbit, #531)", async () => {
+    vi.useFakeTimers({ toFake: ["setInterval", "clearInterval", "Date"] });
+    const engine = standIn();
+    const { sent } = mode(engine, { max: 12 });
+    await begin();
+    act(() => engine.hear("Remind me to call the florist"));
+    expect(engine.log.stopped).toBe(1);
+    act(() => engine.end());
+    expect(sent).toHaveLength(1);
+    expect(sent[0]!.length).toBeLessThanOrEqual(12);
+    expect(sent[0]).toBe("Remind me to");
+    vi.useRealTimers();
+  });
+
+  it("an ask that opens before the platform has begun aborts the start itself (CodeRabbit, #531)", async () => {
+    vi.useFakeTimers({ toFake: ["setInterval", "clearInterval", "Date"] });
+    const engine = standIn({}, { slowStart: true });
+    const { change } = mode(engine);
+    await begin();
+    expect(engine.log.listens).toHaveLength(1);
+    expect(engine.log.aborted).toBe(0);
+    change({ asking: true });
+    expect(engine.log.aborted).toBe(1);
+    engine.begin();
+    await settle();
+    expect(engine.listening()).toBe(false);
+    vi.useRealTimers();
   });
 
   it("Stop ends it: nothing listens and nothing reads", async () => {

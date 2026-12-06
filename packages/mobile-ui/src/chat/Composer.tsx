@@ -28,7 +28,14 @@ export function Composer({ label, sendLabel, locked, send, mic, max = MESSAGE_MA
    *  wrote is lost; anything else clears it, as it always has. A send that is uncertain is never sent again by itself. */
   send: (text: string) => void | boolean | Promise<boolean>;
   /** Dictation (item 346b): given where the person may send; `asking` is true while a request waits in this chat. */
-  mic?: { asking: boolean; /** Voice mode runs on this chat: it holds the one microphone, so this one is not shown. */ off?: boolean };
+  mic?: {
+    asking: boolean;
+    /** Voice mode runs on this chat: it holds the one microphone, so this one is not shown. */
+    off?: boolean;
+    /** The chat cannot yet say whether an ask waits (its approvals are not read in full): the microphone is withheld, and a
+     *  listening already going is dropped, instead of dictating over an ask that may be there. The box itself stays as it is. */
+    unsure?: boolean;
+  };
   /** The most the box takes, where the one it sends to takes fewer than a coding chat does. */
   max?: number;
   /** What goes before the box: the + of a chat that takes a file (item 343, Attach.tsx), or nothing. */
@@ -38,7 +45,7 @@ export function Composer({ label, sendLabel, locked, send, mic, max = MESSAGE_MA
   const id = useId();
   const ready = text.trim() !== "" && !locked;
   const hosted = useVoiceHost() !== null;
-  const voice = useMic({ enabled: mic !== undefined, text, setText, asking: mic?.asking ?? false, max });
+  const voice = useMic({ enabled: mic !== undefined && !mic.unsure, text, setText, asking: mic?.asking ?? false, max });
   // Call is asked for on this chat: dictation lets go of the one microphone first, keeping the words already in the box, so Call is not
   // refused as busy by the engine the box still held.
   const callOn = mic?.off ?? false;

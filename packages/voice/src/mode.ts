@@ -91,7 +91,10 @@ export function step(s: ModeState, e: ModeEvent): Step {
   if (e.type === "chat") {
     if (e.asking && s.phase !== "paused") {
       // an ask is decided with its card, never by voice: stop listening and reading, and say so
-      const effects: ModeEffect[] = hearing ? [{ type: "drop" }] : s.phase === "speaking" ? [{ type: "hush" }] : [];
+      // While listening or reading, the mark is stale (none yet, or the one of an answer already read), so a fresh one is taken: the
+      // reply that comes with the decision is then the new one, neither missed nor read twice. A wait keeps its mark, which is the
+      // one of the message sent, so that turn's answer is still read.
+      const effects: ModeEffect[] = hearing ? [{ type: "drop" }, { type: "mark" }] : s.phase === "speaking" ? [{ type: "hush" }, { type: "mark" }] : [];
       return { state: { ...s, phase: "paused", heard: "", route: null, sawRun: true, note: null }, effects: [...effects, { type: "announceAsk" }] };
     }
     if (s.phase === "paused") {
@@ -153,6 +156,9 @@ export interface ModeDeps {
   /** The Mac voice for answers (none: the Mac's default). */
   voice(): string | undefined;
   send(text: string): void;
+  /** The most the chat takes in one message, when it has a limit. What is heard past it is cut, and listening ends there, so the
+   *  words sent are the ones the person heard on screen and not a message the chat would refuse whole. */
+  limit?(): number | undefined;
   /** The chat's answers now, oldest first. */
   answers(): { id: string; text: string }[];
   announceAsk(): void;
@@ -171,6 +177,9 @@ export function createVoiceMode(d: ModeDeps) {
   const every = d.every ?? everyMs;
   let state = OFF;
   let hearing: Hearing | null = null;
+  // Aborts the listen still starting, so an ask or a stop reaches the platform recognizer before its handle exists.
+  let starting: AbortController | null = null;
+  let finishAtLimit = false;
   let session = 0;
   let speech = 0;
   let mark: Set<string> | null = null;
@@ -192,20 +201,40 @@ export function createVoiceMode(d: ModeDeps) {
     switch (fx.type) {
       case "listen": {
         const mine = ++session;
+        const abort = new AbortController();
+        starting = abort;
+        finishAtLimit = false;
         d.ears
           .listen(d.lang(), d.apple(), {
-            heard: (text) => mine === session && dispatch({ type: "heard", text, at: now() }),
+            heard: (text) => {
+              if (mine !== session) return;
+              const cap = d.limit?.();
+              if (cap === undefined || text.length <= cap) return dispatch({ type: "heard", text, at: now() });
+              // Never cut a surrogate pair in half.
+              let cut = text.slice(0, cap);
+              if (/[\ud800-\udbff]$/.test(cut)) cut = cut.slice(0, -1);
+              dispatch({ type: "heard", text: cut, at: now() });
+              // Anything more heard would be dropped unseen: finish now, so the cut words go as the message. The handle may not
+              // exist yet, so the finish is asked again when it does.
+              if (hearing) hearing.stop();
+              else finishAtLimit = true;
+            },
             ended: (error) => {
               if (mine !== session) return;
               hearing = null;
               dispatch({ type: "ended", error, at: now() });
             },
-          })
+          }, abort.signal)
           .then(
             (h) => {
+              if (starting === abort) starting = null;
               if (mine !== session) return h.cancel();
               hearing = h;
               dispatch({ type: "listening", route: h.route });
+              if (finishAtLimit) {
+                finishAtLimit = false;
+                h.stop();
+              }
             },
             (e) => mine === session && dispatch({ type: "failed", why: refusalOf(e) }),
           );
@@ -216,6 +245,8 @@ export function createVoiceMode(d: ModeDeps) {
         break;
       case "drop":
         session += 1;
+        starting?.abort();
+        starting = null;
         hearing?.cancel();
         hearing = null;
         break;

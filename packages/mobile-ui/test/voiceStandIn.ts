@@ -2,8 +2,11 @@
 // handles a test moves by hand, so no microphone is needed and every claim is about what the screens did with the engine.
 import type { HearCallbacks, HearStatus, VoiceEngines } from "@manut/voice";
 
-export function standIn(over: Partial<HearStatus> = {}) {
-  const log = { listens: [] as { lang: string; apple: boolean }[], cancelled: 0, stopped: 0, spoken: [] as string[], hushed: 0 };
+/** `slowStart`: the platform's handle comes only when the test calls `begin()`, as a browser's does at `onstart` (after a
+ *  permission prompt, say). An abort signal that arrives before then stops the start, and `log.aborted` counts it. */
+export function standIn(over: Partial<HearStatus> = {}, opts: { slowStart?: boolean } = {}) {
+  const log = { listens: [] as { lang: string; apple: boolean }[], cancelled: 0, stopped: 0, aborted: 0, spoken: [] as string[], hushed: 0 };
+  let begin: (() => void) | null = null;
   let on: HearCallbacks | null = null;
   let listening = false;
   let finish: (() => void) | null = null;
@@ -12,10 +15,22 @@ export function standIn(over: Partial<HearStatus> = {}) {
   const engines: VoiceEngines = {
     ears: {
       status: async (lang) => ({ lang, supported: true, available: true, onDevice: true, speech: "allowed", mic: "allowed", ...over }),
-      async listen(lang, apple, cb) {
+      async listen(lang, apple, cb, signal) {
         log.listens.push({ lang, apple });
         on = cb;
         listening = true;
+        if (opts.slowStart) {
+          await new Promise<void>((go, no) => {
+            begin = go;
+            signal?.addEventListener("abort", () => {
+              log.aborted += 1;
+              listening = false;
+              on = null;
+              begin = null;
+              no(new Error("aborted"));
+            });
+          });
+        }
         return {
           route: apple ? "browser" : "onDevice",
           // The last words come, then the end: held until the test lets it, so "between the pause and the last words" is real.
@@ -57,6 +72,8 @@ export function standIn(over: Partial<HearStatus> = {}) {
     log,
     /** The platform hears `text` (a partial result, or the last with `final`). Nothing when no recognition runs. */
     hear: (text: string, final = false) => on?.heard(text, final),
+    /** A slow start finishes: the handle comes. */
+    begin: () => begin?.(),
     /** The held end of a stopped recognition comes. */
     end: () => finish?.(),
     listening: () => listening,

@@ -74,7 +74,7 @@ describe("voice mode, step by step", () => {
     const asked = walk([chat(true, true, null)], listening);
     expect(asked.s.phase).toBe("paused");
     // what was heard is dropped, never sent: the ask is decided with its card
-    expect(asked.effects).toEqual([{ type: "drop" }, { type: "announceAsk" }]);
+    expect(asked.effects).toEqual([{ type: "drop" }, { type: "mark" }, { type: "announceAsk" }]);
     expect(asked.s.heard).toBe("");
     // while it waits, nothing heard and no clock sends anything
     const still = walk([{ type: "heard", text: "approve", at: 20 }, { type: "tick", at: 99_000 }, { type: "ended", at: 99_001 }, chat(true, true, null)], asked.s);
@@ -90,7 +90,7 @@ describe("voice mode, step by step", () => {
     const speaking = walk([chat(false, false, "Here is the plan.")], { ...OFF, phase: "waiting", sawRun: true }).s;
     expect(speaking.phase).toBe("speaking");
     const asked = walk([chat(true, true, "Here is the plan.")], speaking);
-    expect(asked.effects).toEqual([{ type: "hush" }, { type: "announceAsk" }]);
+    expect(asked.effects).toEqual([{ type: "hush" }, { type: "mark" }, { type: "announceAsk" }]);
 
     const started = walk([{ type: "start", running: true, asking: true, at: 0 }]);
     expect(started.s.phase).toBe("paused");
@@ -294,6 +294,55 @@ describe("voice mode, run with stand-ins", () => {
     r.tickTo(60_000);
     expect(r.calls.filter((c) => c.startsWith("send"))).toEqual([]);
     expect(r.mode.state.phase).toBe("paused");
+  });
+
+  it("an ask that interrupts listening takes a fresh mark, so the reply that arrives with the decision is read (CodeRabbit, #531)", async () => {
+    const r = rig();
+    r.mode.chat(false, false);
+    r.mode.start();
+    await r.flush();
+    r.mode.chat(true, true);
+    expect(r.mode.state.phase).toBe("paused");
+    r.answers.push({ id: "a1", text: "Approved and done." });
+    r.mode.chat(false, false);
+    expect(r.calls.at(-1)).toBe("speak th-TH com.apple.voice.compact.th-TH.Kanya: Approved and done.");
+  });
+
+  it("an ask after an answer was read does not make Call read that answer again (CodeRabbit, #531)", async () => {
+    const r = rig();
+    r.mode.chat(false, false);
+    r.mode.start();
+    await r.flush();
+    r.say("What sold");
+    r.tickTo(500);
+    r.tickTo(500 + PAUSE_MS);
+    r.mode.chat(true, false);
+    r.answers.push({ id: "a1", text: "First answer." });
+    r.mode.chat(false, false);
+    r.doneSpeaking();
+    await r.flush();
+    expect(r.mode.state.phase).toBe("listening");
+    r.mode.chat(true, true);
+    r.answers.push({ id: "a2", text: "Second answer." });
+    r.mode.chat(false, false);
+    const spoken = r.calls.filter((c) => c.startsWith("speak"));
+    expect(spoken).toHaveLength(2);
+    expect(spoken[1]).toContain("Second answer.");
+    expect(spoken[1]).not.toContain("First answer.");
+  });
+
+  it("an ask that interrupts a wait keeps the mark of the message sent, so that turn's answer is read", async () => {
+    const r = rig();
+    r.mode.chat(false, false);
+    r.mode.start();
+    await r.flush();
+    r.say("What sold");
+    r.tickTo(500);
+    r.tickTo(500 + PAUSE_MS);
+    r.mode.chat(true, true);
+    r.answers.push({ id: "a1", text: "Sold answer." });
+    r.mode.chat(false, false);
+    expect(r.calls.at(-1)).toContain("Sold answer.");
   });
 
   it("an earlier page of the chat loaded while it waits is never read as the answer (CodeRabbit, #531)", async () => {

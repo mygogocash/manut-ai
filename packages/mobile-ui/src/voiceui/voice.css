@@ -132,4 +132,11 @@
 .vu-home-row > .hs-ask > span {
   min-width: 0;
   overflow-wrap: anywhere;
+  /* Only the shown words are clamped, so a long dictation cannot push the microphone out of the row; the pill still starts the chat
+     with the whole draft. */
+  display: -webkit-box;
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 3;
+  line-clamp: 3;
+  overflow: hidden;
 }

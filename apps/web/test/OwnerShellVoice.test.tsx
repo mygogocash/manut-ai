@@ -259,6 +259,39 @@ describe("Call and the workspace it was asked for (CodeRabbit, #531)", () => {
     expect(engine.log.listens).toHaveLength(1);
   });
 
+  it("a request queued while the approvals are unread is cleared when the connection is lost, and does not start on its return (CodeRabbit, #531)", async () => {
+    const engine = standIn();
+    held.engines = engine.engines;
+    const w = quiet(await world());
+    const pretend = practiceBackend();
+    const view = render(tree("chat", { ...w, needs: null }, vi.fn(), pretend));
+    await flush();
+    fireEvent.click(screen.getByTestId("chat-call"));
+    await flush();
+    view.rerender(tree("chat", { ...w, needs: null, live: false }, vi.fn(), pretend));
+    await flush();
+    view.rerender(tree("chat", w, vi.fn(), pretend));
+    await flush();
+    expect(engine.log.listens).toEqual([]);
+    expect(screen.getByTestId("chat-call").getAttribute("aria-pressed")).toBe("false");
+  });
+
+  it("the microphone is withheld until the approvals have been read in full (CodeRabbit, #531)", async () => {
+    held.engines = standIn().engines;
+    const w = quiet(await world());
+    const pretend = practiceBackend();
+    const view = render(tree("chat", { ...w, needs: null }, vi.fn(), pretend));
+    await flush();
+    expect(screen.queryByTestId("chat-mic")).toBeNull();
+    const partial = { ...w, needs: w.needs.ok ? { ...w.needs, problems: [{ shop: "x", why: "unavailable" }] } : w.needs } as typeof w;
+    view.rerender(tree("chat", partial, vi.fn(), pretend));
+    await flush();
+    expect(screen.queryByTestId("chat-mic")).toBeNull();
+    view.rerender(tree("chat", w, vi.fn(), pretend));
+    await flush();
+    expect(screen.getByTestId("chat-mic")).not.toBeNull();
+  });
+
   it("Home's Voice keeps its request while the view is still Home, and starts Call when Chat shows (CodeRabbit, #531)", async () => {
     const engine = standIn();
     held.engines = engine.engines;

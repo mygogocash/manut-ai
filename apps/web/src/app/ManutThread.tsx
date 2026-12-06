@@ -291,6 +291,7 @@ function Thread({ s, api, shops, needs, answered, busy, live, onAnswer, onPassed
       asking,
       answers: (pager?.messages ?? []).filter((one) => one.from !== "owner").map((one) => ({ id: one.key, text: one.text })),
       send: (text) => send(text),
+      max: COMPANION_MESSAGE_MAX,
     },
     // Only after a complete read of the approvals: until it answers, or while a workspace's listing failed, an ask that already
     // waits would not show, and Call would send it what was heard as an ordinary message.
@@ -393,7 +394,7 @@ function Thread({ s, api, shops, needs, answered, busy, live, onAnswer, onPassed
           {file && <AttachedChip words={w.attach} file={file} onRemove={() => setFile(null)} />}
           <div className="pf-box">
             <div className="pf-send">
-              <Composer label={w.messageLabel} sendLabel={w.send} max={COMPANION_MESSAGE_MAX} locked={sending || !live} attach={plus} send={(text) => send(text)} mic={{ asking, off: voice.on || (call?.on ?? false) }} />
+              <Composer label={w.messageLabel} sendLabel={w.send} max={COMPANION_MESSAGE_MAX} locked={sending || !live} attach={plus} send={(text) => send(text)} mic={{ asking, off: voice.on || (call?.on ?? false), unsure: !readInFull(needs) }} />
             </div>
           </div>
         </footer>

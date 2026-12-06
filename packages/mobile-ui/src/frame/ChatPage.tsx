@@ -22,7 +22,7 @@ import type { AskView, MacRemote, MacView, MessageView } from "@manut/machine-cl
 import { Banner, BrokenLinkIcon, Button, CloudOffIcon, Notice, Pulse, Skeleton } from "@manut/ui-kit";
 import { useEffect, useLayoutEffect, useRef, useState, type ReactNode } from "react";
 import { ApprovalCard, NoteBanner, QuestionCard, SettledAsk } from "../asks/AskCards";
-import { Composer } from "../chat/Composer";
+import { Composer, MESSAGE_MAX } from "../chat/Composer";
 import { AttachedChip, useAttach } from "../chat/Attach";
 import type { Attachment } from "../chat/attachRules";
 import { answerStyle, finalRefusal, receiptOf, reconcile, stillOutgoing, threadReceipt, withReceipt, type AnswerStyle, type Outgoing, type ThreadReceipt } from "../chat/model";
@@ -273,6 +273,7 @@ export function ChatPage({ s, words, remote, place, now, companion = false, call
       asking,
       answers: heard.filter((msg) => msg.role !== "user").map((msg) => ({ id: msg.id, text: msg.text })),
       send: (text) => send(text),
+      max: MESSAGE_MAX,
     },
     // Ready as the composer is: a chat this phone may send to. A grant taken away while Call runs ends it, since what it hears
     // would go through `send` and be refused by the Mac.

@@ -124,6 +124,9 @@ export function useMic({ enabled, text, setText, asking, max }: { enabled: boole
   useEffect(
     () => () => {
       attempt.current += 1;
+      // The question open for this microphone is settled as "not now" with it: a stale card must not return when the box makes a
+      // new microphone, whose "yes" would be saved for a listen that can no longer start.
+      dismiss.current();
       mic?.cancel();
     },
     [mic],
@@ -194,6 +197,8 @@ export interface VoiceChat {
   answers: readonly { id: string; text: string }[];
   /** Send what was said, through the chat's own road. */
   send: (text: string) => void;
+  /** The most one message may hold in this chat. Voice mode stops listening there, so it never sends what the chat would refuse. */
+  max?: number;
 }
 
 export interface Mode {
@@ -227,6 +232,7 @@ export function useVoiceMode(chat: VoiceChat): Mode {
             apple: () => readPrefs().where === "apple",
             voice: () => readPrefs().voices[readPrefs().lang],
             send: (text) => live.current.send(text),
+            limit: () => live.current.max,
             answers: () => [...live.current.answers],
             announceAsk: () => {
               const lang = readPrefs().lang;

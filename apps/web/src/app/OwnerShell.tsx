@@ -290,11 +290,14 @@ function Shell({ s, view, signedIn, waiting, practice, notes, body, home, mac, a
   const calling = callFor !== null && callFor === companionId;
   const setCalling = useCallback((on: boolean) => setCallFor(on ? companionId : null), [companionId]);
   const mayTalk = voice !== null && signedIn && thread !== null && thread.live && companionShopOf(thread.shops) !== null;
+  // The connection to the conversation. A request made while it is down must not wait for it to return and then start listening
+  // with no new press; while it is up, a request waits as long as the approvals read takes.
+  const threadLive = thread?.live ?? false;
   useEffect(() => {
     // Read through the update, not the closure: Home's Voice sets the flag before the hash change shows Chat, and this effect
     // must not run again for the flag itself and clear the request while the view is still Home.
-    setCallFor((on) => (view !== "chat" || (on !== null && on !== companionId) ? null : on));
-  }, [view, companionId]);
+    setCallFor((on) => (view !== "chat" || !threadLive || (on !== null && on !== companionId) ? null : on));
+  }, [view, companionId, threadLive]);
   const hostSettings: HostSettings = {
     version: VERSION,
     language: "English",
