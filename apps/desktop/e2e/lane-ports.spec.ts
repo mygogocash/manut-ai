@@ -5,7 +5,7 @@ import { openCode } from "./start";
 
 const mutations = (page: Page) => page.evaluate(() => JSON.stringify(((window as any).__manutSessionCalls ?? []).filter((c: any) => /^(?:start|write|chat\.(?:start|input|respond|answer))$/.test(c.op))));
 
-const ROOT = "/home/you/code/baanmali-preorder";
+const ROOT = "/home/you/code/northlight-portal";
 const STAND = "http://localhost:5373/";
 
 test.beforeEach(async ({ page }) => {

@@ -2,7 +2,7 @@ import type { buddy as en } from "../en/buddy";
 
 export const buddy: Record<keyof typeof en, string> = {
   // Buddy in Practice: Buddy answers through the coding agent on this computer, with the person's own sign-in (src/runtime/mock/buddy.ts)
-  "buddy.hello": "Manut です。練習モードでは、見えるものはすべてサンプルで、本物のお客さまには何も届きません。\n\nこのコンピューターにあるコーディングエージェント（Claude Code など）を通して、あなた自身のアカウントで答えます。何かを変えたり送ったりする前には必ずあなたに確認します。`/approve`、`/clarify`、`/interview`、`/delegate` を試すと、チームが動く前にどう確認するかが見られます。",
+  "buddy.hello": "Manut です。練習モードでは、見えるデータはサンプルで、本物のお客さまには何も届きません。このコンピューターで選んだフォルダーは本物です。\n\nこのコンピューターにあるコーディングエージェント（Claude Code など）を通して、あなた自身のアカウントで答えます。何かを変えたり送ったりする前には必ずあなたに確認します。`/approve`、`/clarify`、`/interview`、`/delegate` を試すと、チームが動く前にどう確認するかが見られます。",
   "buddy.anyAgent": "あなたのコーディングエージェント",
   "buddy.noAgent": "コーディングエージェントなし",
   "buddy.none": "このコンピューターのコーディングエージェントを通して、あなた自身のアカウントで答えますが、使えるものがまだインストールされていません。Claude Code が使えます。インストールの行は「コード」ページの + メニューの「ほかのエージェント」にあります。インストールしたら、ターミナルで {cmd} を実行してサインインし、もう一度メッセージを送ってください。",

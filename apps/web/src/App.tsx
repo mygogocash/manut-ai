@@ -102,8 +102,8 @@ const DEMO_LINKS: { href: string; label: string }[] = [
 
 /// The codes an owner's app might show, for linking an owner's account on a workspace's People page in practice mode: what each one does.
 const DEMO_CODES: { code: string; what: string }[] = [
-  { code: PRACTICE_OWNER_CODES.dao, what: "Dao's account. It links Sabai Tea." },
-  { code: PRACTICE_OWNER_CODES.fon, what: "Fon's account, which Baan Mali already has. Nothing changes." },
+  { code: PRACTICE_OWNER_CODES.dao, what: "Dao's account. It links Willow Tutoring." },
+  { code: PRACTICE_OWNER_CODES.fon, what: "Fon's account, which Northlight Studio already has. Nothing changes." },
   { code: PRACTICE_OWNER_CODES.guest, what: "another account. It links a workspace with no account, and is refused for one that has one." },
   { code: PRACTICE_OWNER_CODES.ranOut, what: "a code that has run out." },
 ];

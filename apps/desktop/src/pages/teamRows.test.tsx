@@ -50,7 +50,7 @@ describe("a member's line on the Team page", () => {
           member({ name: "pim", description: "Content", status: "working", line: { kind: "doing", text: "Drafting the post", since: NOW - 38_000 } }),
           member({ name: "ton", description: "Books", status: "needs", line: { kind: "asks", text: "Allow `refund order SP-2291`?", more: 1 }, look: noop }),
           member({ name: "kit", description: "Engineer", status: "stuck", line: { kind: "stuck", reason: "Shopee did not answer." } }),
-          member({ name: "nam", description: "Sales chat", status: "idle", line: { kind: "idle", last: at(9, 20) } }),
+          member({ name: "nam", description: "Customer messages", status: "idle", line: { kind: "idle", last: at(9, 20) } }),
           member({ name: "buddy", description: "Your assistant", status: "paused", line: { kind: "paused", since: at(10, 30) } }),
         ]}
       />,

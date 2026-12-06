@@ -98,7 +98,7 @@ export function stubApi(overrides: Partial<PilotApi>): PilotApi {
 
 export function sampleDeletionView(overrides: Partial<DeletionView> = {}): DeletionView {
   return {
-    shopName: "Baan Mali",
+    shopName: "Northlight Studio",
     goes: { messages: 7, replies: 6, payments: 2, lineConnected: true },
     state: "awaiting_owner",
     expiresAt: new Date(Date.now() + 23 * 60 * 60 * 1000).toISOString(),
@@ -108,13 +108,13 @@ export function sampleDeletionView(overrides: Partial<DeletionView> = {}): Delet
 
 export function sampleView(overrides: Partial<ApprovalView> = {}): ApprovalView {
   return {
-    shopName: "Baan Mali",
+    shopName: "Northlight Studio",
     memberName: "Nam",
-    memberRole: "sales chat",
+    memberRole: "customer messages",
     kind: "line.reply",
-    customerName: "Khun Ploy",
-    customerMessage: "สวัสดีค่ะ สั่งเทียนหอมไปตั้งแต่วันพุธ ยังไม่ได้รับของเลยค่ะ",
-    replyText: "ขออภัยที่พัสดุล่าช้านะคะ ตอนนี้ของออกจากคลังแล้ว คาดว่าจะถึงภายในวันอังคารค่ะ",
+    customerName: "Ploy",
+    customerMessage: "สวัสดีค่ะ จ่ายมัดจำไปตั้งแต่วันพุธ ยังไม่ได้รับไฟล์งานเลยค่ะ",
+    replyText: "ขออภัยที่ส่งงานล่าช้านะคะ ตอนนี้ไฟล์พร้อมแล้ว คาดว่าจะส่งให้ภายในวันอังคารค่ะ",
     state: "proposed",
     expiresAt: new Date(Date.now() + 23 * 60 * 60 * 1000).toISOString(),
     needsConsent: false,
