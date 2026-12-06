@@ -23,3 +23,4 @@ export {
 } from "./offline/model";
 export { OfflineCopyView, OfflineStorage, useOfflineStorage } from "./offline/OfflineStorage";
 export { offlineEn, type OfflineWords } from "./strings/offline";
+export type { MobilePrefsStore } from "./prefsSchema";

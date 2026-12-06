@@ -378,6 +378,7 @@ export function OwnerApp({ cloud: transport }: {
                 : null
             }
             mac={mac}
+            mode={mode}
           />
         </Suspense>
       </div>

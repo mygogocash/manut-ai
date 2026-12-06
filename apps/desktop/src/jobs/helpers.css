@@ -156,7 +156,7 @@
   border-radius: 4px;
   background: none;
   font: inherit;
-  font-size: var(--fs-11-5);
+  font-size: var(--fs-12);
   line-height: 16px;
   color: var(--muted);
   cursor: pointer;
@@ -174,5 +174,9 @@
 }
 .hr-stop-all {
   font-family: inherit;
-  font-size: var(--fs-11-5);
+  font-size: var(--fs-12);
+}
+/* the round's progress bar sits between the summary and the rows */
+.hr-card > .ui-progress {
+  margin: 2px 0 6px;
 }

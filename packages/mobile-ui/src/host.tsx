@@ -9,6 +9,7 @@ import type { VoiceEngines } from "@manut/voice";
 import { createContext, useContext, type ComponentType, type ReactNode } from "react";
 import type { CloudTransport } from "./cloud/client";
 import type { OfflineStore } from "./offline/model";
+import type { MobilePrefsStore } from "./prefsSchema";
 import type { PinnedTab } from "./shell/model";
 
 /** What the frame hands the host's Your Mac page. */
@@ -53,6 +54,14 @@ export interface MobileHost {
   pinnedTabs?: readonly PinnedTab[];
   /** One starting place, read when the shell first opens (a notification's tap). */
   start?: ShellStart;
+  /** The phone's non-secret preferences (item 335c): the tabs and chats a person pinned, kept between runs. A host with none
+   *  still pins, for as long as the page is open (more/usePrefs.ts). */
+  prefs?: MobilePrefsStore;
+  /** Opens Search (item 340 builds it and gives this). While there is none, no Search pill or button is drawn, since a control
+   *  whose item is not built is left out, never shown dead. */
+  onSearch?: () => void;
+  /** Opens Settings (item 340), from the gear at the top right of More and the Account button in the drawer. None until 340. */
+  onSettings?: () => void;
   /** The person's own name, where the host knows it, for Home's greeting (item 337). Never guessed: left out, Home greets
    *  without a name. The phone app knows none yet (a Mac pairing names the Mac, not the person). */
   userName?: string;

@@ -359,3 +359,128 @@ describe("Stop on one job", () => {
     expect(await rt.request("jobs.stop", { job: "teaser-draft" })).toEqual({ job: "teaser-draft", already: true });
   });
 });
+
+describe("Pause one member (the redesign's team flow)", () => {
+  it("refuses a name every object has but no member does", async () => {
+    const { rt } = await open();
+    await expect(rt.request("team.pauseMember", { member: "constructor" })).rejects.toMatchObject({ code: "not_found" });
+    expect(await rt.request("team.state", {})).toMatchObject({ pausedMembers: {} });
+  });
+
+  it("pauses that member alone: it is paused, the others and Buddy are not, and the app is told", async () => {
+    const { rt, events } = await open();
+    expect(await rt.request("team.state", {})).toMatchObject({ pausedMembers: {} });
+    events.length = 0;
+    const state = await rt.request("team.pauseMember", { member: "pim" });
+    expect(state).toMatchObject({ paused: false, since: null, pausedMembers: { pim: T0 } });
+    const { bots } = await rt.request("bots.list", {});
+    expect(Object.fromEntries(bots.map((b) => [b.name, b.paused ?? false]))).toEqual({ buddy: false, nam: false, pim: true, ton: false, kit: false });
+    expect(events.filter((e) => e.event === "bots.update").map((e) => (e.event === "bots.update" ? e.bot : null))).toEqual(["pim"]);
+    // its running job reads paused; another member's does not
+    expect((await rt.request("jobs.get", { job: "teaser-draft" })).stage).toBe("paused");
+    expect((await rt.request("jobs.get", { job: "weekend-replies" })).stage).toBe("working");
+  });
+
+  it("starts nothing new for that member, and the rest of the team still works", async () => {
+    const { rt, events } = await open();
+    await rt.request("team.pauseMember", { member: "nam" });
+    await expect(rt.request("chat.send", { bot: "nam", text: "reply to Khun Mali" })).rejects.toMatchObject({ code: "paused" });
+    await expect(rt.request("jobs.replay", { job: "late-parcels" })).rejects.toMatchObject({ code: "paused" });
+    await rt.request("chat.send", { bot: "pim", text: "draft the post" });
+    await vi.advanceTimersByTimeAsync(3_000);
+    expect(events.some((e) => e.event === "turn.end" && e.bot === "pim")).toBe(true);
+    expect(events.some((e) => e.event === "turn.start" && e.bot === "nam")).toBe(false);
+  });
+
+  it("keeps the member's open ask answerable: pausing answers and cancels nothing it asked", async () => {
+    const { rt, events } = await open();
+    await rt.request("chat.send", { bot: "nam", text: "/approve" });
+    await vi.advanceTimersByTimeAsync(400);
+    const ask = events.find((e) => e.event === "approval.request");
+    if (ask?.event !== "approval.request") throw new Error("no approval was asked");
+    await rt.request("team.pauseMember", { member: "nam" });
+    await vi.advanceTimersByTimeAsync(1_000);
+    // the turn that waits on the owner was not ended, and nothing answered the ask
+    expect(events.some((e) => e.event === "turn.end" && e.bot === "nam")).toBe(false);
+    expect(events.some((e) => e.event === "prompt.expired")).toBe(false);
+    // the owner still answers it, once
+    await rt.request("approval.respond", { bot: "nam", request_id: ask.request_id, choice: "deny" });
+    await expect(rt.request("approval.respond", { bot: "nam", request_id: ask.request_id, choice: "once" })).rejects.toMatchObject({ code: "not_found" });
+  });
+
+  it("keeps waiting messages in order when Pause and Resume alternate faster than a start is carried out", async () => {
+    const { rt, events } = await open();
+    await rt.request("chat.send", { bot: "pim", text: "first" });
+    await rt.request("chat.send", { bot: "pim", text: "/approve" });
+    await rt.request("chat.send", { bot: "pim", text: "third" });
+    await rt.request("team.pauseMember", { member: "pim" });
+    // Each Resume schedules a start; a Pause lands before its tick, so none may take its message out of line.
+    for (let i = 0; i < 2; i++) {
+      await rt.request("team.resumeMember", { member: "pim" });
+      await rt.request("team.pauseMember", { member: "pim" });
+    }
+    await vi.advanceTimersByTimeAsync(50);
+    await rt.request("team.resumeMember", { member: "pim" });
+    await vi.advanceTimersByTimeAsync(400);
+    // "second" (the /approve message) started first: its ask is out before "third" could have finished.
+    expect(events.some((e) => e.event === "approval.request" && e.bot === "pim")).toBe(true);
+  });
+
+  it("pauses once, resumes that member alone, and Resume everyone leaves it paused", async () => {
+    let now = T0;
+    const host = new MockHost({ now: () => now });
+    const rt = new MockRuntime(host);
+    await rt.connect();
+    await rt.request("team.pauseMember", { member: "ton" });
+    now += 600;
+    expect(await rt.request("team.pauseMember", { member: "ton" })).toMatchObject({ pausedMembers: { ton: T0 } });
+    await rt.request("team.pause", {});
+    expect(await rt.request("team.resume", {})).toMatchObject({ paused: false, pausedMembers: { ton: T0 } });
+    expect((await rt.request("bots.list", {})).bots.find((b) => b.name === "ton")?.paused).toBe(true);
+    expect(await rt.request("team.resumeMember", { member: "ton" })).toMatchObject({ pausedMembers: {} });
+    expect((await rt.request("bots.list", {})).bots.some((b) => b.paused)).toBe(false);
+    // resuming a member that is not paused changes nothing and does not fail
+    expect(await rt.request("team.resumeMember", { member: "ton" })).toMatchObject({ pausedMembers: {} });
+  });
+
+  it("keeps a message that waited behind the member's stopped turn until that member is resumed", async () => {
+    const { rt, events } = await open();
+    const starts = () => events.filter((e) => e.event === "turn.start" && e.bot === "pim").length;
+    await rt.request("chat.send", { bot: "pim", text: "first" });
+    await vi.advanceTimersByTimeAsync(200);
+    await rt.request("chat.send", { bot: "pim", text: "second" });
+    await rt.request("team.pauseMember", { member: "pim" });
+    await vi.advanceTimersByTimeAsync(5_000);
+    expect(starts()).toBe(1);
+    await rt.request("team.resumeMember", { member: "pim" });
+    await vi.advanceTimersByTimeAsync(5_000);
+    expect(starts()).toBe(2);
+  });
+
+  it("keeps a queued message when its member is paused again before the deferred start runs", async () => {
+    const { rt, events } = await open();
+    const starts = () => events.filter((e) => e.event === "turn.start" && e.bot === "pim").length;
+    await rt.request("chat.send", { bot: "pim", text: "first" });
+    await vi.advanceTimersByTimeAsync(200);
+    await rt.request("chat.send", { bot: "pim", text: "second" });
+    await rt.request("team.pauseMember", { member: "pim" });
+    await vi.advanceTimersByTimeAsync(5_000);
+    // Resume schedules the queued start for a later tick, and the owner pauses again in the same breath, before it runs.
+    await rt.request("team.resumeMember", { member: "pim" });
+    await rt.request("team.pauseMember", { member: "pim" });
+    await vi.advanceTimersByTimeAsync(5_000);
+    expect(starts()).toBe(1);
+    await rt.request("team.resumeMember", { member: "pim" });
+    await vi.advanceTimersByTimeAsync(5_000);
+    expect(starts()).toBe(2);
+  });
+
+  it("never pauses Buddy alone, nor a member it does not have", async () => {
+    const { rt } = await open();
+    for (const member of ["buddy", "nobody"]) {
+      await expect(rt.request("team.pauseMember", { member })).rejects.toMatchObject({ code: "not_found" });
+    }
+    await expect(rt.request("team.pauseMember", {} as { member: string })).rejects.toMatchObject({ code: "bad_request" });
+    expect(await rt.request("team.state", {})).toMatchObject({ pausedMembers: {} });
+  });
+});
