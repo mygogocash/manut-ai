@@ -101,6 +101,8 @@ export interface LiveRun {
    *  its lane moves it yet; `lane`: checked, and it goes on once its lane is running again (`resumePlan`); `woken`: its paused
    *  lane's Resume was pressed by the run, which happens once. */
   resuming?: "check" | "lane" | "woken";
+  /** the drain of reconnect-held events whose first turn end this run already took as its step's */
+  heldDrain?: number;
 }
 
 export interface WorkflowsState {
@@ -462,7 +464,8 @@ export function createWorkflows(deps: WorkflowDeps) {
   const onEvent = (sid: string, ev: ChatEvent) => {
     const hit = Object.entries(state.live).find(([, l]) => l.session === sid);
     if (!hit) return;
-    const [file, l] = hit;
+    const [file] = hit;
+    let l = hit[1];
     // item 272: the step asked before doing something, so after a restart it is not sent again. Written now, as the ask arrives
     // and before anyone (the person, or Kit's dial a moment later) can answer it, so the record is on disk before the agent can act.
     // A run still being picked up after a restart counts its in-flight step's ask too.
@@ -512,6 +515,13 @@ export function createWorkflows(deps: WorkflowDeps) {
     // a turn the agent began on its own while the step waited behind it is not the step's: the step goes when it ends
     const key = deps.sessions().chatKey(sid);
     if (key && deps.store().getState().chats[key]?.queue?.length) return;
+    // Turn ends drained together after a reconnect all happened before any step this run sends while they drain: the first is the
+    // step's, and a later one (a background turn of the same outage) must not complete the step it just installed (CodeRabbit on #600).
+    if (typeof ev.held_drain === "number") {
+      if (l.heldDrain === ev.held_drain) return;
+      l = { ...l, heldDrain: ev.held_drain };
+      setLive(file, l);
+    }
     if (ev.outcome === "error") return endRun(l.run, "failed", "turn", error);
     if (ev.outcome === "interrupted") return endRun(l.run, "stopped", "interrupted");
     if (ev.outcome !== "done") return endRun(l.run, "failed", "ended", error);

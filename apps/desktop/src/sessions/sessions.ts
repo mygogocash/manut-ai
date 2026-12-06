@@ -157,6 +157,8 @@ export function createSessions(host: SessionHost, store: () => Store = getStore,
   const keys = new Map<string, string>();
   let seq = 0;
   let localSeq = 0;
+  /** Counts the drains of events held through a reconnect, so a watcher can tell that two ends came out of one drain. */
+  let drainSeq = 0;
   let resetDone: Promise<void> | null = null;
   let restored = false;
   /** The account a session starts with and its conversation is looked for in: the one it was made with or ran with
@@ -771,10 +773,13 @@ export function createSessions(host: SessionHost, store: () => Store = getStore,
         // The lane takes input now (`handle` cleared `replaying`), so what the replay held may send its next step or interrupt.
         const held = proc.gapHeld ?? [];
         proc.gapHeld = undefined;
+        // Every event of one drain is history from before anything a watcher sends while the drain runs, so each carries the
+        // drain's number: a workflow takes only the first turn end of a drain as its step's (CodeRabbit on #600).
+        const drain = ++drainSeq;
         for (const one of held) {
           // A watcher that closes the session on the first event leaves the rest with no process to hear them (CodeRabbit on #600).
           if (procs.get(id) !== proc) break;
-          deliver(one);
+          deliver({ ...one, held_drain: drain });
         }
         return;
       }

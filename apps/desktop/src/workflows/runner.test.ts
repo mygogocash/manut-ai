@@ -303,6 +303,34 @@ describe("a run", () => {
     expect(t.sent).toEqual(["Run the tests.", "Fix what fails."]);
   });
 
+  // CodeRabbit on #600: two turn ends drained after a reconnect are history from before the step the first one installs.
+  it("takes only the first turn end of one reconnect drain as the step's, and the next live end as the new step's", async () => {
+    const t = await setup();
+    await t.wf.runNow("nightly.json");
+    await t.settle();
+    const sid = t.live()!.session!;
+    await t.emit(sid, { event: "turn.start" });
+    await t.emit(sid, { event: "turn.end", outcome: "done", held_drain: 1 });
+    expect(t.sent).toEqual(["Run the tests.", "Fix what fails."]);
+    // a background turn of the same outage ends in the same drain: it is not the answer to "Fix what fails."
+    await t.emit(sid, { event: "turn.end", outcome: "done", held_drain: 1 });
+    expect(t.sent).toEqual(["Run the tests.", "Fix what fails."]);
+    expect(t.live()!.step).toBe(1);
+    // the step's own end, live, still goes on
+    await t.turn(sid);
+    expect(t.sent).toEqual(["Run the tests.", "Fix what fails.", "Run them again."]);
+  });
+
+  it("takes the first turn end of a later drain as its step's", async () => {
+    const t = await setup();
+    await t.wf.runNow("nightly.json");
+    await t.settle();
+    const sid = t.live()!.session!;
+    await t.emit(sid, { event: "turn.end", outcome: "done", held_drain: 1 });
+    await t.emit(sid, { event: "turn.end", outcome: "done", held_drain: 2 });
+    expect(t.sent).toEqual(["Run the tests.", "Fix what fails.", "Run them again."]);
+  });
+
   it("ends failed when a step's turn fails, with the agent's words, keys hidden", async () => {
     const t = await setup();
     await t.wf.runNow("nightly.json");
