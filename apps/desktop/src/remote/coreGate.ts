@@ -22,11 +22,16 @@ export interface CoreGate {
   end(device: string, session: string): void;
   /** Forgets every channel's grace, as a new server begins with none. */
   reset(): void;
+  /** A `send_file`'s file (item 343b), checked by the shell's own limits and masked by its own masker: what the agent is
+   *  handed, or the word it refused it with. Left out by a gate that has no such check, where the page's check stands. */
+  file?(name: string, text: string): Promise<{ readonly name: string; readonly text: string } | { readonly refused: string }>;
 }
 
 /** The words the shell refuses with (`Gate::admit`). Anything else it says, or a call that fails, is refused as
  *  `not_taken`: a gate that cannot answer lets nothing through. */
 const WORDS = new Set(["stays_on_mac", "unknown_request", "unknown_device", "level"]);
+/** The words the shell refuses a file with (`check_file`). */
+const FILE_WORDS = new Set(["bad_file", "file_too_long"]);
 const PASSKEYS = new Set<string>(["none", "session", "each"]);
 
 const RANK: Readonly<Record<Passkey, number>> = { none: 0, session: 1, each: 2 };
@@ -67,6 +72,15 @@ export function shellGate(invoke: Invoke): CoreGate {
     },
     reset() {
       void invoke("remote_gate_reset").catch(() => undefined);
+    },
+    async file(name, text) {
+      try {
+        const got = await invoke<{ name?: unknown; text?: unknown }>("remote_gate_file", { name, text });
+        // Anything but the two strings is no answer, and a gate that cannot answer lets nothing through.
+        return got && typeof got.name === "string" && typeof got.text === "string" ? { name: got.name, text: got.text } : { refused: "not_taken" };
+      } catch (error) {
+        return { refused: typeof error === "string" && FILE_WORDS.has(error) ? error : "not_taken" };
+      }
     },
   };
 }

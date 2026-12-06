@@ -35,6 +35,7 @@ import { conn } from "./ja/conn";
 import { consent } from "./ja/consent";
 import { cont } from "./ja/cont";
 import { copy } from "./ja/copy";
+import { cost } from "./ja/cost";
 import { ctl } from "./ja/ctl";
 import { customize } from "./ja/customize";
 import { daemon } from "./ja/daemon";
@@ -233,6 +234,7 @@ export const ja: Record<Key, string> = {
   ...consent,
   ...cont,
   ...copy,
+  ...cost,
   ...ctl,
   ...customize,
   ...daemon,
