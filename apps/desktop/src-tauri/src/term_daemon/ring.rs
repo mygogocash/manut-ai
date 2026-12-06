@@ -13,7 +13,8 @@ pub struct Ring {
 pub struct TerminalRing {
     ring: Ring,
     modes: super::modes::TerminalModes,
-    line_starts: VecDeque<u64>,
+    /// Where each retained line starts, and whether insert mode was on there.
+    line_starts: VecDeque<(u64, bool)>,
 }
 
 impl TerminalRing {
@@ -30,8 +31,10 @@ impl TerminalRing {
         let mut ring = Self::new(capacity)?;
         ring.ring.dropped = dropped;
         if dropped != 0 {
-            ring.line_starts.push_back(dropped);
+            ring.line_starts.push_back((dropped, modes.replay_insert));
         }
+        // The retained bytes are scanned from the state their first byte met, not from a default one.
+        ring.modes.set_insert(modes.replay_insert);
         ring.push(bytes);
         ring.modes.restore(modes)?;
         Ok(ring)
@@ -52,7 +55,7 @@ impl TerminalRing {
         let before = self.ring.dropped().saturating_add(self.ring.len() as u64);
         self.ring.push(bytes);
         let floor = self.ring.dropped();
-        while self.line_starts.front().is_some_and(|start| *start < floor) {
+        while self.line_starts.front().is_some_and(|(start, _)| *start < floor) {
             self.line_starts.pop_front();
         }
         for (i, byte) in bytes.iter().enumerate() {
@@ -60,7 +63,7 @@ impl TerminalRing {
             self.modes.feed(std::slice::from_ref(byte));
             let next = before.saturating_add(i as u64).saturating_add(1);
             if line_end && next >= floor {
-                self.line_starts.push_back(next);
+                self.line_starts.push_back((next, self.modes.insert()));
             }
         }
     }
@@ -71,7 +74,7 @@ impl TerminalRing {
         }
         self.line_starts
             .front()
-            .copied()
+            .map(|(start, _)| *start)
             .unwrap_or_else(|| self.ring.dropped().saturating_add(self.ring.len() as u64))
     }
 
@@ -91,7 +94,13 @@ impl TerminalRing {
         self.start()
     }
     pub fn mode_snapshot(&self) -> super::modes::TerminalModesSnapshot {
-        self.modes.snapshot()
+        let mut snapshot = self.modes.snapshot();
+        snapshot.replay_insert = match self.line_starts.front() {
+            Some((_, on)) if self.ring.dropped() != 0 => *on,
+            None if self.ring.dropped() != 0 => snapshot.insert,
+            _ => false,
+        };
+        snapshot
     }
 
     /// Tombstones keep the scanner and absolute line offsets while releasing all but their smaller tail.
@@ -105,7 +114,7 @@ impl TerminalRing {
         while self
             .line_starts
             .front()
-            .is_some_and(|s| *s < self.ring.dropped)
+            .is_some_and(|(s, _)| *s < self.ring.dropped)
         {
             self.line_starts.pop_front();
         }
@@ -237,6 +246,24 @@ mod tests {
         ring.push(b"\nnew");
         assert_eq!(ring.bytes(), b"new");
         assert_eq!(ring.dropped(), 35);
+    }
+
+    #[test]
+    fn the_snapshot_keeps_insert_mode_as_it_was_where_the_retained_bytes_start() {
+        let mut ring = TerminalRing::new(16).unwrap();
+        ring.push(b"\x1b[4hold line\nabc\rX\n");
+        let snapshot = ring.mode_snapshot();
+        assert!(ring.dropped() > 0);
+        assert!(snapshot.insert && snapshot.replay_insert);
+        // a restart restores the ring from that snapshot and keeps the same boundary state
+        let restored = TerminalRing::restore(&ring.bytes(), ring.dropped(), snapshot, 16).unwrap();
+        assert!(restored.mode_snapshot().replay_insert);
+        // insert turned on only after the boundary does not reach back to it
+        let mut late = TerminalRing::new(20).unwrap();
+        late.push(b"old line\nabc\rX\nlast\x1b[4h");
+        assert!(late.dropped() > 0);
+        let snapshot = late.mode_snapshot();
+        assert!(snapshot.insert && !snapshot.replay_insert);
     }
 
     #[test]

@@ -221,9 +221,14 @@ impl Sessions {
             let sweeping = sweeping.clone();
             move || {
                 loop {
+                    // The ids are noted before the list is asked for: a terminal opened while the helper answers is not in that
+                    // answer, and its file must not be released as if it had ended.
+                    let before: std::collections::HashSet<String> = held.lock().unwrap_or_else(|e| e.into_inner()).keys().cloned().collect();
                     let Ok(records) = client.list() else { break };
+                    let running: std::collections::HashSet<&str> =
+                        records.iter().filter(|r| !matches!(r.status, SessionState::Exited { .. })).map(|r| r.id.as_str()).collect();
                     let mut map = held.lock().unwrap_or_else(|e| e.into_inner());
-                    map.retain(|id, _| records.iter().any(|r| &r.id == id && !matches!(r.status, SessionState::Exited { .. })));
+                    release_ended(&mut map, &before, &running);
                     let empty = map.is_empty();
                     drop(map);
                     if empty {
@@ -405,9 +410,26 @@ fn health_word(health: Health) -> &'static str {
     }
 }
 
+/// Drop the held entries that were held before the list was asked for and that the list does not show running. Entries added
+/// after that moment are kept, since the list could not have known them.
+fn release_ended<V>(map: &mut HashMap<String, V>, before: &std::collections::HashSet<String>, running: &std::collections::HashSet<&str>) {
+    map.retain(|id, _| !before.contains(id) || running.contains(id.as_str()));
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_terminal_held_after_the_list_was_asked_for_keeps_its_file() {
+        let mut map: HashMap<String, ()> = ["ended", "running"].iter().map(|id| (id.to_string(), ())).collect();
+        let before: std::collections::HashSet<String> = map.keys().cloned().collect();
+        map.insert("opened-meanwhile".into(), ());
+        release_ended(&mut map, &before, &std::iter::once("running").collect());
+        let mut left: Vec<_> = map.keys().cloned().collect();
+        left.sort();
+        assert_eq!(left, ["opened-meanwhile", "running"]);
+    }
     use crate::term_daemon::terminals::{test_client, test_client_with, tests::request};
     fn remote() -> Sessions {
         let s = Sessions::default();

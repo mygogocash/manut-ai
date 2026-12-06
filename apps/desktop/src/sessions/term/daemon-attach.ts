@@ -9,6 +9,8 @@ export interface TerminalModesSnapshot {
   version: 1;
   decModes: number[];
   insert: boolean;
+  /** Insert mode where the retained history starts, which can be on after the `CSI 4 h` that set it left the ring. Absent from a record written before this field. */
+  replayInsert?: boolean;
   mouseMode: 0 | 9 | 1000 | 1002 | 1003;
   mouseEncoding: 0 | 1006 | 1016;
   alternate: boolean;
@@ -69,11 +71,11 @@ export async function attachFromDaemon(a: Attach): Promise<void> {
   // to the program again, even when the caller already installed its input forwarder.
   a.term.options.disableStdin = true;
   try {
-    // Insert mode is off while the history is parsed: the screen the history draws was made by a program that enabled it only
-    // at the end (a `CSI 4 h` after overwrites), and parsing it with insert on would draw those overwrites as insertions. The
-    // end-of-history state is put in directly afterwards, as the Kitty state is, since an escape written there could cut a
+    // The history is parsed with the insert mode it started in (`replayInsert`, which the ring keeps after the `CSI 4 h` that set
+    // it was evicted), not the one it ended in: a program that enabled insert only at the end drew its overwrites as overwrites.
+    // The end-of-history state is put in directly afterwards, as the Kitty state is, since an escape written there could cut a
     // control the history left unfinished.
-    await write(a.term, modePreamble({ ...a.modes, insert: false }));
+    await write(a.term, modePreamble({ ...a.modes, insert: a.modes.replayInsert ?? false }));
     for (const chunk of a.replay) await write(a.term, chunk);
     if (!putInsertMode(a.term, a.modes.insert)) throw new Error("Unsupported xterm insert mode state");
     // Replaying pushes or buffer switches must not double the saved Kitty stacks. Direct state restoration also
