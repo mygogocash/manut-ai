@@ -134,6 +134,7 @@ async function stubShell(page: Page, long = 0) {
             c.updatedAt = at;
             return reply(200, { thread: view(c), message, answer, costSatang: 3 });
           }
+          if (key === "GET /v1/chat/model") return reply(200, { model: "claude-haiku-5-5", models: [{ id: "claude-haiku-5-5", inputMicrosUsd: 100_000, outputMicrosUsd: 500_000, inputSatangPerMillion: 4, outputSatangPerMillion: 18 }] });
           if (key === "GET /v1/chat/threads") return reply(200, { threads: threads.map(view) });
           if (key === "POST /v1/chat/threads/removal") {
             if (!body || Object.keys(body).sort().join() !== "id,title") return reply(400, { error: "invalid_request" });
@@ -200,9 +201,9 @@ test("a message to Manut goes to the shop's chat with its owner session, Manut a
   await page.goto("/");
   await expect(page.getByTestId("page-home")).toBeVisible();
   await openChat(page, "buddy", "Manut");
-  // Connected answers with the API's model: the chat has no model menu, and never says a model is missing
+  // The owner's box names the model the API holds (the team's menu, item 238ib; connected-model.spec.ts), and never says a model is missing
   await expect(page.getByTestId("composer")).toBeVisible();
-  await expect(page.getByTestId("model-pill")).toHaveCount(0);
+  await expect(page.getByTestId("model-label")).toHaveText("claude-haiku-5-5");
   await expect(page.getByTestId("chat-no-model")).toHaveCount(0);
 
   await page.getByTestId("composer").fill("How were sales today?");

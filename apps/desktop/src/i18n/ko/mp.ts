@@ -15,4 +15,7 @@ export const mp: Record<keyof typeof en, string> = {
   "mp.inHermes": "아직 여기서는 바꿀 수 없어요",
   "mp.appliesChat": "이 채팅에 적용 · {link}",
   "mp.botSettings": "팀원 설정",
+  "mp.price": "100만 토큰당 입력 {input} · 출력 {output}",
+  "mp.teamWide": "이 팀의 Manut과의 모든 채팅이 이 모델을 써요. 메시지마다 월 한도에 포함돼요.",
+  "mp.teamUnknown": "Manut이 제공하지 않는 모델이라 바뀐 것은 없어요.",
 };

@@ -260,7 +260,8 @@ export interface Actions {
   endHello(): void;
   /** Settings › General: open the setup again on the name, holding what was saved. */
   openFirstRun(): void;
-  loadModels(bot?: string): Promise<void>;
+  /** `quiet`: a failed read leaves no error banner (the chat box reads the team's menu as it shows, before anyone asked for it). */
+  loadModels(bot?: string, quiet?: boolean): Promise<void>;
   /** Read the chat box's own choices of `bot`'s main chat, or of its thread `thread` (`agent.box`). */
   loadAgentBox(bot: string, thread?: string): Promise<void>;
   /** A choice in that box; resolves to the runtime's reason when it refused, else null (the box then shows it). */
@@ -815,13 +816,13 @@ export function createStore(bridge: BridgeLike, opts: StoreOptions = {}): Store 
       /* an older bridge without the op, or a failed read: the page shows what it last had */
     }
   };
-  const loadModels = async (bot?: string) => {
+  const loadModels = async (bot?: string, quiet = false) => {
     const b = botArg(bot);
     if (!b) return;
     try {
       dispatch({ type: "models", bot: b, options: await bridge.request("models.options", { bot: b }) });
     } catch (e) {
-      fail(e);
+      if (!quiet) fail(e);
     }
   };
 
