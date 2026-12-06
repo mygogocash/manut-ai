@@ -6,7 +6,7 @@
 // Keychain, or Practice mode's pretend Mac) and Practice mode, as it was before the move: its pairing, passkeys, camera and
 // terminal are the platform's, and it stays in the web app until a later item moves it (docs/decisions/335b-mobile-ui.md).
 import type { MacBackend } from "@manut/machine-client";
-import { MobileHostProvider, type MobileHost, type MobilePrefsStore, type PinnedTab, type ShellStart, type YourMacProps } from "@manut/mobile-ui";
+import { MobileHostProvider, type CloudTransport, type MobileHost, type MobilePrefsStore, type PinnedTab, type ShellStart, type YourMacProps } from "@manut/mobile-ui";
 import { PhoneFrame as SharedFrame, type FrameProps } from "@manut/mobile-ui/frame";
 import { useMemo } from "react";
 import { haptics as deviceHaptics } from "./haptics";
@@ -30,11 +30,13 @@ function realDevice(): PhoneDevice {
   return (device ??= { scanner: pairingScanner(), haptics: deviceHaptics() });
 }
 
-/** This app's host: the Your Mac page drawn from the app's own words, backend and Practice mode, with this phone's reader and haptics. */
+/** This app's host: the Your Mac page drawn from the app's own words, backend and Practice mode, with this phone's reader and
+ *  haptics, and the cloud through the API plugin (item 341c), which practice never has. */
 export function phoneHost(
   s: AppStrings,
   backend: MacBackend,
   practice: PracticeBackend | null,
+  cloud: CloudTransport | null = null,
   start?: ShellStart,
   pinnedTabs?: readonly PinnedTab[],
   prefs?: MobilePrefsStore,
@@ -45,13 +47,15 @@ export function phoneHost(
     return <MacTab s={s} backend={backend} machines={machines} {...(chats === undefined ? {} : { chats })} practice={practice} scanner={phone.scanner} now={now} />;
   }
   // The phone's own listening and reading aloud (item 346a), for the screens that show a microphone (items 337 and 338).
-  return { YourMac, voice: phoneVoice(), ...(phone.haptics ? { haptics: phone.haptics } : {}), ...(start ? { start } : {}), ...(pinnedTabs ? { pinnedTabs } : {}), ...(prefs ? { prefs } : {}) };
+  return { YourMac, cloud: practice ? null : cloud, voice: phoneVoice(), ...(phone.haptics ? { haptics: phone.haptics } : {}), ...(start ? { start } : {}), ...(pinnedTabs ? { pinnedTabs } : {}), ...(prefs ? { prefs } : {}) };
 }
 
 export interface PhoneFrameProps extends Omit<FrameProps, "s" | "practice"> {
   s: AppStrings;
   /** Set while this is Practice mode: the pretend Mac, for the pages that say so. */
   practice: PracticeBackend | null;
+  /** The way to Manut AI's cloud, for the account card beside the Your Mac page; none in practice or with no API. */
+  cloud?: CloudTransport | null;
   /** Where to open, from a notification's or the Live Activity's tap (src/nativePush.ts). Today's pushes carry only counts,
    *  so the app passes none yet; the shell opens the chat with its approval up when one is given. */
   start?: ShellStart;
@@ -65,13 +69,13 @@ export interface PhoneFrameProps extends Omit<FrameProps, "s" | "practice"> {
 }
 
 /** The shared frame inside this app's host. */
-export function PhoneFrame({ s, backend, practice, start, pinnedTabs, prefs, device: given, ...rest }: PhoneFrameProps) {
-  // One host for as long as the words, the backend, Practice mode and the starting place stay the same, so the Your Mac
-  // page is not drawn anew on every render of the frame.
+export function PhoneFrame({ s, backend, practice, cloud = null, start, pinnedTabs, prefs, device: given, ...rest }: PhoneFrameProps) {
+  // One host for as long as the words, the backend, Practice mode, the cloud and the starting place stay the same, so the
+  // Your Mac page is not drawn anew on every render of the frame.
   const startHost = start?.host, startChat = start?.chat;
   const host = useMemo(
-    () => phoneHost(s, backend, practice, startHost !== undefined && startChat !== undefined ? { host: startHost, chat: startChat } : undefined, pinnedTabs, prefs, given),
-    [s, backend, practice, startHost, startChat, pinnedTabs, prefs, given],
+    () => phoneHost(s, backend, practice, cloud, startHost !== undefined && startChat !== undefined ? { host: startHost, chat: startChat } : undefined, pinnedTabs, prefs, given),
+    [s, backend, practice, cloud, startHost, startChat, pinnedTabs, prefs, given],
   );
   return (
     <MobileHostProvider host={host}>

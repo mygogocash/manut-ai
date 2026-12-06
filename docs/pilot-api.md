@@ -3625,6 +3625,10 @@ Keychain item) that the page never sees, and sends each `/v1/web/` request with 
 `Origin` and the jar's cookies, and no `Sec-Fetch-Site`. Outside these routes it reaches only `GET /v1/health` and
 `POST /v1/auth/email/code`, with no cookie.
 
+Both apps call these routes through one typed client, `cloudClient` in `@manut/mobile-ui` (item 341c), over a transport
+each gives: the web's fetch (`webTransport`) or the phone's plugin (`phoneTransport`). Answers and refusals read the same
+on both. The phone signs out with `POST /v1/web/sign-out` and then empties the plugin's jar.
+
 **The cookies.** Each is `__Host-` (this exact host, every path), `Secure`, `HttpOnly` and `SameSite=Strict`:
 
 | Cookie | Value | Lasts |
@@ -3698,6 +3702,7 @@ settle-once rules run identically to the desktop.
 | `POST /v1/web/memory/removal/decision` | `{ shop, approval, seenRevision, approve }` | `POST /v1/memory/removal/decision` (owner only; approval-core step 2) |
 | `POST /v1/web/memory/forget` | `{ shop, id, approval }` | `POST /v1/memory/forget` (owner only; approval-core step 3) |
 | `GET /v1/web/budget` | `?shop=` | `GET /v1/budget` (owner, or helper with `sales` grant; integer satang) |
+| `POST /v1/web/search` | `{ shop, q[, scope, limit] }` | `POST /v1/search` (owner; a helper the waiting approvals alone; "Search", below). The words ride in the body, never the URL; a `GET` is 405 |
 | `GET /v1/web/vault/sign-ins` | `?shop=` | `GET /v1/vault/sign-ins` (owner only) |
 | `POST /v1/web/vault/sign-ins` | `{ shop, site, origins, username, password, members }` | `POST /v1/vault/sign-ins` (owner only) |
 | `POST /v1/web/vault/sign-ins/password` | `{ shop, signInId, password }` | `POST /v1/vault/sign-ins/password` (owner only) |
@@ -3741,7 +3746,7 @@ type WebShop = {
   400 `invalid_request`, as on the shop routes.
 - **Limits.** `POST /v1/web/sign-in` counts in the exchange's bucket (`AUTH_EXCHANGE_LIMITER`), `POST /v1/web/shops`,
   `POST /v1/web/shops/owner-code` and `POST /v1/web/sign-out` in the refresh's (`AUTH_SESSION_LIMITER`), any method on
-  `/v1/web/chat` and `/v1/web/chat/*` in `CHAT_LIMITER`, any method on `/v1/web/account/deletion` in
+  `/v1/web/chat`, `/v1/web/chat/*` and `/v1/web/search` in `CHAT_LIMITER`, any method on `/v1/web/account/deletion` in
   `TENANT_DELETE_LIMITER`, and any method on `/v1/web/shops/new` while sign-ups are open in `SELF_SERVE_SHOP_LIMITER`,
   per source address, before anything is read.
 - **What the shops see.** Opening a shop session here is opening one anywhere: an owner's writes `owner.session_opened`,
@@ -4290,7 +4295,7 @@ from 1 and, after the first, `continues` naming the segment before it (which may
 segment, the highest number, cannot take the next two messages, or the next file once it holds ten, the exchange is kept in a new
 segment instead, made in the same transaction as the write: at the commit, after Buddy answered, so two messages arriving at the
 boundary make one new segment between them and neither is lost. The answer's `thread` is the segment the exchange was written to.
-Earlier segments are never written again or trimmed. The model's history crosses the boundary: a segment holding fewer than the 100
+Earlier segments are not written while a later one is live, and are never trimmed; removing the live segment (its removal approval) makes the one before it live again, and the message and file caps still apply to it. The model's history crosses the boundary: a segment holding fewer than the 100
 turns read for the model is given the rest from the segment it continues. Companion segments do not count toward the 50 threads,
 so a busy companion never blocks a new task chat; they have their own cap of 10 (10,000 messages), and past it the next message is
 refused 409 `companion_full` with `maxSegments: 10`, before the model is asked, until the owner removes a segment through the
@@ -4323,6 +4328,82 @@ feed is not pinged by a chat write: the desktop reads the conversations each tim
 **Real answers (item 102l-4).** On in dev since 3 Dec 2026, where they wait only for the owner's key; staging and production
 wait for the owner's go.
 
+## Search
+
+The shop's full-text search (item 348a; `apps/api/src/search.ts`, `search-match.ts`, `chat-store.ts` `searchChat`), for the
+phone's Search overlay (item 340). The Mac's own search over the remote channel is slice b.
+
+`POST /v1/search` with a shop session (an owner session, the shop's own session, or a helper session) and a JSON body of
+exactly `{ q, scope?, limit? }` (at most 16 KiB), and the same through the web app's cookies as `POST /v1/web/search` with
+`{ shop, q, scope?, limit? }` ("The web app's session", above; a POST, so its origin rule applies). The words are in the
+body and never in a URL, because Cloudflare's request logs keep each request's URL. A `GET` on either path is 405
+`method_not_allowed` and its query is never read; any query string on the `POST` is 400 `invalid_request`.
+
+| Body field | Meaning |
+| --- | --- |
+| `q` | Required string. The words, trimmed: 1 to 100 characters (code points). |
+| `scope` | `all` (when absent), `approvals`, `chat`, `routines` or `memory`. |
+| `limit` | Integer 1 to 50, 20 when absent: the most hits of every kind together. |
+
+Any other key, or a `q` that is not a string, is 400 `invalid_request`; a body that is not JSON is 400 `invalid_json` and one
+over the cap 413. Through the web route `shop` is the only extra key, and `tenant` or `role` is refused.
+
+**What each role searches.** Exactly what its reads show today, through the same code:
+
+- The owner: the waiting approvals as `GET /v1/approvals?state=open` lists them (each request's detail, its fields of ids
+  and hashes left out, and a note a helper passed on with it), the chat's thread titles and messages (a message's words and
+  its file's name), the routines' names, and every remembered fact, waiting ones included.
+- A helper: the waiting approvals alone, as their own `GET /v1/approvals` lists them, so an append of the books carries only
+  what a helper may see. The chat, routines and memory are the owner's (`owner_only` on their routes): `scope=chat`,
+  `routines` or `memory` from a helper is 403 `owner_only`, and `all` never reads them.
+
+**How words match.** Case does not matter, and nor does a character's compatibility form (a full-width letter, Thai's SARA AM
+typed as one character or two): both sides are composed (NFC), then each character folded (NFKC, lower case). The words are
+found anywhere in the text, with no word boundaries, so Thai, written without spaces, matches in the middle of a run of words.
+
+**Order.** Waiting approvals first, newest first by when they were asked; then every other hit newest first.
+
+```ts
+type SearchAnswer = {
+  hits: SearchHit[];
+  partial: boolean;   // true when the chat's scan stopped at a bound with older history unread: "showing recent results"
+};
+
+type SearchHit = {
+  kind: "approval" | "thread" | "message" | "routine" | "fact";
+  id: string;         // the request's id, the thread's id, "<thread>/<message>", the routine's or the fact's id
+  opens:
+    | { kind: "approval"; taskId: string; requestId: string }
+    | { kind: "thread"; threadId: string; messageId?: string }
+    | { kind: "routine"; routineId: string }
+    | { kind: "fact"; factId: string };
+  at: string;         // ISO: asked, written, made, or last changed
+  snippet: string;    // up to 40 characters each side of the first match, one line, "…" where cut, masked
+};
+```
+
+**Masked.** A text is masked whole by the app's one masker (`@manut/mask-secrets`) before the match is looked for again, and
+the snippet is cut from the masked text and masked once more. So no snippet shows a key, and asking for a key's own characters
+finds nothing.
+
+**Bounded.** The chat keeps one key per message, so the shop's object reads it newest first, merged across threads by time,
+and stops at the first of 1,000 message keys, 500,000 characters of text (read, to within one record), or 200 ms by its clock (which workerd moves only
+between I/O, so the two counts are what bind). Stopping there with history unread answers `partial: true`; filling `limit` is
+not partial. The approvals, routines and memory are a few records each. No index is kept: the arithmetic and the reasons are
+in `docs/decisions/348a-search-api.md`.
+
+**Never kept.** The words come in a body, go to the shop's object in a body, and appear in no URL the Worker receives, builds
+or hands on (the web route's inner request included), so Cloudflare's request logs, which keep each URL, never hold them. They
+are written to no record, audit entry or log line; a search writes no audit entry.
+
+**Limits.** Every try at `/v1/search` or `/v1/web/search`, any method, counts against `CHAT_LIMITER` (60 a minute per source
+address, the chat's bucket) before the session is read: 429 `rate_limited` with `retry-after: 60`, 503
+`rate_limit_unavailable`.
+
+Errors, in order: 429 and 503 from the door; 401 `unauthorized`, `removed` or `unlinked`, 503 `people_unavailable`; 405
+`method_not_allowed` (any method but POST); 400 `invalid_request`, `invalid_json`, `query_too_long` (with `maxChars`), `invalid_query` (no words), `invalid_scope`,
+`invalid_limit`; 403 `owner_only`; 404 `not_found` for a person's own sign-in, which is no shop; 503 `search_unavailable` when
+any source cannot be read, never an answer that quietly leaves a kind out. Every answer is `cache-control: no-store`.
 ## Buddy's hosted allowance (item 304)
 
 Buddy in the desktop app answers, by default, through a free allowance on Manut AI's own model key. It is built and **off**:

@@ -62,6 +62,7 @@ export function PhoneApp({ s, words, setup, watch, clock }: { s: AppStrings; wor
         words={words}
         backend={live}
         practice={null}
+        cloud={setup.cloud}
         prefs={livePrefs}
         unpaired={
           vault.machines === 0 ? (

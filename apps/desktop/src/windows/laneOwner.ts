@@ -1,15 +1,21 @@
-import type { Settlement, SettleOptions } from "../chat/cards/respond";
+import { buttonId, type QuestionOptions, type QuestionSettlement, type Settlement, type SettleOptions } from "../chat/cards/respond";
 import type { ApprovalChoice } from "../lib/protocol";
-import type { ApprovalItem } from "../state/types";
+import type { ApprovalItem, ClarifyItem } from "../state/types";
 import { AskReceipts } from "./askReceipts";
 import type { Delivery, WindowBridge } from "./bridge";
 import { carriesMask } from "./laneActions";
-import { askParts, askPrint, draftHidden, projectLane, type AskStamper, type LanePresentation } from "./laneProjection";
+import { askParts, askPrint, draftHidden, OWN_WORDS, plainCard, projectLane, questionAnswer, questionParts, type AskStamper, type CardReading, type LanePresentation } from "./laneProjection";
 import type { PaneOwner } from "./paneOwner";
 import { decodeIntent, decodeReceipt, generationRefusal, sameTarget, startRefusal, type Generation, type Intent, type LaneTarget, type Receipt, type Refusal, type Result, type Snapshot, type SnapshotIdentity } from "./protocol";
 
 /** What main lends the view of one lane. Every method takes the lane it is for: none falls back to the chat in view or to the
  *  selected bot, which is what the code that serves the main window does. */
+/** Always allow in this project, answered from the window (item 265): the rule the card showed it would keep, as it was published. The
+ *  ask is settled as Allow once, and the rule is kept only once the runtime took that and only while it is still the card's. */
+export interface Keep {
+  readonly rule: string;
+}
+
 export interface LaneAccess {
   /** Names the runtime and shop the lane is read under; a change of it ends this binding's right to publish or act. */
   scope(): string;
@@ -30,7 +36,14 @@ export interface LaneAccess {
   ask?(target: LaneTarget, itemId: string): { readonly item: ApprovalItem; readonly shop: string | null; readonly open: boolean } | null;
   /** Settles `item` of the lane with `choice` through the settlement entry every surface uses (chat/cards/respond.ts), as a press from
    *  the lane's window. It decides nothing itself, and `how` is what that entry checks before it sends anything. */
-  settle?(target: LaneTarget, item: ApprovalItem, choice: ApprovalChoice, how: Pick<SettleOptions, "shop" | "seen" | "beforeSend">): Promise<Settlement>;
+  settle?(target: LaneTarget, item: ApprovalItem, choice: ApprovalChoice, how: Pick<SettleOptions, "shop" | "seen" | "beforeSend">, keep?: Keep): Promise<Settlement>;
+  /** What main's card reads of the lane's approval now: its buttons, Kit's words and the rule Always allow would keep (item 265). The
+   *  plain card's buttons when absent. */
+  card?(target: LaneTarget, item: ApprovalItem): CardReading;
+  /** The question `itemId` as the lane's chat holds it right now, as `ask` does for an approval (item 265). */
+  question?(target: LaneTarget, itemId: string): { readonly item: ClarifyItem; readonly shop: string | null; readonly open: boolean } | null;
+  /** Answers question `item` of the lane through the question's one settlement (chat/cards/respond.ts), as a press from the lane's window. */
+  answer?(target: LaneTarget, item: ClarifyItem, answer: string, how: Pick<QuestionOptions, "shop" | "seen" | "beforeSend">): Promise<QuestionSettlement>;
   /** Takes the live buttons of the lane's asks away from the main window, until the returned function gives them back. */
   hold?(target: LaneTarget): () => void;
   /** The window asked to give the lane back to main (item 163g). It only asks the display's state machine to do so and returns at once,
@@ -92,6 +105,9 @@ export async function bindLaneOwner(assigned: Generation, bridge: WindowBridge, 
     }
   })();
   let shownPane = -1;
+  // What main's card read for each approval when the page was last published: Kit's dial or rule can change without the lane's items,
+  // the pending asks or the pane changing, and the window's buttons must follow it.
+  let shownCards = "";
   // Set when the display is being given back (quiesce): no further request is taken from the shell and no further words go out.
   let closing = false;
   // The receipt of the operation main ran last, until the shell has it. An unknown one is told once and then kept: the shell holds
@@ -117,16 +133,21 @@ export async function bindLaneOwner(assigned: Generation, bridge: WindowBridge, 
   const pending = new Set<string>();
   let showing = "";
   // The answer whose reply never came, held as unknown until main reads the request again (see reconcile).
-  let lost: { itemId: string; requestId: string; at: number } | null = null;
+  let lost: { itemId: string; requestId: string; question: boolean; at: number } | null = null;
   const keyOf = (item: Pick<ApprovalItem, "id" | "request_id">) => JSON.stringify([item.id, item.request_id]);
+  // main's card's reading of an approval, read again each time: the window's buttons are the card's (item 265)
+  const cardOf = (item: ApprovalItem): CardReading | undefined => access.card?.(target, item);
   const stamper: AskStamper = {
     live: (item, parts, shop) => receipts.stamp(keyOf(item), JSON.stringify([askPrint(item, parts, shop), access.scope()]), shop),
     settled: (item) => receipts.settled(keyOf(item)),
     pending: (item) => pending.has(keyOf(item)),
+    questions: !!access.answer,
+    approvals: !!access.settle,
+    ...(access.card ? { card: (item: ApprovalItem) => access.card!(target, item) } : {}),
   };
   /** What the person sees of an ask now and may answer, under the scope it is read in; null for an ask not shown as a card. */
-  const printOf = (item: ApprovalItem, shop: string | null): string | null => {
-    const parts = askParts(item);
+  const printOf = (item: ApprovalItem | ClarifyItem, shop: string | null): string | null => {
+    const parts = item.kind === "approval" ? askParts(item, cardOf(item)) : questionParts(item);
     return parts && JSON.stringify([askPrint(item, parts, shop), access.scope()]);
   };
 
@@ -137,7 +158,8 @@ export async function bindLaneOwner(assigned: Generation, bridge: WindowBridge, 
     const asking = [...pending].sort().join("\n");
     // Read before the page is, so a change made while it is read is seen by the next one.
     const paneRevision = pane?.revision() ?? 0;
-    if (last && current && same(last, lane) && asking === showing && paneRevision === shownPane) return { ok: true, value: undefined };
+    const cards = access.card ? JSON.stringify(lane.items.flatMap((i) => (i.kind === "approval" ? [[i.id, cardOf(i) ?? null]] : []))) : "";
+    if (last && current && same(last, lane) && asking === showing && paneRevision === shownPane && cards === shownCards) return { ok: true, value: undefined };
     // A pane that fails to say what it shows leaves the conversation as it was: an ask never waits on a pane.
     let side: ReturnType<PaneOwner["side"]>;
     try {
@@ -148,7 +170,7 @@ export async function bindLaneOwner(assigned: Generation, bridge: WindowBridge, 
     // Receipts are issued for this snapshot and kept only once the shell has it, so what a window can answer to is what it was given.
     receipts.begin();
     const sequence = Math.max(offered, current?.identity.sequence ?? 0) + 1;
-    const projected = projectLane({ ...assigned, sequence }, lane, access.settle ? stamper : undefined, side);
+    const projected = projectLane({ ...assigned, sequence }, lane, access.settle || access.answer ? stamper : undefined, side);
     if (!projected.ok) {
       receipts.rollback();
       return projected;
@@ -172,6 +194,7 @@ export async function bindLaneOwner(assigned: Generation, bridge: WindowBridge, 
     last = lane;
     showing = asking;
     shownPane = paneRevision;
+    shownCards = cards;
     return { ok: true, value: undefined };
   }
 
@@ -213,6 +236,22 @@ export async function bindLaneOwner(assigned: Generation, bridge: WindowBridge, 
     if (typeof checked === "string") return refused(checked);
     const intent = checked;
     const unsure: Receipt = { ...base, identity: identity!, state: "unknown", reason: "outcome_unknown" };
+    /** The receipt an answer's settlement ends the operation with, or null when it was taken. An approval's and a question's read alike. */
+    const afterAnswer = (outcome: Settlement | QuestionSettlement, ref: { readonly itemId: string; readonly requestId: string }, question: boolean): Receipt | null => {
+      switch (outcome.kind) {
+        case "accepted":
+          return null;
+        case "unknown":
+          // never read as taken and never as lost, and never sent again: held until the request is read again
+          lost = { itemId: ref.itemId, requestId: ref.requestId, question, at: Date.now() };
+          return unsure;
+        // someone else settled it, or it ended: this answer did nothing, and the ask's own row in the view says what became of it
+        case "elsewhere":
+          return refused("not_available");
+        case "refused":
+          return refused(outcome.why === "stale_shop" ? "stale_scope" : outcome.why === "stale_view" ? "stale_sequence" : "not_available");
+      }
+    };
     try {
       switch (intent.action.kind) {
         case "draft":
@@ -225,9 +264,9 @@ export async function bindLaneOwner(assigned: Generation, bridge: WindowBridge, 
         case "interrupt":
           if (!(await access.interrupt(target))) return refused("not_available");
           break;
-        // An answer to an ask goes through its render receipt and the one settlement entry (163e); a question's answer, a terminal and a
-        // focus arrive in their own items (163j to 163l). Until then each is refused here, with no effect, rather than reaching a path that was
-        // not built for a second window. A return is 163g's, below, and the pane's reads and a file's edit, save, load from disk, close and discard are 163h's and 163o's.
+        // An answer to an ask goes through its render receipt and the one settlement entry (163e), with every button main's card shows (item
+        // 265); a question's, below, through the question's. A return is 163g's, below, and the pane's reads and a file's edit, save, load from
+        // disk, close and discard are 163h's and 163o's. Anything else is refused here with no effect.
         case "approval-response": {
           const ref = intent.action;
           const found = access.settle ? access.ask?.(target, ref.itemId) : null;
@@ -236,8 +275,13 @@ export async function bindLaneOwner(assigned: Generation, bridge: WindowBridge, 
           const live = receipts.verify(key, ref);
           // not the receipt main published last for this ask: an older presentation's, a replaced or settled ask's, or one it never gave
           if (!live) return refused("stale_sequence");
-          const parts = askParts(found.item);
-          if (!parts || !parts.options.some((o) => o.id === ref.choiceId)) return refused("not_available");
+          // the choice is one of the buttons main's card shows for the ask now, by the name the window was given for it (item 265)
+          const card = cardOf(found.item);
+          const parts = askParts(found.item, card);
+          const button = (card ?? plainCard(found.item)).buttons.find((b) => buttonId(b) === ref.choiceId);
+          if (!parts || !button || !parts.options.some((o) => o.id === ref.choiceId)) return refused("not_available");
+          // Always allow keeps the rule the card showed, which is part of what was published and so of the print checked below
+          if (button.keep && !parts.rule) return refused("not_available");
           // judged by the settlement entry before it sends, and again right before: what the ask shows now is still what was shown
           const seen = (canon: ApprovalItem): string | null => {
             const now = access.ask?.(target, canon.id);
@@ -246,10 +290,53 @@ export async function bindLaneOwner(assigned: Generation, bridge: WindowBridge, 
           };
           let outcome: Settlement;
           try {
-            outcome = await access.settle(target, found.item, ref.choiceId as ApprovalChoice, {
+            outcome = await access.settle(
+              target,
+              found.item,
+              button.choice,
+              {
+                shop: live.shop,
+                seen,
+                // published as pending before anything goes to the runtime
+                beforeSend: async () => {
+                  pending.add(key);
+                  await publish();
+                },
+              },
+              button.keep && parts.rule ? { rule: parts.rule } : undefined,
+            );
+          } finally {
+            pending.delete(key);
+          }
+          const ended = afterAnswer(outcome, ref, false);
+          if (ended) return ended;
+          break;
+        }
+        // A question's answer (item 265), by the same receipt and the question's one settlement: the choice is named by the id main gave
+        // it and is sent as the agent's own words for it, and only the text option carries words the person typed.
+        case "clarification-response": {
+          const ref = intent.action;
+          const found = access.answer ? access.question?.(target, ref.itemId) : null;
+          if (!access.answer || !found || found.item.request_id !== ref.requestId) return refused("not_available");
+          const key = keyOf(found.item);
+          const live = receipts.verify(key, ref);
+          if (!live) return refused("stale_sequence");
+          const parts = questionParts(found.item);
+          if (!parts || !parts.options.some((o) => o.id === ref.choiceId)) return refused("not_available");
+          // words typed for a choice that takes none are not an answer the card could have sent
+          if (ref.choiceId !== OWN_WORDS && ref.text !== "") return refused("not_available");
+          const answer = questionAnswer(found.item, ref.choiceId, ref.text);
+          if (answer === null) return refused("not_available");
+          const seen = (canon: ClarifyItem): string | null => {
+            const now = access.question?.(target, canon.id);
+            const print = now && printOf(canon, now.shop);
+            return print !== null && print === live.print && receipts.verify(key, ref) ? null : "revised";
+          };
+          let outcome: QuestionSettlement;
+          try {
+            outcome = await access.answer(target, found.item, answer, {
               shop: live.shop,
               seen,
-              // published as pending before anything goes to the runtime
               beforeSend: async () => {
                 pending.add(key);
                 await publish();
@@ -258,19 +345,8 @@ export async function bindLaneOwner(assigned: Generation, bridge: WindowBridge, 
           } finally {
             pending.delete(key);
           }
-          switch (outcome.kind) {
-            case "accepted":
-              break;
-            case "unknown":
-              // never read as taken and never as lost, and never sent again: held until the request is read again
-              lost = { itemId: ref.itemId, requestId: ref.requestId, at: Date.now() };
-              return unsure;
-            // someone else settled it, or it ended: this answer did nothing, and the ask's own row in the view says what became of it
-            case "elsewhere":
-              return refused("not_available");
-            case "refused":
-              return refused(outcome.why === "stale_shop" ? "stale_scope" : outcome.why === "stale_view" ? "stale_sequence" : "not_available");
-          }
+          const ended = afterAnswer(outcome, ref, true);
+          if (ended) return ended;
           break;
         }
         // The window's Return to main (item 163g): main takes the request and the display's state machine does the rest, after this
@@ -340,7 +416,7 @@ export async function bindLaneOwner(assigned: Generation, bridge: WindowBridge, 
     if (!lost || !completion || completion.state !== "unknown") return null;
     let over: boolean;
     try {
-      const found = access.ask?.(target, lost.itemId);
+      const found = lost.question ? access.question?.(target, lost.itemId) : access.ask?.(target, lost.itemId);
       over = !found || found.item.request_id !== lost.requestId || !found.open;
     } catch {
       return null;

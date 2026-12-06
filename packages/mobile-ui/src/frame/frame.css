@@ -186,6 +186,34 @@
   font-size: var(--fs-15);
 }
 
+/* The cloud account card (item 341c): its forms stack as the card does, and each workspace is a name over its role. */
+.pf-cloud-form {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+.pf-cloud-sub {
+  margin: 0;
+  font-size: var(--fs-13);
+  color: var(--mut);
+}
+.pf-cloud-list {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+.pf-cloud-list li {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+}
+.pf-cloud-name {
+  font-weight: 600;
+}
+
 /* Manut's page: the greeting, then what is waiting, then the latest chats. */
 .pf-hello {
   display: flex;
