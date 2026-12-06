@@ -46,6 +46,7 @@ import { isValidTenant } from "./companies";
 import { emailExchange, emailSignIn, type EmailSignInEnv } from "./email-code";
 import { googleRoute, type GoogleRouteEnv } from "./google-connect";
 import { memoryRoute } from "./memory";
+import { notifyRoute, type NotifyEnv } from "./notify";
 import { hasExactly } from "./people";
 import { routinesRoute, type RoutineEnv } from "./routines";
 import { SEARCH_PATH, searchRoute } from "./search";
@@ -66,7 +67,8 @@ export type WebSessionEnv =
   VaultEnv &
   GoogleRouteEnv &
   SelfServeEnv &
-  AccountEnv;
+  AccountEnv &
+  NotifyEnv;
 
 export type WebSessionFlags = () => Promise<{
   officeCloud: boolean;
@@ -174,6 +176,8 @@ const callMemory = (env: WebSessionEnv, ctx: ExecutionContext, _flags: WebSessio
   (request, url) => memoryRoute(request, url, env, ctx);
 const callBudget = (env: WebSessionEnv, _ctx: ExecutionContext, _flags: WebSessionFlags): InnerCall =>
   (request, url) => budgetRoute(request, url, env);
+const callNotify = (env: WebSessionEnv, _ctx: ExecutionContext, _flags: WebSessionFlags): InnerCall =>
+  (request, url) => notifyRoute(request, url, env);
 const callUpdates = (env: WebSessionEnv, _ctx: ExecutionContext, _flags: WebSessionFlags): InnerCall =>
   (request, url) => readUpdates(request, url, env);
 const callVault = (env: WebSessionEnv, _ctx: ExecutionContext, _flags: WebSessionFlags): InnerCall =>
@@ -443,6 +447,20 @@ const SHOP_ROUTES: ReadonlyMap<string, ShopRouteEntry> = new Map([
     PUT: { method: "PUT", innerPath: "/v1/consent/cloud", keys: { exact: ["enabled"] }, target: callShops },
   }],
   ["/v1/web/tenant/export", { GET: { innerPath: "/v1/tenant/export", query: [], target: callShops } }],
+
+  // Workspace notifications (notify.ts, item 349): this browser's subscription and the person's settings, under the shop
+  // session the cookie holds, so the registration goes when that session ends at sign-out.
+  ["/v1/web/notify", { GET: { innerPath: "/v1/notify", query: [], target: callNotify } }],
+  ["/v1/web/notify/prefs", {
+    PUT: { method: "PUT", innerPath: "/v1/notify/prefs", keys: { allowed: ["on", "quietHours"], required: ["on"] },
+      target: callNotify },
+  }],
+  ["/v1/web/notify/device", {
+    POST: { method: "POST", innerPath: "/v1/notify/device", keys: { allowed: ["web"], required: ["web"] }, target: callNotify },
+  }],
+  ["/v1/web/notify/device/remove", {
+    POST: { method: "POST", innerPath: "/v1/notify/device/remove", keys: { exact: [] }, target: callNotify },
+  }],
 ]);
 
 /// `/v1/web/*`. Answers null for every other path. The browser checks come first, before the method or the cookies, so a
