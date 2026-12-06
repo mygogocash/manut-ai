@@ -172,14 +172,14 @@ describe("History", () => {
 
   it("says no thread matches the words, when none does", () => {
     const text = words(draw(<HistoryView days={[]} query="refund" hasThreads onQuery={() => {}} />));
-    expect(text).toContain("No thread matches “refund”");
+    expect(text).toContain("No chat matches “refund”");
     expect(text).not.toContain("Nothing here yet");
   });
 
   it("says what will show here while the team has no thread", () => {
     const text = words(draw(<HistoryView days={[]} query="" hasThreads={false} onQuery={() => {}} />));
     expect(text).toContain("Nothing here yet");
-    expect(text).toContain("Threads with Manut and the team show here, newest first.");
+    expect(text).toContain("Chats with Manut and the team show here, newest first.");
   });
 });
 

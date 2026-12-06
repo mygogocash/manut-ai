@@ -20,7 +20,7 @@ export const pn: Record<keyof typeof en, string> = {
   "pn.readOnly": "여기서는 읽기만 · 답장은 {app}에서",
   "pn.fewer": "접기",
   "pn.all": "전체 {n}개 보기",
-  "pn.note": "여기서 {bot}에게 말하세요. {places}에서 한 일을 알고 있어요. '거기에 답장'을 누르면 다음 메시지가 그 스레드로 가고, ↗는 그 앱에서 열어요.",
+  "pn.note": "여기서 {bot}에게 말하세요. {places}에서 한 일을 알고 있어요. '거기에 답장'을 누르면 다음 메시지가 그 채팅으로 가고, ↗는 그 앱에서 열어요.",
   "pn.slackDiscord": "다른 앱",
   "pn.routines": "루틴",
   "pn.noRoutines": "아직 루틴이 없어요.",
