@@ -128,6 +128,13 @@ describe("hiding details", () => {
     expect(hideDetails("Pay １,２５０.５０ baht now")).toBe(`Pay ${HIDDEN} now`);
     expect(hideDetails("Call ０８１-２３４-５６７８ now")).toBe(`Call ${HIDDEN} now`);
     expect(hideDetails("Account １２３４５６７８９０")).toBe(`Account ${HIDDEN}`);
+    // The full-width currency signs of the same keyboard (yen, dollar, pound, won) hide an amount before or after it.
+    expect(hideDetails("Pay ￥５００ now")).toBe(`Pay ${HIDDEN} now`);
+    expect(hideDetails("Pay ＄５００ now")).toBe(`Pay ${HIDDEN} now`);
+    expect(hideDetails("Pay ￡５００ now")).toBe(`Pay ${HIDDEN} now`);
+    expect(hideDetails("Pay ￦５００ now")).toBe(`Pay ${HIDDEN} now`);
+    expect(hideDetails("Pay ５００￥ now")).toBe(`Pay ${HIDDEN} now`);
+    expect(hideDetails("Pay ５００＄ now")).toBe(`Pay ${HIDDEN} now`);
     // A sign between the currency and the number does not keep the amount out of the mask.
     // A recipient right after an amount is still masked, and a long dotted run with no currency is read in linear time.
     expect(hideDetails("Send USD 500orders@example.com")).toBe(`Send ${HIDDEN}${HIDDEN}`);

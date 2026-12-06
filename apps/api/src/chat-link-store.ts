@@ -138,8 +138,8 @@ const D = "\\p{Nd}";
 /// `1.250,50` are each read whole, while a comma or full stop that ends a sentence (`THB 500, thanks`) is left outside it.
 const NUM = D + "(?:\\p{Nd}|[,.](?=" + D + "))*";
 const AMOUNT = new RegExp(
-  "(?:฿|THB|USD|EUR|US\\$|\\$|€|£|¥)\\s{0,8}[+\\-−]?" + NUM +
-  "|(?<!\\p{Nd})(?<!\\p{Nd}[,.])" + NUM + "\\s{0,8}(?:บาท|สตางค์|฿|baht|THB|satang|USD|EUR|€|£|¥|US\\$|\\$|dollars?|ドル|円|원|元|块)",
+  "(?:฿|THB|USD|EUR|US\\$|\\$|€|£|¥|￥|＄|￡|￦)\\s{0,8}[+\\-−]?" + NUM +
+  "|(?<!\\p{Nd})(?<!\\p{Nd}[,.])" + NUM + "\\s{0,8}(?:บาท|สตางค์|฿|baht|THB|satang|USD|EUR|€|£|¥|￥|＄|￡|￦|US\\$|\\$|dollars?|ドル|円|원|元|块)",
   "giu");
 /// The people a thing goes to, as far as their words show it: an email address, a phone number (Thai, or any with a `+`
 /// country code) and a LINE id or handle written with `@`.
