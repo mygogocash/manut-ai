@@ -3,7 +3,7 @@ import { renderToStaticMarkup } from "react-dom/server";
 import { createStore, type BridgeLike } from "../state/store";
 import { createSessions } from "./sessions";
 import { DaemonLaneAsks } from "./daemonLaneAsks";
-import { KeptHistory } from "./KeptHistory";
+import { boxStops, KeptHistory } from "./KeptHistory";
 import { MockHost, type ChatEvent } from "./host";
 import type { AgentId } from "./agents";
 import { buildResume, parseResume, type SavedMsg, type SavedSession } from "../app/resume";
@@ -263,4 +263,82 @@ test("the kept flag goes only when the helper keeps no lane of the session, or w
   await vi.waitFor(() => expect(local.sessions.getState().list[0]).toMatchObject({ status: "running" }));
   await vi.waitFor(() => expect(local.sessions.getState().list[0]!.daemonKept).toBeUndefined());
   expect(local.calls().filter((c) => c.op === "chat.start").at(-1)!.resume).toBe(saved.agentSession);
+});
+
+// Item 267: the shell reconnects to the helper in the same run. The row says it is reconnecting, with nothing to press and no input
+// taken, and the replay that follows makes it live again; a reconnect that fails leaves it as before, with Stop and Resume.
+test("item 267: a lane whose connection ended says it is reconnecting, takes no input, and is live again after the replay", async () => {
+  const t = await rig();
+  const hostId = t.calls().find((c) => c.op === "chat.start")!.id as number;
+  const highBefore = t.store.getState().chats["agent:s1"]!.items.length;
+  t.host.keptEvent(hostId, { event: "session.kept", history_missing: true, idle: false, adopted: true, reconnecting: true });
+  expect(t.sessions.getState().list[0]).toMatchObject({ status: "running", historyMissing: true, reconnecting: true });
+  await t.sessions.send("s1", "hello").catch(() => undefined);
+  await t.sessions.interrupt("s1");
+  expect(t.inputs()).toEqual([]);
+  expect(t.calls().filter((c) => c.op === "chat.close")).toEqual([]);
+  // the replay on the new connection: its own `session.kept`, then the lane's events again and `session.live`
+  t.host.keptEvent(hostId, { event: "session.kept", history_missing: false, idle: false, adopted: true });
+  // still offline while the replay runs: the chat box takes nothing until `session.live`
+  expect(t.sessions.getState().list[0]).toMatchObject({ historyMissing: true, reconnecting: true });
+  for (const ev of lines) t.host.keptEvent(hostId, { ...ev, replay: true });
+  t.host.keptEvent(hostId, { event: "session.live" });
+  const row = t.sessions.getState().list[0]!;
+  expect(row.status).toBe("running");
+  expect(row.historyMissing).toBeUndefined();
+  expect(row.reconnecting).toBeUndefined();
+  // the open ask is still the one card, and nothing was started, sent or closed
+  expect(t.store.getState().chats["agent:s1"]!.items.filter((item) => item.kind === "approval")).toHaveLength(1);
+  expect(t.store.getState().chats["agent:s1"]!.items.length).toBeGreaterThanOrEqual(highBefore);
+  // the message typed while it reconnected stays the person's to send: nothing sends it by itself when the lane is live again
+  expect(t.calls().filter((c) => c.op === "chat.start")).toHaveLength(1);
+  expect(t.inputs()).toEqual([]);
+});
+
+test("item 267: the chat box draws no Stop while the row reconnects, and does for a live turn", () => {
+  expect(boxStops(true, true)).toBe(false);
+  expect(boxStops(true, undefined)).toBe(true);
+  expect(boxStops(false, undefined)).toBe(false);
+});
+
+test("item 267: a reconnect that fails leaves the lane running without history, with its Stop and Resume", async () => {
+  const t = await rig();
+  const hostId = t.calls().find((c) => c.op === "chat.start")!.id as number;
+  t.host.keptEvent(hostId, { event: "session.kept", history_missing: true, idle: false, adopted: true, reconnecting: true });
+  t.host.keptEvent(hostId, { event: "session.kept", history_missing: true, idle: false, adopted: true });
+  const row = t.sessions.getState().list[0]!;
+  expect(row).toMatchObject({ status: "running", historyMissing: true });
+  expect(row.reconnecting).toBeUndefined();
+  const stop = vi.fn();
+  const resume = vi.fn();
+  const reconnecting = renderToStaticMarkup(<KeptHistory reconnecting stop={stop} resume={resume} />);
+  expect(reconnecting).toContain("Reconnecting to the helper");
+  expect(reconnecting).not.toContain("session-kept-stop");
+  expect(reconnecting).not.toContain("session-kept-resume");
+  const missing = renderToStaticMarkup(<KeptHistory reconnecting={row.reconnecting} stop={stop} resume={resume} />);
+  expect(missing).toContain("Running without history");
+  expect(missing).toContain("session-kept-stop");
+});
+
+// Item 267: now that lanes live in the helper, a lane taken up after a restart has its last test run again, read from the replay.
+test("item 267: a kept lane taken up after a restart has its last test run back in its Tests view, read from the replay", async () => {
+  const { laneOf, forgetLane } = await import("../code/laneStore");
+  const { laneTests } = await import("../code/lane");
+  forgetLane("agent:s1");
+  const run: ChatEvent[] = [
+    { event: "session.info", agent_session: "11111111-2222-4333-8444-555555555555", model: "stand-in" },
+    { event: "turn.start", turn_id: "turn-1" },
+    { event: "tool.start", tool_id: "t1", name: "terminal", detail: "pnpm test" },
+    { event: "tool.end", tool_id: "t1", name: "", ok: true, ms: 5, output: " Test Files  1 passed (1)\n      Tests  14 passed (14)\n" },
+    { event: "turn.end", outcome: "done" },
+  ];
+  const t = await rig({ events: run });
+  const lane = laneOf("agent:s1");
+  expect(lane.run?.read).toEqual({ kind: "passed", passed: 14 });
+  expect(lane.run?.command).toBe("pnpm test");
+  expect(laneTests(lane).last?.replayed).toBe(true);
+  // reading it back ran nothing and sent nothing
+  expect(t.inputs()).toEqual([]);
+  expect(t.watch).not.toHaveBeenCalled();
+  forgetLane("agent:s1");
 });
