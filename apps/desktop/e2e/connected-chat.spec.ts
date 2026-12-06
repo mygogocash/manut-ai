@@ -253,6 +253,9 @@ test("while the API works on an answer the chat shows Manut writing, the line th
   await expect(page.getByTestId("typing")).toHaveCount(0);
   // the turn began when the message went, so its line counts the second and a half the API took
   await expect(page.getByTestId("activity")).toContainText(/Worked for [12]s/);
+  // what the answer cost, as the API priced it (item 247): at the end of its line, and the chat's tally in the header's cost line
+  await expect(page.getByTestId("activity-text")).toHaveText(/ · ฿0\.03$/);
+  await expect(page.getByTestId("head-cost")).toHaveText("Since opened: ฿0.03");
 
   await page.getByTestId("composer").fill("And again?");
   await page.getByTestId("send").click();

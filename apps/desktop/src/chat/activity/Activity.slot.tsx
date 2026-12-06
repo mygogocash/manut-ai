@@ -15,6 +15,7 @@ import { isLaneChat } from "../../code/laneStore";
 import { useCodeView } from "../../code/codeView";
 import { ownerLane } from "../../code/ownerLane";
 import { turnLineState, turnSummary } from "./turnLine";
+import { usageWords } from "../parts/costWords";
 import { foldId, releaseFold, useFinding, useForced } from "../find/folds";
 import "./activity.css";
 
@@ -240,7 +241,11 @@ export default function Activity({ bot, item, live, waiting = false }: SlotProps
   // the done mark settles only when the turn ended while the person watched, never on a line opened from history
   const landed = useLanded(state === "done");
 
-  const summary = turnSummary(state, total, n, t.error);
+  let summary = turnSummary(state, total, n, t.error);
+  // what the turn used, as its runtime reported (item 247): a lane's trace and a chat's line both end with it, and a turn that reported
+  // nothing ends with nothing
+  const used = live ? "" : usageWords(t.usage);
+  if (used) summary = `${summary} · ${used}`;
   // the developer's line is a button that opens the steps (a line the find holds open is shut by a click, as it looks open: the find lets go of it,
   // and the person's own state is shut); the owner's is a line of words, which a click does nothing to
   const Head = owner ? "div" : "button";
