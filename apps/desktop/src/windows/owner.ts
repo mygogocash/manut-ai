@@ -1,4 +1,6 @@
-import { settleApprovalOutcome } from "../chat/cards/respond";
+import { settleApprovalOutcome, settleQuestionOutcome } from "../chat/cards/respond";
+import { cardButtons, kitCardNow, kitSaysLines } from "../code/KitCardParts";
+import { addRule, updateKitProjects } from "../code/project";
 import { changedFiles } from "../code/changes";
 import { openBuffer, releaseBuffer } from "../code/editBuffers";
 import { filesState, loadFiles, onFilesChange, showFile } from "../code/fileStore";
@@ -13,7 +15,7 @@ import { runtimeKind } from "../runtime";
 import { chatRoute } from "../state/chatRoutes";
 import { askOpen } from "../state/selectors";
 import { getStore, type Store } from "../state/store";
-import type { ApprovalItem, ChatItem } from "../state/types";
+import type { ApprovalItem, ChatItem, ClarifyItem } from "../state/types";
 import { folderName } from "../sessions/agents";
 import { getHost, type SessionHost } from "../sessions/host";
 import { getSessions, type SessionsStore } from "../sessions/sessions";
@@ -164,10 +166,42 @@ export function ownerLaneAccess(store: Store = getStore(), sessions: SessionsSto
       return item ? { item, shop: state.shops.current, open: askOpen(items as ChatItem[], item) } : null;
     },
     // The one settlement entry the card, Home, a notification and the phone use: this adds a surface to it, and nothing else.
-    settle: async ({ laneId }, item, choice, how) => {
+    // Always allow in this project (item 265) is the card's own: the ask is settled as Allow once, and the rule is kept, as the card keeps it,
+    // only once the runtime took that and only while Kit's card still offers that very rule.
+    settle: async ({ laneId }, item, choice, how, keep) => {
       const key = keyOf(laneId);
       if (!key) return { kind: "refused", why: "not_taken", words: t("card.notTaken") };
-      return settleApprovalOutcome(store, key, item, choice, undefined, { from: "window", ...how });
+      const kit = keep ? kitCardNow(key, item, sessions) : null;
+      if (keep && (!kit?.always || JSON.stringify(kit.always) !== keep.rule)) return { kind: "refused", why: "stale_view", words: t("rt.ask.changed") };
+      const settled = await settleApprovalOutcome(store, key, item, choice, undefined, { from: "window", ...how });
+      if (settled.kind === "accepted" && kit?.always) {
+        // Kit is read again now the runtime has answered: the person may have moved the dial or taken the rule off while it was awaited,
+        // and a rule Kit no longer offers is not one to keep (the accepted answer stands either way).
+        const rule = kit.always;
+        const still = kitCardNow(key, item, sessions)?.always;
+        if (still && JSON.stringify(still) === JSON.stringify(rule)) updateKitProjects((p) => addRule(p, kit.root, rule));
+      }
+      return settled;
+    },
+    // what the lane's card reads of the ask: Kit's buttons and words for a coding session's ask it reads, the plain card's otherwise
+    card: ({ laneId }, item) => {
+      const key = keyOf(laneId);
+      const kit = key ? kitCardNow(key, item, sessions) : null;
+      return { buttons: cardButtons(kit, item.choices), says: kit ? kitSaysLines(kit) : [], rule: kit?.always ? JSON.stringify(kit.always) : null };
+    },
+    question: ({ laneId }, itemId) => {
+      const key = keyOf(laneId);
+      if (!key) return null;
+      const state = store.getState();
+      const items = state.chats[key]?.items ?? NONE;
+      const item = items.find((i): i is ClarifyItem => i.kind === "clarify" && i.id === itemId);
+      return item ? { item, shop: state.shops.current, open: item.answer === undefined && !item.expired && askOpen(items as ChatItem[], item) } : null;
+    },
+    // the question's one settlement, which the card and the phone use too
+    answer: async ({ laneId }, item, answer, how) => {
+      const key = keyOf(laneId);
+      if (!key) return { kind: "refused", why: "not_taken", words: t("card.notTaken") };
+      return settleQuestionOutcome(store, key, item, answer, { from: "window", ...how });
     },
     hold: ({ laneId }) => {
       const key = keyOf(laneId);

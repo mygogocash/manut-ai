@@ -10,6 +10,7 @@ import { createPaneActions, type PaneActions } from "./paneActions";
 import { PaneView } from "./PaneView";
 import { onCloseRequest } from "./secondaryMenu";
 import type { Receipt, Result, Snapshot, ViewItem } from "./protocol";
+import { OWN_WORDS } from "./types";
 import type { ViewState } from "./viewClient";
 
 type LaneSnapshot = Extract<Snapshot["view"], { kind: "lane" }>;
@@ -31,6 +32,10 @@ const ASK_NOTES: Record<AskNote, Key> = { not_taken: "second.askNotTaken", uncon
 function AskCard({ row, state, waiting, actions }: { row: AskRow; state: LaneState; waiting: boolean; actions: LaneActions }) {
   const busy = state.answering.includes(row.itemId);
   const note = state.askNotes[row.itemId];
+  // a question's own words (item 265): typed here and sent with its text option, kept while an answer that was not taken is tried again
+  const question = row.askKind === "clarification";
+  const own = question ? row.options.find((o) => o.id === OWN_WORDS) : undefined;
+  const [words, setWords] = useState("");
   return (
     <li className="lane-row lane-ask" data-testid="second-ask" data-state={row.state} data-item={row.itemId}>
       <h2 className="lane-ask-title">{row.title}</h2>
@@ -41,19 +46,49 @@ function AskCard({ row, state, waiting, actions }: { row: AskRow; state: LaneSta
       )}
       {row.state === "open" && (
         <div className="lane-ask-choices" role="group" aria-label={t("second.askChoices")}>
-          {row.options.map((option) => (
-            <button
-              key={option.id}
-              type="button"
-              className={`lane-act${option.id === "deny" ? "" : " primary"}`}
-              disabled={busy || waiting}
-              data-testid={`second-ask-${option.id}`}
-              onClick={() => void actions.answer(row.itemId, option.id)}
-            >
-              {option.label}
-            </button>
-          ))}
+          {row.options
+            .filter((option) => !(question && option.id === OWN_WORDS))
+            .map((option) => (
+              <button
+                key={option.id}
+                type="button"
+                // Allow once is the card's one filled button, as main's card draws it; every other choice is quiet (item 265)
+                className={`lane-act${!question && option.id === "once" ? " primary" : ""}`}
+                disabled={busy || waiting}
+                data-testid={`second-ask-${option.id}`}
+                onClick={() => void actions.answer(row.itemId, option.id)}
+              >
+                {option.label}
+              </button>
+            ))}
         </div>
+      )}
+      {row.state === "open" && own && (
+        <form
+          className="lane-ask-own"
+          onSubmit={(e) => {
+            e.preventDefault();
+            if (words.trim()) void actions.answer(row.itemId, OWN_WORDS, words.trim());
+          }}
+        >
+          <input
+            className="lane-input"
+            value={words}
+            maxLength={MAX_DRAFT_CHARS}
+            disabled={busy || waiting}
+            placeholder={own.label}
+            aria-label={own.label}
+            data-testid="second-ask-words"
+            onChange={(e) => setWords(e.target.value)}
+            // Return while an input method is composing picks the word, never sends the answer
+            onKeyDown={(e) => {
+              if (e.key === "Enter" && composing(e)) e.preventDefault();
+            }}
+          />
+          <button type="submit" className="lane-act primary" disabled={busy || waiting || !words.trim()} data-testid="second-ask-answer">
+            {t("card.answer")}
+          </button>
+        </form>
       )}
       {row.state === "pending" && (
         <p className="lane-ask-state" role="status" data-testid="second-ask-pending">
