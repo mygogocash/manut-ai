@@ -85,7 +85,7 @@ describe("the Security page, drawn", () => {
     expect(words(renderToString(<SecurityView p={props({ state: { kind: "ready", value: { shop: SHOP, helpers: [] } } })} />))).toContain("This shop has no helpers yet.");
     expect(byTestId(props({ state: LOADING }), "security-loading")).toHaveLength(1);
     const owner = props({ state: { kind: "unavailable", code: "owner_only", message: "x" } });
-    expect(words(renderToString(<SecurityView p={owner} />))).toContain("Only the shop's owner");
+    expect(words(renderToString(<SecurityView p={owner} />))).toContain("Only the workspace's owner");
     expect(byTestId(owner, "security-retry")).toEqual([]);
     expect(byTestId(props({ state: { kind: "unavailable", code: "unavailable", message: "x" } }), "security-retry")).toHaveLength(1);
   });
