@@ -62,7 +62,7 @@
 // was. Signing out, the person's place in a shop ending, and the host stopping close the sockets.
 import { mayDecide } from "@manut/approval-core";
 import { t, type Key } from "../../i18n";
-import type { ApprovalChoice, BridgeEvent, OpMap, PassedOnNote, ShopLeft, ShopRow } from "../../lib/protocol";
+import type { ApprovalChoice, BridgeEvent, ModelCurrent, ModelOptions, OpMap, PassedOnNote, ShopLeft, ShopRow } from "../../lib/protocol";
 import { leftWords, onlyOwnerWords } from "../../lib/shops";
 import type { NodeSessionResult } from "../../harness/session";
 import type { ThreadEvent, ThreadOps } from "../../threads/types";
@@ -72,6 +72,7 @@ import { OpError } from "../mock/host";
 import { decisionPath, outcomeOf, type Closing, type Outcome } from "./answer";
 import { answerable, isAsk, optionFor, parseAskId, parseShopAskId, type ShopApproval } from "./approvals";
 import { CACHE_MAX_AGE_MS, type CachedRead, type ShopCache } from "./cache";
+import { CHAT_MODEL_PATH, decodeChatModel, MODEL_PROVIDER, modelOptions } from "./chatModel";
 import { BuddyChat, isChatId, isConversationId, type ChatLink } from "./chat";
 import { connectionHandlers, type OwnerLink } from "./connections";
 import { consentHandlers } from "./consent";
@@ -283,7 +284,7 @@ const TEAM_CHANGES = new Set(["jobs.stop", "team.pause", "team.resume", "team.pa
 /** Buddy's chat's writes (chat.ts): a message, a conversation prepared, and a conversation removed. Refused while only a kept read is
  *  shown, as every write is (a steer too, though live it only says `rejected`): a conversation made then could not be sent to, a message is never held to be sent later, and a removal
  *  needs the live API to delete anything. */
-const CHAT_WRITES = new Set(["chat.send", "chat.steer", "chat.attach", "thread.create", "thread.remove", "thread.removal.ask", "thread.removal.decide"]);
+const CHAT_WRITES = new Set(["chat.set_model", "chat.send", "chat.steer", "chat.attach", "thread.create", "thread.remove", "thread.removal.ask", "thread.removal.decide"]);
 
 export class HttpHost {
   readonly session: ApiSession;
@@ -1251,6 +1252,34 @@ export class HttpHost {
     return new OpError(answer.code || "refused", t("rt.change.refused"));
   }
 
+  /** Buddy's menu for the team viewed (`GET /v1/chat/model`, item 238ib): the choice and each model's price, with the owner's own session.
+   *  Refused here, with nothing sent, for a team the person only helps at, so a helper never reads what a model costs, and while only a kept
+   *  read is shown. An answer that is not whole is never drawn: a price that cannot be read exactly is not guessed at. */
+  private async teamModels(): Promise<ModelOptions> {
+    if (this.cache.kind === "showing") throw new OpError("offline", t("rt.offline"));
+    const { shop } = this.ownedTeam(this.snapshot?.viewing);
+    const answer = await this.shopSessions.read(shop.id, CHAT_MODEL_PATH);
+    // A read that got no usable answer says so in a read's words; "checking whether it changed" is for a write.
+    if (answer.kind === "unavailable") throw new OpError("unavailable", t("rt.unavailable"));
+    if (answer.kind !== "ok") throw this.changeRefused(shop, answer);
+    const read = decodeChatModel(answer.json);
+    if (!read) throw new OpError("unavailable", t("rt.change.unreadable"));
+    return modelOptions(read);
+  }
+
+  /** The team's model: `POST /v1/chat/model` with exactly `{ model }` and the owner's session. It shows the new choice only once the API
+   *  answered it by name, so a refusal leaves the menu on the model the API holds. The model's maker is the menu's one, and there is no
+   *  reasoning to set, so anything else is refused first with nothing sent. */
+  private async setTeamModel(p: OpMap["chat.set_model"]["params"]): Promise<ModelCurrent> {
+    const { shop } = this.ownedTeam(this.snapshot?.viewing);
+    if (typeof p.model !== "string" || !p.model || (p.provider !== undefined && p.provider !== MODEL_PROVIDER.slug) || (p.reasoning !== undefined && p.reasoning !== "")) {
+      throw new OpError("bad_request", t("rt.change.refused"));
+    }
+    const json = (await this.change(shop, CHAT_MODEL_PATH, { model: p.model }, (code) => (code === "unknown_model" ? t("mp.teamUnknown") : null))) as { model?: unknown } | null;
+    if (!json || json.model !== p.model) throw new OpError("unavailable", t("rt.change.unreadable"));
+    return { model: p.model, provider: MODEL_PROVIDER.slug, reasoning: "" };
+  }
+
   /** Pause everyone, or Resume everyone: `POST /v1/team/pause` or `/v1/team/resume` with exactly `{}`, for the shop viewed.
    *  apps/api's pause holds the team's routines and, since item 239, stops each running job at its next safe point unless a
    *  request of it waits for the owner (`jobs: "safe_point"`). Its answer is the team as it now stands, shown at once. */
@@ -1735,7 +1764,9 @@ export class HttpHost {
       },
       // Buddy's readiness is the API's to say; until it can, the chat treats an unknown answer as ready.
       "bots.ready": (p) => (member(p), { ok: true, provider: "", model: "", error: "", unknown: true }),
-      "models.options": (p) => (member(p), { providers: [], current: { model: "", provider: "", reasoning: "" }, reasoning_levels: [] }),
+      // Buddy's menu is the team's: the models the API prices, with their prices, for the team's owner only (chatModel.ts, item 238ib). A
+      // member answers with the workers' one model, which nobody picks.
+      "models.options": async (p) => (member(p), p.bot === TEAM ? this.teamModels() : { providers: [], current: { model: "", provider: "", reasoning: "" }, reasoning_levels: [] }),
       // nothing answers through the person's own coding agent here, so no chat box has its choices
       "agent.box": (p) => (member(p), { box: null }),
       "agent.set": notYet,
@@ -1801,7 +1832,7 @@ export class HttpHost {
       "chat.steer": (p) => (member(p), { status: "rejected" as const }),
       // An answer to one of Buddy's first-week questions, with the owner session of the question's own shop (questions.ts, item 238a).
       "clarify.respond": (p) => (member(p), this.answerQuestion(p)),
-      "chat.set_model": notYet,
+      "chat.set_model": async (p) => (member(p), p.bot === TEAM ? this.setTeamModel(p) : notYet()),
       // A text file held for Manut's next message, which `chat.send` names in `files` (chat.ts, item 238d). A member has no chat on the API.
       "chat.attach": (p) => (member(p), p.bot === TEAM ? this.chat.attach(p) : notYet()),
       "folder.open": notYet,
