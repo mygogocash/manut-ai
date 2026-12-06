@@ -29,7 +29,7 @@ afterEach(() => {
 type Thread = { id: string; title: string; messageCount: number; companion?: true; segment?: number; continues?: string };
 type Message = { id: string; from: "owner" | "buddy"; text: string };
 type Sent = { thread: Thread; message: Message; answer: Message; error?: string; maxSegments?: number };
-type Companion = { current: Thread | null; earlier: Thread[] };
+type Companion = { current: Thread | null; earlier: Thread[]; canSend: boolean };
 
 async function send<T = Record<string, unknown>>(headers: Record<string, string>, method: string, path: string,
   body?: unknown): Promise<{ status: number; body: T }> {
@@ -100,7 +100,7 @@ async function yesRemoval(headers: Record<string, string>, thread: Thread) {
 describe("one companion a shop", () => {
   it("answers none before the first message and makes nothing, then one segment every companion message goes to", async () => {
     const { shop, owner } = await chattingShop();
-    expect(await companion(owner.headers)).toEqual({ status: 200, body: { current: null, earlier: [] } });
+    expect(await companion(owner.headers)).toEqual({ status: 200, body: { current: null, earlier: [], canSend: true } });
     expect(await chatKeys(shop.tenant)).toEqual([]);
     expect((await send(owner.headers, "GET", "/v1/chat/companion?x=1")).status).toBe(400);
     expect((await send(owner.headers, "POST", "/v1/chat/companion", {})).status).toBe(405);
@@ -120,6 +120,17 @@ describe("one companion a shop", () => {
     const task = await message(owner.headers, { text: "Draft the price list" });
     expect(task.body.thread.companion).toBeUndefined();
     expect(task.body.thread.id).not.toBe(first.body.thread.id);
+  });
+
+  it("says whether a message would be accepted, so Voice and Call are not offered while the chat switch is off (CodeRabbit, #531)", async () => {
+    const { owner } = await chattingShop();
+    expect((await companion(owner.headers)).body.canSend).toBe(true);
+    expect((await setFlags({ buddyChat: false })).status).toBe(200);
+    const off = await companion(owner.headers);
+    expect(off.status).toBe(200);
+    expect(off.body.canSend).toBe(false);
+    // The send route's own answer is the one the field warns of.
+    expect((await message(owner.headers, { thread: "companion", text: "Hello" })).status).toBe(403);
   });
 
   it("is refused to a helper, to anyone without a session, and to a companion value of any other shape", async () => {

@@ -52,7 +52,7 @@ export function phoneHost(
   }
   // The phone's own listening and reading aloud (item 346a), for the screens that show a microphone (items 337 and 338).
   return {
-    YourMac, voice: phoneVoice(), cloud: practice ? null : cloud, offline: practice ? null : offline,
+    YourMac, voice: phoneVoice(), voicePlatform: "iphone", cloud: practice ? null : cloud, offline: practice ? null : offline,
     ...(phone.haptics ? { haptics: phone.haptics } : {}),
     ...(start ? { start } : {}), ...(pinnedTabs ? { pinnedTabs } : {}), ...(prefs ? { prefs } : {}), ...(settings ? { settings } : {}),
   };
