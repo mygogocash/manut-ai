@@ -132,6 +132,25 @@ describe("the web app's voice, where the browser has it", () => {
     await expect(ears.listen("th-TH", true, { heard: () => {}, ended: () => {} })).rejects.toThrow("busy");
   });
 
+  it("a start dropped before the browser reports it began aborts the recognizer and frees the engine (CodeRabbit, #531)", async () => {
+    const ears = webSpeechVoice()!.ears;
+    const abort = new AbortController();
+    const abortSpy = vi.spyOn(FakeRecognition.prototype, "abort");
+    const starting = ears.listen("th-TH", true, { heard: () => {}, ended: () => {} }, abort.signal);
+    // `start` has been called and `onstart` has not yet come: the page has no Hearing to cancel, only the signal.
+    abort.abort();
+    await expect(starting).rejects.toThrow("aborted");
+    expect(abortSpy).toHaveBeenCalledTimes(1);
+    await settle();
+    // the engine is free again, and a signal already aborted starts nothing
+    const h = await ears.listen("th-TH", true, { heard: () => {}, ended: () => {} });
+    expect(h.route).toBe("browser");
+    h.cancel();
+    const made = FakeRecognition.made;
+    await expect(ears.listen("th-TH", true, { heard: () => {}, ended: () => {} }, abort.signal)).rejects.toThrow("aborted");
+    expect(FakeRecognition.made).toBe(made);
+  });
+
   it("hands over the words heard, and the end after a stop", async () => {
     const heard: string[] = [];
     const ended = vi.fn();

@@ -77,9 +77,10 @@ export function webSpeechEars(Rec: RecognitionClass): Ears {
       // The browser asks nothing for recognition beyond the microphone, so the two read the same.
       return { lang, supported: true, available: typeof navigator === "undefined" || navigator.onLine !== false, onDevice: false, speech: mic, mic };
     },
-    listen(lang, apple, on) {
+    listen(lang, apple, on, signal) {
       if (!apple) return Promise.reject(new Error("apple-not-allowed"));
       if (busy) return Promise.reject(new Error("busy"));
+      if (signal?.aborted) return Promise.reject(new Error("aborted"));
       busy = true;
       const r = new Rec();
       r.lang = lang;
@@ -139,7 +140,20 @@ export function webSpeechEars(Rec: RecognitionClass): Ears {
         } catch {
           finish();
           reject(new Error("busy"));
+          return;
         }
+        // Dropped after `start` but before `onstart`: the page holds no Hearing yet, so the signal is the only way to stop the
+        // recognizer now, and not when the browser finally reports it has begun to capture.
+        signal?.addEventListener(
+          "abort",
+          () => {
+            if (over || started) return;
+            finish();
+            r.abort();
+            reject(new Error("aborted"));
+          },
+          { once: true },
+        );
       });
     },
   };
