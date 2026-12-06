@@ -68,10 +68,10 @@ test("the plan-mode card asks in words and shows the plan as readable text", asy
     return { overflowY: c.overflowY, maxHeight: c.maxHeight, whiteSpace: c.whiteSpace, radius: c.borderRadius, font: c.fontSize };
   });
   expect(css).toEqual({ overflowY: "auto", maxHeight: "320px", whiteSpace: "normal", radius: "4px", font: "12.5px" });
-  // what the CLI offers, in the card's order: Deny, then Allow once (no rule to keep for a plan)
-  await expect(card.locator(".card-btn")).toHaveText(["Deny", "Allow once"]);
-  await card.getByRole("button", { name: "Allow once" }).click();
-  await expect(page.getByTestId("card-line")).toContainText("Allowed once");
+  // what the CLI offers, in the card's order: Deny, then Approve (no rule to keep for a plan)
+  await expect(card.locator(".card-btn")).toHaveText(["Not now", "Approve"]);
+  await card.getByRole("button", { name: "Approve" }).click();
+  await expect(page.getByTestId("card-line")).toContainText("Approved");
   await expect(page.getByTestId("card-line")).toContainText("Start working on this plan?");
 });
 

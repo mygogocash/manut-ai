@@ -37,7 +37,7 @@ test("Approve asks for the one-time permission, Not now goes back, and Allow sen
 
 test("No declines the reply, and nothing is sent", async ({ page }) => {
   await page.goto("/approve/demo");
-  await tap(page, "No");
+  await tap(page, "Not now");
   await shows(page, "You said no. Nothing was sent to Ploy.");
   await expect(page.getByRole("button")).toHaveCount(0);
 });
