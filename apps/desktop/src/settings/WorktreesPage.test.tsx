@@ -5,8 +5,9 @@ import { renderToString } from "react-dom/server";
 import { LANGS, setLang, t } from "../i18n";
 import { WORKTREE_DEFAULTS } from "../lib/worktrees";
 import { rootWords, WorktreesView, type WorktreesViewProps } from "./WorktreesPage";
+import { withoutTags } from "../withoutTags";
 
-const words = (html: string) => html.replace(/<[^>]*>/g, " ").replace(/&#x27;/g, "'").replace(/\s+/g, " ").trim();
+const words = (html: string) => withoutTags(html).replace(/&#x27;/g, "'").replace(/\s+/g, " ").trim();
 const noop = () => {};
 
 function draw(over: Partial<WorktreesViewProps> = {}) {

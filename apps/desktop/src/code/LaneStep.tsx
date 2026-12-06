@@ -35,6 +35,9 @@ import { BranchName, laneRowOf, type LaneBranchTag } from "./Lanes";
 import { LaneTag } from "./LaneTag";
 import { laneOf, useLanesVersion } from "./laneStore";
 import { flowProps, ReviewView, useReviewFlow, type ReviewFlow } from "./Review";
+import { OwnerStepView, OwnerWho, useOwnerClock, useOwnerRead } from "./ownerButton";
+import { ownerStep } from "./ownerStep";
+import { showsCode, type CodeView } from "./viewChoice";
 
 /** The two steps a lane's branch can be at, each one ask (item 75). */
 export type StepButton = "review" | "merge";
@@ -169,25 +172,45 @@ export interface LaneTopProps {
   title: string;
   /** The header's place for the button and the request's state; none until the header is drawn. */
   slot: Element | null;
+  /** The view the lane is drawn in (item 251d): the owner's draws `ownerStep`'s button in an owner's words; the developer's, as before. */
+  view?: CodeView;
 }
 
 /** The next step of one lane: its button and the request's state in the header, and the step's panel under it. */
-export function LaneTop({ root, worktree, branch, title, slot }: LaneTopProps) {
+export function LaneTop({ root, worktree, branch, title, slot, view = "developer" }: LaneTopProps) {
   // the same cache the lane's row on the Code page reads, so both say the same request
   const pulls = useLanePulls(root, [branch]);
   const pull = pulls.open.get(branch) ?? null;
-  // the developer's view gives no mark, so its Merge is asked by today's rule (the owner's view gives its own, item 251h)
+  const owner = !showsCode(view);
+  // the developer's view gives no mark, so its Merge is asked by today's rule; the owner's gives the mark of the read that offered it
+  // (items 251h and 251d), set below once that read is judged
   const flow = useReviewFlow(worktree, title, pull, root);
   const words = useTitleModel();
+  const next = nextStep({ own: true, can: flow.can, canMerge: flow.canMerge, pull, merged: pulls.merged.has(branch) });
+  // the owner's reads are of the open request only, and only in the owner's view
+  const reads = useOwnerRead(owner && next.button === "merge" ? pull : null);
+  const judged = (now: number) => ownerStep({ next, source: pull?.source ?? null, read: reads.read, failed: reads.failed, refused: flow.refusedRead, now });
+  const now = useOwnerClock(owner ? judged(Date.now()).until : null);
+  const os = judged(now);
+  if (owner) {
+    // read when Ask makes the merge's ask: with no Merge offered there is no mark, and the owner's flow then asks nothing
+    flow.mark = os.mark;
+    flow.owner = { markRead: os.mark ? os.readAt : null, noRebase: pull?.source === "gitlab" };
+  }
   if (!flow.can) return null;
   const step = flow.get();
-  const next = nextStep({ own: true, can: flow.can, canMerge: flow.canMerge, pull, merged: pulls.merged.has(branch) });
   const open = step.at !== "closed";
+  const press = (button: StepButton) => pressStep(flow, button);
   return (
     <>
-      {slot && createPortal(<LaneStepView next={next} open={open} onPress={(button) => pressStep(flow, button)} onPull={openPull} />, slot)}
+      {slot &&
+        createPortal(
+          owner ? <OwnerStepView next={next} step={os} open={open} onPress={press} onCheck={reads.check} told={reads.told} /> : <LaneStepView next={next} open={open} onPress={press} onPull={openPull} />,
+          slot,
+        )}
       {(open || !!step.done) && (
         <div className="ss-step-panel" data-testid="lane-step-panel">
+          {owner && step.at === "ask" && <OwnerWho ask={step.ask} />}
           <ReviewView {...flowProps(flow, !!flow.host.titleRun && titlesFor("claude", words))} pull={pull} links={false} />
         </div>
       )}

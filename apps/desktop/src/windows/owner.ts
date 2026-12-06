@@ -25,6 +25,7 @@ import { bindLaneOwner, type LaneAccess } from "./laneOwner";
 import { createPaneOwner, type PanePort } from "./paneOwner";
 import { bindTerminalOwner } from "./terminalBinding";
 import { followPlacement } from "./panePlacement";
+import { followSession } from "./sessionPlacement";
 import { createTerminalMover, type TerminalMover } from "./terminalMove";
 import { sameTarget, type Target, type TerminalTarget } from "./protocol";
 import { paneOwner } from "../terminal/terms";
@@ -224,7 +225,8 @@ export function terminalOwnerOf(target: TerminalTarget, sessions: Pick<SessionsS
 
 /** The one place a terminal, a session's or a bottom-panel pane's, is moved to the second window and back (item 163j; the panel's since
  *  163k): the owner of the terminal, the shell's command that makes the window, and the binding that carries the display. A pane in the
- *  second window leaves a placeholder in its slot of the panel, which brings it back (panePlacement.ts). The entry that asks, and tells
+ *  second window leaves a placeholder in its slot of the panel, which brings it back (panePlacement.ts), and a session's terminal one in
+ *  main's pane for it (sessionPlacement.ts, item 266). The entry that asks, and tells
  *  the person why a terminal cannot move, is 163n's: no page calls this yet. */
 // @public Item 163j deliberately exposes this entry for the item that enables the second window for a person.
 export function ownerTerminalMover(sessions: SessionsStore = getSessions(), pane: (tabId: number, paneId: number) => TermOwner | null = paneOwner): TerminalMover {
@@ -240,5 +242,7 @@ export function ownerTerminalMover(sessions: SessionsStore = getSessions(), pane
     bind: (role, owner, options) => bindTerminalOwner(assignment(role), shellBridge, owner, options),
   });
   followPlacement(mover);
+  // a session's terminal leaves a placeholder in main and is counted as looked at while the person is in its window (item 266)
+  followSession(mover, { read: () => shellDisplay.read(), listen: (wake) => shellBridge.listen(wake) }, (id) => sessions.seen(id));
   return mover;
 }

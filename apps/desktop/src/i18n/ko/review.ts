@@ -94,5 +94,6 @@ export const review: Record<keyof typeof en, string> = {
   "review.why.cannot.unknown": "호스트가 이 변경이 준비되었음을 보여 주는 정보를 모두 알려 주지 않았습니다. 잠시 후 다시 시도하세요.",
   "review.why.owner_rebase": "이 보기에서는 GitLab 변경을 리베이스하지 않습니다. 리베이스는 확인한 커밋에 묶을 수 없기 때문입니다. 다른 방식을 고르거나, 코드를 표시해서 리베이스하세요.",
   "review.why.bad_mark": "앱이 어떤 커밋을 확인했는지 알 수 없어 아무것도 요청하지 않았습니다. 다시 확인하세요.",
+  "review.why.owner_wait": "지금은 사용할 수 있는 상태가 아니어서 아무것도 요청하지 않았습니다. 닫고 다시 확인하세요.",
   "review.done.mergeRefused": "아무것도 병합하지 않았습니다. {why}",
 };

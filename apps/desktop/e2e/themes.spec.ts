@@ -10,8 +10,9 @@ import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { chatOpen, settingsFromMenu } from "./start";
 import { tokenColor } from "./tokens";
+import { MOCK_PORT } from "./mockPort";
 
-const MOCK = Number(process.env.MANUT_MOCK_PORT || 5308);
+const MOCK = MOCK_PORT;
 const HERE = dirname(fileURLToPath(import.meta.url));
 const HARBOR = join(HERE, "..", "src", "theme", "__fixtures__", "harbor-night-color-theme.json");
 const SHOTS = process.env.THEME_SHOTS ? join(HERE, "__shots__") : null;

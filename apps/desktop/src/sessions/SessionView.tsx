@@ -21,9 +21,9 @@ import { composing } from "../lib/ime";
 import { modesOf, queueOff, steersOf, usageText } from "./controls";
 import { ModelMenu } from "../chat/box/ModelMenu";
 import { ApprovalMenu, DialRows } from "../chat/box/ApprovalMenu";
-import { DEFAULT_KIT_LEVEL, KIT_LEVELS } from "@manut/member-grants";
+import { KIT_LEVELS } from "@manut/member-grants";
 import { setLevel, updateKitProjects, useKitProject } from "../code/project";
-import { projectName } from "../code/kitAsks";
+import { projectName, workflowLevel } from "../code/kitAsks";
 import type { SessionQueue } from "../chat/parts/Timeline";
 import { ownSetting } from "./ownSetting";
 import type { Bot } from "../lib/protocol";
@@ -80,7 +80,8 @@ import { ForkLaneAction } from "./ForkLaneAction";
 import { AgentContinue, ContinueLines, useLaneWait } from "./ContinueMenu";
 import { usePlace } from "../palette/places";
 import { useLaneAway } from "../windows/displayState";
-import { LaneDisplayNote, MovedLane, OpenLaneAction } from "../windows/MovedLane";
+import { sessionAway, useSessionAway } from "../windows/termPlacement";
+import { LaneDisplayNote, MovedLane, MovedTerminal, OpenLaneAction } from "../windows/MovedLane";
 
 const STATUS: Record<string, Key> = { starting: "ss.starting", running: "ss.running", exited: "ss.ended", failed: "ss.couldNotStart" };
 
@@ -88,7 +89,14 @@ const STATUS: Record<string, Key> = { starting: "ss.starting", running: "ss.runn
  *  `background_tasks_changed` lists them beside its background commands). OmO counts commands only. */
 const COUNTS_BACKGROUND_SUBAGENTS: readonly AgentId[] = ["claude"];
 
-function TerminalPane({ rec, splits }: { rec: SessionRec; splits?: boolean }) {
+/** A session's terminal. While it is in its own window (item 266) its pane is the placeholder where it was, and no terminal is drawn whose keys
+ *  are refused; the terminal itself is kept, and comes back here when the window gives it back. */
+function TerminalPane(props: { rec: SessionRec; splits?: boolean }) {
+  const away = useSessionAway(props.rec.id);
+  return away ? <MovedTerminal sessionId={props.rec.id} /> : <TerminalPaneBody {...props} />;
+}
+
+function TerminalPaneBody({ rec, splits }: { rec: SessionRec; splits?: boolean }) {
   const s = useStore();
   const box = useRef<HTMLDivElement>(null);
   const wrap = useRef<HTMLDivElement>(null);
@@ -311,7 +319,7 @@ function LaneSplit({ rec, chatKey, chat, slot, view }: { rec: SessionRec; chatKe
       view={view}
       paneOff={pane.hidden || away}
       // a new key for each lane, so each walks its own steps and an ask left waiting is taken back when the lane goes
-      top={rec.lane?.worktree && <LaneTop key={chatKey} root={rec.cwd} worktree={rec.lane.worktree} branch={rec.lane.name} title={pickTitle(rec, folderName(rec.cwd)).title} slot={slot} />}
+      top={rec.lane?.worktree && <LaneTop key={chatKey} root={rec.cwd} worktree={rec.lane.worktree} branch={rec.lane.name} title={pickTitle(rec, folderName(rec.cwd)).title} slot={slot} view={view} />}
       chat={<ChatPane rec={rec} chatKey={chatKey} />}
       edge={<PaneEdge width={drag ?? pane.width} onDrag={setDrag} />}
       // A lane keeps its selected chip; a preview runs only in the lane's own folder. A session with no lane of its own works in the
@@ -538,6 +546,8 @@ function SessionApproval({ rec, modes: showModes = true }: { rec: SessionRec; mo
   // a workflow's lane asks before every change, whatever the project's dial says (sessions.ts `kitAsk`): its box says that level
   // and why, and offers no dial, since the project's would not reach it
   const careful = !!rec.workflow;
+  // item 273: at its file's level, under the project's dial; a file that names none asks every time
+  const carefulLevel = workflowLevel(rec.workflowLevel, project.level);
   // a helper lane runs in its agent's Ask mode, set by the job: its box says so and offers no other (item 102h, rule R3)
   const helper = !!rec.helperOf;
   return (
@@ -547,14 +557,14 @@ function SessionApproval({ rec, modes: showModes = true }: { rec: SessionRec; mo
       own={own ? { words: own, from: t("ctl.own.from", { agent: agentDef(rec.agent).label }) } : null}
       live={!helper && (live || !modes.length)}
       onPick={(m) => void getSessions().setMode(rec.id, m)}
-      label={helper ? t("helpers.run.modeSet") : t(`kit.level.${careful ? DEFAULT_KIT_LEVEL : project.level}`)}
+      label={helper ? t("helpers.run.modeSet") : t(`kit.level.${careful ? carefulLevel : project.level}`)}
       foot={rec.agent === "codex" ? t("ctl.modeFoot") : undefined}
       testId={modes.length ? "session-mode" : "session-approval"}
       extra={
         careful ? (
           <div className="bx-dial" role="group" aria-label={t("kit.dial")} data-testid="kit-box-careful">
-            <div className="ss-h ss-h-plain bx-dial-h">{`${t("kit.dial")} · ${t(`kit.level.${DEFAULT_KIT_LEVEL}`)}`}</div>
-            <p className="bx-dial-line">{t("wf.lane.careful", { name: rec.workflow ?? "" })}</p>
+            <div className="ss-h ss-h-plain bx-dial-h">{`${t("kit.dial")} · ${t(`kit.level.${carefulLevel}`)}`}</div>
+            <p className="bx-dial-line">{rec.workflowLevel ? t("wfstep.lane.level", { name: rec.workflow ?? "" }) : t("wf.lane.careful", { name: rec.workflow ?? "" })}</p>
           </div>
         ) : (
         <DialRows
@@ -868,10 +878,12 @@ export function SessionView() {
   // and when the window comes back to it
   const shown = rec?.id ?? null;
   const unseen = shown ? ss.unseen[shown] : undefined;
+  // while the terminal is in the second window main shows a placeholder, which sees nothing; the effect runs again when it comes back
+  const termAway = useSessionAway(shown ?? "");
   useEffect(() => {
     if (!shown) return;
     const see = () => {
-      if (windowWatched()) getSessions().seen(shown);
+      if (windowWatched() && !sessionAway(shown)) getSessions().seen(shown);
     };
     see();
     window.addEventListener("focus", see);
@@ -880,7 +892,7 @@ export function SessionView() {
       window.removeEventListener("focus", see);
       document.removeEventListener("visibilitychange", see);
     };
-  }, [shown, unseen]);
+  }, [shown, unseen, termAway]);
   // The palette's Open this session in <editor>: the session's own folder (a lane's when it has one), through the store's host
   const editable = rec?.cwd ? shown : null;
   const editorAction = useMemo(() => (editable ? { open: () => void getSessions().openInEditor(editable), folder: rec?.cwd } : null), [editable, rec?.cwd]);
@@ -1056,7 +1068,7 @@ export function SessionView() {
                 aria-pressed={rec.view === "terminal"}
                 aria-label={rec.view === "terminal" ? tr("ss.backToChat") : tr("ss.openTerminal")}
                 title={rec.view === "terminal" ? tr("ss.backToChat") : tr("ss.openTerminal")}
-                aria-description={rec.view === "terminal" ? undefined : terminalNote(rec.agent)}
+                aria-description={rec.view === "terminal" ? undefined : terminalNote(rec.agent, !!rec.agentSession)}
                 onClick={() => void getSessions().setView(rec.id, rec.view === "terminal" ? "chat" : "terminal")}
                 data-testid="session-terminal-toggle"
               >

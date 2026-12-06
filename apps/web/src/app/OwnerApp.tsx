@@ -256,6 +256,9 @@ export function OwnerApp() {
       setReadAt(null);
       setAnswered(new Map());
       flow.reset();
+      // Signing out is a person leaving, perhaps on a shared phone, so the address they typed goes too. (`reset` alone keeps
+      // it, as a sign-in that merely ended should.)
+      flow.typeEmail("");
       setPhase({ name: "signIn" });
     } catch (err) {
       setSignOutError(err instanceof ApiError && err.status === 0 ? s.signOutOffline : s.signOutFailed);
@@ -368,6 +371,7 @@ export function OwnerApp() {
                 : null
             }
             mac={mac}
+            mode={mode}
           />
         </Suspense>
       </div>

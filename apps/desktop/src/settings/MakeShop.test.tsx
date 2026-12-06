@@ -7,9 +7,10 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 import { LANGS, setLang, t } from "../i18n";
 import { makeNoticeWords, makeShopOffer, MakeShopView, type MakeShopViewProps } from "./MakeShop";
 import { MAKE_START, SHOP_KINDS, type MakeShopState } from "./makeShopFlow";
+import { withoutTags } from "../withoutTags";
 
 const words = (html: string) =>
-  html.replace(/<[^>]*>/g, " ").replace(/&#x27;/g, "'").replace(/&quot;/g, '"').replace(/&amp;/g, "&").replace(/\s+/g, " ").trim();
+  withoutTags(html).replace(/&#x27;/g, "'").replace(/&quot;/g, '"').replace(/&amp;/g, "&").replace(/\s+/g, " ").trim();
 const tag = (html: string, id: string) => html.match(new RegExp(`<[a-z]+[^>]*data-testid="${id}"[^>]*>`))?.[0] ?? "";
 
 function props(state: Partial<MakeShopState> = {}, over: Partial<MakeShopViewProps> = {}): MakeShopViewProps {

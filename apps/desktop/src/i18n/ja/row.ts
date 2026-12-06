@@ -55,4 +55,5 @@ export const row: Record<keyof typeof en, string> = {
   "row.share": "共有…",
   "row.soon": "まだ使えません",
   "row.needsConnection": "接続が必要です",
+  "row.movedTo": "{name} を固定したチャットの {total} 件中 {n} 番目に移動しました",
 };
