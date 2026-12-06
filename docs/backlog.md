@@ -6,9 +6,9 @@ An item's row in the plan and the design document it names are its spec; `docs/b
 an item in flight. Each item is also a GitHub issue titled `[id]`, labelled `backlog: ...` and `area: ...`, on the
 project [Manut AI backlog](https://github.com/orgs/mygogocash/projects/20), kept in step by `github-backlog.py`.
 
-In flight 28, ready to build 25, waiting on another item 16, waiting on the owner 35, later 18, parked 4.
+In flight 29, ready to build 25, waiting on another item 16, waiting on the owner 35, later 18, parked 4.
 
-## In flight (28)
+## In flight (29)
 
 Started on a branch and not merged; the lead reviews each before it merges.
 
@@ -32,6 +32,7 @@ Started on a branch and not merged; the lead reviews each before it merges.
 | 304 | `feat/buddy-built-in-ai` | Buddy answers out of the box (the owner, 4 Dec: "Both", a hosted free allowance first and "use your own key" in Settings, the coding agents a third choice for ... | Opus |
 | 305 | `feat/self-serve-signup` | Sign up on your own (the UX cross-check, 4 Dec: no self-serve path to real use; the owner chose "Email sign-in, workspace made"): a release or nightly build carries its ... | Opus |
 | 307 | `feat/pages-polish` | The pages and Settings tidied (the lead's visual UI review of 4 Dec 2026, Practice, light and dark, 1280 and 900 wide): Artifacts' empty page with its one action and a ... | Sonnet |
+| 311 | `feat/chatgpt-import` | Bring over your ChatGPT chats (the lead's UX cross-check, 4 Dec 2026, new scope for the owner's new audience): Settings › General imports a ChatGPT data export (.zip) ... | Opus |
 | 335d | `feat/shell-css` | Evolve `frameCss.test.ts` into `shellCss.test.ts` (mobile redesign Phase 0): enforce zero hex literals, allowed tokens only, zero custom `@keyframes`, motionless ... | Sonnet |
 | 336 | `feat/mobile-shell` | Floating liquid-glass chrome, 3-tab bottom bar and dual-host mount (mobile redesign Phase 1, Gates G2 and G3): floating top buttons, strict 3-tab bar (`Home`, `Manut` ... | Opus |
 | 337 | `feat/mobile-home` | Mobile Screen 1: Home (mobile redesign Phase 1): time-of-day greeting, stationary non-dismissible `Needs you` Card #1 when approvals wait, stacked swipeable proactive ... | Sonnet |
