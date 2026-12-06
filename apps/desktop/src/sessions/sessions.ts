@@ -1280,16 +1280,18 @@ export function createSessions(host: SessionHost, store: () => Store = getStore,
   /** Take up chat `hostChat` of the app's own process, which the page before this one started for session `id` (item 213): its record
    *  is replayed through 153h's markers, so the page rebuilds its state and runs nothing automatic, each ask its agent still waits on
    *  shows once and only a press answers it, and the chat goes on live here. False when the shell has no such chat any more; nothing
-   *  was started then, and the caller does what a load did before. */
-  const adoptLocalChat = async (id: string, hostChat: number): Promise<boolean> => {
+   *  was started then, and the caller does what a load did before. "superseded" when the shell refused because a newer page load began
+   *  (`agent_chat/adopt.rs`): this page is the outgoing one, the chat is still kept, and the newer page takes it up from its own list, so
+   *  the caller must not stop it. */
+  const adoptLocalChat = async (id: string, hostChat: number): Promise<boolean | "superseded"> => {
     if (!host.chatAdopt || procs.has(id)) return false;
     const proc: ChatProc = { kind: "agent", local: true };
     procs.set(id, proc);
     try {
       proc.hostId = await host.chatAdopt(hostChat, id, onAgentEvent(id, proc));
-    } catch {
+    } catch (e) {
       if (procs.get(id) === proc) procs.delete(id);
-      return false;
+      return /a newer page load began/.test(errText(e)) ? "superseded" : false;
     }
       flushNotices(proc, id);
     if (procs.get(id) !== proc) {
@@ -2912,6 +2914,10 @@ export function createSessions(host: SessionHost, store: () => Store = getStore,
         ...(s.job ? { job: s.job } : {}),
         ...(s.helperOf ? { helperOf: s.helperOf } : {}),
         ...(s.running && !auto && !takeUp && !termAuto && !folderAuto && !adoptable ? { paused: true } : {}),
+        // The name stays on the row while its adoption is pending: a snapshot saved before the terminal mounts is written from the row, and
+        // without the name the next load would leave a still-running terminal out of its keep list and stop it. Its cleanup on `gone` and on
+        // the program's exit is unchanged.
+        ...(adoptable ? { daemon: s.daemon! } : {}),
       };
       list.push(r);
       if (adoptable) adopts.set(s.id, { daemon: s.daemon!, auto: termAuto, ...(closedAt !== undefined ? { closedAt } : {}) });
@@ -3046,7 +3052,9 @@ export function createSessions(host: SessionHost, store: () => Store = getStore,
         // item 212: a chat taken up goes on by itself at this load, and its first event is timed
         chatContinues(id);
         const chat = held.find((h) => h.session === id && h.agent === r.agent);
-        if (chat && (await adoptLocalChat(id, chat.id))) return;
+        const taken = chat ? await adoptLocalChat(id, chat.id) : false;
+        // A load that began since this one is the page that owns the chat now: stopping it here would leave that page nothing to take up.
+        if (taken) return;
         // the shell no longer has it (the app's process started again, or it ended and went), or it could not be taken up: the row waits
         // for Resume, as every chat's did after a load before, and what the shell may still keep of it stops
         if (rec(id)?.status === "starting" && !procs.has(id)) patchRec(id, { status: "exited", exitCode: null, paused: true });

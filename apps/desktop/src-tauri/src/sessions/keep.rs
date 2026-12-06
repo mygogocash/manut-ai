@@ -7,6 +7,7 @@
 //! starts or stops a program: a press, an exit or a quit still ends one, as before.
 
 use std::collections::HashSet;
+use std::sync::atomic::Ordering;
 use std::sync::{Arc, Mutex};
 
 use super::{Out, Output, Sessions};
@@ -25,6 +26,10 @@ const HISTORY: usize = 512 * 1024;
 /// The refusal for a terminal this app no longer holds (a restart of the app, an exit that was closed, a name from another run).
 /// The page reads it as the helper's own `gone`: nothing was changed, and the row does what a restart always did.
 pub(crate) const GONE: &str = "gone";
+
+/// The refusal for an adoption asked for before a later page load: the page that asked is the outgoing one, and the terminal is
+/// the new page's to take up. Not `gone`, since nothing about the terminal ended.
+pub(crate) const SUPERSEDED: &str = "a newer page load began";
 
 /// What one kept terminal remembers, and where its output goes while a page listens.
 pub(crate) struct Keep {
@@ -69,8 +74,15 @@ impl Keep {
     }
 
     /// Own `guard` until this terminal is dropped (its session ended), whatever page comes and goes.
+    /// A terminal whose program already ended has nothing left to read the guard's file, so the guard is released at once.
     pub(crate) fn hold(&self, guard: Box<dyn std::any::Any + Send>) {
-        self.state.lock().unwrap().held.push(guard);
+        let mut s = self.state.lock().unwrap();
+        if s.ended.is_some() {
+            drop(s);
+            drop(guard);
+            return;
+        }
+        s.held.push(guard);
     }
 
     /// One message of the program's output, or its end. It goes into the ring first and then to the page that listens. With
@@ -78,25 +90,46 @@ impl Keep {
     /// is not held back by a page that is gone, and what it prints is in the ring for the next one.
     pub(crate) fn hear(&self, ev: Output, out: &Out) {
         let mut s = self.state.lock().unwrap();
+        let mut released = Vec::new();
         match &ev {
             Output::Data(b) => s.ring.push(b),
-            Output::Exit(code) => s.ended = Some(*code),
+            Output::Exit(code) => {
+                s.ended = Some(*code);
+                // The program is gone, so what the session owned for it (an MCP file that may hold credentials) goes now, whether
+                // or not a page listens: the original sink that removed it at the exit is dropped by a page load. The ended row
+                // stays open for replay, and only the guards are released.
+                released = std::mem::take(&mut s.held);
+            }
         }
         match s.page.as_mut() {
-            Some(page) => page(ev),
+            Some(page) => {
+                // A chunk charged before a page load reset the credit, and delivered after the next page took the terminal up, was
+                // counted by nobody: charge it to this page, whose acknowledgement will subtract it. `detach` resets under this same
+                // lock, so the epoch read here cannot change under us.
+                if let Output::Data(b) = &ev {
+                    if out.charged.load(Ordering::SeqCst) != out.flow.epoch() {
+                        out.flow.sent(b.len());
+                    }
+                }
+                page(ev)
+            }
             None => {
                 if let Output::Data(b) = &ev {
                     out.flow.ack(b.len() as u64);
                 }
             }
         }
+        drop(s);
+        drop(released);
     }
 
     /// A page load: the page's sink is let go of and its unacknowledged output is forgotten, since the page that owed the
     /// acknowledgements is gone and the program must not wait on them.
     pub(crate) fn detach(&self, out: &Out) {
-        self.state.lock().unwrap().page = None;
+        let mut s = self.state.lock().unwrap();
+        s.page = None;
         out.flow.reset();
+        drop(s);
     }
 
     pub(crate) fn resized(&self, cols: u16, rows: u16) {
@@ -137,6 +170,12 @@ impl Sessions {
         Some(format!("{NAME_PREFIX}{:08x}{:08x}", self.boot, id))
     }
 
+    /// How many page loads have let go of the kept terminals so far; read when an adoption is asked for, and given back to
+    /// [`Sessions::adopt_local`].
+    pub fn resets(&self) -> u64 {
+        self.resets.load(Ordering::SeqCst)
+    }
+
     /// The terminal a name from [`Sessions::local_name`] stands for, if it is one of this run's.
     fn local_id(&self, name: &str) -> Option<u32> {
         let digits = name.strip_prefix(NAME_PREFIX)?;
@@ -150,18 +189,23 @@ impl Sessions {
 
     /// Take up the kept terminal `name` for a new page: its screen and modes, and only the output after them reaches `sink`.
     /// Returns the terminal's id (used with `write`, `ack`, `resize` and `close` as for any terminal) and what to draw.
-    pub fn adopt_local<F>(&self, name: &str, sink: F) -> Result<(u32, Taken), String>
+    ///
+    /// `began` is [`Sessions::resets`] as read when the page asked. A page load that began since has released this terminal for
+    /// the page it loads, so the older request is refused and cannot attach it first. The check and the attach are one step under
+    /// the sessions lock, which `close_local_except` holds while it bumps the count and detaches.
+    pub fn adopt_local<F>(&self, name: &str, began: u64, sink: F) -> Result<(u32, Taken), String>
     where
         F: FnMut(Output) + Send + 'static,
     {
         let id = self.local_id(name).ok_or(GONE)?;
-        let (keep, folder) = {
-            let live = self.live.lock().unwrap();
-            let l = live.get(&id).ok_or(GONE)?;
-            (l.keep.clone().ok_or(GONE)?, l.cwd.to_string_lossy().into_owned())
-        };
+        let live = self.live.lock().unwrap();
+        let l = live.get(&id).ok_or(GONE)?;
+        let keep = l.keep.clone().ok_or(GONE)?;
+        if self.resets.load(Ordering::SeqCst) != began {
+            return Err(SUPERSEDED.into());
+        }
         let mut taken = keep.adopt(Box::new(sink))?;
-        taken.folder = folder;
+        taken.folder = l.cwd.to_string_lossy().into_owned();
         Ok((id, taken))
     }
 
@@ -173,6 +217,7 @@ impl Sessions {
         let mut ending = Vec::new();
         {
             let mut live = self.live.lock().unwrap();
+            self.resets.fetch_add(1, Ordering::SeqCst);
             let ids: Vec<u32> = live.keys().copied().collect();
             for id in ids {
                 let kept = named.contains(&id) && live.get(&id).is_some_and(|l| l.keep.is_some());
@@ -286,7 +331,7 @@ mod tests {
         assert_eq!(s.count(), 1, "the reload ended a terminal its page keeps");
         // what it prints while no page listens reaches the ring only
         let second = Arc::new(Heard::default());
-        let (again, taken) = s.adopt_local(&name, sink(&second)).unwrap();
+        let (again, taken) = s.adopt_local(&name, s.resets(), sink(&second)).unwrap();
         assert_eq!(again, id);
         assert!(taken.running);
         assert!(String::from_utf8_lossy(&taken.replay).contains("before"));
@@ -310,9 +355,11 @@ mod tests {
         s.close_unkept_keeping(&[name.clone()]);
         // it prints while no page listens
         s.write(id, b"\n").unwrap();
-        thread::sleep(Duration::from_millis(400));
+        let keep = s.live.lock().unwrap().get(&id).and_then(|l| l.keep.clone()).unwrap();
+        // wait for the ring to hold it, so a slow writer cannot make the adoption send it live instead of in the replay
+        assert!(wait_for(|| String::from_utf8_lossy(&keep.state.lock().unwrap().ring.replay()).contains("two")), "the program never printed");
         let second = Arc::new(Heard::default());
-        let (_, taken) = s.adopt_local(&name, sink(&second)).unwrap();
+        let (_, taken) = s.adopt_local(&name, s.resets(), sink(&second)).unwrap();
         let replay = String::from_utf8_lossy(&taken.replay).into_owned();
         assert_eq!(replay.matches("one").count(), 1);
         assert_eq!(replay.matches("two").count(), 1, "{replay:?}");
@@ -370,12 +417,12 @@ mod tests {
         // the same number under another run's mark: what a saved snapshot of an earlier launch holds
         let other = format!("{NAME_PREFIX}{:08x}{:08x}", s.boot.wrapping_add(1), id);
         for bad in [other.as_str(), "local-0000000000000000", "local-zzzzzzzzzzzzzzzz", "local-1", "s12-0123456789abcdef", ""] {
-            assert_eq!(s.adopt_local(bad, |_| {}).err().as_deref(), Some(GONE), "{bad}");
+            assert_eq!(s.adopt_local(bad, s.resets(), |_| {}).err().as_deref(), Some(GONE), "{bad}");
         }
         // and a name for a number this run never made
         let unknown = format!("{NAME_PREFIX}{:08x}{:08x}", s.boot, id + 99);
-        assert_eq!(s.adopt_local(&unknown, |_| {}).err().as_deref(), Some(GONE));
-        assert!(s.adopt_local(&name, |_| {}).is_err(), "a page already listens: a second adoption is refused");
+        assert_eq!(s.adopt_local(&unknown, s.resets(), |_| {}).err().as_deref(), Some(GONE));
+        assert!(s.adopt_local(&name, s.resets(), |_| {}).is_err(), "a page already listens: a second adoption is refused");
         s.close_all();
     }
 
@@ -388,8 +435,8 @@ mod tests {
         s.close_unkept_keeping(&[name.clone()]);
         let keep = s.live.lock().unwrap().get(&id).and_then(|l| l.keep.clone()).unwrap();
         assert!(!keep.listening());
-        assert!(s.adopt_local(&name, sink(&Arc::new(Heard::default()))).is_ok());
-        assert_eq!(s.adopt_local(&name, sink(&Arc::new(Heard::default()))).err().as_deref(), Some("attached"));
+        assert!(s.adopt_local(&name, s.resets(), sink(&Arc::new(Heard::default()))).is_ok());
+        assert_eq!(s.adopt_local(&name, s.resets(), sink(&Arc::new(Heard::default()))).err().as_deref(), Some("attached"));
         s.close_all();
     }
 
@@ -402,10 +449,12 @@ mod tests {
         s.close_unkept_keeping(&[name.clone()]);
         s.write(id, b"\n").unwrap();
         assert!(wait_for(|| s.live.lock().unwrap().get(&id).is_some_and(|l| l.exited.load(Ordering::SeqCst))));
-        // its last output is handed on before its exit is (`Flow::drain`), so wait for the ring to have both
-        thread::sleep(Duration::from_millis(300));
+        // its last output is handed on before its exit is (`Flow::drain`), and `exited` is set before the exit is delivered, so
+        // wait for the Keep itself to have recorded the end
+        let keep = s.live.lock().unwrap().get(&id).and_then(|l| l.keep.clone()).unwrap();
+        assert!(wait_for(|| keep.state.lock().unwrap().ended.is_some()), "the exit was never recorded");
         let second = Arc::new(Heard::default());
-        let (_, taken) = s.adopt_local(&name, sink(&second)).unwrap();
+        let (_, taken) = s.adopt_local(&name, s.resets(), sink(&second)).unwrap();
         assert!(!taken.running);
         assert!(String::from_utf8_lossy(&taken.replay).contains("bye"));
         assert_eq!(*second.exit.lock().unwrap(), Some(Some(3)));
@@ -420,8 +469,97 @@ mod tests {
         s.resize(id, 120, 40).unwrap();
         let name = s.local_name(id).unwrap();
         s.close_unkept_keeping(&[name.clone()]);
-        let (_, taken) = s.adopt_local(&name, |_| {}).unwrap();
+        let (_, taken) = s.adopt_local(&name, s.resets(), |_| {}).unwrap();
         assert_eq!((taken.cols, taken.rows), (120, 40));
+        s.close_all();
+    }
+
+    /// Sets a flag when it is dropped, standing for the MCP file of an added account.
+    struct Guard(Arc<AtomicBool>);
+    impl Drop for Guard {
+        fn drop(&mut self) {
+            self.0.store(true, Ordering::SeqCst);
+        }
+    }
+
+    #[test]
+    fn what_a_kept_terminal_owns_is_released_when_its_program_exits_with_no_page_listening() {
+        let s = Sessions::default();
+        let first = Arc::new(Heard::default());
+        let id = start(&s, "read x; exit 0", &first, true);
+        let keep = s.live.lock().unwrap().get(&id).and_then(|l| l.keep.clone()).unwrap();
+        let gone = Arc::new(AtomicBool::new(false));
+        keep.hold(Box::new(Guard(gone.clone())));
+        let name = s.local_name(id).unwrap();
+        s.close_unkept_keeping(&[name]);
+        assert!(!gone.load(Ordering::SeqCst), "a page load must not take what the program still reads");
+        s.write(id, b"\n").unwrap();
+        assert!(wait_for(|| gone.load(Ordering::SeqCst)), "the guard outlived the program");
+        s.close_all();
+    }
+
+    #[test]
+    fn a_guard_handed_to_a_terminal_that_already_ended_is_released_at_once() {
+        let s = Sessions::default();
+        let h = Arc::new(Heard::default());
+        let id = start(&s, "exit 0", &h, true);
+        let keep = s.live.lock().unwrap().get(&id).and_then(|l| l.keep.clone()).unwrap();
+        assert!(wait_for(|| keep.state.lock().unwrap().ended.is_some()));
+        let gone = Arc::new(AtomicBool::new(false));
+        keep.hold(Box::new(Guard(gone.clone())));
+        assert!(gone.load(Ordering::SeqCst));
+        s.close_all();
+    }
+
+    #[test]
+    fn a_chunk_charged_before_a_page_load_and_delivered_to_the_next_page_is_charged_to_it() {
+        let out = Out::new((1000, 500));
+        let heard = Arc::new(Heard::default());
+        let keep = Keep::new(Box::new(sink(&heard)), 80, 24);
+        // the coalescer charged the chunk, then the page load reset the credit and the next page took the terminal up
+        out.charged.store(out.flow.sent(40), Ordering::SeqCst);
+        keep.detach(&out);
+        keep.adopt(Box::new(sink(&heard))).unwrap();
+        keep.hear(Output::Data(vec![b'x'; 40]), &out);
+        assert_eq!(out.flow.state.lock().unwrap().unacked, 40, "the new page owes this chunk");
+        out.flow.ack(40);
+        assert_eq!(out.flow.state.lock().unwrap().unacked, 0);
+        // a chunk charged in this epoch is not charged twice
+        out.charged.store(out.flow.sent(10), Ordering::SeqCst);
+        keep.hear(Output::Data(vec![b'y'; 10]), &out);
+        assert_eq!(out.flow.state.lock().unwrap().unacked, 10);
+    }
+
+    #[test]
+    fn an_adoption_asked_for_before_a_later_page_load_cannot_take_the_terminal() {
+        let s = Sessions::default();
+        let h = Arc::new(Heard::default());
+        let id = start(&s, "sleep 30", &h, true);
+        let name = s.local_name(id).unwrap();
+        s.close_unkept_keeping(&[name.clone()]);
+        // the earlier page's request read the count, then waited in its worker while the next page loaded
+        let earlier = s.resets();
+        s.close_unkept_keeping(&[name.clone()]);
+        assert_eq!(s.adopt_local(&name, earlier, |_| {}).err().as_deref(), Some(SUPERSEDED));
+        let keep = s.live.lock().unwrap().get(&id).and_then(|l| l.keep.clone()).unwrap();
+        assert!(!keep.listening(), "the refused request attached nothing");
+        // the page that loaded last takes it up
+        assert!(s.adopt_local(&name, s.resets(), sink(&Arc::new(Heard::default()))).is_ok());
+        s.close_all();
+    }
+
+    #[test]
+    fn an_adoption_tells_the_page_the_foreground_cli_the_watcher_last_saw() {
+        let s = Sessions::default();
+        let h = Arc::new(Heard::default());
+        let id = start(&s, "sleep 30", &h, true);
+        let name = s.local_name(id).unwrap();
+        s.note_foreground(id, Some("claude"));
+        s.close_unkept_keeping(&[name.clone()]);
+        let answer = crate::term_daemon::page::adopt_local(&s, &name, s.resets(), |_| {}).unwrap().1;
+        let length = u32::from_be_bytes(answer[..4].try_into().unwrap()) as usize;
+        let meta: serde_json::Value = serde_json::from_slice(&answer[4..4 + length]).unwrap();
+        assert_eq!(meta["fg"], "claude");
         s.close_all();
     }
 }

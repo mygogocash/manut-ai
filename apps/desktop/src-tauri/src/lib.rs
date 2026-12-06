@@ -603,7 +603,12 @@ const FOREGROUND_EVERY: Duration = Duration::from_secs(1);
 /// sent while it stays the same; a session starts at null, and one that ends goes back to null (`fg.rs`).
 fn watch_foreground(sessions: &Arc<Sessions>, app: &AppHandle, id: u32) {
     let app = app.clone();
+    let noted = Arc::downgrade(sessions);
     sessions.watch_foreground(id, FOREGROUND_EVERY, move |agent| {
+        // kept for a page that takes the terminal up later, which would otherwise never hear what already runs in it
+        if let Some(s) = noted.upgrade() {
+            s.note_foreground(id, agent);
+        }
         let _ = app.emit("session-fg", SessionFg { id, agent });
     });
 }
@@ -950,8 +955,11 @@ async fn daemon_adopt(app: AppHandle, shell: State<'_, Shell>, id: String, on_da
     // started, so none is added here
     if term_daemon::page::is_local_name(&id) {
         let sessions = shell.sessions.clone();
+        // read now, as the page's request arrives and before the worker runs: a page load that begins while this waits for a worker
+        // has released the terminal for its own page, and this older request must then be refused
+        let began = sessions.resets();
         return tauri::async_runtime::spawn_blocking(move || {
-            let (_, bytes) = term_daemon::page::adopt_local(&sessions, &id, move |ev| match ev {
+            let (_, bytes) = term_daemon::page::adopt_local(&sessions, &id, began, move |ev| match ev {
                 Output::Data(b) => {
                     let _ = on_data.send(InvokeResponseBody::Raw(b));
                 }

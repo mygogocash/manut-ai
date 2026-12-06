@@ -52,6 +52,11 @@ test("a load names the app's own terminals its rows will take up", async () => {
   expect(t.sessions.getState().list.find((r) => r.id === "s1")).toMatchObject({ status: "starting" });
 });
 
+test("a row whose adoption is pending keeps the terminal's name, so a snapshot saved now still names it", async () => {
+  const t = await rig([saved()]);
+  expect(t.sessions.getState().list.find((r) => r.id === "s1")).toMatchObject({ status: "starting", daemon: LOCAL });
+});
+
 test("the helper's names are not named to the reset: the helper keeps those whatever a load does", async () => {
   const t = await rig([saved({ daemon: HELPER })]);
   expect(t.resets).toHaveLength(1);
@@ -101,4 +106,32 @@ test("the name of a terminal comes from the shell, and a shell older than the it
   expect(await new Shell({ session_local_name: null }).sessionLocalName(7)).toBeNull();
   expect(await new Shell({ session_local_name: new Error("command session_local_name not found") }).sessionLocalName(7)).toBeNull();
   expect(await new Shell({ session_local_name: 12 }).sessionLocalName(7)).toBeNull();
+});
+
+test("a failed chat cleanup does not reject the reset until the terminals' cleanup has finished", async () => {
+  let release: () => void = () => {};
+  const shell = new Shell({ chat_close_all: new Error("chat cleanup failed") });
+  const core = shell["core"].bind(shell);
+  let finished = false;
+  shell["core"] = async () => {
+    const real = await core();
+    const invoke = async (cmd: string, args?: unknown) => {
+      if (cmd === "session_close_all") {
+        await new Promise<void>((done) => (release = done));
+        finished = true;
+      }
+      return real.invoke(cmd as never, args as never);
+    };
+    return { ...real, invoke } as unknown as Awaited<ReturnType<TauriHost["core"]>>;
+  };
+  let rejected = false;
+  const reset = shell.reset([], [LOCAL]).catch(() => {
+    rejected = true;
+  });
+  await new Promise<void>((done) => setTimeout(done, 5));
+  expect(rejected, "the reset rejected while the terminals were still being closed").toBe(false);
+  release();
+  await reset;
+  expect(finished).toBe(true);
+  expect(rejected).toBe(true);
 });

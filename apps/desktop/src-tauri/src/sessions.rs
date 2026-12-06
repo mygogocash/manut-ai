@@ -1057,12 +1057,15 @@ pub struct Sessions {
     /// What a terminal the helper keeps owns for as long as the program lives (the MCP file of an added account), by the helper's
     /// id for it: the helper's terminal outlives a page's sink, and so must the file the program may still read.
     #[cfg(target_os = "macos")]
-    held: Mutex<HashMap<String, Box<dyn std::any::Any + Send>>>,
+    held: Arc<Mutex<HashMap<String, Box<dyn std::any::Any + Send>>>>,
     live: Mutex<HashMap<u32, Live>>,
     next: AtomicU32,
     /// A mark of this run of the app, in the names of the terminals it keeps across a page load (`keep.rs`): a name saved by an
     /// earlier launch, whose numbers start over, then takes up nothing.
     boot: u32,
+    /// How many page loads have let go of the kept terminals ([`Sessions::close_local_except`]). An adoption names the count it read
+    /// when the page asked, and one that asked before a later load is refused: that load released the terminal for its own page.
+    resets: AtomicU64,
     /// (high, low) of each new session's output credit
     marks: (u64, u64),
     /// The one foreground watcher's inbox ([`Sessions::watch_foreground`]).
@@ -1082,10 +1085,11 @@ impl Default for Sessions {
             #[cfg(target_os = "macos")]
             remote: Mutex::default(),
             #[cfg(target_os = "macos")]
-            held: Mutex::default(),
+            held: Arc::default(),
             live: Mutex::default(),
             next: AtomicU32::new(0),
             boot: boot_mark(),
+            resets: AtomicU64::new(0),
             marks: (FLOW_HIGH, FLOW_LOW),
             fg: Mutex::default(),
             #[cfg(test)]
@@ -1394,7 +1398,10 @@ impl Sessions {
         // the helper's terminal: held here until the terminal is closed, as a page load drops its sink as well
         #[cfg(target_os = "macos")]
         if let Some(r) = self.remote_session(id) {
-            self.held.lock().unwrap().insert(r.record.id.clone(), Box::new(held));
+            // One that already ended has nothing left to read the file, and its exit has passed the place that would release it.
+            if !r.exited.load(Ordering::SeqCst) {
+                self.held.lock().unwrap().insert(r.record.id.clone(), Box::new(held));
+            }
         }
         Ok(id)
     }
@@ -1628,6 +1635,18 @@ impl Sessions {
         }
     }
 
+    /// Remember what the watcher last reported for session `id`, for [`Sessions::foreground_agent`].
+    pub fn note_foreground(&self, id: u32, agent: Option<&'static str>) {
+        if let Some(l) = self.live.lock().unwrap().get(&id) {
+            *l.out.fg.lock().unwrap_or_else(|e| e.into_inner()) = agent;
+        }
+    }
+
+    /// The CLI last reported in the foreground of session `id`, so an adoption can hand it to the page that takes the terminal up.
+    pub fn foreground_agent(&self, id: u32) -> Option<&'static str> {
+        self.live.lock().unwrap().get(&id).and_then(|l| *l.out.fg.lock().unwrap_or_else(|e| e.into_inner()))
+    }
+
     #[cfg(test)]
     pub fn count(&self) -> usize {
         let count = self.live.lock().unwrap().len();
@@ -1813,7 +1832,7 @@ fn spawn_reader(id: u32, mut reader: Box<dyn Read + Send>, sink: Sink, out: Arc<
     named(format!("manut-pty-{id}-coalesce"), move || {
         while let Some(b) = out.pipe.take(COALESCE_WINDOW) {
             // counted before the sink has it: the acknowledgement may come back while the sink still runs
-            out.flow.sent(b.len());
+            out.charged.store(out.flow.sent(b.len()), Ordering::SeqCst);
             if let Ok(mut f) = sink.lock() {
                 f(Output::Data(b));
             }
@@ -1829,11 +1848,17 @@ struct Out {
     flow: Flow,
     /// Bumped by every PTY read and every write: the foreground watcher looks again soon after a change.
     io: AtomicU64,
+    /// The epoch of the charge for the chunk the coalescer is handing to the sink now, so a kept terminal can tell a chunk whose
+    /// charge a page load wiped (item 214).
+    charged: AtomicU64,
+    /// The foreground CLI the watcher last reported for this session (`Sessions::note_foreground`). The watcher tells a page only
+    /// when it changes, so a page that takes the terminal up after a load would never hear what already runs in it (item 214).
+    fg: Mutex<Option<&'static str>>,
 }
 
 impl Out {
     fn new(marks: (u64, u64)) -> Arc<Out> {
-        Arc::new(Out { pipe: Pipe::new(COALESCE_BYTES), flow: Flow::new(marks), io: AtomicU64::new(0) })
+        Arc::new(Out { pipe: Pipe::new(COALESCE_BYTES), flow: Flow::new(marks), io: AtomicU64::new(0), charged: AtomicU64::new(0), fg: Mutex::new(None) })
     }
 
     /// The session is closed: nothing more is handed on, and nothing holds the reader back.
@@ -1949,6 +1974,9 @@ struct FlowState {
     closed: bool,
     /// the end of the program's output was read and all of it handed on
     done: bool,
+    /// Bumped by [`Flow::reset`]: a charge made in an earlier epoch was wiped by it, and the page that later acknowledges that
+    /// chunk would otherwise subtract bytes this epoch never counted.
+    epoch: u64,
 }
 
 impl Flow {
@@ -1956,13 +1984,18 @@ impl Flow {
         Flow { high, low, state: Mutex::default(), changed: Condvar::new() }
     }
 
-    /// `n` more bytes are on their way to the page.
-    fn sent(&self, n: usize) {
+    /// `n` more bytes are on their way to the page. Returns the epoch the charge was made in.
+    fn sent(&self, n: usize) -> u64 {
         let mut s = self.state.lock().unwrap();
         s.unacked += n as u64;
         if s.unacked >= self.high {
             s.paused = true;
         }
+        s.epoch
+    }
+
+    fn epoch(&self) -> u64 {
+        self.state.lock().unwrap().epoch
     }
 
     /// The page that was owed acknowledgements is gone (a page load that keeps the terminal): none is owed now, and the
@@ -1970,6 +2003,7 @@ impl Flow {
     fn reset(&self) {
         let mut s = self.state.lock().unwrap();
         s.unacked = 0;
+        s.epoch += 1;
         if s.paused {
             s.paused = false;
             self.changed.notify_all();

@@ -57,8 +57,8 @@ async function rig(
     missing?: boolean;
     /** The first `chat_list` fails, as a shell that cannot answer it does; later ones answer. */
     listFails?: boolean;
-    /** `chat_adopt` refuses. */
-    adoptFails?: boolean;
+    /** `chat_adopt` refuses; "superseded" is the refusal of an adoption that began before a newer page load. */
+    adoptFails?: boolean | "superseded";
     /** Runs right after the restore, before the reset is done. */
     before?: (sessions: ReturnType<typeof createSessions>) => void;
     /** The core's notices (item 216b), shared by every page that asks, as the one shell is. */
@@ -83,6 +83,7 @@ async function rig(
   const close = host.chatClose.bind(host);
   host.chatClose = async (id: number) => { closed.push(id); await close(id).catch(() => undefined); };
   host.chatAdopt = async (id: number, session: string, on: (e: ChatEvent) => void) => {
+    if (options.adoptFails === "superseded") throw new Error("a newer page load began");
     if (options.adoptFails) throw new Error("the chat is already taken up");
     adopted.push([id, session]);
     sinks.set(id, on);
@@ -136,6 +137,12 @@ test("a kept chat is closed in the shell when its adoption is refused", async ()
   const t = await rig({ adoptFails: true });
   expect(t.sessions.getState().list.find((r) => r.id === "s1")).toMatchObject({ status: "exited", paused: true });
   expect(t.closed).toEqual([7]);
+  expect(t.starts()).toEqual([]);
+});
+
+test("an adoption a newer page load superseded does not stop the chat the newer page takes up", async () => {
+  const t = await rig({ adoptFails: "superseded" });
+  expect(t.closed).toEqual([]);
   expect(t.starts()).toEqual([]);
 });
 

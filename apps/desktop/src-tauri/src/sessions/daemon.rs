@@ -52,6 +52,8 @@ impl Sessions {
         };
         let exited = Arc::new(AtomicBool::new(false));
         let end = exited.clone();
+        let held = self.held.clone();
+        let held_id = daemon_id.to_owned();
         // After open has been sent, a lost reply must never launch a duplicate locally.
         let record = client.open(
             OpenRequest {
@@ -71,6 +73,8 @@ impl Sessions {
             move |output| {
                 if matches!(output, Output::Exit(_)) {
                     end.store(true, Ordering::SeqCst);
+                    // The program is gone: what it owned (an MCP file that may hold credentials) goes now, not when the row closes.
+                    held.lock().unwrap_or_else(|e| e.into_inner()).remove(&held_id);
                 }
                 sink(output);
             },
@@ -282,9 +286,13 @@ impl Sessions {
             .ok_or("terminal helper unavailable")?;
         let exited = Arc::new(AtomicBool::new(false));
         let end = exited.clone();
+        let held = self.held.clone();
+        let held_id = daemon_id.to_owned();
         let attached = client.attach_page(daemon_id, move |output| {
             if matches!(output, Output::Exit(_)) {
                 end.store(true, Ordering::SeqCst);
+                // The program is gone: what it owned (an MCP file that may hold credentials) goes now, not when the row closes.
+                held.lock().unwrap_or_else(|e| e.into_inner()).remove(&held_id);
             }
             sink(output);
         })?;

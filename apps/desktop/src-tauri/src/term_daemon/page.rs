@@ -169,6 +169,10 @@ pub struct Adopted {
     /// screen and sends it no size.
     pub running: bool,
     pub modes: super::modes::TerminalModesSnapshot,
+    /// The CLI in the foreground of a terminal this app keeps itself, when one is: the foreground watcher tells a page only when it
+    /// changes, and a page that takes the terminal up after a load has heard nothing yet.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub fg: Option<&'static str>,
 }
 
 /// The adopt answer's layout: the length of the JSON as four big-endian bytes, the JSON ([`Adopted`]), then the replay's
@@ -185,6 +189,8 @@ fn adopted_bytes(id: u32, a: &super::client::Attached) -> Result<Vec<u8>, String
         dropped: a.dropped,
         running: matches!(a.record.status, SessionState::Running {}),
         modes: a.modes.clone(),
+        // the helper's terminals have their own foreground watch, which the page hears from the start
+        fg: None,
     })
     .map_err(|e| e.to_string())?;
     let replay: usize = a.replay.iter().map(Vec::len).sum();
@@ -199,11 +205,11 @@ fn adopted_bytes(id: u32, a: &super::client::Attached) -> Result<Vec<u8>, String
 
 /// The same answer for a terminal this app keeps itself across a page load (`sessions/keep.rs`, item 214), on every platform:
 /// the page takes both up through `daemon_adopt` and reads one layout. Only output after the replay reaches `sink`.
-pub fn adopt_local<F>(sessions: &Sessions, name: &str, sink: F) -> Result<(u32, Vec<u8>), String>
+pub fn adopt_local<F>(sessions: &Sessions, name: &str, began: u64, sink: F) -> Result<(u32, Vec<u8>), String>
 where
     F: FnMut(crate::sessions::Output) + Send + 'static,
 {
-    let (id, taken) = sessions.adopt_local(name, sink)?;
+    let (id, taken) = sessions.adopt_local(name, began, sink)?;
     let meta = serde_json::to_vec(&Adopted {
         id,
         // the page draws nothing from the label or the folder of an adoption; they are what the helper's answer says too
@@ -215,6 +221,7 @@ where
         dropped: taken.dropped,
         running: taken.running,
         modes: taken.modes,
+        fg: sessions.foreground_agent(id),
     })
     .map_err(|e| e.to_string())?;
     let mut out = Vec::with_capacity(4 + meta.len() + taken.replay.len());
@@ -902,6 +909,7 @@ mod tests {
             dropped: 0,
             running: true,
             modes: crate::term_daemon::modes::TerminalModesSnapshot::default(),
+            fg: None,
         };
         let adopted_json = serde_json::to_value(&adopted).unwrap();
         let mut names: Vec<_> = adopted_json.as_object().unwrap().keys().cloned().collect();

@@ -47,7 +47,10 @@ export class TauriHost implements SessionHost, BuddyHost, OwnKeyHost {
     const chats = keep?.length ? invoke("chat_close_all", { keep }) : invoke("chat_close_all");
     // The terminals of the app's own that this page takes up (item 214) are named the same way, and only when there are any.
     const terms = terminals?.length ? invoke("session_close_all", { keep: terminals }) : invoke("session_close_all");
-    await Promise.all([terms, chats, invoke("preview_close_all").catch(() => undefined), invoke("preview_view_close_all").catch(() => undefined)]);
+    // Settle every cleanup before rejecting, so a failed chat cleanup cannot let the page adopt a terminal while its own cleanup still runs.
+    const settled = await Promise.allSettled([terms, chats, invoke("preview_close_all").catch(() => undefined), invoke("preview_view_close_all").catch(() => undefined)]);
+    const failed = settled.find((r): r is PromiseRejectedResult => r.status === "rejected");
+    if (failed) throw failed.reason;
   }
   async chatList() {
     const { invoke } = await this.core();

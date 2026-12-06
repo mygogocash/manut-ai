@@ -28,6 +28,7 @@ function setup(rec: Partial<SessionRec> = {}, adopt?: Adoptable | null, opts: { 
   const acks: [number, number][] = [];
   const sizes: [number, number, number][] = [];
   const patches: Partial<SessionRec>[] = [];
+  const fgs: [string, string | null][] = [];
   let current: SessionRec = { id: "s9", agent: "claude", cwd: "/w/shop", startedAt: T, status: "starting", view: "terminal", ...rec };
   let status = 0;
   const host = {
@@ -78,7 +79,7 @@ function setup(rec: Partial<SessionRec> = {}, adopt?: Adoptable | null, opts: { 
     seen: () => {},
     notifyState: () => null,
     tellEnd: (...a) => void ended.push(a),
-    setSessionFg: () => {},
+    setSessionFg: (id, agent) => void fgs.push([id, agent]),
     ready: async () => undefined,
     close: (id) => void closed.push(id),
     graceFinish: () => {},
@@ -93,7 +94,7 @@ function setup(rec: Partial<SessionRec> = {}, adopt?: Adoptable | null, opts: { 
   const x = createTerminals(deps);
   deps.terms.set("s9", t0);
   const screen = () => Array.from({ length: term.buffer.active.length }, (_, i) => term.buffer.active.getLine(i)?.translateToString(true) ?? "").join("\n");
-  return { x, t: t0, term, calls, acks, sizes, patches, ended, closed, adopts, screen, rec: () => current, statusLooks: () => status, start: () => x.startTerm("s9", t0) };
+  return { x, t: t0, term, calls, acks, sizes, patches, fgs, ended, closed, adopts, screen, rec: () => current, statusLooks: () => status, start: () => x.startTerm("s9", t0) };
 }
 
 describe("a terminal whose program the helper kept", () => {
@@ -112,6 +113,18 @@ describe("a terminal whose program the helper kept", () => {
     expect(s.rec().paused).toBeUndefined();
     // it has its own screen back: no dimmed history is shown on top of it
     expect(s.screen()).not.toContain("kept");
+  });
+
+  it("gives the row the CLI the app's own terminal already runs, which the watcher will not say again", async () => {
+    setLang("en");
+    const s = setup({}, { daemon: ID, auto: false }, { adopted: { fg: "claude" } });
+    await s.start();
+    await flush();
+    expect(s.fgs).toEqual([["s9", "claude"]]);
+    const none = setup({}, { daemon: ID, auto: false });
+    await none.start();
+    await flush();
+    expect(none.fgs).toEqual([]);
   });
 
   it("draws what the program printed before the answer came after the replay, never before it", async () => {
