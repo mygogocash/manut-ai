@@ -1,0 +1,156 @@
+// The workspace's reads through the shared cloud client (item 341e, docs/decisions/341e-phone-cloud-reads.md): its
+// conversations, a page of one, and Manut's update feed (item 333a), each read field by field from the answer, and kept
+// in the page's memory only. The lifelong conversation's own rules are companion.ts, lifted from `/app/`; `companionApi`
+// hands them this client, so the phone pages through it exactly as `/app/` does.
+//
+// What a read came to is said once, here, for every screen: a list, nothing usable (`failed`, shown as the plain error line
+// and Retry), or the session's end (`ended`: a 401, or a 403 that is not the route's own owner-only rule), which the frame
+// hands to the account so it checks the session the way item 341c does, and nothing is read again by itself.
+import type { CloudAnswer, CloudClient, CloudResult } from "./client";
+import type { CompanionApi, WebAnswer } from "./companion";
+
+type Obj = Record<string, unknown>;
+const isObj = (v: unknown): v is Obj => !!v && typeof v === "object" && !Array.isArray(v);
+const plainId = (v: unknown): v is string => typeof v === "string" && v.length > 0 && v.length <= 200;
+const msOf = (v: unknown): number | null => {
+  if (typeof v !== "string") return null;
+  const t = Date.parse(v);
+  return Number.isNaN(t) ? null : t;
+};
+
+/** The shared conversation rules' four calls over the cloud client. No network is no answer (a throw, which the rules say
+ *  as offline); an answer the client could not use is said as a status of 0, which the rules read as unavailable. */
+export function companionApi(client: CloudClient): CompanionApi {
+  const of = async (result: Promise<CloudResult<CloudAnswer>>): Promise<WebAnswer> => {
+    const read = await result;
+    if (read.ok) return read.value;
+    if (read.refusal.kind === "offline") throw new Error("offline");
+    return { status: 0, body: {} };
+  };
+  return {
+    companion: (shop) => of(client.companion(shop)),
+    thread: (shop, id, page) => of(client.thread(shop, id, page)),
+    send: (input) => of(client.companionSend(input.shop, input.text)),
+    reopen: () => client.workspaces(),
+  };
+}
+
+/** What a read came to. */
+export type ReadOf<T> = { ok: true; value: T } | { ok: false; why: "failed" | "offline" | "ended" };
+
+/** Whether an answer ends the session: any 401, and a 403 other than `owner_only` (a helper on an owner's route, which the
+ *  screens never ask, and which says nothing about the session). */
+export function endsSession(answer: WebAnswer): boolean {
+  if (answer.status === 401) return true;
+  return answer.status === 403 && !(isObj(answer.body) && answer.body.error === "owner_only");
+}
+
+/** A read's answer through `read`: a 200 whose body `read` can use, else why not. */
+export function readAnswer<T>(result: CloudResult<CloudAnswer>, read: (body: Obj) => T | null): ReadOf<T> {
+  if (!result.ok) return { ok: false, why: result.refusal.kind === "offline" ? "offline" : "failed" };
+  const answer = result.value;
+  if (endsSession(answer)) return { ok: false, why: "ended" };
+  if (answer.status !== 200 || !isObj(answer.body)) return { ok: false, why: "failed" };
+  const value = read(answer.body);
+  return value === null ? { ok: false, why: "failed" } : { ok: true, value };
+}
+
+/** A conversation the workspace keeps in the cloud, as the chat list draws it. */
+export interface CloudThread {
+  readonly id: string;
+  readonly title: string;
+  /** When it was last written, in milliseconds. */
+  readonly at: number;
+}
+
+/** The task conversations of a `GET /v1/web/chat/threads` answer, newest first: a companion segment (`companion: true`)
+ *  is the Manut tab's and left out, as the API's drawer does; an entry that is not whole is left out too. */
+export function taskThreadsOf(body: Obj): CloudThread[] | null {
+  if (!Array.isArray(body.threads)) return null;
+  const seen = new Set<string>();
+  const out: CloudThread[] = [];
+  for (const t of body.threads) {
+    if (!isObj(t) || t.companion === true || !plainId(t.id) || seen.has(t.id) || typeof t.title !== "string") continue;
+    const at = msOf(t.updatedAt) ?? msOf(t.createdAt);
+    if (at === null) continue;
+    seen.add(t.id);
+    out.push({ id: t.id, title: t.title, at });
+  }
+  return out.toSorted((a, b) => b.at - a.at);
+}
+
+/** A message of a cloud conversation, as a page draws it. */
+export interface CloudMessage {
+  readonly id: string;
+  readonly from: "owner" | "buddy";
+  readonly text: string;
+  readonly at: number;
+}
+
+/** One page of a `GET /v1/web/chat/threads/{id}` answer: its messages, oldest first, and where the page before starts. */
+export interface ThreadPage {
+  readonly messages: readonly CloudMessage[];
+  readonly next: string | null;
+}
+
+export function threadPageOf(body: Obj): ThreadPage | null {
+  if (!Array.isArray(body.messages)) return null;
+  const messages: CloudMessage[] = [];
+  for (const m of body.messages) {
+    if (!isObj(m) || !plainId(m.id) || typeof m.text !== "string" || (m.from !== "owner" && m.from !== "buddy")) continue;
+    messages.push({ id: m.id, from: m.from, text: m.text, at: msOf(m.at) ?? 0 });
+  }
+  return { messages, next: plainId(body.next) ? body.next : null };
+}
+
+/** The kinds of Manut's updates (docs/pilot-api.md, "Manut's updates"). A kind this build does not know is left out, since
+ *  it has no sentence to say it with. */
+export const FEED_KINDS = ["job.done", "job.failed", "routine.done", "routine.failed", "night.replied", "team.paused_long", "device.new", "budget.near"] as const;
+export type FeedKind = (typeof FEED_KINDS)[number];
+const KINDS: ReadonlySet<string> = new Set(FEED_KINDS);
+
+/** The team members a post can be from, and how each is named on screen. */
+const MEMBERS = { manut: "Manut", nam: "Nam", pim: "Pim", ton: "Ton" } as const;
+type Member = keyof typeof MEMBERS;
+
+/** One update, as the feed card draws it: its kind, whose it is, when, and the counts its sentence is filled with. */
+export interface FeedPost {
+  readonly id: string;
+  readonly kind: FeedKind;
+  readonly member: Member;
+  readonly at: number;
+  readonly count: number | null;
+  readonly hours: number | null;
+  readonly percent: number | null;
+}
+
+const count = (v: unknown): number | null => (typeof v === "number" && Number.isSafeInteger(v) && v >= 0 ? v : null);
+
+/** The posts of a `GET /v1/web/feed` answer, newest first, and where the page after starts. Only the counts a sentence says
+ *  are kept of `params`; its ids, codes and `opens` are not, since the card opens nothing yet. */
+export function feedOf(body: Obj): { posts: FeedPost[]; next: string | null } | null {
+  if (!Array.isArray(body.posts)) return null;
+  const posts: FeedPost[] = [];
+  for (const p of body.posts) {
+    if (!isObj(p) || !plainId(p.id) || typeof p.kind !== "string" || !KINDS.has(p.kind)) continue;
+    if (typeof p.member !== "string" || !Object.hasOwn(MEMBERS, p.member)) continue;
+    const at = msOf(p.at);
+    if (at === null) continue;
+    const params = isObj(p.params) ? p.params : {};
+    posts.push({ id: p.id, kind: p.kind as FeedKind, member: p.member as Member, at, count: count(params.count), hours: count(params.hours), percent: count(params.percent) });
+  }
+  return { posts, next: plainId(body.next) ? body.next : null };
+}
+
+/** The feed's words, by the desktop's `mfeed` keys (item 333a), so the phone says each kind as the desktop does. The host
+ *  hands them over (apps/phone hands `apps/desktop/src/i18n/en/mfeed.ts`); a host with none shows no feed card. */
+export type FeedWords = Readonly<Record<`mfeed.kind.${FeedKind}` | "mfeed.title" | "mfeed.empty" | "mfeed.failed" | "mfeed.retry" | "mfeed.loading", string>>;
+
+/** A post's one sentence, its `{slot}`s filled from the post alone. */
+export function feedSentence(words: FeedWords, post: FeedPost): string {
+  const slots: Record<string, string> = { who: MEMBERS[post.member] };
+  if (post.count !== null) slots.count = String(post.count);
+  if (post.hours !== null) slots.hours = String(post.hours);
+  if (post.percent !== null) slots.percent = String(post.percent);
+  return words[`mfeed.kind.${post.kind}`].replace(/\{(\w+)\}/g, (whole, name: string) => slots[name] ?? whole);
+}

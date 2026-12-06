@@ -9,4 +9,36 @@ export { answerOf, ApprovalCard, CommandBox, NoteBanner, QuestionCard, SettledAs
 export { MachineActions, NewThread, OperationNote, Picture, SendMessage } from "./mac/MachineWork";
 export { Notify } from "./mac/Notify";
 export { useMachines } from "./mac/useMachines";
+export {
+  cloudClient, webTransport, workspacesOf,
+  type CloudAnswer, type CloudClient, type CloudMethod, type CloudRefusal, type CloudReply, type CloudRequest, type CloudResult,
+  type CloudSession, type CloudTransport, type CloudWorkspace, type CodeSent,
+} from "./cloud/client";
+export { CloudAccount, CloudSessionProvider, codeFrom, normalizeEmail, useCloudAccount, useCloudSession, type CloudPhase, type CloudSessionValue } from "./cloud/CloudAccount";
+export {
+  COMPANION_PAGE, finalCompanionRefusal, openCompanion, readOlder, refusalOf, sendToCompanion,
+  type CompanionApi, type CompanionMessage, type CompanionRefusal, type Pager, type Read, type Segment, type WebAnswer,
+} from "./cloud/companion";
+export {
+  answerable, askId, choicesOf, decodeApprovals, detailOf, isAsk, optionFor, parseAskId, readDecision, readListing,
+  type AskDetail, type Left, type Listing, type Outcome, type ShopApproval,
+} from "./cloud/asks";
+export {
+  companionApi, endsSession, FEED_KINDS, feedOf, feedSentence, readAnswer, taskThreadsOf, threadPageOf,
+  type CloudMessage, type CloudThread, type FeedKind, type FeedPost, type FeedWords, type ReadOf, type ThreadPage,
+} from "./cloud/reads";
+export {
+  COMPANION_THREAD, decideInCloud, mayAnswerHere, offlineReadOf, useWorkspaceReads, workspaceOf,
+  type KeepWords, type Part, type WorkspaceReads, type WorkspaceReadsInput,
+} from "./cloud/useWorkspaceReads";
+export { CloudChatPage, CloudManutPage, FeedCard, ReadError } from "./cloud/CloudPages";
+export { cloudReadsEn, type CloudReadsWords } from "./strings/cloudReads";
+export { cloudEn, type CloudWords } from "./strings/cloud";
 export type { MobilePrefsStore } from "./prefsSchema";
+export {
+  entriesOf, keepRead, OFFLINE_MAX_BYTES, scopeOf, sizeText, viewOf,
+  type OfflineEntry, type OfflineFeedItem, type OfflineMessage, type OfflineOpened, type OfflineRead, type OfflineRefusal,
+  type OfflineResult, type OfflineScope, type OfflineStatus, type OfflineStore, type OfflineThread, type OfflineView,
+} from "./offline/model";
+export { OfflineCopyView, OfflineStorage, useOfflineStorage } from "./offline/OfflineStorage";
+export { offlineEn, type OfflineWords } from "./strings/offline";

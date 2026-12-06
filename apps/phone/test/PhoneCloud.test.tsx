@@ -1,0 +1,315 @@
+// The phone's workspace reads (item 341e) over a stand-in cloud, through the same host and frame the app runs: a signed-in
+// phone with no Mac opens on the Manut tab's lifelong conversation (paged across its segments, with the owner's composer and
+// the requests that wait, answered once), the drawer lists the cloud's task chats beside a paired Mac's with where each
+// lives, Home shows Manut's updates in the desktop's words, every read that succeeds is kept offline with only the fields
+// the offline page draws, a failed read says so with Try again and is never read again by itself, and a 401 ends the session
+// the way the account card does, deleting the offline copy.
+import { encodeRecord, decodeRecord, encodeStanding } from "@manut/approval-core";
+import type { CloudReply, CloudRequest, CloudTransport, OfflineEntry, OfflineScope, OfflineStore } from "@manut/mobile-ui";
+import { cloudReadsEn as w, cloudEn } from "@manut/mobile-ui";
+import { fireEvent, render, screen, waitFor, within } from "@testing-library/react";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { practiceBackend } from "../../web/src/app/mac/practice";
+import { grantFloor } from "../src/grantFloor";
+import { PhoneFrame } from "../src/host";
+import { phoneStrings, phoneWords } from "../src/strings";
+
+const s = phoneStrings();
+const f = phoneWords.frame;
+const T0 = Date.parse("2026-12-05T03:00:00Z");
+const iso = (ms: number) => new Date(ms).toISOString();
+
+/** A conversation's messages, `m1` to `m<n>`, alternating the owner and Manut, a minute apart from `start`. */
+function messages(n: number, start: number, word: string) {
+  return Array.from({ length: n }, (_, i) => ({ id: `m${i + 1}`, from: i % 2 === 0 ? "owner" : "buddy", text: `${word} ${i + 1}`, at: iso(start + i * 60_000) }));
+}
+
+/** A page of `list` as the API answers one: the newest `limit` before `before`, oldest first, and the id to ask before. */
+function pageOf(list: ReturnType<typeof messages>, query: Record<string, string>) {
+  const limit = Number(query.limit ?? 50);
+  const end = query.before ? list.findIndex((m) => m.id === query.before) : list.length;
+  const from = Math.max(0, end - limit);
+  const page = list.slice(from, end);
+  return { messages: page, next: from > 0 ? page[0]!.id : null };
+}
+
+function approval(id = "action-1") {
+  const request = {
+    id,
+    kind: "reply",
+    options: [
+      { id: "approve", label: "Approve", effect: "approve" },
+      { id: "decline", label: "Decline", effect: "decline" },
+    ],
+    revision: 2,
+    createdAt: T0 - 60_000,
+    expiresAt: T0 + 24 * 3600_000,
+    detail: { actionId: id, operationType: "line.message.push", targetResourceId: "bot", recipient: "U-1", text: "Your order ships tomorrow.", payloadHash: "h" },
+  };
+  return { taskId: "task-1", record: encodeRecord(decodeRecord({ status: "pending", request })), standing: encodeStanding({ state: "open", reason: "waiting" }) };
+}
+
+/** The API's side for one workspace, every request written down. */
+function cloud(role: "owner" | "helper" = "owner") {
+  const sent: CloudRequest[] = [];
+  const state = {
+    signedIn: true,
+    live: messages(4, T0 - 10 * 60_000, "Live"),
+    earlier: messages(40, T0 - 100 * 60_000, "Earlier"),
+    feedStatus: 200,
+    threadsStatus: 200,
+    decided: 0,
+  };
+  const route = (r: CloudRequest): CloudReply => {
+    const q = r.query ?? {};
+    switch (`${r.method} ${r.path}`) {
+      case "POST /v1/web/shops":
+        return state.signedIn
+          ? { status: 200, body: { shops: [{ id: "t_1", name: "Baan Mali", ownerName: "Fon", role, you: role === "owner" ? "o-1" : "h-1", ready: true }] } }
+          : { status: 401, body: { error: "signed_out", emailSignIn: true } };
+      case "GET /v1/web/chat/threads":
+        if (state.threadsStatus !== 200) return { status: state.threadsStatus, body: { error: "unavailable" } };
+        return {
+          status: 200,
+          body: {
+            threads: [
+              { id: "cht-1", title: "Restock jasmine rice", createdAt: iso(T0 - 3600_000), updatedAt: iso(T0 - 1800_000), messageCount: 2 },
+              { id: "cmp-2", title: "Live 1", createdAt: iso(T0), updatedAt: iso(T0), messageCount: 4, companion: true, segment: 2 },
+            ],
+          },
+        };
+      case "GET /v1/web/chat/companion":
+        return { status: 200, body: { current: { id: "cmp-2", segment: 2, companion: true }, earlier: [{ id: "cmp-1", segment: 1, companion: true }] } };
+      case "GET /v1/web/chat/threads/cmp-2":
+        return { status: 200, body: { thread: { id: "cmp-2" }, ...pageOf(state.live, q) } };
+      case "GET /v1/web/chat/threads/cmp-1":
+        return { status: 200, body: { thread: { id: "cmp-1" }, ...pageOf(state.earlier, q) } };
+      case "GET /v1/web/chat/threads/cht-1":
+        return { status: 200, body: { thread: { id: "cht-1" }, ...pageOf(messages(2, T0 - 1900_000, "Rice"), q) } };
+      case "POST /v1/web/chat/messages": {
+        const text = String((r.body as { text: string }).text);
+        const n = state.live.length;
+        const mine = { id: `m${n + 1}`, from: "owner", text, at: iso(T0 + 60_000) };
+        const answer = { id: `m${n + 2}`, from: "buddy", text: "Done, the order is drafted.", at: iso(T0 + 61_000) };
+        state.live = [...state.live, mine, answer];
+        return { status: 200, body: { thread: { id: "cmp-2", segment: 2 }, message: mine, answer, costSatang: 12 } };
+      }
+      case "GET /v1/web/feed":
+        // A 401 here is the API having ended the person's sign-in: the next check of the session says signed out.
+        if (state.feedStatus === 401) state.signedIn = false;
+        if (state.feedStatus !== 200) return { status: state.feedStatus, body: { error: "unauthorized" } };
+        return {
+          status: 200,
+          body: {
+            posts: [
+              { id: "u3", kind: "night.replied", member: "pim", at: iso(T0 - 5 * 60_000), opens: { routine: "r1" }, params: { count: 3, routineId: "r1" } },
+              { id: "u2", kind: "a.kind.from.later", member: "nam", at: iso(T0 - 6 * 60_000), opens: { task: "t" }, params: {} },
+              { id: "u1", kind: "job.done", member: "nam", at: iso(T0 - 7 * 60_000), opens: { task: "t" }, params: { taskId: "t" } },
+            ],
+            next: null,
+          },
+        };
+      case "GET /v1/web/approvals":
+        return { status: 200, body: { state: "open", approvals: state.decided ? [] : [approval()] } };
+      case "POST /v1/web/approvals/action-1/decision":
+        state.decided += 1;
+        return { status: 200, body: { result: { ok: true }, action: "approved" } };
+      case "POST /v1/web/sign-out":
+        state.signedIn = false;
+        return { status: 200, body: { signedOut: true } };
+      default:
+        return { status: 404, body: { error: "not_found" } };
+    }
+  };
+  const transport: CloudTransport = {
+    send: async (r) => (sent.push(r), route(r)),
+    forget: async () => ((state.signedIn = false), true),
+    mayHaveSession: async () => state.signedIn,
+  };
+  const paths = () => sent.map((r) => `${r.method} ${r.path}`);
+  return { transport, sent, state, paths };
+}
+
+/** The offline plugin's rules in memory, switched on, writing down every entry it is handed. */
+function copy() {
+  const state = { on: true, puts: [] as OfflineEntry[][], scope: null as OfflineScope | null, cleared: 0 };
+  const status = async () => ({ ok: true as const, value: { on: state.on, bytes: 0 } });
+  const store: OfflineStore = {
+    status,
+    turnOn: status,
+    turnOff: status,
+    clear: async () => ((state.cleared += 1), status()),
+    put: async (scope, entries) => ((state.scope = scope), state.puts.push([...entries]), status()),
+    read: async () => ({ ok: true, value: null }),
+  };
+  return { store, state };
+}
+
+function show({ role = "owner", paired = false, feedStatus = 200 }: { role?: "owner" | "helper"; paired?: boolean; feedStatus?: number } = {}) {
+  const api = cloud(role);
+  api.state.feedStatus = feedStatus;
+  const kept = copy();
+  const pretend = practiceBackend({ paired });
+  render(<PhoneFrame s={s} words={phoneWords} backend={grantFloor(pretend)} practice={null} cloud={api.transport} offline={kept.store} />);
+  return { api, kept };
+}
+
+beforeEach(() => {
+  vi.stubGlobal("fetch", async () => new Response(JSON.stringify({ relay: "on" }), { status: 200, headers: { "content-type": "application/json" } }));
+});
+afterEach(() => {
+  vi.unstubAllGlobals();
+});
+
+describe("the Manut tab on a signed-in phone", () => {
+  it("opens with no Mac on the lifelong conversation, read across its segments, with Show earlier messages", async () => {
+    const { api } = show();
+    const thread = await screen.findByTestId("cloud-manut");
+    // The newest page reaches past the live segment's first message into the one before, with nothing between them.
+    expect(await within(thread).findByText("Live 4")).toBeTruthy();
+    expect(within(thread).getByText("Earlier 40")).toBeTruthy();
+    expect(within(thread).queryByText("Earlier 1")).toBeNull();
+    fireEvent.click(within(thread).getByTestId("cloud-earlier"));
+    expect(await within(thread).findByText("Earlier 1")).toBeTruthy();
+    expect(within(thread).queryByTestId("cloud-earlier")).toBeNull();
+    // Manut's answers are bubbles on the left; the owner's words are on the right.
+    expect(within(thread).getByText("Live 2").closest(".pc-bubble")).toBeTruthy();
+    expect(within(thread).getByText("Live 1").closest(".pf-you")).toBeTruthy();
+    // Every read went through the web routes, none outside them.
+    expect(api.sent.every((r) => r.path.startsWith("/v1/web/"))).toBe(true);
+  });
+
+  it("sends the owner's words to the conversation and shows Manut's answer inline", async () => {
+    const { api } = show();
+    const thread = await screen.findByTestId("cloud-manut");
+    await within(thread).findByText("Live 4");
+    fireEvent.change(screen.getByLabelText(w.messageLabel), { target: { value: "Order more rice" } });
+    fireEvent.click(screen.getByRole("button", { name: w.send }));
+    expect(await within(thread).findByText("Done, the order is drafted.")).toBeTruthy();
+    expect(within(thread).getByText("Order more rice")).toBeTruthy();
+    const post = api.sent.find((r) => r.path === "/v1/web/chat/messages");
+    expect(post?.body).toEqual({ shop: "t_1", thread: "companion", text: "Order more rice" });
+  });
+
+  it("shows a waiting request as an ask that settles once through the decision route", async () => {
+    const { api } = show();
+    const ask = await screen.findByTestId("cloud-ask");
+    expect(within(ask).getByText("Your order ships tomorrow.")).toBeTruthy();
+    fireEvent.click(within(ask).getByTestId("cloud-ask-approve"));
+    expect(await within(ask).findByText(w.approved)).toBeTruthy();
+    // The buttons are gone: the request was answered once, naming the revision the person saw.
+    expect(within(ask).queryByTestId("cloud-ask-approve")).toBeNull();
+    expect(api.state.decided).toBe(1);
+    const decision = api.sent.find((r) => r.path.endsWith("/decision"));
+    expect(decision?.body).toEqual({ shop: "t_1", optionId: "approve", seenRevision: 2 });
+  });
+
+  it("gives a helper the requests and no composer, and asks none of the owner's routes", async () => {
+    const { api } = show({ role: "helper" });
+    expect(await screen.findByText(w.helperNote)).toBeTruthy();
+    // A reply is a kind a helper may decide (approval-core's mayDecide), so its answers are offered.
+    expect(within(await screen.findByTestId("cloud-ask")).getByTestId("cloud-ask-approve")).toBeTruthy();
+    expect(screen.queryByLabelText(w.messageLabel)).toBeNull();
+    expect(api.paths().some((p) => p.includes("/chat/"))).toBe(false);
+  });
+});
+
+describe("the chat list", () => {
+  it("lists the cloud's task chats beside a paired Mac's, each saying where it lives, and opens one", async () => {
+    show({ paired: true });
+    // The pretend Mac's chats arrive first; open the drawer once the cloud's have been read.
+    fireEvent.click(await screen.findByTestId("phone-menu"));
+    const drawer = await screen.findByRole("dialog", { name: f["phone.menu"] });
+    const cloudRow = await within(drawer).findByTestId("phone-cloud-chat");
+    expect(within(cloudRow).getByText("Restock jasmine rice")).toBeTruthy();
+    expect(within(cloudRow).getByText(w.inCloud)).toBeTruthy();
+    // The companion's segment is the Manut tab's and not a chat of the list.
+    expect(within(drawer).queryByText("Live 1")).toBeNull();
+    // With cloud chats beside it, a Mac's chat says which Mac it is on, though there is only one.
+    const macRows = await within(drawer).findAllByTestId("phone-chat-item", {}, { timeout: 3000 });
+    expect(macRows.length).toBeGreaterThan(0);
+    expect(within(macRows[0]!).getByText(/^On /)).toBeTruthy();
+    fireEvent.click(within(cloudRow).getByRole("button"));
+    expect(await within(await screen.findByTestId("cloud-chat")).findByText("Rice 2")).toBeTruthy();
+  });
+});
+
+describe("Home's feed card", () => {
+  it("shows Manut's updates in the desktop's words, newest first, leaving out a kind this build cannot say", async () => {
+    show();
+    await screen.findByTestId("cloud-manut");
+    fireEvent.click(screen.getByTestId("shell-tab-home"));
+    const card = await screen.findByTestId("home-feed");
+    const posts = await within(card).findAllByRole("listitem");
+    expect(posts.map((p) => p.querySelector(".pf-feed-text > span")?.textContent)).toEqual([
+      "Pim answered 3 order questions overnight, under your allowance.",
+      "Nam finished a job.",
+    ]);
+  });
+});
+
+describe("Home's Needs you card", () => {
+  it("counts a request that waits in the workspace, never says nothing needs the person, and opens the Manut tab", async () => {
+    show();
+    await screen.findByTestId("cloud-ask");
+    fireEvent.click(screen.getByTestId("shell-tab-home"));
+    const needs = await screen.findByTestId("phone-home-needs");
+    expect(needs.getAttribute("data-count")).toBe("1");
+    expect(within(needs).getByText("Your order ships tomorrow.")).toBeTruthy();
+    expect(screen.queryByTestId("home-clear")).toBeNull();
+    // A phone with no Mac has nothing to start a Mac chat with, so Home has no composer pill or line about one.
+    expect(screen.queryByTestId("home-composer")).toBeNull();
+    expect(screen.queryByTestId("home-composer-reason")).toBeNull();
+    fireEvent.click(needs);
+    expect(await screen.findByTestId("cloud-manut")).toBeTruthy();
+  });
+});
+
+describe("the offline copy", () => {
+  it("is handed every read that succeeds, with only the fields the offline page draws", async () => {
+    const { kept } = show();
+    await screen.findByTestId("cloud-ask");
+    await waitFor(() => expect(kept.state.puts.flat().some((e) => e.kind === "feed")).toBe(true));
+    await waitFor(() => expect(kept.state.puts.flat().some((e) => e.kind === "thread" && e.id === "cht-1")).toBe(true));
+    const all = kept.state.puts.flat();
+    expect(kept.state.scope).toEqual({ person: "o-1", workspace: "t_1" });
+    expect(all.some((e) => e.kind === "message" && e.id.startsWith("companion/"))).toBe(true);
+    // The ask is kept as its words and a flag; no option id, revision, recipient or link is in anything kept.
+    const ask = all.find((e) => e.id === "ask/action-1");
+    expect(JSON.parse(ask!.body)).toEqual({ text: "Your order ships tomorrow.", ask: true });
+    const text = JSON.stringify(all);
+    for (const never of ["optionId", "seenRevision", "approve", "U-1", "routineId", "payloadHash", "opens"]) expect(text).not.toContain(never);
+    for (const e of all) expect(Object.keys(JSON.parse(e.body)).every((k) => ["title", "thread", "from", "text", "ask"].includes(k))).toBe(true);
+  });
+});
+
+describe("a read that fails", () => {
+  it("says so in one line with Try again, and is read again only when pressed", async () => {
+    const { api } = show();
+    api.state.feedStatus = 503;
+    await screen.findByTestId("cloud-manut");
+    fireEvent.click(screen.getByTestId("shell-tab-home"));
+    const error = await screen.findByTestId("feed-error");
+    expect(within(error).getByText(w.failed)).toBeTruthy();
+    const reads = () => api.paths().filter((p) => p === "GET /v1/web/feed").length;
+    const before = reads();
+    await new Promise((done) => setTimeout(done, 50));
+    expect(reads()).toBe(before);
+    api.state.feedStatus = 200;
+    fireEvent.click(within(error).getByTestId("cloud-read-retry"));
+    expect(await screen.findByTestId("feed-list")).toBeTruthy();
+    expect(reads()).toBe(before + 1);
+  });
+
+  it("ends the session on a 401 the way the account card does, deleting the offline copy", async () => {
+    const { api, kept } = show({ feedStatus: 401 });
+    // The feed's 401 asks the account to check the session, once; the API says signed out, so the copy goes and, with no
+    // Mac, the pairing screen is back with the card offering to sign in.
+    await waitFor(() => expect(kept.state.cleared).toBeGreaterThan(0));
+    // The jar now says no session, so the check needs no second request to the API (item 341c's `mayHaveSession`).
+    expect(api.paths().filter((p) => p === "POST /v1/web/shops")).toHaveLength(1);
+    expect(kept.state.cleared).toBe(1);
+    expect(await within(await screen.findByTestId("cloud-account")).findByRole("button", { name: cloudEn.start })).toBeTruthy();
+    expect(screen.queryByTestId("cloud-manut")).toBeNull();
+  });
+});
