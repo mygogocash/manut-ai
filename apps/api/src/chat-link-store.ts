@@ -131,9 +131,10 @@ const endOf = (link: StoredChatLink) => link.endedAt ?? link.expiresAt;
 /// forbids a start when a digit comes before the comma too (a grouping comma, as in `1,250`): a comma after a word or a
 /// currency is a list separator, so `100 baht,500 baht` hides both.
 /// A digit is an ASCII one or a Thai one (๐ to ๙), since `\d` alone misses `๕๐๐` and a shop writes amounts both ways.
+/// A sign after a currency is `+`, `-` or the typographic minus `−`, so `THB +500` and `THB −500` are hidden like `THB -500`.
 const D = "[\\d๐-๙]";
 const AMOUNT = new RegExp(
-  "(?:฿|THB|USD|EUR|US\\$|\\$|€|£|¥)\\s{0,8}-?" + D + "[\\d๐-๙,]*(?:\\." + D + "+)?" +
+  "(?:฿|THB|USD|EUR|US\\$|\\$|€|£|¥)\\s{0,8}[+\\-−]?" + D + "[\\d๐-๙,]*(?:\\." + D + "+)?" +
   "|(?<![\\d๐-๙])(?<![\\d๐-๙],)" + D + "[\\d๐-๙,]*(?:\\." + D + "+)?\\s{0,8}(?:บาท|สตางค์|฿|baht|THB|satang|USD|EUR|€|£|¥|US\\$|\\$|dollars?|ドル|円|원|元|块)",
   "giu");
 /// The people a thing goes to, as far as their words show it: an email address, a phone number (Thai, or any with a `+`

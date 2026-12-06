@@ -113,6 +113,11 @@ describe("hiding details", () => {
     expect(hideDetails("โอน ๑,๒๕๐.๕๐ บาท วันนี้")).toBe(`โอน ${HIDDEN} วันนี้`);
     expect(hideDetails("เลขบัญชี ๑๒๓๔๕๖๗๘๙๐")).toBe(`เลขบัญชี ${HIDDEN}`);
     expect(hideDetails("Pay ฿๕๐๐ now")).toBe(`Pay ${HIDDEN} now`);
+    // A sign between the currency and the number does not keep the amount out of the mask.
+    expect(hideDetails("Balance THB +500")).toBe(`Balance ${HIDDEN}`);
+    expect(hideDetails("Balance THB -500")).toBe(`Balance ${HIDDEN}`);
+    expect(hideDetails("Balance THB −500")).toBe(`Balance ${HIDDEN}`);
+    expect(hideDetails("Balance $ +12.50")).toBe(`Balance ${HIDDEN}`);
     expect(hideDetails("Pay 40 baht or THB 40 or 2,000 satang")).toBe(`Pay ${HIDDEN} or ${HIDDEN} or ${HIDDEN}`);
     expect(hideDetails("Open at 9, 3 dishes, table 12, on 5 Dec")).toBe("Open at 9, 3 dishes, table 12, on 5 Dec");
   });

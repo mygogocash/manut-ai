@@ -7,7 +7,7 @@ import { beforeEach, describe, expect, it, vi } from "vitest";
 import { LANGS, setLang, t } from "../i18n";
 import { APP_PAGES } from "./pages";
 import { RemovalIntent } from "../runtime/removalIntent";
-import { artifactRows, chatRows, intentAfterFailure, keepUnread, newestRead, opensWords, questionLost, readLinks, SharingView, timeLeft, type SharingViewProps } from "./SharingPage";
+import { artifactRows, chatRows, intentAfterFailure, keepUnread, newestRead, opensWords, questionLost, readLinks, SharingView, timeLeft, withoutRow, type SharingViewProps } from "./SharingPage";
 
 const NOW = 1_800_000_000;
 const CHAT = { id: "chl-1", thread: "cht-1", title: "Christmas post", includeDetails: false, createdAt: NOW - 86_400, expiresAt: NOW + 3 * 86_400 + 60, opens: 4, messages: 6 };
@@ -87,6 +87,18 @@ describe("Settings › Sharing", () => {
     expect(questionLost(earlier[1]!.key, next)).toBe(false);
     // A list that was read and no longer holds the row does take the question back.
     expect(questionLost(earlier[0]!.key, next)).toBe(true);
+  });
+
+  it("does not draw a stopped link back when the list read after the stop fails", async () => {
+    const earlier = [...chatRows("pilot:a", [CHAT]), ...artifactRows("pilot:a", [PAGE])];
+    const read = await readLinks(true, true, {
+      artifactsList: async () => { throw new Error("offline"); },
+      chatLinksList: async () => { throw new Error("offline"); },
+    } as unknown as Parameters<typeof readLinks>[2]);
+    // The chat stop was confirmed, so its row is forgotten first; the artifact row, never stopped, stays through the failure.
+    const next = keepUnread(withoutRow(earlier, earlier[0]!.key), read);
+    expect(next.map((r) => r.title)).toEqual(["Menu"]);
+    expect(withoutRow(earlier, "nothing").length).toBe(2);
   });
 
   it("keeps the links of the list that was read when the other list fails", async () => {

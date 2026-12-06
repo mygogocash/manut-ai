@@ -167,6 +167,12 @@ export function keepUnread(earlier: readonly SharedRow[], read: { rows: readonly
     ...read.rows.filter((r) => r.kind !== "chat"), ...held.filter((r) => r.kind !== "chat")];
 }
 
+/** The rows without one that was just stopped. A stop that the server confirmed is removed before the list is read again, so a
+ *  failed read (which keeps the earlier rows) cannot draw the stopped link back with its Stop sharing button. */
+export function withoutRow(rows: readonly SharedRow[], key: string): SharedRow[] {
+  return rows.filter((r) => r.key !== key);
+}
+
 /** The intent the next Stop sharing press uses. An opening that failed is cached by its intent, so repeating it would only
  *  repeat the error: a new one is made. A failure after the yes was sent keeps its intent, so the retry uses that approval. */
 export function intentAfterFailure(held: RemovalIntent, fresh: () => RemovalIntent): RemovalIntent {
@@ -258,6 +264,12 @@ export function SharingPage() {
     });
   };
 
+  // A link the server confirmed stopped leaves both the drawn rows and the rows a failed read would keep.
+  const forget = (key: string) => {
+    shownFor.current = { shop: shownFor.current.shop, rows: withoutRow(shownFor.current.rows, key) };
+    setRows((now) => (now ? withoutRow(now, key) : now));
+  };
+
   const stop = async (row: SharedRow) => {
     if (busy || offline) return;
     setError(null);
@@ -269,6 +281,7 @@ export function SharingPage() {
     setBusy(row.key);
     try {
       await getStore().actions.chatLinksStop(row.shop, row.id);
+      forget(row.key);
       sayToast(t("shr.stopped", { title: row.title }));
       await load();
     } catch (e) {
@@ -292,6 +305,7 @@ export function SharingPage() {
         if (held.consumed) await load();
         return;
       }
+      forget(asking.key);
       sayToast(t("shr.stopped", { title: asking.title }));
       intent.current = null;
       setAsking(null);
