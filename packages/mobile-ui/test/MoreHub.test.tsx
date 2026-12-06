@@ -114,6 +114,27 @@ describe("pinning with a long press", () => {
     expect(open).toHaveBeenCalledWith("needs");
   });
 
+  it("opens a tile that cannot be pinned on its first tap, even after a hold on another tile ended in a cancel", async () => {
+    const open = vi.fn<(id: string) => void>();
+    render(
+      <MobileHostProvider host={{ YourMac: NoMac, prefs: createMemoryPrefsStore() }}>
+        <MoreHub words={words} tiles={[...tiles(open), { id: "sites", title: "Sites", hue: "kit", icon: <i />, open: () => open("sites") }]} />
+      </MobileHostProvider>,
+    );
+    vi.useFakeTimers();
+    fireEvent.pointerDown(tile("needs"), { button: 0, isPrimary: true, clientX: 10, clientY: 10, pointerId: 1 });
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(HOLD_MS + 20);
+    });
+    // The system took the touch (a scroll or a call): no pointerup, no click.
+    fireEvent.pointerCancel(tile("needs"), { pointerId: 1 });
+    vi.useRealTimers();
+    fireEvent.pointerDown(tile("sites"), { button: 0, isPrimary: true, clientX: 10, clientY: 10, pointerId: 2 });
+    fireEvent.pointerUp(tile("sites"), { pointerId: 2 });
+    fireEvent.click(tile("sites"));
+    expect(open).toHaveBeenCalledWith("sites");
+  });
+
   it("unpins a pinned tile the same way", async () => {
     const store = draw({ store: createMemoryPrefsStore({ pinnedTabs: ["machines"] }) });
     await hold("machines");
