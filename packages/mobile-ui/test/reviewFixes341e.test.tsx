@@ -298,7 +298,7 @@ describe("a second round of review of pull request #571", () => {
     expect(kept).toContain("Done");
   });
 
-  it("checks the account when the history reread after a committed send finds the session over, and keeps nothing of it", async () => {
+  it("checks the account when the history reread after a committed send finds the session over, and keeps the sent messages", async () => {
     let sentOnce = false;
     const api = gated((r) => {
       if (r.path === "/v1/web/chat/messages") {

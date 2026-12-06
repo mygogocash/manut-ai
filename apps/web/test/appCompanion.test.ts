@@ -207,7 +207,8 @@ describe("sending to the companion", () => {
       let sentOnce = false;
       const api = stubApi({
         webCompanion: async (shop) => (sentOnce ? new Promise<WebAnswer>(() => undefined) : companion.read(shop)),
-        webChatThread: async (shop, id, page) => companion.page(shop, id, page),
+        // The reconciliation of a nonempty pager reads the segment itself, so that is the read that must hang here.
+        webChatThread: async (shop, id, page) => (sentOnce ? new Promise<WebAnswer>(() => undefined) : companion.page(shop, id, page)),
         webCompanionSend: async (input) => {
           sentOnce = true;
           return companion.send(input.shop, input.text, input.file);
@@ -218,7 +219,12 @@ describe("sending to the companion", () => {
       sentOnce = false;
       companion.send(OWNED, "from another tab");
       const pending = sendToCompanion(api, OWNED, "from this tab", open.value);
-      await vi.advanceTimersByTimeAsync(RECONCILE_MS + 1);
+      let settled = false;
+      void pending.then(() => void (settled = true));
+      // Before the deadline the send is still waiting on the hung read; past it, the sent words come back.
+      await vi.advanceTimersByTimeAsync(RECONCILE_MS - 1);
+      expect(settled).toBe(false);
+      await vi.advanceTimersByTimeAsync(2);
       const after = await pending;
       if (!after.ok) throw new Error(after.why);
       expect(after.value.messages.some((one) => one.text === "from this tab")).toBe(true);
