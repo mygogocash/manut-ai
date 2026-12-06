@@ -98,6 +98,15 @@ list names only.
   `mktemp -d` and use `git commit -F <file>`.
 - End each message with `Co-Authored-By:` and the model you are, for example
   `Co-Authored-By: Claude Sonnet 5.5 <noreply@anthropic.com>`.
+- Before the first push, meet CodeRabbit's standard. The owner said on 6 Dec 2026 to use it to the full and to save
+  CodeRabbit's reviews.
+  1. Run `python3 .claude/skills/coderabbit-standard/scripts/cr-prepush.py` and fix every failure it prints.
+  2. Read each rule file it names, and check your diff against every rule. Fix every case, not only the first.
+  3. Write the tests the rules name for what you built: the failure path, a late answer, the limit plus one, two
+     workspaces, a second delivery, and a keyboard-only pass of a new dialog.
+  4. Push when the item is done, not on the way. Every pull request here shares about ten CodeRabbit reviews an hour, and
+     a push can spend one.
+  5. Name in your report the rules that applied and what you did for each.
 - When those checks are green, merge the lead's branch in (`git fetch origin && git merge --no-edit origin/alpha`,
   since the lead pushes each merge to alpha, the working branch since 2 Dec 2026, unless your brief names another), so
   CI checks the very commit the lead will merge, and run your tests again if the merge brought anything in. Then push

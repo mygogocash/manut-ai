@@ -1,5 +1,6 @@
-// Tests for cr-pull.py (against a stand-in gh that serves two pages of pull requests) and cr-stats.py (on findings
-// written the way CodeRabbit writes them). Run alone: node --test <this file>
+// Tests for cr-pull.py (against a stand-in gh that serves two pages of pull requests), cr-stats.py (on findings written
+// the way CodeRabbit writes them) and cr-prepush.py (in a scratch repository, with a stand-in shellcheck).
+// Run alone: node --test <this file>
 import assert from "node:assert/strict";
 import { spawnSync } from "node:child_process";
 import { chmodSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
@@ -112,5 +113,75 @@ describe("cr-stats.py", () => {
       "11\tMajor\tSecurity & Privacy\tapps/api\tSensitive Data Exposure — Keep the token out of the log line.",
       "11\tMinor\tMaintainability & Code Quality\tdocs/plan.md\tThe row says started.",
     ]);
+  });
+});
+
+describe("cr-prepush.py", () => {
+  /** A scratch repository whose branch "base" is the base, with two rule files and a plan; `change` writes files on top. */
+  function repo(name) {
+    const dir = join(scratch, "prepush", name), bin = join(dir, ".bin");
+    mkdirSync(join(dir, ".claude", "rules"), { recursive: true });
+    mkdirSync(bin, { recursive: true });
+    const env = { ...process.env, GIT_AUTHOR_NAME: "t", GIT_AUTHOR_EMAIL: "t@example.invalid", GIT_COMMITTER_NAME: "t",
+      GIT_COMMITTER_EMAIL: "t@example.invalid", GIT_CONFIG_GLOBAL: "/dev/null", PATH: `${bin}:${process.env.PATH}` };
+    const git = (...a) => spawnSync("git", a, { cwd: dir, env, encoding: "utf8" });
+    git("init", "-q", "-b", "base");
+    writeFileSync(join(dir, ".gitignore"), ".bin/\n");
+    writeFileSync(join(dir, ".claude", "rules", "general.md"), "# Everywhere\n");
+    writeFileSync(join(dir, ".claude", "rules", "ui.md"), '---\npaths:\n  - "apps/web/src/**/*.{ts,tsx}"\n---\n# Screens\n');
+    writeFileSync(join(dir, ".claude", "rules", "rust.md"), '---\npaths:\n  - "apps/*/src-tauri/**/*.rs"\n---\n# Rust\n');
+    for (const loc of ["en", "ja"]) { mkdirSync(join(dir, "app", "i18n", loc), { recursive: true }); writeFileSync(join(dir, "app", "i18n", loc, "words.ts"), "x\n"); }
+    git("add", "-A"); git("commit", "-qm", "base"); git("checkout", "-qb", "item");
+    const change = (files) => { for (const [f, body] of Object.entries(files)) { mkdirSync(dirname(join(dir, f)), { recursive: true }); writeFileSync(join(dir, f), body); } };
+    const check = () => { const o = spawnSync("python3", [join(here, "cr-prepush.py"), "--base", "base"], { cwd: dir, env, encoding: "utf8" }); return { status: o.status, out: o.stdout + o.stderr }; };
+    return { dir, bin, git, change, check };
+  }
+
+  it("names the general rules and only the area rules whose paths match, and passes a clean change", () => {
+    const r = repo("rules");
+    r.change({ "apps/web/src/app/Page.tsx": "export {};\n" });
+    const c = r.check();
+    assert.equal(c.status, 0, c.out);
+    assert.match(c.out, /general\.md/);
+    assert.match(c.out, /ui\.md/);
+    assert.doesNotMatch(c.out, /rust\.md/);
+    assert.match(c.out, /clean: push once/);
+  });
+
+  it("fails on a table row whose cells differ from its header, counting escaped pipes and code spans as text", () => {
+    const r = repo("tables");
+    r.change({ "docs/d.md": "| a | b |\n| --- | --- |\n| x \\| y | `p|q` |\n| only one |\n" });
+    const c = r.check();
+    assert.equal(c.status, 1);
+    assert.match(c.out, /docs\/d\.md:4: 1 cells, the header has 2/);
+    assert.doesNotMatch(c.out, /docs\/d\.md:3/);
+  });
+
+  it("runs ShellCheck on changed shell scripts and fails with its words", () => {
+    const r = repo("shellcheck");
+    writeFileSync(join(r.bin, "shellcheck"), `#!/bin/bash\nfor f in "$@"; do grep -q unquoted "$f" && { echo "$f: SC2086 quote this"; exit 1; }; done\nexit 0\n`);
+    chmodSync(join(r.bin, "shellcheck"), 0o755);
+    r.change({ "s/ok.sh": "echo ok\n" });
+    assert.equal(r.check().status, 0);
+    r.change({ "s/bad.sh": "echo $unquoted\n" });
+    const c = r.check();
+    assert.equal(c.status, 1);
+    assert.match(c.out, /SC2086 quote this/);
+  });
+
+  it("warns, without failing, when an English dictionary changed and another locale's copy did not", () => {
+    const r = repo("locales");
+    r.change({ "app/i18n/en/words.ts": "x and y\n" });
+    const c = r.check();
+    assert.equal(c.status, 0, c.out);
+    assert.match(c.out, /warning: app\/i18n\/en\/words\.ts: changed, but not its ja copies/);
+    r.change({ "app/i18n/ja/words.ts": "x と y\n" });
+    assert.doesNotMatch(r.check().out, /warning/);
+  });
+
+  it("says so when nothing changed", () => {
+    const c = repo("nothing").check();
+    assert.equal(c.status, 0);
+    assert.match(c.out, /nothing changed since base/);
   });
 });

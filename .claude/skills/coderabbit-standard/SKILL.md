@@ -64,6 +64,15 @@ the screens, `-rust`, `-api`, `-scripts` and `-docs`. The ten general rules cove
    drop one that no longer does. Keep `coderabbit-standard.md` short, because it loads in every session; area detail goes
    in the area files. Save the new study as `reference/study-<date>.md`.
 
+## Before a push
+
+`scripts/cr-prepush.py`, run in an item's worktree, is the helper's check before it pushes (the helper skill's
+"Commits"). It names the rule files whose `paths` match the changed files. It also runs ShellCheck and actionlint, two
+of CodeRabbit's own tools, on changed scripts and workflows, finds Markdown table rows with the wrong number of cells,
+runs the backlog check when the plan changed, and warns when an English dictionary changed and another locale did not.
+Each push can spend one of the roughly ten reviews an hour that every pull request here shares, so a helper pushes once,
+when the item is done and the check is clean.
+
 ## Using the rules when CodeRabbit finds something
 
 - **Fix the class, not the instance.** When a finding names one late result, one unbounded read or one missing locale,
