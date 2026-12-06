@@ -340,16 +340,26 @@ function Shell({ s, view, signedIn, waiting, practice, notes, body, home, mac, a
 
   // A view opened takes the focus on its title, so a screen reader says where it is, and the drawer closes behind it.
   const first = useRef(true);
+  const menuNow = useRef(menu);
+  menuNow.current = menu;
+  // A view that changed under an open drawer (browser Back, a hash change) cannot take the focus yet: the page is inert while the
+  // drawer is open, and a focus call on it does nothing. The focus waits for the drawer to close (CodeRabbit, 6 Dec 2026, on #505).
+  const titleWaits = useRef(false);
+  const focusTitle = () => {
+    // The page's own heading takes it when there is one (it is only focusable by script once given a tabindex).
+    const own = page.current?.querySelector<HTMLElement>("h1");
+    if (own) own.tabIndex = -1;
+    (own ?? title.current)?.focus();
+  };
   useEffect(() => {
+    const drawerWasOpen = menuNow.current;
     setMenu(false);
     if (first.current) {
       first.current = false;
       return;
     }
-    // The page's own heading takes it when there is one (it is only focusable by script once given a tabindex).
-    const own = page.current?.querySelector<HTMLElement>("h1");
-    if (own) own.tabIndex = -1;
-    (own ?? title.current)?.focus();
+    if (drawerWasOpen) titleWaits.current = true;
+    else focusTitle();
   }, [view]);
   useEffect(() => {
     if (wide) setMenu(false);
@@ -365,6 +375,12 @@ function Shell({ s, view, signedIn, waiting, practice, notes, body, home, mac, a
     if (menu || !backToMenu.current) return;
     backToMenu.current = false;
     document.querySelector<HTMLElement>("[data-menu]")?.focus();
+  }, [menu]);
+  // After the effect above, so a title that waited for the drawer is the last to take the focus.
+  useEffect(() => {
+    if (menu || !titleWaits.current) return;
+    titleWaits.current = false;
+    focusTitle();
   }, [menu]);
 
   // Search opened from the drawer: the row it came from is inert once the drawer shuts, and the overlay's own handback to "where
@@ -409,6 +425,12 @@ function Shell({ s, view, signedIn, waiting, practice, notes, body, home, mac, a
       : { id, label: id === "shops" ? w.workspaces : id === "scheduled" ? s.controls.scheduled : id === "customize" ? s.controls.customize : s.tabs.mac },
   );
   const open = (to: ShellView) => () => {
+    // The row for the page already on screen goes nowhere, so no view change will give the focus a place: the drawer closes as for any
+    // close that goes nowhere, and the focus returns to the menu button (CodeRabbit, 6 Dec 2026, on #505).
+    if (to === view) {
+      closeMenu();
+      return;
+    }
     setMenu(false);
     go(to);
   };
