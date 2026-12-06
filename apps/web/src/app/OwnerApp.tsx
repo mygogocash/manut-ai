@@ -53,8 +53,13 @@ export function tabOf(hash: string): Tab {
 }
 
 /// The mobile shell's view the address names (item 336): a tab's view, or `#more`, which only the shell has.
-export function shellViewOf(hash: string): ShellView {
-  return hash.replace(/^#/, "") === "more" ? "more" : tabOf(hash);
+///
+/// Signed out, Needs you and Workspaces have nothing to show but the sign-in form, and the shell's drawer already leaves
+/// them out. An address still naming one (after Sign out from Workspaces, or an old link) is drawn as Home, which holds
+/// the sign-in, so the page never shows the form under a "Workspaces" title with a Back button and More marked.
+export function shellViewOf(hash: string, signedIn = true): ShellView {
+  const view = hash.replace(/^#/, "") === "more" ? "more" : tabOf(hash);
+  return !signedIn && (view === "needs" || view === "shops") ? "today" : view;
 }
 
 /// The address's part after `#`, followed as it changes.
@@ -323,7 +328,7 @@ export function OwnerApp() {
   if (OwnerShell) {
     // The mobile shell (item 336), behind its switch: the same views, in its places. Its Workspaces view is the Shops view
     // with the words that name a workspace.
-    const view = shellViewOf(hash);
+    const view = shellViewOf(hash, phase.name === "in");
     const shellBody =
       phase.name === "in" && view === "shops" ? (
         <SignedIn
