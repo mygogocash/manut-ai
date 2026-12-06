@@ -321,6 +321,27 @@ describe("a run", () => {
     expect(t.sent).toEqual(["Run the tests.", "Fix what fails.", "Run them again."]);
   });
 
+  // CodeRabbit on #600: an ask drained behind the drain's first turn end is from before the step that end installed.
+  it("does not record an ask drained behind the drain's first turn end as the new step's, and keeps one drained before it", async () => {
+    const t = await setup();
+    await t.wf.runNow("nightly.json");
+    await t.settle();
+    const sid = t.live()!.session!;
+    const ask = { event: "approval.request", title: "Run this command?", command: "pnpm add qrcode", cwd: LANE, choices: ["deny", "once", "session"] };
+    // drained before the end: step 1's own
+    await t.emit(sid, { ...ask, request_id: "r1", held_drain: 1 });
+    expect(t.runs()[0].asked).toBe(1);
+    await t.emit(sid, { event: "approval.resolved", request_id: "r1", choice: "once" });
+    await t.emit(sid, { event: "turn.end", outcome: "done", held_drain: 1 });
+    expect(t.sent).toEqual(["Run the tests.", "Fix what fails."]);
+    // drained behind it: step 1's, so step 2 has not asked and a restart may send it again
+    await t.emit(sid, { ...ask, request_id: "r2", held_drain: 1 });
+    expect(t.runs()[0].asked).toBe(1);
+    // a live ask of step 2 is recorded as before
+    await t.emit(sid, { ...ask, request_id: "r3" });
+    expect(t.runs()[0].asked).toBe(2);
+  });
+
   it("takes the first turn end of a later drain as its step's", async () => {
     const t = await setup();
     await t.wf.runNow("nightly.json");

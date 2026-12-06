@@ -470,6 +470,10 @@ export function createWorkflows(deps: WorkflowDeps) {
     // and before anyone (the person, or Kit's dial a moment later) can answer it, so the record is on disk before the agent can act.
     // A run still being picked up after a restart counts its in-flight step's ask too.
     if (ev.event === "approval.request") {
+      // An ask drained after a reconnect behind the drain's first turn end happened before the step that end installed, so it is not
+      // that step's: recording it would make a restart stop the run as `resume_asked` for a step that never asked (CodeRabbit on #600).
+      // One drained before that end still belongs to the step it ended.
+      if (typeof ev.held_drain === "number" && l.heldDrain === ev.held_drain) return;
       const reached = l.step + 1;
       const r = state.runs.find((x) => x.id === l.run);
       if (reached > 0 && r && r.asked !== reached) {
