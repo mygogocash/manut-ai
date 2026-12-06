@@ -8,7 +8,7 @@ import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import { setLang } from "../i18n";
 import type { ShopSecurity } from "../runtime/people";
 import { LOADING } from "./load";
-import { SECURITY_START, SecurityView, securityOffered, signOutStep, type SecurityProps } from "./SecurityPane";
+import { SECURITY_START, SecurityView, pendingSignOuts, securityOffered, signOutStep, type SecurityProps } from "./SecurityPane";
 
 const NOW = new Date(2026, 11, 4, 10, 0).getTime();
 const at = (month: number, day: number, hour = 0, minute = 0) => new Date(2026, month - 1, day, hour, minute).getTime() / 1000;
@@ -94,6 +94,20 @@ describe("the Security page, drawn", () => {
     expect(securityOffered({ role: "owner" })).toBe(true);
     expect(securityOffered({ role: "helper" })).toBe(false);
     expect(securityOffered(null)).toBe(false);
+  });
+});
+
+describe("the sign-outs on their way", () => {
+  it("counts them per visit, so a pending one at another shop does not hide this visit's failed read", () => {
+    const p = pendingSignOuts();
+    p.begin(1);
+    expect(p.count(2)).toBe(0);
+    p.begin(2);
+    p.end(1);
+    expect(p.count(1)).toBe(0);
+    expect(p.count(2)).toBe(1);
+    p.end(2);
+    expect(p.count(2)).toBe(0);
   });
 });
 

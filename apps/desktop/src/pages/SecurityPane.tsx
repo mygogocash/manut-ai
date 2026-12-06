@@ -177,6 +177,21 @@ export async function signOutStep(
   }
 }
 
+/** Counts the sign-outs on their way, per visit, so one left pending at shop A never stops shop B's failed recovery read from
+ *  being shown, and A's late completion never takes away from B's count. */
+export function pendingSignOuts() {
+  const byVisit = new Map<number, number>();
+  return {
+    begin: (visit: number) => void byVisit.set(visit, (byVisit.get(visit) ?? 0) + 1),
+    end: (visit: number) => {
+      const left = (byVisit.get(visit) ?? 0) - 1;
+      if (left > 0) byVisit.set(visit, left);
+      else byVisit.delete(visit);
+    },
+    count: (visit: number) => byVisit.get(visit) ?? 0,
+  };
+}
+
 /** The page's state and handlers, read when it is shown and again when the switcher shows another shop. */
 export function useSecurity(shop: string | null): SecurityProps {
   const client = useRef<RuntimeAdapter | null>(null);
@@ -190,7 +205,7 @@ export function useSecurity(shop: string | null): SecurityProps {
   /** Counts the recovery reads, so an older one that answers after a newer one is dropped, whether it worked or not. */
   const rereads = useRef(0);
   /** Counts the sign-outs on their way, so a recovery read that fails does not clear the busy state or confirmation of one of them. */
-  const signing = useRef(0);
+  const signing = useRef(pendingSignOuts());
   const [state, setState] = useState<Load<ShopSecurity>>(LOADING);
   const [ui, setUi] = useState<SecurityUi>(SECURITY_START);
 
@@ -240,9 +255,9 @@ export function useSecurity(shop: string | null): SecurityProps {
       const data = state.value;
       const visit = visits.current;
       setUi({ ...ui, busy: true });
-      signing.current += 1;
+      signing.current.begin(visit);
       void signOutStep((at, helper, device) => ask("people.signOutDevice", { shop: at, helper, device }), data, open).then((step) => {
-        signing.current -= 1;
+        signing.current.end(visit);
         if (viewing.current !== shop || visits.current !== visit) return;
         const worked = step.data !== data;
         if (worked) signedOut.current += 1;
@@ -260,7 +275,7 @@ export function useSecurity(shop: string | null): SecurityProps {
               return;
             }
             // A sign-out that began meanwhile keeps the list and its own busy state; its answer settles the page.
-            if (signing.current > 0) return;
+            if (signing.current.count(visit) > 0) return;
             // The list could not be read again, so it may still be out of date: say so with a retry, and drop the sentence that
             // claims it was refreshed.
             setState(r);
