@@ -29,7 +29,8 @@ describe("reading what waits", () => {
     expect(read.asks.map((one) => [one.shop.id, one.approval.record.request.id])).toEqual([
       [OWNED.id, "owned-old"], [HELPED.id, "helped"], [OWNED.id, "owned-new"]]);
     expect(read.recent.map((one) => one.approval.record.request.id).sort()).toEqual([`${OWNED.id}-old`, `${HELPED.id}-old`]);
-    expect(read.problems).toEqual([]);
+    // A shop with no session ready is never read, so it is unread and not an empty listing (CodeRabbit on #509).
+    expect(read.problems).toEqual([{ shop: notReady, why: "unavailable" }]);
     expect(read.shops).toBeNull();
     // A shop with no session ready is not read at all.
     expect(webApprovals.mock.calls.map(([shop]) => shop)).not.toContain("pilot:not-ready");
@@ -141,6 +142,12 @@ describe("whether a read covered every source", () => {
     const partial = await read(async (shop, state) => (shop === HELPED.id ? { status: 503, body: {} } : listing(state === "recent" ? "recent" : "open")));
     expect(partial.ok).toBe(true);
     expect(readInFull(partial)).toBe(false);
+  });
+
+  it("is not whole when a shop's session could not be opened, though nothing else failed (CodeRabbit on #509)", async () => {
+    const closed = await readNeeds(stubApi({ webApprovals: async (_shop, state) => listing(state === "recent" ? "recent" : "open") }), [OWNED, { ...HELPED, ready: false }]);
+    expect(closed.ok).toBe(true);
+    expect(readInFull(closed)).toBe(false);
   });
 
   it("is not whole when an entry could not be read, and not when nothing was read", async () => {
