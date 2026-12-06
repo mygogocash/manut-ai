@@ -1,11 +1,11 @@
-// The chat screen inside the phone's frame (item 338), over the pretend Mac and the app's Watch and Answer floor: a chat has
+// The chat screen inside the phone's frame (item 338), over the pretend Mac and the app's floor (grantFloor.ts): a chat has
 // no bar but a floating title over the one blur, a task chat keeps its own title and full-width answers, the top right is
 // left for Call (item 346), and a page that is not a chat has neither the blur nor the floating top. PhoneShell.test.tsx and
 // PhoneFrame.test.tsx hold the rest, unchanged.
 import { fireEvent, render, screen, waitFor } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { practiceBackend } from "../../web/src/app/mac/practice";
-import { answerOnly } from "../src/answerOnly";
+import { grantFloor } from "../src/grantFloor";
 import { PhoneFrame } from "../src/host";
 import { phoneStrings, phoneWords } from "../src/strings";
 
@@ -15,7 +15,7 @@ function show() {
   vi.useFakeTimers({ toFake: ["Date"] });
   vi.setSystemTime(Date.parse("2026-12-05T03:00:00Z"));
   const pretend = practiceBackend({ paired: true });
-  render(<PhoneFrame s={s} words={phoneWords} backend={answerOnly(pretend)} practice={pretend} />);
+  render(<PhoneFrame s={s} words={phoneWords} backend={grantFloor(pretend)} practice={pretend} />);
 }
 
 async function openOnChat() {
@@ -58,4 +58,34 @@ describe("a chat in the frame", () => {
     expect(screen.queryByTestId("shell-blur")).toBeNull();
     expect(screen.getByTestId("phone-frame").hasAttribute("data-float")).toBe(false);
   });
+});
+
+/** The frame over a pretend Mac that gives this phone `level`, under the app's floor. */
+function showAt(level: "watch" | "answer" | "work") {
+  vi.useFakeTimers({ toFake: ["Date"] });
+  vi.setSystemTime(Date.parse("2026-12-05T03:00:00Z"));
+  const pretend = practiceBackend({ paired: true, grant: { level, terminal: level === "work", manage: level === "work" } });
+  render(<PhoneFrame s={s} words={phoneWords} backend={grantFloor(pretend)} practice={pretend} />);
+}
+
+describe("what the frame offers at each grant the Mac gives (item 342)", () => {
+  it("offers New chat, the road to the composer, where the Mac gives Work, even one that also gives Terminal and Manage", async () => {
+    showAt("work");
+    await screen.findByTestId("phone-sheet");
+    fireEvent.click(screen.getByTestId("phone-sheet-later"));
+    fireEvent.click(await screen.findByTestId("phone-menu"));
+    expect(await screen.findByTestId("phone-row-new")).toBeTruthy();
+  });
+
+  for (const level of ["answer", "watch"] as const) {
+    it(`offers no New chat and keeps the locked box where the Mac gives ${level}`, async () => {
+      showAt(level);
+      await screen.findByTestId("phone-sheet");
+      fireEvent.click(screen.getByTestId("phone-sheet-later"));
+      await waitFor(() => expect(screen.getByTestId("phone-box-locked")).toBeTruthy());
+      fireEvent.click(screen.getByTestId("phone-menu"));
+      expect(screen.queryByTestId("phone-row-new")).toBeNull();
+      expect(screen.queryByTestId("chat-composer")).toBeNull();
+    });
+  }
 });

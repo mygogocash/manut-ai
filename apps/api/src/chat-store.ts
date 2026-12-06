@@ -25,7 +25,7 @@
 /// segment before it. When the live segment (the highest number) cannot take the next two messages, or the next file, the
 /// exchange is kept in a new segment instead, made in the same transaction as the write: so it is made at the commit,
 /// where two messages arriving at the boundary are put one after the other, and never at the admit, where both would see
-/// the old segment's room. Earlier segments are never written again, never trimmed, and go only through the removal
+/// the old segment's room. Earlier segments are not written while a later one is live, are never trimmed, and go only through the removal
 /// approval. They do not count toward MAX_THREADS; they have their own cap, MAX_COMPANION_SEGMENTS, and past it the next
 /// message is refused (409 `companion_full`) as a full thread is. The model's history crosses the boundary: a segment with
 /// fewer than HISTORY_READ messages is given the rest from the segment it continues.
