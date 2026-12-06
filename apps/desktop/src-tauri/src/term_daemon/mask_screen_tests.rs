@@ -314,3 +314,27 @@ fn a_control_without_an_end_is_not_kept_whole() {
     let out = m.flush();
     assert!(page(&out).screen().contents().contains("hello"));
 }
+
+/// A private key drawn on separate rows, its header on one and its body below, is masked row by row: no row of the body
+/// is a key's shape on its own, so the block's header is what makes the rows after it a body.
+#[test]
+fn a_private_key_block_drawn_on_separate_rows_is_masked() {
+    let body = ["YWJjZGVmZ2hpamtsbW5vcHFyc3R1dnd4eXo=", "bW5vcHFyc3R1dnd4eXphYmNkZWZnaGlqa2xt"];
+    let draw = format!(
+        "{}-----BEGIN PRIVATE KEY-----{}{}{}{}{}-----END PRIVATE KEY-----{}after the key",
+        cup(2, 0),
+        cup(3, 0),
+        body[0],
+        cup(4, 0),
+        body[1],
+        cup(5, 0),
+        cup(6, 0)
+    );
+    let out = run(&[draw], Duration::ZERO);
+    let p = page(&out);
+    let shown = (0..SIZE.rows).map(|r| row(&p, r)).collect::<Vec<_>>().join("\n");
+    for b in body {
+        assert!(shows_no_part_of(shown.as_bytes(), &format!("xxxx{b}")), "a row of the body is shown");
+    }
+    assert!(shown.contains("after the key"));
+}

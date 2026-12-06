@@ -407,8 +407,22 @@ impl ScreenMasker {
             }
         }
         let mut out = Vec::new();
+        // A key block's body is rows of plain base64 that no pattern finds alone, so the header row that opens a block
+        // makes the rows after it a body, as the stream masker reads lines (a row that is no body ends it).
+        let mut block = false;
         for (text, at) in texts {
-            let spans = self.spans(&text);
+            let trimmed = text.trim_end();
+            let body = block && mask_stream::block_body(trimmed);
+            block &= body;
+            let spans = if body {
+                let lead = trimmed.len() - trimmed.trim_start().len();
+                vec![lead..trimmed.len()]
+            } else {
+                self.spans(&text)
+            };
+            if !body && mask::opens_key_block(trimmed) {
+                block = true;
+            }
             if spans.is_empty() {
                 continue;
             }

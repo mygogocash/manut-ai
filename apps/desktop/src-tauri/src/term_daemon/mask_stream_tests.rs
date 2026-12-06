@@ -306,3 +306,36 @@ fn a_flush_does_not_send_half_a_character() {
     out.extend(m.flush());
     assert_eq!(String::from_utf8(out).unwrap(), "password=•• \r\n");
 }
+
+/// A composite key cut inside its first part (a Postman key is two parts joined by a hyphen) and flushed at a time out
+/// shows none of that part: the made-up continuations cover a hyphen, a dot and an underscore between parts.
+#[test]
+fn a_composite_key_cut_in_its_first_part_is_masked_at_a_time_out() {
+    for (head, part) in [("PMAK-", "ABCDEFGHIJ"), ("SG.", "ABCDEFGHIJ"), ("re_", "ABCDEFGHIJ")] {
+        let (mut m, t0) = (StreamMasker::new(), Instant::now());
+        let mut out = m.feed(format!("say {head}{part}").as_bytes(), t0);
+        out.extend(m.poll(t0 + HOLD_TIME));
+        let text = String::from_utf8(out).unwrap();
+        assert!(!shows(&text, part, 4), "{head}");
+    }
+}
+
+/// A secret's value that outgrows the line's kept context stays masked to its end, though its name was trimmed away and
+/// the value alone is no key's shape (lower-case letters only).
+#[test]
+fn a_long_value_stays_masked_after_its_name_is_trimmed() {
+    let (mut m, t0) = (StreamMasker::new(), Instant::now());
+    let value = "qwertyuiopasdfghjklzxcvbnm".repeat(4);
+    let mut out = m.feed(b"say token=", t0);
+    // each batch is a run past the hold, so it is handed on and the line grows past CONTEXT_MAX
+    for _ in 0..80 {
+        out.extend(m.feed(value.as_bytes(), t0));
+    }
+    out.extend(m.feed(value.as_bytes(), t0));
+    out.extend(m.flush());
+    let text = String::from_utf8(out).unwrap();
+    assert!(!shows(&text, &value, 8));
+    // the value ends at a space, and what follows is read as any text is
+    let after = m.feed(b" done\r\n", t0);
+    assert_eq!(after, b" done\r\n");
+}

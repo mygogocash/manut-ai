@@ -61,6 +61,9 @@ pub struct StreamMasker {
     ch_sent: bool,
     /// Whether the lines now are a private key block's body.
     block: bool,
+    /// Whether the start of the line was trimmed while a masked value was still arriving, so the value's name is gone and
+    /// what follows, up to a space or a quote, is that value and stays masked.
+    cont: bool,
     /// When the oldest byte still held arrived.
     since: Option<Instant>,
 }
@@ -84,6 +87,7 @@ impl StreamMasker {
             ch: Vec::new(),
             ch_sent: false,
             block: false,
+            cont: false,
             since: None,
         }
     }
@@ -99,7 +103,7 @@ impl StreamMasker {
             self.byte(b, &mut out);
         }
         if self.line.len() > self.sent {
-            let spans = mask::mask_spans(&self.line);
+            let spans = self.line_spans();
             let end = self.hold_from(&spans);
             if self.line.len() - end > HOLD_BYTES {
                 self.flush_into(&mut out);
@@ -217,6 +221,7 @@ impl StreamMasker {
             if !transparent {
                 self.line.clear();
                 self.sent = 0;
+                self.cont = false;
             }
         } else if transparent {
             self.ctls.push((self.line.len(), bytes));
@@ -232,6 +237,7 @@ impl StreamMasker {
         out.extend_from_slice(bytes);
         self.line.clear();
         self.sent = 0;
+        self.cont = false;
     }
 
     fn text(&mut self, c: char, out: &mut Vec<u8>) {
@@ -246,14 +252,29 @@ impl StreamMasker {
     fn line_end(&mut self, out: &mut Vec<u8>) {
         let body = self.block && block_body(&self.line);
         self.block &= body;
-        let spans = if body { vec![0..self.line.trim_end_matches(['\r', '\n']).len()] } else { mask::mask_spans(&self.line) };
+        let spans = if body { vec![0..self.line.trim_end_matches(['\r', '\n']).len()] } else { self.line_spans() };
         self.emit(&spans, self.line.len(), out);
         if !body && mask::opens_key_block(&self.line) {
             self.block = true;
         }
         self.line.clear();
         self.sent = 0;
+        self.cont = false;
         self.since = None;
+    }
+
+    /// What the patterns find in the current line, and, when its start was trimmed inside a masked value, the value's
+    /// rest: every character up to the next space or quote (the value ends there), however plain it looks on its own.
+    fn line_spans(&mut self) -> Vec<Range<usize>> {
+        let mut spans = mask::mask_spans(&self.line);
+        if self.cont {
+            let from = self.sent.min(self.line.len());
+            let end = self.line[from..].find(|c: char| c.is_whitespace() || c == '"' || c == '\'').map(|k| from + k);
+            self.cont = end.is_none();
+            spans.push(0..end.unwrap_or(self.line.len()));
+            spans = merged(spans);
+        }
+        spans
     }
 
     /// Where to stop handing on the current line at a batch's end: the start of what is held.
@@ -300,7 +321,7 @@ impl StreamMasker {
         } else if self.block {
             vec![self.sent..len]
         } else {
-            let mut all = mask::mask_spans(&self.line);
+            let mut all = self.line_spans();
             all.extend(probed(&self.line).into_iter().filter(|s| s.start < len).map(|s| s.start..s.end.min(len)));
             merged(all)
         };
@@ -362,6 +383,9 @@ impl StreamMasker {
         if self.sent <= CONTEXT_MAX {
             return;
         }
+        // a masked value that reaches what was handed on goes on past the cut, without its name
+        let sent = self.sent;
+        self.cont = self.line_spans().iter().any(|s| s.start < s.end && s.end >= sent);
         let mut cut = self.sent - CONTEXT_KEEP;
         while !self.line.is_char_boundary(cut) {
             cut -= 1;
@@ -395,22 +419,37 @@ pub(super) fn token_char(c: char) -> bool {
 
 /// Whether a line in a private key block is part of its body: base64, a PEM header (`Proc-Type: 4,ENCRYPTED`) or blank,
 /// as the shared `blocks` patterns read a body.
-fn block_body(line: &str) -> bool {
+pub(super) fn block_body(line: &str) -> bool {
     static BODY: OnceLock<Regex> = OnceLock::new();
     BODY.get_or_init(|| Regex::new(r"^[ \t]*(?:[A-Za-z0-9+/=]*|[A-Za-z][A-Za-z-]*: [A-Za-z0-9,-]+)\r?\n?$").expect("block body"))
         .is_match(line)
 }
 
 /// The spans the patterns would find in `line` if a key's body went on after it: `line` with a few made-up continuations
-/// (mixed case, lower-case hex, upper case, a number and a dash as Slack's app tokens start, and mixed case closed by a
-/// double or a single quote, as a quoted value after a secret's name is), each read by [`mask::mask_spans`]. Each is 72
+/// (mixed case, lower-case hex, upper case, a number and a dash as Slack's app tokens start, a first part joined to a
+/// second by a hyphen, dot or underscore, and mixed case closed by a double or a single quote, as a quoted value after a
+/// secret's name is), each read by [`mask::mask_spans`]. Each is 72
 /// characters, past the longest count the shared patterns ask of a body (60, xAI's). Built here, so no scanner reads the
 /// source as holding a key.
 pub(super) fn probed(line: &str) -> Vec<Range<usize>> {
-    static PADS: OnceLock<[String; 6]> = OnceLock::new();
+    static PADS: OnceLock<[String; 10]> = OnceLock::new();
     let pads = PADS.get_or_init(|| {
         let mixed = "aB3dE5gH7jK9".repeat(6);
-        ["0a1b2c3d".repeat(9), "A1B2C3D4".repeat(9), format!("1-{mixed}"), format!("{mixed}\""), format!("{mixed}'"), mixed]
+        // a composite key's second part, after a first part of 24 characters (Postman's and SendGrid's keys join two
+        // parts by a hyphen or a dot, Resend's by an underscore after a first part of ten)
+        let first = "aB3dE5gH7jK9".repeat(2);
+        [
+            "0a1b2c3d".repeat(9),
+            "A1B2C3D4".repeat(9),
+            format!("1-{mixed}"),
+            format!("{mixed}\""),
+            format!("{mixed}'"),
+            format!("{first}-{mixed}"),
+            format!("{first}.{mixed}"),
+            format!("{first}_{mixed}"),
+            format!("_{mixed}"),
+            mixed,
+        ]
     });
     merged(pads.iter().flat_map(|p| mask::mask_spans(&format!("{line}{p}"))).collect())
 }
