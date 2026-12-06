@@ -12,8 +12,8 @@
 /// starts, and the claim is keyed by the routine and the instant it was meant for, never by the clock's own revision or
 /// the time the alarm arrived. The claim reads the routine, the team and the earlier runs and writes the run in one
 /// synchronous transaction, so two alarms for the same instant, or a clock saved again, can never both start a job.
-/// The claim also decides what a run that will not start says: `skipped` while the routine or the team is paused or the
-/// member is not on the team, while a shop its owner made waits for an operator to count it in (`not_counted_in`,
+/// The claim also decides what a run that will not start says: `skipped` while the routine or the team is paused, the
+/// member is not on the team or is paused alone (`heldFor`), while a shop its owner made waits for an operator to count it in (`not_counted_in`,
 /// shop-waits.ts), or when a switch or the owner's consent refused it, and `missed` when its alarm came past the grace.
 /// Each such run is written down with its audit entry in the same transaction.
 ///
@@ -21,6 +21,10 @@
 /// routine's name, a question and an answer stay in their records (audit-log.ts). An answer's words are not even kept
 /// here: they are the owner's fact in what the team knows (memory-store.ts), and a question keeps only that fact's id,
 /// so the owner's Forget removes the words everywhere.
+///
+/// Removal. An owner removes a routine only through the shared removal approval (item 238b, removal-approval.ts): each ask is a
+/// record of its own, `routine-removal:${tenant}:${approvalId}`, and the yes is consumed in the transaction that removes the
+/// routine. The operator's relay alone still removes on the id (`routineTenantRoute`).
 ///
 /// Only the Worker reaches these paths, and writes also need its `x-routines` header, the same defence in depth as
 /// `x-memory` and `x-pilot`.
@@ -34,7 +38,7 @@ import { isValidTenant } from "./companies";
 import { rememberWithin } from "./memory-store";
 import { OWNER_SESSION } from "./people";
 import { shopSessionWorks } from "./people-store";
-import { memberRemoval } from "./removal-approval";
+import { memberRemoval, routineRemoval } from "./removal-approval";
 import { NOT_COUNTED_IN, teamWaits } from "./shop-waits";
 import { postSync } from "./update-store";
 import type { WorkerMember } from "./workers";
@@ -92,6 +96,11 @@ export type Team = {
   /// on and stays on (item 237e: a shop that already has its members keeps them). A shop its owner makes starts with an
   /// empty list, and the owner adds each member from its template (`/routines/team/add`).
   members: WorkerMember[] | null;
+  /// The members the owner paused one at a time (the redesign's "Pause or remove one member"), each with when it began.
+  /// Absent in a record kept before a member could be paused alone, which reads as nobody paused. A member paused alone
+  /// is held exactly as Pause everyone holds the whole team (`heldFor`): its routines skip their runs and nothing new
+  /// starts for it, a job already running finishes, and its requests keep waiting for the owner.
+  pausedMembers?: Partial<Record<WorkerMember, string>>;
 };
 
 export type Question = {
@@ -112,7 +121,7 @@ export type RoutineRun = {
   instant: string;
   /// `running` from the claim until the job ends; then how it ended.
   status: RunStatus;
-  /// Why, as a code: `routine_paused`, `team_paused`, `member_off`, `not_counted_in`, `consent_required`,
+  /// Why, as a code: `routine_paused`, `team_paused`, `member_off`, `member_paused`, `not_counted_in`, `consent_required`,
   /// `nothing_to_answer`, or the job's own reason for failing.
   reason?: string;
   member: WorkerMember;
@@ -204,6 +213,38 @@ export function memberOn(team: Team, member: WorkerMember): boolean {
   return team.members === null || team.members.includes(member);
 }
 
+/// Why the team starts nothing new for `member` now, as the code a skipped run and a refused start both give, or null when
+/// it may start. This is the one rule for every way work starts: a routine's claim (below), the operator's start
+/// (workers.ts), the owner's redo (jobs-redo.ts) and the owner's ask for the books (google-connect.ts). Pause everyone
+/// comes first, then a member not on the team, then a member the owner paused alone, so a member paused alone and then
+/// caught by Pause everyone says the wider pause.
+export function heldFor(team: Team, member: WorkerMember): "team_paused" | "member_off" | "member_paused" | null {
+  const pause = pauseHold(team, member);
+  if (pause === "team_paused") return pause;
+  if (!memberOn(team, member)) return "member_off";
+  return pause;
+}
+
+/// The pause that holds `member` now: Pause everyone, or the owner's pause of that member alone, or null. It is what a
+/// running job of the member stops for at its next safe point (job-flow.ts `pausedStop`, item 239), so a member paused
+/// alone stops exactly as Pause everyone stops every member. `member` is an attempt's executor, which may be no worker
+/// (an operator's own executor), and then only Pause everyone holds it.
+export function pauseHold(team: Team, member: string): "team_paused" | "member_paused" | null {
+  if (team.paused) return "team_paused";
+  const alone: Readonly<Record<string, string | undefined>> = team.pausedMembers ?? {};
+  return Object.hasOwn(alone, member) ? "member_paused" : null;
+}
+
+/// The team with `member`'s own pause set or cleared. The field is left out once nobody is paused alone, so a team that
+/// never paused one member reads as it always did.
+function withMemberPause(team: Team, member: WorkerMember, since: string | null): Team {
+  const { pausedMembers, ...rest } = team;
+  const next: Partial<Record<WorkerMember, string>> = { ...pausedMembers };
+  if (since === null) delete next[member];
+  else next[member] = since;
+  return Object.keys(next).length > 0 ? { ...rest, pausedMembers: next } : rest;
+}
+
 /// The members on after `member` joins or leaves, in the roster's order. A shop whose `members` is null has every worker on.
 function membersWith(team: Team, member: WorkerMember, on: boolean): WorkerMember[] {
   const now = team.members ?? MEMBERS;
@@ -270,9 +311,17 @@ export async function routineTenantRoute(storage: DurableObjectStorage, request:
   const body = parsed.value;
   if (!isRecord(body) || !isValidTenant(body.tenant)) return json({ error: "invalid_request" }, 400);
   const tenant = body.tenant;
+  const actor = actorOr(body.actor, SYSTEM);
+  // Removing a routine is a delete, so it takes the owner's exact, settled approval (item 238b). Only the operator's
+  // relay, whose actor the Worker sets from the admin gate and no session body can name, still removes on the id alone,
+  // as item 175 kept the console's Forget.
+  if (route === "POST /routines/removal" || route === "POST /routines/removal/decision" ||
+      (route === "POST /routines/remove" && actor?.kind !== "operator")) {
+    const answer = storage.transactionSync(() => removal(storage.kv, route, tenant, body, actor));
+    return json(answer.body, answer.status);
+  }
   const write = WRITES[route];
   if (!write) return json({ error: "not_found" }, 404);
-  const actor = actorOr(body.actor, SYSTEM);
   const answer = storage.transactionSync(() => write(storage.kv, tenant, body, actor));
   return json(answer.body, answer.status);
 }
@@ -323,6 +372,56 @@ function withOwner(kv: SyncKvStorage, tenant: string, body: Record<string, unkno
 function pruneRuns(kv: SyncKvStorage, tenant: string, routineId: string): void {
   const all = [...kv.list({ prefix: keys.runs(tenant, routineId) })].map(([key]) => key);
   for (const key of all.slice(0, Math.max(0, all.length - RUNS_KEPT))) kv.delete(key);
+}
+
+/// The routine and its runs go, with the audit entry, inside the caller's transaction. Its clock goes after, from the
+/// Worker (routine-setup.ts, the module note).
+function deleteRoutine(kv: SyncKvStorage, tenant: string, routineId: string, actor: AuditActor | undefined): Answer {
+  const state = readState(kv, tenant);
+  if (!state.routines.some((routine) => routine.id === routineId)) return refuse(404, "not_found");
+  state.routines = state.routines.filter((routine) => routine.id !== routineId);
+  kv.put(keys.state(tenant), state);
+  for (const [key] of [...kv.list({ prefix: keys.runs(tenant, routineId) })]) kv.delete(key);
+  audit(kv, tenant, actor, { action: "routine.removed", subject: { routineId }, outcome: "ok" });
+  return ok({ removed: routineId });
+}
+
+/// The owner's three removal steps, each inside one transaction (item 238b, docs/connected-writes.md, 2): open the exact
+/// ask for one routine by its id and the name the owner saw (`/routines/removal`), settle the owner's press once
+/// (`/routines/removal/decision`), then consume the matching yes in the same write that removes the routine and its runs
+/// (`/routines/remove` with `{ routineId, approval }`). The owner the Worker names is checked here against a live session
+/// of the shop, so an unlink or a transfer between the Worker's read and this write cannot carry an old owner's yes.
+function removal(kv: SyncKvStorage, route: string, tenant: string, body: Record<string, unknown>,
+  actor: AuditActor | undefined): Answer {
+  const { owner } = body;
+  if (typeof owner !== "string") return refuse(400, "invalid_request");
+  const now = Date.now();
+  if (owner !== OWNER_SESSION && (typeof body.ownerSessionHash !== "string" ||
+      !shopSessionWorks(kv, tenant, body.ownerSessionHash, now))) return refuse(403, "approval_owner_mismatch");
+  if (route === "POST /routines/removal/decision") {
+    if (typeof body.approval !== "string" || typeof body.approve !== "boolean" || !Number.isSafeInteger(body.seenRevision)) {
+      return refuse(400, "invalid_request");
+    }
+    return routineRemoval.decide(kv, tenant, owner, body.approval, body.seenRevision as number, body.approve, now);
+  }
+  const { routineId } = body;
+  if (typeof routineId !== "string" || !ROUTINE_ID.test(routineId)) return refuse(400, "invalid_request");
+  const current = readState(kv, tenant).routines.find((routine) => routine.id === routineId);
+  if (route === "POST /routines/removal") {
+    if (typeof body.name !== "string" || typeof body.shopName !== "string") return refuse(400, "invalid_request");
+    if (!current) return refuse(404, "not_found");
+    // The ask names the routine the owner saw: a name that is no longer its own means the list they read was stale.
+    if (current.name !== body.name) return refuse(409, "routine_changed");
+    return routineRemoval.open(kv, owner, { tenant, shopName: body.shopName, routineId, name: current.name }, now);
+  }
+  // `{ routineId }` alone is refused before anything is read: there is no other way for an owner to remove a routine.
+  if (typeof body.approval !== "string") return refuse(400, "invalid_request");
+  const permission = routineRemoval.permission(kv, tenant, owner, routineId, body.approval, now);
+  if (!permission.ok) return permission.answer;
+  if (!current) return refuse(404, "not_found");
+  if (permission.detail.name !== current.name) return refuse(409, "routine_changed");
+  kv.put(routineRemoval.key(tenant, body.approval), routineRemoval.consumed(permission.stored, now));
+  return deleteRoutine(kv, tenant, routineId, actor);
 }
 
 const WRITES: Readonly<Record<string, Write>> = {
@@ -389,17 +488,11 @@ const WRITES: Readonly<Record<string, Write>> = {
     return changed(kv, tenant, state, after);
   },
 
-  /// `{ routineId }`: the routine and its runs go. The audit log keeps how each run ended.
+  /// `{ routineId }`, the operator's relay only (the route above sends every other actor to `removal`): the routine and
+  /// its runs go. The audit log keeps how each run ended.
   "POST /routines/remove": (kv, tenant, body, actor) => {
     if (typeof body.routineId !== "string" || !ROUTINE_ID.test(body.routineId)) return refuse(400, "invalid_request");
-    const routineId = body.routineId;
-    const state = readState(kv, tenant);
-    if (!state.routines.some((routine) => routine.id === routineId)) return refuse(404, "not_found");
-    state.routines = state.routines.filter((routine) => routine.id !== routineId);
-    kv.put(keys.state(tenant), state);
-    for (const [key] of [...kv.list({ prefix: keys.runs(tenant, routineId) })]) kv.delete(key);
-    audit(kv, tenant, actor, { action: "routine.removed", subject: { routineId }, outcome: "ok" });
-    return ok({ removed: routineId });
+    return deleteRoutine(kv, tenant, body.routineId, actor);
   },
 
   /// `{ paused, nowMs }`: Pause everyone, or resume. Pausing a paused team changes nothing, and keeps when it began.
@@ -411,6 +504,25 @@ const WRITES: Readonly<Record<string, Write>> = {
     state.team ={ ...state.team, paused: body.paused, since: body.paused ? iso(body.nowMs) : null };
     kv.put(keys.state(tenant), state);
     audit(kv, tenant, actor, { action: body.paused ? "team.paused" : "team.resumed", subject: {}, outcome: "ok" });
+    return ok({ team: state.team });
+  },
+
+  /// `{ member, paused, nowMs }`: the owner pauses one member, or resumes it. It is Pause everyone's hold for one member
+  /// (`heldFor`): nothing is stopped mid-step, nothing is unsent, and no request is answered or cancelled. Pausing a paused
+  /// member changes nothing and keeps when it began, and resuming one that is not paused changes nothing, so a second press
+  /// writes no second entry. Only a member on the team can be paused.
+  "POST /routines/team/member": (kv, tenant, body, actor) => {
+    if (!isMember(body.member) || typeof body.paused !== "boolean" || !isTime(body.nowMs)) {
+      return refuse(400, "invalid_request");
+    }
+    const member = body.member;
+    const state = readState(kv, tenant);
+    if (!memberOn(state.team, member)) return refuse(404, "not_on_team");
+    if ((state.team.pausedMembers?.[member] !== undefined) === body.paused) return ok({ team: state.team });
+    state.team = withMemberPause(state.team, member, body.paused ? iso(body.nowMs) : null);
+    kv.put(keys.state(tenant), state);
+    audit(kv, tenant, actor, { action: body.paused ? "team.member_paused" : "team.member_resumed",
+      subject: { memberId: member }, outcome: "ok" });
     return ok({ team: state.team });
   },
 
@@ -455,7 +567,8 @@ const WRITES: Readonly<Record<string, Write>> = {
     const state = readState(kv, tenant);
     if (!memberOn(state.team, member)) return refuse(404, "not_on_team");
     kv.put(memberRemoval.key(tenant, body.approval), memberRemoval.consumed(permission.stored, now));
-    state.team = { ...state.team, members: membersWith(state.team, member, false) };
+    // A removed member's own pause goes with it, so a member added again starts at work, as a new member does.
+    state.team = { ...withMemberPause(state.team, member, null), members: membersWith(state.team, member, false) };
     kv.put(keys.state(tenant), state);
     audit(kv, tenant, actor, { action: "team.member_removed", subject: { memberId: member }, outcome: "ok" });
     return ok({ team: state.team });
@@ -501,10 +614,10 @@ const WRITES: Readonly<Record<string, Write>> = {
     const existing = kv.get<RoutineRun>(key);
     if (existing) return ok({ outcome: "recorded", run: existing } satisfies ClaimAnswer);
     // Why the run will not start, in the order a person would ask: was it on, was everyone on, is its member on the
-    // team, has an operator counted in a shop its owner made (shop-waits.ts), did it come in time, and did the switches
-    // and the owner allow it.
-    const held = routine.paused ? "routine_paused" : state.team.paused ? "team_paused" :
-      !memberOn(state.team, routine.member) ? "member_off" : teamWaits(kv, tenant) ? NOT_COUNTED_IN : null;
+    // team and not paused alone (`heldFor`), has an operator counted in a shop its owner made (shop-waits.ts), did it
+    // come in time, and did the switches and the owner allow it.
+    const held = routine.paused ? "routine_paused" : heldFor(state.team, routine.member) ??
+      (teamWaits(kv, tenant) ? NOT_COUNTED_IN : null);
     const status: RunStatus = held ? "skipped" : late ? "missed" : gate ? "skipped" : "running";
     const reason = held ?? (late ? null : gate);
     const run: RoutineRun = { routineId, instant: iso(instant), status, ...(reason ? { reason } : {}),
@@ -596,9 +709,10 @@ function remindPause(kv: SyncKvStorage, tenant: string, sinceIso: string | null,
     once: `paused:${since}` });
 }
 
-/// Part of the TenantObject's tenant wipe: the setup and every run.
+/// Part of the TenantObject's tenant wipe: the setup, every run and every removal approval.
 export async function wipeRoutineTenant(storage: DurableObjectStorage, tenant: string): Promise<void> {
   const doomed = [keys.state(tenant), ...(await storage.list({ prefix: keys.allRuns(tenant) })).keys(),
+    ...(await storage.list({ prefix: `routine-removal:${enc(tenant)}:` })).keys(),
     ...(await storage.list({ prefix: `member-removal:${enc(tenant)}:` })).keys()];
   for (let i = 0; i < doomed.length; i += 128) await storage.delete(doomed.slice(i, i + 128));
 }

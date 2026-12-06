@@ -62,7 +62,10 @@ export function whenOf(at: number, now: number): string {
 /** A day's heading: Today, Yesterday, else its date ("3 December"). */
 export function dayLabel(at: number, now: number): string {
   if (sameDay(at, now)) return t("time.todayDay");
-  if (sameDay(at, now - 24 * 3_600_000)) return t("time.yesterday");
+  // The preceding calendar date, not 24 hours back: on a daylight-saving day a day is 23 or 25 hours long.
+  const before = new Date(now);
+  before.setDate(before.getDate() - 1);
+  if (sameDay(at, before.getTime())) return t("time.yesterday");
   return dayText(at / 1000, now);
 }
 
@@ -70,6 +73,10 @@ function sameDay(a: number, b: number): boolean {
   const x = new Date(a);
   const y = new Date(b);
   return x.getFullYear() === y.getFullYear() && x.getMonth() === y.getMonth() && x.getDate() === y.getDate();
+}
+
+function latest(a: number | undefined, b: number | undefined): number | undefined {
+  return a === undefined ? b : b === undefined ? a : Math.max(a, b);
 }
 
 /** Kit's coding jobs on this Mac, one post for each lane whose last turn ended: done, or stopped on an error. A lane at work, one
@@ -82,7 +89,9 @@ export function kitPosts(rows: readonly (Pick<LaneRow, "id" | "status" | "endedA
     if (row.status === "working" || row.status === "needs_you" || row.status === "reverted") return [];
     // A turn that ended in an error is a stop even when the session lives on, and so is a session that failed.
     const stopped = row.status === "failed" || row.endedInError === true;
-    const at = stopped ? (row.endedAt ?? row.lastAt) : row.endedAt;
+    // A failed session keeps the end of an earlier turn, which the failure did not write over, so its stop is no earlier than its
+    // last message; a turn that ended in an error wrote its own end.
+    const at = row.endedInError === true ? row.endedAt : stopped ? latest(row.endedAt, row.lastAt) : row.endedAt;
     if (at === undefined) return [];
     return [{ id: `kit:${row.id}`, kind: stopped ? "kit.stopped" : "kit.done", member: "kit", at, opens: { lane: row.id },
       params: {} } satisfies UpdatePost];

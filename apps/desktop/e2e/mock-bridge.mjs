@@ -44,7 +44,8 @@
 // mock.ready {bot, ok, signIn?} (what `bots.ready` answers for a bot: ok false = Hermes says it cannot answer; with
 // signIn: the strict check for that provider passes, as after `hermes auth add <id>`, and its models show in
 // models.options),
-// mock.team {on, templates?, paused?} (My team, item 327: the connected runtime's team.state / team.pause / team.resume / team.add /
+// mock.team {on, templates?, paused?} (My team, item 327: the connected runtime's team.state / team.pause / team.resume / team.pauseMember /
+// team.resumeMember (one member paused alone, flagged whatever the pause holds) / team.add /
 // team.removal / team.removalDecision / team.remove. Off, and after every reset, they answer unknown_op as the Hermes bridge does, which
 // is what most specs want: the team page then says it could not read the team. On, Pause everyone holds every member but the lead, a
 // member is added from its template (nam, pim, ton) and a removal is an approval that settles once; `templates` limits which are on offer,
@@ -922,6 +923,9 @@ function needTeam(op) {
 /** The pause of the shop the runtime shows now. The team ops name no shop, they act on the one shown (`shops.switch`), so a person with two
  *  shops has one pause for each: the one `mock.team {shops}` gave that shop, or the one every other shop shares. */
 const pauseNow = () => team.byShop.get(shops.current ?? "") ?? team;
+/** The members the owner paused one at a time in the shop shown (team.pauseMember), each with when it began, as the connected runtime
+ *  flags each one whatever its Pause everyone holds. */
+const aloneNow = () => (pauseNow().alone ??= new Map());
 function teamState() {
   const shown = pauseNow();
   return {
@@ -932,6 +936,7 @@ function teamState() {
     running: [],
     holds: team.holds,
     templates: [...new Set([...team.templates, ...team.kept.keys()])].filter((n) => !bots[n]),
+    pausedMembers: Object.fromEntries([...aloneNow()].filter(([n]) => bots[n]).map(([n, since]) => [n, since])),
   };
 }
 /** What the runtime adds a member from: a ready role on offer, or the template of a member taken off the team, which the runtime keeps. */
@@ -953,6 +958,16 @@ function teamPause(on) {
   own.paused = on;
   own.since = on ? now() : null;
   broadcast({ event: "bots.update", bot: "" });
+  return teamState();
+}
+/** Pauses one member of the team or resumes it, in the shop shown: a second press changes nothing and keeps when it began. */
+function teamPauseOne(member, on) {
+  needTeam(on ? "team.pauseMember" : "team.resumeMember");
+  teamTemplate(member, true);
+  const alone = aloneNow();
+  if (on && !alone.has(member)) alone.set(member, now());
+  if (!on) alone.delete(member);
+  broadcast({ event: "bots.update", bot: member });
   return teamState();
 }
 function teamAdd(member) {
@@ -1018,6 +1033,8 @@ function teamRemove(member, approval) {
   }
   team.kept.set(member, { display_name: bots[member].display_name, description: bots[member].description, bot: { ...bots[member] } });
   delete bots[member];
+  // Removal clears the member's own pause, as the API's removal does, so adding it again brings it back working.
+  aloneNow().delete(member);
   broadcast({ event: "bots.update", bot: member });
   return teamState();
 }
@@ -1050,7 +1067,7 @@ const peerAsk = (text) =>
 const publicBot = ({ reasoning, ...b }) => ({
   ...b,
   // a pause that holds routines alone (`mock.team {holds: "routines"}`) flags no member, as the Connected runtime's does
-  ...(team && team.holds === "team" && pauseNow().paused && isTeamMember(b) ? { paused: true } : {}),
+  ...(team && isTeamMember(b) && ((team.holds === "team" && pauseNow().paused) || aloneNow().has(b.name)) ? { paused: true } : {}),
   model: models[b.name].model,
   provider: models[b.name].provider,
   avatar_rev: avatars[b.name]?.rev ?? null,
@@ -1677,6 +1694,8 @@ const OPS = {
   "team.state": () => (needTeam("team.state"), teamState()),
   "team.pause": () => teamPause(true),
   "team.resume": () => teamPause(false),
+  "team.pauseMember": (p) => teamPauseOne(p.member, true),
+  "team.resumeMember": (p) => teamPauseOne(p.member, false),
   "team.add": (p) => teamAdd(p.member),
   "team.removal": (p) => teamRemoval(p.member),
   "team.removalDecision": (p) => teamDecision(p.approval, p.approve),

@@ -42,6 +42,23 @@ describe("Manut's chat in the app", () => {
     expect(h.calls.slice(0, 3).map(([, a]) => a?.input)).toEqual([{ kind: "model", model: "opus" }, { kind: "effort", effort: "low" }, { kind: "mode", mode: "plan" }]);
     expect(h.calls[3][1]).toEqual(new Uint8Array([1, 2, 3]));
   });
+
+  // Item 304: the person's own AI key crosses to the shell once, in the save, and in no other command; the chat names only a
+  // provider, so the page can neither pick the host the key goes to nor be handed the key back.
+  it("hands a pasted key to the shell only in the save, and names only a provider everywhere else", async () => {
+    const h = new Host();
+    const key = "sk-made-up-0000000000000000";
+    await h.ownKeySave("openai", key);
+    await h.ownKeyStatus();
+    await h.ownKeyTest("openai");
+    await h.ownKeyChat("openai", "You are Buddy.", [{ role: "user", text: "hi" }], () => {});
+    await h.ownKeyStop(3);
+    await h.ownKeyClear("openai");
+    expect(h.calls.map(([cmd]) => cmd)).toEqual(["own_key_save", "own_key_status", "own_key_test", "own_key_chat", "own_key_stop", "own_key_clear"]);
+    expect(h.calls[0][1]).toEqual({ provider: "openai", key });
+    for (const [cmd, args] of h.calls.slice(1)) expect(JSON.stringify(args ?? {}), cmd).not.toContain(key);
+    expect(Object.keys(h.calls[3][1] ?? {}).sort()).toEqual(["lines", "onEvent", "provider", "system"]);
+  });
 });
 
 describe("Manut's chat in a plain browser", () => {

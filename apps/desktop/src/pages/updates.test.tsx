@@ -7,7 +7,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { LANGS, setLang } from "../i18n";
 import { CLOUD_KINDS, type UpdatePost } from "../runtime/updates";
 import { UpdatesView, type UpdatesViewProps } from "./UpdatesPage";
-import { destinationOf, itWasMe, kitPosts, layout, merged, readable, rememberItWasMe, sentence, UPDATES_SHOWN, whoOf } from "./updates";
+import { dayLabel, destinationOf, itWasMe, kitPosts, layout, merged, readable, rememberItWasMe, sentence, UPDATES_SHOWN, whoOf } from "./updates";
 
 const NOW = new Date(2026, 11, 5, 15, 0).getTime();
 const HOUR = 3_600_000;
@@ -82,6 +82,29 @@ describe("Kit's coding jobs on this Mac", () => {
     expect(kitPosts([{ id: "e1", status: "not_run", endedAt: NOW - HOUR, endedInError: true }]).map((p) => p.kind)).toEqual(["kit.stopped"]);
     expect(JSON.stringify(kit)).not.toContain("Khun Nok");
     expect(merged([post({ at: NOW - 90 * 60_000 })], kit).map((p) => p.kind)).toEqual(["job.done", "kit.done", "kit.stopped"]);
+  });
+});
+
+describe("Yesterday and a failed session's stop", () => {
+  it("is the preceding calendar date, even across a daylight-saving change", () => {
+    const was = process.env.TZ;
+    process.env.TZ = "America/New_York";
+    try {
+      // 00:30 on 9 March 2026, an hour after the clocks went forward: 24 hours back is 23:30 on the 7th.
+      const now = Date.UTC(2026, 2, 9, 4, 30);
+      expect(dayLabel(Date.UTC(2026, 2, 9, 3, 30), now)).toBe("Yesterday");
+      expect(dayLabel(Date.UTC(2026, 2, 8, 12, 0), now)).toBe("Yesterday");
+      // 23:30 on the 7th is two calendar dates old
+      expect(dayLabel(Date.UTC(2026, 2, 8, 4, 30), now)).not.toBe("Yesterday");
+    } finally {
+      if (was === undefined) delete process.env.TZ;
+      else process.env.TZ = was;
+    }
+  });
+  it("dates a failed session no earlier than its last message, but a turn that ended in an error by its own end", () => {
+    expect(kitPosts([{ id: "f1", status: "failed", endedAt: NOW - 5 * HOUR, lastAt: NOW - HOUR }]).map((p) => p.at)).toEqual([NOW - HOUR]);
+    expect(kitPosts([{ id: "f2", status: "failed", endedAt: NOW - HOUR }]).map((p) => p.at)).toEqual([NOW - HOUR]);
+    expect(kitPosts([{ id: "e1", status: "not_run", endedAt: NOW - 2 * HOUR, lastAt: NOW - HOUR, endedInError: true }]).map((p) => p.at)).toEqual([NOW - 2 * HOUR]);
   });
 });
 

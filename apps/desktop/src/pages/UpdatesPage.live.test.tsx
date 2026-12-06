@@ -105,6 +105,30 @@ describe("the Updates page, mounted", () => {
     expect(q("upd-older")).not.toBeNull();
   });
 
+  it("keeps the loading state of the current shop's older page when another shop's older page answers late", async () => {
+    const now = Date.now();
+    const page = (shop: string, next: string | null): Feed => ({ shop, next,
+      posts: Array.from({ length: UPDATES_SHOWN }, (_, i) => post(`${shop}${i}`, now - i * 60_000)) });
+    const asked: string[] = [];
+    const finish: Record<string, (f: Feed) => void> = {};
+    h.updatesList = (cursor) => {
+      const shop = h.st.shops.current as string;
+      if (!cursor) return Promise.resolve(page(shop, "c1"));
+      asked.push(shop);
+      return new Promise((done) => (finish[shop] = done as (f: Feed) => void));
+    };
+    await open();
+    await click(q("upd-older"));
+    await act(async () => setShop("pilot:b"));
+    await click(q("upd-older"));
+    expect(asked).toEqual(["pilot:a", "pilot:b"]);
+    // shop A's page answers while B's is still on its way: B stays loading, so a second click asks nothing again
+    await act(async () => finish["pilot:a"]!({ shop: "pilot:a", posts: [post("late", now - 9_000_000)], next: null }));
+    expect(q("upd-older")?.getAttribute("aria-busy")).toBe("true");
+    await click(q("upd-older"));
+    expect(asked).toEqual(["pilot:a", "pilot:b"]);
+  });
+
   it("keeps a sign-in rested when the storage refuses to keep it", async () => {
     const now = Date.now();
     h.updatesList = () => Promise.resolve({ shop: "pilot:a", next: null, posts: [{ ...post("d1", now - 60_000), kind: "device.new", member: "manut", opens: { page: "people" }, params: {} }] });

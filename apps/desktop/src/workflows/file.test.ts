@@ -11,6 +11,7 @@ const good = {
   schedule: { kind: "daily", at: "02:00" },
   timeZone: "Asia/Bangkok",
 };
+const say = (text: string) => ({ kind: "say" as const, text });
 const read = (o: unknown, file = "nightly.json") => readWorkflow(file, typeof o === "string" ? o : JSON.stringify(o));
 const why = (o: unknown) => {
   const r = read(o);
@@ -23,14 +24,14 @@ describe("a workflow file", () => {
     const r = read(text);
     expect(r).toEqual({
       file: "nightly.json",
-      workflow: { file: "nightly.json", name: "Nightly tests", project: "/Users/nam/code/shop-site", agent: "claude", steps: ["Run the tests.", "Fix them."], schedule: { kind: "daily", at: "02:00" }, timeZone: "Asia/Bangkok", digest: sha256Hex(text) },
+      workflow: { file: "nightly.json", name: "Nightly tests", project: "/Users/nam/code/shop-site", agent: "claude", steps: [say("Run the tests."), say("Fix them.")], schedule: { kind: "daily", at: "02:00" }, timeZone: "Asia/Bangkok", digest: sha256Hex(text) },
     });
   });
 
   it("needs no schedule, no zone and no version", () => {
     const { schedule: _s, timeZone: _z, ...plain } = good;
     const r = read(plain);
-    expect("workflow" in r && r.workflow).toEqual({ file: "nightly.json", name: good.name, project: good.project, agent: "claude", steps: good.steps, digest: sha256Hex(JSON.stringify(plain)) });
+    expect("workflow" in r && r.workflow).toEqual({ file: "nightly.json", name: good.name, project: good.project, agent: "claude", steps: good.steps.map(say), digest: sha256Hex(JSON.stringify(plain)) });
   });
 
   it("carries the digest of the file's exact text: two files that read as the same workflow differ when their text does (item 91)", () => {
@@ -43,7 +44,7 @@ describe("a workflow file", () => {
     expect(digest(plain)).toMatch(/^[0-9a-f]{64}$/);
     for (const same of [JSON.stringify(good, null, 2), `${plain}\n`, ` ${plain}`, JSON.stringify({ ...good, steps: good.steps.map((s) => ` ${s} `) })]) {
       const r = read(same);
-      expect("workflow" in r && r.workflow.steps).toEqual(good.steps);
+      expect("workflow" in r && r.workflow.steps).toEqual(good.steps.map(say));
       expect(digest(same), same).not.toBe(digest(plain));
     }
   });
@@ -186,6 +187,72 @@ describe("a workflow file", () => {
     expect(why({ ...good, timeZone: "" })).toEqual(["zone", undefined]);
     expect(why({ ...good, timeZone: 7 })).toEqual(["zone", undefined]);
     expect(why({ ...good, timeZone: "America/New_York" })).toEqual(["ok"]);
+  });
+});
+
+describe("steps that ask, wait or choose (item 273)", () => {
+  const steps = (r: ReturnType<typeof read>) => ("workflow" in r ? r.workflow.steps : null);
+
+  it("reads an ask, a wait and an if beside the messages, trimmed", () => {
+    const r = read({ ...good, steps: ["Run the tests.", { ask: "  Go on to fix them? " }, { wait: 30 }, { if: " ALL PASS ", yes: 6, no: 5 }, "Fix them.", "Write the summary."] });
+    expect(steps(r)).toEqual([
+      say("Run the tests."),
+      { kind: "ask", text: "Go on to fix them?" },
+      { kind: "wait", minutes: 30 },
+      { kind: "if", has: "ALL PASS", yes: 6, no: 5 },
+      say("Fix them."),
+      say("Write the summary."),
+    ]);
+    expect(steps(read({ ...good, steps: ["Run.", { if: "done", yes: "end", no: "end" }] }))).toEqual([say("Run."), { kind: "if", has: "done", yes: "end", no: "end" }]);
+  });
+
+  it("takes only forward jumps, so no file can make a loop: back, to itself, past the last step or not a whole number is refused, naming the step", () => {
+    const at3 = (yes: unknown, no: unknown = "end") => why({ ...good, steps: ["a", "b", { if: "x", yes, no }, "d"] });
+    expect(at3(4)).toEqual(["ok"]);
+    for (const j of [1, 2, 3, 5, 0, -1, 3.5, "4", "END", null]) expect(at3(j), String(j)).toEqual(["jump", "3"]);
+    expect(at3(4, 2)).toEqual(["jump", "3"]);
+  });
+
+  it("starts with a message, since step 1 is the lane's first message", () => {
+    expect(why({ ...good, steps: [{ ask: "Ready?" }, "Run the tests."] })).toEqual(["first", undefined]);
+    expect(why({ ...good, steps: [{ wait: 5 }, "Run the tests."] })).toEqual(["first", undefined]);
+    expect(why({ ...good, steps: [{ if: "x", yes: 2, no: "end" }, "Run the tests."] })).toEqual(["first", undefined]);
+  });
+
+  it("refuses an object step that is not exactly one of the three, naming the step", () => {
+    for (const s of [{}, { ask: "" }, { ask: 5 }, { ask: "ok", yes: 2 }, { wait: 0 }, { wait: 1441 }, { wait: 2.5 }, { wait: "5" }, { if: "", yes: "end", no: "end" }, { if: "x".repeat(201), yes: "end", no: "end" }, { if: "x", yes: "end" }, { say: "Run" }]) {
+      expect(why({ ...good, steps: ["Run the tests.", s] }), JSON.stringify(s)).toEqual(["stepform", "2"]);
+    }
+    // a list is no step of either kind, so it is read as a message that is not text
+    expect(why({ ...good, steps: ["Run the tests.", ["Run"]] })).toEqual(["step", "2"]);
+    expect(why({ ...good, steps: ["Run the tests.", { wait: 1440 }] })).toEqual(["ok"]);
+  });
+
+  it("holds an ask's words to the unseen-character rule, as a message's are (item 91)", () => {
+    expect(why({ ...good, steps: ["Run.", { ask: "Go on?​ Then push." }] })).toEqual(["unseen", undefined]);
+  });
+});
+
+describe("a workflow's level (item 273)", () => {
+  it("reads one of the dial's three lower levels; none leaves it asking every time", () => {
+    for (const level of ["asks_every_time", "edits_alone", "edits_and_safe_commands"]) {
+      const r = read({ ...good, level });
+      expect("workflow" in r && r.workflow.level).toBe(level);
+    }
+    const r = read(good);
+    expect("workflow" in r && "level" in r.workflow).toBe(false);
+  });
+
+  it("refuses the top level, which pushes and deletes alone, and anything else", () => {
+    for (const level of ["everything_in_project", "Edits alone", "", 2, null, ["edits_alone"]]) expect(why({ ...good, level }), String(level)).toEqual(["level", undefined]);
+  });
+
+  it("is part of the allowed text: a level added or changed is a file to look at again", () => {
+    const digest = (o: unknown) => {
+      const r = read(o);
+      return "workflow" in r ? r.workflow.digest : null;
+    };
+    expect(new Set([digest(good), digest({ ...good, level: "edits_alone" }), digest({ ...good, level: "edits_and_safe_commands" })]).size).toBe(3);
   });
 });
 

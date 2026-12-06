@@ -1082,7 +1082,7 @@ describe("levels (item 108b)", () => {
   const settled = (s: Awaited<ReturnType<typeof setup>>) => s.chats.done.filter((d) => d.action === "allowOnce" || d.action === "answer");
 
   it("serves the original requests and Work, each a request of the table", async () => {
-    expect([...REQUESTS].sort()).toEqual(["allow", "catchup", "list", "notify", "open", "picture", "projects", "reply", "revoke", "send", "start", "status", "stop"]);
+    expect([...REQUESTS].sort()).toEqual(["allow", "catchup", "list", "notify", "open", "picture", "projects", "reply", "revoke", "search", "send", "start", "status", "stop"]);
     for (const name of REQUESTS) expect(REQUEST_TABLE.has(name), name).toBe(true);
     // Every other name of the table is refused as before, at every level, until a later phase serves it.
     const s = await setup();

@@ -25,8 +25,9 @@ const NO_BOT_ROW = "a bot's row in the sidebar left with the sidebar (BotRow.tsx
 const NO_DOCK = "the dock of bot tiles left with the sidebar (Dock.tsx is no longer rendered), so its tiles, rings and entrance have nothing to show";
 const NO_REGIONS = "the sidebar's BOTS and TERMINALS regions, each with its own scroll and divider, left with the sidebar: TERMINALS is one list on the Code page, which takes the main column while a terminal is open";
 import { openCode, startDone } from "./start";
+import { MOCK_PORT } from "./mockPort";
 
-const MOCK = Number(process.env.MANUT_MOCK_PORT || 5308);
+const MOCK = MOCK_PORT;
 const SHOTS = process.env.MANUT_SHOTS || "";
 
 async function mock(op: string, params: Record<string, unknown> = {}): Promise<any> {

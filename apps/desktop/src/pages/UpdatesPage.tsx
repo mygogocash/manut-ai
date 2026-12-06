@@ -262,6 +262,8 @@ export function UpdatesPage() {
   const [reads, setReads] = useState(0);
   // What the person said was them in this visit, kept here too: a storage that refuses must not undo the press.
   const [said, setSaid] = useState<{ shop: string; ids: readonly string[] }>({ shop: "", ids: [] });
+  // Which older-page request owns `reading`: a late answer for another shop or an older feed must not clear a newer request's.
+  const asked = useRef(0);
   const latest = useRef(state);
   latest.current = state;
   const shop = s.shops.current ?? "";
@@ -269,6 +271,7 @@ export function UpdatesPage() {
   useEffect(() => {
     // A new shop starts again from its first page; while a switch is on its way nothing is read.
     setShown(UPDATES_SHOWN);
+    asked.current += 1;
     setReading(false);
     setOlderFailed(false);
     if (!settled) return;
@@ -328,10 +331,11 @@ export function UpdatesPage() {
       return;
     }
     if (feed.kind !== "ready") return;
+    const mine = (asked.current += 1);
     setReading(true);
     setOlderFailed(false);
     const r = await load(() => getStore().actions.updatesList(feed.value.next ?? undefined));
-    setReading(false);
+    if (asked.current === mine) setReading(false);
     // A page that came back after the shop changed, or that the runtime answered for another shop, is not this feed's.
     const now = shopNow();
     if (now.shop !== shop || !now.settled) return;

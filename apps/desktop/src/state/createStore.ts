@@ -63,6 +63,7 @@ import {
   type Look,
   type MenuPage,
   type AppState,
+  type CanvasRef,
 } from "./types";
 import { PENDING_TURN_MS, STEER_REFUSED } from "./activity";
 import { savedLook, ROSTER_KEY, seedRoster, saveList, writeStored, readStored, initialState, FACES_KEY } from "./prefs";
@@ -74,7 +75,7 @@ import { reduce, type Action } from "./reducer";
 import { AddUnsure, settledAdd } from "./teamAdd";
 import { createNavigation } from "./navigation";
 import { askDisplay } from "../windows/askDisplay";
-import { bringChatForward, bringLaneForward, laneAway, returnBeforeScopeChange } from "../windows/holder";
+import { bringChatForward, bringSessionForward, returnBeforeScopeChange, sessionAwayAnywhere } from "../windows/holder";
 
 // ---- store ----------------------------------------------------------------------------------
 
@@ -140,8 +141,13 @@ export interface Actions {
   openTasks(): void;
   /** Open one of the side menu's pages; `find` (the palette's "Search History for ...") also focuses History's search box, with `query` in it. */
   openPage(page: MenuPage, opts?: { find?: boolean; query?: string }): void;
-  /** Open one job's page (`jobs.list`'s id), and the shop's activity log. Each returns to where it was opened from. */
+  /** Open one job (`jobs.list`'s id) as the canvas beside the place shown (item 325), with its steps; `openDraft` opens the
+   *  same job leading with the draft it wrote; `closeCanvas` closes either. The shop's activity log is a page, and returns to
+   *  where it was opened from. */
   openJob(job: string): void;
+  openDraft(job: string): void;
+  openCanvas(canvas: CanvasRef | null): void;
+  closeCanvas(): void;
   openActivity(): void;
   /** Mission Control's reads and Pause everyone, straight from the runtime (never cached in the store: a page keeps its
    *  own copy). They reject with the runtime's own error, as the connected runtime's "not yet" for a team it is not told of
@@ -163,6 +169,10 @@ export interface Actions {
    *  `bots.update`. */
   teamPause(): Promise<TeamState>;
   teamResume(): Promise<TeamState>;
+  /** Pauses one member (never the lead), or resumes it: Pause everyone's hold for that member alone, held as the team's writes are.
+   *  Its asks stay in Needs you, answerable. */
+  teamPauseMember(member: string): Promise<TeamState>;
+  teamResumeMember(member: string): Promise<TeamState>;
   /** Adds a member to the viewed shop's team from its template (item 237e), and answers the team as it now stands. */
   teamAdd(member: string): Promise<TeamState>;
   /** Gives a member just added the name the owner chose (`bots.rename`), held as the team's writes are: refused while a switch of shops is on
@@ -187,9 +197,11 @@ export interface Actions {
   routineCreate(shop: string | null, params: NewRoutine): Promise<{ routine: RoutineRow }>;
   routinePause(shop: string | null, routine: string): Promise<{ routine: RoutineRow }>;
   routineResume(shop: string | null, routine: string): Promise<{ routine: RoutineRow }>;
+  routineRemoval(shop: string | null, routine: string, name: string): Promise<OpMap["routine.removal"]["result"]>;
+  routineRemovalDecision(shop: string | null, approval: OpMap["routine.removal"]["result"], approve: boolean): Promise<Record<string, never>>;
+  routineRemove(shop: string | null, routine: string, approval?: string): Promise<{ routine: string }>;
   routineAllowNightReplies(shop: string | null, routine: string): Promise<{ routine: RoutineRow }>;
   routineStopNightReplies(shop: string | null, routine: string): Promise<{ routine: RoutineRow }>;
-  routineRemove(shop: string | null, routine: string): Promise<{ routine: string }>;
   /** The Artifacts page (item 83): the shop's public links, and a publish or a removal of one by the id of the ask the person
    *  settled with a yes (src/runtime/artifactAsks.ts). Nothing else can publish or remove a link. */
   artifactsList(): Promise<OpMap["artifacts.list"]["result"]>;
@@ -217,7 +229,7 @@ export interface Actions {
   sendTo(bot: string, text: string, files?: OutFile[]): Promise<void>;
   /** The bot's own `cron.manage` through the bridge: pause, resume or remove one job, or add one. Rejects with
    *  the bridge's error (Hermes' own text when it refused). */
-  automationDo(bot: string, job: string, action: "pause" | "resume" | "remove"): Promise<void>;
+  automationDo(bot: string, job: string, action: "pause" | "resume" | "remove", approval?: string): Promise<void>;
   addAutomation(p: OpMap["automations.add"]["params"]): Promise<{ job: string; name: string }>;
   /** Plugins: reads and the bot's own `plugins.manage` (the page keeps its own copy). */
   pluginsList(bot: string): Promise<PluginRow[]>;
@@ -1423,7 +1435,10 @@ export function createStore(bridge: BridgeLike, opts: StoreOptions = {}): Store 
     },
     openTasks: () => dispatch({ type: "ui.tasks" }),
     openPage: (page, opts) => dispatch({ type: "ui.page", page, find: opts?.find, query: opts?.query }),
-    openJob: (job) => dispatch({ type: "ui.job", job }),
+    openJob: (job) => dispatch({ type: "ui.canvas", canvas: { kind: "job", job } }),
+    openDraft: (job) => dispatch({ type: "ui.canvas", canvas: { kind: "draft", job } }),
+    openCanvas: (canvas) => dispatch({ type: "ui.canvas", canvas }),
+    closeCanvas: () => dispatch({ type: "ui.canvas", canvas: null }),
     openActivity: () => dispatch({ type: "ui.activity" }),
     missionJobs: () => bridge.request("jobs.list", {}),
     missionJob: (job) => bridge.request("jobs.get", { job }),
@@ -1436,6 +1451,8 @@ export function createStore(bridge: BridgeLike, opts: StoreOptions = {}): Store 
     teamState: () => whileShown(() => bridge.request("team.state", {}), false),
     teamPause: () => whileShown(() => bridge.request("team.pause", {})),
     teamResume: () => whileShown(() => bridge.request("team.resume", {})),
+    teamPauseMember: (member) => whileShown(() => bridge.request("team.pauseMember", { member })),
+    teamResumeMember: (member) => whileShown(() => bridge.request("team.resumeMember", { member })),
     teamAdd: (member) =>
       whileShown(async () => {
         // the shop the add is made in, to know it again when the add is answered or the team is read after it was not
@@ -1459,7 +1476,10 @@ export function createStore(bridge: BridgeLike, opts: StoreOptions = {}): Store 
         // The sidebar and the Team page both read the roster the person lists, and the later `bots.update` only seeds an EMPTY one
         // (`ensureRoster`), so a member the owner just added is listed here, not left to that event (CodeRabbit, 4 Dec 2026). Not when the
         // shop moved meanwhile: the roster in the store is then another shop's, which has its own member list read for it (`readShop`), and
-        // a member made in the shop that was left is not listed in it.
+        // a member made in the shop that was left is not listed in it. The sidebar shows only a member the bot list knows, so the list is
+        // read first, for a runtime that sends no `bots.update` for an add; a read that fails leaves that event to bring it, and the add
+        // stands (item 237e).
+        if (shopMoves === at) await reloadBots().catch(() => undefined);
         if (shopMoves === at) {
           listBot(member, true);
           addedAt.set(member, at);
@@ -1496,7 +1516,9 @@ export function createStore(bridge: BridgeLike, opts: StoreOptions = {}): Store 
     routineCreate: (shop, params) => bridge.request("routine.create", { shop, ...params }),
     routinePause: (shop, routine) => bridge.request("routine.pause", { shop, routine }),
     routineResume: (shop, routine) => bridge.request("routine.resume", { shop, routine }),
-    routineRemove: (shop, routine) => bridge.request("routine.remove", { shop, routine }),
+    routineRemoval: (shop, routine, name) => bridge.request("routine.removal", { shop, routine, name }),
+    routineRemovalDecision: (shop, approval, approve) => bridge.request("routine.removalDecision", { shop, approval, approve }),
+    routineRemove: (shop, routine, approval) => bridge.request("routine.remove", { shop, routine, approval }),
     routineAllowNightReplies: (shop, routine) => bridge.request("routine.allowNightReplies", { shop, routine }),
     routineStopNightReplies: (shop, routine) => bridge.request("routine.stopNightReplies", { shop, routine }),
     artifactsList: () => bridge.request("artifacts.list", {}),
@@ -1550,8 +1572,8 @@ export function createStore(bridge: BridgeLike, opts: StoreOptions = {}): Store 
       // it loads, and the words were meant for this one (Home's Chat ask, a page's box, Run now).
       await (files?.length ? sendFilesIn(bot, text, files, undefined, attached) : sendIn(bot, text, undefined, false));
     },
-    async automationDo(bot, job, action) {
-      await bridge.request(`automations.${action}` as "automations.pause", { bot, job });
+    async automationDo(bot, job, action, approval) {
+      await bridge.request(`automations.${action}` as "automations.remove", approval ? { bot, job, approval } : { bot, job });
       await loadAutomations();
     },
     async addAutomation(p) {
@@ -1724,12 +1746,14 @@ export function createStore(bridge: BridgeLike, opts: StoreOptions = {}): Store 
       else if (state.selectedBot !== bot || state.ui.view !== "chat") await selectBot(bot);
     },
     openSession(id, options) {
-      // Opening a lane that is in the second window takes the person to that window, and main stays where it is; main goes to the lane
+      // Opening a lane or a terminal that is in the second window takes the person to that window, and main stays where it is; main goes to the lane
       // only when the window cannot come forward (item 163l, windows/holder.ts). Any other session opens as it always did, and so does
       // one main opens by itself (`automatic`): that is not a person asking for the lane, and brings no window forward.
-      if (id && !options?.automatic && laneAway(id)) {
-        void bringLaneForward(id).then((forward) => {
-          if (!forward) dispatch({ type: "ui.session", id });
+      if (id && !options?.automatic && sessionAwayAnywhere(id)) {
+        // the person may open something else while the window is asked, so a late refusal must not replace what they chose since
+        const { view: viewThen, session: sessionThen } = state.ui;
+        void bringSessionForward(id).then((forward) => {
+          if (!forward && state.ui.view === viewThen && state.ui.session === sessionThen) dispatch({ type: "ui.session", id });
         });
         return;
       }
