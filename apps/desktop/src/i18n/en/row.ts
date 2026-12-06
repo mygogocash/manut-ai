@@ -1,11 +1,11 @@
 export const row = {
   "row.remove": "Remove from list",
-  "row.removeLast": "The last bot in the list stays",
+  "row.removeLast": "The last team member in the list stays",
   "row.offline": "Not connected",
   "row.thinking": "Thinking…",
   "row.unpin": "Unpin",
   "row.pin": "Pin to top",
-  "row.edit": "Edit bot",
+  "row.edit": "Edit team member",
   "row.actions": "{name} actions",
   "row.answering": "Answering",
   "row.pinned": "Pinned",

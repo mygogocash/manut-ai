@@ -18,7 +18,7 @@ export const pn = {
   "pn.readOnly": "Read-only here · reply in {app}",
   "pn.fewer": "Show fewer",
   "pn.all": "Show all {n}",
-  "pn.note": "Talk to {bot} here: it knows what it did in {places}. “Reply there” points your next message at that thread; ↗ opens it in its app.",
+  "pn.note": "Talk to {bot} here: it knows what it did in {places}. “Reply there” points your next message at that chat; ↗ opens it in its app.",
   "pn.slackDiscord": "other apps",
   "pn.routines": "Routines",
   "pn.noRoutines": "No routines yet.",

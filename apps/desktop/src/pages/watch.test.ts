@@ -44,9 +44,9 @@ describe("channel watch rows", () => {
     const r = (code: string, channel: string | null = null) => reasonWords({ ...W, state: "not_readable", reason: { code, channel } });
     expect(r("not_in_channel", "C0123")).toContain("C0123");
     expect(r("missing_access")).toContain("#og, #ops");
-    expect(r("invalid_auth")).toContain("Slack bot token was rejected");
+    expect(r("invalid_auth")).toContain("Slack did not accept the team member's sign-in");
     expect(r("missing_scope")).toContain("channels:history");
-    expect(r("no_token")).toContain("No Slack bot token");
+    expect(r("no_token")).toContain("No Slack sign-in");
     expect(r("config")).toContain("settings file");
     expect(r("exit_1")).toBe(r("failed"));
     setLang("ko");
