@@ -143,7 +143,7 @@ What a merged row says was not verified or is left, usually a real device, accou
 | 258 | OpenCode, Grok and Gemini still start a fresh terminal view when switching (`docs/decisions/258-start-sessions.md`) |
 | 262b | titles and pull request words by Codex and other agents whose CLI can answer one prompt without tools |
 | 265 | multi-pick questions and multi-question interviews (the window shows them as words; main's card answers them) |
-| 271 | editing an existing workflow and the `webhook` field, a folder picker and a browser spec |
+| 271 | a browser spec (the rest merged as 271b) |
 | 272b | telling a harmless ask from a risky one by Kit's verdict |
 | 281 | the picture-and-measure pass in a real window, in light and dark (the type floor, the switch and the progress bar are done in 281b) |
 | 299b | the helper and lead-merge SKILL.md wording about when CI runs |
