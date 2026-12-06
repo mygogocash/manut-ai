@@ -319,7 +319,8 @@ and faces, and Buddy's model, are settings an owner may never touch.
   that names a `model` is refused. The gateway prices three (`MODEL_PRICES`, `apps/api/src/model-price.ts:32-39`): Sonnet costs
   twenty times what Haiku does a token, and Opus forty. New:
   - `GET /v1/chat/model` answers `{ model, models: { id, inputMicrosUsd, outputMicrosUsd }[] }`: the shop's choice, and the
-    table's models with their prices.
+    table's models with their prices (built in item 238i, with `inputSatangPerMillion` and `outputSatangPerMillion` added so the menu
+    never does money arithmetic; the desktop's half is row 238ib).
   - `POST /v1/chat/model` with exactly `{ model }`, one the table prices (400 `unknown_model` otherwise), answers
     `{ model }`. The choice is kept with the shop's chat records, in the export and gone with the wipe; the log has
     `chat.model_changed` naming the model.
