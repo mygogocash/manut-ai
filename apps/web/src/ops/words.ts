@@ -110,23 +110,23 @@ export function errorText(error: unknown): string {
 /// follows the canvas's Settings and Privacy boards: say what goes, what is not touched, and that it can't
 /// be undone. Sentences that hold a name are functions.
 export const shopDataWords = {
-  tab: "Shop data",
+  tab: "Workspace data",
   title: "Export or delete",
-  when: "Only when the shop asks",
+  when: "Only when the workspace asks",
   intro: (shop: string) =>
-    `The export is one file with everything stored for ${shop}, except the LINE keys. Deleting asks for the shop's name first.`,
-  exportButton: "Export shop data",
+    `The export is one file with everything stored for ${shop}, except the LINE keys. Deleting asks for the workspace's name first.`,
+  exportButton: "Export workspace data",
   exporting: "Exporting",
   exported: (file: string, owner: string) =>
     `Exported as ${file}. It holds customer messages, so give it only to ${owner}.`,
-  deleteButton: "Delete this shop",
+  deleteButton: "Delete this workspace",
   deleteTitle: (shop: string) => `Delete ${shop}?`,
-  undone: "It can't be undone. If the shop wants a copy, export it first.",
-  confirmLabel: "Type the shop's name to confirm:",
+  undone: "It can't be undone. If the workspace wants a copy, export it first.",
+  confirmLabel: "Type the workspace's name to confirm:",
   confirmHelp: "It must match exactly, capitals and spaces included.",
   deleteForGood: "Delete for good",
   deleting: "Deleting",
-  keep: "Keep the shop",
+  keep: "Keep the workspace",
   finish: "Finish deleting",
   runAgain: "Run it again",
   // A live shop's deletion waits for its owner's yes, given through a link the operator sends on LINE.
@@ -179,7 +179,7 @@ export function deleteWhatText(shop: Shop): string {
 export function deleteAfterText(shop: Shop): string {
   const links = `${shop.ownerName}'s approval links stop working`;
   return shop.lineConnectionId
-    ? `${links}, and new messages to the shop's LINE account stop arriving here. The chats in LINE itself are not touched.`
+    ? `${links}, and new messages to the workspace's LINE account stop arriving here. The chats in LINE itself are not touched.`
     : `${links}.`;
 }
 
@@ -194,7 +194,7 @@ export function deletedText(name: string, result: DeletedShop | null, now: numbe
   if (result.schedulesWiped) parts.push(countOf(result.schedulesWiped, "schedule", "schedules"));
   if (result.occurrencesWiped) parts.push(countOf(result.occurrencesWiped, "scheduled run", "scheduled runs"));
   if (result.sessionsWiped) parts.push(countOf(result.sessionsWiped, "sign-in session", "sign-in sessions"));
-  parts.push("the shop's messages and payments");
+  parts.push("the workspace's messages and payments");
   const when = Number.isNaN(Date.parse(result.deletedAt)) ? "" : ` ${whenText(result.deletedAt, now)}`;
   // A shop's Google connection is ended at Google before the vault forgets it. When Google could not be reached the data is
   // gone all the same, and only the owner can end the access that is left.
@@ -229,7 +229,7 @@ export function unfinishedText(deletion: { name: string; partial: boolean; tries
 /// screen, because the button stays disabled until the typed name matches it.
 export function deleteRefusalText(error: unknown): string {
   if (error instanceof ApiError && error.code === "name_mismatch") {
-    return "Nothing was deleted. The name did not match the shop's name exactly. Check the name and type it again.";
+    return "Nothing was deleted. The name did not match the workspace's name exactly. Check the name and type it again.";
   }
   return `Nothing was deleted. ${deleteAnswerText(error)}`;
 }
@@ -258,11 +258,11 @@ export const gateWords = {
   anotherKey: "Enter another key",
   loading: "Loading the pilot gate",
   sideLabel: "Subscription payments",
-  noShops: "No shops yet.",
+  noShops: "No workspaces yet.",
   measured: (iso: string, now: number = Date.now()) => `Measured ${formatStamp(iso, now)}`,
   intro: (gate: PilotGate) => {
     const days = gate.rules.trialDays;
-    return `Phase 1 passes when at least ${gate.cohort.paid.thresholdPercent}% of shops pay ${formatBaht(gate.rules.priceSatang)} after their ${days} free days, and at least ${gate.cohort.active.thresholdPercent}% are still active on day ${days}. A shop is counted once its day ${days} has passed.`;
+    return `Phase 1 passes when at least ${gate.cohort.paid.thresholdPercent}% of workspaces pay ${formatBaht(gate.rules.priceSatang)} after their ${days} free days, and at least ${gate.cohort.active.thresholdPercent}% are still active on day ${days}. A workspace is counted once its day ${days} has passed.`;
   },
   status: {
     not_enough_data: "Not enough data yet",
@@ -273,35 +273,35 @@ export const gateWords = {
   statusText: (gate: PilotGate): string => {
     const { counted, paid, active, status } = gate.cohort;
     const day = gate.rules.trialDays;
-    if (status === "not_enough_data") return `No shop has reached the end of day ${day} yet, so nothing is counted.`;
-    const shops = `counting ${counted} ${counted === 1 ? "shop" : "shops"}`;
+    if (status === "not_enough_data") return `No workspace has reached the end of day ${day} yet, so nothing is counted.`;
+    const shops = `counting ${counted} ${counted === 1 ? "workspace" : "workspaces"}`;
     if (status === "on_track") return `Both shares are at or above their lines, ${shops}.`;
     if (!paid.met && !active.met) {
-      return `Paying shops are under ${paid.thresholdPercent}% and shops active on day ${day} under ${active.thresholdPercent}%, ${shops}.`;
+      return `Paying workspaces are under ${paid.thresholdPercent}% and workspaces active on day ${day} under ${active.thresholdPercent}%, ${shops}.`;
     }
-    if (!paid.met) return `Paying shops are under ${paid.thresholdPercent}%, ${shops}.`;
-    return `Shops active on day ${day} are under ${active.thresholdPercent}%, ${shops}.`;
+    if (!paid.met) return `Paying workspaces are under ${paid.thresholdPercent}%, ${shops}.`;
+    return `Workspaces active on day ${day} are under ${active.thresholdPercent}%, ${shops}.`;
   },
   unavailable:
-    "The API could not read every shop's records, so it did not measure the gate rather than leave a shop out. Try again.",
+    "The API could not read every workspace's records, so it did not measure the gate rather than leave a workspace out. Try again.",
 
   // The two shares
   paidTitle: (priceSatang: number) => `Paid ${formatBaht(priceSatang)}`,
-  paidHelp: (priceSatang: number) => `The shop's payments to Manut AI add up to ${formatBaht(priceSatang)}.`,
+  paidHelp: (priceSatang: number) => `The workspace's payments to Manut AI add up to ${formatBaht(priceSatang)}.`,
   activeTitle: (day: number) => `Active on day ${day}`,
   activeHelp: (windowDays: number, day: number) =>
     `The owner decided a reply in the ${windowDays} days up to and including day ${day}.`,
-  noShare: "No shops yet",
+  noShare: "No workspaces yet",
   shareOf: (count: number, counted: number) =>
-    counted === 0 ? "No shop has finished its free days." : `${count} of ${counted} ${counted === 1 ? "shop" : "shops"}.`,
+    counted === 0 ? "No workspace has finished its free days." : `${count} of ${counted} ${counted === 1 ? "workspace" : "workspaces"}.`,
   meets: (linePercent: number) => `At or above ${linePercent}%`,
   under: (linePercent: number) => `Under ${linePercent}%`,
 
   // The cohort table
-  shopsTitle: "Shops",
+  shopsTitle: "Workspaces",
   shopsNote: (counted: number, total: number) => `${counted} of ${total} counted`,
   columns: {
-    shop: "Shop",
+    shop: "Workspace",
     started: "Trial started",
     today: "Today",
     paid: "Paid",
@@ -333,9 +333,9 @@ export const gateWords = {
   // Shops left out of the count, each with why (the owner's rule of 1 Dec 2026: a shop leaves the count once its owner
   // says yes to deleting its data, before the deletion finishes, so a share that moved is never a mystery)
   leftOutTitle: "Left out of the count",
-  leftOutNote: (count: number) => `${count} ${count === 1 ? "shop" : "shops"}`,
+  leftOutNote: (count: number) => `${count} ${count === 1 ? "workspace" : "workspaces"}`,
   leftOutHint:
-    "A shop leaves the count once its owner says yes to deleting its data, even before the deletion finishes. The shares above do not include these shops.",
+    "A workspace leaves the count once its owner says yes to deleting its data, even before the deletion finishes. The shares above do not include these workspaces.",
   /// Why a shop is not counted. A reason this console has no words for yet is shown as the API's code, never dropped.
   leftOutWhy: (shop: GateLeftOut) =>
     shop.reason === "deletion_confirmed"
@@ -348,8 +348,8 @@ export const gateWords = {
   // Recording the shop's payment to Manut AI
   formTitle: "Record a subscription payment",
   formHint:
-    "The shop paying Manut AI, not a customer's order. Record it only after you see the money arrive in Manut AI's bank account. A slip photo alone is not proof.",
-  shopLabel: "Shop",
+    "The workspace paying Manut AI, not a customer's order. Record it only after you see the money arrive in Manut AI's bank account. A slip photo alone is not proof.",
+  shopLabel: "Workspace",
   amountLabel: "Amount in baht",
   slipLabel: "Slip reference",
   slipHelp: "The reference number printed on the bank slip. Each slip is recorded once.",
@@ -393,7 +393,7 @@ export const gateWords = {
   linkUnexpected: "Stripe answered with a page other than the one asked for, so it was not shown. Try again.",
   linkUnavailable: "Stripe could not be reached, so no link was made. Try again in a minute.",
   linkNotKept:
-    "Stripe made the page, but the shop's records could not keep it, so it was not shown and nobody can pay it. Try again.",
+    "Stripe made the page, but the workspace's records could not keep it, so it was not shown and nobody can pay it. Try again.",
 } as const;
 
 /// The Audit page: one shop's audit log (docs/pilot-api.md, "Audit log"), newest first. Each entry reads as one
@@ -403,14 +403,14 @@ export const auditWords = {
   nav: "Audit",
   title: "Audit",
   intro:
-    "Who did what for this shop, and when, newest first. The log keeps who and what only: never a customer's words, a reply's text or a key.",
-  shopLabel: "Shop",
+    "Who did what for this workspace, and when, newest first. The log keeps who and what only: never a customer's words, a reply's text or a key.",
+  shopLabel: "Workspace",
   refresh: "Refresh",
   tryAgain: "Try again",
   anotherKey: "Enter another key",
   loading: "Loading the audit log",
-  empty: "Nothing recorded for this shop yet.",
-  noShops: "No shops yet.",
+  empty: "Nothing recorded for this workspace yet.",
+  noShops: "No workspaces yet.",
   older: "Show older entries",
   loadingOlder: "Loading older entries",
   listLabel: (shop: string) => `${shop}'s audit log`,
@@ -456,7 +456,7 @@ export function auditActorText(actor: AuditActor, ownerName: string, names: Audi
       return actor.email ?? "An operator (no Access identity)";
     case "owner":
       if (!actor.id || actor.id === OWNER_LINK_ID) return ownerName;
-      if (actor.id === OWN_SESSION_ID) return `${ownerName} (the shop's own session)`;
+      if (actor.id === OWN_SESSION_ID) return `${ownerName} (the workspace's own session)`;
       return `${ownerName} (linked account ${actor.id})`;
     case "helper":
       return nameOf(names, actor.id) ?? `Helper ${actor.id}`;
@@ -488,20 +488,20 @@ type AuditContext = { ownerName: string; names: AuditNames };
 
 /// What each action did, said after who did it.
 const AUDIT_ACTIONS: Readonly<Record<string, (entry: AuditEntry, context: AuditContext) => string>> = {
-  "shop.created": () => "created the shop",
+  "shop.created": () => "created the workspace",
   "line.connected": (entry) =>
-    entry.subject.previousConnectionId ? "connected a new LINE account in place of the old one" : "connected the shop's LINE account",
+    entry.subject.previousConnectionId ? "connected a new LINE account in place of the old one" : "connected the workspace's LINE account",
   "reply.proposed": () => "proposed a reply",
   "payment.recorded": (entry) => `recorded an order payment${amountOf(entry)}`,
   "subscription_payment.recorded": (entry) => `recorded a subscription payment${amountOf(entry)}`,
   "model.cap_set": (entry) =>
     `set the monthly model cap${entry.amountSatang === undefined ? "" : ` to ${formatBaht(entry.amountSatang)}`}`,
   "model.cap_cleared": () => "cleared the model cap, so the default applies again",
-  "deletion.requested": () => "asked to delete the shop's data",
+  "deletion.requested": () => "asked to delete the workspace's data",
   "reply.decided": () => "decided a reply",
-  "deletion.decided": () => "answered the request to delete the shop's data",
-  "consent.given": () => "allowed Manut AI to send for the shop",
-  "consent.withdrawn": () => "withdrew permission to send for the shop",
+  "deletion.decided": () => "answered the request to delete the workspace's data",
+  "consent.given": () => "allowed Manut AI to send for the workspace",
+  "consent.withdrawn": () => "withdrew permission to send for the workspace",
   "dispatch.started": () => "started sending an approved action",
   "dispatch.settled": () => "finished sending an approved action",
   "attempt.started": () => "started a worker attempt",
@@ -532,7 +532,7 @@ const AUDIT_ACTIONS: Readonly<Record<string, (entry: AuditEntry, context: AuditC
   "team.member_removed": (entry) => `removed ${entry.subject.memberId ?? "a member"} from the team`,
   "team.member_paused": (entry) => `paused ${entry.subject.memberId ?? "a member"}`,
   "team.member_resumed": (entry) => `resumed ${entry.subject.memberId ?? "a member"}`,
-  "template.applied": () => "set the shop up from a template",
+  "template.applied": () => "set the workspace up from a template",
   "question.answered": () => "recorded the owner's answer to a first-week question",
   // The owner's people (docs/people.md). The log holds ids only, so a name comes from the people list when it has one.
   "invite.created": (entry, { names }) => `invited ${nameOf(names, entry.subject.inviteId) ?? "a helper"}`,
@@ -540,12 +540,12 @@ const AUDIT_ACTIONS: Readonly<Record<string, (entry: AuditEntry, context: AuditC
     const name = nameOf(names, entry.subject.inviteId);
     return name ? `cancelled ${name}'s invite` : "cancelled an invite";
   },
-  "helper.joined": () => "joined the shop through an invite",
+  "helper.joined": () => "joined the workspace through an invite",
   "helper.session_opened": () => "signed in on another device",
   "helper.removed": (entry, { names }) => `removed ${nameOf(names, entry.subject.helperId) ?? "a helper"}`,
   // A helper who deleted their own account from the app (docs/pilot-api.md, "Deleting your own account"): the actor is the
   // helper, so the sentence names them first.
-  "helper.left": () => "deleted their account and left the shop",
+  "helper.left": () => "deleted their account and left the workspace",
   "away.set": (entry, { ownerName, names }) =>
     `set ${nameOf(names, entry.subject.helperId) ?? "a helper"} to cover messages while ${ownerName} is away`,
   "away.cleared": (entry, { names }) => {
@@ -563,10 +563,10 @@ const AUDIT_ACTIONS: Readonly<Record<string, (entry: AuditEntry, context: AuditC
   // helper's own doing, so it is said of them.
   // An operator links the owner's account on a code; an owner who made the shop themselves is linked as they make it.
   "owner.linked": (entry, { ownerName }) =>
-    entry.actor.kind === "owner" ? "became the shop's owner as they made it" : `linked ${ownerName}'s account to the shop`,
-  "owner.unlinked": (_entry, { ownerName }) => `unlinked ${ownerName}'s account from the shop`,
-  "owner.session_opened": () => "signed in to the shop on a device",
-  "owner.session_ended": () => "signed out of the shop on a device",
+    entry.actor.kind === "owner" ? "became the workspace's owner as they made it" : `linked ${ownerName}'s account to the workspace`,
+  "owner.unlinked": (_entry, { ownerName }) => `unlinked ${ownerName}'s account from the workspace`,
+  "owner.session_opened": () => "signed in to the workspace on a device",
+  "owner.session_ended": () => "signed out of the workspace on a device",
   "helper.session_ended": () => "signed out on a device",
   // Owner messages on LINE (docs/pilot-api.md, "Owner messages on LINE"): where Manut AI's cards and morning brief go. The log
   // never holds the code or who the owner is on LINE, so the words name only the shop's owner. The API writes the code and
@@ -585,10 +585,10 @@ const AUDIT_ACTIONS: Readonly<Record<string, (entry: AuditEntry, context: AuditC
       : `unlinked ${ownerName}'s LINE from Manut AI's account, so no more cards or briefs go there`,
   // A shop its owner made in the app, signed in, with no operator (docs/several-shops.md, "A shop its owner makes"). The
   // log names the owner's account by its id, which the actor says.
-  "shop.made_by_owner": () => "made the shop themselves in the app, with no operator",
+  "shop.made_by_owner": () => "made the workspace themselves in the app, with no operator",
   // The pilot gate's cohort (docs/pilot-api.md, "The pilot gate"): a shop its owner made counts once an operator adds it.
-  "cohort.added": () => "counted the shop in the pilot gate's cohort",
-  "cohort.removed": () => "left the shop out of the pilot gate's cohort again",
+  "cohort.added": () => "counted the workspace in the pilot gate's cohort",
+  "cohort.removed": () => "left the workspace out of the pilot gate's cohort again",
   // Browser control (docs/browser-control.md): the vault's site sign-ins and the outposts that type them. The log holds
   // ids only, never a username or a password.
   "signin.created": () => "added a site sign-in to the vault",
@@ -614,7 +614,7 @@ const AUDIT_ACTIONS: Readonly<Record<string, (entry: AuditEntry, context: AuditC
   // The owner's own Connections: the log keeps the outpost's id, never the name the owner typed.
   "outpost.renamed": () => "renamed an outpost",
   // The whole vault sealed again under a new key after a rotation (no ids: the counts were in the operator's answer).
-  "vault.resealed": () => "sealed the shop's vault again under a new key",
+  "vault.resealed": () => "sealed the workspace's vault again under a new key",
   // One page of the walk over every webhook address after a rotation (item 109b), in the platform's own log: its counts
   // only, never an address, a Mac or a secret.
   "hooks.resealed": (entry) => `sealed webhook secrets again under a new key${walkedWords(entry.counts)}`,
@@ -645,8 +645,8 @@ const AUDIT_ACTIONS: Readonly<Record<string, (entry: AuditEntry, context: AuditC
     entry.outcome === "declined" ? "chose not to connect a Google account on Google's page"
       : entry.subject.previousConnectionId ? "connected a Google account in place of the old one"
         : "connected a Google account for the books sheet",
-  "google.disconnected": () => "disconnected the shop's Google account",
-  "google.broken": () => "found that Google no longer accepts the shop's Google connection",
+  "google.disconnected": () => "disconnected the workspace's Google account",
+  "google.broken": () => "found that Google no longer accepts the workspace's Google connection",
   "google.sheet_created": (_entry, { ownerName }) => `made the books sheet in ${ownerName}'s Google Drive`,
   "google.appended": (entry, { ownerName }) =>
     entry.outcome === "failed" ? `could not append a month of the books to ${ownerName}'s Google Sheet`
@@ -654,8 +654,8 @@ const AUDIT_ACTIONS: Readonly<Record<string, (entry: AuditEntry, context: AuditC
         ? `sent a month of the books to ${ownerName}'s Google Sheet without learning whether it landed`
         : `appended a month of the books to ${ownerName}'s Google Sheet`,
   // The system noting the month's charged model spend reaching 80% of the cap, then all of it (docs/model-gateway.md).
-  "model.cap_near": (entry) => `noted that the shop's model spend${monthOfEntry(entry)} reached 80% of its monthly cap${amountOf(entry)}`,
-  "model.cap_reached": (entry) => `noted that the shop's model spend${monthOfEntry(entry)} reached its monthly cap${amountOf(entry)}`,
+  "model.cap_near": (entry) => `noted that the workspace's model spend${monthOfEntry(entry)} reached 80% of its monthly cap${amountOf(entry)}`,
+  "model.cap_reached": (entry) => `noted that the workspace's model spend${monthOfEntry(entry)} reached its monthly cap${amountOf(entry)}`,
   // Artifact links (docs/pilot-api.md, "Artifact links"): a page published as a link anyone with it can open, and one taken
   // down. The log names the link by its id only, never its title, its text or the link itself.
   "artifact.published": () => "published a page as a public link",
@@ -684,7 +684,7 @@ function monthOfEntry(entry: AuditEntry): string {
 
 /// What one of a helper's two switches lets them see, as the People board says it (`HELPER_ACCESS` in @manut/people-rules).
 function accessWords(access: string | undefined): string {
-  return access === "sales" ? "sales and the AI budget" : access === "chats" ? "customer chats and orders" : "more of the shop";
+  return access === "sales" ? "sales and the AI budget" : access === "chats" ? "customer chats and orders" : "more of the workspace";
 }
 
 /// The words for the kind of step an entry is about, read off the ids it names: a write's carry the request, a sign-in's the
@@ -785,7 +785,7 @@ const AUDIT_REASONS: Readonly<Record<string, string>> = {
   access_denied: "The owner said no on Google's page.",
   not_revoked: "Google could not be reached to end the access; the owner can remove it in their Google account.",
   invalid_grant: "Google no longer accepts the access the owner gave.",
-  google_broken: "Google no longer accepts the shop's Google connection.",
+  google_broken: "Google no longer accepts the workspace's Google connection.",
   google_unavailable: "Google did not answer.",
   google_not_configured: "Google is not set up for Manut AI yet.",
   no_answer: "Google's answer was lost, so nobody can say whether the rows landed.",
@@ -807,10 +807,10 @@ const AUDIT_REASONS: Readonly<Record<string, string>> = {
   month_already_sent: "That month was sent to the sheet after this request was made, so nothing was written. Asked again, it says so first.",
   sheet_changed: "The books sheet changed after this request was made, so nothing was written.",
   // Why a payment Stripe reported was not counted (stripe-payments.ts): nothing was recorded for any of them.
-  unknown_checkout: "It was for a payment link this shop never made.",
+  unknown_checkout: "It was for a payment link this workspace never made.",
   wrong_currency: "It was not in baht.",
   wrong_amount: "It was not the amount the payment link asked for.",
-  budget: "The shop's model budget ran out.",
+  budget: "The workspace's model budget ran out.",
   silent: "The worker stopped reporting.",
   deadline: "The attempt ran out of time.",
   attempt_ended: "Its attempt had already ended.",
@@ -828,7 +828,7 @@ const AUDIT_REASONS: Readonly<Record<string, string>> = {
   member_off: "Its team member was not on.",
   member_paused: "Its team member was paused.",
   // A shop its owner made does no work, and spends nothing on the model, until an operator counts it in (Count it).
-  not_counted_in: "The shop's owner made it, and it is not counted in yet.",
+  not_counted_in: "The workspace's owner made it, and it is not counted in yet.",
   routines_off: "Routines were switched off.",
   cloud_off: "Cloud work was switched off.",
   nothing_to_answer: "No customer message was waiting.",
@@ -839,7 +839,7 @@ const AUDIT_REASONS: Readonly<Record<string, string>> = {
   sign_in_broken: "The site had refused the saved password, so a new one was needed.",
   outpost_not_found: "There was no such outpost.",
   outpost_asleep: "The outpost was asleep.",
-  grant_not_found: "The shop had no such grant.",
+  grant_not_found: "The workspace had no such grant.",
   wrong_outpost: "It was for another outpost.",
   grant_used: "The grant had already been used.",
   grant_expired: "The grant had run out of its 60 seconds.",
@@ -877,7 +877,7 @@ const AUDIT_REASONS: Readonly<Record<string, string>> = {
   // (docs/pilot-api.md, "Submitting through a browser"). Words the Drafts page has for its own jobs (`not_my_job`,
   // `not_connected`) stay its own; these are for the audit log.
   not_my_job: "That job belongs to another member of the team.",
-  not_connected: "The shop had nothing connected for that job, or the sign-in was not in the vault.",
+  not_connected: "The workspace had nothing connected for that job, or the sign-in was not in the vault.",
   kind_mismatch: "The write and the member's rules disagreed about what kind of approval it needs, so nobody was asked.",
   unknown_member: "The team member is not one the rules know.",
   unknown_capability: "The job is not one the rules know.",
@@ -1108,19 +1108,19 @@ export const modelSpendWords = {
   nav: "Model spend",
   title: "Model spend",
   intro:
-    "What each shop's AI team has spent on language models in a month, against the shop's monthly cap. Every call is priced and held against the cap before it is made, and a call that would pass the cap is refused. Spend is shown rounded up and what is left rounded down, so a shop never looks to have more room than it has.",
-  shopLabel: "Shop",
+    "What each workspace's AI team has spent on language models in a month, against the workspace's monthly cap. Every call is priced and held against the cap before it is made, and a call that would pass the cap is refused. Spend is shown rounded up and what is left rounded down, so a workspace never looks to have more room than it has.",
+  shopLabel: "Workspace",
   monthLabel: "Month",
   thisMonth: "This month",
   refresh: "Refresh",
   tryAgain: "Try again",
   anotherKey: "Enter another key",
   loading: "Loading model spend",
-  noShops: "No shops yet.",
+  noShops: "No workspaces yet.",
   /// The API names the setting it cannot read: a model setting it was given that is not a whole number, or one it needs.
   notConfigured: (setting?: string) =>
     `The model gateway is not set up: ${setting ? `the API setting ${setting}` : "one of the API's model settings"} is missing or cannot be read. Ask whoever deploys the API to fix it, then try again.`,
-  unavailable: "The API could not read this shop's model meter, so no spend is shown. Try again.",
+  unavailable: "The API could not read this workspace's model meter, so no spend is shown. Try again.",
   capUnconfirmed: "The API could not confirm the cap, so it may not have changed. Check the cap shown, then try again.",
 
   // Where the month stands
@@ -1141,7 +1141,7 @@ export const modelSpendWords = {
         : "That month's spend and holds reached the cap.",
   /// The API keeps one cap per shop, not one per month, so an earlier month is read against the cap as it is now.
   pastNote:
-    "The cap and what is left use the shop's cap as it is now. The API does not keep what the cap was in an earlier month.",
+    "The cap and what is left use the workspace's cap as it is now. The API does not keep what the cap was in an earlier month.",
   /// A threshold the month's charged spend reached, as the API noted it: when, against which cap, and the spend then.
   crossingText: (crossing: ModelCrossing, now: number = Date.now()) => {
     const cap = moneyText(crossing.capSatang);
@@ -1152,11 +1152,11 @@ export const modelSpendWords = {
   // The shops near or at their caps this month, across all shops (`GET /v1/admin/model/alerts`)
   alertsTitle: "Near or at the cap this month",
   alertsHelp:
-    "Every shop whose model spend this month has reached 80% of its cap, or all of it. Only what was charged counts: a call in progress counts once it is.",
-  alertsLoading: "Loading the shops near their caps",
-  alertsEmpty: "No shop's model spend has reached 80% of its cap this month.",
-  alertsUnavailable: "The API could not read which shops are near their caps. Try again.",
-  alertsTruncated: (shown: number) => `Showing the first ${countOf(shown, "shop", "shops")}: the API lists no more at once.`,
+    "Every workspace whose model spend this month has reached 80% of its cap, or all of it. Only what was charged counts: a call in progress counts once it is.",
+  alertsLoading: "Loading the workspaces near their caps",
+  alertsEmpty: "No workspace's model spend has reached 80% of its cap this month.",
+  alertsUnavailable: "The API could not read which workspaces are near their caps. Try again.",
+  alertsTruncated: (shown: number) => `Showing the first ${countOf(shown, "workspace", "workspaces")}: the API lists no more at once.`,
   alertTag: (percent: number) =>
     percent >= 100 ? { label: "At the cap", className: "tag err" } : { label: "Near the cap", className: "tag warn" },
   showButton: "Show",
@@ -1177,7 +1177,7 @@ export const modelSpendWords = {
   leftHelp: "The cap less what is spent and held.",
   capLabel: "Monthly cap",
   capSource: (usage: Pick<ModelUsage, "capSource" | "capOverride">, now: number = Date.now()) => {
-    if (usage.capSource !== "override") return "The default. No operator has set one for this shop.";
+    if (usage.capSource !== "override") return "The default. No operator has set one for this workspace.";
     const set = usage.capOverride;
     return set ? `Set by ${set.setBy ?? NO_IDENTITY}${whenAfter(set.setAt, now)}.` : "Set by an operator.";
   },
@@ -1217,7 +1217,7 @@ export const modelSpendWords = {
   clearButton: "Use the default cap",
   clearing: "Clearing",
   clearHelp: (hasOverride: boolean) =>
-    hasOverride ? "Removes this shop's own cap, so the default applies again." : "This shop already uses the default cap.",
+    hasOverride ? "Removes this workspace's own cap, so the default applies again." : "This workspace already uses the default cap.",
   badCap: "Write the cap in baht, like 300 or 300.50. It must be more than ฿0.",
   tooBigCap: `The cap can be at most ${moneyText(MODEL_CAP_MAX_SATANG)}.`,
   /// The cap as the API's answer says it now stands, so what the page confirms is what was written, not what was typed.
@@ -1342,14 +1342,14 @@ function listOf(parts: string[]): string {
 /// The console's new-shop form (NewShopForm.tsx): a shop's name, its owner's name, and the shop template it starts from.
 /// A template's own words are the API's; these say what it sets up.
 export const newShopWords = {
-  button: "New shop",
-  title: "New shop",
-  nameLabel: "Shop's name",
+  button: "New workspace",
+  title: "New workspace",
+  nameLabel: "Workspace's name",
   ownerLabel: "Owner's name",
   templateLabel: "Start from a template",
   noTemplate: "No template",
   noTemplateHelp: "Every team member on, no routines and no first-week questions.",
-  templatesUnavailable: "The API could not list the templates, so the shop can only start without one. Try again later.",
+  templatesUnavailable: "The API could not list the templates, so the workspace can only start without one. Try again later.",
   summaryLabel: (template: string) => `What ${template} sets up`,
   teamLine: (team: string[]) => `Turns on ${listOf(team.map(memberName))}. Manut is always on.`,
   routinesNote: "Each starts paused until the owner turns it on, so nothing runs by surprise. A run only ever drafts.",
@@ -1357,7 +1357,7 @@ export const newShopWords = {
     `${routine.when}: ${routine.does}${routine.asksFirst ? ". Asks first." : ""}`,
   questionsLine: (count: number, owner: string) =>
     `${count} questions for Manut to ask ${owner || "the owner"} in the first week.`,
-  create: "Create shop",
+  create: "Create workspace",
   creating: "Creating",
   cancel: "Cancel",
   anotherKey: "Enter another key",
@@ -1368,12 +1368,12 @@ export function newShopErrorText(error: unknown): string {
   if (error instanceof ApiError && !isAuthError(error)) {
     switch (error.code) {
       case "unknown_template":
-        return "The API does not know that template. Reload the page and choose again. No shop was made.";
+        return "The API does not know that template. Reload the page and choose again. No workspace was made.";
       case "invalid_request":
       case "invalid_body":
-        return "Enter the shop's name and its owner's name, each up to 200 characters. No shop was made.";
+        return "Enter the workspace's name and its owner's name, each up to 200 characters. No workspace was made.";
       case "shop_unavailable":
-        return "The API could not make the shop. No shop was made; try again.";
+        return "The API could not make the workspace. No workspace was made; try again.";
     }
   }
   return errorText(error);
@@ -1385,7 +1385,7 @@ export const questionsWords = {
   intro: (owner: string, template: string | null) =>
     `${template ? `Made from the ${template} template. ` : ""}Ask ${owner} these in the first week, so what the team knows comes from ${owner}. Write each answer as a sentence that stands on its own: it becomes a fact ${owner} said, on the Memory page, where it can be corrected or forgotten.`,
   listLabel: "First-week questions",
-  none: "This shop was not made from a template, so there are no first-week questions.",
+  none: "This workspace was not made from a template, so there are no first-week questions.",
   answered: "Answered",
   forgotten: (owner: string) => `Answered, then forgotten at ${owner}'s word. The team no longer knows it.`,
   answerLabel: (owner: string) => `${owner}'s answer`,
@@ -1394,7 +1394,7 @@ export const questionsWords = {
   save: "Save answer",
   saving: "Saving",
   loading: "Loading the first-week questions",
-  unavailable: "The API could not read this shop's questions. Try again.",
+  unavailable: "The API could not read this workspace's questions. Try again.",
   tryAgain: "Try again",
 };
 
@@ -1411,7 +1411,7 @@ export function questionErrorText(error: unknown): string {
       case "full":
         return memoryWords.full;
       case "not_found":
-        return "This question is no longer on the shop. Refresh the page.";
+        return "This question is no longer on the workspace. Refresh the page.";
       case "questions_unavailable":
         return "The API could not save the answer. Nothing was saved; try again.";
     }
@@ -1443,16 +1443,16 @@ export const peopleWords = {
   /// list): the API lets the linked account invite, cancel, remove and set cover as an operator does, and nothing else can.
   intro: (owner: string, linked: boolean) =>
     linked
-      ? `Who can use Manut AI for this shop. ${owner} can invite, cancel, remove and set cover from their own sign-in too, so a change may be theirs. Make a change here when ${owner} asks you to.`
-      : `Who can use Manut AI for this shop. ${owner} has no account linked yet, so only an operator can change this list. Make a change here when ${owner} asks you to.`,
-  shopLabel: "Shop",
+      ? `Who can use Manut AI for this workspace. ${owner} can invite, cancel, remove and set cover from their own sign-in too, so a change may be theirs. Make a change here when ${owner} asks you to.`
+      : `Who can use Manut AI for this workspace. ${owner} has no account linked yet, so only an operator can change this list. Make a change here when ${owner} asks you to.`,
+  shopLabel: "Workspace",
   refresh: "Refresh",
   tryAgain: "Try again",
   anotherKey: "Enter another key",
   loading: "Loading people",
-  noShops: "No shops yet.",
-  unavailable: "The API could not read this shop's people. Try again.",
-  saveUnavailable: "The API could not read or save this shop's people. Check the list, then try again.",
+  noShops: "No workspaces yet.",
+  unavailable: "The API could not read this workspace's people. Try again.",
+  saveUnavailable: "The API could not read or save this workspace's people. Check the list, then try again.",
   /// The API names the setting an invite's link needs: where the web app lives, or the secret that signs the link.
   notConfigured: (setting?: string) =>
     `The API cannot make invite links: ${setting ? `its setting ${setting}` : "one of its link settings"} is missing or cannot be read. Ask whoever deploys the API to fix it, then try again.`,
@@ -1493,13 +1493,13 @@ export const peopleWords = {
     "8 letters and numbers, as the owner's app shows them: like K7M4-X9RQ. Capitals or small letters, with or without the dash.",
   /// How an operator confirms a code is not settled by the owner yet (docs/decisions.md): until it is, the page says where a code
   /// may be taken from.
-  codeTake: "Take the code only from the owner, on a call or in the shop's own chat.",
+  codeTake: "Take the code only from the owner, on a call or in the workspace's own chat.",
   link: "Link",
   linking: "Linking",
   linked: (owner: string, shop: string) => `Linked. ${shop} now shows in ${owner}'s app.`,
   unlink: "Unlink",
   unlinkTitle: (owner: string) => `Unlink ${owner}'s account?`,
-  unlinkEffect: (owner: string) => `${owner}'s app will be signed out of this shop on every device.`,
+  unlinkEffect: (owner: string) => `${owner}'s app will be signed out of this workspace on every device.`,
   unlinkNote: (owner: string) => `${owner} can link the account again later with a new code.`,
   unlinkYes: (owner: string) => `Unlink ${owner}'s account`,
   unlinkNo: "Keep the link",
@@ -1634,7 +1634,7 @@ export function peopleErrorText(error: unknown): string {
       case "already_helper":
         return "That person is already a helper.";
       case "helper_limit":
-        return "A shop can have up to 3 helpers, and invites that wait count too. Remove a helper or cancel an invite first.";
+        return "A workspace can have up to 3 helpers, and invites that wait count too. Remove a helper or cancel an invite first.";
       case "bad_identity":
         return "Write a LINE ID, or an email address like name@example.com.";
       case "invalid_request":
@@ -1668,12 +1668,12 @@ export function ownerAccountErrorText(error: unknown, action: "link" | "unlink")
         case "code_expired":
           return "That code has run out. A code works for 15 minutes. Ask the owner for a new one.";
         case "already_linked":
-          return "This shop is already linked to an account. Unlink it first.";
+          return "This workspace is already linked to an account. Unlink it first.";
         case "invalid_request":
           return "Write the code the owner's app shows: 8 letters and numbers, like K7M4-X9RQ.";
         // The link was made, but the account's list of shops could not be written, so the shop is not on the owner's list yet.
         case "index_unavailable":
-          return "The account is linked, but the owner's app cannot list the shop yet. Ask the owner for a new code and link again to put it there.";
+          return "The account is linked, but the owner's app cannot list the workspace yet. Ask the owner for a new code and link again to put it there.";
         // The code was used up first, so it may or may not have linked: the operator reads the list to see.
         case "shops_unavailable":
           return "The API could not link the account just now. Press Refresh to see whether it did, then try again with a new code from the owner.";
@@ -1681,7 +1681,7 @@ export function ownerAccountErrorText(error: unknown, action: "link" | "unlink")
     } else {
       switch (error.code) {
         case "not_linked":
-          return "This shop has no linked account now. The list was refreshed.";
+          return "This workspace has no linked account now. The list was refreshed.";
         case "shops_unavailable":
           return peopleWords.saveUnavailable;
       }
@@ -1697,19 +1697,19 @@ export const memoryWords = {
   nav: "Memory",
   title: "Memory",
   intro: (owner: string) =>
-    `What Manut's team knows about this shop, and where each fact came from. Correct or forget a fact only when ${owner} asks you to. What a customer said is not used until ${owner} says it is true, and is not shown in this console.`,
+    `What Manut's team knows about this workspace, and where each fact came from. Correct or forget a fact only when ${owner} asks you to. What a customer said is not used until ${owner} says it is true, and is not shown in this console.`,
   /// Stands where a fact is when a customer said it. The console does not hold the words or the chat (`withoutCustomerWords`), so the
   /// row says what it is and has no Correct, Forget or It's true: an operator cannot relay the owner's say over words they cannot read.
   customerFact: (confirmed: boolean, owner: string) =>
     confirmed
       ? `Something a customer said, which ${owner} said is true. Its words are not shown in this console.`
       : `Something a customer said, waiting for ${owner}. Its words are not shown in this console.`,
-  shopLabel: "Shop",
+  shopLabel: "Workspace",
   refresh: "Refresh",
   tryAgain: "Try again",
   anotherKey: "Enter another key",
   loading: "Loading what the team knows",
-  noShops: "No shops yet.",
+  noShops: "No workspaces yet.",
   unavailable: "The API could not read what the team knows. Try again.",
 
   // The board's groups: each band has its title, and a note on what its rows are
@@ -1818,20 +1818,20 @@ export const draftsWords = {
   nav: "Drafts",
   title: "Drafts",
   intro:
-    "What Nam, Pim and Ton did for this shop, newest first: who had each job, how it ended and what it cost. Every draft is only a draft: it has not been sent to anyone, and nothing on this page sends it. A reply goes out only when its owner approves it. The words of a draft are not shown in this console.",
-  shopLabel: "Shop",
+    "What Nam, Pim and Ton did for this workspace, newest first: who had each job, how it ended and what it cost. Every draft is only a draft: it has not been sent to anyone, and nothing on this page sends it. A reply goes out only when its owner approves it. The words of a draft are not shown in this console.",
+  shopLabel: "Workspace",
   refresh: "Refresh",
   tryAgain: "Try again",
   anotherKey: "Enter another key",
   loading: "Loading drafts",
-  empty: "Nobody on the team has worked for this shop yet.",
+  empty: "Nobody on the team has worked for this workspace yet.",
   emptyHint: "A job starts with POST /v1/admin/workers/run.",
-  noShops: "No shops yet.",
+  noShops: "No workspaces yet.",
   older: "Show older jobs",
   loadingOlder: "Loading older jobs",
   listLabel: (shop: string) => `${shop}'s worker jobs`,
-  unavailable: "The API could not read this shop's jobs. Try again.",
-  shopUnavailable: "The API could not read this shop's record. Try again.",
+  unavailable: "The API could not read this workspace's jobs. Try again.",
+  shopUnavailable: "The API could not read this workspace's record. Try again.",
 
   // One job
   notSent: "Not sent",
@@ -1891,14 +1891,14 @@ export function jobEndingTag(ending: WorkerJobEnding, ownerName: string): { labe
 /// Why a job failed, in plain words. The job's own codes first; the attempt's (`budget`, `silent`, `deadline`) keep the
 /// audit page's words, and any other code is shown as it is.
 const JOB_REASONS: Readonly<Record<string, string>> = {
-  not_connected: "The shop's LINE connection to that customer is gone.",
+  not_connected: "The workspace's LINE connection to that customer is gone.",
   not_my_job: "It was not this member's job, and it could not be passed on.",
   empty_draft: "The model wrote nothing, so there is no draft.",
   not_configured: "No model is set up yet.",
   provider_error: "The model provider did not answer.",
-  memory_unavailable: "What the team knows about the shop could not be read.",
-  payments_unavailable: "The shop's recorded payments could not be read.",
-  vault_unavailable: "The shop's connections could not be read.",
+  memory_unavailable: "What the team knows about the workspace could not be read.",
+  payments_unavailable: "The workspace's recorded payments could not be read.",
+  vault_unavailable: "The workspace's connections could not be read.",
   unknown: "It ended without saying why.",
 };
 
@@ -1942,7 +1942,7 @@ export function draftSendText(send: WorkerDraft["send"], ownerName: string): str
     return `${ownerName} approves a reply before anything is sent.`;
   }
   if (send.answer === "draft_only") {
-    return "The shop's LINE connection is still in practice mode, so a reply can only be drafted for now.";
+    return "The workspace's LINE connection is still in practice mode, so a reply can only be drafted for now.";
   }
   return null;
 }
@@ -1967,27 +1967,27 @@ export const connectionsWords = {
   nav: "Connections",
   title: "Connections",
   intro:
-    "Which sites this shop's team can sign in to, and which machines run its browser. No password is ever shown here: the API never answers one. An outpost's credential is shown once, when you give it a new one.",
+    "Which sites this workspace's team can sign in to, and which machines run its browser. No password is ever shown here: the API never answers one. An outpost's credential is shown once, when you give it a new one.",
   /// The one line that says what this page cannot do, and who can.
   passwordNote:
     "To add a sign-in or give one a new password, the owner types it in their own app, under Customize › Connections. This console never takes a password.",
-  shopLabel: "Shop",
+  shopLabel: "Workspace",
   refresh: "Refresh",
   tryAgain: "Try again",
   anotherKey: "Enter another key",
   loading: "Loading connections",
-  noShops: "No shops yet.",
+  noShops: "No workspaces yet.",
   /// The API could not reach the shop's vault: nothing is read, or a change may or may not have been made.
-  saveUnavailable: "The API could not reach this shop's vault, so nothing may have changed. Press Refresh to check, then try again.",
+  saveUnavailable: "The API could not reach this workspace's vault, so nothing may have changed. Press Refresh to check, then try again.",
 
   // The shop's site sign-ins
   signInsTitle: (shop: string) => `Site sign-ins for ${shop}`,
   signInsLabel: (shop: string) => `${shop}'s site sign-ins`,
   signInsCount: (total: number, broken: number) =>
     `${countOf(total, "sign-in", "sign-ins")}${broken > 0 ? `, ${broken} broken` : ""}`,
-  signInsLoading: "Loading the shop's sign-ins",
+  signInsLoading: "Loading the workspace's sign-ins",
   signInsEmpty: "No site sign-ins yet. The owner adds one in their own app, under Customize › Connections.",
-  signInsUnavailable: "The API could not read this shop's vault, so its sign-ins are not shown. Try again.",
+  signInsUnavailable: "The API could not read this workspace's vault, so its sign-ins are not shown. Try again.",
   account: (username: string) => `Account ${username}`,
   addresses: (origins: string[]) => `Signs in only at ${listOf(origins)}.`,
   members: (members: string[]) => `May be used by ${listOf(members.map(connectionMemberName))}.`,
@@ -2041,10 +2041,10 @@ export const connectionsWords = {
   outpostsLabel: (shop: string) => `${shop}'s outposts`,
   outpostsCount: (total: number, online: number) =>
     `${countOf(total, "outpost", "outposts")}${total > 0 ? `, ${online} online` : ""}`,
-  outpostsLoading: "Loading the shop's outposts",
+  outpostsLoading: "Loading the workspace's outposts",
   outpostsEmpty:
     "No outposts yet. The owner's desktop app registers their Mac as one. A cloud outpost is registered by an operator with POST /v1/admin/outposts.",
-  outpostsUnavailable: "The API could not read this shop's vault, so its outposts are not shown. Try again.",
+  outpostsUnavailable: "The API could not read this workspace's vault, so its outposts are not shown. Try again.",
   /// What an outpost is, as the owner's app says it. A kind this console does not know yet is shown as it is.
   kindOf: (kind: string) => (kind === "this_mac" ? "A Mac with the app" : kind === "cloud" ? "A cloud outpost" : kind),
   registered: (at: string, now: number = Date.now()) => `Registered${whenAfter(at, now)}.`,
@@ -2077,7 +2077,7 @@ export const connectionsWords = {
   // Removing an outpost
   removeOutpostTitle: (name: string) => `Remove ${name}?`,
   removeOutpostEffect: (name: string) =>
-    `${name} stops working for this shop at once: its credential no longer works, and any step waiting for it is refused.`,
+    `${name} stops working for this workspace at once: its credential no longer works, and any step waiting for it is refused.`,
   removeOutpostNote: "It must be registered again to work.",
   removeOutpostYes: (name: string) => `Remove ${name}`,
   removeOutpostNo: "Keep it",
@@ -2160,29 +2160,29 @@ export const routinesWords = {
   nav: "Routines",
   title: "Routines",
   intro:
-    "What Manut's team does for this shop on its own schedule, with each routine's next run in Bangkok time. A routine only makes a draft for the owner to read: nothing it does is sent, posted or paid without the owner's yes.",
-  shopLabel: "Shop",
+    "What Manut's team does for this workspace on its own schedule, with each routine's next run in Bangkok time. A routine only makes a draft for the owner to read: nothing it does is sent, posted or paid without the owner's yes.",
+  shopLabel: "Workspace",
   refresh: "Refresh",
   tryAgain: "Try again",
   anotherKey: "Enter another key",
   loading: "Loading routines",
-  noShops: "No shops yet.",
+  noShops: "No workspaces yet.",
   /// The routes' own refusals, and the page's reading of them. The shop is not one of the pilot's: nothing is read or changed for it.
-  notAShop: "This is not one of the pilot's shops, so it has no routines. It may have been deleted.",
-  shopUnavailable: "The API could not read this shop's record, so it cannot say whether it is a pilot shop. Nothing was changed. Try again.",
-  readUnavailable: "The API could not read this shop's routines, so they are not shown. Try again.",
-  changeUnavailable: "The API could not reach this shop's routines, so nothing may have changed. Press Refresh to check, then try again.",
+  notAShop: "This is not one of the pilot's workspaces, so it has no routines. It may have been deleted.",
+  shopUnavailable: "The API could not read this workspace's record, so it cannot say whether it is a pilot workspace. Nothing was changed. Try again.",
+  readUnavailable: "The API could not read this workspace's routines, so they are not shown. Try again.",
+  changeUnavailable: "The API could not reach this workspace's routines, so nothing may have changed. Press Refresh to check, then try again.",
   routineGone: "That routine is already gone. The list was refreshed.",
   removing: "Removing",
 
   // The shop's team
   teamTitle: (shop: string) => `Team for ${shop}`,
-  teamLoading: "Loading the shop's team",
+  teamLoading: "Loading the workspace's team",
   teamOn: "Everyone is on.",
   /// Since when everyone has been paused, and what that stops. A time that is not one is left out.
   teamPaused: (since: string | null, now: number = Date.now()) => `Everyone is paused${since ? sinceText(since, now) : ""}.`,
   teamPausedEffect:
-    "Nothing new starts for this shop: no routine runs, and a job an operator starts, or the owner's ask for a month of the books, is refused.",
+    "Nothing new starts for this workspace: no routine runs, and a job an operator starts, or the owner's ask for a month of the books, is refused.",
   /// Which members are on. A shop made from a template may have fewer than all three, and a routine that is one member's job does not
   /// run while that member is off.
   membersOn: (members: readonly string[]) => {
@@ -2190,7 +2190,7 @@ export const routinesWords = {
     const names = (list: readonly string[]) => listOf(list.map(memberName));
     const on = members.length === 0 ? "Nobody is on." : `${names(members)} ${members.length === 1 ? "is" : "are"} on.`;
     if (off.length === 0) return on;
-    return `${on} ${names(off)} ${off.length === 1 ? "is" : "are"} off, because the shop's template turned on fewer members, so a routine that is their job does not run.`;
+    return `${on} ${names(off)} ${off.length === 1 ? "is" : "are"} off, because the workspace's template turned on fewer members, so a routine that is their job does not run.`;
   },
   pauseTeamButton: "Pause everyone",
   pauseTeamLabel: (shop: string) => `Pause everyone for ${shop}`,
@@ -2200,7 +2200,7 @@ export const routinesWords = {
   // Pausing and resuming the team
   pauseTeamTitle: (shop: string) => `Pause everyone for ${shop}?`,
   pauseTeamEffect:
-    "Nothing new starts for this shop while everyone is paused: no routine runs, and a job an operator starts, or the owner's ask for a month of the books, is refused. A job already started is not stopped.",
+    "Nothing new starts for this workspace while everyone is paused: no routine runs, and a job an operator starts, or the owner's ask for a month of the books, is refused. A job already started is not stopped.",
   pauseTeamNote: "Each routine keeps its own setting, so Resume puts everything back as it was. A run that would have started is written down as skipped.",
   pauseTeamYes: "Pause everyone",
   pauseTeamNo: "Keep everyone on",
@@ -2219,9 +2219,9 @@ export const routinesWords = {
   routinesTitle: (shop: string) => `Routines for ${shop}`,
   routinesLabel: (shop: string) => `${shop}'s routines`,
   routinesCount: (total: number, paused: number) => `${countOf(total, "routine", "routines")}${paused > 0 ? `, ${paused} paused` : ""}`,
-  routinesLoading: "Loading the shop's routines",
+  routinesLoading: "Loading the workspace's routines",
   routinesEmpty:
-    "No routines yet. A shop made from a template starts with the template's routines, each paused. Make one with the form below.",
+    "No routines yet. A workspace made from a template starts with the template's routines, each paused. Make one with the form below.",
   /// Whose job each run is. Not "done by", which beside a Failed tag reads as if the job had been done.
   jobOf: (member: string) => `${memberName(member)}'s job.`,
   /// The trigger in the API's own words. A routine that runs in another zone than the shop's says which, since its times are that zone's.
@@ -2293,7 +2293,7 @@ export function noNextReasons(routine: Pick<Routine, "paused" | "member" | "wait
   const reasons: string[] = [];
   if (routine.paused) reasons.push("this routine is paused");
   if (team.paused) reasons.push("everyone is paused");
-  if (!team.members.includes(routine.member)) reasons.push(`${memberName(routine.member)} is not on this shop's team`);
+  if (!team.members.includes(routine.member)) reasons.push(`${memberName(routine.member)} is not on this workspace's team`);
   if (routine.waitsFor === "stock_feed") reasons.push("it waits for a stock feed, which Manut AI does not have yet");
   return reasons;
 }
@@ -2339,11 +2339,11 @@ export function runTag(status: string): { label: string; className: string } {
 /// refused by a switch or by consent (`routines_off`, `cloud_off`, `consent_required`), had nothing to do (`nothing_to_answer`) or
 /// failed. A code none of them knows is shown as it is.
 const RUN_REASONS: Readonly<Record<string, string>> = {
-  messages_unavailable: "The shop's customer messages could not be read.",
+  messages_unavailable: "The workspace's customer messages could not be read.",
   message_unavailable: "The customer message could not be read.",
   message_not_found: "The customer message was not found.",
-  shop_unavailable: "The shop's record could not be read.",
-  shop_not_found: "The shop was not found.",
+  shop_unavailable: "The workspace's record could not be read.",
+  shop_not_found: "The workspace was not found.",
   failed: "The job failed without a reason it could name.",
 };
 
@@ -2463,7 +2463,7 @@ export const makeRoutineWords = {
   thresholdHelp: "A whole number from 1 up. Stock levels are not connected yet, so this routine waits until they are.",
 
   zoneLabel: "Time zone",
-  zoneHelp: "Every time above is in this zone. Asia/Bangkok, unless the shop runs on another.",
+  zoneHelp: "Every time above is in this zone. Asia/Bangkok, unless the workspace runs on another.",
 
   asksLabel: "Ask the owner first",
   /// Under the box, for work the owner may or may not want to be asked about, and for work that is always asked about.
@@ -2488,9 +2488,9 @@ export const makeRoutineWords = {
 
   // What was refused, in words
   /// A refusal of the shop's own limit has no field.
-  full: (shop: string) => `${shop} already has ${MAX_ROUTINES} routines, which is the most a shop may have. Remove one, then make this one. What you typed is kept.`,
+  full: (shop: string) => `${shop} already has ${MAX_ROUTINES} routines, which is the most a workspace may have. Remove one, then make this one. What you typed is kept.`,
   /// The API could not say whether the routine was written, so making it again could make it twice.
-  unsure: "The API could not reach this shop's routines, so this routine may or may not have been made. Press Refresh and look at the list before making it again.",
+  unsure: "The API could not reach this workspace's routines, so this routine may or may not have been made. Press Refresh and look at the list before making it again.",
   noAnswer: "Could not reach the API. This routine may or may not have been made: press Refresh and look at the list before making it again.",
   clockUnavailable: "The API could not set this routine's clock, so nothing was made. What you typed is kept. Try again.",
 } as const;
@@ -2548,17 +2548,17 @@ export function makeErrorText(error: unknown, shop: string): string {
 /// gate, each shop's model spend and its audit log), with a link to each of the shop's other pages. A part that could not
 /// be read is said so, with the shop it belongs to, and is never left out in silence.
 export const shopsWords = {
-  nav: "Shops",
-  title: "Shops",
+  nav: "Workspaces",
+  title: "Workspaces",
   intro:
-    "Every pilot shop at a glance: where its free trial stands, whether it has paid and is active, what its AI team has spent this month against the shop's cap, and when its audit log last changed. Each row opens that shop's other pages.",
+    "Every pilot workspace at a glance: where its free trial stands, whether it has paid and is active, what its AI team has spent this month against the workspace's cap, and when its audit log last changed. Each row opens that workspace's other pages.",
   refresh: "Refresh",
   tryAgain: "Try again",
   anotherKey: "Enter another key",
-  loading: "Loading the shops overview",
-  noShops: "No shops yet.",
-  noShopsHint: "Add a shop with POST /v1/admin/pilot/shops, then connect its LINE account.",
-  tableLabel: "Every shop",
+  loading: "Loading the workspaces overview",
+  noShops: "No workspaces yet.",
+  noShopsHint: "Add a workspace with POST /v1/admin/pilot/shops, then connect its LINE account.",
+  tableLabel: "Every workspace",
   /// A shop its owner made in the app, with no operator (docs/pilot-api.md, "Making a shop of your own").
   selfServe: "Made by its owner",
   selfServeHelp: "Its owner made it in the app, signed in, with no operator. The pilot gate leaves it out unless an operator adds it.",
@@ -2567,9 +2567,9 @@ export const shopsWords = {
   gateFailed: "The pilot gate could not be read, so trials, payments and activity are not shown. Try again.",
   parts: { usage: "model spend", audit: "audit log" },
   shopsFailed: (failures: { name: string; parts: string[] }[]) =>
-    `Some shops could not be read in full: ${listOf(failures.map((failure) => `${failure.name} (${listOf(failure.parts)})`))}. Try again.`,
+    `Some workspaces could not be read in full: ${listOf(failures.map((failure) => `${failure.name} (${listOf(failure.parts)})`))}. Try again.`,
   columns: {
-    shop: "Shop",
+    shop: "Workspace",
     trial: "Trial",
     paid: "Paid",
     active: (day: number) => `Active on day ${day}`,
@@ -2581,7 +2581,7 @@ export const shopsWords = {
   spendOf: (spentSatang: number, capSatang: number) => `${moneyText(spentSatang)} of ${moneyText(capSatang)}`,
   /// The pages a shop's row opens, in the order its links are laid out.
   open: {
-    shop: "Shop page", drafts: "Drafts", audit: "Audit", memory: "Memory", people: "People", model: "Model spend",
+    shop: "Workspace page", drafts: "Drafts", audit: "Audit", memory: "Memory", people: "People", model: "Model spend",
     connections: "Connections", routines: "Routines",
   },
   openLabel: (page: string, shop: string) => `${page} for ${shop}`,
@@ -2594,20 +2594,20 @@ export const switchesWords = {
   nav: "Switches",
   title: "Switches",
   intro:
-    "Every capability is off until it is turned on here. A switch acts at once, for every shop on this API, with no deploy. " +
-    "Each shop's owner still has their own say: their consent, and their approval of every send. Turning a switch off " +
+    "Every capability is off until it is turned on here. A switch acts at once, for every workspace on this API, with no deploy. " +
+    "Each workspace's owner still has their own say: their consent, and their approval of every send. Turning a switch off " +
     "stops that work at once, which is how to halt it in a hurry.",
   rows: [
     { flag: "buddyChat", name: "Manut's chat",
-      does: "Owners write to Manut from the app. Each message is one model call billed to the shop's monthly cap, and " +
+      does: "Owners write to Manut from the app. Each message is one model call billed to the workspace's monthly cap, and " +
         "Manut answers only once the model key is set." },
     { flag: "officeCloud", name: "Cloud work",
-      does: "The team works for shops in the cloud: Nam, Pim and Ton's drafts, routines' runs, and every decision an owner " +
-        "makes on a reply link. Each shop's consent to cloud work still applies." },
+      does: "The team works for workspaces in the cloud: Nam, Pim and Ton's drafts, routines' runs, and every decision an owner " +
+        "makes on a reply link. Each workspace's consent to cloud work still applies." },
     { flag: "officeExternalWrites", name: "Writes that leave the app",
       does: "A reply sent on LINE, a form submitted, a sheet appended: each only after its owner approves it, and only once." },
     { flag: "officeInbound", name: "Messages in",
-      does: "Customers' LINE messages reach each shop's team. While it is off, LINE's deliveries are refused, and " +
+      does: "Customers' LINE messages reach each workspace's team. While it is off, LINE's deliveries are refused, and " +
         "so is the Verify button in LINE's console." },
     { flag: "ownerLine", name: "Owner messages on LINE",
       does: "Manut AI's own LINE account sends each linked owner a card for every reply waiting for them, and a morning " +
@@ -2615,10 +2615,10 @@ export const switchesWords = {
     { flag: "officeRoutines", name: "Routines",
       does: "Routines run on their schedules. While it is off, each run is noted as skipped." },
     { flag: "stripePayments", name: "Stripe payment links",
-      does: "The Pilot gate page makes a Stripe page for a shop's subscription, paid by PromptPay or card, and Stripe's " +
+      does: "The Pilot gate page makes a Stripe page for a workspace's subscription, paid by PromptPay or card, and Stripe's " +
         "confirmations are recorded as payments. Set Stripe's two keys first. The slip form works either way." },
     { flag: "shopFeed", name: "Live feed",
-      does: "A connected desktop sees a change at a shop within seconds, instead of at its next read a minute later." },
+      does: "A connected desktop sees a change at a workspace within seconds, instead of at its next read a minute later." },
     { flag: "artifactLinks", name: "Artifact links",
       does: "Pages published as links that anyone with the link can open. Needs ARTIFACT_ORIGIN set as well." },
     { flag: "skillLinks", name: "Skill links",
@@ -2634,7 +2634,7 @@ export const switchesWords = {
   turnOffLabel: (name: string) => `Turn off ${name}`,
   askOn: (name: string) => `Turn on ${name}?`,
   askOff: (name: string) => `Turn off ${name}?`,
-  onNote: "It takes effect at once, for every shop on this API.",
+  onNote: "It takes effect at once, for every workspace on this API.",
   offNote: "What it allows stops at once. Nothing already done is undone.",
   keep: "Keep it as it is",
   turning: "Turning",
@@ -2661,15 +2661,15 @@ export function switchesErrorText(error: unknown, action: "read" | "write"): str
 /// Connecting a shop's LINE account (LineConnect.tsx; `POST /v1/admin/pilot/line-connections`). The owner hands over three
 /// things from LINE Developers Console, and the API asks LINE for the rest with the token.
 export const lineConnectWords = {
-  /// The shop page's first tab, where the connection is made. Customers' messages are not shown in the console, so this is all
+  /// The workspace page's first tab, where the connection is made. Customers' messages are not shown in the console, so this is all
   /// that is left of what the Messages tab was for.
   tab: "LINE account",
-  title: "Connect the shop's LINE account",
+  title: "Connect the workspace's LINE account",
   again: "Connect again",
   againNote: "Connecting again replaces this connection: its webhook URL stops receiving, and its secrets are wiped.",
   help:
-    "From LINE Developers Console, in the shop's Messaging API channel: the Channel ID and the Channel secret on Basic " +
-    "settings, and a long-lived channel access token issued on Messaging API. They go straight into the shop's vault and " +
+    "From LINE Developers Console, in the workspace's Messaging API channel: the Channel ID and the Channel secret on Basic " +
+    "settings, and a long-lived channel access token issued on Messaging API. They go straight into the workspace's vault and " +
     "are never shown again.",
   channelId: "Channel ID",
   channelSecret: "Channel secret",
