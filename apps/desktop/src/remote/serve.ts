@@ -26,6 +26,10 @@
 //   start     an ordinary Ask-mode lane through openLane and the shared waiting list, with Work, in a project the machine's role
 //             takes: one outside it is refused as `role` before any passkey challenge, and again just before the lane opens
 //   send      words to an existing coding chat through route, with Work
+//   send_file words and one text file `{ name, text }` (item 343b), at `send`'s level and passkey: checked here before any
+//             challenge (machine-client `readSentFile`), checked and masked again by the shell's gate, and handed to the agent
+//             as the Mac's own attach hands a file (sessions.ts `routeFile`). Served only where `work.sendFile` is, so a
+//             phone learns the Mac takes one from the requests its `status` lists. The file's words are never logged
 //   picture   a raster attached to a chat, selected by bubble and index, with Watch
 //   revoke    the host's Unpair, at any level; a passkey each time unless removing itself
 //   sim_list  this Mac's phone simulators (item 110): the tools found, and each device's id, name, system and state, with
@@ -106,7 +110,7 @@ import { ANYTHING, roleTakes } from "./role";
 import { type AskView, type ChatEvent, type ChatSource, type ChatView, Projector, askBinding, chatChanges, chatEvents, chatRow } from "./project";
 import { WORK_IDLE_MS, type MachineWork, type WorkStart, type PictureRequest } from "./work";
 import type { MachineManagement, ManageDevices } from "./manage";
-import { CLEAR_MS, MOVE_BRANCHES_MAX, MOVE_ID, MOVE_PARTS, MOVE_REQUESTS, TERMINAL_PART, branchName, chunkText, isDigest, type MovePart, type MoveRoad } from "@manut/machine-client";
+import { CLEAR_MS, MOVE_BRANCHES_MAX, MOVE_ID, MOVE_PARTS, MOVE_REQUESTS, TERMINAL_PART, branchName, chunkText, isDigest, readSentFile, type MovePart, type MoveRoad, type SentFile } from "@manut/machine-client";
 import { MachineViews, VIEW_REQUESTS, viewAction, viewQuiet, type ViewTarget } from "./views";
 import { SIM_ACTIONS, SIM_ID, type SimAction, type SimDevice, type SimListing } from "@manut/machine-client";
 import { SIM_REQUESTS, type MachineSimulators } from "./simulators";
@@ -369,7 +373,7 @@ export class Server {
   }
 
   get requests(): readonly string[] {
-    return [...REQUESTS, ...(this.#deps.views ? VIEW_REQUESTS : []), ...(this.#deps.simulators ? SIM_REQUESTS : []), ...(this.#deps.terminals ? TERMINAL_REQUESTS : []), ...(this.#deps.moves ? MOVE_REQUESTS : []), ...(this.#deps.files ? FILE_REQUESTS : []), ...(this.#deps.editors ? EDITOR_REQUESTS : []), ...(this.#deps.manage ? ["update", "report"] : []), ...(this.#deps.devices ? ["pair_code", "pair_allow", "set_level"] : [])];
+    return [...REQUESTS, ...(this.#deps.work?.sendFile ? ["send_file"] : []), ...(this.#deps.views ? VIEW_REQUESTS : []), ...(this.#deps.simulators ? SIM_REQUESTS : []), ...(this.#deps.terminals ? TERMINAL_REQUESTS : []), ...(this.#deps.moves ? MOVE_REQUESTS : []), ...(this.#deps.files ? FILE_REQUESTS : []), ...(this.#deps.editors ? EDITOR_REQUESTS : []), ...(this.#deps.manage ? ["update", "report"] : []), ...(this.#deps.devices ? ["pair_code", "pair_allow", "set_level"] : [])];
   }
 
   /** Answers one message from `deviceId`, the device the channel's handshake proved. */
@@ -451,7 +455,7 @@ export class Server {
       rule = { ...pageRule, passkey: stricter(pageRule.passkey, core.passkey) };
     }
     if ((MOVE_REQUESTS as readonly string[]).includes(name)) return this.#move(deviceId, sessionId, id, name, request, refuse, rule);
-    if (["status", "projects", "start", "send", "picture", "revoke", ...MANAGE_REQUESTS, ...TERMINAL_REQUESTS, ...VIEW_REQUESTS, ...SIM_REQUESTS, ...FILE_REQUESTS, ...EDITOR_REQUESTS].includes(name)) return this.#work(deviceId, sessionId, id, name, request, refuse, rule, epoch);
+    if (["status", "projects", "start", "send", "send_file", "picture", "revoke", ...MANAGE_REQUESTS, ...TERMINAL_REQUESTS, ...VIEW_REQUESTS, ...SIM_REQUESTS, ...FILE_REQUESTS, ...EDITOR_REQUESTS].includes(name)) return this.#work(deviceId, sessionId, id, name, request, refuse, rule, epoch);
     switch (name as RequestName) {
       case "list":
         return [{ t: "chats", id, chats: this.#deps.chats.list().map(chatRow) }];
@@ -481,7 +485,7 @@ export class Server {
       view_open: ["port", "simulator", "passkey"], view_input: ["view", "action", "passkey"], view_close: ["view", "passkey"],
       term_open: ["project", "cols", "rows", "passkey"], term_input: ["terminal", "data"], term_resize: ["terminal", "cols", "rows"], term_close: ["terminal"],
       status: [], projects: [], start: ["project", "agent", "model", "effort", "title", "message", "passkey"],
-      send: ["chat", "message", "passkey"], picture: ["chat", "message", "index", "offset"], revoke: ["device", "passkey"],
+      send: ["chat", "message", "passkey"], send_file: ["chat", "message", "file", "passkey"], picture: ["chat", "message", "index", "offset"], revoke: ["device", "passkey"],
       sim_list: [], sim_power: ["simulator", "action", "passkey"],
       files_list: ["chat"], file_read: ["chat", "path", "passkey"], file_save: ["chat", "path", "content", "hash", "passkey"],
       editor_open: ["chat", "project", "editor", "passkey"],
@@ -489,8 +493,11 @@ export class Server {
     };
     if (Object.keys(request).some((key) => !["t", "id", ...(fields[name] ?? [])].includes(key))) return refuse("malformed");
     const work = this.#deps.work;
-    if ((!["revoke", ...MANAGE_REQUESTS, ...TERMINAL_REQUESTS, ...VIEW_REQUESTS, ...SIM_REQUESTS, ...FILE_REQUESTS, ...EDITOR_REQUESTS].includes(name) && !work) || (name === "revoke" && !this.#deps.revoke)) return refuse("not_offered");
-    let payload: ViewTarget | { simulator: string; action: SimAction } | { view: string; action: ViewAction } | { view: string } | TerminalOpen | WorkStart | PictureRequest | { chat: string; message: string } | { chat: string; path?: string } | FileSave | EditorOpen | { device: string } | { now: boolean; turns: string[] } | { digits: string; grant: Grant } | { device: string; grant: Grant } | Record<string, never> | null = name === "pair_code" ? {} : null;
+    if ((!["revoke", ...MANAGE_REQUESTS, ...TERMINAL_REQUESTS, ...VIEW_REQUESTS, ...SIM_REQUESTS, ...FILE_REQUESTS, ...EDITOR_REQUESTS].includes(name) && !work) || (name === "revoke" && !this.#deps.revoke)
+      || (name === "send_file" && !work?.sendFile)) return refuse("not_offered");
+    /** A `send_file`'s file as the agent will be handed it: checked, and masked by the shell where there is one. */
+    let handed: SentFile | null = null;
+    let payload: ViewTarget | { simulator: string; action: SimAction } | { view: string; action: ViewAction } | { view: string } | TerminalOpen | WorkStart | PictureRequest | { chat: string; message: string } | { chat: string; message: string; file: SentFile } | { chat: string; path?: string } | FileSave | EditorOpen | { device: string } | { now: boolean; turns: string[] } | { digits: string; grant: Grant } | { device: string; grant: Grant } | Record<string, never> | null = name === "pair_code" ? {} : null;
     if ((FILE_REQUESTS as readonly string[]).includes(name)) {
       const chat = text(request.chat), path = request.path;
       if (!chat || name !== "files_list" && (typeof path !== "string" || !path.length || path.length > 4096)) return refuse("malformed");
@@ -571,6 +578,34 @@ export class Server {
       const chat = text(request.chat), message = text(request.message, 32_000);
       if (!chat || !message?.trim()) return refuse("malformed");
       payload = { chat, message };
+    } else if (name === "send_file") {
+      // Words, which may be empty since the file says something, and one text file (item 343b). Every check that can refuse is
+      // made here, before any passkey challenge, so a file the machine would not take never costs the person a touch.
+      const chat = text(request.chat);
+      if (!chat || typeof request.message !== "string" || request.message.length > 32_000) return refuse("malformed");
+      const read = readSentFile(request.file);
+      if (!read.ok) return refuse(read.why);
+      // The shell checks the file again by its own limits and masks it with its own masker (remote_gate.rs `check_file`): a
+      // file it refuses is refused, and what it hands back is what the agent is given. Without the shell (the web build and the
+      // tests that hand in none) the page's check stands, and `sendFile` masks.
+      if (this.#deps.core?.file) {
+        // The Work session is taken before the shell's wait and looked for after it, as `editor_open` does: a channel that closed
+        // meanwhile has had it ended (`endSession`), and the request is refused rather than given a new session below, which
+        // would let `may` accept a send for a phone that has gone (CodeRabbit, PR 537).
+        const preKey = JSON.stringify([device, sessionId]);
+        const held = this.#workSessions.get(preKey);
+        const preSession = held ?? { device, last: null, listing: null };
+        if (!held) this.#workSessions.set(preKey, preSession);
+        const checked = await this.#deps.core.file(read.file.name, read.file.text);
+        if (this.#workSessions.get(preKey) !== preSession) return refuse("unknown_device");
+        if ("refused" in checked) {
+          if (!held) this.#workSessions.delete(preKey);
+          return refuse(checked.refused);
+        }
+        handed = checked;
+      } else handed = read.file;
+      // Built field by field, in the order the client signs them: the passkey binds these words and this exact file.
+      payload = { chat, message: request.message, file: { name: read.file.name, text: read.file.text } };
     } else if (name === "picture") {
       const chat = text(request.chat), message = text(request.message), index = request.index, offset = request.offset ?? 0;
       if (!chat || !message || typeof index !== "number" || !Number.isSafeInteger(index) || index < 0 || typeof offset !== "number" || !Number.isSafeInteger(offset) || offset < 0) return refuse("malformed");
@@ -759,7 +794,7 @@ export class Server {
         return [{ t: "done", id, chat: result.chat }];
       } else {
         const { chat, message } = payload as { chat: string; message: string };
-        const why = await work!.send(chat, message, may);
+        const why = name === "send_file" ? await work!.sendFile!(chat, message, handed!, may) : await work!.send(chat, message, may);
         if (why) return refuse(why);
         await this.#renew(current, device, sessionId, epoch);
       }
