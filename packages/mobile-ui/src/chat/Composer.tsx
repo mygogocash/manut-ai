@@ -5,14 +5,14 @@
 //
 // On a phone Return is a new line, as in any messages app; Send is the button. With a hardware keyboard, Command or Control
 // and Return sends too.
-import { useId, useState, type FormEvent, type KeyboardEvent } from "react";
+import { useId, useState, type FormEvent, type KeyboardEvent, type ReactNode } from "react";
 import { SendIcon } from "../frame/icons";
 import "./chat.css";
 
 /** The most a message to a coding chat may hold, as the Mac's message form allows (mac/MachineWork.tsx `SendMessage`). */
 export const MESSAGE_MAX = 32000;
 
-export function Composer({ label, sendLabel, locked, send, max = MESSAGE_MAX }: {
+export function Composer({ label, sendLabel, locked, send, max = MESSAGE_MAX, attach = null }: {
   /** The box's name for a screen reader, and its placeholder. */
   label: string;
   sendLabel: string;
@@ -21,6 +21,8 @@ export function Composer({ label, sendLabel, locked, send, max = MESSAGE_MAX }: 
   send: (text: string) => void;
   /** The most the box takes, where the one it sends to takes fewer than a coding chat does. */
   max?: number;
+  /** What goes before the box: the + of a chat that takes a file (item 343, Attach.tsx), or nothing. */
+  attach?: ReactNode;
 }) {
   const [text, setText] = useState("");
   const id = useId();
@@ -36,6 +38,7 @@ export function Composer({ label, sendLabel, locked, send, max = MESSAGE_MAX }: 
   };
   return (
     <form className="pc-composer" onSubmit={submit} data-testid="chat-composer">
+      {attach}
       <label htmlFor={id} className="k-vh">
         {label}
       </label>

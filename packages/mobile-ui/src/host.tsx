@@ -23,12 +23,39 @@ export interface YourMacProps {
   now: () => number;
 }
 
+/** The haptics a host may give (item 347b): the three the frame calls. The phone's `haptics()` fits it as it is; it already stays quiet under
+ *  reduced motion and never throws or waits, so the views call it plainly and never check either. */
+export interface HostHaptics {
+  impact(style: "light" | "medium" | "heavy"): void;
+  notification(kind: "success" | "warning" | "error"): void;
+  selection(): void;
+}
+
 /** Where the shell opens instead of where it would by itself (item 336): a chat, with its waiting approval up as a sheet, as a
  *  tap on a notification or the Live Activity asks (apps/phone/src/nativePush.ts). `host` is the Mac's id in `Machines`. A
  *  chat on a Mac the phone no longer holds is not opened, and the shell opens as it would have. */
 export interface ShellStart {
   readonly host: string;
   readonly chat: string;
+}
+
+/** One of the workspace's chats with Manut in the cloud (item 343): a task thread of `GET /v1/web/chat/threads`, never a
+ *  companion segment, which is the Manut tab's. `pinned` is the server's, so it follows the person to every device. */
+export interface WorkspaceChat {
+  readonly id: string;
+  readonly title: string;
+  readonly pinned: boolean;
+  /** When it was last written, in milliseconds. */
+  readonly updatedAt: number;
+}
+
+/** The workspace's chats, for a host signed in to the cloud. The drawer lists them beside the Macs' and pins them through
+ *  `pin`, which sets or clears the server's pin (`POST /v1/web/chat/threads/pin`) and answers whether it took; the host then
+ *  gives the list again with the pin as the server keeps it. */
+export interface WorkspaceChats {
+  readonly chats: readonly WorkspaceChat[];
+  pin(id: string, pinned: boolean): Promise<boolean>;
+  open(id: string): void;
 }
 
 export interface MobileHost {
@@ -50,6 +77,9 @@ export interface MobileHost {
    *  nothing until the person turns it on in Settings › Storage. None, or null, where chats live in memory only: the web at
    *  `/app/`, practice, and a build with no plugin. Signing out clears it. */
   offline?: OfflineStore | null;
+  /** Haptics, where the platform has them (the iPhone app); the web's host gives none and the views then play nothing. A haptic
+   *  follows what the screen already shows in words: the frame calls it after an ask is settled or a page is reached, never instead. */
+  haptics?: HostHaptics;
   /** The tabs the person pinned beside Home, Manut and More, at most two (Gate G2). None by default: item 335c's store
    *  keeps them and item 339's long-press sets them. */
   pinnedTabs?: readonly PinnedTab[];
@@ -66,6 +96,9 @@ export interface MobileHost {
   onSearch?: () => void;
   /** Opens Settings (item 340), from the gear at the top right of More and the Account button in the drawer. None until 340. */
   onSettings?: () => void;
+  /** The workspace's chats in the cloud, with their server pins (item 343). None while the host is not signed in to the
+   *  cloud: the drawer then lists the Macs' chats alone, pinned on this device. */
+  workspace?: WorkspaceChats;
   /** The person's own name, where the host knows it, for Home's greeting (item 337). Never guessed: left out, Home greets
    *  without a name. The phone app knows none yet (a Mac pairing names the Mac, not the person). */
   userName?: string;
