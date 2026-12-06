@@ -619,6 +619,13 @@ fn js_class(c: &[char], mut i: usize, fold: bool) -> (String, usize, bool) {
     (format!("[{}{body}]", if negated { "^" } else { "" }), i, wide)
 }
 
+/// Whether `line` opens a private key block (secrets.json `blockBegin`) that it does not also close (`blockEnd`), so the
+/// lines after it are its body. The terminal's stream masker masks such a body a line at a time as it streams (item 205b).
+pub fn opens_key_block(line: &str) -> bool {
+    let s = secrets();
+    s.block_begin.find(line).is_some_and(|m| !s.block_end.is_match(&line[m.end()..]))
+}
+
 /// The mask a masked secret becomes (`••••`, secrets.json `mask`), so a caller can count what [`mask_secrets`] hid.
 pub fn mask_mark() -> &'static str {
     &secrets().mask
