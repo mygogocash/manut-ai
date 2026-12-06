@@ -135,6 +135,8 @@ export interface LaneRow {
   endedInError?: boolean;
   /** That last turn was stopped by the person: Manut's updates post nothing for it. */
   endedInterrupted?: boolean;
+  /** That last turn stopped because the person's plan is at its limit (item 293): the row says it waits and spends nothing. */
+  atLimit?: boolean;
   /** The job (Ask several agents, item 102a) whose one message started the lane; the band groups a job's lanes under one row. */
   job?: string;
   /** When the lane was started (ms): the order of a job's lanes under its row. */
@@ -248,6 +250,7 @@ export function laneRowOf(i: LaneRowInput, time: (ms: number) => string = (ms) =
     ...(lane.endedAt !== undefined ? { endedAt: lane.endedAt } : {}),
     ...(lane.endedInError ? { endedInError: true } : {}),
     ...(lane.endedInterrupted ? { endedInterrupted: true } : {}),
+    ...(lane.endedAtLimit ? { atLimit: true } : {}),
     ...(rec.job ? { job: rec.job } : {}),
     ...(rec.helperOf ? { helper: { lead: rec.helperOf.lead, n: rec.helperOf.index + 1, leadTitle: i.leadTitle ?? "" } } : {}),
     ...(rec.startedAt !== undefined ? { startedAt: rec.startedAt } : {}),
@@ -640,6 +643,12 @@ function LaneItem({ row, now, onOpen, onPull, onFix, backOpen, onBack, below, pl
       {row.status === "working" && (
         <p className="mut lline" data-testid="lane-plan">
           {t("lane.free")}
+        </p>
+      )}
+      {/* a turn stopped at the plan's limit waits for the plan: nothing here offers the AI budget instead (item 293) */}
+      {row.atLimit && row.status !== "working" && (
+        <p className="mut lline" data-testid="lane-at-limit">
+          {t("lane.atLimit")}
         </p>
       )}
       {place === "settled" && settledWhy(mark) && (

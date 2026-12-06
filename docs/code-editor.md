@@ -139,7 +139,7 @@ reload and skipping through the cards. Browser execution and visual verification
 | State | Desktop | Where |
 | --- | --- | --- |
 | Working on your plan: "Costs nothing from the AI budget." | Part (item 252): a working lane says it under its row; the model menu names "Your Claude Code plan" | `code/Lanes.tsx`, `sessions/SessionView.tsx` |
-| Your plan is at its limit: Wait, or use the AI budget for this job | Lacks (Owner: money, and a real plan to see the limit) | |
+| Your plan is at its limit: Wait, or use the AI budget for this job | Has (item 293), as the owner decided on 6 Dec 2026: the job stops and waits, and there is no "use the AI budget". A turn whose failure words say the person's plan is at its limit (the spent-plan words the helper rules already read, `jobs/rules.ts`) ends with "Your plan is at its limit, so this job stopped. It uses nothing from the AI budget. Send it again when your plan resets.", or "until 15:00" when the agent gave the time, and the lane's row says "Stopped at your plan's limit. Nothing comes from the AI budget." until its next turn. Nothing resends it by itself. Seen only with made-up failure words: a real plan at its limit was not tried | `sessions/planLimit.ts`, `sessions/sessions.ts`, `code/lane.ts` (`endedAtLimit`), `code/Lanes.tsx` |
 | Your plan needs a sign-in | Part: a session that is not signed in says so and points to Settings › Providers, where Accounts now is; a Claude Code or Codex session offers Sign in, which starts the CLI's own login with fixed arguments and hears back only yes or no (item 260b); oh-my-pi, OpenCode, DeepSeek Harness and the ACP agents are marked from what their last chat said, else "sign-in unknown" (Owner: a real sign-in to try it) | `sessions/sessions.ts` (`signedOutSaid`); Cursor and Antigravity too since item 260, from `sessions/providerSignins.ts`; `sessions/OnePressSignIn.tsx`, `src-tauri/src/agent_signin.rs` |
 | Your own MCP servers and skills, wherever the agent runs | Part (items 72 and 261): see [MCP servers and skills](#mcp-servers-and-skills); built, except that an added Grok account does not get Grok's MCP servers (row 264), and the Settings page lists Claude Code's, Codex's, Gemini CLI's and Grok's only (OpenCode, Cursor and oh-my-pi wait for a format this Mac can confirm). The app's own list of servers, added once for every agent (`docs/mcp-servers.md`), is kept and shown (slice a) and handed to Claude Code, Codex and the generic ACP agents as each session starts (slice b); Grok, OpenCode, oh-my-pi and Codex in a terminal are not handed it | `src-tauri/src/lane_config.rs`, `accounts.rs` (`share`, `session_mcp`), `mcp_file.rs`, `acp_mcp.rs`, `settings/mcp/McpSkillsPage.tsx`, `src-tauri/src/mcp_servers.rs`, `settings/mcp/AppServers.tsx` |
 
@@ -163,7 +163,8 @@ not per model call, and Codex and Pi report none yet. Lacks: the trace with toke
 ## Needs the owner
 
 - Adding a project from GitHub, and a check that fails after a pull request: a real GitHub account.
-- Your plan at its limit, and using the AI budget for a job: money, and a real plan.
+- Your plan at its limit: decided on 6 Dec 2026 (the job stops, never the AI budget) and built in item 293; seeing it with a
+  real plan at its limit is a hands-on check.
 - Signing in to Claude Code again: a real sign-in.
 - Kit's secrets in a vault: real secrets, and where they live (the shop's vault in the API, or this Mac's keychain).
 - An artifact going live: it reaches customers.

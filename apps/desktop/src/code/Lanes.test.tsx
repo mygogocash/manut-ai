@@ -845,6 +845,18 @@ describe("a lane's row: the dial's level, a failing check and whose plan it is (
     expect(out).toContain("Costs nothing from the AI budget.");
     expect(out.split('data-testid="lane-plan"').length - 1).toBe(1);
   });
+
+  it("says a lane stopped at the plan's limit spends nothing from the AI budget, and offers no way to spend it (item 293)", () => {
+    const rows = canvas().map((r, i) => (i === 0 ? { ...r, status: "checked" as const, atLimit: true } : { ...r, status: "checked" as const }));
+    const out = renderToString(createElement(LanesView, { rows, now: 100_000, onOpen: vi.fn() }));
+    expect(out).toContain("Stopped at your plan&#x27;s limit. Nothing comes from the AI budget.");
+    expect(out.split('data-testid="lane-at-limit"').length - 1).toBe(1);
+    // the owner's call: the job waits for the plan, so no button anywhere on the row offers the budget
+    expect(out).not.toMatch(/use the AI budget/i);
+    // once a new turn is working, the working line speaks instead
+    const again = rows.map((r, i) => (i === 0 ? { ...r, status: "working" as const, step: "", since: 1 } : r));
+    expect(renderToString(createElement(LanesView, { rows: again, now: 100_000, onOpen: vi.fn() }))).not.toContain("lane-at-limit");
+  });
 });
 
 describe("how far a lane Kit is building has got (item 328)", () => {
