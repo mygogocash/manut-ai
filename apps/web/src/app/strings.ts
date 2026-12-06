@@ -5,7 +5,7 @@
 /// on the phone") gives the greeting, "{n} need you", Buddy's morning brief and the tabs; a request's card says what it
 /// does and shows its exact words, as the approval page does. Signing in uses the join page's words (join/strings.ts).
 
-import { macEn, type MacStrings, type SettingsWords } from "@manut/mobile-ui";
+import { macEn, type ControlsWords, type MacStrings, type SettingsWords } from "@manut/mobile-ui";
 import type { CompanionRefusal } from "./companion";
 import type { AttachWords } from "@manut/mobile-ui";
 
@@ -69,6 +69,8 @@ export type AppStrings = {
   /// The words of Settings and Search in the mobile shell (item 340), under the same keys the phone's dictionaries use
   /// (apps/desktop/src/i18n/<lang>/phone.ts), so the one screen is drawn with either. Workspace, never shop.
   settings: SettingsWords;
+  /// The words of Scheduled and Customize (item 344a). English, as the app's other words are until its Thai table (item 334).
+  controls: ControlsWords;
   greeting:(part: "morning" | "afternoon" | "evening", name: string | null) => string;
 
   briefTitle: string;
@@ -295,6 +297,65 @@ export const en: AppStrings = {
     allClear: "Nothing needs you",
     needsYouCount: "Needs you, {count} waiting",
   },
+  controls: {
+    scheduled: "Scheduled",
+    scheduledHint: "What your team does on its own, and when. Pause one any time.",
+    scheduledEmpty: "Nothing is scheduled yet.",
+    customize: "Customize",
+    customizeHint: "What Manut remembers about your business. You can read, correct and remove all of it.",
+    customizeEmpty: "Nothing remembered yet.",
+    loading: "Loading…",
+    loadFailed: "This did not load. Try again.",
+    retry: "Try again",
+    changeFailed: "That did not work. Check the list to see where things stand now.",
+    paused: "Paused",
+    nextRun: "Next: {when}",
+    pause: "Pause",
+    resume: "Resume",
+    pauseNamed: "Pause {name}",
+    resumeNamed: "Resume {name}",
+    nightLabel: "Night replies without asking",
+    nightSays:
+      "From {from} to {to}, replies that only say where a customer's order is go out without asking you. Anything about money, refunds, or an order that cannot be found still asks first.",
+    nightTurnOn: "Turn on",
+    nightCancel: "Cancel",
+    nightIsOn: "Order-status replies go out on their own from {from} to {to}. Anything else still asks first.",
+    nightNotReply: "Night replies are only for a routine that replies to customers.",
+    nightNotNight: "Night replies are only for a routine that runs in a window crossing midnight, such as 21:00 to 08:00.",
+    remove: "Remove",
+    removeNamed: "Remove {name}",
+    removeAsk: "Remove this routine? It stops running and its past runs are deleted. This cannot be undone.",
+    removeYes: "Remove it",
+    keepRoutine: "Keep it",
+    notFound: "That is gone already.",
+    ownerOnly: "Only the owner can do this.",
+    waiting: "Waiting for your OK",
+    waitingNote: "A fact waiting for your OK is not used until you confirm it.",
+    itsTrue: "It's true",
+    correct: "Correct",
+    forget: "Forget",
+    itsTrueNamed: "It's true: {text}",
+    correctNamed: "Correct: {text}",
+    forgetNamed: "Forget: {text}",
+    remember: "Remember",
+    rememberLabel: "Tell Manut something to remember",
+    correctLabel: "New words for this fact",
+    save: "Save",
+    cancel: "Cancel",
+    forgetAsk: "Forget “{text}”? Manut stops using it and does not learn it again unless you say it yourself.",
+    forgetYes: "Forget it",
+    keep: "Keep it",
+    sourceOwner: "You told Manut",
+    sourceLearned: "Learned by Manut",
+    corrected: "Corrected by you",
+    alreadyKnown: "Manut already knows this.",
+    invalidText: "Say it in 1 to 280 characters.",
+    full: "Manut already holds {max} facts. Forget one first.",
+    factGone: "That fact is gone already.",
+    factChanged: "That fact changed while you were looking. Look again.",
+    askEnded: "That question ran out, so nothing was forgotten. Press Forget to ask again.",
+    forgotten: "Forgotten.",
+  },
   settings: {
     "phone.set.title": "Settings",
     "phone.set.close": "Close settings",
@@ -364,7 +425,7 @@ export const en: AppStrings = {
     empty: "Say hello to Manut. Anything public, costly or final still asks you first, here in this chat.",
     noOwned: "Chatting with Manut belongs to a workspace's owner. What waits for you is here.",
     why: {
-      offline: "You're offline, so nothing was sent. Try again once you're back online.",
+      offline: "Manut AI could not confirm this was sent, as the connection failed. Check your chat before you try again.",
       signed_out: "You're signed out. Sign in again to chat with Manut.",
       session_ended: "Manut AI could not open this workspace just now. Try again in a moment.",
       owner_only: "Only the workspace's owner chats with Manut.",

@@ -80,6 +80,8 @@ describe("Kit's coding jobs on this Mac", () => {
     ]);
     // A turn that ended in an error while the session lives on is a stop, not a finished job.
     expect(kitPosts([{ id: "e1", status: "not_run", endedAt: NOW - HOUR, endedInError: true }]).map((p) => p.kind)).toEqual(["kit.stopped"]);
+    // A turn the person stopped is not a finished job and no error stopped it, so it says nothing.
+    expect(kitPosts([{ id: "i1", status: "checked", endedAt: NOW - HOUR, endedInterrupted: true }])).toEqual([]);
     expect(JSON.stringify(kit)).not.toContain("Khun Nok");
     expect(merged([post({ at: NOW - 90 * 60_000 })], kit).map((p) => p.kind)).toEqual(["job.done", "kit.done", "kit.stopped"]);
   });
@@ -220,5 +222,56 @@ describe("the page's states", () => {
       setLang(lang);
       expect(words(draw({})), lang).not.toMatch(/mfeed\./);
     }
+  });
+});
+
+// Manut's daily summary (item 333b): the owner's switch above the posts with its states, a summary post saying Manut's own words, and
+// the one fixed line when the budget stopped it.
+describe("the daily summary", () => {
+  const SW = { on: false, hour: 8, minute: 0, timeZone: "Asia/Bangkok", language: "en" as const, maxDailySatang: 2 };
+  const card = (over: Partial<NonNullable<UpdatesViewProps["summary"]>> = {}) =>
+    draw({ summary: { summary: SW, saving: false, failed: false, onSet: () => {}, ...over } });
+
+  it("is not drawn where it is not the person's: no switch means no card", () => {
+    expect(draw({})).not.toContain('data-testid="upd-summary"');
+  });
+
+  it("is off by default, at 08:00, and says it spends nothing while off and at most what a day costs", () => {
+    const html = card();
+    expect(html).toMatch(/role="switch"[^>]*aria-checked="false"[^>]*aria-label="Daily summary"/);
+    expect(words(html)).toContain("Off: nothing is written or spent. Spends from your AI budget: at most");
+    expect(html).toMatch(/<option value="8" selected="">08:00<\/option>/);
+    expect(html).not.toContain('role="alert"');
+  });
+
+  it("on, says what it spends; saving, holds its controls; failed, says so", () => {
+    const on = card({ summary: { ...SW, on: true, hour: 19, minute: 30 } });
+    expect(on).toMatch(/role="switch"[^>]*aria-checked="true"/);
+    expect(words(on)).not.toContain("Off:");
+    expect(on).toMatch(/<option value="19" selected="">19:30<\/option>/);
+    const saving = card({ saving: true });
+    expect(saving).toContain('aria-busy="true"');
+    expect(saving).toMatch(/role="switch"[^>]*disabled=""/);
+    expect(saving).toMatch(/<select[^>]*disabled=""/);
+    expect(words(card({ failed: true }))).toContain("Couldn't change the daily summary. Try again.");
+    expect(words(card({ summary: { ...SW, maxDailySatang: null } }))).toContain("Spends from your AI budget.");
+  });
+
+  it("speaks every language the dictionaries have", () => {
+    for (const lang of LANGS) {
+      setLang(lang);
+      expect(words(card({ failed: true })), lang).not.toMatch(/mfeed\.|\{/);
+    }
+  });
+
+  it("says a summary's own words, and the budget's fixed line", () => {
+    const summary = post({ kind: "summary", member: "manut", opens: { page: "team" }, params: { day: "2026-12-04" },
+      text: "A calm day: two jobs done." });
+    expect(sentence(summary, "Manut")).toBe("A calm day: two jobs done.");
+    expect(destinationOf(summary)).toEqual({ kind: "team" });
+    const skipped = post({ kind: "summary.skipped", member: "manut", opens: { page: "budget" }, params: { reason: "budget_used" } });
+    expect(sentence(skipped, "Manut")).toBe("Skipped today's summary: the AI budget is used up.");
+    expect(words(draw({ load: { kind: "ready", value: { shop: "pilot:a", posts: [summary], next: null } } })))
+      .toContain("A calm day: two jobs done.");
   });
 });
