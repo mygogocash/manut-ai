@@ -23,6 +23,11 @@
 # 47293651935 spent the re-run on jobs that had been cancelled): the entry gets a fresh run instead, and keeps its re-run.
 # Exits after IDLE_MIN minutes (default 180) with nothing queued.
 #
+# Stacked pull requests (item 299f, 6 Dec 2026): an entry whose pull request is based on another item's branch, not alpha,
+# waits in the queue (not held; the entries behind it go first) until that base's pull request has merged and its own base
+# is alpha. Right after each merge it pushes, the queue changes the base of every open pull request stacked on the merged
+# branch to alpha, before anything deletes that branch, so the child then goes through CI on alpha as any entry does.
+#
 # Since item 299b (4 Dec 2026) a push of a helper's branch starts no CI run (ci.yml runs on pushes of main and alpha
 # alone), so the queue starts the runs it merges on by `gh workflow run`, once per head (merge-dispatched.txt), and once
 # more for each run of it that was cancelled. Only an entry within the lookahead gets one. A green run the helper
@@ -42,6 +47,9 @@ lw="${LEAD_WORKTREE:-$T/lead}"   # the worktree it merges in, on alpha (the fork
 scripts="$lw/.claude/skills/lead-merge/scripts"
 # The scripts beside this one, for merge-disjoint.sh: the lead's copy when it has one, as finish-item.sh is taken.
 here=$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)
+# pr_based_on and pr_retarget, for the pull requests stacked on a branch the queue merged (item 299f).
+# shellcheck source=item-pr.sh
+. "$here/item-pr.sh"
 [ -x "$scripts/merge-disjoint.sh" ] || scripts=$here
 qd=${MERGE_QUEUE_DIR:-/tmp/lead-cc}
 q=$qd/merge-queue.txt; held=$qd/merge-held.txt; lock=$qd/merge-queue.lock
@@ -127,14 +135,49 @@ alpha_health() {
   alpha_red="alpha red after $pr (run $id): gh run view $id --repo $repo --log-failed"
 }
 
-# "merged" or "closed" when GitHub shows pull request <pr> so, else "" (open, or GitHub could not be read, when the entry
-# is worked on as before). The lead sometimes merges an entry by hand, or one is contained in another and closed, while it
-# is still queued; the queue then took alpha into a branch that was already done with, or held it on a conflict (item 299e).
-pr_done() {
-  case "$(gh pr view "$1" --repo "$repo" --json state --jq .state 2>/dev/null)" in
-    MERGED) echo merged ;;
-    CLOSED) echo closed ;;
+# "<state> <base>" of pull request <pr>: state "merged" or "closed" when GitHub shows it so, else "open" (open, or GitHub
+# could not be read, when the entry is worked on as before), and the branch it is based on ("-" when not read). The lead
+# sometimes merges an entry by hand, or one is contained in another and closed, while it is still queued; the queue then
+# took alpha into a branch that was already done with, or held it on a conflict (item 299e). The base is read in the same
+# call, so a stacked entry costs no more reads (item 299f).
+pr_state() {
+  local st base
+  read -r st base <<<"$(gh pr view "$1" --repo "$repo" --json state,baseRefName --jq '"\(.state) \(.baseRefName)"' 2>/dev/null)"
+  case "${st:-}" in
+    MERGED) st=merged ;;
+    CLOSED) st=closed ;;
+    *) st=open ;;
   esac
+  echo "$st ${base:--}"
+}
+
+# 0 when <base>, the branch entry #<pr> is based on, is another item's (a stacked pull request, item 299f): the entry waits
+# for its parent to merge and for its own base to become alpha, saying so once while alpha stays where it is. Merged
+# before, it would carry the parent's unmerged commits into alpha, and finish-item.sh would refuse it anyway.
+stacked_wait() {
+  local pr=$1 base=$2
+  # Only another item's branch: alpha is no stack, and a pull request into main or a pilot/ branch goes on to finish-item.sh,
+  # which holds it with the reason.
+  { [ "$base" != - ] && pr_item_branch "$base"; } || return 1
+  note "#$pr waits: stacked on $base, it merges once that branch's pull request has merged and its base is alpha"
+  return 0
+}
+
+# Right after the queue pushed a merge of <branch>: every open pull request stacked on it is based on alpha from now on,
+# before GitHub or delete-merged.sh deletes the branch, which would close them unmerged. GitHub also does this itself
+# when it deletes a merged branch; doing it here covers a branch it keeps, and says so in the log. A child then takes
+# alpha in and gets its CI run as any entry does. A failure is logged and changes nothing else: the child waits on.
+retarget_children() {
+  local br=$1 kids c
+  kids=$(pr_based_on "$br" 2>/dev/null) || { log "could not read which pull requests are stacked on $br: change their base to alpha by hand"; return 0; }
+  for c in $kids; do
+    if pr_retarget "$c" 2>/dev/null; then
+      log "#$c was stacked on $br: its base is now alpha; it takes alpha in and runs CI as any entry"
+    else
+      log "#$c is stacked on $br, and GitHub would not change its base to alpha: change it by hand (gh api -X PATCH repos/$repo/pulls/$c -f base=alpha)"
+    fi
+  done
+  return 0
 }
 
 # 0 when the current alpha may take a merge that has no CI run of its own: its head was not itself such a merge, or that
@@ -317,6 +360,7 @@ merged_as() {
   echo "$sha $ready_pr $how" >> "$merged_log"
   locked drop "$ready"; merged=$((merged+1)); merged_now=1
   log "#$ready_pr merged; alpha now ${sha:0:8}"
+  retarget_children "$ready_br"
 }
 
 # 0 when CodeRabbit's review of the ready entry is clean, read with cr-state.sh beside this script. requeue.sh puts held
@@ -384,7 +428,7 @@ merge_disjoint() {
 
 # One pass of the queue. Returns 2 when the queue must stop; sets merged_now=1 when it merged an entry.
 pass() {
-  local snap e wt pr item title d br head n window onalpha front i r
+  local snap e wt pr item title d br head n window onalpha front i r asked base_of
   merged_now=0
   git -C "$lw" fetch -q origin alpha
   if [ "$(git -C "$lw" rev-parse HEAD)" != "$(git -C "$lw" rev-parse origin/alpha)" ]; then
@@ -410,9 +454,13 @@ pass() {
     IFS=: read -r wt pr item title <<<"$e"
     # An entry GitHub shows merged or closed leaves the queue before anything is done to its worktree (item 299e). Only
     # those that would enter the lookahead are asked about, once each pass, so a long queue costs three reads a minute.
+    # The same read gives its base: a stacked entry waits without taking a place in the lookahead, so the entries behind
+    # it go first (item 299f).
+    asked=0
     if [ $((n+1)) -le "$LOOKAHEAD" ]; then
-      done_as=$(pr_done "$pr")
-      if [ -n "$done_as" ]; then locked drop "$e"; log "#$pr is already $done_as on GitHub: dropped"; continue; fi
+      read -r done_as base_of <<<"$(pr_state "$pr")"; asked=1
+      if [ "$done_as" != open ]; then locked drop "$e"; log "#$pr is already $done_as on GitHub: dropped"; continue; fi
+      stacked_wait "$pr" "$base_of" && continue
     fi
     d="$T/$wt"; br=$(git -C "$d" branch --show-current 2>/dev/null)
     [ -n "$br" ] || { hold "$e" "no worktree or branch at $d"; continue; }
@@ -428,6 +476,12 @@ pass() {
     [ "$onalpha" = 1 ] || [ "$window" = 1 ] || continue
     want_refresh=0
     entry_ci "$e" "$pr" "$br" "$head" "$window" "$onalpha" "$front"
+    # One behind the lookahead that holds alpha and is green would merge now, so its base is read before that: a stacked
+    # head holds alpha whenever its parent does. Read only then, so a long queue still costs the lookahead's reads a pass.
+    if [ -n "$ready" ] && [ "$asked" = 0 ]; then
+      read -r done_as base_of <<<"$(pr_state "$pr")"
+      if stacked_wait "$pr" "$base_of"; then ready=""; ready_how=""; continue; fi
+    fi
     if [ "$want_refresh" = 1 ]; then refresh_e+=("$e"); refresh_d+=("$d"); refresh_br+=("$br"); refresh_pr+=("$pr"); refresh_item+=("$item"); fi
     if [ -n "$ready" ]; then
       ready_d="$d"; ready_pr="$pr"; ready_item="$item"; ready_title="$title"; ready_br="$br"; ready_head="$head"; break

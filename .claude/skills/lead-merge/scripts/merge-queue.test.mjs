@@ -15,7 +15,7 @@ import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { after, describe, it } from "node:test";
 import { fileURLToPath } from "node:url";
-import { ghCalls, pullState, setPull, setReview, standInGh } from "./stand-in-gh.mjs";
+import { ghCalls, pullState, setBased, setPull, setReview, standInGh } from "./stand-in-gh.mjs";
 
 const queue = join(dirname(fileURLToPath(import.meta.url)), "pipeline-q.sh");
 const scratch = mkdtempSync(join(tmpdir(), "merge-queue-"));
@@ -214,10 +214,11 @@ function lane(name, { lookahead = 3 } = {}) {
     return git(base, dir, "rev-parse", "HEAD");
   };
   const wt = (k) => join(T, `cc-item-${k}`);
-  /** Item k branched from alpha as it is now, with `files` committed and pushed; its head. */
-  const item = (k, files = { [`item-${k}.txt`]: `${k}\n` }) => {
+  /** Item k branched from alpha as it is now (or from the branch `from`, a stacked item's parent), with `files`
+   *  committed and pushed; its head. */
+  const item = (k, files = { [`item-${k}.txt`]: `${k}\n` }, from = "alpha") => {
     git(base, clone, "fetch", "-q", "origin");
-    git(base, clone, "worktree", "add", "-q", "-b", `feat/${k}`, wt(k), "origin/alpha");
+    git(base, clone, "worktree", "add", "-q", "-b", `feat/${k}`, wt(k), `origin/${from}`);
     return push(k, files);
   };
   /** Another commit on item k, pushed; its head. */
@@ -703,5 +704,83 @@ describe("CodeRabbit's review before a merge (item 299e)", () => {
     assert.equal(l.remote("alpha"), before);
     setReview(l.bin, 41, { open: 0 });
     assert.match(l.pass().log, /merging #41/);
+  });
+});
+
+describe("stacked pull requests (item 299f)", () => {
+  /** Item k stacked on feat/<parent>: branched from it, its pull request based on it. */
+  const stacked = (l, k, parent) => {
+    const head = l.item(k, undefined, `feat/${parent}`);
+    setPull(l.bin, 40 + k, pullState({ merged: false, open: true, base: `feat/${parent}`, branch: `feat/${k}`, sha: head }));
+    return head;
+  };
+  const patched = (l) => l.calls().filter((c) => c[0] === "api" && c[2] === "PATCH").map((c) => [c[3], c.slice(4).join(" ")]);
+
+  it("keeps a stacked entry waiting in the queue, not held, while the entries behind it go first, until its base is alpha", () => {
+    const l = lane("stacked-waits");
+    l.item(1);
+    stacked(l, 2, 1);
+    l.item(3);
+    l.queue(2, 3);
+    const p = l.pass();
+    assert.equal(p.rc, 0, p.err);
+    assert.match(p.log, /#42 waits: stacked on feat\/1, it merges once that branch's pull request has merged and its base is alpha/);
+    assert.deepEqual(l.dispatchedRefs(), ["feat/3"], "the entry behind it gets its run; the stacked one none");
+    assert.equal(l.file("merge-queue.txt"), "cc-item-2:42:299z:Item 2\ncc-item-3:43:299z:Item 3\n");
+    assert.equal(l.file("merge-held.txt"), "");
+    // still waiting on the next pass, still not held
+    assert.match(l.pass().log, /#42 waits/);
+    assert.equal(l.file("merge-held.txt"), "");
+    // retargeted to alpha: it is an entry like any other, and gets its run
+    setPull(l.bin, 42, pullState({ merged: false, open: true, base: "alpha", branch: "feat/2", sha: l.remote("feat/2") }));
+    l.pass();
+    assert.deepEqual(l.dispatchedRefs(), ["feat/3", "feat/2"]);
+  });
+
+  it("never merges a stacked entry behind the lookahead that is green on the current alpha", () => {
+    const l = lane("stacked-behind", { lookahead: 1 });
+    l.item(1);
+    const child = stacked(l, 2, 1);
+    l.item(3);
+    l.queue(3, 2);
+    const before = l.remote("alpha");
+    l.runs([ghRun({ id: 31, branch: "feat/2", sha: child })]);
+    const p = l.pass();
+    assert.equal(p.rc, 0, p.err);
+    assert.match(p.log, /#42 waits: stacked on feat\/1/);
+    assert.equal(l.remote("alpha"), before, "nothing merged");
+    assert.equal(l.file("merge-queue.txt"), "cc-item-3:43:299z:Item 3\ncc-item-2:42:299z:Item 2\n");
+  });
+
+  it("changes the base of every pull request stacked on a branch it merged to alpha, right after the push, and logs one it could not", () => {
+    const l = lane("stacked-retarget");
+    const parent = l.item(1);
+    stacked(l, 2, 1);
+    stacked(l, 3, 1);
+    l.alpha({ "b.txt": "b changed on alpha\n" });
+    l.queue(1, 2, 3);
+    l.runs([ghRun({ id: 32, branch: "feat/1", sha: parent })]);
+    setBased(l.bin, "feat/1", [42, 43]);
+    writeFileSync(join(l.bin, "retarget-43.fail"), "");
+    const p = l.pass();
+    assert.equal(p.rc, 0, p.err);
+    assert.equal(l.remote("alpha^2"), parent, "the parent merged");
+    assert.deepEqual(patched(l), [["repos/mygogocash/manut-ai/pulls/42", "-f base=alpha --silent"], ["repos/mygogocash/manut-ai/pulls/43", "-f base=alpha --silent"]]);
+    assert.match(p.log, /#41 merged; alpha now [0-9a-f]{8}\n.*#42 was stacked on feat\/1: its base is now alpha; it takes alpha in and runs CI as any entry\n.*#43 is stacked on feat\/1, and GitHub would not change its base to alpha: change it by hand/);
+    assert.ok(l.calls().some((c) => c[0] === "api" && c[1] === "repos/mygogocash/manut-ai/pulls?base=feat/1&state=open&per_page=100"));
+    assert.equal(l.file("merge-queue.txt"), "cc-item-2:42:299z:Item 2\ncc-item-3:43:299z:Item 3\n");
+  });
+
+  it("says to change the bases by hand when GitHub cannot say which pull requests are stacked on the merged branch", () => {
+    const l = lane("stacked-unread");
+    const parent = l.item(1);
+    l.alpha({ "b.txt": "b changed on alpha\n" });
+    l.queue(1);
+    l.runs([ghRun({ id: 33, branch: "feat/1", sha: parent })]);
+    writeFileSync(join(l.bin, "based.fail"), "");
+    const p = l.pass();
+    assert.equal(p.rc, 0, p.err);
+    assert.match(p.log, /could not read which pull requests are stacked on feat\/1: change their base to alpha by hand/);
+    assert.deepEqual(patched(l), []);
   });
 });
