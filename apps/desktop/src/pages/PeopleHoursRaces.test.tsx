@@ -65,4 +65,29 @@ describe("a helper's own hours, with answers in a different order", () => {
     expect(page.mine!.state).toMatchObject({ kind: "ready", value: { hours: { from: "18:00", to: "22:00" } } });
     expect([page.mine!.from, page.mine!.to]).toEqual(["18:00", "22:00"]);
   });
+
+  it("keeps what the helper typed while the read after a failed save is pending, and offers a retry when that read fails", async () => {
+    await act(async () => page.mine!.onFrom("18:00"));
+    await act(async () => page.mine!.onTo("22:00"));
+    await act(async () => page.mine!.onSave());
+    await act(async () => take("people.setHours").reject(new Error("lost")));
+    await act(async () => page.mine!.onFrom("19:30"));
+    await act(async () => take("people.mine").resolve({ shop: SHOP, hours: { from: "09:00", to: "10:00" }, mayHours: true }));
+    expect(page.mine!.state).toMatchObject({ kind: "ready", value: { hours: { from: "09:00", to: "10:00" } } });
+    expect([page.mine!.from, page.mine!.to]).toEqual(["19:30", "22:00"]);
+  });
+
+  it("keeps the ready hours and offers a retry when the read after a failed save fails, then recovers on retry", async () => {
+    await act(async () => page.mine!.onFrom("18:00"));
+    await act(async () => page.mine!.onTo("22:00"));
+    await act(async () => page.mine!.onSave());
+    await act(async () => take("people.setHours").reject(new Error("lost")));
+    await act(async () => take("people.mine").reject(new Error("offline")));
+    expect(page.mine!.state.kind).toBe("ready");
+    expect(page.mine!.stale).toBe(true);
+    await act(async () => page.mine!.onReload());
+    expect(page.mine!.stale).toBe(false);
+    await act(async () => take("people.mine").resolve({ shop: SHOP, hours: { from: "18:00", to: "22:00" }, mayHours: true }));
+    expect(page.mine!.state).toMatchObject({ kind: "ready", value: { hours: { from: "18:00", to: "22:00" } } });
+  });
 });

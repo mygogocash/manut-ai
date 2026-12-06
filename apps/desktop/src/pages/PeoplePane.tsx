@@ -100,6 +100,8 @@ export interface MineProps {
   busy: boolean;
   error: string | null;
   notice: string | null;
+  /** True when the read that checks what a failed save stored did not work, so the shown hours may be out of date: the section offers a retry. */
+  stale?: boolean;
   onFrom: (v: string) => void;
   onTo: (v: string) => void;
   onSave: () => void;
@@ -621,6 +623,11 @@ export function MyHoursPane({ m, shop }: { m: MineProps; shop: string }) {
               {m.error}
             </p>
           )}
+          {m.stale && (
+            <button type="button" className="btn" onClick={m.onReload} data-testid="people-mine-recheck">
+              {t("people.retry")}
+            </button>
+          )}
           {m.notice && (
             <p className="msg ok" role="status" data-testid="people-mine-notice">
               {m.notice}
@@ -744,6 +751,8 @@ export function usePeople(shop: string | null, row: ShopRow | null, shopName: st
   const visits = useRef(0);
   /** Counts the reads of the person's own hours, so an older read that lands after a newer one is dropped. */
   const mineReads = useRef(0);
+  /** Counts the edits to the two fields, so a read that lands after the helper typed does not replace what they typed. */
+  const mineEdits = useRef(0);
   const again = useRef<() => void>(() => undefined);
   const timer = useRef<ReturnType<typeof setTimeout> | null>(null);
   const [state, setState] = useState<Load<ShopPeople>>(LOADING);
@@ -751,7 +760,7 @@ export function usePeople(shop: string | null, row: ShopRow | null, shopName: st
   const only = row && row.role === "helper" ? helperShopWords(row) : null;
   // A helper's own usual hours at the shop they help at (item 237k): read with their helper session, and kept in this page's state.
   const [mine, setMine] = useState<Load<HelperPlace>>(LOADING);
-  const [mineForm, setMineForm] = useState<{ from: string; to: string; busy: boolean; error: string | null; notice: string | null }>({ from: "", to: "", busy: false, error: null, notice: null });
+  const [mineForm, setMineForm] = useState<{ from: string; to: string; busy: boolean; error: string | null; notice: string | null; stale: boolean }>({ from: "", to: "", busy: false, error: null, notice: null, stale: false });
 
   useEffect(() => {
     if (!offered) return;
@@ -804,7 +813,7 @@ export function usePeople(shop: string | null, row: ShopRow | null, shopName: st
     setState(LOADING);
     dispatch({ type: "reset" });
     setMine(LOADING);
-    setMineForm({ from: "", to: "", busy: false, error: null, notice: null });
+    setMineForm({ from: "", to: "", busy: false, error: null, notice: null, stale: false });
     let live = true;
     // The shop a person only helps at has no list to read: it is its owner's, and the page says so. What is read there is the
     // person's own usual hours, with their own helper session.
@@ -845,7 +854,7 @@ export function usePeople(shop: string | null, row: ShopRow | null, shopName: st
     // A recovery read begun after an earlier failed save can still be on its way: it was asked before these hours were written, so
     // its answer would put the older hours over the ones this save confirms. Taking a turn makes it count as out of date.
     mineReads.current += 1;
-    setMineForm((f) => ({ ...f, busy: true, error: null, notice: null }));
+    setMineForm((f) => ({ ...f, busy: true, error: null, notice: null, stale: false }));
     try {
       const done = await ask("people.setHours", { shop, hours });
       if (visits.current !== visit) return;
@@ -873,11 +882,18 @@ export function usePeople(shop: string | null, row: ShopRow | null, shopName: st
    *  shown. A read from an earlier visit to the shop is dropped. */
   const readMine = (visit: number) => {
     const newest = newestOnly(mineReads);
+    const edits = mineEdits.current;
+    setMineForm((f) => (f.stale ? { ...f, stale: false } : f));
     void load(() => ask("people.mine", {})).then((r) => {
       if (visits.current !== visit || !newest()) return;
-      if (r.kind !== "ready" && mine.kind === "ready") return;
+      if (r.kind !== "ready" && mine.kind === "ready") {
+        // What is shown may be older than what is stored, so the section says so and offers to read again, keeping the ready hours.
+        setMineForm((f) => ({ ...f, stale: true }));
+        return;
+      }
       setMine(r);
-      if (r.kind === "ready" && r.value.hours) setMineForm((f) => ({ ...f, from: r.value.hours!.from, to: r.value.hours!.to }));
+      // The stored hours are shown either way, but the fields are replaced only if the helper has not typed since this read began.
+      if (r.kind === "ready" && r.value.hours && mineEdits.current === edits) setMineForm((f) => ({ ...f, from: r.value.hours!.from, to: r.value.hours!.to }));
     });
   };
 
@@ -960,8 +976,14 @@ export function usePeople(shop: string | null, row: ShopRow | null, shopName: st
           state: mine,
           owner: row?.owner ?? "",
           ...mineForm,
-          onFrom: (from) => setMineForm((f) => ({ ...f, from })),
-          onTo: (to) => setMineForm((f) => ({ ...f, to })),
+          onFrom: (from) => {
+            mineEdits.current += 1;
+            setMineForm((f) => ({ ...f, from }));
+          },
+          onTo: (to) => {
+            mineEdits.current += 1;
+            setMineForm((f) => ({ ...f, to }));
+          },
           onSave: () => {
             if (hoursReady(mineForm.from, mineForm.to)) void saveHours({ from: mineForm.from, to: mineForm.to });
           },

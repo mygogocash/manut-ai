@@ -187,6 +187,10 @@ export function useSecurity(shop: string | null): SecurityProps {
   /** Counts the times the page was set up for a shop, so a sign-out that finishes after the owner left and came back to the same shop
    *  does not write its older list or its busy state over the new visit. */
   const visits = useRef(0);
+  /** Counts the recovery reads, so an older one that answers after a newer one is dropped, whether it worked or not. */
+  const rereads = useRef(0);
+  /** Counts the sign-outs on their way, so a recovery read that fails does not clear the busy state or confirmation of one of them. */
+  const signing = useRef(0);
   const [state, setState] = useState<Load<ShopSecurity>>(LOADING);
   const [ui, setUi] = useState<SecurityUi>(SECURITY_START);
 
@@ -236,7 +240,9 @@ export function useSecurity(shop: string | null): SecurityProps {
       const data = state.value;
       const visit = visits.current;
       setUi({ ...ui, busy: true });
+      signing.current += 1;
       void signOutStep((at, helper, device) => ask("people.signOutDevice", { shop: at, helper, device }), data, open).then((step) => {
+        signing.current -= 1;
         if (viewing.current !== shop || visits.current !== visit) return;
         const worked = step.data !== data;
         if (worked) signedOut.current += 1;
@@ -244,9 +250,17 @@ export function useSecurity(shop: string | null): SecurityProps {
         setUi(step.ui);
         const began = signedOut.current;
         if (step.reread) {
+          const turn = ++rereads.current;
           void read().then((r) => {
-            if (viewing.current !== shop || visits.current !== visit || signedOut.current !== began) return;
-            if (r.kind === "ready") return setState(r);
+            if (viewing.current !== shop || visits.current !== visit || signedOut.current !== began || rereads.current !== turn) return;
+            if (r.kind === "ready") {
+              setState(r);
+              // A confirmation for a device the new list no longer has would leave every other sign-out button disabled with no way to close it.
+              setUi((u) => (u.ask && !u.busy && !r.value.helpers.some((h) => h.id === u.ask!.helper && h.devices.some((d) => d.id === u.ask!.device)) ? SECURITY_START : u));
+              return;
+            }
+            // A sign-out that began meanwhile keeps the list and its own busy state; its answer settles the page.
+            if (signing.current > 0) return;
             // The list could not be read again, so it may still be out of date: say so with a retry, and drop the sentence that
             // claims it was refreshed.
             setState(r);

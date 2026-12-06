@@ -89,4 +89,35 @@ describe("the Security page, with answers in a different order", () => {
     expect(page.state.kind).toBe("unavailable");
     expect(page.ui).toEqual(SECURITY_START);
   });
+
+  it("ignores an older recovery read that fails after a newer one worked", async () => {
+    await signOut("a");
+    await act(async () => take("people.signOutDevice").reject(gone));
+    const first = take("people.security");
+    await act(async () => page.onKeep());
+    await signOut("b");
+    await act(async () => take("people.signOutDevice").reject(gone));
+    await act(async () => take("people.security").resolve(list("a")));
+    await act(async () => first.reject(Object.assign(new Error("offline"), { code: "offline", message: "offline" })));
+    expect(ids(page)).toEqual(["a"]);
+  });
+
+  it("closes a confirmation for a device the refreshed list no longer has", async () => {
+    await signOut("a");
+    await act(async () => take("people.signOutDevice").reject(gone));
+    await act(async () => page.onAsk("helper-mint", "b"));
+    await act(async () => take("people.security").resolve(list("a")));
+    expect(page.ui.ask).toBeNull();
+  });
+
+  it("keeps the list and the busy sign-out when a recovery read fails meanwhile", async () => {
+    await signOut("a");
+    await act(async () => take("people.signOutDevice").reject(gone));
+    await signOut("b");
+    await act(async () => take("people.security").reject(Object.assign(new Error("offline"), { code: "offline", message: "offline" })));
+    expect(ids(page)).toEqual(["a", "b"]);
+    expect(page.ui.busy).toBe(true);
+    await act(async () => take("people.signOutDevice").resolve({ helper: "helper-mint", device: "b" }));
+    expect(ids(page)).toEqual(["a"]);
+  });
 });
