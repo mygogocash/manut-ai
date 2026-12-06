@@ -3,7 +3,7 @@
 import { t } from "../i18n";
 import type { ThreadRow } from "./types";
 
-/** "Conversation" or "Team's work"; null for a thread of a runtime that lists one kind only. */
+/** "Chat" or "Team's work"; null for a thread of a runtime that lists one kind only. */
 export function kindWord(kind: ThreadRow["kind"]): string | null {
   if (kind === "chat") return t("thread.kind.chat");
   if (kind === "task") return t("thread.kind.task");
