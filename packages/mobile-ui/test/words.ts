@@ -4,6 +4,7 @@
 // with no imports of its own: they stay there so all four languages are written together (src/strings/frame.ts), and only
 // src/ is held to the package's boundary (test/boundaries.test.ts).
 import { phone as frameEn } from "../../../apps/desktop/src/i18n/en/phone";
+import { settingsWordsOf } from "../src/settings/words";
 import { fill, type FrameWords, type MobileStrings } from "../src/strings/frame";
 import { macEn } from "../src/strings/mac";
 
@@ -22,4 +23,4 @@ export function phoneStrings(): MobileStrings {
 
 const frame: FrameWords = frameEn;
 
-export const phoneWords = { frame };
+export const phoneWords = { frame, settings: settingsWordsOf(frameEn) };
