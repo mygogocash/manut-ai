@@ -31,7 +31,7 @@ function rows(name: string): string[] {
 }
 
 describe("the Drafts page", () => {
-  it("opens from the side menu and lists the chosen shop's jobs newest first, each marked not sent, with none of a draft's words", async () => {
+  it("opens from the side menu and lists the chosen workspace's jobs newest first, each marked not sent, with none of a draft's words", async () => {
     sessionStorage.setItem("manut.pilot.operatorKey", "op-key-123");
     const api = createFakeApi({ operatorKey: readOperatorKey, now: () => NOW, webOrigin: "https://web.test" });
     // What the API holds as drafts for this shop, so the page can be held against it: it shows none of the words.
@@ -70,7 +70,7 @@ describe("the Drafts page", () => {
     // A failure, in words, with no draft.
     expect(read[3]).toContain("Ton");
     expect(read[3]).toContain("Failed");
-    expect(read[3]).toContain("The shop's recorded payments could not be read.");
+    expect(read[3]).toContain("The workspace's recorded payments could not be read.");
     expect(read[3]).toContain("No draft was written.");
     // A job Nam passed to Ton, who did it.
     expect(read[6]).toContain("Ton");
@@ -90,7 +90,7 @@ describe("the Drafts page", () => {
     expect(nav.getAttribute("aria-current")).toBeNull();
   });
 
-  it("offers no way to send anything: the only controls are the shop, Refresh and older jobs, and no other route is read", async () => {
+  it("offers no way to send anything: the only controls are the workspace, Refresh and older jobs, and no other route is read", async () => {
     // A reply that needs the owner's approval to go out, and one more page behind it.
     const listWorkerJobs = vi.fn(async (): Promise<WorkerJobsPage> => page("t1", [
       job(2, { draft: { text: "Hello Khun Ploy, your parcel ships today.", at: "2026-11-23T02:00:05.000Z",
@@ -113,7 +113,7 @@ describe("the Drafts page", () => {
     expect(listWorkerJobs).toHaveBeenCalledTimes(1);
   });
 
-  it("pages back through older jobs, and starts from the newest page again after a refresh or another shop", async () => {
+  it("pages back through older jobs, and starts from the newest page again after a refresh or another workspace", async () => {
     const listWorkerJobs = vi.fn(async (tenant: string, query: WorkerJobsQuery = {}): Promise<WorkerJobsPage> => {
       if (tenant === "t2") return page("t2", [job(9, { member: "ton", job: "daily_summary" })]);
       if (!query.before) return page("t1", [job(3), job(2)], taskId(2));
@@ -133,7 +133,7 @@ describe("the Drafts page", () => {
     await waitFor(() => expect(rows("Baan Mali's worker jobs")).toHaveLength(2));
     expect(screen.getByRole("button", { name: "Show older jobs" })).toBeTruthy();
 
-    fireEvent.change(screen.getByLabelText("Shop"), { target: { value: "t2" } });
+    fireEvent.change(screen.getByLabelText("Workspace"), { target: { value: "t2" } });
     await screen.findByRole("list", { name: "Sabai Tea's worker jobs" });
     expect(rows("Sabai Tea's worker jobs")).toEqual([expect.stringContaining("Sales summary")]);
   });
@@ -169,7 +169,7 @@ describe("the Drafts page", () => {
     expect(read[2]).toContain("Ton has not taken it up yet.");
     expect(read[3]).toContain("Waiting for Fon");
     expect(read[4]).toContain("Failed");
-    expect(read[4]).toContain("The shop's model budget ran out.");
+    expect(read[4]).toContain("The workspace's model budget ran out.");
     expect(read[5]).toContain("Nam passed this job to Ton.");
     expect(read[5]).toContain("Model cost ฿1,290");
   });
@@ -197,14 +197,14 @@ describe("the Drafts page", () => {
     expect(screen.queryByLabelText("Loading drafts")).toBeNull();
   });
 
-  it("says when the team has done nothing for the shop yet, and when there are no shops", async () => {
+  it("says when the team has done nothing for the workspace yet, and when there are no workspaces", async () => {
     const listWorkerJobs = vi.fn(async (tenant: string): Promise<WorkerJobsPage> => page(tenant, []));
     const first = renderWithApi(<DraftsView shops={SHOPS} tenant="t1" onForget={() => {}} />, stubApi({ listWorkerJobs }));
-    expect(await screen.findByText("Nobody on the team has worked for this shop yet.")).toBeTruthy();
+    expect(await screen.findByText("Nobody on the team has worked for this workspace yet.")).toBeTruthy();
     expect(screen.queryByRole("list", { name: "Baan Mali's worker jobs" })).toBeNull();
     first.unmount();
     renderWithApi(<DraftsView shops={[]} tenant={null} onForget={() => {}} />, stubApi({}));
-    expect(await screen.findByText("No shops yet.")).toBeTruthy();
+    expect(await screen.findByText("No workspaces yet.")).toBeTruthy();
   });
 
   it("says so when the jobs cannot be read, and offers another key when the API refuses this one", async () => {
@@ -212,9 +212,9 @@ describe("the Drafts page", () => {
     const listWorkerJobs = vi.fn(async () => { throw answer; });
     const onForget = vi.fn();
     renderWithApi(<DraftsView shops={SHOPS} tenant="t1" onForget={onForget} />, stubApi({ listWorkerJobs }));
-    expect((await screen.findByRole("alert")).textContent).toContain("The API could not read this shop's jobs.");
+    expect((await screen.findByRole("alert")).textContent).toContain("The API could not read this workspace's jobs.");
     // A failed read is never shown as an empty shop.
-    expect(screen.queryByText("Nobody on the team has worked for this shop yet.")).toBeNull();
+    expect(screen.queryByText("Nobody on the team has worked for this workspace yet.")).toBeNull();
     answer = new ApiError(403, "forbidden");
     fireEvent.click(screen.getByRole("button", { name: "Try again" }));
     await screen.findByText(/The API refused the operator key/);
@@ -222,7 +222,7 @@ describe("the Drafts page", () => {
     expect(onForget).toHaveBeenCalledTimes(1);
   });
 
-  it("says so when the shop list itself cannot be read, and offers to try again or to enter another key", async () => {
+  it("says so when the workspace list itself cannot be read, and offers to try again or to enter another key", async () => {
     const onRetry = vi.fn();
     const onForget = vi.fn();
     // Every route fails loudly if it is reached, so reading jobs for a shop nobody could list would fail this test.
@@ -243,7 +243,7 @@ describe("the Drafts page", () => {
     expect(screen.queryByRole("button", { name: "Try again" })).toBeNull();
   });
 
-  it("drops an older page that arrives after the shop was changed, so it is never shown under another shop's jobs", async () => {
+  it("drops an older page that arrives after the workspace was changed, so it is never shown under another workspace's jobs", async () => {
     const older = deferred<WorkerJobsPage>();
     const listWorkerJobs = vi.fn(async (tenant: string, query: WorkerJobsQuery = {}): Promise<WorkerJobsPage> => {
       if (tenant === "t2") return page("t2", [job(9, { member: "ton" })]);
@@ -251,7 +251,7 @@ describe("the Drafts page", () => {
     });
     renderWithApi(<DraftsView shops={SHOPS} tenant="t1" onForget={() => {}} />, stubApi({ listWorkerJobs }));
     fireEvent.click(await screen.findByRole("button", { name: "Show older jobs" }));
-    fireEvent.change(screen.getByLabelText("Shop"), { target: { value: "t2" } });
+    fireEvent.change(screen.getByLabelText("Workspace"), { target: { value: "t2" } });
     await screen.findByRole("list", { name: "Sabai Tea's worker jobs" });
     older.resolve(page("t1", [job(1)]));
     await waitFor(() => expect(listWorkerJobs).toHaveBeenCalledTimes(3));

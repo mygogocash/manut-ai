@@ -125,7 +125,7 @@ describe("the API client", () => {
     expect(calls[18]?.body).toEqual({ tenant: "t1", id: "f2" });
   });
 
-  it("reads what the team knows about a shop, and turns the memory routes' refusals into ApiError", async () => {
+  it("reads what the team knows about a workspace, and turns the memory routes' refusals into ApiError", async () => {
     const fact = { id: "f1", text: "We close on Mondays", status: "confirmed", createdAt: 1_700_000_000_000,
       updatedAt: 1_700_000_000_000, source: { kind: "owner" } };
     const memory = { tenant: "pilot:1", facts: [fact], forgottenCount: 2 };
@@ -188,7 +188,7 @@ describe("the API client", () => {
     expect(calls[4]?.raw).toBe('{"events":[]}');
   });
 
-  it("reads the gate and a shop's subscription payments as the contract answers them", async () => {
+  it("reads the gate and a workspace's subscription payments as the contract answers them", async () => {
     const gate = {
       asOf: "2026-12-21T03:00:00.000Z",
       rules: { trialDays: 14, priceSatang: 49900, activeWindowDays: 7 },
@@ -211,7 +211,7 @@ describe("the API client", () => {
       .toMatchObject({ status: 409, code: "slip_already_recorded" });
   });
 
-  it("reads a shop's audit log a page at a time, asking only for what it was given", async () => {
+  it("reads a workspace's audit log a page at a time, asking only for what it was given", async () => {
     const page = {
       tenant: "pilot:1",
       entries: [{ id: "aud-mi8x2k4c0-000-0a1b2c3d", at: "2026-11-23T03:00:00.000Z",
@@ -231,7 +231,7 @@ describe("the API client", () => {
     ]);
   });
 
-  it("reads a shop's worker jobs a page at a time, asking only for what it was given, and keeps the API's refusals", async () => {
+  it("reads a workspace's worker jobs a page at a time, asking only for what it was given, and keeps the API's refusals", async () => {
     const page = {
       tenant: "pilot:1",
       jobs: [{ taskId: "worker-task-6a7c1f00-0000-4000-8000-000000000001", member: "ton", passedFrom: "nam",
@@ -269,7 +269,7 @@ describe("the API client", () => {
     }
   });
 
-  it("reads a shop's model spend for a month and sets or clears its cap, as docs/model-gateway.md answers", async () => {
+  it("reads a workspace's model spend for a month and sets or clears its cap, as docs/model-gateway.md answers", async () => {
     const usage = {
       tenant: "pilot:1", month: "2026-11", capSatang: 20000, capSource: "default", capOverride: null,
       spentSatang: 49, spentMillisatang: 48500, heldSatang: 0, heldMillisatang: 0, remainingSatang: 19951,
@@ -336,7 +336,7 @@ describe("the API client", () => {
       code: "not_configured", setting: "MODEL_SATANG_PER_USD" });
   });
 
-  it("reads the shops near or at their caps this month with no query, the API's own month deciding", async () => {
+  it("reads the workspaces near or at their caps this month with no query, the API's own month deciding", async () => {
     const alerts = {
       month: "2026-11",
       shops: [{ tenant: "pilot:1", percent: 100, crossings: [
@@ -496,7 +496,7 @@ describe("the API client", () => {
     expect((second as ApiError).view).toEqual(decided);
   });
 
-  it("answers a live shop's deletion with the link for its owner, and reads and answers that link keyless", async () => {
+  it("answers a live workspace's deletion with the link for its owner, and reads and answers that link keyless", async () => {
     const asked = { status: "awaiting_owner", confirmUrl: "https://web.test/delete/tok", expiresAt: "2026-11-24T03:00:00Z" };
     const view = { shopName: "Baan Mali", goes: { messages: 7, replies: 6, payments: 2, lineConnected: true },
       state: "awaiting_owner", expiresAt: "2026-11-24T03:00:00Z" };
@@ -778,7 +778,7 @@ describe("the API client, for the owner's linked account", () => {
 // The shop's vault (docs/pilot-api.md, "Vault sign-ins and outposts"): its sign-ins and outposts are read, and the operator may do four
 // things to it. Each sends the tenant and exactly what its route takes, and answers what the API answers. No route here carries a
 // password, and the one answer that holds a credential asks the browser to keep no copy.
-describe("the API client, for a shop's sign-ins and outposts", () => {
+describe("the API client, for a workspace's sign-ins and outposts", () => {
   const signIn = {
     id: "si-1", site: "Shopee Seller Centre", origins: ["https://seller.shopee.co.th"], username: "baanmali", members: ["nam", "pim"],
     state: "broken", passwordSet: true, passwordSetAt: "2026-11-20T03:00:00.000Z", brokenAt: "2026-11-23T01:00:00.000Z",
@@ -939,7 +939,7 @@ describe("the API client, for a shop's sign-ins and outposts", () => {
 // A shop's routines (docs/pilot-api.md, "Routines"): the team and its routines are read, and the operator may make a routine, pause,
 // resume and remove one and pause or resume the team. Each change sends the tenant and exactly what its route takes, and answers what the
 // API answers, unwrapped.
-describe("the API client, for a shop's routines and team", () => {
+describe("the API client, for a workspace's routines and team", () => {
   const routine = {
     id: "rt-0a1b2c3d4-000-0a1b2c3d", name: "Morning brief", action: "brief", trigger: { kind: "daily", at: "08:00" },
     timeZone: "Asia/Bangkok", asksFirst: false, member: "ton", when: "Every day at 08:00", paused: false,

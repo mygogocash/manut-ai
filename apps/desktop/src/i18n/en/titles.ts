@@ -3,7 +3,7 @@ export const titles = {
   "titles.on.title": "Let a model write titles and pull request words",
   "titles.on.hint": "Off until you turn it on. Your own Claude Code writes a chat's title after its first answer, and a pull request's title and description when you press Suggest. Each is an extra request on your AI plan. A name you gave a chat is never replaced.",
   "titles.reads": "What it reads",
-  "titles.reads.hint": "The first message and answer, or a lane's commit lines, file names and the first lines of each change. Keys are masked, and nothing is read from a file that holds keys. It has no tools and sees no project.",
+  "titles.reads.hint": "The first message and answer, or a lane's commit lines, file names and the first lines of each change. Suggest for a commit message reads the file names and first lines of each change not committed yet, in a lane or in your own folder. Keys are masked by pattern, and a file that looks like it holds keys is not read; a key kept under a name the patterns do not know, in a file that is not tracked, can still be sent. It has no tools and sees no project.",
   "titles.model": "Model",
   "titles.model.hint": "The model that writes them. Claude Code's own default is used when you pick none.",
   "titles.model.default": "Claude Code's own default",

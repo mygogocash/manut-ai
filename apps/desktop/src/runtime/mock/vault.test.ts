@@ -1,6 +1,6 @@
 // Practice's vault and outposts (vault.ts), through the in-process runtime as Customize › Connections asks for them: the
 // person's own shop's two sample sign-ins and two sample outposts, a new password that mends the refused one and is kept
-// nowhere, a rename and a removal by the vault's own rules, and Ran Pa Noi, where the person helps, refused as a helper's
+// nowhere, a rename and a removal by the vault's own rules, and Noi Photography, where the person helps, refused as a helper's
 // session is on the connected runtime.
 import { beforeEach, describe, expect, it } from "vitest";
 import { setLang } from "../../i18n";
@@ -27,10 +27,10 @@ describe("Practice's vault and outposts", () => {
     const listed = await rt.request("connections.list", {});
     expect(listed.shop).toBe(OWN_SHOP);
     expect(listed.signIns).toEqual([
-      { id: "practice-signin-shopee", site: "Shopee Seller Centre", username: "baan.mali@example.com",
-        origins: ["https://seller.shopee.co.th", "https://accounts.shopee.co.th"], members: ["nam", "ton"], state: "working",
+      { id: "practice-signin-board", site: "Project board", username: "hello@northlight.example",
+        origins: ["https://board.example", "https://accounts.board.example"], members: ["nam", "ton"], state: "working",
         passwordSetAt: T0 - 20 * 86_400, brokenAt: null, brokenBy: null, lastUsedAt: T0 - 40 * 60, lastUsedBy: "nam", createdAt: T0 - 20 * 86_400 },
-      { id: "practice-signin-carrier", site: "Carrier portal", username: "baanmali", origins: ["https://track.carrier.example"], members: ["nam"],
+      { id: "practice-signin-carrier", site: "Accounting portal", username: "northlight", origins: ["https://books.example"], members: ["nam"],
         state: "broken", passwordSetAt: T0 - 12 * 86_400, brokenAt: T0 - 25 * 60, brokenBy: "nam", lastUsedAt: T0 - 26 * 3600, lastUsedBy: "nam",
         createdAt: T0 - 12 * 86_400 },
     ]);
@@ -71,13 +71,13 @@ describe("Practice's vault and outposts", () => {
     expect(await refusal(rt.request("connections.remove", { shop: OWN_SHOP, outpost: "practice-outpost-cloud" }))).toBe("outpost_not_found");
   });
 
-  it("refuses Ran Pa Noi, where the person helps, as the API refuses a helper's session, and a shop that is not theirs", async () => {
+  it("refuses Noi Photography, where the person helps, as the API refuses a helper's session, and a shop that is not theirs", async () => {
     const { rt } = await open();
     await rt.request("shops.switch", { shop: HELPED_SHOP });
     expect(await refusal(rt.request("connections.list", {}))).toBe("owner_only");
-    expect(await refusal(rt.request("connections.password", { shop: HELPED_SHOP, signIn: "practice-signin-shopee", password: PASSWORD }))).toBe("owner_only");
+    expect(await refusal(rt.request("connections.password", { shop: HELPED_SHOP, signIn: "practice-signin-board", password: PASSWORD }))).toBe("owner_only");
     expect(await refusal(rt.request("connections.remove", { shop: "practice:nowhere", outpost: "practice-outpost-cloud" }))).toBe("not_found");
-    // A change names the shop its row was read for, so the person's own shop's rows still take one while Ran Pa Noi is viewed.
+    // A change names the shop its row was read for, so the person's own shop's rows still take one while Noi Photography is viewed.
     expect((await rt.request("connections.rename", { shop: OWN_SHOP, outpost: "practice-outpost-cloud", name: "Night outpost" })).outpost.name).toBe("Night outpost");
   });
 
@@ -90,14 +90,14 @@ describe("Practice's vault and outposts", () => {
 });
 
 describe("Practice adding a sign-in and choosing who may use one", () => {
-  const NEW_SIGN_IN = { site: " Carrier portal ", origins: ["https://track.carrier.example"], username: "baan.mali", password: PASSWORD, members: ["nam", "ton"] };
+  const NEW_SIGN_IN = { site: " Accounting portal ", origins: ["https://books.example"], username: "baan.mali", password: PASSWORD, members: ["nam", "ton"] };
 
   it("adds a sign-in by the vault's rules, working and never used, and keeps the password nowhere", async () => {
     const { rt, host } = await open();
     const { signIn } = await rt.request("connections.add", { shop: OWN_SHOP, ...NEW_SIGN_IN });
-    expect(signIn).toEqual({ id: "practice-signin-added-1", site: "Carrier portal", username: "baan.mali", origins: ["https://track.carrier.example"],
+    expect(signIn).toEqual({ id: "practice-signin-added-1", site: "Accounting portal", username: "baan.mali", origins: ["https://books.example"],
       members: ["nam", "ton"], state: "working", passwordSetAt: T0, brokenAt: null, brokenBy: null, lastUsedAt: null, lastUsedBy: null, createdAt: T0 });
-    expect((await rt.request("connections.list", {})).signIns.map((s) => s.id)).toEqual(["practice-signin-shopee", "practice-signin-carrier", "practice-signin-added-1"]);
+    expect((await rt.request("connections.list", {})).signIns.map((s) => s.id)).toEqual(["practice-signin-board", "practice-signin-carrier", "practice-signin-added-1"]);
     expect(JSON.stringify(host)).not.toContain(PASSWORD);
     expect(JSON.stringify(await rt.request("connections.list", {}))).not.toContain(PASSWORD);
   });
@@ -144,7 +144,7 @@ describe("Practice adding a sign-in and choosing who may use one", () => {
     expect((await rt.request("connections.list", {})).signIns[1]!.site).toBe("Parcels");
   });
 
-  it("refuses both at Ran Pa Noi, where the person helps, as the API refuses a helper's session", async () => {
+  it("refuses both at Noi Photography, where the person helps, as the API refuses a helper's session", async () => {
     const { rt } = await open();
     expect(await refusal(rt.request("connections.add", { shop: HELPED_SHOP, ...NEW_SIGN_IN }))).toBe("owner_only");
     expect(await refusal(rt.request("connections.members", { shop: HELPED_SHOP, signIn: "practice-signin-shopee", members: ["kit"] }))).toBe("owner_only");
@@ -154,7 +154,7 @@ describe("Practice adding a sign-in and choosing who may use one", () => {
 });
 
 describe("Practice changing a sign-in's account or addresses, and removing one", () => {
-  const SHOPEE = { id: "practice-signin-shopee", origins: ["https://seller.shopee.co.th", "https://accounts.shopee.co.th"], username: "baan.mali@example.com" };
+  const SHOPEE = { id: "practice-signin-board", origins: ["https://board.example", "https://accounts.board.example"], username: "hello@northlight.example" };
   const change = (rt: MockRuntime, over: Record<string, unknown>) =>
     rt.request("connections.change", { shop: OWN_SHOP, signIn: SHOPEE.id, origins: SHOPEE.origins, username: SHOPEE.username, password: null, ...over });
 
@@ -202,12 +202,12 @@ describe("Practice changing a sign-in's account or addresses, and removing one",
     expect(signIn).toEqual({ ...before, origins: [SHOPEE.origins[1]] });
   });
 
-  it("removes a sign-in once, and refuses both at Ran Pa Noi, where the person helps", async () => {
+  it("removes a sign-in once, and refuses both at Noi Photography, where the person helps", async () => {
     const { rt } = await open();
-    expect(await refusal(rt.request("connections.removeSignIn", { shop: HELPED_SHOP, signIn: "practice-signin-shopee" }))).toBe("owner_only");
+    expect(await refusal(rt.request("connections.removeSignIn", { shop: HELPED_SHOP, signIn: "practice-signin-board" }))).toBe("owner_only");
     expect(await refusal(change(rt, { shop: HELPED_SHOP, origins: [SHOPEE.origins[0]] }))).toBe("owner_only");
     expect(await rt.request("connections.removeSignIn", { shop: OWN_SHOP, signIn: "practice-signin-carrier" })).toEqual({ signIn: "practice-signin-carrier" });
-    expect((await rt.request("connections.list", {})).signIns.map((s) => s.id)).toEqual(["practice-signin-shopee"]);
+    expect((await rt.request("connections.list", {})).signIns.map((s) => s.id)).toEqual(["practice-signin-board"]);
     expect(await refusal(rt.request("connections.removeSignIn", { shop: OWN_SHOP, signIn: "practice-signin-carrier" }))).toBe("sign_in_not_found");
   });
 });
