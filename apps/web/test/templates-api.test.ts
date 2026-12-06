@@ -31,9 +31,9 @@ function json(body: unknown, status = 200): Response {
 
 const QUESTION = { id: "q1", text: "What is your price list?", answer: null };
 
-describe("the client's shop template routes", () => {
-  it("lists the templates, makes a shop from one, reads its questions and relays an answer, with the operator key", async () => {
-    const template = { id: "food", name: "Packaged food and drinks", fits: "Shops selling packaged food.", team: ["nam", "ton"],
+describe("the client's workspace template routes", () => {
+  it("lists the templates, makes a workspace from one, reads its questions and relays an answer, with the operator key", async () => {
+    const template = { id: "food", name: "Packaged food and drinks", fits: "Workspaces selling packaged food.", team: ["nam", "ton"],
       routines: [{ when: "Every day at 08:00", does: "Morning brief", asksFirst: false }], questions: ["Q1?", "Q2?"] };
     const answered = { ...QUESTION, answer: { factId: "f1", text: "Candles ฿290.", answeredAt: "2026-11-23T03:00:00.000Z" } };
     const { api, calls } = harness((url) => {
@@ -71,8 +71,8 @@ describe("the client's shop template routes", () => {
   });
 });
 
-describe("the fake's shop templates, kept as the API keeps them", () => {
-  it("offers the three templates, and makes a shop from one with its questions on its record", async () => {
+describe("the fake's workspace templates, kept as the API keeps them", () => {
+  it("offers the three templates, and makes a workspace from one with its questions on its record", async () => {
     const api = createFakeApi({ now: () => NOW, webOrigin: "https://web.test" });
     const templates = await api.listTemplates();
     expect(templates.map((t) => [t.id, t.name])).toEqual([
@@ -93,7 +93,7 @@ describe("the fake's shop templates, kept as the API keeps them", () => {
     expect(logged.entries[4]?.subject).toEqual({ templateId: "food" });
   });
 
-  it("refuses a template that is not one and makes no shop; a shop with none has nothing to ask", async () => {
+  it("refuses a template that is not one and makes no workspace; a workspace with none has nothing to ask", async () => {
     const api = createFakeApi({ now: () => NOW, webOrigin: "https://web.test" });
     const before = (await api.listShops()).length;
     await expect(api.createShop({ name: "Nope", ownerName: "Fon", template: "bakery" }))

@@ -71,7 +71,7 @@ test("adds a sign-in: https only, said plainly, a page's address kept as its sit
   await page.getByTestId("add-address-remove").nth(1).click();
   await expect(address).toHaveCount(1);
 
-  await page.getByTestId("add-username").fill("baan.mali@example.com");
+  await page.getByTestId("add-username").fill("hello@northlight.example");
   await page.getByTestId("add-password").fill(PASSWORD);
   await expect(add).toBeDisabled();
   // Nobody is ticked until the owner says who.
@@ -111,11 +111,11 @@ test("closes Add a sign-in on Escape or Cancel, and keeps nothing that was typed
 
 test("chooses who may use a sign-in: those who may now are ticked, Save waits for a change, and the row says who may now", async ({ page }) => {
   await openConnections(page);
-  const shopee = row(page, "Shopee Seller Centre");
+  const shopee = row(page, "Project board");
   await expect(shopee.getByTestId("signin-line")).toContainText("Used by Nam and Ton");
   await shopee.getByTestId("signin-who").click();
   const form = shopee.getByTestId("members-form");
-  await expect(form).toContainText("Who may use Shopee Seller Centre");
+  await expect(form).toContainText("Who may use Project board");
   await expect(form.getByTestId("member-nam")).toBeChecked();
   await expect(form.getByTestId("member-ton")).toBeChecked();
   await expect(form.getByTestId("member-pim")).not.toBeChecked();
@@ -130,15 +130,15 @@ test("chooses who may use a sign-in: those who may now are ticked, Save waits fo
   await expect(save).toBeEnabled();
   await save.click();
 
-  await expect(page.getByTestId("vault-notice")).toHaveText("Saved. Nam and Kit may use Shopee Seller Centre from now on.");
+  await expect(page.getByTestId("vault-notice")).toHaveText("Saved. Nam and Kit may use Project board from now on.");
   await expect(form).toHaveCount(0);
   await expect(shopee.getByTestId("signin-line")).toContainText("Used by Nam and Kit");
   // Nothing else about it changed: it still works, and the refused one still asks for a new password.
   await expect(shopee.getByTestId("signin-tag")).toHaveText("Working");
-  await expect(row(page, "Carrier portal").getByTestId("signin-tag")).toHaveText("Needs a new password");
+  await expect(row(page, "Accounting portal").getByTestId("signin-tag")).toHaveText("Needs a new password");
 });
 
-test("at Ran Pa Noi, where the person helps, there is nothing to add or choose: only the owner sees the vault", async ({ page }) => {
+test("at Noi Photography, where the person helps, there is nothing to add or choose: only the owner sees the vault", async ({ page }) => {
   await openConnections(page);
   // Choosing a shop shows it on every page, which leaves Customize for the chat; Connections is opened again.
   await page.getByTestId("shop-switch").click();
@@ -154,24 +154,24 @@ test("at Ran Pa Noi, where the person helps, there is nothing to add or choose: 
 
 test("changes a sign-in's addresses: a new one waits for the password typed again, and taking one away needs none", async ({ page }) => {
   await openConnections(page);
-  const shopee = row(page, "Shopee Seller Centre");
+  const shopee = row(page, "Project board");
   await shopee.getByTestId("signin-change").click();
   const form = shopee.getByTestId("change-form");
   await expect(form).toBeVisible();
   // The password first, as "Needs a new password" asks; the account and the addresses as the vault has them.
   await expect(form.getByTestId("password-input")).toBeFocused();
-  await expect(form.getByTestId("change-username")).toHaveValue("baan.mali@example.com");
+  await expect(form.getByTestId("change-username")).toHaveValue("hello@northlight.example");
   const addresses = form.getByTestId("change-address");
   await expect(addresses).toHaveCount(2);
-  await expect(addresses.nth(0)).toHaveValue("https://seller.shopee.co.th");
-  await expect(addresses.nth(1)).toHaveValue("https://accounts.shopee.co.th");
+  await expect(addresses.nth(0)).toHaveValue("https://board.example");
+  await expect(addresses.nth(1)).toHaveValue("https://accounts.board.example");
   const save = form.getByTestId("change-save");
   await expect(save).toBeDisabled();
 
   // A new address needs the password typed again: Save waits, and the words under the password say why.
   await form.getByTestId("change-address-more").click();
-  await addresses.nth(2).fill("https://seller-centre.shopee.co.th/portal/sale?type=toship");
-  await expect(form.getByTestId("change-address-kept")).toHaveText("Kept as https://seller-centre.shopee.co.th");
+  await addresses.nth(2).fill("https://studio.board.example/portal/sale?type=toship");
+  await expect(form.getByTestId("change-address-kept")).toHaveText("Kept as https://studio.board.example");
   await expect(form.getByTestId("change-password-help")).toHaveText(
     "A new account or a new address needs the password typed here too, so the vault never types the saved one somewhere new.",
   );
@@ -179,7 +179,7 @@ test("changes a sign-in's addresses: a new one waits for the password typed agai
   await form.getByTestId("password-input").fill(PASSWORD);
   await expect(save).toBeEnabled();
   await save.click();
-  await expect(page.getByTestId("vault-notice")).toHaveText("Saved. The vault signs in to Shopee Seller Centre with this account and these addresses from now on.");
+  await expect(page.getByTestId("vault-notice")).toHaveText("Saved. The vault signs in to Project board with this account and these addresses from now on.");
   await expect(form).toHaveCount(0);
   await expect(page.locator('input[type="password"]')).toHaveCount(0);
   expect(await page.content()).not.toContain(PASSWORD);
@@ -192,21 +192,21 @@ test("changes a sign-in's addresses: a new one waits for the password typed agai
   await expect(form.getByTestId("change-password-help")).toHaveText("The vault keeps it sealed and types it in for your team. The AI never sees it.");
   await expect(save).toBeEnabled();
   await save.click();
-  await expect(page.getByTestId("vault-notice")).toHaveText("Saved. The vault no longer types the password for Shopee Seller Centre at the addresses you took away.");
+  await expect(page.getByTestId("vault-notice")).toHaveText("Saved. The vault no longer types the password for Project board at the addresses you took away.");
   await shopee.getByTestId("signin-change").click();
   await expect(addresses).toHaveCount(2);
-  await expect(addresses.nth(0)).toHaveValue("https://seller.shopee.co.th");
-  await expect(addresses.nth(1)).toHaveValue("https://seller-centre.shopee.co.th");
+  await expect(addresses.nth(0)).toHaveValue("https://board.example");
+  await expect(addresses.nth(1)).toHaveValue("https://studio.board.example");
   await form.getByTestId("change-cancel").click();
   await expect(form).toHaveCount(0);
 });
 
 test("removes a sign-in only once its question is answered: the site and the account named, Keep keeps it", async ({ page }) => {
   await openConnections(page);
-  const carrier = row(page, "Carrier portal");
+  const carrier = row(page, "Accounting portal");
   await carrier.getByTestId("signin-remove").click();
   await expect(carrier.getByTestId("signin-remove-question")).toHaveText(
-    "Remove the sign-in to Carrier portal as baanmali? Your team can no longer sign in there. This cannot be undone: to use it again, add it again with its password.",
+    "Remove the sign-in to Accounting portal as northlight? Your team can no longer sign in there. This cannot be undone: to use it again, add it again with its password.",
   );
   // The safe answer holds the focus, and nothing else can be asked meanwhile.
   await expect(carrier.getByTestId("signin-remove-keep")).toBeFocused();
@@ -217,8 +217,8 @@ test("removes a sign-in only once its question is answered: the site and the acc
 
   await carrier.getByTestId("signin-remove").click();
   await carrier.getByTestId("signin-remove-yes").click();
-  await expect(page.getByTestId("vault-notice")).toHaveText("Removed Carrier portal. Your team can no longer sign in there.");
+  await expect(page.getByTestId("vault-notice")).toHaveText("Removed Accounting portal. Your team can no longer sign in there.");
   await expect(page.getByTestId("signin")).toHaveCount(1);
-  await expect(row(page, "Carrier portal")).toHaveCount(0);
+  await expect(row(page, "Accounting portal")).toHaveCount(0);
   await expect(page.getByTestId("signin-add")).toBeEnabled();
 });

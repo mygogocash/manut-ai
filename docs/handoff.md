@@ -1088,6 +1088,16 @@ Every switch that turns a built part on, and what each needs from the owner, is 
   Fixed by row 295 (#290, 3 Dec): the limit is 30 s.
 - Rust tombstones test failing at `openpty` on CI's macOS runner (209's run 46936179345, 2 Dec), passed on a re-run;
   The refusal is errno -6 (EREDRIVEOPEN), now retried and named. Fixed by row 295 (#290, 3 Dec).
+  Seen again on 5 Dec (alpha's run 47504057882, after #369, two attempts): `openpty: Device not configured (os error 6)`.
+  That is ENXIO, a full pool of terminals (the process held 40 and 136 of 10,240 descriptors, a count of the whole
+  test process that cannot say whether the pool was filled by this process or by other programs on the runner), which
+  row 295 did not retry (it knew only -6). Fixed by item 299d (5 Dec, 57 minutes after that run's
+  commit): `pty_open::open` waits and tries again on ENXIO and EAGAIN for about 2 s. No later run has failed there. If it
+  fails again with ENXIO or EAGAIN, every attempt in that 2 s window failed (the retries cannot show that the pool stayed
+  full between attempts), so the pool is to be measured (per test and at the pool) before it is blamed on the runner,
+  and it is not a reason to retry in the test. Any number other than ENXIO, EAGAIN and -6 (the last is also retried
+  before it is returned), such as EMFILE, ENFILE, EACCES or ENOMEM, is returned at once and is its own diagnosis (row 295b,
+  `docs/decisions/295b-tombstones-pty.md`).
 - Rust `preview_view::tests::probe::the_bind_finds_a_socket_on_exactly_the_address_beside_a_wildcard_in_either_family_and_nothing_else`
   (item 108m): on CI's macOS runner (run 46724927412, 2 Dec, on 153m's branch) the test's own shadow server could not bind
   `127.0.0.1:36000` ("is taken"). Passed in 108m's and train 20's runs. Likely a socket a child of another test kept for a

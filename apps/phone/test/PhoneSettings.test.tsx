@@ -204,14 +204,14 @@ describe("Search", () => {
     const before = answers(sent).length;
     fireEvent.click(screen.getByTestId("more-search"));
     await screen.findByTestId("search-overlay");
-    fireEvent.change(screen.getByTestId("search-input"), { target: { value: "launch" } });
+    fireEvent.change(screen.getByTestId("search-input"), { target: { value: "client" } });
     const waiting = screen.getByTestId("search-waiting");
-    const hit = within(waiting).getByRole("button", { name: /October launch plan/ });
+    const hit = within(waiting).getByRole("button", { name: /December client update/ });
     fireEvent.click(hit);
     await waitFor(() => expect(screen.queryByTestId("search-overlay")).toBeNull());
     // the chat opened on top of More, with Back, and its own sheet is up for the person to answer there
     await sheetOf();
-    expect(title()).toBe("October launch plan");
+    expect(title()).toBe("December client update");
     expect(screen.getByTestId("shell-back")).toBeTruthy();
     expect(answers(sent).length).toBe(before);
   });

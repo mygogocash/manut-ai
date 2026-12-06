@@ -1,6 +1,6 @@
 // A shop the person helps at, over a stubbed desktop shell against an API that answers a helper's session as apps/api does
 // (docs/runtime-adapter.md, "A shop the person helps at"; docs/people.md, "The helper's session"): the person owns Baan Mali and
-// helps Noi at Ran Pa Noi. The switcher and the account row mark Ran Pa Noi as theirs to help at; its pages that are Noi's (the
+// helps Noi at Noi Photography. The switcher and the account row mark Noi Photography as theirs to help at; its pages that are Noi's (the
 // team and Pause everyone, past work, the routines, who is working on Home) say so instead of an empty list; Needs you holds its
 // asks, a reply is approved through the decide route with the helper's own session and exactly the option and the revision seen,
 // and money says only Noi may approve it and sends nothing. A helper's session is sent nothing but what the API lets it read and
@@ -40,7 +40,7 @@ test.beforeEach(async ({ page }) => {
   });
 });
 
-/** The desktop shell stood in the page, as the connected runtime reaches the API only through its commands. Ran Pa Noi has two
+/** The desktop shell stood in the page, as the connected runtime reaches the API only through its commands. Noi Photography has two
  *  requests waiting, as approval-core's wire records: a reply, which a helper decides, and a refund, which only Noi does. Every
  *  route a helper's session may not use answers it 403 `owner_only`, as apps/api does. Every request is kept on `window.__calls`. */
 async function stubShell(page: Page) {
@@ -52,7 +52,7 @@ async function stubShell(page: Page) {
     const iso = (ms: number) => new Date(ms).toISOString();
     const reply = (status: number, json: unknown) => ({ status, body: JSON.stringify(json) });
     const mali = { id: "pilot:shop-a", name: "Baan Mali", ownerName: "Fon" };
-    const noi = { id: "pilot:shop-b", name: "Ran Pa Noi", ownerName: "Noi" };
+    const noi = { id: "pilot:shop-b", name: "Noi Photography", ownerName: "Noi" };
     const list = [
       { ...mali, role: "owner" },
       { ...noi, role: "helper" },
@@ -124,20 +124,20 @@ async function stubShell(page: Page) {
 
 const calls = (page: Page) => page.evaluate(() => (window as unknown as { __calls: Call[] }).__calls);
 
-/** Shows Ran Pa Noi on every page, through the switcher the workspace's name opens (item 323), as a person does. */
+/** Shows Noi Photography on every page, through the switcher the workspace's name opens (item 323), as a person does. */
 async function helpAtNoi(page: Page): Promise<void> {
   await page.getByTestId("shop-switch").click();
   const items = page.getByTestId("shop-menu").getByRole("menuitemradio");
   await expect(items).toHaveCount(2);
   await expect(items.nth(0)).toContainText("Baan Mali");
   await expect(items.nth(0)).toContainText("Owner");
-  await expect(items.nth(1)).toContainText("Ran Pa Noi");
+  await expect(items.nth(1)).toContainText("Noi Photography");
   await expect(items.nth(1)).toContainText("Helper");
   await items.nth(1).click();
-  await expect(page.getByTestId("shop-switch")).toContainText("Ran Pa Noi");
+  await expect(page.getByTestId("shop-switch")).toContainText("Noi Photography");
 }
 
-test("marks Ran Pa Noi as a shop the person helps at, and each of Noi's pages says so instead of an empty list", async ({ page }) => {
+test("marks Noi Photography as a shop the person helps at, and each of Noi's pages says so instead of an empty list", async ({ page }) => {
   await stubShell(page);
   await page.goto("/");
   await expect(page.getByTestId("page-home")).toBeVisible();
@@ -147,7 +147,7 @@ test("marks Ran Pa Noi as a shop the person helps at, and each of Noi's pages sa
   await expect(page.getByTestId("acct-role")).toHaveText("Helper");
 
   await page.getByTestId("menu-new").click();
-  await expect(page.getByTestId("home-shop")).toHaveText("Helping Noi at Ran Pa Noi");
+  await expect(page.getByTestId("home-shop")).toHaveText("Helping Noi at Noi Photography");
   // who is working is Noi's to see: a helper's Home has no Working part at all (item 324), where it once drew a line saying so
   await expect(page.getByTestId("home-working")).toHaveCount(0);
   await expect(page.getByTestId("home-idle")).toHaveCount(0);
@@ -162,7 +162,7 @@ test("marks Ran Pa Noi as a shop the person helps at, and each of Noi's pages sa
   for (const id of ["team-add-open", "team-add-tile", "team-people", "pause-banner"]) await expect(page.getByTestId(id), id).toHaveCount(0);
 
   await openHistory(page);
-  await expect(page.getByTestId("owners-history")).toContainText("You help at Ran Pa Noi. Its past work is Noi's to see.");
+  await expect(page.getByTestId("owners-history")).toContainText("You help at Noi Photography. Its past work is Noi's to see.");
   await expect(page.getByTestId("history-find")).toHaveCount(0);
   // the words lead to what is the helper's: Needs you
   await page.getByTestId("owners-history").getByTestId("owners-needs").click();
@@ -214,7 +214,7 @@ test("at Noi's, neither More nor Search offers Activity or Automations, Noi's pa
   expect(sent.filter((c) => c.bearer === HELPER_NOI && c.path === "/v1/routines")).toEqual([]);
 });
 
-test("approves Ran Pa Noi's reply with the helper's own session, and money waits for Noi with nothing sent", async ({ page }) => {
+test("approves Noi Photography's reply with the helper's own session, and money waits for Noi with nothing sent", async ({ page }) => {
   await stubShell(page);
   await page.goto("/");
   await expect(page.getByTestId("page-home")).toBeVisible();
@@ -222,13 +222,13 @@ test("approves Ran Pa Noi's reply with the helper's own session, and money waits
   const rows = page.getByTestId("needs-row");
   await expect(rows).toHaveCount(2);
   // newest first, each naming its shop
-  await expect(rows.nth(0)).toContainText("Ran Pa Noi");
+  await expect(rows.nth(0)).toContainText("Noi Photography");
   await expect(rows.nth(0)).toContainText("RP-118");
   await expect(rows.nth(1)).toContainText("We open at nine tomorrow.");
 
   await rows.nth(0).getByTestId("needs-open").click();
   const refund = page.getByTestId("card-approval").filter({ hasText: "RP-118" });
-  await expect(refund.getByTestId("card-shop")).toHaveText("Ran Pa Noi");
+  await expect(refund.getByTestId("card-shop")).toHaveText("Noi Photography");
   await expect(refund.getByTestId("card-only")).toHaveText("Only Noi can approve money");
   await expect(refund.locator("[data-choice]")).toHaveCount(0);
 

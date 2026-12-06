@@ -63,7 +63,7 @@ describe("the card under an answer, as the chat draws it", () => {
 });
 
 describe("Practice's chats about the team's jobs", () => {
-  it("tag Pim's 12.12 teaser as the draft of its job, and Nam's answer about the weekend replies as that job's", async () => {
+  it("tag Pim's spring launch teaser as the draft of its job, and Nam's answer about the client replies as that job's", async () => {
     const rt = new MockRuntime(new MockHost());
     await rt.connect();
     const pim = await rt.request("chat.open", { bot: "pim" });
@@ -71,7 +71,7 @@ describe("Practice's chats about the team's jobs", () => {
     const nam = await rt.request("chat.open", { bot: "nam" });
     expect(nam.messages.filter((m) => m.job).map((m) => m.job)).toEqual([{ id: "weekend-replies", draft: false }]);
     // the job the card opens is one the runtime holds, with the draft the card promises
-    expect((await rt.request("jobs.get", { job: "teaser-post" })).draft).toMatch(/^12\.12 is almost here/);
+    expect((await rt.request("jobs.get", { job: "teaser-post" })).draft).toMatch(/^The spring portfolio is almost here/);
     expect((await rt.request("jobs.get", { job: "late-parcels" })).draft).toBeUndefined();
   });
 });
