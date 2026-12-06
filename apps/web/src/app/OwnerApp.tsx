@@ -9,7 +9,7 @@ import { useCodeSignIn } from "../signin/useCodeSignIn";
 import { BrandMark, ChatIcon, CloudOffIcon, useColorScheme } from "../ui/marks";
 import { useOnline } from "../ui/online";
 import { Loading, Notice, OWNER_CARD as CARD, Pulse, whenText } from "../ui/owner";
-import { answeredWords, askParts, AskCard, outcomeWords, type Tone } from "./AskCard";
+import { answeredWords, askParts, AskCard, NeedsNotices, outcomeWords, type Tone } from "./AskCard";
 import { askId, type Outcome } from "./asks";
 import { apiErrorOf, pilotTransport } from "./cloud";
 import { MacTab } from "./mac/MacTab";
@@ -399,6 +399,18 @@ export function OwnerApp({ cloud: transport }: {
                 : null
             }
             mac={mac}
+            // The Manut tab's conversation, and in it the requests Needs you reads, answered through the same `answer`
+            // (item 342): one road for every answer on this page.
+            thread={phase.name === "in" ? {
+              api,
+              shops: phase.shops,
+              needs,
+              answered,
+              busy,
+              live: online && !offline,
+              onAnswer: (ask, effect) => void answer(ask, effect),
+              onPassedOn: () => void read(),
+            } : null}
             mode={mode}
           />
         </Suspense>
@@ -561,20 +573,7 @@ function Needs({ s, needs, readAt, live, answered, busy, onAnswer, limit }: Sign
   const asks = limit === undefined ? needs.asks : needs.asks.slice(0, limit);
   return (
     <>
-      {limit === undefined && needs.problems.map((problem) => (
-        <div key={problem.shop.id} className={`banner ${problem.why === "left" ? "err" : "warn"}`} role="status">
-          <span className="grow">
-            {problem.why === "left"
-              ? s.shopLeft(problem.shop.name, problem.left.why, problem.left.at === null ? null : whenText(s, new Date(problem.left.at).toISOString()))
-              : s.shopUnreadable(problem.shop.name)}
-          </span>
-        </div>
-      ))}
-      {limit === undefined && needs.unreadable > 0 && (
-        <p className="hint" style={{ margin: 0 }}>
-          {s.unreadable(needs.unreadable)}
-        </p>
-      )}
+      {limit === undefined && <NeedsNotices s={s} needs={needs} />}
       {limit === undefined && held.map((one) => (
         <AskCard key={`held-${askId(one.ask.approval)}`} s={s} ask={one.ask} outcome={one} busy={null} live={false}
           onAnswer={() => undefined} />

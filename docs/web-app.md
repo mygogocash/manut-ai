@@ -64,6 +64,16 @@ else in a real environment. Practice mode shows everything else.
 The web is not told helpers' names, so another helper's decision reads "a helper". What waits is read on opening, every
 minute while the app is in view, when it comes back into view or online, and after each answer.
 
+**The Manut tab** (item 342, with the mobile shell's switch on: `VITE_MOBILE_SHELL=1`, or `?shell=1` on the dev server) is
+the owned workspace's lifelong conversation with Manut (`src/app/companion.ts`, `ManutThread.tsx`; `GET
+/v1/web/chat/companion`). It opens on the newest page and reads earlier ones as the person scrolls up, crossing from one
+segment into the one before with nothing drawn between them. The composer sends with `thread: "companion"`; a refusal
+says why in one line, with Try again only where sending again could change it. The requests that wait, the same ones Needs
+you reads, sit in the conversation at the time each was asked, as the same cards, answered only by their own buttons
+through the same road; one settled lately is shown with how it was settled. A helper can pass a request they may not decide
+on to the owner with a note (`POST /v1/web/approvals/{id}/pass-on`), which decides nothing. A person who owns no open
+workspace sees the requests and no composer: the conversation is an owner's.
+
 ## The session
 
 The app's sign-in lasts after it is closed, in cookies the API sets and the page's script cannot read
@@ -182,7 +192,7 @@ Signing in happens in the installed app, which keeps its own cookies.
 With no `VITE_API_ORIGIN`, the app runs on the in-memory fake (`apps/web/src/api/practiceOwner.ts`): any address, the
 pretend code 123456 (said on the screen), and a person who owns Baan Mali and helps at Khao Soi Nimman, with requests
 whose answers show each outcome: sent, refused by LINE, not sure it was sent, answered first from the LINE link, and
-Ton's books, which a helper sees wait for the owner. approval-core's own store decides each one. `/app/?demo=sign-in-off`
+Ton's books, which a helper sees wait for the owner and can pass on with a note. approval-core's own store decides each one. The owner's Manut conversation (`src/api/practiceCompanion.ts`) starts with two segments; a practice segment holds eight messages, so the third message sent rolls over, and Manut answers with one fixed line, since no model is asked. `/app/?demo=sign-in-off`
 shows what a real environment shows today. Practice keeps its sign-in in the page's memory, so a reload signs out.
 
 Your machines in practice pairs with a pretend Mac (`src/app/mac/practice.ts`): any pasted text pairs, the four digits are
@@ -206,5 +216,5 @@ links both.
 
 ## Not in it yet
 
-Push notifications (they need the owner's call and keys), app stores, LINE, Thai words (the owner's writer), passing a
-request on to the owner with a note, and helpers' names.
+Push notifications (they need the owner's call and keys), app stores, LINE, Thai words (the owner's writer), and
+helpers' names.
