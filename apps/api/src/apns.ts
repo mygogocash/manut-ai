@@ -210,6 +210,34 @@ export function alertRequest(config: ApnsConfig, target: ApnsTarget, bearer: str
   }, { aps: { alert: { title: APNS_ALERT_TITLE }, sound: "default" } });
 }
 
+/// The workspace's alert (item 349, workspace-push.ts): one fixed title and one of two fixed sentences, with the only
+/// variable part a count, as localization keys the app's `Localizable.strings` turns into the phone's language. Each key
+/// is the English sentence itself, as the Live Activity's start alert keys are (below), so a phone without the strings shows English. No name, no
+/// words of a message, no amount, and nothing an action could be taken from: `manut.open` only says which screen of the
+/// app opens on a tap, the waiting asks (`needs`), where every ask is read whole before anything is decided.
+export const WORKSPACE_ALERT_TITLE = "Manut AI needs you";
+export const WORKSPACE_ALERT_ONE = "One new thing waits for you";
+export const WORKSPACE_ALERT_MANY = "%@ new things wait for you";
+/// The workspace's own coalescing key, so its alert and the relay's ("manut-mac") never replace each other.
+export const WORKSPACE_COLLAPSE_ID = "manut-workspace";
+
+/// The workspace's alert to one device token, for `count` new things (1 to 99; the caller caps it).
+export function workspaceAlertRequest(config: ApnsConfig, target: ApnsTarget, bearer: string, now: number, count: number):
+  ApnsRequest {
+  const n = Math.max(1, Math.min(99, Math.trunc(count)));
+  const alert = n === 1
+    ? { "title-loc-key": WORKSPACE_ALERT_TITLE, "loc-key": WORKSPACE_ALERT_ONE }
+    : { "title-loc-key": WORKSPACE_ALERT_TITLE, "loc-key": WORKSPACE_ALERT_MANY, "loc-args": [String(n)] };
+  return requestTo(target, {
+    authorization: `bearer ${bearer}`,
+    "apns-push-type": "alert",
+    "apns-topic": config.topic,
+    "apns-priority": "10",
+    "apns-expiration": String(now + ALERT_EXPIRATION_SECONDS),
+    "apns-collapse-id": WORKSPACE_COLLAPSE_ID,
+  }, { aps: { alert, sound: "default", "thread-id": WORKSPACE_COLLAPSE_ID }, manut: { v: 1, open: "needs" } });
+}
+
 /// What a Live Activity may show (item 242; docs/ios-design.md, question 5, as the owner settled it on 3 Dec 2026): one
 /// status word and two counts, nothing a chat says.
 export const ACTIVITY_STATUSES = ["needs_you", "working", "done"] as const;

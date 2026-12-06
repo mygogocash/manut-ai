@@ -32,9 +32,9 @@ describe("the operator console", () => {
     vi.mocked(promptPayPayload).mockClear();
   });
 
-  it("keeps the operator key in sessionStorage only, then opens on Shops with every shop listed and no page of messages", async () => {
+  it("keeps the operator key in sessionStorage only, then opens on Shops with every workspace listed and no page of messages", async () => {
     const api = fakeApi();
-    // The messages and replies a shop holds are still in the API; the console must not even ask for them.
+    // The messages and replies a workspace holds are still in the API; the console must not even ask for them.
     const messages = vi.spyOn(api, "listMessages");
     const actions = vi.spyOn(api, "listActions");
     renderWithApi(<OpsConsole />, api);
@@ -49,8 +49,8 @@ describe("the operator console", () => {
 
     // The first page is Shops, first in the menu, as the spec says (docs/design/redesign/flows/weblinks.md), and not one shop's page.
     const nav = await screen.findByRole("navigation", { name: "Console" });
-    await waitFor(() => expect(within(nav).getByRole("button", { name: "Shops" }).getAttribute("aria-current")).toBe("page"));
-    expect(await screen.findByRole("heading", { level: 1, name: "Shops" })).toBeTruthy();
+    await waitFor(() => expect(within(nav).getByRole("button", { name: "Workspaces" }).getAttribute("aria-current")).toBe("page"));
+    expect(await screen.findByRole("heading", { level: 1, name: "Workspaces" })).toBeTruthy();
     const table = await screen.findByRole("table");
     expect(within(table).getByRole("button", { name: "Baan Mali" })).toBeTruthy();
     expect(within(table).getByRole("button", { name: "Sabai Tea" })).toBeTruthy();
@@ -73,7 +73,7 @@ describe("the operator console", () => {
     await openShopPage();
     const nav = screen.getByRole("navigation", { name: "Console" });
     expect(within(nav).getByRole("button", { name: "Baan Mali" }).getAttribute("aria-current")).toBe("page");
-    expect(within(nav).getByRole("button", { name: "Shops" }).getAttribute("aria-current")).toBeNull();
+    expect(within(nav).getByRole("button", { name: "Workspaces" }).getAttribute("aria-current")).toBeNull();
 
     // Forget the key, then give one again: the console starts from its first page, not from the shop it was on.
     fireEvent.click(within(nav).getByRole("button", { name: "Forget" }));
@@ -82,8 +82,8 @@ describe("the operator console", () => {
     fireEvent.click(screen.getByRole("button", { name: "Use this key" }));
 
     const again = await screen.findByRole("navigation", { name: "Console" });
-    await waitFor(() => expect(within(again).getByRole("button", { name: "Shops" }).getAttribute("aria-current")).toBe("page"));
-    expect(await screen.findByRole("heading", { level: 1, name: "Shops" })).toBeTruthy();
+    await waitFor(() => expect(within(again).getByRole("button", { name: "Workspaces" }).getAttribute("aria-current")).toBe("page"));
+    expect(await screen.findByRole("heading", { level: 1, name: "Workspaces" })).toBeTruthy();
     expect(within(again).getByRole("button", { name: "Baan Mali" }).getAttribute("aria-current")).toBeNull();
     expect(screen.queryByRole("tab")).toBeNull();
   });
@@ -93,9 +93,9 @@ describe("the operator console", () => {
     renderWithApi(<OpsConsole />, fakeApi());
     await openShopPage("Sabai Tea");
     const nav = screen.getByRole("navigation", { name: "Console" });
-    fireEvent.click(within(nav).getByRole("button", { name: "Shops" }));
-    expect(await screen.findByRole("heading", { level: 1, name: "Shops" })).toBeTruthy();
-    expect(within(nav).getByRole("button", { name: "Shops" }).getAttribute("aria-current")).toBe("page");
+    fireEvent.click(within(nav).getByRole("button", { name: "Workspaces" }));
+    expect(await screen.findByRole("heading", { level: 1, name: "Workspaces" })).toBeTruthy();
+    expect(within(nav).getByRole("button", { name: "Workspaces" }).getAttribute("aria-current")).toBe("page");
     expect(screen.queryByRole("tab")).toBeNull();
   });
 
@@ -105,14 +105,14 @@ describe("the operator console", () => {
     await openShopPage("Baan Mali");
 
     // The Shop data tab holds a shop's deletion, so a menu press must not carry it over to the next shop.
-    fireEvent.click(screen.getByRole("tab", { name: "Shop data" }));
-    expect(screen.getByRole("tab", { name: "Shop data" }).getAttribute("aria-selected")).toBe("true");
+    fireEvent.click(screen.getByRole("tab", { name: "Workspace data" }));
+    expect(screen.getByRole("tab", { name: "Workspace data" }).getAttribute("aria-selected")).toBe("true");
 
     const nav = screen.getByRole("navigation", { name: "Console" });
     fireEvent.click(within(nav).getByRole("button", { name: "Sabai Tea" }));
     await waitFor(() => expect(within(nav).getByRole("button", { name: "Sabai Tea" }).getAttribute("aria-current")).toBe("page"));
     expect(screen.getByRole("tab", { name: "LINE account" }).getAttribute("aria-selected")).toBe("true");
-    expect(screen.getByRole("tab", { name: "Shop data" }).getAttribute("aria-selected")).toBe("false");
+    expect(screen.getByRole("tab", { name: "Workspace data" }).getAttribute("aria-selected")).toBe("false");
   });
 
   it("shows the PromptPay QR and records a payment checked in the bank app", async () => {
@@ -123,7 +123,7 @@ describe("the operator console", () => {
 
     await openShopPage();
     fireEvent.click(await screen.findByRole("tab", { name: "PromptPay" }));
-    const id = (await screen.findByLabelText("Shop's PromptPay id")) as HTMLInputElement;
+    const id = (await screen.findByLabelText("Workspace's PromptPay id")) as HTMLInputElement;
     await waitFor(() => expect(id.value).toBe("0812345678"));
 
     fireEvent.change(screen.getByLabelText("Amount in baht", { selector: "#pp-amount" }), { target: { value: "1,290" } });

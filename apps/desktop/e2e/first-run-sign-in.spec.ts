@@ -111,7 +111,7 @@ test.describe("in Settings › General, in Practice", () => {
     // a row that does not say it is held back while a search is on: Connected says "your real account", not a sample one
     await expect(page.getByTestId("signin-connected")).toHaveCount(0);
     await expect(page.getByTestId("set-shop-setup")).toHaveCount(0);
-    // a search finds a row that holds every word typed, wherever they stand in it, so "real" would find Practice's line too
+    // a search finds a row that holds every word typed, wherever they stand in it, so "real account" would not, and "sample" finds Practice alone
     // ("a sample workspace ... anyone real"); "your team" is in Connected's line alone
     await page.getByTestId("settings-search").fill("your team");
     await expect(page.getByTestId("signin-connected")).toBeVisible();

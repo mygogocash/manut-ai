@@ -114,7 +114,7 @@ async function openConsole(setup?: (fake: PilotApi) => Promise<unknown>) {
 }
 
 const MENU_PAGES = ["Pilot gate", "Audit", "Memory", "Drafts", "People", "Model spend", "Connections", "Routines", "Switches"];
-const SHOP_TABS = ["LINE account", "PromptPay", "Shop data", "Owner on LINE"];
+const SHOP_TABS = ["LINE account", "PromptPay", "Workspace data", "Owner on LINE"];
 
 describe("what the practice world holds, which the console must not draw", () => {
   it("is customers' names and words in every kind the console could draw", async () => {
@@ -157,7 +157,7 @@ describe("what the practice world holds, which the console must not draw", () =>
 describe("the operator console draws no customer's name and no message text", () => {
   it("on the Shops page it opens on, and on one shop opened from its table", async () => {
     const { words, seen, nav } = await openConsole();
-    expect(within(nav).getByRole("button", { name: "Shops" }).getAttribute("aria-current")).toBe("page");
+    expect(within(nav).getByRole("button", { name: "Workspaces" }).getAttribute("aria-current")).toBe("page");
     expect(leaksIn(drawn(), words)).toEqual([]);
 
     fireEvent.click(within(await screen.findByRole("table")).getByRole("button", { name: "Baan Mali" }));
