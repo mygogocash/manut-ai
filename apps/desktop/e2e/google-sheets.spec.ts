@@ -83,7 +83,7 @@ test.describe("in Practice", () => {
     await expect(row(page)).toHaveAttribute("data-state", "working");
     await expect(page.getByTestId("google-tag")).toHaveText("Connected");
     // the row is named for the sheet, with what was last sent under it
-    await expect(page.getByTestId("google-name")).toHaveText("Manut AI books: Baan Mali");
+    await expect(page.getByTestId("google-name")).toHaveText("Manut AI books: Northlight Studio");
     await expect(page.getByTestId("google-line")).toHaveText("Last sent: October 2026, on 22 November.");
     for (const id of ["google-send", "google-sheet", "google-disconnect"]) await expect(page.getByTestId(id), id).toBeVisible();
     await expect(page.getByTestId("google-connect")).toHaveCount(0);

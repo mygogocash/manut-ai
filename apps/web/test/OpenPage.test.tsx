@@ -45,8 +45,8 @@ describe("a chat that does not exist or is not the visitor's", () => {
 
   it("does not name the chat anywhere, in the card or in the tab", () => {
     renderOpen(DEMO_OPEN_TOKENS.missing);
-    expect(document.body.textContent).not.toContain("October launch plan");
-    expect(document.title).not.toContain("October launch plan");
+    expect(document.body.textContent).not.toContain("December client update");
+    expect(document.title).not.toContain("December client update");
   });
 
   it("does not take a name that an object inherits for a chat", () => {

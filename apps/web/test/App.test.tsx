@@ -50,21 +50,21 @@ describe("routing", () => {
     render(<App setup={{ api: createFakeApi(), mode: "fake" }} />);
     const links = screen.getAllByRole("link").map((link) => [link.textContent, link.getAttribute("href")]);
     expect(links.filter(([, href]) => href?.startsWith("/join/"))).toEqual([
-      ["Join a shop: the invite works", `/join/${DEMO_JOIN_TOKENS.joined}`],
-      ["Join a shop: the invite is for another email", `/join/${DEMO_JOIN_TOKENS.wrongEmail}`],
-      ["Join a shop: the invite is for a LINE account", `/join/${DEMO_JOIN_TOKENS.wrongLine}`],
-      ["Join a shop: invite expired", `/join/${DEMO_JOIN_TOKENS.expired}`],
-      ["Join a shop: invite already used", `/join/${DEMO_JOIN_TOKENS.used}`],
-      ["Join a shop: invite cancelled", `/join/${DEMO_JOIN_TOKENS.revoked}`],
-      ["Join a shop: invite link that does not work", "/join/not-a-real-invite"],
-      ["Join a shop: signing in by email is off", `/join/${DEMO_JOIN_TOKENS.signInOff}`],
-      ["Join a shop: checking the link, which never answers", `/join/${DEMO_JOIN_TOKENS.checking}`],
-      ["Join a shop: no connection, the invite cannot be checked", `/join/${DEMO_JOIN_TOKENS.offline}`],
+      ["Join a workspace: the invite works", `/join/${DEMO_JOIN_TOKENS.joined}`],
+      ["Join a workspace: the invite is for another email", `/join/${DEMO_JOIN_TOKENS.wrongEmail}`],
+      ["Join a workspace: the invite is for a LINE account", `/join/${DEMO_JOIN_TOKENS.wrongLine}`],
+      ["Join a workspace: invite expired", `/join/${DEMO_JOIN_TOKENS.expired}`],
+      ["Join a workspace: invite already used", `/join/${DEMO_JOIN_TOKENS.used}`],
+      ["Join a workspace: invite cancelled", `/join/${DEMO_JOIN_TOKENS.revoked}`],
+      ["Join a workspace: invite link that does not work", "/join/not-a-real-invite"],
+      ["Join a workspace: signing in by email is off", `/join/${DEMO_JOIN_TOKENS.signInOff}`],
+      ["Join a workspace: checking the link, which never answers", `/join/${DEMO_JOIN_TOKENS.checking}`],
+      ["Join a workspace: no connection, the invite cannot be checked", `/join/${DEMO_JOIN_TOKENS.offline}`],
     ]);
-    fireEvent.click(screen.getByRole("link", { name: "Join a shop: the invite works" }));
+    fireEvent.click(screen.getByRole("link", { name: "Join a workspace: the invite works" }));
     expect(window.location.pathname).toBe("/join/demo-join");
-    expect(await screen.findByRole("heading", { name: "You've been invited to help with a shop on Manut AI" })).toBeTruthy();
-    expect(document.title).toBe("Join a shop");
+    expect(await screen.findByRole("heading", { name: "You've been invited to help with a workspace on Manut AI" })).toBeTruthy();
+    expect(document.title).toBe("Join a workspace");
   });
 
   it("draws the receipt and the hand-off to the app for sample data only: a live environment does not know their paths", () => {
@@ -102,14 +102,14 @@ describe("routing", () => {
   it("opens the owner's deletion page from its path, with a practice link for each state", async () => {
     window.history.replaceState(null, "", "/");
     render(<App setup={{ api: createFakeApi(), mode: "fake" }} />);
-    fireEvent.click(screen.getByRole("link", { name: "Delete a shop's data: waiting for you" }));
+    fireEvent.click(screen.getByRole("link", { name: "Delete a workspace's data: waiting for you" }));
     expect(window.location.pathname).toBe("/delete/demo-delete");
     expect(await screen.findByRole("article", { name: "Delete everything Manut AI stores for Khao Soi Nimman?" }))
       .toBeTruthy();
     expect(screen.getByText("Practice mode. This page uses sample data and deletes nothing real.")).toBeTruthy();
   });
 
-  it("has a practice link for long Thai words, for a long link, for a dead connection and for a long shop name", async () => {
+  it("has a practice link for long Thai words, for a long link, for a dead connection and for a long workspace name", async () => {
     window.history.replaceState(null, "", "/");
     render(<App setup={{ api: createFakeApi(), mode: "fake" }} />);
     const home = () => act(() => {
@@ -117,7 +117,7 @@ describe("routing", () => {
       window.dispatchEvent(new PopStateEvent("popstate"));
     });
 
-    fireEvent.click(screen.getByRole("link", { name: "A long Thai message and reply, in a shop with a long Thai name" }));
+    fireEvent.click(screen.getByRole("link", { name: "A long Thai message and reply, in a workspace with a long Thai name" }));
     expect(window.location.pathname).toBe("/approve/demo-long-thai");
     expect(await screen.findByText(/^Sends a reply to ศิริพรรณเจริญสุขสวัสดิ์ on LINE/)).toBeTruthy();
 
@@ -134,31 +134,31 @@ describe("routing", () => {
     expect(screen.getByRole("button", { name: "Try again" })).toBeTruthy();
 
     home();
-    fireEvent.click(screen.getByRole("link", { name: "Delete a shop's data: a long Thai shop name and counts in the millions" }));
+    fireEvent.click(screen.getByRole("link", { name: "Delete a workspace's data: a long Thai workspace name and counts in the millions" }));
     expect(window.location.pathname).toBe("/delete/demo-delete-long");
     expect(await screen.findByText("1,234,567 customer messages")).toBeTruthy();
 
     home();
-    fireEvent.click(screen.getByRole("link", { name: "Delete a shop's data: no connection, the request cannot be loaded" }));
+    fireEvent.click(screen.getByRole("link", { name: "Delete a workspace's data: no connection, the request cannot be loaded" }));
     expect(window.location.pathname).toBe("/delete/demo-delete-offline");
     expect(await screen.findByText("Could not load this request")).toBeTruthy();
   });
 
-  it("lists the practice link codes for a shop's People page, each with what it does, in practice mode only", () => {
+  it("lists the practice link codes for a workspace's People page, each with what it does, in practice mode only", () => {
     window.history.replaceState(null, "", "/");
     const { unmount } = render(<App setup={{ api: createFakeApi(), mode: "fake" }} />);
-    const list = screen.getByRole("list", { name: "Link codes for a shop's People page" });
+    const list = screen.getByRole("list", { name: "Link codes for a workspace's People page" });
     expect(within(list).getAllByRole("listitem").map((item) => item.textContent)).toEqual([
       `${PRACTICE_OWNER_CODES.dao}: Dao's account. It links Sabai Tea.`,
       `${PRACTICE_OWNER_CODES.fon}: Fon's account, which Baan Mali already has. Nothing changes.`,
-      `${PRACTICE_OWNER_CODES.guest}: another account. It links a shop with no account, and is refused for one that has one.`,
+      `${PRACTICE_OWNER_CODES.guest}: another account. It links a workspace with no account, and is refused for one that has one.`,
       `${PRACTICE_OWNER_CODES.ranOut}: a code that has run out.`,
     ]);
     expect(screen.getByText(/type one of these to link an owner's account\. Each code works once, and is used up the first time it is tried\./))
       .toBeTruthy();
     unmount();
     render(<App setup={{ api: createFakeApi(), mode: "live" }} />);
-    expect(screen.queryByRole("list", { name: "Link codes for a shop's People page" })).toBeNull();
+    expect(screen.queryByRole("list", { name: "Link codes for a workspace's People page" })).toBeNull();
   });
 
   it("uses the fake when VITE_API_ORIGIN is absent or empty", () => {

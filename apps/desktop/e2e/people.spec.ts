@@ -131,7 +131,7 @@ test("says in words what it will not make: an empty name, an account that is not
   await page.getByTestId("people-name").fill("Beam again");
   await page.getByTestId("people-contact").fill("not an account@");
   await expect(page.getByTestId("people-make")).toBeDisabled();
-  await page.getByTestId("people-contact").fill("beam.baanmali");
+  await page.getByTestId("people-contact").fill("beam.northlight");
   await page.getByTestId("people-make").click();
   // Beam's invite waits already: the refusal is said, the form stays for fixing, and the list is as it was
   await expect(page.getByTestId("people-who-error")).toHaveText("That account already has an invite waiting. Send its link, or cancel it first.");
@@ -286,7 +286,7 @@ test("a shop the person only helps at has no people to change: the page says who
   await settingsFromMenu(page);
   await page.getByTestId("settings-nav-people").click();
   await expect(page.getByTestId("people-only")).toHaveText(
-    "Only Noi can see and change who can use Manut AI for Ran Pa Noi. Ask Noi if someone should be added or removed.",
+    "Only Noi can see and change who can use Manut AI for Noi Photography. Ask Noi if someone should be added or removed.",
   );
   await expect(page.getByTestId("people-invite")).toHaveCount(0);
   await expect(page.getByTestId("people-who")).toHaveCount(0);

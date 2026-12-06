@@ -10,7 +10,7 @@
 ///
 /// Both ids are held to shapes that need no escaping in a path, so a link reads the same everywhere it is pasted.
 
-/// A workspace id as the API makes one (`pilot:<uuid>`, or an older shop's id): a letter or digit, then letters, digits,
+/// A workspace id as the API makes one (`pilot:<uuid>`, or an older workspace's id): a letter or digit, then letters, digits,
 /// `.`, `_`, `:` and `-`, at most 128 in all. No `/`, `?`, `#` or `%` can be in one, so it is one path segment as written.
 const WORKSPACE_ID = /^[A-Za-z0-9][A-Za-z0-9._:-]{0,127}$/;
 

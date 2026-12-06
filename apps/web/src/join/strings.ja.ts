@@ -2,12 +2,12 @@ import type { JoinStrings } from "./strings";
 
 /// The join page, and the sign-in steps it shares, in Japanese: the English meaning, translated, in plain polite Japanese.
 export const ja: JoinStrings = {
-  documentTitle: "お店に参加",
+  documentTitle: "ワークスペースに参加",
   practiceMode: "練習モードです。このページはサンプルデータを使い、メールは送信しません。",
   practiceCode: (code) => `練習モード：メールは送信されていません。コードは ${code} です。`,
 
-  inviteTitle: "Manut AI のお店のお手伝いに招待されました",
-  inviteBody: "招待が届いたメールアドレスでサインインしてください。そのあと、どなたのお店かが表示されます。",
+  inviteTitle: "Manut AI のワークスペースのお手伝いに招待されました",
+  inviteBody: "招待が届いたメールアドレスでサインインしてください。そのあと、どなたのワークスペースかが表示されます。",
   emailLabel: "メールアドレス",
   emailHelp: "6 桁のコードをメールでお送りします。パスワードは不要です。",
   sendCode: "コードを送信",
@@ -42,7 +42,7 @@ export const ja: JoinStrings = {
 
   offTitle: "メールでの参加はまだ利用できません",
   offBody:
-    "Manut AI はまだメールのコードでのサインインに対応していないため、この招待は今日は使えません。しばらくしてからもう一度試すよう、お店のオーナーにお伝えください。",
+    "Manut AI はまだメールのコードでのサインインに対応していないため、この招待は今日は使えません。しばらくしてからもう一度試すよう、ワークスペースのオーナーにお伝えください。",
 
   signedInAs: (email) => `${email} でサインイン中`,
   checking: "リンクを確認しています…",
@@ -67,15 +67,15 @@ export const ja: JoinStrings = {
   switchAccount: "アカウントを切り替える",
 
   expiredTitle: "この招待は期限切れです",
-  expiredBody: "お店のオーナーに新しい招待を依頼してください。招待の有効期間は 7 日間です。",
+  expiredBody: "ワークスペースのオーナーに新しい招待を依頼してください。招待の有効期間は 7 日間です。",
   revokedTitle: "この招待は取り消されました",
-  revokedBody: "お店のオーナーが取り消しました。まだ必要な場合は、新しい招待を依頼してください。",
+  revokedBody: "ワークスペースのオーナーが取り消しました。まだ必要な場合は、新しい招待を依頼してください。",
   usedTitle: "この招待はすでに使用されています",
   usedBody:
-    "招待は 1 回だけ使えます。この招待で参加済みの場合は、Mac で Manut AI を開き、そのメールアドレスでサインインしてください。そうでない場合は、お店のオーナーに新しい招待を依頼してください。",
+    "招待は 1 回だけ使えます。この招待で参加済みの場合は、Mac で Manut AI を開き、そのメールアドレスでサインインしてください。そうでない場合は、ワークスペースのオーナーに新しい招待を依頼してください。",
   openManut: "Manut AI を開く",
-  fullTitle: "このお店にはすでにヘルパーが 3 人います",
-  fullBody: "お店のヘルパーは最大 3 人までです。オーナーに 1 人外してもらってから、このリンクをもう一度開いてください。",
+  fullTitle: "このワークスペースにはすでにヘルパーが 3 人います",
+  fullBody: "ワークスペースのヘルパーは最大 3 人までです。オーナーに 1 人外してもらってから、このリンクをもう一度開いてください。",
   unknownTitle: "この招待リンクは使えません",
-  unknownBody: "リンクが途中で切れているか、変更された可能性があります。お店のオーナーに送り直してもらってください。",
+  unknownBody: "リンクが途中で切れているか、変更された可能性があります。ワークスペースのオーナーに送り直してもらってください。",
 };
