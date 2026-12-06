@@ -31,6 +31,13 @@ export function Header({ bot }: { bot: Bot }) {
         <span className="head-title">{bot.display_name}</span>
       </button>
       {Places && <Places bot={bot} />}
+      {/* Manut's own chat is the Manut page, whose updates from the team are a page of their own (item 333a). The button sits
+          beside the right side rather than in it, which keeps the panel's button alone there as item 85f left it. */}
+      {bot.is_default && (
+        <button type="button" className="btn head-updates" onClick={() => s.openUpdates()} data-testid="head-updates">
+          {t("mfeed.open")}
+        </button>
+      )}
       <div className="head-right" data-testid="head-right">
         <CostLine spent={s.chats[bot.name]?.spent} />
         <PanelButton bot={bot} />

@@ -1332,6 +1332,14 @@
 
 /* the right panel's button, right of the model control: borderless, gray while the panel is open, no accent; the
    live dot sits on its corner while subagents work. The model control gives way first (it can shrink, this cannot) */
+/* Manut's Updates button (item 333a) stands just left of the header's right side, so it takes the free space before it. */
+.head-updates {
+  margin-left: auto;
+  flex: none;
+}
+.head-updates + .head-right {
+  margin-left: 0;
+}
 .head-right > .head-pb {
   position: relative;
   flex: none;

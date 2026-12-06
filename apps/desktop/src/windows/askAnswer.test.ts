@@ -3,15 +3,15 @@
 // the real settlement entry over a stand-in store, so a race, a revised ask, a lost answer and a stale shop are the shell's and the
 // entry's own answers. The effect every case counts is the store's respondApproval: the one call that goes on to the runtime.
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { settleApprovalOutcome } from "../chat/cards/respond";
+import { settleApproval, settleApprovalOutcome, settleQuestion, settleQuestionOutcome } from "../chat/cards/respond";
 import { setLang, t } from "../i18n";
 import { askOpen } from "../state/selectors";
 import type { AnswerRun } from "../state/createStore";
-import type { ApprovalItem, ChatItem } from "../state/types";
+import type { ApprovalItem, ChatItem, ClarifyItem } from "../state/types";
 import { askDisplay, resetAskDisplay, holdAsks } from "./askDisplay";
 import { AskReceipts, SETTLED } from "./askReceipts";
 import { bindLaneOwner, KEEP_RECEIPTS, POLL_MS, PUBLISH_MS, RECONCILE_MS, type LaneAccess } from "./laneOwner";
-import { askParts, projectLane, type AskStamper } from "./laneProjection";
+import { askParts, askPrint, projectLane, type AskStamper, type CardReading } from "./laneProjection";
 import { decodeIntent, LIMITS, PROTOCOL_VERSION, type Action, type Intent, type Receipt, type Result, type Snapshot, type SnapshotIdentity, type ViewItem } from "./protocol";
 import { assignedTo, FakeShell, lane } from "./testkit";
 import { createViewClient } from "./viewClient";
@@ -107,7 +107,7 @@ describe("an ask in a lane's view", () => {
     expect(rows([ask()]).map((r) => r.kind)).toEqual(["text"]);
   });
 
-  it("is a card with the card's title, the whole of what it asks, Deny then Allow once, and its receipt, while it is open", () => {
+  it("is a card with the card's title, the whole of what it asks, every button the card shows, and its receipt, while it is open", () => {
     const [row] = rows([ask({ cwd: "/shop/site" })], stamper()) as Ask[];
     expect(row).toMatchObject({
       kind: "ask",
@@ -119,12 +119,34 @@ describe("an ask in a lane's view", () => {
       options: [
         { id: "deny", label: t("card.deny") },
         { id: "once", label: t("card.allowOnce") },
+        // item 265: Allow for the session is answered from the window too, as the card offers it
+        { id: "session", label: t("card.allowSession") },
       ],
     });
     expect(row.exactAction).toContain("pnpm test");
     expect(row.exactAction).toContain(t("card.inCwd", { cwd: "/shop/site" }));
-    // Allow for the session stays on the card in main
-    expect(row.options.map((o) => o.id)).not.toContain("session");
+  });
+
+  it("offers a coding session's Always allow in this project and carries Kit's words, when main's card reads it so", () => {
+    const card: CardReading = {
+      buttons: [
+        { choice: "deny", label: "kit.ask.no", key: "1" },
+        { choice: "once", label: "card.allowOnce", key: "2" },
+        { choice: "once", label: "kit.ask.always", key: "3", keep: true },
+      ],
+      says: ["Kit adds a package"],
+      rule: JSON.stringify({ words: ["pnpm", "add"] }),
+    };
+    const [row] = rows([ask({ choices: ["once", "deny"] })], stamper({ card: () => card })) as Ask[];
+    expect(row.options).toEqual([
+      { id: "deny", label: t("kit.ask.no") },
+      { id: "once", label: t("card.allowOnce") },
+      { id: "always", label: t("kit.ask.always") },
+    ]);
+    expect(row.exactAction.split("\n")).toEqual(["pnpm test", "Kit adds a package"]);
+    // the rule Always allow would keep is part of what is answered: a changed rule is a new presentation
+    const parts = askParts(ask(), card)!;
+    expect(askPrint(ask({ id: "x", request_id: "y" }), parts, null)).not.toBe(askPrint(ask({ id: "x", request_id: "y" }), { ...parts, rule: "{}" }, null));
   });
 
   it("is pending while an answer to it is on its way, and settled, with the choice in the card's words, once it is", () => {
@@ -139,7 +161,7 @@ describe("an ask in a lane's view", () => {
       ask({ outdated: true, choices: [] }),
       ask({ passOn: true }),
       ask({ shop: { id: "s", name: "Baan Mali", owner: "Noi", role: "helper" } }),
-      ask({ choices: ["session"] }),
+      ask({ choices: [] }),
       ask({ expired: "timeout" }),
     ];
     // the lane shows the shop the app shows, so the shop's ask is in its view, and as words
@@ -163,10 +185,14 @@ const approval = (over: Partial<ApprovalItem> = {}): ApprovalItem => ({ kind: "a
 
 type Mode = "take" | "lost" | "refuse" | "hold";
 /** One lane, "buddy" its chat, in a stand-in store the real settlement entry runs over; `mode` is what the runtime does with a request. */
-function world() {
-  const state = { chats: { buddy: { items: [say("hello"), approval()] as ChatItem[] } }, lastError: null as string | null, shops: { current: "shop-a" } };
+function world(opts: { first?: ChatItem; card?: CardReading } = {}) {
+  const state = { chats: { buddy: { items: [say("hello"), opts.first ?? approval()] as ChatItem[] } }, lastError: null as string | null, shops: { current: "shop-a" } };
   const log: string[] = [];
   const requests: unknown[][] = [];
+  // the answers that reached the store's respondClarify, the one call a question's answer goes on to the runtime by (item 265)
+  const questions: unknown[][] = [];
+  const rules: string[] = [];
+  let cardNow = opts.card;
   let mode: Mode = "take";
   const held: ((run: AnswerRun) => void)[] = [];
   const items = () => state.chats.buddy.items;
@@ -188,6 +214,15 @@ function world() {
         if (mode !== "hold") return Promise.resolve(settle(args));
         return new Promise<AnswerRun>((resolve) => held.push((run) => resolve(run.ok ? settle(args, true) : run)));
       },
+      // as the real store does: the question is marked answered only once the runtime took it, and its words are the error otherwise
+      respondClarify: async (...args: unknown[]) => {
+        questions.push(args);
+        log.push("question");
+        const answerIt = () => (state.chats.buddy.items = items().map((i) => (i.kind === "clarify" && i.request_id === args[0] ? { ...i, answer: args[1] as string } : i)));
+        if (mode === "hold") return new Promise<void>((resolve) => held.push(() => resolve(void answerIt())));
+        if (mode === "take") answerIt();
+        else state.lastError = "The agent did not take it";
+      },
     },
   } as never;
   const wakers = new Set<() => void>();
@@ -205,7 +240,19 @@ function world() {
       const item = items().find((i): i is ApprovalItem => i.kind === "approval" && i.id === itemId);
       return item ? { item, shop: state.shops.current, open: askOpen(items(), item) } : null;
     },
-    settle: (_t, item, choice, how) => settleApprovalOutcome(store, "buddy", item, choice, undefined, { from: "window", ...how }),
+    // as main's own access does (owner.ts): Always allow keeps the card's rule only once the runtime took Allow once
+    settle: async (_t, item, choice, how, keep) => {
+      if (keep && keep.rule !== cardNow?.rule) return { kind: "refused", why: "stale_view", words: "changed" };
+      const settled = await settleApprovalOutcome(store, "buddy", item, choice, undefined, { from: "window", ...how });
+      if (settled.kind === "accepted" && keep) rules.push(keep.rule);
+      return settled;
+    },
+    ...(opts.card ? { card: () => cardNow! } : {}),
+    question: (_t, itemId) => {
+      const item = items().find((i): i is ClarifyItem => i.kind === "clarify" && i.id === itemId);
+      return item ? { item, shop: state.shops.current, open: item.answer === undefined && askOpen(items(), item) } : null;
+    },
+    answer: (_t, item, text, how) => settleQuestionOutcome(store, "buddy", item, text, { from: "window", ...how }),
     hold: () => {
       log.push("hold");
       return holdAsks("buddy");
@@ -217,8 +264,11 @@ function world() {
     access,
     log,
     requests,
+    questions,
+    rules,
     edit,
     setMode: (m: Mode) => (mode = m),
+    setCard: (c: CardReading) => (cardNow = c),
     release: (run: AnswerRun = { ok: true }) => held.shift()!(run),
     emit: () => wakers.forEach((w) => w()),
     change: (next: ChatItem[]) => (state.chats.buddy.items = next),
@@ -503,11 +553,203 @@ describe("a lane's ask in its own window", () => {
 
   it("answers nothing from a lane whose access offers no settlement, as before", async () => {
     const w = world();
-    const { settle: _s, ask: _a, hold: _h, ...bare } = w.access;
+    const { settle: _s, ask: _a, hold: _h, question: _q, answer: _n, ...bare } = w.access;
     const binding = await bindLaneOwner(shell.assigned, shell.bridgeFor("main"), bare);
     await flush();
     expect(kinds(shell.snapshot)).toEqual(["text", "text"]);
     expect(askDisplay("buddy")).toBe("main");
     binding.stop();
+  });
+});
+
+// ---- item 265: everything main's card answers --------------------------------------------------
+
+const question = (over: Partial<ClarifyItem> = {}): ClarifyItem => ({ kind: "clarify", id: "clarify-q1", ts: 5, request_id: "q1", question: "Which colour for the banner?", choices: ["Blue", "Green — calm"], ...over });
+const reply = (row: Ask, choiceId: string, text = ""): Action => ({ ...(answer(row, choiceId) as Extract<Action, { kind: "approval-response" }>), kind: "clarification-response", text });
+const KIT: CardReading = {
+  buttons: [
+    { choice: "deny", label: "kit.ask.no", key: "1" },
+    { choice: "once", label: "card.allowOnce", key: "2" },
+    { choice: "once", label: "kit.ask.always", key: "3", keep: true },
+  ],
+  says: ["Kit adds a package"],
+  rule: JSON.stringify({ words: ["pnpm", "add"] }),
+};
+
+describe("the window answers everything main's card does (item 265)", () => {
+  it("answers Allow for the session, as the card offers it, through the one settlement", async () => {
+    const w = world({ first: approval({ choices: ["once", "session", "deny"] }) });
+    await bind(w);
+    const client = await view();
+    expect(askOf(client).options.map((o) => o.id)).toEqual(["deny", "once", "session"]);
+    const id = await send(client, answer(askOf(client), "session"));
+    expect(finalOf(id)).toEqual({ state: "accepted", reason: "completed" });
+    expect(w.requests).toEqual([["r1", "session", "buddy"]]);
+  });
+
+  it("answers Always allow in this project as Allow once, and keeps the card's rule only once the runtime took it", async () => {
+    const w = world({ card: KIT });
+    await bind(w);
+    const client = await view();
+    expect(askOf(client).options.map((o) => o.id)).toEqual(["deny", "once", "always"]);
+    expect(askOf(client).exactAction).toContain("Kit adds a package");
+    const id = await send(client, answer(askOf(client), "always"));
+    expect(finalOf(id)).toEqual({ state: "accepted", reason: "completed" });
+    expect(w.requests).toEqual([["r1", "once", "buddy"]]);
+    expect(w.rules).toEqual([KIT.rule]);
+  });
+
+  it("keeps no rule when the runtime did not take the answer, and offers no Always allow the card does not show", async () => {
+    const w = world({ card: KIT });
+    w.setMode("refuse");
+    await bind(w);
+    const client = await view();
+    const id = await send(client, answer(askOf(client), "always"));
+    expect(finalOf(id)).toEqual({ state: "refused", reason: "not_available" });
+    expect(w.rules).toEqual([]);
+    // the plain card has no Always allow, so neither has the window, and a guessed one is refused with nothing sent
+    const plain = world();
+    shell = new FakeShell(assignedTo(lane("lane-1")));
+    await bind(plain);
+    const other = await view();
+    const guessed = await send(other, answer(askOf(other), "always"));
+    expect(finalOf(guessed)).toEqual({ state: "refused", reason: "not_available" });
+    expect(plain.requests).toEqual([]);
+  });
+
+  it("shows a question as a card with its choices and the person's own words, and settles it with what was answered", async () => {
+    const w = world({ first: question() });
+    await bind(w);
+    const client = await view();
+    expect(askOf(client)).toMatchObject({
+      askKind: "clarification",
+      title: "Which colour for the banner?",
+      state: "open",
+      options: [
+        { id: "c0", label: "Blue" },
+        { id: "c1", label: "Green — calm" },
+        { id: "other", label: t("card.otherOne") },
+      ],
+    });
+    const id = await send(client, reply(askOf(client), "c1"));
+    expect(finalOf(id)).toEqual({ state: "accepted", reason: "completed" });
+    // the choice goes as the agent's own words for it, never the window's copy
+    expect(w.questions).toEqual([["q1", "Green — calm", "buddy"]]);
+    await flush(PUBLISH_MS);
+    expect(askOf(client)).toMatchObject({ state: "settled", options: [{ id: "answered", label: "Green — calm" }] });
+  });
+
+  it("sends the person's own words for the text option, and refuses words with a choice, empty words and an unoffered choice", async () => {
+    const w = world({ first: question({ choices: [] }) });
+    await bind(w);
+    const client = await view();
+    expect(askOf(client).options).toEqual([{ id: "other", label: t("card.yourAnswer") }]);
+    for (const [choiceId, text] of [["other", "   "], ["c0", ""], ["other", ""]] as const) {
+      const id = await send(client, reply(askOf(client), choiceId, text));
+      expect(finalOf(id), `${choiceId} ${JSON.stringify(text)}`).toEqual({ state: "refused", reason: "not_available" });
+    }
+    expect(w.questions).toEqual([]);
+    const id = await send(client, reply(askOf(client), "other", "  Make it red  "));
+    expect(finalOf(id)).toEqual({ state: "accepted", reason: "completed" });
+    expect(w.questions).toEqual([["q1", "Make it red", "buddy"]]);
+  });
+
+  it("refuses words sent with one of a question's choices, and a receipt main never published, with nothing sent", async () => {
+    const w = world({ first: question() });
+    await bind(w);
+    const client = await view();
+    const withWords = await send(client, reply(askOf(client), "c0", "rm -rf /"));
+    expect(finalOf(withWords)).toEqual({ state: "refused", reason: "not_available" });
+    const guessed = await send(client, { ...(reply(askOf(client), "c0") as object), renderReceipt: "guess" } as Action);
+    expect(finalOf(guessed)).toEqual({ state: "refused", reason: "stale_sequence" });
+    expect(w.questions).toEqual([]);
+  });
+
+  it("keeps an interview and a question that takes several picks as words, since one choice and one text cannot carry them", async () => {
+    for (const first of [question({ multi: true }), question({ questions: [{ qid: "a", question: "One?" }, { qid: "b", question: "Two?" }] })]) {
+      shell = new FakeShell(assignedTo(lane("lane-1")));
+      const w = world({ first });
+      const binding = await bind(w);
+      expect(kinds(shell.snapshot)).toEqual(["text", "text"]);
+      binding.stop();
+    }
+  });
+
+  it("settles a question once when the window and main's card answer it at the same time", async () => {
+    const w = world({ first: question() });
+    w.setMode("hold");
+    const binding = await bind(w);
+    const client = await view();
+    const id = await send(client, reply(askOf(client), "c0"));
+    expect(kinds(shell.snapshot)).toEqual(["text", "ask:pending"]);
+    // main's card pressed while the window's answer is on its way waits for it, then hears who won, and sends nothing of its own
+    const card = settleQuestion(w.store, "buddy", question(), "Green — calm", { from: "card" });
+    w.release();
+    expect(await card).toBe(t("card.answeredWith", { answer: "Blue" }));
+    await flush(PUBLISH_MS);
+    expect(finalOf(id)).toEqual({ state: "accepted", reason: "completed" });
+    expect(w.questions).toEqual([["q1", "Blue", "buddy"]]);
+    binding.stop();
+    // once the lane is back in main, a late press of its card finds the question answered and sends nothing
+    expect(await settleQuestion(w.store, "buddy", question(), "Green — calm", { from: "card" })).toBe(t("card.answeredWith", { answer: "Blue" }));
+    expect(w.questions).toHaveLength(1);
+  });
+
+  it("settles a question once through the one book when two surfaces answer in the same turn", async () => {
+    const w = world({ first: question() });
+    w.setMode("hold");
+    const fromWindow = settleQuestionOutcome(w.store, "buddy", question(), "Blue", { from: "window" });
+    const fromCard = settleQuestionOutcome(w.store, "buddy", question(), "Green — calm", { from: "card" });
+    await flush();
+    w.release();
+    expect(await fromWindow).toEqual({ kind: "accepted" });
+    expect(await fromCard).toMatchObject({ kind: "elsewhere", how: "decided", words: t("card.answeredWith", { answer: "Blue" }) });
+    expect(w.questions).toEqual([["q1", "Blue", "buddy"]]);
+  });
+
+  it("settles an approval once when the window and main's card answer it at the same time", async () => {
+    const w = world({ first: approval({ choices: ["once", "session", "deny"] }) });
+    w.setMode("hold");
+    const binding = await bind(w);
+    const client = await view();
+    const id = await send(client, answer(askOf(client), "session"));
+    const card = settleApproval(w.store, "buddy", approval(), "deny", undefined, { from: "card" });
+    w.release();
+    expect(await card).toBe(t("card.allowedSession"));
+    await flush(PUBLISH_MS);
+    expect(finalOf(id)).toEqual({ state: "accepted", reason: "completed" });
+    binding.stop();
+    expect(await settleApproval(w.store, "buddy", approval(), "deny", undefined, { from: "card" })).toBe(t("card.allowedSession"));
+    expect(w.requests).toEqual([["r1", "session", "buddy"]]);
+  });
+});
+
+describe("the window's buttons follow Kit's card (CodeRabbit on #551)", () => {
+  it("publishes again when only the card's buttons change, with the lane, pending asks and pane the same", async () => {
+    const w = world({ card: KIT });
+    const binding = await bind(w);
+    const client = await view();
+    expect(askOf(client).options.map((o) => o.id)).toEqual(["deny", "once", "always"]);
+    // Kit stops offering Always allow (its dial moved, or another chat took the rule): nothing else about the lane changed
+    w.setCard({ ...KIT, buttons: KIT.buttons.filter((b) => !b.keep), rule: null });
+    w.emit();
+    await flush(PUBLISH_MS);
+    expect(askOf(client).options.map((o) => o.id)).toEqual(["deny", "once"]);
+    binding.stop();
+  });
+});
+
+describe("a question the window cannot answer, while the lane is held (CodeRabbit on #551)", () => {
+  it("stays answerable by main's card, and the card of one the window can answer is still refused", async () => {
+    const w = world({ first: question({ multi: true }) });
+    const release = holdAsks("buddy");
+    // a multi-pick question shows no buttons in the window, so refusing the card would leave it with no way to be answered
+    expect(await settleQuestionOutcome(w.store, "buddy", question({ multi: true }), "Blue", { from: "card" })).toEqual({ kind: "accepted" });
+    expect(w.questions).toHaveLength(1);
+    release();
+    const plain = world({ first: question() });
+    holdAsks("buddy");
+    expect(await settleQuestionOutcome(plain.store, "buddy", question(), "Blue", { from: "card" })).toMatchObject({ kind: "refused", why: "held_elsewhere" });
+    expect(plain.questions).toEqual([]);
   });
 });

@@ -41,6 +41,7 @@ import { CAP_THRESHOLDS, capNoticeKey, queueCapNotice, type CapCrossing, type Ca
 import { ceilSatang, effectiveCap, isMonth, MAX_CAP_SATANG, MILLISATANG_PER_SATANG, bangkokMonth } from "./model-price";
 import { sortableId } from "./pilot-store";
 import { NOT_COUNTED_IN, teamWaits } from "./shop-waits";
+import { postSync } from "./update-store";
 
 const MAX_BODY_BYTES = 16 * 1024;
 /// Records the usage read returns, newest first. Export always reads them all.
@@ -228,6 +229,13 @@ function checkCrossings(kv: SyncKvStorage, tenant: string, month: string, nowMs:
     const action = CROSSING_ACTIONS[percent];
     auditPutSync(kv, tenant, { actor: { kind: "system" }, action, subject: { month }, outcome: "ok", amountSatang: capSatang },
       action);
+    // Manut's feed tells the owner once a month that the AI budget is 80% used (update-store.ts): keyed by the month, so a
+    // cap raised and reached again the same month says nothing more. It carries the month and the percent, never a sum the
+    // operator keeps, and it never throws, so the crossing above is noted whatever happens to it.
+    if (percent === 80) {
+      postSync(kv, tenant, { kind: "budget.near", member: "manut", at: nowMs, opens: { page: "budget" },
+        params: { percent, month }, once: `budget:${month}` });
+    }
   }
   if (sameCrossings(before, after)) return;
   kv.put(keys.month(tenant, month), { ...totals, crossings: after } satisfies MonthTotals);

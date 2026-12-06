@@ -3,9 +3,10 @@ import { Icon } from "../ui/icons";
 import { MenuIcon } from "../ui/MenuIcon";
 import { getDisplay, returnLaneToMain } from "./display";
 import { useDisplayState, useLaneAway, useLaneNote, type Note } from "./displayState";
-import { bringLaneForward } from "./holder";
+import { bringLaneForward, bringTerminalForward } from "./holder";
 import { openLaneInItsWindow } from "./openInWindow";
 import { useSecondWindowOn } from "./secondWindowSetting";
+import { returnSessionTerminal } from "./termPlacement";
 
 // The parts of the main window that open, tell and undo a lane's move to the second window (item 163g, docs/second-window.md "What a
 // person gets"): Open in its own window, in the lane's More menu and its header (item 163n), the placeholder where the lane's chat and box
@@ -37,6 +38,25 @@ export function MovedLane() {
       </button>
       <button type="button" className="ss-restart" disabled={phase === "returning"} onClick={() => void returnLaneToMain()} data-testid="session-moved-return">
         {t("second.returnHere")}
+      </button>
+    </div>
+  );
+}
+
+/** Where a TERMINALS session's terminal was while it is in the second window (item 266): one placeholder, so the terminal has one screen and one
+ *  set of keys, and not a terminal in main whose keys are refused. Show its window brings the window forward and moves nothing; Return brings the
+ *  terminal back, once. The terminal and its program are untouched, and the pane that is drawn again attaches to the same screen. */
+export function MovedTerminal({ sessionId }: { sessionId: string }) {
+  return (
+    <div className="pane ss-chat ss-moved" role="status" data-testid="session-terminal-moved">
+      <p className="ss-moved-title">{t("second.termAwayTitle")}</p>
+      <p className="ss-moved-note">{t("second.termAwayNote")}</p>
+      {/* a window that cannot come forward is given back by the holder's own path, which is what the person sees next */}
+      <button type="button" className="ss-restart" onClick={() => void bringTerminalForward(sessionId)} data-testid="session-terminal-moved-show">
+        {t("second.showWindow")}
+      </button>
+      <button type="button" className="ss-restart" onClick={() => returnSessionTerminal()} data-testid="session-terminal-moved-return">
+        {t("second.termReturnHere")}
       </button>
     </div>
   );
