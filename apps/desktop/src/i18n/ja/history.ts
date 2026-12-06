@@ -7,7 +7,7 @@ export const history: Record<keyof typeof en, string> = {
   "history.emptyTitle": "まだ履歴はありません",
   "history.emptyText": "Manut やチームとのスレッドが、新しい順にここに表示されます。",
   "history.none": "「{q}」に一致するスレッドはありません",
-  // where a job's page and the activity log are opened from
+  // where a job (the canvas beside the page) and the activity log are opened from
   "history.kind.job": "仕事",
   "history.show": "表示",
   "history.lane.all": "すべて",

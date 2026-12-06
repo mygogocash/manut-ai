@@ -26,6 +26,7 @@ all have. No dependency.
 | `verifyPasskeyRegistration` | Mac | Check the passkey the phone makes at pairing, and keep its key |
 | `verifyPasskeyAssertion` | Mac | Check a passkey answer (used by `DecisionChallenges.verify`) |
 | `REQUEST_TABLE`, `STAYS_ON_MACHINE`, `ruleFor`, `covers`, `isGrant`, `within`, `mayGive`, `LEVELS`, `DEFAULT_GRANT`, `OFFERED_LEVELS` | Mac, browser | Permissions for each connection (item 108b, `docs/multi-machine.md` part 11): the request-by-level table, what a connection holds, and the rules over them. The machine checks every request against its own record of the device; the browser reads the same table only to hide what the machine would refuse (item 108d) |
+| `REMOTE_EDITOR_IDS`, `REMOTE_EDITOR_NAMES`, `isRemoteEditorId`, `readRemoteEditors` | Mac, browser, desktop | The editors `editor_open` may name (item 278k, part 15): item 107's fixed list of ids, never a path or a command, and how a client reads the ids a machine's `status` says it has |
 | `pickMachine` | Browser, desktop | The freest-machine suggestion (items 108c and 108d): a pure ranking, shown before Start and never a start by itself |
 | `RemoteChannelError`, `REMOTE_CHANNEL_MESSAGES` | Both | The one error, with a fixed sentence per problem |
 

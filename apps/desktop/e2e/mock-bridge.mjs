@@ -44,7 +44,8 @@
 // mock.ready {bot, ok, signIn?} (what `bots.ready` answers for a bot: ok false = Hermes says it cannot answer; with
 // signIn: the strict check for that provider passes, as after `hermes auth add <id>`, and its models show in
 // models.options),
-// mock.team {on, templates?, paused?} (My team, item 327: the connected runtime's team.state / team.pause / team.resume / team.add /
+// mock.team {on, templates?, paused?} (My team, item 327: the connected runtime's team.state / team.pause / team.resume / team.pauseMember /
+// team.resumeMember (one member paused alone, flagged whatever the pause holds) / team.add /
 // team.removal / team.removalDecision / team.remove. Off, and after every reset, they answer unknown_op as the Hermes bridge does, which
 // is what most specs want: the team page then says it could not read the team. On, Pause everyone holds every member but the lead, a
 // member is added from its template (nam, pim, ton) and a removal is an approval that settles once; `templates` limits which are on offer,
@@ -642,6 +643,13 @@ let automations, plugins, inspected, offlineWrites;
 /** bots.restart: what the next restart answers per bot, which bot refused last (for "Restart anyway"). */
 let restartNext, restartRefused, pluginLoadNext;
 let team; // My team: null while the team ops are off, else { paused, since, removals: Map, refuse: Map }
+// Manut's updates (item 333a): the posts `updates.list` answers, newest first, as the API's `GET /v1/feed` would after decoding, or
+// "refused" while mock.updates set it to refuse. Empty after every reset, as a new shop's feed is.
+let updatePosts = [];
+// The daily summary's switch (item 333b), the owner's: off at 08:00 after every reset, as a new shop's is; null while mock.summary made
+// the person a helper, who is shown nothing of it.
+const SUMMARY_OFF = { on: false, hour: 8, minute: 0, timeZone: "Asia/Bangkok", language: "en", maxDailySatang: 2 };
+let summarySwitch = { ...SUMMARY_OFF };
 let held = false; // mock.hold: scripted steps wait while it is on (see `schedule`)
 let startDelayMs = 50; // mock.startDelay: how long a message taken off the queue waits before its own turn starts (see `endTurn`)
 // How long the last message taken off a queue waited, measured here, before its turn started: `mock.startDelay` with no `ms` answers it, so a
@@ -809,6 +817,8 @@ function acctFind(p) {
 }
 
 function reset() {
+  updatePosts = [];
+  summarySwitch = { ...SUMMARY_OFF };
   held = false;
   startDelayMs = 50;
   lastStartWaitedMs = null;
@@ -913,6 +923,9 @@ function needTeam(op) {
 /** The pause of the shop the runtime shows now. The team ops name no shop, they act on the one shown (`shops.switch`), so a person with two
  *  shops has one pause for each: the one `mock.team {shops}` gave that shop, or the one every other shop shares. */
 const pauseNow = () => team.byShop.get(shops.current ?? "") ?? team;
+/** The members the owner paused one at a time in the shop shown (team.pauseMember), each with when it began, as the connected runtime
+ *  flags each one whatever its Pause everyone holds. */
+const aloneNow = () => (pauseNow().alone ??= new Map());
 function teamState() {
   const shown = pauseNow();
   return {
@@ -923,6 +936,7 @@ function teamState() {
     running: [],
     holds: team.holds,
     templates: [...new Set([...team.templates, ...team.kept.keys()])].filter((n) => !bots[n]),
+    pausedMembers: Object.fromEntries([...aloneNow()].filter(([n]) => bots[n]).map(([n, since]) => [n, since])),
   };
 }
 /** What the runtime adds a member from: a ready role on offer, or the template of a member taken off the team, which the runtime keeps. */
@@ -944,6 +958,16 @@ function teamPause(on) {
   own.paused = on;
   own.since = on ? now() : null;
   broadcast({ event: "bots.update", bot: "" });
+  return teamState();
+}
+/** Pauses one member of the team or resumes it, in the shop shown: a second press changes nothing and keeps when it began. */
+function teamPauseOne(member, on) {
+  needTeam(on ? "team.pauseMember" : "team.resumeMember");
+  teamTemplate(member, true);
+  const alone = aloneNow();
+  if (on && !alone.has(member)) alone.set(member, now());
+  if (!on) alone.delete(member);
+  broadcast({ event: "bots.update", bot: member });
   return teamState();
 }
 function teamAdd(member) {
@@ -1009,6 +1033,8 @@ function teamRemove(member, approval) {
   }
   team.kept.set(member, { display_name: bots[member].display_name, description: bots[member].description, bot: { ...bots[member] } });
   delete bots[member];
+  // Removal clears the member's own pause, as the API's removal does, so adding it again brings it back working.
+  aloneNow().delete(member);
   broadcast({ event: "bots.update", bot: member });
   return teamState();
 }
@@ -1041,7 +1067,7 @@ const peerAsk = (text) =>
 const publicBot = ({ reasoning, ...b }) => ({
   ...b,
   // a pause that holds routines alone (`mock.team {holds: "routines"}`) flags no member, as the Connected runtime's does
-  ...(team && team.holds === "team" && pauseNow().paused && isTeamMember(b) ? { paused: true } : {}),
+  ...(team && isTeamMember(b) && ((team.holds === "team" && pauseNow().paused) || aloneNow().has(b.name)) ? { paused: true } : {}),
   model: models[b.name].model,
   provider: models[b.name].provider,
   avatar_rev: avatars[b.name]?.rev ?? null,
@@ -1668,6 +1694,8 @@ const OPS = {
   "team.state": () => (needTeam("team.state"), teamState()),
   "team.pause": () => teamPause(true),
   "team.resume": () => teamPause(false),
+  "team.pauseMember": (p) => teamPauseOne(p.member, true),
+  "team.resumeMember": (p) => teamPauseOne(p.member, false),
   "team.add": (p) => teamAdd(p.member),
   "team.removal": (p) => teamRemoval(p.member),
   "team.removalDecision": (p) => teamDecision(p.approval, p.approve),
@@ -1806,6 +1834,22 @@ const OPS = {
   }),
   // ---- automations: read from every bot's jobs.json; changes only through the bot's cron.manage
   "automations.list": () => ({ automations: automations.map(automationRow) }),
+  // ---- Manut's updates (item 333a): pages of 50 after the post `before` names, as the API reads them
+  "updates.list": (p) => {
+    if (updatePosts === "refused") throw new OpError("unavailable", "Manut's updates can't be read right now.");
+    const from = typeof p.before === "string" ? updatePosts.findIndex((x) => x.id === p.before) + 1 : 0;
+    const page = updatePosts.slice(from, from + 50);
+    return { shop: "pilot:mock", posts: page, next: from + 50 < updatePosts.length ? page[page.length - 1].id : null };
+  },
+  // The shop named is the one the person is in, as the runtime answers for its current shop; the page refuses an answer for another.
+  "updates.summary": () => ({ shop: shops.current ?? "", summary: summarySwitch }),
+  "updates.setSummary": (p) => {
+    if (summarySwitch === null) throw new OpError("owner_only", "Only the owner can change this.");
+    // `on` is optional in the contract: a change of hour alone leaves the switch as it was.
+    summarySwitch = { ...summarySwitch, ...(typeof p.on === "boolean" ? { on: p.on } : {}), ...(Number.isInteger(p.hour) ? { hour: p.hour } : {}),
+      ...(Number.isInteger(p.minute) ? { minute: p.minute } : {}) };
+    return { shop: shops.current ?? "", summary: summarySwitch };
+  },
   "automations.add": (p) => {
     const b = needWritable(p);
     for (const [k, n] of [["name", 120], ["schedule", 200], ["prompt", 8000]])
@@ -2101,6 +2145,16 @@ const OPS = {
       restartNext.delete(p.bot);
       held.back();
     }
+    return {};
+  },
+  // mock.updates {posts} gives the feed these posts (newest first, `at` in ms); {refused: true} makes it refuse to be read
+  "mock.updates": (p) => {
+    updatePosts = p.refused === true ? "refused" : Array.isArray(p.posts) ? p.posts : [];
+    return {};
+  },
+  // mock.summary {helper: true} makes the person a helper, who is shown nothing of the summary's switch; {} makes them the owner again
+  "mock.summary": (p) => {
+    summarySwitch = p.helper === true ? null : { ...SUMMARY_OFF };
     return {};
   },
   "mock.pluginLoad": (p) => {

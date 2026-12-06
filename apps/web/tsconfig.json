@@ -16,13 +16,17 @@
     "paths": {
       "@manut/approval-core": ["../../packages/approval-core/src/index.ts"],
       "@manut/format": ["../../packages/format/src/index.ts"],
+      "@manut/mask-secrets": ["../../packages/mask-secrets/src/index.ts"],
       "@manut/machine-client": ["../../packages/machine-client/src/index.ts"],
       "@manut/mobile-ui": ["../../packages/mobile-ui/src/index.ts"],
       "@manut/mobile-ui/shell": ["../../packages/mobile-ui/src/shell/index.ts"],
+      "@manut/mobile-ui/prefs": ["../../packages/mobile-ui/src/prefsSchema.ts"],
+      "@manut/mobile-ui/voice": ["../../packages/mobile-ui/src/voice/index.ts"],
       "@manut/people-rules": ["../../packages/people-rules/src/index.ts"],
       "@manut/promptpay": ["../../packages/promptpay/src/index.ts"],
       "@manut/remote-channel": ["../../packages/remote-channel/src/index.ts"],
-      "@manut/routine-rules": ["../../packages/routine-rules/src/index.ts"]
+      "@manut/routine-rules": ["../../packages/routine-rules/src/index.ts"],
+      "@manut/voice": ["../../packages/voice/src/index.ts"]
     }
   },
   "include": ["src", "test", "e2e", "vite.config.ts", "playwright.config.ts"]

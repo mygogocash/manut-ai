@@ -26,6 +26,8 @@ import { readAgentConfig, type AgentConfig } from "../settings/mcp/agentConfig";
 import { readPulled, readTools, type MergeMark, type MergeMethod, type NewProjectMade, type Pulled, type RepoAsk, type ReviewAsk, type ReviewDone, type ReviewDraft, type SourceTools } from "../code/source";
 import { checkArgs, checkVars, homeVarOf, rulesOf, signinAgent, versionAgent, type ProviderPatch, type ProviderView, type SignIn } from "../settings/providers/model";
 import { NO_SKIPS, type ImportFound } from "../importPast/offer";
+import type { KeyEvent, KeyTest, OwnKeyHost, Provider } from "../runtime/ownKey";
+import type { BuddyLine } from "../runtime/mock/buddy";
 import type { ChatInput, ChatEvent, PastChat, ConvState, PastMsg, BuddyChatInput, BuddyHost, TitleRequest, TitleWords, SessionHost } from "./host";
 
 // ---- mock (browser, e2e) --------------------------------------------------------------------
@@ -83,6 +85,7 @@ export interface MockCall {
     | "title.cancel"
     | "review.settle"
     | "project.new"
+    | "project.clone"
     | "repo.ask"
     | "repo.settle"
     | "buddy.start"
@@ -156,7 +159,7 @@ export interface MockCall {
   /** history: the terminal's key (a session id or `panel-<n>`) */
   key?: string;
   /** title.run: what was asked for, and with which model and effort ("" for the agent's own) */
-  purpose?: "title" | "pull";
+  purpose?: "title" | "pull" | "commit";
   titleModel?: string;
   titleEffort?: string;
   /** source.tools: the CLIs were asked again */
@@ -456,7 +459,7 @@ const MOCK_PAST_MSGS: Record<string, PastMsg[]> = {
 };
 
 /** Echoes typing, answers each line, ends on `exit` or Ctrl+D. Installed: claude, codex, omh. */
-export class MockHost implements SessionHost, BuddyHost {
+export class MockHost implements SessionHost, BuddyHost, OwnKeyHost {
   readonly kind = "mock" as const;
   private next = 0;
   private live = new Map<number, { agent: string; line: string; out: (d: string) => void; exit: (c: number | null) => void; conv?: string }>();
@@ -815,6 +818,9 @@ export class MockHost implements SessionHost, BuddyHost {
   async home() {
     return "/home/you";
   }
+  async scratchFolder() {
+    return "/home/you/.manut/scratch";
+  }
   async pickFolder(defaultPath: string) {
     const v = this.g.__manutPickFolder;
     return v === undefined ? defaultPath : v;
@@ -951,6 +957,10 @@ export class MockHost implements SessionHost, BuddyHost {
   // ---- chat: a scripted agent with the same events the Rust adapters emit -------------------
   private chats = new Map<number, MockChat>();
   private keptChats = new Map<number, (event: ChatEvent) => void>();
+  /** tests: a later event of kept chat `id` on its channel, as the shell sends one after the start, such as a reconnect's (item 267). */
+  keptEvent(id: number, event: ChatEvent): void {
+    this.keptChats.get(id)?.(event);
+  }
   async chatStart(agent: AgentId, cwd: string, onEvent: (ev: ChatEvent) => void, resume?: string, account?: string, session?: string, suggest?: boolean, mode?: string, fork?: boolean, adoptOnly?: boolean, savedKept?: boolean) {
     if (fork && (!["claude", "codex"].includes(agent) || !resume)) throw new Error("not a forkable conversation");
     // as the shell's `try_attach_lane`: a session the page saved as kept, or comes back to, starts nothing when the helper cannot be
@@ -1056,6 +1066,52 @@ export class MockHost implements SessionHost, BuddyHost {
     this.files.set(path, data);
     this.log({ op: "buddy.file", name, size: data.length, path });
     return path;
+  }
+
+  // ---- Buddy through the person's own key: a stand-in provider, as own_key.rs would answer -------------------------
+  // The stand-in keeps keys in memory only and never logs one. A made-up key with `bad` in it is refused as a wrong key,
+  // and one with `nocredit` as a key whose account has no credit, so the page's words for both can be seen in a browser.
+  private ownKeys = new Map<Provider, string>();
+  private ownKeyRuns = new Map<number, ReturnType<typeof setTimeout>[]>();
+  private ownKeyFailure(provider: Provider): KeyTest {
+    const key = this.ownKeys.get(provider);
+    if (!key) return "none";
+    if (key.includes("bad")) return "bad_key";
+    if (key.includes("nocredit")) return "no_credit";
+    return "ok";
+  }
+  async ownKeyStatus() {
+    return { openai: this.ownKeys.has("openai"), anthropic: this.ownKeys.has("anthropic") };
+  }
+  async ownKeySave(provider: Provider, key: string) {
+    // as own_key.rs's `checked_key`
+    const prefix = provider === "anthropic" ? "sk-ant-" : "sk-";
+    if (key.length < 20 || key.length > 512 || !key.startsWith(prefix) || !/^[A-Za-z0-9_-]+$/.test(key)) throw new Error("refused");
+    this.ownKeys.set(provider, key);
+  }
+  async ownKeyClear(provider: Provider) {
+    this.ownKeys.delete(provider);
+  }
+  async ownKeyTest(provider: Provider) {
+    return this.ownKeyFailure(provider);
+  }
+  async ownKeyChat(provider: Provider, _system: string, lines: BuddyLine[], onEvent: (ev: KeyEvent) => void) {
+    const found = this.ownKeyFailure(provider);
+    if (found === "none") throw new Error("none");
+    const id = ++this.next;
+    const asked = lines[lines.length - 1]?.text ?? "";
+    const parts = found === "ok" ? ["This is a sample answer ", `through your ${provider === "openai" ? "OpenAI" : "Anthropic"} key. `, `You said: ${asked}`] : [];
+    const timers = parts.map((text, i) => setTimeout(() => onEvent({ event: "delta", text }), 60 * (i + 1)));
+    timers.push(setTimeout(() => {
+      this.ownKeyRuns.delete(id);
+      onEvent(found === "ok" ? { event: "done" } : { event: "error", kind: found });
+    }, 60 * (parts.length + 1)));
+    this.ownKeyRuns.set(id, timers);
+    return id;
+  }
+  async ownKeyStop(id: number) {
+    this.ownKeyRuns.get(id)?.forEach(clearTimeout);
+    this.ownKeyRuns.delete(id);
   }
 
   // ---- files: kept in memory under the same paths the shell would use ------------------------
@@ -1288,7 +1344,7 @@ export class MockHost implements SessionHost, BuddyHost {
     const a = this.g.__manutTitleRun;
     if (a && typeof a === "object" && "error" in a) throw new Error(String((a as { error: unknown }).error));
     const w = (a ?? {}) as Partial<TitleWords>;
-    return { title: w.title ?? "A written title", body: req.purpose === "pull" ? (w.body ?? "A written description") : "" };
+    return { title: w.title ?? "A written title", body: req.purpose !== "title" ? (w.body ?? "A written description") : "" };
   }
   async titleCancel(key: string) {
     this.log({ op: "title.cancel", key });
@@ -1373,6 +1429,21 @@ export class MockHost implements SessionHost, BuddyHost {
     (this.g.__manutFolders ??= {})[p] = "full";
     this.log({ op: "project.new", path: p });
     return { folder: p, name: p.slice(p.lastIndexOf("/") + 1), existed: there === "empty" };
+  }
+  /** As the shell (repo_clone.rs): the same folder rules as `projectNew`, a GitHub address only, and a repository named in
+   *  `__manutCloneFails` refused with git's words. Logged as `project.clone`. */
+  async projectClone(url: string, path: string): Promise<NewProjectMade> {
+    const m = url.trim().match(/^(?:https:\/\/(?:www\.)?github\.com\/)?([A-Za-z0-9][A-Za-z0-9-]{0,38})\/([A-Za-z0-9._-]{1,100}?)(?:\.git)?\/?$/);
+    if (!m || m[2] === "." || m[2] === "..") throw new Error("not_github");
+    const made = await this.projectNew(path);
+    const g = this.g as unknown as { __manutCloneFails?: string[]; __manutCloneHold?: Promise<void> };
+    if (g.__manutCloneHold) await g.__manutCloneHold;
+    if (g.__manutCloneFails?.includes(`${m[1]}/${m[2]}`)) {
+      delete this.g.__manutFolders?.[made.folder];
+      throw new Error("clone_failed:fatal: repository not found");
+    }
+    this.log({ op: "project.clone", path: made.folder, name: `${m[1]}/${m[2]}` });
+    return made;
   }
   /** The new repositories' asks, by id: answered once, as review.rs's are. */
   private repoAsks = new Map<string, { state: "waiting" | "decided" | "withdrawn"; ask: RepoAsk }>();

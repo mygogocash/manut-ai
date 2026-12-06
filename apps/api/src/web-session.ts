@@ -48,8 +48,10 @@ import { googleRoute, type GoogleRouteEnv } from "./google-connect";
 import { memoryRoute } from "./memory";
 import { hasExactly } from "./people";
 import { routinesRoute, type RoutineEnv } from "./routines";
+import { SEARCH_PATH, searchRoute } from "./search";
 import { signUpsOpen, type SelfServeEnv } from "./self-serve";
 import { budgetRoute, type BudgetEnv } from "./shop-budget";
+import { readUpdates } from "./updates";
 import { shopsRoute } from "./shops";
 import type { VaultEnv } from "./sign-in-vault";
 import { authCall, type TenantDataEnv } from "./tenant-data";
@@ -76,6 +78,8 @@ export const SIGN_IN_COOKIE = "__Host-manut-sign-in";
 export const ACCESS_COOKIE = "__Host-manut-access";
 export const SHOP_COOKIE_PREFIX = "__Host-manut-shop-";
 export const WEB_ACCOUNT_DELETION_PATH = "/v1/web/account/deletion";
+/// The web app's search (item 348a). The Worker's ingress gate counts it in `CHAT_LIMITER` with `POST /v1/search`.
+export const WEB_SEARCH_PATH = "/v1/web/search";
 
 /// Whether a path is the web app's chat proxy: `/v1/web/chat` and everything under `/v1/web/chat/`. The Worker's ingress
 /// gate counts every call to one of these against `CHAT_LIMITER`, matching `isChatPath`, so the web proxy can never bypass
@@ -170,12 +174,16 @@ const callMemory = (env: WebSessionEnv, ctx: ExecutionContext, _flags: WebSessio
   (request, url) => memoryRoute(request, url, env, ctx);
 const callBudget = (env: WebSessionEnv, _ctx: ExecutionContext, _flags: WebSessionFlags): InnerCall =>
   (request, url) => budgetRoute(request, url, env);
+const callUpdates = (env: WebSessionEnv, _ctx: ExecutionContext, _flags: WebSessionFlags): InnerCall =>
+  (request, url) => readUpdates(request, url, env);
 const callVault = (env: WebSessionEnv, _ctx: ExecutionContext, _flags: WebSessionFlags): InnerCall =>
   (request, url) => ownerVaultRoute(request, url, env);
 const callGoogle = (env: WebSessionEnv, _ctx: ExecutionContext, flags: WebSessionFlags): InnerCall =>
   (request, url) => googleRoute(request, url, env, { flags });
 const callShops = (env: WebSessionEnv, ctx: ExecutionContext, _flags: WebSessionFlags): InnerCall =>
   (request, url) => shopsRoute(request, url, env, ctx);
+const callSearch = (env: WebSessionEnv, _ctx: ExecutionContext, _flags: WebSessionFlags): InnerCall =>
+  (request, url) => searchRoute(request, url, env);
 
 /// Every static shop-scoped proxy route under `/v1/web/*`. Each checks `stillSignedIn` before using the shop's cookie,
 /// validates the query or body keys before forwarding, and passes the inner route's answer back through `passOn`.
@@ -215,6 +223,15 @@ const SHOP_ROUTES: ReadonlyMap<string, ShopRouteEntry> = new Map([
       target: callChat,
     },
   }],
+  // The owner's pin on a task thread (item 343), kept with the thread so it follows them to every device.
+  ["/v1/web/chat/threads/pin", {
+    POST: {
+      method: "POST",
+      innerPath: "/v1/chat/threads/pin",
+      keys: { exact: ["id", "pinned"] },
+      target: callChat,
+    },
+  }],
   ["/v1/web/chat/threads/remove", {
     POST: {
       method: "POST",
@@ -242,8 +259,21 @@ const SHOP_ROUTES: ReadonlyMap<string, ShopRouteEntry> = new Map([
   ["/v1/web/routines/resume", {
     POST: { method: "POST", innerPath: "/v1/routines/resume", keys: { exact: ["routineId"] }, target: callRoutines },
   }],
+  // A routine's removal is the same three-step ask as a team member's: the exact routine and the name the owner saw, the
+  // owner's one press, then the removal that consumes that yes (routines.ts, removal-approval.ts).
+  ["/v1/web/routines/removal", {
+    POST: { method: "POST", innerPath: "/v1/routines/removal", keys: { exact: ["routineId", "name"] }, target: callRoutines },
+  }],
+  ["/v1/web/routines/removal/decision", {
+    POST: {
+      method: "POST",
+      innerPath: "/v1/routines/removal/decision",
+      keys: { exact: ["approval", "seenRevision", "approve"] },
+      target: callRoutines,
+    },
+  }],
   ["/v1/web/routines/remove", {
-    POST: { method: "POST", innerPath: "/v1/routines/remove", keys: { exact: ["routineId"] }, target: callRoutines },
+    POST: { method: "POST", innerPath: "/v1/routines/remove", keys: { exact: ["routineId", "approval"] }, target: callRoutines },
   }],
   ["/v1/web/routines/allowance", {
     POST: {
@@ -266,6 +296,12 @@ const SHOP_ROUTES: ReadonlyMap<string, ShopRouteEntry> = new Map([
   }],
   ["/v1/web/team/resume", {
     POST: { method: "POST", innerPath: "/v1/team/resume", keys: { exact: [] }, target: callRoutines },
+  }],
+  ["/v1/web/team/member/pause", {
+    POST: { method: "POST", innerPath: "/v1/team/member/pause", keys: { exact: ["member"] }, target: callRoutines },
+  }],
+  ["/v1/web/team/member/resume", {
+    POST: { method: "POST", innerPath: "/v1/team/member/resume", keys: { exact: ["member"] }, target: callRoutines },
   }],
   ["/v1/web/team/add", {
     POST: { method: "POST", innerPath: "/v1/team/add", keys: { exact: ["member"] }, target: callRoutines },
@@ -316,6 +352,20 @@ const SHOP_ROUTES: ReadonlyMap<string, ShopRouteEntry> = new Map([
 
   // Budget & limits
   ["/v1/web/budget", { GET: { innerPath: "/v1/budget", query: [], target: callBudget } }],
+
+  // Manut's update feed (item 333a): the posts only. The live socket stays the desktop's, opened with its own ticket.
+  ["/v1/web/feed", { GET: { innerPath: "/v1/feed", query: ["before", "limit"], target: callUpdates } }],
+
+  // Search (item 348a): the words, the scope and the limit, and nothing else.
+  // The words travel in the body, never the URL: Cloudflare's request logs keep each URL. A GET is refused (405).
+  [WEB_SEARCH_PATH, {
+    POST: {
+      method: "POST",
+      innerPath: SEARCH_PATH,
+      keys: { allowed: ["q", "scope", "limit"], required: ["q"] },
+      target: callSearch,
+    },
+  }],
 
   // Vault sign-ins and outposts (owner Connections)
   ["/v1/web/vault/sign-ins", {
@@ -894,6 +944,11 @@ async function newShop(request: Request, url: URL, env: WebSessionEnv, ctx: Exec
   const cookies: string[] = [];
   const response = await withPersonSession(env, jar, cookies, (access) => {
     const create = inner(url, "/v1/shops/new", "POST", access, body);
+    // The inner route counts every make against the source it came from (self-serve.ts, `SELF_SERVE_MAKES_PER_SOURCE_DAY`)
+    // and makes nothing when it cannot read one, so the browser's own address, which Cloudflare set on the outer request,
+    // goes with it. A browser cannot set this header on the outer request: Cloudflare replaces it at the edge.
+    const ip = request.headers.get("cf-connecting-ip");
+    if (ip !== null) create.request.headers.set("cf-connecting-ip", ip);
     return shopsRoute(create.request, create.url, env, ctx);
   });
   if (!response) return signedOut(env, jar);

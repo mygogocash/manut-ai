@@ -27,6 +27,7 @@ import { useMobileHost } from "../host";
 import { MemberFace } from "../frame/Face";
 import { BackIcon, HomeIcon, MenuIcon, MoreIcon } from "../frame/icons";
 import { pinTab, pinnedOf, tucked, type PinnedTab, type RootTab, type TabId } from "./model";
+import { AppliedLook } from "../settings/useLook";
 import "./shell.css";
 
 /** The shell's own words. Each host hands them from where its words live: the phone's from the desktop's `phone` area
@@ -75,8 +76,14 @@ export interface MobileShellProps {
   onTab: (tab: TabId) => void;
   /** Which pinned tabs this host can open. A pinned tab it cannot is left out of the bar. */
   pinnable?: (id: string) => boolean;
+  /** The tabs pinned beside the three, where the page knows them (from the preferences store, item 339), instead of the host's
+   *  `pinnedTabs`. */
+  pinned?: readonly PinnedTab[];
   title: ReactNode;
   titleRef?: Ref<HTMLHeadingElement>;
+  /** The page has its own level-one heading, so a screen reader is told the page's and never this one as well. The title stays
+   *  visible. */
+  titleHidden?: boolean;
   /** Back to the page this one was opened from; none at a tab's root. */
   back?: (() => void) | null;
   /** The drawer's button, on a phone. A tablet has the sidebar instead, and no button. */
@@ -164,9 +171,15 @@ const ROOT_ICON: Record<RootTab, () => ReactNode> = {
 export function MobileShell(props: MobileShellProps) {
   const { words, tab, onTab, wide, keyboard, modal } = props;
   const { pinnedTabs } = useMobileHost();
-  const pinned: PinnedTab[] = pinnedOf(pinnedTabs, props.pinnable);
+  const pinned: PinnedTab[] = pinnedOf(props.pinned ?? pinnedTabs, props.pinnable);
   const kb = tucked(keyboard);
   const float = props.float === true;
+  // Where the sidebar is drawn beside the page it already holds the places the tabs open, so a second way round is not drawn
+  // at all (left out, not hidden: nothing to focus or read). Narrow, where the sidebar goes, the tab bar comes back with it.
+  // `false` is a ReactNode that draws nothing, so it is no sidebar here and the tab bar stays.
+  const hasSidebar = props.sidebar != null && props.sidebar !== false;
+  const sideShown = wide && hasSidebar;
+  const practice = props.practice ? <PracticePill words={words} practice={props.practice} /> : null;
   const measured = useTopHeight(float);
   const lead = props.back ? (
     <Button kind="icon" label={words.back} className="ps-round" onClick={props.back} testId="shell-back">
@@ -197,7 +210,7 @@ export function MobileShell(props: MobileShellProps) {
       data-testid={props.testId ?? "phone-frame"}
       {...props.rootProps}
     >
-      {wide && props.sidebar && (
+      {sideShown && (
         <div className="ps-side" inert={modal || undefined}>
           {props.sidebar}
         </div>
@@ -208,18 +221,20 @@ export function MobileShell(props: MobileShellProps) {
         <header ref={measured.top} className="ps-top">
           <div className="ps-row">
             <div className="ps-slot">{lead}</div>
-            <h1 ref={props.titleRef} tabIndex={-1} className="pf-title ps-title" data-testid="phone-title">
+            <h1 ref={props.titleRef} tabIndex={-1} className="pf-title ps-title" data-testid="phone-title" aria-hidden={props.titleHidden || undefined}>
               {props.title}
             </h1>
+            {sideShown && practice ? <div className="ps-slot ps-slot-practice">{practice}</div> : null}
             <div className="ps-slot ps-slot-end">{props.action}</div>
           </div>
-          {props.practice && <PracticePill words={words} practice={props.practice} />}
+          {!sideShown && practice}
           {/* Over a page that runs under the top, the notes float with it, so the page never starts under them. */}
           {float && props.notes ? <div className="ps-notes">{props.notes}</div> : null}
         </header>
         {!float && props.notes}
         <div className="ps-body">{props.children}</div>
         {props.pill && <div className="ps-pill">{props.pill}</div>}
+        {!sideShown && (
         <nav className="ps-tabs" aria-label={words.tabs} hidden={kb || undefined} data-testid="shell-tabs">
           <ul className="ps-tab-list">
             {(["home", "manut", "more"] as const).map((id) => (
@@ -237,9 +252,11 @@ export function MobileShell(props: MobileShellProps) {
             })}
           </ul>
         </nav>
+        )}
       </main>
       {!wide && props.drawer}
       {props.overlay}
+      <AppliedLook />
     </div>
   );
 }

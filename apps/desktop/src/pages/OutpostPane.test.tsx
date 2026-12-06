@@ -12,6 +12,7 @@ import { MEMORY_START } from "./memory";
 import { actionLabel, outpostRow, registeredError, stepsLine, type OutpostContext } from "./outpost";
 import { OutpostPane, type OutpostPaneProps } from "./OutpostPane";
 import { ROUTINES_START } from "./routines";
+import { withoutTags } from "../withoutTags";
 
 afterEach(() => setLang("en"));
 
@@ -25,8 +26,7 @@ const pane = (context: OutpostContext, over: Partial<OutpostPaneProps> = {}): Ou
   ...over,
 });
 const words = (html: string) =>
-  html
-    .replace(/<[^>]+>/g, " ")
+  withoutTags(html)
     .replace(/&#x27;/g, "'")
     .replace(/&amp;/g, "&")
     .replace(/\s+/g, " ")
@@ -47,7 +47,7 @@ describe("the Outposts box", () => {
     const html = draw(pane(signedIn({ steps: 2 })));
     expect(words(html)).toBe(
       "Outposts The machines your team works on. This Mac Running 2 steps Online Stop " +
-        "While your team works here, its browser opens in a window of its own and goes only to your shop's own sites. The vault types passwords in. The AI never sees them.",
+        "While your team works here, its browser opens in a window of its own and goes only to your own sites. The vault types passwords in. The AI never sees them.",
     );
     expect(html).toContain('class="tag ok"');
     expect(words(draw(pane(signedIn({ steps: 1 }))))).toContain("This Mac Running 1 step Online Stop");
@@ -56,15 +56,15 @@ describe("the Outposts box", () => {
 
   it("says where it stands in every other case, with the one button that fits", () => {
     const cases: [OutpostContext, string, string | null, string | null][] = [
-      [{ kind: "practice" }, "This Mac can be an outpost once Manut AI is connected to your shop.", null, null],
-      [{ kind: "signed_out" }, "Sign in to your shop to use this Mac as an outpost.", null, null],
+      [{ kind: "practice" }, "This Mac can be an outpost once Manut AI is connected to your workspace.", null, null],
+      [{ kind: "signed_out" }, "Sign in to your workspace to use this Mac as an outpost.", null, null],
       // A shop the person helps at: only its owner may have this Mac run for it, so there is nothing to press.
-      [{ kind: "helper" }, "Only the shop's owner can use this Mac as its outpost.", null, null],
+      [{ kind: "helper" }, "Only the workspace's owner can use this Mac as its outpost.", null, null],
       [signedIn({ state: "unavailable" }), "This computer cannot be an outpost yet.", null, null],
-      [signedIn({ state: "unregistered" }), "Not set up. Your team can read your shop's own sites in a browser on this Mac.", null, "Register this Mac"],
+      [signedIn({ state: "unregistered" }), "Not set up. Your team can read your own sites in a browser on this Mac.", null, "Register this Mac"],
       // Another shop's outpost: one keychain item, so registering it here moves it, and the row says so first.
-      [signedIn({ state: "elsewhere" }), "This Mac works for another shop. Register it here and it works for this shop instead.", null, "Register this Mac"],
-      [signedIn({ state: "refused" }), "This Mac is no longer one of your shop's outposts. Register it again to use it.", "Asleep", "Register this Mac"],
+      [signedIn({ state: "elsewhere" }), "This Mac works for another workspace. Register it here and it works for this workspace instead.", null, "Register this Mac"],
+      [signedIn({ state: "refused" }), "This Mac is no longer one of your workspace's outposts. Register it again to use it.", "Asleep", "Register this Mac"],
       [signedIn({ state: "stopped" }), "Stopped. Your team cannot use this Mac's browser until you start it again.", "Asleep", "Start"],
       [signedIn({ state: "idle" }), "Not running", "Asleep", "Start"],
     ];
@@ -94,15 +94,15 @@ describe("the Outposts box", () => {
 
   it("says why a registration did not happen", () => {
     expect(registeredError("registered")).toBeNull();
-    expect(registeredError("owner_only")).toBe("Only the shop's owner can add this Mac.");
-    expect(registeredError("too_many")).toBe("Your shop already has 20 outposts. Ask your operator to remove one.");
+    expect(registeredError("owner_only")).toBe("Only the workspace's owner can add this Mac.");
+    expect(registeredError("too_many")).toBe("You already have 20 outposts. Remove one you no longer use, then add this Mac.");
     expect(registeredError("offline")).toBe("Offline: the Manut AI API cannot be reached.");
     expect(registeredError("keychain")).toBe("This Mac's key could not be kept in the keychain, so it is not set up. Try again.");
-    expect(registeredError("left")).toBe("You no longer have access to this shop, so this Mac was not added.");
-    expect(registeredError("no_shop")).toBe("No shop is linked to your account yet, so this Mac has no shop to work for.");
+    expect(registeredError("left")).toBe("You no longer have access to this workspace, so this Mac was not added.");
+    expect(registeredError("no_shop")).toBe("No workspace is linked to your account yet, so this Mac has no workspace to work for.");
     const html = draw(pane(signedIn({ state: "unregistered" }), { error: registeredError("owner_only") }));
     expect(html).toContain('role="alert"');
-    expect(words(html)).toContain("Only the shop's owner can add this Mac.");
+    expect(words(html)).toContain("Only the workspace's owner can add this Mac.");
   });
 
   it("has its words in every language", () => {

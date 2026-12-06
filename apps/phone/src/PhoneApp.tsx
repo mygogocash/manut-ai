@@ -4,10 +4,11 @@
 // ("Try without a Mac", so App Review needs no Mac, docs/ios-design.md question 9), and a way to ask for Face ID again
 // after the person closed it.
 import { Button } from "@manut/ui-kit";
-import { useState, useSyncExternalStore, type ReactNode } from "react";
+import { useMemo, useState, useSyncExternalStore, type ReactNode } from "react";
 import type { AppStrings } from "../../web/src/app/strings";
 import { useColorScheme } from "../../web/src/ui/marks";
 import { BareFrame, PhoneFrame } from "./host";
+import { createPhonePrefsStore } from "./prefs";
 import type { PhoneSetup, VaultWatch } from "./setup";
 import type { PhoneWords } from "./strings";
 
@@ -23,6 +24,9 @@ export function PhoneApp({ s, words, setup, watch, clock }: { s: AppStrings; wor
   // for Face ID again, and a new pretend Mac starts from its pairing screen.
   const [round, setRound] = useState(0);
   const same = clock ? { clock } : {};
+  // The pins: kept on this phone for a real session, and in memory only in Practice mode, which writes nothing (src/prefs.ts).
+  const livePrefs = useMemo(() => createPhonePrefsStore(), []);
+  const practicePrefs = useMemo(() => createPhonePrefsStore({ practice: true }), []);
 
   let body: ReactNode;
   if (practice) {
@@ -31,7 +35,7 @@ export function PhoneApp({ s, words, setup, watch, clock }: { s: AppStrings; wor
     const note = live
       ? { note: words.frame["phone.practiceNote"], exit: () => setPractice(null) }
       : { note: words.practiceOnly, testId: "phone-practice-only" };
-    body = <PhoneFrame key={`practice-${round}`} s={s} words={words} backend={practice.backend} practice={practice.practice} practiceNote={note} {...same} />;
+    body = <PhoneFrame key={`practice-${round}`} s={s} words={words} backend={practice.backend} practice={practice.practice} practiceNote={note} prefs={practicePrefs} {...same} />;
   } else if (live && (vault.refusal === "cancelled" || vault.refusal === "locked")) {
     // The vault was not opened, so the pages would only say the Macs could not be read. This says why, and asks again.
     body = (
@@ -58,6 +62,9 @@ export function PhoneApp({ s, words, setup, watch, clock }: { s: AppStrings; wor
         words={words}
         backend={live}
         practice={null}
+        cloud={setup.cloud}
+        offline={setup.offline}
+        prefs={livePrefs}
         unpaired={
           vault.machines === 0 ? (
             <section className="pf-card-box" aria-labelledby="phone-try-title" data-testid="phone-try">

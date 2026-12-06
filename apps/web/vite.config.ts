@@ -39,12 +39,17 @@ export default defineConfig({
     alias: {
       "@manut/approval-core": workspace("../../packages/approval-core/src/index.ts"),
       "@manut/format": workspace("../../packages/format/src/index.ts"),
+      "@manut/mask-secrets": workspace("../../packages/mask-secrets/src/index.ts"),
       // The client of the person's machines, shared with the desktop app (src/app/mac/, packages/machine-client).
       "@manut/machine-client": workspace("../../packages/machine-client/src/index.ts"),
       // The mobile shell (item 336), which `/app/` loads only with its switch on (src/app/shellSwitch.ts). Before the
       // package's main entry, whose name is the start of this one.
       "@manut/mobile-ui/shell": workspace("../../packages/mobile-ui/src/shell/index.ts"),
-      // The shared mobile views (item 335b): the Your Mac tab's ask cards, forms and words. Only `/app/` imports them.
+      "@manut/mobile-ui/prefs": workspace("../../packages/mobile-ui/src/prefsSchema.ts"),
+      // The shared mobile views (item 335b): the Your Mac tab's ask cards, forms and words. Only `/app/` imports them. Their
+      // Web Speech engine for `/app/` (item 346a) is an entry of its own, so a page that shows no microphone takes none of
+      // it, named first, since a name is matched as the start of an import.
+      "@manut/mobile-ui/voice": workspace("../../packages/mobile-ui/src/voice/index.ts"),
       "@manut/mobile-ui":workspace("../../packages/mobile-ui/src/index.ts"),
       "@manut/people-rules": workspace("../../packages/people-rules/src/index.ts"),
       "@manut/promptpay": workspace("../../packages/promptpay/src/index.ts"),
@@ -52,6 +57,8 @@ export default defineConfig({
       "@manut/remote-channel": workspace("../../packages/remote-channel/src/index.ts"),
       "@manut/routine-rules": workspace("../../packages/routine-rules/src/index.ts"),
       "@manut/ui-kit": workspace("../../packages/ui-kit"),
+      // Voice's rules and engines, shared with the desktop and the phone (item 346a).
+      "@manut/voice": workspace("../../packages/voice/src/index.ts"),
     },
   },
   test: {

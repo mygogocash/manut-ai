@@ -2,9 +2,10 @@
 // says its reason, Save is only pressable on a draft the reader takes, and the page offers the form without allowing anything.
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { renderToString } from "react-dom/server";
-import { LANGS, setLang, t, type Key } from "../i18n";
+import { DICT, LANGS, setLang, t, type Key } from "../i18n";
 import { checkDraft, emptyDraft, type Draft } from "./form";
 import { pickProject, WorkflowFormView, type WorkflowFormViewProps } from "./WorkflowForm";
+import { withoutTags } from "../withoutTags";
 
 const picks: string[] = [];
 vi.mock("../sessions/host", () => ({
@@ -18,7 +19,7 @@ vi.mock("../sessions/host", () => ({
 }));
 
 const noop = () => {};
-const words = (html: string) => html.replace(/<[^>]*>/g, " ").replace(/&#x27;/g, "'").replace(/&amp;/g, "&").replace(/\s+/g, " ").trim();
+const words = (html: string) => withoutTags(html).replace(/&#x27;/g, "'").replace(/&amp;/g, "&").replace(/\s+/g, " ").trim();
 const agents = [{ id: "claude", label: "Claude Code", mode: "chat", path: "/bin/claude" }, { id: "codex", label: "Codex", mode: "chat", path: null }, { id: "pi", label: "Pi", path: "/bin/pi", off: true }] as never;
 const good: Draft = { ...emptyDraft(), name: "Nightly tests", project: "/Users/nam/code/shop-site", agent: "claude", steps: ["Run the tests."] };
 
@@ -134,6 +135,16 @@ describe("the workflow form", () => {
     for (const l of LANGS) {
       setLang(l);
       for (const k of keys2) expect(t(k, { n: 1, file: "a.json" }), `${l} ${k}`).not.toBe(k);
+    }
+  });
+
+  it("translates the workflow words for ja, ko and zh instead of repeating the English", () => {
+    // CodeRabbit found these three areas copied from English; a value that equals English is only allowed when it has no words
+    // to translate (an example path or a time zone name)
+    const same = new Set(["wfform.project.ph", "wfform.zone.ph"]);
+    for (const k of Object.keys(DICT.en) as Key[]) {
+      if (!/^(wfform|wfstep)\.|^wf\.(why\.asked|file\.(stepform|first|jump|level))$/.test(k) || same.has(k)) continue;
+      for (const l of ["ja", "ko", "zh"] as const) expect(DICT[l][k], `${l} ${k}`).not.toBe(DICT.en[k]);
     }
   });
 });

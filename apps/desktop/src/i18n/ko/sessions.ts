@@ -19,4 +19,6 @@ export const sessions: Record<keyof typeof en, string> = {
   "sessions.noProject": "No project (scratch folder)",
   "sessions.noProjectTip": "A new folder with git in your home folder, for a chat that is not about a project. Nothing is kept anywhere else.",
   "sessions.noProjectWhy": "The scratch folder could not be made: {why}",
+  "sessions.scratchName": "프로젝트 없음, {when}",
+  "sessions.keepProject": "프로젝트로 유지",
 };

@@ -9,8 +9,9 @@ import { mkdirSync } from "node:fs";
 import { join } from "node:path";
 import { expectMaxed, isMaxed, openPanel } from "./panel-max";
 import { chatOpen, homeOpen, openHistory, settingsFromMenu, startDone } from "./start";
+import { MOCK_PORT } from "./mockPort";
 
-const MOCK = Number(process.env.MANUT_MOCK_PORT || 5308);
+const MOCK = MOCK_PORT;
 const SHOTS = process.env.MANUT_SHOTS || "";
 
 async function mockAt(port: number, op: string, params: Record<string, unknown> = {}): Promise<any> {
@@ -205,19 +206,31 @@ test.describe("See the team", () => {
     await expect(page.getByTestId("team-more-friren")).toBeFocused();
   });
 
-  test("a tile's menu has the flow's order, says why Pause cannot be chosen, and ends with Remove… after a line", async ({ page }) => {
+  test("a tile's menu has the flow's order, pauses one member and resumes it, and ends with Remove… after a line", async ({ page }) => {
     await openTeam(page);
     await page.getByTestId("team-more-friren").click();
     const menu = page.getByTestId("team-menu-friren");
     await expect(menu.getByRole("menuitem")).toHaveText(["Message", "Edit look", "Pause", "Pin to top", "Restart", "Remove…"]);
     await expect(page.getByTestId("team-menu-remove-friren")).toHaveAttribute("aria-haspopup", "dialog");
     await expect(page.getByTestId("team-menu-remove-friren")).toHaveAccessibleName("Remove Friren, opens a confirmation");
-    // Pause for one member is drawn and held: it says why, does nothing, and the menu stays open so the reason is read
-    await expect(page.getByTestId("team-menu-pause-friren")).toHaveAttribute("aria-disabled", "true");
-    await page.getByTestId("team-menu-pause-friren").click({ force: true }); // forced: aria-disabled reads as not enabled, and it is the press that must do nothing
-    await expect(menu).toBeVisible();
-    await expect(page.getByTestId("team-menu-why-pause-friren")).toHaveText("Pausing one member is not built yet. Pause everyone stops the whole team.");
+    // Pause for one member (the redesign's "Pause or remove one member"): Friren alone is held, and says who paused it
+    await expect(page.getByTestId("team-menu-pause-friren")).not.toHaveAttribute("aria-disabled", "true");
+    await page.getByTestId("team-menu-pause-friren").click();
+    await expect(menu).toHaveCount(0);
+    expect((await calls("team.pauseMember")).map((c) => c.params)).toEqual([{ member: "friren" }]);
     expect((await calls("team.pause")).length).toBe(0);
+    await expect(toasts(page).first()).toContainText("Friren is paused.");
+    await expect(page.getByTestId("team-status-friren")).toHaveText("Paused");
+    await expect(page.getByTestId("team-line-friren")).toContainText("Paused by you");
+    await expect(page.getByTestId("team-status-kami")).not.toHaveText("Paused");
+    await expect(page.getByTestId("pause-banner")).toHaveCount(0);
+    await shot(page, "pause-one");
+    // the menu now offers Resume in its place, which puts Friren back to work
+    await page.getByTestId("team-more-friren").click();
+    await expect(menu.getByRole("menuitem")).toHaveText(["Message", "Edit look", "Resume", "Pin to top", "Restart", "Remove…"]);
+    await page.getByTestId("team-menu-resume-friren").click();
+    expect((await calls("team.resumeMember")).map((c) => c.params)).toEqual([{ member: "friren" }]);
+    await expect(page.getByTestId("team-status-friren")).not.toHaveText("Paused");
     // the lead has no Pause and no Remove: it leads, and it cannot be paused alone or taken off
     await page.keyboard.press("Escape");
     await page.getByTestId("team-more-default").click();
@@ -280,6 +293,8 @@ test.describe("See the team", () => {
     await expect(page.getByTestId("team-remove-keep")).toBeEnabled();
     await page.getByTestId("team-remove-keep").click();
     await expect(page.getByTestId("team-remove-dialog")).toHaveCount(0);
+    // the keyboard is back on the member's More button, where it was when the menu opened (QA of 5 Dec 2026)
+    await expect(page.getByTestId("team-more-friren")).toBeFocused();
     await bridgeComes();
     await expect(page.getByTestId("team-offline")).toHaveCount(0, { timeout: 30_000 });
     // the held Remove sent nothing: no removal reached the runtime, offline or when the connection came back
@@ -291,7 +306,7 @@ test.describe("See the team", () => {
     await openAlone(page);
     await expect(tiles(page).filter({ has: page.getByTestId("team-default") })).toHaveCount(1);
     const suggest = page.getByTestId("team-suggest");
-    await expect(suggest).toContainText("Most shops start with:");
+    await expect(suggest).toContainText("Most teams start with:");
     for (const m of ["nam", "pim", "ton"]) await expect(page.getByTestId(`team-suggest-${m}`)).toBeVisible();
     // the top bar's Add is there too: where the team is the lead alone is where Add is wanted most
     await expect(page.getByTestId("team-add-open")).toBeVisible();
@@ -623,6 +638,13 @@ test.describe("Pause everyone", () => {
     await page.getByTestId("pause-keep").click();
     await expect(question).toHaveCount(0);
     expect((await calls("team.pause")).length).toBe(0);
+    // Keep working, like Escape, gives the keyboard back to Pause everyone, the button that asked (QA of 5 Dec 2026)
+    await expect(page.getByTestId("pause-open")).toBeFocused();
+    await page.keyboard.press("Enter");
+    await expect(question).toBeVisible();
+    await page.keyboard.press("Escape");
+    await expect(question).toHaveCount(0);
+    await expect(page.getByTestId("pause-open")).toBeFocused();
 
     await page.getByTestId("pause-open").click();
     await page.getByTestId("pause-confirm").click();
@@ -1084,7 +1106,7 @@ test.describe("two shops of one owner", () => {
     // the person moves to their other shop before the 8 seconds are up, and the toast is still there, as a toast outlives its page
     await switchTo(page, DOK.name);
     await removed.getByRole("button", { name: "Undo" }).click();
-    const elsewhere = toasts(page).filter({ hasText: "Friren was removed from another shop. Switch back to that shop to bring Friren back." });
+    const elsewhere = toasts(page).filter({ hasText: "Friren was removed from another workspace. Switch back to that workspace to bring Friren back." });
     await expect(elsewhere).toHaveCount(1);
     expect(await calls("team.add")).toHaveLength(0);
     expect(await calls("team.remove")).toHaveLength(1);
@@ -1117,7 +1139,7 @@ test.describe("two shops of one owner", () => {
     // the person moves to their other shop before the 8 seconds are up: a bot is named by its id alone, so the same id there is another member
     await switchTo(page, DOK.name);
     await joined.getByRole("button", { name: "Give a first job" }).click();
-    await expect(toasts(page).filter({ hasText: "Pim joined your team in another shop. Switch back to that shop to give Pim a first job." })).toHaveCount(1);
+    await expect(toasts(page).filter({ hasText: "Pim joined your team in another workspace. Switch back to that workspace to give Pim a first job." })).toHaveCount(1);
     // and no member was opened: the one chosen in the store is still the one that was
     const chosen = await page.evaluate(async () => {
       const store = (await import(/* @vite-ignore */ "/src/state/store.ts" as string)) as { getStore(): { getState(): { selectedBot: string | null } } };

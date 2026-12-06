@@ -73,7 +73,7 @@ export const wf: Record<keyof typeof en, string> = {
   "wf.file.version": "它的版本不是本应用能读取的。",
   "wf.file.field": "它有本应用不认识的字段：{detail}。",
   "wf.file.name": "名称：1 到 80 个字符。",
-  "wf.file.project": "项目：完整的文件夹路径，例如 /Users/you/code/shop。",
+  "wf.file.project": "项目：完整的文件夹路径，例如 /Users/you/code/my-app。",
   "wf.file.agent": "代理：代理的 ID，例如 claude 或 codex。",
   "wf.file.steps": "步骤：1 到 20 条消息组成的列表。",
   "wf.file.step": "第 {detail} 步为空，或超过 4,000 个字符。",
@@ -150,6 +150,12 @@ export const wf: Record<keyof typeof en, string> = {
   // item 109b: an address whose secret the server can no longer open
   "wf.hook.unreadable.github": "服务器已无法读取这个地址的密钥，因此会拒收所有投递。请点击“新建密钥”，再把新密钥粘贴到 GitHub 的 Webhook 中。",
   "wf.hook.unreadable.stripe": "服务器已无法读取这个地址的密钥，因此会拒收所有投递。请再次粘贴 Stripe 为这个端点显示的签名密钥。",
+  // item 273: steps that ask, wait or choose, and a workflow's own level
+  "wf.why.asked": "你在它的一个提问处结束了运行。",
+  "wf.file.stepform": "第 {detail} 步不是消息、询问、1 到 1,440 分钟的等待，也不是带 yes 和 no 的 if。",
+  "wf.file.first": "第 1 步必须是发给智能体的消息。",
+  "wf.file.jump": "第 {detail} 步跳转到的步骤不在它之后。请使用更靠后步骤的编号，或 \"end\"。",
+  "wf.file.level": "级别：asks_every_time、edits_alone 或 edits_and_safe_commands。",
   // item 274: the webhook-only link
   "wf.hook.only.ask": "仅 Webhook",
   "wf.hook.only.consent": "这台 Mac 会与本应用的服务器保持连接，Webhook 投递通过这条连接到达。任何手机都无法通过它访问这台 Mac：不会让手机接入，不会配对，也不会告诉它任何内容。应用再次启动后它仍然开启，直到你在这里关闭。",

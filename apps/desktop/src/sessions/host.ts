@@ -3,6 +3,7 @@
 // (src-tauri/src/agent_chat.rs). In a plain browser (dev, e2e against the mock bridge) there is no shell,
 // so a mock host echoes terminal typing and a mock agent answers chats with the same events.
 import type { Read } from "./journalProtocol.gen";
+import type { Effect } from "./outbox.gen";
 import type { LaneFiles, FileView, FileSearch, FileSaved } from "../code/fileRead";
 import type { HistoryHost } from "./term/history";
 import { type AgentId, type AgentInfo } from "./agents";
@@ -25,6 +26,7 @@ import { type MergeMark, type MergeMethod, type NewProjectMade, type Pulled, typ
 import { type ProviderPatch, type ProviderView, type SignIn } from "../settings/providers/model";
 import { type ImportFound } from "../importPast/offer";
 import { inTauri } from "../lib/tauri";
+import type { OwnKeyHost } from "../runtime/ownKey";
 import { TauriHost } from "./host.tauri";
 import { MockHost } from "./host.mock";
 import type { LaneStart } from "./host.mock";
@@ -58,6 +60,9 @@ export type ChatEvent = { event: string; [k: string]: unknown };
 
 /** A page of a session's journal (item 217), its type generated from the core's Rust. */
 export type JournalRead = Read;
+
+/** A piece of a turn's end work the core holds in its outbox (item 219), its type generated from the core's Rust. */
+export type OutboxEffect = Effect;
 
 /** A chat the app's process still runs from an earlier page load (`chat_list`, item 213). */
 export interface HeldChat {
@@ -102,6 +107,8 @@ export interface CoreAnswer {
   answer?: string | ClarifyAnswers;
   /** an agent's ask is never revised, so every surface saw revision 1 */
   seen_revision: number;
+  /** The core's stamp on the ask the surface showed, when it was shown one: a press on an ask the core has since replaced is refused. */
+  ask_gen?: number;
   /** "local:owner" for a press on this Mac, or a paired phone's device id once its passkey answer checked out */
   by: string;
 }
@@ -142,7 +149,7 @@ export interface TitleRequest {
   agent: string;
   model: string;
   effort: string;
-  purpose: "title" | "pull";
+  purpose: "title" | "pull" | "commit";
   key: string;
   material: string;
 }
@@ -161,8 +168,11 @@ export interface SessionHost extends HistoryHost {
   /** Take up chat `id`, started for SESSIONS id `session`: its record comes first on `onEvent` as a replay (153h's markers, each
    *  ask its agent still waits on among it), then it goes on live there. Nothing is written to the agent. */
   chatAdopt?(id: number, session: string, onEvent: (ev: ChatEvent) => void): Promise<number>;
-  /** This page handled chat `id`'s turn ends up to the one whose `chat_seq` is `seq` (item 213). */
-  chatAck?(id: number, seq: number): Promise<void>;
+  /** Take SESSIONS row `session`'s turn-end work from the core's outbox, each effect marked taken by this page first (item 219,
+   *  `session_core/outbox.rs`). A host without it has no outbox, and the page works each turn's end as it hears it. */
+  outboxTake?(session: string): Promise<OutboxEffect[]>;
+  /** The effects `ids` have run; the outbox forgets them (item 219). */
+  outboxDone?(ids: string[]): Promise<void>;
   /** One page of SESSIONS row `session`'s journal, oldest first: the newest entries before seq `before` (all, when none), as the
    *  app's process kept them, masked (item 217, `session_core/journal.rs`). A host without it keeps no journal. */
   journalRead?(session: string, before?: number): Promise<JournalRead>;
@@ -179,6 +189,8 @@ export interface SessionHost extends HistoryHost {
   daemonEnabled?(): Promise<boolean>;
   agents(): Promise<AgentInfo[]>;
   home(): Promise<string>;
+  /** The app's scratch folder, made on the first call (null when it cannot be made): where a chat with no recent folder starts (item 298c). */
+  scratchFolder?(): Promise<string | null>;
   /** Native folder picker; null when the person cancels. */
   pickFolder(defaultPath: string): Promise<string | null>;
   /** Start `agent` in `cwd` in a terminal. Only the agent id goes to the shell: never a command line.
@@ -311,6 +323,11 @@ export interface SessionHost extends HistoryHost {
    *  is not there, with git started in it by the app's own git (no hook, no template). Writes only on this Mac. Rejects with a code
    *  (`bad_path`, `outside_home`, `not_empty`, `not_a_folder`, `link`, `git_missing`, `init_failed:<line>`, ...). */
   projectNew?(path: string): Promise<NewProjectMade>;
+  /** Open an existing project from GitHub (item 258, src-tauri/src/repo_clone.rs): the repository `url` (a GitHub address or
+   *  `owner/repo`), cloned into `path` inside the person's home by the app's own git with a fixed argument list. Rejects with a code
+   *  (`not_github`, the folder's own as `projectNew`'s, `clone_failed:<line>`, `git_missing`). Reads the repository; writes only that
+   *  folder. */
+  projectClone?(url: string, path: string): Promise<NewProjectMade>;
   /** The ask to make the GitHub repository `name` from the new project at `folder`, private unless `isPublic` (review.rs `ask_repo`):
    *  the exact `gh repo create` line. Writes nothing and pushes nothing; a Yes goes through `reviewSettle` like every ask. */
   repoAsk?(folder: string, name: string, isPublic: boolean): Promise<RepoAsk>;
@@ -497,7 +514,7 @@ export { TauriHost } from "./host.tauri";
 export { MockHost } from "./host.mock";
 export type { MockCall, LaneStart, MockGlobals, MockDaemon } from "./host.mock";
 
-let host: (SessionHost & BuddyHost) | null = null;
-export function getHost(): SessionHost & BuddyHost {
+let host: (SessionHost & BuddyHost & OwnKeyHost) | null = null;
+export function getHost(): SessionHost & BuddyHost & OwnKeyHost {
   return (host ??= inTauri() ? new TauriHost() : new MockHost());
 }

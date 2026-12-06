@@ -11,9 +11,10 @@ import { CONSENT_VERSION, consentCovers, readChoice, remoteMac, resetRemoteForTe
 import { FakeChats } from "../remote/testkit/chats";
 import { APP_PAGES, inHood } from "./pages";
 import { CONSENT_POINTS, RemoteView, type RemoteViewProps } from "./RemotePage";
+import { withoutTags } from "../withoutTags";
 
 const ANSWER = { level: "answer", terminal: false, manage: false } as const;
-const words = (html: string) => html.replace(/<[^>]*>/g, " ").replace(/&#x27;/g, "'").replace(/&quot;/g, '"').replace(/\s+/g, " ");
+const words = (html: string) => withoutTags(html).replace(/&#x27;/g, "'").replace(/&quot;/g, '"').replace(/\s+/g, " ");
 const NOW = 1_800_000_000_000;
 const LINK = `https://dev.manut.xyz/app/#pair=${"A".repeat(151)}`;
 
@@ -69,7 +70,7 @@ describe("Settings › Sharing and access", () => {
     const relayOff = view({ on: true, link: "unavailable" });
     expect(words(relayOff)).toContain("Not available yet: the relay isn't switched on.");
     expect(relayOff).toMatch(/data-testid="remote-pair"[^>]*disabled|disabled=""[^>]*data-testid="remote-pair"/);
-    expect(words(view({ on: true, link: "no_origin" }))).toContain("Connect this app to your shop first");
+    expect(words(view({ on: true, link: "no_origin" }))).toContain("Connect this app to your workspace first");
   });
 
   it("asks first with a consent sheet that names no business, its operator sentence left for the owner", () => {
@@ -293,7 +294,7 @@ describe("the switch and consent, kept on this computer", () => {
 
 describe("the Tailscale road (item 78f-2b)", () => {
   const READY = { state: "ready" as const, name: "mac.tail1234.ts.net" };
-  const plain = (html: string) => html.replace(/<[^>]*>/g, " ").replace(/&#x27;/g, "'").replace(/&amp;/g, "&").replace(/\s+/g, " ");
+  const plain = (html: string) => withoutTags(html).replace(/&#x27;/g, "'").replace(/&amp;/g, "&").replace(/\s+/g, " ");
 
   it("shows only while the main switch is on, its switch off and usable only where Tailscale is ready", () => {
     expect(view({ on: false }, { tailscaleHere: READY })).not.toContain('data-testid="remote-tailscale"');
@@ -323,7 +324,7 @@ describe("the Tailscale road (item 78f-2b)", () => {
 });
 
 describe("the local network road (item 108j)", () => {
-  const plain = (html: string) => html.replace(/<[^>]*>/g, " ").replace(/&#x27;/g, "'").replace(/&amp;/g, "&").replace(/\s+/g, " ");
+  const plain = (html: string) => withoutTags(html).replace(/&#x27;/g, "'").replace(/&amp;/g, "&").replace(/\s+/g, " ");
   const here = { localHere: true };
 
   it("shows only while the main switch is on and only where the shell has a door for it, never in a browser", () => {

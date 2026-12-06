@@ -28,11 +28,14 @@ function drawnRows(html: string): string[] {
 /** Rows a page draws that no line stands for, and why: they are the person's own things or the words of a state. */
 const OWN: Record<string, string[]> = {
   // what the sign-in group says when the app runs no API (item 231): in place of the sign-in, which comes with a session
-  general: ["Signing in isn't set up on this computer yet. To work on your real shop, choose Connected in Settings › Developer."],
+  general: ["Signing in isn't set up on this computer yet. To work on your real account, choose Connected in Settings › Developer."],
+  // each provider's name heads its key part (item 304): a name is no setting to search for, and the head is not a `Row`, so a
+  // search never holds it back
+  ai: ["OpenAI", "Anthropic"],
   // what Practice says in place of a form's fields
   developer: [
     "Practice: nothing is sent and nothing is kept. Try signing in with a pretend code.",
-    "Practice: the shop is made on this computer only. Nothing is sent, and it goes when the app closes.",
+    "Practice: the workspace is made on this computer only. Nothing is sent, and it goes when the app closes.",
   ],
 };
 

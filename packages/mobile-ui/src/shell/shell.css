@@ -69,6 +69,12 @@
   backdrop-filter: blur(16px) saturate(1.4);
 }
 
+/* On a tablet the Practice pill shares the title's row, after the title, instead of taking a row of its own. */
+.ps-slot-practice {
+  align-items: center;
+  min-width: 0;
+}
+
 /* ---- Practice: one compact pill ------------------------------------------------------------------------------------ */
 .ps-practice {
   display: inline-flex;
@@ -207,6 +213,10 @@
   box-sizing: border-box;
   max-width: 100%;
   gap: 4px;
+  /* The list may be no wider than the bar and may shrink, so two long pinned labels ellipsize instead of pushing a tab off
+     a 375 point screen. Five tabs at 56 points still fit. */
+  min-width: 0;
+  max-width: 100%;
   margin: 0;
   padding: 4px;
   list-style: none;

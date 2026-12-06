@@ -11,9 +11,10 @@ import { MORE_ICON, MoreMenu } from "./MoreMenu";
 import { PAGES } from "../settings/pages";
 import { startAt } from "./SidePop";
 import { WorkspaceMenu, workspaceInitial } from "./WorkspaceMenu";
+import { withoutTags } from "../withoutTags";
 
 const noop = () => {};
-const words = (html: string) => html.replace(/<[^>]*>/g, " ").replace(/\s+/g, " ").trim();
+const words = (html: string) => withoutTags(html).replace(/\s+/g, " ").trim();
 /** The test ids of a menu's items, in order. */
 const items = (html: string) => [...html.matchAll(/role="menuitem(?:radio)?"[^>]*data-testid="([^"]+)"/g)].map((m) => m[1]);
 
@@ -43,7 +44,7 @@ describe("the workspace switcher", () => {
   it("lists the person's workspaces with their role and a tick on the one shown, then New workspace…", () => {
     setLang("en");
     const html = open([A, B], A.id);
-    expect(html).toMatch(/role="menu" aria-label="Your shops" data-testid="shop-menu"/);
+    expect(html).toMatch(/role="menu" aria-label="Your workspaces" data-testid="shop-menu"/);
     expect(items(html)).toEqual(["shop-item", "shop-item", "ws-new"]);
     expect(words(html)).toMatch(/Baan Mali Owner Ran Pa Noi Helper New workspace…$/);
     expect(html).toMatch(/role="menuitemradio" aria-checked="true" class="sb-mi" data-testid="shop-item"><span class="sb-mi-tick" aria-hidden="true"><svg/);
@@ -56,7 +57,7 @@ describe("the workspace switcher", () => {
     setLang("en");
     const html = open([], null, "");
     expect(html).toMatch(/aria-checked="true" aria-disabled="true" data-testid="shop-item"/);
-    expect(words(html)).toMatch(/Your shop New workspace…$/);
+    expect(words(html)).toMatch(/Your workspace New workspace…$/);
   });
 
   it("puts the workspace's first letter in its square, and M for one with no name yet", () => {

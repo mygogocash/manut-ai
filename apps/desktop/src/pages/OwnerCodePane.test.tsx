@@ -12,6 +12,7 @@ import { DICT, LANGS, setLang, t } from "../i18n";
 import { OWNER_CODE_LIFE_MS } from "../runtime/ownerCode";
 import { OwnerCodeView, type OwnerCodeViewProps } from "./OwnerCodePane";
 import type { OwnerCodeState } from "./ownerCode";
+import { withoutTags } from "../withoutTags";
 
 const NOW = Date.UTC(2026, 11, 3, 3, 0, 0);
 const MIN = 60_000;
@@ -30,8 +31,7 @@ const props = (over: Partial<OwnerCodeViewProps> = {}): OwnerCodeViewProps => ({
   ...over,
 });
 const words = (html: string) =>
-  html
-    .replace(/<[^>]+>/g, " ")
+  withoutTags(html)
     .replace(/&#x27;/g, "'")
     .replace(/&amp;/g, "&")
     .replace(/\s+/g, " ")
@@ -61,7 +61,7 @@ describe("the section before a code is asked for", () => {
   it("says what the code is for and offers to get one, with no code on it", () => {
     const p = props();
     const html = words(view(p));
-    expect(html).toContain("Link a shop to your account");
+    expect(html).toContain("Link a workspace to your account");
     expect(html).toContain(t("linkcode.lead"));
     expect(html).toContain("Get a code");
     expect(html).not.toMatch(/\b[0-9A-Z]{4}-[0-9A-Z]{4}\b/);
@@ -71,7 +71,7 @@ describe("the section before a code is asked for", () => {
     expect(byTestId(p, "people-code-practice")).toEqual([]);
   });
 
-  it("speaks of another shop when the person is in a shop already", () => {
+  it("speaks of another workspace when the person is in a workspace already", () => {
     expect(words(view(props({ more: true })))).toContain(t("linkcode.leadMore"));
     expect(words(view(props({ more: true })))).not.toContain(t("linkcode.lead"));
   });
@@ -109,7 +109,7 @@ describe("the code on the screen", () => {
     expect(html).toContain("Your code K7M2-9QXA");
     expect(html).toMatch(/It works once, and it ends at \d{2}:\d{2}\./);
     expect(html).toContain("15 minutes left");
-    expect(html).toContain("Send it in your shop's own LINE chat with Manut AI, or read it out on a call with them. Don't send it anywhere else.");
+    expect(html).toContain("Send it in your own LINE chat with Manut AI, or read it out on a call with them. Don't send it anywhere else.");
     expect(html).toContain("Get a new code");
     expect(html).toContain("Done");
     expect(stateOf(p)).toBe("showing");
@@ -184,7 +184,7 @@ describe("the code once its time has come", () => {
       expect(html, String(now - NOW)).not.toMatch(/K7M|9QXA/i);
       expect(byTestId(p, "people-code-value"), String(now - NOW)).toEqual([]);
       expect(stateOf(p), String(now - NOW)).toBe("ended");
-      expect(words(html)).toContain("That code has ended. Get a new one if you still need to link your shop.");
+      expect(words(html)).toContain("That code has ended. Get a new one if you still need to link your workspace.");
     }
   });
 

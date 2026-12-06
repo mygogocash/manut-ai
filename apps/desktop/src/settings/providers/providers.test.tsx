@@ -12,6 +12,7 @@ import { LANGS, setLang, t } from "../../i18n";
 import { ProviderDetail, ProviderSwitch } from "./ProvidersPage";
 import { signinAgent, statusLine } from "./model";
 import { planName } from "../accounts/rules";
+import { withoutTags } from "../../withoutTags";
 
 const ids = (l: { id: string }[]) => l.map((a) => a.id);
 const SECRET = "sk-live-7f3a9c2e1b";
@@ -145,7 +146,7 @@ describe("the settings of one agent", () => {
     await host.providerSave("claude", { args: ["--model=opus"] });
     const views = await host.providers();
     const html = renderToString(<ProviderDetail v={views.find((v) => v.id === "claude")!} signin={{ logged_in: true, email: "me@example.com", plan: "pro" }} onSaved={() => {}} />);
-    const text = html.replace(/<[^>]*>/g, " ").replace(/&#x27;/g, "'").replace(/\s+/g, " ");
+    const text = withoutTags(html).replace(/&#x27;/g, "'").replace(/\s+/g, " ");
     for (const k of ["prov.name", "prov.path", "prov.pathHint", "prov.args", "prov.argsHint", "prov.vars", "prov.varsHint", "prov.homeHint"] as const) expect(text, k).toContain(t(k));
     expect(text).toContain(t("prov.home", { var: "CLAUDE_CONFIG_DIR" }));
     expect(text).toContain("Signed in as me@example.com · Pro");

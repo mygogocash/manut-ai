@@ -6,9 +6,10 @@ import { afterEach, describe, expect, it } from "vitest";
 import { setLang } from "../i18n";
 import { LaneSyncView } from "./LaneSync";
 import type { LaneRemote } from "./laneRemote";
+import { withoutTags } from "../withoutTags";
 
 const draw = (remote: LaneRemote) => renderToString(createElement(LaneSyncView, { remote }));
-const words = (html: string) => html.replace(/<!-- -->/g, "").replace(/<[^>]*>/g, " ").replace(/&#x27;/g, "'").replace(/\s+/g, " ").trim();
+const words = (html: string) => withoutTags(html.replace(/<!-- -->/g, "")).replace(/&#x27;/g, "'").replace(/\s+/g, " ").trim();
 
 afterEach(() => setLang("en"));
 

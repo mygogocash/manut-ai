@@ -5,6 +5,8 @@
 // package may not import the desktop app (test/boundaries.test.ts), so it names the keys it reads and the host hands the
 // words over (apps/phone/src/strings.ts); a dictionary that lost a key would fail the phone's type check there.
 import type { WhenWords } from "@manut/format";
+import type { FeedWords } from "../cloud/reads";
+import type { SettingsWords } from "../settings/words";
 import type { MacStrings } from "./mac";
 
 export const FRAME_WORD_KEYS = [
@@ -43,6 +45,27 @@ export const FRAME_WORD_KEYS = [
   "phone.showLess",
   "phone.backOnline",
   "phone.answerLater",
+  "phone.yourMac",
+  "phone.moreHint",
+  "phone.pinTab",
+  "phone.unpinTab",
+  "phone.tileOptions",
+  "phone.replaceTitle",
+  "phone.replaceWith",
+  "phone.cancel",
+  "phone.pinnedNote",
+  "phone.unpinnedNote",
+  "phone.pinned",
+  "phone.seeAll",
+  "phone.chats",
+  "phone.pinChat",
+  "phone.unpinChat",
+  "phone.chatActions",
+  "phone.pinsFull",
+  "phone.pinFailed",
+  "phone.search",
+  "phone.settings",
+  "phone.account",
   "phone.sending",
   "phone.queued",
   "phone.notSent",
@@ -57,6 +80,11 @@ export type FrameWords = Readonly<Record<FrameWordKey, string>>;
 /** What the frame reads of the host's words: the frame's own, under `frame`. */
 export interface MobileWords {
   frame: FrameWords;
+  /** The update feed's words (item 341e), the desktop's `mfeed` area as the phone hands it over. With none, Home shows no
+   *  feed card. */
+  feed?: FeedWords;
+  /** Settings' and Search's words (item 340). A host that gives none has neither screen. */
+  settings?: SettingsWords;
 }
 
 /** What the shared views read of the app's strings table: the Mac pages' words, and the words for when something happened.
@@ -81,4 +109,41 @@ export function shellWordsOf(f: FrameWords) {
  *  missing one shows rather than vanishing. */
 export function fill(text: string, slots: Readonly<Record<string, string | number>>): string {
   return text.replace(/\{(\w+)\}/g, (whole, name: string) => (Object.hasOwn(slots, name) ? String(slots[name]) : whole));
+}
+
+/** The words of More and the drawer's pins (item 339). A host that is not the phone (the web's `/app/`) writes these under its
+ *  own table, and says "workspace", never "shop" (the owner, 4 Dec 2026). */
+export interface MoreWords {
+  more: string;
+  hint: string;
+  pin: string;
+  unpin: string;
+  /** "Options for {name}": the tile's own menu button, for a screen reader and the keyboard. */
+  options: string;
+  replaceTitle: string;
+  /** "Replace {name}". */
+  replaceWith: string;
+  cancel: string;
+  /** "{name} is pinned to the tab bar.", said politely once it is. */
+  pinned: string;
+  unpinned: string;
+  search: string;
+  settings: string;
+}
+
+export function moreWordsOf(f: FrameWords): MoreWords {
+  return {
+    more: f["phone.more"],
+    hint: f["phone.moreHint"],
+    pin: f["phone.pinTab"],
+    unpin: f["phone.unpinTab"],
+    options: f["phone.tileOptions"],
+    replaceTitle: f["phone.replaceTitle"],
+    replaceWith: f["phone.replaceWith"],
+    cancel: f["phone.cancel"],
+    pinned: f["phone.pinnedNote"],
+    unpinned: f["phone.unpinnedNote"],
+    search: f["phone.search"],
+    settings: f["phone.settings"],
+  };
 }

@@ -1,5 +1,5 @@
 export const dev = {
-  // What Practice and Connected mean for the shop is said once, in signin.practice and signin.connected (item 231), under this
+  // What Practice and Connected mean for the workspace is said once, in signin.practice and signin.connected (item 231), under this
   // row and in every other place the person chooses.
   "dev.runtime": "Runtime",
   "dev.practice": "Practice",
@@ -16,9 +16,6 @@ export const dev = {
   // the second window's switch in Settings › Under the hood › Developer (item 163n), off by default
   "dev.secondWindow": "Lanes and terminals in their own window",
   "dev.secondWindowHint": "Off until its checks on this Mac are done. When on, a lane's More menu and header, the palette and a terminal's menu offer Open in its own window, and Keyboard lets you set a key for it.",
-  // the switch for Manut AI's own MCP servers in Settings › MCP and Skills (slice a of docs/mcp-servers.md), off by default until slice b hands the servers to agents
-  "dev.appServers": "Manut AI's own MCP servers",
-  "dev.appServersHint": "Off by default. When on, Settings › MCP and Skills shows a list where you add, change, switch and remove servers. No agent gets them yet, so leave this off unless you are trying the list.",
   "dev.restartHint": "The app picks its runtime when it starts. Restarting stops the terminals it runs and other agents' chats; Claude Code and Codex chats can carry on, except a helper's; one that cannot is paused.",
   "dev.signInTitle": "Sign-in",
   "dev.signInHint": "Until the app can ask Apple itself, paste an identity token and the nonce it was made with.",

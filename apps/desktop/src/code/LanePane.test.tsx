@@ -20,6 +20,7 @@ import type { Need } from "./preview";
 import { diffKey, OPEN_FILES, setViewed } from "./viewedDiff";
 import { NOT_STARTED, SHOWN, type PreviewRun } from "./previewRun";
 import type { PreviewRecord } from "./previewStore";
+import { withoutTags } from "../withoutTags";
 
 // A diff scrolls itself into view when it opens, by an effect that no server render runs: the two hooks it uses are stood in for, a ref
 // whose element records the scroll and a layout effect that runs at once, so the pane can be seen not to scroll (it is not opened by a click).
@@ -36,7 +37,7 @@ vi.mock("react", async (importOriginal) => {
   };
 });
 
-const { LanePaneView, openCodeSettings, ownFolderOf } = await import("./LanePane");
+const { LanePaneView, openCodeSettings, ownFolderOf, commitWordsFor } = await import("./LanePane");
 type LanePaneProps = Parameters<typeof LanePaneView>[0];
 
 const KEY = "sk-FAKE0000000000000000TEST";
@@ -117,7 +118,7 @@ function drawn(node: ReactNode): ReactElement<Record<string, unknown>>[] {
 const byId = (p: LanePaneProps, id: string) => drawn(LanePaneView(p)).filter((e) => e.props["data-testid"] === id);
 const html = (p: LanePaneProps) => renderToString(createElement(LanePaneView, p));
 /** The text the pane says, once its markup is gone (the server's markers between two pieces of text too). */
-const words = (p: LanePaneProps) => html(p).replace(/<!-- -->/g, "").replace(/<[^>]*>/g, " ").replace(/&#x27;/g, "'").replace(/\s+/g, " ");
+const words = (p: LanePaneProps) => withoutTags(html(p).replace(/<!-- -->/g, "")).replace(/&#x27;/g, "'").replace(/\s+/g, " ");
 
 beforeEach(() => scrolled.mockClear());
 afterEach(() => setLang("en"));
@@ -153,7 +154,7 @@ describe("the pane's four chips", () => {
       expect(out.slice(out.indexOf("<aside"), out.indexOf('role="group"'))).not.toContain("<button");
       for (const id of ["review", "review-start", "review-merge-start", "lane-step-button"]) expect(out, `${view} ${id}`).not.toContain(`data-testid="${id}"`);
       for (const b of drawn(LanePaneView(p)).filter((e) => e.type === "button")) {
-        const name = renderToString(b).replace(/<[^>]*>/g, " ");
+        const name = withoutTags(renderToString(b));
         expect(name, view).not.toMatch(/\b(commit|push|discard|merge)\b|put up for review/i);
       }
     }
@@ -462,7 +463,7 @@ describe("Preview", () => {
     expect(stop.props.disabled).toBeUndefined();
     // the kit's button holds both of its faces and shows the one that is not hidden: the verb, as the hand-built one said it
     const shown = drawn(stop.props.children as ReactNode).filter((e) => e.props.className === "k-face" && e.props["aria-hidden"] === undefined);
-    expect(shown.map((f) => renderToString(f).replace(/<[^>]*>/g, ""))).toEqual(["Stopping"]);
+    expect(shown.map((f) => withoutTags(renderToString(f), ""))).toEqual(["Stopping"]);
     press(p, "lane-preview-stop");
     expect(p.preview.onStop).not.toHaveBeenCalled();
     expect(byId(p, "lane-preview-start")).toHaveLength(0);
@@ -534,8 +535,8 @@ describe("Preview", () => {
   it("shows a Sample row for each secret Kit's changed code reads, as the Code page does", () => {
     const out = words(preview({ needs: [SHOP, STRIPE] }));
     expect(out).toContain("Sample");
-    expect(out).toContain("The preview has no shop ID yet, so the QR code is a sample.");
-    expect(out).toContain("Add the shop ID");
+    expect(out).toContain("The preview has no merchant ID yet, so the QR code is a sample.");
+    expect(out).toContain("Add the merchant ID");
     expect(out).toContain("The preview has no value for STRIPE_SECRET_KEY yet, so what needs it is a sample.");
     expect(byId(preview({ needs: [SHOP, STRIPE] }), "kit-sample")).toHaveLength(2);
   });
@@ -545,7 +546,7 @@ describe("Preview", () => {
     expect(html(preview({ needs: [SHOP] }))).not.toContain('class="band"');
   });
 
-  it("answers Add the shop ID with the vault's note under that secret only, and nothing is added", () => {
+  it("answers Add the merchant ID with the vault's note under that secret only, and nothing is added", () => {
     const p = preview({ needs: [SHOP, STRIPE] });
     (byId(p, "kit-sample-add")[0].props.onClick as () => void)();
     expect(p.onAdd).toHaveBeenCalledWith("PROMPTPAY_SHOP_ID");
@@ -607,7 +608,7 @@ describe("Tests", () => {
     const many = Array.from({ length: 12 }, (_, i) => ` FAIL  a.test.ts > case ${i}`).join("\n");
     const p = tests(ran("vitest run", false, `${many}\n      Tests  12 failed (14)\n`));
     // the names the run is told by, not its output, which lists every one
-    const named = renderToString(byId(p, "lane-tests-names")[0]).replace(/<[^>]*>/g, " ");
+    const named = withoutTags(renderToString(byId(p, "lane-tests-names")[0]));
     expect(named).toContain("case 9");
     expect(named).not.toContain("case 10");
     expect(named).toContain("and 2 more");
@@ -662,6 +663,14 @@ describe("Tests", () => {
     expect(words(first)).toContain("A test run is in progress.");
     expect(words(first)).not.toContain("No tests have run in this lane yet.");
     expect(html(first)).not.toContain("lane-tests-last");
+  });
+
+  it("says a run that came back with the lane's replay finished before the lane was taken up again, not at a time it never had (item 267)", () => {
+    const replayed = tests(ran("pnpm test", true, PASS14).map((ev) => ({ ...ev, replay: true })));
+    expect(words(replayed)).toContain("Tests 14 passed (14)");
+    expect(words(replayed)).toContain("Finished before this lane was taken up again.");
+    expect(words(replayed)).not.toContain("Finished at");
+    expect(words(tests(ran("pnpm test", true, PASS14)))).toContain("Finished at");
   });
 
   it("never shows a key: not in the command that ran, nor the one that runs, nor a test's name", () => {
@@ -1237,5 +1246,19 @@ describe("the folder a session with no lane is read in (item 249)", () => {
   it("is none for a lane with a folder of its own, which is read there, and for a session with no folder", () => {
     expect(ownFolderOf({ ...rec, lane: { name: "kit/fix", base: "main", dir: "/lanes/fix", worktree: "/lanes/fix" } })).toBeNull();
     expect(ownFolderOf({ cwd: "", startedAt: 1 })).toBeNull();
+  });
+});
+
+describe("the commit message's box (items 262 and 262b)", () => {
+  const host = { titleRun: async () => ({ title: "Add it", body: "" }) };
+  it("is drawn for a folder when titles are on, whether a lane's worktree or the developer's own folder", () => {
+    const make = commitWordsFor("/home/dev/shop", host, true);
+    const el = make?.([]) as ReactElement<{ worktree: string }>;
+    expect(el.props.worktree).toBe("/home/dev/shop");
+    expect(el.key).toBe("/home/dev/shop");
+  });
+  it("is not drawn when titles are off or the session has no folder", () => {
+    expect(commitWordsFor("/home/dev/shop", host, false)).toBeUndefined();
+    expect(commitWordsFor(null, host, true)).toBeUndefined();
   });
 });

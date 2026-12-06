@@ -13,8 +13,9 @@ import { ArtifactsPage, ArtifactsView, gate, type ArtifactsViewProps } from "./A
 import { blockedReason, ownSkills, planFromFile, planFromReads, sizeText } from "./artifacts";
 import { FileReview } from "../runtime/fileReview";
 import type { ReadSkill, SkillsPlan } from "../runtime/skillBundle";
+import { withoutTags } from "../withoutTags";
 
-const words = (html: string) => html.replace(/<[^>]*>/g, " ").replace(/&quot;/g, '"').replace(/&#x27;/g, "'").replace(/&amp;/g, "&").replace(/\s+/g, " ");
+const words = (html: string) => withoutTags(html).replace(/&quot;/g, '"').replace(/&#x27;/g, "'").replace(/&amp;/g, "&").replace(/\s+/g, " ");
 const NOW = Date.UTC(2026, 10, 25, 5);
 const LINK: ArtifactLink = { id: "art-1", title: "Menu", kind: "html", bytes: 2560, createdAt: NOW / 1000 - 3600, url: "https://links.example/a/s.k" };
 const PLAN: SharePlan = { shop: "pilot:shop-a", title: "Opening hours", kind: "markdown", text: "# Open every day", bytes: 16 };
@@ -41,11 +42,11 @@ describe("why Share cannot be used yet", () => {
   it("says it in plain words for the switch, Practice, no sign-in, and the API's own reasons, with Share off", () => {
     const cases: [ArtifactsViewProps["state"], string][] = [
       [{ kind: "switched_off" }, "Publishing public links is off on this Mac. Turn it on in Settings › Artifacts."],
-      [{ kind: "practice" }, "Public links can be made once Manut AI is connected to your shop."],
-      [{ kind: "signed_out" }, "Sign in to your shop first: a link belongs to your shop's account."],
+      [{ kind: "practice" }, "Public links can be made once Manut AI is connected to your workspace."],
+      [{ kind: "signed_out" }, "Sign in to your workspace first: a link belongs to your workspace's account."],
       [{ kind: "ready", shop: "s", publishing: "feature_disabled" }, "Public links are not turned on for Manut AI yet."],
       [{ kind: "ready", shop: "s", publishing: "artifact_origin_not_configured" }, "Public links have no web address of their own yet, so none can be made."],
-      [{ kind: "failed", code: "owner_only", message: t("art.err.ownerOnly") }, "Only the shop's owner shares or removes its links."],
+      [{ kind: "failed", code: "owner_only", message: t("art.err.ownerOnly") }, "Only the workspace's owner shares or removes its links."],
     ];
     for (const [state, said] of cases) {
       const html = draw({ state });
