@@ -3414,7 +3414,8 @@ mod tests {
     #[test]
     fn every_app_event_the_shell_emits_is_known_and_classed() {
         // (file, the event as its emit names it, what it carries)
-        let classed: [(&str, &str, &str); 9] = [
+        let classed: [(&str, &str, &str); 10] = [
+            ("chat_link.rs", "\"chat-link\"", "data: the workspace and chat ids a `manut://chat/` link named, sent to main"),
             ("disk.rs", "EVENT", "data: the home volume's free bytes, where it is mounted and a level (`disk-level`)"),
             ("lib.rs", "\"session-fg\"", "data: a terminal session's number and the agent program in front in it, such as `claude`"),
             ("term_daemon/page.rs", "\"daemon-quit-ask\"", "data: how many terminals and agents the helper keeps running"),
@@ -3453,7 +3454,7 @@ mod tests {
             }
         }
         emitting.sort();
-        assert_eq!(emitting, ["disk.rs", "lib.rs", "term_daemon/page.rs", "term_link.rs", "tray.rs", "windows.rs", "windows/focus.rs"]);
+        assert_eq!(emitting, ["chat_link.rs", "disk.rs", "lib.rs", "term_daemon/page.rs", "term_link.rs", "tray.rs", "windows.rs", "windows/focus.rs"]);
         found.sort();
         let mut expected: Vec<(String, String)> = classed.iter().map(|(file, event, _)| (file.to_string(), event.to_string())).collect();
         expected.sort();

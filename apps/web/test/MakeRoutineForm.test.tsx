@@ -27,8 +27,8 @@ beforeEach(() => {
 });
 
 const SHOPS: Shop[] = [
-  { tenant: "t1", name: "Baan Mali", ownerName: "Fon", lineConnectionId: "line_1", consent: true },
-  { tenant: "t2", name: "Sabai Tea", ownerName: "Dao", consent: false },
+  { tenant: "t1", name: "Northlight Studio", ownerName: "Fon", lineConnectionId: "line_1", consent: true },
+  { tenant: "t2", name: "Willow Tutoring", ownerName: "Dao", consent: false },
 ];
 
 const TEAM_ON: Team = { paused: false, since: null, members: ["nam", "pim", "ton"] };
@@ -87,8 +87,8 @@ function renderPage(routes: Routes = {}, options: Options = {}) {
   return { calls, ...rendered };
 }
 
-const LIST = "Baan Mali's routines";
-const FORM = "Make a routine for Baan Mali";
+const LIST = "Northlight Studio's routines";
+const FORM = "Make a routine for Northlight Studio";
 const ready = () => screen.findByRole("region", { name: FORM });
 const rowsOf = () => within(screen.getByRole("list", { name: LIST })).getAllByRole("listitem");
 
@@ -115,7 +115,7 @@ function fillDaily(name = "Morning brief", at = "08:00") {
 
 function openQuestion(name = "Morning brief") {
   press(MAKE_BUTTON);
-  return screen.getByRole("dialog", { name: `Make ${name} for Baan Mali?` });
+  return screen.getByRole("dialog", { name: `Make ${name} for Northlight Studio?` });
 }
 
 const saysYes = (dialog: HTMLElement, name = "Morning brief") => fireEvent.click(within(dialog).getByRole("button", { name: `Make ${name}` }));
@@ -146,7 +146,7 @@ describe("the Make a routine form, and what it offers", () => {
     await ready();
     expect(text("Name").value).toBe("");
     expect(radio("Ton, books").checked).toBe(true);
-    expect(radio("Nam, sales chat").checked).toBe(false);
+    expect(radio("Nam, customer messages").checked).toBe(false);
     expect(radio("Pim, content").checked).toBe(false);
     expect(select("What it does").value).toBe("brief");
     expect(select("When it runs").value).toBe("daily");
@@ -171,7 +171,7 @@ describe("the Make a routine form, and what it offers", () => {
     await ready();
     expect(optionsOf("What it does")).toEqual(["Brief the owner", "Draft something", "Send something out", "Pay something", "Delete something"]);
     expect(valuesOf("What it does")).toEqual(["brief", "draft", "send", "pay", "delete"]);
-    fireEvent.click(radio("Nam, sales chat"));
+    fireEvent.click(radio("Nam, customer messages"));
     expect(valuesOf("What it does")).toEqual(["reply"]);
     expect(optionsOf("What it does")).toEqual(["Reply to a customer"]);
     expect(select("What it does").value).toBe("reply");
@@ -194,7 +194,7 @@ describe("the Make a routine form, and what it offers", () => {
     fireEvent.change(select("What it does"), { target: { value: "pay" } });
     fireEvent.click(radio("Pim, content"));
     expect(select("What it does").value).toBe("draft");
-    fireEvent.click(radio("Nam, sales chat"));
+    fireEvent.click(radio("Nam, customer messages"));
     expect(select("What it does").value).toBe("reply");
     // A reply is Nam's alone, so Ton starts again from the first of theirs.
     fireEvent.click(radio("Ton, books"));
@@ -215,7 +215,7 @@ describe("the Make a routine form, and what it offers", () => {
       fireEvent.change(select("What it does"), { target: { value: action } });
       expect(helpOf(select("What it does")), action).toBe(help);
     }
-    fireEvent.click(radio("Nam, sales chat"));
+    fireEvent.click(radio("Nam, customer messages"));
     expect(helpOf(select("What it does"))).toBe("An answer to a customer's message. It always asks the owner first.");
   });
 
@@ -242,7 +242,7 @@ describe("the Make a routine form, and what it offers", () => {
     fireEvent.click(asksBox());
     expect(asksBox().checked).toBe(false);
     // A reply is locked on whatever the box held.
-    fireEvent.click(radio("Nam, sales chat"));
+    fireEvent.click(radio("Nam, customer messages"));
     expect(asksBox().checked).toBe(true);
     expect(asksBox().disabled).toBe(true);
     fireEvent.click(asksBox());
@@ -356,7 +356,7 @@ describe("the Make a routine form, asking before it sends", () => {
       "Asks the owner first.", STARTS_ON]],
     ["a day of the month, Nam's reply", () => {
       typeInto("Name", "Monthly reply");
-      fireEvent.click(radio("Nam, sales chat"));
+      fireEvent.click(radio("Nam, customer messages"));
       fireEvent.change(select("When it runs"), { target: { value: "monthly" } });
       fireEvent.change(select("Day of the month"), { target: { value: "5" } });
       typeInto("Time of day", "09:00");
@@ -396,11 +396,11 @@ describe("the Make a routine form, asking before it sends", () => {
     }, "Tokyo brief", ["Tokyo brief", "Ton's job.", "What it does: Brief the owner.", "Every day at 08:00 (Asia/Tokyo)",
       "Next run on 24 November at 06:00.", "Does not ask first: it only makes a draft for the owner to read.", STARTS_ON]],
     ["a stock routine, which waits until stock levels are connected and has no next run", () => {
-      typeInto("Name", "Candles low");
+      typeInto("Name", "Supplies low");
       fireEvent.change(select("What it does"), { target: { value: "draft" } });
       fireEvent.change(select("When it runs"), { target: { value: "stockBelow" } });
       typeInto("Stock drops under", "5");
-    }, "Candles low", ["Candles low", "Ton's job.", "What it does: Draft something.", "When stock drops under 5", STOCK_WAITS,
+    }, "Supplies low", ["Supplies low", "Ton's job.", "What it does: Draft something.", "When stock drops under 5", STOCK_WAITS,
       "Does not ask first: it only makes a draft for the owner to read.", STARTS_ON]],
   ];
   for (const [what, fill, name, lines] of cases) {
@@ -455,10 +455,10 @@ describe("the Make a routine form, asking before it sends", () => {
   it("says a stock routine waits for stock levels, and still says what else would keep it from running", async () => {
     renderPage({ getRoutines: async () => view([MORNING], TEAM_PAUSED) });
     await ready();
-    typeInto("Name", "Candles low");
+    typeInto("Name", "Supplies low");
     fireEvent.change(select("When it runs"), { target: { value: "stockBelow" } });
     typeInto("Stock drops under", "3");
-    const dialog = openQuestion("Candles low");
+    const dialog = openQuestion("Supplies low");
     expect(within(dialog).getByText(`${STOCK_WAITS} It will also not run: everyone is paused.`)).toBeTruthy();
     expect(within(dialog).queryByText(/^Next run/)).toBeNull();
   });
@@ -469,7 +469,7 @@ describe("the Make a routine form, asking before it sends", () => {
     fillDaily();
     fireEvent.click(asksBox());
     const dialog = openQuestion();
-    for (const control of [text("Name"), radio("Nam, sales chat"), radio("Ton, books"), select("What it does"), select("When it runs"),
+    for (const control of [text("Name"), radio("Nam, customer messages"), radio("Ton, books"), select("What it does"), select("When it runs"),
       text("Time of day"), text("Time zone"), asksBox(), screen.getByRole("button", { name: MAKE_BUTTON })]) {
       expect((control as HTMLInputElement).disabled, control.outerHTML.slice(0, 60)).toBe(true);
     }
@@ -507,7 +507,7 @@ describe("the Make a routine form, asking before it sends", () => {
     openQuestion();
     press("Pause the routine Morning brief");
     expect(screen.getAllByRole("dialog")).toHaveLength(1);
-    expect(screen.queryByRole("dialog", { name: "Make Morning brief for Baan Mali?" })).toBeNull();
+    expect(screen.queryByRole("dialog", { name: "Make Morning brief for Northlight Studio?" })).toBeNull();
     expect(screen.getByRole("dialog", { name: "Pause Morning brief?" })).toBeTruthy();
     // The form is unlocked again, with what was typed.
     expect(text("Name").disabled).toBe(false);
@@ -609,7 +609,7 @@ describe("the Make a routine form, sending exactly the route's body", () => {
     await ready();
     const asked: [string, string, boolean][] = [];
     // The box is left as it is (off) for the work that always asks, and both ways for the work that may.
-    for (const [member, action] of [["Ton, books", "pay"], ["Ton, books", "send"], ["Ton, books", "delete"], ["Nam, sales chat", "reply"],
+    for (const [member, action] of [["Ton, books", "pay"], ["Ton, books", "send"], ["Ton, books", "delete"], ["Nam, customer messages", "reply"],
       ["Pim, content", "send"]] as const) {
       fireEvent.click(radio(member));
       fireEvent.change(select("What it does"), { target: { value: action } });
@@ -637,10 +637,10 @@ describe("the Make a routine form, sending exactly the route's body", () => {
 
   it("makes the routine for the workspace chosen, so another workspace's tenant goes with another workspace's form", async () => {
     const { calls } = renderPage({ getRoutines: async (tenant) => view([], TEAM_ON, tenant) }, { tenant: "t2" });
-    await screen.findByRole("region", { name: "Make a routine for Sabai Tea" });
+    await screen.findByRole("region", { name: "Make a routine for Willow Tutoring" });
     fillDaily();
     press(MAKE_BUTTON);
-    fireEvent.click(within(screen.getByRole("dialog", { name: "Make Morning brief for Sabai Tea?" })).getByRole("button", { name: "Make Morning brief" }));
+    fireEvent.click(within(screen.getByRole("dialog", { name: "Make Morning brief for Willow Tutoring?" })).getByRole("button", { name: "Make Morning brief" }));
     await screen.findByRole("status");
     expect(sent(calls).tenant).toBe("t2");
   });
@@ -676,7 +676,7 @@ describe("the Make a routine form, once the routine is made", () => {
     expect(within(row).getByText("Every day at 08:00")).toBeTruthy();
     expect(within(row).getByText("Next run on 24 November at 08:00.")).toBeTruthy();
     expect(within(row).getByText("Has not run yet.")).toBeTruthy();
-    expect(within(screen.getByRole("region", { name: "Routines for Baan Mali" })).getByText("2 routines")).toBeTruthy();
+    expect(within(screen.getByRole("region", { name: "Routines for Northlight Studio" })).getByText("2 routines")).toBeTruthy();
   });
 
   it("lists the routine as the API answered it, not as the form said it, while the list is read again, and never twice once it is read", async () => {
@@ -695,7 +695,7 @@ describe("the Make a routine form, once the routine is made", () => {
     expect(rowsOf()).toHaveLength(2);
     expect(within(rowsOf()[1]!).getByText("Every evening, in the API's words")).toBeTruthy();
     expect(within(rowsOf()[1]!).getByText("Next run at 17:00.")).toBeTruthy();
-    expect(within(screen.getByRole("region", { name: "Routines for Baan Mali" })).getByText("2 routines")).toBeTruthy();
+    expect(within(screen.getByRole("region", { name: "Routines for Northlight Studio" })).getByText("2 routines")).toBeTruthy();
 
     // The read that comes lists it too: it is listed once, from the read.
     second.resolve(view([MORNING, { ...answer, when: "Every day at 17:00" }]));
@@ -723,7 +723,7 @@ describe("the Make a routine form, once the routine is made", () => {
     await waitFor(() => expect(getRoutines).toHaveBeenCalledTimes(3));
     // The third read has not answered: the routine is listed once, from the read that has it, and not again from the answer.
     expect(rowsOf()).toHaveLength(2);
-    expect(within(screen.getByRole("region", { name: "Routines for Baan Mali" })).getByText("2 routines")).toBeTruthy();
+    expect(within(screen.getByRole("region", { name: "Routines for Northlight Studio" })).getByText("2 routines")).toBeTruthy();
     made3.resolve(view([MORNING, evening]));
     await waitFor(() => expect(getRoutines).toHaveBeenCalledTimes(3));
     expect(rowsOf()).toHaveLength(2);
@@ -766,7 +766,7 @@ describe("the Make a routine form, once the routine is made", () => {
     saysYes(openQuestion("Second"), "Second");
     await waitFor(() => expect(rowsOf()).toHaveLength(3));
     expect(rowsOf().map((row) => within(row).getAllByText(/^(Morning brief|First|Second)$/)[0]!.textContent)).toEqual(["Morning brief", "First", "Second"]);
-    expect(within(screen.getByRole("region", { name: "Routines for Baan Mali" })).getByText("3 routines")).toBeTruthy();
+    expect(within(screen.getByRole("region", { name: "Routines for Northlight Studio" })).getByText("3 routines")).toBeTruthy();
     // Neither read has answered: the list is the one the page held and the two routines the API made. The read after
     // the second routine is asked for a moment after its row shows, so it is waited for: CI's Web tests on `0646cc1`
     // looked at once and counted two.
@@ -916,7 +916,7 @@ describe("the Make a routine form, when the API refuses a field", () => {
     const { calls } = renderPage({ createRoutine: async () => { throw new ApiError(400, "wrong_member"); } });
     await ready();
     fillDaily();
-    fireEvent.click(radio("Nam, sales chat"));
+    fireEvent.click(radio("Nam, customer messages"));
     fireEvent.change(select("When it runs"), { target: { value: "daily" } });
     saysYes(openQuestion(), "Morning brief");
     await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
@@ -959,11 +959,11 @@ describe("the Make a routine form, when the API refuses a field", () => {
     fillDaily();
     saysYes(openQuestion());
     const alert = await within(screen.getByRole("region", { name: FORM })).findByRole("alert");
-    expect(alert.textContent).toBe("Baan Mali already has 50 routines, which is the most a workspace may have. Remove one, then make this one. What you typed is kept.");
+    expect(alert.textContent).toBe("Northlight Studio already has 50 routines, which is the most a workspace may have. Remove one, then make this one. What you typed is kept.");
     expect(MAX_ROUTINES).toBe(50);
     expect(screen.getAllByRole("alert")).toHaveLength(1);
     // It is no field's: none is marked, and the question is still open to be tried again or kept.
-    expect(screen.queryByRole("dialog", { name: "Make Morning brief for Baan Mali?" })).toBeTruthy();
+    expect(screen.queryByRole("dialog", { name: "Make Morning brief for Northlight Studio?" })).toBeTruthy();
     for (const field of [text("Name"), text("Time of day"), text("Time zone"), select("What it does")]) expect(field.getAttribute("aria-invalid")).toBeNull();
     fireEvent.click(within(screen.getByRole("dialog")).getByRole("button", { name: "Keep editing" }));
     expect([text("Name").value, text("Time of day").value]).toEqual(["Morning brief", "08:00"]);
@@ -984,7 +984,7 @@ describe("the Make a routine form, when the API refuses a field", () => {
     saysYes(dialog);
     expect((await screen.findByRole("alert")).textContent)
       .toBe("The API could not reach this workspace's routines, so this routine may or may not have been made. Press Refresh and look at the list before making it again.");
-    expect(screen.getByRole("dialog", { name: "Make Morning brief for Baan Mali?" })).toBeTruthy();
+    expect(screen.getByRole("dialog", { name: "Make Morning brief for Northlight Studio?" })).toBeTruthy();
     // The list is not read again by itself: the operator looks, and decides.
     expect(calls.getRoutines).toHaveBeenCalledTimes(1);
     expect((within(dialog).getByRole("button", { name: "Make Morning brief" }) as HTMLButtonElement).disabled).toBe(false);
@@ -1053,7 +1053,7 @@ describe("the Make a routine form, when the API refuses a field", () => {
     saysYes(openQuestion());
     const alert = await screen.findByRole("alert");
     expect(alert.textContent).toContain("The API refused the operator key");
-    expect(screen.getByRole("dialog", { name: "Make Morning brief for Baan Mali?" })).toBeTruthy();
+    expect(screen.getByRole("dialog", { name: "Make Morning brief for Northlight Studio?" })).toBeTruthy();
     fireEvent.click(within(alert).getByRole("button", { name: "Enter another key" }));
     expect(onForget).toHaveBeenCalledTimes(1);
   });
@@ -1088,7 +1088,7 @@ describe("the Make a routine form, when it refuses before it asks", () => {
     expect(helpOf(text("Time of day"))).toBe("On a 24-hour clock, like 08:00 or 21:30, in the time zone below.");
     expect(text("Time of day").getAttribute("aria-invalid")).toBeNull();
     press(MAKE_BUTTON);
-    expect(screen.getByRole("dialog", { name: "Make Morning brief for Baan Mali?" })).toBeTruthy();
+    expect(screen.getByRole("dialog", { name: "Make Morning brief for Northlight Studio?" })).toBeTruthy();
   });
 
   it("counts a name as a person does: 80 characters are allowed, even when each is two code units long, and 81 are not, nor spaces alone", async () => {
@@ -1162,13 +1162,13 @@ describe("the Make a routine form, when it refuses before it asks", () => {
     typeInto("To", "08:00");
     expect(screen.queryByRole("dialog")).toBeNull();
     press(MAKE_BUTTON);
-    expect(screen.getByRole("dialog", { name: "Make Morning brief for Baan Mali?" })).toBeTruthy();
+    expect(screen.getByRole("dialog", { name: "Make Morning brief for Northlight Studio?" })).toBeTruthy();
   });
 
   it("refuses a stock number that is not a whole number from 1 up, read from its digits and nothing else", async () => {
     renderPage();
     await ready();
-    typeInto("Name", "Candles low");
+    typeInto("Name", "Supplies low");
     fireEvent.change(select("When it runs"), { target: { value: "stockBelow" } });
     for (const refused of ["", "0", "-3", "5.5", "abc", "1e3", "0x10", "5 pieces", "99999999999999999999"]) {
       typeInto("Stock drops under", refused);
@@ -1178,7 +1178,7 @@ describe("the Make a routine form, when it refuses before it asks", () => {
     }
     for (const [typed, said] of [["5", "When stock drops under 5"], [" 12 ", "When stock drops under 12"], ["007", "When stock drops under 7"]]) {
       typeInto("Stock drops under", typed!);
-      const dialog = openQuestion("Candles low");
+      const dialog = openQuestion("Supplies low");
       expect(within(dialog).getByText(said!), typed).toBeTruthy();
       fireEvent.click(within(dialog).getByRole("button", { name: "Keep editing" }));
     }
@@ -1258,17 +1258,17 @@ describe("the Make a routine form, one change at a time", () => {
     expect(working.getAttribute("aria-busy")).toBe("true");
     expect((within(dialog).getByRole("button", { name: "Keep editing" }) as HTMLButtonElement).disabled).toBe(true);
     for (const control of [text("Name"), text("Time of day"), text("Time zone"), select("What it does"), select("When it runs"), asksBox(),
-      radio("Nam, sales chat"), screen.getByRole("button", { name: MAKE_BUTTON })]) {
+      radio("Nam, customer messages"), screen.getByRole("button", { name: MAKE_BUTTON })]) {
       expect((control as HTMLInputElement).disabled, control.outerHTML.slice(0, 50)).toBe(true);
     }
-    for (const name of ["Pause the routine Morning brief", "Remove the routine Morning brief", "Pause everyone for Baan Mali"]) {
+    for (const name of ["Pause the routine Morning brief", "Remove the routine Morning brief", "Pause everyone for Northlight Studio"]) {
       expect((screen.getByRole("button", { name }) as HTMLButtonElement).disabled, name).toBe(true);
     }
     expect(calls.createRoutine).toHaveBeenCalledTimes(1);
     pending.resolve(made({ tenant: "t1", name: "Morning brief", action: "brief", trigger: { kind: "daily", at: "08:00" }, timeZone: "Asia/Bangkok",
       asksFirst: false, member: "ton" }));
     await screen.findByRole("status");
-    await waitFor(() => expect((screen.getByRole("button", { name: "Pause everyone for Baan Mali" }) as HTMLButtonElement).disabled).toBe(false));
+    await waitFor(() => expect((screen.getByRole("button", { name: "Pause everyone for Northlight Studio" }) as HTMLButtonElement).disabled).toBe(false));
     expect(text("Name").disabled).toBe(false);
   });
 
@@ -1319,13 +1319,13 @@ describe("the Make a routine form, for the workspace chosen", () => {
   it("is the workspace's own: what is typed for one workspace is not carried to another, and the heading and the question name the workspace", async () => {
     const { calls } = renderPage({ getRoutines: async (tenant) => view([], TEAM_ON, tenant) });
     await ready();
-    typeInto("Name", "Typed for Baan Mali");
+    typeInto("Name", "Typed for Northlight Studio");
     fireEvent.change(screen.getByLabelText("Workspace"), { target: { value: "t2" } });
-    await screen.findByRole("region", { name: "Make a routine for Sabai Tea" });
+    await screen.findByRole("region", { name: "Make a routine for Willow Tutoring" });
     expect(text("Name").value).toBe("");
     fillDaily("Tea brief");
     press(MAKE_BUTTON);
-    expect(screen.getByRole("dialog", { name: "Make Tea brief for Sabai Tea?" })).toBeTruthy();
+    expect(screen.getByRole("dialog", { name: "Make Tea brief for Willow Tutoring?" })).toBeTruthy();
     expect(calls.createRoutine).not.toHaveBeenCalled();
   });
 });
@@ -1367,7 +1367,7 @@ describe("the Make a routine form in the console, over the practice world", () =
     expect(within(row).getByText("Every Friday at 10:00")).toBeTruthy();
     expect(within(row).getByText("Asks the owner first.")).toBeTruthy();
     expect(within(row).getByText("On")).toBeTruthy();
-    expect(within(screen.getByRole("region", { name: "Routines for Baan Mali" })).getByText("7 routines, 1 paused")).toBeTruthy();
+    expect(within(screen.getByRole("region", { name: "Routines for Northlight Studio" })).getByText("7 routines, 1 paused")).toBeTruthy();
     expect(text("Name").value).toBe("");
 
     const entry = (await api.listAudit("shop_baanmali", { limit: 1 })).entries[0]!;
@@ -1400,11 +1400,11 @@ describe("the Make a routine form in the console, over the practice world", () =
     await openRoutines();
     await ready();
     await screen.findByRole("list", { name: LIST });
-    expect(within(screen.getByRole("region", { name: "Routines for Baan Mali" })).getByText("50 routines, 1 paused")).toBeTruthy();
+    expect(within(screen.getByRole("region", { name: "Routines for Northlight Studio" })).getByText("50 routines, 1 paused")).toBeTruthy();
     fillDaily("One too many", "08:00");
     saysYes(openQuestion("One too many"), "One too many");
     expect((await screen.findByRole("alert")).textContent)
-      .toBe("Baan Mali already has 50 routines, which is the most a workspace may have. Remove one, then make this one. What you typed is kept.");
+      .toBe("Northlight Studio already has 50 routines, which is the most a workspace may have. Remove one, then make this one. What you typed is kept.");
     expect(rowsOf()).toHaveLength(50);
     expect(text("Name").value).toBe("One too many");
     // Removing one makes room, and the same question, asked again, makes it.
@@ -1419,23 +1419,23 @@ describe("the Make a routine form in the console, over the practice world", () =
 
   it("makes a routine for a workspace made from a template, after the template's own, and says no next run for a member the template turned off", async () => {
     const api = practice();
-    await api.createShop({ name: "Sabai Snacks", ownerName: "Dao", template: "food" });
+    await api.createShop({ name: "Willow Bakery", ownerName: "Dao", template: "food" });
     renderWithApi(<OpsConsole />, api);
     // The console opens on the Shops table, which also names each shop, so the menu is told apart from it.
     const menu = await screen.findByRole("navigation", { name: "Console" });
-    await within(menu).findByRole("button", { name: "Baan Mali" });
-    fireEvent.click(await within(menu).findByRole("button", { name: "Sabai Snacks" }));
+    await within(menu).findByRole("button", { name: "Northlight Studio" });
+    fireEvent.click(await within(menu).findByRole("button", { name: "Willow Bakery" }));
     fireEvent.click(within(menu).getByRole("button", { name: "Routines" }));
-    await screen.findByRole("region", { name: "Make a routine for Sabai Snacks" });
+    await screen.findByRole("region", { name: "Make a routine for Willow Bakery" });
     typeInto("Name", "Snack post");
     fireEvent.click(radio("Pim, content"));
     typeInto("Time of day", "10:00");
-    const dialog = screen.getByRole("form", { name: "Make a routine for Sabai Snacks" }).querySelector("button[type=submit]") as HTMLButtonElement;
+    const dialog = screen.getByRole("form", { name: "Make a routine for Willow Bakery" }).querySelector("button[type=submit]") as HTMLButtonElement;
     fireEvent.click(dialog);
-    expect(within(screen.getByRole("dialog", { name: "Make Snack post for Sabai Snacks?" })).getByText("No next run: Pim is not on this workspace's team."))
+    expect(within(screen.getByRole("dialog", { name: "Make Snack post for Willow Bakery?" })).getByText("No next run: Pim is not on this workspace's team."))
       .toBeTruthy();
     fireEvent.click(within(screen.getByRole("dialog")).getByRole("button", { name: "Make Snack post" }));
     await screen.findByText(/^Made Snack post\./);
-    await waitFor(() => expect(within(screen.getByRole("list", { name: "Sabai Snacks's routines" })).getAllByRole("listitem")).toHaveLength(5));
+    await waitFor(() => expect(within(screen.getByRole("list", { name: "Willow Bakery's routines" })).getAllByRole("listitem")).toHaveLength(5));
   });
 });

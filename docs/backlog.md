@@ -17,6 +17,7 @@ Started on a branch and not merged; the lead reviews each before it merges.
 | 260b | `feat/agent-signin-rest` | Sign-in marks, meters and versions for every agent, slice 2 (row 260, #362's "Left"): one-press sign-in for Claude Code and Codex when a session needs one (a Rust ... | Opus |
 | 298b | `feat/mcp-servers-b` | Manut AI's own MCP servers, slice b: the list handed to every agent when a chat starts (Claude Code through `--mcp-config`, Codex through `-c`, ACP agents through ... | Opus |
 | 300b | `feat/general-words-rest` | No "shop" left anywhere a person looks (the owner, 4 Dec; the rest of item 300): the web app's owner pages, invite and deletion pages, phone web app and operator console ... | Sonnet |
+| 300c | `feat/general-samples` | The last shop stories (the owner, 4 Dec; the rest of item 300b): the web app's own sample data (`api/fake.ts`, `practiceOwner.ts`: Northlight Studio and Noi Photography ... | Sonnet |
 | 308 | `feat/one-vocabulary` | One vocabulary and plain errors (the lead's UX cross-check, 4 Dec 2026): the everyday words are chat, team member, job and Manut, never bot, thread, teammate or agent ... | Sonnet |
 | 310 | `feat/less-too-early` | Less offered too early (the lead's UX cross-check of 4 Dec 2026 for anyone who works with ChatGPT): Settings › Sharing and access and Machines move under Under the hood ... | Sonnet |
 | 333 | `` | Manut's update feed on the Manut page (redesign; needs proactive updates in the runtime, and a decision on where its items come from). |  |

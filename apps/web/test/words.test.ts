@@ -110,65 +110,65 @@ const NEXT_DAY = Date.parse("2026-11-24T04:00:00Z");
 
 describe("the words for deleting a workspace", () => {
   it("names only what the workspace has when saying what goes", () => {
-    const shop: Shop = { tenant: "t", name: "Baan Mali", ownerName: "Fon", lineConnectionId: "line_1", consent: true };
+    const shop: Shop = { tenant: "t", name: "Northlight Studio", ownerName: "Fon", lineConnectionId: "line_1", consent: true };
     expect(deleteWhatText(shop)).toBe(
-      "This removes everything stored for Baan Mali: customer messages, replies, recorded payments, the LINE connection and Fon's permission to send.",
+      "This removes everything stored for Northlight Studio: customer messages, replies, recorded payments, the LINE connection and Fon's permission to send.",
     );
-    expect(deleteWhatText({ tenant: "t", name: "Sabai Tea", ownerName: "Dao", consent: false })).toBe(
-      "This removes everything stored for Sabai Tea: customer messages, replies and recorded payments.",
+    expect(deleteWhatText({ tenant: "t", name: "Willow Tutoring", ownerName: "Dao", consent: false })).toBe(
+      "This removes everything stored for Willow Tutoring: customer messages, replies and recorded payments.",
     );
   });
 
   it("says what a deletion removed and when, leaving out what there was none of", () => {
-    expect(deletedText("Baan Mali", RESULT, SAME_DAY)).toBe(
-      "Deleted Baan Mali at 10:00. Removed 1 task with its replies, 1 LINE connection and the workspace's messages and payments.",
+    expect(deletedText("Northlight Studio", RESULT, SAME_DAY)).toBe(
+      "Deleted Northlight Studio at 10:00. Removed 1 task with its replies, 1 LINE connection and the workspace's messages and payments.",
     );
     expect(
       deletedText(
-        "Baan Mali",
+        "Northlight Studio",
         { ...RESULT, tasksWiped: 2, connectionsWiped: 0, schedulesWiped: 3, occurrencesWiped: 1, sessionsWiped: 2 },
         SAME_DAY,
       ),
     ).toBe(
-      "Deleted Baan Mali at 10:00. Removed 2 tasks with their replies, 3 schedules, 1 scheduled run, 2 sign-in sessions and the workspace's messages and payments.",
+      "Deleted Northlight Studio at 10:00. Removed 2 tasks with their replies, 3 schedules, 1 scheduled run, 2 sign-in sessions and the workspace's messages and payments.",
     );
-    expect(deletedText("Sabai Tea", { ...RESULT, tasksWiped: 0, connectionsWiped: 0 }, NEXT_DAY)).toBe(
-      "Deleted Sabai Tea on 23 November at 10:00. Removed the workspace's messages and payments.",
+    expect(deletedText("Willow Tutoring", { ...RESULT, tasksWiped: 0, connectionsWiped: 0 }, NEXT_DAY)).toBe(
+      "Deleted Willow Tutoring on 23 November at 10:00. Removed the workspace's messages and payments.",
     );
-    expect(deletedText("Sabai Tea", { ...RESULT, tasksWiped: 0, connectionsWiped: 0, deletedAt: "" }, SAME_DAY)).toBe(
-      "Deleted Sabai Tea. Removed the workspace's messages and payments.",
+    expect(deletedText("Willow Tutoring", { ...RESULT, tasksWiped: 0, connectionsWiped: 0, deletedAt: "" }, SAME_DAY)).toBe(
+      "Deleted Willow Tutoring. Removed the workspace's messages and payments.",
     );
-    expect(deletedText("Baan Mali", null)).toBe("Baan Mali is already deleted. Nothing of it was left to delete.");
+    expect(deletedText("Northlight Studio", null)).toBe("Northlight Studio is already deleted. Nothing of it was left to delete.");
   });
 
   it("says what became of the workspace's Google access, and only for a workspace that had a Google connection", () => {
-    expect(deletedText("Baan Mali", { ...RESULT, googleRevoked: 1, googleNotRevoked: 0 }, SAME_DAY)).toBe(
-      "Deleted Baan Mali at 10:00. Removed 1 task with its replies, 1 LINE connection and the workspace's messages and payments. Manut AI's access to the owner's Google account was ended at Google.",
+    expect(deletedText("Northlight Studio", { ...RESULT, googleRevoked: 1, googleNotRevoked: 0 }, SAME_DAY)).toBe(
+      "Deleted Northlight Studio at 10:00. Removed 1 task with its replies, 1 LINE connection and the workspace's messages and payments. Manut AI's access to the owner's Google account was ended at Google.",
     );
     // Google not answering never stops a deletion, so the words say what is left for the owner to do.
-    expect(deletedText("Baan Mali", { ...RESULT, googleRevoked: 0, googleNotRevoked: 1 }, SAME_DAY)).toBe(
-      "Deleted Baan Mali at 10:00. Removed 1 task with its replies, 1 LINE connection and the workspace's messages and payments. Google could not be reached, so Manut AI's access to the owner's Google account may still stand: ask the owner to remove it in their Google account's settings.",
+    expect(deletedText("Northlight Studio", { ...RESULT, googleRevoked: 0, googleNotRevoked: 1 }, SAME_DAY)).toBe(
+      "Deleted Northlight Studio at 10:00. Removed 1 task with its replies, 1 LINE connection and the workspace's messages and payments. Google could not be reached, so Manut AI's access to the owner's Google account may still stand: ask the owner to remove it in their Google account's settings.",
     );
-    expect(deletedText("Baan Mali", RESULT, SAME_DAY)).not.toContain("Google");
+    expect(deletedText("Northlight Studio", RESULT, SAME_DAY)).not.toContain("Google");
   });
 
   it("says plainly whether a deletion that did not finish left data behind", () => {
     const incomplete = new ApiError(500, "wipe_incomplete");
-    expect(unfinishedText({ name: "Baan Mali", partial: true, tries: 1, error: incomplete })).toBe(
-      "Deleting Baan Mali did not finish. Part of its data is deleted and the rest is still stored. Run it again to finish the job.",
+    expect(unfinishedText({ name: "Northlight Studio", partial: true, tries: 1, error: incomplete })).toBe(
+      "Deleting Northlight Studio did not finish. Part of its data is deleted and the rest is still stored. Run it again to finish the job.",
     );
-    expect(unfinishedText({ name: "Baan Mali", partial: true, tries: 2, error: new ApiError(0, "network") })).toBe(
-      "Deleting Baan Mali still did not finish after 2 tries. Part of its data is deleted and the rest is still stored. Could not reach the API. Check the connection and try again. Run it again to finish the job.",
+    expect(unfinishedText({ name: "Northlight Studio", partial: true, tries: 2, error: new ApiError(0, "network") })).toBe(
+      "Deleting Northlight Studio still did not finish after 2 tries. Part of its data is deleted and the rest is still stored. Could not reach the API. Check the connection and try again. Run it again to finish the job.",
     );
-    expect(unfinishedText({ name: "Baan Mali", partial: false, tries: 1, error: new ApiError(503, "storage_unavailable") })).toBe(
-      "It is not clear whether Baan Mali was deleted. The API answered with an error (storage_unavailable). Running it again is safe, and finishes the job if anything is left.",
+    expect(unfinishedText({ name: "Northlight Studio", partial: false, tries: 1, error: new ApiError(503, "storage_unavailable") })).toBe(
+      "It is not clear whether Northlight Studio was deleted. The API answered with an error (storage_unavailable). Running it again is safe, and finishes the job if anything is left.",
     );
-    expect(unfinishedText({ name: "Baan Mali", partial: false, tries: 3, error: new ApiError(0, "network") })).toBe(
-      "After 3 tries, it is still not clear whether Baan Mali was deleted. Could not reach the API. Check the connection and try again. Running it again is safe, and finishes the job if anything is left.",
+    expect(unfinishedText({ name: "Northlight Studio", partial: false, tries: 3, error: new ApiError(0, "network") })).toBe(
+      "After 3 tries, it is still not clear whether Northlight Studio was deleted. Could not reach the API. Check the connection and try again. Running it again is safe, and finishes the job if anything is left.",
     );
     // The shop list reports a deletion that did not finish with no answer of this console's to quote.
-    expect(unfinishedText({ name: "Baan Mali", partial: true, tries: 0, error: null })).toBe(
-      "Deleting Baan Mali did not finish. Part of its data is deleted and the rest is still stored. Run it again to finish the job.",
+    expect(unfinishedText({ name: "Northlight Studio", partial: true, tries: 0, error: null })).toBe(
+      "Deleting Northlight Studio did not finish. Part of its data is deleted and the rest is still stored. Run it again to finish the job.",
     );
   });
 
@@ -186,9 +186,9 @@ describe("the words for deleting a workspace", () => {
 
   it("says why a run of an unfinished deletion did not start", () => {
     expect(
-      unfinishedText({ name: "Baan Mali", partial: true, tries: 2, error: new ApiError(503, "audit_unavailable") }),
+      unfinishedText({ name: "Northlight Studio", partial: true, tries: 2, error: new ApiError(503, "audit_unavailable") }),
     ).toBe(
-      "Deleting Baan Mali still did not finish after 2 tries. Part of its data is deleted and the rest is still stored. The API could not record the deletion, so it did not start. It is safe to try again. Run it again to finish the job.",
+      "Deleting Northlight Studio still did not finish after 2 tries. Part of its data is deleted and the rest is still stored. The API could not record the deletion, so it did not start. It is safe to try again. Run it again to finish the job.",
     );
   });
 });
@@ -218,9 +218,9 @@ describe("the Pilot gate's words", () => {
   });
 
   it("tells a slip recorded twice apart from the API's other refusals", () => {
-    expect(subscriptionErrorText(new ApiError(409, "slip_already_recorded"), "Baan Mali")).toBe(
-      "This slip is already recorded for Baan Mali. Nothing was recorded again.");
-    expect(subscriptionErrorText(new ApiError(400, "invalid_request"), "Baan Mali")).toBe(
+    expect(subscriptionErrorText(new ApiError(409, "slip_already_recorded"), "Northlight Studio")).toBe(
+      "This slip is already recorded for Northlight Studio. Nothing was recorded again.");
+    expect(subscriptionErrorText(new ApiError(400, "invalid_request"), "Northlight Studio")).toBe(
       "The API did not accept this (invalid_request).");
   });
 
@@ -406,7 +406,7 @@ describe("the memory page's words", () => {
 
 describe("the model spend page's words", () => {
   const NONE: ModelCounts = { ok: 0, failed: 0, unreadable: 0, abandoned: 0, refused: 0 };
-  /// Baan Mali's month as the sample world has it, ฿186.59 of its ฿300 cap spent and held, with any figure replaced.
+  /// Northlight Studio's month as the sample world has it, ฿186.59 of its ฿300 cap spent and held, with any figure replaced.
   function usage(overrides: Partial<ModelUsage> = {}): ModelUsage {
     return {
       tenant: "t1", month: "2026-11", capSatang: 30000, capSource: "override",
@@ -555,12 +555,12 @@ describe("the model spend page's words", () => {
   it("confirms a cap from the API's own answer, naming who set it and what clearing did", () => {
     const set: ModelCap = { tenant: "t1", capSatang: 25050, capSource: "override",
       capOverride: { capSatang: 25050, setAt: "2026-11-23T03:00:00.000Z", setBy: "ops@manut.test" } };
-    expect(modelSpendWords.capAnswer("Baan Mali", set, SAME_DAY)).toBe(
-      "The cap for Baan Mali is now ฿250.50, set by ops@manut.test at 10:00. It applies from the next call; calls already in progress keep the budget they hold.");
-    expect(modelSpendWords.capAnswer("Baan Mali", { ...set, capOverride: { ...set.capOverride!, setBy: null } }, SAME_DAY))
+    expect(modelSpendWords.capAnswer("Northlight Studio", set, SAME_DAY)).toBe(
+      "The cap for Northlight Studio is now ฿250.50, set by ops@manut.test at 10:00. It applies from the next call; calls already in progress keep the budget they hold.");
+    expect(modelSpendWords.capAnswer("Northlight Studio", { ...set, capOverride: { ...set.capOverride!, setBy: null } }, SAME_DAY))
       .toContain("set by an operator (no Access identity) at 10:00.");
-    expect(modelSpendWords.capAnswer("Baan Mali", { tenant: "t1", capSatang: 20000, capSource: "default", capOverride: null },
-      SAME_DAY)).toBe("The cap for Baan Mali is now ฿200, the default. The override is cleared.");
+    expect(modelSpendWords.capAnswer("Northlight Studio", { tenant: "t1", capSatang: 20000, capSource: "default", capOverride: null },
+      SAME_DAY)).toBe("The cap for Northlight Studio is now ฿200, the default. The override is cleared.");
   });
 
   it("holds the form's refusals, which name the limit from the API's own", () => {
@@ -600,8 +600,8 @@ describe("the console's refusals and the Switches page's words", () => {
 // The owner's people, in plain words for the operator. Every sentence that holds a name is a function; the rest are said
 // once. Money and public posts are never a helper's to approve, so no sentence here says otherwise.
 describe("the People page's words", () => {
-  const mint: Identity = { kind: "email", address: "mint@baanmali.example" };
-  const beam: Identity = { kind: "line", id: "beam.baanmali" };
+  const mint: Identity = { kind: "email", address: "mint@northlight.example" };
+  const beam: Identity = { kind: "line", id: "beam.northlight" };
 
   it("says what the owner and a helper may approve, and never offers a helper money or public posts", () => {
     expect(peopleWords.ownerCan).toBe("Approves everything: messages and replies, money and public posts.");
@@ -630,12 +630,12 @@ describe("the People page's words", () => {
     expect(peopleWords.count(2, 0)).toBe("2 people");
     expect(peopleWords.count(2, 1)).toBe("2 people, 1 invited");
     expect(peopleWords.count(1, 3)).toBe("1 person, 3 invited");
-    expect(peopleWords.whoTitle("Baan Mali")).toBe("Who can use Manut AI for Baan Mali");
+    expect(peopleWords.whoTitle("Northlight Studio")).toBe("Who can use Manut AI for Northlight Studio");
   });
 
   it("says who a person is, since when, and on how many devices", () => {
-    expect(peopleWords.identityText(mint)).toBe("mint@baanmali.example");
-    expect(peopleWords.identityText(beam)).toBe("LINE ID beam.baanmali");
+    expect(peopleWords.identityText(mint)).toBe("mint@northlight.example");
+    expect(peopleWords.identityText(beam)).toBe("LINE ID beam.northlight");
     expect(peopleWords.helperSince("2026-11-13T03:05:00.000Z")).toBe("Helper since 13 November.");
     expect(peopleWords.devices(0)).toBe("Not signed in on any device.");
     expect(peopleWords.devices(1)).toBe("Signed in on 1 device.");
@@ -656,8 +656,8 @@ describe("the People page's words", () => {
 
   it("asks once more before removing a helper, in the board's own words", () => {
     expect(peopleWords.removeTitle("Mint")).toBe("Remove Mint?");
-    expect(peopleWords.removeEffect("Mint", "Baan Mali")).toBe(
-      "Mint can no longer sign in to Baan Mali. Requests Mint was looking at go back to you.");
+    expect(peopleWords.removeEffect("Mint", "Northlight Studio")).toBe(
+      "Mint can no longer sign in to Northlight Studio. Requests Mint was looking at go back to you.");
     expect(peopleWords.removeKept("Mint")).toBe("What Mint approved stays in the activity log, with Mint's name.");
     expect(peopleWords.removeYes("Mint")).toBe("Remove Mint");
     expect(peopleWords.removeNo("Mint")).toBe("Keep Mint");
@@ -790,7 +790,7 @@ describe("the People page's words for the owner's linked account", () => {
   it("words the list of who changed it, and what it says when there is nothing to show", () => {
     expect(peopleWords.changesTitle).toBe("Who changed this list");
     expect(peopleWords.changesNote).toBe("Newest first");
-    expect(peopleWords.changesLabel("Baan Mali")).toBe("Changes to Baan Mali's list of people");
+    expect(peopleWords.changesLabel("Northlight Studio")).toBe("Changes to Northlight Studio's list of people");
     expect(peopleWords.changesNone).toBe("No change to the list is recorded yet.");
     expect(peopleWords.changesNoneNewest(200)).toBe(
       "No change to the list in the newest 200 audit entries. The Audit page has older ones.");
@@ -806,7 +806,7 @@ describe("the People page's words for the owner's linked account", () => {
       "8 letters and numbers, as the owner's app shows them: like K7M4-X9RQ. Capitals or small letters, with or without the dash.");
     expect(peopleWords.codeTake).toBe("Take the code only from the owner, on a call or in the workspace's own chat.");
     expect([peopleWords.link, peopleWords.linking]).toEqual(["Link", "Linking"]);
-    expect(peopleWords.linked("Fon", "Baan Mali")).toBe("Linked. Baan Mali now shows in Fon's app.");
+    expect(peopleWords.linked("Fon", "Northlight Studio")).toBe("Linked. Northlight Studio now shows in Fon's app.");
   });
 
   it("asks once more before unlinking with what it does, and says what it did from the API's own count", () => {
@@ -912,9 +912,9 @@ describe("the audit log's words for the owner's people and for browser control",
     const people: People = {
       tenant: "t1",
       owner: { name: "Fon", account: null },
-      helpers: [{ id: "helper-1", name: "Mint", identity: { kind: "email", address: "mint@baanmali.example" },
+      helpers: [{ id: "helper-1", name: "Mint", identity: { kind: "email", address: "mint@northlight.example" },
         joinedAt: "2026-11-13T03:05:00.000Z", devices: 1 }],
-      invites: [{ id: "inv-1", name: "Beam", identity: { kind: "line", id: "beam.baanmali" }, status: "pending",
+      invites: [{ id: "inv-1", name: "Beam", identity: { kind: "line", id: "beam.northlight" }, status: "pending",
         createdAt: "2026-11-23T01:00:00.000Z", expiresAt: "2026-11-30T01:00:00.000Z" },
       { id: "inv-2", name: "", identity: { kind: "line", id: "x" }, status: "revoked", createdAt: "2026-11-23T01:00:00.000Z",
         expiresAt: "2026-11-30T01:00:00.000Z" }],
@@ -1303,7 +1303,7 @@ describe("the drafts page's words", () => {
 
   it("names the members as people say them, with the part each plays, and shows one it does not know as it is", () => {
     expect([memberName("nam"), memberName("pim"), memberName("ton")]).toEqual(["Nam", "Pim", "Ton"]);
-    expect([memberRole("nam"), memberRole("pim"), memberRole("ton")]).toEqual(["sales chat", "content", "books"]);
+    expect([memberRole("nam"), memberRole("pim"), memberRole("ton")]).toEqual(["customer messages", "content", "books"]);
     expect(memberName("kit")).toBe("kit");
     expect(memberRole("kit")).toBeNull();
     // An own property only: a name that is on every object is not a member.
@@ -1377,7 +1377,7 @@ describe("the drafts page's words", () => {
     expect(draftsWords.cost(1.5)).toBe("Model cost unknown");
     expect(draftsWords.passed("nam", "ton")).toBe("Nam passed this job to Ton.");
     expect(draftsWords.task("worker-task-1")).toBe("task worker-task-1");
-    expect(draftsWords.listLabel("Baan Mali")).toBe("Baan Mali's worker jobs");
+    expect(draftsWords.listLabel("Northlight Studio")).toBe("Northlight Studio's worker jobs");
   });
 
   it("puts the drafts route's own refusals in words, and the console's usual words for the rest", () => {
@@ -1391,13 +1391,13 @@ describe("the drafts page's words", () => {
 
 describe("the workspaces overview's words", () => {
   it("names each part of a workspace that could not be read, and which workspace it was", () => {
-    expect(shopsWords.shopsFailed([{ name: "Sabai Tea", parts: ["model spend"] }])).toBe(
-      "Some workspaces could not be read in full: Sabai Tea (model spend). Try again.");
+    expect(shopsWords.shopsFailed([{ name: "Willow Tutoring", parts: ["model spend"] }])).toBe(
+      "Some workspaces could not be read in full: Willow Tutoring (model spend). Try again.");
     expect(shopsWords.shopsFailed([
-      { name: "Sabai Tea", parts: ["model spend", "audit log"] },
-      { name: "Baan Mali", parts: ["audit log"] },
+      { name: "Willow Tutoring", parts: ["model spend", "audit log"] },
+      { name: "Northlight Studio", parts: ["audit log"] },
     ])).toBe(
-      "Some workspaces could not be read in full: Sabai Tea (model spend and audit log) and Baan Mali (audit log). Try again.");
+      "Some workspaces could not be read in full: Willow Tutoring (model spend and audit log) and Northlight Studio (audit log). Try again.");
     expect(shopsWords.parts).toEqual({ usage: "model spend", audit: "audit log" });
   });
 
@@ -1405,7 +1405,7 @@ describe("the workspaces overview's words", () => {
     expect(shopsWords.spendOf(18600, 30000)).toBe("฿186 of ฿300");
     expect(shopsWords.spendOf(0, 20000)).toBe("฿0 of ฿200");
     expect(shopsWords.spendOf(5, 20000)).toBe("฿0.05 of ฿200");
-    expect(shopsWords.openLabel("Audit", "Baan Mali")).toBe("Audit for Baan Mali");
+    expect(shopsWords.openLabel("Audit", "Northlight Studio")).toBe("Audit for Northlight Studio");
     // The first link opens the shop's own page; there is no page of messages to open (the owner, 5 Dec 2026).
     expect(Object.values(shopsWords.open)).toEqual(["Workspace page", "Drafts", "Audit", "Memory", "People", "Model spend", "Connections", "Routines"]);
   });
@@ -1523,33 +1523,33 @@ describe("the Connections page's words", () => {
       .toBe("Signs in only at https://a.example, https://b.example and https://c.example.");
     expect(W.members(["nam"])).toBe("May be used by Nam.");
     expect(W.members(["nam", "pim", "ton", "kit"])).toBe("May be used by Nam, Pim, Ton and Kit.");
-    expect(W.account("baanmali")).toBe("Account baanmali");
+    expect(W.account("northlight")).toBe("Account northlight");
     expect(W.kindOf("this_mac")).toBe("A Mac with the app");
     expect(W.kindOf("cloud")).toBe("A cloud outpost");
     expect(W.kindOf("edge")).toBe("edge");
   });
 
   it("says exactly what saving who may use a sign-in would do, before it is sent", () => {
-    const effect = (before: string[], after: string[]) => W.whoEffect("Shopee Seller Centre", before, after);
+    const effect = (before: string[], after: string[]) => W.whoEffect("Project board", before, after);
     expect(effect(["nam", "pim"], ["nam", "pim"])).toBe("That is who may use it now.");
     // The same members in another order are the same members.
     expect(effect(["nam", "pim"], ["pim", "nam"])).toBe("That is who may use it now.");
     expect(effect(["nam"], [])).toBe("Choose at least one member. To stop everyone using it, remove the sign-in.");
     expect(effect([], [])).toBe("Choose at least one member. To stop everyone using it, remove the sign-in.");
-    expect(effect(["nam"], ["nam", "ton"])).toBe("Ton may use Shopee Seller Centre from now on.");
+    expect(effect(["nam"], ["nam", "ton"])).toBe("Ton may use Project board from now on.");
     expect(effect(["nam", "pim"], ["nam"]))
       .toBe("Pim can no longer use it, and anything they asked for and have not used yet is refused.");
     expect(effect(["nam", "pim"], ["ton", "kit"])).toBe(
-      "Ton and Kit may use Shopee Seller Centre from now on. Nam and Pim can no longer use it, and anything they asked for and have not used yet is refused.");
+      "Ton and Kit may use Project board from now on. Nam and Pim can no longer use it, and anything they asked for and have not used yet is refused.");
     expect(effect(["nam", "lin"], ["nam"])).toBe("lin can no longer use it, and anything they asked for and have not used yet is refused.");
     expect(W.whoYes(["nam"])).toBe("Let Nam use it");
     expect(W.whoYes(["nam", "ton", "kit"])).toBe("Let Nam, Ton and Kit use it");
-    expect(W.whoSaved("Shopee Seller Centre", ["ton", "nam"])).toBe("Saved. Ton and Nam may use Shopee Seller Centre from now on.");
+    expect(W.whoSaved("Project board", ["ton", "nam"])).toBe("Saved. Ton and Nam may use Project board from now on.");
   });
 
   it("names, in each question, what will be removed or changed, and that a removed sign-in cannot be got back by the console", () => {
-    expect(W.removeSignInTitle("Shopee Seller Centre", "baanmali")).toBe("Remove the sign-in to Shopee Seller Centre as baanmali?");
-    expect(W.removeSignInEffect("Shopee Seller Centre")).toBe("The team can no longer sign in to Shopee Seller Centre. Its saved password is deleted from the vault, and a sign-in already asked for and not yet used is refused.");
+    expect(W.removeSignInTitle("Project board", "northlight")).toBe("Remove the sign-in to Project board as northlight?");
+    expect(W.removeSignInEffect("Project board")).toBe("The team can no longer sign in to Project board. Its saved password is deleted from the vault, and a sign-in already asked for and not yet used is refused.");
     expect(W.removeSignInNote).toBe("This cannot be undone. To use it again, the owner adds it again with its password, in their own app.");
     expect(W.credentialTitle("Fon's MacBook")).toBe("Give Fon's MacBook a new credential?");
     expect(W.credentialEffect("Fon's MacBook")).toBe("The old credential stops working at once, and Fon's MacBook is asleep until whoever runs it starts it with the new one.");
@@ -1561,12 +1561,12 @@ describe("the Connections page's words", () => {
   });
 
   it("says what removing an outpost refused, only when it refused anything, in the singular and the plural", () => {
-    const said = (stepsRefused: number, grantsRefused: number) => W.outpostRemoved("Fon's MacBook", "Baan Mali", { stepsRefused, grantsRefused });
-    expect(said(0, 0)).toBe("Removed. Fon's MacBook no longer works for Baan Mali.");
-    expect(said(1, 0)).toBe("Removed. Fon's MacBook no longer works for Baan Mali. 1 step waiting for it was refused.");
-    expect(said(3, 0)).toBe("Removed. Fon's MacBook no longer works for Baan Mali. 3 steps waiting for it were refused.");
-    expect(said(0, 1)).toBe("Removed. Fon's MacBook no longer works for Baan Mali. 1 sign-in permission it held, not yet used, was cancelled.");
-    expect(said(2, 2)).toBe("Removed. Fon's MacBook no longer works for Baan Mali. 2 steps waiting for it were refused. 2 sign-in permissions it held, not yet used, were cancelled.");
+    const said = (stepsRefused: number, grantsRefused: number) => W.outpostRemoved("Fon's MacBook", "Northlight Studio", { stepsRefused, grantsRefused });
+    expect(said(0, 0)).toBe("Removed. Fon's MacBook no longer works for Northlight Studio.");
+    expect(said(1, 0)).toBe("Removed. Fon's MacBook no longer works for Northlight Studio. 1 step waiting for it was refused.");
+    expect(said(3, 0)).toBe("Removed. Fon's MacBook no longer works for Northlight Studio. 3 steps waiting for it were refused.");
+    expect(said(0, 1)).toBe("Removed. Fon's MacBook no longer works for Northlight Studio. 1 sign-in permission it held, not yet used, was cancelled.");
+    expect(said(2, 2)).toBe("Removed. Fon's MacBook no longer works for Northlight Studio. 2 steps waiting for it were refused. 2 sign-in permissions it held, not yet used, were cancelled.");
   });
 
   it("puts the API's own refusals in the page's words, and the console's usual words for the rest", () => {
@@ -1709,16 +1709,16 @@ describe("the Routines page's words", () => {
   });
 
   it("names the one team change by what it stops, and each routine change in a label that says which routine", () => {
-    expect(W.pauseTeamTitle("Baan Mali")).toBe("Pause everyone for Baan Mali?");
+    expect(W.pauseTeamTitle("Northlight Studio")).toBe("Pause everyone for Northlight Studio?");
     expect(W.pauseTeamEffect).toContain("no routine runs");
     expect(W.pauseTeamEffect).toContain("the owner's ask for a month of the books, is refused");
     expect(W.pauseTeamEffect).toContain("A job already started is not stopped.");
-    expect(W.resumeTeamTitle("Baan Mali")).toBe("Resume the team for Baan Mali?");
+    expect(W.resumeTeamTitle("Northlight Studio")).toBe("Resume the team for Northlight Studio?");
     expect(W.pauseLabel("Morning brief")).toBe("Pause the routine Morning brief");
     expect(W.resumeLabel("Morning brief")).toBe("Resume the routine Morning brief");
     expect(W.removeLabel("Morning brief")).toBe("Remove the routine Morning brief");
-    expect(W.pauseTeamLabel("Baan Mali")).toBe("Pause everyone for Baan Mali");
-    expect(W.resumeTeamLabel("Baan Mali")).toBe("Resume the team for Baan Mali");
+    expect(W.pauseTeamLabel("Northlight Studio")).toBe("Pause everyone for Northlight Studio");
+    expect(W.resumeTeamLabel("Northlight Studio")).toBe("Resume the team for Northlight Studio");
   });
 
   it("tags a routine and a team as on or paused, and a run by how it ended, with a status it does not know shown as it is", () => {

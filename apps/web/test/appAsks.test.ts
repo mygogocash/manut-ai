@@ -43,7 +43,7 @@ describe("an open request", () => {
 
   it("keeps what the request shows, and only the words this app shows: the operation, where it goes, to whom, and its text", () => {
     const a = decodedOne({ detail: { ...replyDetail(), canary: "CANARY", nested: { token: "CANARY" } } });
-    expect(detailOf(a.record.request)).toEqual({ actionId: "action-1", operationType: "line.message.push", targetResourceId: "bot-user-1", recipient: "U-customer", text: "Your order ships tomorrow morning." });
+    expect(detailOf(a.record.request)).toEqual({ actionId: "action-1", operationType: "line.message.push", targetResourceId: "bot-user-1", recipient: "U-customer", text: "Your files go out tomorrow morning." });
     expect(JSON.stringify(a)).not.toContain("CANARY");
   });
 

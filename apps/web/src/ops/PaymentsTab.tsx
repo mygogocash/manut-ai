@@ -161,7 +161,7 @@ function RecordPayment({
     const amountSatang = parseBahtToSatang(amount);
     const id = promptPayId.trim();
     const found: { order?: string; amount?: string; id?: string } = {};
-    if (!orderRef.trim()) found.order = "Write the order number, like SP-2301.";
+    if (!orderRef.trim()) found.order = "Write the order number, like NL-2301.";
     if (amountSatang === null) found.amount = BAD_AMOUNT;
     if (!id || buildQr(id, "").kind !== "ready") found.id = "Enter the workspace's PromptPay id in the QR section first.";
     setProblems(found);
@@ -206,7 +206,7 @@ function RecordPayment({
           id="pay-order"
           className="input"
           autoComplete="off"
-          placeholder="SP-2301"
+          placeholder="NL-2301"
           value={orderRef}
           aria-invalid={problems.order ? true : undefined}
           onChange={(event) => setOrderRef(event.target.value)}

@@ -1852,7 +1852,7 @@ export const draftsWords = {
 } as const;
 
 const MEMBER_NAMES: Readonly<Record<string, string>> = { nam: "Nam", pim: "Pim", ton: "Ton" };
-const MEMBER_ROLES: Readonly<Record<string, string>> = { nam: "sales chat", pim: "content", ton: "books" };
+const MEMBER_ROLES: Readonly<Record<string, string>> = { nam: "customer messages", pim: "content", ton: "books" };
 
 /// A member as people say them: "Nam". One this console does not know yet is shown as the API sent it.
 export function memberName(member: string): string {

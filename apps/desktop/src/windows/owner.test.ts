@@ -20,7 +20,7 @@ import { createViewClient } from "./viewClient";
 import type { Intent, ViewItem } from "./protocol";
 
 const bridge: BridgeLike = { connect: async () => undefined, onAny: () => () => {}, onStatus: () => () => {}, request: (async () => ({})) as BridgeLike["request"] };
-const DEV = "/w/baanmali-preorder";
+const DEV = "/w/northlight-portal";
 
 async function setup(during?: () => void) {
   (globalThis as { localStorage?: unknown }).localStorage = { getItem: () => null, setItem: () => {}, removeItem: () => {} };
