@@ -160,6 +160,8 @@ export interface BuddyOut {
   withdrawn(id: string): void;
   /** The turn ended. `usage`: what its model calls used, as the agent reported it (item 247), read strictly; null when it said none. */
   end(outcome: "done" | "interrupted" | "error", usage?: TurnUsage | null): void;
+  /** What the turn used, reported after the person stopped it and it ended (item 247). Never answer text: only the figures. */
+  late?(usage: TurnUsage): void;
 }
 
 /** What the runtime asks of whatever answers Buddy. */
@@ -261,6 +263,9 @@ interface Chat {
   id: Promise<number>;
   /** the answer running now, or null between answers */
   out: BuddyOut | null;
+  /** the answer the person stopped, kept only until the agent's closing report of it arrives or the next answer starts, so a
+   *  usage reported late reaches its own turn and never a later one */
+  stopped: BuddyOut | null;
   used: number;
   dead: boolean;
   /** what the agent says this process runs: the model as it names it, and the effort */
@@ -537,6 +542,7 @@ export class AgentBuddy implements BuddyMind {
     }
     const live = chat!;
     live.out = out;
+    live.stopped = null;
     live.used = ++this.tick;
     const id = await live.id;
     // stopped, or closed, while the agent started
@@ -559,7 +565,7 @@ export class AgentBuddy implements BuddyMind {
     this.cleared ??= host.buddyCloseAll().catch(noop);
     let onListed: () => void = noop;
     const listed = new Promise<void>((done) => (onListed = done));
-    const chat: Chat = { agent, id: Promise.resolve(0), out: null, used: ++this.tick, dead: false, model: "", effort: "", offered: [], listed, onListed, mode: "default", asked: "default", confirmed: false };
+    const chat: Chat = { agent, id: Promise.resolve(0), out: null, stopped: null, used: ++this.tick, dead: false, model: "", effort: "", offered: [], listed, onListed, mode: "default", asked: "default", confirmed: false };
     chat.id = this.cleared.then(() => host.buddyStart(agent, prompt, (ev) => this.onEvent(chat, ev)));
     chat.id.catch(() => {
       chat.dead = true;
@@ -644,7 +650,14 @@ export class AgentBuddy implements BuddyMind {
         out?.withdrawn(String(ev.request_id));
         return;
       case "turn.end":
-        if (!out) return;
+        if (!out) {
+          // the report of a turn the person stopped: its figures are kept, its words (dropped above) are not
+          const late = chat.stopped;
+          chat.stopped = null;
+          const usage = readUsage(ev.usage);
+          if (late && usage) late.late?.(usage);
+          return;
+        }
         chat.out = null;
         if (ev.outcome === "error") {
           out.say(whySaid(chat.agent, typeof ev.error === "string" ? ev.error : ""));
@@ -677,7 +690,10 @@ export class AgentBuddy implements BuddyMind {
 
   interrupt(key: string): void {
     const chat = this.chats.get(key);
-    if (chat) chat.out = null;
+    if (chat) {
+      chat.stopped = chat.out;
+      chat.out = null;
+    }
     this.with(key, (id) => this.host().buddyInput(id, { kind: "interrupt" }));
   }
 

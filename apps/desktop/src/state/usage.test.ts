@@ -71,6 +71,21 @@ describe("a chat's turns and what they used", () => {
     expect(s.chats.buddy?.spent).toBeUndefined();
   });
 
+  it("a stopped turn's usage, reported after its end, joins that turn and the tally, once, and never a later turn (review of #382)", () => {
+    const stopped: BridgeEvent[] = [{ event: "turn.start", bot: "buddy" }, { event: "delta", bot: "buddy", text: "Once upon" }, { event: "turn.end", bot: "buddy", outcome: "interrupted" }];
+    let s = run(initialState(), [...stopped, { event: "turn.usage", bot: "buddy", usage: { cost_satang: 4 } }]);
+    expect(s.chats.buddy.spent).toEqual({ turns: 1, costSatang: 4 });
+    expect(s.chats.buddy.lastTurn?.usage).toEqual({ cost_satang: 4 });
+    // a second report for the same turn is not added again
+    s = run(s, [{ event: "turn.usage", bot: "buddy", usage: { cost_satang: 4 } }]);
+    expect(s.chats.buddy.spent).toEqual({ turns: 1, costSatang: 4 });
+    // a later turn running takes none of it
+    const later = run(run(initialState(), stopped), [{ event: "turn.start", bot: "buddy" }, { event: "turn.usage", bot: "buddy", usage: { cost_satang: 4 } }]);
+    expect(later.chats.buddy.spent).toBeUndefined();
+    // nor does a turn that ended on its own
+    expect(run(initialState(), [...turn("buddy"), { event: "turn.usage", bot: "buddy", usage: { cost_satang: 4 } }]).chats.buddy.spent).toBeUndefined();
+  });
+
   it("a folder chat keeps its own tally, apart from its member's main chat", () => {
     const s = run(initialState(), [
       { event: "turn.start", bot: "kit", session: "lane-1" },

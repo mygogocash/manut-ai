@@ -894,6 +894,9 @@ export type BridgeEvent =
   /** `ended`: a SESSIONS agent exited cleanly (code 0) in the middle of a turn. `usage`: what the turn's model calls used, when the
    *  runtime knows (item 247); absent when it does not, which is never read as nothing used. */
   | (EventBase & { event: "turn.end"; outcome: "done" | "interrupted" | "ended" | "error"; error?: string; usage?: TurnUsage })
+  /** What a turn the person stopped used, reported after its `turn.end` (item 247): the runtime learns the figures only once the
+   *  agent's own last message arrives. It is read only for the newest turn when that turn was stopped and no turn is running. */
+  | (EventBase & { event: "turn.usage"; usage: TurnUsage })
   | (EventBase & { event: "bot.status"; status: BotStatus; running: boolean })
   | (EventBase & { event: "elsewhere.update" })
   | (EventBase & { event: "bots.update" })

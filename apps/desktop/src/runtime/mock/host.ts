@@ -822,6 +822,10 @@ export class MockHost {
         for (const [id, w] of this.pending) if (w.key === key && w.agent === agentId) this.dropAgentAsk(id, w);
       },
       end: (outcome, usage) => live() && this.endTurn(key, outcome, { usage }),
+      // after Stop the turn is over here; its usage goes out on its own event, and only while no newer turn has started in this chat
+      late: (usage) => {
+        if (!this.turns[key]) this.ev(key, "turn.usage", { usage });
+      },
     };
     this.mind.send({ key, text, before: this.before(key, text), prompt: this.buddyInstructions() }, out);
   }

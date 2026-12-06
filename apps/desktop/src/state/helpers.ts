@@ -2,9 +2,10 @@
 // ended, a subagent's event placed in its fan-out, and a chat read again merged with what it already shows. Split
 // out of store.ts (item 125d); the reducer and the steer queue read them, and the store re-exports what it
 // exported before.
-import type { Away, EventOf, ChatOpenResult, ReplyRef, SubagentState } from "../lib/protocol";
+import type { Away, EventOf, ChatOpenResult, ReplyRef, SubagentState, TurnUsage } from "../lib/protocol";
 import type { Turn, SubagentRow, MessageItem, ActivityItem, ApprovalItem, ChatItem, Chat, ReplyChip, AppState } from "./types";
 import { WORKING } from "./activity";
+import { addUsage } from "./usage";
 
 // ---- state helpers --------------------------------------------------------------------------
 
@@ -178,6 +179,14 @@ export function lateStepEnd(chat: Chat, ev: EventOf<"tool.end">, now: number): C
     ...t,
     steps: t.steps.map((s) => (s.id === ev.tool_id ? { ...s, late: { ok: ev.ok, endedAt: now, ms: ev.ms > 0 ? ev.ms : now - s.startedAt } } : s)),
   }));
+}
+
+/** A stopped turn's usage, reported after its end: it joins that turn's activity line and the chat's tally. Only the newest turn
+ *  takes it, and only when it was stopped, has no usage yet and no later turn has started; anything else is dropped. */
+export function lateUsage(chat: Chat, usage: TurnUsage): Chat {
+  const last = chat.lastTurn;
+  if (chat.turn || !last || last.outcome !== "interrupted" || last.usage) return chat;
+  return { ...patchTurnById(chat, last.id, (t) => ({ ...t, usage })), spent: addUsage(chat.spent, usage) };
 }
 
 export function touchChat(state: AppState, bot: string, fn: (c: Chat) => Chat): AppState {

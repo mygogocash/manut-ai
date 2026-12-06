@@ -67,6 +67,7 @@ import {
   withSubagent,
   endTurn,
   lateStepEnd,
+  lateUsage,
   touchChat,
   bumpUnread,
   answerSlot,
@@ -514,6 +515,10 @@ function reduceEvent(state: AppState, ev: BridgeEvent, now: number): AppState {
         if (usage) base = { ...patchTurn(base, (t) => ({ ...t, usage })), spent: addUsage(base.spent, usage) };
         return { ...endTurn(base, now, ev.outcome, ev.error), early: null, pendingTurn: null, steeredUnread: undefined, steerAck: null };
       });
+    case "turn.usage": {
+      const usage = readUsage(ev.usage);
+      return usage && state.chats[bot] ? touchChat(state, bot, (c) => lateUsage(c, usage)) : state;
+    }
     case "bot.status":
       return {
         ...state,
