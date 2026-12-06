@@ -21,7 +21,7 @@ export const cmp: Record<keyof typeof en, string> = {
   "cmp.asFile": "作为文件附加",
   "cmp.leftOut": "文字太长，无法完整存为草稿，所以结尾的部分被省略了。",
   "cmp.plus.files": "文件",
-  "cmp.plus.teammate": "队友",
+  "cmp.plus.teammate": "团队成员",
   "cmp.plus.skills": "技能",
   "cmp.plus.actions": "操作",
 };

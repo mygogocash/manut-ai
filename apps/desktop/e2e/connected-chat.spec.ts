@@ -143,7 +143,7 @@ async function stubShell(page: Page, long = 0) {
             const id = `removal-${removals.size + 1}`;
             const request = { id, kind: "command", revision: 1, createdAt: Date.now(), expiresAt: Date.now() + 600_000,
               detail: { action: "chat.thread.remove", tenant: mali.id, shopName: mali.name, threadId: c.id, title: c.title },
-              options: [{ id: "remove", label: "Remove conversation", effect: "approve" }, { id: "keep", label: "Cancel", effect: "decline" }] };
+              options: [{ id: "remove", label: "Remove chat", effect: "approve" }, { id: "keep", label: "Cancel", effect: "decline" }] };
             removals.set(id, { request });
             return reply(200, { request });
           }
@@ -253,6 +253,9 @@ test("while the API works on an answer the chat shows Manut writing, the line th
   await expect(page.getByTestId("typing")).toHaveCount(0);
   // the turn began when the message went, so its line counts the second and a half the API took
   await expect(page.getByTestId("activity")).toContainText(/Worked for [12]s/);
+  // what the answer cost, as the API priced it (item 247): at the end of its line, and the chat's tally in the header's cost line
+  await expect(page.getByTestId("activity-text")).toHaveText(/ · ฿0\.03$/);
+  await expect(page.getByTestId("head-cost")).toHaveText("Since opened: ฿0.03");
 
   await page.getByTestId("composer").fill("And again?");
   await page.getByTestId("send").click();
@@ -282,7 +285,7 @@ test("History lists the conversation, which opens with both messages and says it
   await expect(page.getByTestId("history-row").filter({ hasText: "Reply to Khun Mali" })).toBeVisible();
   await row.click();
   await expect(page.getByTestId("thread-chat")).toBeVisible();
-  await expect(page.getByTestId("thread-kind")).toHaveText("Conversation");
+  await expect(page.getByTestId("thread-kind")).toHaveText("Chat");
   await expect(page.getByTestId("thread-chat").getByTestId("bubble-user").filter({ hasText: "How were sales today?" })).toBeVisible();
   await expect(page.getByTestId("thread-chat").getByTestId("bubble-bot").filter({ hasText: "Sales were ฿4,250 from 12 orders today." })).toBeVisible();
   await shot(page, "thread");
@@ -325,11 +328,11 @@ test("Remove opens an approval: Cancel settles no and keeps it; the confirmation
   const ask = page.getByTestId("remove-conversation");
   await expect(ask).toBeVisible();
   await expect(menu).toHaveCount(0);
-  await expect(ask.getByTestId("remove-title")).toHaveText("Remove this conversation?");
+  await expect(ask.getByTestId("remove-title")).toHaveText("Remove this chat?");
   await expect(ask.getByTestId("remove-name")).toHaveText("“How were sales today?”");
   await expect(ask.getByTestId("remove-body")).toHaveText("This deletes every message in it for good. It cannot be taken back.");
   await expect(ask.getByTestId("remove-cancel")).toBeFocused();
-  await expect(ask.getByTestId("remove-yes")).toHaveText("Remove conversation");
+  await expect(ask.getByTestId("remove-yes")).toHaveText("Remove chat");
   // for the picture only: the question fades in, and the shot should be of the settled card
   if (SHOTS) await page.waitForTimeout(700);
   await shot(page, "remove");

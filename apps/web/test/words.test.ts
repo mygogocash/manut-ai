@@ -108,8 +108,8 @@ const RESULT: DeletedShop = {
 const SAME_DAY = Date.parse("2026-11-23T04:00:00Z");
 const NEXT_DAY = Date.parse("2026-11-24T04:00:00Z");
 
-describe("the words for deleting a shop", () => {
-  it("names only what the shop has when saying what goes", () => {
+describe("the words for deleting a workspace", () => {
+  it("names only what the workspace has when saying what goes", () => {
     const shop: Shop = { tenant: "t", name: "Baan Mali", ownerName: "Fon", lineConnectionId: "line_1", consent: true };
     expect(deleteWhatText(shop)).toBe(
       "This removes everything stored for Baan Mali: customer messages, replies, recorded payments, the LINE connection and Fon's permission to send.",
@@ -121,7 +121,7 @@ describe("the words for deleting a shop", () => {
 
   it("says what a deletion removed and when, leaving out what there was none of", () => {
     expect(deletedText("Baan Mali", RESULT, SAME_DAY)).toBe(
-      "Deleted Baan Mali at 10:00. Removed 1 task with its replies, 1 LINE connection and the shop's messages and payments.",
+      "Deleted Baan Mali at 10:00. Removed 1 task with its replies, 1 LINE connection and the workspace's messages and payments.",
     );
     expect(
       deletedText(
@@ -130,24 +130,24 @@ describe("the words for deleting a shop", () => {
         SAME_DAY,
       ),
     ).toBe(
-      "Deleted Baan Mali at 10:00. Removed 2 tasks with their replies, 3 schedules, 1 scheduled run, 2 sign-in sessions and the shop's messages and payments.",
+      "Deleted Baan Mali at 10:00. Removed 2 tasks with their replies, 3 schedules, 1 scheduled run, 2 sign-in sessions and the workspace's messages and payments.",
     );
     expect(deletedText("Sabai Tea", { ...RESULT, tasksWiped: 0, connectionsWiped: 0 }, NEXT_DAY)).toBe(
-      "Deleted Sabai Tea on 23 November at 10:00. Removed the shop's messages and payments.",
+      "Deleted Sabai Tea on 23 November at 10:00. Removed the workspace's messages and payments.",
     );
     expect(deletedText("Sabai Tea", { ...RESULT, tasksWiped: 0, connectionsWiped: 0, deletedAt: "" }, SAME_DAY)).toBe(
-      "Deleted Sabai Tea. Removed the shop's messages and payments.",
+      "Deleted Sabai Tea. Removed the workspace's messages and payments.",
     );
     expect(deletedText("Baan Mali", null)).toBe("Baan Mali is already deleted. Nothing of it was left to delete.");
   });
 
-  it("says what became of the shop's Google access, and only for a shop that had a Google connection", () => {
+  it("says what became of the workspace's Google access, and only for a workspace that had a Google connection", () => {
     expect(deletedText("Baan Mali", { ...RESULT, googleRevoked: 1, googleNotRevoked: 0 }, SAME_DAY)).toBe(
-      "Deleted Baan Mali at 10:00. Removed 1 task with its replies, 1 LINE connection and the shop's messages and payments. Manut AI's access to the owner's Google account was ended at Google.",
+      "Deleted Baan Mali at 10:00. Removed 1 task with its replies, 1 LINE connection and the workspace's messages and payments. Manut AI's access to the owner's Google account was ended at Google.",
     );
     // Google not answering never stops a deletion, so the words say what is left for the owner to do.
     expect(deletedText("Baan Mali", { ...RESULT, googleRevoked: 0, googleNotRevoked: 1 }, SAME_DAY)).toBe(
-      "Deleted Baan Mali at 10:00. Removed 1 task with its replies, 1 LINE connection and the shop's messages and payments. Google could not be reached, so Manut AI's access to the owner's Google account may still stand: ask the owner to remove it in their Google account's settings.",
+      "Deleted Baan Mali at 10:00. Removed 1 task with its replies, 1 LINE connection and the workspace's messages and payments. Google could not be reached, so Manut AI's access to the owner's Google account may still stand: ask the owner to remove it in their Google account's settings.",
     );
     expect(deletedText("Baan Mali", RESULT, SAME_DAY)).not.toContain("Google");
   });
@@ -174,7 +174,7 @@ describe("the words for deleting a shop", () => {
 
   it("says nothing was deleted when the API refuses", () => {
     expect(deleteRefusalText(new ApiError(409, "name_mismatch"))).toBe(
-      "Nothing was deleted. The name did not match the shop's name exactly. Check the name and type it again.",
+      "Nothing was deleted. The name did not match the workspace's name exactly. Check the name and type it again.",
     );
     expect(deleteRefusalText(new ApiError(400, "invalid_request"))).toBe(
       "Nothing was deleted. The API did not accept this (invalid_request).",
@@ -210,11 +210,11 @@ describe("the Pilot gate's words", () => {
   }
 
   it("names the share that is under its line", () => {
-    expect(gateWords.statusText(gate(true, true))).toBe("Both shares are at or above their lines, counting 2 shops.");
-    expect(gateWords.statusText(gate(false, true))).toBe("Paying shops are under 25%, counting 2 shops.");
-    expect(gateWords.statusText(gate(true, false))).toBe("Shops active on day 14 are under 50%, counting 2 shops.");
+    expect(gateWords.statusText(gate(true, true))).toBe("Both shares are at or above their lines, counting 2 workspaces.");
+    expect(gateWords.statusText(gate(false, true))).toBe("Paying workspaces are under 25%, counting 2 workspaces.");
+    expect(gateWords.statusText(gate(true, false))).toBe("Workspaces active on day 14 are under 50%, counting 2 workspaces.");
     expect(gateWords.statusText(gate(false, false, 1))).toBe(
-      "Paying shops are under 25% and shops active on day 14 under 50%, counting 1 shop.");
+      "Paying workspaces are under 25% and workspaces active on day 14 under 50%, counting 1 workspace.");
   });
 
   it("tells a slip recorded twice apart from the API's other refusals", () => {
@@ -240,7 +240,7 @@ describe("the Pilot gate's words", () => {
       "Stripe answered with a page other than the one asked for, so it was not shown. Try again.");
     expect(said("stripe_unavailable")).toBe("Stripe could not be reached, so no link was made. Try again in a minute.");
     expect(said("checkout_unavailable")).toBe(
-      "Stripe made the page, but the shop's records could not keep it, so it was not shown and nobody can pay it. Try again.");
+      "Stripe made the page, but the workspace's records could not keep it, so it was not shown and nobody can pay it. Try again.");
     expect(paymentLinkErrorText(new ApiError(403, "feature_disabled", undefined, { feature: "stripePayments" }))).toBe(
       "Stripe payment links is switched off on this API, so nothing was done. The Switches page turns it on, once the owner has said so.");
     expect(paymentLinkErrorText(new ApiError(404, "shop_not_found"))).toBe("Not found (shop_not_found). It may have been removed.");
@@ -277,7 +277,7 @@ describe("the audit log's words", () => {
     expect(auditSentence(entry({ actor: op, action: "model.cap_set", amountSatang: 15050 }), "Fon"))
       .toBe("ops@manut.test set the monthly model cap to ฿150.50.");
     expect(auditSentence(entry({ actor: op, action: "line.connected", subject: { connectionId: "c1" } }), "Fon"))
-      .toBe("ops@manut.test connected the shop's LINE account.");
+      .toBe("ops@manut.test connected the workspace's LINE account.");
     expect(auditSentence(entry({ actor: op, action: "line.connected",
       subject: { connectionId: "c2", previousConnectionId: "c1" } }), "Fon"))
       .toBe("ops@manut.test connected a new LINE account in place of the old one.");
@@ -313,7 +313,7 @@ describe("the audit log's words", () => {
     expect(auditOutcomeTag("refused", "Fon")).toEqual({ label: "Refused", className: "tag warn" });
     expect(auditOutcomeTag("superseded", "Fon")).toEqual({ label: "No longer open", className: "tag" });
     expect(auditOutcomeTag("brand_new", "Fon")).toEqual({ label: "brand_new", className: "tag" });
-    expect(auditReasonText("budget")).toBe("The shop's model budget ran out.");
+    expect(auditReasonText("budget")).toBe("The workspace's model budget ran out.");
     expect(auditReasonText("silent")).toBe("The worker stopped reporting.");
     expect(auditReasonText("attempt_ended")).toBe("Its attempt had already ended.");
     expect(auditReasonText("not_permitted")).toBe("That role may not decide it.");
@@ -486,7 +486,7 @@ describe("the model spend page's words", () => {
     expect(modelSpendWords.atCapText(true, 0)).toBe("The cap is ฿0, so every call is refused.");
     // The API keeps one cap per shop, not one per month, so an earlier month is read against today's cap.
     expect(modelSpendWords.pastNote).toBe(
-      "The cap and what is left use the shop's cap as it is now. The API does not keep what the cap was in an earlier month.");
+      "The cap and what is left use the workspace's cap as it is now. The API does not keep what the cap was in an earlier month.");
   });
 
   it("says whether the cap is the default or an operator's, and who set it and when", () => {
@@ -497,7 +497,7 @@ describe("the model spend page's words", () => {
     expect(modelSpendWords.capSource(usage({ capOverride: { ...today, setAt: "when?" } }), SAME_DAY))
       .toBe("Set by an operator (no Access identity).");
     expect(modelSpendWords.capSource(usage({ capSource: "default", capOverride: null, capSatang: 20000 }), SAME_DAY))
-      .toBe("The default. No operator has set one for this shop.");
+      .toBe("The default. No operator has set one for this workspace.");
   });
 
   it("counts the calls made and refused, and says what became of the ones that did not finish", () => {
@@ -541,7 +541,7 @@ describe("the model spend page's words", () => {
     expect(modelErrorText(new ApiError(503, "not_configured"), "write")).toBe(
       "The model gateway is not set up: one of the API's model settings is missing or cannot be read. Ask whoever deploys the API to fix it, then try again.");
     expect(modelErrorText(new ApiError(503, "meter_unavailable"), "read"))
-      .toBe("The API could not read this shop's model meter, so no spend is shown. Try again.");
+      .toBe("The API could not read this workspace's model meter, so no spend is shown. Try again.");
     expect(modelErrorText(new ApiError(503, "meter_unavailable"), "write"))
       .toBe("The API could not confirm the cap, so it may not have changed. Check the cap shown, then try again.");
     // Everything else is the console's usual words.
@@ -719,7 +719,7 @@ describe("the People page's words", () => {
       "That account already has an invite waiting. Send its link, or cancel it first.");
     expect(said(409, "already_helper")).toBe("That person is already a helper.");
     expect(said(409, "helper_limit")).toBe(
-      "A shop can have up to 3 helpers, and invites that wait count too. Remove a helper or cancel an invite first.");
+      "A workspace can have up to 3 helpers, and invites that wait count too. Remove a helper or cancel an invite first.");
     expect(said(400, "bad_identity")).toBe("Write a LINE ID, or an email address like name@example.com.");
     expect(said(400, "invalid_request")).toBe("Write a name of 1 to 80 characters, and a LINE ID or an email address.");
     expect(said(404, "unknown_invite")).toBe("That invite is already gone. The list was refreshed.");
@@ -728,7 +728,7 @@ describe("the People page's words", () => {
     expect(said(404, "not_a_helper")).toBe("That person is no longer a helper. The list was refreshed.");
     expect(said(400, "bad_date")).toBe("Choose a day that has not passed yet.");
     expect(said(503, "people_unavailable")).toBe(
-      "The API could not read or save this shop's people. Check the list, then try again.");
+      "The API could not read or save this workspace's people. Check the list, then try again.");
     expect(said(503, "not_configured", "APPROVAL_LINK_SECRET")).toContain("its setting APPROVAL_LINK_SECRET");
     // Anything else is the console's usual words.
     expect(said(403, "forbidden")).toContain("The API refused the operator key");
@@ -745,9 +745,9 @@ describe("the People page's words for the owner's linked account", () => {
     expect(peopleWords.ownerNotLinked).toBe("Not linked to an account yet");
     // Since the owner's own routes (slice 4) a linked owner can change the list too; without a linked account only an operator can.
     expect(peopleWords.intro("Fon", true)).toBe(
-      "Who can use Manut AI for this shop. Fon can invite, cancel, remove and set cover from their own sign-in too, so a change may be theirs. Make a change here when Fon asks you to.");
+      "Who can use Manut AI for this workspace. Fon can invite, cancel, remove and set cover from their own sign-in too, so a change may be theirs. Make a change here when Fon asks you to.");
     expect(peopleWords.intro("Fon", false)).toBe(
-      "Who can use Manut AI for this shop. Fon has no account linked yet, so only an operator can change this list. Make a change here when Fon asks you to.");
+      "Who can use Manut AI for this workspace. Fon has no account linked yet, so only an operator can change this list. Make a change here when Fon asks you to.");
     expect(peopleWords.intro("Fon", true)).not.toMatch(/cannot change/);
   });
 
@@ -804,7 +804,7 @@ describe("the People page's words for the owner's linked account", () => {
     expect(peopleWords.codeLabel).toBe("Link code");
     expect(peopleWords.codeHelp).toBe(
       "8 letters and numbers, as the owner's app shows them: like K7M4-X9RQ. Capitals or small letters, with or without the dash.");
-    expect(peopleWords.codeTake).toBe("Take the code only from the owner, on a call or in the shop's own chat.");
+    expect(peopleWords.codeTake).toBe("Take the code only from the owner, on a call or in the workspace's own chat.");
     expect([peopleWords.link, peopleWords.linking]).toEqual(["Link", "Linking"]);
     expect(peopleWords.linked("Fon", "Baan Mali")).toBe("Linked. Baan Mali now shows in Fon's app.");
   });
@@ -812,7 +812,7 @@ describe("the People page's words for the owner's linked account", () => {
   it("asks once more before unlinking with what it does, and says what it did from the API's own count", () => {
     expect(peopleWords.unlink).toBe("Unlink");
     expect(peopleWords.unlinkTitle("Fon")).toBe("Unlink Fon's account?");
-    expect(peopleWords.unlinkEffect("Fon")).toBe("Fon's app will be signed out of this shop on every device.");
+    expect(peopleWords.unlinkEffect("Fon")).toBe("Fon's app will be signed out of this workspace on every device.");
     expect(peopleWords.unlinkNote("Fon")).toBe("Fon can link the account again later with a new code.");
     expect(peopleWords.unlinkYes("Fon")).toBe("Unlink Fon's account");
     expect(peopleWords.unlinkNo).toBe("Keep the link");
@@ -826,10 +826,10 @@ describe("the People page's words for the owner's linked account", () => {
     const said = (status: number, code: string) => ownerAccountErrorText(new ApiError(status, code), "link");
     expect(said(404, "unknown_code")).toBe("That code is not known or has run out. Ask the owner for a new one.");
     expect(said(410, "code_expired")).toBe("That code has run out. A code works for 15 minutes. Ask the owner for a new one.");
-    expect(said(409, "already_linked")).toBe("This shop is already linked to an account. Unlink it first.");
+    expect(said(409, "already_linked")).toBe("This workspace is already linked to an account. Unlink it first.");
     expect(said(400, "invalid_request")).toBe("Write the code the owner's app shows: 8 letters and numbers, like K7M4-X9RQ.");
     expect(said(503, "index_unavailable")).toBe(
-      "The account is linked, but the owner's app cannot list the shop yet. Ask the owner for a new code and link again to put it there.");
+      "The account is linked, but the owner's app cannot list the workspace yet. Ask the owner for a new code and link again to put it there.");
     expect(said(503, "shops_unavailable")).toBe(
       "The API could not link the account just now. Press Refresh to see whether it did, then try again with a new code from the owner.");
     expect(said(404, "shop_not_found")).toBe("Not found (shop_not_found). It may have been removed.");
@@ -840,8 +840,8 @@ describe("the People page's words for the owner's linked account", () => {
 
   it("explains each refusal of unlinking in plain words, and does not borrow the link's words for the same code", () => {
     const said = (status: number, code: string) => ownerAccountErrorText(new ApiError(status, code), "unlink");
-    expect(said(404, "not_linked")).toBe("This shop has no linked account now. The list was refreshed.");
-    expect(said(503, "shops_unavailable")).toBe("The API could not read or save this shop's people. Check the list, then try again.");
+    expect(said(404, "not_linked")).toBe("This workspace has no linked account now. The list was refreshed.");
+    expect(said(503, "shops_unavailable")).toBe("The API could not read or save this workspace's people. Check the list, then try again.");
     // `invalid_request` means a bad code only when linking: unlinking sends no code.
     expect(said(400, "invalid_request")).toBe("The API did not accept this (invalid_request).");
     expect(said(404, "unknown_code")).toBe("Not found (unknown_code). It may have been removed.");
@@ -866,7 +866,7 @@ describe("the audit log's words for the owner's people and for browser control",
     expect(said({ actor: op, action: "invite.created", subject: { inviteId: "inv-1" } })).toBe("ops@manut.test invited a helper.");
     expect(said({ actor: op, action: "invite.revoked", subject: { inviteId: "inv-1" } })).toBe("ops@manut.test cancelled an invite.");
     expect(said({ actor: helper, action: "helper.joined", subject: { inviteId: "inv-1", helperId: "helper-1" } }))
-      .toBe("Helper helper-1 joined the shop through an invite.");
+      .toBe("Helper helper-1 joined the workspace through an invite.");
     expect(said({ actor: helper, action: "helper.session_opened", subject: { helperId: "helper-1" } }))
       .toBe("Helper helper-1 signed in on another device.");
     expect(said({ actor: op, action: "helper.removed", subject: { helperId: "helper-1" } })).toBe("ops@manut.test removed a helper.");
@@ -892,7 +892,7 @@ describe("the audit log's words for the owner's people and for browser control",
     expect(said({ actor: op, action: "invite.revoked", subject: { inviteId: "inv-1" } }, names))
       .toBe("ops@manut.test cancelled Beam's invite.");
     expect(said({ actor: helper, action: "helper.joined", subject: { inviteId: "inv-1", helperId: "helper-1" } }, names))
-      .toBe("Mint joined the shop through an invite.");
+      .toBe("Mint joined the workspace through an invite.");
     expect(said({ actor: helper, action: "helper.session_opened", subject: { helperId: "helper-1" } }, names))
       .toBe("Mint signed in on another device.");
     expect(said({ actor: op, action: "helper.removed", subject: { helperId: "helper-1" } }, names)).toBe("ops@manut.test removed Mint.");
@@ -951,7 +951,7 @@ describe("the audit log's words for the owner's people and for browser control",
     expect(said({ actor: fon, action: "signin.changed", subject: { signInId: "s1" } }))
       .toBe("Fon (linked account owner-1) changed a site sign-in's account or addresses, and typed its password again.");
     expect(said({ actor: { kind: "owner", id: "owner-session" }, action: "signin.narrowed", subject: { signInId: "s1" } }))
-      .toBe("Fon (the shop's own session) took addresses away from a site sign-in, keeping its password.");
+      .toBe("Fon (the workspace's own session) took addresses away from a site sign-in, keeping its password.");
     expect(said({ actor: op, action: "signin.members_changed", subject: { signInId: "s1" } }))
       .toBe("ops@manut.test changed who may use a site sign-in.");
   });
@@ -988,7 +988,7 @@ describe("the audit log's words for the owner's people and for browser control",
     expect(auditReasonText("sign_in_broken")).toBe("The site had refused the saved password, so a new one was needed.");
     expect(auditReasonText("outpost_not_found")).toBe("There was no such outpost.");
     expect(auditReasonText("outpost_asleep")).toBe("The outpost was asleep.");
-    expect(auditReasonText("grant_not_found")).toBe("The shop had no such grant.");
+    expect(auditReasonText("grant_not_found")).toBe("The workspace had no such grant.");
     // A grant's or a browser step's: either way, it was another outpost's.
     expect(auditReasonText("wrong_outpost")).toBe("It was for another outpost.");
     expect(auditReasonText("grant_used")).toBe("The grant had already been used.");
@@ -1015,7 +1015,7 @@ describe("the audit log's words for the owner's people and for browser control",
     expect(said({ actor: op, action: "outpost.credential_rotated", subject: { outpostId: "o1" } }))
       .toBe("ops@manut.test gave an outpost a new credential.");
     expect(said({ actor: op, action: "vault.resealed", subject: {} }))
-      .toBe("ops@manut.test sealed the shop's vault again under a new key.");
+      .toBe("ops@manut.test sealed the workspace's vault again under a new key.");
     expect(said({ actor: worker, action: "browser_step.queued", subject: { stepId: "st1", outpostId: "o1" } }))
       .toBe("Worker attempt 6f9d1f0e asked an outpost to run a browser step.");
     expect(said({ actor: outpost, action: "browser_step.fetched", subject: { stepId: "st1", outpostId: "o1" } }))
@@ -1070,26 +1070,26 @@ describe("the audit log's words for the owner's linked account", () => {
 
   it("says what linking, unlinking, opening and ending a session did, with the owner's name where it helps", () => {
     expect(said({ actor: op, action: "owner.linked", subject: { ownerAccountId: "owner-1" } }))
-      .toBe("ops@manut.test linked Fon's account to the shop.");
+      .toBe("ops@manut.test linked Fon's account to the workspace.");
     expect(said({ actor: op, action: "owner.unlinked", subject: { ownerAccountId: "owner-1" } }))
-      .toBe("ops@manut.test unlinked Fon's account from the shop.");
+      .toBe("ops@manut.test unlinked Fon's account from the workspace.");
     expect(said({ actor: owner, action: "owner.session_opened", subject: { ownerAccountId: "owner-1" } }))
-      .toBe("Fon (linked account owner-1) signed in to the shop on a device.");
+      .toBe("Fon (linked account owner-1) signed in to the workspace on a device.");
     expect(said({ actor: owner, action: "owner.session_ended", subject: { ownerAccountId: "owner-1" } }))
-      .toBe("Fon (linked account owner-1) signed out of the shop on a device.");
+      .toBe("Fon (linked account owner-1) signed out of the workspace on a device.");
     expect(said({ actor: helper, action: "helper.session_ended", subject: { helperId: "helper-1" } }))
       .toBe("Helper helper-1 signed out on a device.");
     expect(said({ actor: helper, action: "helper.session_ended", subject: { helperId: "helper-1" } }, { "helper-1": "Mint" }))
       .toBe("Mint signed out on a device.");
   });
 
-  it("says how a shop its owner made came to be, by the owner's linked account, never by an operator", () => {
+  it("says how a workspace its owner made came to be, by the owner's linked account, never by an operator", () => {
     const made = { subject: { ownerAccountId: "owner-1" } };
-    expect(said({ actor: owner, action: "shop.created" })).toBe("Fon (linked account owner-1) created the shop.");
+    expect(said({ actor: owner, action: "shop.created" })).toBe("Fon (linked account owner-1) created the workspace.");
     expect(said({ actor: owner, action: "shop.made_by_owner", ...made }))
-      .toBe("Fon (linked account owner-1) made the shop themselves in the app, with no operator.");
+      .toBe("Fon (linked account owner-1) made the workspace themselves in the app, with no operator.");
     expect(said({ actor: owner, action: "owner.linked", ...made }))
-      .toBe("Fon (linked account owner-1) became the shop's owner as they made it.");
+      .toBe("Fon (linked account owner-1) became the workspace's owner as they made it.");
   });
 
   it("has words for each of them: none is shown by its raw name or as an action it does not know", () => {
@@ -1112,15 +1112,15 @@ describe("the audit log's words for the owner's linked account", () => {
 // Since the owner can change the shop's people, memory, consent and routines from their own session (docs/several-shops.md,
 // slice 4), the log names the owner three ways: the linked account's id (an owner session), `owner-session` (the shop's own
 // signed-in session) and no id at all (a signed link). The page says which, in words, never the raw `owner-session`.
-describe("the audit log says who acted: the operator, the owner's linked account, the shop's own session, a helper or an outpost", () => {
+describe("the audit log says who acted: the operator, the owner's linked account, the workspace's own session, a helper or an outpost", () => {
   const entry = (overrides: Partial<AuditEntry>): AuditEntry => ({ id: "aud-mi8x2k4c0-000-0a1b2c3d",
     at: "2026-11-24T03:00:00.000Z", actor: { kind: "system" }, action: "shop.created", subject: {}, outcome: "ok", ...overrides });
   const said = (overrides: Partial<AuditEntry>, names: Record<string, string> = {}) =>
     auditSentence(entry(overrides), "Fon", names);
 
-  it("names the owner's linked account by its id, the shop's own session in words, and a link by the owner alone", () => {
+  it("names the owner's linked account by its id, the workspace's own session in words, and a link by the owner alone", () => {
     expect(auditActorText({ kind: "owner", id: "owner-fon" }, "Fon")).toBe("Fon (linked account owner-fon)");
-    expect(auditActorText({ kind: "owner", id: "owner-session" }, "Fon")).toBe("Fon (the shop's own session)");
+    expect(auditActorText({ kind: "owner", id: "owner-session" }, "Fon")).toBe("Fon (the workspace's own session)");
     expect(auditActorText({ kind: "owner" }, "Fon")).toBe("Fon");
     // `owner-link` is the name the owner's link gives in a decision's record; it is the link, not an account.
     expect(auditActorText({ kind: "owner", id: "owner-link" }, "Fon")).toBe("Fon");
@@ -1135,17 +1135,17 @@ describe("the audit log says who acted: the operator, the owner's linked account
     expect(said({ actor: account, action: "invite.created", subject: { inviteId: "inv-1" } }, names))
       .toBe("Fon (linked account owner-fon) invited Beam.");
     expect(said({ actor: own, action: "invite.revoked", subject: { inviteId: "inv-1" } }, names))
-      .toBe("Fon (the shop's own session) cancelled Beam's invite.");
+      .toBe("Fon (the workspace's own session) cancelled Beam's invite.");
     expect(said({ actor: account, action: "helper.removed", subject: { helperId: "helper-1" } }, names))
       .toBe("Fon (linked account owner-fon) removed Mint.");
     expect(said({ actor: own, action: "away.set", subject: { helperId: "helper-1" } }, names))
-      .toBe("Fon (the shop's own session) set Mint to cover messages while Fon is away.");
+      .toBe("Fon (the workspace's own session) set Mint to cover messages while Fon is away.");
     expect(said({ actor: account, action: "away.cleared", subject: { helperId: "helper-1" } }, names))
       .toBe("Fon (linked account owner-fon) ended Mint's cover.");
     expect(said({ actor: account, action: "memory.confirmed", subject: { factId: "f1" } }))
       .toBe("Fon (linked account owner-fon) confirmed a fact as true.");
     expect(said({ actor: own, action: "consent.withdrawn" }))
-      .toBe("Fon (the shop's own session) withdrew permission to send for the shop.");
+      .toBe("Fon (the workspace's own session) withdrew permission to send for the workspace.");
     expect(said({ actor: account, action: "approval.decided", outcome: "approved" }))
       .toBe("Fon (linked account owner-fon) decided an approval request.");
   });
@@ -1229,7 +1229,7 @@ describe("the audit log's words for a browser write, from the ask to how it sett
     expect(said({ actor: { kind: "owner", id: "owner-fon" }, action: "outpost.registered", subject: { outpostId: "o1" } }))
       .toBe("Fon (linked account owner-fon) registered their Mac as an outpost.");
     expect(said({ actor: { kind: "owner", id: "owner-session" }, action: "outpost.registered", subject: { outpostId: "o1" } }))
-      .toBe("Fon (the shop's own session) registered their Mac as an outpost.");
+      .toBe("Fon (the workspace's own session) registered their Mac as an outpost.");
     expect(said({ actor: op, action: "outpost.registered", subject: { outpostId: "o1" } }))
       .toBe("ops@manut.test registered an outpost.");
   });
@@ -1253,7 +1253,7 @@ describe("the audit log's words for a browser write, from the ask to how it sett
     expect(auditReasonText("action_expired")).toBe("The approved write had run out of time.");
     // Words the Drafts page already had for its own jobs stay its own.
     expect(jobReasonText("not_my_job")).toBe("It was not this member's job, and it could not be passed on.");
-    expect(jobReasonText("not_connected")).toBe("The shop's LINE connection to that customer is gone.");
+    expect(jobReasonText("not_connected")).toBe("The workspace's LINE connection to that customer is gone.");
   });
 
   it("says what a write's report means for the form: not submitted, not known, or settled all the same", () => {
@@ -1331,7 +1331,7 @@ describe("the drafts page's words", () => {
   it("says in a line how a job that did not simply finish stands", () => {
     expect(jobEndingNote({ state: "done" })).toBeNull();
     expect(jobEndingNote({ state: "running" })).toBe("Still working on it.");
-    expect(jobEndingNote({ state: "failed", reason: "budget" })).toBe("The shop's model budget ran out.");
+    expect(jobEndingNote({ state: "failed", reason: "budget" })).toBe("The workspace's model budget ran out.");
     expect(jobEndingNote({ state: "awaiting_owner" })).toBe("Asked for an approval and stopped until it is answered.");
     expect(jobEndingNote({ state: "handed_over", to: "nam" })).toBe("Nam has not taken it up yet.");
     expect(jobEndingNote({ state: "cancelled" })).toBe("It was stopped before it finished.");
@@ -1339,12 +1339,12 @@ describe("the drafts page's words", () => {
   });
 
   it("explains why a job failed in plain words, and shows a code it does not know as it is", () => {
-    expect(jobReasonText("not_connected")).toBe("The shop's LINE connection to that customer is gone.");
-    expect(jobReasonText("payments_unavailable")).toBe("The shop's recorded payments could not be read.");
+    expect(jobReasonText("not_connected")).toBe("The workspace's LINE connection to that customer is gone.");
+    expect(jobReasonText("payments_unavailable")).toBe("The workspace's recorded payments could not be read.");
     expect(jobReasonText("empty_draft")).toBe("The model wrote nothing, so there is no draft.");
     expect(jobReasonText("unknown")).toBe("It ended without saying why.");
     // The attempt's own codes keep the audit page's words.
-    expect(jobReasonText("budget")).toBe("The shop's model budget ran out.");
+    expect(jobReasonText("budget")).toBe("The workspace's model budget ran out.");
     expect(jobReasonText("silent")).toBe("The worker stopped reporting.");
     expect(jobReasonText("deadline")).toBe("The attempt ran out of time.");
     expect(jobReasonText("flood")).toBe("Reason: flood.");
@@ -1364,7 +1364,7 @@ describe("the drafts page's words", () => {
     // The console has no Messages tab and no way to propose a reply, so it only says who approves one.
     expect(draftSendText({ answer: "ask", kind: "reply" }, "Fon")).toBe("Fon approves a reply before anything is sent.");
     expect(draftSendText({ answer: "draft_only", kind: "reply" }, "Fon")).toBe(
-      "The shop's LINE connection is still in practice mode, so a reply can only be drafted for now.");
+      "The workspace's LINE connection is still in practice mode, so a reply can only be drafted for now.");
     expect(draftSendText(undefined, "Fon")).toBeNull();
     expect(draftSendText({ answer: "ask", kind: "post" }, "Fon")).toBeNull();
   });
@@ -1381,33 +1381,33 @@ describe("the drafts page's words", () => {
   });
 
   it("puts the drafts route's own refusals in words, and the console's usual words for the rest", () => {
-    expect(draftsErrorText(new ApiError(503, "drafts_unavailable"))).toBe("The API could not read this shop's jobs. Try again.");
-    expect(draftsErrorText(new ApiError(503, "shop_unavailable"))).toBe("The API could not read this shop's record. Try again.");
+    expect(draftsErrorText(new ApiError(503, "drafts_unavailable"))).toBe("The API could not read this workspace's jobs. Try again.");
+    expect(draftsErrorText(new ApiError(503, "shop_unavailable"))).toBe("The API could not read this workspace's record. Try again.");
     expect(draftsErrorText(new ApiError(404, "shop_not_found"))).toBe(errorText(new ApiError(404, "shop_not_found")));
     expect(draftsErrorText(new ApiError(403, "forbidden"))).toMatch(/refused the operator key/);
     expect(draftsErrorText(new ApiError(0, "network"))).toBe("Could not reach the API. Check the connection and try again.");
   });
 });
 
-describe("the shops overview's words", () => {
-  it("names each part of a shop that could not be read, and which shop it was", () => {
+describe("the workspaces overview's words", () => {
+  it("names each part of a workspace that could not be read, and which workspace it was", () => {
     expect(shopsWords.shopsFailed([{ name: "Sabai Tea", parts: ["model spend"] }])).toBe(
-      "Some shops could not be read in full: Sabai Tea (model spend). Try again.");
+      "Some workspaces could not be read in full: Sabai Tea (model spend). Try again.");
     expect(shopsWords.shopsFailed([
       { name: "Sabai Tea", parts: ["model spend", "audit log"] },
       { name: "Baan Mali", parts: ["audit log"] },
     ])).toBe(
-      "Some shops could not be read in full: Sabai Tea (model spend and audit log) and Baan Mali (audit log). Try again.");
+      "Some workspaces could not be read in full: Sabai Tea (model spend and audit log) and Baan Mali (audit log). Try again.");
     expect(shopsWords.parts).toEqual({ usage: "model spend", audit: "audit log" });
   });
 
-  it("writes a month's spend against the cap as baht, and names the page each link opens for the shop", () => {
+  it("writes a month's spend against the cap as baht, and names the page each link opens for the workspace", () => {
     expect(shopsWords.spendOf(18600, 30000)).toBe("฿186 of ฿300");
     expect(shopsWords.spendOf(0, 20000)).toBe("฿0 of ฿200");
     expect(shopsWords.spendOf(5, 20000)).toBe("฿0.05 of ฿200");
     expect(shopsWords.openLabel("Audit", "Baan Mali")).toBe("Audit for Baan Mali");
     // The first link opens the shop's own page; there is no page of messages to open (the owner, 5 Dec 2026).
-    expect(Object.values(shopsWords.open)).toEqual(["Shop page", "Drafts", "Audit", "Memory", "People", "Model spend", "Connections", "Routines"]);
+    expect(Object.values(shopsWords.open)).toEqual(["Workspace page", "Drafts", "Audit", "Memory", "People", "Model spend", "Connections", "Routines"]);
   });
 
   it("says why nothing is shown for the trial, payment and activity when the gate could not be read", () => {
@@ -1434,7 +1434,7 @@ describe("the audit log's words for the owner's Connections", () => {
     expect(said({ actor: owner, action: "outpost.renamed", subject: { outpostId: "o1" } }))
       .toBe("Fon (linked account owner-1) renamed an outpost.");
     expect(said({ actor: shopSession, action: "outpost.removed", subject: { outpostId: "o1" } }))
-      .toBe("Fon (the shop's own session) removed an outpost.");
+      .toBe("Fon (the workspace's own session) removed an outpost.");
     const sentence = said({ actor: owner, action: "outpost.renamed" });
     expect(sentence).not.toContain("outpost.renamed");
     expect(sentence).not.toMatch(/\bdid\b/);
@@ -1446,7 +1446,7 @@ describe("the audit log's words for the owner's Connections", () => {
     expect(said({ actor: owner, action: "signin.members_changed", subject: { signInId: "s1" } }))
       .toBe("Fon (linked account owner-1) changed who may use a site sign-in.");
     expect(said({ actor: shopSession, action: "signin.members_changed", subject: { signInId: "s1" } }))
-      .toBe("Fon (the shop's own session) changed who may use a site sign-in.");
+      .toBe("Fon (the workspace's own session) changed who may use a site sign-in.");
     expect(said({ actor: owner, action: "signin.members_changed" })).not.toContain("signin.members_changed");
     expect(said({ actor: owner, action: "signin.renamed", subject: { signInId: "s1" } }))
       .toBe("Fon (linked account owner-1) renamed a site sign-in.");
@@ -1555,7 +1555,7 @@ describe("the Connections page's words", () => {
     expect(W.credentialEffect("Fon's MacBook")).toBe("The old credential stops working at once, and Fon's MacBook is asleep until whoever runs it starts it with the new one.");
     expect(W.credentialNote).toBe("The new credential is shown once. Nothing keeps it, so copy it before you leave this page.");
     expect(W.removeOutpostTitle("Fon's MacBook")).toBe("Remove Fon's MacBook?");
-    expect(W.removeOutpostEffect("Fon's MacBook")).toBe("Fon's MacBook stops working for this shop at once: its credential no longer works, and any step waiting for it is refused.");
+    expect(W.removeOutpostEffect("Fon's MacBook")).toBe("Fon's MacBook stops working for this workspace at once: its credential no longer works, and any step waiting for it is refused.");
     // What is said afterwards never holds the credential, whatever the name.
     expect(W.credentialMade("Fon's MacBook")).toBe("A new credential was made for Fon's MacBook. The old one no longer works.");
   });
@@ -1575,8 +1575,8 @@ describe("the Connections page's words", () => {
     expect(text(new ApiError(503, "vault_unavailable"), "sign-ins")).toBe(W.signInsUnavailable);
     expect(text(new ApiError(503, "vault_unavailable"), "outposts")).toBe(W.outpostsUnavailable);
     expect(text(new ApiError(503, "vault_unavailable"), "change")).toBe(W.saveUnavailable);
-    expect(W.signInsUnavailable).toBe("The API could not read this shop's vault, so its sign-ins are not shown. Try again.");
-    expect(W.saveUnavailable).toBe("The API could not reach this shop's vault, so nothing may have changed. Press Refresh to check, then try again.");
+    expect(W.signInsUnavailable).toBe("The API could not read this workspace's vault, so its sign-ins are not shown. Try again.");
+    expect(W.saveUnavailable).toBe("The API could not reach this workspace's vault, so nothing may have changed. Press Refresh to check, then try again.");
     expect(text(new ApiError(404, "sign_in_not_found"), "change")).toBe("That sign-in is already gone. The list was refreshed.");
     expect(text(new ApiError(404, "outpost_not_found"), "change")).toBe("That outpost is already gone. The list was refreshed.");
     expect(text(new ApiError(400, "invalid_members"), "change")).toBe("Choose who may use it: one or more of Nam, Pim, Ton and Kit.");
@@ -1607,12 +1607,12 @@ describe("the Routines page's words", () => {
     lastRun: null, ...overrides,
   });
 
-  it("names the page and says a routine only drafts, and sends an empty shop to the form that makes one, not to the route", () => {
+  it("names the page and says a routine only drafts, and sends an empty workspace to the form that makes one, not to the route", () => {
     expect(W.nav).toBe("Routines");
     expect(W.title).toBe("Routines");
     expect(W.intro).toContain("only makes a draft for the owner to read");
     expect(W.intro).toContain("Bangkok time");
-    expect(W.routinesEmpty).toBe("No routines yet. A shop made from a template starts with the template's routines, each paused. Make one with the form below.");
+    expect(W.routinesEmpty).toBe("No routines yet. A workspace made from a template starts with the template's routines, each paused. Make one with the form below.");
     // The page makes routines now: nothing on it says it cannot, or sends an operator to curl.
     expect(W).not.toHaveProperty("makeNote");
     for (const words of Object.values(W)) if (typeof words === "string") expect(words).not.toContain("POST /v1/admin/routines");
@@ -1628,13 +1628,13 @@ describe("the Routines page's words", () => {
 
   it("says who is on, and who is off and why that matters, for every size of team", () => {
     expect(W.membersOn(["nam", "pim", "ton"])).toBe("Nam, Pim and Ton are on.");
-    expect(W.membersOn(["nam", "ton"])).toBe("Nam and Ton are on. Pim is off, because the shop's template turned on fewer members, so a routine that is their job does not run.");
-    expect(W.membersOn(["ton"])).toBe("Ton is on. Nam and Pim are off, because the shop's template turned on fewer members, so a routine that is their job does not run.");
-    expect(W.membersOn([])).toBe("Nobody is on. Nam, Pim and Ton are off, because the shop's template turned on fewer members, so a routine that is their job does not run.");
-    expect(W.membersOn(["nam", "kit"])).toBe("Nam and kit are on. Pim and Ton are off, because the shop's template turned on fewer members, so a routine that is their job does not run.");
+    expect(W.membersOn(["nam", "ton"])).toBe("Nam and Ton are on. Pim is off, because the workspace's template turned on fewer members, so a routine that is their job does not run.");
+    expect(W.membersOn(["ton"])).toBe("Ton is on. Nam and Pim are off, because the workspace's template turned on fewer members, so a routine that is their job does not run.");
+    expect(W.membersOn([])).toBe("Nobody is on. Nam, Pim and Ton are off, because the workspace's template turned on fewer members, so a routine that is their job does not run.");
+    expect(W.membersOn(["nam", "kit"])).toBe("Nam and kit are on. Pim and Ton are off, because the workspace's template turned on fewer members, so a routine that is their job does not run.");
   });
 
-  it("says a routine's trigger in the API's words, and the zone only when it is not the shop's", () => {
+  it("says a routine's trigger in the API's words, and the zone only when it is not the workspace's", () => {
     expect(W.when({ when: "Every day at 08:00", timeZone: "Asia/Bangkok" })).toBe("Every day at 08:00");
     expect(W.when({ when: "Every day at 08:00", timeZone: "Asia/Tokyo" })).toBe("Every day at 08:00 (Asia/Tokyo)");
     expect(W.when({ when: "", timeZone: "Asia/Bangkok" })).toBe("Its timing could not be read.");
@@ -1666,11 +1666,11 @@ describe("the Routines page's words", () => {
     expect(noNextReasons({ paused: false, member: "ton" }, TEAM)).toEqual([]);
     expect(noNextReasons({ paused: true, member: "ton" }, TEAM)).toEqual(["this routine is paused"]);
     expect(noNextReasons({ paused: false, member: "ton" }, { ...TEAM, paused: true })).toEqual(["everyone is paused"]);
-    expect(noNextReasons({ paused: false, member: "pim" }, { ...TEAM, members: ["nam", "ton"] })).toEqual(["Pim is not on this shop's team"]);
+    expect(noNextReasons({ paused: false, member: "pim" }, { ...TEAM, members: ["nam", "ton"] })).toEqual(["Pim is not on this workspace's team"]);
     expect(noNextReasons({ paused: false, member: "ton", waitsFor: "stock_feed" }, TEAM))
       .toEqual(["it waits for a stock feed, which Manut AI does not have yet"]);
     expect(noNextReasons({ paused: true, member: "pim", waitsFor: "stock_feed" }, { paused: true, since: null, members: ["nam"] })).toEqual([
-      "this routine is paused", "everyone is paused", "Pim is not on this shop's team", "it waits for a stock feed, which Manut AI does not have yet"]);
+      "this routine is paused", "everyone is paused", "Pim is not on this workspace's team", "it waits for a stock feed, which Manut AI does not have yet"]);
   });
 
   it("says the next run in Bangkok time when there is one, why there is none when there is not, and never a blank", () => {
@@ -1695,7 +1695,7 @@ describe("the Routines page's words", () => {
     expect(W.resumeEffect({ name: "Morning brief", member: "ton" }, TEAM))
       .toBe("Morning brief runs again from its next time, which is worked out from now. A run it skipped while it was paused is not made up.");
     expect(W.resumeEffect({ name: "Morning brief", member: "pim", waitsFor: "stock_feed" }, { paused: true, since: null, members: ["nam", "ton"] }))
-      .toBe("Morning brief runs again from its next time, which is worked out from now. A run it skipped while it was paused is not made up. It will still not run: everyone is paused, Pim is not on this shop's team and it waits for a stock feed, which Manut AI does not have yet.");
+      .toBe("Morning brief runs again from its next time, which is worked out from now. A run it skipped while it was paused is not made up. It will still not run: everyone is paused, Pim is not on this workspace's team and it waits for a stock feed, which Manut AI does not have yet.");
     expect(W.resumeTitle("Morning brief")).toBe("Turn Morning brief back on?");
     expect(W.resumed(routine(), TEAM, NOW)).toBe("Resumed Morning brief. Next run on 24 November at 08:00.");
     expect(W.resumed(routine({ next: null }), { ...TEAM, paused: true }, NOW)).toBe("Resumed Morning brief. No next run: everyone is paused.");
@@ -1757,7 +1757,7 @@ describe("the Routines page's words", () => {
       expect(routineReasonText(code), code).not.toBe(`Reason: ${code}.`);
     }
     expect(routineReasonText("routines_off")).toBe("Routines were switched off.");
-    expect(routineReasonText("messages_unavailable")).toBe("The shop's customer messages could not be read.");
+    expect(routineReasonText("messages_unavailable")).toBe("The workspace's customer messages could not be read.");
     expect(routineReasonText("something_new")).toBe("Reason: something_new.");
   });
 
@@ -1765,10 +1765,10 @@ describe("the Routines page's words", () => {
     const text = routinesErrorText;
     expect(text(new ApiError(503, "routines_unavailable"), "read")).toBe(W.readUnavailable);
     expect(text(new ApiError(503, "routines_unavailable"), "change")).toBe(W.changeUnavailable);
-    expect(W.readUnavailable).toBe("The API could not read this shop's routines, so they are not shown. Try again.");
-    expect(W.changeUnavailable).toBe("The API could not reach this shop's routines, so nothing may have changed. Press Refresh to check, then try again.");
-    expect(text(new ApiError(503, "shop_unavailable"), "change")).toBe("The API could not read this shop's record, so it cannot say whether it is a pilot shop. Nothing was changed. Try again.");
-    expect(text(new ApiError(404, "shop_not_found"), "read")).toBe("This is not one of the pilot's shops, so it has no routines. It may have been deleted.");
+    expect(W.readUnavailable).toBe("The API could not read this workspace's routines, so they are not shown. Try again.");
+    expect(W.changeUnavailable).toBe("The API could not reach this workspace's routines, so nothing may have changed. Press Refresh to check, then try again.");
+    expect(text(new ApiError(503, "shop_unavailable"), "change")).toBe("The API could not read this workspace's record, so it cannot say whether it is a pilot workspace. Nothing was changed. Try again.");
+    expect(text(new ApiError(404, "shop_not_found"), "read")).toBe("This is not one of the pilot's workspaces, so it has no routines. It may have been deleted.");
     expect(text(new ApiError(404, "shop_not_found"), "change")).toBe(W.notAShop);
     expect(text(new ApiError(404, "not_found"), "change")).toBe("That routine is already gone. The list was refreshed.");
     // The rest is the console's own: a refused key, an API out of reach, a code it has no words for, and something that is no error.

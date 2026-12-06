@@ -205,7 +205,7 @@ test("Settings › Computer reads both permissions, opens each pane by name, and
 });
 
 test("add bot: lists the profiles not in the list; Add attaches one, re-reads bots.list and opens it", async ({ page }) => {
-  test.skip(true, "the sidebar's + Add a bot popover left with the sidebar; Settings › All bots adds a member to the team (bot-addlist-*) without opening its chat");
+  test.skip(true, "the sidebar's + Add a team member popover left with the sidebar; Settings › All bots adds a member to the team (bot-addlist-*) without opening its chat");
   // Kami alone in the list; the default profile shows as not connected until something attaches it (models.options).
   await page.addInitScript(() => {
     if (sessionStorage.getItem("addbot-e2e")) return;
@@ -234,10 +234,10 @@ test("add bot: lists the profiles not in the list; Add attaches one, re-reads bo
   });
   await open(page);
   const before = (await callsOf("bots.list")).length;
-  await page.getByRole("button", { name: "Add a bot" }).click();
+  await page.getByRole("button", { name: "Add a team member" }).click();
   const pop = page.getByTestId("addbot");
   await expect(pop).toBeVisible();
-  await expect(pop.locator(".ab-h")).toHaveText("Add a bot");
+  await expect(pop.locator(".ab-h")).toHaveText("Add a team member");
   for (const name of ["Friren", "Hermes", "OMH TUI"]) await expect(pop.getByText(name, { exact: true })).toBeVisible();
   // Kami is in the list already: not offered; no "Create a new bot (soon)" row
   await expect(page.getByTestId("addbot-kami")).toHaveCount(0);

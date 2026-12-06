@@ -27,7 +27,7 @@ export type DeleteStrings = {
   goesPayments: (count: number) => string;
   goesLine: string;
   cantUndo: string;
-  /// The shop's name, typed before Delete forever turns on, and what the field says while it has not been.
+  /// The workspace's name, typed before Delete forever turns on, and what the field says while it has not been.
   nameLabel: string;
   typeToEnable: string;
   nameMatches: string;
@@ -84,22 +84,22 @@ function count(n: number, one: string, many: string): string {
 
 export const en: DeleteStrings = {
   locale: "en-GB",
-  documentTitle: "Delete your shop's data",
+  documentTitle: "Delete your workspace's data",
   practiceMode: "Practice mode. This page uses sample data and deletes nothing real.",
   loading: "Loading the request",
 
   kindTag: "Delete data",
   title: (shop) => `Delete everything Manut AI stores for ${shop}?`,
-  intro: "The Manut AI team asked to delete your shop's data. Nothing is deleted unless you say yes here.",
+  intro: "The Manut AI team asked to delete your workspace's data. Nothing is deleted unless you say yes here.",
   whatGoes: "This deletes:",
-  goesDetails: "Your shop's details",
+  goesDetails: "Your workspace's details",
   goesMessages: (n) => count(n, "customer message", "customer messages"),
   goesReplies: (n) => count(n, "reply", "replies"),
   goesPayments: (n) => count(n, "payment record", "payment records"),
   goesLine: "The connection to your LINE account, so new messages stop arriving at Manut AI",
   cantUndo: "It can't be undone. Your chats in LINE itself are not touched.",
-  nameLabel: "Type the shop's name to confirm",
-  typeToEnable: "Type the shop's name to enable",
+  nameLabel: "Type the workspace's name to confirm",
+  typeToEnable: "Type the workspace's name to enable",
   nameMatches: "The name matches. Delete forever is on.",
   offline: "You're offline. Connect to answer.",
   deleteAll: "Delete forever",
@@ -118,7 +118,7 @@ export const en: DeleteStrings = {
   deletedTag: "Deleted",
   deletedTitle: (shop) => `Done. ${shop}'s data is deleted.`,
   deletedBody:
-    "Manut AI no longer stores your shop's customer messages, replies or payments. Your chats in LINE itself are not touched.",
+    "Manut AI no longer stores your workspace's customer messages, replies or payments. Your chats in LINE itself are not touched.",
   answeredAt: (clock) => `Answered at ${clock}.`,
   keptTag: "Kept",
   keptTitle: "You kept your data. Nothing was deleted.",

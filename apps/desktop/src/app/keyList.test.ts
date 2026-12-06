@@ -51,7 +51,7 @@ describe("the sheet lists every key", () => {
   it("lists the team's nine, the scripts' nine and Stop as keys the person can set, a family as its first key and its last", () => {
     const rows = rowsOf(sheetGroups(defaultKeys(true), true)).filter((r) => r.action);
     const row = (a: string) => rows.find((r) => r.action === a)!;
-    expect(row("member")).toMatchObject({ label: "Open bot 1 to 9", keys: ["⌘1 … ⌘9"] });
+    expect(row("member")).toMatchObject({ label: "Open team member 1 to 9", keys: ["⌘1 … ⌘9"] });
     expect(row("script")).toMatchObject({ keys: ["⌃1 … ⌃9"] });
     expect(row("stop")).toMatchObject({ label: "Stop the running answer", keys: ["Esc"] });
     expect(GROUP_OF.member).toBe("go");

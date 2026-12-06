@@ -2,12 +2,12 @@ import type { row as en } from "../en/row";
 
 export const row: Record<keyof typeof en, string> = {
   "row.remove": "목록에서 빼기",
-  "row.removeLast": "목록의 마지막 봇은 뺄 수 없어요",
+  "row.removeLast": "목록의 마지막 팀원은 뺄 수 없어요",
   "row.offline": "연결 안 됨",
   "row.thinking": "생각하는 중…",
   "row.unpin": "고정 해제",
   "row.pin": "맨 위에 고정",
-  "row.edit": "봇 편집",
+  "row.edit": "팀원 편집",
   "row.actions": "{name} 메뉴",
   "row.answering": "답하는 중",
   "row.pinned": "고정됨",

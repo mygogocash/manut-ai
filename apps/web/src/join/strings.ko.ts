@@ -2,12 +2,12 @@ import type { JoinStrings } from "./strings";
 
 /// The join page, and the sign-in steps it shares, in Korean: the English meaning, translated, in plain polite Korean.
 export const ko: JoinStrings = {
-  documentTitle: "가게 참여",
+  documentTitle: "워크스페이스 참여",
   practiceMode: "연습 모드입니다. 이 페이지는 샘플 데이터를 사용하며 이메일을 보내지 않습니다.",
   practiceCode: (code) => `연습 모드: 이메일은 전송되지 않았습니다. 코드는 ${code}입니다.`,
 
-  inviteTitle: "Manut AI에서 가게를 함께 돕도록 초대받았습니다",
-  inviteBody: "초대가 전송된 이메일 주소로 로그인하세요. 그러면 누구의 가게인지 확인할 수 있습니다.",
+  inviteTitle: "Manut AI에서 워크스페이스를 함께 돕도록 초대받았습니다",
+  inviteBody: "초대가 전송된 이메일 주소로 로그인하세요. 그러면 누구의 워크스페이스인지 확인할 수 있습니다.",
   emailLabel: "이메일",
   emailHelp: "6자리 코드를 이메일로 보내 드립니다. 비밀번호는 없습니다.",
   sendCode: "코드 보내기",
@@ -42,7 +42,7 @@ export const ko: JoinStrings = {
 
   offTitle: "이메일로 참여하는 기능은 아직 사용할 수 없습니다",
   offBody:
-    "Manut AI가 아직 이메일 코드로 로그인할 수 없어 이 초대는 오늘 사용할 수 없습니다. 나중에 다시 시도해 달라고 가게 소유자에게 요청하세요.",
+    "Manut AI가 아직 이메일 코드로 로그인할 수 없어 이 초대는 오늘 사용할 수 없습니다. 나중에 다시 시도해 달라고 워크스페이스 소유자에게 요청하세요.",
 
   signedInAs: (email) => `${email}(으)로 로그인됨`,
   checking: "링크를 확인하는 중…",
@@ -67,15 +67,15 @@ export const ko: JoinStrings = {
   switchAccount: "계정 전환",
 
   expiredTitle: "이 초대는 만료되었습니다",
-  expiredBody: "가게 소유자에게 새 초대를 요청하세요. 초대는 7일 동안 유효합니다.",
+  expiredBody: "워크스페이스 소유자에게 새 초대를 요청하세요. 초대는 7일 동안 유효합니다.",
   revokedTitle: "이 초대는 취소되었습니다",
-  revokedBody: "가게 소유자가 취소했습니다. 아직 필요하다면 새 초대를 요청하세요.",
+  revokedBody: "워크스페이스 소유자가 취소했습니다. 아직 필요하다면 새 초대를 요청하세요.",
   usedTitle: "이 초대는 이미 사용되었습니다",
   usedBody:
-    "초대는 한 번만 사용할 수 있습니다. 이 초대로 이미 참여했다면 Mac에서 Manut AI를 열고 그 이메일로 로그인하세요. 아니라면 가게 소유자에게 새 초대를 요청하세요.",
+    "초대는 한 번만 사용할 수 있습니다. 이 초대로 이미 참여했다면 Mac에서 Manut AI를 열고 그 이메일로 로그인하세요. 아니라면 워크스페이스 소유자에게 새 초대를 요청하세요.",
   openManut: "Manut AI 열기",
-  fullTitle: "이 가게에는 이미 도우미가 3명 있습니다",
-  fullBody: "가게에는 도우미를 최대 3명까지 둘 수 있습니다. 소유자에게 한 명을 제거해 달라고 요청한 뒤 이 링크를 다시 여세요.",
+  fullTitle: "이 워크스페이스에는 이미 도우미가 3명 있습니다",
+  fullBody: "워크스페이스에는 도우미를 최대 3명까지 둘 수 있습니다. 소유자에게 한 명을 제거해 달라고 요청한 뒤 이 링크를 다시 여세요.",
   unknownTitle: "이 초대 링크는 사용할 수 없습니다",
-  unknownBody: "링크가 잘렸거나 변경되었을 수 있습니다. 가게 소유자에게 다시 보내 달라고 요청하세요.",
+  unknownBody: "링크가 잘렸거나 변경되었을 수 있습니다. 워크스페이스 소유자에게 다시 보내 달라고 요청하세요.",
 };

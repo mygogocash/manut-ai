@@ -709,3 +709,26 @@
   background: var(--warnbg);
   color: var(--ink);
 }
+
+/* ---- the page's column ---------------------------------------------------------------------------------------------------- */
+
+/* QA round 2: the grid and People sat at the left of a wide window while Home, chats and Code centre theirs. The page's column is
+   the redesign's reading width (the design system's "reading column up to 736px", as .mpage .col has it) and is centred. The top
+   bar stays across the page. The tiles' own 800px stop sits under this one, so the grid takes the column. */
+.mpage[data-testid="page-team"] .pane {
+  width: 100%;
+  max-width: 736px;
+  margin-inline: auto;
+  box-sizing: border-box;
+}
+.mpage[data-testid="page-team"] .teamp {
+  /* a paused team's card sits in the same column, not along the page's left edge */
+  justify-content: center;
+}
+.mpage[data-testid="page-team"] .teamp .pane {
+  flex: 1 1 auto;
+}
+.mpage[data-testid="page-team"] .tgrid,
+.mpage[data-testid="page-team"] .teamp .tp-paused {
+  max-width: 100%;
+}

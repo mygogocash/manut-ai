@@ -159,7 +159,7 @@ message or reconstruct an application owner from them" (`docs/second-window.md:9
 keep a second owner from growing beside main. Here each ticket makes the core the one owner of its domain and takes that
 domain from the page in the same change, so two stores of the same thing never exist. The core records the person's
 answer and settles it once; it does not answer for the person. Kit's dial, the one thing that does, stays in the page
-until its own cases are shared (row 223).
+until its own cases are shared (row 223, built: `apps/desktop/src/code/dial.cases.json`, written by `dialCases.test.ts` from the calls the dial's own suites make).
 
 ### What moves, and where
 
@@ -265,7 +265,7 @@ plays back, so the mock and the core cannot drift apart unnoticed.
    Row 216's first slice (4 Dec 2026) built steps 2 and 3 for the chats of the app's own process:
    `src-tauri/src/session_core/agent_asks.rs` opens each ask as the adapter emits it, before any page hears it; `core_answer`
    takes a command id, the request, the option, the revision seen and who decided, and answers with a receipt (accepted,
-   refused with approval-core's word, or undelivered); the same command id from the same chat for the same press gets the same receipt, while it is among the newest 512 kept in memory (a receipt is not kept past that. When one is evicted, a press for an ask already settled in a chat that still exists is decided again by the store, which answers `already_decided` and delivers nothing. An app restart drops the old in-memory chat and its store with every receipt, so nothing of it is answered afterwards). The page's answer route
+   refused with approval-core's word, or undelivered); the same command id from the same chat for the same press gets the same receipt, while it is among the newest 512 kept in memory (a receipt is not kept past that. When one is evicted, a press for an ask already settled in a chat that still exists is decided again by the store, which answers `already_decided` and delivers nothing. An app restart drops the old in-memory chat and its store with every receipt, so nothing of it is answered afterwards. An adapter that reuses a request id for a new ask is not protected from such a replay, since the command carries no ask generation, and that is left open). The page's answer route
    (`sessions/coreAnswer.ts`, under `respond.ts`) calls it in place of `chat_input`, and `chat_input`'s own answers are decided
    there too. Lanes the terminal helper keeps still settle under `DaemonLaneAsks`. Its second slice, row 216b (4 Dec 2026,
    `docs/decisions/216b-core-asks-rest.md`), moved the keep-awake edges and the end-of-turn notification of those chats into

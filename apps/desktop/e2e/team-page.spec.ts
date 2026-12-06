@@ -100,6 +100,20 @@ test.beforeEach(async () => {
 test.afterEach(bridgeComes);
 
 test.describe("See the team", () => {
+  test("the column is the reading width and sits in the middle of a wide window (QA round 2)", async ({ page }) => {
+    await page.setViewportSize({ width: 1600, height: 900 });
+    await openTeam(page);
+    const box = await page.locator('[data-testid="page-team"] .pane').boundingBox();
+    const page_ = await page.getByTestId("page-team").boundingBox();
+    expect(box && page_).toBeTruthy();
+    expect(box!.width).toBeLessThanOrEqual(736);
+    // the same room on both sides, to a pixel or two
+    const left = box!.x - page_!.x;
+    const right = page_!.x + page_!.width - (box!.x + box!.width);
+    expect(Math.abs(left - right)).toBeLessThanOrEqual(2);
+    expect(left).toBeGreaterThan(40);
+  });
+
   test("is a grid of tiles, one for each member, with its status as a word and Add a member last", async ({ page }) => {
     await openTeam(page);
     await expect(tiles(page)).toHaveCount(5);

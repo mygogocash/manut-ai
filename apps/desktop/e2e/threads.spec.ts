@@ -1,5 +1,5 @@
 // Threads under a bot (src/threads, bridge thread.*), against the mock bridge:
-// 1. right-click Kami -> "New thread · Kami" (first item) -> a row under Kami, the thread's chat with the composer
+// 1. right-click Kami -> "New chat · Kami" (first item) -> a row under Kami, the thread's chat with the composer
 //    focused -> send -> the message lands on that thread id (chat.send session=<thread>), and the row takes its title;
 // 2. the rows read as a tree: the bot list is role=tree, each bot row a treeitem aria-level=1, its threads a
 //    role=group inside it with treeitems aria-level=2 joined by a thin connector (two levels only);
@@ -134,11 +134,11 @@ test.describe("shots", () => {
   });
 });
 
-test("New thread · Kami opens an empty thread under Kami; a send lands on that thread id", async ({ page }) => {
+test("New chat · Kami opens an empty thread under Kami; a send lands on that thread id", async ({ page }) => {
   await setup(page);
   await page.getByTestId("bot-kami").click({ button: "right" });
   const menu = page.getByTestId("row-menu");
-  await expect(menu.getByRole("menuitem").first()).toHaveText("New thread · Kami");
+  await expect(menu.getByRole("menuitem").first()).toHaveText("New chat · Kami");
   await menu.getByTestId("row-new-thread").click();
   const [created] = await calls("thread.create");
   expect(created.params.bot).toBe("kami");
@@ -346,7 +346,7 @@ test("a thread row is a chat card: bubble with its state badge inside, title and
   await expect(go).toBeVisible();
   await expect.poll(() => row(ids.slack).evaluate((el) => getComputedStyle(el).backgroundColor)).not.toBe("rgba(0, 0, 0, 0)");
   // named for a screen reader, opened with Enter
-  await expect(row(ids.slack).getByTestId("thread-open")).toHaveAttribute("aria-label", "Open thread Slack 알림 문구 다듬기");
+  await expect(row(ids.slack).getByTestId("thread-open")).toHaveAttribute("aria-label", "Open chat Slack 알림 문구 다듬기");
   await row(ids.slack).getByTestId("thread-open").focus();
   await page.keyboard.press("Enter");
   await expect(page.getByTestId("thread-chat")).toHaveAttribute("data-thread", ids.slack);

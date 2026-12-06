@@ -33,6 +33,7 @@ import type {
   Msg,
   OpMap,
   ShopRow,
+  TurnUsage,
 } from "../../lib/protocol";
 import type { NodeSessionResult } from "../../harness/session";
 import { firstWords, type ThreadEvent, type ThreadOps } from "../../threads/types";
@@ -361,7 +362,7 @@ export class MockHost {
     return (this.ops[op as keyof AllOps] as (p: unknown) => unknown)(params);
   }
 
-  /** While the person views Ran Pa Noi, the sample shop they help at: Buddy alone, with the requests, as a helper's shop
+  /** While the person views Noi Photography, the sample shop they help at: Buddy alone, with the requests, as a helper's shop
    *  shows on the connected runtime (its session reads only what waits there); the demo team's lists are empty, and its
    *  writes are refused in words. Undefined for an op answered as usual. */
   private helpedView(op: string, p: Record<string, unknown>): unknown {
@@ -781,7 +782,7 @@ export class MockHost {
   /** Buddy's instructions for the shop the person views: the sample shop, what its team knows, and its members. */
   private buddyInstructions(): string {
     return buddyPrompt({
-      shop: { name: "the sample shop", sells: "scented candles and gift sets" },
+      shop: { name: "the sample workspace", sells: "brand and web design for small businesses" },
       memory: this.memory,
       team: BOT_SEED.filter((b) => !b.is_default).map((b) => ({ name: this.bots[b.name]?.display_name || b.display_name, role: b.description.toLowerCase() })),
       practice: true,
@@ -820,7 +821,11 @@ export class MockHost {
       withdrawn: (agentId) => {
         for (const [id, w] of this.pending) if (w.key === key && w.agent === agentId) this.dropAgentAsk(id, w);
       },
-      end: (outcome) => live() && this.endTurn(key, outcome),
+      end: (outcome, usage) => live() && this.endTurn(key, outcome, { usage }),
+      // after Stop the turn is over here; its usage goes out on its own event, and only while no newer turn has started in this chat
+      late: (usage) => {
+        if (!this.turns[key]) this.ev(key, "turn.usage", { usage });
+      },
     };
     this.mind.send({ key, text, before: this.before(key, text), prompt: this.buddyInstructions() }, out);
   }
@@ -862,7 +867,7 @@ export class MockHost {
       });
   }
 
-  private endTurn(key: string, outcome: "done" | "interrupted" | "error", { drop = false } = {}): void {
+  private endTurn(key: string, outcome: "done" | "interrupted" | "error", { drop = false, usage }: { drop?: boolean; usage?: TurnUsage | null } = {}): void {
     const t = this.turns[key];
     if (!t) return;
     t.timers.forEach(clearTimeout);
@@ -873,7 +878,8 @@ export class MockHost {
     const [bot, session] = splitKey(key);
     if (session === undefined) this.bots[bot].running = false;
     if (drop) this.queues[key] = [];
-    this.ev(key, "turn.end", { outcome });
+    // what the turn used, when Buddy's agent said (item 247); a scripted turn calls no model and says nothing
+    this.ev(key, "turn.end", { outcome, ...(usage ? { usage } : {}) });
     this.ev(key, "bot.status", { status: this.bots[bot].status, running: false });
     // A member Pause everyone stopped starts nothing, so a message that waited behind this turn keeps waiting for
     // Resume everyone (`startQueued` then sends it).
@@ -898,7 +904,7 @@ export class MockHost {
     this.schedule(key, [
       [80, () => this.ev(key, "status", { text: "Looking into it…" })],
       [200, () => this.ev(key, "thinking")],
-      ...this.tool(key, this.nextId("tool"), "read_orders", "today's orders", 350, 700),
+      ...this.tool(key, this.nextId("tool"), "read_invoices", "today's invoices", 350, 700),
       ...this.tool(key, this.nextId("tool"), "search_messages", "delivery", 750, 1150),
       [1200, () => this.ev(key, "thinking")],
       [1300, () => this.ev(key, "delta", { text: parts[0] })],
@@ -987,7 +993,7 @@ export class MockHost {
     const fail = /\bfail\b/.test(this.turns[key]?.text ?? "");
     const delegation = this.nextId("deleg");
     const kids = [
-      { id: this.nextId("sub"), goal: "Check stock for the weekend sale", step: "count_stock", out: "Every sale item is in stock." },
+      { id: this.nextId("sub"), goal: "Check the supplies for the spring launch", step: "count_stock", out: "Everything the launch needs is in stock." },
       { id: this.nextId("sub"), goal: "Draft the announcement", step: "write_draft", out: fail ? "The draft could not be saved." : "The draft is ready for you to read." },
     ];
     const tool_id = this.nextId("tool");
@@ -1674,7 +1680,7 @@ export class MockHost {
   };
 
   /** The person's shops as the switcher lists them: the ones they own first (their own sample shop, then each one they made
-   *  here, oldest first), then Ran Pa Noi, which they help at, as the API lists a person's shops. */
+   *  here, oldest first), then Noi Photography, which they help at, as the API lists a person's shops. */
   private shopRows(): ShopRow[] {
     const [own, ...helped] = sampleShops();
     return [own!, ...this.made.map((shop) => ({ ...shop })), ...helped];
@@ -1706,7 +1712,7 @@ export class MockHost {
     return { code: PRACTICE_OWNER_CODE, expiresAt: this.now() + OWNER_CODE_LIFE_MS / 1000 };
   }
 
-  /** Runs a Connections op on `shop`'s sample vault: the person's own shop's. At Ran Pa Noi they are a helper, and only Noi,
+  /** Runs a Connections op on `shop`'s sample vault: the person's own shop's. At Noi Photography they are a helper, and only Noi,
    *  its owner, sees its sign-ins and outposts, as the API answers a helper's session; any other shop is not theirs. */
   private atVault<T>(shop: unknown, run: () => VaultResult<T>): T {
     if (shop === HELPED_SHOP) throw new OpError("owner_only", "Only Noi, the workspace's owner, sees its sign-ins and outposts.");
@@ -1717,7 +1723,7 @@ export class MockHost {
     return done.value;
   }
 
-  /** Runs a Google Sheets op on `shop`'s sample sheet: the person's own shop's. At Ran Pa Noi they are a helper, and only Noi, its
+  /** Runs a Google Sheets op on `shop`'s sample sheet: the person's own shop's. At Noi Photography they are a helper, and only Noi, its
    *  owner, sees or changes its Google Sheets, as the API answers a helper's session; any other shop is not theirs. */
   private atGoogle<T>(shop: unknown, run: () => GoogleResult<T>): T {
     if (shop === HELPED_SHOP) throw new OpError("owner_only", "Only Noi, the workspace's owner, sees or changes its Google Sheets.");
@@ -1728,10 +1734,10 @@ export class MockHost {
     return done.value;
   }
 
-  /** Runs a People op on `shop`'s sample people: the person's own shop's. At Ran Pa Noi they are a helper, and only Noi, its owner,
+  /** Runs a People op on `shop`'s sample people: the person's own shop's. At Noi Photography they are a helper, and only Noi, its owner,
    *  sees or changes who can help there, as the API answers a helper's session; any other shop is not theirs. */
   private atPeople<T>(shop: unknown, run: () => PeopleResult<T>): T {
-    if (shop === HELPED_SHOP) throw new OpError("owner_only", "Only Noi, the workspace's owner, sees or changes who can help at Ran Pa Noi.");
+    if (shop === HELPED_SHOP) throw new OpError("owner_only", "Only Noi, the workspace's owner, sees or changes who can help at Noi Photography.");
     if (this.made.some((one) => one.id === shop)) throw new OpError("not_yet", MADE_IN_PRACTICE);
     if (shop !== OWN_SHOP) throw new OpError("not_found", "no such shop");
     const done = run();
@@ -1740,10 +1746,10 @@ export class MockHost {
   }
 
   /** Runs an op of the team's memory or routines on `shop`: the person's own sample shop's, or a shop they made here, which has the
-   *  demo team as every page shows it. At Ran Pa Noi they are a helper, and only Noi, its owner, sees or changes what its team knows
+   *  demo team as every page shows it. At Noi Photography they are a helper, and only Noi, its owner, sees or changes what its team knows
    *  and its routines, as the API answers a helper's session; any other shop is not theirs. `what` says which, for the words. */
   private atTeam<T>(shop: unknown, what: string, run: () => T): T {
-    if (shop === HELPED_SHOP) throw new OpError("owner_only", `Only Noi, the workspace's owner, sees or changes ${what} at Ran Pa Noi.`);
+    if (shop === HELPED_SHOP) throw new OpError("owner_only", `Only Noi, the workspace's owner, sees or changes ${what} at Noi Photography.`);
     if (shop !== OWN_SHOP && !this.made.some((one) => one.id === shop)) throw new OpError("not_found", "no such shop");
     return run();
   }
