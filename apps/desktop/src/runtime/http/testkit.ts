@@ -1359,6 +1359,8 @@ function ownerRoutineRoutes(api: FakeApi, owned: Owned, now: () => number): void
       if (held.record.status !== "decided" || held.record.decision.optionId !== "remove") return { status: 409, json: { error: "approval_required" } };
       const at = w.routines.findIndex((r) => r.id === body.routineId);
       if (at < 0) return { status: 404, json: { error: "not_found" } };
+      // The yes names the routine as the owner saw it: one renamed since is another question, and the yes is not spent on it.
+      if (w.routines[at].name !== (held.record.request.detail as { name: string }).name) return { status: 409, json: { error: "routine_changed" } };
       held.consumed = true;
       w.routines.splice(at, 1);
       return { status: 200, json: { removed: body.routineId } };
