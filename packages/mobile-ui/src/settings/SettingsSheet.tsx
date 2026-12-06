@@ -11,7 +11,7 @@
 // not here, not even disabled.
 import type { Machines } from "@manut/machine-client";
 import { formatMoney } from "@manut/format";
-import { Button, Segmented, Switch } from "@manut/ui-kit";
+import { Button, CheckIcon, Segmented, Switch } from "@manut/ui-kit";
 import { useEffect, useId, useLayoutEffect, useRef, useState, type ReactNode } from "react";
 import { keepTab } from "../frame/AskSheet";
 import { useSwipe } from "../frame/hooks";
@@ -126,6 +126,8 @@ export function SettingsSheet({ words: w, m, host, machines, practice, close }: 
   };
   const person = host.person;
   const budget = host.budget;
+  // Two or more workspaces to choose between; with one there is nothing to switch.
+  const switcher = host.workspaces && host.workspaces.options.length > 1 ? host.workspaces : null;
   const out = practice ? (practice.exit ? { label: w["phone.set.exitPractice"], run: practice.exit, busy: false } : null) : host.signOut ? { label: host.signOut.busy ? w["phone.set.signingOut"] : w["phone.set.signOut"], run: host.signOut.run, busy: host.signOut.busy === true } : null;
 
   return (
@@ -164,7 +166,57 @@ export function SettingsSheet({ words: w, m, host, machines, practice, close }: 
             <Group id={`${id}-you`}>
               {person?.name !== undefined && <Row label={w["phone.set.you"]} value={person.name} testId="settings-person" />}
               {person?.workspace !== undefined && <Row label={w["phone.set.workspace"]} value={person.workspace} testId="settings-workspace" />}
-              {host.switchWorkspace && <Row label={w["phone.set.switchWorkspace"]} onClick={host.switchWorkspace} testId="settings-switch" />}
+              {host.switchWorkspace && !switcher && <Row label={w["phone.set.switchWorkspace"]} onClick={host.switchWorkspace} testId="settings-switch" />}
+            </Group>
+          )}
+
+          {/* Switching workspace: a list of the person's own workspaces, the current one checked. Choosing one only changes which
+              workspace Scheduled, Customize and Budget work on; nothing is sent. */}
+          {switcher && (
+            <Group title={w["phone.set.switchWorkspace"]} id={`${id}-workspaces`}>
+              <li className="pm-li" role="none">
+                <div
+                  role="radiogroup"
+                  aria-label={w["phone.set.switchWorkspace"]}
+                  data-testid="settings-workspaces"
+                  // The arrow keys a radio group is expected to answer to: they move the choice to the next or previous workspace
+                  // and the focus with it, wrapping at the ends.
+                  onKeyDown={(event) => {
+                    const step = event.key === "ArrowDown" || event.key === "ArrowRight" ? 1 : event.key === "ArrowUp" || event.key === "ArrowLeft" ? -1 : 0;
+                    if (step === 0) return;
+                    event.preventDefault();
+                    const count = switcher.options.length;
+                    const at = switcher.options.findIndex((o) => o.id === switcher.current);
+                    const next = switcher.options[(at + step + count) % count];
+                    if (!next || next.id === switcher.current) return;
+                    switcher.choose(next.id);
+                    const radios = event.currentTarget.querySelectorAll<HTMLElement>('[role="radio"]');
+                    radios[(at + step + count) % count]?.focus();
+                  }}
+                >
+                  {switcher.options.map((option) => (
+                    <button
+                      key={option.id}
+                      type="button"
+                      role="radio"
+                      // Roving tab stop: Tab reaches the checked option only, and the arrows move within the group.
+                      tabIndex={option.id === switcher.current ? 0 : -1}
+                      aria-checked={option.id === switcher.current}
+                      className="pm-row pm-press pm-option"
+                      onClick={() => option.id !== switcher.current && switcher.choose(option.id)}
+                      data-testid="settings-workspace-option"
+                      data-workspace={option.id}
+                    >
+                      <span className="pm-label">{option.name}</span>
+                      {option.id === switcher.current && (
+                        <span className="pm-chev" aria-hidden="true">
+                          <CheckIcon />
+                        </span>
+                      )}
+                    </button>
+                  ))}
+                </div>
+              </li>
             </Group>
           )}
 
