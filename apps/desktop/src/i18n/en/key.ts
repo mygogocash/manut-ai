@@ -1,5 +1,5 @@
 export const key = {
-  "key.openBot": "Open bot 1 to 9",
+  "key.openBot": "Open team member 1 to 9",
   "key.search": "Command palette: go anywhere, do anything",
   "key.find": "Find in a chat or in Settings",
   "key.details": "Show or hide Details",

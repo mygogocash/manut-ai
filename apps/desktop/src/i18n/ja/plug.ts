@@ -3,7 +3,7 @@ import type { plug as en } from "../en/plug";
 export const plug: Record<keyof typeof en, string> = {
   // plugins (the page)
   "plug.title": "スキルとツール",
-  "plug.sub": "ボットに新しいツールや連携を追加します",
+  "plug.sub": "チームメンバーに新しいツールや連携を追加します",
   "plug.scope": "{bot} のプラグイン",
   "plug.placeholder": "必要なものを言葉で書いてください。例: 学習ログを見張って、終わったら知らせてくれるものを入れて",
   "plug.tab.installed": "インストール済み",

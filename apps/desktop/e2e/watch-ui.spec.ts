@@ -89,7 +89,7 @@ test("watch rows: where and what, ok, paused, and not readable never green", asy
   await bad.getByRole("button").first().click();
   await expect(page.getByTestId("watch-unreadable")).toContainText("Can't read this channel");
   await expect(page.getByTestId("watch-reason")).toContainText("#support-vip");
-  await expect(page.getByTestId("watch-reason")).toContainText("Invite the bot");
+  await expect(page.getByTestId("watch-reason")).toContainText("Invite the team member");
   await expect(page.getByTestId("watch-where")).toHaveText("Slack #support-vip");
   await expect(page.getByTestId("watch-what")).toHaveText("a customer asks to escalate");
   await expect(page.getByTestId("watch-checks")).toContainText("tried");

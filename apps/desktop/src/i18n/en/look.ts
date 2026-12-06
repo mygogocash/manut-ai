@@ -10,7 +10,7 @@ export const look = {
   "look.open": "Open",
   "look.softHint": "Both sides in quiet tinted bubbles",
   "look.solidHint": "Your messages in the accent colour",
-  "look.openHint": "The bot writes on the page; only you are in bubbles",
+  "look.openHint": "The team member writes on the page; only you are in bubbles",
   "look.size": "Text size",
   "look.sizeHint": "Everything you read in the app",
   "look.small": "Small",
@@ -70,7 +70,7 @@ export const look = {
   "look.band.subtle": "a grey band",
   "look.band.hov": "a highlighted row",
   "look.width": "Chat width",
-  "look.widthHint": "How wide the conversation runs",
+  "look.widthHint": "How wide the chat runs",
   "look.narrow": "Narrow",
   "look.wide": "Wide",
   // said to a screen reader once a theme is chosen (the flow: "The change is announced: 'Dark theme'")
