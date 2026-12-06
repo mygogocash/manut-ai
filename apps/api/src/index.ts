@@ -48,6 +48,8 @@ import { RelayObject } from "./relay-object";
 import { ScheduleObject } from "./schedule-object";
 import { signUpsOpen } from "./self-serve";
 import { budgetRoute } from "./shop-budget";
+import { notifyRoute } from "./notify";
+import { summaryRoute } from "./daily-summary";
 import { shopsRoute } from "./shops";
 import { listTasks } from "./task-list";
 import { TaskObject, type TaskRecordJSON } from "./task-object";
@@ -1035,6 +1037,13 @@ export default {
     // The shop's AI spend and budget this month (shop-budget.ts), for its owner and a helper the owner lets see it.
     const budget = await budgetRoute(request, url, env);
     if (budget) return budget;
+    // A person's workspace notifications (notify.ts, item 349): their device's registration and their settings, from
+    // their own shop session.
+    const notify = await notifyRoute(request, url, env);
+    if (notify) return notify;
+    // The owner's switch for Manut's daily summary (daily-summary.ts), which spends from that budget only while it is on.
+    const summary = await summaryRoute(request, url, env);
+    if (summary) return summary;
     // The vault's site sign-ins and the outposts (browser-control.ts). The admin gate above already required both
     // credentials and the exact method for the operator's routes; an outpost's own routes need its credential.
     // Sealing one shop's vault again under the current key after a rotation (vault-reseal.ts), under the gate above.

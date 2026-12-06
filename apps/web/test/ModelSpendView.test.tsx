@@ -151,7 +151,7 @@ describe("the Model spend page", () => {
     expect(within(tile("Spent")).getByText("฿0")).toBeTruthy();
     expect(within(tile("Left")).getByText("฿200")).toBeTruthy();
     expect(within(tile("Monthly cap")).getByText("฿200")).toBeTruthy();
-    expect(within(tile("Monthly cap")).getByText("The default. No operator has set one for this shop.")).toBeTruthy();
+    expect(within(tile("Monthly cap")).getByText("The default. No operator has set one for this workspace.")).toBeTruthy();
     expect(screen.queryByRole("table")).toBeNull();
     expect(screen.getByLabelText("New monthly cap in baht")).toBeTruthy();
   });
@@ -213,7 +213,7 @@ describe("the Model spend page", () => {
     });
 
     expect((await screen.findByRole("alert")).textContent)
-      .toContain("The API could not read this shop's model meter, so no spend is shown. Try again.");
+      .toContain("The API could not read this workspace's model meter, so no spend is shown. Try again.");
     answer = usage();
     fireEvent.click(screen.getByRole("button", { name: "Refresh" }));
     await screen.findByRole("region", { name: "Spent" });
@@ -237,20 +237,20 @@ describe("the Model spend page", () => {
     await screen.findByText("Could not reach the API. Check the connection and try again.");
   });
 
-  it("says there are no shops when there are none, and waits while the shops themselves load", async () => {
+  it("says there are no workspaces when there are none, and waits while the workspaces themselves load", async () => {
     const { getModelUsage } = renderPage(async () => usage(), { shops: [], tenant: null });
-    expect(await screen.findByText("No shops yet.")).toBeTruthy();
-    expect(screen.queryByLabelText("Shop")).toBeNull();
+    expect(await screen.findByText("No workspaces yet.")).toBeTruthy();
+    expect(screen.queryByLabelText("Workspace")).toBeNull();
     expect(getModelUsage).not.toHaveBeenCalled();
   });
 
-  it("waits with a skeleton while the shop list loads, and reads nothing until it has a shop", async () => {
+  it("waits with a skeleton while the workspace list loads, and reads nothing until it has a workspace", async () => {
     const { getModelUsage } = renderPage(async () => usage(), { shops: null, tenant: null });
     expect(screen.getByLabelText("Loading model spend")).toBeTruthy();
     expect(getModelUsage).not.toHaveBeenCalled();
   });
 
-  it("reads another shop or another month, keeps the month when the shop changes, and goes back to this month", async () => {
+  it("reads another workspace or another month, keeps the month when the workspace changes, and goes back to this month", async () => {
     const { getModelUsage } = renderPage(async (tenant, month) =>
       tenant === "t2" ? empty({ tenant: "t2", month: month ?? "2026-11" }) : usage({ month: month ?? "2026-11" }));
 
@@ -266,18 +266,18 @@ describe("the Model spend page", () => {
     await screen.findByRole("region", { name: "October 2026" });
     expect(getModelUsage).toHaveBeenLastCalledWith("t1", "2026-10");
 
-    fireEvent.change(screen.getByLabelText("Shop"), { target: { value: "t2" } });
+    fireEvent.change(screen.getByLabelText("Workspace"), { target: { value: "t2" } });
     await waitFor(() => expect(getModelUsage).toHaveBeenLastCalledWith("t2", "2026-10"));
     await screen.findByText("No model calls in October 2026.");
 
     fireEvent.change(months, { target: { value: "" } });
     await waitFor(() => expect(getModelUsage).toHaveBeenLastCalledWith("t2", undefined));
     await screen.findByText("No model calls yet this month.");
-    expect((screen.getByLabelText("Shop") as HTMLSelectElement).value).toBe("t2");
+    expect((screen.getByLabelText("Workspace") as HTMLSelectElement).value).toBe("t2");
   });
 
   it("speaks of a month that is over in the past tense, and says its cap is today's, since the API keeps no history", async () => {
-    const PAST_NOTE = "The cap and what is left use the shop's cap as it is now. The API does not keep what the cap was in an earlier month.";
+    const PAST_NOTE = "The cap and what is left use the workspace's cap as it is now. The API does not keep what the cap was in an earlier month.";
     renderPage(async (_tenant, month) => usage({ month: month ?? "2026-11", remainingSatang: 0 }));
     await screen.findByRole("region", { name: "November 2026" });
     expect(screen.getByText("New calls are refused until the cap is raised or the month turns.")).toBeTruthy();
@@ -293,11 +293,11 @@ describe("the Model spend page", () => {
     expect(screen.queryByText(PAST_NOTE)).toBeNull();
   });
 
-  it("starts on the shop chosen in the side menu", async () => {
+  it("starts on the workspace chosen in the side menu", async () => {
     const { getModelUsage } = renderPage(async (tenant) => usage({ tenant }), { tenant: "t2" });
     await screen.findByRole("region", { name: "Spent" });
     expect(getModelUsage).toHaveBeenCalledWith("t2", undefined);
-    expect((screen.getByLabelText("Shop") as HTMLSelectElement).value).toBe("t2");
+    expect((screen.getByLabelText("Workspace") as HTMLSelectElement).value).toBe("t2");
   });
 
   it("lists the month's calls as the API sent them, with tokens, cost and how each ended", async () => {
@@ -344,7 +344,7 @@ describe("the Model spend page", () => {
   });
 });
 
-describe("the Model spend page's shops near or at their caps", () => {
+describe("the Model spend page's workspaces near or at their caps", () => {
   /// Noted at 10:00 on 20 and 21 November, days this suite never runs on, so the page words the times the same every day.
   const crossing = (percent: number, overrides: Partial<ModelCrossing> = {}): ModelCrossing => ({
     percent, at: percent === 100 ? "2026-11-21T03:00:00.000Z" : "2026-11-20T03:00:00.000Z", capSatang: 10000,
@@ -360,7 +360,7 @@ describe("the Model spend page's shops near or at their caps", () => {
   };
   const list = () => screen.findByRole("list", { name: "Near or at the cap this month" });
 
-  it("lists the shops at their caps, then those near them, each with what it reached last, from one read", async () => {
+  it("lists the workspaces at their caps, then those near them, each with what it reached last, from one read", async () => {
     const { getModelAlerts } = renderPage(async () => usage(), { alerts: async () => LISTED });
 
     const items = within(await list()).getAllByRole("listitem");
@@ -377,7 +377,7 @@ describe("the Model spend page's shops near or at their caps", () => {
     expect(getModelAlerts).toHaveBeenCalledWith();
   });
 
-  it("shows a listed shop's month below when its Show is pressed, this month's", async () => {
+  it("shows a listed workspace's month below when its Show is pressed, this month's", async () => {
     const { getModelUsage } = renderPage(async (tenant, month) => usage({ tenant, month: month ?? "2026-11" }),
       { alerts: async () => LISTED });
     await screen.findByRole("region", { name: "November 2026" });
@@ -386,24 +386,24 @@ describe("the Model spend page's shops near or at their caps", () => {
 
     fireEvent.click(within(await list()).getByRole("button", { name: "Show Sabai Tea's model spend" }));
     await waitFor(() => expect(getModelUsage).toHaveBeenLastCalledWith("t2", undefined));
-    expect((screen.getByLabelText("Shop") as HTMLSelectElement).value).toBe("t2");
+    expect((screen.getByLabelText("Workspace") as HTMLSelectElement).value).toBe("t2");
     expect((screen.getByLabelText("Month") as HTMLSelectElement).value).toBe("");
   });
 
-  it("says when no shop is near its cap", async () => {
+  it("says when no workspace is near its cap", async () => {
     renderPage(async () => usage());
-    expect(await screen.findByText("No shop's model spend has reached 80% of its cap this month.")).toBeTruthy();
+    expect(await screen.findByText("No workspace's model spend has reached 80% of its cap this month.")).toBeTruthy();
     expect(screen.queryByRole("list", { name: "Near or at the cap this month" })).toBeNull();
   });
 
-  it("says when the list cannot be read, keeps the shop's month, and reads again from Try again and Refresh", async () => {
+  it("says when the list cannot be read, keeps the workspace's month, and reads again from Try again and Refresh", async () => {
     let answer: ModelAlerts | ApiError = new ApiError(503, "alerts_unavailable");
     const { getModelAlerts } = renderPage(async () => usage(), { alerts: async () => {
       if (answer instanceof ApiError) throw answer;
       return answer;
     } });
 
-    expect((await screen.findByRole("alert")).textContent).toContain("The API could not read which shops are near their caps. Try again.");
+    expect((await screen.findByRole("alert")).textContent).toContain("The API could not read which workspaces are near their caps. Try again.");
     expect(await screen.findByRole("region", { name: "Spent" })).toBeTruthy();
     answer = LISTED;
     fireEvent.click(screen.getByRole("button", { name: "Try again" }));
@@ -416,12 +416,12 @@ describe("the Model spend page's shops near or at their caps", () => {
     expect(getModelAlerts).toHaveBeenCalledTimes(3);
   });
 
-  it("says when the month had more shops than one read lists", async () => {
+  it("says when the month had more workspaces than one read lists", async () => {
     renderPage(async () => usage(), { alerts: async () => ({ ...LISTED, truncated: true }) });
-    expect(await screen.findByText("Showing the first 3 shops: the API lists no more at once.")).toBeTruthy();
+    expect(await screen.findByText("Showing the first 3 workspaces: the API lists no more at once.")).toBeTruthy();
   });
 
-  it("reads the list again after a cap is changed, which can put a shop on it or take it off", async () => {
+  it("reads the list again after a cap is changed, which can put a workspace on it or take it off", async () => {
     const SET: ModelCap = { tenant: "t1", capSatang: 20000, capSource: "default", capOverride: null };
     const { getModelAlerts } = renderPage(async () => usage(), { set: async () => SET });
     await screen.findByRole("region", { name: "Spent" });
@@ -430,7 +430,7 @@ describe("the Model spend page's shops near or at their caps", () => {
     await waitFor(() => expect(getModelAlerts).toHaveBeenCalledTimes(2));
   });
 
-  it("says in the shop's month which thresholds its spend reached, and when", async () => {
+  it("says in the workspace's month which thresholds its spend reached, and when", async () => {
     renderPage(async () => usage({ crossings: [crossing(80, { capSatang: 30000, spentSatang: 24001 })] }));
     const month = await screen.findByRole("region", { name: "November 2026" });
     expect(within(month).getByText("Reached 80% of its ฿300 cap on 20 November at 10:00, with ฿240.01 spent.")).toBeTruthy();
@@ -519,7 +519,7 @@ describe("the Model spend page's cap form", () => {
   it("clears an operator's override so the default applies again, and confirms from the API's answer", async () => {
     const { getModelUsage, setModelCap } = await open({ set: async () => DEFAULT_CAP });
 
-    expect(screen.getByText("Removes this shop's own cap, so the default applies again.")).toBeTruthy();
+    expect(screen.getByText("Removes this workspace's own cap, so the default applies again.")).toBeTruthy();
     fireEvent.click(screen.getByRole("button", { name: "Use the default cap" }));
     expect((await screen.findByRole("status")).textContent)
       .toBe("The cap for Baan Mali is now ฿200, the default. The override is cleared.");
@@ -527,11 +527,11 @@ describe("the Model spend page's cap form", () => {
     await waitFor(() => expect(getModelUsage).toHaveBeenCalledTimes(2));
   });
 
-  it("has nothing to clear on a shop that already uses the default cap", async () => {
+  it("has nothing to clear on a workspace that already uses the default cap", async () => {
     const { setModelCap } = await open({}, async () => empty());
     const clear = screen.getByRole("button", { name: "Use the default cap" }) as HTMLButtonElement;
     expect(clear.disabled).toBe(true);
-    expect(screen.getByText("This shop already uses the default cap.")).toBeTruthy();
+    expect(screen.getByText("This workspace already uses the default cap.")).toBeTruthy();
     fireEvent.click(clear);
     expect(setModelCap).not.toHaveBeenCalled();
   });
@@ -598,14 +598,14 @@ describe("the Model spend page's cap form", () => {
     expect(setModelCap).toHaveBeenCalledTimes(1);
   });
 
-  it("starts each shop's form afresh, with neither the typed text nor the confirmation of another shop", async () => {
+  it("starts each workspace's form afresh, with neither the typed text nor the confirmation of another workspace", async () => {
     await open({}, async () => usage());
     typeCap("250");
     setCap();
     await screen.findByRole("status");
     typeCap("123");
 
-    fireEvent.change(screen.getByLabelText("Shop"), { target: { value: "t2" } });
+    fireEvent.change(screen.getByLabelText("Workspace"), { target: { value: "t2" } });
     await screen.findByRole("region", { name: "Spent" });
     expect(screen.queryByRole("status")).toBeNull();
     expect(field().value).toBe("");
@@ -619,7 +619,7 @@ describe("the Model spend page in the console", () => {
     return renderWithApi(<OpsConsole />, api);
   }
 
-  it("opens from the side menu and reads the chosen shop's month from the practice API", async () => {
+  it("opens from the side menu and reads the chosen workspace's month from the practice API", async () => {
     openConsole();
 
     // The console opens on the Shops table, which also names each shop, so the menu is told apart from it.
@@ -648,16 +648,16 @@ describe("the Model spend page in the console", () => {
     expect(nav.getAttribute("aria-current")).toBeNull();
   });
 
-  it("shows a shop with no calls on the default cap", async () => {
+  it("shows a workspace with no calls on the default cap", async () => {
     openConsole();
     fireEvent.click(await screen.findByRole("button", { name: "Model spend" }));
     await screen.findByRole("region", { name: "Spent" });
 
-    fireEvent.change(screen.getByLabelText("Shop"), { target: { value: "shop_sabaitea" } });
+    fireEvent.change(screen.getByLabelText("Workspace"), { target: { value: "shop_sabaitea" } });
     await screen.findByText("No spend yet");
     expect(screen.getByText("No model calls yet this month.")).toBeTruthy();
     expect(within(tile("Monthly cap")).getByText("฿200")).toBeTruthy();
-    expect(within(tile("Monthly cap")).getByText("The default. No operator has set one for this shop.")).toBeTruthy();
+    expect(within(tile("Monthly cap")).getByText("The default. No operator has set one for this workspace.")).toBeTruthy();
   });
 
   it("changes a cap through the practice API, shows the new figures, and the Audit page records who did it", async () => {
@@ -680,7 +680,7 @@ describe("the Model spend page in the console", () => {
     expect(within(log).getByText("An operator (no Access identity) set the monthly model cap to ฿250.")).toBeTruthy();
   });
 
-  it("clears the override it was given, which puts the shop back on the default cap", async () => {
+  it("clears the override it was given, which puts the workspace back on the default cap", async () => {
     openConsole();
     fireEvent.click(await screen.findByRole("button", { name: "Model spend" }));
     await screen.findByRole("region", { name: "Spent" });
@@ -688,17 +688,17 @@ describe("the Model spend page in the console", () => {
     fireEvent.click(screen.getByRole("button", { name: "Use the default cap" }));
     expect((await screen.findByRole("status")).textContent)
       .toBe("The cap for Baan Mali is now ฿200, the default. The override is cleared.");
-    await waitFor(() => expect(within(tile("Monthly cap")).getByText("The default. No operator has set one for this shop.")).toBeTruthy());
+    await waitFor(() => expect(within(tile("Monthly cap")).getByText("The default. No operator has set one for this workspace.")).toBeTruthy());
     expect(within(tile("Left")).getByText("฿13.41")).toBeTruthy();
     expect((screen.getByRole("button", { name: "Use the default cap" }) as HTMLButtonElement).disabled).toBe(true);
   });
 
-  it("puts a shop on the list when its cap is lowered under 80% of its spend, and the Audit page says it was noted", async () => {
+  it("puts a workspace on the list when its cap is lowered under 80% of its spend, and the Audit page says it was noted", async () => {
     openConsole();
     fireEvent.click(await screen.findByRole("button", { name: "Model spend" }));
     await screen.findByRole("region", { name: "Spent" });
     // ฿186 of the ฿300 cap is 62%: no shop is near its cap.
-    expect(await screen.findByText("No shop's model spend has reached 80% of its cap this month.")).toBeTruthy();
+    expect(await screen.findByText("No workspace's model spend has reached 80% of its cap this month.")).toBeTruthy();
 
     // Back on the ฿200 default, ฿186 is 93%.
     fireEvent.click(screen.getByRole("button", { name: "Use the default cap" }));
@@ -711,7 +711,7 @@ describe("the Model spend page in the console", () => {
     fireEvent.click(screen.getByRole("button", { name: "Audit" }));
     const log = await screen.findByRole("list", { name: "Baan Mali's audit log" });
     expect(within(log).getByText(
-      "Manut AI noted that the shop's model spend in November 2026 reached 80% of its monthly cap of ฿200.")).toBeTruthy();
+      "Manut AI noted that the workspace's model spend in November 2026 reached 80% of its monthly cap of ฿200.")).toBeTruthy();
   });
 
   it("names the setting when the practice API's gateway settings cannot be read", async () => {
@@ -724,6 +724,6 @@ describe("the Model spend page in the console", () => {
   it("says the meter is unavailable when the practice API's meter is down", async () => {
     openConsole({ modelGateway: { meterUnavailable: true } });
     fireEvent.click(await screen.findByRole("button", { name: "Model spend" }));
-    expect((await screen.findByRole("alert")).textContent).toContain("The API could not read this shop's model meter");
+    expect((await screen.findByRole("alert")).textContent).toContain("The API could not read this workspace's model meter");
   });
 });

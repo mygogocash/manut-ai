@@ -5,7 +5,7 @@
 /// on the phone") gives the greeting, "{n} need you", Buddy's morning brief and the tabs; a request's card says what it
 /// does and shows its exact words, as the approval page does. Signing in uses the join page's words (join/strings.ts).
 
-import { macEn, type MacStrings, type SettingsWords } from "@manut/mobile-ui";
+import { attachEn, macEn, type ControlsWords, type DataWords, type MacStrings, type SettingsWords, type SitesWords } from "@manut/mobile-ui";
 import type { CompanionRefusal } from "./companion";
 import type { AttachWords } from "@manut/mobile-ui";
 
@@ -69,6 +69,11 @@ export type AppStrings = {
   /// The words of Settings and Search in the mobile shell (item 340), under the same keys the phone's dictionaries use
   /// (apps/desktop/src/i18n/<lang>/phone.ts), so the one screen is drawn with either. Workspace, never shop.
   settings: SettingsWords;
+  /// The words of Scheduled and Customize (item 344a). English, as the app's other words are until its Thai table (item 334).
+  controls: ControlsWords;
+  /// The words of Sites and Data controls (item 344b), English as `controls` are.
+  sites: SitesWords;
+  data: DataWords;
   greeting:(part: "morning" | "afternoon" | "evening", name: string | null) => string;
 
   briefTitle: string;
@@ -115,6 +120,23 @@ export type AppStrings = {
   signingOut: string;
   signOutOffline: string;
   signOutFailed: string;
+  /// Workspace notifications (item 349): the row on each workspace, and the words a workspace push shows (swPush.ts).
+  notify: {
+    title: string;
+    body: string;
+    quiet: (start: string, end: string) => string;
+    loading: string;
+    unsupported: string;
+    unavailable: string;
+    denied: string;
+    failed: string;
+    retry: string;
+    on: string;
+    off: string;
+    pushTitle: string;
+    pushOne: string;
+    pushMany: (n: number) => string;
+  };
 
   needsTitle: string;
   loadingNeeds: string;
@@ -213,7 +235,7 @@ const KIND_TAGS: Readonly<Record<string, string>> = {
   money: "Money",
   public_post: "Public post",
   payment_confirmation: "Payment",
-  command: "Shop records",
+  command: "Workspace records",
 };
 
 const OPERATION_TAGS: Readonly<Record<string, string>> = {
@@ -224,21 +246,21 @@ const OPERATION_TAGS: Readonly<Record<string, string>> = {
 
 const CONSEQUENCES: Readonly<Record<string, string>> = {
   "line.message.push": "Sends a reply to a customer on LINE. It can't be unsent.",
-  "google.sheets.append": "Adds a month of the shop's books to the owner's Google Sheet.",
-  "browser.submit": "Fills in a form on a website and sends it for the shop.",
+  "google.sheets.append": "Adds a month of the workspace's books to the owner's Google Sheet.",
+  "browser.submit": "Fills in a form on a website and sends it for the workspace.",
   message: "Sends a message. It can't be unsent.",
   reply: "Sends a reply. It can't be unsent.",
-  money: "Moves the shop's money.",
+  money: "Moves the workspace's money.",
   public_post: "Posts where anyone can see it.",
   payment_confirmation: "Tells a customer their payment arrived, which releases the goods.",
-  command: "Changes the shop's own records.",
+  command: "Changes the workspace's own records.",
 };
 
 const OWNER_ONLY: Readonly<Record<string, string>> = {
   money: "Only the owner can approve money.",
   public_post: "Only the owner can approve public posts.",
   payment_confirmation: "Only the owner can confirm that a payment arrived.",
-  command: "Only the owner can approve changes to the shop's own records.",
+  command: "Only the owner can approve changes to the workspace's own records.",
 };
 
 export const en: AppStrings = {
@@ -250,10 +272,10 @@ export const en: AppStrings = {
   opening: "Opening Manut AI",
 
   signInTitle: "Sign in to Manut AI",
-  signInBody: "Sign in with your email address to see what waits for you in your shops.",
+  signInBody: "Sign in with your email address to see what waits for you in your workspaces.",
   offTitle: "Signing in isn't on yet",
   offBody:
-    "Manut AI can't sign you in with an email code yet, so this app can't open your shops today. The approval links Manut AI sends you on LINE still work.",
+    "Manut AI can't sign you in with an email code yet, so this app can't open your workspaces today. The approval links Manut AI sends you on LINE still work.",
   signedOutTitle: "You're signed out",
   signedOutBody: "Your sign-in on this phone ended. Sign in again to see what waits for you.",
   startFailedTitle: "Manut AI did not answer",
@@ -261,7 +283,7 @@ export const en: AppStrings = {
   tryAgain: "Try again",
 
   needYou: (n) => `${n} need you`,
-  tabs: { today: "Today", needs: "Needs you", chat: "Chat", shops: "Shops", mac: "Your machines" },
+  tabs: { today: "Today", needs: "Needs you", chat: "Chat", shops: "Workspaces", mac: "Your machines" },
   sections: "Sections",
   shell: {
     home: "Home",
@@ -294,6 +316,204 @@ export const en: AppStrings = {
     deck: "Right now",
     allClear: "Nothing needs you",
     needsYouCount: "Needs you, {count} waiting",
+  },
+  controls: {
+    scheduled: "Scheduled",
+    scheduledHint: "What your team does on its own, and when. Pause one any time.",
+    scheduledEmpty: "Nothing is scheduled yet.",
+    customize: "Customize",
+    customizeHint: "What Manut remembers about your business. You can read, correct and remove all of it.",
+    customizeEmpty: "Nothing remembered yet.",
+    loading: "Loading…",
+    loadFailed: "This did not load. Try again.",
+    retry: "Try again",
+    changeFailed: "That did not work. Check the list to see where things stand now.",
+    paused: "Paused",
+    nextRun: "Next: {when}",
+    pause: "Pause",
+    resume: "Resume",
+    pauseNamed: "Pause {name}",
+    resumeNamed: "Resume {name}",
+    nightLabel: "Night replies without asking",
+    nightSays:
+      "From {from} to {to}, replies that only say where a customer's order is go out without asking you. Anything about money, refunds, or an order that cannot be found still asks first.",
+    nightTurnOn: "Turn on",
+    nightCancel: "Cancel",
+    nightIsOn: "Order-status replies go out on their own from {from} to {to}. Anything else still asks first.",
+    nightNotReply: "Night replies are only for a routine that replies to customers.",
+    nightNotNight: "Night replies are only for a routine that runs in a window crossing midnight, such as 21:00 to 08:00.",
+    remove: "Remove",
+    removeNamed: "Remove {name}",
+    removeAsk: "Remove this routine? It stops running and its past runs are deleted. This cannot be undone.",
+    removeYes: "Remove it",
+    keepRoutine: "Keep it",
+    notFound: "That is gone already.",
+    ownerOnly: "Only the owner can do this.",
+    waiting: "Waiting for your OK",
+    waitingNote: "A fact waiting for your OK is not used until you confirm it.",
+    itsTrue: "It's true",
+    correct: "Correct",
+    forget: "Forget",
+    itsTrueNamed: "It's true: {text}",
+    correctNamed: "Correct: {text}",
+    forgetNamed: "Forget: {text}",
+    remember: "Remember",
+    rememberLabel: "Tell Manut something to remember",
+    correctLabel: "New words for this fact",
+    save: "Save",
+    cancel: "Cancel",
+    forgetAsk: "Forget “{text}”? Manut stops using it and does not learn it again unless you say it yourself.",
+    forgetYes: "Forget it",
+    keep: "Keep it",
+    sourceOwner: "You told Manut",
+    sourceLearned: "Learned by Manut",
+    corrected: "Corrected by you",
+    alreadyKnown: "Manut already knows this.",
+    invalidText: "Say it in 1 to 280 characters.",
+    full: "Manut already holds {max} facts. Forget one first.",
+    factGone: "That fact is gone already.",
+    factChanged: "That fact changed while you were looking. Look again.",
+    askEnded: "That question ran out, so nothing was forgotten. Press Forget to ask again.",
+    forgotten: "Forgotten.",
+  },
+  sites: {
+    sites: "Sites",
+    sitesHint: "The sites your team signs in to for you, the machines that run its browser, and Google Sheets.",
+    loading: "Loading…",
+    loadFailed: "This did not load. Try again.",
+    retry: "Try again",
+    changeFailed: "That did not work. Nothing was changed.",
+    cancel: "Cancel",
+    save: "Save",
+    signIns: "Saved sign-ins",
+    signInsEmpty: "No saved sign-ins yet.",
+    memberNames: { nam: "Nam", pim: "Pim", ton: "Ton", kit: "Kit" },
+    usedBy: "Used by {names}",
+    passwordSet: "Password set {when}",
+    broken: "The site refused the password",
+    addSignIn: "Add a sign-in",
+    siteLabel: "Site name",
+    originsLabel: "Site addresses",
+    originsHelp: "One per line, as the browser shows it, such as https://sellercenter.lazada.co.th",
+    usernameLabel: "Account",
+    passwordLabel: "Password",
+    passwordChangeHelp: "Type it again when you change the account or add an address. Leave it empty when you only take an address away.",
+    membersLabel: "Who may use it",
+    add: "Add",
+    newPassword: "New password",
+    whoMayUse: "Who may use it",
+    rename: "Rename",
+    changeAccount: "Change account",
+    remove: "Remove",
+    newPasswordNamed: "New password for {site}",
+    whoMayUseNamed: "Who may use {site}",
+    renameNamed: "Rename {site}",
+    changeAccountNamed: "Change the account for {site}",
+    removeNamed: "Remove {site}",
+    removeSignInAsk: "Remove the sign-in for {site} ({username})? Your team can no longer sign in there, and its password is deleted. This cannot be undone.",
+    removeYes: "Remove it",
+    keep: "Keep it",
+    saved: "Saved.",
+    outposts: "Machines",
+    outpostsHint: "The machines that run your team's browser.",
+    outpostsEmpty: "No machines yet.",
+    thisMac: "This Mac",
+    cloud: "Cloud",
+    online: "Online",
+    asleep: "Asleep",
+    outpostNameLabel: "Name",
+    renameOutpostNamed: "Rename {name}",
+    removeOutpostNamed: "Remove {name}",
+    removeOutpostAsk: "Remove {name}? It stops working at once, and what it was about to do is stopped. This cannot be undone.",
+    google: "Google Sheets",
+    googleHint: "Ton writes your monthly books to a sheet in your own Google Drive, and asks you before each month goes.",
+    googleConnected: "Connected",
+    googleNotConnected: "Not connected",
+    googleSheet: "Sheet: {title}",
+    openSheet: "Open the sheet",
+    connect: "Connect Google",
+    connectOpen: "Google's page is ready. Open it, say yes there, then come back and check again.",
+    connectLink: "Open Google's page",
+    disconnect: "Disconnect",
+    disconnectAsk: "Disconnect Google? Ton stops writing your books to the sheet. The sheet stays in your Drive.",
+    disconnectYes: "Disconnect",
+    disconnected: "Google is disconnected.",
+    monthLabel: "Month to send",
+    sendBooks: "Send the books",
+    booksAsked: "Ton asked you first. The month is waiting in Needs you.",
+    booksDraft: "Ton kept a draft.",
+    refusal: {
+      invalid_site: "Give the site a name of 1 to 80 characters.",
+      invalid_origins: "Give 1 to 5 addresses, each starting with https:// and nothing after the site, such as https://sellercenter.lazada.co.th",
+      invalid_username: "Type the account, up to 256 characters.",
+      invalid_password: "Type the password, up to 1,024 characters.",
+      invalid_members: "Choose at least one member.",
+      invalid_name: "Give it a name of 1 to 80 characters.",
+      password_required: "Type the password again to change the account or add an address.",
+      no_change: "That is the same account and addresses. Nothing was changed.",
+      too_many_sign_ins: "You already have 50 saved sign-ins. Remove one first.",
+      sign_in_not_found: "That sign-in is gone already.",
+      outpost_not_found: "That machine is gone already.",
+      vault_not_configured: "Saved sign-ins are not set up yet. Nothing was saved.",
+      vault_unavailable: "Saved sign-ins could not be reached. Try again.",
+      google_not_configured: "Google Sheets is not set up yet.",
+      not_connected: "Google is not connected.",
+      google_broken: "Google stopped working. Connect Google again.",
+      month_not_over: "That month is not over yet.",
+      month_incomplete: "That month is too far back to send whole.",
+      team_paused: "Your team is paused. Resume it first.",
+      member_off: "Ton is turned off. Turn Ton on first.",
+      owner_only: "Only the owner can do this.",
+      network: "No answer came. Check the connection and try again.",
+    },
+  },
+  data: {
+    data: "Data controls",
+    dataHint: "Save a copy of everything kept for this workspace, delete a chat, or delete your account.",
+    loading: "Loading…",
+    loadFailed: "This did not load. Try again.",
+    retry: "Try again",
+    changeFailed: "That did not work. Check the list to see where things stand now.",
+    keep: "Keep it",
+    exportTitle: "Export",
+    exportHint: "A file with everything kept for this workspace, for you to keep. It holds your customers' words, so keep it safe.",
+    exportButton: "Save a copy",
+    exported: "Saved as {name}.",
+    chatsTitle: "Delete a chat",
+    chatsHint: "A deleted chat and its messages are gone for good.",
+    chatsEmpty: "No chats yet.",
+    messages: "{count} messages",
+    deleteChat: "Delete",
+    deleteChatNamed: "Delete the chat {title}",
+    deleteChatAsk: "Delete the chat “{title}” and all its messages? This cannot be undone.",
+    deleteChatYes: "Delete it",
+    chatDeleted: "The chat is deleted.",
+    accountTitle: "Delete your account",
+    accountHint: "This deletes your account and every workspace you own, with everything kept for them. Type each workspace's name to confirm.",
+    typeName: "Type {name}",
+    deleteAccount: "Delete my account",
+    deletionIncomplete: "It stopped part way. Press Finish deleting to send the same confirmation again.",
+    finishDeleting: "Finish deleting",
+    deletionSignIn: "You were signed out part way. Sign in again, open Data controls and press Finish deleting.",
+    refusal: {
+      name_mismatch: "A name does not match. Type each name exactly as shown.",
+      owned_changed: "Your workspaces changed. Close this and look again.",
+      not_owner_now: "You no longer own one of these workspaces. Close this and look again.",
+      deletion_running: "A deletion is already running. Wait a moment, then press again.",
+      export_incomplete: "Part of the export could not be read. Nothing was saved. Try again.",
+      save_failed: "The file could not be saved. Try again.",
+      thread_changed: "That chat changed while you were looking. Look again.",
+      thread_not_found: "That chat is gone already.",
+      approval_expired: "That question ran out, so nothing was deleted. Press Delete to ask again.",
+      approval_required: "That question ran out, so nothing was deleted. Press Delete to ask again.",
+      approval_consumed: "That question ran out, so nothing was deleted. Press Delete to ask again.",
+      approval_not_found: "That question ran out, so nothing was deleted. Press Delete to ask again.",
+      already_decided: "That question ran out, so nothing was deleted. Press Delete to ask again.",
+      changed: "That question ran out, so nothing was deleted. Press Delete to ask again.",
+      owner_only: "Only the owner can do this.",
+      rate_limited: "Too many tries. Wait a minute, then press again.",
+      network: "No answer came. Check the connection and try again.",
+    },
   },
   settings: {
     "phone.set.title": "Settings",
@@ -364,7 +584,7 @@ export const en: AppStrings = {
     empty: "Say hello to Manut. Anything public, costly or final still asks you first, here in this chat.",
     noOwned: "Chatting with Manut belongs to a workspace's owner. What waits for you is here.",
     why: {
-      offline: "You're offline, so nothing was sent. Try again once you're back online.",
+      offline: "Manut AI could not confirm this was sent, as the connection failed. Check your chat before you try again.",
       signed_out: "You're signed out. Sign in again to chat with Manut.",
       session_ended: "Manut AI could not open this workspace just now. Try again in a moment.",
       owner_only: "Only the workspace's owner chats with Manut.",
@@ -385,35 +605,34 @@ export const en: AppStrings = {
     passOnBadNote: "Write a note of up to 500 characters.",
     passOnFailed: "It could not be passed on just now. Try again in a moment.",
     seen: "Seen",
-    attach: {
-      attach: "Attach a text file",
-      title: "Attach to your next message",
-      chooseFile: "Choose a text file",
-      pasteLabel: "Or paste text",
-      nameLabel: "Name it (optional)",
-      addPasted: "Attach the text",
-      cancel: "Cancel",
-      textOnly: "Text files only for now: pictures and other files can't be sent yet.",
-      remove: (name) => `Remove ${name}`,
-      chars: (count) => `${count.toLocaleString("en-GB")} characters`,
-      why: {
-        binary: "Only a text file can be attached. Pictures and other files can't be sent yet.",
-        too_long: "That's more than 20,000 characters. Attach a shorter part.",
-        empty: "There's nothing in it to attach.",
-        bad_name: "That name can't be used. Use up to 120 characters on one line, with no double quotes.",
-      },
-    },
+    attach: attachEn,
   },
 
-  shopsTitle: "Your shops",
-  youOwn: "You own this shop",
+  shopsTitle: "Your workspaces",
+  youOwn: "You own this workspace",
   youHelp: (owner) => `You help ${owner}`,
   helperRule: (owner) => `You can approve messages and replies. Money, public posts and everything else wait for ${owner}.`,
-  shopNotReady: "Manut AI could not open this shop just now. Its requests show once it can.",
+  shopNotReady: "Manut AI could not open this workspace just now. Its requests show once it can.",
   signOut: "Sign out",
   signingOut: "Signing out",
   signOutOffline: "You're offline. Sign out when you're back online, so this phone keeps nothing.",
   signOutFailed: "Manut AI did not answer, so you're still signed in. Try again.",
+  notify: {
+    title: "Workspace notifications",
+    body: "Tells this phone when something waits for you. It never shows what it is, and nothing is approved from it.",
+    quiet: (start, end) => `Quiet from ${start} to ${end}, Bangkok time. Nothing comes then.`,
+    loading: "Checking notifications",
+    unsupported: "This browser cannot show notifications. On an iPhone, open Manut AI from your Home Screen.",
+    unavailable: "Notifications are not switched on for Manut AI yet.",
+    denied: "Notifications are blocked for Manut AI in this browser's settings.",
+    failed: "That did not work. Try again.",
+    retry: "Try again",
+    on: "On",
+    off: "Off",
+    pushTitle: "Manut AI needs you",
+    pushOne: "One new thing waits for you.",
+    pushMany: (n) => `${n} new things wait for you.`,
+  },
 
   needsTitle: "Needs you",
   loadingNeeds: "Loading what waits for you",
@@ -428,7 +647,7 @@ export const en: AppStrings = {
 
   kindTag: (kind, operation) => (operation && OPERATION_TAGS[operation]) ?? KIND_TAGS[kind] ?? kind,
   consequence: (kind, operation) =>
-    (operation && CONSEQUENCES[operation]) ?? CONSEQUENCES[kind] ?? "Does something for the shop.",
+    (operation && CONSEQUENCES[operation]) ?? CONSEQUENCES[kind] ?? "Does something for the workspace.",
   replyLabel: "The reply, exactly as it will be sent",
   sentenceLabel: "Exactly what will be done",
   otherAction: (operation, target) => `${operation} on ${target}`,

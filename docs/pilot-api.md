@@ -2200,6 +2200,37 @@ order and the order of refusals are the ones above, and the desktop and the web 
   one call per task the shop ever had. A read now makes a few calls to the shop's own object and one per task with
   something to read.
 
+## Workspace notifications
+
+Item 349 (`apps/api/src/notify.ts`, `apps/api/src/workspace-push.ts`; decisions in `docs/decisions/349-cloud-push.md`).
+The relay already wakes a person's phone when their Mac needs them; this does the same when the workspace in the cloud has
+something waiting: an approval asked, new first-week questions, a job that failed, a routine that stopped.
+
+- **Who.** A shop session only, an owner's (`mos1.`) or a helper's (`mhs1.`), each for themselves (`callerOf`). The shop's
+  own session answers 403 `not_a_shop_session`; no session, 401. Any query string is 400.
+- `GET /v1/notify`: `{ on, quietHours: { start, end }, timeZone, device: { web, apns }, available: { webPush, apns }, kinds }`.
+  `available.webPush` is the push key's public half a browser subscribes with (the relay's key), or null; `available.apns`
+  is `"on"` only while `APNS_ENABLED` is "1" and the Apple key is set (item 243). `kinds` is what this person hears of: the
+  owner all four, a helper `["approval"]`.
+- `PUT /v1/notify/prefs` with exactly `{ on }` or `{ on, quietHours }` (`HH:MM` each; equal start and end mean none).
+  On by default, quiet 22:00 to 08:00 Bangkok (`@manut/notify-rules`).
+- `POST /v1/notify/device` with `{ web?, apns? }`: `web` is `{ endpoint, p256dh, auth }` (a push service's address and the
+  subscription's keys), `apns` is `{ token, env }`; null removes that part. Kept under this session's hash, so it goes when
+  the session ends (sign-out, a helper's removal, an unlink, expiry), and a push service's 404 or 410 or APNs's 410 forgets it.
+- `POST /v1/notify/device/remove` with `{}`: forgets this session's device.
+- **Web app.** `GET /v1/web/notify?shop=`, `PUT /v1/web/notify/prefs` (`{ shop, on, quietHours? }`), `POST
+  /v1/web/notify/device` (`{ shop, web }`, a browser subscription only) and `POST /v1/web/notify/device/remove`
+  (`{ shop }`), under the shop cookie's session. Web sign-out ends those sessions, and their registrations with them.
+- **Sending.** Each event only adds to the workspace's count; the TenantObject's alarm sends once a burst is a minute old,
+  one push per device saying how many (capped at 99). Nothing is sent to a person who turned it off or during their quiet
+  hours, and nothing is held for later. Without a push key and with APNs off, nothing is sent and nothing fails; a failed
+  push never fails or retries the event.
+- **Zero content** (RT-11). A Web Push body is `{"v":1,"k":"workspace","n":N}`, sealed for the one browser (RFC 8291,
+  `aes128gcm`, topic `manut-workspace`); the app shows "Manut AI needs you" and "N new things wait for you", and opening it
+  opens Needs you. An APNs alert is `title-loc-key` "Manut AI needs you", `loc-key` "One new thing waits for you" or "%@ new
+  things wait for you" with the count, collapse id `manut-workspace`, and `manut: { v: 1, open: "needs" }`. No name, words,
+  amount, id or action; nothing is approved from a notification.
+
 ## The shop's live feed
 
 `GET /v1/feed` (`apps/api/src/feed.ts`, December item 61), opened with a one-use ticket from `POST /v1/feed/ticket`: a
@@ -2315,7 +2346,9 @@ app already records, with no model call and nothing spent (the owner, 5 Dec 2026
   `reply.allowed` audit, one post a night a routine counted up (`count`); `team.paused_long` once a pause, read lazily when
   the feed is read 24 hours or more after the team paused (`since`, `hours`); `device.new` when a helper's first session on
   a new device is kept (`helperId`, `sessionId`); `budget.near` when the month's model meter first passes 80%, once a month
-  (`percent`, `month`). Kit's coding jobs are the desktop's own, from its lanes, and never reach the API.
+  (`percent`, `month`). Kit's coding jobs are the desktop's own, from its lanes, and never reach the API. `summary` and
+  `summary.skipped` are the daily summary's ("Manut's daily summary", below), the owner's alone; a `summary` is the one post
+  with words of its own (`text`), and `text` is refused on every other kind.
 - **Fail-safe.** A post that cannot be written never fails its event: the store catches every error, and a write from another
   object answers false rather than throwing.
 - **Kept.** The newest 200 a shop, in its TenantObject. Once keys are remembered (the newest 100) after their post has gone.
@@ -2336,6 +2369,34 @@ app already records, with no model call and nothing spent (the owner, 5 Dec 2026
 | 400 | `{ error: "invalid_request" }` | A query naming anything but `before` and `limit`, either twice, or a value out of range |
 | 404 | `{ error: "not_found" }` | A person's own sign-in, which has no shop |
 | 503 | `{ error: "updates_unavailable" }` | The shop's object could not be read, or its record could not |
+
+## Manut's daily summary
+
+`GET` and `POST /v1/feed/summary` (`apps/api/src/daily-summary.ts`, `summary-store.ts`, item 333b;
+`docs/decisions/333b-daily-summary.md`): once a day, at the hour the owner chose, Manut writes one short summary of the day
+before through the model gateway and posts it to the feed above as a `summary`. Off by default, and it spends from the shop's
+AI budget only while the owner has it on (the owner, 5 Dec 2026).
+
+- **The switch** is `{ on, hour, minute, timeZone, language, updatedAt }`, kept in the shop's TenantObject: off, 08:00,
+  `Asia/Bangkok` and English until the owner sets it (`updatedAt` null). `GET` answers it with `maxDailySatang`, the most one
+  day's summary can cost (the call's 1,500 input and 200 output tokens at chat's model's price, rounded up; null when the
+  gateway's settings cannot be read). `POST { on?, hour?, minute?, language?, timeZone? }` (at least one key; a body without `on` leaves the switch as it is) sets it: `hour` 0 to 23, `minute`
+  0, 15, 30 or 45, `language` one of `en`, `ja`, `ko`, `zh`, `th`, `timeZone` an IANA zone; what is left out stays as it was.
+  `GET /v1/tenant/export` carries it as `dailySummary`, and every wipe of the tenant removes it and its clock.
+- **Who.** The owner's own shop session alone: a helper is refused 403 `owner_only` whatever the owner lets them see, and a
+  `summary` post is the owner's alone in the feed. Order: who is asking (401 or 503), the role (403), the method (`GET` or
+  `POST`, else 405), the query (any: 400) and the body (400 `invalid_request`, 413), then the shop (404 for a person's own
+  sign-in). 503 `summary_unavailable` when the shop's objects cannot be read or written.
+- **The clock.** Turning it on keeps a clock in the shop's schedule object at the hour, in the zone, every day. Each day's run
+  is claimed before it starts and never tried again; one more than 15 minutes late is recorded missed and runs nothing.
+- **A run**, in this order, stops at the first no and spends nothing: the switch (off: the clock removes itself), Manut's AI
+  switch (`buddyChat`, the switch chat checks), the shop's consent to cloud work, the day's posts (none: nothing), and the
+  budget's room for the call's worst case, read as `GET /v1/budget` reads it. Then one call through `callModel`, held and
+  settled as chat's are, with only how many of each kind the day's posts say (never an id, a time, a name or a word).
+- **What is posted.** The answer, masked by `@manut/mask-secrets` and cut to 600 characters, as `{ kind: "summary", member:
+  "manut", opens: { page: "team" }, params: { day }, text }`, once a day. A refused or failed call, or an answer that did not
+  finish, posts nothing. A budget without room posts `{ kind: "summary.skipped", params: { reason: "budget_used", month } }`
+  instead, at most once a Bangkok month, which the app says as "Skipped today's summary: the AI budget is used up".
 
 ## Signing in by email
 

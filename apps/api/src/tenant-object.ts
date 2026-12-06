@@ -13,12 +13,32 @@ import { holdsExpired, modelTenantRoute, nextSweepAt, sweepExpiredHolds, wipeMod
 import { ownerLineTenantRoute } from "./owner-line-store";
 import { peopleTenantRoute, wipePeopleTenant } from "./people-store";
 import { pilotTenantRoute, wipePilotTenant } from "./pilot-store";
-import { pausedReminder, routineTenantRoute, wipeRoutineTenant } from "./routine-store";
+import { pausedReminder, type RoutineState, routineStateKey, routineTenantRoute, wipeRoutineTenant } from "./routine-store";
+import { summaryTenantRoute, wipeSummaryTenant } from "./summary-store";
 import { takeUnheard, updatesTenantRoute, wipeUpdatesTenant } from "./update-store";
 import type { TenantDataEnv } from "./tenant-data";
 import { errorCode } from "./log-safe";
+import { nextPushAt, notifyTenantRoute, pruneRegistrations, pushDue, type PushEnv, recordEvent, sendPending,
+  wipeNotifyTenant, type WorkspaceKind } from "./workspace-push";
 
 const MAX_BODY_BYTES = 256 * 1024;
+
+/// The tenant a write's JSON body names, from a copy of the request, or null when it names none that is valid. Read only
+/// to tell a push which workspace an event belongs to (workspace-push.ts); the route itself checks the body again.
+async function tenantNamed(copy: Request): Promise<string | null> {
+  try {
+    const body = (await copy.json()) as { tenant?: unknown };
+    return isValidTenant(body.tenant) ? body.tenant : null;
+  } catch {
+    return null;
+  }
+}
+
+/// How many first-week questions wait for an answer (routine-store.ts).
+function unansweredQuestions(kv: SyncKvStorage, tenant: string): number {
+  const state = kv.get<RoutineState>(routineStateKey(tenant));
+  return (state?.questions ?? []).filter((question) => question.answeredAt === undefined).length;
+}
 /// The alarm is never set sooner than this from now, so work that is already late (a hold whose expiry passed with no
 /// alarm set) or keeps failing (a notice AuthObject will not take) comes back once a minute, never in a loop.
 const ALARM_FLOOR_MS = 60 * 1000;
@@ -110,6 +130,13 @@ export class TenantObject extends DurableObject {
       run: () => sendCapNotices(this.ctx.storage, this.tenantEnv),
     },
     {
+      // A burst of the workspace's events, sent once it has gathered (workspace-push.ts, item 349).
+      name: "workspace-push",
+      due: pushDue,
+      nextAt: (kv) => nextPushAt(kv),
+      run: (nowMs) => sendPending(this.ctx.storage, this.env as unknown as PushEnv, nowMs),
+    },
+    {
       // A feed socket's hour: closed with 4000 so its desktop opens it again, which checks its session and the switch.
       // With no socket open it has no next time, so a shop nobody follows keeps the alarm it had.
       name: "feed-renew",
@@ -154,6 +181,12 @@ export class TenantObject extends DurableObject {
       return;
     }
     const at = Math.max(soonest, nowMs + ALARM_FLOOR_MS);
+    // An alarm already set for a coming moment before `at` stays: the floor spaces a fresh alarm from now, and moving an
+    // earlier one later on every event would let a steady trickle of events postpone a burst's push for ever. Only an alarm
+    // that is not sooner than the work needs (`soonest <= current`) stays: one left over from work that has since closed
+    // (a model hold released) moves on to the next work, as it always did. When it
+    // goes off the jobs are checked and the alarm set again, so keeping it early costs nothing.
+    if (current !== null && current > nowMs && current < at && soonest <= current) return;
     if (current !== at) await this.ctx.storage.setAlarm(at);
   }
 
@@ -195,7 +228,16 @@ export class TenantObject extends DurableObject {
     }
     // Manut AI pilot records for this tenant (pilot-store.ts).
     if (url.pathname.startsWith("/pilot/")) {
-      return pilotTenantRoute(this.ctx.storage, request, url);
+      // A new shop made from a template stores its first-week questions in this one write, so the push hears of them here
+      // as well as from `/routines/template` (item 349).
+      const makesShop = request.method === "POST" && url.pathname === "/pilot/shop";
+      const tenant = makesShop ? await tenantNamed(request.clone()) : null;
+      const questionsBefore = tenant === null ? 0 : unansweredQuestions(this.ctx.storage.kv, tenant);
+      const response = await pilotTenantRoute(this.ctx.storage, request, url);
+      if (tenant !== null && response.ok && unansweredQuestions(this.ctx.storage.kv, tenant) > questionsBefore) {
+        await this.pushEvent(tenant, "question").catch(() => undefined);
+      }
+      return response;
     }
     // The model gateway's ledger for this tenant: cap, monthly spend, open
     // reservations and one metering record per call (model-meter.ts). A write
@@ -212,9 +254,21 @@ export class TenantObject extends DurableObject {
     // The team's routines and their runs, whether the team is paused, and a shop template's first-week questions
     // (routine-store.ts). A write the desktop reads, its routines, its team and each routine's latest run, pings the feed.
     if (url.pathname === "/routines" || url.pathname.startsWith("/routines/")) {
+      // What a push needs to know of the write (item 349): the tenant it names, and how many first-week questions waited
+      // before it, read before the write so a template that adds questions is told apart from one that adds none.
+      const tenant = request.method === "POST" ? await tenantNamed(request.clone()) : null;
+      const questionsBefore = tenant === null ? 0 : unansweredQuestions(this.ctx.storage.kv, tenant);
       const response = await routineTenantRoute(this.ctx.storage, request, url);
       if (request.method !== "GET" && response.ok) this.feed.touch();
+      if (tenant !== null && response.ok) {
+        await this.routineEvents(tenant, url.pathname, response.clone(), questionsBefore).catch(() => undefined);
+      }
       return response;
+    }
+    // A person's workspace notifications (workspace-push.ts, item 349): their device, their settings, and an event from one
+    // of the shop's task objects.
+    if (url.pathname.startsWith("/notify/")) {
+      return notifyTenantRoute(this.ctx.storage, request, url, () => this.arm());
     }
     // The shop's audit log: who did what and when, metadata only (audit-log.ts).
     if (url.pathname === "/audit" || url.pathname.startsWith("/audit/")) {
@@ -228,6 +282,10 @@ export class TenantObject extends DurableObject {
     // long pause's reminder (routine-store.ts).
     if (url.pathname === "/updates" || url.pathname.startsWith("/updates/")) {
       return updatesTenantRoute(this.ctx.storage, request, url, pausedReminder);
+    }
+    // The owner's switch for Manut's daily summary, which posts to the feed above (summary-store.ts).
+    if (url.pathname === "/summary") {
+      return summaryTenantRoute(this.ctx.storage, request, url);
     }
     // Buddy's chat with the owner: its threads, their messages and the hour's count (chat-store.ts). A kept exchange and a
     // removed thread ping the live feed (item 342a), so a phone shows Manut's answer, sent from another device, without
@@ -246,7 +304,12 @@ export class TenantObject extends DurableObject {
     // read, and the ping's own check of every socket's session closes the ones the change ended (feed.ts). A session check
     // only reads, and pings nothing.
     if (url.pathname === "/people" || url.pathname.startsWith("/people/")) {
-      return peopleTenantRoute(this.ctx.storage, request, url, () => this.feed.touch());
+      return peopleTenantRoute(this.ctx.storage, request, url, () => {
+        this.feed.touch();
+        // A device that signed out, a helper the owner removed or an account the operator unlinked ends its sessions, and
+        // with them the pushes registered under them (workspace-push.ts).
+        this.quietly("notify prune", () => pruneRegistrations(this.ctx.storage.kv, Date.now()));
+      });
     }
     // The shop's artifact links: its pages published as links anyone with them can open, and the public read's lookup
     // (artifact-store.ts). A link names this object by its own id, which the store is given to write into a new link.
@@ -258,10 +321,18 @@ export class TenantObject extends DurableObject {
       return this.backfillStep(request);
     }
     if (url.pathname.startsWith("/approvals/")) {
+      const askedCopy = request.clone();
       const response = await approvalIndexRoute(this.ctx.storage, request, url);
       // A request about to open is new to the shop's Needs you. What a read learned (`/approvals/learned`) pings nothing:
       // the read that learned it already answered from the tasks, so a ping would only make reads beget reads.
-      if (request.method === "POST" && url.pathname === "/approvals/asked" && response.ok) this.feed.touch();
+      if (request.method === "POST" && url.pathname === "/approvals/asked" && response.ok) {
+        this.feed.touch();
+        // And it waits for the owner and the helpers, who hear of it by push (item 349). Only the write that made the
+        // lookup's entry counts: a retry after a lost answer finds it there and is not a second approval.
+        const tenant = await tenantNamed(askedCopy);
+        const made = (await response.clone().json().catch(() => ({}))) as { created?: unknown };
+        if (tenant !== null && made.created === true) await this.pushEvent(tenant, "approval");
+      }
       return response;
     }
     // The shop's live feed (feed.ts): a ticket the Worker mints, the socket it opens, and a task object's word that a task
@@ -297,6 +368,45 @@ export class TenantObject extends DurableObject {
       return Response.json({ listening: this.feed.touch() });
     }
     return new Response("Method Not Allowed", { status: 405 });
+  }
+
+  /// Runs `work`, which must never fail what called it: a push is a nudge about a write that already committed
+  /// (workspace-push.ts), so its trouble is logged by code and goes no further.
+  private quietly(what: string, work: () => unknown): void {
+    try {
+      work();
+    } catch (error) {
+      console.error("tenant push step failed", what, errorCode(error));
+    }
+  }
+
+  /// One workspace event, counted for the next push, and the alarm set for it. Never throws.
+  private async pushEvent(tenant: string, kind: WorkspaceKind): Promise<void> {
+    this.quietly("notify event", () => recordEvent(this.ctx.storage.kv, tenant, kind, Date.now()));
+    await this.arm().catch((error: unknown) => console.error("tenant push step failed", "arm", errorCode(error)));
+  }
+
+  /// The routines' writes a person hears of (item 349): a job that failed (`/routines/finish` with `failed`), a routine
+  /// that stopped without the owner stopping it (`/routines/claim` settled as missed, or skipped by a switch or by
+  /// consent rather than by the owner's own pause), and new first-week questions. `answer` is a copy of the write's
+  /// answer, read here only.
+  private async routineEvents(tenant: string, pathname: string, answer: Response, questionsBefore: number): Promise<void> {
+    let body: { outcome?: unknown; ended?: unknown; run?: { status?: unknown; reason?: unknown } } = {};
+    try {
+      body = (await answer.json()) as typeof body;
+    } catch {
+      return;
+    }
+    // Only the finish that ended the run counts: a retry is answered with the same failed run and must not count again.
+    if (pathname === "/routines/finish" && body.ended === true && body.run?.status === "failed") await this.pushEvent(tenant, "job_failed");
+    if (pathname === "/routines/claim" && body.outcome === "settled") {
+      const { status, reason } = body.run ?? {};
+      // The owner's own pauses, and a workspace an operator has not counted in yet, are not news: nothing stopped.
+      const expected = reason === "routine_paused" || reason === "team_paused" || reason === "member_off" ||
+        reason === "member_paused" || reason === "not_counted_in";
+      if (status === "missed" || (status === "skipped" && !expected)) await this.pushEvent(tenant, "routine_stopped");
+    }
+    if (unansweredQuestions(this.ctx.storage.kv, tenant) > questionsBefore) await this.pushEvent(tenant, "question");
   }
 
   /// A feed socket says nothing but the keepalive, which the runtime answers without waking the object
@@ -464,8 +574,8 @@ export class TenantObject extends DurableObject {
   /// session, so no helper can open a deleted shop), artifact links (every
   /// page and its way in, so no link of the shop opens again), Buddy's chat
   /// (every thread, every message and the hour's count) and Manut's update
-  /// feed (every post and the keys of those posted once), then writes a
-  /// tombstone.
+  /// feed (every post and the keys of those posted once) and the daily
+  /// summary's switch, then writes a tombstone.
   /// Sessions are wiped by AuthObject through the worker; the tombstone
   /// proves the deletion happened and marks any data that reappears
   /// afterwards as new, never restored.
@@ -492,7 +602,9 @@ export class TenantObject extends DurableObject {
     await wipeAuditTenant(this.ctx.storage, body.tenant);
     await wipeArtifactsTenant(this.ctx.storage, body.tenant);
     await wipeChatTenant(this.ctx.storage, body.tenant);
+    wipeNotifyTenant(this.ctx.storage, body.tenant);
     await wipeUpdatesTenant(this.ctx.storage, body.tenant);
+    await wipeSummaryTenant(this.ctx.storage, body.tenant);
     const tombstone = { deletedAt: new Date().toISOString(), tasksWiped: ids.length };
     await this.ctx.storage.put(`tomb:${body.tenant}`, tombstone);
     // The shop is gone, and so is every session that followed it: its sockets close, and each desktop learns why from

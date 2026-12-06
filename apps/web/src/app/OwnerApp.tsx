@@ -1,7 +1,7 @@
 import type { OptionEffect } from "@manut/approval-core";
 import { cloudClient, type CloudClient, type CloudTransport } from "@manut/mobile-ui";
 import { lazy, Suspense, useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from "react";
-import { useApiSetup, type WebShop } from "../api";
+import { useApiSetup, type PilotApi, type WebShop } from "../api";
 import { SHOP_TIME_ZONE } from "../format";
 import { joinStrings } from "../join/strings";
 import { CodeStep, EmailStep } from "../signin/CodeSteps";
@@ -13,6 +13,7 @@ import { answeredWords, askParts, AskCard, NeedsNotices, outcomeWords, type Tone
 import { askId, type Outcome } from "./asks";
 import { apiErrorOf, pilotTransport } from "./cloud";
 import { MacTab } from "./mac/MacTab";
+import { browserSubscriber, type Subscriber, WorkspaceNotify } from "./WorkspaceNotify";
 import { macSetup, takeOpenedLink, type OpenedLink } from "./mac/setup";
 import { decideAsk, isOver, readInFull, readNeeds, searchableAsks, type Ask, type NeedsRead } from "./needs";
 import type { ShellView } from "./OwnerShell";
@@ -60,8 +61,9 @@ export function tabOf(hash: string): Tab {
 /// them out. An address still naming one (after Sign out from Workspaces, or an old link) is drawn as Home, which holds
 /// the sign-in, so the page never shows the form under a "Workspaces" title with a Back button and More marked.
 export function shellViewOf(hash: string, signedIn = true): ShellView {
-  const view = hash.replace(/^#/, "") === "more" ? "more" : tabOf(hash);
-  return !signedIn && (view === "needs" || view === "shops") ? "today" : view;
+  const name = hash.replace(/^#/, "");
+  const view = name === "more" || name === "scheduled" || name === "customize" || name === "sites" || name === "data" ? name : tabOf(hash);
+  return !signedIn && (view === "needs" || view === "shops" || view === "scheduled" || view === "customize" || view === "sites" || view === "data") ? "today" : view;
 }
 
 /// The address's part after `#`, followed as it changes.
@@ -132,6 +134,8 @@ export function OwnerApp({ cloud: transport }: {
   const readSeq = useRef(0);
   // The Your Mac tab's backend, made once: practice mode's pretend Mac, or the relay on this origin.
   const [mac] = useState(() => macSetup(mode, s.mac.passkeyName));
+  // The browser's push subscription for the workspace notifications row (item 349), made once.
+  const [subscriber] = useState(browserSubscriber);
   // A pairing link the page was opened with, taken out of the address as soon as the page runs.
   const [opened, setOpened] = useState<OpenedLink | null>(null);
   useEffect(() => {
@@ -258,6 +262,21 @@ export function OwnerApp({ cloud: transport }: {
     if (isOver(outcome) || outcome.kind === "unclear" || outcome.kind === "session_ended") await read();
   }
 
+  /// The account was deleted from Data controls (item 344b): the API cleared every cookie with its yes, so the app is signed out
+  /// as it is after Sign out, with nothing more sent, and the address leaves the deleted account's page.
+  function accountDeleted(): void {
+    // A read still out belongs to the account that is gone: moving the count on makes its late answer fail the guard in `read`, so
+    // it cannot set the requests again or reopen the signed-in session.
+    readSeq.current += 1;
+    setReading(false);
+    setNeeds(null);
+    setReadAt(null);
+    setAnswered(new Map());
+    flow.reset();
+    setPhase({ name: "signIn" });
+    window.location.hash = "today";
+  }
+
   async function signOut(): Promise<void> {
     if (signingOut) return;
     setSigningOut(true);
@@ -324,6 +343,8 @@ export function OwnerApp({ cloud: transport }: {
           signingOut={signingOut}
           signOutError={signOutError}
           onSignOut={() => void signOut()}
+          api={api}
+          subscriber={subscriber}
         />
       );
       break;
@@ -359,6 +380,8 @@ export function OwnerApp({ cloud: transport }: {
           signingOut={signingOut}
           signOutError={signOutError}
           onSignOut={() => void signOut()}
+          api={api}
+          subscriber={subscriber}
         />
       ) : (
         body
@@ -386,6 +409,7 @@ export function OwnerApp({ cloud: transport }: {
             }
             mac={mac}
             asks={searchableAsks(phase.name === "in", needs)}
+            {...(phase.name === "in" ? { workspaces: { shops: phase.shops, api }, onAccountDeleted: accountDeleted } : {})}
             {...(phase.name === "in" ? { account: shellAccount(phase.shops, online && !offline, signingOut, signOutError, () => void signOut()) } : {})}
             // The Manut tab's conversation, and in it the requests Needs you reads, answered through the same `answer`
             // (item 342): one road for every answer on this page.
@@ -505,6 +529,9 @@ type SignedInProps = {
   signingOut: boolean;
   signOutError: string | null;
   onSignOut: () => void;
+  /// For the workspace notifications row on each workspace (item 349).
+  api: PilotApi;
+  subscriber: Subscriber;
 };
 
 /// The four tabs of a signed-in person, as the phone board has them: Today, Needs you, Chat, and their Shops.
@@ -637,7 +664,7 @@ function RecentRow({ s, ask }: { s: AppStrings; ask: Ask }) {
 }
 
 /// The shops the person is in, what they are there, and signing out.
-function Shops({ s, shops, signingOut, signOutError, onSignOut, live }: SignedInProps) {
+function Shops({ s, shops, signingOut, signOutError, onSignOut, live, api, subscriber }: SignedInProps) {
   return (
     <>
       <h1 style={{ margin: 0, fontSize: 24, fontWeight: 600, letterSpacing: "-.03em" }}>{s.shopsTitle}</h1>
@@ -660,6 +687,7 @@ function Shops({ s, shops, signingOut, signOutError, onSignOut, live }: SignedIn
                 {s.shopNotReady}
               </p>
             )}
+            {shop.ready && <WorkspaceNotify s={s} api={api} shop={shop.id} subscriber={subscriber} />}
           </li>
         ))}
       </ul>

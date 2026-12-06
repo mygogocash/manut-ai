@@ -137,6 +137,13 @@ const SERVERS_NOTES = new Map<string, Key>([
 
 /** `pulls`: the Tasks host a chat's own pull request is read through (item 100, code/chatPull.ts); none reads nothing. `clock`: the
  *  time helper lanes' budgets count by (item 102h). */
+/** A phone's file refused after the rewind snapshot because its grant went meanwhile: carries the reason `routeFile` answers with. */
+class RefusedSend extends Error {
+  constructor(readonly reason: string) {
+    super(reason);
+  }
+}
+
 export function createSessions(host: SessionHost, store: () => Store = getStore, accounts: () => AccountGroup[] | null = () => null, pulls: () => Pick<TaskHost, "remote" | "view"> | null = () => null, clock: SessionClock = realClock) {
   let state: SessionsState = { agents: null, home: null, scratch: null, list: [], recent: readRecent(), opens: readOpens(), models: {}, notes: {}, live: {}, unseen: {} };
   const listeners = new Set<() => void>();
@@ -150,6 +157,8 @@ export function createSessions(host: SessionHost, store: () => Store = getStore,
   const keys = new Map<string, string>();
   let seq = 0;
   let localSeq = 0;
+  /** Counts the drains of events held through a reconnect, so a watcher can tell that two ends came out of one drain. */
+  let drainSeq = 0;
   let resetDone: Promise<void> | null = null;
   let restored = false;
   /** The account a session starts with and its conversation is looked for in: the one it was made with or ran with
@@ -565,7 +574,9 @@ export function createSessions(host: SessionHost, store: () => Store = getStore,
   /** The sessions whose chats this page takes up from the app's process instead of stopping them (item 213), set by `restore` before
    *  the first `ready()`. */
   let adoptKeep: string[] = [];
-  const ready = () => (resetDone ??= (adoptKeep.length ? host.reset(adoptKeep) : host.reset()).catch(() => undefined));
+  /** The names of the app's own terminals this page takes up from the app's process (item 214), set beside `adoptKeep`. */
+  let adoptTerms: string[] = [];
+  const ready = () => (resetDone ??= (adoptTerms.length ? host.reset(adoptKeep, adoptTerms) : adoptKeep.length ? host.reset(adoptKeep) : host.reset()).catch(() => undefined));
 
   const loadAgents = async () => {
     try {
@@ -718,6 +729,11 @@ export function createSessions(host: SessionHost, store: () => Store = getStore,
     const handle = handleAgentEvent(id, proc, new Map());
     return (ev: ChatEvent) => {
       const current = procs.get(id) === proc;
+      // A reconnect (item 267) begins with `session.kept` saying `reconnecting`, its replay's own `session.kept` keeps it, and it ends at
+      // `session.live` or at a `session.kept` that says the reconnect failed.
+      if (current && ev.event === "session.kept") proc.reconnectReplay = ev.reconnecting === true || (proc.reconnectReplay === true && ev.history_missing !== true);
+      if (current && ev.event === "session.live") proc.reconnectReplay = false;
+      let unseen = false;
       if (current && typeof ev.daemon_event === "string") {
         const split = ev.daemon_event.lastIndexOf(":");
         const process = ev.daemon_event.slice(0, split);
@@ -725,6 +741,7 @@ export function createSessions(host: SessionHost, store: () => Store = getStore,
         if (split > 0 && Number.isSafeInteger(ordinal) && ordinal > 0) {
           if (ordinal <= (daemonEventHigh.get(process) ?? 0)) return;
           daemonEventHigh.set(process, ordinal);
+          unseen = true;
           if (ev.replay === true && !daemonReplayStarted.has(process)) {
             daemonReplayStarted.add(process);
             const messages = daemonSavedMessages.get(id);
@@ -745,10 +762,45 @@ export function createSessions(host: SessionHost, store: () => Store = getStore,
         }
       }
       handle(ev);
-      if (!current || ev.replay === true || ev.event === "session.kept" || ev.event === "session.live") return;
-      // a helper lane's budget, its Stop and its end read its events once the chat has them (item 102h)
-      runs.event(id, ev);
-      for (const w of [...chatWatchers]) w(id, ev);
+      // A replayed event is history, except in a reconnect's replay one this page never saw: a turn that ended or an ask that came
+      // while the connection was down, in this very run, which a workflow step (its item 272 `asked` marker) or a helper run's end
+      // and budget still wait for (267b review). Its notification stays the replay's to skip, as `handleAgentEvent` decides.
+      const gap = ev.replay === true && proc.reconnectReplay === true && unseen;
+      const deliver = (one: ChatEvent) => {
+        // a helper lane's budget, its Stop and its end read its events once the chat has them (item 102h)
+        runs.event(id, one);
+        for (const w of [...chatWatchers]) w(id, one);
+      };
+      if (current && ev.event === "session.live") {
+        // The lane takes input now (`handle` cleared `replaying`), so what the replay held may send its next step or interrupt.
+        const held = proc.gapHeld ?? [];
+        proc.gapHeld = undefined;
+        // Every event of one drain is history from before anything a watcher sends while the drain runs, so each carries the
+        // drain's number: a workflow takes only the first turn end of a drain as its step's (CodeRabbit on #600).
+        const drain = ++drainSeq;
+        for (const one of held) {
+          // A watcher that closes the session on the first event leaves the rest with no process to hear them (CodeRabbit on #600).
+          if (procs.get(id) !== proc) break;
+          deliver({ ...one, held_drain: drain });
+        }
+        return;
+      }
+      // A reconnect that failed ends the replay without a `session.live`, but what was held stays: its ordinal is already recorded, so
+      // the retry's replay of it is skipped as seen and only this list can still deliver it, at the next `session.live` (CodeRabbit on #600).
+      if (!current || (ev.replay === true && !gap) || ev.event === "session.kept") return;
+      // `input` refuses everything until `session.live`, so an event that would act now (a workflow's next `say`, a budget's
+      // interrupt) waits for it, in order.
+      if (gap && proc.replaying) {
+        // A turn end carries the answer it completed with: by the drain a later turn of the outage may have replaced the chat's last
+        // answer, and a workflow's `if` step must branch on this turn's (CodeRabbit on #600).
+        const key = keys.get(id);
+        const msgs = key ? (store().getState().chats[key]?.messages ?? []) : [];
+        let answer: string | undefined;
+        if (ev.event === "turn.end") for (let i = msgs.length - 1; i >= 0 && answer === undefined; i--) if (msgs[i].role === "assistant") answer = msgs[i].text;
+        (proc.gapHeld ??= []).push(answer === undefined ? ev : { ...ev, held_answer: answer });
+        return;
+      }
+      deliver(ev);
     };
   };
 
@@ -1278,16 +1330,18 @@ export function createSessions(host: SessionHost, store: () => Store = getStore,
   /** Take up chat `hostChat` of the app's own process, which the page before this one started for session `id` (item 213): its record
    *  is replayed through 153h's markers, so the page rebuilds its state and runs nothing automatic, each ask its agent still waits on
    *  shows once and only a press answers it, and the chat goes on live here. False when the shell has no such chat any more; nothing
-   *  was started then, and the caller does what a load did before. */
-  const adoptLocalChat = async (id: string, hostChat: number): Promise<boolean> => {
+   *  was started then, and the caller does what a load did before. "superseded" when the shell refused because a newer page load began
+   *  (`agent_chat/adopt.rs`): this page is the outgoing one, the chat is still kept, and the newer page takes it up from its own list, so
+   *  the caller must not stop it. */
+  const adoptLocalChat = async (id: string, hostChat: number): Promise<boolean | "superseded"> => {
     if (!host.chatAdopt || procs.has(id)) return false;
     const proc: ChatProc = { kind: "agent", local: true };
     procs.set(id, proc);
     try {
       proc.hostId = await host.chatAdopt(hostChat, id, onAgentEvent(id, proc));
-    } catch {
+    } catch (e) {
       if (procs.get(id) === proc) procs.delete(id);
-      return false;
+      return /a newer page load began/.test(errText(e)) ? "superseded" : false;
     }
       flushNotices(proc, id);
     if (procs.get(id) !== proc) {
@@ -1386,7 +1440,7 @@ export function createSessions(host: SessionHost, store: () => Store = getStore,
   /** The local ids of messages the app itself sends (the helpers' report, item 102j), which are not the person speaking. */
   const fromApp = new Set<string>();
   /** `by`: who decided an answer, for the core's record (item 216); a press on this Mac unless a paired phone's device id. */
-  const input = async (id: string, i: ChatInput, by: string = LOCAL_OWNER) => {
+  const input = async (id: string, i: ChatInput, by: string = LOCAL_OWNER, still?: () => string | null) => {
     if (i.kind === "send" && machineUpdateHeld()) throw new Error(tr("rm.work.notStarted"));
     const proc = procs.get(id);
     const r = rec(id);
@@ -1403,6 +1457,13 @@ export function createSessions(host: SessionHost, store: () => Store = getStore,
       // (rewind.ts); a message that joins a running turn starts none
       const key = keys.get(id);
       if (i.kind === "send" && i.id && REWINDS.includes(r.agent) && !(key && store().getState().chats[key]?.turn)) await turns.beforeSend(id, workDir(r), i.id);
+      // The snapshot above awaits the shell, and a paired phone's Work grant can be taken away meanwhile; `still` (a phone's file) is asked
+      // again here, with nothing awaited between it and the hand-over, and a refusal sends nothing (CodeRabbit, PR 537).
+      const stopped = i.kind === "send" ? still?.() : null;
+      if (stopped) throw new RefusedSend(stopped);
+      // Closing the chat while the snapshot awaited removed this process from `procs` and started its close, so a message must not
+      // reach it: it is refused, as a lane gone to another owner is (CodeRabbit, PR 537).
+      if (i.kind === "send" && procs.get(id) !== proc) throw new RefusedSend("not_taken");
       let shareMessage: ReturnType<typeof share.wire> | undefined;
       let release: (() => void) | null = null;
       try {
@@ -1626,6 +1687,74 @@ export function createSessions(host: SessionHost, store: () => Store = getStore,
       await input(id, { ...p.input, id: lid });
     } catch (e) {
       store().dispatch({ type: "send.failed", bot: key, id: lid, error: errText(e) });
+    }
+  };
+
+  /**
+   * Words and one text file from a paired phone into session `id`'s chat (item 343b, serve.ts `send_file`), already checked and
+   * masked. The file is saved under the session's own folder and named in the text, as the composer's own attach does
+   * (`sendFiles`, `sentFiles.prepare`), and the message is held as `route` holds one: while a turn runs, while messages wait ahead
+   * of it, or while an ask or a question of this chat waits on the person, and never steered in, so it answers nothing. Null when
+   * it was sent or held; otherwise the reason it was not: `not_taken` (no agent of the app's running there, the lane waits for
+   * another, or the copy could not be saved), or whatever `may` refused with. `may` is asked again after the copy is saved, since
+   * saving awaits the disk and the phone's Work grant can be taken away meanwhile; the copy then stays in the session's own folder,
+   * unnamed to the agent, as a copy of a message the person pressed Send on and then withdrew would (CodeRabbit, PR 537).
+   */
+  const routeFile = async (id: string, text: string, file: { readonly name: string; readonly text: string }, may: () => string | null = () => null): Promise<string | null> => {
+    const key = keys.get(id);
+    if (machineUpdateHeld() || !key || procs.get(id)?.kind !== "agent" || waitsFor(id)) return "not_taken";
+    const bytes = new TextEncoder().encode(file.text);
+    let b64 = "";
+    for (let i = 0; i < bytes.length; i += 0x8000) b64 += String.fromCharCode(...bytes.subarray(i, i + 0x8000));
+    const out: OutFile = { name: file.name, size: bytes.length, kind: "file", url: null, attach: "file", read: async () => btoa(b64) };
+    let p: Prepared;
+    try {
+      p = await prepare(id, text, [out]);
+    } catch {
+      return "not_taken";
+    }
+    // Everything above this line was checked before the copy was saved. The lane can have gained a turn, a linked chat's turn or a
+    // new owner, and the grant can have gone, while the disk was written, so each is looked at again, with nothing awaited between
+    // here and the hand-over below.
+    const denied = may();
+    if (denied) return denied;
+    // A session switched to its agent's terminal view takes no chat message from afar, though its chat agent and key go on (fromMachine
+    // refuses a new send there), so an attachment already saving is refused the same way (CodeRabbit, PR 537).
+    const gone = () => machineUpdateHeld() || keys.get(id) !== key || procs.get(id)?.kind !== "agent" || waitsFor(id) || rec(id)?.view === "terminal";
+    if (gone()) return "not_taken";
+    const t = text.trim();
+    const lid = `local-s${++localSeq}`;
+    if (mustHoldHere(id, key) || asksIn(store().getState(), key).length > 0) {
+      hold(
+        id,
+        key,
+        lid,
+        { ...p.input, id: lid },
+        () => store().dispatch({ type: "local.user", bot: key, id: lid, text: t, now: Date.now(), files: p.shown, held: true, posted: true }),
+        () => sentFiles.keep(id, t, p.saved),
+      );
+      return null;
+    }
+    const now = Date.now();
+    // The row is `preparing` until the hand-over: the rewind snapshot inside `input` awaits, and a turn that starts for another message
+    // meanwhile must not mark this row as read, since a refusal would leave that other message without its mark (CodeRabbit, PR 537).
+    store().dispatch({ type: "local.user", bot: key, id: lid, text: t, now, files: p.shown, posted: true, preparing: true });
+    const mid = sentFiles.keep(id, t, p.saved, now);
+    try {
+      // The rewind snapshot inside `input` awaits too, so a second file that passed the checks above beside the first can find the lane
+      // busy by now: a turn running, or an ask waiting, would let this message join it, which a file never does (CodeRabbit, PR 537).
+      await input(id, { ...p.input, id: lid }, LOCAL_OWNER, () => {
+        const refused = may() ?? (rec(id)?.view === "terminal" || waitsFor(id) || mustHoldHere(id, key) || asksIn(store().getState(), key).length > 0 ? "not_taken" : null);
+        // Nothing is awaited between this look and the hand-over, so a turn that starts from here on starts with this message.
+        if (!refused) store().dispatch({ type: "local.handoff", bot: key, id: lid });
+        return refused;
+      });
+      return null;
+    } catch (e) {
+      store().dispatch({ type: "send.failed", bot: key, id: lid, error: errText(e) });
+      // A message refused before the hand-over was never sent, so its book entry goes too and a restart does not show it as sent.
+      if (e instanceof RefusedSend) sentFiles.drop(id, mid);
+      return e instanceof RefusedSend ? e.reason : "not_taken";
     }
   };
 
@@ -2910,6 +3039,10 @@ export function createSessions(host: SessionHost, store: () => Store = getStore,
         ...(s.job ? { job: s.job } : {}),
         ...(s.helperOf ? { helperOf: s.helperOf } : {}),
         ...(s.running && !auto && !takeUp && !termAuto && !folderAuto && !adoptable ? { paused: true } : {}),
+        // The name stays on the row while its adoption is pending: a snapshot saved before the terminal mounts is written from the row, and
+        // without the name the next load would leave a still-running terminal out of its keep list and stop it. Its cleanup on `gone` and on
+        // the program's exit is unchanged.
+        ...(adoptable ? { daemon: s.daemon! } : {}),
       };
       list.push(r);
       if (adoptable) adopts.set(s.id, { daemon: s.daemon!, auto: termAuto, ...(closedAt !== undefined ? { closedAt } : {}) });
@@ -2923,11 +3056,13 @@ export function createSessions(host: SessionHost, store: () => Store = getStore,
       if (mode !== "terminal") {
         keys.set(s.id, `agent:${s.id}`);
         // a chat taken up from the app's process is the same process too, with its own message ids (item 213)
-        if (s.daemonKept || takeUp) {
-          daemonSavedMessages.set(s.id, (s.messages ?? []).map((message) => ({ ...message })));
-          // These rows keep their saved ids, so this page's own counter starts above every one of them: a new message must never
-          // share an id with a restored row, or a failed send would mark both.
-          for (const message of s.messages ?? []) localSeq = Math.max(localSeq, Number(/^local-[sa](\d+)$/.exec(message.id)?.[1]) || 0);
+        if (s.daemonKept || takeUp) daemonSavedMessages.set(s.id, (s.messages ?? []).map((message) => ({ ...message })));
+        // the new page's counter starts at 0, and the kept process still holds its `local-s<n>` messages: a new id must be none of them,
+        // since the reducer updates every user message with the id an event names, and a restored row keeps its saved id, so a
+        // failed send would mark both
+        for (const m of s.messages ?? []) {
+          const n = /^local-[as](\d+)$/.exec(m.id);
+          if (n) localSeq = Math.max(localSeq, Number(n[1]));
         }
         // fresh ids: the agent's own message ids start over in its new process
         // one `r-` however many restarts: a message already restored once keeps the prefix it has, so its id still matches the journal's
@@ -2952,6 +3087,9 @@ export function createSessions(host: SessionHost, store: () => Store = getStore,
     }
     // named before the first `ready()` below, so the reset that runs then stops every chat but these
     adoptKeep = [...takeUps];
+    // the app's own terminals the rows below will take up (their saved name starts as the shell's names for them do, `local-`); the
+    // helper's names are not named here, since the helper keeps those whatever a page load does
+    adoptTerms = [...adopts.values()].map((a) => a.daemon).filter((name) => name.startsWith("local-"));
     // each keeps its link (a session saved before links existed, or a clash, gets a fresh one)
     const taken = new Set(state.list.map((r) => r.linkId).filter((x): x is string => !!x));
     for (const [i, r] of list.entries()) {
@@ -3039,7 +3177,9 @@ export function createSessions(host: SessionHost, store: () => Store = getStore,
         // item 212: a chat taken up goes on by itself at this load, and its first event is timed
         chatContinues(id);
         const chat = held.find((h) => h.session === id && h.agent === r.agent);
-        if (chat && (await adoptLocalChat(id, chat.id))) return;
+        const taken = chat ? await adoptLocalChat(id, chat.id) : false;
+        // A load that began since this one is the page that owns the chat now: stopping it here would leave that page nothing to take up.
+        if (taken) return;
         // the shell no longer has it (the app's process started again, or it ended and went), or it could not be taken up: the row waits
         // for Resume, as every chat's did after a load before, and what the shell may still keep of it stops
         if (rec(id)?.status === "starting" && !procs.has(id)) patchRec(id, { status: "exited", exitCode: null, paused: true });
@@ -3495,6 +3635,9 @@ export function createSessions(host: SessionHost, store: () => Store = getStore,
      *  while any ask or question of it waits, and never steered in, so its words never answer anything. For a message the person
      *  sent on from a card that showed it whole (item 102k's Send there, item 103c's); false when the chat's agent cannot take it. */
     route: (id: string, text: string): Promise<boolean> => route(id, text),
+    /** Words and one text file from a paired phone, held as `route` holds a message, the file saved and named as the composer's
+     *  attach does (item 343b). */
+    routeFile: (id: string, text: string, file: { readonly name: string; readonly text: string }, may?: () => string | null): Promise<string | null> => routeFile(id, text, file, may),
     /** Starts an ordinary lane at the person's Start lane on a card that showed its title, agent and brief whole (item 102k's, item
      *  103d's): in its agent's Ask mode, beside the person's drafts, not opened in front of them, the brief its first message. */
     openLane: (p: OpenLane, machineMay?: () => string | null): Promise<{ ok: true; id: string } | { ok: false; why: string }> => startOpenedLane(p, machineMay),

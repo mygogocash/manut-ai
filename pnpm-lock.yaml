@@ -218,6 +218,9 @@ importers:
       '@manut/member-grants':
         specifier: workspace:*
         version: link:../../packages/member-grants
+      '@manut/notify-rules':
+        specifier: workspace:*
+        version: link:../../packages/notify-rules
       '@manut/people-rules':
         specifier: workspace:*
         version: link:../../packages/people-rules
@@ -661,6 +664,9 @@ importers:
 
   packages/mobile-ui:
     dependencies:
+      '@manut/approval-core':
+        specifier: workspace:*
+        version: link:../approval-core
       '@manut/faces':
         specifier: workspace:*
         version: link:../faces

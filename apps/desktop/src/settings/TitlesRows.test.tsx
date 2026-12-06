@@ -58,7 +58,7 @@ describe("Settings › General › Titles and words (item 96)", () => {
     expect(words(off)).toContain("Titles and words");
     expect(words(off)).toContain("Off until you turn it on.");
     expect(words(off)).toContain("What it reads");
-    expect(words(off)).toContain("nothing is read from a file that holds keys");
+    expect(words(off)).toContain("a file that looks like it holds keys is not read");
     expect(words(off)).toContain("Only Claude Code can write them for now.");
     expect(off).toMatch(/data-testid="set-titles-on"[^>]*aria-checked="false"|aria-checked="false"[^>]*data-testid="set-titles-on"/);
     setTitleModel({ on: true, model: "haiku" });

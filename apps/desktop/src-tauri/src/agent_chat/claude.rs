@@ -63,6 +63,8 @@ pub struct Claude {
     offered: Vec<String>,
     /// the last assistant message carried an error kind (`authentication_failed`, …)
     error_kind: String,
+    /// what the turn ending now used, from its `result` line's `usage` (item 247): said once on that turn's `turn.end`
+    usage: Option<Value>,
     /// messages sent and not yet echoed back taken (`--replay-user-messages`)
     waiting: Waiting,
     /// its subagents (Agent/Task calls) by tool_use id
@@ -243,9 +245,31 @@ impl Claude {
             if let Some(e) = error.filter(|e| !e.is_empty()) {
                 f["error"] = Value::String(e);
             }
+            if let Some(u) = self.usage.take() {
+                f["usage"] = u;
+            }
             step.emit(ev("turn.end", f));
         }
     }
+}
+
+/// What a turn used, from Claude Code's `result` line (item 247): every token the model read (new input, and the prompt cache's
+/// reads and writes, which it read all the same) and every token it wrote, as `{input_tokens, output_tokens}`. No cost: Claude
+/// Code runs on the person's own plan, and the dollars it estimates are not what anyone pays, so no satang is said. None when the
+/// line has no `usage` with a whole count in it.
+fn result_usage(v: &Value) -> Option<Value> {
+    let u = v.get("usage")?;
+    let n = |k: &str| u.get(k).and_then(Value::as_u64);
+    let read = ["input_tokens", "cache_creation_input_tokens", "cache_read_input_tokens"].iter().filter_map(|k| n(k)).reduce(|a, b| a.saturating_add(b));
+    let wrote = n("output_tokens");
+    let mut out = serde_json::Map::new();
+    if let Some(r) = read {
+        out.insert("input_tokens".into(), json!(r));
+    }
+    if let Some(w) = wrote {
+        out.insert("output_tokens".into(), json!(w));
+    }
+    (!out.is_empty()).then(|| Value::Object(out))
 }
 
 /// A subagent's answer from Claude Code's hand-back: the text blocks of `tool_use_result.content` without the
@@ -763,6 +787,7 @@ impl Adapter for Claude {
                 if auto && self.turn && !self.auto_turn {
                     return st;
                 }
+                self.usage = result_usage(&v);
                 let reason = s(&v, "terminal_reason");
                 if reason.starts_with("aborted") || reason == "interrupted" {
                     self.end(&mut st, "interrupted", None);
@@ -782,6 +807,8 @@ impl Adapter for Claude {
                     self.end(&mut st, "done", None);
                 }
                 self.error_kind.clear();
+                // a result with no turn of the person's to end leaves nothing for the next turn to report as its own
+                self.usage = None;
                 // how full the context is now, as Claude Code counts it
                 self.control(&mut st, "context", json!({"subtype": "get_context_usage"}));
             }
@@ -968,6 +995,9 @@ mod tests {
         assert_eq!(text_of(&st.events, "message"), ["Hi. Ready when you are."]);
         let end = st.events.last().unwrap();
         assert_eq!((s(end, "event"), s(end, "outcome")), ("turn.end".into(), "done".into()));
+        // what the turn used, from the recorded result's usage (item 247): 2 new input tokens and 43,390 the prompt cache wrote are
+        // all read by the model, and 13 written; the dollars Claude Code estimated are not said
+        assert_eq!(end["usage"], json!({"input_tokens": 43392, "output_tokens": 13}));
         assert!(!c.in_turn());
         // nothing to answer in a plain turn; only the context read after it
         let w: Vec<Value> = st.write.iter().map(|l| serde_json::from_str(l).unwrap()).collect();
@@ -1064,6 +1094,24 @@ mod tests {
         assert!(st.events.is_empty());
         let st = c.on_line(r#"{"type":"result","subtype":"error_during_execution","is_error":true,"terminal_reason":"error","errors":["API Error: 529 overloaded"]}"#);
         assert_eq!(st.events[0], json!({"event": "turn.end", "outcome": "error", "error": "API Error: 529 overloaded"}));
+    }
+
+    #[test]
+    fn claude_says_what_a_turn_used_once_and_never_on_the_next() {
+        // a stopped turn still reports what it used, and a usage with no whole count in it says nothing
+        let mut c = Claude::default();
+        c.on_input(Input::send("x")).unwrap();
+        let st = c.on_line(r#"{"type":"result","subtype":"error_during_execution","is_error":true,"terminal_reason":"aborted_tools","usage":{"input_tokens":10,"cache_read_input_tokens":5,"output_tokens":2}}"#);
+        assert_eq!(st.events.last().unwrap()["usage"], json!({"input_tokens": 15, "output_tokens": 2}));
+        c.on_input(Input::send("y")).unwrap();
+        let st = c.on_line(r#"{"type":"result","subtype":"success","is_error":false,"result":"ok","usage":{"input_tokens":-1,"output_tokens":"3"}}"#);
+        assert!(st.events.last().unwrap().get("usage").is_none());
+        // a result that ends no turn of the person's keeps nothing back for the next one
+        let st = c.on_line(r#"{"type":"result","subtype":"success","is_error":false,"result":"late","usage":{"output_tokens":99}}"#);
+        assert!(st.events.iter().all(|e| s(e, "event") != "turn.end"));
+        c.on_input(Input::send("z")).unwrap();
+        let st = c.on_line(r#"{"type":"result","subtype":"success","is_error":false,"result":"ok"}"#);
+        assert!(st.events.last().unwrap().get("usage").is_none());
     }
 
     /// H10, recorded from the real Claude Code started with `--add-dir` on the session's attachment folder (made before

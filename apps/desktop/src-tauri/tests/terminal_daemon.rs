@@ -385,11 +385,36 @@ fn s4_sources_open_only_local_sockets() {
                     path.display()
                 );
             }
-            for line in source.lines().filter(|line| line.contains("::bind(")) {
+            // The test module is the last `#[cfg(test)]` of os.rs; the two test binds below count only after it.
+            let test_module_from = if path.file_name().is_some_and(|n| n == "os.rs") {
+                source
+                    .lines()
+                    .enumerate()
+                    .filter(|(_, line)| line.trim() == "#[cfg(test)]")
+                    .map(|(number, _)| number)
+                    .last()
+            } else {
+                None
+            };
+            for (number, line) in source
+                .lines()
+                .enumerate()
+                .filter(|(_, line)| line.contains("::bind("))
+            {
+                // Item 267's test of the reconnect's prepared sockets (os.rs, `session_tests`) binds two Unix sockets of its own
+                // under /tmp, one left stale and one live, to stand for a helper that went away and one that came back. They are
+                // local by kind and reviewed by the lead, so they are named here line for line, and accepted only in os.rs after
+                // its test module begins: the same statement in production code, or in another file, still fails.
+                let in_reviewed_test = test_module_from.is_some_and(|from| number > from)
+                    && (line.trim() == "drop(UnixListener::bind(&stale).unwrap());"
+                        || line.trim() == "let listener = UnixListener::bind(&live).unwrap();");
                 assert!(
                     line.contains("UnixListener::bind(\"daemon.sock\")")
-                        || line.contains("os::bind()"),
-                    "unreviewed bind: {line}"
+                        || line.contains("os::bind()")
+                        || in_reviewed_test,
+                    "unreviewed bind: {} line {}: {line}",
+                    path.display(),
+                    number + 1
                 );
             }
         }

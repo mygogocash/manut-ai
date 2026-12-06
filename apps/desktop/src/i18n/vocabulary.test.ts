@@ -1,0 +1,110 @@
+// One vocabulary and plain errors (item 308, docs/decisions/308-one-vocabulary.md). A person who already uses ChatGPT
+// for work meets four everyday nouns: chat, team member, job and Manut. This scans the English dictionary of every
+// everyday area for the words those four replaced, and for the words of the machinery behind an error, so a later
+// string cannot bring them back. The developer areas (Code, terminals, Settings > Developer, Under the hood) keep their
+// exact words and are not in the list.
+import { describe, expect, it } from "vitest";
+import { en } from "./en";
+
+/** The key prefixes whose English is said to everyone. A prefix that is not here is a developer area or not yet swept. */
+const EVERYDAY = [
+  "ab", "ask", "auto", "box", "chat", "cmp", "history", "id", "look", "mode", "nav", "pn", "row", "set", "side", "sounds",
+  "thread", "update", "watch",
+];
+
+/** Keys inside an everyday area that name something a developer reads, with the reason each stays as it is. */
+const DEVELOPER_KEYS: Record<string, string> = {
+  "nav.sessions": "the sidebar's coding sessions list, a Code word",
+  "nav.terminals": "the terminals dock, a Code word",
+  "set.runtime": "Settings > Developer's runtime page",
+  "set.agents": "Settings > Agents, the coding agents the person added",
+  "set.testBridge": "Settings > Developer's demo runtime",
+  "box.modelsLater": "names a coding agent the person chose on Code",
+  "box.noModels": "names a coding agent the person chose on Code",
+  "box.buddyFoot": "names the coding agent's own settings",
+  "box.followHint": "Settings > Developer's follow-up modes",
+  "box.keys.noSteer": "a coding agent's queue",
+};
+
+/** Keys that still say a retired word because another branch in the merge queue rewrites them (item 300 and its
+ *  parts, 305): the scan skips them so the merges stay clean, and each leaves this list once that item lands. */
+const WAITING_FOR_OTHER_ITEMS: string[] = [];
+
+/** The words the four nouns replaced, conversation among them. `./thread` is the typed command's own name and is kept. */
+const RETIRED_NOUNS = /\b(bots?|threads?|teammates?|agents?|conversations?)\b/i;
+
+/** The machinery behind an error: a person is told what happened and what to do, never which part broke. */
+const MACHINERY = /\b(gateways?|runtimes?|vaults?|outposts?|operators?|hosts?|tokens?|sessions?)\b/i;
+
+/** What a person reads: the value without its {placeholders}, which stand for names and numbers, and without the
+ *  typed `./thread` command. */
+const words = (value: string) => value.replace(/\{[A-Za-z0-9_]+\}/g, "").replaceAll("./thread", "");
+
+const everyday = Object.entries(en).filter(([key]) => EVERYDAY.includes(key.split(".")[0]) && !(key in DEVELOPER_KEYS) && !WAITING_FOR_OTHER_ITEMS.includes(key));
+
+describe("the everyday English words (item 308)", () => {
+  it("scans something: every area in the list has keys", () => {
+    for (const area of EVERYDAY) expect(everyday.filter(([k]) => k.split(".")[0] === area).length, area).toBeGreaterThan(0);
+  });
+
+  it("does not say bot, thread, teammate or agent where the table says team member and chat", () => {
+    const hits = everyday.filter(([, v]) => RETIRED_NOUNS.test(words(v))).map(([k, v]) => `${k}: ${v}`);
+    expect(hits).toEqual([]);
+  });
+
+  it("does not name the machinery in an error or a status line", () => {
+    const hits = everyday.filter(([, v]) => MACHINERY.test(words(v))).map(([k, v]) => `${k}: ${v}`);
+    expect(hits).toEqual([]);
+  });
+
+  it("keeps every developer exemption pointing at a real key", () => {
+    for (const key of Object.keys(DEVELOPER_KEYS)) expect(key in en, key).toBe(true);
+  });
+
+  it("tells Manut's and a team member's offline state as what happened, then what to do", () => {
+    expect(en["ask.offline"]).toBe("{bot} can't be reached. Check your internet, then try again.");
+    expect(en["mode.offline"]).toBe("Offline. Check your internet, then try again.");
+    expect(en["mode.signedOut"]).toContain("Sign in again");
+    expect(en["mode.open"]).toBe("Connection settings");
+  });
+});
+
+describe("the everyday words in the other languages", () => {
+  it("carries the same replaced key in all four dictionaries", async () => {
+    const { DICT } = await import("./index");
+    for (const key of ["nav.addBot", "ask.offline", "thread.new", "thread.kind.chat", "mode.open"] as const) {
+      for (const l of ["ja", "ko", "zh"] as const) expect(DICT[l][key], `${l} ${key}`).not.toBe(en[key]);
+    }
+  });
+});
+
+describe("the retired words in ja, ko and zh", () => {
+  // bot, thread, teammate and conversation in each language's own words (the Chinese had three words for thread).
+  const RETIRED = { ja: /ボット|スレッド|会話/, ko: /봇|스레드|대화/, zh: /机器人|线程|消息列|话题|队友|对话/ } as const;
+
+  it("are gone from every everyday key", async () => {
+    const { DICT } = await import("./index");
+    for (const l of ["ja", "ko", "zh"] as const) {
+      const hits = everyday.filter(([key]) => RETIRED[l].test(DICT[l][key as keyof (typeof DICT)[typeof l]] ?? "")).map(([key]) => `${l} ${key}`);
+      expect(hits).toEqual([]);
+    }
+  });
+});
+
+describe("review fixes on the other languages (item 308)", () => {
+  it("writes Korean particles that agree with chat, which ends in a consonant", async () => {
+    const { DICT } = await import("./index");
+    const bad = Object.entries(DICT.ko).filter(([, v]) => /채팅(로|가|를|예요)/.test(v)).map(([k]) => k);
+    expect(bad).toEqual([]);
+  });
+
+  it("translates the permanent-deletion warning and gives watch errors a next step in every language", async () => {
+    const { DICT } = await import("./index");
+    for (const l of ["ja", "ko", "zh"] as const) expect(DICT[l]["thread.chatRemoveBody"], l).not.toBe(en["thread.chatRemoveBody"]);
+    expect(en["watch.why.scope"]).toContain("Ask the team member");
+    expect(en["watch.why.noToken"]).toContain("Ask the team member");
+    for (const l of ["ja", "ko", "zh"] as const) {
+      for (const k of ["watch.why.scope", "watch.why.noToken"] as const) expect(DICT[l][k].length, `${l} ${k}`).toBeGreaterThan(DICT[l][k].split(/[。.]/)[0].length + 3);
+    }
+  });
+});

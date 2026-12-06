@@ -111,21 +111,21 @@ test.describe("in Practice", () => {
     await expect(waiting(page)).toHaveCount(0);
     await expect(known(page)).toHaveCount(5);
 
-    await fact(page, "Free shipping").getByTestId("fact-correct").click();
-    await page.getByTestId("correct-input").fill("Free shipping on orders over ฿1,000");
+    await fact(page, "Rush work").getByTestId("fact-correct").click();
+    await page.getByTestId("correct-input").fill("Rush work costs 50% more");
     await page.getByTestId("correct-save").click();
-    await expect(fact(page, "Free shipping on orders over ฿1,000")).toContainText("Corrected by you");
+    await expect(fact(page, "Rush work costs 50% more")).toContainText("Corrected by you");
 
-    await fact(page, "Jasmine is the best seller").getByTestId("fact-forget").click();
+    await fact(page, "Brand identity is the most asked for project").getByTestId("fact-forget").click();
     await expect(page.getByTestId("forget-question")).toContainText("Forget this?");
     // the safe answer holds the focus and nothing is forgotten until the owner says so
     await expect(page.getByTestId("forget-keep")).toBeFocused();
     await page.getByTestId("forget-keep").click();
-    await expect(fact(page, "Jasmine is the best seller")).toHaveCount(1);
-    await fact(page, "Jasmine is the best seller").getByTestId("fact-forget").click();
+    await expect(fact(page, "Brand identity is the most asked for project")).toHaveCount(1);
+    await fact(page, "Brand identity is the most asked for project").getByTestId("fact-forget").click();
     await page.getByTestId("forget-yes").click();
-    await expect(fact(page, "Jasmine is the best seller")).toHaveCount(0);
-    expect(await page.content()).not.toContain("Jasmine is the best seller");
+    await expect(fact(page, "Brand identity is the most asked for project")).toHaveCount(0);
+    expect(await page.content()).not.toContain("Brand identity is the most asked for project");
   });
 
   test("makes a routine, asks before removing it, and removes it with nothing sent", async ({ page }) => {
@@ -160,14 +160,14 @@ test.describe("in Practice", () => {
     await expect(page.getByTestId("routine-stock-note")).toHaveCount(0);
   });
 
-  test("at Ran Pa Noi, where the person helps, there is nothing to show or change: only the owner sees what the team knows", async ({ page }) => {
+  test("at Noi Photography, where the person helps, there is nothing to show or change: only the owner sees what the team knows", async ({ page }) => {
     await openCustomize(page);
     // Choosing a shop shows it on every page, which leaves Customize for the chat; Customize is opened again.
     await page.getByTestId("shop-switch").click();
     await page.getByTestId("shop-menu").getByRole("menuitemradio").nth(1).click();
     await openMore(page, "customize");
-    await expect(page.getByTestId("memory-unavailable")).toContainText("Only Noi, the shop's owner, sees or changes what the team knows at Ran Pa Noi.");
-    await expect(page.getByTestId("routines-unavailable")).toContainText("Only Noi, the shop's owner, sees or changes the team's routines at Ran Pa Noi.");
+    await expect(page.getByTestId("memory-unavailable")).toContainText("Only Noi, the workspace's owner, sees or changes what the team knows at Noi Photography.");
+    await expect(page.getByTestId("routines-unavailable")).toContainText("Only Noi, the workspace's owner, sees or changes the team's routines at Noi Photography.");
     for (const id of ["remember-form", "routine-new", "fact-forget", "fact-correct", "routine-remove", "routine-switch"]) await expect(page.getByTestId(id), id).toHaveCount(0);
   });
 
@@ -216,10 +216,12 @@ type Stage = {
   __calls: Call[];
   /** make the next request to `METHOD /path` end as the shell says it ended (`failed` or `offline`); `kept` makes the API keep the change first */
   __lose: (key: string, how: "failed" | "offline", kept: boolean) => void;
+  /** another window removed this routine: the API no longer has it, though the page still lists it */
+  __drop: (routineId: string) => void;
 };
 
 /** The desktop shell is stood in the page, as the connected runtime reaches the API only through its commands: a person who owns Baan Mali
- *  (and, with `shops: "several"`, Baan Suk too) and helps at Ran Pa Noi, and an API that serves each owned shop's own memory and routines
+ *  (and, with `shops: "several"`, Baan Suk too) and helps at Noi Photography, and an API that serves each owned shop's own memory and routines
  *  as apps/api's owner routes do, by the shop session the request carries. Every request is recorded on `window.__calls`. */
 async function stubShell(page: Page, shops: "one" | "several" = "one") {
   await page.addInitScript(({ several }) => {
@@ -233,7 +235,7 @@ async function stubShell(page: Page, shops: "one" | "several" = "one") {
     const reply = (status: number, json: unknown) => ({ status, body: JSON.stringify(json) });
     const mali = { id: "pilot:shop-a", name: "Baan Mali", ownerName: "Fon" };
     const suk = { id: "pilot:shop-c", name: "Baan Suk", ownerName: "Fon" };
-    const noi = { id: "pilot:shop-b", name: "Ran Pa Noi", ownerName: "Noi" };
+    const noi = { id: "pilot:shop-b", name: "Noi Photography", ownerName: "Noi" };
     const list = [
       { ...mali, role: "owner" },
       ...(several ? [{ ...suk, role: "owner" }] : []),
@@ -244,7 +246,7 @@ async function stubShell(page: Page, shops: "one" | "several" = "one") {
     const world: Record<string, { facts: Fact[]; next: number; routines: Rt[]; made: number }> = {
       [mali.id]: {
         facts: [
-          { id: "f1", text: "Free shipping on orders over ฿800", status: "confirmed", createdAt: now - 5e6, updatedAt: now - 5e6, source: { kind: "document", name: "price list", date: now - 20 * 86_400_000 } },
+          { id: "f1", text: "Rush work costs 25% more", status: "confirmed", createdAt: now - 5e6, updatedAt: now - 5e6, source: { kind: "document", name: "rate card", date: now - 20 * 86_400_000 } },
           { id: "f2", text: "Reply warmly and end with ค่ะ", status: "confirmed", createdAt: now - 4e6, updatedAt: now - 4e6, source: { kind: "edits", count: 12 } },
           { id: "f3", text: "Closed on Mondays", status: "waiting", createdAt: now - 3e6, updatedAt: now - 3e6, source: { kind: "customer", chat: "chat-17" } },
         ],
@@ -273,6 +275,7 @@ async function stubShell(page: Page, shops: "one" | "several" = "one") {
       return at0;
     };
     const sessions = new Map<string, { shop: string; role: "owner" | "helper" }>();
+    w.__drop = (routineId: string) => { for (const one of Object.values(world)) one.routines = one.routines.filter((r) => r.id !== routineId); };
     const removals = new Map<string, { shop: string; factId: string; text?: string; expiresAt: number; answer?: boolean; consumed: boolean }>();
     let removalSeq = 0;
     const routineRemovals = new Map<string, { shop: string; routineId: string; name: string; expiresAt: number; answer?: boolean; consumed: boolean }>();
@@ -467,7 +470,7 @@ test.describe("connected to an API", () => {
     expect(reads.length).toBeGreaterThan(0);
     expect(new Set(reads.map((c) => `${c.method} ${c.bearer}`))).toEqual(new Set([`GET ${OWNER_MALI}`]));
     await expect(waiting(page)).toHaveCount(1);
-    await expect(fact(page, "Free shipping")).toContainText("From your price list, ");
+    await expect(fact(page, "Rush work")).toContainText("From your rate card, ");
 
     await page.getByTestId("remember-input").fill("  We ship on weekdays  ");
     await page.getByTestId("remember-submit").click();
@@ -478,34 +481,34 @@ test.describe("connected to an API", () => {
     await page.getByTestId("correct-input").fill("Reply warmly and end with ค่ะ or ครับ");
     await page.getByTestId("correct-save").click();
     await expect(fact(page, "ค่ะ or ครับ")).toContainText("Corrected by you");
-    await fact(page, "Free shipping").getByTestId("fact-forget").click();
+    await fact(page, "Rush work").getByTestId("fact-forget").click();
     await expect.poll(async () => (await changes(page)).filter(([path]) => path === "/v1/memory/removal").length).toBe(1);
     expect((await changes(page)).filter(([path]) => path === "/v1/memory/removal/decision" || path === "/v1/memory/forget")).toEqual([]);
     await page.getByTestId("forget-yes").click();
-    await expect(fact(page, "Free shipping")).toHaveCount(0);
+    await expect(fact(page, "Rush work")).toHaveCount(0);
 
     expect(await changes(page)).toEqual([
       ["/v1/memory/remember", OWNER_MALI, { text: "We ship on weekdays" }],
       ["/v1/memory/confirm", OWNER_MALI, { id: "f3" }],
       ["/v1/memory/correct", OWNER_MALI, { id: "f2", text: "Reply warmly and end with ค่ะ or ครับ" }],
-      ["/v1/memory/removal", OWNER_MALI, { id: "f1", text: "Free shipping on orders over ฿800" }],
+      ["/v1/memory/removal", OWNER_MALI, { id: "f1", text: "Rush work costs 25% more" }],
       ["/v1/memory/removal/decision", OWNER_MALI, { approval: "memory-removal-1", seenRevision: 1, approve: true }],
       ["/v1/memory/forget", OWNER_MALI, { id: "f1", approval: "memory-removal-1" }],
     ]);
     // nothing of a forgotten fact stays on the page, and what the team knows is in no saved read or storage
-    expect(await page.content()).not.toContain("Free shipping on orders over ฿800");
+    expect(await page.content()).not.toContain("Rush work costs 25% more");
     expect(await page.evaluate(() => JSON.stringify({ ...localStorage }))).not.toContain("We ship on weekdays");
   });
 
   test("Cancel settles the exact memory request with a no and deletes nothing", async ({ page }) => {
     await stubShell(page);
     await openCustomize(page);
-    await fact(page, "Free shipping").getByTestId("fact-forget").click();
+    await fact(page, "Rush work").getByTestId("fact-forget").click();
     await page.getByTestId("forget-keep").click();
     await expect(page.getByTestId("forget-question")).toHaveCount(0);
-    await expect(fact(page, "Free shipping")).toBeVisible();
+    await expect(fact(page, "Rush work")).toBeVisible();
     expect(await changes(page)).toEqual([
-      ["/v1/memory/removal", OWNER_MALI, { id: "f1", text: "Free shipping on orders over ฿800" }],
+      ["/v1/memory/removal", OWNER_MALI, { id: "f1", text: "Rush work costs 25% more" }],
       ["/v1/memory/removal/decision", OWNER_MALI, { approval: "memory-removal-1", seenRevision: 1, approve: false }],
     ]);
   });
@@ -513,7 +516,7 @@ test.describe("connected to an API", () => {
   test("says what the API refused in the owner's words: the team already knows it, and the fact is gone", async ({ page }) => {
     await stubShell(page);
     await openCustomize(page);
-    await page.getByTestId("remember-input").fill("free SHIPPING on orders over ฿800");
+    await page.getByTestId("remember-input").fill("RUSH work costs 25% MORE");
     await page.getByTestId("remember-submit").click();
     await expect(page.getByTestId("memory-error")).toHaveText("Your team already knows this.");
     // words the package would refuse are said before anything is sent
@@ -585,6 +588,20 @@ test.describe("connected to an API", () => {
     ]);
   });
 
+  test("a routine another window removed before its question opened is taken off the list and its question closes (CodeRabbit, 6 Dec 2026)", async ({ page }) => {
+    await stubShell(page);
+    await openCustomize(page);
+    await makeRoutine(page, "Remind me about parcels", "draft", "15:00");
+    await expect(routine(page, "Remind me about parcels")).toBeVisible();
+    await page.evaluate(() => (window as unknown as Stage).__drop("rt-made-1"));
+    await routine(page, "Remind me about parcels").getByTestId("routine-remove").click();
+    await expect(page.getByTestId("routine-remove-question")).toBeVisible();
+    await page.getByTestId("routine-remove-yes").click();
+    await expect(routine(page, "Remind me about parcels")).toHaveCount(0);
+    await expect(page.getByTestId("routine-remove-question")).toHaveCount(0);
+    expect((await changes(page)).filter(([path]) => path === "/v1/routines/remove" || path === "/v1/routines/removal/decision")).toEqual([]);
+  });
+
   test("says a stock routine waits for a feed that is not connected, and the API still holds it with no next run", async ({ page }) => {
     await stubShell(page);
     await openCustomize(page);
@@ -603,10 +620,10 @@ test.describe("connected to an API", () => {
     await stubShell(page);
     await openCustomize(page);
     await page.getByTestId("shop-switch").click();
-    await page.getByTestId("shop-menu").getByRole("menuitemradio").filter({ hasText: "Ran Pa Noi" }).click();
+    await page.getByTestId("shop-menu").getByRole("menuitemradio").filter({ hasText: "Noi Photography" }).click();
     await openMore(page, "customize");
-    await expect(page.getByTestId("memory-unavailable")).toHaveText("Only the shop's owner sees and changes what the team knows.");
-    await expect(page.getByTestId("routines-unavailable")).toContainText("Only Noi can see and change the team at Ran Pa Noi.");
+    await expect(page.getByTestId("memory-unavailable")).toHaveText("Only the workspace's owner sees and changes what the team knows.");
+    await expect(page.getByTestId("routines-unavailable")).toContainText("Only Noi can see and change the team at Noi Photography.");
     for (const id of ["remember-form", "routine-new", "fact-forget", "routine-remove"]) await expect(page.getByTestId(id), id).toHaveCount(0);
     // the helper's session was never sent a memory or routines request
     const helper = (await calls(page)).filter((c) => (c.bearer ?? "").startsWith("mhs1.") && /^\/v1\/(memory|routines)/.test(c.path ?? ""));
@@ -616,12 +633,12 @@ test.describe("connected to an API", () => {
   test("reads the other shop's lists when the switcher shows it, and a change then goes with that shop's session", async ({ page }) => {
     await stubShell(page, "several");
     await openCustomize(page);
-    await expect(fact(page, "Free shipping")).toHaveCount(1);
+    await expect(fact(page, "Rush work")).toHaveCount(1);
     await page.getByTestId("shop-switch").click();
     await page.getByTestId("shop-menu").getByRole("menuitemradio").filter({ hasText: "Baan Suk" }).click();
     await openMore(page, "customize");
     await expect(fact(page, "Baan Suk opens at ten")).toHaveCount(1);
-    await expect(fact(page, "Free shipping")).toHaveCount(0);
+    await expect(fact(page, "Rush work")).toHaveCount(0);
     await page.getByTestId("remember-input").fill("Baan Suk ships on Fridays");
     await page.getByTestId("remember-submit").click();
     await expect(fact(page, "Baan Suk ships on Fridays")).toHaveCount(1);

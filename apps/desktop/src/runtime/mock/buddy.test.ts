@@ -60,9 +60,9 @@ describe("Manut, with Claude Code installed and signed in", () => {
     expect(agent.starts[0].agent).toBe("claude");
     const prompt = agent.starts[0].prompt;
     expect(prompt).toContain("You are Manut, the assistant in Manut AI");
-    expect(prompt).toMatch(/This is Practice mode: the sample shop is a sample shop/);
-    expect(prompt).toContain("Nam (sales chat), Pim (content), Ton (books), Kit (engineer)");
-    expect(prompt).toContain("Free shipping on orders over ฿800");
+    expect(prompt).toMatch(/This is Practice mode: the sample workspace is only a sample/);
+    expect(prompt).toContain("Nam (sales chat), Pim (content), Ton (invoices), Kit (engineer)");
+    expect(prompt).toContain("Rush work costs 25% more");
     // a customer's fact the owner has not confirmed is not handed to the agent
     expect(prompt).not.toContain("Closed on Mondays");
     expect(agent.sent()).toEqual(["hi"]);
@@ -135,6 +135,39 @@ describe("Manut, with Claude Code installed and signed in", () => {
     agent.emit(1, { event: "turn.end", outcome: "interrupted" });
     expect(of("turn.end").map((e) => (e.event === "turn.end" ? e.outcome : ""))).toEqual(["interrupted"]);
     expect(said()).toEqual([]);
+  });
+
+  it("keeps the usage the agent reports for a turn the person stopped, as its own event, and never its words (review of #382)", async () => {
+    const { rt, agent, of, said } = await open();
+    agent.answer = null;
+    await rt.request("chat.send", { bot: "buddy", text: "write me a long story" });
+    await vi.advanceTimersByTimeAsync(10);
+    agent.emit(1, { event: "turn.start" });
+    await rt.request("chat.interrupt", { bot: "buddy" });
+    await vi.advanceTimersByTimeAsync(10);
+    agent.emit(1, { event: "message", id: "m1", text: "Once upon a time" });
+    agent.emit(1, { event: "turn.end", outcome: "interrupted", usage: { cost_satang: 6 } });
+    expect(of("turn.usage").map((e) => (e.event === "turn.usage" ? e.usage : null))).toEqual([{ cost_satang: 6 }]);
+    expect(said()).toEqual([]);
+    // it is given once: a repeat, or a report with no figures, says nothing more
+    agent.emit(1, { event: "turn.end", outcome: "interrupted", usage: { cost_satang: 6 } });
+    expect(of("turn.usage")).toHaveLength(1);
+  });
+
+  it("says what the agent's turn used on Buddy's turn.end, read strictly, and nothing when the agent said nothing (item 247)", async () => {
+    const { rt, agent, of } = await open();
+    agent.answer = null;
+    await rt.request("chat.send", { bot: "buddy", text: "hi" });
+    await vi.advanceTimersByTimeAsync(10);
+    agent.emit(1, { event: "turn.start" });
+    agent.emit(1, { event: "message", id: "m1", text: "Hi." });
+    agent.emit(1, { event: "turn.end", outcome: "done", usage: { input_tokens: 43392, output_tokens: 13, cost_satang: 1.5 } });
+    await rt.request("chat.send", { bot: "buddy", text: "again" });
+    await vi.advanceTimersByTimeAsync(10);
+    agent.emit(1, { event: "turn.start" });
+    agent.emit(1, { event: "turn.end", outcome: "done" });
+    const ends = of("turn.end").map((e) => (e.event === "turn.end" ? e.usage : null));
+    expect(ends).toEqual([{ input_tokens: 43392, output_tokens: 13 }, undefined]);
   });
 
   it("refuses a steer while the agent answers, so the app sends that message next instead of losing it", async () => {
@@ -224,11 +257,11 @@ describe("Manut, with Claude Code installed and signed in", () => {
     expect(selectAsks(store.getState())).toEqual([]);
   });
 
-  it("keeps the demo's own commands for the sample shop, and sends any other slash command (a skill) to the agent", async () => {
+  it("keeps the demo's own commands for the sample workspace, and sends any other slash command (a skill) to the agent", async () => {
     const { rt, agent, of } = await open();
     await rt.request("chat.send", { bot: "buddy", text: "/approve" });
     await vi.advanceTimersByTimeAsync(400);
-    expect(of("approval.request")[0]).toMatchObject({ command: expect.stringContaining("Khun Mali") });
+    expect(of("approval.request")[0]).toMatchObject({ command: expect.stringContaining("Mali") });
     expect(agent.starts).toEqual([]);
     await rt.request("chat.interrupt", { bot: "buddy" });
     await rt.request("chat.send", { bot: "buddy", text: "/approvals-report" });

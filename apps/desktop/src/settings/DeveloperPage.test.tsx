@@ -50,11 +50,11 @@ function draw(over: Partial<DeveloperViewProps> = {}) {
 afterEach(() => setLang("en"));
 
 describe("Settings › Developer", () => {
-  it("offers Practice and Connected, Practice chosen by default, and says what each means for the shop in an owner's words", () => {
+  it("offers Practice and Connected, Practice chosen by default, and says what each means for the person's work in their words", () => {
     const html = draw();
     // item 231: one line each, the same lines as the first run's Welcome and Settings › General say (SignInPanel.tsx)
-    expect(words(html)).toContain("Practice A sample shop to try the app on this computer. Nothing in it reaches a real customer.");
-    expect(words(html)).toContain("Connected Your real shop. What your team does for it shows here, and nothing is sent, posted or paid until you approve it.");
+    expect(words(html)).toContain("Practice A sample workspace to try the app on this computer. Nothing in it reaches anyone real.");
+    expect(words(html)).toContain("Connected Your real account, or your business's. What your team does shows here, and nothing is sent, posted or paid until you approve it.");
     expect(html).toMatch(/data-testid="signin-practice"/);
     expect(html).toMatch(/data-testid="signin-connected"/);
     // not the developer's account of it, which an owner would not read
@@ -84,7 +84,7 @@ describe("Settings › Developer", () => {
   it("offers a restart when the saved choice is not the one running, and says what a restart stops", () => {
     const html = draw({ saved: CONNECTED, mode: "connected", originText: CONNECTED.origin, restart: true, signIn: { kind: "signed_out" } });
     expect(html).toMatch(/data-testid="dev-restart"[^>]*>Restart to apply</);
-    expect(words(html)).toContain("Restarting stops the terminals it runs and other agents' chats; Claude Code and Codex chats can carry on, except a helper's; one that cannot is paused.");
+    expect(words(html)).toContain("Restarting stops the bottom panel's terminals and other agents' chats; the terminals in Terminals carry on, and Claude Code and Codex chats can too, except a helper's; one that cannot is paused.");
   });
 
   it("signs in with an identity token kept out of sight and its nonce", () => {
@@ -183,9 +183,9 @@ describe("Settings › Developer", () => {
     const make = <MakeShopView state={MAKE_START} practice={false} onName={noop} onOwnerName={noop} onKind={noop} onMake={noop} />;
     const html = draw({ saved: CONNECTED, mode: "connected", signIn: signedIn, make });
     const text = words(html);
-    expect(text.indexOf("Make your shop")).toBeGreaterThan(text.indexOf("Sign out"));
+    expect(text.indexOf("Make your workspace")).toBeGreaterThan(text.indexOf("Sign out"));
     expect(html).toContain('data-testid="dev-make"');
-    expect(text).toContain("Make my shop");
+    expect(text).toContain("Make my workspace");
     expect(draw({ saved: CONNECTED, mode: "connected", signIn: signedIn })).not.toContain('data-testid="dev-make"');
   });
 

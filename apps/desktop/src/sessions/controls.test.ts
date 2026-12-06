@@ -118,4 +118,44 @@ describe("a message sent while a turn runs", () => {
     // an unknown id or chat changes nothing
     expect(ev(s, { event: "message.taken", id: "nope" })).toBe(s);
   });
+
+  // Item 343b: the read acknowledgement a paired phone shows as Seen is the time the agent's session took the message.
+  const at = (s: AppState, now: number, e: Record<string, unknown>) => reduce(s, { type: "event", ev: { ...e, bot: key } as unknown as BridgeEvent, now } as Action);
+  const readAt = (s: AppState, id: string) => (s.chats[key].items.find((i) => i.kind === "user" && i.id === id) as { readAt?: number }).readAt;
+  const opened = () => reduce(initialState(), { type: "chat.opened", bot: key, res: { session_id: key, messages: [], running: false, model: "", provider: "", reasoning: "" }, now: 1 });
+
+  it("records when the agent takes a message it queued, and never before, nor for one Stop dropped", () => {
+    let s = opened();
+    s = reduce(s, { type: "local.user", bot: key, id: "local-s1", text: "first", now: 1 });
+    s = at(s, 1_000, { event: "turn.start" });
+    expect(readAt(s, "local-s1")).toBe(1_000);
+    s = reduce(s, { type: "local.user", bot: key, id: "local-s2", text: "second", now: 2 });
+    s = at(s, 2_000, { event: "message.queued", id: "local-s2" });
+    expect(readAt(s, "local-s2")).toBeUndefined();
+    // A turn that starts while it still waits did not start with it.
+    s = at(s, 2_500, { event: "turn.start" });
+    expect(readAt(s, "local-s2")).toBeUndefined();
+    s = at(s, 3_000, { event: "message.taken", id: "local-s2" });
+    expect(readAt(s, "local-s2")).toBe(3_000);
+    // Taken again changes nothing: the first mark keeps its time.
+    s = at(s, 4_000, { event: "message.taken", id: "local-s2" });
+    expect(readAt(s, "local-s2")).toBe(3_000);
+    s = reduce(s, { type: "local.user", bot: key, id: "local-s3", text: "third", now: 5 });
+    s = at(s, 5_000, { event: "message.queued", id: "local-s3" });
+    s = at(s, 5_500, { event: "message.dropped", id: "local-s3" });
+    s = at(s, 6_000, { event: "turn.start" });
+    expect(readAt(s, "local-s3")).toBeUndefined();
+  });
+
+  it("does not take the app's own hand-over of a held message for a read: the turn it starts is", () => {
+    let s = opened();
+    s = reduce(s, { type: "local.user", bot: key, id: "local-s1", text: "held", now: 1 });
+    // The steer queue says `message.taken` as it sends a held message on, before the agent has it.
+    s = at(s, 900, { event: "message.queued", id: "local-s1" });
+    s = at(s, 1_000, { event: "message.taken", id: "local-s1", handover: true });
+    expect(readAt(s, "local-s1")).toBeUndefined();
+    expect(user(s, "local-s1").wait).toBeUndefined();
+    s = at(s, 1_200, { event: "turn.start" });
+    expect(readAt(s, "local-s1")).toBe(1_200);
+  });
 });

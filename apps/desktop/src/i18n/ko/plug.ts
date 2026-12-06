@@ -3,7 +3,7 @@ import type { plug as en } from "../en/plug";
 export const plug: Record<keyof typeof en, string> = {
   // plugins (the page)
   "plug.title": "기술과 도구",
-  "plug.sub": "봇에 새 도구와 연결을 추가해요",
+  "plug.sub": "팀원에 새 도구와 연결을 추가해요",
   "plug.scope": "{bot}의 플러그인",
   "plug.placeholder": "필요한 걸 말로 적어 주세요. 예: 학습 로그를 지켜보다 끝나면 알려주는 거 깔아줘",
   "plug.tab.installed": "설치됨",

@@ -15,7 +15,7 @@ import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { after, describe, it } from "node:test";
 import { fileURLToPath } from "node:url";
-import { ghCalls, pullState, setPull, standInGh } from "./stand-in-gh.mjs";
+import { ghCalls, pullState, setPull, setReview, standInGh } from "./stand-in-gh.mjs";
 
 const queue = join(dirname(fileURLToPath(import.meta.url)), "pipeline-q.sh");
 const scratch = mkdtempSync(join(tmpdir(), "merge-queue-"));
@@ -177,6 +177,7 @@ function lane(name, { lookahead = 3 } = {}) {
   const env = {
     ...base, PATH: `${bin}:${process.env.PATH}`, MERGE_QUEUE_DIR: join(home, "q"), MERGE_QUEUE_SOURCED: "1",
     LEAD_WORKTREE: lead, CI_WAIT_REMOTE: origin, CI_WAIT_TRIES: "1", CI_WAIT_POLL: "0", LOOKAHEAD: String(lookahead),
+    BACKLOG_FAIL: join(bin, "backlog.fail"), BACKLOG_FAIL_AFTER: join(bin, "backlog.fail-after"),
   };
   git(base, home, "init", "-q", "--bare", origin);
   const seed = join(home, "seed");
@@ -184,6 +185,20 @@ function lane(name, { lookahead = 3 } = {}) {
   git(base, seed, "init", "-q");
   writeFileSync(join(seed, "a.txt"), TEN_LINES);
   writeFileSync(join(seed, "b.txt"), "b\n");
+  // The plan and the backlog written from it (item 299d), with a stand-in backlog.py where the real one lives: it writes the
+  // backlog from the plan, and fails while the lane's backlog.fail exists (before writing) or backlog.fail-after (after).
+  mkdirSync(join(seed, "docs"));
+  writeFileSync(join(seed, "docs", "plan.md"), "plan\n");
+  writeFileSync(join(seed, "docs", "backlog.md"), "backlog of: plan\n");
+  mkdirSync(join(seed, ".claude", "skills", "lead-merge", "scripts"), { recursive: true });
+  writeFileSync(join(seed, ".claude", "skills", "lead-merge", "scripts", "backlog.py"), [
+    "import os, pathlib, sys",
+    "if os.path.exists(os.environ.get('BACKLOG_FAIL', '')): sys.exit(1)",
+    "root = pathlib.Path(__file__).resolve().parents[4]",
+    "(root / 'docs' / 'backlog.md').write_text('backlog of: ' + (root / 'docs' / 'plan.md').read_text())",
+    "if os.path.exists(os.environ.get('BACKLOG_FAIL_AFTER', '')): sys.exit(1)",
+    "",
+  ].join("\n"));
   git(base, seed, "add", ".");
   git(base, seed, "commit", "-q", "-m", "seed");
   git(base, seed, "push", "-q", origin, "HEAD:main", "HEAD:alpha");
@@ -386,5 +401,307 @@ describe("the merge queue's lookahead and disjoint merges (item 299c)", () => {
     assert.match(green.log, /merging #41 \(299z\): green on its head [0-9a-f]{8}, alpha's changes since are disjoint/);
     assert.equal(l.remote("alpha^2"), head);
     assert.equal(l.file("merge-alpha-red.txt"), "");
+  });
+});
+
+describe("a conflict in docs/backlog.md alone (item 299d)", () => {
+  /** Item 1 and alpha each change the backlog (and the plan, cleanly), and item 1 is green on its head. */
+  const both = (name, itemFiles = {}) => {
+    const l = lane(name);
+    const head = l.item(1, { "docs/backlog.md": "backlog of: item\n", "item-1.txt": "1\n", ...itemFiles });
+    const before = l.alpha({ "docs/backlog.md": "backlog of: alpha\n", "docs/plan.md": "plan\nalpha's row\n", "a.txt": TEN_LINES.replace("line 10\n", "line ten\n") });
+    l.queue(1);
+    l.runs([ghRun({ id: 21, branch: "feat/1", sha: head })]);
+    return { l, before };
+  };
+
+  it("writes the backlog again from the merged plan and takes alpha in, instead of holding", () => {
+    const { l, before } = both("backlog-only");
+    const p = l.pass();
+    assert.equal(p.rc, 0, p.err);
+    assert.match(p.log, /#41 took alpha [0-9a-f]{8} \([0-9a-f]+\); docs\/backlog\.md rebuilt; CI again/);
+    assert.ok(l.holds(before, "feat/1"), "alpha is in the item's branch");
+    assert.equal(l.git("show", `${l.remote("feat/1")}:docs/backlog.md`), "backlog of: plan\nalpha's row");
+    assert.equal(l.file("merge-held.txt"), "", "nothing held");
+  });
+
+  it("still holds when another file conflicts too", () => {
+    const { l } = both("backlog-and-more", { "a.txt": TEN_LINES.replace("line 10\n", "line 10 on the item\n") });
+    const p = l.pass();
+    assert.equal(p.rc, 0, p.err);
+    assert.match(l.file("merge-held.txt"), /conflict taking alpha in: a\.txt docs\/backlog\.md/);
+    assert.doesNotMatch(p.log, /rebuilt/);
+  });
+
+  it("still holds when backlog.py fails, with the merge aborted", () => {
+    const { l } = both("backlog-fails");
+    writeFileSync(join(l.bin, "backlog.fail"), "");
+    const p = l.pass();
+    assert.equal(p.rc, 0, p.err);
+    assert.match(l.file("merge-held.txt"), /conflict taking alpha in: docs\/backlog\.md/);
+    assert.equal(spawnSync("git", ["-C", l.wt(1), "status", "--porcelain"], { encoding: "utf8" }).stdout, "", "the item's worktree is clean");
+  });
+
+  it("still aborts the merge cleanly when backlog.py fails after writing the file", () => {
+    const { l } = both("backlog-fails-after");
+    writeFileSync(join(l.bin, "backlog.fail-after"), "");
+    const p = l.pass();
+    assert.equal(p.rc, 0, p.err);
+    assert.match(l.file("merge-held.txt"), /conflict taking alpha in: docs\/backlog\.md/);
+    assert.doesNotMatch(l.file("merge-held.txt"), /still in progress/);
+    assert.equal(spawnSync("git", ["-C", l.wt(1), "rev-parse", "-q", "--verify", "MERGE_HEAD"]).status, 1, "no merge left going");
+    assert.equal(spawnSync("git", ["-C", l.wt(1), "status", "--porcelain"], { encoding: "utf8" }).stdout, "", "the item's worktree is clean");
+  });
+});
+
+describe("a failed backlog rebuild leaves the plan alone (CodeRabbit on #595)", () => {
+  it("keeps an unstaged edit to docs/plan.md that the merge did not touch", () => {
+    const l = lane("backlog-fails-plan-edit");
+    const head = l.item(1, { "docs/backlog.md": "backlog of: item\n", "item-1.txt": "1\n" });
+    l.alpha({ "docs/backlog.md": "backlog of: alpha\n", "a.txt": TEN_LINES.replace("line 10\n", "line ten\n") });
+    l.queue(1);
+    l.runs([ghRun({ id: 21, branch: "feat/1", sha: head })]);
+    writeFileSync(join(l.bin, "backlog.fail"), "");
+    writeFileSync(join(l.wt(1), "docs", "plan.md"), "plan\nunsaved edit\n");
+    const p = l.pass();
+    assert.equal(p.rc, 0, p.err);
+    assert.match(l.file("merge-held.txt"), /conflict taking alpha in: docs\/backlog\.md/);
+    assert.equal(readFileSync(join(l.wt(1), "docs", "plan.md"), "utf8"), "plan\nunsaved edit\n");
+  });
+});
+
+describe("a conflict in docs/plan.md, settled by rows (item 299e)", () => {
+  const row = (status, id, work) => `| ${status} | ${id}. ${work} | | Opus |`;
+  const planOf = (rows) => ["# Plan", "", "| Order | Work | Waits on | Model |", "| --- | --- | --- | --- |", ...rows, "", "The end.", ""].join("\n");
+  const base = [
+    row("todo", "299x", "Before"), row("todo", "299z", "Item 1"), row("todo", "300", "Three hundred"),
+    row("todo", "301", "Three hundred and one"), row("todo", "302", "After"),
+  ];
+  /** The plan on alpha before item 1 branches; then item 1 marks its own row 299z and starts 300 (and `extra`, a line after
+   *  300, when given), and alpha marks 300 and 301 merged: one conflicted hunk from 299z to 301. Item 1 is green on its head. */
+  const plans = (name, { extra = row("todo", "300a", "Added by item 1"), itemFiles = {}, alphaFiles = {} } = {}) => {
+    const l = lane(name);
+    l.alpha({ "docs/plan.md": planOf(base), "docs/backlog.md": `backlog of: ${planOf(base)}` });
+    const branchRows = [base[0], row("done (`feat/1`)", "299z", "Item 1"), row("started on the branch", "300", "Three hundred"), extra, base[3], base[4]];
+    const head = l.item(1, { "docs/plan.md": planOf(branchRows), "item-1.txt": "1\n", ...itemFiles });
+    const alphaRows = [base[0], base[1], row("done. Merged 6 Dec", "300", "Three hundred"), row("done. Merged 6 Dec", "301", "Three hundred and one"), base[4]];
+    const before = l.alpha({ "docs/plan.md": planOf(alphaRows), ...alphaFiles });
+    l.queue(1);
+    l.runs([ghRun({ id: 31, branch: "feat/1", sha: head })]);
+    return { l, before };
+  };
+  /** Alpha's rows, the branch's own row 299z, and its new row 300a after 300, the row it followed. */
+  const settled = planOf([
+    row("todo", "299x", "Before"), row("done (`feat/1`)", "299z", "Item 1"), row("done. Merged 6 Dec", "300", "Three hundred"),
+    row("todo", "300a", "Added by item 1"), row("done. Merged 6 Dec", "301", "Three hundred and one"), row("todo", "302", "After"),
+  ]);
+  const clean = (l) => {
+    assert.equal(spawnSync("git", ["-C", l.wt(1), "rev-parse", "-q", "--verify", "MERGE_HEAD"]).status, 1, "no merge left going");
+    assert.equal(spawnSync("git", ["-C", l.wt(1), "status", "--porcelain"], { encoding: "utf8" }).stdout, "", "the item's worktree is clean");
+  };
+
+  it("settles a conflict in the plan alone: alpha's rows, the item's own row as the branch has it, its new row kept", () => {
+    const { l, before } = plans("plan-only");
+    const p = l.pass();
+    assert.equal(p.rc, 0, p.err);
+    assert.match(p.log, /#41 took alpha [0-9a-f]{8} \([0-9a-f]+\); docs\/plan\.md merged by rows; CI again/);
+    assert.ok(l.holds(before, "feat/1"), "alpha is in the item's branch");
+    assert.equal(l.git("show", `${l.remote("feat/1")}:docs/plan.md`) + "\n", settled);
+    assert.equal(l.git("show", `${l.remote("feat/1")}:docs/backlog.md`) + "\n", `backlog of: ${settled}`, "the backlog is written from the settled plan");
+    assert.equal(l.file("merge-held.txt"), "", "nothing held");
+  });
+
+  it("holds, keeping an unstaged edit to the backlog that the merge did not touch (CodeRabbit on #595)", () => {
+    const { l } = plans("plan-backlog-edit");
+    writeFileSync(join(l.wt(1), "docs", "backlog.md"), "my unsaved backlog edit\n");
+    const p = l.pass();
+    assert.equal(p.rc, 0, p.err);
+    assert.match(l.file("merge-held.txt"), /conflict taking alpha in: docs\/plan\.md/);
+    assert.doesNotMatch(p.log, /merged by rows/);
+    assert.equal(readFileSync(join(l.wt(1), "docs", "backlog.md"), "utf8"), "my unsaved backlog edit\n");
+  });
+
+  it("settles a conflict in the plan and the backlog together", () => {
+    const { l } = plans("plan-and-backlog", { itemFiles: { "docs/backlog.md": "backlog of: item\n" }, alphaFiles: { "docs/backlog.md": "backlog of: alpha\n" } });
+    const p = l.pass();
+    assert.equal(p.rc, 0, p.err);
+    assert.match(p.log, /docs\/plan\.md merged by rows; CI again/);
+    assert.equal(l.git("show", `${l.remote("feat/1")}:docs/plan.md`) + "\n", settled);
+    assert.equal(l.git("show", `${l.remote("feat/1")}:docs/backlog.md`) + "\n", `backlog of: ${settled}`);
+    assert.equal(l.file("merge-held.txt"), "");
+  });
+
+  it("still holds when another file conflicts too", () => {
+    const { l, before } = plans("plan-and-more", {
+      itemFiles: { "a.txt": TEN_LINES.replace("line 10\n", "line 10 on the item\n") },
+      alphaFiles: { "a.txt": TEN_LINES.replace("line 10\n", "line ten\n") },
+    });
+    const p = l.pass();
+    assert.equal(p.rc, 0, p.err);
+    assert.match(l.file("merge-held.txt"), /conflict taking alpha in: a\.txt docs\/plan\.md/);
+    assert.doesNotMatch(p.log, /merged by rows/);
+    assert.ok(!l.holds(before, "feat/1"));
+    clean(l);
+  });
+
+  it("holds, with the merge aborted, when a conflicted hunk holds a line that is not a plan row", () => {
+    const { l, before } = plans("plan-prose", { extra: "Some prose the item wrote between the rows." });
+    const p = l.pass();
+    assert.equal(p.rc, 0, p.err);
+    assert.match(l.file("merge-held.txt"), /conflict taking alpha in: docs\/plan\.md/);
+    assert.doesNotMatch(l.file("merge-held.txt"), /still in progress/);
+    assert.doesNotMatch(p.log, /merged by rows/);
+    assert.ok(!l.holds(before, "feat/1"));
+    clean(l);
+  });
+
+  it("holds, with the merge aborted, when the backlog cannot be written after the plan was settled", () => {
+    const { l } = plans("plan-backlog-fails");
+    writeFileSync(join(l.bin, "backlog.fail-after"), "");
+    const p = l.pass();
+    assert.equal(p.rc, 0, p.err);
+    assert.match(l.file("merge-held.txt"), /conflict taking alpha in: docs\/plan\.md/);
+    assert.doesNotMatch(l.file("merge-held.txt"), /still in progress/);
+    clean(l);
+  });
+});
+
+describe("plan-merge.py on its own (item 299e)", () => {
+  const script = join(dirname(fileURLToPath(import.meta.url)), "plan-merge.py");
+  const settle = (name, text, item = "5") => {
+    const f = join(scratch, `${name}.md`);
+    writeFileSync(f, text);
+    const out = spawnSync("python3", [script, item, f], { encoding: "utf8" });
+    return { status: out.status, err: out.stderr, text: readFileSync(f, "utf8") };
+  };
+  it("puts a branch row with no row before it in the hunk before the row it preceded", () => {
+    const r = settle("first-row", "<<<<<<< HEAD\n| todo | 4a. New | | Opus |\n| todo | 5. Mine | | Opus |\n=======\n| done | 5. Alpha's | | Opus |\n>>>>>>> abc\n");
+    assert.equal(r.status, 0, r.err);
+    assert.equal(r.text, "| todo | 4a. New | | Opus |\n| todo | 5. Mine | | Opus |\n");
+  });
+  it("leaves the file as it was when a marker would remain or a row would appear twice", () => {
+    const unfinished = "<<<<<<< HEAD\n| todo | 5. Mine | | Opus |\n";
+    assert.deepEqual([settle("unfinished", unfinished).status, settle("unfinished", unfinished).text], [1, unfinished]);
+    const twice = "| todo | 6. Six | | Opus |\n<<<<<<< HEAD\n| todo | 6. Six moved | | Opus |\n=======\n| todo | 7. Seven | | Opus |\n>>>>>>> abc\n";
+    const r = settle("twice", twice);
+    assert.equal(r.status, 1);
+    assert.match(r.err, /row 6 would appear twice/);
+    assert.equal(r.text, twice);
+  });
+});
+
+describe("entries already merged or closed on GitHub (item 299e)", () => {
+  it("drops an entry within the lookahead whose pull request is merged or closed, and asks only about those", () => {
+    const l = lane("already-done", { lookahead: 2 });
+    const heads = [1, 2, 3, 4].map((k) => l.item(k));
+    setPull(l.bin, 41, pullState({ merged: true, branch: "feat/1", sha: heads[0] }));
+    setPull(l.bin, 42, pullState({ merged: false, open: false, branch: "feat/2", sha: heads[1] }));
+    l.queue(1, 2, 3, 4);
+    const p = l.pass();
+    assert.equal(p.rc, 0, p.err);
+    assert.match(p.log, /#41 is already merged on GitHub: dropped/);
+    assert.match(p.log, /#42 is already closed on GitHub: dropped/);
+    assert.equal(l.file("merge-queue.txt"), "cc-item-3:43:299z:Item 3\ncc-item-4:44:299z:Item 4\n");
+    assert.equal(l.file("merge-held.txt"), "");
+    // the two left are the lookahead now and get their runs; nothing was started for the dropped ones
+    assert.deepEqual(l.dispatchedRefs(), ["feat/3", "feat/4"]);
+    const viewed = () => l.calls().filter((c) => c[0] === "pr" && c[1] === "view").map((c) => c[2]);
+    assert.deepEqual(viewed(), ["41", "42", "43", "44"]);
+    // once each pass, and only within the lookahead: a fifth entry behind it is not asked about
+    l.item(5);
+    l.queue(3, 4, 5);
+    l.pass();
+    assert.deepEqual(viewed().slice(4), ["43", "44"]);
+  });
+});
+
+describe("alpha's health on its newest head (item 299e)", () => {
+  const SHA = "5cea5ab7".padEnd(40, "0");
+  const health = (w) => {
+    const out = spawnSync("bash", ["-c", '. "$0"; alpha_health; echo "red=$alpha_red"', queue], { env: { ...process.env, PATH: `${w.dir}:${process.env.PATH}`, MERGE_QUEUE_DIR: join(w.dir, "q"), MERGE_QUEUE_SOURCED: "1", HOME: w.dir }, encoding: "utf8" });
+    assert.equal(out.status, 0, out.stderr);
+    return /red=(.*)$/.exec(out.stdout.trim())[1];
+  };
+  const alphaRun = (id, event, conclusion, sha = SHA) => ({ databaseId: id, event, status: "completed", conclusion, headSha: sha });
+
+  it("reads green when any finished run on the newest head succeeded, though the newest run is red", () => {
+    const w = world("alpha-two-runs");
+    w.runs([alphaRun(62, "workflow_dispatch", "failure"), alphaRun(61, "push", "success")]);
+    w.jobs(62, ["success", "failure"]);
+    assert.equal(health(w), "");
+  });
+
+  it("reads red when every finished run on the newest head failed, and does not look at an older head", () => {
+    const w = world("alpha-all-red");
+    w.runs([alphaRun(64, "push", "failure"), alphaRun(63, "workflow_dispatch", "failure"), alphaRun(60, "push", "success", "b".repeat(40))]);
+    w.jobs(64, ["failure"]);
+    assert.match(health(w), /^alpha red after 5cea5ab7 \(run 64\)/);
+  });
+});
+
+describe("CodeRabbit's review before a merge (item 299e)", () => {
+  /** Item 1 green on its head, with alpha moved on a file it does not touch: the front merges with no new run if allowed. */
+  const greenFront = (name) => {
+    const l = lane(name);
+    const head = l.item(1);
+    const before = l.alpha({ "b.txt": "b changed on alpha\n" });
+    l.queue(1);
+    l.runs([ghRun({ id: 41, branch: "feat/1", sha: head })]);
+    return { l, head, before };
+  };
+  const crReads = (l) => l.calls().filter((c) => c[0] === "api" && c[1] === "graphql" && c.includes("pr=41")).length;
+
+  it("merges when the review is clean", () => {
+    const { l, head } = greenFront("cr-clean");
+    setReview(l.bin, 41, { open: 0 });
+    const p = l.pass();
+    assert.equal(p.rc, 0, p.err);
+    assert.match(p.log, /merging #41 \(299z\)/);
+    assert.equal(l.remote("alpha^2"), head);
+    assert.equal(crReads(l), 1);
+    assert.equal(l.file("cr-wait.txt"), "");
+  });
+
+  it("moves an entry with open findings back to cr-wait and merges nothing, on either way of merging", () => {
+    const { l, before } = greenFront("cr-open");
+    setReview(l.bin, 41, { open: 2 });
+    const p = l.pass();
+    assert.equal(p.rc, 0, p.err);
+    assert.match(p.log, /#41 has 2 open CodeRabbit findings: back to cr-wait/);
+    assert.equal(l.remote("alpha"), before, "nothing merged");
+    assert.equal(l.file("merge-queue.txt"), "");
+    assert.equal(l.file("cr-wait.txt"), "cc-item-1:41:299z:Item 1\n");
+    assert.deepEqual(l.typeChecks(), [], "refused before merge-disjoint.sh ran");
+
+    // green on the current alpha: finish-item.sh is never reached
+    const c = lane("cr-open-checked");
+    const head = c.item(1);
+    c.queue(1);
+    c.runs([ghRun({ id: 42, branch: "feat/1", sha: head })]);
+    setReview(c.bin, 41, { open: 1 });
+    const q = c.pass();
+    assert.equal(q.rc, 0, q.err);
+    assert.match(q.log, /#41 has 1 open CodeRabbit findings: back to cr-wait/);
+    assert.doesNotMatch(q.log, /merging #41/);
+    assert.equal(c.file("cr-wait.txt"), "cc-item-1:41:299z:Item 1\n");
+    assert.ok(!existsSync(join(c.home, "q", "finish-41.log")));
+  });
+
+  it("merges nothing, and keeps the entry queued, while the review cannot be read or is still going", () => {
+    const { l, before } = greenFront("cr-unread");
+    writeFileSync(join(l.bin, "cr-41.fail"), "");
+    const p = l.pass();
+    assert.equal(p.rc, 0, p.err);
+    assert.match(p.log, /#41: green, but CodeRabbit's review reads "not readable": not merging it this pass/);
+    assert.equal(l.remote("alpha"), before);
+    assert.equal(l.file("merge-queue.txt"), "cc-item-1:41:299z:Item 1\n");
+    assert.equal(l.file("cr-wait.txt"), "");
+
+    rmSync(join(l.bin, "cr-41.fail"));
+    setReview(l.bin, 41, { pending: true });
+    assert.match(l.pass().log, /CodeRabbit's review reads "pending": not merging it this pass/);
+    assert.equal(l.remote("alpha"), before);
+    setReview(l.bin, 41, { open: 0 });
+    assert.match(l.pass().log, /merging #41/);
   });
 });

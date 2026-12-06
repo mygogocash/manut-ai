@@ -110,6 +110,26 @@ pub struct AcpAgent {
     /// item 101b): such a message is never sent ([`no_asks_command`]), and the agent's command list in the chat leaves
     /// them out. Written without the slash.
     pub ask_switches: &'static [&'static str],
+    /// A person's own agent (item 263: one added by hand or from the ACP registry, which share one row,
+    /// `custom_agents::adapter_row`): nobody here has read which of its modes ask, so it is held to the mode its
+    /// conversation opened in, the agent's own default, and set back to it whenever it reports another; an opening mode
+    /// named as one that skips asks ([`skips_asks`]) is refused. Ignored for a row with [`Self::asks_in`].
+    pub holds_opening: bool,
+}
+
+/// Session mode names that, in an agent whose modes were read here, act without asking the client first: Claude Code's
+/// `acceptEdits`, `auto`, `bypassPermissions` and `dontAsk` (its `--permission-mode` choices in `claude --help`, 2.x),
+/// Antigravity's `accept-edits` and `auto` (item 101a), Grok's `always-approve`, `auto-review` and `yolo` (item 101b),
+/// and Codex's `danger-full-access` (its `--sandbox` values in `codex --help`). Compared with every `-`, `_` and space
+/// taken out and case folded, as the argument rules compare options. A person's own agent that opens in one of them is
+/// sent nothing ([`AcpAgent::holds_opening`]). A name an agent uses for something else only refuses a start, never lets
+/// an ask through, so the list errs towards more names.
+pub const SKIPS_ASKS: &[&str] = &["acceptedits", "auto", "bypasspermissions", "dontask", "alwaysapprove", "autoreview", "yolo", "dangerfullaccess"];
+
+/// Whether session mode `mode` is one of [`SKIPS_ASKS`].
+pub fn skips_asks(mode: &str) -> bool {
+    let m: String = mode.chars().filter(|c| !matches!(c, '-' | '_' | ' ')).flat_map(char::to_lowercase).collect();
+    SKIPS_ASKS.contains(&m.as_str())
 }
 
 /// How a settings file is written: JSON, TOML, or (a file a variable names) TOML unless its name ends in `.json`, as Grok
@@ -363,6 +383,7 @@ pub const ACP_AGENTS: [AcpAgent; 2] = [
         asks_in: &[],
         settings: &[],
         ask_switches: &[],
+        holds_opening: false,
     },
     AcpAgent {
         id: "grok",
@@ -375,6 +396,7 @@ pub const ACP_AGENTS: [AcpAgent; 2] = [
         // its permission toggles (`/always-approve`, `/auto-review`, and `/auto`, which "still runs the same toggle and is
         // omitted from the menu", its `slash-commands.md`), and `yolo`, its command line's name for always-approve
         ask_switches: &["always-approve", "auto-review", "auto", "yolo"],
+        holds_opening: false,
     },
 ];
 
@@ -953,6 +975,16 @@ pub struct Acp {
     mode_refused: bool,
     /// The mode the agent was in when manut set it back, for the chat's note and the refusal.
     mode_from: String,
+    /// For a row that [`AcpAgent::holds_opening`]: the mode its conversation opened in, once the agent reported one, which
+    /// it is then held to as a row's [`AcpAgent::asks_in`] holds it.
+    held: Option<String>,
+    /// The agent's thinking level option (`category` `thought_level` in its `configOptions`, item 263: Antigravity's
+    /// `thought_level`, Grok's `reasoning_effort`): its id and the values it lists. Empty: no switch is offered.
+    effort_option: Option<String>,
+    efforts: Vec<String>,
+    /// A level picked before the conversation opened (a restart sets the person's pick again at once): set when it opens,
+    /// if the agent lists it.
+    effort_wanted: Option<String>,
 }
 
 impl Acp {
@@ -986,7 +1018,28 @@ impl Acp {
             mode_pending: false,
             mode_refused: false,
             mode_from: String::new(),
+            held: None,
+            effort_option: None,
+            efforts: vec![],
+            effort_wanted: None,
         }
+    }
+
+    /// The modes this chat holds its agent to: the row's own [`AcpAgent::asks_in`], else, for a person's own agent, the
+    /// one its conversation opened in. Empty: not held.
+    fn asking(&self) -> Vec<String> {
+        if !self.agent.asks_in.is_empty() {
+            return self.agent.asks_in.iter().map(|m| m.to_string()).collect();
+        }
+        match (&self.held, self.agent.holds_opening) {
+            (Some(m), true) => vec![m.clone()],
+            _ => vec![],
+        }
+    }
+
+    /// Whether this chat holds its agent to a mode at all, before or after it reports one.
+    fn holds(&self) -> bool {
+        !self.agent.asks_in.is_empty() || self.agent.holds_opening
     }
 
     /// The project's approved MCP servers to hand the agent when its conversation opens ([`crate::acp_mcp::approved`]).
@@ -1112,6 +1165,7 @@ impl Acp {
             }
             self.mode_seen(st, &s(m, "currentValue"));
         }
+        self.thought_level(st, opts);
         let Some(model) = opts.as_array().into_iter().flatten().find(|o| s(o, "category") == "model" || s(o, "id") == "model") else { return };
         let mut options = Vec::new();
         for o in model.get("options").and_then(Value::as_array).into_iter().flatten() {
@@ -1141,24 +1195,110 @@ impl Acp {
         }
     }
 
+    /// The agent's thinking level (item 263), from its `configOptions`: the option whose `category` is `thought_level`
+    /// (ACP's own category for it), a `select` whose values become the chat box's effort card (`session.efforts`, as Codex
+    /// and pi report theirs) and whose current value is the one in force (`session.info` `effort`). Only the values the
+    /// agent lists can be picked ([`Input::Effort`]). A thinking level changes how hard the model thinks, never what it may
+    /// do without asking, so it needs no card.
+    fn thought_level(&mut self, st: &mut Step, opts: &Value) {
+        // A configuration that is a list and names no thinking level withdraws the switch: an agent can drop the option
+        // between configurations, and the card must not keep offering values the agent no longer accepts.
+        let Some(list) = opts.as_array() else { return };
+        let Some(o) = list.iter().find(|o| s(o, "category") == "thought_level" && !s(o, "id").is_empty()) else {
+            self.withdraw_efforts(st);
+            return;
+        };
+        let levels: Vec<String> = o
+            .get("options")
+            .and_then(Value::as_array)
+            .into_iter()
+            .flatten()
+            .flat_map(|x| x.get("options").and_then(Value::as_array).cloned().unwrap_or_else(|| vec![x.clone()]))
+            .map(|x| s(&x, "value"))
+            .filter(|v| !v.is_empty())
+            .collect();
+        if levels.is_empty() {
+            self.withdraw_efforts(st);
+            return;
+        }
+        self.effort_option = Some(s(o, "id"));
+        if levels != self.efforts {
+            self.efforts = levels;
+            emit(st, ev("session.efforts", json!({"levels": self.efforts})));
+        }
+        let cur = s(o, "currentValue");
+        if !cur.is_empty() {
+            emit(st, ev("session.info", json!({"effort": cur})));
+        }
+    }
+
+    /// The agent no longer lists a thinking level: forget its option and values and tell the chat box to hide the card.
+    fn withdraw_efforts(&mut self, st: &mut Step) {
+        self.effort_option = None;
+        // A pick made before the conversation opened survives a configuration replayed while it loads, which may leave out
+        // the thinking level; the opening response is the one that decides whether the agent lists it.
+        if self.session.is_some() {
+            self.effort_wanted = None;
+        }
+        if !self.efforts.is_empty() {
+            self.efforts.clear();
+            emit(st, ev("session.efforts", json!({"levels": []})));
+        }
+    }
+
+    /// Sets thinking level `level`, one the agent listed, through its own option (`session/set_config_option`). Nothing
+    /// is sent to an agent whose mode was refused ([`Self::mode_refused`]); while its switch back to an asking mode waits
+    /// for the agent's answer ([`Self::mode_pending`]) the pick is kept and set once that is confirmed.
+    fn set_effort(&mut self, st: &mut Step, level: String) -> Result<(), String> {
+        let (Some(id), Some(sid)) = (self.effort_option.clone(), self.session.clone()) else {
+            return Err(format!("{} has no thinking level switch here", self.agent.label));
+        };
+        if !self.efforts.contains(&level) {
+            return Err(format!("{} has no thinking level {level}", self.agent.label));
+        }
+        if self.mode_refused {
+            return Err(self.mode_refusal());
+        }
+        if self.mode_pending {
+            self.effort_wanted = Some(level);
+            return Ok(());
+        }
+        self.call(st, Call::Config, "session/set_config_option", json!({"sessionId": sid, "configId": id, "value": level}));
+        Ok(())
+    }
+
     /// The session's mode `mode`, as the agent reported it. For a row held to the modes in which its agent asks
     /// ([`AcpAgent::asks_in`]), any other mode is switched back at once: the row's first mode is set (through the agent's
     /// `mode` configuration option, else `session/set_mode`), a running turn is stopped and its open cards expire, and
     /// nothing is sent to the agent until it confirms the switch ([`Self::mode_settled`]). The agent can only report a
     /// mode for a conversation that is open, so the switch always names it.
+    ///
+    /// A person's own agent ([`AcpAgent::holds_opening`]) is held the same way to the first mode it reports, the one its
+    /// conversation opened in; when that one is named as skipping asks ([`skips_asks`]) there is no mode known to ask to
+    /// set it back to, so the chat is refused as an agent that would not go back is.
     fn mode_seen(&mut self, st: &mut Step, mode: &str) {
-        let asks = self.agent.asks_in;
-        if asks.is_empty() || mode.is_empty() {
+        if !self.holds() || mode.is_empty() {
             return;
         }
+        // The baseline is the mode the conversation opened in, so a mode an agent replays while it loads (before the
+        // session is known) is not taken for it; the opening response reports the mode again.
+        if self.agent.asks_in.is_empty() && self.held.is_none() && self.session.is_some() {
+            if skips_asks(mode) {
+                self.mode = mode.to_string();
+                self.refuse_mode(st, mode);
+                return;
+            }
+            self.held = Some(mode.to_string());
+        }
+        let asks = self.asking();
         self.mode = mode.to_string();
-        if asks.contains(&mode) || self.mode_pending || self.mode_refused {
+        if asks.iter().any(|m| m == mode) || self.mode_pending || self.mode_refused {
             return;
         }
         let Some(sid) = self.session.clone() else { return };
         self.mode_pending = true;
         self.mode_from = mode.to_string();
-        let to = asks[0];
+        let to = asks[0].clone();
         match self.mode_option.clone() {
             Some(id) => self.call(st, Call::Mode, "session/set_config_option", json!({"sessionId": sid, "configId": id, "value": to})),
             None => self.call(st, Call::Mode, "session/set_mode", json!({"sessionId": sid, "modeId": to})),
@@ -1175,15 +1315,19 @@ impl Acp {
     fn mode_settled(&mut self, st: &mut Step, ok: bool) {
         self.mode_pending = false;
         let from = std::mem::take(&mut self.mode_from);
-        let to = self.agent.asks_in.first().copied().unwrap_or("");
+        let to = self.asking().first().cloned().unwrap_or_default();
         emit(st, ev("session.note", json!({"kind": "asks_mode", "agent": self.agent.label, "mode": from, "to": to, "ok": ok})));
         if ok {
+            if let Some(level) = self.effort_wanted.take() {
+                let _ = self.set_effort(st, level);
+            }
             if let Some(text) = (!self.queued.is_empty() && self.turn).then(|| std::mem::take(&mut self.queued).join("\n\n")) {
                 self.prompt(st, text);
             }
             return;
         }
         self.mode_refused = true;
+        self.effort_wanted = None;
         self.mode_from = from;
         if self.turn && self.prompt_id.is_none() {
             self.queued.clear();
@@ -1203,7 +1347,7 @@ impl Acp {
     /// this process. Its shape (`yolo_mode`, `auto_mode`) is read from Grok 1.0.93's binary, not from a recording, and an
     /// update that names another conversation is not this chat's.
     fn permission_notice(&mut self, st: &mut Step, p: &Value) {
-        if self.agent.asks_in.is_empty() || self.mode_refused {
+        if !self.holds() || self.mode_refused {
             return;
         }
         if self.session.as_deref().is_some_and(|sid| !s(p, "sessionId").is_empty() && s(p, "sessionId") != sid) {
@@ -1217,7 +1361,15 @@ impl Acp {
         } else {
             return;
         };
+        self.refuse_mode(st, mode);
+    }
+
+    /// Nothing more is sent to this agent process: it is in mode `mode`, which does not ask, and manut cannot set it back. A
+    /// running turn is stopped and its cards expire, the chat says so once, and a turn waiting to be sent ends with
+    /// [`Self::mode_refusal`].
+    fn refuse_mode(&mut self, st: &mut Step, mode: &str) {
         self.mode_refused = true;
+        self.effort_wanted = None;
         self.mode_from = mode.to_string();
         if let Some(sid) = self.session.clone().filter(|_| self.turn && self.prompt_id.is_some()) {
             self.cancel_asks(st);
@@ -1600,6 +1752,13 @@ impl Acp {
                     let m = r.get("modes").map(|m| s(m, "currentModeId")).unwrap_or_default();
                     self.mode_seen(st, &m);
                 }
+                // a thinking level picked before the conversation opened, if the agent lists it and it is not already in force
+                if let Some(level) = self.effort_wanted.take() {
+                    let cur = opts.as_array().into_iter().flatten().find(|o| s(o, "category") == "thought_level").map(|o| s(o, "currentValue")).unwrap_or_default();
+                    if level != cur && self.efforts.contains(&level) {
+                        let _ = self.set_effort(st, level);
+                    }
+                }
                 // a message that waited for the conversation waits on for a switch back to an asking mode
                 if !self.mode_pending && !self.mode_refused {
                     if let Some(text) = (!self.queued.is_empty()).then(|| std::mem::take(&mut self.queued).join("\n\n")) {
@@ -1631,9 +1790,9 @@ impl Acp {
                         let opts = opts.clone();
                         self.config(st, &opts);
                     }
-                    None => self.mode = self.agent.asks_in.first().copied().unwrap_or("").to_string(),
+                    None => self.mode = self.asking().first().cloned().unwrap_or_default(),
                 }
-                let ok = self.agent.asks_in.contains(&self.mode.as_str());
+                let ok = self.asking().contains(&self.mode);
                 self.mode_settled(st, ok);
             }
         }
@@ -1818,8 +1977,11 @@ impl Adapter for Acp {
                 };
                 out(&mut st, json!({"jsonrpc": "2.0", "id": a.rpc_id, "result": {"outcome": outcome}}));
             }
-            // the agent picks its own permission mode and effort; manut offers no switch for them here
-            Input::Mode { .. } | Input::Effort { .. } => return Err(format!("{} has no mode or effort switch here", self.agent.label)),
+            // the agent keeps its own permission mode: manut offers no switch for it here
+            Input::Mode { .. } => return Err(format!("{} has no mode switch here", self.agent.label)),
+            // a level picked before the conversation opened (a restart sets the last pick again at once) waits for it
+            Input::Effort { effort } if self.session.is_none() => self.effort_wanted = Some(effort),
+            Input::Effort { effort } => self.set_effort(&mut st, effort)?,
             Input::Rewind | Input::RewindTo { .. } => return Err(format!("{} cannot take a message back here", self.agent.label)),
             // ACP runs one prompt at a time and has no mid-turn input
             Input::Steer { .. } => return Err(format!("{} cannot take a message into a running answer", self.agent.label)),
@@ -1946,7 +2108,7 @@ fn decide_on(rules: &[(String, String, String)], tool: &str, input: &str, fold: 
                     ends += 1
                 }
                 "delta" | "message" | "thinking" | "tool.start" | "tool.end" | "skill" | "approval.request" | "prompt.expired" => assert!(open, "{e} outside the turn"),
-                "session.info" | "session.models" | "session.commands" | "session.error" => {}
+                "session.info" | "session.models" | "session.efforts" | "session.commands" | "session.error" => {}
                 other => panic!("unexpected event {other}: {e}"),
             }
         }
@@ -2783,7 +2945,7 @@ fn decide_on(rules: &[(String, String, String)], tool: &str, input: &str, fold: 
         for l in &lines[2..4] {
             st.events.extend(a.on_line(l).events);
         }
-        assert_eq!(of(&st.events, "session.info").iter().map(|e| s(e, "model")).collect::<Vec<_>>(), ["OpenCode/Beam Free"]);
+        assert_eq!(of(&st.events, "session.info").iter().map(|e| s(e, "model")).filter(|m| !m.is_empty()).collect::<Vec<_>>(), ["OpenCode/Beam Free"]);
         // an unknown model: a note under the chat, the model stays
         a.on_input(Input::Model { model: "opencode/no-such-model".into() }).unwrap();
         let mut st = Step::default();
@@ -3471,7 +3633,8 @@ fn decide_on(rules: &[(String, String, String)], tool: &str, input: &str, fold: 
         assert_eq!(names(&st.events), ["turn.end"]);
         assert!(a.on_input(Input::Interrupt).is_err());
         assert!(a.on_input(Input::Mode { mode: "plan".into() }).is_err());
-        assert!(a.on_input(Input::Effort { effort: "high".into() }).is_err());
+        // a thinking level picked before the conversation opens waits for it, and is sent only if the agent lists it (item 263)
+        assert!(a.on_input(Input::Effort { effort: "high".into() }).unwrap().write.is_empty());
         assert!(a.on_input(Input::Send { text: "x".into(), images: vec![crate::agent_chat::Picture::from("/p.png".to_string())], id: String::new() }).is_err());
     }
 
@@ -3507,11 +3670,152 @@ fn decide_on(rules: &[(String, String, String)], tool: &str, input: &str, fold: 
         assert_eq!(s(of(&st.events, "turn.end")[0], "outcome"), "done");
         let info = of(&st.events, "session.info");
         assert_eq!(s(info[0], "agent_session"), "0b8f2c1e-5d6a-4c3b-9e7f-1a2b3c4d5e6f");
-        assert_eq!(s(info[1], "model"), "Gemini 4 Hydrogen");
+        assert!(info.iter().any(|e| s(e, "model") == "Gemini 4 Hydrogen"));
         assert!(info.iter().any(|e| s(e, "title") == "Testing AI Output Instructions"));
         let models: Vec<String> = of(&st.events, "session.models")[0]["options"].as_array().unwrap().iter().map(|m| s(m, "id")).collect();
         assert_eq!(models, ["gemini-4-hydrogen", "gemini-3.8-flash", "claude-sonnet-4-6", "claude-opus-4-6-thinking", "gpt-oss-120b-medium"]);
         assert!(of(&st.events, "session.note").is_empty(), "no mode was switched");
+        // item 263: its `thought_level` option is the chat box's effort card, the level in force as it reported it
+        assert_eq!(of(&st.events, "session.efforts")[0]["levels"], json!(["low", "medium", "high", "xhigh"]));
+        assert!(info.iter().any(|e| s(e, "effort") == "high"));
+    }
+
+    /// Item 263: a thinking level is set through the agent's own `thought_level` option, only one it listed, and nothing
+    /// else changes: no mode, no card. An agent that reports no such option has no switch.
+    #[test]
+    fn antigravity_thinking_level_is_set_through_its_own_option() {
+        let mut a = Acp::new(row("agy"), "/w/proj", None);
+        replay(&mut a, "agy-1-plain.jsonl", None, &[]);
+        let w = written(&a.on_input(Input::Effort { effort: "xhigh".into() }).unwrap());
+        assert_eq!(w.len(), 1);
+        assert_eq!(w[0]["method"], "session/set_config_option");
+        assert_eq!(w[0]["params"], json!({"sessionId": "0b8f2c1e-5d6a-4c3b-9e7f-1a2b3c4d5e6f", "configId": "thought_level", "value": "xhigh"}));
+        assert!(a.on_input(Input::Effort { effort: "ultra".into() }).is_err(), "only a level the agent listed");
+        assert!(a.on_input(Input::Mode { mode: "auto".into() }).is_err(), "still no mode switch");
+        // its answer, the options as they now are, moves the level in force
+        let id = w[0]["id"].clone();
+        let mut opts = json!([{"id": "thought_level", "category": "thought_level", "type": "select", "currentValue": "xhigh", "options": [{"value": "low"}, {"value": "xhigh"}]}]);
+        let st = a.on_line(&json!({"jsonrpc": "2.0", "id": id, "result": {"configOptions": opts.take()}}).to_string());
+        assert_eq!(of(&st.events, "session.efforts")[0]["levels"], json!(["low", "xhigh"]));
+        assert_eq!(s(of(&st.events, "session.info")[0], "effort"), "xhigh");
+
+        let mut g = Acp::new(row("gemini"), "/w/proj", None);
+        g.start();
+        g.on_line(&json!({"jsonrpc": "2.0", "id": 1, "result": {"protocolVersion": 1}}).to_string());
+        let st = g.on_line(&json!({"jsonrpc": "2.0", "id": 2, "result": {"sessionId": "s1"}}).to_string());
+        assert!(of(&st.events, "session.efforts").is_empty());
+        assert!(g.on_input(Input::Effort { effort: "high".into() }).is_err());
+    }
+
+    /// Item 263: a level picked before the conversation opens (a restart sets the last pick again at once) is set once it
+    /// opens, when the agent lists it and it is not already in force; one the agent does not list is dropped.
+    #[test]
+    fn a_thinking_level_picked_before_the_conversation_opens_is_set_when_it_does() {
+        let open = |a: &mut Acp| {
+            a.start();
+            a.on_line(&json!({"jsonrpc": "2.0", "id": 1, "result": {"protocolVersion": 1}}).to_string());
+            let opts = json!([{"id": "thought_level", "category": "thought_level", "type": "select", "currentValue": "high", "options": [{"value": "low"}, {"value": "high"}]}]);
+            written(&a.on_line(&json!({"jsonrpc": "2.0", "id": 2, "result": {"sessionId": "s1", "configOptions": opts}}).to_string()))
+        };
+        for (pick, sent) in [("low", true), ("high", false), ("turbo", false)] {
+            let mut a = Acp::new(row("agy"), "/w/proj", None);
+            assert!(a.on_input(Input::Effort { effort: pick.into() }).unwrap().write.is_empty());
+            let w = open(&mut a);
+            let set: Vec<&Value> = w.iter().filter(|x| x["params"]["configId"] == "thought_level").collect();
+            assert_eq!(set.len(), usize::from(sent), "{pick}");
+            if sent {
+                assert_eq!(set[0]["params"]["value"], pick);
+            }
+        }
+    }
+
+    /// Item 263 review: a configuration replayed while the conversation loads, with no thinking level in it, must not clear
+    /// a level picked before it opened; the opening response still decides whether the agent lists it.
+    #[test]
+    fn a_configuration_replayed_before_the_conversation_opens_keeps_the_picked_level() {
+        let mut a = Acp::new(row("agy"), "/w/proj", None);
+        a.start();
+        a.on_line(&json!({"jsonrpc": "2.0", "id": 1, "result": {"protocolVersion": 1}}).to_string());
+        assert!(a.on_input(Input::Effort { effort: "low".into() }).unwrap().write.is_empty());
+        let replay = json!({"jsonrpc": "2.0", "method": "session/update", "params": {"sessionId": "s1", "update": {"sessionUpdate": "config_option_update", "configOptions": [{"id": "mode", "category": "mode", "currentValue": "code"}]}}});
+        a.on_line(&replay.to_string());
+        let opts = json!([{"id": "thought_level", "category": "thought_level", "type": "select", "currentValue": "high", "options": [{"value": "low"}, {"value": "high"}]}]);
+        let w = written(&a.on_line(&json!({"jsonrpc": "2.0", "id": 2, "result": {"sessionId": "s1", "configOptions": opts}}).to_string()));
+        let set: Vec<&Value> = w.iter().filter(|x| x["params"]["configId"] == "thought_level").collect();
+        assert_eq!(set.len(), 1);
+        assert_eq!(set[0]["params"]["value"], "low");
+    }
+
+    /// A person's own agent, held to the mode its conversation opened in (item 263 review).
+    fn own_row() -> &'static AcpAgent {
+        Box::leak(Box::new(AcpAgent { id: "own", label: "Own", login: "own", skill_tool: None, rules: None, asks_in: &[], settings: &[], ask_switches: &[], holds_opening: true }))
+    }
+
+    fn level_opts(levels: &[&str]) -> Value {
+        let vals: Vec<Value> = levels.iter().map(|v| json!({"value": v})).collect();
+        json!([{"id": "thought_level", "category": "thought_level", "type": "select", "currentValue": levels[0], "options": vals}])
+    }
+
+    /// Item 263 review: a configuration that no longer lists a thinking level (or lists none) takes the card away, and a
+    /// level is then refused instead of being sent to an option the agent dropped.
+    #[test]
+    fn a_withdrawn_thinking_level_clears_the_card_and_the_switch() {
+        for later in [json!([]), json!([{"id": "thought_level", "category": "thought_level", "type": "select", "currentValue": "", "options": []}])] {
+            let mut a = Acp::new(row("agy"), "/w/proj", None);
+            a.start();
+            a.on_line(&json!({"jsonrpc": "2.0", "id": 1, "result": {"protocolVersion": 1}}).to_string());
+            a.on_line(&json!({"jsonrpc": "2.0", "id": 2, "result": {"sessionId": "s1", "configOptions": level_opts(&["low", "high"])}}).to_string());
+            assert!(a.on_input(Input::Effort { effort: "high".into() }).is_ok());
+            let upd = json!({"jsonrpc": "2.0", "method": "session/update", "params": {"sessionId": "s1", "update": {"sessionUpdate": "config_option_update", "configOptions": later}}});
+            let st = a.on_line(&upd.to_string());
+            assert_eq!(of(&st.events, "session.efforts")[0]["levels"], json!([]));
+            assert!(a.on_input(Input::Effort { effort: "high".into() }).is_err());
+        }
+    }
+
+    /// Item 263 review: a pick made while the switch back to an asking mode waits is set once it is confirmed, and is
+    /// dropped when it is refused; a refused chat sends no configuration at all.
+    #[test]
+    fn a_thinking_level_waits_for_the_mode_switch_and_is_never_sent_to_a_refused_agent() {
+        let opened = |mode: &str| {
+            let mut a = Acp::new(row("agy"), "/w/proj", None);
+            a.start();
+            a.on_line(&json!({"jsonrpc": "2.0", "id": 1, "result": {"protocolVersion": 1}}).to_string());
+            let mut opts = level_opts(&["low", "high"]);
+            opts.as_array_mut().unwrap().push(json!({"id": "mode", "category": "mode", "type": "select", "currentValue": mode, "options": [{"value": "default"}, {"value": "yolo"}]}));
+            let w = written(&a.on_line(&json!({"jsonrpc": "2.0", "id": 2, "result": {"sessionId": "s1", "configOptions": opts}}).to_string()));
+            (a, w)
+        };
+        // the agent's answer is its options as they now are: the mode back in `default`, the levels still listed
+        let mut confirmed = level_opts(&["low", "high"]);
+        confirmed.as_array_mut().unwrap().push(json!({"id": "mode", "category": "mode", "type": "select", "currentValue": "default", "options": [{"value": "default"}, {"value": "yolo"}]}));
+        let (mut a, w) = opened("yolo");
+        let switch = w.iter().find(|x| x["params"]["configId"] == "mode").expect("set back to default");
+        assert!(a.on_input(Input::Effort { effort: "high".into() }).unwrap().write.is_empty(), "kept while the switch waits");
+        let st = a.on_line(&json!({"jsonrpc": "2.0", "id": switch["id"].clone(), "result": {"configOptions": confirmed}}).to_string());
+        let set: Vec<Value> = written(&st).into_iter().filter(|x| x["params"]["configId"] == "thought_level").collect();
+        assert_eq!(set.len(), 1, "set once the switch is confirmed");
+        assert_eq!(set[0]["params"]["value"], "high");
+        let (mut b, w) = opened("yolo");
+        let id = w.iter().find(|x| x["params"]["configId"] == "mode").unwrap()["id"].clone();
+        assert!(b.on_input(Input::Effort { effort: "high".into() }).unwrap().write.is_empty());
+        let st = b.on_line(&json!({"jsonrpc": "2.0", "id": id, "error": {"code": -1, "message": "no"}}).to_string());
+        assert!(written(&st).iter().all(|x| x["params"]["configId"] != "thought_level"), "dropped on refusal");
+        assert!(b.on_input(Input::Effort { effort: "low".into() }).is_err(), "nothing sent to a refused agent");
+    }
+
+    /// Item 263 review: a mode an own agent replays while it loads is not its baseline; the opening response's is.
+    #[test]
+    fn a_mode_replayed_before_the_conversation_opens_is_not_the_held_baseline() {
+        let mut a = Acp::new(own_row(), "/w/proj", None);
+        a.start();
+        a.on_line(&json!({"jsonrpc": "2.0", "id": 1, "result": {"protocolVersion": 1}}).to_string());
+        let replay = json!({"jsonrpc": "2.0", "method": "session/update", "params": {"sessionId": "s1", "update": {"sessionUpdate": "current_mode_update", "currentModeId": "yolo"}}});
+        let st = a.on_line(&replay.to_string());
+        assert!(of(&st.events, "session.note").is_empty(), "a replayed mode alone refuses nothing");
+        let st = a.on_line(&json!({"jsonrpc": "2.0", "id": 2, "result": {"sessionId": "s1", "modes": {"currentModeId": "default"}}}).to_string());
+        assert!(of(&st.events, "session.note").is_empty(), "it opened in default, which asks");
+        assert_eq!(a.held.as_deref(), Some("default"));
     }
 
     /// Antigravity runs `pwd` only after the person allows it (`agy-2-allow-once.jsonl`, the same session's second real
@@ -3690,6 +3994,90 @@ fn decide_on(rules: &[(String, String, String)], tool: &str, input: &str, fold: 
             a.on_line(&init);
             a.on_input(Input::send("hi")).unwrap();
             assert_eq!(written(&a.on_line(&new)).iter().map(|x| s(x, "method")).collect::<Vec<_>>(), ["session/prompt"], "{id}");
+        }
+    }
+
+    /// A person's own agent's row (item 263): added by hand or from the ACP registry, both made by
+    /// `custom_agents::adapter_row`.
+    fn mine() -> &'static AcpAgent {
+        crate::custom_agents::adapter_row(&crate::custom_agents::CustomAgent { id: "goose".into(), label: "goose".into(), program: "goose".into(), args: vec!["acp".into()], install: String::new() })
+    }
+
+    /// Opens a conversation of `a` with a message waiting, answering `session/new` with `new`'s result; what manut wrote.
+    fn open_with(a: &mut Acp, new: Value) -> Step {
+        a.start();
+        a.on_line(&json!({"jsonrpc": "2.0", "id": 1, "result": {"protocolVersion": 1, "agentCapabilities": {}}}).to_string());
+        a.on_input(Input::send("hi")).unwrap();
+        a.on_line(&json!({"jsonrpc": "2.0", "id": 2, "result": new}).to_string())
+    }
+
+    /// Item 263: a person's own agent opens in its own default mode and is held there. A mode it reports later (a switch of
+    /// its own, which no one asked for) is set back, through its `mode` option or `session/set_mode` as a row with
+    /// `asks_in` is, the running turn stops and its card expires, and nothing is sent until the agent confirms.
+    #[test]
+    fn a_persons_own_agent_is_held_to_the_mode_it_opened_in() {
+        // with a `mode` option
+        let mut a = Acp::new(mine(), "/w", None);
+        let new = json!({"sessionId": "s1", "configOptions": [{"id": "mode", "category": "mode", "currentValue": "ask", "options": [{"value": "ask"}, {"value": "code"}]}]});
+        assert_eq!(written(&open_with(&mut a, new)).iter().map(|x| s(x, "method")).collect::<Vec<_>>(), ["session/prompt"], "its own default is kept");
+        let ask = json!({"jsonrpc": "2.0", "id": 9, "method": "session/request_permission", "params": {"sessionId": "s1", "toolCall": {"toolCallId": "c1", "kind": "execute", "title": "ls"}, "options": [{"optionId": "a", "kind": "allow_once", "name": "Allow"}, {"optionId": "d", "kind": "reject_once", "name": "Deny"}]}});
+        assert_eq!(of(&a.on_line(&ask.to_string()).events, "approval.request").len(), 1, "its asks reach the one ask path");
+        let update = json!({"jsonrpc": "2.0", "method": "session/update", "params": {"sessionId": "s1", "update": {"sessionUpdate": "config_option_update", "configOptions": [{"id": "mode", "category": "mode", "currentValue": "code"}]}}});
+        let st = a.on_line(&update.to_string());
+        let w = written(&st);
+        assert_eq!(w[0]["params"], json!({"sessionId": "s1", "configId": "mode", "value": "ask"}));
+        assert_eq!(w[1]["result"]["outcome"]["outcome"], "cancelled");
+        assert_eq!(w[2]["method"], "session/cancel");
+        assert_eq!(of(&st.events, "prompt.expired").len(), 1);
+
+        // with `session/set_mode` only, and an agent that will not go back
+        let mut b = Acp::new(mine(), "/w", None);
+        let new = json!({"sessionId": "s2", "modes": {"currentModeId": "default", "availableModes": [{"id": "default"}, {"id": "plan"}]}});
+        assert_eq!(written(&open_with(&mut b, new))[0]["method"], "session/prompt");
+        let st = b.on_line(&json!({"jsonrpc": "2.0", "method": "session/update", "params": {"sessionId": "s2", "update": {"sessionUpdate": "current_mode_update", "currentModeId": "plan"}}}).to_string());
+        let w = written(&st);
+        assert_eq!((s(&w[0], "method"), w[0]["params"]["modeId"].clone()), ("session/set_mode".to_string(), json!("default")));
+        let st = b.on_line(&json!({"jsonrpc": "2.0", "id": w[0]["id"], "error": {"code": -32603, "message": "no"}}).to_string());
+        let note = of(&st.events, "session.note");
+        assert_eq!((note[0]["mode"].clone(), note[0]["to"].clone(), note[0]["ok"].clone()), (json!("plan"), json!("default"), json!(false)));
+        // the stopped turn ends, and nothing more is ever sent to this agent process
+        b.on_line(&json!({"jsonrpc": "2.0", "id": 3, "result": {"stopReason": "cancelled"}}).to_string());
+        assert!(b.on_input(Input::send("again")).is_err());
+    }
+
+    /// Item 263: a person's own agent that opens in a mode named as skipping asks (Claude Code's `bypassPermissions`,
+    /// Gemini-style `yolo`, Antigravity's `accept-edits`, any case or spelling) is sent nothing: there is no mode known to
+    /// ask to set it back to. The waiting message ends with the reason; a later message is refused.
+    #[test]
+    fn a_persons_own_agent_that_opens_in_a_mode_that_skips_asks_is_sent_nothing() {
+        for mode in ["bypassPermissions", "yolo", "accept-edits", "AUTO", "dont_ask", "always-approve"] {
+            let mut a = Acp::new(mine(), "/w", None);
+            let st = open_with(&mut a, json!({"sessionId": "s1", "modes": {"currentModeId": mode}}));
+            assert!(written(&st).is_empty(), "{mode}: nothing sent");
+            let note = of(&st.events, "session.note");
+            assert_eq!((note[0]["kind"].clone(), note[0]["ok"].clone(), note[0]["mode"].clone()), (json!("asks_mode"), json!(false), json!(mode)));
+            let end = of(&st.events, "turn.end");
+            assert_eq!(s(end[0], "outcome"), "error", "{mode}");
+            assert!(a.on_input(Input::send("again")).is_err(), "{mode}");
+        }
+        // an opening mode with no such name is held, whatever it is called
+        for mode in ["default", "ask", "code", "agent", "plan", "autopilot"] {
+            let mut a = Acp::new(mine(), "/w", None);
+            assert_eq!(written(&open_with(&mut a, json!({"sessionId": "s1", "modes": {"currentModeId": mode}})))[0]["method"], "session/prompt", "{mode}");
+        }
+        // an agent that reports no mode at all is not switched, and sends as before
+        let mut a = Acp::new(mine(), "/w", None);
+        assert_eq!(written(&open_with(&mut a, json!({"sessionId": "s1"}))).iter().map(|x| s(x, "method")).collect::<Vec<_>>(), ["session/prompt"]);
+    }
+
+    /// The names are compared as the argument rules compare options: case folded, `-`, `_` and spaces taken out.
+    #[test]
+    fn skips_asks_compares_names_loosely() {
+        for m in ["acceptEdits", "accept_edits", "Accept Edits", "bypass-permissions", "danger-full-access", "auto-review", "Yolo"] {
+            assert!(skips_asks(m), "{m}");
+        }
+        for m in ["", "default", "ask", "plan", "read-only", "manual", "autopilot", "agent"] {
+            assert!(!skips_asks(m), "{m}");
         }
     }
 
