@@ -64,6 +64,35 @@ describe("the brief's feed read, reaching and refreshing (CodeRabbit, #575)", ()
     expect(webFeed).toHaveBeenNthCalledWith(2, owned.id, { before: "c1" });
   });
 
+  it("keeps reading past the first summary, so the thread has the older ones too", async () => {
+    const older = { ...post, id: "s-0", at: "2026-12-05T01:00:00Z" };
+    const webFeed = vi.fn(async (_shop: string, page?: { before?: string }): Promise<WebAnswer> =>
+      page?.before === undefined
+        ? { status: 200, body: { posts: [post], next: "c1" } }
+        : { status: 200, body: { posts: [older], next: null } });
+    const api = stubApi({ webFeed });
+    const { result } = renderHook(() => useBriefFeed(api, shopsOwned, true));
+    await waitFor(() => expect(result.current.map((p) => p.id)).toEqual(["s-1", "s-0"]));
+    expect(webFeed).toHaveBeenCalledTimes(2);
+  });
+
+  it("keeps the earlier read when a later page of a refresh is refused", async () => {
+    let second: WebAnswer = { status: 200, body: { posts: [], next: null } };
+    let tick = 0;
+    const webFeed = vi.fn(async (_shop: string, page?: { before?: string }): Promise<WebAnswer> => {
+      if (page?.before !== undefined) return second;
+      return tick === 0 ? { status: 200, body: { posts: [post], next: null } } : { status: 200, body: { posts: filler(50, 0), next: "c1" } };
+    });
+    const api = stubApi({ webFeed });
+    const { result, rerender } = renderHook(({ n }) => useBriefFeed(api, shopsOwned, true, n), { initialProps: { n: 0 } });
+    await waitFor(() => expect(result.current.map((p) => p.id)).toEqual(["s-1"]));
+    tick = 1;
+    second = { status: 503, body: { error: "unavailable" } };
+    rerender({ n: 1 });
+    await waitFor(() => expect(webFeed).toHaveBeenCalledTimes(3));
+    expect(result.current.map((p) => p.id)).toEqual(["s-1"]);
+  });
+
   it("stops after ten pages when no summary is there", async () => {
     const webFeed = vi.fn(async (): Promise<WebAnswer> => ({ status: 200, body: { posts: filler(1, 0), next: "more" } }));
     const api = stubApi({ webFeed });

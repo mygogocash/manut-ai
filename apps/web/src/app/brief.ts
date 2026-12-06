@@ -3,7 +3,7 @@ import { useEffect, useState } from "react";
 import type { PilotApi, WebAnswer, WebShop } from "../api";
 
 /// The most pages one read follows. The feed is newest first and the route's page is 50 posts, so ten pages reach back over
-/// 500 posts, far more than a day of an owner's workspace; a feed with no summary in them shows no brief rather than
+/// 500 posts, far more than a day of an owner's workspace; a long feed shows the summaries within them rather than
 /// reading for ever.
 const MAX_PAGES = 10;
 
@@ -14,8 +14,9 @@ const MAX_PAGES = 10;
 /// alone, and a person who owns no workspace has no conversation, so nothing is read for them.
 ///
 /// The summary shares the feed with every other post and the feed's page is 50, so a busy day can push it off the first
-/// page: the read follows `next` until it holds a summary. A failed read shows nothing and keeps what an earlier read held;
-/// the next refresh tries again. What was read is dropped when the sign-in ends, so a new sign-in never shows the last one's.
+/// page, and the thread draws each summary at its time, older ones too: the read follows `next` to the end of the feed or
+/// `MAX_PAGES`, whichever comes first (Home still shows only the newest summary, `briefCardOf`). A read that fails on any
+/// page, the first or a later one, shows nothing new and keeps what an earlier read held; the next refresh tries again. What was read is dropped when the sign-in ends, so a new sign-in never shows the last one's.
 ///
 /// `refresh` is a number the app raises on each refresh of its own; a change reads again.
 export function useBriefFeed(
@@ -52,12 +53,12 @@ export function useBriefFeed(
         const body = answer.status === 200 && answer.body && typeof answer.body === "object" ? (answer.body as Record<string, unknown>) : null;
         const got = body ? feedOf(body) : null;
         if (!got) {
-          // A first page that did not read leaves what an earlier read held; a later one ends the walk with what it has.
-          if (page === 0) return;
-          break;
+          // A page that did not read, the first or a later one, leaves what an earlier read held: replacing it with half a
+          // feed would drop a summary Home and the thread already showed.
+          return;
         }
         posts.push(...got.posts);
-        if (got.next === null || posts.some((one) => one.kind === "summary")) break;
+        if (got.next === null) break;
         before = got.next;
       }
       setRead({ shop: id, posts });
