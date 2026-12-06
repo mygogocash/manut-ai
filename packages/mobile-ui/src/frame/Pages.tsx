@@ -5,6 +5,7 @@ import { whenText } from "@manut/format";
 import type { Machines } from "@manut/machine-client";
 import { Banner, BrokenLinkIcon, Button, CloudOffIcon, EmptyState, Pulse, Skeleton, Tag, type TagTone } from "@manut/ui-kit";
 import type { ReactNode } from "react";
+import { CloudAccount } from "../cloud/CloudAccount";
 import { useMobileHost } from "../host";
 import { NewThread } from "../mac/MachineWork";
 import { Notify } from "../mac/Notify";
@@ -210,6 +211,7 @@ export function MorePage({ machines, now }: { machines: Machines; now: () => num
     <div className="pf-scroll">
       <div className="pf-page pf-more">
         <YourMac machines={machines} chats={false} now={now} />
+        <CloudAccount />
       </div>
     </div>
   );
