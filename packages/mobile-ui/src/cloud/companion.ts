@@ -279,7 +279,11 @@ async function readNewest(api: CompanionApi, shop: string, segment: string, held
     const read = await ask(() => api.thread(shop, segment, { ...(before ? { before } : {}), limit: 200 }));
     if (!read.ok) return null;
     const page = (Array.isArray(read.value.messages) ? read.value.messages : []).map((one) => messageOf(segment, one)).filter((one): one is CompanionMessage => one !== null);
-    pages.push(page.filter((one) => !held.has(one.key)));
+    // On the page that reaches the held messages, everything up to the last one held is older than what the phone shows (a
+    // 200-message page can reach back past the first held message), so only the suffix after it is new. Filtering by id alone
+    // would append those older messages after the newest held one.
+    const lastHeld = page.findLastIndex((one) => held.has(one.key));
+    pages.push(page.slice(lastHeld + 1).filter((one) => !held.has(one.key)));
     const next = read.value.next;
     if (page.some((one) => held.has(one.key)) || typeof next !== "string" || next === "" || page.length === 0) break;
     before = next;

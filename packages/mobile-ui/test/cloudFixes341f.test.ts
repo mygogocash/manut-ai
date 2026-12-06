@@ -47,6 +47,17 @@ describe("a send after a gap", () => {
     expect(order(sent.value.messages)).toEqual(Array.from({ length: 14 }, (_, i) => `cmp1/m${i + 1}`));
   });
 
+  it("keeps order when the refresh page reaches back past the first message held", async () => {
+    const w = world({ cmp1: Array.from({ length: 300 }, (_, i) => i + 1) }, "cmp1");
+    const open = await openCompanion(w.api, "t_1", 30);
+    if (!open.ok) throw new Error(open.why);
+    expect(open.value.messages).toHaveLength(30);
+    w.segments.cmp1!.push(301, 302);
+    const sent = await sendToCompanion(w.api, "t_1", "hello", open.value);
+    if (!sent.ok) throw new Error(sent.why);
+    expect(order(sent.value.messages)).toEqual(Array.from({ length: 34 }, (_, i) => `cmp1/m${i + 271}`));
+  });
+
   it("appends a contiguous send directly, with no read of the thread", async () => {
     const w = world({ cmp1: [1, 2, 3, 4] }, "cmp1");
     const open = await openCompanion(w.api, "t_1", 30);
