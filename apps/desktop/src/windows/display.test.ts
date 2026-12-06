@@ -10,7 +10,7 @@ const target = { kind: "lane", laneId: "lane-1" } as const;
 const made: Registration = { label: "secondary", role: "secondary", target, lifecycle: "ready", ownerEpoch: 1, scopeGeneration: 1, displayGeneration: 2 };
 const ready = (over: Partial<DisplayView> = {}): DisplayView => ({ target, lifecycle: "ready", displayGeneration: 2, viewed: true, focused: false, ...over });
 
-function rig(over: { open?: () => Promise<Registration>; close?: () => Promise<void>; read?: () => Promise<DisplayView | null>; bind?: () => Promise<DisplayBinding>; quiesce?: () => Promise<void>; lingering?: () => Promise<void> | null; lanes?: string[]; carried?: Registration | null; memo?: string | null; shopKnown?: boolean; enabled?: boolean; claim?: () => Promise<void> } = {}) {
+function rig(over: { open?: () => Promise<Registration>; close?: () => Promise<void>; read?: () => Promise<DisplayView | null>; bind?: () => Promise<DisplayBinding>; quiesce?: () => Promise<void>; lingering?: () => Promise<void> | null; lanes?: string[]; carried?: Registration | null; memo?: string | null; shopKnown?: boolean; enabled?: boolean | (() => boolean); claim?: () => Promise<void> } = {}) {
   const log: string[] = [];
   const store = createDisplayState();
   // what the pane in main shows, at each step: so "the old display loses its buttons before the new one has them" is read off the log
@@ -87,7 +87,7 @@ function rig(over: { open?: () => Promise<Registration>; close?: () => Promise<v
         return () => void hints.delete(wake);
       },
       memo,
-      ...(over.enabled === undefined ? {} : { enabled: () => over.enabled! }),
+      ...(over.enabled === undefined ? {} : { enabled: () => (typeof over.enabled === "function" ? over.enabled() : over.enabled!) }),
     },
     store,
   );
@@ -681,6 +681,19 @@ describe("a window kept through a load of main's page, the review's cases", () =
     const r = rig({ carried: made, memo: scope, enabled: false });
     expect(await r.display.adopt()).toBe("given_back");
     expect(r.log).toEqual(["take [main]", "close [main]"]);
+    expect(r.store.get()).toMatchObject({ phase: "main", away: false });
+  });
+
+  it("gives a kept window back when the second window is switched off while the lane waits for the shops list", async () => {
+    let on = true;
+    const r = rig({ carried: made, memo: scope, shopKnown: false, enabled: () => on });
+    const taking = r.display.adopt();
+    await flush(FAST_MS * 2);
+    on = false;
+    r.shopsLoaded();
+    await flush(FAST_MS);
+    expect(await taking).toBe("given_back");
+    expect(r.log).toEqual(["take [main]", "close [opening]"]);
     expect(r.store.get()).toMatchObject({ phase: "main", away: false });
   });
 

@@ -494,7 +494,7 @@ function reduceEvent(state: AppState, ev: BridgeEvent, now: number): AppState {
         // A reopened question keeps the context it is asked with now: its earlier context row takes the new words, or, with none, the
         // row goes in just before the card, so the replacement never sits beside the old question's context (CodeRabbit, PR 428).
         const withNote = !note
-          ? asked
+          ? reopened ? withItems(asked, asked.items.filter((i) => i.id !== noted.id)) : asked
           : !reopened
             ? withItems(asked, [...asked.items, noted])
             : asked.items.some((i) => i.id === noted.id)

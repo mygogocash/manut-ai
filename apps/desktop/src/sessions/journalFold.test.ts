@@ -63,8 +63,26 @@ describe("a journal folded into a chat", () => {
       { event: "message", id: "pi-m1", text: "second run" },
       { event: "turn.end", outcome: "done" },
     ]));
-    expect(got.map((m) => [m.id, m.text])).toEqual([["pi-m1#2", "first run, updated"], ["pi-m1", "second run"]]);
+    expect(got.map((m) => [m.id, m.text])).toEqual([["pi-m1#4", "first run, updated"], ["pi-m1", "second run"]]);
     expect(olderThan(got, ["pi-m1"]).map((m) => m.text)).toEqual(["first run, updated"]);
+  });
+
+  it("keeps an earlier answer's id when a cut takes its first chunk, so a snapshot's anchor is still found", () => {
+    const all = entries([
+      { event: "turn.start" },
+      { event: "message", id: "pi-m1", text: "first run, part one" },
+      { event: "message", id: "pi-m1", text: "first run, updated" },
+      { event: "turn.end", outcome: "done" },
+      { event: "exit", code: 0 },
+      { event: "turn.start" },
+      { event: "message", id: "pi-m1", text: "second run" },
+      { event: "turn.end", outcome: "done" },
+    ]);
+    const whole = foldJournal(all);
+    // compaction removes by sequence: the first chunk goes, the second stays
+    const cut = foldJournal(all.filter((e) => e.seq !== 2));
+    expect(cut.map((m) => m.id)).toEqual(whole.map((m) => m.id));
+    expect(olderThan(cut, journalHeldIds(["r-pi-m1#4", "r-pi-m1"])).map((m) => m.id)).toEqual([]);
   });
 
   it("leaves out asks of a run that is over, the exit and the session's notes, and a person's message with no id", () => {
@@ -187,5 +205,7 @@ describe("compaction and the suffix of a renamed answer", () => {
 describe("journalHeldIds and a recovered prompt's suffix", () => {
   it("strips the time suffix a recovered prompt's repeated id carries, so the next restore still finds its anchor", () => {
     expect(journalHeldIds(["r-local-s1~1800000001000", "r-m3"])).toEqual(["local-s1", "m3"]);
+    // message times are seconds with a fraction, and the writer uses them as they are
+    expect(journalHeldIds(["r-local-s1~1800000001.5", "r-m3"])).toEqual(["local-s1", "m3"]);
   });
 });

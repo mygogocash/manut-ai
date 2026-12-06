@@ -82,3 +82,12 @@ it("a question reopened with new context shows the new words, in place of the ol
   expect(notes[0]).toMatchObject({ text: "New context." });
   expect(clarifies(s)).toHaveLength(1);
 });
+
+// CodeRabbit on #428: a reopened question with no context of its own never sits beside the old question's context row.
+it("a question reopened with no context drops the old question's context row", () => {
+  const ask = (gen: number) => ({ event: "clarify.request", request_id: "q1", question: "Which?", ask_gen: gen });
+  let s = opened();
+  for (const ev of [{ event: "turn.start" }, { event: "delta", text: "Old context." }, { event: "tool.start", tool_id: "t", name: "clarify", detail: "" }, ask(1), ask(2)]) s = event(s, ev);
+  expect(s.chats[BOT]!.items.filter((i) => i.id === "clarify-note-q1")).toHaveLength(0);
+  expect(clarifies(s)).toHaveLength(1);
+});

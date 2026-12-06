@@ -195,7 +195,8 @@ const tailRow = () => row({ running: true, agentSession: "11111111-2222-4333-844
 test("a message the journal recovered after the snapshot reserves its id, so a later send never reuses it", async () => {
   const t = await rig([tailRow()], { held: [], read: async (s) => ({ entries: tailJournal(s), more: false }) });
   await vi.waitFor(() => expect(t.texts("s1")).toContain("asked after the snapshot"));
-  await t.sessions.send("s1", "a new question").catch(() => undefined);
+  await t.sessions.send("s1", "a new question");
+  expect(t.texts("s1")).toContain("a new question");
   const mine = t.ids("s1").filter((id) => /local-s\d/.test(id));
   expect(t.ids("s1")).not.toContain("local-s2");
   expect(new Set(mine).size).toBe(mine.length);

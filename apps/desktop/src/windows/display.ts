@@ -350,6 +350,13 @@ export function createDisplay(deps: DisplayDeps, store: DisplayStore = displaySt
       settle(kept === null ? null : "scope", laneId);
       return { ok: false, reason: "not_available" };
     }
+    // The setting is read again here: the wait for the lane's return can be long, and a second window switched off during it must not be
+    // bound for a lane that then stays open until the next reload (CodeRabbit, PR 428).
+    if (!(deps.enabled?.() ?? true)) {
+      await close();
+      settle(null, laneId);
+      return { ok: false, reason: "not_available" };
+    }
     const since = now();
     try {
       const bound = await bindBy(made, since + READY_MS);
