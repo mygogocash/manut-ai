@@ -37,6 +37,9 @@ export interface KitStep {
   readonly holdsSecret?: boolean;
   /// A rule the developer kept with "Always allow in this project" covers it.
   readonly alwaysAllowed?: boolean;
+  /// It reads a file whose name says it holds keys (`.env`, a private key, a cloud sign-in file), inside the project
+  /// or out of it (item 309b).
+  readonly keyFile?: boolean;
 }
 
 export type KitDecision =
@@ -48,7 +51,7 @@ export type KitDecision =
   /// The step is stopped and shown, and nobody is asked.
   | { readonly answer: "blocked"; readonly reason: "outside_project" }
   | Extract<Decision, { answer: "draft_only" | "not_my_job" | "not_connected" }>
-  | { readonly answer: "refused"; readonly reason: Refusal | "unknown_action" };
+  | { readonly answer: "refused"; readonly reason: Refusal | "unknown_action" | "key_file" };
 
 /// What each level lets Kit do alone, on top of reading and checks, which never ask. Going live and steps nobody can
 /// read are in no level, so they ask at every one.
@@ -79,9 +82,10 @@ export function mayAlwaysAllow(action: KitAction): boolean {
 
 /// Whether Kit may take `step` alone at `level` in the project `project` is, at `now`.
 ///
-/// Rules no level, rule or data can change: a step outside the project is blocked and shown; going live asks; a step
-/// nobody can read asks; a step that saves or sends a key asks; in practice every change is a draft. Reading and
-/// checks never ask, because they change nothing.
+/// Rules no level, rule or data can change: a read of a file that looks like it holds keys is refused, inside the
+/// project too; a step outside the project is blocked and shown; going live asks; a step nobody can read asks; a step
+/// that saves or sends a key asks; in practice every change is a draft. Reading and checks inside the project never
+/// ask, because they change nothing (the owner, 6 Dec 2026, item 309b).
 export function kitDecide(
   step: KitStep,
   level: KitLevel,
@@ -90,6 +94,10 @@ export function kitDecide(
   roster: Roster = DEFAULT_ROSTER,
 ): KitDecision {
   if (!KNOWN_ACTIONS.has(step.action)) return { answer: "refused", reason: "unknown_action" };
+  // A key read into an agent's context is a key the agent's provider has seen, and no later ask can take that back. The
+  // owner chose refusal over an ask for these (6 Dec 2026), so it comes before everything else: no level, kept rule,
+  // allowed folder or roster lets one through, and nobody is asked to let one through either.
+  if (step.keyFile) return { answer: "refused", reason: "key_file" };
 
   const job = decide("kit", "run_command", project, now, roster);
   if (job.answer === "refused" || job.answer === "not_my_job" || job.answer === "not_connected") return job;

@@ -61,6 +61,7 @@ export const kit = {
   "kit.done.dial": "Kit did it alone · {level}",
   "kit.done.rule": "Kit did it alone · always allowed in this project",
   "kit.done.blocked": "Blocked: outside {project}",
+  "kit.done.keyFile": "Refused: the file may hold keys",
   "kit.say.read": "Reads files. Changes nothing.",
   "kit.say.readFile": "Reads {path}.",
   "kit.say.test": "Runs the tests. Changes nothing.",
@@ -95,6 +96,7 @@ export const kit = {
   "kit.say.opaque": "Runs a command that can't be read in advance.",
   "kit.say.gitRuns": "Runs a program that git's settings name, which is not checked in advance.",
   "kit.say.gitKey": "Shows a key kept in git's settings.",
+  "kit.say.keyFile": "Reads a file that may hold keys. Kit never reads these.",
   // item 251e: the owner's view draws the project's lanes as rows of work under this heading
   "kit.work": "Kit's work",
 };

@@ -154,3 +154,35 @@ describe("in step with the rest of the team (decide)", () => {
     expect(kitDecide({ action: "live", outside: false }, "everything_in_project", project, now, sneaky)).toEqual(ask(false));
   });
 });
+
+// Item 309b (the owner, 6 Dec 2026): an agent's reads inside the project folder go without asking, reads outside it are
+// stopped and shown (never alone), and a read of a file that looks like it holds keys is refused, inside the folder too.
+// One cell per level for each of the three, so a change to any one level's answer fails a named test.
+describe("what Kit may read without asking (item 309b)", () => {
+  const refused = { answer: "refused", reason: "key_file" } as const;
+  const blocked = { answer: "blocked", reason: "outside_project" } as const;
+  const cells: { name: string; step: Parameters<typeof kitDecide>[0]; want: unknown }[] = [
+    { name: "a read inside the folder goes alone", step: { action: "read", outside: false }, want: alone },
+    { name: "a read outside the folder is stopped, never alone", step: { action: "read", outside: true }, want: blocked },
+    { name: "a key file inside the folder is refused", step: { action: "read", outside: false, keyFile: true }, want: refused },
+    { name: "a key file outside the folder is refused", step: { action: "read", outside: true, keyFile: true }, want: refused },
+    { name: "a kept rule does not let a key file through", step: { action: "read", outside: false, keyFile: true, alwaysAllowed: true }, want: refused },
+    { name: "a check that names a key file is refused", step: { action: "check", outside: false, keyFile: true }, want: refused },
+  ];
+  for (const c of cells)
+    for (const level of KIT_LEVELS)
+      it(`${level}: ${c.name}`, () => {
+        expect(kitDecide(c.step, level, project, now)).toEqual(c.want);
+      });
+
+  it("refuses a key file in practice and with no project too, where nothing else would answer first", () => {
+    const practising = newConnection(T0);
+    expect(kitDecide({ action: "read", outside: false, keyFile: true }, "asks_every_time", practising, T0 + DAY)).toEqual(refused);
+    expect(kitDecide({ action: "read", outside: false, keyFile: true }, "everything_in_project", null, now)).toEqual(refused);
+  });
+
+  it("leaves every send, post, pay and delete asking as it did", () => {
+    for (const action of ["push", "live", "delete", "install", "change"] as const)
+      expect(kitDecide({ action, outside: false }, "asks_every_time", project, now)).toEqual(ask(action !== "live"));
+  });
+});

@@ -59,6 +59,7 @@ export const kit: Record<keyof typeof en, string> = {
   "kit.done.dial": "Kit がひとりで行いました · {level}",
   "kit.done.rule": "Kit がひとりで行いました · このプロジェクトで常に許可",
   "kit.done.blocked": "ブロック: {project} の外",
+  "kit.done.keyFile": "拒否: キーを含む可能性があるファイル",
   "kit.say.read": "ファイルを読みます。何も変えません。",
   "kit.say.readFile": "{path} を読みます。",
   "kit.say.test": "テストを実行します。何も変えません。",
@@ -93,6 +94,7 @@ export const kit: Record<keyof typeof en, string> = {
   "kit.say.opaque": "事前に読めないコマンドを実行します。",
   "kit.say.gitRuns": "git の設定にあるプログラムを実行します。事前に確認されていないプログラムです。",
   "kit.say.gitKey": "git の設定に保存されたキーを表示します。",
+  "kit.say.keyFile": "キーを含む可能性があるファイルを読みます。Kit はこれを読みません。",
   // item 251e: the owner's view draws the project's lanes as rows of work under this heading
   "kit.work": "Kit の作業",
 };
