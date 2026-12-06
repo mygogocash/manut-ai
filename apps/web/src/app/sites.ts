@@ -138,6 +138,11 @@ export function exportName(shop: string, at: number): string {
  *  exactly it. It names workspaces and their names, which the person typed, and nothing secret. */
 let heldDeletion: OwnedConfirmation | null = null;
 
+/** Whether a stopped account deletion is waiting to be finished. */
+export function hasHeldDeletion(): boolean {
+  return heldDeletion !== null;
+}
+
 /** For tests: forget what a stopped deletion held. */
 export function forgetHeldDeletion(): void {
   heldDeletion = null;
@@ -255,8 +260,21 @@ export function dataApi(api: PilotApi, shop: string, shops: readonly WebShop[], 
       // Signed out part way (the sign-in ended late in the wipe), or another press still running: what is held stays, to be sent
       // again unchanged after signing in. Any other refusal means the confirmation itself was refused, so it is let go.
       if (code === "signed_out" || code === "deletion_running" || answer.status === 401) return { ok: false, code: code ?? "signed_out" };
+      // Held up (the account's store was busy, or too many presses): nothing was said about the confirmation, and an earlier
+      // stopped deletion still needs exactly it, so what is held stays and nothing is held that was not before.
+      if (answer.status === 503 || answer.status === 429 || code === "account_unavailable" || code === "rate_limited") {
+        return { ok: false, code: code ?? (answer.status === 429 ? "rate_limited" : "account_unavailable") };
+      }
       heldDeletion = null;
       return { ok: false, code: code ?? "bad_response" };
     },
   };
+}
+
+/** Data controls for a person who owns no workspace now, only to finish an account deletion that stopped part way (the stopped
+ *  deletion already removed the workspaces). It carries no workspace, so export and chats are refused here and the page does not
+ *  draw them; the retry sends exactly the confirmation held. */
+export function accountOnlyDataApi(api: PilotApi, options: DataOptions): DataApi {
+  const refused = () => Promise.resolve({ ok: false as const, code: "no_workspace" });
+  return { ...dataApi(api, "", [], options), accountOnly: true, exportData: refused, chats: refused, openChatRemoval: refused, decideChatRemoval: refused, removeChat: refused };
 }

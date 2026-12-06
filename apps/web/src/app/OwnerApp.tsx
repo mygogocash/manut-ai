@@ -262,6 +262,10 @@ export function OwnerApp({ cloud: transport }: {
   /// The account was deleted from Data controls (item 344b): the API cleared every cookie with its yes, so the app is signed out
   /// as it is after Sign out, with nothing more sent, and the address leaves the deleted account's page.
   function accountDeleted(): void {
+    // A read still out belongs to the account that is gone: moving the count on makes its late answer fail the guard in `read`, so
+    // it cannot set the requests again or reopen the signed-in session.
+    readSeq.current += 1;
+    setReading(false);
     setNeeds(null);
     setReadAt(null);
     setAnswered(new Map());

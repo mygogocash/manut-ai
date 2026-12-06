@@ -281,4 +281,25 @@ describe("a stopped account deletion", () => {
     expect(await d.deleteAccount(d.pending()!)).toEqual({ ok: false, code: "owned_changed" });
     expect(d.pending()).toBeNull();
   });
+
+  it("keeps the confirmation through a retry that is only held up, and sends the same one again", async () => {
+    // A 503 or a 429 says nothing about the confirmation. Letting it go would rebuild one from the workspaces listed now, which
+    // leaves out one already deleted, and the API would then refuse the rebuilt one as owned_changed.
+    for (const held of [{ status: 503, body: { error: "account_unavailable" } }, { status: 429, body: { error: "rate_limited" } }]) {
+      forgetHeldDeletion();
+      const api = {
+        webAccountDeletion: vi
+          .fn()
+          .mockResolvedValueOnce({ status: 500, body: { error: "deletion_incomplete" } })
+          .mockResolvedValueOnce(held)
+          .mockResolvedValueOnce({ status: 200, body: { deleted: true } }),
+      } as unknown as PilotApi;
+      const d = dataApi(api, "pilot:a", [], { onDeleted: () => {} });
+      const confirmation = [{ shop: "pilot:a", name: "A" }];
+      await d.deleteAccount(confirmation);
+      expect(await d.deleteAccount(d.pending()!)).toEqual({ ok: false, code: held.body.error });
+      expect(d.pending()).toBe(confirmation);
+      expect(await d.deleteAccount(d.pending()!)).toEqual({ ok: true, value: null });
+    }
+  });
 });

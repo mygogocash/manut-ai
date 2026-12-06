@@ -48,7 +48,7 @@ import { ManutThread, type ManutThreadProps } from "./ManutThread";
 import type { ApiMode, PilotApi, WebShop } from "../api";
 import { detailOf } from "./asks";
 import { customizeApi, readBudget, scheduledApi } from "./controls";
-import { dataApi, sitesApi } from "./sites";
+import { accountOnlyDataApi, dataApi, hasHeldDeletion, sitesApi } from "./sites";
 import { MacTab } from "./mac/MacTab";
 import type { Ask } from "./needs";
 import { createWebPrefsStore } from "./prefs";
@@ -230,14 +230,18 @@ function Shell({ s, view, signedIn, waiting, practice, notes, body, home, mac, a
   const sites = useMemo(() => (owns && api && activeId ? sitesApi(api, activeId) : null), [owns, api, activeId]);
   const deleted = useRef(onAccountDeleted);
   deleted.current = onAccountDeleted;
-  const data = useMemo(
-    () => (owns && api && activeId ? dataApi(api, activeId, shops, { onDeleted: () => deleted.current?.() }) : null),
-    [owns, api, activeId, shops],
-  );
+  // A stopped account deletion has already removed the workspaces, so after signing in again there may be none owned. The retry
+  // must stay reachable then, on a page of the account section alone: export, chats and Sites stay with an owned workspace.
+  const data = useMemo(() => {
+    if (!api || !signedIn) return null;
+    const options = { onDeleted: () => deleted.current?.() };
+    if (owns && activeId) return dataApi(api, activeId, shops, options);
+    return workspaces !== undefined && hasHeldDeletion() ? accountOnlyDataApi(api, options) : null;
+  }, [owns, api, activeId, shops, signedIn, workspaces]);
   // An address that names an owner's page, in a workspace that has none, goes to More instead of showing another page's body.
   useEffect(() => {
-    if (signedIn && workspaces !== undefined && OWNER_VIEWS.has(view) && !owns) go("more");
-  }, [signedIn, workspaces, view, owns]);
+    if (signedIn && workspaces !== undefined && OWNER_VIEWS.has(view) && !owns && !(view === "data" && data)) go("more");
+  }, [signedIn, workspaces, view, owns, data]);
   const wide = useWide();
   const keyboard = useKeyboardInset();
   const drawerId = useId();

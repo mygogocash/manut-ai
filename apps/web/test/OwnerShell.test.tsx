@@ -12,6 +12,7 @@ import { practiceBackend } from "../src/app/mac/practice";
 import { shellViewOf, tabOf } from "../src/app/OwnerApp";
 import { OwnerShell, tabOfView, type ShellView } from "../src/app/OwnerShell";
 import { MOBILE_SHELL } from "../src/app/shellSwitch";
+import { forgetHeldDeletion, dataApi } from "../src/app/sites";
 import { en as s } from "../src/app/strings";
 
 function draw(view: ShellView, signedIn = true, mode: "fake" | "live" = "live") {
@@ -412,6 +413,25 @@ describe("Sites and Data controls (item 344b)", () => {
     fireEvent.change(field, { target: { value: PRACTICE_SHOPS[0]!.name } });
     fireEvent.click(screen.getByTestId("account-delete"));
     await waitFor(() => expect(onDeleted).toHaveBeenCalledTimes(1));
+  });
+
+  it("keeps a stopped account deletion reachable for a person who now owns no workspace, with only the account section", async () => {
+    // The stopped deletion already removed the workspaces; the retry still needs the confirmation held, so the page stays open.
+    const confirmation = [{ shop: PRACTICE_SHOPS[0]!.id, name: PRACTICE_SHOPS[0]!.name }];
+    const stopped = stubApi({ webAccountDeletion: async () => ({ status: 500, body: { error: "deletion_incomplete" } }) });
+    try {
+      await dataApi(stopped, PRACTICE_SHOPS[0]!.id, [], { onDeleted: () => {} }).deleteAccount(confirmation);
+      await drawIn("data", "helper");
+      expect(await screen.findByTestId("data-account")).toBeTruthy();
+      expect(screen.getByTestId("account-finish")).toBeTruthy();
+      expect(screen.queryByTestId("data-export")).toBeNull();
+      expect(screen.queryByTestId("data-chats")).toBeNull();
+      expect(window.location.hash).not.toBe("#more");
+      // Sites stays with an owned workspace.
+      expect(screen.queryByTestId("more-tile-sites")).toBeNull();
+    } finally {
+      forgetHeldDeletion();
+    }
   });
 
   it("never says shop in the words of the two pages", () => {

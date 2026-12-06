@@ -183,6 +183,8 @@ export interface DataApi {
   removeChat(chat: ChatItem, ask: RemovalAsk): Promise<Done<null>>;
   /** Every workspace the person owns, whose exact names the account deletion asks to be typed. */
   readonly owned: OwnedConfirmation;
+  /** True when the page has no workspace to work on (a stopped deletion left the person owning none): only the account section is drawn. */
+  readonly accountOnly?: boolean;
   /** The confirmation a deletion that stopped part way was sent with, to be sent again unchanged; null when none is held. */
   pending(): OwnedConfirmation | null;
   /** Deletes the account. ok: done, and the host signs the app out. `deletion_incomplete`: the host holds what was sent as `pending`. */

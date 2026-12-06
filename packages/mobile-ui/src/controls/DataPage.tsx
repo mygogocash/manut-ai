@@ -36,8 +36,8 @@ export function DataPage({ words: w, api }: DataPageProps) {
   return (
     <div className="pc-page" data-testid="data-controls">
       <p className="pc-lead">{w.dataHint}</p>
-      <Export w={w} api={api} />
-      <Chats w={w} api={api} />
+      {!api.accountOnly && <Export w={w} api={api} />}
+      {!api.accountOnly && <Chats w={w} api={api} />}
       <Account w={w} api={api} />
     </div>
   );
