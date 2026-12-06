@@ -29,8 +29,10 @@ import type {
   PassedOnNote,
   ShopLeft,
   ShopRow,
+  TurnUsage,
   MsgJob,
 } from "../lib/protocol";
+import type { ChatSpent } from "./usage";
 import type { ThreadRow } from "../threads/types";
 import type { HelpersAsk } from "../jobs/helperAsks";
 import type { BuddyAsk, ReachAsk } from "../jobs/reachAsks";
@@ -96,6 +98,8 @@ export interface Turn {
   /** A coding chat's turn that started while sharing a file was offered there (item 246, src/jobs/shareChats.ts): its share block is
    *  the app's to read, so the chat hides it while the answer streams and takes it out of the answer it keeps. */
   share?: true;
+  /** What the turn's model calls used, as its runtime reported on `turn.end` (item 247); absent when it reported nothing. */
+  usage?: TurnUsage;
 }
 
 /** One subagent of a fan-out, as its latest event left it. */
@@ -161,6 +165,9 @@ export type MessageItem = {
    *  working and takes it in). It reads as a plain sent message; a refused or unanswered steer drops this and the
    *  row waits with its ↵ ↓ × buttons, sent after the turn. */
   autoSteer?: boolean;
+  /** user rows only: shown, but not yet handed to the agent (a phone's file waiting on the rewind snapshot). A turn that starts
+   *  meanwhile did not start with it, so it is never chosen as the row the turn read; `local.handoff` clears it. */
+  preparing?: boolean;
   /** user rows only: steered into the running turn (Hermes' `session.steer`) instead of sent as a new turn. */
   steered?: boolean;
   /** user rows only: the bot has it (chat.send went through, its turn started, or Hermes queued the steer), at this
@@ -387,6 +394,9 @@ export interface Chat {
   messages: { id: string; role: "user" | "assistant"; text: string; ts: number }[];
   turn: Turn | null;
   lastTurn: Turn | null;
+  /** What this chat's turns used since it was opened in this app, from each turn's reported usage (item 247): the header's cost
+   *  line. Absent until a turn reports any. */
+  spent?: ChatSpent;
   model: string;
   provider: string;
   reasoning: string;
