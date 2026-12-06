@@ -145,7 +145,7 @@ test("at Ran Pa Noi, where the person helps, there is nothing to add or choose: 
   await page.getByTestId("shop-menu").getByRole("menuitemradio").nth(1).click();
   await openMore(page, "customize");
   await page.getByTestId("customize-tab-connections").click();
-  await expect(page.getByTestId("vault-unavailable")).toHaveText("Only the shop's owner sees and changes its sign-ins and outposts.");
+  await expect(page.getByTestId("vault-unavailable")).toHaveText("Only the workspace's owner sees and changes its sign-ins and outposts.");
   await expect(page.getByTestId("signin-add")).toHaveCount(0);
   await expect(page.getByTestId("signin-who")).toHaveCount(0);
   await expect(page.getByTestId("signin-change")).toHaveCount(0);

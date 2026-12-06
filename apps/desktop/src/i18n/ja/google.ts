@@ -1,7 +1,7 @@
 import type { google as en } from "../en/google";
 
 export const google: Record<keyof typeof en, string> = {
-  // Customize › Connections, Google Sheets for Ton's books, for the shop's owner (src/pages/GooglePane.tsx,
+  // Customize › Connections, Google Sheets for Ton's books, for the workspace's owner (src/pages/GooglePane.tsx,
   // src/pages/google.ts, src/runtime/http/google.ts, src/runtime/mock/google.ts)
   "google.title": "Google スプレッドシート",
   "google.hint": "Ton は毎月の帳簿を、あなたの Google ドライブにある Google スプレッドシートに残せます。Ton は毎回、先に確認します。",
@@ -60,20 +60,20 @@ export const google: Record<keyof typeof en, string> = {
   "google.fail.sheetBusy": "Ton がまだシートを作っています。少し待ってからもう一度お試しください。",
   "google.fail.sheetNotMade": "Google がシートを作成できませんでした。何も送っていません。少し待ってからもう一度お試しください。",
   "google.fail.tabMissing": "シートに Books タブがなくなったため、Ton は追加できません。何も送っていません。",
-  "google.fail.budget": "このお店の AI の予算は今のところ使い切りました。何も送っていません。",
+  "google.fail.budget": "このワークスペースの AI の予算は今のところ使い切りました。何も送っていません。",
   "google.fail.generic": "今は Ton がその月を依頼できませんでした。何も送っていません。少し待ってからもう一度お試しください。",
-  "google.err.ownerOnly": "Google スプレッドシートを見たり変更したりできるのは、お店のオーナーだけです。",
-  "google.err.noShop": "あなたのアカウントにはまだお店が結び付いていないため、ここで設定する Google スプレッドシートはありません。",
-  "google.err.notFound": "それはもうあなたのお店ではありません。",
+  "google.err.ownerOnly": "Google スプレッドシートを見たり変更したりできるのは、ワークスペースのオーナーだけです。",
+  "google.err.noShop": "あなたのアカウントにはまだワークスペースが結び付いていないため、ここで設定する Google スプレッドシートはありません。",
+  "google.err.notFound": "それはもうあなたのワークスペースではありません。",
   "google.err.notConnected": "Google スプレッドシートは接続されていません。",
   "google.err.month": "終わった月を選んでください。",
   "google.err.paused": "チームが一時停止中のため、Ton は新しい作業を始めません。チームを再開してから、もう一度頼んでください。",
-  "google.err.memberOff": "このお店では Ton がオフになっています。",
+  "google.err.memberOff": "このワークスペースでは Ton がオフになっています。",
   "google.err.memberPaused": "Ton が一時停止中のため、新しい作業は始めません。マイチームで Ton を再開してから、もう一度頼んでください。",
-  "google.err.consent": "オーナーが許可するまで、Ton はこのお店のクラウド作業をできません。",
+  "google.err.consent": "オーナーが許可するまで、Ton はこのワークスペースのクラウド作業をできません。",
   "google.err.switchedOff": "クラウド作業は今のところオフです。",
   "google.err.failed": "うまくいきませんでした。少し待ってからもう一度お試しください。",
   "google.err.unavailable": "Google スプレッドシートから応答がありませんでした。少し待ってからもう一度お試しください。",
   "google.err.unreadable": "このバージョンのアプリでは読み取れない応答でした。",
-  "google.err.practiceShop": "練習で作ったお店にはサンプルの Google スプレッドシートがありません。自分のお店に戻して試してください。",
+  "google.err.practiceShop": "練習で作ったワークスペースにはサンプルの Google スプレッドシートがありません。自分のワークスペースに戻して試してください。",
 };

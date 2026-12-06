@@ -29,20 +29,20 @@ describe("a preview on a sample", () => {
     expect(html(props({ needs: [] }))).toBe("");
   });
 
-  it("says what the canvas says for the shop ID: it is a sample, and Add the shop ID", () => {
+  it("says what the canvas says for the merchant ID: it is a sample, and Add the merchant ID", () => {
     const out = html(props());
     expect(out).toContain("Preview");
     expect(out).toContain("Sample");
-    expect(out).toContain("The preview has no shop ID yet, so the QR code is a sample.");
-    expect(out).toContain("Add the shop ID");
+    expect(out).toContain("The preview has no merchant ID yet, so the QR code is a sample.");
+    expect(out).toContain("Add the merchant ID");
   });
 
   it("leaves out the band that names it where the place says so itself, and keeps each row as it is", () => {
     expect(html(props())).toContain('class="band"');
     const bare = html(props({ bare: true }));
     expect(bare).not.toContain('class="band"');
-    expect(bare).toContain("The preview has no shop ID yet, so the QR code is a sample.");
-    expect(bare).toContain("Add the shop ID");
+    expect(bare).toContain("The preview has no merchant ID yet, so the QR code is a sample.");
+    expect(bare).toContain("Add the merchant ID");
     expect(byId(props({ bare: true }), "kit-sample")).toHaveLength(1);
     // nothing to show is nothing, bare or not
     expect(html(props({ needs: [], bare: true }))).toBe("");
@@ -78,7 +78,7 @@ describe("a preview on a sample", () => {
   });
 
   it("is in all four languages", () => {
-    for (const [lang, words] of [["ko", "가게 ID 추가"], ["ja", "ショップ ID を追加"], ["zh", "添加店铺 ID"]] as const) {
+    for (const [lang, words] of [["ko", "가맹점 ID 추가"], ["ja", "マーチャント ID を追加"], ["zh", "添加商户 ID"]] as const) {
       setLang(lang);
       expect(html(props()), lang).toContain(words);
     }

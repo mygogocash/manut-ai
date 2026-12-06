@@ -14,7 +14,7 @@ export const mfeed: Record<keyof typeof en, string> = {
   "mfeed.device.out": "로그아웃시키기",
   "mfeed.device.seen": "본인이라고 확인했어요.",
   "mfeed.err.unavailable": "지금은 소식을 불러올 수 없어요.",
-  "mfeed.err.noShop": "소식을 읽을 가게가 아직 없어요.",
+  "mfeed.err.noShop": "소식을 읽을 워크스페이스가 아직 없어요.",
   "mfeed.kind.job.done": "{who}이(가) 작업을 마쳤어요.",
   "mfeed.kind.job.failed": "{who}이(가) 작업을 마치지 못했어요.",
   "mfeed.kind.routine.done": "{who}이(가) 루틴을 실행했어요.",
