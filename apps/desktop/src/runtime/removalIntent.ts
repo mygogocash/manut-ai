@@ -40,7 +40,14 @@ export class RemovalIntent {
   }
 
   async perform(current: () => boolean, consume: (approval: RemovalApproval) => Promise<unknown>): Promise<boolean> {
-    const approval = await this.approve();
+    let approval: RemovalApproval;
+    try {
+      approval = await this.approve();
+    } catch (error) {
+      // A press that was cancelled while opening settled no and is simply not carried out; any other failure is the caller's.
+      if (this.cancelled) return false;
+      throw error;
+    }
     if (this.cancelled || !current()) return false;
     await consume(approval);
     return current();
@@ -54,6 +61,12 @@ export class RemovalIntent {
       if (!opened.ok) {
         this.openFailed = true;
         throw opened.error;
+      }
+      // A Cancel that came while opening was still pending could not settle no, because this press held `busy`; it only marked
+      // `cancelled`. Settle no here, before any yes is sent, so the ask never ends yes after the owner left (CodeRabbit, 6 Dec 2026).
+      if (this.cancelled && !this.approved) {
+        await this.actions.decide(opened.approval, false);
+        throw new Error(t("rt.change.refused"));
       }
       if (!this.approved) {
         await this.actions.decide(opened.approval, true);
