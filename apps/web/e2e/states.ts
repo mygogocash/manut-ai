@@ -10,7 +10,7 @@ import type { Page } from "@playwright/test";
 //
 // This file imports nothing but a type, so a plain script can load it too (the screenshots in the report do).
 
-export type OwnerPage = "approval" | "deletion" | "join" | "paid" | "receipt" | "open" | "app";
+export type OwnerPage = "approval" | "deletion" | "join" | "paid" | "receipt" | "open" | "shared" | "app";
 
 export type PageState = {
   page: OwnerPage;
@@ -114,7 +114,7 @@ export const STATES: PageState[] = [
     page: "approval",
     name: "a reply waits for the owner",
     path: "/approve/demo",
-    shows: "Sends a reply to Khun Ploy on LINE.",
+    shows: "Sends a reply to Ploy on LINE.",
     buttons: ["Approve", "No"],
   },
   {
@@ -122,7 +122,7 @@ export const STATES: PageState[] = [
     name: "the one-time permission step",
     path: "/approve/demo",
     reach: (page) => tap(page, "Approve"),
-    shows: "Allow Manut AI to send messages for Baan Mali on LINE",
+    shows: "Allow Manut AI to send messages for Northlight Studio on LINE",
     buttons: ["Allow and send this reply", "Not now"],
   },
   {
@@ -130,7 +130,7 @@ export const STATES: PageState[] = [
     name: "approved, the send is under way",
     path: "/approve/demo",
     reach: approveAndAllow,
-    shows: "Approved. Sending the reply to Khun Ploy.",
+    shows: "Approved. Sending the reply to Ploy.",
     buttons: [],
   },
   // The phone loses its connection while the ask or the permission step is open: both answers wait, with the reason beside
@@ -163,7 +163,7 @@ export const STATES: PageState[] = [
     name: "approved, and the send failed",
     path: "/approve/demo-failed",
     reach: approveAndAllow,
-    shows: "You approved, but LINE did not accept the reply. Nothing was sent to Khun Nok.",
+    shows: "You approved, but LINE did not accept the reply. Nothing was sent to Nok.",
     buttons: [],
     links: ["Open the app"],
   },
@@ -180,7 +180,7 @@ export const STATES: PageState[] = [
     page: "approval",
     name: "already sent",
     path: "/approve/demo-sent",
-    shows: "Approved. Nam sent the reply to Khun Mai.",
+    shows: "Approved. Nam sent the reply to Mai.",
     buttons: [],
     links: ["Open the app"],
   },
@@ -188,7 +188,7 @@ export const STATES: PageState[] = [
     page: "approval",
     name: "already declined",
     path: "/approve/demo-declined",
-    shows: "You said no. Nothing was sent to Khun Fah.",
+    shows: "You said no. Nothing was sent to Fah.",
     buttons: [],
     links: ["Open the app"],
   },
@@ -228,7 +228,7 @@ export const STATES: PageState[] = [
     name: "the permission step, for a workspace with a long Thai name",
     path: "/approve/demo-long-thai",
     reach: (page) => tap(page, "Approve"),
-    shows: "Allow Manut AI to send messages for ร้านเทียนหอมและน้ำมันหอมระเหยบ้านสวนมะลิ",
+    shows: "Allow Manut AI to send messages for สตูดิโอออกแบบนอร์ทไลท์และบริการถ่ายภาพแบรนด์ สาขาเชียงใหม่ ถนนนิมมานเหมินท์",
     buttons: ["Allow and send this reply", "Not now"],
   },
   {
@@ -252,7 +252,7 @@ export const STATES: PageState[] = [
     name: "the permission step, with a long link in the reply",
     path: "/approve/demo-long-link",
     reach: (page) => tap(page, "Approve"),
-    shows: "Allow Manut AI to send messages for Baan Suan Mali Natural Candles and Essential Oils, Chiang Mai",
+    shows: "Allow Manut AI to send messages for Northlight Design and Brand Photography Studio, Chiang Mai",
     buttons: ["Allow and send this reply", "Not now"],
   },
   {
@@ -284,7 +284,7 @@ export const STATES: PageState[] = [
     page: "deletion",
     name: "the workspace's data waits for the owner",
     path: "/delete/demo-delete",
-    shows: "Delete everything Manut AI stores for Khao Soi Nimman?",
+    shows: "Delete everything Manut AI stores for Noi Photography?",
     buttons: ["Delete forever", "Keep it"],
   },
   // The name typed, so Delete forever is on; and the phone offline, so both answers wait.
@@ -292,7 +292,7 @@ export const STATES: PageState[] = [
     page: "deletion",
     name: "the workspace's name is typed and Delete forever is on",
     path: "/delete/demo-delete",
-    reach: (page) => typeShopName(page, "Khao Soi Nimman"),
+    reach: (page) => typeShopName(page, "Noi Photography"),
     shows: "The name matches. Delete forever is on.",
     buttons: ["Delete forever", "Keep it"],
   },
@@ -312,14 +312,14 @@ export const STATES: PageState[] = [
     page: "deletion",
     name: "being deleted",
     path: "/delete/demo-delete-deleting",
-    shows: "Deleting Khao Soi Nimman's data…",
+    shows: "Deleting Noi Photography's data…",
     buttons: [],
   },
   {
     page: "deletion",
     name: "already deleted",
     path: "/delete/demo-delete-done",
-    shows: "Done. Khao Soi Nimman's data is deleted.",
+    shows: "Done. Noi Photography's data is deleted.",
     buttons: [],
   },
   {
@@ -355,7 +355,7 @@ export const STATES: PageState[] = [
     page: "deletion",
     name: "a workspace with a long Thai name waits for the owner",
     path: "/delete/demo-delete-long",
-    shows: "Delete everything Manut AI stores for ร้านขนมไทยโบราณและเครื่องแกงสดบ้านคุณยายสมศรี",
+    shows: "Delete everything Manut AI stores for สตูดิโอปั้นดินและเวิร์กช็อปงานฝีมือของคุณยายสมศรี",
     buttons: ["Delete forever", "Keep it"],
   },
   // The same shop, its whole name typed into the field, which must hold it without widening the page.
@@ -363,7 +363,7 @@ export const STATES: PageState[] = [
     page: "deletion",
     name: "a long Thai name typed into the field",
     path: "/delete/demo-delete-long",
-    reach: (page) => typeShopName(page, "ร้านขนมไทยโบราณและเครื่องแกงสดบ้านคุณยายสมศรี สาขาเชียงใหม่ ถนนนิมมานเหมินท์ ซอย 9"),
+    reach: (page) => typeShopName(page, "สตูดิโอปั้นดินและเวิร์กช็อปงานฝีมือของคุณยายสมศรี สาขาเชียงใหม่ ถนนนิมมานเหมินท์ ซอย 9"),
     shows: "The name matches. Delete forever is on.",
     buttons: ["Delete forever", "Keep it"],
   },
@@ -375,7 +375,7 @@ export const STATES: PageState[] = [
     buttons: ["Try again"],
   },
   // The page an invite link opens: signing in with a code sent by email, then the invite's answer. Every demo link names
-  // Khao Soi Nimman and answers as its name says whoever signs in; the sign-in-off link stands for every real
+  // Noi Photography and answers as its name says whoever signs in; the sign-in-off link stands for every real
   // environment today.
   {
     page: "join",
@@ -398,7 +398,7 @@ export const STATES: PageState[] = [
     name: "joined the workspace",
     path: "/join/demo-join",
     reach: signIn,
-    shows: "You've joined Khao Soi Nimman.",
+    shows: "You've joined Noi Photography.",
     buttons: [],
     links: ["Continue in the browser"],
   },
@@ -407,7 +407,7 @@ export const STATES: PageState[] = [
     name: "the invite is for another email",
     path: "/join/demo-join-wrong",
     reach: signIn,
-    shows: "This invite to Khao Soi Nimman is for another email address",
+    shows: "This invite to Noi Photography is for another email address",
     buttons: ["Switch account"],
   },
   {
@@ -415,7 +415,7 @@ export const STATES: PageState[] = [
     name: "the invite is for a LINE account",
     path: "/join/demo-join-line",
     reach: signIn,
-    shows: "This invite to Khao Soi Nimman is for a LINE account",
+    shows: "This invite to Noi Photography is for a LINE account",
     buttons: ["Switch account"],
   },
   {
@@ -575,8 +575,81 @@ export const STATES: PageState[] = [
     buttons: [],
     links: ["Go to my chats"],
   },
+  // A chat link's live hand-off page (item 331b, open/chatLink.ts), with practice's two chats (api/practiceChatLink.ts):
+  // after two seconds it offers the browser, and the page is the same for a chat the visitor may see and one they may not.
+  // Then the chat in the owner's app after signing in, and the one card for a chat the person may not see.
+  {
+    page: "open",
+    name: "a chat link: opening, then the browser after two seconds",
+    path: "/open/chat/shop_baanmali/cht-mq3k9x2ab-7fd-1a2b3c4d",
+    shows: "If nothing happens:",
+    buttons: [],
+    links: ["Use the browser instead"],
+  },
+  {
+    page: "open",
+    name: "a chat link to a chat the visitor may not see, the same page",
+    path: "/open/chat/pilot:practice-khao-soi-nimman/cht-mq3k9x2ab-8ce-5e6f7a8b",
+    shows: "If nothing happens:",
+    buttons: [],
+    links: ["Use the browser instead"],
+  },
+  {
+    page: "app",
+    name: "one chat a link opened, after signing in",
+    path: "/app/chat/shop_baanmali/cht-mq3k9x2ab-7fd-1a2b3c4d",
+    reach: signIn,
+    shows: "Ideas for the Songkran weekend",
+    buttons: ["Copy link"],
+  },
+  {
+    page: "app",
+    name: "a chat link the person may not see, one message",
+    path: "/app/chat/pilot:practice-khao-soi-nimman/cht-mq3k9x2ab-8ce-5e6f7a8b",
+    reach: signIn,
+    shows: "This chat doesn't exist or you can't see it.",
+    buttons: [],
+    links: ["Go to my chats"],
+  },
+  // A chat shared by link (gap-share-chat): the read-only copy, with nothing to press, its two endings, the one card for a
+  // key that does not work, and Try again when the read got no answer.
+  {
+    page: "shared",
+    name: "a shared chat, read only",
+    path: "/shared/demo-shared",
+    shows: "A copy of this chat, shared to read. Nothing here can be changed or answered.",
+    buttons: [],
+  },
+  {
+    page: "shared",
+    name: "the link was switched off",
+    path: "/shared/demo-shared-stopped",
+    shows: "This link was switched off",
+    buttons: [],
+  },
+  {
+    page: "shared",
+    name: "the link expired",
+    path: "/shared/demo-shared-expired",
+    shows: "This link has expired",
+    buttons: [],
+  },
+  {
+    page: "shared",
+    name: "a link that does not work",
+    path: "/shared/not-a-real-link",
+    shows: "This link doesn't work. Check that it was copied whole.",
+    buttons: [],
+  },
+  {
+    page: "shared",
+    name: "no connection, the chat cannot be loaded",
+    path: "/shared/demo-shared-offline",
+    shows: "Check your connection and try again.",
+    buttons: ["Try again"],
+  },
   // The owner's web app, which a person adds to their home screen: signing in, then Today, Needs you across a shop they
-  // own and one they help at, the answers, Chat and their shops. Practice's person owns Baan Mali and helps at Khao Soi
+  // own and one they help at, the answers, Chat and their shops. Practice's person owns Northlight Studio and helps at Noi Photo
   // Nimman; the sign-in-off link stands for every real environment today.
   {
     page: "app",

@@ -8,6 +8,7 @@ import { describe, expect, it } from "vitest";
 import { createTerminals, type Adoptable, type TerminalsDeps } from "./terminals";
 import type { DaemonAdopted, DaemonHeld } from "./term/daemon";
 import { plainModes } from "./term/daemon";
+import { dispatchSessionFg } from "./fg";
 import { setLang, t } from "../i18n";
 import type { SessionHost } from "./host";
 import type { SessionRec } from "./agents";
@@ -23,11 +24,12 @@ interface Heard {
   exit: (c: number | null) => void;
 }
 
-function setup(rec: Partial<SessionRec> = {}, adopt?: Adoptable | null, opts: { adopted?: Partial<DaemonAdopted>; before?: (heard: Heard) => void; gone?: boolean; refused?: string; held?: DaemonHeld[]; enabled?: boolean; bare?: boolean; resizeFails?: boolean } = {}) {
+function setup(rec: Partial<SessionRec> = {}, adopt?: Adoptable | null, opts: { adopted?: Partial<DaemonAdopted>; before?: (heard: Heard) => void; gone?: boolean; refused?: string; held?: DaemonHeld[]; enabled?: boolean; bare?: boolean; resizeFails?: boolean; localName?: string | null } = {}) {
   const calls: string[] = [];
   const acks: [number, number][] = [];
   const sizes: [number, number, number][] = [];
   const patches: Partial<SessionRec>[] = [];
+  const fgs: [string, string | null][] = [];
   let current: SessionRec = { id: "s9", agent: "claude", cwd: "/w/shop", startedAt: T, status: "starting", view: "terminal", ...rec };
   let status = 0;
   const host = {
@@ -44,6 +46,8 @@ function setup(rec: Partial<SessionRec> = {}, adopt?: Adoptable | null, opts: { 
       status++;
       return opts.enabled === false ? { enabled: false, state: "off", version: null, sessions: 0, quit: "ask", held: [] } : { enabled: true, state: "running", version: "0.1.1", sessions: 1, quit: "ask", held: opts.held ?? [] };
     },
+    // item 214: the shell's name for a terminal the app keeps itself across a page load (null for one it does not)
+    sessionLocalName: async (id: number) => (opts.localName !== undefined && calls.push(`name:${id}`), opts.localName ?? null),
     ack: (id: number, bytes: number) => void acks.push([id, bytes]),
     resize: async (id: number, cols: number, rows: number) => {
       sizes.push([id, cols, rows]);
@@ -57,6 +61,7 @@ function setup(rec: Partial<SessionRec> = {}, adopt?: Adoptable | null, opts: { 
   if (opts.bare) {
     delete (host as { daemonAdopt?: unknown }).daemonAdopt;
     delete (host as { daemonStatus?: unknown }).daemonStatus;
+    delete (host as { sessionLocalName?: unknown }).sessionLocalName;
   }
   const adopts = new Map<string, Adoptable>(adopt ? [["s9", adopt]] : []);
   const ended: unknown[] = [];
@@ -75,7 +80,7 @@ function setup(rec: Partial<SessionRec> = {}, adopt?: Adoptable | null, opts: { 
     seen: () => {},
     notifyState: () => null,
     tellEnd: (...a) => void ended.push(a),
-    setSessionFg: () => {},
+    setSessionFg: (id, agent) => void fgs.push([id, agent]),
     ready: async () => undefined,
     close: (id) => void closed.push(id),
     graceFinish: () => {},
@@ -90,7 +95,7 @@ function setup(rec: Partial<SessionRec> = {}, adopt?: Adoptable | null, opts: { 
   const x = createTerminals(deps);
   deps.terms.set("s9", t0);
   const screen = () => Array.from({ length: term.buffer.active.length }, (_, i) => term.buffer.active.getLine(i)?.translateToString(true) ?? "").join("\n");
-  return { x, t: t0, term, calls, acks, sizes, patches, ended, closed, adopts, screen, rec: () => current, statusLooks: () => status, start: () => x.startTerm("s9", t0) };
+  return { x, t: t0, term, calls, acks, sizes, patches, fgs, ended, closed, adopts, screen, rec: () => current, statusLooks: () => status, start: () => x.startTerm("s9", t0) };
 }
 
 describe("a terminal whose program the helper kept", () => {
@@ -109,6 +114,28 @@ describe("a terminal whose program the helper kept", () => {
     expect(s.rec().paused).toBeUndefined();
     // it has its own screen back: no dimmed history is shown on top of it
     expect(s.screen()).not.toContain("kept");
+  });
+
+  it("gives the row the CLI the app's own terminal already runs, which the watcher will not say again", async () => {
+    setLang("en");
+    const s = setup({}, { daemon: ID, auto: false }, { adopted: { fg: "claude" } });
+    await s.start();
+    await flush();
+    expect(s.fgs).toEqual([["s9", "claude"]]);
+    const none = setup({}, { daemon: ID, auto: false });
+    await none.start();
+    await flush();
+    expect(none.fgs).toEqual([]);
+  });
+
+  it("lets a newer foreground change buffered before the watcher registered win over the answer's older snapshot", async () => {
+    setLang("en");
+    // an id of its own: the page's one watcher table is shared by every test of this file
+    // the CLI left the foreground after the helper took its snapshot: the buffered change says none, the snapshot says claude
+    const s = setup({}, { daemon: ID, auto: false }, { adopted: { id: 77, fg: "claude" }, before: () => dispatchSessionFg({ id: 77, agent: null }) });
+    await s.start();
+    await flush();
+    expect(s.fgs).toEqual([["s9", "claude"], ["s9", null]]);
   });
 
   it("draws what the program printed before the answer came after the replay, never before it", async () => {
@@ -249,6 +276,54 @@ describe("a terminal the page started", () => {
     await flush();
     expect(s.calls).toEqual(["start:claude"]);
     expect(s.rec().daemon).toBe(ID);
+  });
+
+  // Item 214: a terminal the helper does not hold is the app's own, and the app keeps it through a page load under a name of its own.
+  const LOCAL = "local-00000001deadbeef";
+  it("learns the app's own name for it when the helper does not hold it, so a page load can take it up", async () => {
+    const s = setup({}, null, { held: [started(8)], localName: LOCAL });
+    await s.start();
+    await flush();
+    expect(s.calls).toEqual(["start:claude", "name:7"]);
+    expect(s.rec().daemon).toBe(LOCAL);
+  });
+
+  it("learns the app's own name with the helper off, and the helper's name wins when it holds the terminal", async () => {
+    const off = setup({}, null, { enabled: false, localName: LOCAL });
+    await off.start();
+    await flush();
+    expect(off.rec().daemon).toBe(LOCAL);
+    const helper = setup({}, null, { held: [started(7)], localName: LOCAL });
+    await helper.start();
+    await flush();
+    expect(helper.rec().daemon).toBe(ID);
+    expect(helper.calls).toEqual(["start:claude"]);
+  });
+
+  it("saves no name the shell does not make, nor one that is not a name at all", async () => {
+    const none = setup({}, null, { localName: null });
+    await none.start();
+    await flush();
+    expect(none.rec().daemon).toBeUndefined();
+    const odd = setup({}, null, { localName: "../../etc" });
+    await odd.start();
+    await flush();
+    expect(odd.rec().daemon).toBeUndefined();
+  });
+
+  it("takes up a terminal the app kept under its own name through the one adoption path, and says nothing of a helper", async () => {
+    const s = setup({}, { daemon: LOCAL, auto: false }, { enabled: false });
+    await s.start();
+    await flush();
+    expect(s.calls).toEqual([`adopt:${LOCAL}`]);
+    expect(s.screen()).toContain("first line");
+    expect(s.rec()).toMatchObject({ status: "running", daemon: LOCAL });
+    // a terminal the app no longer holds (a restart of the app) is `gone`, and the row does what a restart always did
+    const gone = setup({}, { daemon: LOCAL, auto: false }, { gone: true, enabled: false });
+    await gone.start();
+    await flush();
+    expect(gone.calls).toEqual([`adopt:${LOCAL}`]);
+    expect(gone.rec()).toMatchObject({ status: "exited", paused: true });
   });
 
   it("learns nothing when the helper holds a different terminal, or when the switch is off, and then asks no more", async () => {

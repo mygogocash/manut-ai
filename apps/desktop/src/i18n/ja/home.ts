@@ -15,7 +15,7 @@ export const home: Record<keyof typeof en, string> = {
   "home.chip.chat2": "昨日の売上を説明する",
   "home.chip.chat3": "12.12 の投稿を下書きする",
   "home.chip.chat4": "定期の作業を決める",
-  "home.chip.make1": "予約注文ページを作る",
+  "home.chip.make1": "顧客ポータルページを作る",
   "home.chip.make2": "在庫の同期を直す",
   "home.chip.make3": "予約フォームを作る",
   "home.chip.make4": "決済に PromptPay を追加する",

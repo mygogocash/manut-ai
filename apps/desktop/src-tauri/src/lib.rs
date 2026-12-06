@@ -104,6 +104,8 @@ mod term_history;
 pub mod term_daemon;
 mod term_import;
 mod term_link;
+// manut://chat/<workspace>/<chat> links: open a chat of the workspace this Mac is signed in to (item 331b)
+mod chat_link;
 mod term_share;
 mod this_host;
 mod threads_mcp;
@@ -603,7 +605,12 @@ const FOREGROUND_EVERY: Duration = Duration::from_secs(1);
 /// sent while it stays the same; a session starts at null, and one that ends goes back to null (`fg.rs`).
 fn watch_foreground(sessions: &Arc<Sessions>, app: &AppHandle, id: u32) {
     let app = app.clone();
+    let noted = Arc::downgrade(sessions);
     sessions.watch_foreground(id, FOREGROUND_EVERY, move |agent| {
+        // kept for a page that takes the terminal up later, which would otherwise never hear what already runs in it
+        if let Some(s) = noted.upgrade() {
+            s.note_foreground(id, agent);
+        }
         let _ = app.emit("session-fg", SessionFg { id, agent });
     });
 }
@@ -910,10 +917,21 @@ async fn session_close(shell: State<'_, Shell>, id: u32) -> Result<(), String> {
 /// reloaded window leaves nothing running unseen. The terminals the helper keeps (item 153, behind its switch) are let go
 /// of and never ended: the new page adopts them (`daemon_adopt`). With the switch off nothing is kept, so this stops every
 /// session, as it always did.
+/// `keep` (item 214) names the terminals of the app's own the new page will take up (`session_local_name`'s names, through
+/// `daemon_adopt`): they are let go of and run on, with what they printed kept. Every other ends, and a call with no `keep`
+/// ends them all, as before.
 #[tauri::command]
-async fn session_close_all(shell: State<'_, Shell>) -> Result<(), String> {
+async fn session_close_all(shell: State<'_, Shell>, keep: Option<Vec<String>>) -> Result<(), String> {
     let sessions = shell.sessions.clone();
-    tauri::async_runtime::spawn_blocking(move || sessions.close_unkept()).await.map_err(|e| e.to_string())
+    let keep = keep.unwrap_or_default();
+    tauri::async_runtime::spawn_blocking(move || sessions.close_unkept_keeping(&keep)).await.map_err(|e| e.to_string())
+}
+
+/// The name under which a page that loads later can take up terminal `id` (`daemon_adopt`), or null when the app does not keep
+/// it across a page load. The name is good for this run of the app only.
+#[tauri::command]
+async fn session_local_name(shell: State<'_, Shell>, id: u32) -> Result<Option<String>, String> {
+    Ok(shell.sessions.local_name(id))
 }
 
 // ---- the terminal helper, page-facing (item 153f). These `daemon_*` commands are the only ones that reach it, and each
@@ -935,6 +953,27 @@ async fn daemon_status(shell: State<'_, Shell>) -> Result<term_daemon::settings:
 /// The terminal is then used through the existing `session_*` commands. `gone` when the helper no longer has it.
 #[tauri::command]
 async fn daemon_adopt(app: AppHandle, shell: State<'_, Shell>, id: String, on_data: Channel<InvokeResponseBody>, on_exit: Channel<Option<u32>>) -> Result<tauri::ipc::Response, String> {
+    // a terminal the app itself kept through the page load (item 214), on every platform: its foreground watch has run since it
+    // started, so none is added here
+    if term_daemon::page::is_local_name(&id) {
+        let sessions = shell.sessions.clone();
+        // read now, as the page's request arrives and before the worker runs: a page load that begins while this waits for a worker
+        // has released the terminal for its own page, and this older request must then be refused
+        let began = sessions.resets();
+        return tauri::async_runtime::spawn_blocking(move || {
+            let (_, bytes) = term_daemon::page::adopt_local(&sessions, &id, began, move |ev| match ev {
+                Output::Data(b) => {
+                    let _ = on_data.send(InvokeResponseBody::Raw(b));
+                }
+                Output::Exit(code) => {
+                    let _ = on_exit.send(code);
+                }
+            })?;
+            Ok(tauri::ipc::Response::new(bytes))
+        })
+        .await
+        .map_err(|e| e.to_string())?;
+    }
     #[cfg(target_os = "macos")]
     {
         let sessions = shell.sessions.clone();
@@ -2804,6 +2843,8 @@ pub fn run() {
             }
             // manut://terminal/<id> links: the one manut was opened with, and each one after
             app.manage(term_link::TermLinks::default());
+            // and manut://chat/<workspace>/<chat> links, each taken by its own module, which keeps only its own shape (item 331b)
+            app.manage(chat_link::ChatLinks::default());
             {
                 use tauri_plugin_deep_link::DeepLinkExt;
                 // Windows and Linux: an installed build registers the scheme itself; a portable run (AppImage) does it here
@@ -2812,11 +2853,13 @@ pub fn run() {
                 if let Ok(Some(urls)) = app.deep_link().get_current() {
                     let urls: Vec<String> = urls.iter().map(|u| u.to_string()).collect();
                     term_link::arrived(app.handle(), &urls);
+                    chat_link::arrived(app.handle(), &urls);
                 }
                 let handle = app.handle().clone();
                 app.deep_link().on_open_url(move |event| {
                     let urls: Vec<String> = event.urls().iter().map(|u| u.to_string()).collect();
                     term_link::arrived(&handle, &urls);
+                    chat_link::arrived(&handle, &urls);
                 });
             }
             // computer use (computer/hub.rs): the socket the chats' MCP servers reach and the skill Claude Code is handed.
@@ -3080,6 +3123,7 @@ fn commands(invoke: tauri::ipc::Invoke) -> bool {
         session_resize,
         session_close,
         session_close_all,
+        session_local_name,
         terminal_state,
         chat_start,
         chat_input,
@@ -3295,6 +3339,7 @@ fn commands(invoke: tauri::ipc::Invoke) -> bool {
         machine_keys_remove,
         machine_keys_spend,
         term_link::term_link_take,
+        chat_link::chat_link_take,
         disk::disk_watch,
         turn_files::turn_files_take,
         turn_files::turn_files_end,

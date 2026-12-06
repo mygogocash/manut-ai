@@ -7,13 +7,16 @@ export { MobileShell, PracticePill, type MobileShellProps, type PracticeNote, ty
 export { ShellDrawer, type DrawerRow } from "./ShellDrawer";
 export { MAX_PINNED, ROOT_TABS, canGoBack, pinTab, pinnedOf, popOff, pushOnto, rootOf, topOf, tucked, type PinnedTab, type RootTab, type Stack, type TabId } from "./model";
 export { useKeyboardInset, useWide } from "../frame/hooks";
-export { HomeIcon, MoreIcon, NeedsIcon } from "../frame/icons";
+export { CallIcon, HomeIcon, MoreIcon, NeedsIcon, VoiceIcon } from "../frame/icons";
 export { MemberFace } from "../frame/Face";
 // Settings and Search (item 340), the sheet and the overlay the shell's hosts open.
 export * from "../settings";
 // The chat's floating title (item 338), which the web's `/app/` puts over its own chat with Manut, the companion.
 export { ChatTitle } from "../chat/ChatTitle";
 export { Composer, MESSAGE_MAX } from "../chat/Composer";
+// Voice (item 346b): Call's flag and voice mode on a conversation, for the web's own chat with Manut.
+export { useCall, type Call } from "../voiceui/useCall";
+export { voiceWords } from "../voiceui/words";
 export { MoreAction, MoreHub, MorePill, usePrefs, type Hue, type MoreTile } from "../more";
 export { moreWordsOf, type MoreWords } from "../strings/frame";
 export { CustomizeIcon, LockIcon, MacIcon, ScheduledIcon, SearchIcon, WorkspaceIcon } from "../frame/icons";

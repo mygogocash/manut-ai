@@ -18,7 +18,7 @@ import type { ChatEvent, ChatInput, SessionHost } from "./host";
 
 const bridge: BridgeLike = { connect: async () => undefined, onAny: () => () => {}, onStatus: () => () => {}, request: (async () => ({})) as BridgeLike["request"] };
 
-const DEV = "/w/baanmali-preorder";
+const DEV = "/w/northlight-portal";
 
 interface Setup {
   /** The branch each folder is on: the developer's never moves; a lane's folder is on its own branch. */
@@ -200,14 +200,14 @@ test("two lanes work at once in one project, each in its own folder made from th
   const t = await setup();
   const a = await t.startIn("Thai date format");
   t.emit(a, { event: "turn.start" });
-  const b = await t.startIn("Fix stock sync with Shopee");
+  const b = await t.startIn("Fix invoice sync with Xero");
   expect(t.s.made).toHaveLength(2);
   expect(t.row(a)?.lane).toMatchObject({ name: "kit/thai-date-format", base: "main", dir: laneDir("kit/thai-date-format") });
   // never joined to the working lane, never stacked on it
-  expect(t.row(b)?.lane).toMatchObject({ name: "kit/fix-stock-sync-shopee", base: "main", dir: laneDir("kit/fix-stock-sync-shopee") });
-  expect(t.s.started).toEqual([laneDir("kit/thai-date-format"), laneDir("kit/fix-stock-sync-shopee")]);
+  expect(t.row(b)?.lane).toMatchObject({ name: "kit/fix-invoice-sync-xero", base: "main", dir: laneDir("kit/fix-invoice-sync-xero") });
+  expect(t.s.started).toEqual([laneDir("kit/thai-date-format"), laneDir("kit/fix-invoice-sync-xero")]);
   t.emit(a, { event: "turn.end", outcome: "done" });
-  const c = await t.startIn("Rename the pre-order page");
+  const c = await t.startIn("Rename the client portal page");
   expect(t.row(c)?.lane).toMatchObject({ base: "main" });
   expect(t.s.folders[DEV]).toBe("main");
 });
@@ -235,7 +235,7 @@ test("a pull request the chat opened itself is linked once it is read in the lan
   const pulls: Pick<TaskHost, "remote" | "view"> = {
     remote: async (cwd) => {
       asked.push(`remote ${cwd}`);
-      return { source: "github", repo: "baanmali/preorder" };
+      return { source: "github", repo: "northlight/preorder" };
     },
     view: async (source, repo, kind, number) => {
       asked.push(`view ${source} ${repo} ${kind} ${number}`);
@@ -247,19 +247,19 @@ test("a pull request the chat opened itself is linked once it is read in the lan
   const key = t.ss.chatKey(id)!;
   t.emit(id, { event: "turn.start" });
   t.emit(id, { event: "tool.start", tool_id: "t1", name: "terminal", detail: "gh pr create --fill" });
-  t.emit(id, { event: "tool.end", tool_id: "t1", name: "", ok: true, ms: 900, command: "gh pr create --fill", output: "https://github.com/baanmali/preorder/pull/12\n" });
+  t.emit(id, { event: "tool.end", tool_id: "t1", name: "", ok: true, ms: 900, command: "gh pr create --fill", output: "https://github.com/northlight/preorder/pull/12\n" });
   await new Promise((r) => setTimeout(r, 0));
   await new Promise((r) => setTimeout(r, 0));
   // read where the lane works, and one view of the address it printed
-  expect(asked).toEqual([`remote ${laneDir("kit/fix-totals")}`, "view github baanmali/preorder prs 12"]);
-  expect(chatPullOf(key)).toMatchObject({ repo: "baanmali/preorder", number: 12, state: "open" });
-  expect(chatOfPull("github", "baanmali/preorder", 12)).toBe(key);
+  expect(asked).toEqual([`remote ${laneDir("kit/fix-totals")}`, "view github northlight/preorder prs 12"]);
+  expect(chatPullOf(key)).toMatchObject({ repo: "northlight/preorder", number: 12, state: "open" });
+  expect(chatOfPull("github", "northlight/preorder", 12)).toBe(key);
   t.ss.close(id);
   expect(chatPullOf(key)).toBeNull();
   // a store given no Tasks host reads nothing
   const quiet = await setup();
   const q = await quiet.startIn("Fix the totals");
-  quiet.emit(q, { event: "tool.end", tool_id: "t1", name: "", ok: true, ms: 900, command: "gh pr create --fill", output: "https://github.com/baanmali/preorder/pull/12\n" });
+  quiet.emit(q, { event: "tool.end", tool_id: "t1", name: "", ok: true, ms: 900, command: "gh pr create --fill", output: "https://github.com/northlight/preorder/pull/12\n" });
   await new Promise((r) => setTimeout(r, 0));
   expect(chatPullOf(quiet.ss.chatKey(q))).toBeNull();
 });

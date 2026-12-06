@@ -90,7 +90,9 @@ export async function readNeeds(api: PilotApi, shops: readonly WebShop[]): Promi
       recent: await read(shop, "recent") })));
     const asks: Ask[] = [];
     const recent: Ask[] = [];
-    const problems: ShopProblem[] = [];
+    // A shop whose session could not be opened (`ready: false`) was never read, so it may hold a request that waits: it is a problem
+    // like one that failed to load, not an empty listing (CodeRabbit, 6 Dec 2026, on #509).
+    const problems: ShopProblem[] = shops.filter((shop) => !shop.ready).map((shop) => ({ shop, why: "unavailable" as const }));
     let unreadable = 0;
     for (const { shop, open, recent: answered } of reads) {
       const failed = !open.ok ? open : !answered.ok ? answered : null;

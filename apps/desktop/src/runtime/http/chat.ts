@@ -307,6 +307,15 @@ export class BuddyChat {
     return typeof id === "string" && this.convs.has(id);
   }
 
+  /** A conversation the API keeps, for a chat link (gap-share-chat, src/runtime/http/chatLinks.ts): its shop, the API's id, its title
+   *  and how many messages it holds. Null for one this run does not know, and for one whose first message has not made it yet: the
+   *  API has nothing of it to copy. */
+  shareTarget(id: string): { shop: string; api: string; title: string; messages: number } | null {
+    const conv = this.convs.get(id);
+    if (!conv || conv.api === null) return null;
+    return { shop: conv.shop, api: conv.api, title: conv.title, messages: conv.count };
+  }
+
   /** Taken when `chat.open` of Buddy's main chat starts, and handed back to `opened` once the shop's read it waits for is done. */
   openingMark(): number {
     return this.mainSent;
@@ -597,8 +606,10 @@ export class BuddyChat {
     this.link.emit({ event: "message", ...at, id: `${exchange.thread.id}/${exchange.answer.id}`, text: answerText(exchange.answer) });
     // what the answer cost, as the API priced it (item 247); an answer whose cost cannot be read says none rather than nothing
     this.link.emit({ event: "turn.end", ...at, outcome: "done", ...(exchange.costSatang === undefined ? {} : { usage: { cost_satang: exchange.costSatang } }) });
-    // The main chat's first message made a conversation: it is listed with the others from now on.
-    if (target.main && api === null) this.link.emit({ event: "thread.added", bot: TEAM, thread: conv.id, title: conv.title });
+    // The main chat's first message made a conversation: it is listed with the others from now on. A prepared conversation's first
+    // message gives it its id on the API, so it is announced too: the list re-reads and the row gets its link (Copy link). Its announcement carries the
+    // conversation's `session`, because an unscoped one is read as the main chat's own and would make this conversation the main one.
+    if (api === null) this.link.emit({ event: "thread.added", ...at, thread: conv.id, title: conv.title });
     return { input_id: `${exchange.thread.id}/${exchange.message.id}` };
   }
 
@@ -725,6 +736,9 @@ function rowOf(conv: Conversation): ThreadRow {
     message_count: conv.count,
     preview: conv.count > 0 ? conv.title : "",
     kind: "chat",
+    // A conversation the API has made can be linked to (item 331b): its workspace and its id there. One still being prepared
+    // here has no id on the API yet, so no link.
+    ...(conv.api !== null ? { link: { workspace: conv.shop, chat: conv.api } } : {}),
   };
 }
 

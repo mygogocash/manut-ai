@@ -30,6 +30,8 @@ use crate::platform::Os;
 #[cfg(target_os = "macos")]
 #[path = "sessions/daemon.rs"]
 mod daemon;
+mod keep;
+pub use keep::NAME_PREFIX;
 
 /// Without a helper (Linux, Windows) the page reads the saved switch and nothing else, and a press finds nothing to stop.
 #[cfg(not(target_os = "macos"))]
@@ -1005,6 +1007,9 @@ struct Live {
     /// The folder it started in, which the page's Code list groups it by: what keeps running names its commands by it
     /// ([`Sessions::roots`]).
     cwd: PathBuf,
+    /// What a page load keeps of it (item 214): its screen, modes and the page's sink. Only a terminal a TERMINALS row owns
+    /// has one; a script, a sign-in and the panel's shell end on a load as they always did.
+    keep: Option<Arc<keep::Keep>>,
 }
 
 impl Live {
@@ -1049,8 +1054,21 @@ pub struct Sessions {
     daemon: Mutex<Option<crate::term_daemon::client::Backend>>,
     #[cfg(target_os = "macos")]
     remote: Mutex<HashMap<u32, daemon::Remote>>,
+    /// What a terminal the helper keeps owns for as long as the program lives (the MCP file of an added account), by the helper's
+    /// id for it: the helper's terminal outlives a page's sink, and so must the file the program may still read.
+    #[cfg(target_os = "macos")]
+    held: Arc<Mutex<HashMap<String, Box<dyn std::any::Any + Send>>>>,
+    /// Whether the thread that releases `held` files of programs that ended while detached runs now.
+    #[cfg(target_os = "macos")]
+    sweeping: Arc<std::sync::atomic::AtomicBool>,
     live: Mutex<HashMap<u32, Live>>,
     next: AtomicU32,
+    /// A mark of this run of the app, in the names of the terminals it keeps across a page load (`keep.rs`): a name saved by an
+    /// earlier launch, whose numbers start over, then takes up nothing.
+    boot: u32,
+    /// How many page loads have let go of the kept terminals ([`Sessions::close_local_except`]). An adoption names the count it read
+    /// when the page asked, and one that asked before a later load is refused: that load released the terminal for its own page.
+    resets: AtomicU64,
     /// (high, low) of each new session's output credit
     marks: (u64, u64),
     /// The one foreground watcher's inbox ([`Sessions::watch_foreground`]).
@@ -1069,8 +1087,14 @@ impl Default for Sessions {
             daemon: Mutex::new(None),
             #[cfg(target_os = "macos")]
             remote: Mutex::default(),
+            #[cfg(target_os = "macos")]
+            held: Arc::default(),
+            #[cfg(target_os = "macos")]
+            sweeping: Arc::default(),
             live: Mutex::default(),
             next: AtomicU32::new(0),
+            boot: boot_mark(),
+            resets: AtomicU64::new(0),
             marks: (FLOW_HIGH, FLOW_LOW),
             fg: Mutex::default(),
             #[cfg(test)]
@@ -1078,6 +1102,14 @@ impl Default for Sessions {
             app_servers: None,
         }
     }
+}
+
+/// Differs between runs of the app, and between two `Sessions` made in one run (the tests make several): the clock's nanoseconds
+/// mixed with the process id and a counter. It names nothing secret; it only tells one run's terminals from another's.
+fn boot_mark() -> u32 {
+    static COUNT: AtomicU32 = AtomicU32::new(0);
+    let nanos = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map(|d| d.subsec_nanos() ^ (d.as_secs() as u32)).unwrap_or(0);
+    nanos.rotate_left(7) ^ std::process::id().wrapping_mul(2_654_435_761) ^ COUNT.fetch_add(1, Ordering::Relaxed).wrapping_mul(40_503)
 }
 
 /// Spawn a thread named `name` (they show by name in a profiler and in `ps -M`). Fails only as `thread::spawn` does.
@@ -1173,11 +1205,22 @@ impl Sessions {
             if let Some(client) = client { return self.spawn_remote(label, cmd, cwd, cols, rows, client, sink); }
         }
         let _ = label;
-        self.spawn_cmd(cmd, cwd, env, cols, rows, sink)
+        // a terminal a row owns and the helper does not hold: a page load lets go of it and the next page takes it up (item 214)
+        self.spawn_cmd_as(cmd, cwd, env, cols, rows, true, sink)
     }
 
     /// [`Sessions::spawn`] with the command already built (gh's sign-in: [`gh_login_command`]).
     fn spawn_cmd<F>(&self, cmd: CommandBuilder, cwd: &Path, account_env: &[(String, String)], cols: u16, rows: u16, sink: F) -> Result<u32, String>
+    where
+        F: FnMut(Output) + Send + 'static,
+    {
+        self.spawn_cmd_as(cmd, cwd, account_env, cols, rows, false, sink)
+    }
+
+    /// [`Sessions::spawn_cmd`], saying whether a page load keeps it (`keep.rs`): its output then goes through a ring with its
+    /// modes before it goes to the page.
+    #[allow(clippy::too_many_arguments)]
+    fn spawn_cmd_as<F>(&self, cmd: CommandBuilder, cwd: &Path, account_env: &[(String, String)], cols: u16, rows: u16, kept: bool, sink: F) -> Result<u32, String>
     where
         F: FnMut(Output) + Send + 'static,
     {
@@ -1196,10 +1239,17 @@ impl Sessions {
         let pid = child.process_id();
         let started = pid.and_then(crate::running::process_start);
         let exited = Arc::new(AtomicBool::new(false));
-        let sink: Sink = Arc::new(Mutex::new(Box::new(sink)));
+        let out = Out::new(self.marks);
+        let size = clamp_size(cols, rows);
+        let (keep, sink): (Option<Arc<keep::Keep>>, Sink) = if kept {
+            let keep = keep::Keep::new(Box::new(sink), size.cols, size.rows);
+            let (hear, out) = (keep.clone(), out.clone());
+            (Some(keep), Arc::new(Mutex::new(Box::new(move |ev| hear.hear(ev, &out)))))
+        } else {
+            (None, Arc::new(Mutex::new(Box::new(sink))))
+        };
 
         let id = self.next.fetch_add(1, Ordering::SeqCst) + 1;
-        let out = Out::new(self.marks);
         spawn_reader(id, reader, sink.clone(), out.clone());
         let (input, queued) = mpsc::sync_channel::<Vec<u8>>(INPUT_QUEUE);
         let writer_done = Arc::new(AtomicBool::new(false));
@@ -1231,7 +1281,7 @@ impl Sessions {
                 }
             });
         }
-        self.live.lock().unwrap().insert(id, Live { master: pair.master, input, writer_done, killer, pid, started, exited, out, account_env: account_env.to_vec(), cwd: cwd.to_path_buf() });
+        self.live.lock().unwrap().insert(id, Live { master: pair.master, input, writer_done, killer, pid, started, exited, out, account_env: account_env.to_vec(), cwd: cwd.to_path_buf(), keep });
         Ok(id)
     }
 
@@ -1329,16 +1379,36 @@ impl Sessions {
         if let Some(f) = own_servers.as_mut() {
             f.join(&mut argv, through_cmd);
         }
+        // Shared with the kept terminal, which owns it as long as the session lives: a page load drops the page's sink (this
+        // closure) and must not take the file with it while the program may still read it. Either holder removes it at the exit.
+        let own_servers = Arc::new(Mutex::new(own_servers));
+        let held = own_servers.clone();
         let mut sink = sink;
         let sink = move |ev: Output| {
-            if let (Output::Exit(_), Some(f)) = (&ev, own_servers.as_mut()) {
-                f.remove();
+            if let Output::Exit(_) = &ev {
+                if let Some(mut f) = own_servers.lock().unwrap_or_else(|e| e.into_inner()).take() {
+                    f.remove();
+                }
             }
             sink(ev)
         };
         // the person's own arguments, last
         argv.extend(crate::providers::extra_args(agent_id, mine, through_cmd)?);
-        self.spawn_kept(agent_id, command_for(argv, cwd, Some(path_env), &env), cwd, &env, cols, rows, sink)
+        let id = self.spawn_kept(agent_id, command_for(argv, cwd, Some(path_env), &env), cwd, &env, cols, rows, sink)?;
+        let keep = self.live.lock().unwrap().get(&id).and_then(|l| l.keep.clone());
+        if let Some(k) = keep {
+            k.hold(Box::new(held));
+            return Ok(id);
+        }
+        // the helper's terminal: held here until the terminal is closed, as a page load drops its sink as well
+        #[cfg(target_os = "macos")]
+        if let Some(r) = self.remote_session(id) {
+            // One that already ended has nothing left to read the file, and its exit has passed the place that would release it.
+            if !r.exited.load(Ordering::SeqCst) {
+                self.held.lock().unwrap().insert(r.record.id.clone(), Box::new(held));
+            }
+        }
+        Ok(id)
     }
 
     /// Only this PTY's run key is read, never a path supplied by the page or the hook payload.
@@ -1463,7 +1533,13 @@ impl Sessions {
         }
         let g = self.live.lock().unwrap();
         let s = g.get(&id).ok_or("no such session")?;
-        s.master.resize(clamp_size(cols, rows)).map_err(|e| e.to_string())
+        let size = clamp_size(cols, rows);
+        s.master.resize(size).map_err(|e| e.to_string())?;
+        // the next page is told the size the program has now
+        if let Some(keep) = &s.keep {
+            keep.resized(size.cols, size.rows);
+        }
+        Ok(())
     }
 
     /// Stop the session's program (hang-up, then a hard kill after a grace period) and forget it.
@@ -1473,6 +1549,7 @@ impl Sessions {
         #[cfg(target_os = "macos")]
         if let Some(remote) = remote {
             remote.client.close(&remote.record.id);
+            self.held.lock().unwrap().remove(&remote.record.id);
             return;
         }
         let live = self.live.lock().unwrap().remove(&id);
@@ -1528,9 +1605,19 @@ impl Sessions {
     /// as it always has ("a reloaded window leaves nothing running unseen"), and the terminals the helper keeps are let
     /// go of and never ended, so the new page can adopt them (`daemon_adopt`). Ending them is a press, never a reload.
     pub fn close_unkept(&self) {
+        self.close_unkept_keeping(&[]);
+    }
+
+    /// [`Sessions::close_unkept`] for a page that will take up the terminals it names (`keep`, by the names
+    /// [`Sessions::local_name`] gave): those this app holds itself are let go of and run on (item 214), and every other one ends.
+    pub fn close_unkept_keeping(&self, keep: &[String]) {
+        // The reset takes its place in line first: a later page load that begins while this one is still letting go of the helper's
+        // terminals supersedes it, and this one then leaves the local terminals alone (`close_local_with`) instead of detaching
+        // one the newer page already adopted.
+        let ticket = self.begin_reset();
         #[cfg(target_os = "macos")]
         self.detach_kept();
-        self.close_local();
+        self.close_local_with(keep, ticket);
     }
 
     /// Watch which agent CLI runs in session `id`'s foreground ([`crate::fg`]): `on_change` gets the agent id (or
@@ -1555,6 +1642,18 @@ impl Sessions {
             let sessions = Arc::downgrade(self);
             named("manut-fg".into(), move || fg_watcher(sessions));
         }
+    }
+
+    /// Remember what the watcher last reported for session `id`, for [`Sessions::foreground_agent`].
+    pub fn note_foreground(&self, id: u32, agent: Option<&'static str>) {
+        if let Some(l) = self.live.lock().unwrap().get(&id) {
+            *l.out.fg.lock().unwrap_or_else(|e| e.into_inner()) = agent;
+        }
+    }
+
+    /// The CLI last reported in the foreground of session `id`, so an adoption can hand it to the page that takes the terminal up.
+    pub fn foreground_agent(&self, id: u32) -> Option<&'static str> {
+        self.live.lock().unwrap().get(&id).and_then(|l| *l.out.fg.lock().unwrap_or_else(|e| e.into_inner()))
     }
 
     #[cfg(test)]
@@ -1742,7 +1841,7 @@ fn spawn_reader(id: u32, mut reader: Box<dyn Read + Send>, sink: Sink, out: Arc<
     named(format!("manut-pty-{id}-coalesce"), move || {
         while let Some(b) = out.pipe.take(COALESCE_WINDOW) {
             // counted before the sink has it: the acknowledgement may come back while the sink still runs
-            out.flow.sent(b.len());
+            out.charged.store(out.flow.sent(b.len()), Ordering::SeqCst);
             if let Ok(mut f) = sink.lock() {
                 f(Output::Data(b));
             }
@@ -1758,11 +1857,17 @@ struct Out {
     flow: Flow,
     /// Bumped by every PTY read and every write: the foreground watcher looks again soon after a change.
     io: AtomicU64,
+    /// The epoch of the charge for the chunk the coalescer is handing to the sink now, so a kept terminal can tell a chunk whose
+    /// charge a page load wiped (item 214).
+    charged: AtomicU64,
+    /// The foreground CLI the watcher last reported for this session (`Sessions::note_foreground`). The watcher tells a page only
+    /// when it changes, so a page that takes the terminal up after a load would never hear what already runs in it (item 214).
+    fg: Mutex<Option<&'static str>>,
 }
 
 impl Out {
     fn new(marks: (u64, u64)) -> Arc<Out> {
-        Arc::new(Out { pipe: Pipe::new(COALESCE_BYTES), flow: Flow::new(marks), io: AtomicU64::new(0) })
+        Arc::new(Out { pipe: Pipe::new(COALESCE_BYTES), flow: Flow::new(marks), io: AtomicU64::new(0), charged: AtomicU64::new(0), fg: Mutex::new(None) })
     }
 
     /// The session is closed: nothing more is handed on, and nothing holds the reader back.
@@ -1878,6 +1983,9 @@ struct FlowState {
     closed: bool,
     /// the end of the program's output was read and all of it handed on
     done: bool,
+    /// Bumped by [`Flow::reset`]: a charge made in an earlier epoch was wiped by it, and the page that later acknowledges that
+    /// chunk would otherwise subtract bytes this epoch never counted.
+    epoch: u64,
 }
 
 impl Flow {
@@ -1885,12 +1993,29 @@ impl Flow {
         Flow { high, low, state: Mutex::default(), changed: Condvar::new() }
     }
 
-    /// `n` more bytes are on their way to the page.
-    fn sent(&self, n: usize) {
+    /// `n` more bytes are on their way to the page. Returns the epoch the charge was made in.
+    fn sent(&self, n: usize) -> u64 {
         let mut s = self.state.lock().unwrap();
         s.unacked += n as u64;
         if s.unacked >= self.high {
             s.paused = true;
+        }
+        s.epoch
+    }
+
+    fn epoch(&self) -> u64 {
+        self.state.lock().unwrap().epoch
+    }
+
+    /// The page that was owed acknowledgements is gone (a page load that keeps the terminal): none is owed now, and the
+    /// reader is let go if it was held back for them.
+    fn reset(&self) {
+        let mut s = self.state.lock().unwrap();
+        s.unacked = 0;
+        s.epoch += 1;
+        if s.paused {
+            s.paused = false;
+            self.changed.notify_all();
         }
     }
 
@@ -2581,8 +2706,27 @@ mod tests {
             names.sort();
             assert_eq!(names, ["db", "local-only"], "{written}");
             assert_eq!(written["mcpServers"]["db"], serde_json::json!({"command": "psql-mcp", "env": {"PGPASSWORD": secret}}));
-            // the session ends: its file goes with it
-            s.close(id);
+            // a page load lets go of the page's sink, not of the session: the program may still read its file (item 214)
+            let named = s.local_name(id);
+            match &named {
+                Some(name) => s.close_local_except(&[name.clone()]),
+                // the helper's terminals exist only on macOS; elsewhere every terminal is this app's own
+                #[cfg(target_os = "macos")]
+                None => s.detach_kept(),
+                #[cfg(not(target_os = "macos"))]
+                None => s.close_local_except(&[]),
+            }
+            std::thread::sleep(Duration::from_millis(150));
+            assert!(file.exists(), "a page load took the file of a session that goes on");
+            // the session ends: its file goes with it (the helper's terminal, let go of by id, ends by an explicit Stop)
+            if named.is_some() {
+                s.close(id)
+            } else {
+                #[cfg(target_os = "macos")]
+                s.close_kept();
+                #[cfg(not(target_os = "macos"))]
+                s.close(id);
+            }
             assert!(wait_for(|| !file.exists()), "{file:?} outlived its session");
 
             // "This computer": no flag, no file

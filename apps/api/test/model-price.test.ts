@@ -1,5 +1,11 @@
 import { describe, expect, it } from "vitest";
 import {
+  attachmentInputTokens,
+  type AttachmentMeasure,
+  IMAGE_TOKEN_CEILING,
+  MAX_IMAGE_EDGE_PX,
+  MAX_PDF_PAGES,
+  PDF_PAGE_TOKENS,
   bangkokMonth,
   ceilSatang,
   costMillisatang,
@@ -120,6 +126,56 @@ describe("the worst case reserved before a call", () => {
   it("is never below what the stand-in provider then reports", async () => {
     const result = await standInProvider().complete(request);
     expect(costMillisatang(sonnet, result.usage, 3_500)).toBeLessThanOrEqual(worstCaseMillisatang(sonnet, request, 3_500));
+  });
+});
+
+describe("the worst case of a picture or a PDF (item 238j)", () => {
+  it("holds a picture at width × height ÷ 750 tokens, rounded up, plus its block", () => {
+    expect(attachmentInputTokens({ kind: "image", widthPx: 1_000, heightPx: 750 })).toBe(1_000 + 16);
+    // 1,001 pixels is 1.33 tokens, held as 2.
+    expect(attachmentInputTokens({ kind: "image", widthPx: 1_001, heightPx: 1 })).toBe(2 + 16);
+  });
+
+  it("holds a picture larger than the provider reads at the ceiling, not at its full size", () => {
+    // 2,500 × 1,500 is exactly 5,000 tokens; one pixel column more would be 5,002.
+    expect(attachmentInputTokens({ kind: "image", widthPx: 2_500, heightPx: 1_500 })).toBe(5_000 + 16);
+    expect(attachmentInputTokens({ kind: "image", widthPx: 2_501, heightPx: 1_500 })).toBe(5_000 + 16);
+    // A phone's 12-megapixel photo would be 16,258 tokens by its pixels.
+    expect(attachmentInputTokens({ kind: "image", widthPx: 4_032, heightPx: 3_024 })).toBe(IMAGE_TOKEN_CEILING + 16);
+    expect(attachmentInputTokens({ kind: "image", widthPx: MAX_IMAGE_EDGE_PX, heightPx: MAX_IMAGE_EDGE_PX })).toBe(5_016);
+  });
+
+  it("holds each page of a PDF as its text and its picture", () => {
+    expect(PDF_PAGE_TOKENS).toBe(4_000 + 5_000);
+    expect(attachmentInputTokens({ kind: "pdf", pages: 1 })).toBe(9_000 + 16);
+    expect(attachmentInputTokens({ kind: "pdf", pages: MAX_PDF_PAGES })).toBe(90_000 + 16);
+  });
+
+  it("refuses a measure outside the gateway's limits instead of pricing it", () => {
+    for (const [widthPx, heightPx] of [[0, 10], [10, 0], [8_001, 10], [10, 8_001], [1.5, 10], [Number.NaN, 10], [-1, 10]]) {
+      expect(() => attachmentInputTokens({ kind: "image", widthPx: widthPx!, heightPx: heightPx! })).toThrow("invalid_image_size");
+    }
+    for (const pages of [0, 11, 2.5, Number.NaN, -1]) {
+      expect(() => attachmentInputTokens({ kind: "pdf", pages })).toThrow("invalid_pdf_pages");
+    }
+    // A kind the gateway does not carry, an SVG among them, has no price.
+    expect(() => attachmentInputTokens({ kind: "svg" } as unknown as AttachmentMeasure)).toThrow("invalid_attachment");
+  });
+
+  const empty: ChatRequest = { model: "claude-opus-5-5", messages: [{ role: "user", content: "" }], maxOutputTokens: 1_024 };
+
+  it("adds every file to the call's input before pricing it once", () => {
+    // 528 tokens of framing and 90,016 of a ten-page PDF, and 1,024 out, on Opus at ฿35 a dollar:
+    // 90,544 × $4 + 1,024 × $20 per million = $0.382656, which is 1,339,296 millisatang.
+    expect(worstCaseMillisatang(opus, empty, 3_500, [{ kind: "pdf", pages: 10 }])).toBe(1_339_296);
+    expect(worstCaseMillisatang(opus, empty, 3_500, [])).toBe(worstCaseMillisatang(opus, empty, 3_500));
+  });
+
+  it("carries a call past Haiku's long-prompt price when the files do", () => {
+    // 528 + 2 × 90,016 = 180,560 tokens in, over 100,000, so the whole call is at $0.50 and $2.50:
+    // 180,560 × $0.50 + 1,024 × $2.50 per million = $0.09284, which is 324,940 millisatang.
+    const pdf: AttachmentMeasure = { kind: "pdf", pages: 10 };
+    expect(worstCaseMillisatang(haiku, { ...empty, model: "claude-haiku-5-5" }, 3_500, [pdf, pdf])).toBe(324_940);
   });
 });
 
