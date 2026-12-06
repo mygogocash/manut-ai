@@ -88,6 +88,7 @@ import { RemovalRequests } from "./removal";
 import type { RemovalApproval } from "../removalIntent";
 import { parseQuestionRef, pendingQuestions, QUESTION_ANSWER_PATH, questionsLeft, questionWords } from "./questions";
 import { artifactHandlers } from "./artifacts";
+import { updateHandlers } from "./updates";
 import { isShopTemplateId, MADE_SHOPS_LIMIT, shopNameOf, type MakeShopRefusal } from "../makeShop";
 import type { OlderState, TeamState } from "../mission";
 import { MAX_ROUTINES, newRoutineRefusal, problemWords, triggerBody, type RoutineRow } from "../routines";
@@ -277,7 +278,7 @@ const memberWords = (code: string): string | null =>
     : code === "approval_expired" ? t("team.members.expired") : null;
 
 /** The writes the owner makes to a shop's team (`change`): refused while only a kept read is shown, as every write is. */
-const TEAM_CHANGES = new Set(["jobs.stop", "team.pause", "team.resume", "team.pauseMember", "team.resumeMember", "team.add", "team.removal", "team.removalDecision", "team.remove", "routine.create", "routine.pause", "routine.resume", "routine.allowNightReplies", "routine.stopNightReplies", "routine.removal", "routine.removalDecision", "routine.remove", "automations.pause", "automations.resume"]);
+const TEAM_CHANGES = new Set(["jobs.stop", "team.pause", "team.resume", "team.pauseMember", "team.resumeMember", "team.add", "team.removal", "team.removalDecision", "team.remove", "routine.create", "routine.pause", "routine.resume", "routine.allowNightReplies", "routine.stopNightReplies", "routine.removal", "routine.removalDecision", "routine.remove", "automations.pause", "automations.resume", "automations.remove"]);
 /** Buddy's chat's writes (chat.ts): a message, a conversation prepared, and a conversation removed. Refused while only a kept read is
  *  shown, as every write is (a steer too, though live it only says `rejected`): a conversation made then could not be sent to, a message is never held to be sent later, and a removal
  *  needs the live API to delete anything. */
@@ -1447,6 +1448,11 @@ export class HttpHost {
     this.noTeam(p.shop);
     const { shop, work } = this.ownedTeam(p.shop);
     const routineId = p.routine;
+    // A schedule of the shop's own is on the Automations page but is no routine: the owner is told why, as pause, resume and
+    // remove tell them through `routineOfRow`, and nothing is sent. Only an id that is neither is "not found".
+    if (typeof routineId === "string" && !work.routines.some((r) => r.id === routineId) && work.schedules.some((x) => x.id === routineId)) {
+      throw new OpError("not_yet", t("rt.notRoutine"));
+    }
     if (typeof routineId !== "string" || !work.routines.some((r) => r.id === routineId)) throw notFound();
     if (typeof p.name !== "string" || p.name.length === 0) throw new OpError("bad_request", t("rt.change.refused"));
     const json = await this.removalStep(shop, ROUTINE_REMOVAL_PATH, { routineId, name: p.name });
@@ -1498,12 +1504,28 @@ export class HttpHost {
     return { routine: routineId };
   }
 
-  /** The Automations page pausing or resuming a row: one of the team's routines goes the same way as from Customize, for the shop
-   *  viewed. A schedule of the shop's own is not the owner's to change from a session (the API answers it 401), so it is not yet. */
-  private async switchAutomation(p: { bot?: unknown; job?: unknown }, on: boolean): Promise<{ job: string }> {
+  /** The routine an Automations row stands for, at the shop viewed: the row's `job` is the routine's id and its `bot` the routine's
+   *  member. A row that is none (a schedule of the shop's own, which the API refuses a session on purpose, since a schedule that
+   *  fires mints work) is not the owner's to change here, and the page is told why in words, never the generic "not yet". */
+  private routineOfRow(p: { bot?: unknown; job?: unknown }): TeamRoutine {
     const routine = this.snapshot?.routines?.find((r) => r.id === p.job && r.member === p.bot);
-    if (!routine) return notYet();
+    if (!routine) throw new OpError("not_yet", t("rt.notRoutine"));
+    return routine;
+  }
+
+  /** The Automations page pausing or resuming a row: one of the team's routines goes the same way as from Customize, for the shop
+   *  viewed. */
+  private async switchAutomation(p: { bot?: unknown; job?: unknown }, on: boolean): Promise<{ job: string }> {
+    const routine = this.routineOfRow(p);
     await this.switchRoutine(this.snapshot?.viewing, routine.id, on);
+    return { job: routine.id };
+  }
+
+  /** The Automations page's Delete (item 238c): finds the row's routine as `switchAutomation` does and goes through `removeRoutine`,
+   *  so both pages take the one path and the one approval (238b). Without the settled yes its question holds, nothing is sent. */
+  private async removeAutomation(p: OpMap["automations.remove"]["params"]): Promise<{ job: string }> {
+    const routine = this.routineOfRow(p);
+    await this.removeRoutine({ shop: this.snapshot?.viewing ?? null, routine: routine.id, approval: p.approval });
     return { job: routine.id };
   }
 
@@ -1813,7 +1835,7 @@ export class HttpHost {
       "automations.add": notYet,
       "automations.pause": (p) => this.switchAutomation(p, false),
       "automations.resume": (p) => this.switchAutomation(p, true),
-      "automations.remove": notYet,
+      "automations.remove": (p) => this.removeAutomation(p),
       "plugins.inspect": notYet,
       "plugins.install": notYet,
       "plugins.toggle": notYet,
@@ -1909,6 +1931,8 @@ export class HttpHost {
       // The Artifacts page: the shop's public links, each publish and removal only after its ask settled with a yes, and nothing
       // at all while Settings › Artifacts is off (artifacts.ts).
       ...artifactHandlers(this.ownerLink()),
+      // Manut's update feed (updates.ts, item 333a): the posts of the shop the switcher shows, with its own session.
+      ...updateHandlers(this.ownerLink()),
     };
   })();
 }

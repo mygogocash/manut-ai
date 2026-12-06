@@ -122,6 +122,24 @@ describe("a removal confirmation", () => {
     expect(open).toHaveBeenCalledOnce();
     expect(decide.mock.calls).toEqual([[approval, true], [approval, true]]);
   });
+
+  it("says an opening that failed needs a new intent, and a failure after the yes was sent does not", async () => {
+    const down = new RemovalIntent({ open: async () => { throw new Error("offline"); }, decide: async () => undefined });
+    expect(down.failedToOpen).toBe(false);
+    await expect(down.approve()).rejects.toThrow("offline");
+    expect(down.failedToOpen).toBe(true);
+    const lost = new RemovalIntent({ open: async () => approval, decide: async () => { throw new Error("no reply"); } });
+    await expect(lost.approve()).rejects.toThrow("no reply");
+    expect(lost.failedToOpen).toBe(false);
+  });
+
+  it("consumes nothing when the question was dropped while the yes was on its way", async () => {
+    let held = true;
+    const consume = vi.fn(async () => undefined);
+    const intent = new RemovalIntent({ open: async () => approval, decide: async () => { held = false; } });
+    expect(await intent.perform(() => held, consume)).toBe(false);
+    expect(consume).not.toHaveBeenCalled();
+  });
 });
 
 describe("the one removal a page has open", () => {

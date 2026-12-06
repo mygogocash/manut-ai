@@ -280,7 +280,7 @@ describe("writing", () => {
     expect(await req("chat.steer", { bot: "buddy", text: "and this" })).toEqual({ status: "rejected" });
     for (const op of WRITE_OPS.filter((op) => op !== "approval.respond" && op !== "clarify.respond" && op !== "chat.steer"))
       expect(await refusal(req(op, { bot: "buddy", request_id: "action-1@1", choice: "once", text: "hi", job: "sched-1", shop: null, fact: "f1", routine: "sched-1", name: "Remind me", action: "draft", trigger: { kind: "daily", at: "15:00" } })), op).toEqual(
-        shopOnly(op) ? { code: "no_shop", message: noShop(op) } : { code: "not_yet", message: t("rt.notYet") },
+        shopOnly(op) ? { code: "no_shop", message: noShop(op) } : { code: "not_yet", message: t(op === "automations.pause" || op === "automations.resume" || op === "automations.remove" ? "rt.notRoutine" : "rt.notYet") },
       );
     expect(api.calls.every((c) => c.method === "GET")).toBe(true);
   });

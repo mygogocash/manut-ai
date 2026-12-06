@@ -6,13 +6,15 @@ import { t } from "../i18n";
 export interface RemovalApproval { id: string; revision: number }
 
 export class RemovalIntent {
-  private opening: Promise<{ ok: true; approval: RemovalApproval } | { ok: false; error: unknown }>;
-  // A failed opening left no approval behind, so the next destructive press opens a fresh request instead of replaying
-  // the stored error for good. A successful opening is never replaced: a lost final reply must reuse the same approval.
-  private reopen = false;
+  private readonly opening: Promise<{ ok: true; approval: RemovalApproval } | { ok: false; error: unknown }>;
   private approved = false;
   private cancelled = false;
   private busy = false;
+  private openFailed = false;
+
+  /** True once opening the request failed. Nothing was asked and nothing is approved, so the owner's next press needs a new
+   *  intent rather than this one's cached failure. A failure after the yes was sent is not this: that intent keeps its approval. */
+  get failedToOpen(): boolean { return this.openFailed; }
 
   constructor(private readonly actions: {
     open(): Promise<RemovalApproval>;
@@ -48,13 +50,9 @@ export class RemovalIntent {
     if (this.busy || this.cancelled) throw new Error(t("rt.change.refused"));
     this.busy = true;
     try {
-      if (this.reopen) {
-        this.reopen = false;
-        this.opening = this.actions.open().then(approval => ({ ok: true as const, approval }), error => ({ ok: false as const, error }));
-      }
       const opened = await this.opening;
       if (!opened.ok) {
-        this.reopen = true;
+        this.openFailed = true;
         throw opened.error;
       }
       if (!this.approved) {

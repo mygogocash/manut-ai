@@ -789,15 +789,20 @@ export function CustomizePage() {
     if (rows.kind !== "ready") return;
     const { shop, items } = rows.value;
     const at = viewingRef.current;
+    // The question held when this started: if the owner has moved on to another by the time it answers, the answer is not
+    // for the newer one.
+    const intentAt = removeIntent.current;
     changes.current += 1;
     routinesDispatch(todo.what === "save" ? { type: "begin", what: "save" } : { type: "begin", what: todo.what, routine: todo.row.id });
     const step = await routineDo(routineCallsFor(s, shop), items, todo);
     if (viewingRef.current !== at) return;
     setRows({ kind: "ready", value: { shop, items: step.rows } });
-    routinesDispatch(step.action);
+    // The rows above apply either way, since that removal really happened on the shop; only the question belongs to whoever holds it.
+    const replaced = todo.what === "remove" && removeIntent.current !== intentAt;
+    if (!replaced) routinesDispatch(step.action);
     // A removal that went, or found the routine already gone, has used its question's ask. Any other refusal keeps it, so the
     // owner's next press consumes the same approval rather than opening a new one.
-    if (todo.what === "remove" && (step.action.type === "done" || !step.rows.some((r) => r.id === todo.row.id))) removeIntent.current = null;
+    if (!replaced && todo.what === "remove" && (step.action.type === "done" || !step.rows.some((r) => r.id === todo.row.id))) removeIntent.current = null;
     if (step.reread) void rereadRows(at);
   };
 
@@ -810,6 +815,11 @@ export function CustomizePage() {
   }, [viewing]);
   const routinesBusy = routinesUi.saving || routinesUi.switching !== null || routinesUi.removing !== null;
 
+  const openRemoval = (shop: string | null, row: RoutineRow) => ({ routine: row.id, intent: new RemovalIntent({
+    open: () => s.routineRemoval(shop, row.id, row.name),
+    decide: (approval, approve) => s.routineRemovalDecision(shop, approval, approve).then(() => undefined),
+  }) });
+
   const routineQuestion = (action: RoutinesAction) => {
     if (action.type === "remove") {
       if (routinesBusy || rows.kind !== "ready") return;
@@ -817,10 +827,7 @@ export function CustomizePage() {
       const row = items.find((one) => one.id === action.routine);
       if (!row) return;
       void removeIntent.current?.intent.cancel().catch(() => undefined);
-      removeIntent.current = { routine: row.id, intent: new RemovalIntent({
-        open: () => s.routineRemoval(shop, row.id, row.name),
-        decide: (approval, approve) => s.routineRemovalDecision(shop, approval, approve).then(() => undefined),
-      }) };
+      removeIntent.current = openRemoval(shop, row);
     } else if (action.type === "keep" && removeIntent.current) {
       if (routinesBusy) return;
       const held = removeIntent.current;
@@ -853,6 +860,9 @@ export function CustomizePage() {
       await routine({ what: "remove", row, approval: approval.id });
     } catch (e) {
       if (removeIntent.current !== held) return;
+      // An opening that failed is cached by its intent, so the next Remove would only repeat it: the question stays open on a
+      // new intent. A failure after the yes was sent keeps its intent, so that press consumes the same approval.
+      if (held.intent.failedToOpen && rows.kind === "ready") removeIntent.current = openRemoval(rows.value.shop, row);
       routinesDispatch({ type: "failed", message: (e as Error)?.message || t("rt.change.refused") });
     }
   };

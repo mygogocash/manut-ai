@@ -521,3 +521,46 @@ describe("a change that got no answer", () => {
     expect(shops.work[SHOP_A.id].routines.filter((r) => r.name === "Remind me about parcels")).toHaveLength(1);
   });
 });
+
+describe("removing a routine from the Automations page (item 238c)", () => {
+  it("finds the row's routine and takes the same approval and the same path as Customize", async () => {
+    const { api, shops, req } = await opened();
+    const row = (await req("automations.list", {})).automations.find((a: { id: string }) => a.id === "rt-0003-books");
+    expect(row).toBeTruthy();
+    const before = sent(api).length;
+    const approval = await req("routine.removal", { shop: SHOP_A.id, routine: row.id, name: row.name });
+    await req("routine.removalDecision", { shop: SHOP_A.id, approval, approve: true });
+    expect(await req("automations.remove", { bot: row.bot, job: row.id, approval: approval.id })).toEqual({ job: "rt-0003-books" });
+    expect(sent(api).slice(before).map((c) => c[1])).toEqual(["/v1/routines/removal", "/v1/routines/removal/decision", "/v1/routines/remove"]);
+    expect(sent(api).at(-1)).toEqual(["POST", "/v1/routines/remove", OWNER_A, { routineId: "rt-0003-books", approval: approval.id }]);
+    expect(shops.work[SHOP_A.id].routines.map((r) => r.id)).toEqual(["rt-0001-brief"]);
+    // the yes is used: a second press with it sends nothing more
+    const after = sent(api).length;
+    expect(await refusal(req("automations.remove", { bot: row.bot, job: row.id, approval: approval.id }))).toMatchObject({ code: "not_yet" });
+    expect(sent(api).length).toBe(after);
+  });
+
+  it("opens no ask for a schedule of the shop's own and says why, and an id that is neither is not found", async () => {
+    const { api, req } = await opened();
+    const before = api.calls.length;
+    expect(await refusal(req("routine.removal", { shop: SHOP_A.id, routine: "sched-own", name: "Stock check" }))).toEqual({ code: "not_yet", message: t("rt.notRoutine") });
+    expect(await refusal(req("routine.removal", { shop: SHOP_A.id, routine: "rt-9999-none", name: "x" }))).toMatchObject({ code: "not_found" });
+    expect(api.calls).toHaveLength(before);
+  });
+
+  it("sends nothing for an unsettled ask, a no, or an ask for another routine", async () => {
+    const { api, req } = await opened();
+    const rows = (await req("automations.list", {})).automations as { id: string; bot: string; name: string }[];
+    const books = rows.find((a) => a.id === "rt-0003-books")!;
+    const brief = rows.find((a) => a.id === "rt-0001-brief")!;
+    const open = await req("routine.removal", { shop: SHOP_A.id, routine: books.id, name: books.name });
+    const before = sent(api).length;
+    expect(await refusal(req("automations.remove", { bot: books.bot, job: books.id, approval: open.id }))).toMatchObject({ code: "approval_required" });
+    await req("routine.removalDecision", { shop: SHOP_A.id, approval: open, approve: true });
+    expect(await refusal(req("automations.remove", { bot: brief.bot, job: brief.id, approval: open.id }))).toMatchObject({ code: "approval_required" });
+    const no = await req("routine.removal", { shop: SHOP_A.id, routine: brief.id, name: brief.name });
+    await req("routine.removalDecision", { shop: SHOP_A.id, approval: no, approve: false });
+    expect(await refusal(req("automations.remove", { bot: brief.bot, job: brief.id, approval: no.id }))).toMatchObject({ code: "approval_required" });
+    expect(sent(api).slice(before).every((c) => c[1] !== "/v1/routines/remove")).toBe(true);
+  });
+});
