@@ -140,7 +140,8 @@ reviews an item itself or sends a review agent. When a helper reports, the lead 
 detached, takes it from there every 3 minutes:
 
 - `scripts/cr-state.sh <pr> --ask` reads CodeRabbit's word: `none` (it asks `@coderabbitai review` once a head, since
-  CodeRabbit skips drafts), `pending`, `clean`, or `open <n>` unresolved threads of CodeRabbit's.
+  CodeRabbit skips drafts), `pending`, `clean`, or `open <n>` unresolved threads of CodeRabbit's. A review must cover the
+  newest commit that is not a merge, and a newer merge that settled a conflict in code (`git show --remerge-diff`).
 - `clean`: the entry moves to the merge queue with a merge message, and the queue merges it on green CI (2b).
 - `open <n>`: one Sonnet helper starts in the item's worktree with `scripts/cr-fix-brief.md`, fixes the real findings
   with tests, answers the rest on their threads, resolves them and asks CodeRabbit again. A worktree that already has a

@@ -3,8 +3,8 @@
 # owner, 4 Dec 2026: "for code reviewer please use coderabbit to do it so we can focus on building").
 # Usage: cr-state.sh <pr> [--ask]
 # Prints one line:
-#   none        CodeRabbit has not reviewed the newest commit that is not a merge (with --ask, it is asked to with
-#               "@coderabbitai review", at most once a head)
+#   none        CodeRabbit has not reviewed the newest commit that is not a merge, or a newer merge that settled a
+#               conflict in code (with --ask, it is asked to with "@coderabbitai review", at most once a head)
 #   pending     CodeRabbit says it is still reviewing
 #   clean       reviewed, and no thread of CodeRabbit's is left open
 #   open <n>    reviewed, and n of CodeRabbit's threads are open: hand them to a helper to fix or answer, then ask again
@@ -12,6 +12,8 @@ set -eu
 pr=${1:?usage: cr-state.sh <pr> [--ask]}
 repo=${REPO:-mygogocash/manut-ai}
 owner=${repo%%/*}; name=${repo#*/}
+# The query's $names are GraphQL's variables, filled by gh from the -F fields, so the single quotes are meant.
+# shellcheck disable=SC2016
 data=$(gh api graphql -F owner="$owner" -F name="$name" -F pr="$pr" -f query='
 query($owner:String!,$name:String!,$pr:Int!){repository(owner:$owner,name:$name){pullRequest(number:$pr){
   headRefOid
@@ -37,7 +39,35 @@ bot=${CODERABBIT_LOGIN:-coderabbitai}
 # commit, for the times it answers with a comment and no review object (CodeRabbit on #568). Its summary is among the
 # first comments, which are read as well as the last 30, so it is seen however many comments follow it. With no commit
 # list to read, any review counts, as it did before.
-reviewed=$(jq --arg bot "$bot" '
+# A merge that settled a conflict in code carries lines no pull request's review has seen (#572's merge of alpha rewrote
+# companion.ts on 6 Dec 2026), so the newest such merge after the newest real commit counts as a real commit itself.
+# Git's --remerge-diff shows only what a merge changed beyond its automatic result. Docs, the lockfile and the dictionary
+# snapshots are left out, since cr-prepush and the backlog check cover them. A merge that cannot be read here counts as
+# settled, so an unknown merge is reviewed rather than passed. A merge never changes, so each verdict is kept.
+git_dir=${CR_GIT_DIR:-$(cd "$(dirname "$0")" 2>/dev/null && git rev-parse --show-toplevel 2>/dev/null || git rev-parse --show-toplevel 2>/dev/null || true)}
+verdicts="${CR_ASKED_DIR:-/tmp/lead-cc}"
+settled=""
+if [ "${CR_MERGE_CHECK:-1}" = 1 ]; then
+  for oid in $(jq -r '[.data.repository.pullRequest.commits.nodes[]?.commit] as $cs
+      | ([$cs | to_entries[] | select(.value.parents.totalCount < 2) | .key] | last // -1) as $real
+      | [$cs | to_entries[] | select(.key > $real) | .value.oid] | reverse | .[]' <<< "$data"); do
+    kept="$verdicts/cr-merge-$oid"
+    if [ -f "$kept" ]; then verdict=$(cat "$kept")
+    else
+      verdict=settled
+      if [ -n "$git_dir" ]; then
+        git -C "$git_dir" cat-file -e "$oid^{commit}" 2>/dev/null || git -C "$git_dir" fetch -q origin "refs/pull/$pr/head" 2>/dev/null || true
+        if git -C "$git_dir" cat-file -e "$oid^{commit}" 2>/dev/null &&
+           out=$(git -C "$git_dir" show --remerge-diff --format= "$oid" -- . ':(exclude)*.md' ':(exclude)pnpm-lock.yaml' ':(exclude)*/i18n/snapshot/*' 2>/dev/null); then
+          [ -n "$out" ] || verdict=clean
+          echo "$verdict" > "$kept" 2>/dev/null || true
+        fi
+      fi
+    fi
+    if [ "$verdict" = settled ]; then settled=$oid; break; fi
+  done
+fi
+reviewed=$(jq --arg bot "$bot" --arg settled "$settled" '
   .data.repository.pullRequest as $p
   | [($p.first.nodes // [])[], ($p.comments.nodes // [])[] | select(.author.login == $bot)] as $said
   | [($p.commits.nodes // [])[] | .commit] as $cs
@@ -45,7 +75,7 @@ reviewed=$(jq --arg bot "$bot" '
   | [$p.reviews.nodes[] | select(.author.login == $bot and ((.body // "") | length) > 0)] as $reviews
   | if ($cs | length) == 0 then ($reviews | length) + ($quiet | length)
     else
-      ([$cs | to_entries[] | select(.value.parents.totalCount < 2) | .key] | last) as $real
+      ([$cs | to_entries[] | select(.value.parents.totalCount < 2 or .value.oid == $settled) | .key] | last) as $real
       | ([$reviews[] | .commit.oid // empty]
          + [$said[] | .body | scan("Last reviewed commit: `?([0-9a-f]{7,40})") | .[0]]
          + [$said[] | .body | scan("\"coveredCommitId\":\"([0-9a-f]{7,40})\"") | .[0]]) as $oids
@@ -63,9 +93,9 @@ reviewed=$(jq --arg bot "$bot" '
 # newest commit that is not a merge, and within the last CR_PENDING_MINUTES (30). Its summary comment is edited in place
 # and can keep those words long after it stopped, which would hold a pull request at "pending" with nothing ever asked
 # (CodeRabbit on #605).
-processing=$(jq --arg bot "$bot" --argjson mins "${CR_PENDING_MINUTES:-30}" '
+processing=$(jq --arg bot "$bot" --arg settled "$settled" --argjson mins "${CR_PENDING_MINUTES:-30}" '
   .data.repository.pullRequest as $p
-  | ([($p.commits.nodes // [])[] | .commit | select(.parents.totalCount < 2) | .committedDate] | last // "") as $since
+  | ([($p.commits.nodes // [])[] | .commit | select(.parents.totalCount < 2 or .oid == $settled) | .committedDate] | last // "") as $since
   | [($p.comments.nodes // [])[] | select(.author.login == $bot)
      | select(.body | test("Currently processing new changes|review in progress"; "i"))
      | (.updatedAt // .createdAt // "") as $at

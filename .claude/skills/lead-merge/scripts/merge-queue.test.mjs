@@ -730,7 +730,9 @@ describe("cr-state.sh: a review must cover the newest commit that is not a merge
   const read = (name, review, ...args) => {
     const bin = standInGh(join(scratch, "cr-state", name));
     setReview(bin, 7, review);
-    const o = spawnSync("bash", [crState, "7", ...args], { env: { ...process.env, PATH: `${bin}:${process.env.PATH}`, CR_ASKED_DIR: bin }, encoding: "utf8" });
+    // The merges here are made-up ids that no repository holds, so the settled-merge check (tested below with a real
+    // repository) is off: on, it would try to fetch them and count each as settled.
+    const o = spawnSync("bash", [crState, "7", ...args], { env: { ...process.env, PATH: `${bin}:${process.env.PATH}`, CR_ASKED_DIR: bin, CR_MERGE_CHECK: "0" }, encoding: "utf8" });
     const asks = ghCalls(bin).filter((c) => c[0] === "pr" && c[1] === "comment").length;
     return { out: o.stdout.trim(), status: o.status, err: o.stderr, asks };
   };
@@ -756,7 +758,7 @@ describe("cr-state.sh: a review must cover the newest commit that is not a merge
     assert.equal(first.out, "none");
     assert.equal(first.asks, 1);
     assert.ok(existsSync(join(bin, "cr-asked-7-c2")));
-    const o = spawnSync("bash", [crState, "7", "--ask"], { env: { ...process.env, PATH: `${bin}:${process.env.PATH}`, CR_ASKED_DIR: bin }, encoding: "utf8" });
+    const o = spawnSync("bash", [crState, "7", "--ask"], { env: { ...process.env, PATH: `${bin}:${process.env.PATH}`, CR_ASKED_DIR: bin, CR_MERGE_CHECK: "0" }, encoding: "utf8" });
     assert.equal(o.stdout.trim(), "none");
     assert.equal(ghCalls(bin).filter((c) => c[0] === "pr" && c[1] === "comment").length, 1);
   });
@@ -797,6 +799,76 @@ describe("cr-state.sh: a review must cover the newest commit that is not a merge
   it("counts any review with a body when there is no commit list, and never a thread reply", () => {
     assert.equal(read("no-commits", {}).out, "clean");
     assert.equal(read("no-commits-reply", { reviews: [reply("h")] }).out, "none");
+  });
+});
+
+// A merge that settled a conflict in code brings lines no review has seen: #572's merge of alpha rewrote companion.ts on
+// 6 Dec 2026 and read clean. cr-state.sh counts the newest such merge as a real commit, read from a real repository with
+// git's --remerge-diff, and a merge it cannot read as settled.
+describe("cr-state.sh: a merge that settled a conflict in code needs a review", () => {
+  const crState = join(dirname(fileURLToPath(import.meta.url)), "cr-state.sh");
+  const home = join(scratch, "cr-settled");
+  const repo = join(home, "repo");
+  const env = gitEnvOf(home);
+  mkdirSync(repo, { recursive: true });
+  const put = (files) => { for (const [f, text] of Object.entries(files)) writeFileSync(join(repo, f), text); };
+  git(env, repo, "init", "-q");
+  put({ "a.ts": "one\n", "b.ts": "one\n", "notes.md": "one\n" });
+  git(env, repo, "add", "-A");
+  git(env, repo, "commit", "-qm", "base");
+  git(env, repo, "tag", "base");
+  /** The item's commit and its merge of an "alpha" that changed `theirs`; `settle` is what a conflict is settled to. */
+  const merged = (name, ours, theirs, settle) => {
+    git(env, repo, "checkout", "-q", "-b", `${name}-alpha`, "base");
+    put(theirs);
+    git(env, repo, "commit", "-qam", "alpha");
+    git(env, repo, "checkout", "-q", "-b", `${name}-item`, "base");
+    put(ours);
+    git(env, repo, "commit", "-qam", "item");
+    const c1 = git(env, repo, "rev-parse", "HEAD");
+    const m = spawnSync("git", ["merge", "-q", "--no-edit", `${name}-alpha`], { cwd: repo, env, encoding: "utf8" });
+    if (settle) {
+      assert.notEqual(m.status, 0, "the merge conflicts");
+      put(settle);
+      git(env, repo, "add", "-A");
+      git(env, repo, "commit", "-q", "--no-edit");
+    } else assert.equal(m.status, 0, m.stderr);
+    return { c1, m: git(env, repo, "rev-parse", "HEAD") };
+  };
+  const clean = merged("clean", { "a.ts": "item\n" }, { "b.ts": "alpha\n" });
+  const code = merged("code", { "a.ts": "item\n" }, { "a.ts": "alpha\n" }, { "a.ts": "both\n" });
+  const docs = merged("docs", { "notes.md": "item\n" }, { "notes.md": "alpha\n" }, { "notes.md": "both\n" });
+  const read = (name, { c1, m }, reviewedOids, ...args) => {
+    const bin = standInGh(join(home, name));
+    setReview(bin, 7, { commits: [{ oid: c1 }, { oid: m, merge: true }], reviews: reviewedOids.map((oid) => ({ oid, body: "## Actionable comments" })) });
+    const o = spawnSync("bash", [crState, "7", ...args], { env: { ...process.env, PATH: `${bin}:${process.env.PATH}`, CR_ASKED_DIR: bin, CR_GIT_DIR: repo }, encoding: "utf8" });
+    const asks = ghCalls(bin).filter((c) => c[0] === "pr" && c[1] === "comment").length;
+    const kept = join(bin, `cr-merge-${m}`);
+    return { out: o.stdout.trim(), err: o.stderr, asks, kept: existsSync(kept) ? readFileSync(kept, "utf8").trim() : null };
+  };
+
+  it("is clean when the merge after the review settled nothing, and keeps that verdict", () => {
+    const r = read("clean", clean, [clean.c1]);
+    assert.equal(r.out, "clean", r.err);
+    assert.equal(r.kept, "clean");
+  });
+
+  it("is none when the merge after the review settled a conflict in code, asks once, and is clean once the merge is reviewed", () => {
+    const r = read("code", code, [code.c1], "--ask");
+    assert.equal(r.out, "none", r.err);
+    assert.equal(r.asks, 1);
+    assert.equal(r.kept, "settled");
+    assert.equal(read("code-reviewed", code, [code.c1, code.m]).out, "clean");
+  });
+
+  it("leaves out a conflict settled in docs alone", () => {
+    assert.equal(read("docs", docs, [docs.c1]).out, "clean");
+  });
+
+  it("counts a merge it cannot read as settled, and keeps no verdict for it", () => {
+    const r = read("unknown", { c1: clean.c1, m: "f".repeat(40) }, [clean.c1]);
+    assert.equal(r.out, "none", r.err);
+    assert.equal(r.kept, null);
   });
 });
 
@@ -842,6 +914,35 @@ describe("cr-sweep.sh's lock on a stop (CodeRabbit on #605)", () => {
   it("leaves a lock the queue holds alone", () => {
     const { dir } = stopped("lock-other-", 'mkdir "$lock"');
     assert.ok(existsSync(join(dir, "merge-queue.lock")), "the queue's lock stays");
+  });
+
+  // The races are made real with a stand-in rmdir or mkdir, first on PATH, that does its work and then stops the sweep
+  // once, at the exact moment between the lock changing and `held` following it.
+  const raced = (name, tool, body) => {
+    const dir = mkdtempSync(join(scratch, name));
+    writeFileSync(join(dir, "cr-wait.txt"), "");
+    const bin = join(dir, "bin");
+    mkdirSync(bin);
+    const other = tool === "rmdir" ? '&& /bin/mkdir "$1"' : "";
+    writeFileSync(join(bin, tool), `#!/bin/bash\ncase "$1" in */merge-queue.lock) ;; *) exec /bin/${tool} "$@" ;; esac\n` +
+      `/bin/${tool} "$@" || exit\nif [ ! -e "${dir}/raced" ]; then touch "${dir}/raced"; true ${other}; kill -TERM "$PPID"; fi\n`);
+    chmodSync(join(bin, tool), 0o755);
+    const out = spawnSync("bash", ["-c", `. "$0"; ${body}; echo carried-on`, sweep], { env: { ...process.env, PATH: `${bin}:${process.env.PATH}`, MERGE_QUEUE_DIR: dir, CR_SWEEP_SOURCED: "1", HOME: dir }, encoding: "utf8" });
+    return { dir, status: out.status, out: out.stdout };
+  };
+
+  it("leaves a lock the queue took just after the sweep released its own, when the stop comes between", () => {
+    // The stand-in rmdir removes the sweep's lock, the queue takes it at once, and then the stop arrives.
+    const { dir, status, out } = raced("lock-race-release-", "rmdir", 'mkdir "$lock"; held=1; release_lock');
+    assert.equal(status, 143);
+    assert.ok(!out.includes("carried-on"), "the stop is handled");
+    assert.ok(existsSync(join(dir, "merge-queue.lock")), "the queue's lock stays");
+  });
+
+  it("releases a lock it had just taken when the stop comes before it marked it held", () => {
+    const { dir, status } = raced("lock-race-take-", "mkdir", 'unwait "x"');
+    assert.equal(status, 143);
+    assert.ok(!existsSync(join(dir, "merge-queue.lock")), "the lock is released");
   });
 });
 
