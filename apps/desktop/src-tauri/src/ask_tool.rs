@@ -41,12 +41,132 @@ pub(crate) fn ask_tool(kind: &str, name: &str, line: Option<&str>, paths: Option
         t["line"] = Value::String(l.to_string());
     }
     if let Some(p) = paths.filter(|p| !p.is_empty() && p.len() <= MAX_PATHS && p.iter().all(|x| !x.trim().is_empty() && x.chars().count() <= PATH_CHARS)) {
+        // a read is weighed by where it really goes (item 309b): the page reads paths by their letters alone, so a link
+        // inside the project that leads out of it is named again here by its target
+        let p = if kind == "read" { real_paths(p, cwd) } else { p };
         t["paths"] = json!(p);
     }
     if !cwd.trim().is_empty() {
         t["cwd"] = Value::String(cwd.to_string());
     }
     t
+}
+
+/// The most links followed for one path, as the system's own limit on links in a row stops a loop of them.
+const MAX_LINKS: usize = 40;
+
+/// `paths`, with each one that is a link, or runs through one, named again by where it really goes (item 309b).
+///
+/// Kit's dial on the page decides what an agent may read alone by whether a path is inside the project, and it reads a
+/// path by its letters, with `..` taken out of them. The disk does not: a link inside the project can lead anywhere,
+/// and a `..` after a link climbs from where the link leads, not from where it sits (`link/../x`). So each path is
+/// resolved here as the disk resolves it, and where that lands somewhere its letters do not say, the place it lands is
+/// added beside it. The page then weighs both: a link out of the project reads as outside it, and a link named like an
+/// everyday file whose target is a key file is refused as that file.
+///
+/// The place is written from the folder the step runs in as the page knows it: a system link above that folder
+/// (macOS's `/var` to `/private/var`) is not counted as leaving the project. That folder is the session's own, which
+/// the person chose; a link the agent made inside it is what this is for. Nothing is read but the links' own targets.
+/// A path that is not there yet is read by its letters, as only a step made later could put a link on it.
+fn real_paths(paths: Vec<String>, cwd: &str) -> Vec<String> {
+    if cwd.trim().is_empty() {
+        return paths;
+    }
+    let mut out = paths.clone();
+    for p in &paths {
+        if let Some(real) = real_path(p, Path::new(cwd)) {
+            push_new(&mut out, &real);
+        }
+    }
+    out
+}
+
+/// Where `written` really goes, written from `cwd` as the page knows it, when that is not where its letters say; `None`
+/// when they agree, or for a path the page reads without a folder (an address, `~user`).
+fn real_path(written: &str, cwd: &Path) -> Option<String> {
+    let w = written.trim();
+    if w.contains("://") || (w.starts_with('~') && w != "~" && !w.starts_with("~/")) {
+        return None;
+    }
+    let full = if w == "~" || w.starts_with("~/") {
+        let home = std::env::var_os("HOME")?;
+        Path::new(&home).join(w.trim_start_matches('~').trim_start_matches('/'))
+    } else {
+        cwd.join(w)
+    };
+    let real = from_cwd(&physical(&full, 0)?, cwd);
+    (real != by_letters(&full)).then(|| real.to_string_lossy().into_owned())
+}
+
+/// `p` with `.` and `..` taken out by its letters alone, as the page takes them out (`parts` in src/code/command/paths.ts).
+fn by_letters(p: &Path) -> std::path::PathBuf {
+    let mut out = std::path::PathBuf::new();
+    for c in p.components() {
+        match c {
+            std::path::Component::CurDir => {}
+            std::path::Component::ParentDir => {
+                out.pop();
+            }
+            c => out.push(c),
+        }
+    }
+    out
+}
+
+/// `full` as the disk resolves it: every link followed, `..` climbing from where a link leads. The part that is not on
+/// the disk is read by its letters. `None` when it cannot be known: too many links in a row.
+fn physical(full: &Path, links: usize) -> Option<std::path::PathBuf> {
+    if links > MAX_LINKS {
+        return None;
+    }
+    if let Ok(c) = std::fs::canonicalize(full) {
+        return Some(c);
+    }
+    // the deepest folder above it that is on the disk, and the names after it
+    let comps: Vec<_> = full.components().collect();
+    let mut k = comps.len();
+    let canon = loop {
+        if k == 0 {
+            return None;
+        }
+        k -= 1;
+        let base: std::path::PathBuf = comps[..k].iter().collect();
+        if base.as_os_str().is_empty() {
+            return None;
+        }
+        if let Ok(c) = std::fs::canonicalize(&base) {
+            break c;
+        }
+    };
+    let rest = &comps[k..];
+    // the first name after it is on the disk only as a link that goes nowhere yet: follow it to where it would go
+    if let Some(std::path::Component::Normal(first)) = rest.first() {
+        let at = canon.join(first);
+        if let Ok(target) = std::fs::read_link(&at) {
+            let mut next = canon.join(target);
+            for c in &rest[1..] {
+                next.push(c);
+            }
+            return physical(&next, links + 1);
+        }
+    }
+    Some(by_letters(&rest.iter().fold(canon, |mut p, c| {
+        p.push(c);
+        p
+    })))
+}
+
+/// `real`, a place on the disk, written from `cwd` as the page knows it: through the nearest folder above `cwd` (or
+/// `cwd` itself) that the place is inside once that folder's own links are followed.
+fn from_cwd(real: &Path, cwd: &Path) -> std::path::PathBuf {
+    for a in cwd.ancestors() {
+        if let Ok(ca) = std::fs::canonicalize(a) {
+            if let Ok(rest) = real.strip_prefix(&ca) {
+                return by_letters(&a.join(rest));
+            }
+        }
+    }
+    real.to_path_buf()
 }
 
 /// `v`'s text field `k`, when it is text and not blank.
@@ -440,7 +560,8 @@ mod tests {
             (json!({"pattern": "**/*.ts"}), json!(["/w/proj"])),
             (json!({"pattern": "src/**/*.ts", "path": "packages/web"}), json!(["packages/web"])),
             // from the root: where Claude Code itself searches it, the folder above its first wildcard
-            (json!({"pattern": "/etc/**", "path": "/w/proj"}), json!(["/w/proj", "/etc"])),
+            // macOS's `/etc` is a link to `/private/etc`, which a read through it names too (item 309b)
+            (json!({"pattern": "/etc/**", "path": "/w/proj"}), if cfg!(target_os = "macos") { json!(["/w/proj", "/etc", "/private/etc"]) } else { json!(["/w/proj", "/etc"]) }),
             (json!({"pattern": "/w/other/src/*.ts"}), json!(["/w/proj", "/w/other/src"])),
             (json!({"pattern": "/w/other/notes.md"}), json!(["/w/proj", "/w/other"])),
             (json!({"pattern": "/*.txt"}), json!(["/w/proj", "/"])),
@@ -466,7 +587,7 @@ mod tests {
         assert_eq!(claude_tool("Grep", &json!({"pattern": "x"}), "", "").get("paths"), None);
         assert_eq!(paths("Glob", json!({"path": "/w/proj"})), None);
         // the path Claude Code found outside is named beside them
-        assert_eq!(claude_tool("Glob", &json!({"pattern": "/etc/*"}), "/etc", "/w/proj")["paths"], json!(["/w/proj", "/etc"]));
+        assert_eq!(claude_tool("Glob", &json!({"pattern": "/w/other/*"}), "/w/other", "/w/proj")["paths"], json!(["/w/proj", "/w/other"]));
         assert_eq!(claude_tool("Grep", &json!({"pattern": "x"}), "/w/x", "/w/proj")["paths"], json!(["/w/proj", "/w/x"]));
         // a file tool that names no path carries none
         assert_eq!(claude_tool("Edit", &json!({"old_string": "a"}), "", "/w/proj").get("paths"), None);
@@ -630,5 +751,101 @@ mod tests {
             assert_eq!(edit(&args), json!({"kind": "edit", "name": "edit", "cwd": "/w/proj"}), "{args}");
         }
         assert_eq!(pi_tool("edit", None, "/w/proj"), json!({"kind": "edit", "name": "edit", "cwd": "/w/proj"}));
+    }
+
+    /// A throwaway folder with a project and a folder beside it, on the real disk, taken away when dropped. Its path is
+    /// the one the system's temporary folder gives, which on macOS runs through the `/var` link to `/private/var`, so
+    /// these tests also check that a system link above the project is not read as leaving it.
+    #[cfg(unix)]
+    struct Disk(std::path::PathBuf);
+
+    #[cfg(unix)]
+    impl Disk {
+        fn new(tag: &str) -> Disk {
+            let nanos = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map(|d| d.as_nanos()).unwrap_or(0);
+            let d = std::env::temp_dir().join(format!("manut-309b-{tag}-{}-{nanos}", std::process::id()));
+            std::fs::create_dir_all(d.join("proj/src")).unwrap();
+            std::fs::create_dir_all(d.join("elsewhere/deep")).unwrap();
+            std::fs::write(d.join("proj/src/a.ts"), "a").unwrap();
+            std::fs::write(d.join("proj/.env"), "TOKEN=FAKE").unwrap();
+            std::fs::write(d.join("elsewhere/notes.txt"), "n").unwrap();
+            Disk(d)
+        }
+        fn proj(&self) -> String {
+            self.0.join("proj").to_string_lossy().into_owned()
+        }
+        fn at(&self, p: &str) -> String {
+            self.0.join(p).to_string_lossy().into_owned()
+        }
+        fn link(&self, target: &str, at: &str) {
+            std::os::unix::fs::symlink(target, self.0.join(at)).unwrap();
+        }
+        fn paths(&self, written: &[&str]) -> Value {
+            let p = written.iter().map(|s| s.to_string()).collect();
+            ask_tool("read", "Read", None, Some(p), &self.proj())["paths"].clone()
+        }
+    }
+
+    #[cfg(unix)]
+    impl Drop for Disk {
+        fn drop(&mut self) {
+            let _ = std::fs::remove_dir_all(&self.0);
+        }
+    }
+
+    /// Item 309b: a read is named by where the disk really takes it. A path whose letters say where it goes carries
+    /// nothing more; a link, a `..` after a link, and a link that goes nowhere yet each carry their real place beside
+    /// them, written from the project's folder as the page knows it.
+    #[cfg(unix)]
+    #[test]
+    fn a_read_names_where_a_link_really_takes_it() {
+        let d = Disk::new("links");
+        let proj = d.proj();
+        // inside, by its letters: nothing more, absolute or relative, with a `..` that stays inside, or not there yet
+        assert_eq!(d.paths(&["src/a.ts"]), json!(["src/a.ts"]));
+        assert_eq!(d.paths(&[&format!("{proj}/src/a.ts")]), json!([format!("{proj}/src/a.ts")]));
+        assert_eq!(d.paths(&["src/../src/a.ts"]), json!(["src/../src/a.ts"]));
+        assert_eq!(d.paths(&["src/new/file.ts"]), json!(["src/new/file.ts"]));
+        // outside, by its letters: nothing more, since the page already reads it as outside
+        assert_eq!(d.paths(&["../elsewhere/notes.txt"]), json!(["../elsewhere/notes.txt"]));
+
+        // a link inside the project to a file outside it
+        d.link(&d.at("elsewhere/notes.txt"), "proj/notes.md");
+        assert_eq!(d.paths(&["notes.md"]), json!(["notes.md", d.at("elsewhere/notes.txt")]));
+        // a link to a folder outside, read through
+        d.link(&d.at("elsewhere"), "proj/vendor");
+        assert_eq!(d.paths(&["vendor/deep"]), json!(["vendor/deep", d.at("elsewhere/deep")]));
+        // a `..` after a link climbs from where the link leads: by its letters this is the project's own src
+        assert_eq!(d.paths(&["vendor/../proj/src/a.ts"]), json!(["vendor/../proj/src/a.ts", d.at("proj/src/a.ts")]));
+        d.link("../../elsewhere/deep", "proj/src/deeplink");
+        assert_eq!(d.paths(&["src/deeplink/../notes.txt"]), json!(["src/deeplink/../notes.txt", d.at("elsewhere/notes.txt")]));
+        // a link named like an everyday file whose target is the project's .env: named by its target, which the page refuses
+        d.link(".env", "proj/readme.txt");
+        assert_eq!(d.paths(&["readme.txt"]), json!(["readme.txt", d.at("proj/.env")]));
+        // a link that goes nowhere yet is followed to where it would go, as a later step could put the file there
+        d.link(&d.at("elsewhere/later.txt"), "proj/later.txt");
+        assert_eq!(d.paths(&["later.txt"]), json!(["later.txt", d.at("elsewhere/later.txt")]));
+        // a link inside the project to another place inside it is named too, and the page reads both as inside
+        d.link("src", "proj/code");
+        assert_eq!(d.paths(&["code/a.ts"]), json!(["code/a.ts", d.at("proj/src/a.ts")]));
+        // a loop of links is not followed for ever
+        d.link("loop-b", "proj/loop-a");
+        d.link("loop-a", "proj/loop-b");
+        assert_eq!(d.paths(&["loop-a"]), json!(["loop-a"]));
+    }
+
+    /// Only a read is resolved: an edit, a write, a delete and a command carry their paths as the agent wrote them, read
+    /// by the page as they always were.
+    #[cfg(unix)]
+    #[test]
+    fn only_a_read_is_resolved() {
+        let d = Disk::new("kinds");
+        d.link(&d.at("elsewhere/notes.txt"), "proj/notes.md");
+        for kind in ["edit", "write", "delete", "command"] {
+            let t = ask_tool(kind, "x", None, Some(vec!["notes.md".to_string()]), &d.proj());
+            assert_eq!(t["paths"], json!(["notes.md"]), "{kind}");
+        }
+        // with no folder to read from, a read's paths are left as written
+        assert_eq!(ask_tool("read", "Read", None, Some(vec!["notes.md".to_string()]), "")["paths"], json!(["notes.md"]));
     }
 }
