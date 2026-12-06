@@ -105,6 +105,11 @@
         "passkey": "none"
       }
     },
+    "search": {
+      "level": "watch",
+      "permission": null,
+      "passkey": "none"
+    },
     "send": {
       "level": "work",
       "permission": null,

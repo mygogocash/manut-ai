@@ -141,7 +141,8 @@ export const rt: Record<keyof typeof en, string> = {
   "rt.question.full": "チームはすでに {max} 件を覚えています。先にカスタマイズ › 記憶とルーティンで 1 件忘れさせてください。",
   // Mission Control: the job view, the activity log and Pause everyone (src/pages/Job*, Activity*, Pause*)
   "rt.notYetShow": "まだできません。接続モードでは今のところこれを表示できません。今後のバージョンで対応します。",
-  // Buddy's chat on the connected runtime (item 102l-2, src/runtime/http/chat.ts): a refused message is marked not sent with these
+  "rt.notRoutine": "This schedule is not one of your team's routines, so it cannot be changed from here.",
+  // Manut's chat on the connected runtime (item 102l-2, src/runtime/http/chat.ts): a refused message is marked not sent with these
   "rt.chat.disabled": "このワークスペースでは Manut のチャットはまだオンになっていません。",
   "rt.chat.notConfigured": "Manut cannot answer yet: the team's model is not set up.",
   "rt.chat.budget": "このワークスペースの今月の利用上限に達したため、Manut は来月まで答えられません。",

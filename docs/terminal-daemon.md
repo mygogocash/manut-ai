@@ -770,7 +770,8 @@ another app took it, it is gone), the frames of an input after the one that let 
 and an input a terminal's full queue cannot take, which a terminal in the app refuses too (`Sessions::write`). Nothing of such a
 frame is queued or written, so S1 and S2 hold as before: input reaches a program only from the app attached to it, and nothing
 is written while none is. None ends the connection, whose end left every kept terminal ended on the page and every kept lane
-without history until the next launch, since the app does not reconnect during a run (153e's rule, kept). S9 holds as before:
+without history until the next launch, since the app did not reconnect during a run (153e's rule; item 267 now reconnects lanes,
+see [What 267 built](#what-267-built)). S9 holds as before:
 what such a frame concerns is told by the detach, exit or close the helper sends anyway, and nothing ends a program. What still
 ends the connection is a refusal of a request the app waits for (`open` past the session cap or a start the system refuses,
 `attach` of a program that is gone or closing, which the app checks first, `shutdown` while a program runs) and a frame no
@@ -831,7 +832,7 @@ process. Restart and Resume clear the session's ended records and pass over lane
 ended. On load the page tries adoption only for a session it saved as kept, only with the switch on, and otherwise
 keeps today's paused Resume. Since train 18 any start of a session saved as kept says so (`chat_start`'s `kept`), and when the
 helper cannot be asked (the switch off, a refused hand-over, two failed starts) the shell starts nothing (`kept lane
-unreachable`): the row stays paused with its flag and says so, and a Resume asks again. A degraded helper is reached for its lanes. The page keeps that flag through every failure of a start, a list or an attach that fails partway included, since the connection that failed stays dead for the launch and nothing proves the kept agent ended; it goes only when the helper, asked, keeps no lane of the session (`kept lane unavailable; Resume to continue`) or when the new process's first event is not `session.kept`, which every lane of the helper's sends first. `chat_close_all` and the app's exit detach kept lanes. No daemon path, key, frame or
+unreachable`): the row stays paused with its flag and says so, and a Resume asks again. A degraded helper is reached for its lanes. The page keeps that flag through every failure of a start, a list or an attach that fails partway included, since the connection that failed stays dead (item 267's reconnect makes a new one to the same helper, never a new helper) and nothing proves the kept agent ended; it goes only when the helper, asked, keeps no lane of the session (`kept lane unavailable; Resume to continue`) or when the new process's first event is not `session.kept`, which every lane of the helper's sends first. `chat_close_all` and the app's exit detach kept lanes. No daemon path, key, frame or
 descriptor reaches the page.
 
 **Hand-over.** A lane's three pipe ends and all three of its retained streams move in the existing authenticated
@@ -839,8 +840,9 @@ transaction; the successor checks pipe types and access modes, the process's sta
 mode, and a failed transfer leaves the old daemon serving. Queued input is not moved, so a lane with part of a line
 written is marked as not reaching back.
 
-**Left for later.** After the client's connection dies the app does not reconnect during that run (153e's rule), so a lane shows "Running without
-history" and its Stop works again after the next launch. A tape entry over about 1 MiB (a pasted text that long) is
+**Left for later.** After the client's connection dies the app did not reconnect during that run (153e's rule), so a lane showed "Running without
+history" and its Stop worked again after the next launch; item 267 reconnects and replays it in the same run ([What 267
+built](#what-267-built)). A tape entry over about 1 MiB (a pasted text that long) is
 refused for a daemon lane. Tests, the stand-in agent and the mutation checks are in
 [`decisions/153h-daemon-lanes.md`](decisions/153h-daemon-lanes.md); `e2e/daemon-lanes.spec.ts` covers the page's side
 with the mock host. The switch stays off by default.
@@ -1148,6 +1150,38 @@ kept). portable-pty puts the number inside the text of `openpty`'s error and und
 where a plain downcast found none, so `pty_open::os_error` reads it from both. Nothing points to a limit of descriptors or of
 terminals: the whole library suite held at most 149 descriptors here and some 60 terminals above the Mac's own, against
 limits of 256 and 511. That is not proved for CI's run, which printed no number; the next refusal there will.
+
+### What 267 built
+
+Until this item a lane whose connection to the helper ended (a refusal the app could not attribute, a write that failed, a
+timeout) showed "Running without history" for the rest of the launch, and its Stop worked again only after the next one
+(153e's rule). Now the app reconnects in the same run and replays, for lanes. The code is `Client::on_end_once` and
+`Backend::redial` in `term_daemon/client.rs`, and `ChatSessions::watch`, `reconnect_lanes` and `reattach` in
+`agent_chat/daemon.rs`. Decisions are in [`decisions/267-daemon-reconnect.md`](decisions/267-daemon-reconnect.md).
+
+- **When.** Each lane connection gets one hook, run by the thread that read it once the connection has ended and every lane and
+  terminal on it heard so. A lane that hears the end then says it is reconnecting (`session.kept` with `reconnecting`), takes no
+  input, and offers no Stop or Resume yet. A connection this app let go of on purpose (a quit, a reset) ends without the hook,
+  so nothing reconnects then. A lane the helper let go of alone on a connection that still serves (its queue full) is not
+  reconnected: it says it runs without history, as before.
+- **Reaching the helper.** `Backend::redial` connects to a helper that is already running, with the saved switch on, by the
+  same key and sockets as `existing`, trying for ten seconds with a backoff from 50 ms to 2 s. It never starts a helper and never
+  hands one over: a helper that stopped took its lanes' history with it, and a new one would hold none of them. After Stop
+  everything or a degraded helper's Restart (the backend reset) it reaches nothing, since the person ended what ran.
+- **Taking a lane up again.** Each lane that heard the end is attached on the new connection under the id the page already has,
+  with the page's own sink, through the same attach and replay as a page that comes back: its record by the helper's id, the
+  same agent and folder, not one this app closed. Its replay numbers the events as they were numbered live, so the page drops
+  what it already showed and takes what came while the connection was down, an ask included, once. A lane that ended meanwhile
+  is attached all the same, so its replay and its exit reach the row.
+- **What it never does.** It starts no agent and no terminal, and sends no agent a byte of input: an attach is a message to the
+  helper, the fresh adapter's own start is not sent, and the replay rebuilds the adapter without writing (S3). Only acks, the
+  page's credit for output read, go to the helper. A message the person typed while it reconnected stays theirs to send.
+- **When it fails.** No helper within the ten seconds, a helper that no longer holds the lane, or an attach that fails: the lane
+  says it runs without history, with its Stop and Resume, as every lane did before.
+
+Terminals are not reconnected yet. A page's terminal still hears its connection's end as the program having ended, and its
+program runs on in the helper for the next launch to take up. Taking one up again in the same run means drawing a fresh replay
+over the screen the terminal already shows, which the page's terminal does not do yet.
 
 ## Safety rules
 

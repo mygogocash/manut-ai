@@ -8,7 +8,7 @@
 // (test/liveWords.test.ts): written once, in English, Japanese, Korean and Chinese. The app shows the English today. The
 // frame in @manut/mobile-ui names the keys it reads (`FrameWords`) and may not import the desktop, so this app hands the
 // words over; a dictionary that lost a key fails the type check on `frame` below.
-import { fill, type FrameWords } from "@manut/mobile-ui";
+import { fill, settingsWordsOf, type FrameWords } from "@manut/mobile-ui";
 import { phone as frameEn } from "../../desktop/src/i18n/en/phone";
 import { en, type AppStrings } from "../../web/src/app/strings";
 
@@ -18,6 +18,8 @@ const frame: FrameWords = frameEn;
 
 export const phoneWords = {
   frame,
+  // Settings and Search (item 340), from the same area; a dictionary that lost a key fails the type check here.
+  settings: settingsWordsOf(frameEn),
   tryWithoutMac: "Try without a Mac",
   tryWithoutMacBody: "See how the app works with a pretend Mac. Nothing leaves this phone, and the pretend Mac is forgotten when you leave practice.",
   leavePractice: "Leave practice",
@@ -46,8 +48,8 @@ export function phoneStrings(): AppStrings {
         `Asked ${asked === 1 ? "1 machine" : `${asked} machines`} to remove this phone.${missed > 0 ? ` ${missed === 1 ? "1 machine was" : `${missed} machines were`} not connected and still ${missed === 1 ? "lists" : "list"} it.` : ""}`,
       notSeen: "Not seen since the app opened",
       loadFailed: "The paired machines could not be read. Close the app and open it again.",
-      // The pages look for the browser's code reader, which the app's web view does not have, so this shows in the app.
-      noScanner: "This app can't read a code with the camera yet. Press Copy link on your Mac and paste it below.",
+      // Shown only where the app has no camera reader (item 347b gave the phone one): Practice mode on a Mac, or a web view with no bridge.
+      noScanner: "The camera can't be used here. Press Copy link on your Mac and paste it below.",
       failed: {
         ...mac.failed,
         no_passkeys: "This app can't use passkeys yet, so it can't answer for your Mac. Until it can, pair from Manut AI in Safari on this phone.",

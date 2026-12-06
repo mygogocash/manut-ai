@@ -139,5 +139,5 @@ test("the words are the person's language", async ({ page }) => {
   await openCode(page);
   await expect(page.getByTestId("kit-moved-merge")).toHaveText("Kit이 병합하게 하기");
   await expect(page.getByTestId("kit-moved-show")).toHaveText("양쪽 다 보기");
-  await expect(page.getByTestId("kit-sample-add")).toHaveText("가게 ID 추가");
+  await expect(page.getByTestId("kit-sample-add")).toHaveText("가맹점 ID 추가");
 });

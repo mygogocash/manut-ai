@@ -9,11 +9,13 @@ import { getStore } from "../state/store";
 import { holdAsks, resetAskDisplay } from "./askDisplay";
 import { displayState } from "./displayState";
 import { setForwarder, type Forwarder } from "./holder";
+import { resetTermPlacement, setTermPlacement } from "./termPlacement";
 
 const calls: string[] = [];
 const reset = () => {
   displayState.set({ phase: "main", laneId: null, away: false, note: null, focused: false });
   resetAskDisplay();
+  resetTermPlacement();
   setForwarder(null);
   calls.length = 0;
 };
@@ -87,6 +89,29 @@ describe("the store's open of a session", () => {
     await new Promise((resolve) => setTimeout(resolve, 0));
     expect(calls).toEqual([`forward lane ${other}`]);
     expect(getStore().getState().ui.session).toBe(mine);
+  });
+
+  it("brings the window forward for a terminal that is in it (item 266), and gives it back and opens it in main when the window cannot come forward", async () => {
+    const ss = getSessions();
+    const mine = ss.startTerminal("shell", "/w/main")!;
+    const other = ss.startTerminal("shell", "/w/other")!;
+    getStore().actions.openSession(mine);
+    let returned = 0;
+    const { onSessionReturn } = await import("./termPlacement");
+    onSessionReturn(() => void (returned += 1));
+    setTermPlacement({ sessionId: other });
+    shell({ holds: [other] });
+    getStore().actions.openSession(other);
+    await new Promise((resolve) => setTimeout(resolve, 0));
+    expect(calls).toEqual([`forward session-terminal ${other}`]);
+    expect(getStore().getState().ui.session).toBe(mine);
+    shell({ holds: [] });
+    calls.length = 0;
+    getStore().actions.openSession(other);
+    await new Promise((resolve) => setTimeout(resolve, 0));
+    expect(calls).toEqual([`forward session-terminal ${other}`]);
+    expect(returned).toBe(1);
+    expect(getStore().getState().ui.session).toBe(other);
   });
 
   it("opens it in main, after giving it back, when its window cannot come forward", async () => {

@@ -221,9 +221,9 @@ test.describe("in Practice", () => {
   });
 
   for (const [lang, title, ask, again, send] of [
-    ["ja", "お店をアカウントにつなぐ", "コードを受け取る", "新しいコードを受け取る", "LINE"],
-    ["ko", "가게를 내 계정에 연결하기", "코드 받기", "새 코드 받기", "LINE"],
-    ["zh", "把店铺关联到你的账号", "获取代码", "获取新代码", "LINE"],
+    ["ja", "ワークスペースをアカウントにつなぐ", "コードを受け取る", "新しいコードを受け取る", "LINE"],
+    ["ko", "워크스페이스를 내 계정에 연결하기", "코드 받기", "새 코드 받기", "LINE"],
+    ["zh", "把工作区关联到你的账号", "获取代码", "获取新代码", "LINE"],
   ] as const) {
     test(`says all of it in ${lang}, with the code the same in every language`, async ({ page }) => {
       await page.addInitScript((l) => localStorage.setItem("manut.lang", l), lang);
