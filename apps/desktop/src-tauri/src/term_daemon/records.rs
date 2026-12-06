@@ -234,6 +234,10 @@ pub struct ManifestSession {
     /// The masker's drawing state, when it is not the default; a predecessor from before it carried none.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub drawing: Option<Drawing>,
+    /// Whether a terminal's retained output went through the screen masker before it was kept. A predecessor from before
+    /// the masker wrote none, so a successor does not replay that history as masked (it may hold a credential).
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub masked: bool,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]

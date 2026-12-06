@@ -420,6 +420,48 @@ fn a_key_block_whose_rows_meet_at_the_screen_edge_is_masked_whole() {
     }
 }
 
+/// A key's body rows stay masked when the screen scrolls and the header leaves the top: no row of the body is shown
+/// because the line that opened the block is gone.
+#[test]
+fn a_key_body_stays_masked_after_its_header_scrolls_off() {
+    let size = Size { rows: 6, cols: 40 };
+    let body = ["YWJjZGVmZ2hpamtsbW5vcHFyc3R1dnd4eXo=", "bW5vcHFyc3R1dnd4eXphYmNkZWZnaGlqa2xt"];
+    let start = Instant::now();
+    let mut m = ScreenMasker::new(size);
+    let mut out = m.feed(b"\x1b[?1049h", start);
+    let draw = format!("{}-----BEGIN PRIVATE KEY-----{}{}{}{}", cup(0, 0), cup(1, 0), body[0], cup(2, 0), body[1]);
+    out.extend(m.feed(draw.as_bytes(), start));
+    out.extend(m.flush());
+    // the cursor goes to the last row and a line feed there scrolls the header off the top
+    out.extend(m.feed(format!("{}\r\nplain text", cup(5, 0)).as_bytes(), start));
+    out.extend(m.flush());
+    let mut p = vt100::Parser::new(NonZeroU16::new(6).unwrap(), NonZeroU16::new(40).unwrap(), 0);
+    p.process(&out);
+    let shown = p.screen().rows(0, 40).collect::<Vec<_>>().join("\n");
+    assert!(!shown.contains("BEGIN"), "the header should have scrolled off: {shown}");
+    assert!(shown.contains("plain text"), "{shown}");
+    for b in body {
+        assert!(!shown.contains(&b[..8]) && !shown.contains(&b[8..16]), "a body row is shown: {shown}");
+    }
+}
+
+/// A quoted value with no ASCII letter in it is masked while its closing quote is still to come: when the hold runs out
+/// first, nothing of it has gone to the page. Ordinary text in the same script, with no assignment, is shown.
+#[test]
+fn an_open_quoted_value_with_no_ascii_run_is_masked_at_the_deadline() {
+    let start = Instant::now();
+    let (mut m, mut out) = on_alt(start);
+    out.extend(m.feed(format!("{}password=\"รหัสลับของฉัน", cup(1, 0)).as_bytes(), start));
+    out.extend(m.poll(start + HOLD_TIME * 2));
+    out.extend(m.feed(format!("{}ข้อความธรรมดา", cup(3, 0)).as_bytes(), start + HOLD_TIME * 2));
+    out.extend(m.poll(start + HOLD_TIME * 4));
+    let p = page(&out);
+    let shown = (0..SIZE.rows).map(|r| row(&p, r)).collect::<Vec<_>>().join("\n");
+    assert!(!shown.contains("รหัส") && !shown.contains("ลับ"), "{shown}");
+    assert!(shown.contains("password=\""), "{shown}");
+    assert!(shown.contains("ข้อความธรรมดา"), "{shown}");
+}
+
 /// Mouse tracking beside 1049 on a program that stays on the alternate screen does not end the hold a key's tail waits in.
 #[test]
 fn a_mode_command_that_stays_keeps_the_hold_on_a_pending_tail() {

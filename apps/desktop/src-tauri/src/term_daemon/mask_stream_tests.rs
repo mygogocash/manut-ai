@@ -343,6 +343,21 @@ fn a_long_value_stays_masked_after_its_name_is_trimmed() {
     assert_eq!(after, b" done\r\n");
 }
 
+/// A quoted value that outgrows the kept context keeps its quote through every later trim, so a space inside it does not
+/// end the masking (the page and the history must never see the words after it).
+#[test]
+fn a_quoted_value_with_spaces_stays_masked_through_repeated_trims() {
+    let (mut m, t0) = (StreamMasker::new(), Instant::now());
+    let words = "qwertyuiopasdfghjklzxcvbnm qwertyuiopasdfghjklzxcvbnm ";
+    let mut out = m.feed(b"say password=\"", t0);
+    for _ in 0..400 {
+        out.extend(m.feed(words.as_bytes(), t0));
+    }
+    out.extend(m.flush());
+    let text = String::from_utf8(out).unwrap();
+    assert!(!text.contains("qwertyuiop"), "a masked word was shown at byte {}", text.find("qwertyuiop").unwrap_or(0));
+}
+
 /// A value whose name was trimmed away is read twice when a batch ends it and also ends in a long run: the first read must
 /// not end the continuation before the flush that follows it has masked the value's rest.
 #[test]

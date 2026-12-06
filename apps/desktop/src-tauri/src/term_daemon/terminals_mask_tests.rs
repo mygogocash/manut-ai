@@ -307,6 +307,58 @@ fn a_replay_after_a_failed_handover_is_not_followed_by_the_same_bytes_again() {
     assert_eq!(terminals.live[&id].unacked, replayed.len() as u64);
 }
 
+/// A predecessor from before the masker kept the program's own bytes, so a ring it hands over may hold a credential: the
+/// successor drops that history and says the replay is incomplete, instead of replaying it as masked. A ring from a
+/// masking predecessor is adopted whole.
+#[test]
+fn a_ring_from_a_predecessor_before_the_masker_is_not_replayed() {
+    let key = &keys()[0];
+    for masked in [false, true] {
+        let mut t = bare(SessionKind::Terminal);
+        t.pty = None;
+        t.record.status = SessionState::Exited { code: Some(0) };
+        t.ring.push(format!("token {key}\r\nnext\r\n").as_bytes());
+        let id = t.record.id.clone();
+        let mut old = Terminals::default();
+        old.live.insert(id.clone(), t);
+        let mut snap = old.snapshot().unwrap();
+        assert!(snap.manifest.sessions[0].masked, "a masking daemon says so");
+        snap.manifest.sessions[0].masked = masked;
+        let mut new = Terminals::adopt(snap.manifest, snap.output, snap.stderr, snap.reconstruction, vec![]).unwrap();
+        let replay = new.command(2, Message::Attach { id: id.clone(), replay: true }, &[], Instant::now());
+        let shown = sent(&replay);
+        let incomplete = replay.iter().any(|d| matches!(d.message, Message::ReplayEnd { complete: false, .. }));
+        if masked {
+            assert!(String::from_utf8_lossy(&shown).contains("next"));
+        } else {
+            assert!(shows_no_part_of(&shown, key) && !String::from_utf8_lossy(&shown).contains("next"));
+            assert!(incomplete, "the replay must say it is incomplete");
+        }
+    }
+}
+
+/// Flushed bytes a failed handover left are not sent to a peer that detached before the next tick: it has no credit for
+/// them. A same-peer attach without a replay still gets them afterwards, counted.
+#[test]
+fn flushed_bytes_are_not_sent_after_the_peer_detached() {
+    let key = &keys()[0];
+    let mut terminals = Terminals::default();
+    let mut t = bare(SessionKind::Terminal);
+    let now = Instant::now();
+    let mut out = vec![];
+    t.output(format!("token {}", &key[..20]).into_bytes(), now, &mut out);
+    let id = t.record.id.clone();
+    terminals.live.insert(id.clone(), t);
+    terminals.flush_held(now);
+    terminals.command(1, Message::Detach { id: id.clone() }, &[], now);
+    assert!(sent(&terminals.tick(now)).is_empty(), "output went to a detached peer");
+    assert_eq!(terminals.live[&id].unacked, 0);
+    terminals.command(1, Message::Attach { id: id.clone(), replay: false }, &[], now);
+    let delivered = sent(&terminals.tick(now));
+    assert!(!delivered.is_empty());
+    assert_eq!(terminals.live[&id].unacked, delivered.len() as u64);
+}
+
 /// Without a replay the same peer still gets the flushed bytes, and their credit is counted so an ack of them is valid.
 #[test]
 fn an_attach_without_a_replay_keeps_the_flushed_bytes_and_their_credit() {
@@ -325,6 +377,25 @@ fn an_attach_without_a_replay_keeps_the_flushed_bytes_and_their_credit() {
     assert_eq!(terminals.live[&id].unacked, delivered.len() as u64);
     let ack = terminals.command(1, Message::Ack { id, bytes: delivered.len() as u64 }, &[], now);
     assert!(!ack.iter().any(|d| matches!(d.message, Message::Error { .. })));
+}
+
+/// A masked redraw past one frame (a big screen's whole redraw after a resize) goes to the peer as frames of the replay's
+/// size, in order, and is counted once: a frame the encoder refuses would close the shared connection.
+#[test]
+fn a_masked_output_past_one_frame_is_delivered_in_wire_sized_frames_in_order() {
+    let mut t = bare(SessionKind::Terminal);
+    let now = Instant::now();
+    let limit = crate::sessions::COALESCE_BYTES;
+    let bytes: Vec<u8> = (0..limit * 2 + 5).map(|i| b'a' + (i % 26) as u8).collect();
+    let mut out = vec![];
+    t.emit(bytes.clone(), now, &mut out);
+    assert_eq!(out.len(), 3);
+    assert!(out.iter().all(|d| d.tail.len() <= limit));
+    assert_eq!(sent(&out), bytes);
+    assert_eq!(t.unacked, bytes.len() as u64);
+    let mut err = vec![];
+    t.emit_error(bytes.clone(), now, &mut err);
+    assert!(err.iter().all(|d| d.tail.len() <= limit) && sent(&err) == bytes);
 }
 
 /// The shadows' cells of every live terminal together are bounded: Open refuses past the budget, and a resize that would

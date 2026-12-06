@@ -428,21 +428,34 @@ impl StreamMasker {
         }
         // a masked value that reaches what was handed on goes on past the cut, without its name
         let sent = self.sent;
-        let spans = self.line_spans();
-        let open = spans.iter().find(|s| s.start < s.end && s.end >= sent);
-        self.cont = open.is_some();
-        self.quote = open.and_then(|s| {
-            // the quote the value is inside: one opened and not closed in the span, or the one just before it
-            let mut inside = None;
-            for c in self.line[s.clone()].chars() {
+        // What a flush would mask too: a quoted value with spaces in it is no span of the patterns until its closing quote
+        // comes, and is masked all the while by the probes, so a trim that read only the patterns would end it here.
+        let mut spans = self.line_spans();
+        let len = self.line.len();
+        spans.extend(probed(&self.line).into_iter().filter(|s| s.start < len).map(|s| s.start..s.end.min(len)));
+        let spans = merged(spans);
+        // A continuation already under way carries its delimiter: the span of a batch that is only more value has no
+        // opening quote in the line, and losing the delimiter here would end the value at its first inner space.
+        let carried = if self.cont { self.quote } else { None };
+        // the quote a span's value is inside: one opened and not closed in the span, or the one just before it
+        let quote_of = |line: &str, s: &Range<usize>| {
+            let mut inside = carried;
+            for c in line[s.clone()].chars() {
                 match inside {
                     Some(q) if q == c => inside = None,
                     None if c == '"' || c == '\'' => inside = Some(c),
                     _ => {}
                 }
             }
-            inside.or_else(|| self.line[..s.start].chars().next_back().filter(|c| matches!(c, '"' | '\'')))
-        });
+            inside.or_else(|| {
+                // a carried delimiter the span closed stays closed; only a fresh span reads the character before it
+                if carried.is_some() { None } else { line[..s.start].chars().next_back().filter(|c| matches!(c, '"' | '\'')) }
+            })
+        };
+        let open = spans.iter().find(|s| s.start < s.end && s.end >= sent);
+        let quote = open.and_then(|s| quote_of(&self.line, s));
+        self.cont = open.is_some();
+        self.quote = quote;
         let mut cut = self.sent - CONTEXT_KEEP;
         while !self.line.is_char_boundary(cut) {
             cut -= 1;

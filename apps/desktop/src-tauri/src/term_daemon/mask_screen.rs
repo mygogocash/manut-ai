@@ -14,7 +14,7 @@
 //! of a key whose tail is not drawn yet is masked too. The tail drawn before its head is the one order a single screen
 //! cannot tell from ordinary text, so the drawing is held [`HOLD_TIME`] after the read that changed the screen and the
 //! screen read then, as the stream masker holds a line's end: a key drawn within one hold in any order is masked whole.
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 use std::fmt::Write as _;
 use std::num::NonZeroU16;
 use std::ops::Range;
@@ -71,6 +71,9 @@ pub struct ScreenMasker {
     /// controls it was given, because vt100 keeps them private. Carried across a handover by [`Self::drawing`].
     drawing: Drawing,
     rows: HashMap<String, Vec<Range<usize>>>,
+    /// The texts of the rows the last scan read as a private key's body. When the header scrolls off the top, the body
+    /// rows left on screen are still a body: a row stays one while its text is in this set and is base64 as before.
+    bodies: HashSet<String>,
 }
 
 impl ScreenMasker {
@@ -94,6 +97,7 @@ impl ScreenMasker {
             since: None,
             drawing: Drawing::default(),
             rows: HashMap::new(),
+            bodies: HashSet::new(),
         }
     }
 
@@ -521,10 +525,16 @@ impl ScreenMasker {
         // A key block's body is rows of plain base64 that no pattern finds alone, so the header row that opens a block
         // makes the rows after it a body, as the stream masker reads lines (a row that is no body ends it).
         let mut block = false;
+        let mut bodies = HashSet::new();
         for (text, at) in texts {
             let trimmed = text.trim_end();
-            let body = block && mask_stream::block_body(trimmed);
-            block &= body;
+            // A row whose text was a body at the last scan is one still, though its header has scrolled off the top, so
+            // a base64 row is never shown for the header's leaving. Over-masking a row that repeats a key's text is safe.
+            let body = mask_stream::block_body(trimmed) && (block || self.bodies.contains(trimmed));
+            block = body;
+            if body && !trimmed.trim().is_empty() {
+                bodies.insert(trimmed.to_owned());
+            }
             let spans = if body {
                 let lead = trimmed.len() - trimmed.trim_start().len();
                 vec![lead..trimmed.len()]
@@ -546,6 +556,7 @@ impl ScreenMasker {
                 }
             }
         }
+        self.bodies = bodies;
         out
     }
 
@@ -582,6 +593,28 @@ pub(super) fn row_spans(text: &str) -> Vec<Range<usize>> {
                 .map(|s| from + s.start..from + s.end.min(end - from)),
         );
         i = end;
+    }
+    // A quote opened and not closed on the row: its value may hold no ASCII run at all (a password in Thai or Japanese),
+    // so no run's end is probed. The row is read as if the quote closed here, which is what the closing draw will do.
+    let mut open = None;
+    for (k, c) in text.char_indices() {
+        match open {
+            Some((_, q)) if q == c => open = None,
+            None if c == '"' || c == '\'' => open = Some((k, c)),
+            _ => {}
+        }
+    }
+    if let Some((at, q)) = open {
+        let shown = text.trim_end();
+        // read from before the quote, so the secret's name and its `=` stand in the text
+        let from = window(shown, at.min(shown.len()));
+        let closed = format!("{}{q}", &shown[from..]);
+        all.extend(
+            mask::mask_spans(&closed)
+                .into_iter()
+                .filter(|s| s.start < shown.len() - from)
+                .map(|s| from + s.start..from + s.end.min(shown.len() - from)),
+        );
     }
     mask_stream::merged(all)
 }
