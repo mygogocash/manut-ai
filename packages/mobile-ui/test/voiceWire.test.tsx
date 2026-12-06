@@ -7,7 +7,7 @@ import { act, fireEvent, render, screen } from "@testing-library/react";
 import { useState } from "react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { ChatPage } from "../src/frame/ChatPage";
-import { Composer } from "../src/chat/Composer";
+import { Composer, MESSAGE_MAX } from "../src/chat/Composer";
 import { MobileHostProvider, type MobileHost } from "../src/host";
 import { HomeComposer } from "../src/screens/home";
 import { useVoiceMode, type VoiceChat } from "../src/voiceui";
@@ -197,6 +197,21 @@ describe("the composer's microphone", () => {
     expect(engine.log.listens).toEqual([]);
   });
 
+  it("a second press withdraws the first press's open question, so its late yes saves no consent (CodeRabbit, #531)", async () => {
+    localStorage.setItem(PREF_KEYS.lang, "th-TH");
+    const engine = standIn({ onDevice: false });
+    box(engine);
+    await press();
+    expect(screen.getByTestId("voice-consent")).not.toBeNull();
+    // pressed again while the first question is open: that question goes at once, before the new status read answers
+    fireEvent.click(screen.getByTestId("chat-mic"));
+    expect(screen.queryByTestId("voice-consent")).toBeNull();
+    await settle();
+    await settle();
+    expect(localStorage.getItem(PREF_KEYS.where)).toBeNull();
+    expect(engine.log.listens).toEqual([]);
+  });
+
   it("says why when it cannot listen, in words", async () => {
     const engine = standIn({ mic: "denied" });
     box(engine);
@@ -259,6 +274,18 @@ describe("Home's pill", () => {
     fireEvent.click(screen.getByTestId("home-composer"));
     expect(onStart).toHaveBeenCalledExactlyOnceWith("plan the weekend sale");
     expect(engine.listening()).toBe(false);
+  });
+
+  it("never holds more than the first message takes: a longer dictation is cut at the limit (CodeRabbit, #531)", async () => {
+    const engine = standIn();
+    const onStart = pill(engine);
+    fireEvent.click(screen.getByTestId("home-mic"));
+    await settle();
+    await settle();
+    act(() => engine.hear("a".repeat(MESSAGE_MAX + 500)));
+    fireEvent.click(screen.getByTestId("home-composer"));
+    const first = onStart.mock.calls[0]?.[0] as string;
+    expect(first.length).toBeLessThanOrEqual(MESSAGE_MAX);
   });
 
   it("starts New chat with nothing when nothing was said", () => {
@@ -580,6 +607,57 @@ describe("Call, on a chat", () => {
     answer({ t: "done" });
     await settle();
     await settle();
+    expect(engine.log.listens).toHaveLength(1);
+    expect(screen.getByTestId("voice-mode-line").textContent).toContain(screenWords.waiting);
+  });
+
+  it("readiness lost while the first start is still waiting on the status read turns Call off, and it can start again (CodeRabbit, #531)", async () => {
+    const engine = standIn();
+    const status = engine.engines.ears.status;
+    const releases: (() => void)[] = [];
+    engine.engines.ears.status = async (lang) => {
+      await new Promise<void>((open) => void releases.push(open));
+      return status(lang);
+    };
+    const { set, show } = call(engine);
+    show(chatView());
+    await settle();
+    const down = chatView();
+    (down as unknown as { link: string }).link = "down";
+    show(down);
+    expect(set).toHaveBeenCalledWith(false);
+    releases[0]?.();
+    await settle();
+    await settle();
+    expect(engine.log.listens).toEqual([]);
+    // the connection returns and Call is asked for again: it starts, since the stale start no longer blocks it
+    show(chatView(), false);
+    show(chatView(), true);
+    await settle();
+    releases[1]?.();
+    await settle();
+    await settle();
+    await settle();
+    expect(engine.listening()).toBe(true);
+  });
+
+  it("a send still travelling after the chat echoed it keeps voice mode waiting, not giving up at the echo (CodeRabbit, #531)", async () => {
+    vi.useFakeTimers({ toFake: ["setInterval", "clearInterval", "Date"] });
+    const engine = standIn();
+    const { spies, show } = call(engine);
+    spies.sendMessage.mockImplementation(() => new Promise<{ t: string }>(() => undefined));
+    show(chatView());
+    await settle();
+    await settle();
+    await settle();
+    act(() => engine.hear("any news"));
+    act(() => void vi.advanceTimersByTime(PAUSE_MS + 300));
+    act(() => engine.end());
+    await settle();
+    // the chat shows the message already, so its receipt is gone, while the send itself has not answered
+    show(chatView({ messages: [{ id: "u1", role: "user", text: "any news", ts: SEC }] }));
+    await settle();
+    act(() => void vi.advanceTimersByTime(60_000));
     expect(engine.log.listens).toHaveLength(1);
     expect(screen.getByTestId("voice-mode-line").textContent).toContain(screenWords.waiting);
   });

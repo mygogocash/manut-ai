@@ -242,4 +242,35 @@ describe("Call and the workspace it was asked for (CodeRabbit, #531)", () => {
     await flush();
     expect(engine.log.listens).toHaveLength(1);
   });
+
+  it("does not start while a workspace's approvals could not be read in full, since its ask may wait (CodeRabbit, #531)", async () => {
+    const engine = standIn();
+    held.engines = engine.engines;
+    const w = quiet(await world());
+    const partial = { ...w, needs: w.needs.ok ? { ...w.needs, problems: [{ shop: "x", why: "unavailable" }] } : w.needs } as typeof w;
+    const pretend = practiceBackend();
+    const view = render(tree("chat", partial, vi.fn(), pretend));
+    await flush();
+    fireEvent.click(screen.getByTestId("chat-call"));
+    await flush();
+    expect(engine.log.listens).toEqual([]);
+    view.rerender(tree("chat", w, vi.fn(), pretend));
+    await flush();
+    expect(engine.log.listens).toHaveLength(1);
+  });
+
+  it("Home's Voice keeps its request while the view is still Home, and starts Call when Chat shows (CodeRabbit, #531)", async () => {
+    const engine = standIn();
+    held.engines = engine.engines;
+    const w = quiet(await world());
+    const pretend = practiceBackend();
+    const view = render(tree("today", w, vi.fn(), pretend));
+    await flush();
+    fireEvent.click(screen.getByTestId("home-voice"));
+    await flush();
+    view.rerender(tree("chat", w, vi.fn(), pretend));
+    await flush();
+    expect(screen.getByTestId("chat-call").getAttribute("aria-pressed")).toBe("true");
+    expect(engine.log.listens).toHaveLength(1);
+  });
 });

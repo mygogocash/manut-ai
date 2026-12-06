@@ -12,6 +12,7 @@
 // (`HomeComposer`) because the shell docks it above the tab bar, outside the page's scroll.
 import { Tag } from "@manut/ui-kit";
 import { useState, type ReactNode } from "react";
+import { MESSAGE_MAX } from "../../chat/Composer";
 import { NewChatIcon } from "../../frame/icons";
 import { fill, type FrameWords } from "../../strings/frame";
 import { useMic } from "../../voiceui/useVoice";
@@ -135,7 +136,7 @@ export function HomeScreen(props: HomeScreenProps) {
  *  the pill is pressed: nothing is sent by itself, and the microphone stops when the pill is pressed. */
 export function HomeComposer({ words, state, onStart, mic = false }: { words: ComposerWords; state: ComposerState; onStart: (message?: string) => void; mic?: boolean }) {
   const [said, setSaid] = useState("");
-  const voice = useMic({ enabled: mic && state === "start", text: said, setText: setSaid, asking: false });
+  const voice = useMic({ enabled: mic && state === "start", text: said, setText: setSaid, asking: false, max: MESSAGE_MAX });
   if (state === "reason") {
     return (
       <p className="hs-reason" data-testid="home-composer-reason">

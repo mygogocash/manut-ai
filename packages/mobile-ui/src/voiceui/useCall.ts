@@ -43,6 +43,10 @@ export function useCall(call: Call | undefined, chat: VoiceChat, ready: boolean)
     if (!ready) {
       if (asked.current) {
         run.current += 1;
+        // The flag goes off with it, as when voice mode returns to off after running: a start still pending was cancelled and
+        // can no longer clear it, and a flag left on would block the restart and show End Call over a silent screen.
+        asked.current = false;
+        set.current?.(false);
         modeRef.current.stop();
       }
       return;

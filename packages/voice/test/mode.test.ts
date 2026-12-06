@@ -144,6 +144,13 @@ describe("voice mode, step by step", () => {
     expect(walk([{ type: "tick", at: 200 + WAIT_START_MS }], settled.s).types).toEqual(["listen"]);
   });
 
+  it("an answer that arrives in the same update as the ask's decision is read, not waited past (CodeRabbit, #531)", () => {
+    const asked = walk([{ type: "start", running: false, asking: true, at: 0 }]).s;
+    const both = walk([chat(false, false, "Approved and done.", 1_000)], asked);
+    expect(both.s.phase).toBe("speaking");
+    expect(both.types).toEqual(["speak"]);
+  });
+
   it("after an ask is decided with no turn running, the wait ends within the bound, and an answer inside it is read (CodeRabbit, #531)", () => {
     const asked = walk([{ type: "start", running: false, asking: true, at: 0 }]).s;
     const cleared = walk([{ type: "chat", running: false, asking: false, answer: null, at: 1_000 }], asked);

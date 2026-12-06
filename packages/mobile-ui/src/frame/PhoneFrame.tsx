@@ -403,8 +403,10 @@ function FrameBody({ s, words, backend, practice, practiceNote, clock = Date.now
   }
 
   const canStart = entries.some((e) => e.remote.may("start"));
-  // Voice (item 346b) is shown only where the host has an engine and the person may send. Home's Voice goes to the Manut chat
-  // and starts voice mode there; Call is the same on the Manut tab's chat. Neither is shown where that chat cannot be sent to.
+  // Voice (item 346b) is shown only where the host has an engine and the person may send. Home's Voice goes to the chat the Manut
+  // tab opens (`manutPage`) and starts voice mode there; Call is the same on that tab's chat. That chat is the Mac's `buddy` where
+  // one is listed, else the chat the app opens on, which can be a task chat: a task chat is a valid place to talk, since the
+  // phone sends to it as the composer does. Where the page is `buddy` (which a phone cannot send to) neither is shown.
   const manutTarget = manutPage(chats, cloudOn);
   const manutRemote = manutTarget.kind === "chat" ? entries.find((e) => e.id === manutTarget.place.host)?.remote : undefined;
   const voiceFromHome = voice != null && manutTarget.kind === "chat" && mayTalk(manutRemote, manutTarget.place.chat);

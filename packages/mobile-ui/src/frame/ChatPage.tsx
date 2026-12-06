@@ -174,6 +174,9 @@ export function ChatPage({ s, words, remote, place, now, companion = false, call
   const seen = useRef<{ chat: string; ids: Set<string> } | null>(null);
   const [said, setSaid] = useState("");
   const [outgoing, setOutgoing] = useState<readonly Outgoing[]>([]);
+  // Sends that have not settled. Apart from the receipts shown: a message echoed back by the chat loses its receipt while its send
+  // is still travelling, and voice mode's no-answer clock must wait on the send itself.
+  const [inFlight, setInFlight] = useState(0);
   const [why, setWhy] = useState<ReadonlyMap<number, { text: string | null; final: boolean }>>(() => new Map());
   const nextKey = useRef(0);
   const paired = view.phase === "paired" ? view : null;
@@ -209,7 +212,9 @@ export function ChatPage({ s, words, remote, place, now, companion = false, call
     atEnd.current = true;
     setOutgoing((was) => (again ? withReceipt(was, key, "sending") : [...was, { key, text, receipt: "sending", before: ids }]));
     const was = remote.view.phase === "paired" ? remote.view.operation : null;
+    setInFlight((n) => n + 1);
     void remote.sendMessage(text).then((answer) => {
+      setInFlight((n) => n - 1);
       const after = remote.view;
       // The operation's note belongs to the send that wrote it. A send that came back with no answer and left the operation
       // as it found it never started one (another was busy, or the grant fell meanwhile), so the note there is an earlier
@@ -232,7 +237,7 @@ export function ChatPage({ s, words, remote, place, now, companion = false, call
     {
       // The turn, and apart from it the send still travelling: a send answered before the Mac shows the turn is not a turn that ended.
       running: open?.view.state === "working",
-      sending: pending.some((o) => o.receipt === "sending"),
+      sending: inFlight > 0,
       asking,
       answers: heard.filter((msg) => msg.role !== "user").map((msg) => ({ id: msg.id, text: msg.text })),
       send: (text) => send(text),

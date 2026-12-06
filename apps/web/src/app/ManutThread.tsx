@@ -15,7 +15,7 @@ import {
   type CompanionRefusal,
   type Pager,
 } from "./companion";
-import { mayAnswer, type Ask, type NeedsRead } from "./needs";
+import { mayAnswer, readInFull, type Ask, type NeedsRead } from "./needs";
 import type { AppStrings } from "./strings";
 
 /// The Manut tab on `/app/` with the mobile shell (item 342, Gate G4): the shop's one lifelong conversation with Manut, and
@@ -292,9 +292,9 @@ function Thread({ s, api, shops, needs, answered, busy, live, onAnswer, onPassed
       answers: (pager?.messages ?? []).filter((one) => one.from !== "owner").map((one) => ({ id: one.key, text: one.text })),
       send: (text) => send(text),
     },
-    // Only after the first read of the approvals: until it answers, an ask that already waits would not show, and Call would send it
-    // what was heard as an ordinary message.
-    !!shop && !!pager && live && needs !== null,
+    // Only after a complete read of the approvals: until it answers, or while a workspace's listing failed, an ask that already
+    // waits would not show, and Call would send it what was heard as an ordinary message.
+    !!shop && !!pager && live && readInFull(needs),
   );
 
   const when = (ms: number) => whenText(s, new Date(ms).toISOString(), now);

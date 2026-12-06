@@ -98,7 +98,8 @@ export function step(s: ModeState, e: ModeEvent): Step {
       if (e.asking) return { state: s, effects: [] };
       // Decided: the agent goes on, and its answer is read when it comes. No turn is taken as seen unless the chat says one runs,
       // so a decision that starts nothing ends the wait within WAIT_START_MS instead of leaving it open for good.
-      return { state: waiting(s, e.at, e.running, !!e.sending), effects: [] };
+      // The answer may arrive in the same update as the decision, so the wait below reads it now instead of missing it.
+      s = waiting(s, e.at, e.running, !!e.sending);
     }
     if (hearing && (e.running || e.sending)) {
       // A message went from the box by hand (or a queued one): its answer is read, then voice mode listens again. A send alone is

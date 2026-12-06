@@ -3,7 +3,8 @@
 // before audio leaves the device (`planListen`) before they listen the first time.
 //
 // The rule that holds them all: voice never answers an ask. An ask that opens (the `asking` flag the screen reads from its
-// chat) stops listening and reading in the same render, the one sentence is said, and nothing heard before it is sent.
+// chat) stops listening and reading in the commit that shows it (layout effects, which run before the browser paints and before
+// any more speech can be recognized), the one sentence is said, and nothing heard before it is sent.
 // Dictation sends nothing at all; voice mode has no road to an ask's buttons, and its machine ignores what is heard while it
 // waits on one (`@manut/voice` mode.ts, `ASK_RULE`). While an ask waits the microphone and Voice cannot be started.
 import {
@@ -21,7 +22,7 @@ import {
   type Refusal,
   type VoiceEngines,
 } from "@manut/voice";
-import { useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from "react";
+import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import { useOptionalMobileHost } from "../host";
 import { ConsentCard, VoiceLine } from "./VoiceUi";
 import { langName, routeName, voiceWords } from "./words";
@@ -131,7 +132,7 @@ export function useMic({ enabled, text, setText, asking, max }: { enabled: boole
   // An ask opened while it listened: stop at once and say the one sentence. Nothing was ever going to be sent. One that opens
   // while the question before audio leaves is still open withdraws the question too, so a "yes" after it starts nothing.
   const was = useRef(false);
-  useEffect(() => {
+  useLayoutEffect(() => {
     const opened = asking && !was.current;
     was.current = asking;
     if (!opened) return;
@@ -147,6 +148,9 @@ export function useMic({ enabled, text, setText, asking, max }: { enabled: boole
     if (mic.view.kind !== "off") return mic.stop();
     setNote(null);
     const lang = readPrefs().lang;
+    // A card left open by an earlier press is withdrawn: that request ends as "not now" and saves no consent for a listen this
+    // press has made stale.
+    consent.dismiss();
     const mine = ++attempt.current;
     // The question is opened only for a press that is still the current one: a press cancelled while the status read was
     // pending must not put a card on the screen, whose "yes" would be saved as consent for a listen that never starts.
@@ -253,12 +257,12 @@ export function useVoiceMode(chat: VoiceChat): Mode {
     },
     [mode],
   );
-  // The chat's state reaches voice mode on every change: an ask that opens stops it listening and reading in this commit.
+  // The chat's state reaches voice mode on every change: an ask that opens stops it listening and reading in this commit (a layout effect, before paint).
   const last = chat.answers.at(-1)?.id ?? "";
-  useEffect(() => {
+  useLayoutEffect(() => {
     mode?.chat(chat.running, chat.asking, chat.sending ?? false);
   }, [mode, chat.running, chat.asking, chat.sending, last, chat.answers.length]);
-  useEffect(() => {
+  useLayoutEffect(() => {
     if (chat.asking) {
       attempt.current += 1;
       dismiss.current();
