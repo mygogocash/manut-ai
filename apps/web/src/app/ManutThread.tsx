@@ -4,7 +4,7 @@ import { useCallback, useEffect, useLayoutEffect, useRef, useState, type ReactNo
 import type { PilotApi, WebShop } from "../api";
 import { langOf } from "../format";
 import { Loading, OWNER_TOUCH as TOUCH, Pulse, whenText } from "../ui/owner";
-import { answeredWords, AskCard, type Tone } from "./AskCard";
+import { answeredWords, AskCard, NeedsNotices, type Tone } from "./AskCard";
 import { askId, type Outcome } from "./asks";
 import {
   finalCompanionRefusal,
@@ -50,6 +50,9 @@ export type ManutThreadProps = {
   onAnswer: (ask: Ask, effect: OptionEffect) => void;
   /// After a request was passed on: read what waits again, so its card shows the note.
   onPassedOn: () => void;
+  /// Whether the tab is showing. The thread stays mounted while hidden (display: none), where a scroller has no height and
+  /// cannot be scrolled, so the scroll to the newest message waits for this to turn true. Absent means showing.
+  visible?: boolean;
   now?: number;
 };
 
@@ -74,11 +77,21 @@ export function timelineOf(messages: readonly CompanionMessage[], needs: NeedsRe
     items.push({ at: ask.approval.record.request.createdAt, key: `a:${id}`, ask, settled });
   };
   if (needs?.ok) {
-    for (const ask of needs.asks) add(ask, false);
+    // A request in both lists was settled between the two reads, so the recent list's record is the true one: the open
+    // record is never drawn for a request found there, even when the settled one is too old to be drawn at all. The match is
+    // on the request, not its revision: the reads are made one after the other, so a request revised and then settled between
+    // them has an open record of one revision and a settled one of the next, and a settled request is never revised again.
+    const recent = new Set(needs.recent.map((ask) => `${ask.shop.id}/${ask.approval.record.request.id}`));
+    for (const ask of needs.asks) if (!recent.has(`${ask.shop.id}/${ask.approval.record.request.id}`)) add(ask, false);
+    // The shop's own record of a settled request is authoritative: when an answer kept here (one that came back unclear) is
+    // now in the recent list, the record is drawn and the old open card is not, so Approve and Decline never come back.
+    const from = done || messages.length === 0 ? Number.NEGATIVE_INFINITY : messages[0]!.at;
+    for (const ask of needs.recent) {
+      const id = askId(ask.approval);
+      if (ask.approval.record.request.createdAt >= from || answered.has(id)) add(ask, true);
+    }
     // Answered here since the last read: still a card, with what the answer came to.
     for (const one of answered.values()) add(one.ask, false);
-    const from = done || messages.length === 0 ? Number.NEGATIVE_INFINITY : messages[0]!.at;
-    for (const ask of needs.recent) if (ask.approval.record.request.createdAt >= from) add(ask, true);
   }
   return items.toSorted((a, b) => a.at - b.at || Number("ask" in a) - Number("ask" in b));
 }
@@ -86,7 +99,14 @@ export function timelineOf(messages: readonly CompanionMessage[], needs: NeedsRe
 /// The owned workspace whose companion this is: the first one the person owns that is open now.
 export const companionShopOf = (shops: readonly WebShop[]): WebShop | null => shops.find((shop) => shop.role === "owner" && shop.ready) ?? null;
 
-export function ManutThread({ s, api, shops, needs, answered, busy, live, onAnswer, onPassedOn, now = Date.now() }: ManutThreadProps) {
+/// The conversation of the owned workspace. It is mounted afresh for each workspace, so a message waiting to be sent again, a
+/// read still on its way and the paging of one workspace can never reach another after a session refresh chooses a different
+/// one. Within one workspace a retry stays as it is.
+export function ManutThread(props: ManutThreadProps) {
+  return <Thread key={companionShopOf(props.shops)?.id ?? ""} {...props} />;
+}
+
+function Thread({ s, api, shops, needs, answered, busy, live, onAnswer, onPassedOn, visible = true, now = Date.now() }: ManutThreadProps) {
   const w = s.companion;
   const shop = companionShopOf(shops);
   const [pager, setPager] = useState<Pager | null>(null);
@@ -97,12 +117,20 @@ export function ManutThread({ s, api, shops, needs, answered, busy, live, onAnsw
   const [file, setFile] = useState<Attachment | null>(null);
   const pagerNow = useRef<Pager | null>(null);
   pagerNow.current = pager;
+  const visibleNow = useRef(visible);
+  visibleNow.current = visible;
   const scroller = useRef<HTMLDivElement>(null);
   const atEnd = useRef(true);
   /// Where the reader was before earlier messages arrived above them: the scroller's height and position then.
   const anchor = useRef<{ height: number; top: number } | null>(null);
+  /// A page of earlier messages that arrived while the thread was hidden, held until it shows.
+  const parked = useRef<Pager | null>(null);
   const nextKey = useRef(0);
   const shopId = shop?.id ?? null;
+  /// Counts the person's tries to open the conversation again after it failed, so a try runs the opening effect once more.
+  const [attempt, setAttempt] = useState(0);
+  /// What Manut last answered, said aloud once. Earlier pages read as the person scrolls up are never announced as new.
+  const [announce, setAnnounce] = useState("");
 
   // Opening the tab reads the conversation once; a workspace changing reads it again.
   useEffect(() => {
@@ -118,29 +146,64 @@ export function ManutThread({ s, api, shops, needs, answered, busy, live, onAnsw
     return () => {
       gone = true;
     };
-  }, [api, shopId]);
+  }, [api, shopId, attempt]);
+
+  // An opening that failed for want of a connection is tried again when the connection returns, without the person leaving
+  // the tab and coming back; any other failure waits for the Try again button beside it.
+  useEffect(() => {
+    if (problem !== "offline") return;
+    const back = () => setAttempt((n) => n + 1);
+    window.addEventListener("online", back);
+    return () => window.removeEventListener("online", back);
+  }, [problem]);
+
+  /// Puts a page of earlier messages above what is held. The reader's place is taken now, as the page goes in, not when it was
+  /// asked for: they may have scrolled while it came.
+  const putOlder = useCallback((page: Pager) => {
+    const at = scroller.current;
+    // A place is kept only when the page adds messages above the held ones. An empty page (every segment left was removed)
+    // changes no dependency of the layout effect, so a place kept for it would be used by the next send and move the
+    // reader up the thread instead of leaving them at the newest message.
+    const held = new Set((pagerNow.current?.messages ?? []).map((one) => one.key));
+    const adds = page.messages.some((one) => !held.has(one.key));
+    anchor.current = at && adds ? { height: at.scrollHeight, top: at.scrollTop } : null;
+    // Earlier messages go above whatever is held now, a message sent meanwhile included.
+    setPager((current) => {
+      if (!current) return page;
+      const held = new Set(current.messages.map((one) => one.key));
+      const added = page.messages.filter((one) => !held.has(one.key));
+      return { ...page, messages: [...added, ...current.messages], live: current.live };
+    });
+  }, []);
 
   const older = useCallback(() => {
     const was = pagerNow.current;
     if (!shopId || !was || was.done || loadingOlder) return;
-    const el = scroller.current;
-    anchor.current = el ? { height: el.scrollHeight, top: el.scrollTop } : null;
     setLoadingOlder(true);
     void readOlder(api, shopId, was).then((read) => {
-      setLoadingOlder(false);
       if (!read.ok) {
-        anchor.current = null;
+        setLoadingOlder(false);
         return;
       }
-      // Earlier messages go above whatever is held now, a message sent meanwhile included.
-      setPager((current) => {
-        if (!current) return read.value;
-        const held = new Set(current.messages.map((one) => one.key));
-        const added = read.value.messages.filter((one) => !held.has(one.key));
-        return { ...read.value, messages: [...added, ...current.messages], live: current.live };
-      });
+      // Hidden, the scroller reports zero height, so no place can be taken from it, and the browser keeps its old scrollTop
+      // across the toggle while the page would push the content down. The page waits and goes in when the thread shows.
+      if (!visibleNow.current) {
+        parked.current = read.value;
+        return;
+      }
+      setLoadingOlder(false);
+      putOlder(read.value);
     });
-  }, [api, shopId, loadingOlder]);
+  }, [api, shopId, loadingOlder, putOlder]);
+
+  // A page that arrived while the thread was hidden goes in now, with the reader's place taken just before it does.
+  useEffect(() => {
+    if (!visible || !parked.current) return;
+    const page = parked.current;
+    parked.current = null;
+    setLoadingOlder(false);
+    putOlder(page);
+  }, [visible, putOlder]);
 
   const send = (text: string, again?: Pending) => {
     const was = pagerNow.current;
@@ -157,6 +220,9 @@ export function ManutThread({ s, api, shops, needs, answered, busy, live, onAnsw
         return;
       }
       setPending((list) => list.filter((one) => one.key !== key));
+      const before = new Set(was.messages.map((one) => one.key));
+      const answer = read.value.messages.findLast((one) => one.from !== "owner" && !before.has(one.key));
+      if (answer) setAnnounce(answer.text);
       setPager((current) => {
         if (!current) return read.value;
         const held = new Set(current.messages.map((one) => one.key));
@@ -172,14 +238,15 @@ export function ManutThread({ s, api, shops, needs, answered, busy, live, onAnsw
   // Earlier messages keep the reader where they were; anything new at the end follows them if they were at the end.
   useLayoutEffect(() => {
     const el = scroller.current;
-    if (!el) return;
+    // Hidden, the scroller has no box and a scrollTop set now would be lost; the effect runs again when it shows.
+    if (!el || !visible) return;
     if (anchor.current) {
       el.scrollTop = anchor.current.top + (el.scrollHeight - anchor.current.height);
       anchor.current = null;
       return;
     }
     if (atEnd.current) el.scrollTop = el.scrollHeight;
-  }, [pager?.messages.length, lastKey]);
+  }, [pager?.messages.length, lastKey, visible]);
 
   const onScroll = () => {
     const el = scroller.current;
@@ -198,7 +265,16 @@ export function ManutThread({ s, api, shops, needs, answered, busy, live, onAnsw
 
   let lead: ReactNode = null;
   if (!shop) lead = <p className="hint pf-flat" data-testid="companion-no-owned">{w.noOwned}</p>;
-  else if (problem) lead = <div className="banner warn" role="status" data-testid="companion-problem"><span className="grow">{w.why[problem]}</span></div>;
+  else if (problem) lead = (
+    <div className="banner warn" role="status" data-testid="companion-problem">
+      <span className="grow">{w.why[problem]}</span>
+      {!finalCompanionRefusal(problem) && (
+        <button type="button" className="btn" style={TOUCH} onClick={() => setAttempt((n) => n + 1)} data-testid="companion-retry">
+          {w.tryAgain}
+        </button>
+      )}
+    </div>
+  );
   else if (!pager) lead = <Loading label={w.loading} />;
 
   return (
@@ -214,12 +290,13 @@ export function ManutThread({ s, api, shops, needs, answered, busy, live, onAnsw
             </div>
           )}
           {lead}
+          {needs?.ok && <NeedsNotices s={s} needs={needs} />}
           {pager && pager.messages.length === 0 && pending.length === 0 && <p className="hint pf-flat">{w.empty}</p>}
           {items.map((item) =>
             "message" in item ? (
               <Bubble key={item.key} s={s} message={item.message} when={when(item.at)} seen={item.message.key === seenKey} />
             ) : item.settled ? (
-              <Settled key={item.key} s={s} ask={item.ask} now={now} />
+              <Settled key={item.key} s={s} ask={item.ask} outcome={answered.get(askId(item.ask.approval)) ?? null} now={now} />
             ) : (
               <div key={item.key} className="pf-ask" data-testid="companion-ask">
                 <AskCard
@@ -255,6 +332,10 @@ export function ManutThread({ s, api, shops, needs, answered, busy, live, onAnsw
           ))}
         </div>
       </div>
+      {/* Said once after each answer, apart from the thread, so a screen reader hears Manut's reply without the whole page again. */}
+      <p role="status" aria-live="polite" style={{ position: "absolute", width: 1, height: 1, overflow: "hidden", clip: "rect(0 0 0 0)", whiteSpace: "nowrap" }} data-testid="companion-announce">
+        {announce}
+      </p>
       {shop && pager && (
         <footer className="pf-foot">
           {/* The sheet and the attached file are rows of the foot's column, above the box: inside `.pf-box`, a row, the
@@ -312,7 +393,10 @@ function Bubble({ s, message, when, seen }: { s: AppStrings; message: CompanionM
 }
 
 /// A request settled elsewhere, at the time it was asked: what it was, and how it was settled, from the shop's record.
-function Settled({ s, ask, now }: { s: AppStrings; ask: Ask; now: number }) {
+/// What the person's own answer came to is kept beside the record when it was a warning (a send that failed, an action this
+/// build does not know), since the record says only that it was approved. An answer that came back unclear is not kept: the
+/// record being drawn here is the proof that it settled, so "we could not tell" would no longer be true.
+function Settled({ s, ask, outcome, now }: { s: AppStrings; ask: Ask; outcome: Answered | null; now: number }) {
   const detail = ask.approval.record.request.detail as { text?: unknown } | undefined;
   const words = typeof detail?.text === "string" ? detail.text : "";
   return (
@@ -324,6 +408,11 @@ function Settled({ s, ask, now }: { s: AppStrings; ask: Ask; now: number }) {
       <span className="hint" style={{ margin: 0 }}>
         {answeredWords(s, ask, now)}
       </span>
+      {outcome && outcome.outcome.kind !== "unclear" && (outcome.tone === "warn" || outcome.tone === "err") && (
+        <div className={`banner ${outcome.tone}`} role="alert" data-testid="companion-settled-outcome">
+          <span className="grow">{outcome.text}</span>
+        </div>
+      )}
     </div>
   );
 }
@@ -351,7 +440,14 @@ function PassOn({ s, api, ask, live, onPassedOn }: { s: AppStrings; api: PilotAp
     }
     setState("busy");
     try {
-      const answer = await api.webPassOn({ shop: ask.shop.id, requestId: ask.approval.record.request.id, note: trimmed });
+      const post = () => api.webPassOn({ shop: ask.shop.id, requestId: ask.approval.record.request.id, note: trimmed });
+      let answer = await post();
+      // An ended workspace session is opened again once, as the companion's reads and the approvals listing do, and the note
+      // is posted again. A 401 means the note was not accepted, so posting it again cannot send it twice.
+      if (answer.status === 401 && (answer.body as { error?: unknown } | null)?.error !== "signed_out") {
+        await api.webShops();
+        answer = await post();
+      }
       if (answer.status === 200) {
         setState("done");
         onPassedOn();

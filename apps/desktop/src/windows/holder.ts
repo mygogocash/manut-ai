@@ -10,6 +10,7 @@
 import { askDisplay } from "./askDisplay";
 import { displayState } from "./displayState";
 import type { Target } from "./protocol";
+import { returnSessionTerminal, sessionAway, sessionWatchedAway } from "./termPlacement";
 
 /** What the display lends the places that move the person: the shell's two focus commands, and the way a lane is given back. */
 export interface Forwarder {
@@ -111,3 +112,26 @@ export function bringChatForward(chat: string): Promise<boolean> {
 export function secondaryWatching(chat: string): boolean {
   return askDisplay(chat) === "elsewhere" && displayState.get().focused;
 }
+
+/** Takes the person to TERMINALS session `id`'s terminal, when it is in the second window (item 266): that window comes forward and true is
+ *  returned, and main is not moved. A terminal that is not there is false, and the caller shows the session in main. One that is there but
+ *  whose window cannot be brought forward (it is gone) is given back to main first and then false, so the session is where main shows it and
+ *  not behind a placeholder for a window that is not there, as `bringLaneForward` does for a lane. */
+export async function bringTerminalForward(id: string): Promise<boolean> {
+  if (!sessionAway(id)) return false;
+  if (await bringForward({ kind: "session-terminal", sessionId: id })) return true;
+  // the failure can arrive late, after the second window took another session's terminal: only the requested one is given back
+  if (sessionAway(id)) returnSessionTerminal();
+  return false;
+}
+
+/** Whether session `id` is in the second window, as a lane or as a terminal: what a row or a notification's click asks before it opens the
+ *  session in main. */
+export const sessionAwayAnywhere = (id: string): boolean => laneAway(id) || sessionAway(id);
+
+/** Takes the person to session `id` in the second window, whichever it holds it as. False when it holds it as neither. */
+export const bringSessionForward = (id: string): Promise<boolean> => (laneAway(id) ? bringLaneForward(id) : bringTerminalForward(id));
+
+/** Whether the person is looking at session `id`'s terminal in the second window now: it holds the terminal and has the keyboard. What a
+ *  session in view in main is for notifications and unseen marks (sessions.ts `watching`, store.ts `notifySessionNote`). */
+export const secondaryWatchingTerminal = (id: string): boolean => sessionWatchedAway(id);

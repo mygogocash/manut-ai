@@ -30,6 +30,11 @@ export const phone: Record<keyof typeof en, string> = {
   "phone.allClear": "没有需要你处理的事",
   "phone.allClearBody": "团队在做某件事之前先问你时，问题会显示在这里。",
   "phone.recent": "最近的聊天",
+  "phone.greetNamed": "{greeting},{name}",
+  "phone.homeAsk": "今天想做什么?",
+  "phone.deck": "此刻",
+  "phone.askAnything": "随便问",
+  "phone.cannotStart": "这部手机可以查看和回复,但暂时还不能发起聊天。",
   // the chat
   "phone.boxLocked": "请在 Mac 上发送消息。这部手机可以查看和回答。",
   "phone.showAll": "显示全部",

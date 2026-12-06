@@ -43,6 +43,17 @@ it("uses the machine's own name and reports agent sign-in flags and active turn 
   expect(JSON.stringify(status)).not.toContain("/private/");
 });
 
+it("names the editors this machine has, ids only, and none when they cannot be read (item 278k)", async () => {
+  const s = setup();
+  expect((await s.work.status()).editors).toBeUndefined();
+  s.d.editors = async () => ["vscode", "zed"];
+  expect((await s.work.status()).editors).toEqual(["vscode", "zed"]);
+  s.d.editors = async () => { throw new Error("/private/shell"); };
+  const status = await s.work.status();
+  expect(status.editors).toEqual([]);
+  expect(JSON.stringify(status)).not.toContain("/private");
+});
+
 it("counts an open ask after the turn ends, and preparing lanes and agent terminals before a chat exists", () => {
   const s = setup(), chat = s.d.store.getState().chats["agent:s1"]!;
   chat.turn = null;
@@ -235,4 +246,21 @@ it("leaves send untouched by a role: a chat already running is not new work", as
   s.setRole(kept("some-other-id"));
   expect(await s.work.send("agent:s1", "allow", () => null)).toBeNull();
   expect(s.route).toHaveBeenCalledWith("s1", "allow");
+});
+
+it("names the simulator tools in status as two words only, and leaves them out when the shell cannot say (item 277)", async () => {
+  const s = setup();
+  expect((await s.work.status()).tools).toBeUndefined();
+  s.d.tools = async () => ({ ios: true, android: false, path: "/Applications/Xcode.app" } as { ios: boolean; android: boolean });
+  expect((await s.work.status()).tools).toEqual({ ios: true, android: false });
+  s.d.tools = async () => { throw new Error("no shell"); };
+  expect((await s.work.status()).tools).toBeUndefined();
+});
+
+it("sends the tools' versions as plain numbers only, whatever the shell handed over (item 277b)", async () => {
+  const s = setup();
+  s.d.tools = async () => ({ ios: true, android: true, versions: { xcode: "16.2", emulator: "/Users/me/sdk", platformTools: "35.0.2" } });
+  expect((await s.work.status()).tools).toEqual({ ios: true, android: true, versions: { xcode: "16.2", platformTools: "35.0.2" } });
+  s.d.tools = async () => ({ ios: true, android: false, versions: { xcode: "no" } });
+  expect((await s.work.status()).tools).toEqual({ ios: true, android: false });
 });

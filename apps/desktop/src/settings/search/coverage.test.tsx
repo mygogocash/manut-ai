@@ -29,6 +29,9 @@ function drawnRows(html: string): string[] {
 const OWN: Record<string, string[]> = {
   // what the sign-in group says when the app runs no API (item 231): in place of the sign-in, which comes with a session
   general: ["Signing in isn't set up on this computer yet. To work on your real shop, choose Connected in Settings › Developer."],
+  // each provider's name heads its key part (item 304): a name is no setting to search for, and the head is not a `Row`, so a
+  // search never holds it back
+  ai: ["OpenAI", "Anthropic"],
   // what Practice says in place of a form's fields
   developer: [
     "Practice: nothing is sent and nothing is kept. Try signing in with a pretend code.",
@@ -38,7 +41,7 @@ const OWN: Record<string, string[]> = {
 
 /** A row whose name is the person's own, drawn for the line of its note (`Row`'s `as`). */
 const ALIAS: Record<string, Record<string, string>> = {
-  general: { "Not set up yet": "Your name, your shop and where it sells, kept on this computer." },
+  general: { "Not set up yet": "Its name, what you do and where people write to you, kept on this computer." },
 };
 
 /** Pages a render in node cannot draw: the page reads the Mac's shell as it draws. The Playwright spec draws them. */

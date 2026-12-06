@@ -18,9 +18,15 @@ export interface MachineStatus {
   roads?: { relay: boolean; tailnet: boolean; local?: boolean };
   lanes?: { id: string; title: string }[];
   pairing?: { phase: string; link?: string; expiresAt?: number };
+  /** Which phone simulator tools this machine has (item 277): names only, so a client and the freest rule can tell a machine that
+   *  can run a simulator without asking it to list any. Left out when the shell cannot say. */
+  tools?: { ios: boolean; android: boolean; versions?: { xcode?: string; emulator?: string; platformTools?: string } };
   /** What this machine is kept for (part 14, item 278e). The project ids of "These projects only" are for a connection that may read
    *  `projects` alone (serve.ts `#statusFor`). A machine that sends no role is read as Anything, as one built before roles is. */
   role?: RoleStatus;
+  /** The ids of item 107's editors installed on this machine (item 278k, part 15), told only to a connection that may open one
+   *  (serve.ts `#statusFor`). */
+  editors?: string[];
 }
 export interface ProjectIdentity { remote: string; first: string }
 export interface MachineProject { id: string; name: string; identity: ProjectIdentity | null }

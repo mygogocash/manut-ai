@@ -33,6 +33,7 @@ const REASONS: Record<PasskeyPurpose | "pair", Key> = {
   pair_allow: "machines.touch.pair_allow",
   set_level: "machines.touch.set_level",
   file_read: "machines.touch.file_read",
+  editor_open: "machines.touch.editor_open",
   file_save: "machines.touch.file_save",
 };
 

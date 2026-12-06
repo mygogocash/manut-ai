@@ -18,3 +18,4 @@ export { MacIcon, WorkspaceIcon } from "../frame/icons";
 // The composer's + and its sheet (item 343): a text file or pasted text sent with a message to the workspace's chat with Manut.
 export { AttachedChip, useAttach, type AttachWords } from "../chat/Attach";
 export { attachFile, attachText, FILE_MAX_CHARS, type Attachment, type AttachRefusal } from "../chat/attachRules";
+export { HomeComposer, HomeScreen, composerState, greetName, partOfDay, type HomeCard, type HomeScreenProps } from "../screens/home";

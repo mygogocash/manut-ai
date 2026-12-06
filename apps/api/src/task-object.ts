@@ -1694,6 +1694,21 @@ export class TaskObject extends DurableObject {
       .map(([, record]) => record.request.id);
   }
 
+  /// The requests this attempt asked that the owner approved and whose action has not begun yet, while still in time.
+  /// A browser write begins only as its step is handed to an outpost, and only while its attempt still holds the task
+  /// (`writeStepRefusalSync`), so ending such an attempt would strand a write the owner already approved; Pause
+  /// everyone's stop waits for these as it waits for a pending request (item 239). One past its time can never begin,
+  /// so it holds nothing.
+  private approvedNotBegunSync(kv: SyncKvStorage, attemptId: string, nowMs: number): string[] {
+    return [...kv.list<ApprovalRecord>({ prefix: "request:" })]
+      .filter(([, record]) => record.status === "decided" && record.request.attemptId === attemptId)
+      .map(([, record]) => record.request.id)
+      .filter((id) => {
+        const action = kv.get<ActionProposalJSON>(`action:${id}`);
+        return action?.state === "approved" && nowMs < Date.parse(action.expiresAt);
+      });
+  }
+
   /// Closes an attempt with its outcome and answers the requests it leaves waiting, which approval-core's binding
   /// now supersedes (`attempt_ended`): nothing is written to them, since where an attempt stands is what decides it.
   /// An attempt that ends waiting for the owner supersedes nothing: its requests are what it waits on, and they stay
@@ -1721,15 +1736,23 @@ export class TaskObject extends DurableObject {
   ///
   /// `awaiting_owner` is the worker's own end only, with its fence, and only while a request it asked still waits:
   /// otherwise there is nobody to wait for, and the attempt would hold the task for nothing.
+  ///
+  /// `unlessWaiting: true` (Pause everyone's stop, item 239, job-flow.ts `pausedStop`) ends the attempt only while no
+  /// request it asked still waits, and answers 409 `waiting_for_owner` otherwise, in the same transaction as the end, so
+  /// a request asked a moment before is never superseded by a pause: a pause never cancels or answers an ask. It answers
+  /// 409 `approved_not_begun` while a request it asked is approved and its action not yet begun
+  /// (`approvedNotBegunSync`), so a pause never strands what the owner already approved either.
   private async endAttempt(request: Request, attemptId: string): Promise<Response> {
     if (request.headers.get("x-control") !== "1") return Response.json({ error: "forbidden" }, { status: 403 });
-    const parsed = await readJsonBody<{ fence?: unknown; outcome?: unknown; reason?: unknown }>(request, MAX_BODY_BYTES);
+    const parsed = await readJsonBody<{ fence?: unknown; outcome?: unknown; reason?: unknown; unlessWaiting?: unknown }>(
+      request, MAX_BODY_BYTES);
     if (!parsed.ok) return Response.json({ error: parsed.error }, { status: parsed.status });
-    const { fence, outcome, reason } = parsed.value;
+    const { fence, outcome, reason, unlessWaiting } = parsed.value;
     const waits = outcome === "awaiting_owner";
     if ((outcome !== "done" && outcome !== "failed" && outcome !== "cancelled" && !waits) ||
         (reason !== undefined && (outcome === "done" || waits || typeof reason !== "string" ||
           !REASON_CODE.test(reason))) ||
+        (unlessWaiting !== undefined && (unlessWaiting !== true || outcome !== "cancelled")) ||
         (fence !== undefined && typeof fence !== "string") || (waits && fence === undefined)) {
       return Response.json({ error: "invalid_request" }, { status: 400 });
     }
@@ -1750,6 +1773,12 @@ export class TaskObject extends DurableObject {
       }
       if (waits && this.pendingRequestsSync(kv, attemptId).length === 0) {
         return { status: 409, body: { error: "nothing_waiting" } };
+      }
+      if (unlessWaiting === true && this.pendingRequestsSync(kv, attemptId).length > 0) {
+        return { status: 409, body: { error: "waiting_for_owner" } };
+      }
+      if (unlessWaiting === true && this.approvedNotBegunSync(kv, attemptId, Date.now()).length > 0) {
+        return { status: 409, body: { error: "approved_not_begun" } };
       }
       return { status: 200, body: this.closeAttemptSync(kv, doc, attempt, outcome, reason, nowS,
         `attempt:end:${attemptId}`) };

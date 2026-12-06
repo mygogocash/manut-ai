@@ -5,8 +5,9 @@
 // delegation logs for the models and routes, and a synthetic 40-node run for the layout.
 import { expect, test, type Locator, type Page } from "@playwright/test";
 import { chatOpen, openChat } from "./start";
+import { MOCK_PORT } from "./mockPort";
 
-const MOCK = Number(process.env.MANUT_MOCK_PORT || 5308);
+const MOCK = MOCK_PORT;
 const FAN = "dag:20261102_235818_fcfb1bdd/codex-coexist";
 const LIVE = "dag:20261102_235818_fcfb1bdd/codex-coexist-live";
 const CANCELLED = "dag:20261026_134438_3ae70257/omh-dap";

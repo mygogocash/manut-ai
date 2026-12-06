@@ -31,6 +31,7 @@ export default defineConfig({
       "@manut/remote-channel": workspace("../../packages/remote-channel/src/index.ts"),
       "@manut/routine-rules": workspace("../../packages/routine-rules/src/index.ts"),
       "@manut/ui-kit": workspace("../../packages/ui-kit"),
+      "@manut/voice": workspace("../../packages/voice/src/index.ts"),
     },
   },
   // The page is loaded from the app's own scheme (`tauri://localhost/` on iOS), so nothing is fetched from elsewhere: the

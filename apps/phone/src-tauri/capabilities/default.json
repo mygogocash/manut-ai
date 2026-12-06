@@ -1,6 +1,6 @@
 {
   "identifier": "default",
-  "description": "The app's one window: Tauri's core, the vault's Keychain item of paired Macs, the push plugin's tokens and Live Activity, and the prefs plugin's non-secret UI preferences. Nothing else is reachable from the page.",
+  "description": "The app's one window: Tauri's core, the vault's Keychain item of paired Macs, the push plugin's tokens and Live Activity, the API plugin's pipe to the one API this build reaches, whose session cookies the page never sees, the haptics, the camera reader for pairing, the prefs plugin's non-secret UI preferences, and the voice plugin's listening and reading aloud. Nothing else is reachable from the page.",
   "windows": ["main"],
-  "permissions": ["core:default", "manut-vault:default", "manut-push:default", "manut-prefs:default"]
+  "permissions": ["core:default", "manut-vault:default", "manut-push:default", "manut-api:default", "manut-haptics:default", "manut-scanner:default", "manut-prefs:default", "manut-voice:default"]
 }

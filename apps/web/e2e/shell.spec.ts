@@ -34,11 +34,11 @@ const shots = process.env.MANUT_SHELL_SHOTS;
 type Place = { name: string; open: (page: Page) => Promise<void>; shows: string | RegExp };
 
 const PLACES: Place[] = [
-  { name: "home, with what waits", open: async () => undefined, shows: "6 requests wait for you." },
+  { name: "home, with what waits", open: async () => undefined, shows: "Needs you, 6 waiting" },
   {
     name: "needs you, opened from home, with Back",
     open: async (page) => {
-      await page.getByRole("link", { name: "Open Needs you" }).or(page.getByRole("button", { name: "Open Needs you" })).first().tap();
+      await page.getByTestId("phone-home-needs").tap();
       await page.getByTestId("shell-back").waitFor();
     },
     shows: "Only the owner can approve changes to the shop's own records. It waits for Lek.",
@@ -67,7 +67,8 @@ for (const scheme of ["light", "dark"] as const) {
         await page.getByLabel("6-digit code").fill(CODE);
         await page.getByRole("heading", { name: /^Good (morning|afternoon|evening), Fon$/ }).waitFor();
         await place.open(page);
-        await page.getByText(place.shows).first().waitFor({ state: "visible", timeout: 15_000 });
+        // Only the visible match: the Manut tab keeps its thread mounted, hidden, and it holds the same requests (item 342).
+        await page.getByText(place.shows).filter({ visible: true }).first().waitFor({ state: "visible", timeout: 15_000 });
         // The shell is on screen: the three tabs, with the one the page belongs to marked.
         const tabs = page.getByRole("navigation", { name: "Sections" });
         await expect(tabs.getByRole("button")).toHaveCount(3);
@@ -92,8 +93,9 @@ for (const scheme of ["light", "dark"] as const) {
       await page.getByRole("button", { name: "Send code", exact: true }).tap();
       await page.getByLabel("6-digit code").fill(CODE);
       await page.getByTestId("shell-tab-home").waitFor();
-      await page.getByRole("link", { name: "Open Needs you" }).or(page.getByRole("button", { name: "Open Needs you" })).first().tap();
-      const thai = page.getByText(/ขออภัยที่พัสดุล่าช้า/).first();
+      await page.getByTestId("phone-home-needs").tap();
+      // The visible one: the hidden Manut thread holds the same request (item 342).
+      const thai = page.getByText(/ขออภัยที่พัสดุล่าช้า/).filter({ visible: true }).first();
       await thai.waitFor();
       // the normal size first, which the helper measures every later size against
       await scaleText(page, 1);
@@ -102,6 +104,39 @@ for (const scheme of ["light", "dark"] as const) {
       const cut = await thai.evaluate((el) => el.scrollHeight - el.clientHeight > 1 || el.scrollWidth - el.clientWidth > 1);
       expect(cut).toBe(false);
     });
+  });
+}
+
+// Home (item 337) carries the person's own words in three places: the greeting's name, the Needs you card's line and the
+// deck's cards. The app's words are English today (the Thai dictionary is item 334), so a Thai name and Thai lines are put in
+// the page, as a person's own would be, and measured as the shell is: at 360 and 375 wide and at the large text size, with the
+// tall vowels and tone marks of Thai, nothing may be cut, overlap or scroll sideways.
+const THAI_LINE = "ขออภัยที่พัสดุล่าช้า ร้านจะส่งคืนเงินให้ลูกค้าทุกคนที่สั่งซื้อสินค้าในสัปดาห์ที่ผ่านมาโดยไม่มีค่าใช้จ่ายเพิ่มเติมใด ๆ ทั้งสิ้น";
+for (const scheme of ["light", "dark"] as const) {
+  test(`Home with Thai words at the large text size, ${scheme}`, async ({ page }, info) => {
+    await page.emulateMedia({ colorScheme: scheme });
+    await page.goto("/app/?shell=1");
+    await page.getByLabel("Email").fill(EMAIL);
+    await page.getByRole("button", { name: "Send code", exact: true }).tap();
+    await page.getByLabel("6-digit code").fill(CODE);
+    await page.getByTestId("phone-home-needs").waitFor();
+    await page.evaluate((thai) => {
+      document.querySelector("[data-testid=home-greeting]")!.textContent = "สวัสดีตอนเช้า, สมหญิง";
+      document.querySelector("[data-testid=phone-home-needs] .pf-card-title")!.textContent = thai;
+      for (const title of document.querySelectorAll("[data-testid=home-deck] .pf-card-title")) title.textContent = thai;
+      for (const line of document.querySelectorAll("[data-testid=home-deck] .pf-card-when")) line.textContent = thai;
+    }, THAI_LINE);
+    const screen = page.viewportSize()?.width ?? 0;
+    const name = (scale: number) => `${shots}/home-thai-${`${info.project.name}-${scheme}-${percent(scale)}`.replace(/[^\w%-]+/g, "_")}.png`;
+    await unroll(page);
+    for (const scale of TEXT_SCALES) {
+      await scaleText(page, scale);
+      expect.soft(await findProblems(page, screen), `Thai at ${percent(scale)} text on a ${screen}px screen`).toEqual([]);
+      if (shots && scale === 1.25) await page.screenshot({ path: name(scale), fullPage: true });
+    }
+    // the card is whole: its box is as tall as its text
+    const cut = await page.getByTestId("phone-home-needs").evaluate((el) => el.scrollHeight - el.clientHeight > 1 || el.scrollWidth - el.clientWidth > 1);
+    expect(cut).toBe(false);
   });
 }
 

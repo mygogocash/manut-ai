@@ -58,6 +58,13 @@ export type AppStrings = {
     unpinned: string;
     search: string;
     settings: string;
+    /// Home (item 337), under the keys the phone's dictionaries use (`phone.greetNamed` and the rest).
+    greetNamed: string;
+    homeAsk: string;
+    cannotStart: string;
+    deck: string;
+    allClear: string;
+    needsYouCount: string;
   };
   greeting:(part: "morning" | "afternoon" | "evening", name: string | null) => string;
 
@@ -278,6 +285,12 @@ export const en: AppStrings = {
     unpinned: "{name} is no longer pinned.",
     search: "Search",
     settings: "Settings",
+    greetNamed: "{greeting}, {name}",
+    homeAsk: "What would you like to work on?",
+    cannotStart: "Chatting with Manut is not available yet. It comes once the team's AI model is switched on.",
+    deck: "Right now",
+    allClear: "Nothing needs you",
+    needsYouCount: "Needs you, {count} waiting",
   },
   greeting:(part, name) => `Good ${part}${name ? `, ${name}` : ""}`,
 

@@ -1715,9 +1715,13 @@ version = "0.1.0"
 dependencies = [
  "tauri",
  "tauri-build",
+ "tauri-plugin-manut-api",
+ "tauri-plugin-manut-haptics",
  "tauri-plugin-manut-prefs",
  "tauri-plugin-manut-push",
+ "tauri-plugin-manut-scanner",
  "tauri-plugin-manut-vault",
+ "tauri-plugin-manut-voice",
 ]
 
 [[package]]
@@ -3094,6 +3098,22 @@ dependencies = [
 ]
 
 [[package]]
+name = "tauri-plugin-manut-api"
+version = "0.1.0"
+dependencies = [
+ "tauri",
+ "tauri-plugin",
+]
+
+[[package]]
+name = "tauri-plugin-manut-haptics"
+version = "0.1.0"
+dependencies = [
+ "tauri",
+ "tauri-plugin",
+]
+
+[[package]]
 name = "tauri-plugin-manut-prefs"
 version = "0.1.0"
 dependencies = [
@@ -3110,7 +3130,23 @@ dependencies = [
 ]
 
 [[package]]
+name = "tauri-plugin-manut-scanner"
+version = "0.1.0"
+dependencies = [
+ "tauri",
+ "tauri-plugin",
+]
+
+[[package]]
 name = "tauri-plugin-manut-vault"
+version = "0.1.0"
+dependencies = [
+ "tauri",
+ "tauri-plugin",
+]
+
+[[package]]
+name = "tauri-plugin-manut-voice"
 version = "0.1.0"
 dependencies = [
  "tauri",

@@ -30,6 +30,11 @@ export const phone: Record<keyof typeof en, string> = {
   "phone.allClear": "対応が必要なものはありません",
   "phone.allClearBody": "チームが何かをする前に確認するときは、ここに表示されます。",
   "phone.recent": "最近のチャット",
+  "phone.greetNamed": "{greeting}、{name}さん",
+  "phone.homeAsk": "今日は何に取り組みますか?",
+  "phone.deck": "いま",
+  "phone.askAnything": "何でも聞いてください",
+  "phone.cannotStart": "この iPhone では見ることと返答はできますが、チャットはまだ始められません。",
   // the chat
   "phone.boxLocked": "メッセージは Mac から送ってください。この電話では見ることと答えることができます。",
   "phone.showAll": "すべて表示",

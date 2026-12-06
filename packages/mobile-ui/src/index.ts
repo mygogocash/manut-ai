@@ -9,6 +9,13 @@ export { answerOf, ApprovalCard, CommandBox, NoteBanner, QuestionCard, SettledAs
 export { MachineActions, NewThread, OperationNote, Picture, SendMessage } from "./mac/MachineWork";
 export { Notify } from "./mac/Notify";
 export { useMachines } from "./mac/useMachines";
+export {
+  cloudClient, webTransport, workspacesOf,
+  type CloudAnswer, type CloudClient, type CloudMethod, type CloudRefusal, type CloudReply, type CloudRequest, type CloudResult,
+  type CloudSession, type CloudTransport, type CloudWorkspace, type CodeSent,
+} from "./cloud/client";
+export { CloudAccount, codeFrom, normalizeEmail, useCloudAccount, type CloudPhase } from "./cloud/CloudAccount";
+export { cloudEn, type CloudWords } from "./strings/cloud";
 export type { MobilePrefsStore } from "./prefsSchema";
 // The words of the composer's + sheet (item 343), for a host's strings table.
 export type { AttachWords } from "./chat/Attach";

@@ -43,3 +43,18 @@ export async function makeScratch(host: Pick<SessionHost, "projectNew">, home: s
   }
   return { ok: false, why: "not_empty" };
 }
+
+/** When a scratch folder was made, as "2026-12-04 09:05" (or "2026-12-04 09:05 (2)" for the second made in that minute), read from its name; null for any folder that is not one of ours (a folder the
+ *  person made by hand in the same place, say), so only a folder this app made gets the scratch name and the Keep item. */
+export function scratchWhen(cwd: string): string | null {
+  const m = cwd.replace(/\/+$/, "").match(new RegExp(`/${SCRATCH_DIR}/chat-(\\d{4}-\\d{2}-\\d{2})-(\\d{2})(\\d{2})(?:-(\\d+))?$`));
+  // a second folder made in the same minute keeps its number, so two folders never share one label
+  return m ? `${m[1]} ${m[2]}:${m[3]}${m[4] ? ` (${m[4]})` : ""}` : null;
+}
+
+/** The scratch folders that hold a chat and nothing else the list shows (a chat is not a terminal row), in the order the chats are given.
+ *  The list draws a header for each so a chat-only scratch folder can be kept as a project from its menu; the folder is not added to the
+ *  saved list, since an added folder has no Keep item. */
+export function chatScratchFolders(rows: readonly { cwd: string }[]): string[] {
+  return [...new Set(rows.filter((r) => scratchWhen(r.cwd) !== null).map((r) => r.cwd))];
+}

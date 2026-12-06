@@ -1,0 +1,18 @@
+[package]
+name = "tauri-plugin-manut-voice"
+version = "0.1.0"
+description = "The iPhone app's voice (item 346a): listening with SFSpeechRecognizer, on the phone where the language allows it, and reading aloud with AVSpeechSynthesizer, for @manut/voice's microphone and voice mode."
+edition = "2021"
+publish = false
+# Tauri's plugin build links the Swift package under this name.
+links = "tauri-plugin-manut-voice"
+
+[lib]
+name = "tauri_plugin_manut_voice"
+path = "src/lib.rs"
+
+[dependencies]
+tauri = "2"
+
+[build-dependencies]
+tauri-plugin = { version = "2", features = ["build"] }

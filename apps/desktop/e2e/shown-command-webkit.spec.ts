@@ -9,6 +9,7 @@ import { existsSync, mkdirSync } from "node:fs";
 import { join } from "node:path";
 import { expect, test, webkit, type Page } from "@playwright/test";
 import { chatOpen, startDone } from "./start";
+import { MOCK_PORT } from "./mockPort";
 
 test.use({ browserName: "webkit" });
 // Only the macOS window is WebKit (Windows' is WebView2, Chromium). CI's macOS job installs WebKit for this spec;
@@ -18,7 +19,7 @@ test.skip(
   "WebKit is the macOS webview only; install it with `pnpm exec playwright install webkit` to run this locally",
 );
 
-const MOCK = Number(process.env.MANUT_MOCK_PORT || 5308);
+const MOCK = MOCK_PORT;
 const DIR = process.env.SHOWN_SHOTS || "";
 const THEMES = ["light", "dark"] as const;
 

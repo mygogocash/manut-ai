@@ -19,14 +19,18 @@ async function openManut(page: Page): Promise<void> {
   await page.getByRole("button", { name: "Send code", exact: true }).tap();
   await page.getByLabel("6-digit code").fill(CODE);
   await page.getByTestId("shell-tab-home").waitFor();
-  // Home reads what waits first; the Manut tab then shows the same requests inline.
-  await page.getByText("6 requests wait for you.").waitFor();
+  // Home reads what waits first (its Needs you card, item 337); the Manut tab then shows the same requests inline.
+  await page.getByTestId("phone-home-needs").waitFor();
   await page.getByTestId("shell-tab-manut").tap();
   await page.getByTestId("companion-thread").waitFor();
   await page.locator("[data-message='cht-practice-2/m4']").waitFor();
 }
 
 const card = (page: Page, id: string) => page.getByTestId("companion-ask").filter({ has: page.locator(`[data-ask='${id}']`) });
+// An answer makes the page read what waits again, and once that read lands the shop's settled record replaces the card. So a
+// receipt is the card's own words or, if the refresh got there first, that record: never only the card, which may be gone.
+const receipt = (page: Page, id: string, words: string | RegExp) =>
+  card(page, id).getByText(words).or(page.locator(`[data-testid='companion-settled'][data-ask='${id}']`));
 
 test("reads as one conversation across a rollover, with the waiting requests where they were asked", async ({ page }) => {
   await openManut(page);
@@ -34,6 +38,9 @@ test("reads as one conversation across a rollover, with the waiting requests whe
     els.map((el) => el.getAttribute("data-message") ?? `ask:${el.getAttribute("data-ask")}`));
   const messages = keys.filter((key) => key.startsWith("cht-"));
   // Segment 1's last message, then segment 2's first, and nothing drawn between the two segments to mark the rollover.
+  // Both ends of the boundary must be there: a missing one would give -1, and -1 + 1 is 0, the first message.
+  expect(messages).toContain("cht-practice-1/m8");
+  expect(messages).toContain("cht-practice-2/m1");
   expect(messages.indexOf("cht-practice-1/m8") + 1).toBe(messages.indexOf("cht-practice-2/m1"));
   await expect(page.getByTestId("companion-thread").locator("hr, [role=separator]")).toHaveCount(0);
   // Baan Mali's late-parcel reply was asked 25 minutes ago: after the message of 49 minutes ago, before the one of 15.
@@ -69,16 +76,16 @@ test("answers a request only by its own buttons: scrolling and swiping answer no
   expect(decisions).toEqual([]);
 
   await late.getByRole("button", { name: "Approve" }).tap();
-  await expect(late.getByText("Approved and sent.")).toBeVisible();
-  await expect(late.getByRole("button", { name: "Approve" })).toHaveCount(0);
+  await expect(receipt(page, "practice-bm-late", "Approved and sent.")).toBeVisible();
+  await expect(page.locator("[data-ask='practice-bm-late']").getByRole("button", { name: "Approve" })).toHaveCount(0);
 });
 
 test("a request someone else answered first says so, and sends nothing twice", async ({ page }) => {
   await openManut(page);
   const taken = card(page, "practice-ksn-taken");
   await taken.getByRole("button", { name: "Approve" }).tap();
-  await expect(taken.getByText(/Lek already approved this from the LINE link/)).toBeVisible();
-  await expect(taken.getByRole("button", { name: "Approve" })).toHaveCount(0);
+  await expect(receipt(page, "practice-ksn-taken", /Lek already approved this from the LINE link/)).toBeVisible();
+  await expect(page.locator("[data-ask='practice-ksn-taken']").getByRole("button", { name: "Approve" })).toHaveCount(0);
 });
 
 test("a helper passes a request they may not decide on to the owner, with a note", async ({ page }) => {
@@ -104,6 +111,8 @@ test("sends to Manut and goes on across a rollover with nothing to mark it", asy
   // The third message went to a new segment (practice's hold eight messages); it reads on from the second's last.
   await page.locator("[data-message='cht-practice-3/m2']").waitFor();
   const messages = await page.getByTestId("companion-thread").locator("[data-message]").evaluateAll((els) => els.map((el) => el.getAttribute("data-message")));
+  expect(messages).toContain("cht-practice-2/m8");
+  expect(messages).toContain("cht-practice-3/m1");
   expect(messages.indexOf("cht-practice-2/m8") + 1).toBe(messages.indexOf("cht-practice-3/m1"));
   await expect(page.locator("[data-message='cht-practice-3/m1']")).toContainText("ขอบคุณ");
 });
