@@ -6,6 +6,7 @@ export const sessions: Record<keyof typeof en, string> = {
   "sessions.recent": "最近",
   "sessions.back": "返回",
   "sessions.new": "新建聊天或终端",
+  "sessions.newBand": "向此列表添加聊天或终端",
   "sessions.home": "主目录",
   "sessions.start": "开始",
   "sessions.agent": "代理",
