@@ -101,10 +101,12 @@ def touched_lines(base, path):
 
 
 def table_problems(path, only=None):
-    """Rows of `path` whose cell count differs from their table's header; with `only`, rows on those lines alone."""
-    problems, header = [], None
+    """Rows of `path` whose cell count differs from their table's header. With `only`, the rows on those lines, and every
+    row of a table whose header or delimiter row is among them, since a changed header can break rows the change left
+    alone (CodeRabbit on #603)."""
     with open(path, encoding="utf-8", errors="replace") as f:
         lines = f.read().split("\n")
+    tables, table = [], None  # each table as its (line number, text) rows, the header first
     fence = None  # the open code fence's character and length, while inside one
     for i, line in enumerate(lines, 1):
         m = re.match(r"\s{0,3}(`{3,}|~{3,})", line)
@@ -114,15 +116,22 @@ def table_problems(path, only=None):
                 fence = (mark[0], len(mark))
             elif mark[0] == fence[0] and len(mark) >= fence[1] and not line.strip().strip(mark[0]):
                 fence = None
-            header = None
+            table = None
             continue
         if fence or not line.lstrip().startswith("|"):
-            header = None
+            table = None
             continue
-        if header is None:
-            header = cells(line)
-        elif cells(line) != header and (only is None or i in only):
-            problems.append(f"{path}:{i}: {cells(line)} cells, the header has {header}")
+        if table is None:
+            table = []
+            tables.append(table)
+        table.append((i, line))
+    problems = []
+    for rows in tables:
+        header = cells(rows[0][1])
+        whole = only is None or any(n in only for n, _ in rows[:2])
+        for n, line in rows[1:]:
+            if cells(line) != header and (whole or n in only):
+                problems.append(f"{path}:{n}: {cells(line)} cells, the header has {header}")
     return problems
 
 

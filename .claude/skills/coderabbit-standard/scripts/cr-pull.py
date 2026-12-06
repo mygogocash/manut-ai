@@ -3,10 +3,12 @@
 what CodeRabbit flags here and the rules in .claude/rules/ can follow it (the owner, 6 Dec 2026: learn how CodeRabbit
 reviews so the code is written to its standard).
 
-Usage: cr-pull.py <out.jsonl> [--repo owner/name] [--base alpha] [--max 400] [--merged] [--since YYYY-MM-DD]
+Usage: cr-pull.py <out.jsonl> [--repo owner/name] [--base alpha] [--max 400] [--merged] [--since TIME]
 
---merged reads merged pull requests only, whose rounds are final, and --since stops at the first one created before
-that day: together they measure what was written after a change to the rules (`--merged --since <the day it merged>`).
+--merged reads merged pull requests only, whose rounds are final, and --since stops at the first one created before a
+UTC time (YYYY-MM-DDTHH:MM[:SS]Z) or the start of a day (YYYY-MM-DD): together they measure what was written after a
+change to the rules (`--merged --since <the time it merged>`). A day alone would let in pull requests opened earlier
+that day, before the change (CodeRabbit on #603).
 
 Each line is one finding: {"kind": "thread", ...} for an inline thread whose first comment is CodeRabbit's (with the
 replies that are not CodeRabbit's), or {"kind": "review", ...} for the body of one of CodeRabbit's reviews, which holds
@@ -16,6 +18,7 @@ paged to the end, so a long one is read whole. The file is written only when eve
 failed read leaves the previous one as it was and exits nonzero."""
 import argparse
 import json
+from datetime import datetime
 import subprocess
 import sys
 
@@ -36,6 +39,17 @@ MORE_PR = """query($owner:String!,$name:String!,$pr:Int!,$after:String!){reposit
  %s(first:100,after:$after){%s nodes{%s}}}}}"""
 MORE_THREAD = """query($id:ID!,$after:String!){node(id:$id){... on PullRequestReviewThread{
  comments(first:100,after:$after){%s nodes{author{login} body}}}}}""" % PAGE
+
+
+def cutoff(text):
+    """--since in the form GitHub writes createdAt (YYYY-MM-DDTHH:MM:SSZ), so the two compare as strings: a day is its
+    first second, and a time without seconds is its minute's first."""
+    for form in ("%Y-%m-%dT%H:%M:%SZ", "%Y-%m-%dT%H:%MZ", "%Y-%m-%d"):
+        try:
+            return datetime.strptime(text, form).strftime("%Y-%m-%dT%H:%M:%SZ")
+        except ValueError:
+            pass
+    raise argparse.ArgumentTypeError(f"{text!r} is not YYYY-MM-DD or YYYY-MM-DDTHH:MM[:SS]Z (UTC)")
 
 
 def gql(query, **fields):
@@ -96,7 +110,7 @@ def main():
     ap.add_argument("--base", default="alpha")
     ap.add_argument("--max", type=int, default=400)
     ap.add_argument("--merged", action="store_true")
-    ap.add_argument("--since", help="YYYY-MM-DD: stop at the first pull request created before this day")
+    ap.add_argument("--since", type=cutoff, help="a UTC time or a day: stop at the first pull request created before it")
     a = ap.parse_args()
     owner, name = a.repo.split("/", 1)
     query = QUERY.replace("@STATES@", ",states:[MERGED]" if a.merged else "")

@@ -2,8 +2,8 @@
 
 CodeRabbit reviews every pull request into `alpha`, and it reads this folder as the repository's coding guidelines. These
 rules come from its 2,230 findings on 212 pull requests up to 6 Dec 2026 (`.claude/skills/coderabbit-standard/`). They
-are the mistakes it finds again and again here. A pull request needed a median of three rounds of findings before it was
-clean, and each round costs a fixer, a CI run and a wait, so write to these rules the first time. The files beside this
+are the mistakes it finds again and again here. A pull request had a median of three review rounds with findings, and
+each round costs a fixer, a CI run and a wait, so write to these rules the first time. The files beside this
 one add the rules for the user interface, Rust, the API, scripts and docs, and each loads when you work in that area.
 
 1. **A late answer changes nothing.** Every async step that writes state takes a generation number (or an

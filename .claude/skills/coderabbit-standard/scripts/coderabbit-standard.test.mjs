@@ -157,6 +157,24 @@ describe("cr-pull.py", () => {
     assert.doesNotMatch(args, /^cursor=C1$/m, "no page is read after it");
   });
 
+  it("takes a UTC time for --since, leaving out one opened earlier that day, and refuses a malformed one", () => {
+    const dir = standInGh("pull-since-time");
+    const p = structuredClone(page1);
+    p.data.repository.pullRequests.nodes.push(pr(9, [["apps/morning.ts", true, [{ author: cr, body: inline("Minor", "Functional Correctness", "Before the merge.") }]]], [], "2026-12-06T08:00:00Z"));
+    writeFileSync(join(dir, "p1.json"), JSON.stringify(p));
+    const out = join(dir, "all.jsonl");
+    const r = run([join(here, "cr-pull.py"), out, "--merged", "--since", "2026-12-06T10:36Z"], { ...process.env, PATH: `${dir}:${process.env.PATH}` });
+    assert.equal(r.status, 0, r.err);
+    assert.ok(!readFileSync(out, "utf8").includes("apps/morning.ts"), "opened that morning, before the merge");
+    // The same day alone would have let it in.
+    const day = run([join(here, "cr-pull.py"), out, "--merged", "--since", "2026-12-06"], { ...process.env, PATH: `${dir}:${process.env.PATH}` });
+    assert.equal(day.status, 0, day.err);
+    assert.ok(readFileSync(out, "utf8").includes("apps/morning.ts"));
+    const bad = run([join(here, "cr-pull.py"), out, "--since", "6 Dec"], { ...process.env, PATH: `${dir}:${process.env.PATH}` });
+    assert.equal(bad.status, 2);
+    assert.match(bad.err, /is not YYYY-MM-DD or YYYY-MM-DDTHH:MM\[:SS\]Z/);
+  });
+
   it("stops at --max pull requests", () => {
     const dir = standInGh("pull-max");
     const out = join(dir, "all.jsonl");
@@ -270,6 +288,17 @@ describe("cr-prepush.py", () => {
       "docs/fenced.md": "~~~markdown\n| a | b |\n| one |\n~~~\n\n````\n| a | b |\n```\n| one |\n````\n" });
     const c = r.check();
     assert.equal(c.status, 0, c.out);
+  });
+
+  it("checks every row of a table whose header the change widened, and only touched rows of one it left alone", () => {
+    const r = repo("tables-header");
+    r.change({ "docs/t.md": "| a | b |\n| --- | --- |\n| one | two |\n\n| c | d |\n| --- | --- |\n| broken before |\n\npara\n" });
+    r.git("add", "-A"); r.git("commit", "-qm", "two tables"); r.git("branch", "-f", "base");
+    r.change({ "docs/t.md": "| a | b | c |\n| --- | --- | --- |\n| one | two |\n\n| c | d |\n| --- | --- |\n| broken before |\n\nchanged\n" });
+    const c = r.check();
+    assert.equal(c.status, 1);
+    assert.match(c.out, /docs\/t\.md:3: 2 cells, the header has 3/);
+    assert.doesNotMatch(c.out, /docs\/t\.md:7/, "the other table's header did not change");
   });
 
   it("reads a changed file whose name has a space", () => {
