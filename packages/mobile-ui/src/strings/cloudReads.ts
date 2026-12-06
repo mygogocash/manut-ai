@@ -52,6 +52,7 @@ const SEND_FAILED: Readonly<Record<CompanionRefusal, string>> = {
   companion_full: "Didn't send: this conversation is full.",
   not_configured: "Didn't send: chat isn't set up for this workspace yet.",
   too_long: "Didn't send: that message is too long.",
+  bad_file: "Didn't send: that file can't be sent.",
   unavailable: "Didn't send. Try again in a moment.",
 };
 

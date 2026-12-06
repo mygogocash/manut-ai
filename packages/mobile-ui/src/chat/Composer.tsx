@@ -5,14 +5,14 @@
 //
 // On a phone Return is a new line, as in any messages app; Send is the button. With a hardware keyboard, Command or Control
 // and Return sends too.
-import { useId, useState, type FormEvent, type KeyboardEvent } from "react";
+import { useId, useState, type FormEvent, type KeyboardEvent, type ReactNode } from "react";
 import { SendIcon } from "../frame/icons";
 import "./chat.css";
 
 /** The most a message to a coding chat may hold, as the Mac's message form allows (mac/MachineWork.tsx `SendMessage`). */
 export const MESSAGE_MAX = 32000;
 
-export function Composer({ label, sendLabel, locked, send }: {
+export function Composer({ label, sendLabel, locked, send, attach = null }: {
   /** The box's name for a screen reader, and its placeholder. */
   label: string;
   sendLabel: string;
@@ -21,6 +21,8 @@ export function Composer({ label, sendLabel, locked, send }: {
   /** A page whose send can fail answers false, or a promise of false, and the box keeps the words so nothing the person
    *  wrote is lost; anything else clears it, as it always has. A send that is uncertain is never sent again by itself. */
   send: (text: string) => void | boolean | Promise<boolean>;
+  /** What goes before the box: the + of a chat that takes a file (item 343, Attach.tsx), or nothing. */
+  attach?: ReactNode;
 }) {
   const [text, setText] = useState("");
   const id = useId();
@@ -44,6 +46,7 @@ export function Composer({ label, sendLabel, locked, send }: {
   };
   return (
     <form className="pc-composer" onSubmit={submit} data-testid="chat-composer">
+      {attach}
       <label htmlFor={id} className="k-vh">
         {label}
       </label>

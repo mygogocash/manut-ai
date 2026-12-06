@@ -24,7 +24,7 @@ function world() {
     },
     webCompanionSend: async (input) => {
       sent.push(input);
-      return companion.send(input.shop, input.text);
+      return companion.send(input.shop, input.text, input.file);
     },
   });
   return { api, pages, sent };
@@ -142,6 +142,46 @@ describe("sending to the companion", () => {
     expect(of(503, "chat_unavailable")).toBe("unavailable");
     expect(finalCompanionRefusal("rate_limited")).toBe(false);
     expect(finalCompanionRefusal("switched_off")).toBe(true);
+  });
+});
+
+describe("Seen and a file on a message (item 343)", () => {
+  it("reads seenAt and the file's name and length on the owner's message only, and never makes up a Seen", async () => {
+    const at = new Date(NOW).toISOString();
+    const api = stubApi({
+      webCompanion: async () => ({ status: 200, body: { current: { id: "cht-x", segment: 1 }, earlier: [] } }),
+      webChatThread: async () => ({ status: 200, body: { next: null, messages: [
+        { id: "m1", from: "owner", text: "a", at, seenAt: at, file: { name: "prices.csv", chars: 14 } },
+        { id: "m2", from: "buddy", text: "b", at, seenAt: at, file: { name: "x", chars: 1 } },
+        { id: "m3", from: "owner", text: "c", at },
+        { id: "m4", from: "owner", text: "d", at, seenAt: "soon", file: { name: "y" } },
+      ] } }),
+    });
+    const read = await openCompanion(api, OWNED);
+    if (!read.ok) throw new Error(read.why);
+    const [m1, m2, m3, m4] = read.value.messages;
+    expect(m1).toMatchObject({ seenAt: NOW, file: { name: "prices.csv", chars: 14 } });
+    expect(m2!.seenAt).toBeUndefined();
+    expect(m2!.file).toBeUndefined();
+    expect(m3!.seenAt).toBeUndefined();
+    expect(m4!.seenAt).toBeUndefined();
+    expect(m4!.file).toBeUndefined();
+  });
+
+  it("sends a file with the words, and the message comes back with its seenAt and the file's length", async () => {
+    const { api, sent } = world();
+    const read = await openCompanion(api, OWNED);
+    if (!read.ok) throw new Error(read.why);
+    const after = await sendToCompanion(api, OWNED, "What changed?", read.value, { name: "prices.csv", text: "rice,48" });
+    if (!after.ok) throw new Error(after.why);
+    expect(sent).toEqual([{ shop: OWNED, text: "What changed?", file: { name: "prices.csv", text: "rice,48" } }]);
+    expect(after.value.messages.at(-2)).toMatchObject({ from: "owner", seenAt: NOW, file: { name: "prices.csv", chars: 7 } });
+  });
+
+  it("reads the server's refusal of a file as one sending again cannot change", () => {
+    expect(refusalOf({ status: 400, body: { error: "invalid_file" } })).toBe("bad_file");
+    expect(refusalOf({ status: 400, body: { error: "file_too_long", maxChars: 20_000 } })).toBe("bad_file");
+    expect(finalCompanionRefusal("bad_file")).toBe(true);
   });
 });
 
