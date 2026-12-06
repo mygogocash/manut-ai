@@ -260,6 +260,15 @@ function Shell({ s, view, signedIn, waiting, practice, notes, body, home, mac, a
   const { prefs } = usePrefs();
   // Where a view was opened from, where that is not its usual parent: Needs you from More's tile goes Back to More.
   const [via, setVia] = useState<{ view: ShellView; from: ShellView } | null>(null);
+  // The origin holds only while its destination is on screen: leaving that view by any way (the drawer, a tab, Back, Home's own card)
+  // forgets it, so the next time the view is opened from somewhere else it goes Back to its usual parent. It cannot be cleared when
+  // it is set, since the view is still the old one until the address changes, so the view just left is what is compared.
+  const lastView = useRef(view);
+  useEffect(() => {
+    const left = lastView.current;
+    lastView.current = view;
+    if (left !== view) setVia((now) => (now && now.view === left ? null : now));
+  }, [view]);
   const pinnedViews = new Set(prefs.pinnedTabs.filter((id) => Object.hasOwn(PINNABLE, id) && (signedIn || id === "machines") && (owns || !OWNER_VIEWS.has(PINNABLE[id] ?? ""))));
   const page = useRef<HTMLDivElement>(null);
   // Whether the page on screen draws its own level-one heading (Needs you, Workspaces, Your machines). If so that is the

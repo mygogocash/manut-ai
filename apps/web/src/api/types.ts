@@ -557,6 +557,9 @@ export type WebShopRoute =
   | "GET /v1/web/routines"
   | "POST /v1/web/routines/pause"
   | "POST /v1/web/routines/resume"
+  // A routine's removal is three steps, as a fact's is: the exact ask, the owner's one press, then the removal that consumes it.
+  | "POST /v1/web/routines/removal"
+  | "POST /v1/web/routines/removal/decision"
   | "POST /v1/web/routines/remove"
   | "POST /v1/web/routines/allowance"
   | "POST /v1/web/routines/allowance/revoke"
