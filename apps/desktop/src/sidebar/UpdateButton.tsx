@@ -3,26 +3,18 @@
 // were), then downloads and installs it, shows the progress, saves what is open and restarts manut.
 // A failed check stays quiet and is tried again within minutes; coming back to the window checks too when the
 // last good check is half an hour old (`watchForUpdates`). A failed install says why in one line.
-import { useCallback, useEffect, useRef, useState } from "react";
+// How the update is going is `updateState.ts`'s, shared with Settings › Updates (item 326): this is the button's view of it.
+import { useEffect, useRef, useState } from "react";
 import { Spinner } from "../ui";
 import { t } from "../i18n";
-import { percent, shortError, updateHost, watchForUpdates, type PendingUpdate } from "./updater";
 import { runningLine, UpdateConfirm } from "./UpdateConfirm";
 import { getSessions } from "../sessions/sessions";
 import { sessionMode } from "../sessions/agents";
-import { saveResumeNow } from "../app/resumeBoot";
-
-type State =
-  | { kind: "none" }
-  | { kind: "ready"; update: PendingUpdate }
-  | { kind: "installing"; update: PendingUpdate; pct: number | null }
-  | { kind: "restarting" }
-  | { kind: "failed"; update: PendingUpdate; error: string };
+import { installUpdate, useUpdates } from "./updateState";
 
 export function UpdateButton() {
-  const [st, setSt] = useState<State>({ kind: "none" });
+  const { state: st } = useUpdates();
   const [asking, setAsking] = useState(false);
-  const busy = useRef(false);
   const btn = useRef<HTMLButtonElement>(null);
   /** Cancel / Esc give the focus back to the button once the dialog (and its focus trap) is gone. */
   const refocus = useRef(false);
@@ -31,33 +23,6 @@ export function UpdateButton() {
     refocus.current = false;
     btn.current?.focus();
   }, [asking]);
-
-  useEffect(() => {
-    const host = updateHost();
-    if (!host) return;
-    return watchForUpdates(
-      host,
-      (u) => setSt(u ? { kind: "ready", update: u } : { kind: "none" }),
-      () => busy.current,
-    );
-  }, []);
-
-  const install = useCallback(async (update: PendingUpdate) => {
-    const host = updateHost();
-    if (!host || busy.current) return;
-    busy.current = true;
-    setSt({ kind: "installing", update, pct: null });
-    try {
-      await update.install((p) => setSt({ kind: "installing", update, pct: percent(p) }));
-      setSt({ kind: "restarting" });
-      // what is open right now, so the new version opens it again
-      saveResumeNow();
-      await host.relaunch();
-    } catch (e) {
-      busy.current = false;
-      setSt({ kind: "failed", update, error: shortError(e) });
-    }
-  }, []);
 
   if (st.kind === "none") return null;
   if (st.kind === "installing" || st.kind === "restarting") {
@@ -101,7 +66,7 @@ export function UpdateButton() {
           onCancel={close}
           onConfirm={() => {
             setAsking(false);
-            void install(update);
+            void installUpdate(update);
           }}
         />
       )}

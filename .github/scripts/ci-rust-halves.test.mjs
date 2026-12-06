@@ -116,9 +116,9 @@ describe("the macOS halves of the Rust tests", () => {
     // the legs are What changed's answer (item 201): every leg, or Linux alone, from these three
     assert.match(job, /\n {8}include: \$\{\{ fromJSON\(needs\.changes\.outputs\.rust_matrix\) \}\}\n/);
     assert.deepEqual(RUST_LEGS, [
-      { label: "ubuntu-latest", os: "ubuntu-latest", half: "all" },
-      { label: "macos-latest, 1 of 2", os: "macos-latest", half: "named" },
-      { label: "macos-latest, 2 of 2", os: "macos-latest", half: "rest" },
+      { label: "Linux", os: "depot-ubuntu-24.04-8", half: "all" },
+      { label: "macOS, 1 of 2", os: "depot-macos-latest", half: "named" },
+      { label: "macOS, 2 of 2", os: "depot-macos-latest", half: "rest" },
     ]);
     assert.match(job, /- name: cargo check\n {8}if: matrix\.half != 'rest'\n/);
     assert.match(job, /- name: cargo test\n {8}if: matrix\.half == 'all'\n {8}working-directory: apps\/desktop\/src-tauri\n {8}run: cargo test --locked\n/);

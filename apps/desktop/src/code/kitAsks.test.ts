@@ -1,14 +1,15 @@
 // Kit's dial on a real sessions store and app store, with a stand-in for the shell: an ask the dial settles goes
 // through the ask's own card (the chat shows it, settled), never rings or notifies, and every other ask waits on the
 // person with Kit's words on its card. Every key here is plainly fake.
-import { afterEach, beforeEach, describe, expect, it } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { createSessions } from "../sessions/sessions";
 import type { ChatEvent, ChatInput, SessionHost } from "../sessions/host";
 import { createStore, type ApprovalItem, type BridgeLike } from "../state/store";
 import type { AskTool, BridgeEvent, EventOf } from "../lib/protocol";
-import { askOfItem, beforeBranchRead, dialVerdict, kitAnswer, kitAnswered, kitCard, keysIn, resetKitAsks } from "./kitAsks";
+import { askOfItem, beforeBranchRead, dialVerdict, kitAnswer, kitAnswered, kitCard, keysIn, resetKitAsks, workflowLevel } from "./kitAsks";
 import { addRule, kitProjects, projectOf, resetKitProjects, setLevel, updateKitProjects } from "./project";
 import type { SavedKeys } from "./secrets";
+import { gitDefaults, type GitSettings } from "./command";
 import { settleApproval } from "../chat/cards/respond";
 import { KEEP, KEEP_PER_CHAT, askReachedWithoutDial, personAnswered, resetDial } from "../measures/dial";
 import { setMeasures, type DialVerdict } from "../measures/shell";
@@ -20,7 +21,11 @@ const FAKE_KEY = "sk-FAKE0000000000000000TEST";
 /** What the stand-in shell's read of the session's folder finds in what a commit or a push would save (`SessionHost.laneKeys`). */
 type Saved = () => Promise<SavedKeys | null>;
 
-async function session(saved: Saved = async () => ({ files: [], unread: false, history: { files: [], unread: false } }), branch: () => string = () => "kit/promptpay-qr", over: { refuseAnswers?: boolean } = {}) {
+async function session(
+  saved: Saved = async () => ({ files: [], unread: false, history: { files: [], unread: false } }),
+  branch: () => string = () => "kit/promptpay-qr",
+  over: { refuseAnswers?: boolean; git?: () => Promise<GitSettings | null> } = {},
+) {
   (globalThis as { localStorage?: unknown }).localStorage = { getItem: () => null, setItem: () => {}, removeItem: () => {} };
   const sinks = new Map<number, (e: ChatEvent) => void>();
   const inputs: ChatInput[] = [];
@@ -35,6 +40,8 @@ async function session(saved: Saved = async () => ({ files: [], unread: false, h
     resize: async () => {},
     close: async () => {},
     branch: async () => branch(),
+    // the person's git settings as the shell reads them (item 234b): git's own defaults unless a test sets its own
+    gitSettings: over.git ?? (async () => gitDefaults(branch())),
     laneKeys: () => saved(),
     chatStart: async (_a: string, _c: string, on: (e: ChatEvent) => void) => {
       sinks.set(1, on);
@@ -89,6 +96,24 @@ describe("Kit's dial on a coding session's asks", () => {
     expect(s.answers()).toEqual([{ kind: "approve", request_id: "r1", choice: "once" }]);
     expect(kitAnswered(s.key, "r1")).toEqual({ by: "reads" });
     expect(s.told.some((e) => e.event === "approval.request")).toBe(false);
+  });
+
+  it("reads cat and ls with GNU's options on Linux, and with the Mac's on a Mac (item 234b)", () => {
+    const ctx = { chat: "agent:g1", root: ROOT, home: "/w" };
+    const on = (platform: string, line: string) => {
+      vi.stubGlobal("navigator", { platform });
+      try {
+        return kitAnswer(asked("g1", "Run this command?", line), ctx)?.choice;
+      } finally {
+        vi.unstubAllGlobals();
+      }
+    };
+    expect(on("Linux x86_64", "ls --group-directories-first src")).toBe("once");
+    expect(on("Linux x86_64", "cat -A a.txt")).toBe("once");
+    expect(on("Linux x86_64", "ls -lO@e src")).toBeUndefined();
+    expect(on("MacIntel", "ls --group-directories-first src")).toBeUndefined();
+    expect(on("MacIntel", "cat -A a.txt")).toBeUndefined();
+    expect(on("MacIntel", "ls -lO@e src")).toBe("once");
   });
 
   it("an answer of Kit's the runtime did not take leaves the ask open, and the person is told of it as of any ask", async () => {
@@ -362,6 +387,65 @@ describe("Kit's dial on a push of the branch checked out, across one turn (item 
     await endTurn(s);
     expect((await s.ask("u6", RUN, "cd /w/elsewhere && git switch main")).resolved).toBe("deny");
     expect((await s.ask("u7", RUN, "git push")).resolved).toBe("once");
+  });
+});
+
+// Item 234b: a git step the person's git settings decide (a push, a diff, a log, `git remote -v`) waits for a read of them
+// as it arrives, as a push's branch does, so a setting changed since the last read is never missed.
+describe("Kit's dial reads a git step by the person's git settings (item 234b)", () => {
+  beforeEach(() => {
+    resetKitProjects();
+    resetKitAsks();
+  });
+  afterEach(() => {
+    resetKitProjects();
+    resetKitAsks();
+  });
+  const RUN = "Run this command?";
+  const LANE = "kit/promptpay-qr";
+
+  it("reads a push by where the settings send it", async () => {
+    updateKitProjects((p) => setLevel(p, ROOT, "everything_in_project"));
+    let git: Partial<GitSettings> = {};
+    const s = await session(undefined, undefined, { git: async () => ({ ...gitDefaults(LANE), ...git }) });
+    expect((await s.ask("g0", RUN, "git push")).resolved).toBe("once");
+    // push.default=upstream, the lane's branch tracking main: the same words send it to main
+    git = { sends: { origin: "main" } };
+    expect((await s.ask("g1", RUN, "git push")).resolved).toBeUndefined();
+    // a push that names its branch is read by its words, as before
+    expect((await s.ask("g2", RUN, `git push origin ${LANE}`)).resolved).toBe("once");
+    // push.followTags sends the tags of what any push sends
+    git = { followTags: true };
+    expect((await s.ask("g3", RUN, `git push origin ${LANE}`)).resolved).toBeUndefined();
+  });
+
+  it("asks before a read the settings make run a program, says so on its card, and lets the rest go", async () => {
+    let git: Partial<GitSettings> | null = {};
+    const s = await session(undefined, undefined, { git: async () => (git === null ? null : { ...gitDefaults(LANE), ...git }) });
+    expect((await s.ask("r0", RUN, "git status")).resolved).toBe("once");
+    git = { fsmonitor: true };
+    expect((await s.ask("r1", RUN, "git status")).resolved).toBeUndefined();
+    expect(kitCard(asked("r1", RUN, "git status"), { chat: s.key, root: ROOT, home: "/w" })?.say.key).toBe("kit.say.gitRuns");
+    expect((await s.ask("r2", RUN, "git rev-parse HEAD")).resolved).toBe("once");
+    // settings that could not be read: every step they decide asks, and no other. A pager they might name starts for any
+    // git step, so one that turns the pager off is the one that goes (item 234b)
+    git = null;
+    expect((await s.ask("r3", RUN, "git log -p")).resolved).toBeUndefined();
+    expect((await s.ask("r4", RUN, "git --no-pager rev-parse HEAD")).resolved).toBe("once");
+    expect((await s.ask("r4b", RUN, "git rev-parse HEAD")).resolved).toBeUndefined();
+    const t = await session(undefined, undefined, {
+      git: async () => {
+        throw new Error("an older shell");
+      },
+    });
+    expect((await t.ask("r5", RUN, "git diff")).resolved).toBeUndefined();
+  });
+
+  it("asks before a read that prints a remote's address that holds a key", async () => {
+    const s = await session(undefined, undefined, { git: async () => ({ ...gitDefaults(LANE), keyed: ["origin"] }) });
+    expect((await s.ask("k0", RUN, "git remote -v")).resolved).toBeUndefined();
+    expect(kitCard(asked("k0", RUN, "git remote -v"), { chat: s.key, root: ROOT, home: "/w" })?.say.key).toBe("kit.say.gitKey");
+    expect((await s.ask("k1", RUN, "git remote")).resolved).toBe("once");
   });
 });
 
@@ -758,5 +842,15 @@ describe("asks a person answered that the dial was never given (item 212)", () =
     await replayed(s, "h1", "cd .git/hooks");
     expect((await s.ask("h2", RUN, "printf x > notes.md", bash("printf x > notes.md"))).resolved).toBe("once");
     expect(kitAnswered(s.key, "h1")).toBeUndefined();
+  });
+});
+
+describe("a workflow's level (item 273)", () => {
+  it("is the lower of the level its file names and the project's dial, and the lowest when it names none", () => {
+    expect(workflowLevel(undefined, "everything_in_project")).toBe("asks_every_time");
+    expect(workflowLevel("edits_and_safe_commands", "everything_in_project")).toBe("edits_and_safe_commands");
+    expect(workflowLevel("edits_and_safe_commands", "edits_alone")).toBe("edits_alone");
+    expect(workflowLevel("edits_alone", "asks_every_time")).toBe("asks_every_time");
+    expect(workflowLevel("edits_alone", "edits_alone")).toBe("edits_alone");
   });
 });

@@ -9,9 +9,10 @@ import { MockHost, type MockCall } from "../../sessions/host";
 import { agentDef, chatAgents, draftAgent, menuOrder, offeredAgents, registerAcp, terminalAgents, type AgentInfo } from "../../sessions/agents";
 import { answering, noneSaid } from "../../runtime/mock/buddy";
 import { LANGS, setLang, t } from "../../i18n";
-import { ProviderDetail } from "./ProvidersPage";
+import { ProviderDetail, ProviderSwitch } from "./ProvidersPage";
 import { signinAgent, statusLine } from "./model";
 import { planName } from "../accounts/rules";
+import { withoutTags } from "../../withoutTags";
 
 const ids = (l: { id: string }[]) => l.map((a) => a.id);
 const SECRET = "sk-live-7f3a9c2e1b";
@@ -145,7 +146,7 @@ describe("the settings of one agent", () => {
     await host.providerSave("claude", { args: ["--model=opus"] });
     const views = await host.providers();
     const html = renderToString(<ProviderDetail v={views.find((v) => v.id === "claude")!} signin={{ logged_in: true, email: "me@example.com", plan: "pro" }} onSaved={() => {}} />);
-    const text = html.replace(/<[^>]*>/g, " ").replace(/&#x27;/g, "'").replace(/\s+/g, " ");
+    const text = withoutTags(html).replace(/&#x27;/g, "'").replace(/\s+/g, " ");
     for (const k of ["prov.name", "prov.path", "prov.pathHint", "prov.args", "prov.argsHint", "prov.vars", "prov.varsHint", "prov.homeHint"] as const) expect(text, k).toContain(t(k));
     expect(text).toContain(t("prov.home", { var: "CLAUDE_CONFIG_DIR" }));
     expect(text).toContain("Signed in as me@example.com · Pro");
@@ -194,5 +195,16 @@ describe("Cursor's and Antigravity's sign-in (item 101a)", () => {
     // a status command that said nothing: installed, nothing invented
     const quiet = new MockHost({ __manutMockAgents: ["agy"], __manutMockSignins: { agy: null } });
     expect(statusLine(by("agy"), await quiet.providerSignin("agy"), planName).text).toBe(t("ag.installed"));
+  });
+});
+
+describe("the switch of an agent whose program is not installed (item 307)", () => {
+  it("shows the stored preference and is not disabled, so it can be turned off or on before installing", async () => {
+    const host = new MockHost({ __manutMockAgents: ["claude"] } as Record<string, unknown>);
+    const v = { ...(await host.providers()).find((x) => x.id === "claude")!, found: null, off: false };
+    const html = renderToString(<ProviderSwitch v={v} onChange={() => {}} />);
+    expect(html).toContain('aria-checked="true"');
+    expect(html).not.toContain("disabled");
+    expect(renderToString(<ProviderSwitch v={{ ...v, off: true }} onChange={() => {}} />)).toContain('aria-checked="false"');
   });
 });

@@ -18,7 +18,9 @@
 // Put up for review and Merge are not here since item 167e: the lane's top bar holds its one button (LaneStep.tsx), as the canvas's Code
 // board draws it, and the pane starts with its chips, as the board's does.
 // `LanePaneView` takes everything it shows as props and uses no hooks, so a test can draw it; `LanePane` reads the stores.
+import { Chip } from "@manut/ui-kit";
 import { useLanePorts } from "../running/ports";
+import { SessionRunning } from "../running/SessionRunning";
 import "./lanepane.css";
 import { LaneFiles } from "./LaneFiles";
 import { useEffect, useMemo, useState, type CSSProperties, type ReactNode } from "react";
@@ -38,6 +40,8 @@ import { getHost } from "../sessions/host";
 import type { SessionRec } from "../sessions/agents";
 import { OPEN_FILES, type DiffFolds } from "./viewedDiff";
 import type { Current, Scope } from "./paneReview";
+import { CommitWords, type CommitHost } from "./CommitWords";
+import { titlesFor, useTitleModel } from "../lib/titleModel";
 import { useLaneFolderRead, useLaneReview } from "./useLaneFolder";
 import { laneTests, type LaneTests } from "./lane";
 import { laneOf, useLanesVersion } from "./laneStore";
@@ -95,6 +99,10 @@ export interface LanePaneProps {
    *  events, whose paths name no folder. */
   open?: PaneDiffProps["open"];
   openFailed?: PaneDiffProps["openFailed"];
+  commitWords?: PaneDiffProps["commitWords"];
+  /** What this session started that still runs (running/SessionRunning.tsx, item 270), above whichever view is open: it draws
+   *  nothing while the session has no command. */
+  running?: ReactNode;
   /** What the link in the line under the chips does: opens Settings › Code, where "Show the code" is (item 251b). Without it the line is
    *  drawn with no link. */
   onSettings?: () => void;
@@ -172,7 +180,7 @@ function TestsPane({ tests, time, outputOpen, onOutputOpen }: { tests: LaneTests
             </details>
           )}
           <div className="mut" data-testid="lane-tests-at">
-            {t("lane.pane.tests.at", { time: time(last.at) })}
+            {last.replayed ? t("lane.pane.tests.atReplayed") : t("lane.pane.tests.at", { time: time(last.at) })}
           </div>
         </div>
       )}
@@ -188,18 +196,25 @@ function TestsPane({ tests, time, outputOpen, onOutputOpen }: { tests: LaneTests
 const NONE: Current = { key: null, was: 0 };
 const nothing = () => undefined;
 
-export function LanePaneView({ view, onView, width = null, keys = currentKeys(), files, moreFiles, needs, asked, onAdd, preview, tests, outputOpen = false, onOutputOpen = nothing, time = (ms) => hhmm(new Date(ms)), scopes = null, prefs = DIFF_DEFAULTS, onPrefs = nothing, current = NONE, onCurrent = nothing, viewed, onViewed, folds, onFolds, read, filePane, open, openFailed, onSettings }: LanePaneProps) {
+/** The commit-message proposal the Diff draws under "Not committed": none when titles are off or the session has no folder to read. */
+export function commitWordsFor(folder: string | null, host: CommitHost, on: boolean): PaneDiffProps["commitWords"] {
+  return folder && on ? (files) => <CommitWords key={folder} host={host} worktree={folder} files={files} /> : undefined;
+}
+
+export function LanePaneView({ view, onView, width = null, keys = currentKeys(), files, moreFiles, needs, asked, onAdd, preview, tests, outputOpen = false, onOutputOpen = nothing, time = (ms) => hhmm(new Date(ms)), scopes = null, prefs = DIFF_DEFAULTS, onPrefs = nothing, current = NONE, onCurrent = nothing, viewed, onViewed, folds, onFolds, read, filePane, open, openFailed, commitWords, running, onSettings }: LanePaneProps) {
   return (
     // the diff, the tests and a preview's text can be selected and noted for the chat beside it (item 97, chat/box/SelectionNote.tsx);
     // ⌘F here is not the chat's find (item 150): this pane keeps the key for a find of its own (src/chat/find/host.ts)
     <aside className="lpane" data-testid="lane-pane" data-view={view} data-note-source data-own-find data-sized={width !== null ? "" : undefined} style={width === null ? undefined : { "--lane-pane-w": `${width}px` } as CSSProperties} {...(view === "diff" && prefs.layout === "split" ? { "data-wide": "" } : {})}>
       <div className="fgroup" role="group" aria-label={t("lane.pane.title")}>
         {VIEWS.map((v) => (
-          <button key={v} type="button" className="fchip" aria-pressed={view === v} {...keyedProps(t(`lane.pane.${v}`), v === "files" ? null : keyShown(keys, `pane-${v}`, isMacHere()))} onClick={() => onView(v)} data-testid={`lane-chip-${v}`}>
+          // the kit's chip (item 328: the Developer view is drawn by the approved controls); each carries the key that does the same
+          <Chip key={v} on={view === v} {...keyedProps(t(`lane.pane.${v}`), v === "files" ? null : keyShown(keys, `pane-${v}`, isMacHere()))} onClick={() => onView(v)} testId={`lane-chip-${v}`}>
             {t(`lane.pane.${v}` satisfies Key)}
-          </button>
+          </Chip>
         ))}
       </div>
+      {running}
       {/* The canvas's Code board ends on this line (docs/decisions/archive.md:541, left out until there was an owner's view). The pane is
           drawn only in the developer's view, so the line is the developer's, and its link is the way to the owner's. */}
       <p className="mut lp-hint" data-testid="lane-pane-hint">
@@ -214,7 +229,7 @@ export function LanePaneView({ view, onView, width = null, keys = currentKeys(),
         )}
       </p>
       <div className="lp-view" data-testid={`lane-view-${view}`}>
-        {view === "diff" && <PaneDiffView whole={{ files, moreFiles: moreFiles ?? 0 }} scopes={scopes} prefs={prefs} onPrefs={onPrefs} current={current} onCurrent={onCurrent} viewed={viewed} onViewed={onViewed} folds={folds} onFolds={onFolds} read={read} open={open} openFailed={openFailed} />}
+        {view === "diff" && <PaneDiffView whole={{ files, moreFiles: moreFiles ?? 0 }} scopes={scopes} prefs={prefs} onPrefs={onPrefs} current={current} onCurrent={onCurrent} viewed={viewed} onViewed={onViewed} folds={folds} onFolds={onFolds} read={read} open={open} openFailed={openFailed} commitWords={commitWords} />}
         {view === "preview" && <PreviewPane needs={needs} asked={asked} onAdd={onAdd} preview={preview} />}
         {view === "files" && filePane}
         {view === "tests" && <TestsPane tests={tests} time={time} outputOpen={outputOpen} onOutputOpen={onOutputOpen} />}
@@ -284,9 +299,13 @@ export function LanePane({ chatKey, chat, laneDir = null, worktree = null, own =
   // A line of the Diff opens its file only where git read it, whose paths are relative to one folder: the repository's top for the
   // developer's own folder (the shell says which), the lane's worktree for a lane. The chat's events name no such folder.
   const editorHost = getHost();
-  const editorChoice = useEditorChoice(editorHost);
   const editorFolder = folder ? (folder.root ?? (laneDir ? (worktree ?? laneDir) : null)) : null;
+  const editorChoice = useEditorChoice(editorHost, editorFolder);
   const openLine = useOpenLine(editorChoice && editorFolder ? { host: editorHost, folder: editorFolder, name: editorChoice.label } : undefined);
+  // A commit message is proposed while the person has titles on (item 262): for a lane by its worktree, and for a session in the
+  // developer's own folder by that folder (item 262b), which is the key a run is cancelled by.
+  const titleSettings = useTitleModel();
+  const commitWords = commitWordsFor(laneDir ? worktree : (own?.dir ?? null), editorHost, titlesFor("claude", titleSettings));
   const scopes: PaneScopes | null = folder
     ? {
         scope,
@@ -355,6 +374,8 @@ export function LanePane({ chatKey, chat, laneDir = null, worktree = null, own =
       read={folderRead}
       open={openLine.open}
       openFailed={openLine.failed}
+      commitWords={commitWords}
+      running={<SessionRunning chatKey={chatKey} />}
       onSettings={openCodeSettings}
     />
   );

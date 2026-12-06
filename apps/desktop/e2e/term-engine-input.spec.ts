@@ -3,7 +3,7 @@
 // still reaches the program; and a picture or file pasted on a terminal still goes through the drop/paste path
 // (e2e/sessions-attach.spec.ts has its own check of that path and must stay green).
 import { expect, test, type Page } from "@playwright/test";
-import { openChat, openCode } from "./start";
+import { openChat, openCode, settingsFromMenu } from "./start";
 import { clipWrites, feed, mock, newTerminal, openApp, pointAt, settle, typed } from "./term-find-helpers";
 
 test.use({ colorScheme: "dark" });
@@ -118,7 +118,7 @@ test("Ctrl+C with no selection still reaches the program, with both settings on"
 
 test("the Terminal page has both rows, off, under Clipboard, and switching one leaves the other", async ({ page }) => {
   await openApp(page);
-  await page.getByTestId("nav-settings").click();
+  await settingsFromMenu(page);
   await page.getByTestId("settings-nav-terminal").click();
   const copy = page.getByTestId("term-copy-select");
   const paste = page.getByTestId("term-right-paste");
@@ -164,13 +164,13 @@ test("a picture pasted while the program has bracketed paste on (Claude Code, Co
 test("the GPU row's second line says what draws the terminals: standard, then GPU when it is switched on, nothing with no terminal open", async ({ page }) => {
   await openApp(page, { term: { gpu: "off" } });
   const row = page.getByTestId("term-gpu-row");
-  await page.getByTestId("nav-settings").click();
+  await settingsFromMenu(page);
   await page.getByTestId("settings-nav-terminal").click();
   await expect(row).toContainText("Auto"); // the row is there, with Auto / On / Off
   await expect(row).not.toContainText("In use now"); // no terminal is open yet
   await openChat(page, "kami");
   await newTerminal(page);
-  await page.getByTestId("nav-settings").click();
+  await settingsFromMenu(page);
   await page.getByTestId("settings-nav-terminal").click();
   await expect(row).toContainText("In use now: standard");
   await expect(row.getByRole("radio")).toHaveText(["Auto", "On", "Off"]);
@@ -181,7 +181,7 @@ test("the GPU row's second line says what draws the terminals: standard, then GP
   await page.locator("[data-testid=session-list] .ss-row").first().click();
   await expect(page.getByTestId("terminal")).toBeVisible();
   await expect.poll(() => page.evaluate(async () => (await import("/src/sessions/term/engine.ts" as string)).rendererInUse())).toBe("gpu");
-  await page.getByTestId("nav-settings").click();
+  await settingsFromMenu(page);
   await page.getByTestId("settings-nav-terminal").click();
   await expect(row).toContainText("In use now: GPU");
 });

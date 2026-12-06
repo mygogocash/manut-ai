@@ -16,6 +16,7 @@ import {
   REMOVE_PATH,
   REMOVE_SIGN_IN_PATH,
   RENAME_PATH,
+  RENAME_SIGN_IN_PATH,
   SIGN_INS_PATH,
 } from "./connections";
 import { HttpHost } from "./host";
@@ -142,6 +143,15 @@ function serveVault(api: FakeApi, served: ServedShops | null) {
         return { status: 200, json: { signIn } };
       }),
     )
+    .on("POST", RENAME_SIGN_IN_PATH, (req) =>
+      at(req, (tenant) => {
+        const { signInId, site } = req.body as { signInId: string; site: string };
+        const signIn = vaults[tenant].signIns.find((s) => s.id === signInId);
+        if (!signIn) return { status: 404, json: { error: "sign_in_not_found" } };
+        signIn.site = site;
+        return { status: 200, json: { signIn } };
+      }),
+    )
     // The vault takes what the runtime let through and answers the public view, as apps/api does: a password typed again
     // mends a broken sign-in and is never answered.
     .on("POST", CHANGE_PATH, (req) =>
@@ -223,12 +233,13 @@ describe("reading the shop's vault and outposts", () => {
     const { api, ask } = await setup({ shops: false });
     const noShop = { status: 404, json: { error: "not_found" } };
     for (const path of [SIGN_INS_PATH, OUTPOSTS_PATH]) api.on("GET", path, noShop);
-    for (const path of [SIGN_INS_PATH, PASSWORD_PATH, MEMBERS_PATH, CHANGE_PATH, REMOVE_SIGN_IN_PATH, RENAME_PATH, REMOVE_PATH]) api.on("POST", path, noShop);
+    for (const path of [SIGN_INS_PATH, PASSWORD_PATH, MEMBERS_PATH, RENAME_SIGN_IN_PATH, CHANGE_PATH, REMOVE_SIGN_IN_PATH, RENAME_PATH, REMOVE_PATH]) api.on("POST", path, noShop);
     const said = { code: "no_shop", message: t("conn.err.noShop") };
     expect(await refusal(ask("connections.list", {}))).toEqual(said);
     expect(await refusal(ask("connections.add", { shop: null, ...NEW_SIGN_IN }))).toEqual(said);
     expect(await refusal(ask("connections.password", { shop: null, signIn: "signin-1", password: PASSWORD }))).toEqual(said);
     expect(await refusal(ask("connections.members", { shop: null, signIn: "signin-1", members: ["kit"] }))).toEqual(said);
+    expect(await refusal(ask("connections.renameSignIn", { shop: null, signIn: "signin-1", site: "Shopee" }))).toEqual(said);
     expect(await refusal(ask("connections.change", { shop: null, signIn: "signin-1", ...MOVED }))).toEqual(said);
     expect(await refusal(ask("connections.removeSignIn", { shop: null, signIn: "signin-1" }))).toEqual(said);
     expect(await refusal(ask("connections.rename", { shop: null, outpost: "outpost-1", name: "Counter Mac" }))).toEqual(said);
@@ -346,6 +357,7 @@ describe("the owner's new password", () => {
       ["connections.add", { shop: null, ...NEW_SIGN_IN }],
       ["connections.password", { shop: null, signIn: "signin-1", password: PASSWORD }],
       ["connections.members", { shop: null, signIn: "signin-1", members: ["kit"] }],
+      ["connections.renameSignIn", { shop: null, signIn: "signin-1", site: "Shopee" }],
       ["connections.change", { shop: null, signIn: "signin-1", ...MOVED }],
       ["connections.removeSignIn", { shop: null, signIn: "signin-1" }],
       ["connections.rename", { shop: null, outpost: "outpost-1", name: "Counter Mac" }],
@@ -443,7 +455,7 @@ describe("adding a sign-in", () => {
     expect((await refused({}, null))?.code).toBe("not_found");
     // A vault that already keeps 50 takes no more: the read before the send says so, and the password stays here.
     vaults[SHOP_A.id].signIns = Array.from({ length: 50 }, (_, i) => signInJson({ id: `signin-${i}` }));
-    expect(await refused({})).toEqual({ code: "too_many_sign_ins", message: t("conn.err.tooMany", { max: 50 }) });
+    expect(await refused({})).toEqual({ code: "too_many_sign_ins", message: t("conn.err.tooManyOwn", { max: 50 }) });
     expect(api.to("POST", SIGN_INS_PATH)).toEqual([]);
     for (const call of api.calls) expect(JSON.stringify(call)).not.toContain(PASSWORD);
   });
@@ -453,7 +465,7 @@ describe("adding a sign-in", () => {
     api.on("POST", SIGN_INS_PATH, { status: 400, json: { error: "invalid_origins" } }, { status: 409, json: { error: "too_many_sign_ins" } },
       { status: 503, json: { error: "vault_not_configured" } });
     expect(await refusal(ask("connections.add", { shop: null, ...NEW_SIGN_IN }))).toEqual({ code: "invalid_origins", message: t("conn.err.origins", { max: 5 }) });
-    expect(await refusal(ask("connections.add", { shop: null, ...NEW_SIGN_IN }))).toEqual({ code: "too_many_sign_ins", message: t("conn.err.tooMany", { max: 50 }) });
+    expect(await refusal(ask("connections.add", { shop: null, ...NEW_SIGN_IN }))).toEqual({ code: "too_many_sign_ins", message: t("conn.err.tooManyOwn", { max: 50 }) });
     expect((await refusal(ask("connections.add", { shop: null, ...NEW_SIGN_IN })))?.message).not.toContain(PASSWORD);
   });
 });
@@ -476,6 +488,31 @@ describe("who may use a sign-in", () => {
     expect((await refusal(ask("connections.members", { shop: SHOP_B.id, signIn: "signin-b", members: ["kit"] })))?.code).toBe("owner_only");
     expect(api.to("POST", MEMBERS_PATH)).toEqual([]);
     expect(await refusal(ask("connections.members", { shop: SHOP_A.id, signIn: "signin-gone", members: ["kit"] }))).toEqual({
+      code: "sign_in_not_found",
+      message: t("conn.err.signInGone"),
+    });
+  });
+});
+
+describe("renaming a sign-in's site", () => {
+  it("sends exactly the id and the trimmed name, with no password, to the shop its row was read for, even after the switcher moved", async () => {
+    const { api, ask } = await setup({ shops: true });
+    await ask("shops.switch", { shop: SHOP_B.id });
+    const { signIn } = await ask("connections.renameSignIn", { shop: SHOP_A.id, signIn: "signin-a", site: "  Shopee  " });
+    expect(signIn).toMatchObject({ id: "signin-a", site: "Shopee" });
+    expect(api.to("POST", RENAME_SIGN_IN_PATH).map((c) => [c.bearer, c.body])).toEqual([[OWNER_A, { signInId: "signin-a", site: "Shopee" }]]);
+    expect(JSON.stringify(api.calls)).not.toContain(PASSWORD);
+  });
+
+  it("refuses a name the vault would not take, a helper's shop and a sign-in the shop lacks, with nothing sent for the first two", async () => {
+    const { api, ask } = await setup({ shops: true });
+    for (const site of ["   ", "x".repeat(81), "Shop\u0007"]) {
+      expect(await refusal(ask("connections.renameSignIn", { shop: SHOP_A.id, signIn: "signin-a", site })), JSON.stringify(site))
+        .toEqual({ code: "invalid_site", message: t("conn.err.site", { max: 80 }) });
+    }
+    expect((await refusal(ask("connections.renameSignIn", { shop: SHOP_B.id, signIn: "signin-b", site: "Shopee" })))?.code).toBe("owner_only");
+    expect(api.to("POST", RENAME_SIGN_IN_PATH)).toEqual([]);
+    expect(await refusal(ask("connections.renameSignIn", { shop: SHOP_A.id, signIn: "signin-gone", site: "Shopee" }))).toEqual({
       code: "sign_in_not_found",
       message: t("conn.err.signInGone"),
     });

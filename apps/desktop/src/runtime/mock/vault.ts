@@ -106,7 +106,7 @@ export class PracticeVault {
   add(fields: Partial<Record<keyof NewSignIn, unknown>>, now: number): VaultResult<VaultSignIn> {
     const code = newSignInRefusal(fields);
     if (code) return refused(code, REFUSED[code] ?? code);
-    if (this.signIns.length >= MAX_SIGN_INS) return refused("too_many_sign_ins", `A shop's vault keeps ${MAX_SIGN_INS} sign-ins.`);
+    if (this.signIns.length >= MAX_SIGN_INS) return refused("too_many_sign_ins", `A workspace's vault keeps ${MAX_SIGN_INS} sign-ins.`);
     this.added += 1;
     const signIn: VaultSignIn = {
       id: `practice-signin-added-${this.added}`,
@@ -134,6 +134,17 @@ export class PracticeVault {
     const at = this.signIns.findIndex((s) => s.id === signIn);
     if (at < 0) return refused("sign_in_not_found", GONE);
     const changed: VaultSignIn = { ...this.signIns[at]!, members: chosen };
+    this.signIns[at] = changed;
+    return { ok: true, value: copyOf(changed) };
+  }
+
+  /** A new name for a sign-in's site, by the vault's rule for a name. Nothing else about it changes. */
+  renameSignIn(signIn: unknown, site: unknown): VaultResult<VaultSignIn> {
+    const name = siteOf(site);
+    if (name === null) return refused("invalid_site", REFUSED.invalid_site!);
+    const at = this.signIns.findIndex((s) => s.id === signIn);
+    if (at < 0) return refused("sign_in_not_found", GONE);
+    const changed: VaultSignIn = { ...this.signIns[at]!, site: name };
     this.signIns[at] = changed;
     return { ok: true, value: copyOf(changed) };
   }
@@ -189,7 +200,7 @@ export class PracticeVault {
       return refused("invalid_name", `A name is 1 to ${MAX_OUTPOST_NAME} letters.`);
     }
     const at = this.outposts.findIndex((o) => o.id === outpost);
-    if (at < 0) return refused("outpost_not_found", "That outpost is not the shop's.");
+    if (at < 0) return refused("outpost_not_found", "That outpost is not this workspace's.");
     this.outposts[at] = { ...this.outposts[at], name: trimmed };
     return { ok: true, value: { ...this.outposts[at] } };
   }
@@ -197,7 +208,7 @@ export class PracticeVault {
   /** Removes an outpost. Its id is what the answer names. */
   remove(outpost: unknown): VaultResult<string> {
     const found = this.outposts.find((o) => o.id === outpost);
-    if (!found) return refused("outpost_not_found", "That outpost is not the shop's.");
+    if (!found) return refused("outpost_not_found", "That outpost is not this workspace's.");
     this.outposts = this.outposts.filter((o) => o !== found);
     return { ok: true, value: found.id };
   }

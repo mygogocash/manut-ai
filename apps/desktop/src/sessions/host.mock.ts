@@ -17,6 +17,7 @@ import type { DiskLevel, DiskState } from "../lib/disk";
 import type { ImportApp, ImportProfile } from "./term/import";
 import { KEPT_GONE, KEPT_UNREACHABLE, plainModes, type DaemonAdopted, type DaemonHeld, type DaemonQuit, type DaemonQuitAsk, type DaemonStatus, type DaemonStopAnswer } from "./term/daemon";
 import { type GitView } from "../code/moved";
+import { gitDefaults, type GitSettings } from "../code/command";
 import { MOCK_MOVED, MOCK_MOVED_ROOT } from "../code/mockMoved";
 import { isLaneBranch, type KeptLane, type LaneCleaned, type LaneLanded, type LaneMade, type LaneReleased, type LaneRemoveAsk, type LaneRemoved, type LaneSource, type ProjectBranch } from "../code/laneBranch";
 import { readLaneFolder, readLaneReview } from "../code/laneFolder";
@@ -25,6 +26,8 @@ import { readAgentConfig, type AgentConfig } from "../settings/mcp/agentConfig";
 import { readPulled, readTools, type MergeMark, type MergeMethod, type NewProjectMade, type Pulled, type RepoAsk, type ReviewAsk, type ReviewDone, type ReviewDraft, type SourceTools } from "../code/source";
 import { checkArgs, checkVars, homeVarOf, rulesOf, signinAgent, versionAgent, type ProviderPatch, type ProviderView, type SignIn } from "../settings/providers/model";
 import { NO_SKIPS, type ImportFound } from "../importPast/offer";
+import type { KeyEvent, KeyTest, OwnKeyHost, Provider } from "../runtime/ownKey";
+import type { BuddyLine } from "../runtime/mock/buddy";
 import type { ChatInput, ChatEvent, PastChat, ConvState, PastMsg, BuddyChatInput, BuddyHost, TitleRequest, TitleWords, SessionHost } from "./host";
 
 // ---- mock (browser, e2e) --------------------------------------------------------------------
@@ -41,6 +44,7 @@ export interface MockCall {
     | "chat.input"
     | "chat.close"
     | "file.save"
+    | "saveCsv"
     | "file.remove"
     | "file.prune"
     | "history.save"
@@ -81,6 +85,7 @@ export interface MockCall {
     | "title.cancel"
     | "review.settle"
     | "project.new"
+    | "project.clone"
     | "repo.ask"
     | "repo.settle"
     | "buddy.start"
@@ -154,7 +159,7 @@ export interface MockCall {
   /** history: the terminal's key (a session id or `panel-<n>`) */
   key?: string;
   /** title.run: what was asked for, and with which model and effort ("" for the agent's own) */
-  purpose?: "title" | "pull";
+  purpose?: "title" | "pull" | "commit";
   titleModel?: string;
   titleEffort?: string;
   /** source.tools: the CLIs were asked again */
@@ -211,6 +216,10 @@ export interface LaneStart {
    *  first, as the automatic pull does, and answers `config:<setting>` instead of making anything when it names a program or
    *  another address. A lane the person starts themselves never sets it. */
   unattended?: boolean;
+  /** Item 235: a workflow's lane, the project's real path as its run checked it. The shell makes the lane only from that very
+   *  folder, and looks again once git has made the lane's folder: a folder swapped for a link meanwhile makes no lane, and the
+   *  answer is `swapped`. Every other lane leaves it out. */
+  checked?: string;
 }
 
 /** A lane's working folder the mock shell made: its record, as lane.rs writes one. */
@@ -258,8 +267,12 @@ export type MockGlobals = MockTurnGlobals & {
   /** e2e: folders that are there already ("empty", "full" or "file"), as New project's shell would find them; anything else is
    *  not there yet */
   __manutFolders?: Record<string, "empty" | "full" | "file">;
-  /** e2e: what the new repository's ask refuses with (`not_signed_in`, ...), and what its Yes answers when it fails */
-  __manutRepoAsk?: { refuse?: string; fail?: string };
+  /** e2e: what the new repository's ask refuses with (`not_signed_in`, ...), and what its Yes answers when it fails. `hold`: the shell does
+   *  not answer the next ask (`"ask"`) or the next Yes (`"settle"`) until the spec calls `__manutRepoRelease`, so a spec can look at the
+   *  page while the shell is still working. */
+  __manutRepoAsk?: { refuse?: string; fail?: string; hold?: "ask" | "settle" };
+  /** e2e: lets go of the answer `__manutRepoAsk.hold` is holding; set by the mock when it holds one */
+  __manutRepoRelease?: () => void;
   __manutSessionCalls?: MockCall[];
   /** e2e: every message a mock terminal's program printed and every acknowledgement of one, in the order they happened */
   __manutSessionFlow?: MockFlow[];
@@ -282,6 +295,8 @@ export type MockGlobals = MockTurnGlobals & {
   __manutMockImport?: Partial<Record<ImportApp, ImportProfile[]>>;
   /** e2e: the branch of each folder (none = not a repository) */
   __manutBranches?: Record<string, string>;
+  /** e2e: what each folder's git settings make a git step do (item 234b), over git's own defaults; null: they cannot be read */
+  __manutGitSettings?: Record<string, Partial<GitSettings> | null>;
   __manutProjectBranches?: Record<string, ProjectBranch[]>;
   /** e2e: the names of branches that exist already, so a lane's branch of that name is made with a number after it */
   __manutMockTaken?: string[];
@@ -332,6 +347,8 @@ export type MockGlobals = MockTurnGlobals & {
   /** e2e: how many of a folder's own agent settings files come along into a lane (`config`) and how many stay (`stayed`) */
   __manutConfig?: Record<string, number>;
   __manutStayed?: Record<string, number>;
+  /** e2e (item 235): project folders a test swapped for a link after a workflow's run checked them: no workflow lane is made there */
+  __manutSwapped?: string[];
   /** e2e: what the shell reads for Settings › MCP and Skills; without it, a browser has nothing to read */
   __manutAgentConfig?: unknown;
   /** e2e: what git says of each folder for the main branch moving (src/code/moved.ts; none = the canvas's project, a
@@ -354,6 +371,8 @@ export type MockGlobals = MockTurnGlobals & {
   __manutEditors?: { id: string; label: string }[];
   /** e2e: the text the mock shell refuses an Open in editor with */
   __manutEditorFails?: string;
+  /** e2e: what the mock shell's save dialog does (csv_save.rs): "cancelled", or a word to fail the write with (none = saved) */
+  __manutSaveCsv?: string;
   /** e2e: the files, from the folder, that exist in every session's folder (the default is `MOCK_FILES`). */
   __manutFiles?: string[];
   /** e2e: the conversations Claude Code and Codex keep (none = the built-in ones) */
@@ -381,6 +400,10 @@ export type MockGlobals = MockTurnGlobals & {
   __manutMockPrograms?: Record<string, string>;
   /** Settings › Providers: what Cursor's and Antigravity's status commands say, by agent id (null: they say nothing) */
   __manutMockSignins?: Record<string, SignIn | null>;
+  /** A session's one-press sign-in (item 260b): what the shell answers, by agent id (default: signed in). The calls made
+   *  are kept in `__manutAgentSignIns` so a test sees exactly what was asked. */
+  __manutMockAgentSignIn?: Record<string, boolean>;
+  __manutAgentSignIns?: { agent: string; account: string | null }[];
   /** e2e: custom agents the mock treats as signed out (the others answer) */
   __manutMockCustomSignedOut?: AgentId[];
   /** e2e: CLIs that are not on this computer: a terminal of one is refused, as the shell refuses it */
@@ -436,7 +459,7 @@ const MOCK_PAST_MSGS: Record<string, PastMsg[]> = {
 };
 
 /** Echoes typing, answers each line, ends on `exit` or Ctrl+D. Installed: claude, codex, omh. */
-export class MockHost implements SessionHost, BuddyHost {
+export class MockHost implements SessionHost, BuddyHost, OwnKeyHost {
   readonly kind = "mock" as const;
   private next = 0;
   private live = new Map<number, { agent: string; line: string; out: (d: string) => void; exit: (c: number | null) => void; conv?: string }>();
@@ -590,6 +613,12 @@ export class MockHost implements SessionHost, BuddyHost {
     const set = this.g.__manutMockSignins;
     if (set && id in set) return set[id] ?? null;
     return { logged_in: true, email: null };
+  }
+  /** A session's one-press sign-in: refused for any agent but Claude Code and Codex, as the shell refuses it. */
+  async agentSignIn(agent: string, account?: string): Promise<boolean> {
+    if (agent !== "claude" && agent !== "codex") throw new Error("not an agent whose sign-in Manut AI starts");
+    (this.g.__manutAgentSignIns ??= []).push({ agent, account: account ?? null });
+    return this.g.__manutMockAgentSignIn?.[agent] ?? true;
   }
   async providerVersion(id: string): Promise<string | null> {
     const a = (await this.agents()).find((x) => x.id === id);
@@ -789,6 +818,9 @@ export class MockHost implements SessionHost, BuddyHost {
   async home() {
     return "/home/you";
   }
+  async scratchFolder() {
+    return "/home/you/.manut/scratch";
+  }
   async pickFolder(defaultPath: string) {
     const v = this.g.__manutPickFolder;
     return v === undefined ? defaultPath : v;
@@ -925,20 +957,24 @@ export class MockHost implements SessionHost, BuddyHost {
   // ---- chat: a scripted agent with the same events the Rust adapters emit -------------------
   private chats = new Map<number, MockChat>();
   private keptChats = new Map<number, (event: ChatEvent) => void>();
+  /** tests: a later event of kept chat `id` on its channel, as the shell sends one after the start, such as a reconnect's (item 267). */
+  keptEvent(id: number, event: ChatEvent): void {
+    this.keptChats.get(id)?.(event);
+  }
   async chatStart(agent: AgentId, cwd: string, onEvent: (ev: ChatEvent) => void, resume?: string, account?: string, session?: string, suggest?: boolean, mode?: string, fork?: boolean, adoptOnly?: boolean, savedKept?: boolean) {
     if (fork && (!["claude", "codex"].includes(agent) || !resume)) throw new Error("not a forkable conversation");
     // as the shell's `try_attach_lane`: a session the page saved as kept, or comes back to, starts nothing when the helper cannot be
     // asked (the switch off, a refused hand-over), never a second agent beside a kept one
-    if (session && (agent === "claude" || agent === "codex") && (savedKept || adoptOnly) && (!this.g.__manutMockDaemonOn || this.g.__manutMockLaneUnreachable)) throw new Error(KEPT_UNREACHABLE);
+    if (session && keptInHelper(agent) && (savedKept || adoptOnly) && (!this.g.__manutMockDaemonOn || this.g.__manutMockLaneUnreachable)) throw new Error(KEPT_UNREACHABLE);
     // as `try_attach_lane` when the helper is asked and its list or attach fails partway: the start fails with the shell's own words
-    if (session && (agent === "claude" || agent === "codex") && this.g.__manutMockDaemonOn && !this.g.__manutMockLaneUnreachable && this.g.__manutMockLaneFails) throw new Error(this.g.__manutMockLaneFails);
+    if (session && keptInHelper(agent) && this.g.__manutMockDaemonOn && !this.g.__manutMockLaneUnreachable && this.g.__manutMockLaneFails) throw new Error(this.g.__manutMockLaneFails);
     if (fork) mode = agent === "claude" ? "default" : "ask";
     const id = ++this.next;
     this.log({ op: "chat.start", id, agent, cwd, ...(resume ? { resume } : {}), ...(account ? { account } : {}), ...(session ? { session } : {}), ...(mode ? { mode } : {}), ...(fork ? { fork } : {}) });
-    // as the shell's `start_lane_with`: a Claude Code or Codex session still kept by the helper is handed back by any
+    // as the shell's `start_lane_with`: a session still kept by the helper is handed back by any
     // start of that session, never started beside it; only an adoption-only start fails when there is none. A helper that cannot be
     // asked hands nothing back, so a start that does not say the session is kept starts afresh, as the shell's does
-    const kept = session && this.g.__manutMockDaemonOn && !this.g.__manutMockLaneUnreachable && (agent === "claude" || agent === "codex") ? this.g.__manutMockKeptChats?.[session] : undefined;
+    const kept = session && this.g.__manutMockDaemonOn && !this.g.__manutMockLaneUnreachable && keptInHelper(agent) ? this.g.__manutMockKeptChats?.[session] : undefined;
     if (kept) {
       delete this.g.__manutMockKeptChats![session!];
       this.keptChats.set(id, onEvent);
@@ -993,7 +1029,7 @@ export class MockHost implements SessionHost, BuddyHost {
   private buddies = new Map<number, MockChat>();
   async buddyStart(agent: AgentId, prompt: string, onEvent: (ev: ChatEvent) => void) {
     // as the shell refuses it (buddy_chat::may_answer), and only once the agent is there
-    if (agent !== "claude") throw new Error(`${agent} cannot answer as Buddy`);
+    if (agent !== "claude") throw new Error(`${agent} cannot answer as Manut`);
     if (!(this.g.__manutMockAgents ?? ["claude", "codex", "omh"]).includes(agent)) throw new Error(`${agentDef(agent).label} is not installed (no \`${agentDef(agent).program}\` found)`);
     const id = ++this.next;
     this.log({ op: "buddy.start", id, agent, prompt });
@@ -1007,7 +1043,7 @@ export class MockHost implements SessionHost, BuddyHost {
     const c = this.buddies.get(id);
     if (!c) throw new Error("no such session");
     // as the shell's `buddy_chat::check`: Buddy's own approval levels only, and a model the agent listed
-    if (input.kind === "mode" && !["default", "plan"].includes(input.mode)) throw new Error("Buddy's chat takes a message, Stop, an answer, or a model, effort or approval level it offers");
+    if (input.kind === "mode" && !["default", "plan"].includes(input.mode)) throw new Error("Manut's chat takes a message, Stop, an answer, or a model, effort or approval level it offers");
     if (input.kind === "model" && !(MOCK_MODELS.claude ?? []).some((m) => m.id === input.model)) throw new Error(`${input.model} is not a model Claude Code offered in this chat`);
     c.input(input);
   }
@@ -1030,6 +1066,52 @@ export class MockHost implements SessionHost, BuddyHost {
     this.files.set(path, data);
     this.log({ op: "buddy.file", name, size: data.length, path });
     return path;
+  }
+
+  // ---- Buddy through the person's own key: a stand-in provider, as own_key.rs would answer -------------------------
+  // The stand-in keeps keys in memory only and never logs one. A made-up key with `bad` in it is refused as a wrong key,
+  // and one with `nocredit` as a key whose account has no credit, so the page's words for both can be seen in a browser.
+  private ownKeys = new Map<Provider, string>();
+  private ownKeyRuns = new Map<number, ReturnType<typeof setTimeout>[]>();
+  private ownKeyFailure(provider: Provider): KeyTest {
+    const key = this.ownKeys.get(provider);
+    if (!key) return "none";
+    if (key.includes("bad")) return "bad_key";
+    if (key.includes("nocredit")) return "no_credit";
+    return "ok";
+  }
+  async ownKeyStatus() {
+    return { openai: this.ownKeys.has("openai"), anthropic: this.ownKeys.has("anthropic") };
+  }
+  async ownKeySave(provider: Provider, key: string) {
+    // as own_key.rs's `checked_key`
+    const prefix = provider === "anthropic" ? "sk-ant-" : "sk-";
+    if (key.length < 20 || key.length > 512 || !key.startsWith(prefix) || !/^[A-Za-z0-9_-]+$/.test(key)) throw new Error("refused");
+    this.ownKeys.set(provider, key);
+  }
+  async ownKeyClear(provider: Provider) {
+    this.ownKeys.delete(provider);
+  }
+  async ownKeyTest(provider: Provider) {
+    return this.ownKeyFailure(provider);
+  }
+  async ownKeyChat(provider: Provider, _system: string, lines: BuddyLine[], onEvent: (ev: KeyEvent) => void) {
+    const found = this.ownKeyFailure(provider);
+    if (found === "none") throw new Error("none");
+    const id = ++this.next;
+    const asked = lines[lines.length - 1]?.text ?? "";
+    const parts = found === "ok" ? ["This is a sample answer ", `through your ${provider === "openai" ? "OpenAI" : "Anthropic"} key. `, `You said: ${asked}`] : [];
+    const timers = parts.map((text, i) => setTimeout(() => onEvent({ event: "delta", text }), 60 * (i + 1)));
+    timers.push(setTimeout(() => {
+      this.ownKeyRuns.delete(id);
+      onEvent(found === "ok" ? { event: "done" } : { event: "error", kind: found });
+    }, 60 * (parts.length + 1)));
+    this.ownKeyRuns.set(id, timers);
+    return id;
+  }
+  async ownKeyStop(id: number) {
+    this.ownKeyRuns.get(id)?.forEach(clearTimeout);
+    this.ownKeyRuns.delete(id);
   }
 
   // ---- files: kept in memory under the same paths the shell would use ------------------------
@@ -1115,6 +1197,12 @@ export class MockHost implements SessionHost, BuddyHost {
     const b = this.g.__manutBranches ?? { "/home/you/code/manut": "feat/session-controls" };
     return b[cwd] ?? "";
   }
+  /** As the shell does it (src-tauri/src/git_settings.rs): git's own defaults for the folder's branch, unless the page set
+   *  some of its own (`__manutGitSettings`). */
+  async gitSettings(cwd: string) {
+    const set = this.g.__manutGitSettings?.[cwd];
+    return set === null ? null : { ...gitDefaults(await this.branch(cwd)), ...set };
+  }
   /** As the shell does it (src-tauri/src/lane.rs): the first name no branch has, made from the branch the folder is on, in
    *  a folder of its own under `~/.manut/lanes/<project>/<words>`, which is then on that branch; the developer's folder stays
    *  on its own. `__manutBranches` is where the folders' branches are (a folder with none is not a repository),
@@ -1125,6 +1213,8 @@ export class MockHost implements SessionHost, BuddyHost {
     const selected = source?.kind === "branch" ? source.branch : source?.kind === "pull" ? `manut/${source.source === "github" ? "pr" : "mr"}-${source.number}` : undefined;
     const current = folders[cwd];
     if (!current) throw new Error("not_a_repository");
+    // a workflow's lane only from the very folder its run checked, as that folder still is (item 235)
+    if (start?.checked && (cwd !== start.checked || this.g.__manutSwapped?.includes(cwd))) throw new Error("swapped");
     const taken = (this.g.__manutMockTaken ??= []);
     // As lane_source.rs does (item 147): a chosen branch no folder holds is the lane's own branch, and the lane is made from the
     // developer's, as ever; one a folder holds gets a branch of the usual name, made from it.
@@ -1254,7 +1344,7 @@ export class MockHost implements SessionHost, BuddyHost {
     const a = this.g.__manutTitleRun;
     if (a && typeof a === "object" && "error" in a) throw new Error(String((a as { error: unknown }).error));
     const w = (a ?? {}) as Partial<TitleWords>;
-    return { title: w.title ?? "A written title", body: req.purpose === "pull" ? (w.body ?? "A written description") : "" };
+    return { title: w.title ?? "A written title", body: req.purpose !== "title" ? (w.body ?? "A written description") : "" };
   }
   async titleCancel(key: string) {
     this.log({ op: "title.cancel", key });
@@ -1340,10 +1430,35 @@ export class MockHost implements SessionHost, BuddyHost {
     this.log({ op: "project.new", path: p });
     return { folder: p, name: p.slice(p.lastIndexOf("/") + 1), existed: there === "empty" };
   }
+  /** As the shell (repo_clone.rs): the same folder rules as `projectNew`, a GitHub address only, and a repository named in
+   *  `__manutCloneFails` refused with git's words. Logged as `project.clone`. */
+  async projectClone(url: string, path: string): Promise<NewProjectMade> {
+    const m = url.trim().match(/^(?:https:\/\/(?:www\.)?github\.com\/)?([A-Za-z0-9][A-Za-z0-9-]{0,38})\/([A-Za-z0-9._-]{1,100}?)(?:\.git)?\/?$/);
+    if (!m || m[2] === "." || m[2] === "..") throw new Error("not_github");
+    const made = await this.projectNew(path);
+    const g = this.g as unknown as { __manutCloneFails?: string[]; __manutCloneHold?: Promise<void> };
+    if (g.__manutCloneHold) await g.__manutCloneHold;
+    if (g.__manutCloneFails?.includes(`${m[1]}/${m[2]}`)) {
+      delete this.g.__manutFolders?.[made.folder];
+      throw new Error("clone_failed:fatal: repository not found");
+    }
+    this.log({ op: "project.clone", path: made.folder, name: `${m[1]}/${m[2]}` });
+    return made;
+  }
   /** The new repositories' asks, by id: answered once, as review.rs's are. */
   private repoAsks = new Map<string, { state: "waiting" | "decided" | "withdrawn"; ask: RepoAsk }>();
+  /** Holds the shell's answer to the next ask or Yes when the spec asked for it (`__manutRepoAsk.hold`), until it calls `__manutRepoRelease`. */
+  private async held(step: "ask" | "settle"): Promise<void> {
+    const r = this.g.__manutRepoAsk;
+    if (r?.hold !== step) return;
+    delete r.hold;
+    await new Promise<void>((release) => {
+      this.g.__manutRepoRelease = release;
+    });
+  }
   async repoAsk(folder: string, name: string, isPublic: boolean): Promise<RepoAsk> {
     const r = this.g.__manutRepoAsk ?? {};
+    await this.held("ask");
     if (r.refuse) throw new Error(r.refuse);
     if (!/^[A-Za-z0-9_][A-Za-z0-9._-]{0,99}(\/[A-Za-z0-9_][A-Za-z0-9._-]{0,99})?$/.test(name.trim())) throw new Error("bad_repo_name");
     const id = Array.from({ length: 32 }, () => "0123456789abcdef"[Math.floor(Math.random() * 16)]).join("");
@@ -1360,6 +1475,8 @@ export class MockHost implements SessionHost, BuddyHost {
       if (repo.state !== "waiting") throw new Error(repo.state === "decided" ? "already_decided" : "withdrawn");
       repo.state = "decided";
       this.log({ op: "repo.settle", path: repo.ask.folder, yes, ...(yes ? { command: repo.ask.plan } : {}) });
+      // as the shell: the ask is claimed once, then `gh repo create` runs, and the answer comes when it has
+      await this.held("settle");
       if (!yes) return { outcome: "declined", pushed: false, url: "", number: 0, step: "", error: "" };
       const fail = this.g.__manutRepoAsk?.fail;
       if (fail) return { outcome: "failed", pushed: false, url: "", number: 0, step: "create", error: fail };
@@ -1561,8 +1678,8 @@ export class MockHost implements SessionHost, BuddyHost {
     // nor what a commit would save: a commit or a push asks
     return null;
   }
-  async mainMoved(cwd: string, o: { base?: string | null; show?: string[] } = {}) {
-    this.log({ op: "main.moved", cwd, show: o.show ?? [], ...(o.base ? { base: o.base } : {}) });
+  async mainMoved(cwd: string, o: { base?: string | null; branch?: string | null; show?: string[] } = {}) {
+    this.log({ op: "main.moved", cwd, show: o.show ?? [], ...(o.base ? { base: o.base } : {}), ...(o.branch ? { branch: o.branch } : {}) });
     // a lane's folder is a worktree of the developer's repository: the base moved there as it did for the developer
     const v = (this.g.__manutMoved ?? { [MOCK_MOVED_ROOT]: MOCK_MOVED })[this.repoOf(cwd)];
     if (!v) return null;
@@ -1570,7 +1687,7 @@ export class MockHost implements SessionHost, BuddyHost {
     const both = (o.show ?? []).flatMap((p) => v.both.filter((b) => b.path === p));
     // as the shell reads it: the branch the folder has checked out now (a lane's own in its folder), against the branch the
     // page names as the base, else the answer's own
-    const branch = this.g.__manutBranches?.[cwd] || v.branch;
+    const branch = o.branch || this.g.__manutBranches?.[cwd] || v.branch;
     return { ...v, branch, base: o.base || v.base, both };
   }
   /** As the shell answers: the address e2e gave for the folder, else none. */
@@ -1591,6 +1708,15 @@ export class MockHost implements SessionHost, BuddyHost {
     // a spec makes the shell refuse, with the shell's own words
     const refuse = this.g.__manutEditorFails;
     if (refuse) throw new Error(refuse);
+  }
+  /** As the shell (csv_save.rs): the save dialog answers `__manutSaveCsv` ("cancelled", or any other word to make the write fail
+   *  with it; none = the person saved). The file's name and text are kept in the call log for a spec to read. */
+  async saveCsv(name: string, text: string) {
+    this.log({ op: "saveCsv", name, data: text });
+    const answer = this.g.__manutSaveCsv;
+    if (answer === "cancelled") return "cancelled" as const;
+    if (answer && answer !== "saved") throw new Error(answer);
+    return "saved" as const;
   }
   /** As the shell (folder_open.rs `files_in_folder`): the paths a spec says are files in the folder (`__manutFiles`, from the
    *  folder, default a few), kept only when they sit inside it once `.` and `..` are read; the others answer null. */
@@ -1747,6 +1873,10 @@ const CODEX_MOCK_POLICY: Record<string, { approval: string; sandbox: string }> =
 };
 /** The mode a chat starts in when the page names none, as the shell's `careful_mode`. */
 const MOCK_CAREFUL: Partial<Record<AgentId, string>> = { claude: "default", codex: "ask" };
+/** As the shell's `daemon::keepable` (item 268): every agent whose chat the terminal helper may keep, which is every chat agent
+ *  but these. pi and OmO never ask, and DeepSeek Harness and Oh My Hermes run no process the helper could keep. */
+const NOT_KEPT_IN_HELPER: readonly string[] = ["pi", "omo", "dsh", "omh"];
+export const keptInHelper = (agent: string): boolean => !NOT_KEPT_IN_HELPER.includes(agent);
 
 /** One mock chat agent. `/approve` asks to run `rm -rf ./build`; `/slow` streams long enough to stop with
  *  Esc; `/exit` ends the program; `/title <name>` names the conversation as the agent; anything else gets a

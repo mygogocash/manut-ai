@@ -6,11 +6,13 @@ import { firstRunEntry, ONBOARDED_KEY, startFlow } from "../onboarding/flow";
 import { parseShop, SHOP_KEY } from "../onboarding/shop";
 import type { Bot } from "../lib/protocol";
 import { isThemeId } from "../theme/themes";
+import { parsePick, type FacePick } from "@manut/faces";
 import { BUBBLE_STYLES, CHAT_WIDTHS, PALETTES, type Theme, type Palette, type BubbleStyle, type ChatWidth, type Look, type AppState } from "./types";
 
 /** The Chat board's look (item 85f): an answer on the page with only the person's message in a bubble ("open"), at
- *  the board's sizes ("medium": a 17px answer, a 15px message), in the brand's colours and the board's 696px column. */
-export const DEFAULT_LOOK: Look = { palette: "manut", bubbles: "open", text: "medium", width: "medium" };
+ *  the board's sizes ("medium": a 17px answer, a 15px message), in the brand's colours and the board's 696px column, with
+ *  the team's faces moving (item 322) unless the person or the system's reduced motion stills them. */
+export const DEFAULT_LOOK: Look = { palette: "manut", bubbles: "open", text: "medium", width: "medium", faces: "move" };
 /** Saved looks carry this from item 85f on. A look saved before it held the old defaults (soft bubbles, small text)
  *  whenever the person changed anything else, since the whole look is saved at once: those two values meant "as the
  *  app draws it" and read as today's defaults. A choice made since is kept as it is. */
@@ -18,8 +20,9 @@ export const LOOK_VERSION = 2;
 
 /** A saved look (`manut.look`), read tolerantly: an unknown value falls back to the default. The colours are the brand's
  *  or a theme id of the person's own (whether that theme is still kept is the theme's business: src/theme/apply.ts draws
- *  the brand's for one that is gone); a colour set the old picker saved is neither. The chat width was added without a
- *  new version: a look saved before it has none and reads as the medium it always drew. */
+ *  the brand's for one that is gone); a colour set the old picker saved is neither. The chat width and the faces' moves
+ *  were added without a new version: a look saved before either has none and reads as what the app always drew (the
+ *  medium column, faces that move). */
 export function parseLook(raw: string | null): Look {
   try {
     const v = raw ? (JSON.parse(raw) as Partial<Look> & { v?: unknown }) : {};
@@ -31,6 +34,7 @@ export function parseLook(raw: string | null): Look {
       bubbles,
       text,
       width: CHAT_WIDTHS.includes(v.width as ChatWidth) ? (v.width as ChatWidth) : DEFAULT_LOOK.width,
+      faces: v.faces === "still" ? "still" : DEFAULT_LOOK.faces,
     };
   } catch {
     return { ...DEFAULT_LOOK };
@@ -45,6 +49,44 @@ function readLook(): Look {
     return parseLook(typeof localStorage !== "undefined" ? localStorage.getItem("manut.look") : null);
   } catch {
     return { ...DEFAULT_LOOK };
+  }
+}
+
+/** Where each member's chosen look is kept on this computer (item 322). */
+export const FACES_KEY = "manut.faces";
+
+const isRecord = (v: unknown): v is Record<string, unknown> => !!v && typeof v === "object" && !Array.isArray(v);
+
+/** The members' chosen looks as `manut.faces` holds them, by team (runtime/index.ts `teamKey`), then by member, read
+ *  tolerantly: a member's entry is kept only when it is a colour of the fixed set and a thing of the list (`parsePick`),
+ *  so nothing else saved there ever reaches a face, and a team left with none is dropped. */
+export function parseFaces(raw: string | null): Record<string, Record<string, FacePick>> {
+  try {
+    const v: unknown = raw ? JSON.parse(raw) : {};
+    if (!isRecord(v)) return {};
+    const teams: [string, Record<string, FacePick>][] = [];
+    for (const [team, members] of Object.entries(v)) {
+      if (!team || team.length > 512 || !isRecord(members)) continue;
+      const kept: [string, FacePick][] = [];
+      for (const [member, pick] of Object.entries(members)) {
+        const ok = parsePick(pick);
+        if (ok && member && member.length <= 128) kept.push([member, ok]);
+      }
+      // built from their entries, never by assignment, so a team or a member saved as `__proto__` stays an entry of its
+      // own and cannot change what the record is
+      if (kept.length) teams.push([team, Object.fromEntries(kept)]);
+    }
+    return Object.fromEntries(teams);
+  } catch {
+    return {};
+  }
+}
+
+function readFaces(): Record<string, Record<string, FacePick>> {
+  try {
+    return parseFaces(typeof localStorage !== "undefined" ? localStorage.getItem(FACES_KEY) : null);
+  } catch {
+    return {};
   }
 }
 
@@ -103,7 +145,7 @@ export function readTheme(): Theme {
 }
 
 /** What this computer keeps under `key`, or null when it keeps nothing there or has no storage to read. */
-function readStored(key: string): string | null {
+export function readStored(key: string): string | null {
   try {
     return typeof localStorage !== "undefined" ? localStorage.getItem(key) : null;
   } catch {
@@ -139,7 +181,8 @@ export function initialState(): AppState {
     agentBox: {},
     replyTo: {},
     threads: {},
-    shops: { list: [], current: null, left: [], dismissed: [], loaded: false },
+    threadsLoading: false,
+    shops: { list: [], current: null, left: [], dismissed: [], loaded: false, switching: null },
     ui: {
       panelOpen: false,
       panelTab: "details",
@@ -154,16 +197,18 @@ export function initialState(): AppState {
       findQuery: "",
       settingsPage: "general",
       pinned: readList("manut.pinned"),
+      faces: readFaces(),
       roster: readRoster(),
       focusAsk: null,
       session: null,
       thread: null,
       automation: null,
-      job: null,
+      canvas: null,
       pluginsBot: null,
       lang: readLang(),
       shop,
       firstRun: entry ? startFlow(entry, shop) : null,
+      hello: null,
     },
   };
 }

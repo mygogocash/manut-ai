@@ -1,32 +1,22 @@
-import { useEffect } from "react";
-import { BrandMark, useColorScheme } from "../ui/marks";
+import { LinkCard, LinkPage } from "../ui/link";
+import { linkLocale } from "../ui/locale";
 import { paidStrings } from "./strings";
 
 /// Where Stripe sends a shop's owner after they pay on Stripe's page: the `success_url` of every payment link
 /// (apps/api/src/stripe-payments.ts; docs/pilot-api.md, "Stripe payment links"). It thanks them and says what happens
-/// next, and nothing else. It reads no session, asks the API nothing and claims nothing it cannot know: Stripe's webhook
-/// records a payment, never this page being opened, so opening it by hand changes nothing.
+/// next, and nothing else, as one card (item 331, docs/design/redesign/flows/weblinks.md): the mark, one heading and two
+/// short lines. It reads no session, asks the API nothing and claims nothing it cannot know: Stripe's webhook records a
+/// payment, never this page being opened, so opening it by hand changes nothing. It has no button and no link for the same
+/// reason: there is nothing it can do for a visitor it knows nothing about.
 export function PaidPage() {
-  const s = paidStrings();
-  const scheme = useColorScheme();
-
-  useEffect(() => {
-    document.title = s.documentTitle;
-  }, [s]);
-
+  const locale = linkLocale();
+  const s = paidStrings(locale);
   return (
-    <div className="r" data-t={scheme} style={{ minHeight: "100vh" }}>
-      <main className="col" style={{ maxWidth: 560, padding: "24px 16px 40px" }}>
-        <header style={{ display: "flex", alignItems: "center", gap: 10 }}>
-          <BrandMark />
-          <span style={{ fontWeight: 600 }}>{s.brand}</span>
-        </header>
-        <h1 className="big">{s.title}</h1>
-        <p style={{ margin: 0 }}>{s.body}</p>
-        <p className="hint" style={{ margin: 0 }}>
-          {s.close}
-        </p>
-      </main>
-    </div>
+    <LinkPage title={s.documentTitle} locale={locale}>
+      <LinkCard title={s.title}>
+        <p>{s.body}</p>
+        <p className="hint">{s.close}</p>
+      </LinkCard>
+    </LinkPage>
   );
 }

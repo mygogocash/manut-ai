@@ -75,9 +75,9 @@ describe("checkTemplate problems", () => {
     const t = broken({ routines: [{ trigger: "Every day at 08:00", does: "Brief", kind: "brief", asksFirst: false }] });
     expect(checkTemplate(t)).toEqual([]);
   });
-  it("flags Buddy in the team", () => {
+  it("flags Manut in the team", () => {
     expect(checkTemplate(broken({ team: ["nam", "buddy" as never] }))).toContain(
-      "Buddy is always part of the team and must not be listed.",
+      "Manut is always part of the team and must not be listed.",
     );
   });
   it("flags an unknown member", () => {

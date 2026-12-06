@@ -1,7 +1,8 @@
 # CLAUDE.md: Manut AI
 
-One app for Thai shop owners who are not technical: a chat with Buddy, an AI team that does the work and asks
-before anything public, costly or irreversible, and a code editor. Write the product name as "Manut AI".
+One app for anyone who works with AI, ChatGPT users and small and medium businesses of every kind, most of them not
+technical: a chat with Manut, an AI team that does the work and asks before anything public, costly or irreversible,
+and a code editor. Write the product name as "Manut AI".
 
 Read `README.md` for the layout and commands, `docs/plan.md` for where things stand and the task queue,
 `docs/backlog.md` for everything left, grouped by what it waits on (written from the plan by a script),

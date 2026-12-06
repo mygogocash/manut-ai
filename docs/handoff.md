@@ -1237,3 +1237,6 @@ Every switch that turns a built part on, and what each needs from the owner, is 
   `GH_TOKEN="$(gh auth token --user KunanonJ)"`; the default `gh` account cannot see the organisation.
 - Secrets never go into source, logs, tests or chat. A secret the owner gives arrives through T3 Code's secure
   prompt as a file only a command reads.
+- The chat-first redesign (4 Dec 2026): the owner approved it and items 320 to 332 build it. The design is in
+  `docs/design/redesign/` (start at its `README.md`), each item's brief is `docs/briefs/<item>-redesign.md`, and how it
+  is split is in `docs/decisions/2026-12-04-redesign-build.md`.

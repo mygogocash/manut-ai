@@ -5,13 +5,16 @@ export const rm: Record<keyof typeof en, string> = {
   // rm.consent.operator is a marked placeholder the owner writes: who runs the relay, and where.
   "rm.intro": "어디에 있든 휴대폰으로 채팅을 보고 요청에 답하세요. 허용할 때마다 Face ID나 휴대폰 암호가 필요합니다.",
   "rm.switch": "휴대폰에서 이 Mac에 접속",
-  "rm.state.off": "꺼짐. 이 Mac 밖에서는 아무것도 접속할 수 없습니다.",
+  "rm.state.off": "꺼짐. 휴대폰에서 이 Mac에 접속할 수 없습니다.",
   "rm.state.connecting": "켜짐. 릴레이에 연결하는 중입니다.",
   "rm.state.ready": "켜짐. 페어링된 휴대폰이 이 Mac에 접속할 수 있습니다.",
   "rm.state.waiting": "켜짐. 지금은 릴레이에 연결할 수 없어 다시 시도합니다.",
   "rm.state.unavailable": "켜짐. 아직 사용할 수 없습니다: 릴레이가 켜져 있지 않습니다.",
-  "rm.state.noOrigin": "먼저 설정의 개발자에서 이 앱을 가게에 연결하세요.",
+  "rm.state.noOrigin": "먼저 설정의 개발자에서 이 앱을 워크스페이스에 연결하세요.",
   "rm.state.noKeychain": "이 Mac의 키체인에 키를 보관할 수 없어 아무것도 켜지 않았습니다.",
+  // item 274b: the webhook-only link, shown here so it can be turned off from Sharing and access too
+  "rm.hooks.on": "This Mac's link to the server is on for webhooks only. No phone can reach this Mac over it.",
+  "rm.hooks.off": "Turn off",
   "rm.connected": "{name}이(가) 연결되어 있습니다.",
   "rm.connectedMany": "휴대폰 {n}대가 연결되어 있습니다.",
   "rm.consent.title": "휴대폰에서 이 Mac에 접속할까요?",

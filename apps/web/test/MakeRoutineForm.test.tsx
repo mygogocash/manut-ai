@@ -1421,9 +1421,11 @@ describe("the Make a routine form in the console, over the practice world", () =
     const api = practice();
     await api.createShop({ name: "Sabai Snacks", ownerName: "Dao", template: "food" });
     renderWithApi(<OpsConsole />, api);
-    await screen.findByRole("button", { name: "Baan Mali" });
-    fireEvent.click(await screen.findByRole("button", { name: "Sabai Snacks" }));
-    fireEvent.click(screen.getByRole("button", { name: "Routines" }));
+    // The console opens on the Shops table, which also names each shop, so the menu is told apart from it.
+    const menu = await screen.findByRole("navigation", { name: "Console" });
+    await within(menu).findByRole("button", { name: "Baan Mali" });
+    fireEvent.click(await within(menu).findByRole("button", { name: "Sabai Snacks" }));
+    fireEvent.click(within(menu).getByRole("button", { name: "Routines" }));
     await screen.findByRole("region", { name: "Make a routine for Sabai Snacks" });
     typeInto("Name", "Snack post");
     fireEvent.click(radio("Pim, content"));

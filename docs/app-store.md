@@ -31,7 +31,8 @@ time can turn it off. The rest comes from `src-tauri/tauri.appstore.conf.json`, 
 In that edition:
 
 - **No self-update.** The updater plugin is not registered (`lib.rs`), `updateHost()` returns nothing, and Settings ›
-  General › System has an Updates row: "This edition comes from the Mac App Store, which keeps it up to date."
+  Updates (a page of its own in the App group since item 326, before it a row of General › System) says: "This edition comes from the
+  Mac App Store, which keeps it up to date."
 - **No program offered for install.** Where the GitHub build shows `npm i -g ...` or `curl ... | sh` for a missing agent
   (the new chat menu, Settings › Providers, the old-version note), this edition says that it does not install programs
   and that the person can install it themselves. Kit installing a project's own packages after asking, and skills
@@ -123,7 +124,7 @@ the sandbox's answers one call at a time. No coding agent was given a task; one 
 | --- | --- | --- |
 | First run, Practice mode | Works | Continue on this computer, then Skip: Home in Practice mode (pictures 1, 2) |
 | A member's chat | Works: a practice message got the demo team's answer | Nam (picture 3) |
-| Side menu, Settings | Work; General › System shows the Updates row | picture 4 |
+| Side menu, Settings | Work; Settings › Updates shows the store's line (a General › System row when the picture was taken, before item 326) | picture 4 |
 | Agents found | Every one installed: Claude Code, Codex, oh-my-pi, Grok, OpenCode, Gemini CLI, Cline, Cursor, Antigravity, with versions read (Claude Code 2.1.332, Codex 0.169.0, Grok 1.0.93) | the new chat menu (picture 5), Settings › Providers |
 | Claude Code's sign-in | Read: Claude Code shows signed in, and `claude auth status` in the sandbox says so | picture 5, probe |
 | git and gh | git 2.56.1 found and run; gh's accounts read. Apple's `/usr/bin/git` itself refuses ("cannot be used within an App Sandbox"), so `PATH` puts the real ones first | Settings › Source control (picture 8), probe |

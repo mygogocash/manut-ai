@@ -7,6 +7,7 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 import { setLang } from "../i18n";
 import { ANYTHING, ROLE_PROJECTS_MAX, type MachineRole, type RoleProject } from "../remote/role";
 import { RoleView, type RoleViewProps } from "./MachineRole";
+import { withoutTags } from "../withoutTags";
 
 const shop: RoleProject = { id: "shop-id", name: "Shop website" };
 const till: RoleProject = { id: "till-id", name: "Till" };
@@ -24,7 +25,7 @@ function drawn(node: ReactNode): ReactElement<Record<string, unknown>>[] {
 const byId = (p: RoleViewProps, id: string) => drawn(RoleView(p)).filter((e) => e.props["data-testid"] === id);
 const radios = (p: RoleViewProps) => drawn(RoleView(p)).filter((e) => e.props.role === "radio");
 const html = (p: RoleViewProps) => renderToString(createElement(RoleView, p));
-const words = (p: RoleViewProps) => html(p).replace(/<[^>]*>/g, " ").replace(/&#x27;/g, "'").replace(/\s+/g, " ");
+const words = (p: RoleViewProps) => withoutTags(html(p)).replace(/&#x27;/g, "'").replace(/\s+/g, " ");
 const tickAs = (box: ReactElement<Record<string, unknown>>, checked: boolean) => (box.props.onChange as (e: { currentTarget: { checked: boolean } }) => void)({ currentTarget: { checked } });
 
 afterEach(() => setLang("en"));
@@ -39,6 +40,16 @@ describe("What this machine is for", () => {
     expect(text).toContain("What this machine is for");
     expect(text).toContain("New work from afar may start in any project on this machine.");
     expect(text).toContain("Chosen here, for every device that reaches this machine. It narrows the new work this machine takes on from afar and never gives a device more than its level allows.");
+  });
+
+  // The switch is the kit's Modes, whose arrow keys move and choose only where a caller asks (Segmented does). Here they
+  // must stay off: an arrow would change the role as focus moved, and leaving "These projects only" empties its list.
+  it("never changes the role as focus moves: its switch has no key handler, so only a click, Enter or Space picks", () => {
+    const p = props({ role: only(shop) });
+    const group = drawn(RoleView(p)).find((e) => e.props.role === "radiogroup");
+    expect(group).toBeDefined();
+    expect(group?.props.onKeyDown).toBeUndefined();
+    expect(p.onKind).not.toHaveBeenCalled();
   });
 
   it("hands the page the kind that is picked, and does nothing when the one already chosen is picked again", () => {

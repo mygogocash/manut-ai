@@ -3,9 +3,10 @@ import { expect, test, type Page } from "@playwright/test";
 import { mkdirSync, readFileSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
-import { chatOpen } from "./start";
+import { chatOpen, homeOpen, settingsFromMenu } from "./start";
+import { MOCK_PORT } from "./mockPort";
 
-const MOCK = Number(process.env.MANUT_MOCK_PORT || 5308);
+const MOCK = MOCK_PORT;
 const SHOTS = join(dirname(fileURLToPath(import.meta.url)), "__shots__");
 
 // 4x2 PNG: wider than tall, so the editor must crop it to a square.
@@ -41,7 +42,7 @@ async function open(page: Page) {
 }
 
 async function botPage(page: Page, name = "kami") {
-  await page.getByTestId("nav-settings").click();
+  await settingsFromMenu(page);
   await page.getByTestId(`settings-nav-bot-${name}`).click();
   await expect(page.getByTestId("bot-head")).toBeVisible();
 }
@@ -66,9 +67,11 @@ test("rename: pencil, type, Enter saves; the new name shows everywhere and the p
   await expect(page.getByTestId("settings-nav-bot-kami")).toContainText("Kami the Helper");
   await expect(page.locator(".st-row", { hasText: "Internal name" })).toContainText("kami"); // the id is unchanged
   expect((await callsOf("bots.rename")).map((c) => c.params)).toEqual([{ bot: "kami", name: "Kami   the Helper" }]);
-  // the Team page names the member by it, as the sidebar's row did (the member's role follows the name in the same line)
+  // the Team page names the member by it, as the sidebar's row did (item 327: the name has the tile's first line, and the role its own);
+  // the side menu is behind the Settings window (item 326), so the window is closed first
+  await page.getByTestId("settings-close").click();
   await page.getByTestId("menu-team").click();
-  await expect(page.getByTestId("team-kami").locator(".l1")).toHaveText(/^Kami the Helper/);
+  await expect(page.getByTestId("team-kami").locator(".tt-name")).toHaveText("Kami the Helper");
   await botPage(page);
 
   // Escape cancels without a call; empty goes back to the profile's own name
@@ -105,9 +108,10 @@ test("picture: choose a file, it is cropped square and shows on every avatar; re
   const own = page.getByTestId("settings-nav-bot-kami").locator(".ui-av");
   await expect(own).toHaveAttribute("data-own", "1");
   await expect(page.getByTestId("avatar-edit").locator(".ui-av")).toHaveAttribute("data-own", "1");
-  // the picture sits on the member's tile, so the face's frame and badge still work around it (the kit's "Your picture")
-  await expect(own.locator("svg image")).toHaveAttribute("href", /^data:image\/png;base64,/);
-  await expect(own.locator("svg path.fs")).toHaveCount(0);
+  // the picture takes the drawn face's place in the same rounded square (item 322), and a state's dot still sits over it
+  await expect(own.locator("img.ui-av-pic")).toHaveAttribute("src", /^data:image\/png;base64,/);
+  expect(await own.locator("img.ui-av-pic").evaluate((e) => getComputedStyle(e).borderRadius)).toBe("22.5%");
+  await expect(own.locator("svg.mf")).toHaveCount(0);
   const sent = (await callsOf("bots.set_avatar"))[0].params as { bot: string; data: string };
   expect(sent.bot).toBe("kami");
   expect(sent.data.startsWith("data:image/png;base64,")).toBe(true);
@@ -122,7 +126,8 @@ test("picture: choose a file, it is cropped square and shows on every avatar; re
 
   await page.getByTestId("avatar-reset").click();
   await expect(own).not.toHaveAttribute("data-own", "1");
-  await expect(own.locator("svg path.fs")).toHaveCount(1);
+  await expect(own.locator("svg.mf")).toHaveCount(1);
+  await expect(own.locator("img.ui-av-pic")).toHaveCount(0);
   await expect(page.getByTestId("avatar-reset")).toHaveCount(0);
   expect((await callsOf("bots.set_avatar")).at(-1)!.params).toEqual({ bot: "kami", clear: true });
 });
@@ -156,7 +161,7 @@ test("bot page: what the bot has done (sessions per place, skills, routines)", a
 
 test("All bots: a card per bot with status, model and places; search filters; a card opens the bot", async ({ page }) => {
   await open(page);
-  await page.getByTestId("nav-settings").click();
+  await settingsFromMenu(page);
   await page.getByTestId("settings-nav-bots").click();
   const grid = page.getByTestId("bots-grid");
   // kami, friren, Hermes and OMH TUI (the mention target)
@@ -188,6 +193,31 @@ test("Details panel Edit opens that bot's page", async ({ page }) => {
   await expect(page.getByTestId("bot-name")).toHaveText("Kami");
 });
 
+test("Manut's own page and card in Practice read its id as manut, never as the wire id buddy (item 320)", async ({ page }) => {
+  // The app's own runtime, as Practice runs it, where Manut is the lead. Its id is an identifier that item 320b renames, so the three
+  // places that print a member's id (the page's Internal name, the rename field and its hint, the card) read it as manut meanwhile.
+  await page.addInitScript(() => {
+    (window as unknown as { __MANUT_IN_PROCESS__: boolean }).__MANUT_IN_PROCESS__ = true;
+    localStorage.removeItem("manut.resume");
+  });
+  await page.goto("/");
+  await homeOpen(page);
+  await botPage(page, "buddy");
+  await expect(page.getByTestId("bot-name")).toHaveText("Manut");
+  await expect(page.locator(".st-row", { hasText: "Internal name" })).toContainText("manut");
+  await page.getByTestId("rename").click();
+  await expect(page.getByTestId("rename-input")).toHaveAttribute("placeholder", "manut");
+  await expect(page.getByText("Only the name shown changes.")).toContainText("Its ID stays manut");
+  await page.getByTestId("rename-input").press("Escape");
+  await expect(page.getByTestId("settings-view")).not.toContainText(/buddy/i);
+  // the card has no id beside the name when the two are the same word
+  await page.getByTestId("settings-nav-bots").click();
+  const card = page.getByTestId("bot-card-buddy");
+  await expect(card).toContainText("Manut");
+  await expect(card).not.toContainText(/buddy/i);
+  await expect(card.locator("code")).toHaveCount(0);
+});
+
 test("screenshots: All bots and a bot page with its own picture, dark and light", async ({ page }) => {
   mkdirSync(SHOTS, { recursive: true });
   await page.setViewportSize({ width: 1200, height: 760 });
@@ -202,7 +232,7 @@ test("screenshots: All bots and a bot page with its own picture, dark and light"
   await expect(page.getByTestId("bot-card-kami").locator(".bc-place")).toHaveCount(3);
   await page.screenshot({ path: join(SHOTS, "bots-all-dark.png") });
   await page.emulateMedia({ colorScheme: "light" });
-  await page.getByTestId("settings-nav-general").click();
+  await page.getByTestId("settings-nav-appearance").click();
   await page.getByTestId("theme-seg").getByRole("radio", { name: "Light" }).click();
   await page.getByTestId("settings-nav-bots").click();
   await expect(page.getByTestId("bot-card-kami").locator(".bc-place")).toHaveCount(3);

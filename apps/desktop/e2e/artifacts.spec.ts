@@ -5,7 +5,7 @@
 // is built for the mock bridge. What is published, and the ask before it, are tested against the connected runtime in
 // src/runtime/http/artifacts.test.ts.
 import { expect, test } from "@playwright/test";
-import { openHood } from "./start";
+import { openHood, settingsFromMenu, openMore } from "./start";
 
 const PORT = Number(process.env.MANUT_PORT || 5307);
 
@@ -37,7 +37,7 @@ test("publishing links is off until turned on in Settings, and Practice says why
     if (/\/v1\//.test(r.url())) api.push(`${r.method()} ${r.url()}`);
   });
   await page.goto("/");
-  await page.getByTestId("menu-artifacts").click();
+  await openMore(page, "artifacts");
   await expect(page.getByTestId("page-artifacts")).toBeVisible();
   await expect(page.getByTestId("art-why")).toHaveAttribute("data-state", "switched_off");
   await expect(page.getByTestId("art-why")).toContainText("Publishing public links is off on this Mac.");
@@ -54,7 +54,7 @@ test("publishing links is off until turned on in Settings, and Practice says why
   // back on the page, Practice has no links: Share stays off and says why
   await page.getByTestId("art-set-open").click();
   await expect(page.getByTestId("art-why")).toHaveAttribute("data-state", "practice");
-  await expect(page.getByTestId("art-why")).toContainText("Public links can be made once Manut AI is connected to your shop.");
+  await expect(page.getByTestId("art-why")).toContainText("Public links can be made once Manut AI is connected to your workspace.");
   await expect(page.getByTestId("art-share")).toBeDisabled();
   await expect(page.getByTestId("art-share-skills")).toBeDisabled();
   await expect(page.getByTestId("art-ask")).toHaveCount(0);
@@ -88,7 +88,7 @@ test("Settings › MCP and Skills lists Gemini CLI's and Grok's servers and skil
     ];
   }, SECRET);
   await page.goto("/");
-  await page.getByTestId("nav-settings").click();
+  await settingsFromMenu(page);
   await openHood(page);
   await page.getByTestId("settings-nav-mcp").click();
 
@@ -130,7 +130,7 @@ test("sharing skills is a second switch, off by default, and Install skills from
     if (/\/v1\/|evil\.example|\/a\//.test(r.url())) sent.push(`${r.method()} ${r.url()}`);
   });
   await page.goto("/");
-  await page.getByTestId("nav-settings").click();
+  await settingsFromMenu(page);
   await openHood(page); // item 85h: Artifacts, MCP and Skills are under "Under the hood", closed in this spec's storage
   await page.getByTestId("settings-nav-artifacts").click();
   await expect(page.getByTestId("art-set-publish")).toHaveAttribute("aria-checked", "false");

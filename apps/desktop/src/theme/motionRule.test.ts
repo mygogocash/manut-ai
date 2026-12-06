@@ -10,25 +10,36 @@ import { describe, expect, it } from "vitest";
 import { parseCss, splitTop, type CssRule } from "./cssRules";
 
 const SRC = join(__dirname, "..");
-const KIT_CSS = readFileSync(join(SRC, "..", "..", "..", "packages", "ui-kit", "app.css"), "utf8");
+const FACES_CSS = parseCss(readFileSync(join(SRC, "..", "..", "..", "packages", "faces", "src", "faces.css"), "utf8"));
 const MOTION_FILE = "theme/motion.css";
+/** The shared motion foundation (packages/ui-kit/motion.css, item 335a), imported by theme/motion.css so desktop,
+ *  phone and web share one set of curves, timings, keyframes and reduced-motion rules. */
+const KIT_MOTION = "@manut/ui-kit/motion.css";
 
-const files = (readdirSync(SRC, { recursive: true }) as string[])
-  .filter((f) => f.endsWith(".css"))
-  .map((f) => f.split("\\").join("/"))
-  .sort();
-const sheets = new Map(files.map((f) => [f, parseCss(readFileSync(join(SRC, f), "utf8"))]));
-const MOTION = sheets.get(MOTION_FILE)!;
+/** The kit's controls (packages/ui-kit/controls.css, item 321) are drawn in the desktop with its motion.css, so they keep
+ *  the rule as one of its own stylesheets do, read under this name. */
+const KIT_CONTROLS = "@manut/ui-kit/controls.css";
+const PATHS = new Map<string, string>([
+  ...(readdirSync(SRC, { recursive: true }) as string[])
+    .filter((f) => f.endsWith(".css"))
+    .map((f) => f.split("\\").join("/"))
+    .map((f): [string, string] => [f, join(SRC, f)]),
+  [KIT_CONTROLS, join(SRC, "..", "..", "..", "packages", "ui-kit", "controls.css")],
+  [KIT_MOTION, join(SRC, "..", "..", "..", "packages", "ui-kit", "motion.css")],
+]);
+const files = [...PATHS.keys()].sort();
+const sheets = new Map(files.map((f) => [f, parseCss(readFileSync(PATHS.get(f)!, "utf8"))]));
+const MOTION = sheets.get(KIT_MOTION)!;
+const DESKTOP_MOTION = sheets.get(MOTION_FILE)!;
 
 /** The named moves' keyframes (motion.css's own), and which of them may loop: only work in progress loops. */
 const NAMED = new Set(MOTION.keyframes.map((k) => k.name));
 const LOOPS = new Set(["shim", "pulse", "roll6", "spin"]);
 
-/** The team faces' moves, read from the kit's face section: the board says they are drawn on States: team faces, with
- *  their own moves, so a stylesheet that draws a face may use them as they are. */
-const FACE_MOVES = new Set(
-  [...KIT_CSS.slice(KIT_CSS.indexOf("team faces"), KIT_CSS.lastIndexOf("data-fm=")).matchAll(/@keyframes\s+(f[\w-]+)/g)].map((m) => m[1]).filter((n) => n !== "fspin"),
-);
+/** The team faces' moves (item 322): @manut/faces draws every face and moves it with a stylesheet of its own, which the
+ *  phone loads too, so its times are its own rather than motion.css's tokens. A stylesheet here may use those moves as they
+ *  are; the last test below holds the faces' sheet to the board's two promises. */
+const FACE_MOVES = new Set(FACES_CSS.keyframes.map((k) => k.name));
 
 /** The true exceptions: a keyframes of a stylesheet's own, used as it is, and why. */
 const OWN_MOVES: Record<string, { file: string; why: string }> = {
@@ -46,6 +57,7 @@ const OWN_MOVES: Record<string, { file: string; why: string }> = {
 const NOT_BUTTONS: Record<string, string> = {
   "me-btn": "the sidebar's account row (face and name across the menu's width)",
   "who-btn": "the chat header's name row (face and name)",
+  "mn-plus": "the plus drawn inside the @ list's Add a member row (aria-hidden); the row is what answers a hand",
 };
 
 const MOVE_PROPS = /^(transition|animation)(-(duration|delay|timing-function|name|iteration-count|property))?$/;
@@ -184,13 +196,15 @@ describe("every stylesheet moves only by the Motion board", () => {
   it("reads all of them", () => {
     expect(files.length).toBeGreaterThan(50);
     expect(files).toContain(MOTION_FILE);
+    expect(files).toContain(KIT_MOTION);
+    expect(files).toContain(KIT_CONTROLS);
     expect(NAMED).toEqual(new Set(["rise", "pop", "grow", "shim", "pulse", "roll6", "spin", "leave"]));
-    expect(FACE_MOVES.size).toBeGreaterThan(10);
+    expect([...FACE_MOVES].sort()).toEqual(["mf-cheer-l", "mf-cheer-r", "mf-type", "mf-wave"]);
   });
 
-  for (const file of files.filter((f) => f !== MOTION_FILE)) {
+  for (const file of files.filter((f) => f !== KIT_MOTION)) {
     it(file, () => {
-      const problems = problemsIn(file, readFileSync(join(SRC, file), "utf8"));
+      const problems = problemsIn(file, readFileSync(PATHS.get(file)!, "utf8"));
       expect(problems, problems.join("\n")).toEqual([]);
     });
   }
@@ -215,7 +229,31 @@ describe("every stylesheet moves only by the Motion board", () => {
     // a stylesheet's own move is allowed only where the list says, and a face's anywhere
     expect(slips("@keyframes ui-ring-turn { to { opacity: 1; } }")).toHaveLength(1);
     expect(problemsIn("ui/ui.css", "@keyframes ui-ring-turn { to { opacity: 1; } } .r { animation: ui-ring-turn 1.2s linear infinite; }")).toEqual([]);
-    expect(slips("@keyframes fblink { to { opacity: 1; } } .f { animation: fblink 6s infinite; }")).toEqual([]);
+    expect(slips("@keyframes mf-wave { to { opacity: 1; } } .f { animation: mf-wave .6s ease-in-out; }")).toEqual([]);
+  });
+
+  it("holds the faces' own stylesheet to the board: only work loops, every other face move plays once inside a second", () => {
+    const moves = FACES_CSS.rules.flatMap((r) =>
+      r.decls.filter((d) => d.prop === "animation" && !/^none\b/.test(d.value)).map((d) => ({ selector: r.selector, at: r.at, value: d.value })),
+    );
+    expect(moves.length).toBe(4);
+    for (const m of moves) {
+      const where = `${m.selector} { animation: ${m.value} }`;
+      expect(m.at, where).toEqual([]);
+      if (/\binfinite\b/.test(m.value)) {
+        expect(m.selector, where).toBe('.mf[data-s="work"] .mf-body');
+        continue;
+      }
+      const seconds = [...m.value.matchAll(/-?\d*\.?\d+(?:ms|s)\b/g)].reduce((sum, t) => sum + secondsOf(t[0]), 0);
+      expect(seconds, where).toBeGreaterThan(0);
+      expect(seconds, where).toBeLessThanOrEqual(1);
+    }
+    // the Faces move switch and the system's reduced motion each stand every face still
+    const stills = FACES_CSS.rules.filter((r) => r.decls.some((d) => d.prop === "animation" && /^none\s*!important$/.test(d.value)));
+    expect(stills.map((r) => [r.at.join(" "), r.selector])).toEqual([
+      ["", '[data-faces="still"] .mf *'],
+      ["@media (prefers-reduced-motion:reduce)", ".mf *"],
+    ]);
   });
 
   it("lets motion.css alone type the moves, and every move there that plays once stays under a second", () => {
@@ -230,12 +268,15 @@ describe("every stylesheet moves only by the Motion board", () => {
   });
 
   it("presses every button: each class named like one is in motion.css's Press", () => {
-    const press = MOTION.rules.find((r) => r.decls.some((d) => d.prop === "scale" && d.value === "var(--press-by)"))!;
-    const round = MOTION.rules.find((r) => r.decls.some((d) => d.prop === "scale" && d.value === "var(--press-by-round)"))!;
-    const listed = new Set([...`${press.selector} ${round.selector}`.matchAll(/\.([\w-]+)/g)].map((m) => m[1]));
+    const motionRules = [...MOTION.rules, ...DESKTOP_MOTION.rules];
+    const press = motionRules.filter((r) => r.decls.some((d) => d.prop === "scale" && d.value === "var(--press-by)"));
+    const round = motionRules.filter((r) => r.decls.some((d) => d.prop === "scale" && d.value === "var(--press-by-round)"));
+    expect(press.length).toBeGreaterThan(0);
+    expect(round.length).toBeGreaterThan(0);
+    const listed = new Set([...[...press, ...round].map((r) => r.selector).join(" ").matchAll(/\.([\w-]+)/g)].map((m) => m[1]));
     const named = new Set<string>();
     for (const [file, sheet] of sheets) {
-      if (file === MOTION_FILE) continue;
+      if (file === MOTION_FILE || file === KIT_MOTION) continue;
       for (const r of sheet.rules)
         for (const m of r.selector.matchAll(/\.([a-z][\w-]*)/g))
           if (/^(btn|ib|send)$|-(btn|ib|send|plus|x)$|[a-z]btn$/.test(m[1])) named.add(m[1]);

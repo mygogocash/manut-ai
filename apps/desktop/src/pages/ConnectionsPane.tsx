@@ -24,6 +24,7 @@ import {
   MAX_PASSWORD,
   MAX_SITE,
   MAX_USERNAME,
+  siteOf,
   SIGN_IN_MEMBERS,
   type ShopConnections,
   type ShopOutpost,
@@ -40,6 +41,7 @@ import {
   memberName,
   membersReady,
   nameReady,
+  siteNameReady,
   outpostLine,
   passwordNeeded,
   readAddresses,
@@ -235,6 +237,57 @@ function ChangeForm({ s, p, draft }: { s: VaultSignIn; p: ConnectionsProps; draf
   );
 }
 
+/** Rename, in the sign-in's own row: the site's name in a field, as the vault would keep it (1 to 80 letters). Only the name
+ *  changes, so nothing here asks for the password. Nothing is sent until Save. */
+function RenameSignInForm({ s, p, draft }: { s: VaultSignIn; p: ConnectionsProps; draft: string }) {
+  const { ui, dispatch } = p;
+  const ready = siteNameReady(draft, s.site);
+  const bad = draft.trim() !== "" && siteOf(draft) === null;
+  const cancel = () => dispatch({ type: "cancel" });
+  return (
+    <form
+      className="ask"
+      data-testid="rename-signin-form"
+      onKeyDown={formKeys(cancel)}
+      onSubmit={(e) => {
+        e.preventDefault();
+        if (ready && !ui.busy) p.onSave();
+      }}
+    >
+      <div className="field">
+        <label className="small" htmlFor={`signin-site-${s.id}`}>
+          {t("outposts.newName", { name: s.site })}
+        </label>
+        <input
+          id={`signin-site-${s.id}`}
+          className="input"
+          type="text"
+          value={draft}
+          autoFocus
+          autoComplete="off"
+          disabled={ui.busy}
+          aria-invalid={bad || undefined}
+          onChange={(e) => dispatch({ type: "draft", text: e.target.value })}
+          data-testid="signin-site-input"
+        />
+        {bad && (
+          <p className="help err" data-testid="signin-site-problem">
+            {t("conn.err.site", { max: MAX_SITE })}
+          </p>
+        )}
+      </div>
+      <div className="chips">
+        <button type="submit" className="btn dark" disabled={ui.busy || !ready} data-testid="signin-site-save">
+          {ui.busy ? t("conn.saving") : t("conn.save")}
+        </button>
+        <button type="button" className="btn" disabled={ui.busy} onClick={cancel} data-testid="signin-site-cancel">
+          {t("conn.cancel")}
+        </button>
+      </div>
+    </form>
+  );
+}
+
 /** Who may use a sign-in: a box for each member whose jobs run through a connection, by name, ticked for those who may.
  *  Nam, Pim, Ton and Kit are named the same in every language. */
 function MembersField({ chosen, p, legend, testid }: { chosen: readonly string[]; p: ConnectionsProps; legend: string; testid: string }) {
@@ -353,6 +406,16 @@ function SignInRow({ s, p }: { s: VaultSignIn; p: ConnectionsProps }) {
             type="button"
             className="lk"
             disabled={locked}
+            onClick={() => p.dispatch({ type: "renameSignIn", signIn: s.id, site: s.site })}
+            aria-label={`${t("outposts.rename")}: ${s.site}`}
+            data-testid="signin-rename"
+          >
+            {t("outposts.rename")}
+          </button>
+          <button
+            type="button"
+            className="lk"
+            disabled={locked}
             onClick={() => p.dispatch({ type: "removeSignIn", signIn: s.id })}
             aria-label={`${t("outposts.remove")}: ${s.site}`}
             data-testid="signin-remove"
@@ -362,6 +425,7 @@ function SignInRow({ s, p }: { s: VaultSignIn; p: ConnectionsProps }) {
         </span>
       )}
       {asked?.kind === "change" && <ChangeForm s={s} p={p} draft={asked.draft} />}
+      {asked?.kind === "renameSignIn" && <RenameSignInForm s={s} p={p} draft={asked.draft} />}
       {asked?.kind === "members" && <MembersForm s={s} p={p} chosen={asked.members} />}
     </div>
   );
@@ -473,7 +537,7 @@ export function VaultPane({ p }: { p: ConnectionsProps }) {
         <h2 className="h2" id="vault-title">
           {t("vault.title")}
         </h2>
-        <span className="tag run">{t("vault.hidden")}</span>
+        <span className="tag ok" data-testid="vault-hidden">{t("vault.hidden")}</span>
       </div>
       <p className="hint">{t("vault.hint")}</p>
       <Said ui={ui} at="vault" />
@@ -743,6 +807,7 @@ export function useConnections(active: boolean, viewing: string | null): Connect
     password: (shop, signIn, password) => ask("connections.password", { shop, signIn, password }),
     members: (shop, signIn, members) => ask("connections.members", { shop, signIn, members }),
     change: (shop, signIn, change) => ask("connections.change", { shop, signIn, ...change }),
+    renameSignIn: (shop, signIn, site) => ask("connections.renameSignIn", { shop, signIn, site }),
     removeSignIn: (shop, signIn) => ask("connections.removeSignIn", { shop, signIn }),
     rename: (shop, outpost, name) => ask("connections.rename", { shop, outpost, name }),
     remove: (shop, outpost) => ask("connections.remove", { shop, outpost }),
@@ -778,6 +843,10 @@ export function useConnections(active: boolean, viewing: string | null): Connect
       if (open.kind === "members" && state.kind === "ready") {
         const current = state.value.signIns.find((s) => s.id === open.signIn)?.members ?? [];
         if (membersReady(open.members, current)) void run({ what: "members", signIn: open.signIn, members: open.members });
+      }
+      if (open.kind === "renameSignIn" && state.kind === "ready") {
+        const current = state.value.signIns.find((s) => s.id === open.signIn)?.site ?? "";
+        if (siteNameReady(open.draft, current)) void run({ what: "renameSignIn", signIn: open.signIn, site: open.draft.trim() });
       }
       if (open.kind === "rename" && state.kind === "ready") {
         const current = state.value.outposts.find((o) => o.id === open.outpost)?.name ?? "";

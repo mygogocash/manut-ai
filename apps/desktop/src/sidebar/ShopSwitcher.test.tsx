@@ -1,6 +1,6 @@
-// The shop switcher at the end of the account row (ShopSwitcher.tsx), drawn with react-dom/server: it shows only for two
-// or more shops, opens a menu above the row, and leaves the row itself the way to Settings. The notice that a shop's
-// place ended sits above the row until dismissed.
+// The shop switcher's rules (ShopSwitcher.tsx): how its list names each shop and how the keys move through a sidebar menu. The
+// switcher itself is the workspace's name at the top of the menu (WorkspaceMenu.tsx, SideMenus.test.tsx). The notice that a
+// shop's place ended sits in the menu's foot, above the person's name, until dismissed.
 import { describe, expect, it } from "vitest";
 import { renderToString } from "react-dom/server";
 import { setLang } from "../i18n";
@@ -20,7 +20,8 @@ function menu(list: ShopRow[], notice: { text: string; dismiss: () => void } | n
       needs={0}
       recent={[]}
       settings={false}
-      account={{ name: "Fon, Baan Mali", initial: "F" }}
+      account={{ name: "Fon", initial: "F" }}
+      workspace={list[0]?.name ?? ""}
       shops={{ list, current: list[0]?.id ?? null, onSwitch: noop }}
       notice={notice}
       onRow={noop}
@@ -31,13 +32,13 @@ function menu(list: ShopRow[], notice: { text: string; dismiss: () => void } | n
 }
 
 describe("the shop switcher", () => {
-  it("shows a switch button at the end of the account row only for a person in two or more shops", () => {
-    const two = menu([A, B]);
-    expect(two).toMatch(/<button[^>]*aria-haspopup="menu"[^>]*aria-expanded="false"[^>]*aria-label="Switch shop"[^>]*data-testid="shop-switch"/);
-    // the row itself still opens Settings, and names the person and the shop shown
-    expect(two).toMatch(/data-testid="nav-settings"/);
-    expect(two).toContain("Fon, Baan Mali");
-    for (const list of [[A], []]) expect(menu(list)).not.toContain("shop-switch");
+  it("is the workspace's name at the top of the menu, for one shop or several, and the person's name stays a menu of its own", () => {
+    for (const list of [[A, B], [A], []]) {
+      const html = menu(list);
+      expect(html).toMatch(/<button type="button" class="sb-ws" aria-haspopup="menu" aria-expanded="false"[^>]*data-testid="shop-switch"/);
+      expect(html.indexOf("shop-switch")).toBeLessThan(html.indexOf("menu-new"));
+      expect(html).toMatch(/data-testid="nav-settings"/);
+    }
   });
 
   it("lists the shops with their role in words and a tick on the one shown", () => {
@@ -46,7 +47,7 @@ describe("the shop switcher", () => {
       { id: A.id, name: "Baan Mali", role: "Owner", current: false },
       { id: B.id, name: "Ran Pa Noi", role: "Helper", current: true },
     ]);
-    expect(shopLabel({ name: "" })).toBe("Your shop");
+    expect(shopLabel({ name: "" })).toBe("Your workspace");
     setLang("ja");
     expect(shopItems([A, B], A.id).map((i) => i.role)).toEqual(["オーナー", "ヘルパー"]);
     setLang("en");
@@ -68,14 +69,14 @@ describe("the notice that a shop's place ended", () => {
     { id: A.id, name: "Baan Mali", owner: "Fon", why: "gone", at: null },
   ];
 
-  it("says the newest one not dismissed, above the account row, with a way to dismiss it", () => {
+  it("says the newest one not dismissed, above the person's name, with a way to dismiss it", () => {
     setLang("en");
     const dismissed: string[] = [];
     const notice = shopNotice({ left, dismissed: [] }, (id) => dismissed.push(id));
     expect(notice?.text).toBe("You no longer have access to Ran Pa Noi. Noi removed you on Sunday, November 22. Ask Noi if this is a mistake");
     notice?.dismiss();
     expect(dismissed).toEqual([B.id]);
-    expect(shopNotice({ left, dismissed: [B.id] }, noop)?.text).toBe("Baan Mali is no longer one of your shops");
+    expect(shopNotice({ left, dismissed: [B.id] }, noop)?.text).toBe("Baan Mali is no longer one of your workspaces");
     expect(shopNotice({ left, dismissed: [A.id, B.id] }, noop)).toBeNull();
     const html = menu([A], notice);
     expect(html).toMatch(/role="status"[^>]*data-testid="shop-notice"/);

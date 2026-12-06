@@ -112,7 +112,7 @@ describe("every action it lists is reachable elsewhere in the app", () => {
     expect(pages).toEqual(["openPage(artifacts)", "openPage(code)", "openPage(customize)", "openPage(history)", "openPage(home)", "openPage(needs)", "openPage(team)"]);
     const settings = calls.filter((c) => c.startsWith("openSettings"));
     expect(settings).toEqual([
-      "openSettings(general)", "openSettings(bots)", "openSettings(bot:buddy)", "openSettings(bot:nam)", "openSettings(people)", "openSettings(shortcuts)", "openSettings(voice)", "openSettings(remote)", "openSettings(machines)",
+      "openSettings(general)", "openSettings(bots)", "openSettings(bot:buddy)", "openSettings(bot:nam)", "openSettings(people)", "openSettings(appearance)", "openSettings(shortcuts)", "openSettings(ai)", "openSettings(voice)", "openSettings(updates)", "openSettings(remote)", "openSettings(machines)",
       "openSettings(terminal)", "openSettings(code)", "openSettings(providers)", "openSettings(computer)", "openSettings(worktrees)", "openSettings(source)", "openSettings(artifacts)", "openSettings(mcp)", "openSettings(workflows)", "openSettings(developer)", "openSettings(report)",
     ]);
   });
@@ -311,28 +311,31 @@ describe("the list for what is typed", () => {
   it("puts lanes and the open lane's existing actions first in code mode, and searches titles and branches on the same score", () => {
     const c = ctx({ lanes: { codeMode: true, current: "s1", rows: [
       { id: "s1", title: "Shop checkout", branch: { name: "kit/qr" }, status: "needs_you", notLooked: false },
-      { id: "s2", title: "Team", branch: null, status: "working", notLooked: false },
+      { id: "s2", title: "My team", branch: null, status: "working", notLooked: false },
     ] as never, open: spy("openLane") }, editor: { id: "zed", label: "Zed" } }, { editorSession: { open: spy("editorSession") } });
     expect(buildGroups(c, "", []).map((g) => g.key).slice(0, 2)).toEqual(["lanes", "lane-actions"]);
     const rows = flat(buildGroups(c, "kit/qr", []));
     expect(rows[0].id).toBe("lane:s1");
     rows[0].run();
     expect(calls).toEqual(["openLane(s1)"]);
-    // Equal title hits keep provider order; an exact command title beats a lane's prefix.
-    expect(flat(buildGroups(c, "team", [])).slice(0, 2).map((r) => r.id)).toEqual(["lane:s2", "go:team"]);
-    c.lanes!.rows = [{ ...c.lanes!.rows[1], title: "Team plans" }];
-    expect(flat(buildGroups(c, "team", [])).slice(0, 2).map((r) => r.id)).toEqual(["go:team", "lane:s2"]);
+    // Equal title hits keep provider order; an exact command title beats a lane's prefix. (My team is the page's name since
+    // item 323, so the lanes are named after it.)
+    expect(flat(buildGroups(c, "my team", [])).slice(0, 2).map((r) => r.id)).toEqual(["lane:s2", "go:team"]);
+    c.lanes!.rows = [{ ...c.lanes!.rows[1], title: "My team plans" }];
+    expect(flat(buildGroups(c, "my team", [])).slice(0, 2).map((r) => r.id)).toEqual(["go:team", "lane:s2"]);
     c.lanes!.codeMode = false;
     c.lanes!.current = null;
     expect(buildGroups(c, "", []).some((g) => g.key === "lanes")).toBe(false);
-    expect(flat(buildGroups(c, "Team plans", []))[0].id).toBe("lane:s2");
+    expect(flat(buildGroups(c, "My team plans", []))[0].id).toBe("lane:s2");
   });
   const chat = (n: number) => ({ id: `chat:${n}`, label: `Refund ${n}`, hint: "Nam", run: spy(`chat${n}`) });
 
-  it("is short with nothing typed: the menu's pages and what can be done, no Settings pages and no chats", () => {
+  it("is short with nothing typed: the newest chats (item 323), the menu's pages and what can be done, no Settings pages", () => {
     const groups = buildGroups(ctx(), "", [chat(1)]);
-    expect(groups.map((g) => g.key)).toEqual(["go", "do"]);
-    expect(groups[0].rows.every((r) => !r.id.startsWith("go:settings:"))).toBe(true);
+    expect(groups.map((g) => g.key)).toEqual(["recent", "go", "do"]);
+    expect(groups.find((g) => g.key === "go")!.rows.every((r) => !r.id.startsWith("go:settings:"))).toBe(true);
+    // no chat yet: no Recent
+    expect(buildGroups(ctx(), "", []).map((g) => g.key)).toEqual(["go", "do"]);
   });
 
   it("ranks every kind together, then offers History, and finds by the words shown", () => {

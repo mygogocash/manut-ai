@@ -121,6 +121,15 @@ describe("signing in", () => {
     fireEvent.change(await screen.findByLabelText("6-digit code"), { target: { value: "111111" } });
     expect(await screen.findByText("That code does not match. 2 tries left. Check the newest email from Manut AI.")).toBeTruthy();
   });
+
+  it("keeps the owner's app in English whatever language the browser is set to, though the link pages follow the browser", async () => {
+    vi.spyOn(navigator, "languages", "get").mockReturnValue(["th-TH", "ja"]);
+    const { api } = twoShops({ webShops: async () => ({ signedIn: false, emailSignIn: true }) });
+    renderWithApi(<OwnerApp />, api);
+    expect(await screen.findByLabelText("Email")).toBeTruthy();
+    expect(screen.getByRole("button", { name: "Send code" })).toBeTruthy();
+    expect(document.documentElement.lang).not.toBe("th");
+  });
 });
 
 describe("what waits across the shops", () => {
@@ -239,6 +248,24 @@ describe("the other tabs", () => {
     fireEvent.click(screen.getByRole("button", { name: "Sign out" }));
     expect(await screen.findByRole("heading", { name: s.signInTitle })).toBeTruthy();
     expect(webSignOut).toHaveBeenCalledTimes(1);
+  });
+
+  it("empties the email box when signing out, so the next person on a shared phone does not see it", async () => {
+    let signedIn = false;
+    const { api } = twoShops({
+      webShops: async () => (signedIn ? { signedIn: true, shops: [OWNED, HELPED] } : { signedIn: false, emailSignIn: true }),
+      webSignIn: async () => { signedIn = true; },
+      webSignOut: async () => { signedIn = false; },
+      requestEmailCode: async () => ({ sent: true as const, expiresIn: 600, resendIn: 60 }),
+    });
+    renderWithApi(<OwnerApp />, api);
+    fireEvent.change(await screen.findByLabelText("Email"), { target: { value: "fon@baanmali.example" } });
+    fireEvent.click(screen.getByRole("button", { name: "Send code" }));
+    fireEvent.change(await screen.findByLabelText("6-digit code"), { target: { value: "482915" } });
+    expect(await screen.findByRole("heading", { name: GREETING })).toBeTruthy();
+    fireEvent.click(await screen.findByRole("link", { name: "Shops" }));
+    fireEvent.click(await screen.findByRole("button", { name: "Sign out" }));
+    expect((await screen.findByLabelText("Email") as HTMLInputElement).value).toBe("");
   });
 
   it("keeps the person signed in when signing out gets no answer, and says why", async () => {

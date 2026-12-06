@@ -70,6 +70,8 @@ async function stage(grant: Grant, hosts: string[] = ["one", "two"], sameProject
   // What each machine says it is doing, which a test changes, and a start a test can hold in flight.
   const load = new Map(hosts.map((host) => [host, { working: 1, waiting: 2 }]));
   const hold: { start: Promise<void> | null } = { start: null };
+  // What each machine says it is kept for (item 278f), and a reason a start is refused with, which a test sets.
+  const roles = new Map<string, unknown>(), refuse: { start: string | null } = { start: null };
   for (const hostId of hosts) {
     const deviceId = crypto.randomUUID().toUpperCase();
     devices.set(hostId, deviceId);
@@ -82,8 +84,8 @@ async function stage(grant: Grant, hosts: string[] = ["one", "two"], sameProject
     const link: MacLink = { onEvent: null, onEnd: null, close: () => {}, request: async (request) => {
       sent.push({ host: mac.hostId, message: request });
       switch (request.t) {
-        case "status": return { t: "status", grant, binding: "binding", requests, status: { name: `Machine ${mac.hostId}`, atOnce: 3, ...load.get(mac.hostId)!, disk: { level: "ok", free: 100 }, agents: [{ id: "claude", name: "Claude", ready: true }] } };
-        case "start": await hold.start; return { t: "done", chat: "agent:new" };
+        case "status": return { t: "status", grant, binding: "binding", requests, status: { name: `Machine ${mac.hostId}`, atOnce: 3, ...load.get(mac.hostId)!, disk: { level: "ok", free: 100 }, agents: [{ id: "claude", name: "Claude", ready: true }], ...(roles.has(mac.hostId) ? { role: roles.get(mac.hostId) } : {}) } };
+        case "start": await hold.start; if (refuse.start) return { t: "refused", reason: refuse.start }; return { t: "done", chat: "agent:new" };
         case "projects": return { t: "projects", projects: [{ id: "p", name: "Shop", identity: sameProject ? { remote: "github.com/test/shop", first: "root" } : null }] };
         case "list": return { t: "chats", chats: [{ chat: "agent:one", title: "Coding chat", state: "working", updatedAt: 1 }, { chat: "buddy", title: "Buddy", state: "needs_you", updatedAt: 1 }] };
         case "open": return { t: "chat", cursor: { journal: "j", seq: 0 }, view: { chat: String(request.chat), title: "Coding chat", state: "working", step: null, messages: [{ id: "m", role: "assistant", text: "Hello", ts: 1 }], asks: [] } };
@@ -97,7 +99,7 @@ async function stage(grant: Grant, hosts: string[] = ["one", "two"], sameProject
   await screen.findByRole("complementary", { name: m.machineList });
   // A machine's name is machine state, which goes with the rest after 15 minutes, so a row is found by its place in the list.
   const row = (host: string) => Array.from(screen.getByRole("complementary", { name: m.machineList }).querySelectorAll<HTMLButtonElement>("button[aria-pressed]"))[hosts.indexOf(host)]!;
-  return { vault, clock, sent, links, devices, unreachable, row, passkeys, load, hold };
+  return { vault, clock, sent, links, devices, unreachable, row, passkeys, load, hold, roles, refuse };
 }
 const GRANT = (level: Grant["level"]): Grant => ({ level, terminal: false, manage: false });
 
@@ -240,6 +242,35 @@ it("says Connecting for a machine that has not answered yet, and counts nothing 
   expect(f.row("one").textContent).not.toContain(m.online);
   expect(f.row("one").textContent).not.toMatch(/\d+ working/);
   expect(f.row("two").textContent).toMatch(/\d+ working/);
+});
+
+it("names why a machine was picked by its role, greys a machine kept for other projects, and says a start its role refused", async () => {
+  const f = await stage(GRANT("work"));
+  await waitFor(() => expect(f.row("one").textContent).toContain(m.online));
+  // Machine two is kept for this project, and machine one for another that it does not list.
+  f.load.set("one", { working: 0, waiting: 0 }); f.load.set("two", { working: 0, waiting: 0 });
+  f.roles.set("two", { kind: "projects", projects: ["p"] }); f.roles.set("one", { kind: "projects", projects: ["other"] });
+  fireEvent.click(screen.getByRole("button", { name: m.newThread }));
+  await screen.findByRole("option", { name: "Shop" });
+  fireEvent.change(screen.getByLabelText(m.agent), { target: { value: "claude" } });
+  fireEvent.change(screen.getByLabelText(m.threadTitle), { target: { value: "Check receipts" } });
+  fireEvent.change(screen.getByLabelText(m.firstMessage), { target: { value: "Read the tests" } });
+  const chip = () => screen.getByTestId("machine-chip").textContent;
+  act(() => { f.clock.advance(5_000); });
+  await waitFor(() => expect(chip()).toBe(m.chipKept(m.freestNamed("Machine two"))));
+  const options = () => Array.from((screen.getByLabelText(m.machine) as HTMLSelectElement).options);
+  await waitFor(() => expect(options().find((o) => o.textContent?.startsWith("Machine two"))?.textContent).toBe(m.roleOption("Machine two", m.roleProjects("Shop"))));
+  const one = () => options().find((o) => o.textContent?.startsWith("Machine one"))!;
+  expect(one().textContent).toBe(m.roleOption("Machine one", m.roleProjectsNone));
+  expect(one().disabled).toBe(true);
+  // Machine two refuses the start for its role, which changed after the chip was drawn: nothing starts, and the person is told in words of their own.
+  f.refuse.start = "role";
+  fireEvent.click(screen.getByRole("button", { name: m.start }));
+  expect((await screen.findByRole("alert")).textContent).toContain(m.roleChanged("Machine two"));
+  // With no role left to name, the chip is back to the plain pick.
+  f.refuse.start = null; f.roles.clear();
+  act(() => { f.clock.advance(5_000); });
+  await waitFor(() => expect(chip()).toBe(m.freestNamed("Machine one")));
 });
 
 // Part 13 of docs/multi-machine.md: a chat the machine answers slowly says "Still loading" after 3 seconds, for as long as the

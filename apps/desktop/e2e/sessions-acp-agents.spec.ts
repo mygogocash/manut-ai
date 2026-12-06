@@ -8,6 +8,7 @@
 import { expect, test, type Page } from "@playwright/test";
 import { readFileSync } from "node:fs";
 import { INSTALL } from "../src/sessions/agents";
+import { MOCK_PORT } from "./mockPort";
 
 test.skip(true, "chat-mode CLI sessions replaced by bot threads (2026-11-16: terminals kept)");
 
@@ -17,7 +18,7 @@ const shellList: { id: string; install: string }[] = JSON.parse(readFileSync(new
 /** An agent's install line: a built-in's, or its row's in the shell's list (0.2.8's text for the five). */
 const install = (a: string) => (INSTALL as Record<string, string>)[a] ?? shellList.find((r) => r.id === a)!.install;
 
-const MOCK = Number(process.env.MANUT_MOCK_PORT || 5308);
+const MOCK = MOCK_PORT;
 
 async function mock(op: string): Promise<void> {
   const ws = new WebSocket(`ws://127.0.0.1:${MOCK}/?token=e2e`);
@@ -328,6 +329,8 @@ for (const [id, label, cmd] of [
     expect(await page.locator("[data-testid=sidebar] [title], [data-testid=session-chat] [title]").evaluateAll((els) => els.map((e) => e.getAttribute("title")!).filter((t) => t.includes("`")))).toEqual([]);
     // no field anywhere that takes a key or a password
     await expect(page.locator('input[type="password"]')).toHaveCount(0);
+    // the one-press sign-in is Claude Code's and Codex's only (item 260b): an ACP agent's line keeps its terminal
+    await expect(ended.getByTestId("session-signin-press")).toHaveCount(0);
     // Open in Terminal opens the person's own terminal in the session's folder; Restart is there too
     await ended.getByTestId("session-signin-terminal").click();
     expect((await calls(page)).filter((c) => c.op === "terminal").map((c) => c.cwd)).toEqual(["/home/you/code/web-app"]);

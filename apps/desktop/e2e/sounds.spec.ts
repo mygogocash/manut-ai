@@ -3,9 +3,10 @@
 // started. The fake says so (`__manutFakeAudio`), which is what lets the sound module's gate open in a driven browser.
 import { expect, test, type Page } from "@playwright/test";
 import { join } from "node:path";
-import { chatOpen } from "./start";
+import { chatOpen, settingsFromMenu } from "./start";
+import { MOCK_PORT } from "./mockPort";
 
-const MOCK = Number(process.env.MANUT_MOCK_PORT || 5308);
+const MOCK = MOCK_PORT;
 // Screenshots stay out of the repo (SOUNDS_SHOTS dir, else Playwright's ignored test-results).
 const SHOTS = process.env.SOUNDS_SHOTS || "test-results";
 
@@ -96,21 +97,21 @@ test.beforeEach(async () => {
 test("Settings › General: Sounds is on, Play previews the chime, Off disables Play and stays off", async ({ page }) => {
   await fakeAudio(page);
   await open(page);
-  await page.getByTestId("nav-settings").click();
+  await settingsFromMenu(page);
   const seg = page.getByTestId("sounds-seg");
   const play = page.getByTestId("sounds-play");
-  await expect(seg.getByRole("radio", { name: "On" })).toHaveAttribute("aria-checked", "true");
+  await expect(seg).toHaveAttribute("aria-checked", "true");
   expect(await counts(page)).toEqual({ made: 0, started: 0 });
 
   await play.click();
   await expect.poll(() => counts(page)).toEqual({ made: 1, started: 2 });
 
-  await seg.getByRole("radio", { name: "Off" }).click();
+  await seg.click();
   await expect(play).toBeDisabled();
   await page.reload();
   await chatOpen(page);
-  await page.getByTestId("nav-settings").click();
-  await expect(page.getByTestId("sounds-seg").getByRole("radio", { name: "Off" })).toHaveAttribute("aria-checked", "true");
+  await settingsFromMenu(page);
+  await expect(page.getByTestId("sounds-seg")).toHaveAttribute("aria-checked", "false");
   await expect(page.getByTestId("sounds-play")).toBeDisabled();
   expect(await counts(page)).toEqual({ made: 0, started: 0 });
 });
@@ -167,7 +168,7 @@ test("screenshots: Sounds and chimes in Settings › General, dark and light", a
   for (const theme of ["dark", "light"] as const) {
     await page.emulateMedia({ colorScheme: theme });
     await open(page);
-    await page.getByTestId("nav-settings").click();
+    await settingsFromMenu(page);
     await page.getByTestId("set-sounds").scrollIntoViewIfNeeded();
     await page.mouse.move(700, 880);
     await page.waitForTimeout(300);
@@ -180,7 +181,7 @@ test("screenshots: Sounds and chimes in Settings › General, dark and light", a
 
 const openSettings = async (page: Page) => {
   await open(page);
-  await page.getByTestId("nav-settings").click();
+  await settingsFromMenu(page);
   await page.getByTestId("set-sounds").scrollIntoViewIfNeeded();
 };
 
@@ -204,7 +205,7 @@ test("Sounds and chimes: each choice starts as GoSpark's, switches save, and the
 
   await page.reload();
   await chatOpen(page);
-  await page.getByTestId("nav-settings").click();
+  await settingsFromMenu(page);
   for (const id of ["sound-finish-seg", "sound-settle-seg", "sound-effort-seg"]) {
     await expect(page.getByTestId(id).getByRole("radio", { name: "Off" })).toHaveAttribute("aria-checked", "true");
   }

@@ -21,8 +21,9 @@ const removeAsk = new RemoveAsk({
 });
 
 /** Remove, as the last entry of a conversation's row menu, set apart by a line: for `useRowMenu`'s `extra`. It closes the menu and opens
- *  the question about `ref`, opening its exact approval without choosing an answer. */
-export function removeEntry(ref: ConversationRef): (done: () => void) => ReactNode {
+ *  the question about `ref`, opening its exact approval without choosing an answer. The redesign words it "Delete…" in red (item 323),
+ *  and says it opens a question (`aria-haspopup`). `offline`: the API cannot be reached, so the entry is drawn disabled with why. */
+export function removeEntry(ref: ConversationRef, opts: { offline?: boolean } = {}): (done: () => void) => ReactNode {
   return (done) => (
     <>
       <div className="row-sep" role="separator" />
@@ -30,7 +31,11 @@ export function removeEntry(ref: ConversationRef): (done: () => void) => ReactNo
         type="button"
         role="menuitem"
         className="row-mi danger"
+        aria-haspopup="dialog"
+        aria-disabled={opts.offline || undefined}
+        title={opts.offline ? t("row.needsConnection") : undefined}
         onClick={() => {
+          if (opts.offline) return;
           done();
           removeAsk.ask(ref);
         }}
@@ -38,9 +43,16 @@ export function removeEntry(ref: ConversationRef): (done: () => void) => ReactNo
       >
         <MenuIcon name="trash" />
         {t("row.removeChat")}
+        {opts.offline && <span className="row-mi-why">{t("row.needsConnection")}</span>}
       </button>
     </>
   );
+}
+
+/** The same question, opened from the keyboard on a focused row (⌘⌫ in the sidebar, chat.md: "asks first"): the one ask, so the
+ *  approval is opened exactly as the menu's Delete… opens it, and only its destructive button settles it. */
+export function askRemoval(ref: ConversationRef): void {
+  removeAsk.ask(ref);
 }
 
 const FOCUSABLE = "button:not([disabled]), [href], input:not([disabled]), [tabindex]:not([tabindex='-1'])";

@@ -27,6 +27,11 @@ export const NO_ASK_PATH = /^(.+) does not ask before it runs a command or chang
  *  keeps it equal to the shell's. */
 export const OMP_PROJECT_CODE = /^(.+) did not start because this folder holds its own code or variables for it \((.+)\), which would run or apply as it starts, before anything asks you\.$/;
 
+/** The shell's sentence when a Qwen Code or Cursor chat did not start in a folder holding that agent's own settings files,
+ *  which no switch of theirs leaves out (`refusal` in project_files.rs, item 233), naming what it found. A test keeps it
+ *  equal to the shell's. */
+export const PROJECT_FILES = /^(.+) did not start because this folder holds its own settings for it \((.+)\), which could run a program or let a tool run before anything asks you\.$/;
+
 /** The shell's sentence for a message that starts with an agent's own command that turns its asks off (`no_asks_command`
  *  in acp_chat.rs: Grok's `/always-approve`, item 101b), which it never sends. A test keeps it equal to the shell's. */
 export const NO_ASKS_COMMAND = /^(.+)'s \/(\S+) turns off its asks, so Manut AI does not send it\. Write your message without it\.$/;
@@ -46,6 +51,8 @@ export const signedOutSaid = (text: string): string => {
   if (u) return tr("ss.noAsksCheck", { agent: u[1] });
   const o = OMP_PROJECT_CODE.exec(t);
   if (o) return tr("ss.ompProjectCode", { agent: o[1], what: o[2] });
+  const f = PROJECT_FILES.exec(t);
+  if (f) return tr("ss.projectFiles", { agent: f[1], what: f[2] });
   const p = NO_ASK_PATH.exec(t);
   if (p) return tr("ss.noAskPath", { agent: p[1] });
   const c = NO_ASKS_COMMAND.exec(t);

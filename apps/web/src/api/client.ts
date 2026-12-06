@@ -64,6 +64,7 @@ import {
   type UnlinkedOwner,
   type WebAnswer,
   type WebSession,
+  type WebShopRoute,
   type WebShop,
   type WorkerJobsPage,
 } from "./types";
@@ -90,6 +91,8 @@ type Request = {
   /// The answer holds a secret the page shows once, so the request asks the browser to keep no copy of it. The API says the
   /// same in the answer's `cache-control`; this is the other half.
   noStore?: boolean;
+  /// Takes the request back when it is aborted (`ReadOptions`): the browser stops waiting for it and the call rejects as `network`.
+  signal?: AbortSignal;
 };
 
 /// A trigger as its own kind takes it, field by field. The console's form holds a time for every kind, so a field that belongs to another
@@ -109,6 +112,24 @@ function triggerBody(trigger: RoutineTrigger): RoutineTrigger {
       return { kind: "stockBelow", threshold: trigger.threshold };
   }
 }
+
+/// The shop routes `webShop` sends, as a set so a route the controls were not built for is refused before anything leaves.
+const WEB_SHOP_ROUTES: ReadonlySet<string> = new Set<WebShopRoute>([
+  "GET /v1/web/routines",
+  "POST /v1/web/routines/pause",
+  "POST /v1/web/routines/resume",
+  "POST /v1/web/routines/remove",
+  "POST /v1/web/routines/allowance",
+  "POST /v1/web/routines/allowance/revoke",
+  "GET /v1/web/memory",
+  "POST /v1/web/memory/remember",
+  "POST /v1/web/memory/confirm",
+  "POST /v1/web/memory/correct",
+  "POST /v1/web/memory/removal",
+  "POST /v1/web/memory/removal/decision",
+  "POST /v1/web/memory/forget",
+  "GET /v1/web/budget",
+]);
 
 /// The real client. Admin routes carry `Authorization: Bearer <operator key>` and send cookies, so a
 /// Cloudflare Access session for the API host travels with them. The owner's routes carry neither: the
@@ -146,6 +167,7 @@ export function createHttpApi(options: HttpApiOptions): PilotApi {
     };
     if (body !== undefined) init.body = body;
     if (req.noStore) init.cache = "no-store";
+    if (req.signal) init.signal = req.signal;
 
     try {
       return await doFetch(`${origin}${req.path}${query}`, init);
@@ -156,12 +178,14 @@ export function createHttpApi(options: HttpApiOptions): PilotApi {
 
   async function request<T>(req: Request): Promise<T> {
     const response = await send(req);
-    if (!response.ok) throw await errorOf(response);
+    if (!response.ok) throw await errorOf(response, req.signal);
     if (req.empty) return undefined as T;
     try {
       return (await response.json()) as T;
     } catch {
-      throw new ApiError(response.status, "bad_response");
+      // A read that is taken back while its body is still on its way fails here, with the status of the answer whose headers had come. It
+      // got no answer, as one taken back before its headers did (`send`), and it is not the API sending something that is not JSON.
+      throw req.signal?.aborted ? new ApiError(0, "network") : new ApiError(response.status, "bad_response");
     }
   }
 
@@ -349,12 +373,13 @@ export function createHttpApi(options: HttpApiOptions): PilotApi {
       request<UnlinkedOwner>({ method: "POST", path: "/v1/admin/shops/owner/unlink", body: { tenant: input.tenant }, admin: true }),
 
     // The month goes in the query only when asked for: the API's own current Bangkok month decides otherwise.
-    getModelUsage: (tenant, month) =>
+    getModelUsage: (tenant, month, options) =>
       request<ModelUsage>({
         method: "GET",
         path: "/v1/admin/model/usage",
         query: { tenant, ...(month !== undefined ? { month } : {}) },
         admin: true,
+        ...(options?.signal ? { signal: options.signal } : {}),
       }),
     // Built field by field so `capSatang` is always in the body, null included: the API refuses a body without it,
     // so clearing a cap is said and never implied by leaving it out.
@@ -410,8 +435,14 @@ export function createHttpApi(options: HttpApiOptions): PilotApi {
     // The shop's routines. A change is built field by field, as its route takes exactly these fields, so nothing a caller adds
     // ever travels. A make, a pause or a resume answers the routine as it now stands, and a team change answers the team, each
     // unwrapped from its route's object; a removal answers the id it removed.
-    getRoutines: (tenant) =>
-      request<RoutinesView>({ method: "GET", path: "/v1/admin/routines", query: { tenant }, admin: true }),
+    getRoutines: (tenant, options) =>
+      request<RoutinesView>({
+        method: "GET",
+        path: "/v1/admin/routines",
+        query: { tenant },
+        admin: true,
+        ...(options?.signal ? { signal: options.signal } : {}),
+      }),
     // A new routine goes with the fields its route takes. Each optional one goes only when the caller gave it, so the API's own
     // defaults decide the rest, and the trigger is built from its kind's own fields (`triggerBody`).
     createRoutine: async (input: NewRoutine) =>
@@ -541,8 +572,45 @@ export function createHttpApi(options: HttpApiOptions): PilotApi {
         body: { shop: input.shop, optionId: input.optionId, seenRevision: input.seenRevision },
         web: true,
       })),
+    webPassOn: (input) =>
+      answerOf(send({
+        method: "POST",
+        path: `/v1/web/approvals/${encodeURIComponent(input.requestId)}/pass-on`,
+        body: { shop: input.shop, note: input.note },
+        web: true,
+      })),
+    webCompanion: (shop) => answerOf(send({ method: "GET", path: "/v1/web/chat/companion", query: { shop }, web: true })),
+    webChatThread: (shop, id, page) =>
+      answerOf(send({
+        method: "GET",
+        path: `/v1/web/chat/threads/${encodeURIComponent(id)}`,
+        // Only the keys the route allows, each once; the route refuses any other.
+        query: {
+          shop,
+          ...(page?.before === undefined ? {} : { before: page.before }),
+          ...(page?.limit === undefined ? {} : { limit: String(page.limit) }),
+        },
+        web: true,
+      })),
+    webCompanionSend: (input) =>
+      answerOf(send({ method: "POST", path: "/v1/web/chat/messages", web: true,
+        // Exactly the keys the route allows: a file only when one is attached, and only its name and words.
+        body: { shop: input.shop, text: input.text, thread: "companion", ...(input.file ? { file: { name: input.file.name, text: input.file.text } } : {}) } })),
+    webChatPin: (input) =>
+      answerOf(send({ method: "POST", path: "/v1/web/chat/threads/pin", body: { shop: input.shop, id: input.id, pinned: input.pinned }, web: true })),
     webSignOut: async () => {
       await request<unknown>({ method: "POST", path: "/v1/web/sign-out", body: {}, web: true });
+    },
+    // A route outside `WEB_SHOP_ROUTES` is never sent, even if a caller got past the type. The shop goes in the query of a read and
+    // in the body of a change, where the API takes it; a field of the caller's own named `shop` cannot replace it.
+    webShop: (call) => {
+      if (!WEB_SHOP_ROUTES.has(call.route)) throw new ApiError(0, "route_not_allowed");
+      const [method, path] = call.route.split(" ") as ["GET" | "POST", string];
+      return answerOf(
+        method === "GET"
+          ? send({ method, path, query: { shop: call.shop }, web: true })
+          : send({ method, path, body: { ...call.fields, shop: call.shop }, web: true }),
+      );
     },
 
     getOwnerLine: () => request<OwnerLineStatus>({ method: "GET", path: "/v1/admin/pilot/owner-line", admin: true }),
@@ -553,13 +621,14 @@ export function createHttpApi(options: HttpApiOptions): PilotApi {
     unlinkOwnerLine: (tenant) =>
       request<{ unlinked: boolean }>({ method: "POST", path: "/v1/admin/pilot/owner-line/unlink", body: { tenant },
         admin: true }),
-    retryOwnerCard: async (tenant, actionId) =>
+    retryOwnerCard: async (tenant, actionId, options) =>
       (
         await request<{ ownerCard: OwnerCard }>({
           method: "POST",
           path: "/v1/admin/pilot/owner-line/cards",
           body: { tenant, actionId },
           admin: true,
+          ...(options?.signal ? { signal: options.signal } : {}),
         })
       ).ownerCard,
     deliverOwnerLineWebhook: (rawBody, signature) =>
@@ -650,11 +719,16 @@ function identityBody(identity: Identity): Identity {
   return identity.kind === "line" ? { kind: "line", id: identity.id } : { kind: "email", address: identity.address };
 }
 
-async function errorOf(response: Response): Promise<ApiError> {
+/// The error of an answer that was not OK. A read that was taken back while that answer's body was still on its way got no answer, as one
+/// taken back before its headers came (`send`) and as `request` says of a good answer's body: the status of the headers that had come
+/// is not the API's word on the read, and a 401 or 403 read off them would be taken for the operator key being refused. A body that
+/// arrived whole keeps its status and its code, whether or not the read was taken back after.
+async function errorOf(response: Response, signal?: AbortSignal): Promise<ApiError> {
   let parsed: unknown;
   try {
     parsed = await response.json();
   } catch {
+    if (signal?.aborted) return new ApiError(0, "network");
     parsed = undefined;
   }
   return errorFrom(response, parsed);

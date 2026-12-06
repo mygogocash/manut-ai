@@ -5,8 +5,9 @@ import { mkdirSync } from "node:fs";
 import { homedir } from "node:os";
 import { join } from "node:path";
 import { chatOpen } from "./start";
+import { MOCK_PORT } from "./mockPort";
 
-const MOCK = Number(process.env.MANUT_MOCK_PORT || 5308);
+const MOCK = MOCK_PORT;
 const SHOTS = process.env.MANUT_SHOTS || join(homedir(), ".hermes/profiles/kami/cache/scratch/manut-v02");
 const BLOCK = "[manut] Reply target:";
 
@@ -61,6 +62,10 @@ const ALLOWED = new Set([
   // the shops the signed-in person is in, for the account row's switcher (src/sidebar/ShopSwitcher.tsx): a read that
   // writes nothing. The mock bridge lists no shops by default, so no switcher shows here.
   "shops.list",
+  // whether the team is paused, for the banner that stands above every page (src/app/PauseBanner.tsx, item 327): a
+  // read that writes nothing. The mock bridge answers it with unknown_op until a spec turns the team on, so no banner
+  // shows here; the pausing and resuming ops (team.pause, team.resume) are not on this list and still must not appear.
+  "team.state",
   // a remote machine saved in ~/.manut/peers.json comes back on boot: its bots join the list (rule 31)
   "peers.attach",
   "peers.detach",

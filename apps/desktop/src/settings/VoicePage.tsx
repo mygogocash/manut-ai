@@ -6,10 +6,13 @@
 // `VoiceView` draws a given state so a test can draw each one (VoicePage.test.tsx); `VoicePage` reads the Mac and acts.
 import { useEffect, useState } from "react";
 import { t, type Key } from "../i18n";
-import { Modes } from "../ui/Modes";
+import { Modes } from "./window/controls";
 import { getVoiceEngines, voiceOffered, type MacVoice } from "../voice/engine";
-import { onPrefs, readPrefs, savePrefs, SPOKEN, spokenName, type Access, type HearStatus, type Spoken, type VoicePrefs, type Where } from "../voice/voice";
+import { onPrefs, readPrefs, readStoredPrefs, savePrefs, SPOKEN, spokenName, type Access, type HearStatus, type Spoken, type VoicePrefs, type Where } from "../voice/voice";
 import { Row } from "./DevRow";
+import { SavedRow } from "./window/SavedRow";
+import { useRowSave } from "./window/rowSave";
+import { kept } from "./window/kept";
 
 export interface VoiceViewProps {
   /** Voice works here (the Mac app). */
@@ -41,11 +44,26 @@ export function worksLine(s: HearStatus | undefined, lang: Spoken): string {
 /** The voices a language may be read with: those whose language is the same, whatever the region. */
 export const voicesFor = (all: readonly MacVoice[], lang: Spoken): MacVoice[] => all.filter((v) => v.lang.replace("_", "-").split("-")[0].toLowerCase() === lang.split("-")[0]);
 
+/** The Mac voice that reads answers aloud: a select that reports its change to its row (window/rowSave.ts), so the row says "Saved". */
+function VoiceSelect({ value, voices, onVoice }: { value: string; voices: MacVoice[]; onVoice: (id: string) => void }) {
+  const run = useRowSave();
+  return (
+    <select className="vc-select" aria-label={t("voice.set.voice")} value={value} onChange={(e) => run(() => onVoice(e.target.value))} data-testid="voice-voice">
+      <option value="">{t("voice.set.voiceDefault")}</option>
+      {voices.map((v) => (
+        <option key={v.id} value={v.id}>
+          {v.name}
+        </option>
+      ))}
+    </select>
+  );
+}
+
 export function VoiceView(p: VoiceViewProps) {
   if (!p.offered) {
     return (
       <div className="st-page" data-testid="voice-page">
-        <div className="st-gh st-gh0">{t("set.voice")}</div>
+        <div className="st-gh st-gh0 st-gh-title">{t("set.voice")}</div>
         <div className="st-note" data-testid="voice-not-here">
           {t("voice.set.notMac")}
         </div>
@@ -56,12 +74,12 @@ export function VoiceView(p: VoiceViewProps) {
   const any = p.statuses ? Object.values(p.statuses)[0] : undefined;
   return (
     <div className="st-page" data-testid="voice-page">
-      <div className="st-gh st-gh0">{t("set.voice")}</div>
+      <div className="st-gh st-gh0 st-gh-title">{t("set.voice")}</div>
       <div className="st-grp">
-        <Row title={t("voice.set.lang")} hint={t("voice.set.langHint")}>
+        <SavedRow title={t("voice.set.lang")} hint={t("voice.set.langHint")}>
           <Modes label={t("voice.set.lang")} value={p.prefs.lang} onChange={(v) => p.onLang(v as Spoken)} options={SPOKEN.map((l) => ({ value: l, label: spokenName(l) }))} testId="voice-lang" />
-        </Row>
-        <Row title={t("voice.set.where")} hint={t("voice.set.whereHint")}>
+        </SavedRow>
+        <SavedRow title={t("voice.set.where")} hint={t("voice.set.whereHint")}>
           <Modes
             label={t("voice.set.where")}
             value={p.prefs.where}
@@ -72,17 +90,10 @@ export function VoiceView(p: VoiceViewProps) {
             ]}
             testId="voice-where"
           />
-        </Row>
-        <Row title={t("voice.set.voice")} hint={p.voices.length ? t("voice.set.voiceHint") : t("voice.set.noVoice", { lang: spokenName(p.prefs.lang) })}>
-          <select className="vc-select" aria-label={t("voice.set.voice")} value={p.prefs.voices[p.prefs.lang] ?? ""} onChange={(e) => p.onVoice(e.target.value)} data-testid="voice-voice">
-            <option value="">{t("voice.set.voiceDefault")}</option>
-            {p.voices.map((v) => (
-              <option key={v.id} value={v.id}>
-                {v.name}
-              </option>
-            ))}
-          </select>
-        </Row>
+        </SavedRow>
+        <SavedRow title={t("voice.set.voice")} hint={p.voices.length ? t("voice.set.voiceHint") : t("voice.set.noVoice", { lang: spokenName(p.prefs.lang) })}>
+          <VoiceSelect value={p.prefs.voices[p.prefs.lang] ?? ""} voices={p.voices} onVoice={p.onVoice} />
+        </SavedRow>
       </div>
       <div className="st-gh">{t("voice.set.works")}</div>
       <div className="st-grp" data-testid="voice-works">
@@ -163,9 +174,16 @@ export function VoicePage() {
       prefs={prefs}
       statuses={statuses}
       voices={voicesFor(voices, prefs.lang)}
-      onLang={(lang) => setPrefs(savePrefs({ lang }))}
-      onWhere={(where) => setPrefs(savePrefs({ where }))}
-      onVoice={(id) => setPrefs(savePrefs({ voices: { ...prefs.voices, [prefs.lang]: id || undefined } }))}
+      // savePrefs swallows a storage that refuses, so each choice is read back before the row says Saved (CodeRabbit and Qodo on #478);
+      // the controls follow what is kept, as the Sounds page's do
+      // The read-back is of the storage alone: readPrefs answers a refused choice from memory (so the consent lasts the session), which
+      // would read as kept (CodeRabbit on #512).
+      onLang={(lang) => kept(() => savePrefs({ lang }), () => readStoredPrefs().lang, lang, () => setPrefs(readStoredPrefs()))}
+      onWhere={(where) => kept(() => savePrefs({ where }), () => readStoredPrefs().where, where, () => setPrefs(readStoredPrefs()))}
+      onVoice={(id) => {
+        const lang = prefs.lang;
+        kept(() => savePrefs({ voices: { ...prefs.voices, [lang]: id || undefined } }), () => readStoredPrefs().voices[lang] ?? "", id || "", () => setPrefs(readStoredPrefs()));
+      }}
     />
   );
 }

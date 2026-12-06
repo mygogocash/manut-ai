@@ -16,13 +16,14 @@ function fakeApi() {
 }
 
 /// Opens the Shop data tab of `shop`: Baan Mali, the first shop, is live (its LINE account is connected); Sabai
-/// Tea never went live. `menu` is the shop's name in the side menu, which marks a shop whose deletion has not finished.
+/// Tea never went live. `menu` is the shop's name in the side menu, which marks a shop whose deletion has not finished. The console
+/// opens on the Shops table, so the shop's own page is opened from the side menu.
 async function openShopData(api: PilotApi, shop: "Baan Mali" | "Sabai Tea" = "Baan Mali", menu: string = shop):
   Promise<HTMLElement> {
   sessionStorage.setItem("manut.pilot.operatorKey", "op-key-123");
   renderWithApi(<OpsConsole />, api);
-  const inMenu = await screen.findByRole("button", { name: menu });
-  if (shop !== "Baan Mali") fireEvent.click(inMenu);
+  const nav = await screen.findByRole("navigation", { name: "Console" });
+  fireEvent.click(await within(nav).findByRole("button", { name: menu }));
   await waitFor(() => expect(screen.getByRole("heading", { level: 1 }).textContent).toBe(shop));
   fireEvent.click(screen.getByRole("tab", { name: "Shop data" }));
   return screen.findByRole("tabpanel", { name: "Shop data" });
@@ -141,8 +142,8 @@ describe("deleting a shop", () => {
     await waitFor(() => expect(screen.queryByRole("button", { name: "Sabai Tea" })).toBeNull());
     expect(screen.getByRole("button", { name: "Baan Mali" }).getAttribute("aria-current")).toBe("page");
     expect(screen.getByRole("heading", { level: 1 }).textContent).toBe("Baan Mali");
-    // The operator lands on the next shop's messages, not on its delete button.
-    expect(screen.getByRole("tab", { name: "Messages" }).getAttribute("aria-selected")).toBe("true");
+    // The operator lands on the next shop's LINE account, not on its delete button.
+    expect(screen.getByRole("tab", { name: "LINE account" }).getAttribute("aria-selected")).toBe("true");
     expect((await api.listShops()).map((shop) => shop.name)).toEqual(["Baan Mali"]);
   });
 

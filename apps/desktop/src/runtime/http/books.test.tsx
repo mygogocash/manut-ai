@@ -166,7 +166,7 @@ describe("a helper's view", () => {
     setLang("ja");
     expect(asksAt(helper, helperDetail())[0]!.command).toContain("オーナー");
     setLang("zh");
-    expect(asksAt(helper, helperDetail())[0]!.command).toContain("店主");
+    expect(asksAt(helper, helperDetail())[0]!.command).toContain("所有者");
   });
 
   it("offers no answer for a request it cannot read either, and offers no pass on for one it cannot show", () => {
@@ -296,15 +296,15 @@ describe("every surface that can approve it shows its whole text", () => {
     expect(row!.approve).toBeTypeOf("function");
     const noop = () => {};
     const homeHtml = renderToString(
-      <HomeView mode="chat" modes={["chat", "make"]} box={null} onMode={noop} onChip={noop} asks={[row!]} waiting={1} onSeeAll={noop} working={[]} onSeeTeam={noop} />,
+      <HomeView greeting="Morning." mode="chat" modes={["chat", "make"]} box={null} onMode={noop} starters={null} onStarter={noop} asks={[row!]} waiting={1} onSeeAll={noop} working={[]} onSeeTeam={noop} />,
     );
     expect(homeHtml).toContain('data-testid="home-approve"');
-    expect(homeHtml).toContain(`<code class="act whole">${escaped(EN)}</code>`);
+    expect(homeHtml).toContain(`<code class="act whole quote">${escaped(EN)}</code>`);
 
     const { NeedsView, needRows } = await import("../../pages/NeedsPage");
     const needs = needRows(store.getSnapshot(), START);
     expect(needs[0]).toMatchObject({ action: EN, whole: true });
-    expect(renderToString(<NeedsView rows={needs} />)).toContain(`<code class="act whole">${escaped(EN)}</code>`);
+    expect(renderToString(<NeedsView rows={needs} />)).toContain(`<code class="act whole quote">${escaped(EN)}</code>`);
   }, 30_000);
 
   it("a request whose detail this build cannot read whole is shown with no Approve anywhere, and says to update the app", async () => {

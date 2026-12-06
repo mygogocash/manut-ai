@@ -3,7 +3,7 @@
 // nothing is printed as text. With Settings > Terminal > Show images off, the add-on is not loaded and the same
 // bytes leave no picture (and still no text). The store is capped at 32 MB a terminal.
 import { expect, test, type Page } from "@playwright/test";
-import { openCode } from "./start";
+import { openCode, settingsFromMenu } from "./start";
 import { feed, mock, newTerminal, openApp } from "./term-find-helpers";
 
 test.beforeEach(async () => {
@@ -81,7 +81,7 @@ test("Settings > Terminal: Show images is on by default; off drops an open termi
   await expect.poll(() => storageLimit(page)).toBe(32);
   await feed(page, `\r\n${SIXEL}\r\n`);
   await expect.poll(async () => (await probe(page)).images).toBe(1);
-  await page.getByTestId("nav-settings").click();
+  await settingsFromMenu(page);
   await page.getByTestId("settings-nav-terminal").click();
   await expect(page.getByTestId("term-images-row")).toContainText("Show images in the terminal");
   const sw = page.getByTestId("term-images");

@@ -622,8 +622,10 @@ describe("the Model spend page in the console", () => {
   it("opens from the side menu and reads the chosen shop's month from the practice API", async () => {
     openConsole();
 
-    const nav = await screen.findByRole("button", { name: "Model spend" });
-    await screen.findByRole("button", { name: "Baan Mali" });
+    // The console opens on the Shops table, which also names each shop, so the menu is told apart from it.
+    const menu = await screen.findByRole("navigation", { name: "Console" });
+    const nav = await within(menu).findByRole("button", { name: "Model spend" });
+    await within(menu).findByRole("button", { name: "Baan Mali" });
     fireEvent.click(nav);
     expect(await screen.findByRole("heading", { name: "Model spend" })).toBeTruthy();
     expect(nav.getAttribute("aria-current")).toBe("page");
@@ -641,7 +643,7 @@ describe("the Model spend page in the console", () => {
     expect(within(table).getAllByRole("row")).toHaveLength(51);
 
     // Going back to a shop leaves the page.
-    fireEvent.click(screen.getByRole("button", { name: "Sabai Tea" }));
+    fireEvent.click(within(menu).getByRole("button", { name: "Sabai Tea" }));
     expect(await screen.findByRole("heading", { name: "Sabai Tea" })).toBeTruthy();
     expect(nav.getAttribute("aria-current")).toBeNull();
   });

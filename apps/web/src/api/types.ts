@@ -536,9 +536,39 @@ export type WebApprovalsState = "open" | "recent";
 /// A decision on one of a shop's requests: the request, and the option and revision the person saw.
 export type WebDecision = { shop: string; requestId: string; optionId: string; seenRevision: number };
 
+/// A helper handing the owner a request they may not decide, with a note of 1 to 500 characters. It decides nothing.
+export type WebPassOn = { shop: string; requestId: string; note: string };
+
+/// A message to the shop's lifelong conversation with Manut (item 342): the owner's words alone.
+/// A text file may go with it (item 343): exactly `{ name, text }`, which the API masks and limits (docs/pilot-api.md, "Chat").
+export type WebCompanionSend = { shop: string; text: string; file?: { name: string; text: string } };
+
 /// A shop route's answer as the web routes pass it on: its status and its JSON body, which the app reads field by field
 /// (src/app/asks.ts), since every answer of the decision route's table is one to show.
 export type WebAnswer = { status: number; body: unknown };
+
+/// The shop routes `webShop` may call (item 344a): the ones the Scheduled, Customize and Budget controls use, each exactly as
+/// docs/pilot-api.md's `/v1/web/*` table has it. A path outside this list cannot be written, so a control cannot reach a route
+/// it was not built for (vault, Google, export and account deletion are slice b).
+export type WebShopRoute =
+  | "GET /v1/web/routines"
+  | "POST /v1/web/routines/pause"
+  | "POST /v1/web/routines/resume"
+  | "POST /v1/web/routines/remove"
+  | "POST /v1/web/routines/allowance"
+  | "POST /v1/web/routines/allowance/revoke"
+  | "GET /v1/web/memory"
+  | "POST /v1/web/memory/remember"
+  | "POST /v1/web/memory/confirm"
+  | "POST /v1/web/memory/correct"
+  | "POST /v1/web/memory/removal"
+  | "POST /v1/web/memory/removal/decision"
+  | "POST /v1/web/memory/forget"
+  | "GET /v1/web/budget";
+
+/// One call to a shop's route, as the person's session for that shop makes it. `fields` are the inner route's own fields, with
+/// no `shop` (the client adds it, as the API strips it).
+export type WebShopCall = { shop: string; route: WebShopRoute; fields?: Record<string, unknown> };
 
 /// Who set a shop's monthly model cap, and when. `setBy` is the operator's Cloudflare Access email, and null for a
 /// service token (and in practice mode, whose key has no identity).
@@ -693,7 +723,7 @@ export type RoutineTrigger =
 export type RoutineAction = "brief" | "draft" | "reply" | "send" | "pay" | "delete";
 
 /// How one run of a routine stands. `running` is a run that started and whose end was not written down. `reason` is a code
-/// (`routine_paused`, `team_paused`, `member_off`, `not_counted_in`, `routines_off`, `cloud_off`, `consent_required`,
+/// (`routine_paused`, `team_paused`, `member_off`, `member_paused`, `not_counted_in`, `routines_off`, `cloud_off`, `consent_required`,
 /// `nothing_to_answer`, or the job's own reason for failing), which this console puts in words and shows as it is when it does
 /// not know the code yet, so it is kept a string.
 export type RoutineRun = {
@@ -834,6 +864,11 @@ export type WorkerJobsQuery = { before?: string; limit?: number };
 /// The reply text the broker accepts: 1 to 5,000 characters.
 export const REPLY_MAX_LENGTH = 5000;
 
+/// How long a reply's approval link works: 24 hours from when the reply was proposed, as the API's `APPROVAL_LINK_TTL_MS`
+/// (`apps/api/src/approval-link.ts`, and docs/pilot-api.md, "Security rules"). The list of a shop's replies does not answer when
+/// each link runs out, so the console works it out from this. The two apps share no code, so a change there is made here too.
+export const APPROVAL_LINK_TTL_MS = 24 * 60 * 60 * 1000;
+
 /// States in which the send has begun but not settled. The owner's page polls while a view is in one.
 export function isSending(state: ApprovalState): boolean {
   return state === "approved" || state === "dispatching";
@@ -851,6 +886,12 @@ export function isAwaitingOwner(answer: DeletedShop | AwaitingOwner): answer is 
 
 /// Every route in the contract. The real client and the in-memory fake both implement it, so every screen
 /// runs, and is tested, the same way against either.
+/// What a page may add to a read besides what it asks for. `signal` takes the request back: a page that gives up on a read (a deadline
+/// passed, a newer read begun, the page left) aborts it, so the browser does not keep a connection for an answer nobody will use. The
+/// read then rejects as any request that got no answer does (`ApiError` 0 `network`). It is for the reads that say so below, and for the
+/// one send that does (`retryOwnerCard`, which the console gives up on when the API goes quiet, and then does not know whether it landed).
+export type ReadOptions = { signal?: AbortSignal };
+
 export interface PilotApi {
   /// `POST /v1/inbound/line/{connectionId}`. Called by LINE, not by these pages; here so local tools and
   /// tests can deliver a signed webhook. Resolves on 200, rejects with 401 or 404.
@@ -957,7 +998,7 @@ export interface PilotApi {
   /// `GET /v1/admin/model/usage`: a shop's model spend, cap and calls for one Bangkok month (`YYYY-MM`), the current
   /// one when none is given. Rejects with 400 `tenant_required`, 400 `invalid_request` for a month that is not one, 503
   /// `not_configured` naming the setting it could not read (`ApiError.setting`), and 503 `meter_unavailable`.
-  getModelUsage(tenant: string, month?: string): Promise<ModelUsage>;
+  getModelUsage(tenant: string, month?: string, options?: ReadOptions): Promise<ModelUsage>;
   /// `PUT /v1/admin/model/cap`: sets a shop's monthly cap, or clears its override with `capSatang: null`. A new cap
   /// applies from the next call; calls already holding budget keep it. Rejects with 400 `tenant_required`, 400
   /// `invalid_request` for a cap that is missing, not whole or out of range, 503 `not_configured` naming the setting,
@@ -995,7 +1036,7 @@ export interface PilotApi {
   /// change with 404 `shop_not_found` for a tenant that is no pilot shop and 503 `shop_unavailable`. A routine change also rejects
   /// with 400 `invalid_request` for an id that is not a routine's.
   /// `GET /v1/admin/routines?tenant=`: the team and every routine, each with its next run and its latest run.
-  getRoutines(tenant: string): Promise<RoutinesView>;
+  getRoutines(tenant: string, options?: ReadOptions): Promise<RoutinesView>;
   /// `POST /v1/admin/routines`: the routine as the API made it, switched on, with its own id, its words (`when`) and its next run.
   /// Rejects with 400 for what is wrong with a field (`invalid_name`, `invalid_action`, `invalid_time_zone`, `invalid_trigger`,
   /// `invalid_time`, `invalid_weekdays`, `invalid_day`, `invalid_window`, `invalid_threshold`, `must_ask_first`, `unknown_member`,
@@ -1054,8 +1095,28 @@ export interface PilotApi {
   /// `POST /v1/web/approvals/{requestId}/decision` with exactly `{ shop, optionId, seenRevision }`: resolves as
   /// `webApprovals` does, since a refusal (already decided, expired, not permitted) is an answer to show.
   webDecide(input: WebDecision): Promise<WebAnswer>;
+  /// `POST /v1/web/approvals/{requestId}/pass-on` with exactly `{ shop, note }`: resolves as `webApprovals` does, since a
+  /// refusal (`decide_yourself`, `not_a_helper`, `bad_note`) is an answer to show.
+  webPassOn(input: WebPassOn): Promise<WebAnswer>;
+  /// `GET /v1/web/chat/companion?shop=`: the shop's lifelong conversation with Manut, `{ current, earlier }` (item 342a).
+  /// Resolves as `webApprovals` does.
+  webCompanion(shop: string): Promise<WebAnswer>;
+  /// `GET /v1/web/chat/threads/{id}?shop=[&before=][&limit=]`: a page of one thread (a companion segment here), oldest first,
+  /// with `next` for the page before. Resolves as `webApprovals` does.
+  webChatThread(shop: string, id: string, page?: { before?: string; limit?: number }): Promise<WebAnswer>;
+  /// `POST /v1/web/chat/messages` with exactly `{ shop, text, thread: "companion" }`, and `file` when one is attached (item 343).
+  /// Resolves as `webApprovals` does,
+  /// since every refusal of the chat's table is an answer to show.
+  webCompanionSend(input: WebCompanionSend): Promise<WebAnswer>;
+  /// `POST /v1/web/chat/threads/pin` with exactly `{ shop, id, pinned }` (item 343): the owner pins a task thread, or unpins
+  /// it, on the server, so the pin follows them. Resolves as `webApprovals` does.
+  webChatPin(input: { shop: string; id: string; pinned: boolean }): Promise<WebAnswer>;
   /// `POST /v1/web/sign-out` with `{}`: ends every session the browser holds and clears its cookies.
   webSignOut(): Promise<void>;
+  /// One of `WebShopRoute` for one shop (item 344a): a read as `GET ...?shop=`, a change as a `POST` of `{ shop, ...fields }`. As
+  /// `webApprovals`, every answer with a JSON body resolves as it is, since a refusal (`owner_only`, `session_ended`, an approval
+  /// refused) is an answer to show; only no answer, or one with no JSON, rejects.
+  webShop(call: WebShopCall): Promise<WebAnswer>;
 
   /// Owner messages on LINE (docs/pilot-api.md): whether they are on, and Manut AI's own account.
   getOwnerLine(): Promise<OwnerLineStatus>;
@@ -1068,8 +1129,10 @@ export interface PilotApi {
   /// `unlinked` is false when nobody was linked. Not `unlinkOwner`, which unlinks the owner's signed-in account.
   unlinkOwnerLine(tenant: string): Promise<{ unlinked: boolean }>;
   /// Pushes the owner's card for a reply that still waits again, under the same retry key. Rejects with 409
-  /// `reply_not_waiting`, `owner_not_linked` or `card_sending`, and 404 `reply_not_found`.
-  retryOwnerCard(tenant: string, actionId: string): Promise<OwnerCard>;
+  /// `reply_not_waiting`, `owner_not_linked` or `card_sending`, and 404 `reply_not_found`. A call that is taken back through
+  /// `options.signal` rejects as a request that got no answer (`ApiError` 0 `network`), and the card may have been pushed all the same:
+  /// the API is not told to stop, so the caller says it is not sure, never that nothing was sent.
+  retryOwnerCard(tenant: string, actionId: string, options?: ReadOptions): Promise<OwnerCard>;
   /// `POST /v1/inbound/owner-line`. Called by LINE, not by these pages; here so local tools and tests can deliver a
   /// signed webhook to Manut AI's account. Resolves on 200, rejects with 401 or 404.
   deliverOwnerLineWebhook(rawBody: string, signature: string): Promise<void>;

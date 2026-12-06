@@ -137,12 +137,17 @@
   gap: 6px;
   font-size: var(--fs-13);
 }
-.kitp .lane .tag.mono {
+/* The branch is quiet code text (Lanes.tsx `BranchName`, item 328) and gives way with an ellipsis; the state's tag is the UI kit's. */
+.kitp .lane .lane-branch {
   max-width: 240px;
   overflow: hidden;
   text-overflow: ellipsis;
+  white-space: nowrap;
+  font-family: var(--aui-font-mono);
+  font-size: var(--fs-12);
+  color: var(--aui-muted);
 }
-.kitp .lane .tag .when {
+.kitp .lane .k-tag .when {
   font-weight: 400;
 }
 .kitp .lane .lline {
@@ -321,7 +326,7 @@
 }
 .kitp .lane .lane-pin {
   color: var(--aui-muted);
-  font-size: var(--fs-9);
+  font-size: var(--fs-12);
 }
 .kitp .lane.settled {
   opacity: 0.7;
@@ -356,8 +361,8 @@
 }
 
 /* The Board keeps the list's row and one mark, wrapping its parts within a scrollable column. */
-.kitp .lane-views { display: inline-flex; gap: 8px; margin-left: auto; margin-right: 14px; }
-.kitp .lane-views [aria-pressed="true"] { color: var(--ink); font-weight: 600; text-decoration: underline; text-underline-offset: 4px; }
+/* the List and Board choice is a pair of the kit's chips (Lanes.tsx), which draw the chosen one filled; this only places the pair */
+.kitp .lane-views { display: inline-flex; gap: 6px; margin-left: auto; margin-right: 14px; }
 .kitp .lane-board { display: flex; gap: 12px; overflow-x: auto; align-items: flex-start; padding: 4px 2px 12px; margin-bottom: 10px; }
 .kitp .lane-column { flex: 0 0 280px; min-width: 0; }
 .kitp .lane-column h3 { font-size: var(--fs-12); font-weight: 600; margin: 0; padding: 8px 10px; }
@@ -365,15 +370,7 @@
 .kitp .lane-column .rowl { flex-wrap: wrap; gap: 6px; text-align: left; }
 .kitp .lane-column .rowl .l1 { flex: 1 0 100%; white-space: normal; overflow-wrap: anywhere; }
 .kitp .lane-column .who { width: 100%; }
-.kitp .lane-column .tag { max-width: 100%; white-space: normal; overflow-wrap: anywhere; }
+.kitp .lane-column .k-tag, .kitp .lane-column .lane-branch { max-width: 100%; white-space: normal; overflow-wrap: anywhere; }
 .kitp .lane-column .lline { overflow-wrap: anywhere; }
 .kitp .lane-board-empty { font-size: var(--fs-12); padding: 0 10px; }
-
-/* The owner's view of Kit's work (item 251e, OwnerWork.tsx): the same rows as the Lanes band, drawn as a list. A list's own margins,
-   padding and bullets would show beside the band's rows, so they are taken off; the rows themselves are the band's (.lane, .rowl, .tag,
-   .lline above), so the two views of one lane look alike. The box above the rows keeps its own spacing (nextstep.css). */
-.kitp ul.owner-lanes {
-  list-style: none;
-  margin: 0 0 10px;
-  padding: 0;
-}
+/* The owner's view of Kit's work is cards since item 328: room.css draws them. */

@@ -58,12 +58,20 @@ describe("Escape in a form that can be closed", () => {
     expect(close).toHaveBeenCalledTimes(1);
   });
 
+  it("says it took the key, so the Settings window around the question stays open (item 326)", () => {
+    const close = vi.fn();
+    const { event, preventDefault } = key("Escape");
+    formKeys(close)(event);
+    expect(preventDefault).toHaveBeenCalledTimes(1);
+  });
+
   it("does not close it when it only cancels what an input method is composing", () => {
     const close = vi.fn();
-    formKeys(close)(key("Escape", { composing: true }).event);
-    formKeys(close)(key("Escape", { composing: true, native: true }).event);
-    formKeys(close)(key("Escape", { keyCode: 229 }).event);
+    const composed = [key("Escape", { composing: true }), key("Escape", { composing: true, native: true }), key("Escape", { keyCode: 229 })];
+    for (const { event } of composed) formKeys(close)(event);
     expect(close).not.toHaveBeenCalled();
+    // and does not take the key either: the input method's own Esc is not the window's to lose
+    for (const { preventDefault } of composed) expect(preventDefault).not.toHaveBeenCalled();
   });
 
   it("ignores every other key, and ignores Escape when there is nothing to close", () => {

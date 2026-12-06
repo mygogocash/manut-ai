@@ -6,7 +6,7 @@
 // Shots (dark and light) when MANUT_SHOTS=<dir>: kclose-toast-dark.png, kclose-toast-light.png.
 import { expect, test, type Page } from "@playwright/test";
 import { motionDone } from "./motion";
-import { openCode } from "./start";
+import { openCode, settingsFromMenu } from "./start";
 import { mkdirSync } from "node:fs";
 import { join } from "node:path";
 import { mock, openApp, platformIsMac, type OpenOpts } from "./term-find-helpers";
@@ -233,7 +233,7 @@ test("a shell that ends by itself closes its row with no toast", async ({ page }
 
 test("Settings › Terminal: Undo window after closing is Off / 5 s / 10 s, 10 s by default", async ({ page }) => {
   await app(page);
-  await page.getByTestId("nav-settings").click();
+  await settingsFromMenu(page);
   await page.getByTestId("settings-nav-terminal").click();
   const seg = page.getByTestId("term-undo-close");
   await expect(seg.getByRole("radio")).toHaveText(["Off", "5 s", "10 s"]);

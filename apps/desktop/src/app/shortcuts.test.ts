@@ -361,6 +361,41 @@ describe("⌘F in Settings (item 167i)", () => {
     off();
   });
 
+  /** A key pressed anywhere in the Settings window. The nearest place that keeps ⌘F is the window, which is a dialog, so only the question
+   *  about a dialog finds it, as a real element's `closest` answers. Nothing else is around the key: `.xterm` finds nothing, and a key that
+   *  is not a Mac's is read against that first (Ctrl+F is a terminal's), so a stub that found the window for every question would make the
+   *  window look like a terminal there. */
+  const inWindow = () => {
+    const win = { matches: (sel: string) => sel === '[data-testid="settings-window"]' };
+    return { closest: (sel: string) => (sel.split(/\s*,\s*/).includes("[role=dialog]") ? win : null) };
+  };
+
+  it("is the field's from inside the Settings window, which is itself a dialog and keeps nothing (item 326)", async () => {
+    await ready("settings");
+    const { focus, off } = await field();
+    expect(await press(inWindow())).toBe(true);
+    expect(focus).toHaveBeenCalledTimes(1);
+    off();
+  });
+
+  it("is the field's from inside the window on a system that is not a Mac as well, whatever this one is", async () => {
+    await ready("settings");
+    const { focus, off } = await field();
+    // after the page is ready, which reads the system for other things; only the key is read against this one
+    vi.stubGlobal("navigator", { platform: "Linux x86_64", userAgent: "Mozilla/5.0 (X11; Linux x86_64)" });
+    try {
+      const { isMac } = await import("./shortcuts");
+      expect(isMac()).toBe(false);
+      expect(await press(inWindow())).toBe(true);
+      // a real terminal in the window still keeps Ctrl+F: it is the terminal's, so the field does not take it
+      expect(await press(inside(".xterm"))).toBe(false);
+      expect(focus).toHaveBeenCalledTimes(1);
+    } finally {
+      vi.unstubAllGlobals();
+      off();
+    }
+  });
+
   it("is not the field's while the palette is open or while an input method composes", async () => {
     await ready("settings");
     const { focus, off } = await field();

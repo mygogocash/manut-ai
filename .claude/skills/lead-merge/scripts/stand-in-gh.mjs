@@ -18,6 +18,13 @@
 //                                              and then runs on-ready when it exists: a test's own commands for what
 //                                              happens while GitHub is asked, such as the lead's worktree changing branch
 //   auth token                                 fails, so the scripts keep the made-up GH_TOKEN the tests give
+//   run list [--branch B] [--commit S] [--event E] ...   answers the runs in runs.json (each with databaseId, attempt,
+//                                              event, status, conclusion, headBranch, headSha and optional jobs) that
+//                                              match the filters given, newest first as listed (the merge queue, 299c)
+//   run view <id> ...                          answers run-<id>.json, else that run from runs.json with its jobs
+//                                              (none when it lists none); fails when neither has it
+//   run cancel <id> ..., run rerun <id> ...    succeed; the calls record them
+//   workflow run ci.yml ...                    fails when dispatch.fail exists
 // --jq is applied with jq, as gh applies it.
 import { chmodSync, existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
@@ -64,6 +71,24 @@ case "$1 $2" in
     f="$d/ci-runs.json"; [ -f "$f" ] || printf '%s' '{"workflow_runs":[]}' > "$f"; answer "$f" ;;
   "api repos/$repo/pulls/"*)
     num=$(basename "$2"); k=$(count_read "reads-$num"); f="$d/pr-$num-$k.json"; [ -f "$f" ] || f="$d/pr-$num.json"; answer "$f" ;;
+  "run list")
+    [ -f "$d/runs.json" ] || printf '[]' > "$d/runs.json"
+    br=""; sha=""; ev=""; prev=""
+    for a in "$@"; do case "$prev" in --branch) br=$a ;; --commit) sha=$a ;; --event) ev=$a ;; esac; prev=$a; done
+    B="$br" S="$sha" E="$ev" jq '[.[] | select((env.B == "" or .headBranch == env.B) and (env.S == "" or .headSha == env.S)
+      and (env.E == "" or .event == env.E))]' "$d/runs.json" > "$d/runs-listed.json"
+    answer "$d/runs-listed.json" ;;
+  "run view")
+    f="$d/run-$3.json"
+    if [ ! -f "$f" ]; then
+      f="$d/run-viewed.json"
+      jq --argjson id "$3" '[.[] | select(.databaseId == $id)][0] // empty | {status, conclusion, jobs: (.jobs // [])}' \
+        "$d/runs.json" > "$f" 2>/dev/null
+      [ -s "$f" ] || exit 1
+    fi
+    answer "$f" ;;
+  "run cancel"|"run rerun") exit 0 ;;
+  "workflow run") [ -f "$d/dispatch.fail" ] && exit 1; exit 0 ;;
   *) echo "unexpected gh $*" >&2; exit 3 ;;
 esac
 `;

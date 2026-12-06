@@ -19,7 +19,7 @@ import type { RemoteSnapshot } from "../remote/host";
 import { type Level, OFFERED_LEVELS } from "../remote/levels";
 import type { PairingView } from "../remote/pairing";
 import { QrCode } from "../remote/QrCode";
-import { acceptAndTurnOn, acceptLocalAndTurnOn, acceptTailscaleAndTurnOn, consentCovers, LOCAL_CONSENT_VERSION, readChoice, readLocalChoice, readTailscaleChoice, remoteMac, TAILSCALE_CONSENT_VERSION, turnLocalOff, turnLocalOn, turnOff, turnOn, turnTailscaleOff, turnTailscaleOn, useRemote } from "../remote/state";
+import { acceptAndTurnOn, acceptLocalAndTurnOn, acceptTailscaleAndTurnOn, consentCovers, LOCAL_CONSENT_VERSION, readChoice, readLocalChoice, readTailscaleChoice, remoteMac, TAILSCALE_CONSENT_VERSION, turnLocalOff, turnHooksOnlyOff, turnLocalOn, turnOff, turnOn, turnTailscaleOff, turnTailscaleOn, useRemote } from "../remote/state";
 import { readTailscale, tailscaleLine, type TailscaleState } from "../remote/tailscale";
 import { Row } from "./DevRow";
 import { LocalRoadSection } from "./LocalRoadSection";
@@ -77,6 +77,8 @@ export interface RemoteViewProps {
   onCopy(link: string): void;
   onCode(code: string): void;
   onUnpair(id: string): void;
+  /** Item 274b: turns the webhook-only link off, the same turn-off as the workflow webhook card. */
+  onHooksOnlyOff?(): void;
   /** Sets what a paired phone may do from afar (item 108b). */
   onLevel?(id: string, level: Level): void;
   onManage?(id: string, on: boolean): void;
@@ -269,7 +271,7 @@ export function RemoteView(props: RemoteViewProps) {
   const canPair = snapshot.on && snapshot.link === "ready";
   return (
     <div className="st-page rm" data-testid="remote-page">
-      <div className="st-gh st-gh0">{t("set.remote")}</div>
+      <div className="st-gh st-gh0 st-gh-title">{t("set.remote")}</div>
       <div className="st-note">{t("rm.intro")}</div>
       {props.machine}
       <div className="st-grp">
@@ -277,6 +279,14 @@ export function RemoteView(props: RemoteViewProps) {
           <Toggle on={snapshot.on} label={t("rm.switch")} onChange={props.onSwitch} testId="remote-switch" />
         </Row>
       </div>
+      {snapshot.hooksOnly && (
+        <div className="st-note" data-testid="remote-hooks-only">
+          {t("rm.hooks.on")}
+          <button type="button" className="btn" onClick={() => props.onHooksOnlyOff?.()} data-testid="remote-hooks-only-off">
+            {t("rm.hooks.off")}
+          </button>
+        </div>
+      )}
       {snapshot.on && props.tailscaleHere && <TailscaleRoad {...props} here={props.tailscaleHere} />}
       {snapshot.on && props.localHere && <LocalRoadSection road={snapshot.local ?? { state: "off" }} consenting={props.localConsenting ?? false}
         onSwitch={(on) => props.onLocal?.(on)} onAccept={() => props.onLocalAccept?.()} onCancel={() => props.onLocalDecline?.()} />}
@@ -412,6 +422,7 @@ export function RemotePage() {
       consenting={consenting}
       now={now}
       copied={copied}
+      onHooksOnlyOff={turnHooksOnlyOff}
       onSwitch={(on) => {
         if (!on) {
           setConsenting(false);

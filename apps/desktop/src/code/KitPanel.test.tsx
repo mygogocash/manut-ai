@@ -5,8 +5,9 @@ import { renderToString } from "react-dom/server";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { LANGS, setLang, t } from "../i18n";
 import { forgetKeys } from "../app/keys";
-import { NextStepView } from "./NextStep";
+import { NextStepView, OWNER_STARTERS, simpleHead } from "./NextStep";
 import { KitPanel, KitPanelView, LanesEmpty, OwnerEmpty, codeProjects, onlyInOwnFolders, type KitPanelProps } from "./KitPanel";
+import { getSessions } from "../sessions/sessions";
 import { resetCodeView, setCodeView, type CodeView } from "./codeView";
 import { laneRowOf } from "./Lanes";
 import { emptyLane, noteLane } from "./lane";
@@ -83,6 +84,14 @@ describe("how much Kit does alone", () => {
     const p = props({ projects: [root, "/Users/fon/storefront"] });
     expect(byId(p, "kit-project")).toHaveLength(1);
     expect(html(p)).toContain("storefront");
+  });
+
+  it("tells two projects of one name apart in the picker by the folder each is in, with no path, in both views", () => {
+    for (const view of ["owner", "developer"] as const) {
+      const out = html(props({ projects: ["/Users/fon/code/shop", "/Users/fon/work/shop"], root: "/Users/fon/code/shop", view }));
+      expect(out, view).toMatch(/<option value="\/Users\/fon\/code\/shop"[^>]*>shop \(in code\)<\/option>/);
+      expect(out, view).toMatch(/<option value="\/Users\/fon\/work\/shop"[^>]*>shop \(in work\)<\/option>/);
+    }
   });
 
   it("is in all four languages", () => {
@@ -240,9 +249,10 @@ describe("the Code page with no project yet (item 85i)", () => {
         <NextStepView box={<textarea data-testid="composer" />} empty onFill={() => {}} />
       </LanesEmpty>,
     );
-    // the + menu's key stands beside the link that opens the same menu (item 167d), the person's own, here the default
-    expect(html).toMatch(/<div class="band" data-testid="lanes-band"><span id="lanes-empty-h">Lanes<\/span><span class="lk-w"><span class="kcaps"[^>]*><kbd class="kcap">⌘<\/kbd><kbd class="kcap">N<\/kbd><\/span><button[^>]*data-testid="lane-new"[^>]*>New lane<\/button><\/span><\/div>/);
-    expect(html).toContain("It starts with your first message. (⌘N)");
+    // the + menu's key stands beside the link that opens the same menu (item 167d), the person's own, here the default: ⇧⌘N,
+    // since ⌘N is New chat everywhere (item 301)
+    expect(html).toMatch(/<div class="band" data-testid="lanes-band"><span id="lanes-empty-h">Lanes<\/span><span class="lk-w"><span class="kcaps"[^>]*><kbd class="kcap">⇧<\/kbd><kbd class="kcap">⌘<\/kbd><kbd class="kcap">N<\/kbd><\/span><button[^>]*data-testid="lane-new"[^>]*>New lane<\/button><\/span><\/div>/);
+    expect(html).toContain("It starts with your first message. (⇧⌘N)");
     expect(html).toContain('data-testid="remote-machines"');
     vi.unstubAllGlobals();
     // under the band, the box that starts a lane: what Kit should build, what a lane is, the box and its suggestions
@@ -263,15 +273,27 @@ describe("the panel in both views (item 251e)", () => {
     props({ view, lanes: [lane], now: 1, onOpenLane: vi.fn(), onNewLane: vi.fn(), onLaneView: vi.fn(), laneView: "list", next: stand("next-stand-in"), kept: stand("kept-stand-in"), children: stand("notes-stand-in"), ...over });
 
   describe("the owner's", () => {
-    it("is the box that asks what Kit should build, Kit's work as rows, then the dial and that going live always asks", () => {
+    it("is Kit's work as cards, the box that asks what Kit should build under them, then the dial and that going live always asks", () => {
       setLang("en");
       const out = renderToString(
         createElement(KitPanelView, full("owner", { next: createElement(NextStepView, { box: createElement("textarea", { "data-testid": "composer" }), empty: true, onFill: () => {} }) })),
       );
-      const order = ["What should Kit build?", 'data-testid="owner-work"', "PromptPay QR at checkout", "How much Kit does alone", 'data-testid="kit-dial"', "Going live always asks, at every level."].map((s) => out.indexOf(s));
+      const order = ['data-testid="owner-work"', "PromptPay QR at checkout", "What should Kit build?", "How much Kit does alone", 'data-testid="kit-dial"', "Going live always asks, at every level."].map((s) => out.indexOf(s));
       expect(order.every((i) => i > -1)).toBe(true);
       expect([...order].sort((a, b) => a - b)).toEqual(order);
       expect(out).toContain('data-testid="kit-panel" data-view="owner"');
+    });
+
+    it("names the project over the dial by its name alone, with no path even on hover, where the developer's keeps the path", () => {
+      const own = html(full("owner"));
+      expect(own).toMatch(/<span data-testid="kit-project-name">baanmali-preorder<\/span>/);
+      expect(own).not.toContain(`title="${root}"`);
+      expect(html(full("developer"))).toMatch(new RegExp(`<span class="mono" title="${root}" data-testid="kit-project-name">baanmali-preorder</span>`));
+    });
+
+    it("puts what a screen reader is told of a card in the cards' polite region", () => {
+      expect(html(full("owner", { news: "PromptPay QR at checkout is ready for you" }))).toMatch(/aria-live="polite" data-testid="owner-news">PromptPay QR at checkout is ready for you</);
+      expect(html(full("owner"))).toMatch(/aria-live="polite" data-testid="owner-news"><\/p>/);
     });
 
     it("draws none of the Lanes band's machinery: the band, the Board and its switch, New lane, the machines, the kept folders and the project's notes", () => {
@@ -285,8 +307,10 @@ describe("the panel in both views (item 251e)", () => {
       expect(byId(full("owner"), "lane-view-board")).toHaveLength(0);
     });
 
-    it("draws the box over the rows whether or not the project has lanes", () => {
-      expect(html(full("owner"))).toContain("next-stand-in");
+    it("draws the box under the cards whether or not the project has lanes", () => {
+      const some = html(full("owner"));
+      expect(some.indexOf('data-testid="owner-work"')).toBeGreaterThan(-1);
+      expect(some.indexOf('data-testid="owner-work"')).toBeLessThan(some.indexOf("next-stand-in"));
       const none = html(full("owner", { lanes: [] }));
       expect(none).toContain("next-stand-in");
       // no lane, no list of work and no heading over nothing
@@ -294,14 +318,14 @@ describe("the panel in both views (item 251e)", () => {
       expect(none).toContain("How much Kit does alone");
     });
 
-    it("opens a lane from its row, and the row is the only way to open one", () => {
+    it("opens a lane from its card, and the card is the only way to open one", () => {
       const p = full("owner");
       const open = byId(p, "owner-lane-open");
       expect(open).toHaveLength(1);
       (open[0].props.onClick as () => void)();
       expect(p.onOpenLane).toHaveBeenCalledTimes(1);
       expect(p.onOpenLane).toHaveBeenCalledWith("s1");
-      // with no way given to open a lane the row is still drawn, and a press does nothing
+      // with no way given to open a lane the card is still drawn, and a press does nothing
       expect(() => (byId(full("owner", { onOpenLane: undefined }), "owner-lane-open")[0].props.onClick as () => void)()).not.toThrow();
     });
 
@@ -369,7 +393,7 @@ describe("the panel in both views (item 251e)", () => {
     });
   });
 
-  it("reads the heading, the dial and the rows in all four languages", () => {
+  it("reads the heading, the dial and the cards in all four languages", () => {
     for (const lang of LANGS) {
       setLang(lang);
       const out = html(full("owner"));
@@ -378,16 +402,25 @@ describe("the panel in both views (item 251e)", () => {
   });
 });
 
-describe("the owner's Code page with no project yet (item 251e)", () => {
+describe("the owner's Code page with no project yet (items 251e and 328)", () => {
   afterEach(() => resetCodeView());
 
-  it("is, connected, the box alone in the owner's view and the Lanes band with its New lane over the box in the developer's", () => {
-    // the app's own stores hold no session here, so the page lists no project
+  it("is, connected, the room's loading cards while this Mac says which agents it has, then the box alone; the developer's has the Lanes band over the box", async () => {
+    // the app's own stores hold no session here, so the page lists no project, and no one has asked for the agents yet
     setLang("en");
     setCodeView("owner");
+    expect(getSessions().getState().agents).toBeNull();
+    const waiting = renderToString(createElement(KitPanel));
+    expect(waiting).toContain('data-testid="owner-empty"');
+    expect(waiting).toMatch(/data-testid="room-loading"/);
+    // the kit's skeleton, which draws nothing for its first 0.2s (packages/ui-kit's Skeleton)
+    expect(waiting).toMatch(/<div class="k-skels" data-testid="room-loading"><div role="status" aria-atomic="false"><\/div><\/div>/);
+    expect(waiting).not.toContain('data-testid="next-step"');
+    // the agents are known: the room is the flow's empty room, the box under "Nothing is being built" with its three starters' place
+    await getSessions().loadAgents();
     const owner = renderToString(createElement(KitPanel));
-    expect(owner).toContain('data-testid="owner-empty"');
-    expect(owner).toContain('data-testid="next-step"');
+    expect(owner).not.toContain("room-loading");
+    expect(owner).toMatch(/data-testid="owner-empty".*data-testid="next-step".*Nothing is being built/);
     for (const gone of ['data-testid="lanes-empty"', 'data-testid="lane-new"', 'data-testid="remote-machines"']) expect(owner, gone).not.toContain(gone);
     setCodeView("developer");
     const dev = renderToString(createElement(KitPanel));
@@ -395,17 +428,22 @@ describe("the owner's Code page with no project yet (item 251e)", () => {
     expect(dev.indexOf('data-testid="lanes-band"')).toBeLessThan(dev.indexOf('data-testid="next-step"'));
     expect(dev).toContain('data-testid="lane-new"');
     expect(dev).not.toContain('data-testid="owner-empty"');
+    // the developer's box keeps its own question
+    expect(dev).toContain("What should Kit build?");
+    expect(dev).not.toContain("Nothing is being built");
   });
 
-  it("is the box that starts a lane and nothing around it: no Lanes band, no New lane and no machines", () => {
+  it("is the box that starts a lane under the flow's empty room and nothing around it: no Lanes band, no New lane and no machines", () => {
     setLang("en");
     const out = renderToString(
       <OwnerEmpty>
-        <NextStepView box={<textarea data-testid="composer" />} empty onFill={() => {}} />
+        <NextStepView box={<textarea data-testid="composer" />} empty onFill={() => {}} head={simpleHead(true)} suggestions={OWNER_STARTERS} suggestLabel="room.starters" />
       </OwnerEmpty>,
     );
     expect(out).toContain('data-testid="owner-empty" data-view="owner"');
-    expect(out).toMatch(/data-testid="owner-empty".*data-testid="next-step".*What should Kit build\?.*data-testid="composer".*data-testid="next-suggestions"/);
+    expect(out).toMatch(/data-testid="owner-empty".*data-testid="next-step".*Nothing is being built.*Ask Kit for an order form, a page for what you offer or a price list\..*data-testid="composer".*data-testid="next-suggestions"/);
+    expect(out).toMatch(/aria-label="Starters" data-testid="next-suggestions"/);
+    expect([...out.matchAll(/data-testid="next-s-(\w+)"/g)].map((m) => m[1])).toEqual(["order", "shop", "prices"]);
     for (const gone of ['data-testid="lanes-empty"', 'data-testid="lanes-band"', 'data-testid="lane-new"', 'data-testid="remote-machines"']) expect(out, gone).not.toContain(gone);
     expect(out).not.toMatch(/>Lanes</);
   });

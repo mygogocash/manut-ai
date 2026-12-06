@@ -80,7 +80,7 @@ export type ReachAsk = {
 /** What each of Buddy's cards offers on Connected (item 102l-3): the same one yes and one no, in Buddy's words. */
 const BUDDY_OPTIONS: Record<ReachKind, readonly ApprovalOption[]> = {
   read: [
-    { id: "read", label: "let buddy read", effect: "approve" },
+    { id: "read", label: "let manut read", effect: "approve" },
     { id: "no", label: "no", effect: "decline" },
   ],
   send: [

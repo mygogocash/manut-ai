@@ -23,7 +23,6 @@ export const ORIGIN = "https://dev.manut.xyz";
 export const WRITE_OPS = [
   "chat.send",
   "chat.steer",
-  "chat.interrupt",
   "approval.respond",
   "clarify.respond",
   "chat.set_model",
@@ -54,8 +53,11 @@ export const WRITE_OPS = [
   "accounts.remove",
   "accounts.label",
   "accounts.discard",
+  "jobs.stop",
   "team.pause",
   "team.resume",
+  "team.pauseMember",
+  "team.resumeMember",
   "memory.remember",
   "memory.confirm",
   "memory.correct",
@@ -63,6 +65,8 @@ export const WRITE_OPS = [
   "routine.create",
   "routine.pause",
   "routine.resume",
+  "routine.removal",
+  "routine.removalDecision",
   "routine.allowNightReplies",
   "routine.stopNightReplies",
   "routine.remove",
@@ -676,7 +680,8 @@ export interface FakeChatThread {
   title: string;
   createdAt: string;
   updatedAt: string;
-  messages: { id: string; from: "owner" | "buddy"; text: string; at: string; stopReason?: string; sentOnFrom?: string; noted?: true }[];
+  messages: { id: string; from: "owner" | "buddy"; text: string; at: string; stopReason?: string; sentOnFrom?: string; noted?: true;
+    file?: { name: string; chars: number } }[];
 }
 
 /** What a shop's team has learned: each text with where it came from, in the order given, as the package's `propose` keeps them
@@ -695,7 +700,7 @@ export interface ShopWorkJson {
   tasks: unknown[];
   schedules: unknown[];
   attention: unknown[];
-  team: { paused: boolean; since: string | null; members: string[] };
+  team: { paused: boolean; since: string | null; members: string[]; jobs?: "safe_point"; pausedMembers?: Record<string, string> };
   routines: Record<string, unknown>[];
   questions: QuestionJson[];
 }
@@ -815,7 +820,7 @@ export function serveShops(api: FakeApi, list: ShopJson[], approvals: Record<str
     chatRefusal: null,
     chatRemoval: null,
     seedChat: () => undefined,
-    chatAnswer: (text) => ({ text: `Buddy's answer to: ${text}`, stopReason: "end_turn" }),
+    chatAnswer: (text) => ({ text: `Manut's answer to: ${text}`, stopReason: "end_turn" }),
   };
   /** The shop a shop-session request is for, or the 401 to answer; null when the bearer is not a shop session. */
   const shopOf = (req: Recorded): { shop: string; role: "owner" | "helper" } | FakeAnswer | null => {
@@ -913,6 +918,21 @@ function teamMemberRoutes(api: FakeApi, owned: Owned, now: () => number): void {
     w.team = { ...w.team, members: ROSTER.filter((m) => m === member || w.team.members.includes(m)) };
     return { status: 200, json: { team: w.team } };
   }));
+  // Pausing one member, or resuming it (apps/api's `/routines/team/member`): only a member on, the field left out once nobody is
+  // paused alone, and a second press changing nothing.
+  for (const [path, paused] of [["/v1/team/member/pause", true], ["/v1/team/member/resume", false]] as const) {
+    api.on("POST", path, (req) => owned(req, (_shop, w) => {
+      if (!exact(req.body, ["member"]) || !ROSTER.includes(req.body.member as string)) return { status: 400, json: { error: "invalid_request" } };
+      const member = req.body.member as string;
+      if (!w.team.members.includes(member)) return { status: 404, json: { error: "not_on_team" } };
+      const { pausedMembers, ...rest } = w.team;
+      const next = { ...pausedMembers };
+      if (paused) next[member] ??= iso(now());
+      else delete next[member];
+      w.team = Object.keys(next).length > 0 ? { ...rest, pausedMembers: next } : rest;
+      return { status: 200, json: { team: w.team } };
+    }));
+  }
   api.on("POST", "/v1/team/removal", (req) => owned(req, (shop, w) => {
     if (!exact(req.body, ["member"])) return { status: 400, json: { error: "invalid_request" } };
     const member = req.body.member as string;
@@ -945,6 +965,7 @@ function teamMemberRoutes(api: FakeApi, owned: Owned, now: () => number): void {
     if ((held.record.request.detail as { memberId: string }).memberId !== body.member) return { status: 409, json: { error: "approval_mismatch" } };
     if (held.consumed) return { status: 409, json: { error: "approval_consumed" } };
     if (held.record.status !== "decided" || held.record.decision.optionId !== "remove") return { status: 409, json: { error: "approval_required" } };
+    if ((held.record.request.expiresAt ?? Infinity) <= now()) return { status: 409, json: { error: "approval_expired" } };
     held.consumed = true;
     w.team = { ...w.team, members: w.team.members.filter((m) => m !== body.member) };
     return { status: 200, json: { team: w.team } };
@@ -1085,7 +1106,9 @@ function ownerChatRoutes(api: FakeApi, served: ServedShops, owned: Owned, now: (
     if (typeof v !== "string" || [...v].length > 2_000) return false;
     const lines = v.split(/[\n\r\v\f\u0085\u2028\u2029]/);
     const end = "[End of the Manut AI note]";
-    return lines[0].startsWith("[Manut AI: a note to Buddy]") && lines[lines.length - 1] === end &&
+    // Both heads, as the API takes them: the one it had before item 320 (chat.ts `NOTE_HEAD_BEFORE_MANUT`) is kept for a desktop that
+    // has not updated, and a stand-in that refused it would fail a request the API accepts.
+    return (lines[0].startsWith("[Manut AI: a note to Manut]") || lines[0].startsWith("[Manut AI: a note to Buddy]")) && lines[lines.length - 1] === end &&
       lines.slice(1, -1).every((l) => !l.trimStart().startsWith("[Manut AI:") && l.trim() !== end);
   };
   const keptTitle = (v: unknown): v is string => {
@@ -1125,20 +1148,26 @@ function ownerChatRoutes(api: FakeApi, served: ServedShops, owned: Owned, now: (
   };
   api.on("POST", "/v1/chat/messages", (req) =>
     owned(req, (shop) => {
-      const KEYS = ["thread", "text", "note", "sentOnFrom"];
+      const KEYS = ["thread", "text", "note", "sentOnFrom", "file"];
       if (!req.body || typeof req.body !== "object" || Array.isArray(req.body) || !("text" in req.body) || !Object.keys(req.body).every((k) => KEYS.includes(k))) {
         return { status: 400, json: { error: "invalid_request" } };
       }
-      const body = req.body as { thread?: unknown; text: unknown; note?: unknown; sentOnFrom?: unknown };
+      const body = req.body as { thread?: unknown; text: unknown; note?: unknown; sentOnFrom?: unknown; file?: unknown };
       if (body.note !== undefined && !wholeNote(body.note)) return { status: 400, json: { error: "invalid_request" } };
       if (body.sentOnFrom !== undefined && !keptTitle(body.sentOnFrom)) return { status: 400, json: { error: "invalid_request" } };
       if (typeof body.text !== "string" || !body.text.trim()) return { status: 400, json: { error: "invalid_text" } };
       if ([...body.text.trim()].length > 8_000) return { status: 400, json: { error: "text_too_long", maxChars: 8_000 } };
+      // a text file (item 238d): exactly { name, text }, its words at most 20,000 characters, ten a conversation
+      const file = body.file as { name?: unknown; text?: unknown } | undefined;
+      if (file !== undefined && (!file || typeof file !== "object" || Object.keys(file).length !== 2 || typeof file.name !== "string" ||
+          !keptTitle(file.name) || typeof file.text !== "string" || !file.text.trim())) return { status: 400, json: { error: "invalid_file" } };
+      if (file && [...(file.text as string)].length > 20_000) return { status: 400, json: { error: "file_too_long", maxChars: 20_000 } };
       if (served.chatRefusal) return served.chatRefusal;
       const threads = (served.chat[shop] ??= []);
       const at = iso(now());
       let c = body.thread === undefined || body.thread === null ? undefined : threads.find((x) => x.id === body.thread);
       if (body.thread !== undefined && body.thread !== null && !c) return { status: 404, json: { error: "thread_not_found" } };
+      if (file && c && c.messages.filter((m) => m.file).length >= 10) return { status: 409, json: { error: "files_full", maxFiles: 10 } };
       const text = body.text.trim();
       if (!c) {
         made += 1;
@@ -1149,7 +1178,8 @@ function ownerChatRoutes(api: FakeApi, served: ServedShops, owned: Owned, now: (
       // what is kept is the words, with the title (trimmed) and that a note went with them; the note itself is given to the answer and kept nowhere
       const sent = { ...(body.note !== undefined ? { note: body.note } : {}), ...(body.sentOnFrom !== undefined ? { sentOnFrom: body.sentOnFrom.trim() } : {}) };
       const answered = served.chatAnswer(text, sent);
-      const message = { id: `m${c.messages.length + 1}`, from: "owner" as const, text, at, ...(sent.sentOnFrom !== undefined ? { sentOnFrom: sent.sentOnFrom } : {}), ...(sent.note !== undefined ? { noted: true as const } : {}) };
+      const message = { id: `m${c.messages.length + 1}`, from: "owner" as const, text, at, ...(sent.sentOnFrom !== undefined ? { sentOnFrom: sent.sentOnFrom } : {}), ...(sent.note !== undefined ? { noted: true as const } : {}),
+        ...(file ? { file: { name: file.name as string, chars: [...(file.text as string)].length } } : {}) };
       const answer = { id: `m${c.messages.length + 2}`, from: "buddy" as const, text: answered.text, at, ...(answered.stopReason ? { stopReason: answered.stopReason } : {}) };
       c.messages.push(message, answer);
       c.updatedAt = at;
@@ -1274,14 +1304,59 @@ function ownerRoutineRoutes(api: FakeApi, owned: Owned, now: () => number): void
       return { status: 200, json: { routine } };
     }),
   );
+  // Removing one takes the shared removal approval (item 238b): `/v1/routines/removal` opens the exact ask, `/removal/decision`
+  // settles it once, and `/v1/routines/remove` takes exactly `{ routineId, approval }` and consumes the yes with the removal.
+  const exact = (body: unknown, keys: readonly string[]): body is Record<string, unknown> =>
+    !!body && typeof body === "object" && !Array.isArray(body) && Object.keys(body).length === keys.length && keys.every((k) => k in body);
+  const removals = new Map<string, { shop: string; record: ApprovalRecord; consumed: boolean }>();
+  let seq = 0;
+  api.on("POST", "/v1/routines/removal", (req) =>
+    owned(req, (shop, w) => {
+      if (!exact(req.body, ["routineId", "name"]) || typeof req.body.routineId !== "string") return { status: 400, json: { error: "invalid_request" } };
+      const body = req.body as { routineId: string; name: string };
+      const routine = w.routines.find((r) => r.id === body.routineId);
+      if (!routine) return { status: 404, json: { error: "not_found" } };
+      if (routine.name !== body.name) return { status: 409, json: { error: "routine_changed" } };
+      const id = `routine-removal-${++seq}`;
+      const opened = openTransition(undefined, { id, kind: "command", expiresAt: Date.now() + 600_000,
+        detail: { action: "routine.remove", tenant: shop, shopName: shop, routineId: body.routineId, name: body.name },
+        options: [{ id: "remove", label: "Remove routine", effect: "approve" }, { id: "keep", label: "Cancel", effect: "decline" }],
+      }, Date.now());
+      if (!opened.result.ok || !opened.next) throw new Error("not_opened");
+      removals.set(id, { shop, record: opened.next, consumed: false });
+      return { status: 200, json: { request: opened.result.request } };
+    }),
+  );
+  api.on("POST", "/v1/routines/removal/decision", (req) =>
+    owned(req, (shop) => {
+      if (!exact(req.body, ["approval", "seenRevision", "approve"])) return { status: 400, json: { error: "invalid_request" } };
+      const body = req.body as { approval: string; seenRevision: number; approve: boolean };
+      const held = removals.get(body.approval);
+      if (!held || held.shop !== shop) return { status: 404, json: { error: "approval_not_found" } };
+      const decided = decideTransition(held.record, { requestId: body.approval, seenRevision: body.seenRevision,
+        optionId: body.approve ? "remove" : "keep", decidedBy: "test-owner", role: "owner" }, { now: Date.now(), running: {} });
+      if (!decided.result.ok) return { status: decided.result.refused === "expired" ? 410 : 409,
+        json: { error: decided.result.refused === "expired" ? "approval_expired" : decided.result.refused } };
+      if (decided.next) held.record = decided.next;
+      return { status: 200, json: { decision: decided.result.decision } };
+    }),
+  );
   api.on("POST", "/v1/routines/remove", (req) =>
-    owned(req, (_shop, w) => {
+    owned(req, (shop, w) => {
       const body = req.body as Record<string, unknown> | undefined;
-      if (!body || typeof body !== "object" || Object.keys(body).length !== 1 || typeof body.routineId !== "string" || !/^rt-[0-9a-z-]{1,64}$/.test(body.routineId)) {
+      if (!exact(body, ["routineId", "approval"]) || typeof body.routineId !== "string" || !/^rt-[0-9a-z-]{1,64}$/.test(body.routineId) ||
+          typeof body.approval !== "string") {
         return { status: 400, json: { error: "invalid_request" } };
       }
+      const held = removals.get(body.approval);
+      if (!held || held.shop !== shop) return { status: 404, json: { error: "approval_not_found" } };
+      if ((held.record.request.detail as { routineId: string }).routineId !== body.routineId) return { status: 409, json: { error: "approval_mismatch" } };
+      if (held.consumed) return { status: 409, json: { error: "approval_consumed" } };
+      if (held.record.request.expiresAt! <= Date.now()) return { status: 410, json: { error: "approval_expired" } };
+      if (held.record.status !== "decided" || held.record.decision.optionId !== "remove") return { status: 409, json: { error: "approval_required" } };
       const at = w.routines.findIndex((r) => r.id === body.routineId);
       if (at < 0) return { status: 404, json: { error: "not_found" } };
+      held.consumed = true;
       w.routines.splice(at, 1);
       return { status: 200, json: { removed: body.routineId } };
     }),

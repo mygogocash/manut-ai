@@ -15,13 +15,19 @@ const ghElsewhere = (words: string[]) =>
     return repo !== null && (URL_LIKE.test(repo) || repo.split("/").length > 2);
   });
 
+/** The gh commands whose `-w` is not `--web` and is a read's own option (gh 2.103.3's `gh help reference`, item 234b): `gh
+ *  run list`'s is `--workflow`, which picks the runs listed. The two others whose `-w` is not `--web`, `gh browse`'s
+ *  (`--wiki`) and `gh repo deploy-key add`'s (`--allow-write`), are no reads either way, so they keep reading it as
+ *  `--web`, which asks. */
+const W_IS_NOT_WEB = new Set(["run list"]);
+
 export function gh(words: string[], where: Where): Verdict {
   const [, area, act] = words;
   const head = 3;
   // `gh api` is a web client: what it asks GitHub, or the host `--hostname` names, is up to the words
   if (area === "api" || has(words, "--hostname") || ghElsewhere(words)) return sends();
-  // `--web` opens the person's browser on the page
-  if (has(words, "--web", "-w")) return unknownProgram("gh");
+  // `--web` opens the person's browser on the page; `-w` is its short form on every command but those above
+  if (has(words, "--web", ...(W_IS_NOT_WEB.has(`${area} ${act}`) ? [] : ["-w"]))) return unknownProgram("gh");
   const text = textAfter(words, ["-t", "--title", "-b", "--body", "-m", "--message", "--subject", "-q", "--jq", "--template"]);
   const reads = ["list", "view", "status", "checks", "diff"];
   /** A read, by its own list of options (item 234, `reads.ts`): any other asks. gh's `--jq` is gojq given gh's environment

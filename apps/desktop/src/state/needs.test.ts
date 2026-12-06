@@ -164,6 +164,11 @@ describe("SESSIONS chats in the one ask model", () => {
     });
     expect(askFrom(s, "agent:s1")).toBe("web-app · Claude Code");
     expect(askFrom(s, "agent:gone")).toBe("agent:gone");
+    // Manut's id is an identifier, so where the team list does not hold the lead the ask is from Manut, not from `buddy` (item 320)
+    expect(askFrom({ ...s, bots: [] }, "buddy")).toBe("Manut");
+    expect(askFrom({ ...s, bots: [{ ...bot("buddy"), display_name: "Manut" }, bot("kit")] }, "buddy")).toBe("Manut");
+    expect(askFrom({ ...s, bots: [{ ...bot("buddy"), display_name: "Manut" }, bot("kit")] }, "kit")).toBe("Kit");
+    expect(askFrom({ ...s, bots: [] }, "kit")).toBe("kit");
     setChatRoute("agent:s1", null);
     // expiry of a folder chat's ask (prompt.expired tagged with `session`) closes it like a bot's
     s = run(s, [{ event: "prompt.expired", bot: "kami", session: "f1", request_id: "iv", reason: "timeout" }]);

@@ -1,15 +1,35 @@
-/// Every word on the owner's page, in one table. English for now; a Thai table is a second object of the
-/// same type, so nothing else changes when it arrives. Sentences that hold a name are functions, because
-/// Thai puts the name in a different place. Copy rules from the canvas: plain words, sentence case, no
-/// exclamation marks, no emoji, no em dashes.
+import { linkLocale, type LinkLocale } from "../ui/locale";
+import { ja } from "./strings.ja";
+import { ko } from "./strings.ko";
+import { th } from "./strings.th";
+import { zh } from "./strings.zh";
+
+/// Every word on the owner's page, in one table: one table for each language (strings.th.ts, .ja.ts, .ko.ts and .zh.ts beside
+/// this one), all of this type, so nothing else changes when a language is added. Sentences that hold a name are functions, because Thai puts the name in a different place.
+/// Copy rules from the canvas: plain words, sentence case, no exclamation marks, no emoji, no em dashes. The error and the
+/// offline line are the redesign's (docs/design/redesign/flows/weblinks.md, "Approve from a link").
 
 export type OwnerStrings = {
   /// For dates written by Intl, such as "24 November".
   locale: string;
+  /// The tab's title while the ask is open. Each ending has a title of its own below, which names no customer, because a tab's
+  /// title is kept in the browser's history.
   documentTitle: string;
-  brand: string;
   practiceMode: string;
   loading: string;
+  /// The page's tab titles for each ending.
+  tabConsent: string;
+  tabSending: string;
+  tabSent: string;
+  tabDeclined: string;
+  tabExpired: string;
+  tabFailed: string;
+  tabUnknown: string;
+  /// The page cannot ask Manut AI while the phone is offline, so both answers wait. It says only that the phone is offline and
+  /// what to do: a press whose answer never came back may have landed, so a line about what was or was not sent could be false.
+  offline: string;
+  /// A way into the owner's web app from an ending.
+  openApp: string;
 
   kindLineReply: string;
   memberLine: (member: string, role: string) => string;
@@ -24,6 +44,11 @@ export type OwnerStrings = {
   whenToday: (clock: string) => string;
   whenTomorrow: (clock: string) => string;
   whenOn: (clock: string, date: string) => string;
+  /// An Approve or a No that got no answer, once the request was read again and still waits. One line for both, and it says
+  /// only that the answer could not be confirmed: never that the reply was or was not sent, not even "not yet", and not
+  /// "nothing was sent" after a No either. The call may still be on its way, the line stays on screen after the reply goes
+  /// out, a reply cannot be taken back, and an earlier lost Approve can settle after a later No fails too (the first valid
+  /// decision wins and an earlier call is not cancelled). Pressing again is safe, since the backend settles a decision once.
   decisionFailed: string;
   decisionUnclear: string;
 
@@ -65,8 +90,12 @@ export type OwnerStrings = {
   alreadyAnsweredBy: (helper: string, approved: boolean, clock: string | null) => string;
 
   linkExpiredTitle: string;
+  /// The API checks a link's expiry before it reads the request, so a request answered through this very link lands here
+  /// too, a day later. The words claim nothing about what was sent.
   linkExpiredBody: string;
   linkInvalidTitle: string;
+  /// A link that never worked, or one taken back with the owner's LINE link, which the API answers the same way. The words
+  /// claim nothing about what was sent.
   linkInvalidBody: string;
   loadErrorTitle: string;
   loadErrorBody: string;
@@ -81,9 +110,17 @@ function cap(text: string): string {
 export const en: OwnerStrings = {
   locale: "en-GB",
   documentTitle: "Approve a reply",
-  brand: "Manut AI",
   practiceMode: "Practice mode. This page uses sample data and sends nothing.",
   loading: "Loading the request",
+  tabConsent: "Allow Manut AI to send",
+  tabSending: "Sending the reply",
+  tabSent: "Reply sent",
+  tabDeclined: "Reply declined",
+  tabExpired: "Request expired",
+  tabFailed: "Reply not sent",
+  tabUnknown: "Not sure it was sent",
+  offline: "You're offline. Connect to answer.",
+  openApp: "Open the app",
 
   kindLineReply: "LINE reply",
   memberLine: (member, role) => `${member}, ${role}`,
@@ -98,7 +135,7 @@ export const en: OwnerStrings = {
   whenToday: (clock) => `${clock} today`,
   whenTomorrow: (clock) => `${clock} tomorrow`,
   whenOn: (clock, date) => `${clock} on ${date}`,
-  decisionFailed: "Your answer did not get through. Nothing was sent. Try again.",
+  decisionFailed: "Couldn't confirm your answer. Try again.",
   decisionUnclear: "We could not reach Manut AI to check your answer. Try again.",
 
   consentTitle: (shop) => `Allow Manut AI to send messages for ${shop} on LINE`,
@@ -148,14 +185,18 @@ export const en: OwnerStrings = {
     `${helper} ${approved ? "approved" : "declined"} this${clock ? ` at ${clock}` : ""}, so your answer was not used.`,
 
   linkExpiredTitle: "This link has expired",
-  linkExpiredBody: "Links work for 24 hours, and this one has run out. Nothing was sent from it.",
+  linkExpiredBody:
+    "Links work for 24 hours, and this one has run out. If you answered before then, your answer stands. To answer now, ask the Manut AI team for a new link.",
   linkInvalidTitle: "This link does not work",
-  linkInvalidBody: "It may be cut short or changed. Open it again from the LINE message. Nothing was sent from it.",
+  linkInvalidBody: "It may be cut short or changed. Open it again from the LINE message.",
   loadErrorTitle: "Could not load this request",
   loadErrorBody: "Check your internet connection and try again.",
   tryAgain: "Try again",
 };
 
-export function ownerStrings(): OwnerStrings {
-  return en;
+const TABLES: Record<LinkLocale, OwnerStrings> = { en, th, ja, ko, zh };
+
+/// The table for `locale`: the person's own language (`linkLocale`), or the one a caller names.
+export function ownerStrings(locale: LinkLocale = linkLocale()): OwnerStrings {
+  return TABLES[locale];
 }

@@ -13,6 +13,7 @@ const view = (over: Partial<GitView> = {}): GitView => ({
   fork: "a".repeat(40),
   ours: ["src/checkout.tsx", "src/promptpay.ts", "tests/checkout.test.ts"],
   theirs: ["README.md", "src/checkout.tsx"],
+  same: [],
   both: [],
   ...over,
 });
@@ -58,6 +59,12 @@ describe("whether the main branch moved under the lane", () => {
     expect(movedOf(view({ ours: [] }))).toBeNull();
   });
 
+  it("does not count a file both sides changed to the same content", () => {
+    expect(movedOf(view({ same: ["src/checkout.tsx"] }))).toBeNull();
+    const m = movedOf(view({ ours: ["a.ts", "b.ts"], theirs: ["a.ts", "b.ts"], same: ["a.ts"] }));
+    expect(m?.files).toEqual(["b.ts"]);
+  });
+
   it("says nothing for the base branch itself", () => {
     expect(movedOf(view({ branch: "main" }))).toBeNull();
   });
@@ -77,10 +84,10 @@ describe("whether the main branch moved under the lane", () => {
 
 describe("reading a lane's own state", () => {
   function host(v: GitView | null, fail = false) {
-    const asked: { cwd: string; base?: string | null; show?: string[] }[] = [];
+    const asked: { cwd: string; base?: string | null; branch?: string | null; show?: string[] }[] = [];
     return {
       asked,
-      async mainMoved(cwd: string, o: { base?: string | null; show?: string[] } = {}) {
+      async mainMoved(cwd: string, o: { base?: string | null; branch?: string | null; show?: string[] } = {}) {
         asked.push({ cwd, ...o });
         if (fail) throw new Error("git did not answer");
         return v;
@@ -91,9 +98,10 @@ describe("reading a lane's own state", () => {
   it("asks the shell for the lane's own base, and for the project's default when none is named", async () => {
     const h = host(view({ base: "develop" }));
     expect(await readMoved(h, "/p", { base: "develop", branch: "kit/promptpay-qr" })).toEqual({ branch: "kit/promptpay-qr", base: "develop", files: ["src/checkout.tsx"] });
-    expect(h.asked).toEqual([{ cwd: "/p", base: "develop" }]);
+    // the lane's branch is named, so the shell can read it when the folder has left it
+    expect(h.asked).toEqual([{ cwd: "/p", base: "develop", branch: "kit/promptpay-qr" }]);
     await readMoved(h, "/p");
-    expect(h.asked[1]).toEqual({ cwd: "/p", base: null });
+    expect(h.asked[1]).toEqual({ cwd: "/p", base: null, branch: null });
   });
 
   it("says nothing while the folder is on another branch than the lane's", async () => {
@@ -108,9 +116,11 @@ describe("reading a lane's own state", () => {
   it("reads both sides for the same base the note was read for", async () => {
     const h = host(view());
     await readSides(h, "/p", ["src/checkout.tsx"], "develop");
-    expect(h.asked).toEqual([{ cwd: "/p", base: "develop", show: ["src/checkout.tsx"] }]);
+    expect(h.asked).toEqual([{ cwd: "/p", base: "develop", branch: null, show: ["src/checkout.tsx"] }]);
+    await readSides(h, "/p", ["src/checkout.tsx"], "develop", "kit/promptpay-qr");
+    expect(h.asked[1]).toEqual({ cwd: "/p", base: "develop", branch: "kit/promptpay-qr", show: ["src/checkout.tsx"] });
     await readSides(h, "/p", ["src/checkout.tsx"]);
-    expect(h.asked[1]).toEqual({ cwd: "/p", base: null, show: ["src/checkout.tsx"] });
+    expect(h.asked[2]).toEqual({ cwd: "/p", base: null, branch: null, show: ["src/checkout.tsx"] });
   });
 });
 
@@ -124,6 +134,8 @@ describe("what the shell's answer must look like", () => {
     const v = readView(raw);
     expect(v?.ours).toEqual(["a.ts", "b.ts"]);
     expect(v?.theirs).toEqual([]);
+    // an older shell sends no `same`: nothing is left out then
+    expect(v?.same).toEqual([]);
     expect(v?.both).toEqual([{ path: "a.ts", theirs: "x", ours: "" }, { path: "b.ts", theirs: "t", ours: "o" }]);
   });
 

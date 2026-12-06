@@ -1,29 +1,40 @@
-import { createElement, type ReactElement, type ReactNode } from "react";
+import { Button, type ButtonProps } from "@manut/ui-kit";
+import { createElement, isValidElement, type ReactElement, type ReactNode } from "react";
 import { renderToStaticMarkup } from "react-dom/server";
 import { expect, it, vi } from "vitest";
 import { FileEditorView, fileEditError } from "./FileEditor";
 import { FileActionView } from "./FileActions";
 import { FileActions, FileEditorFlow } from "./fileEdit";
 const file = { path: "src/a.ts", kind: "text" as const, content: "original", cut: false, hash: "a".repeat(64), tracked: false };
-function buttons(node: ReactNode): ReactElement<{children: string; onClick(): void}>[] {
+type Drawn = ReactElement<{ children: ReactNode; onClick(): void }>;
+/** The page's buttons. The kit's button (item 328) is a plain function, drawn here into its own <button> as a render draws it. */
+function buttons(node: ReactNode): Drawn[] {
   if (Array.isArray(node)) return node.flatMap(buttons);
   if (!node || typeof node !== "object" || !("props" in node)) return [];
   const el = node as ReactElement<{children?: ReactNode}>;
-  return (el.type === "button" ? [el as ReactElement<{children: string; onClick(): void}>] : []).concat(buttons(el.props.children));
+  if (el.type === Button) return buttons(Button(el.props as unknown as ButtonProps));
+  return (el.type === "button" ? [el as Drawn] : []).concat(buttons(el.props.children));
+}
+/** What a button says while it is idle: its words, or the first of the two faces a kit button holds when it has a busy verb (the second). */
+type Faces = ReactElement<{ className?: string; children: ReactElement<{ children: ReactNode }>[] }>;
+function says(b: Drawn): ReactNode {
+  const inside = b.props.children;
+  if (isValidElement(inside) && (inside as Faces).props.className === "k-faces") return (inside as Faces).props.children[0].props.children;
+  return inside;
 }
 it("the editor's buttons invoke Save and each conflict answer, and the running warning is visible", async () => {
   const save = vi.fn().mockResolvedValue({ status: "conflict", hash: "b".repeat(64) });
   const flow = new FileEditorFlow("/lane", file, { laneFileSave: save, laneFile: async () => file });
   flow.begin(); flow.change("draft");
   let tree = FileEditorView({ state: flow.get(), flow, running: true, writable: true });
-  buttons(tree).find((b) => b.props.children === "Save")!.props.onClick();
+  buttons(tree).find((b) => says(b) === "Save")!.props.onClick();
   await vi.waitFor(() => expect(flow.get().conflict).not.toBeNull());
   tree = FileEditorView({ state: flow.get(), flow, running: true, writable: true });
   const html = renderToStaticMarkup(tree);
   expect(html).toContain("lane-file-agent"); expect(html).toContain("lane-file-conflict");
   for (const [label, method] of [["Keep editing", "keepEditing"], ["Load from disk", "loadDisk"], ["Overwrite", "save"]] as const) {
     const spy = vi.spyOn(flow, method);
-    buttons(tree).find((b) => b.props.children === label)!.props.onClick();
+    buttons(tree).find((b) => says(b) === label)!.props.onClick();
     expect(spy).toHaveBeenCalled(); spy.mockRestore();
   }
   await vi.waitFor(() => expect(flow.get().busy).toBe(false));
@@ -43,7 +54,7 @@ function find(node: ReactNode, test: (el: ReactElement<Record<string, unknown>>)
   const el = node as ReactElement<Record<string, unknown>>;
   return (test(el) ? [el] : []).concat(find(el.props.children as ReactNode, test));
 }
-const press = (tree: ReactNode, label: string) => buttons(tree).find((b) => b.props.children === label)!.props.onClick();
+const press = (tree: ReactNode, label: string) => buttons(tree).find((b) => says(b) === label)!.props.onClick();
 const rows = (html: string, kind: string) => [...html.matchAll(new RegExp(`<div class="dv-l ${kind} n"[^>]*>.*?<span class="dv-t">(.*?)</span></div>`, "g"))].map((m) => m[1]);
 it("Compare with saved shows the lines the draft adds and removes against the saved file, and closes again", () => {
   const flow = new FileEditorFlow("/lane", file, { laneFileSave: vi.fn() });
@@ -74,7 +85,7 @@ it("a file that changed on disk can be compared with the draft before choosing: 
   flow.begin(); flow.change("draft");
   await flow.save();
   const view = () => FileEditorView({ state: flow.get(), flow, running: false, writable: true });
-  expect(buttons(view()).map((x) => x.props.children)).toContain("Compare with disk");
+  expect(buttons(view()).map(says)).toContain("Compare with disk");
   press(view(), "Compare with disk");
   await vi.waitFor(() => expect(flow.get().compare).toBe("disk"));
   const html = renderToStaticMarkup(view());
@@ -82,7 +93,7 @@ it("a file that changed on disk can be compared with the draft before choosing: 
   expect(rows(html, "del")).toEqual(["from disk"]);
   expect(rows(html, "add")).toEqual(["draft"]);
   // the choices of the conflict are all still there, and the draft was not touched
-  expect(buttons(view()).map((x) => x.props.children)).toEqual(expect.arrayContaining(["Keep editing", "Load from disk", "Overwrite"]));
+  expect(buttons(view()).map(says)).toEqual(expect.arrayContaining(["Keep editing", "Load from disk", "Overwrite"]));
   expect(flow.get().text).toBe("draft");
 });
 it("the auto save choice is drawn where a place gives one, with what it promises, and says when it is paused", async () => {

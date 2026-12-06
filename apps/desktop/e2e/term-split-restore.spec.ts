@@ -3,7 +3,7 @@
 // that came back paused show paused in their pane, with Resume, which starts that one in place. Settings › Terminal ›
 // Dim unfocused panes changes how bright the panes without the keyboard are, in TERMINALS and the bottom panel alike.
 import { expect, test, type Page } from "@playwright/test";
-import { openCode, startDone } from "./start";
+import { openCode, openHood, startDone } from "./start";
 import { mock, usePlatform } from "./term-find-helpers";
 import { splitBeside, type Side } from "./split-drag-helpers";
 
@@ -129,7 +129,9 @@ test("Dim unfocused panes: the setting sets how bright panes without the keyboar
   // program's (src/app/shortcuts.ts), so it is pressed outside it
   if (!m) await page.evaluate(() => (document.activeElement as HTMLElement | null)?.blur());
   await page.keyboard.press(m ? "Meta+," : "Control+,");
-  await page.getByTestId("settings-tab-terminal").or(page.getByRole("button", { name: /^Terminal$/ })).first().click();
+  // Terminal is a developer page, under the window's "Under the hood" entry (item 326)
+  await openHood(page);
+  await page.getByTestId("settings-nav-terminal").click();
   await page.getByTestId("term-dim").getByRole("button").first().click();
   await expect(page.getByTestId("term-dim").locator("input")).toHaveValue("0.68");
   expect(await page.evaluate(() => JSON.parse(localStorage.getItem("manut.term") || "{}").dimUnfocused)).toBe(0.68);

@@ -16,9 +16,10 @@ import { HomePage } from "./HomePage";
 import { TeamPage, TeamView } from "./TeamPage";
 import { LOADING } from "./load";
 import { PAUSE_START } from "./pause";
+import { withoutTags } from "../withoutTags";
 
 /** The text a person would read. */
-const words = (html: string) => html.replace(/<[^>]*>/g, " ").replace(/&#x27;/g, "'").replace(/&quot;/g, '"').replace(/\s+/g, " ");
+const words = (html: string) => withoutTags(html).replace(/&#x27;/g, "'").replace(/&quot;/g, '"').replace(/\s+/g, " ");
 const has = (html: string, testid: string) => html.includes(`data-testid="${testid}"`);
 const noop = () => {};
 const NOI = { name: "Ran Pa Noi", owner: "Noi" };
@@ -43,14 +44,15 @@ async function viewing(shop: string) {
 afterEach(() => setLang("en"));
 
 describe("at Ran Pa Noi, where the person helps Noi", () => {
-  it("marks the shop on the account row and on Home, and says only Noi sees who is working", async () => {
+  it("marks the shop on the account row and on Home, and never shows a helper who is working", async () => {
     await viewing(HELPED_SHOP);
     const menu = renderToString(<Sidebar />);
     expect(menu).toMatch(/<span class="acct-role" data-testid="acct-role">Helper<\/span>/);
     expect(words(menu)).toContain("Ran Pa Noi");
     const home = renderToString(<HomePage />);
     expect(words(home)).toContain("Helping Noi at Ran Pa Noi");
-    expect(words(home)).toContain("Only Noi sees who is working at Ran Pa Noi.");
+    // the new chat (item 324) has no Working now for a helper: the team is Noi's, and the part is not drawn at all
+    expect(has(home, "home-working")).toBe(false);
     expect(has(home, "home-idle")).toBe(false);
     // no count of routines the helper may not see
     expect(has(home, "home-automations")).toBe(false);
@@ -63,7 +65,8 @@ describe("at Ran Pa Noi, where the person helps Noi", () => {
     expect(words(html)).toContain("You help at Ran Pa Noi. Its team, what each member is doing and Pause everyone are Noi's. What waits for you there is in Needs you.");
     expect(has(html, "team-buddy")).toBe(true);
     expect(has(html, "owners-needs")).toBe(true);
-    for (const id of ["pause-open", "pause-side", "pause-error", "team-empty"]) expect(has(html, id), id).toBe(false);
+    // no Pause everyone, no Add, and no tile for adding: the team and who may be on it are the owner's
+    for (const id of ["pause-open", "pause-side", "pause-error", "team-empty", "team-add-open", "team-add-tile", "team-suggest", "team-people"]) expect(has(html, id), id).toBe(false);
   });
 
   it("says past work, the activity log and the routines are Noi's, with no list, search, export or form", async () => {
@@ -85,7 +88,10 @@ describe("at Ran Pa Noi, where the person helps Noi", () => {
     await viewing(OWN_SHOP);
     const team = renderToString(<TeamPage />);
     expect(has(team, "owners-team")).toBe(false);
-    expect(has(team, "pause-side")).toBe(true);
+    // the owner's own team: Pause everyone in the top bar (the idle explainer beside the tiles is gone) and Add as the grid's last tile
+    expect(has(team, "pause-open")).toBe(true);
+    expect(has(team, "pause-side")).toBe(false);
+    expect(has(team, "team-add-tile")).toBe(true);
     expect(has(renderToString(<HistoryPage />), "history-find")).toBe(true);
     expect(has(renderToString(<HistoryPage />), "owners-history")).toBe(false);
     expect(has(renderToString(<AutomationsPage />), "auto-new")).toBe(true);

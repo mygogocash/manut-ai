@@ -7,6 +7,10 @@
 //! in the developer's folder, at the repository's top and in each folder down to the one the session started in. Nothing
 //! else git ignores comes along (dependencies, build output, `.env`): those stay out for the reasons `lane.rs` gives.
 //!
+//! A skill the person keeps as a link (to a folder of skills they share between projects) or as a nested repository (a
+//! skill cloned into the skills folder) comes resolved (item 257): its plain files are copied, never the link and never the
+//! nested repository's git data, read with no git and no link followed inside it ([`skill_files`]). Any other link stays.
+//!
 //! Copied, never linked: the lane's agent writes its own local settings (an "always allow" lands in a settings file), and a
 //! link would carry that write into the developer's folder, which a lane never changes. A copy is the lane's own and goes
 //! with the lane's folder.
@@ -28,8 +32,13 @@ use crate::lane::Git;
 
 /// The project files a coding agent reads its own settings from, by the name each CLI's documentation gives (Claude Code:
 /// code.claude.com/docs/en/claude-directory, `settings`, `mcp`, `skills`; Codex: its `config-basic`, `agents-md` and
-/// `build-skills` pages). A folder brings every file in it.
-pub(crate) const PROJECT_FILES: [&str; 16] = [
+/// `build-skills` pages; Gemini CLI and OpenCode (item 257): the pages and commits named in
+/// `docs/decisions/257-lane-folder-inputs.md`). A folder brings every file in it.
+///
+/// OpenCode's `.opencode/plugins` and `.opencode/tools` are left out: they are programs, which need the packages
+/// `.opencode/package.json` installs, and a lane brings no installed package. Gemini's `.gemini/.env` is left out as every
+/// `.env` is.
+pub(crate) const PROJECT_FILES: [&str; 27] = [
     // Claude Code
     ".mcp.json",
     "CLAUDE.md",
@@ -48,10 +57,30 @@ pub(crate) const PROJECT_FILES: [&str; 16] = [
     "AGENTS.override.md",
     ".codex/config.toml",
     ".agents/skills",
+    // Gemini CLI (`docs/cli/gemini-md.md`, `custom-commands.md`, `skills.md`, `settings.md`)
+    "GEMINI.md",
+    ".gemini/settings.json",
+    ".gemini/commands",
+    ".gemini/skills",
+    // OpenCode (`config.mdx`, `skills.mdx`, `commands.mdx`, `agents.mdx`); it reads `.claude/skills` and `.agents/skills` too
+    "opencode.json",
+    "opencode.jsonc",
+    ".opencode/opencode.json",
+    ".opencode/opencode.jsonc",
+    ".opencode/skills",
+    ".opencode/commands",
+    ".opencode/agents",
 ];
 
 /// The agent folders the app may make in a lane, with a `.gitignore` of `*` in each, when the lane has no such folder.
-const OWN_FOLDERS: [&str; 3] = [".claude", ".codex", ".agents"];
+const OWN_FOLDERS: [&str; 5] = [".claude", ".codex", ".agents", ".gemini", ".opencode"];
+
+/// The folders of [`PROJECT_FILES`] whose entries are skills, one folder each. An entry there that is a link, or a nested
+/// repository (git lists a folder with its own `.git` as one entry, `name/`), is resolved ([`skill_files`]): its content
+/// comes, never the link or the repository's git data.
+const SKILL_FOLDERS: [&str; 4] = [".claude/skills", ".agents/skills", ".gemini/skills", ".opencode/skills"];
+/// How deep a resolved skill is read; a skill's scripts and references are a folder or two down.
+const SKILL_DEPTH: usize = 6;
 /// At most this many files come along; a person's settings are a handful.
 const MAX_FILES: usize = 200;
 /// The largest file that comes along; a settings file or a skill is far smaller.
@@ -59,10 +88,10 @@ const MAX_FILE: u64 = 1 << 20;
 /// The most bytes that come along in all.
 const MAX_BYTES: u64 = 8 << 20;
 
-/// What came along. `files`: copied into the lane, every one ignored by git there. `stayed`: agent settings files that did
-/// not come, because git would see them in the lane as new, or they are links, too big or too many. `counted`: how many of
-/// `files` the developer's folder lists as new (untracked and not ignored), so the lane's "did not come along" count leaves
-/// them out.
+/// What came along. `files`: copied into the lane, every one ignored by git there. `stayed`: agent settings entries that did
+/// not come, because git would see them in the lane as new, or they are links that are not skills, too big or too many (a
+/// resolved skill counts as one). `counted`: how many of the entries that came the developer's folder lists as new
+/// (untracked and not ignored; a resolved skill is one), so the lane's "did not come along" count leaves them out.
 #[derive(Debug, Default, PartialEq, Eq)]
 pub(crate) struct Brought {
     pub files: u32,
@@ -114,6 +143,96 @@ fn own_folder(rel: &str, levels: &[String]) -> Option<String> {
         let first = inner.split('/').next()?;
         (OWN_FOLDERS.contains(&first) && inner.contains('/')).then(|| if l.is_empty() { first.to_string() } else { format!("{l}/{first}") })
     })
+}
+
+/// Whether `rel` is one entry directly in a skills folder of [`SKILL_FOLDERS`] at one of the levels
+/// (`apps/web/.claude/skills/qr`).
+fn skill_entry(rel: &str, levels: &[String]) -> bool {
+    levels.iter().any(|l| {
+        let inner = if l.is_empty() { Some(rel) } else { rel.strip_prefix(l.as_str()).and_then(|r| r.strip_prefix('/')) };
+        inner.is_some_and(|inner| SKILL_FOLDERS.iter().any(|f| inner.strip_prefix(f).and_then(|r| r.strip_prefix('/')).is_some_and(|name| !name.is_empty() && !name.contains('/'))))
+    })
+}
+
+/// One file to copy: where it goes in the lane (relative to its top), where it is read from, and what it was when listed.
+type Copy = (String, PathBuf, fs::Metadata);
+
+/// The files of the skill at `rel` (a link, or a nested repository, in a skills folder), resolved: the folder the link
+/// points at, or the nested repository's folder, read as plain files under `rel`. None (the skill stays behind) when the
+/// target is not a folder with a `SKILL.md` of its own at its top, when it is the project itself or a folder above it (a
+/// link to `..` would bring the whole project), or when a file in it is over [`MAX_FILE`] or it has more than
+/// [`MAX_FILES`] files: a skill comes whole or not at all.
+///
+/// Read with no git (a nested repository's own config could name a program git would run, as `lane.rs` says of a
+/// submodule) and no link followed inside: a link in the skill, a name starting with `.` (its `.git` and any `.env`
+/// included), `node_modules` and anything deeper than [`SKILL_DEPTH`] are left out, and the rest comes.
+fn skill_files(rel: &str, src: &Path, top: &Path) -> Option<Vec<Copy>> {
+    let target = fs::canonicalize(src).ok()?;
+    let real_top = fs::canonicalize(top).ok()?;
+    if !target.is_dir() || real_top.starts_with(&target) {
+        return None;
+    }
+    let skill = fs::symlink_metadata(target.join("SKILL.md")).ok()?;
+    if !skill.is_file() {
+        return None;
+    }
+    let mut out = Vec::new();
+    walk(&target, rel, 0, &mut out)?;
+    Some(out)
+}
+
+/// The plain files in `dir`, put under `rel`, sorted by name so what comes is the same each time. See [`skill_files`].
+fn walk(dir: &Path, rel: &str, depth: usize, out: &mut Vec<Copy>) -> Option<()> {
+    // an entry that cannot be listed or inspected rejects the skill: the rest would otherwise come as if it were whole
+    let mut entries = fs::read_dir(dir).ok()?.collect::<Result<Vec<_>, _>>().ok()?;
+    entries.sort_by_key(|e| e.file_name());
+    for e in entries {
+        let name = e.file_name();
+        let Some(name) = name.to_str() else { continue };
+        if name.starts_with('.') || name == "node_modules" || name.contains('\\') {
+            continue;
+        }
+        let path = e.path();
+        let meta = fs::symlink_metadata(&path).ok()?;
+        let to = format!("{rel}/{name}");
+        if meta.file_type().is_symlink() {
+            continue;
+        } else if meta.is_dir() {
+            if depth + 1 < SKILL_DEPTH {
+                walk(&path, &to, depth + 1, out)?;
+            }
+        } else if meta.is_file() {
+            if meta.len() > MAX_FILE || out.len() >= MAX_FILES {
+                return None;
+            }
+            out.push((to, path, meta));
+        }
+    }
+    Some(())
+}
+
+/// What one entry git listed brings: the file itself, or a resolved skill's files ([`skill_files`]). None when it stays
+/// behind (a link or folder that is not a skill, a file over [`MAX_FILE`], a path a lane leaves out).
+fn files_of(entry: &str, top: &Path, levels: &[String]) -> Option<Vec<Copy>> {
+    let rel = entry.trim_end_matches('/');
+    if !plain(rel) {
+        return None;
+    }
+    let src = top.join(rel);
+    let meta = fs::symlink_metadata(&src).ok()?;
+    if meta.is_file() && !entry.ends_with('/') {
+        return (meta.len() <= MAX_FILE).then(|| vec![(rel.to_string(), src, meta)]);
+    }
+    if !skill_entry(rel, levels) {
+        return None;
+    }
+    skill_files(rel, &src, top)
+}
+
+/// Whether `adding` more bytes keeps a lane within [`MAX_BYTES`], given what earlier entries brought and what this entry has
+/// written so far. Checked on the bytes read, since the sizes listed beforehand can be out of date by the time a file is read.
+fn within_budget(brought: u64, entry: u64, adding: u64) -> bool {
+    brought.saturating_add(entry).saturating_add(adding) <= MAX_BYTES
 }
 
 fn is_link(p: &Path) -> bool {
@@ -212,65 +331,93 @@ pub(crate) fn bring(git: &Git, top: &Path, wt: &Path, prefix: &str) -> Brought {
     let mut own_made: Vec<PathBuf> = Vec::new();
     let mut dirs_made: Vec<PathBuf> = Vec::new();
     let mut copied: Vec<String> = Vec::new();
+    // the entry git listed that each copy came from, so the count of what did not come along leaves out a resolved skill once
+    let mut from: std::collections::HashMap<String, String> = std::collections::HashMap::new();
     let mut bytes = 0u64;
-    for rel in &all {
-        let src = top.join(rel);
-        let ok = plain(rel) && copied.len() < MAX_FILES;
-        let meta = fs::symlink_metadata(&src).ok().filter(|m| m.is_file() && m.len() <= MAX_FILE && !m.file_type().is_symlink());
-        let (true, Some(meta)) = (ok, meta) else {
+    for entry in &all {
+        let Some(files) = files_of(entry, top, &lv) else {
             out.stayed += 1;
             continue;
         };
-        if bytes + meta.len() > MAX_BYTES {
+        let size: u64 = files.iter().map(|(_, _, m)| m.len()).sum();
+        if copied.len() + files.len() > MAX_FILES || bytes + size > MAX_BYTES {
             out.stayed += 1;
             continue;
         }
-        let dst = wt.join(rel);
-        if fs::symlink_metadata(&dst).is_ok() {
+        if fs::symlink_metadata(wt.join(entry.trim_end_matches('/'))).is_ok() {
             // the lane's own commit has it: that one stays
             continue;
         }
-        // an agent folder the lane does not have is made with a `.gitignore` that ignores everything in it, itself too
-        if let Some(own) = own_folder(rel, &lv) {
-            let own_path = wt.join(&own);
-            if fs::symlink_metadata(&own_path).is_err() {
-                let Some(made) = make_dirs(wt, Path::new(&own)) else {
-                    out.stayed += 1;
-                    continue;
-                };
-                dirs_made.extend(made);
-                if write_new(&own_path.join(".gitignore"), b"*\n", false).is_err() {
-                    out.stayed += 1;
-                    continue;
-                }
-                own_made.push(own_path);
+        // one entry comes whole or not at all: a skill missing half its files is worse than none
+        let mut done: Vec<String> = Vec::new();
+        let mut whole = true;
+        // what was read, not what was listed: a file can grow between the two
+        let mut read_bytes = 0u64;
+        for (rel, src, meta) in &files {
+            let dst = wt.join(rel);
+            if fs::symlink_metadata(&dst).is_ok() {
+                whole = false;
+                break;
             }
+            // an agent folder the lane does not have is made with a `.gitignore` that ignores everything in it, itself too
+            if let Some(own) = own_folder(rel, &lv) {
+                let own_path = wt.join(&own);
+                if fs::symlink_metadata(&own_path).is_err() {
+                    let Some(made) = make_dirs(wt, Path::new(&own)) else {
+                        whole = false;
+                        break;
+                    };
+                    dirs_made.extend(made);
+                    if write_new(&own_path.join(".gitignore"), b"*\n", false).is_err() {
+                        whole = false;
+                        break;
+                    }
+                    own_made.push(own_path);
+                }
+            }
+            let parent = Path::new(rel).parent().unwrap_or(Path::new(""));
+            let Some(made) = make_dirs(wt, parent) else {
+                whole = false;
+                break;
+            };
+            dirs_made.extend(made);
+            let mut data = Vec::new();
+            let read = fs::File::open(src).and_then(|f| f.take(MAX_FILE + 1).read_to_end(&mut data));
+            if read.is_err() || data.len() as u64 > MAX_FILE || is_link(src) || !within_budget(bytes, read_bytes, data.len() as u64) {
+                whole = false;
+                break;
+            }
+            if write_new(&dst, &data, runnable(meta)).is_err() {
+                whole = false;
+                break;
+            }
+            read_bytes += data.len() as u64;
+            done.push(rel.clone());
         }
-        let parent = Path::new(rel).parent().unwrap_or(Path::new(""));
-        let Some(made) = make_dirs(wt, parent) else {
+        if !whole {
+            for rel in &done {
+                let _ = fs::remove_file(wt.join(rel));
+            }
             out.stayed += 1;
             continue;
-        };
-        dirs_made.extend(made);
-        let mut data = Vec::new();
-        let read = fs::File::open(&src).and_then(|f| f.take(MAX_FILE + 1).read_to_end(&mut data));
-        if read.is_err() || data.len() as u64 > MAX_FILE || is_link(&src) || write_new(&dst, &data, runnable(&meta)).is_err() {
-            out.stayed += 1;
-            continue;
         }
-        bytes += data.len() as u64;
-        copied.push(rel.clone());
+        bytes += read_bytes;
+        for rel in done {
+            from.insert(rel.clone(), entry.clone());
+            copied.push(rel);
+        }
     }
     // a copy git would list as new in the lane goes again: it could be committed, and a clean-up would keep the folder for it
+    // (a resolved skill goes whole, counted once)
     let seen = new_in(git, wt);
+    let listed: HashSet<&String> = copied.iter().filter(|rel| seen.as_ref().is_none_or(|s| s.contains(*rel))).filter_map(|rel| from.get(rel)).collect();
+    out.stayed += listed.len() as u32;
     let mut kept = Vec::new();
-    for rel in copied {
-        let listed = seen.as_ref().is_none_or(|s| s.contains(&rel));
-        if listed {
-            let _ = fs::remove_file(wt.join(&rel));
-            out.stayed += 1;
+    for rel in &copied {
+        if from.get(rel).is_some_and(|e| listed.contains(e)) {
+            let _ = fs::remove_file(wt.join(rel));
         } else {
-            kept.push(rel);
+            kept.push(rel.clone());
         }
     }
     // an agent folder made here that still shows (its `.gitignore` was not read) goes with everything in it
@@ -278,7 +425,7 @@ pub(crate) fn bring(git: &Git, top: &Path, wt: &Path, prefix: &str) -> Brought {
     for own in &own_made {
         let rel = own.strip_prefix(wt).map(|r| r.to_string_lossy().replace('\\', "/")).unwrap_or_default();
         if still.iter().any(|p| p == &format!("{rel}/.gitignore") || p.starts_with(&format!("{rel}/"))) {
-            let gone: Vec<String> = kept.iter().filter(|k| k.starts_with(&format!("{rel}/"))).cloned().collect();
+            let gone: HashSet<&String> = kept.iter().filter(|k| k.starts_with(&format!("{rel}/"))).filter_map(|k| from.get(k)).collect();
             out.stayed += gone.len() as u32;
             kept.retain(|k| !k.starts_with(&format!("{rel}/")));
             let _ = fs::remove_dir_all(own);
@@ -296,7 +443,8 @@ pub(crate) fn bring(git: &Git, top: &Path, wt: &Path, prefix: &str) -> Brought {
         }
     }
     out.files = kept.len() as u32;
-    out.counted = kept.iter().filter(|k| open.contains(*k)).count() as u32;
+    // the developer's folder lists a link or a nested repository as one new entry, so a resolved skill counts once
+    out.counted = kept.iter().filter_map(|k| from.get(k)).collect::<HashSet<_>>().into_iter().filter(|e| open.contains(*e)).count() as u32;
     out
 }
 
@@ -464,14 +612,200 @@ mod tests {
         let away = home.join("away");
         fs::create_dir_all(&away).unwrap();
         fs::write(away.join("SKILL.md"), "x\n").unwrap();
+        fs::write(away.join("notes.md"), "not a skill\n").unwrap();
         fs::create_dir_all(d.join(".claude/skills")).unwrap();
-        std::os::unix::fs::symlink(&away, d.join(".claude/skills/linked")).unwrap();
+        fs::create_dir_all(d.join(".claude/commands")).unwrap();
+        // a link that is not a skill's entry stays, whether it names a file or a folder
         std::os::unix::fs::symlink(away.join("SKILL.md"), d.join("CLAUDE.local.md")).unwrap();
+        std::os::unix::fs::symlink(&away, d.join(".claude/commands/linked")).unwrap();
         let made = lane_of(&home, &d);
         let wt = PathBuf::from(&made.worktree);
-        assert!(fs::symlink_metadata(wt.join(".claude/skills/linked")).is_err());
         assert!(fs::symlink_metadata(wt.join("CLAUDE.local.md")).is_err());
+        assert!(fs::symlink_metadata(wt.join(".claude/commands/linked")).is_err());
         assert_eq!((made.config, made.stayed), (0, 2));
+        let _ = fs::remove_dir_all(home);
+    }
+
+    #[test]
+    fn a_skill_entry_is_one_name_directly_in_a_skills_folder() {
+        let lv = levels("apps/web");
+        for ok in [".claude/skills/qr", ".agents/skills/qr", ".gemini/skills/qr", ".opencode/skills/qr", "apps/web/.claude/skills/qr", "apps/.agents/skills/x"] {
+            assert!(skill_entry(ok, &lv), "{ok}");
+        }
+        for no in [".claude/skills", ".claude/skills/", ".claude/skills/qr/scripts", ".claude/commands/qr", "src/.claude/skills/qr", ".claude/skillsx/qr", "skills/qr"] {
+            assert!(!skill_entry(no, &lv), "{no}");
+        }
+    }
+
+    #[test]
+    fn gemini_and_opencode_project_files_come_too_and_their_programs_stay() {
+        let Some((home, d)) = repo("lcfg-others") else { return };
+        fs::write(d.join(".gitignore"), "node_modules/\nGEMINI.md\nopencode.json\n").unwrap();
+        sh(&d, &["add", ".gitignore"]);
+        sh(&d, &["commit", "-q", "-m", "ignore"]);
+        put(&d, "GEMINI.md", "gemini notes\n");
+        put(&d, ".gemini/settings.json", r#"{"mcpServers":{}}"#);
+        put(&d, ".gemini/commands/git/commit.toml", "prompt = \"x\"\n");
+        put(&d, ".gemini/skills/qr/SKILL.md", "---\nname: qr\n---\n");
+        put(&d, ".gemini/.env", &format!("KEY={SECRET}\n"));
+        put(&d, "opencode.json", "{}\n");
+        put(&d, ".opencode/opencode.jsonc", "{}\n");
+        put(&d, ".opencode/skills/deploy/SKILL.md", "x\n");
+        put(&d, ".opencode/commands/review.md", "x\n");
+        put(&d, ".opencode/agents/reviewer.md", "x\n");
+        put(&d, ".opencode/plugins/run.ts", "export default {}\n");
+        put(&d, ".opencode/tools/t.ts", "export default {}\n");
+        let made = lane_of(&home, &d);
+        let wt = PathBuf::from(&made.worktree);
+        for yes in ["GEMINI.md", ".gemini/settings.json", ".gemini/commands/git/commit.toml", ".gemini/skills/qr/SKILL.md", "opencode.json", ".opencode/opencode.jsonc", ".opencode/skills/deploy/SKILL.md", ".opencode/commands/review.md", ".opencode/agents/reviewer.md"] {
+            assert!(wt.join(yes).is_file(), "{yes}");
+        }
+        for no in [".gemini/.env", ".opencode/plugins/run.ts", ".opencode/tools/t.ts"] {
+            assert!(!wt.join(no).exists(), "{no}");
+        }
+        assert_eq!(read(&wt, ".gemini/.gitignore").as_deref(), Some("*\n"));
+        assert_eq!(read(&wt, ".opencode/.gitignore").as_deref(), Some("*\n"));
+        assert_eq!((made.config, made.stayed), (9, 0));
+        assert_eq!(sh(&wt, &["status", "--porcelain", "--untracked-files=all"]), "");
+        // and they go with the folder
+        let r = crate::lane::release(&home, &made.worktree, false).unwrap();
+        assert!(r.removed, "{r:?}");
+        let _ = fs::remove_dir_all(home);
+    }
+
+    #[cfg(unix)]
+    fn is_runnable(p: &Path) -> bool {
+        use std::os::unix::fs::PermissionsExt;
+        fs::metadata(p).unwrap().permissions().mode() & 0o100 != 0
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn a_linked_skill_comes_resolved_as_plain_files() {
+        let Some((home, d)) = repo("lcfg-linked-skill") else { return };
+        // the person's shared skills, outside the project, one linked into it
+        let shared = home.join("shared-skills/promptpay");
+        put(&shared, "SKILL.md", "---\nname: promptpay\n---\n");
+        put(&shared, "scripts/qr.sh", "echo qr\n");
+        put(&shared, "references/deep/a/b/c/d/e/too-deep.md", "x\n");
+        put(&shared, ".env", &format!("KEY={SECRET}\n"));
+        put(&shared, ".git/config", "[core]\n");
+        put(&shared, "node_modules/x/index.js", "x\n");
+        put(&home, "elsewhere/secret.txt", SECRET);
+        {
+            use std::os::unix::fs::PermissionsExt;
+            fs::set_permissions(shared.join("scripts/qr.sh"), fs::Permissions::from_mode(0o755)).unwrap();
+        }
+        std::os::unix::fs::symlink(home.join("elsewhere"), shared.join("linked-away")).unwrap();
+        std::os::unix::fs::symlink(home.join("elsewhere/secret.txt"), shared.join("secret.txt")).unwrap();
+        fs::create_dir_all(d.join(".claude/skills")).unwrap();
+        std::os::unix::fs::symlink(&shared, d.join(".claude/skills/promptpay")).unwrap();
+        let made = lane_of(&home, &d);
+        let wt = PathBuf::from(&made.worktree);
+        let skill = wt.join(".claude/skills/promptpay");
+        // a folder of the lane's own, not a link: a write in the lane never reaches the shared skills
+        let m = fs::symlink_metadata(&skill).unwrap();
+        assert!(m.is_dir() && !m.file_type().is_symlink());
+        assert_eq!(read(&skill, "SKILL.md").as_deref(), Some("---\nname: promptpay\n---\n"));
+        assert_eq!(read(&skill, "scripts/qr.sh").as_deref(), Some("echo qr\n"));
+        assert!(is_runnable(&skill.join("scripts/qr.sh")));
+        // no dot-name, no installed package, no link inside, nothing deeper than the limit
+        for no in [".env", ".git", "node_modules", "linked-away", "secret.txt", "references/deep/a/b/c/d/e/too-deep.md"] {
+            assert!(fs::symlink_metadata(skill.join(no)).is_err(), "{no}");
+        }
+        // one entry, two files; the link was one new entry in the developer's folder, so nothing is left behind uncounted
+        assert_eq!((made.config, made.stayed, made.left), (2, 0, 0));
+        assert_eq!(sh(&wt, &["status", "--porcelain", "--untracked-files=all"]), "");
+        fs::write(skill.join("SKILL.md"), "changed in the lane\n").unwrap();
+        assert_eq!(read(&shared, "SKILL.md").as_deref(), Some("---\nname: promptpay\n---\n"));
+        let r = crate::lane::release(&home, &made.worktree, false).unwrap();
+        assert!(r.removed, "{r:?}");
+        let _ = fs::remove_dir_all(home);
+    }
+
+    #[test]
+    fn a_skill_that_is_a_nested_repository_comes_without_its_git_data() {
+        let Some((home, d)) = repo("lcfg-nested") else { return };
+        let nested = d.join(".agents/skills/qr");
+        put(&nested, "SKILL.md", "---\nname: qr\n---\n");
+        put(&nested, "scripts/make.py", "print(1)\n");
+        sh(&nested, &["init", "-q"]);
+        sh(&nested, &["add", "."]);
+        sh(&nested, &["commit", "-q", "-m", "skill"]);
+        // the nested repository's own config names a program git would run there: nothing here runs git in it
+        sh(&nested, &["config", "core.fsmonitor", "touch ran-fsmonitor"]);
+        let made = lane_of(&home, &d);
+        let wt = PathBuf::from(&made.worktree);
+        let skill = wt.join(".agents/skills/qr");
+        assert!(skill.join("SKILL.md").is_file());
+        assert!(skill.join("scripts/make.py").is_file());
+        assert!(!skill.join(".git").exists());
+        assert!(!nested.join("ran-fsmonitor").exists() && !skill.join("ran-fsmonitor").exists());
+        assert_eq!((made.config, made.stayed, made.left), (2, 0, 0));
+        assert_eq!(sh(&wt, &["status", "--porcelain", "--untracked-files=all"]), "");
+        let _ = fs::remove_dir_all(home);
+    }
+
+    /// The lane's byte limit is counted on what was read, with the sizes listed beforehand only an early check.
+    #[test]
+    fn the_byte_limit_counts_what_was_read() {
+        assert!(within_budget(0, 0, MAX_BYTES));
+        assert!(!within_budget(0, 0, MAX_BYTES + 1));
+        // nine files that each grew from one byte to 1 MiB: each passes alone, the ninth does not
+        assert!(within_budget(0, 7 * MAX_FILE, MAX_FILE));
+        assert!(!within_budget(0, 8 * MAX_FILE, MAX_FILE));
+        assert!(!within_budget(MAX_BYTES, 0, 1));
+        assert!(!within_budget(u64::MAX, 1, 1));
+    }
+
+    /// A folder in a skill that cannot be listed leaves the whole skill behind, never a skill without that folder.
+    #[cfg(unix)]
+    #[test]
+    fn a_skill_with_a_folder_that_cannot_be_read_stays_whole() {
+        use std::os::unix::fs::PermissionsExt;
+        let Some((home, d)) = repo("lcfg-skill-unreadable") else { return };
+        fs::create_dir_all(d.join(".claude/skills")).unwrap();
+        let skill = home.join("skill");
+        put(&skill, "SKILL.md", "x\n");
+        put(&skill, "sub/inner.md", "y\n");
+        std::os::unix::fs::symlink(&skill, d.join(".claude/skills/s")).unwrap();
+        let sub = skill.join("sub");
+        fs::set_permissions(&sub, fs::Permissions::from_mode(0o000)).unwrap();
+        // a user who can read it anyway (root) makes this check meaningless
+        let readable = fs::read_dir(&sub).is_ok();
+        let made = lane_of(&home, &d);
+        fs::set_permissions(&sub, fs::Permissions::from_mode(0o755)).unwrap();
+        if !readable {
+            let wt = PathBuf::from(&made.worktree);
+            assert!(!wt.join(".claude/skills/s").exists(), "no half of the skill came");
+            assert_eq!((made.config, made.stayed), (0, 1));
+        }
+        let _ = fs::remove_dir_all(home);
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn a_linked_skill_that_is_no_skill_or_too_big_stays_whole() {
+        let Some((home, d)) = repo("lcfg-skill-stays") else { return };
+        fs::create_dir_all(d.join(".claude/skills")).unwrap();
+        // a link to the project's own parent folder would bring the whole project, even with a SKILL.md there
+        fs::write(home.join("code/SKILL.md"), "x\n").unwrap();
+        std::os::unix::fs::symlink(home.join("code"), d.join(".claude/skills/up")).unwrap();
+        // a folder with no SKILL.md at its top is not a skill
+        put(&home, "plain/readme.md", "x\n");
+        std::os::unix::fs::symlink(home.join("plain"), d.join(".claude/skills/plain")).unwrap();
+        // a file over the limit: none of the skill comes, not even its SKILL.md
+        let big = home.join("big");
+        put(&big, "SKILL.md", "x\n");
+        fs::write(big.join("blob.bin"), vec![0u8; (MAX_FILE + 1) as usize]).unwrap();
+        std::os::unix::fs::symlink(&big, d.join(".claude/skills/big")).unwrap();
+        // a link to a file in a skills folder stays as any link
+        std::os::unix::fs::symlink(big.join("SKILL.md"), d.join(".claude/skills/file")).unwrap();
+        let made = lane_of(&home, &d);
+        let wt = PathBuf::from(&made.worktree);
+        assert!(!wt.join(".claude/skills").exists(), "nothing came and no folder is left for it");
+        assert_eq!((made.config, made.stayed), (0, 4));
+        assert_eq!(sh(&wt, &["status", "--porcelain", "--untracked-files=all"]), "");
         let _ = fs::remove_dir_all(home);
     }
 }

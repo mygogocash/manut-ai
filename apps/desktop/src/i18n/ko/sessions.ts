@@ -15,4 +15,9 @@ export const sessions: Record<keyof typeof en, string> = {
   "sessions.pressStart": "시작을 누르면 {agent}가 터미널로 열려요",
   "sessions.findingHome": "홈 폴더를 찾는 중…",
   "sessions.notInstalled": "설치 안 됨",
+  "sessions.noProject": "No project (scratch folder)",
+  "sessions.noProjectTip": "A new folder with git in your home folder, for a chat that is not about a project. Nothing is kept anywhere else.",
+  "sessions.noProjectWhy": "The scratch folder could not be made: {why}",
+  "sessions.scratchName": "프로젝트 없음, {when}",
+  "sessions.keepProject": "프로젝트로 유지",
 };

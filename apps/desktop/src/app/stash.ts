@@ -16,6 +16,7 @@ import { useSyncExternalStore } from "react";
 import type { OutFile } from "../state/store";
 import { blobType, bytesOf } from "../sessions/attach";
 import { getHost } from "../sessions/host";
+import { cutDraft } from "./draftCut";
 import { getDraft, setDraft } from "./drafts";
 import { changes } from "../lib/changes";
 
@@ -24,7 +25,9 @@ export const STASH_KEY = "manut.drafts.new";
 export const STASH_MAX = 5;
 /** How long the Undo for a draft let go stays offered before its files go. */
 export const UNDO_MS = 10_000;
-const MAX_TEXT = 20_000;
+// A draft's words are cut as a chat's draft is (draftCut.ts `cutDraft`): at 20,000 code points, which is where the box stops taking
+// words, and not at 20,000 UTF-16 units. An emoji is two units, so 12,000 of them, which the box takes whole, would lose their last
+// 2,000 here, and Set aside empties the box as it keeps them. Set aside does not offer words past the cut (Composer `putAside`).
 
 /** One file of a draft: its saved copy's path, and what the box needs to show it again. */
 interface DraftFile {
@@ -32,6 +35,8 @@ interface DraftFile {
   size: number;
   kind: OutFile["kind"];
   path: string;
+  /** When the file was last changed (ms), as the box knew it; none in a draft kept before item 324 kept it. */
+  modified?: number;
 }
 
 export interface Stashed {
@@ -82,7 +87,7 @@ export function parseStash(raw: string | null): Stashed[] {
     const kept = e.files.filter(isFile);
     if (!e.text.trim() && !kept.length) continue;
     if (out.some((o) => o.id === e.id)) continue;
-    out.push({ id: e.id, text: e.text.slice(0, MAX_TEXT), files: kept, at: e.at, folder: typeof e.folder === "string" ? e.folder : null, from: typeof e.from === "string" ? e.from : "home" });
+    out.push({ id: e.id, text: cutDraft(e.text), files: kept, at: e.at, folder: typeof e.folder === "string" ? e.folder : null, from: typeof e.from === "string" ? e.from : "home" });
   }
   return out.sort((a, b) => b.at - a.at);
 }
@@ -180,7 +185,7 @@ export function undoLetGo(): void {
  * asked can keep its draft.
  */
 export async function stashDraft(d: { text: string; files?: readonly OutFile[]; from: string }, now = Date.now()): Promise<Stashed | null> {
-  const text = d.text.slice(0, MAX_TEXT);
+  const text = cutDraft(d.text);
   const outs = d.files ?? [];
   if (!text.trim() && !outs.length) return null;
   const folder = outs.length ? newFolder() : null;
@@ -188,7 +193,7 @@ export async function stashDraft(d: { text: string; files?: readonly OutFile[]; 
   try {
     for (const f of outs) {
       const path = await files().saveFile(folder!, f.name, bytesOf(await f.read()));
-      kept.push({ name: f.name, size: f.size, kind: f.kind, path });
+      kept.push({ name: f.name, size: f.size, kind: f.kind, path, ...(typeof f.modified === "number" ? { modified: f.modified } : {}) });
     }
   } catch (e) {
     removeFolder(folder);
@@ -255,10 +260,15 @@ export function takeLoose(key: string): File[] {
 export async function filesOf(e: Stashed): Promise<{ files: File[]; missing: string[] }> {
   const out: File[] = [];
   const missing: string[] = [];
-  for (const f of e.files) {
+  // Each file comes back with the change time it was saved with, so the box tells it from every other file as it did before it was
+  // set aside (`fileSig`: name, size and change time). The copies are removed below once read, so two different files the box took
+  // for one would lose the second for good. A draft kept before the time was saved gives each file a time of its own instead.
+  const now = Date.now();
+  for (const [i, f] of e.files.entries()) {
     try {
       const bytes = await files().readFile(f.path);
-      out.push(new File([bytes as BlobPart], f.name, { type: blobType(f.name) }));
+      const lastModified = typeof f.modified === "number" ? f.modified : now - i;
+      out.push(new File([bytes as BlobPart], f.name, { type: blobType(f.name), lastModified }));
     } catch {
       missing.push(f.name);
     }

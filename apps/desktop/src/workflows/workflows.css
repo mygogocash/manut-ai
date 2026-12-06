@@ -60,6 +60,27 @@
   color: var(--ink);
   font-weight: 600;
 }
+/* item 235: said once, above the list, until the person presses OK: why the workflows they allowed wait to be allowed again.
+   Still, as the standing line is: it asks nothing urgent, it explains what every card's standing line now says */
+.wf-again {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  gap: 8px 12px;
+  padding: 10px 12px;
+  margin-bottom: 10px;
+  border: 1px solid var(--line);
+  border-radius: 8px;
+  color: var(--ink);
+}
+.wf-again span {
+  flex: 1 1 280px;
+}
+.wf-again .st-btn {
+  flex: none;
+  border: 1px solid var(--line);
+}
 /* "Steps and project", the kit's accordion (KitMore: acch, accp) in the card's own band */
 .wf-look {
   border-top: 1px solid var(--line);
@@ -130,6 +151,11 @@
 .wf-steps li {
   white-space: pre-wrap;
   overflow-wrap: anywhere;
+}
+/* item 273: an ask, a wait or an if is the run's own doing, not a message to the agent, so it reads quieter */
+.wf-steps li.wf-step-flow {
+  color: var(--muted);
+  font-style: italic;
 }
 .wf-allow {
   display: flex;
@@ -224,4 +250,86 @@
 }
 .wf-hook-go {
   margin-left: 8px;
+}
+
+/* The form that writes a workflow (WorkflowForm.tsx, item 271): fields stacked in a Settings group. */
+.wf-new {
+  margin-bottom: 10px;
+}
+.wf-form {
+  padding: 12px;
+  margin-bottom: 12px;
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+.wf-f {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  min-width: 0;
+  border: 0;
+  padding: 0;
+  margin: 0;
+  font-size: var(--fs-12-5);
+  color: var(--muted);
+}
+.wf-f .dev-in {
+  width: 100%;
+  box-sizing: border-box;
+}
+.wf-f .wf-kept {
+  width: 96px;
+}
+.wf-step {
+  display: flex;
+  gap: 6px;
+  align-items: flex-start;
+  margin-bottom: 6px;
+}
+.wf-step textarea {
+  flex: 1;
+  resize: vertical;
+}
+.wf-days {
+  flex-direction: row;
+  flex-wrap: wrap;
+  gap: 4px 12px;
+}
+.wf-days legend {
+  width: 100%;
+}
+.wf-day {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+}
+.wf-bad-note {
+  color: var(--ink);
+}
+.wf-form-go {
+  display: flex;
+  gap: 8px;
+}
+
+/* item 271b: the project field with its folder button beside it */
+.wf-pick {
+  display: flex;
+  gap: 8px;
+  align-items: center;
+}
+.wf-pick .dev-in {
+  flex: 1;
+  min-width: 0;
+}
+
+/* the form's fields locked as one while a save is pending: no frame of their own */
+.wf-lock {
+  border: 0;
+  margin: 0;
+  padding: 0;
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
 }

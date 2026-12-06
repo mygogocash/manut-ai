@@ -571,6 +571,55 @@ describe("webhook addresses (item 109)", () => {
     expect(h.relay.sent("taken")).toEqual([{ t: "taken", v: 1, hook: A, id: "d-1" }, { t: "taken", v: 1, hook: A, id: "d-2" }]);
   });
 
+  it("carries webhooks alone in the webhook-only mode: no phone is let in, paired, pushed to or served (item 274)", async () => {
+    const got: string[] = [];
+    const { desk: hooks, listed } = desk([A], async (d) => void got.push(d.id));
+    const h = macHarness({ hooks });
+    h.relay.hooks = [A];
+    await turnOn(h);
+    const { phone } = await pairPhone(h);
+    const session = await phone.connect();
+    await waitFor(() => h.remote.snapshot().phones[0]?.connected === true);
+    // switched to the webhook-only mode while a phone is in: its session ends, and the relay is told no device and "off"
+    await h.remote.turnOn("hooks");
+    await waitFor(() => h.relay.macConnected && h.remote.snapshot().link === "ready");
+    await waitFor(() => session.inbox.closed !== null);
+    expect(h.remote.snapshot()).toMatchObject({ on: false, hooksOnly: true, link: "ready", hooks: [A] });
+    expect(h.remote.isOn).toBe(false);
+    expect(h.relay.devices.size).toBe(0);
+    expect(h.relay.sent("revoke").map((m) => m.id)).toContain(phone.deviceId);
+    expect(h.relay.presence).toBe("off");
+    // the phone stays paired on this Mac, but nothing lets it in or pairs another
+    expect(h.remote.snapshot().phones).toHaveLength(1);
+    await expect(phone.connect()).rejects.toThrow();
+    expect(await h.remote.startPairing()).toBe(false);
+    expect(await h.remote.turnTailscaleOn()).toBe(false);
+    expect(await h.remote.turnLocalOn()).toBe(false);
+    // a stream the relay opens anyway is closed at once, never served
+    h.relay.tellMac({ t: "open", v: 1, stream: 77, device: phone.deviceId! });
+    await waitFor(() => h.relay.sent("close").some((m) => m.stream === 77));
+    // and webhooks ride it as before
+    expect(listed.at(-1)).toEqual([A]);
+    h.relay.tellMac({ t: "delivery", v: 1, hook: A, id: "d-1", event: PR, at: 1 });
+    await waitFor(() => h.relay.sent("taken").length === 1);
+    expect(got).toEqual(["d-1"]);
+    expect(await h.remote.keepHook(A, "github", SECRET)).toBe("kept");
+    // back to the whole mode, the paired phone is let in again with no new pairing, and the keychain switch stayed on
+    await h.remote.turnOn("phones");
+    await waitFor(() => h.relay.macConnected && h.remote.snapshot().link === "ready");
+    expect(h.remote.snapshot()).toMatchObject({ on: true, link: "ready" });
+    expect(h.remote.snapshot().hooksOnly).toBeUndefined();
+    await waitFor(() => h.relay.devices.has(phone.deviceId!));
+    expect(h.relay.presence).toBe("available");
+    await phone.connect();
+    await waitFor(() => h.remote.snapshot().phones[0]?.connected === true);
+    // turning off ends the webhook-only mode as it ends the whole one
+    await h.remote.turnOn("hooks");
+    h.remote.turnOff();
+    expect(h.remote.snapshot()).toMatchObject({ on: false, link: "stopped" });
+    expect(h.remote.hooksOnly).toBe(false);
+  });
+
   it("takes a delivery the workflows could not handle, so the relay does not send it again", async () => {
     const h = macHarness({ hooks: desk([A], async () => { throw new Error("the folder could not be read"); }).desk });
     h.relay.hooks = [A];

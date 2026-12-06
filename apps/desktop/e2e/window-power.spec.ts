@@ -8,9 +8,10 @@
 import { expect, test, type Page } from "@playwright/test";
 import { mkdirSync } from "node:fs";
 import { join } from "node:path";
-import { openCode, startDone } from "./start";
+import { openCode, startDone, settingsFromMenu } from "./start";
+import { MOCK_PORT } from "./mockPort";
 
-const MOCK = Number(process.env.MANUT_MOCK_PORT || 5308);
+const MOCK = MOCK_PORT;
 const SHOTS = process.env.MANUT_SHOTS || "";
 
 async function mock(op: string, params: Record<string, unknown> = {}): Promise<void> {
@@ -60,7 +61,7 @@ async function open(page: Page, theme: "dark" | "light" = "dark") {
 }
 
 async function openGeneral(page: Page) {
-  await page.getByTestId("nav-settings").click();
+  await settingsFromMenu(page);
   await expect(page.getByTestId("settings-nav-general")).toHaveAttribute("aria-current", "page");
   await expect(page.getByTestId("set-system")).toBeVisible();
 }
@@ -147,10 +148,12 @@ test("a mock agent printing then going quiet sends one busy and one idle edge", 
   await page.waitForTimeout(1_000);
   expect((await after()).length).toBe(2);
 
-  // busy again, then the setting goes off: the shell lets go at once and hears nothing more
-  await page.evaluate((p) => (window as any).__manutMockOut(p, "again\r\n"), pty);
-  await expect.poll(() => after().then((c) => c.length)).toBe(3);
+  // busy again, then the setting goes off: the shell lets go at once and hears nothing more. Settings opens first, because the agent
+  // may stay quiet for only 800ms here and a Settings page that loads slowly (a fresh page on a busy runner) would let the idle
+  // edge go out on its own before the setting went off; the poll is quick for the same reason
   await openGeneral(page);
+  await page.evaluate((p) => (window as any).__manutMockOut(p, "again\r\n"), pty);
+  await expect.poll(() => after().then((c) => c.length), { intervals: [50] }).toBe(3);
   await page.getByTestId("set-awake").click();
   await expect.poll(after).toEqual([
     { busy: true, now: false },

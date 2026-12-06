@@ -2,7 +2,7 @@
 // list of every machine's chats, as plain data, so a screen draws whatever it is given and a test can draw any state. The
 // rules about what may be offered stay the client's (`MacRemote.may`, which reads the grant the machine itself answered
 // with); nothing here decides what a connection may do.
-import { type ChatRow, type ChatState, type DownWhy, type MacRemote, type Machines, type MacView, type Operation, type MachineInfo } from "@manut/machine-client";
+import { type ChatRow, type ChatState, type DownWhy, type MacRemote, type Machines, type MacView, type Operation, type MachineInfo, type RoleView, roleView } from "@manut/machine-client";
 
 /** The levels a connection holds, as the machine answers them (`status`'s grant). */
 export type Level = "watch" | "answer" | "work";
@@ -25,6 +25,8 @@ export interface MachineSummary {
   readonly info?: MachineInfo | null;
   readonly lastSeen?: number | null;
   readonly road?: "relay" | "tailnet" | "local" | null;
+  /** What the machine is kept for, in the names it lists its projects by now (item 278f); Anything before it says. */
+  readonly role?: RoleView;
 }
 
 /** One chat on one machine, as a row marks it. */
@@ -60,6 +62,7 @@ export function summaryOf(id: string, remote: MacRemote): MachineSummary {
     info: view.machine,
     lastSeen: view.confirmedAt,
     road: view.road ?? null,
+    role: roleView(view.machine?.status.role, view.projects),
   };
 }
 

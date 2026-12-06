@@ -10,6 +10,7 @@ import { mkdirSync } from "node:fs";
 import { join } from "node:path";
 import { mock, modKey, usePlatform } from "./term-find-helpers";
 import { bar, bubbles, count, find, goTo, group, input, KEY, painted, stage, tl } from "./chat-find";
+import { settingsFromMenu } from "./start";
 
 const SHOTS = process.env.MANUT_SHOTS || "";
 test.use({ colorScheme: "dark" });
@@ -325,7 +326,7 @@ test("the palette and a field of another page keep the key; with no chat on scre
   await page.keyboard.press("Escape");
   await expect(page.getByTestId("palette")).toHaveCount(0);
   // Settings has no chat: the key is Settings' search field's (item 167i, e2e/settings-search.spec.ts), and no chat's bar opens
-  await page.getByTestId("nav-settings").click();
+  await settingsFromMenu(page);
   await expect(page.getByTestId("settings-view")).toBeVisible();
   await page.keyboard.press(`${mod}+f`);
   await page.waitForTimeout(200);

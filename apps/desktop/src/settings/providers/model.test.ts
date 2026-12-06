@@ -135,7 +135,7 @@ describe("refusals in words", () => {
   it("names the option or the variable and the agent, never the code or a value, in every language", () => {
     for (const lang of LANGS) {
       setLang(lang);
-      for (const raw of ["why:arg_skips:--dangerously-skip-permissions", "why:arg_own:--resume", "why:var_home:CLAUDE_CONFIG_DIR", "why:path_run", "why:arg_unchecked", "why:var_keep:MY_KEY", "why:file"]) {
+      for (const raw of ["why:arg_skips:--dangerously-skip-permissions", "why:arg_own:--resume", "why:var_home:CLAUDE_CONFIG_DIR", "why:path_run", "why:arg_unchecked", "why:var_keep:MY_KEY", "why:file", "why:arg_screen:--max-turns"]) {
         const text = errorText(new Error(raw), "Claude Code");
         expect(text, `${lang} ${raw}`).not.toMatch(/why:|arg_|var_|path_/);
         const what = refusalOf(new Error(raw))!.what;
@@ -144,6 +144,10 @@ describe("refusals in words", () => {
     }
     setLang("en");
     expect(refusalText({ why: "arg_skips", what: "--yolo" }, "Gemini CLI")).toBe("--yolo would let Gemini CLI act without asking first, or outside its sandbox, so Manut AI does not pass it.");
+    // the shell's refusal of an option Grok's chat does not take (item 234b, providers.rs `grok_chat_split`)
+    expect(refusalText({ why: "arg_screen", what: "--max-turns" }, "Grok")).toBe(
+      "--max-turns is not an option Grok's chat takes. It takes only --model=, -m= and --reasoning-effort= with a value, and --debug: take --max-turns out to open Grok as a chat.",
+    );
     expect(errorText(new Error("Claude Code is not installed"), "Claude Code")).toBe("Claude Code is not installed");
   });
 });
@@ -155,7 +159,17 @@ describe("a row's line", () => {
     expect(statusLine(view({ path: "/gone", path_ok: false, found: null }), null, planName).tone).toBe("warn");
     expect(statusLine(view(), { logged_in: true, email: "me@example.com", plan: "max_20x" }, planName).text).toBe("Signed in as me@example.com · Max 20x");
     expect(statusLine(view(), { logged_in: false }, planName).text).toBe("Not signed in");
-    // an agent with no sign-in check of its own: installed, nothing invented
-    expect(statusLine(view({ id: "gemini", signin: false }), null, planName).text).toBe(t("ag.installed"));
+    // an agent with no sign-in check of its own: its sign-in is unknown, never "Signed in" (item 260b)
+    expect(statusLine(view({ id: "gemini", signin: false }), null, planName).text).toBe(t("prov.signinUnknown"));
+  });
+
+  it("says what an agent's last chat showed when it has no status command, and unknown before one (item 260b)", () => {
+    for (const id of ["omp", "opencode", "dsh", "kimi"]) {
+      expect(statusLine(view({ id, signin: false }), null, planName).text, id).toBe("Installed · sign-in unknown");
+      expect(statusLine(view({ id, signin: false }), { logged_in: false }, planName), id).toEqual({ text: "Not signed in, as its last chat said", tone: "warn" });
+      expect(statusLine(view({ id, signin: false }), { logged_in: true }, planName), id).toEqual({ text: "Signed in, as its last chat showed", tone: "ok" });
+    }
+    // turned off or not installed still says that first
+    expect(statusLine(view({ id: "omp", signin: false, found: null }), { logged_in: true }, planName).text).toBe(t("ag.notInstalled"));
   });
 });

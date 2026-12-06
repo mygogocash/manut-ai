@@ -7,8 +7,9 @@ import { mkdirSync } from "node:fs";
 import { join } from "node:path";
 import { usePlatform } from "./term-find-helpers";
 import { chatOpen, openCode, shortcutsPage } from "./start";
+import { MOCK_PORT } from "./mockPort";
 
-const MOCK = Number(process.env.MANUT_MOCK_PORT || 5308);
+const MOCK = MOCK_PORT;
 const SHOTS = process.env.MANUT_SHOTS || "";
 
 async function mock(op: string): Promise<void> {
@@ -40,7 +41,14 @@ async function open(page: Page, o: { keys?: Record<string, string[]>; theme?: "d
   await page.goto("/");
   await chatOpen(page);
   const mac = await page.evaluate(() => /Mac/.test(navigator.platform));
-  return { mod: mac ? "Meta" : "Control", shown: (k: string) => (mac ? `⌘${k}` : `Ctrl+${k}`), caps: (...k: string[]) => (mac ? ["⌘", ...k] : ["Ctrl", ...k]) };
+  return {
+    mod: mac ? "Meta" : "Control",
+    shown: (k: string) => (mac ? `⌘${k}` : `Ctrl+${k}`),
+    caps: (...k: string[]) => (mac ? ["⌘", ...k] : ["Ctrl", ...k]),
+    // the same with Shift held, as keys.ts draws a chord (⇧⌘N on a Mac, Ctrl+Shift+N elsewhere): New session since item 301
+    shownShift: (k: string) => (mac ? `⇧⌘${k}` : `Ctrl+Shift+${k}`),
+    capsShift: (...k: string[]) => (mac ? ["⇧", "⌘", ...k] : ["Ctrl", "Shift", ...k]),
+  };
 }
 
 const esc = (text: string) => text.replace(/[.*+?^$()|[\]\\{}]/g, "\\$&");
@@ -125,11 +133,19 @@ test("Change on a row opens Settings › Shortcuts at that action, with its Chan
   await expect(page.getByTestId("keysheet")).toHaveCount(0);
   await expect(page.getByTestId("settings-view")).toBeVisible();
   await expect(page.getByTestId("keys-details").getByTestId("keys-change")).toBeFocused();
-  // from Settings itself, the sheet's link takes the eye to the page's head
+  // from Settings itself, the sheet's link takes the eye to the head of the page. The window's title bar names the page, so the page
+  // draws no head of its own (item 326) and the link takes its scroller back to the start: first it is scrolled to the end
+  const body = page.getByTestId("settings-page-shortcuts");
+  await body.evaluate((el) => {
+    el.scrollTop = el.scrollHeight;
+  });
+  expect(await body.evaluate((el) => el.scrollTop)).toBeGreaterThan(0);
   await page.keyboard.press(`${mod}+/`);
   await page.getByTestId("keysheet-settings").click();
   await expect(page.getByTestId("keysheet")).toHaveCount(0);
-  await expect(page.getByTestId("keyboard-head")).toBeInViewport();
+  await expect.poll(() => body.evaluate((el) => el.scrollTop)).toBe(0);
+  await expect(page.getByTestId("settings-title")).toHaveText("Shortcuts");
+  await expect(body.locator("section").first()).toBeInViewport();
   // and Settings has its own button for the sheet
   await page.getByTestId("keys-sheet-open").click();
   await expect(page.getByTestId("keysheet")).toBeVisible();
@@ -203,16 +219,17 @@ test("an action the person gave no key shows none: a tooltip is its words, a row
 });
 
 test("an empty Code page shows the + menu's key beside what opens it: New lane, and the empty terminals' row", async ({ page }) => {
-  const { caps, shown } = await open(page);
+  // New session is ⇧⌘N (Ctrl+Shift+N elsewhere) since item 301 gave ⌘N to a new chat; its keys follow the + menu's on the Code page
+  const { capsShift, shownShift } = await open(page);
   await openCode(page);
   const lanes = page.getByTestId("lanes-empty");
   await expect(lanes).toBeVisible();
-  expect(await capsOf(lanes.getByTestId("lanes-band"))).toEqual(caps("N"));
-  await expect(page.getByTestId("lane-new")).toHaveAttribute("title", new RegExp(`\\(${esc(shown("N"))}\\)$`));
+  expect(await capsOf(lanes.getByTestId("lanes-band"))).toEqual(capsShift("N"));
+  await expect(page.getByTestId("lane-new")).toHaveAttribute("title", new RegExp(`\\(${esc(shownShift("N"))}\\)$`));
   const start = page.getByTestId("session-start");
   await expect(start).toBeVisible();
-  expect(await capsOf(start)).toEqual(caps("N"));
-  await expect(page.getByTestId("session-new")).toHaveAttribute("title", `New chat or terminal (${shown("N")})`);
+  expect(await capsOf(start)).toEqual(capsShift("N"));
+  await expect(page.getByTestId("session-new")).toHaveAttribute("title", `New chat or terminal (${shownShift("N")})`);
 });
 
 test.describe("shots", () => {

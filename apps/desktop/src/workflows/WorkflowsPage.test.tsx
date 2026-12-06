@@ -6,13 +6,14 @@ import { LANGS, setLang, t } from "../i18n";
 import { pinComputerZone } from "../lib/zone";
 import { readFolder } from "./file";
 import { WORKFLOW_DEFAULTS } from "./settings";
-import { askNewSecret, HandedSecrets, keptOf, WorkflowsView, type HookNote, type WorkflowsViewProps } from "./WorkflowsPage";
+import { askNewSecret, HandedSecrets, HooksOnlySheet, keptOf, WorkflowsView, type HookNote, type WorkflowsViewProps } from "./WorkflowsPage";
 import { runLine, whenWords } from "./words";
 import type { RunRec } from "./history";
 import type { HookRoad } from "./hooks";
 import type { HookMade } from "./runner";
+import { withoutTags } from "../withoutTags";
 
-const words = (html: string) => html.replace(/<[^>]*>/g, " ").replace(/&#x27;/g, "'").replace(/&quot;/g, '"').replace(/&amp;/g, "&").replace(/\s+/g, " ").trim();
+const words = (html: string) => withoutTags(html).replace(/&#x27;/g, "'").replace(/&quot;/g, '"').replace(/&amp;/g, "&").replace(/\s+/g, " ").trim();
 const noop = () => {};
 const NOW = Date.UTC(2026, 10, 24, 12, 0);
 const nightly = { name: "Nightly tests", project: "/Users/nam/code/shop-site", agent: "claude", steps: ["Run the tests.", "Fix them."], schedule: { kind: "daily", at: "02:00" }, timeZone: "Asia/Bangkok" };
@@ -38,6 +39,8 @@ function draw(over: Partial<WorkflowsViewProps> = {}) {
       waiting={[]}
       refused={{}}
       allowed={{}}
+      askAgain={false}
+      onAskedAgain={noop}
       agents={[{ id: "claude", label: "Claude Code", mode: "chat", path: "/bin/claude" } as never]}
       now={NOW}
       onOn={noop}
@@ -47,6 +50,8 @@ function draw(over: Partial<WorkflowsViewProps> = {}) {
       onRunNow={noop}
       onOpenLane={noop}
       onStopAfter={noop}
+      onGoOn={noop}
+      isBarred={over.isBarred}
       onAllow={noop}
       onDisallow={noop}
       hooks={{}}
@@ -62,6 +67,10 @@ function draw(over: Partial<WorkflowsViewProps> = {}) {
       onHookNoteDone={noop}
       onCopy={noop}
       onOpenSharing={noop}
+      hooksOnly={false}
+      phonesOn={false}
+      onHooksOnly={noop}
+      onHooksOnlyOff={noop}
       {...over}
     />,
   );
@@ -73,6 +82,19 @@ afterEach(() => {
 });
 
 describe("Settings › Workflows", () => {
+  it("offers Edit on a workflow that reads, once the page can open the form (item 271b), and on no file that does not read", () => {
+    expect(draw()).not.toContain("workflow-edit");
+    const html = draw({ onEditWorkflow: noop });
+    expect(html.match(/data-testid="workflow-edit"/g)).toHaveLength(1);
+    expect(words(html)).toContain("Edit");
+    expect(html).toContain('aria-label="Edit workflow: Nightly tests"');
+  });
+
+  it("says a saved edit has to be allowed again (item 271b)", () => {
+    expect(words(draw({ savedFile: "nightly.json", savedEdited: true }))).toContain("Saved changes to nightly.json. Read its steps below and allow it to run again.");
+    expect(words(draw({ savedFile: "nightly.json" }))).toContain("Saved as nightly.json.");
+  });
+
   it("starts off, says what turning it on does, and Run now cannot be pressed", () => {
     pinComputerZone("Asia/Bangkok");
     const html = draw();
@@ -103,7 +125,7 @@ describe("Settings › Workflows", () => {
   });
 
   it("shows a run waiting on the person, with Open lane and Stop after this step", () => {
-    const live = { "nightly.json": { run: "r9", session: "s4", step: 1, steps: ["a", "b"] } };
+    const live = { "nightly.json": { run: "r9", session: "s4", step: 1, steps: [{ kind: "say" as const, text: "a" }, { kind: "say" as const, text: "b" }] } };
     const html = draw({ settings: { ...WORKFLOW_DEFAULTS, on: true }, live, waiting: ["nightly.json"], allowed });
     expect(words(html)).toContain("Waiting for you at step 2 of 2: Kit asks on its card.");
     expect(html).toContain('data-testid="workflow-open-lane"');
@@ -121,6 +143,23 @@ describe("Settings › Workflows", () => {
     expect(text).toContain("24 Nov, 02:00 · Skipped · The app was not open.");
     expect(text).toContain("Failed · step 1 of 2 · A step failed. 2 tests failed");
     expect(text).toContain("Done · step 2 of 2");
+  });
+
+  it("offers Go on from the next step on the newest run that stopped because its step had asked, in every language (item 272b)", () => {
+    const asked = run({ id: "r5", state: "stopped", why: "resume_asked", steps: 3, reached: 2, session: "s1", digest: shown, done: 1 });
+    const on = { ...WORKFLOW_DEFAULTS, on: true };
+    expect(draw({ settings: on, runs: [asked], allowed })).toContain('data-testid="workflow-go-on"');
+    // not on an older run, not while Workflows is off, not for another ending
+    expect(draw({ settings: on, runs: [run({ id: "r6" }), asked], allowed })).not.toContain('data-testid="workflow-go-on"');
+    expect(draw({ runs: [asked], allowed })).not.toContain('data-testid="workflow-go-on"');
+    expect(draw({ settings: on, runs: [{ ...asked, why: "person" }], allowed })).not.toContain('data-testid="workflow-go-on"');
+    // not for a run of other text than the one allowed now, nor for a run the runner will refuse (barred)
+    expect(draw({ settings: on, runs: [{ ...asked, digest: "b".repeat(64) }], allowed })).not.toContain('data-testid="workflow-go-on"');
+    expect(draw({ settings: on, runs: [asked], allowed, isBarred: (id) => id === "r5" })).not.toContain('data-testid="workflow-go-on"');
+    for (const l of LANGS) {
+      setLang(l);
+      expect(words(draw({ settings: on, runs: [asked], allowed })), l).toContain(words(t("wf.goOn")));
+    }
   });
 
   it("says why Run now did not start, and what the folder is when it is not there", () => {
@@ -213,6 +252,46 @@ describe("Settings › Workflows", () => {
     });
   });
 
+  // Item 235: the shell keeps the allowances now, and what the page kept in its web storage is dropped unread. The person is told
+  // once, above the list, why the workflows they allowed are not allowed yet, until they press OK.
+  describe("allowances kept by the shell (item 235)", () => {
+    const on = { ...WORKFLOW_DEFAULTS, on: true };
+    const card = (html: string) => html.slice(html.indexOf('data-file="nightly.json"'));
+
+    it("says once, above the list and naming no workflow, why the workflows allowed before wait to be allowed again", () => {
+      const html = draw({ settings: on, askAgain: true });
+      const notice = html.slice(html.indexOf('class="wf-again"'), html.indexOf('data-testid="workflow"'));
+      expect(words(notice)).toContain(
+        "Manut AI now keeps what you allow where only the app itself can write it. The workflows you allowed before are not allowed yet: read each one's steps under Steps and project, then allow it again.",
+      );
+      expect(notice).toContain('data-testid="workflows-ask-again-ok"');
+      expect(notice).toMatch(/role="status"/);
+      expect(words(notice)).not.toContain("Nightly tests");
+      // above every card, and gone once the person pressed OK
+      expect(html.indexOf('data-testid="workflows-ask-again"')).toBeLessThan(html.indexOf('data-testid="workflow"'));
+      expect(draw({ settings: on })).not.toContain("workflows-ask-again");
+      // each card says it is not allowed yet, as for a workflow never allowed
+      expect(words(card(html))).toContain("Not allowed to run yet. Read its steps under Steps and project, then allow it.");
+    });
+
+    it("says when the app could not save Allow or Stop allowing, and when a run's project folder was swapped for a link", () => {
+      expect(words(card(draw({ settings: on, refused: { "nightly.json": "unkept" } })))).toContain("The app could not save that. Try again.");
+      expect(words(card(draw({ settings: on, allowed, refused: { "nightly.json": "swapped" } })))).toContain(
+        "Its project folder was replaced by a link while its lane was being made, so nothing ran. Check that the folder is the one you allowed.",
+      );
+      expect(runLine(run({ state: "skipped", why: "swapped", reached: 0 }))).toContain("Skipped · Its project folder was replaced by a link while its lane was being made");
+    });
+
+    it("has its words in every language", () => {
+      for (const l of LANGS) {
+        setLang(l);
+        const text = words(draw({ settings: on, askAgain: true, refused: { "nightly.json": "unkept" } }));
+        for (const k of ["wf.again", "wf.again.ok", "wf.refused.unkept"] as const) expect(text, `${l} ${k}`).toContain(words(t(k)));
+        expect(words(draw({ settings: on, allowed, refused: { "nightly.json": "swapped" } })), l).toContain(words(t("wf.why.swapped")));
+      }
+    });
+  });
+
   it("takes 0 to 500 skipped runs", () => {
     expect(keptOf("0")).toBe(0);
     expect(keptOf(" 500 ")).toBe(500);
@@ -260,9 +339,49 @@ describe("Settings › Workflows", () => {
       expect(card(html, "nightly.json")).not.toContain("workflow-hook");
     });
 
+    it("offers the link for webhooks only while it is down, under a sheet of its own, and says when it is on (item 274)", () => {
+      const pr = (over: Partial<WorkflowsViewProps>) => card(draw({ files: hookFiles, allowed: allowedHooks, ...over }), "pr.json");
+      // down with neither switch on: both ways are offered, and nothing is turned on by the card's drawing
+      const down = pr({});
+      expect(down).toContain('data-testid="workflow-hook-only"');
+      expect(down).toContain('data-testid="workflow-hook-sharing"');
+      expect(down).not.toContain('data-testid="workflow-hook-only-sheet"');
+      expect(down).not.toContain('data-testid="workflow-hook-only-on"');
+      // on for webhooks only and up: no offer, the line says phones stay out, and it can be turned off from here
+      const on = pr({ hooksOnly: true, relayHooks: [] });
+      expect(on).not.toContain('data-testid="workflow-hook-only"');
+      expect(on).not.toContain('data-testid="workflow-hook-sharing"');
+      expect(words(on)).toContain("on for webhooks only. No phone can reach this Mac over it.");
+      expect(on).toContain('data-testid="workflow-hook-only-off"');
+      expect(on).not.toMatch(/disabled=""[^>]*data-testid="workflow-hook-make"/);
+      // on for webhooks only while the link is down: it says it tries again, and offers neither switch again
+      const waiting = pr({ hooksOnly: true });
+      expect(words(waiting)).toContain("The link for webhooks is not up just now.");
+      expect(waiting).not.toContain('data-testid="workflow-hook-only"');
+      expect(waiting).not.toContain('data-testid="workflow-hook-sharing"');
+    });
+
+    it("does not offer webhooks only while phone sharing is on, since accepting would change nothing (item 274b)", () => {
+      const html = card(draw({ files: hookFiles, allowed: allowedHooks, phonesOn: true }), "pr.json");
+      expect(html).not.toContain('data-testid="workflow-hook-only"');
+      expect(html).toContain('data-testid="workflow-hook-sharing"');
+    });
+
+    it("words the webhook-only sheet so it says no phone gets in, and turns on only at its own press (item 274)", () => {
+      const sheet = renderToString(<HooksOnlySheet onAccept={noop} onCancel={noop} />);
+      expect(words(sheet)).toContain("No phone can reach this Mac over it: none is let in, paired or told anything.");
+      expect(sheet).toContain('data-testid="workflow-hook-only-accept"');
+      expect(sheet).toContain('data-testid="workflow-hook-only-cancel"');
+      for (const l of LANGS) {
+        setLang(l);
+        expect(words(renderToString(<HooksOnlySheet onAccept={noop} onCancel={noop} />)), l).toContain(t("wf.hook.only.accept"));
+      }
+      setLang("en");
+    });
+
     it("can be given an address only once it is allowed, while the relay link is up and the server takes addresses", () => {
       const pr = (over: Partial<WorkflowsViewProps>) => card(draw({ files: hookFiles, ...over }), "pr.json");
-      expect(words(pr({ allowed: allowedHooks }))).toContain("turn on Reach this Mac from your phone in Sharing and access first");
+      expect(words(pr({ allowed: allowedHooks }))).toContain("Turn that link on for webhooks only, or turn on Reach this Mac from your phone in Sharing and access.");
       expect(pr({ allowed: allowedHooks })).toContain('data-testid="workflow-hook-sharing"');
       expect(pr({ allowed: allowedHooks })).toMatch(/disabled=""[^>]*data-testid="workflow-hook-make"/);
       expect(words(pr({ allowed: allowedHooks, relayHooks: null }))).toContain("This app's server does not take webhooks yet.");
@@ -380,8 +499,20 @@ describe("Settings › Workflows", () => {
       expect(runLine(run({ by: "webhook", event: "github.pull_request.opened", state: "skipped", why: "event" }))).toContain("Its file does not start on that webhook now.");
     });
 
+    it("says in the history that a run went on after a restart, and why one did not (item 272)", () => {
+      pinComputerZone("Asia/Bangkok");
+      expect(runLine(run({ state: "running", reached: 2, resumed: 1 }))).toContain("Running · step 2 of 2 · went on after the app opened again");
+      expect(runLine(run({ state: "stopped", why: "resume_asked" }))).toContain("had asked before doing something, so that step was not sent again");
+      expect(runLine(run({ state: "stopped", why: "resume_unsure" }))).toContain("whether it finished is not known");
+      for (const l of LANGS) {
+        setLang(l);
+        for (const why of ["resume_asked", "resume_unsure"] as const) expect(runLine(run({ state: "stopped", why, resumed: 1 })), l).not.toMatch(/wf\.(why|resumed)/);
+      }
+      setLang("en");
+    });
+
     it("has its words in every language", () => {
-      const hooks = { [ID]: { file: "pay.json", event: "stripe.payment_intent.succeeded" as const, at: 1, kept: false } };
+      const hooks ={ [ID]: { file: "pay.json", event: "stripe.payment_intent.succeeded" as const, at: 1, kept: false } };
       for (const l of LANGS) {
         setLang(l);
         const html = draw({ files: hookFiles, allowed: allowedHooks, hooks, relayHooks: [], hookNotes: { "pay.json": { why: "timeout" } } });
@@ -481,5 +612,63 @@ describe("Settings › Workflows", () => {
       // drawing runs no effect: the confirm waits for the panel's commit
       expect(said).toEqual([]);
     });
+  });
+});
+
+describe("steps that ask, wait or choose, and a level (item 273)", () => {
+  const richer = readFolder([
+    {
+      name: "nightly.json",
+      text: JSON.stringify({ ...nightly, level: "edits_alone", steps: ["Run the tests.", { ask: "Fix what fails?" }, { wait: 1 }, { wait: 30 }, { if: "ALL PASS", yes: 6, no: "end" }, "Write a summary."] }),
+    },
+  ]);
+  const wf = (richer[0] as { workflow: { steps: unknown[]; digest: string } }).workflow;
+  const ok = { "nightly.json": { digest: wf.digest, project: nightly.project, at: 1 } };
+
+  it("lists every step in words before it is allowed, and the level it names under the project's dial", () => {
+    const html = draw({ files: richer });
+    const steps = [...html.matchAll(/data-testid="workflow-step" data-kind="(\w+)">([^<]*)</g)].map((m) => [m[1], words(m[2])]);
+    expect(steps).toEqual([
+      ["say", "Run the tests."],
+      ["ask", "Ask you: Fix what fails?"],
+      ["wait", "Wait 1 minute."],
+      ["wait", "Wait 30 minutes."],
+      ["if", 'If the agent\'s last answer says "ALL PASS", go to step 6; otherwise go to the end.'],
+      ["say", "Write a summary."],
+    ]);
+    expect(words(html)).toContain("How much Kit does alone Edits alone · never more than this project's own dial, and with no kept rule");
+    // the line under the switch says a file may name a level, and that the project's dial still bounds it
+    expect(words(html)).toContain("A workflow's file may name a higher level for its lane, up to Edits and safe commands");
+  });
+
+  it("offers Go on and End the run while a run waits at an ask, and says until when a wait lasts", () => {
+    const on = { ...WORKFLOW_DEFAULTS, on: true };
+    const asking = { "nightly.json": { run: "r9", session: "s4", step: 1, steps: wf.steps as never, waiting: { kind: "ask" as const } } };
+    const html = draw({ files: richer, settings: on, live: asking, allowed: ok, onAnswerAsk: noop });
+    expect(words(html)).toContain("Step 2 of 6 asks you: Fix what fails?");
+    expect(html).toContain('data-testid="workflow-ask-go"');
+    expect(html).toContain('data-testid="workflow-ask-end"');
+    // a page drawn with no way to answer offers none
+    expect(draw({ files: richer, settings: on, live: asking, allowed: ok })).not.toContain('data-testid="workflow-ask-go"');
+    pinComputerZone("UTC");
+    const waiting = { "nightly.json": { run: "r9", session: "s4", step: 3, steps: wf.steps as never, waiting: { kind: "wait" as const, until: Date.UTC(2026, 10, 24, 14, 30) } } };
+    const later = words(draw({ files: richer, settings: on, live: waiting, allowed: ok, onAnswerAsk: noop }));
+    expect(later).toContain("Waiting until 14:30, at step 4 of 6");
+    expect(later).not.toContain("Go on");
+  });
+
+  it("says why a run ended at an ask, and why a file's steps are not read", () => {
+    expect(runLine(run({ state: "stopped", why: "asked", reached: 2 }))).toContain("You ended it at one of its questions.");
+    const bad = readFolder([
+      { name: "a.json", text: JSON.stringify({ ...nightly, steps: [{ ask: "Ready?" }, "Run."] }) },
+      { name: "b.json", text: JSON.stringify({ ...nightly, name: "B", steps: ["Run.", { if: "x", yes: 1, no: "end" }] }) },
+      { name: "c.json", text: JSON.stringify({ ...nightly, name: "C", steps: ["Run.", { wait: 0 }] }) },
+      { name: "d.json", text: JSON.stringify({ ...nightly, name: "D", level: "everything_in_project" }) },
+    ]);
+    const html = words(draw({ files: bad }));
+    expect(html).toContain("Step 1 must be a message to the agent.");
+    expect(html).toContain("Step 2 goes to a step that is not after it.");
+    expect(html).toContain("Step 2 is not a message, an ask, a wait of 1 to 1,440 minutes, or an if with yes and no.");
+    expect(html).toContain("Its level: asks_every_time, edits_alone or edits_and_safe_commands.");
   });
 });

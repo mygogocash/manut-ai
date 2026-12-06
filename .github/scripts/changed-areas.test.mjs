@@ -1,7 +1,7 @@
 // Tests for changed-areas.mjs, run by `node --test` (the root `pnpm test` does, and CI's first job). A wrong answer
 // here would skip a check without anyone seeing, so the rules that keep the skipping safe are each pinned.
 import assert from "node:assert/strict";
-import { readFileSync } from "node:fs";
+import { readFileSync, readdirSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { describe, it } from "node:test";
 import { fileURLToPath } from "node:url";
@@ -72,6 +72,20 @@ describe("what a changed file needs", () => {
       "packages/mask-secrets/src/index.ts", "packages/approval-core/test/cases.json"]) {
       assert.deepEqual(on(areasOf([path])), ["api", "desktop", "e2e", "packages", "phones", "rust", "typecheck", "web"], path);
     }
+  });
+
+  it("runs the phone's and the web's jobs for the shared mobile views, and none of the desktop's (item 335b)", () => {
+    for (const path of ["packages/mobile-ui/src/frame/PhoneFrame.tsx", "packages/mobile-ui/src/frame/frame.css",
+      "packages/mobile-ui/test/boundaries.test.ts", "packages/mobile-ui/package.json"]) {
+      assert.deepEqual(on(areasOf([path])), ["api", "packages", "phones", "typecheck", "web"], path);
+    }
+    // A package the desktop imports still runs the desktop's jobs, beside the mobile views or alone.
+    for (const path of ["packages/ui-kit/src/marks.tsx", "packages/format/src/index.ts", "packages/machine-client/src/remote.ts"]) {
+      assert.deepEqual(on(areasOf([path])), ["api", "desktop", "e2e", "packages", "phones", "typecheck", "web"], path);
+      assert.deepEqual(on(areasOf(["packages/mobile-ui/src/index.ts", path])), ["api", "desktop", "e2e", "packages", "phones", "typecheck", "web"], path);
+    }
+    // A name that only starts like it is another package.
+    assert.deepEqual(on(areasOf(["packages/mobile-ui-extra/src/index.ts"])), ["api", "desktop", "e2e", "packages", "phones", "typecheck", "web"]);
   });
 
   it("runs the two jobs whose tests read the docs for a change of words, and nothing heavy", () => {
@@ -539,10 +553,156 @@ describe("ci.yml and this script agree", () => {
   });
 });
 
+describe("Depot runner assignments (ticket 490)", () => {
+  const root = join(dirname(fileURLToPath(import.meta.url)), "..", "..");
+  const workflow = (name) => readFileSync(join(root, `.github/workflows/${name}.yml`), "utf8");
+  const job = (text, name) => {
+    const block = new RegExp(`\\n {2}${name}:\\n[\\s\\S]*?(?=\\n {2}[a-z][a-z0-9-]*:\\n|$)`).exec(text)?.[0];
+    assert.ok(block, `the workflow has a ${name} job`);
+    return block;
+  };
+  const runner = (text) => /\n {4}runs-on: ([^\n]+)/.exec(text)?.[1];
+  const restoresCache = (steps) => /\buses:\s*["']?(?:actions\/cache(?:\/(?:restore|save))?@|Swatinem\/rust-cache@|\.\/\.github\/actions\/setup-workspace\b)|^\s+cache:/mi.test(steps);
+  const secretCacheJobsOnDepot = (text) => {
+    // Ignore comments and inspect each job separately so a cache in another job cannot taint a secret-only job.
+    const jobs = text.replace(/^\s*#.*$/gm, "").split("\njobs:\n")[1] ?? "";
+    return jobs.split(/\n(?= {2}[\w-]+:\n)/).flatMap((block) => {
+      // `steps:` is a four-space key whose body is every following line indented deeper (or blank). Everything else in
+      // the job's own block is its settings, wherever they sit, so a `runs-on` or `matrix` written after `steps:` still
+      // counts. The split is per job, so it never reads into the next one.
+      const stepLines = [];
+      const settingLines = [];
+      let inSteps = false;
+      for (const line of block.split("\n")) {
+        // A trailing comment may follow the key, and YAML lets the sequence's own `- ` sit at the key's indent.
+        if (/^ {4}steps:\s*(?:#.*)?$/.test(line)) inSteps = true;
+        else if (/^ {0,4}\S/.test(line) && !(inSteps && /^ {4}-(?:\s|$)/.test(line))) inSteps = false;
+        (inSteps ? stepLines : settingLines).push(line);
+      }
+      const header = settingLines.join("\n");
+      const steps = stepLines.join("\n");
+      // Secrets in job-level env or other keys carry the same cache risk as secrets in steps.
+      const secrets = [...block.matchAll(/\bsecrets\.([\w]+)/gi)].map((match) => match[1].toUpperCase());
+      // The header includes matrix labels as well as runs-on, so a matrix cannot hide a Depot runner.
+      return secrets.some((name) => name !== "GITHUB_TOKEN") && restoresCache(steps) && /\bdepot-/.test(header)
+        ? [/^\s*([\w-]+):/.exec(block)[1]] : [];
+    });
+  };
+
+  it("keeps every job with a non-GITHUB_TOKEN secret and a cache restore off Depot's repository-wide cache", () => {
+    const unsafe = readdirSync(join(root, ".github/workflows")).filter((name) => name.endsWith(".yml"))
+      .flatMap((name) => secretCacheJobsOnDepot(readFileSync(join(root, ".github/workflows", name), "utf8"))
+        .map((job) => `${name}: ${job}`));
+    assert.deepEqual(unsafe, [], "Secrets plus cache restores must use GitHub's branch-scoped cache (ticket 490).");
+  });
+
+  it("recognises all guarded cache paths, direct and matrix runners, and the GITHUB_TOKEN exception", () => {
+    const example = (runner, steps) => `\njobs:\n  guarded:\n${runner}\n    steps:\n${steps}\n`;
+    const secret = "      - run: sign\n        env:\n          KEY: ${{ secrets.SIGNING_KEY }}";
+    const depot = "    runs-on: depot-ubuntu-24.04";
+    for (const cache of [
+      "      - uses: actions/cache@v5",
+      "      - uses: actions/cache/restore@v5",
+      "      - uses: Swatinem/rust-cache@v2",
+      "      - uses: ./.github/actions/setup-workspace",
+      "      - uses: pnpm/action-setup@v6\n        with:\n          cache: true",
+    ]) {
+      assert.deepEqual(secretCacheJobsOnDepot(example(depot, `${cache}\n${secret}`)), ["guarded"], cache);
+      assert.deepEqual(secretCacheJobsOnDepot(example("    runs-on: ubuntu-latest", `${cache}\n${secret}`)), [], cache);
+      assert.deepEqual(secretCacheJobsOnDepot(example(depot, `${cache}\n${secret.replace("SIGNING_KEY", "GITHUB_TOKEN")}`)), [], cache);
+      assert.deepEqual(secretCacheJobsOnDepot(example(depot, `${secret}\n  cached:\n${depot}\n    steps:\n${cache}`)), [], cache);
+    }
+    assert.deepEqual(secretCacheJobsOnDepot(example("    runs-on: ${{ matrix.os }}\n    strategy:\n      matrix:\n        os: [macos-latest, depot-macos-latest]", `      - uses: Swatinem/rust-cache@v2\n${secret}`)), ["guarded"]);
+  });
+
+  it("finds the runner and matrix wherever they sit in the job, without reading into the next job", () => {
+    const steps = "    steps:\n      - uses: actions/cache/restore@v5\n      - run: sign\n        env:\n          KEY: ${{ secrets.SIGNING_KEY }}";
+    const after = (runs) => `\njobs:\n  guarded:\n${steps}\n${runs}\n`;
+    assert.deepEqual(secretCacheJobsOnDepot(after("    runs-on: depot-ubuntu-24.04")), ["guarded"]);
+    assert.deepEqual(secretCacheJobsOnDepot(after("    runs-on: ${{ matrix.os }}\n    strategy:\n      matrix:\n        os: [depot-macos-latest]")), ["guarded"]);
+    assert.deepEqual(secretCacheJobsOnDepot(after("    runs-on: ubuntu-latest")), []);
+    // a Depot label in the next job, or only in a step's text, does not taint this one
+    assert.deepEqual(secretCacheJobsOnDepot(`${after("    runs-on: ubuntu-latest")}  other:\n    runs-on: depot-ubuntu-24.04\n    steps:\n      - run: ls\n`), []);
+    assert.deepEqual(secretCacheJobsOnDepot(`\njobs:\n  guarded:\n    runs-on: ubuntu-latest\n${steps}\n      - run: echo depot-ubuntu\n`), []);
+  });
+
+  it("reads steps written with a trailing comment or with entries at the key's own indent", () => {
+    const entries = "- uses: actions/cache/restore@v5\n    - run: sign\n      env:\n        KEY: ${{ secrets.SIGNING_KEY }}";
+    for (const key of ["    steps:", "    steps: # signing steps"]) {
+      assert.deepEqual(secretCacheJobsOnDepot(`\njobs:\n  guarded:\n    runs-on: depot-ubuntu-24.04\n${key}\n      ${entries.replace(/\n    - /, "\n      - ")}\n`), ["guarded"], key);
+      assert.deepEqual(secretCacheJobsOnDepot(`\njobs:\n  guarded:\n    runs-on: depot-ubuntu-24.04\n${key}\n    ${entries}\n`), ["guarded"], key);
+      assert.deepEqual(secretCacheJobsOnDepot(`\njobs:\n  guarded:\n    runs-on: ubuntu-latest\n${key}\n    ${entries}\n`), [], key);
+    }
+  });
+
+  it("guards secrets in any job-level key and retains the GITHUB_TOKEN exception", () => {
+    for (const settings of [
+      "    env:\n      KEY: ${{ secrets.SIGNING_KEY }}",
+      "    container:\n      image: private/image\n      credentials:\n        password: ${{ secrets.SIGNING_KEY }}",
+    ]) {
+      for (const afterSteps of [false, true]) {
+        const steps = "    steps:\n      - uses: actions/cache/restore@v5";
+        const example = (runner, secret) => `\njobs:\n  guarded:\n    runs-on: ${runner}\n${afterSteps ? `${steps}\n${secret}` : `${secret}\n${steps}`}\n`;
+        assert.deepEqual(secretCacheJobsOnDepot(example("depot-ubuntu-24.04", settings)), ["guarded"], settings);
+        assert.deepEqual(secretCacheJobsOnDepot(example("ubuntu-latest", settings)), [], settings);
+        assert.deepEqual(secretCacheJobsOnDepot(example("depot-ubuntu-24.04", settings.replace("SIGNING_KEY", "GITHUB_TOKEN"))), [], settings);
+      }
+    }
+  });
+
+  it("gives the short CI jobs two CPUs and the test jobs four, with the Rust matrix choosing its own runner", () => {
+    const ci = workflow("ci");
+    for (const name of ["changes", "typecheck", "lint", "e2e-summary", "result"]) {
+      assert.equal(runner(job(ci, name)), "depot-ubuntu-24.04", name);
+    }
+    for (const name of ["api", "web", "desktop", "packages", "e2e", "web-phones"]) {
+      assert.equal(runner(job(ci, name)), "depot-ubuntu-24.04-4", name);
+    }
+    assert.equal(runner(job(ci, "rust")), "${{ matrix.os }}");
+    assert.match(job(ci, "e2e"), /shard: \[1, 2, 3, 4, 5, 6, 7, 8\]/);
+    assert.match(job(ci, "e2e"), /MANUT_E2E_WORKERS: "3"/);
+    assert.match(job(ci, "web-phones"), /playwright test[^\n]*--workers=3\b/);
+  });
+
+  it("sizes CodeQL's runner by language without omitting a language", () => {
+    const analyze = job(workflow("codeql"), "analyze");
+    assert.equal(runner(analyze), "${{ matrix.os }}");
+    assert.deepEqual([...analyze.matchAll(/- language: ([^\n]+)\n {12}os: ([^\n]+)/g)].map((m) => [m[1], m[2]]), [
+      ["actions", "depot-ubuntu-24.04"],
+      ["javascript-typescript", "depot-ubuntu-24.04-4"],
+      ["rust", "depot-ubuntu-24.04-8"],
+    ]);
+  });
+
+  it("keeps promotion, the nightly decision and feed, and secret-holding cached jobs on GitHub", () => {
+    assert.equal(runner(job(workflow("deploy-dev"), "deploy")), "ubuntu-latest");
+    // Promotion and the feed must not depend on a third-party runner being up.
+    assert.equal(runner(job(workflow("promote-alpha"), "promote")), "ubuntu-latest");
+    const nightly = workflow("nightly-desktop");
+    for (const name of ["decide", "feed"]) {
+      assert.equal(runner(job(nightly, name)), "ubuntu-latest", name);
+    }
+    assert.equal(runner(job(nightly, "build")), "${{ matrix.os }}");
+    assert.deepEqual([...job(nightly, "build").matchAll(/- label: ([^\n]+)\n {12}os: ([^\n]+)/g)].map((m) => [m[1], m[2]]), [
+      ["Mac (Apple silicon)", "macos-latest"],
+      ["Mac (Intel)", "macos-latest"],
+      ["Linux", "ubuntu-22.04"],
+      ["Windows", "windows-latest"],
+    ]);
+  });
+
+  it("keeps the owner's stable release jobs on GitHub runners", () => {
+    const release = workflow("release-desktop");
+    for (const [name, os] of [["mac", "macos-latest"], ["linux", "ubuntu-22.04"], ["windows", "windows-latest"]]) {
+      assert.equal(runner(job(release, name)), os, name);
+    }
+  });
+});
+
 describe("the Rust legs a run checks (item 201)", () => {
   const legs = (run, payload = {}) => rustLegs({ repository: "o/r", sha: "c".repeat(40), ...run }, payload).map((leg) => leg.label);
   const every = RUST_LEGS.map((leg) => leg.label);
-  const linux = ["ubuntu-latest"];
+  const linux = ["Linux"];
   const into = (ref) => ({ pull_request: { base: { ref } } });
 
   it("are every leg on a push to main, alpha or a pilot branch or a run started by hand there, and on a pull request into main", () => {
@@ -573,6 +733,6 @@ describe("the Rust legs a run checks (item 201)", () => {
     assert.equal(out.status, 0, out.stderr);
     const line = out.stdout.split("\n").find((l) => l.startsWith("rust_matrix="));
     assert.ok(line, out.stdout);
-    assert.deepEqual(JSON.parse(line.slice("rust_matrix=".length)), RUST_LEGS.filter((leg) => leg.os === "ubuntu-latest"));
+    assert.deepEqual(JSON.parse(line.slice("rust_matrix=".length)), RUST_LEGS.filter((leg) => leg.os === "depot-ubuntu-24.04-8"));
   });
 });

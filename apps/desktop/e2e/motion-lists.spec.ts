@@ -7,10 +7,11 @@ import { expect, test, type Locator, type Page } from "@playwright/test";
 import { mkdirSync } from "node:fs";
 import { join } from "node:path";
 import { usePlatform } from "./term-find-helpers";
-import { chatOpen } from "./start";
+import { chatOpen, openHistory } from "./start";
 import { ARRIVING_MS } from "../src/lib/firstPaint";
+import { MOCK_PORT } from "./mockPort";
 
-const MOCK = Number(process.env.MANUT_MOCK_PORT || 5308);
+const MOCK = MOCK_PORT;
 async function mock(op: string, params: Record<string, unknown> = {}): Promise<any> {
   const ws = new WebSocket(`ws://127.0.0.1:${MOCK}/?token=e2e`);
   await new Promise<void>((res, rej) => {
@@ -115,7 +116,7 @@ test.describe("lists arrive once", () => {
       await begin(page, theme, false, undefined, true);
       await page.getByTestId("menu-team").click();
       const body = page.locator('[data-testid="page-team"] .mpage-body');
-      const rows = page.locator('[data-testid="page-team"] li.tli');
+      const rows = page.locator('[data-testid="page-team"] ul.tgrid > li.tt');
       await expect(rows.first()).toBeVisible();
       const last = rows.last();
       expect(await rows.count(), "there is a list to arrive").toBeGreaterThan(1);
@@ -142,21 +143,21 @@ test.describe("lists arrive once", () => {
   test("a second visit and a re-render animate nothing", async ({ page }) => {
     await begin(page, "light", false);
     await page.getByTestId("menu-team").click();
-    await expect(page.locator('[data-testid="page-team"] li.tli').first()).toBeVisible();
+    await expect(page.locator('[data-testid="page-team"] ul.tgrid > li.tt').first()).toBeVisible();
     await still(page);
-    await page.getByTestId("menu-history").click();
+    await openHistory(page);
     await expect(page.getByTestId("page-history")).toBeVisible();
     await still(page);
     await page.getByTestId("menu-team").click();
     const team = page.getByTestId("page-team");
-    await expect(team.locator("li.tli").first()).toBeVisible();
+    await expect(team.locator("ul.tgrid > li.tt").first()).toBeVisible();
     // the list itself: the pause side's own hint has a Rise of its own, which is not this item's
-    expect(await arrivals(team.locator("ul.rows")), "the rows do not move on the way back").toBe(0);
+    expect(await arrivals(team.locator("ul.tgrid")), "the tiles do not move on the way back").toBe(0);
     expect(await team.locator(".mo-rise").count()).toBe(0);
     await expect(team.locator(".mpage-body")).not.toHaveClass(/arriving/);
     // a re-render: the page's clock ticks and the members are read again
     await page.waitForTimeout(300);
-    expect(await arrivals(team.locator("ul.rows"))).toBe(0);
+    expect(await arrivals(team.locator("ul.tgrid"))).toBe(0);
   });
 
   test("Home does not rise again when it is drawn again by typing and picking a suggestion", async ({ page }) => {
@@ -166,11 +167,10 @@ test.describe("lists arrive once", () => {
     await still(page);
     const home = page.getByTestId("page-home");
     await page.getByTestId("home-box").getByTestId("composer").fill("hello");
-    await page.getByTestId("home-mode-pick").click().catch(() => {});
-    await page.getByTestId("home-mode-chat").click().catch(() => {});
-    // the mode menu (ModePicker.tsx) rises and fades on its own; what is measured is that Home does not rise again. A
-    // popover that is fading is inert, so it is waited for by its class, not its role
-    await expect(home.locator(".ui-pop")).toHaveCount(0);
+    // a starter card under the box (item 324, Home's suggestions) fills the box again, which draws Home again; what is measured
+    // is that Home does not rise again
+    await page.getByTestId("nc-starter").first().click();
+    await expect(page.getByTestId("home-box").getByTestId("composer")).not.toHaveValue("hello");
     await expect(home.locator(".mo-rise")).toHaveCount(0);
     expect(await arrivals(home)).toBe(0);
   });
@@ -178,7 +178,7 @@ test.describe("lists arrive once", () => {
   test("with reduced motion the rows are already in place", async ({ page }) => {
     await begin(page, "light", true);
     await page.getByTestId("menu-team").click();
-    const rows = page.locator('[data-testid="page-team"] li.tli');
+    const rows = page.locator('[data-testid="page-team"] ul.tgrid > li.tt');
     await expect(rows.first()).toBeVisible();
     await expect.poll(() => arrivals(page.getByTestId("page-team")), { timeout: 300, intervals: [16, 16, 32, 50] }).toBe(0);
     expect(await opacity(rows.first())).toBe(1);
@@ -214,6 +214,8 @@ test.describe("lists arrive once", () => {
     for (const at of ["start", "middle", "end"] as const) for (const r of home[at]) expect(r.y, `a Home ask never moves (${at})`).toBe(0);
     expect(home.start[0]!.opacity, "it starts out of sight").toBeLessThan(0.1);
     expect(home.end[0]!.opacity).toBe(1);
+    // New chat, pressed, takes its lit ground in the controls' short transition (item 323), which the frozen clock holds too
+    await release(page.getByTestId("sidebar"));
     await still(page);
     await page.getByTestId("menu-needs").click();
     await expect(page.getByTestId("needs-row").first()).toBeVisible();
@@ -230,8 +232,10 @@ test.describe("lists arrive once", () => {
     await expect(page.getByTestId("page-home")).toBeVisible();
     const home = await frames(page, "page-home", ".rows > li", "home-none-light");
     if (home.start.length) for (const r of home.start) expect(r.opacity).toBeLessThan(0.1);
+    // New chat's lit ground, held by the frozen clock as in the test above
+    await release(page.getByTestId("sidebar"));
     await still(page);
-    await page.getByTestId("menu-history").click();
+    await openHistory(page);
     await expect(page.getByTestId("page-history")).toBeVisible();
     await expect(page.getByTestId("history-row").first()).toBeVisible();
     const hist = await frames(page, "page-history", ".hist-li", "history-light");

@@ -1,0 +1,15 @@
+{"v":3,"layout":"files","createdOnFiles":{"v":1,"at":"2026-12-04T12:45:43Z"},"title":"Manut AI","namespace":"ManutUI","libraries":[],"sections":{},"groups":["Logos","Family"],
+"assetGroups":{
+"Logos":{"name":"Logos","tile":"l","order":["manut-mark.svg"],"files":{"manut-mark.svg":{"name":"manut-mark.svg","blob":"36cf710d2f232b70cc2020e538bb745d","size":948,"type":"image/svg+xml"}}},
+"Family":{"name":"Family","tile":"m","order":["manut.svg","mali.svg","kit.svg","nok.svg","ploy.svg","arm.svg","t1.svg","t2.svg","fronk.svg"],"files":{
+"manut.svg":{"name":"manut.svg","blob":"355a767107e65ee55fc5aefb211a83e6","size":2235,"type":"image/svg+xml"},
+"mali.svg":{"name":"mali.svg","blob":"c6f51535f9cf673f2ae430cfd6d432d0","size":2600,"type":"image/svg+xml"},
+"kit.svg":{"name":"kit.svg","blob":"6a4e4abc0d8275c447260c52ba408cb2","size":2548,"type":"image/svg+xml"},
+"nok.svg":{"name":"nok.svg","blob":"c7c3d7b906ad5d15157cab48e354cad3","size":2403,"type":"image/svg+xml"},
+"ploy.svg":{"name":"ploy.svg","blob":"5b8280e4374d7253314a363a05727b56","size":2535,"type":"image/svg+xml"},
+"arm.svg":{"name":"arm.svg","blob":"c3ed51a87f00fc832b86ae54a8c411e6","size":2429,"type":"image/svg+xml"},
+"t1.svg":{"name":"t1.svg","blob":"88789feb6b2c4b623d233f3d27884dac","size":2703,"type":"image/svg+xml"},
+"t2.svg":{"name":"t2.svg","blob":"b0671a4c697cc8bdef6c36f030d970fd","size":2361,"type":"image/svg+xml"},
+"fronk.svg":{"name":"fronk.svg","blob":"06ea62f16b0f0868518cdbc8f393cdf5","size":2233,"type":"image/svg+xml"}}}},
+"blobs":{},"docs":{"readme":"project/README.md","sections":[]},
+"lastChange":{"by":"Fronk","at":"2026-12-04T12:45:43Z","via":"Claude Code","note":"First version, from packages/ui-kit v0.2 and the approved 4 Dec redesign"}}

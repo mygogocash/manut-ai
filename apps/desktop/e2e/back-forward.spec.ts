@@ -1,6 +1,6 @@
 // Item 167k: the app's history is a list of places, never actions to replay. These browser flows use the stand-in agent.
 import { expect, test, type Page } from "@playwright/test";
-import { chatOpen, openCode } from "./start";
+import { chatOpen, openCode, openHistory } from "./start";
 import { usePlatform } from "./term-find-helpers";
 import { motionDone } from "./motion";
 
@@ -45,13 +45,13 @@ for (const theme of ["light", "dark"] as const) test(`back and forward through p
   const mod = await setup(page, theme);
   const a = await startLane(page, "Checkout QR");
   const b = await startLane(page, "Thai dates", true);
-  await page.getByTestId("menu-home").click();
+  await page.getByTestId("menu-new").click();
   await openCode(page);
   await lane(page, a).click();
   await lane(page, b).click();
   await expect(page.getByTestId("card-approval")).toBeVisible();
   const before = await inputs(page);
-  await page.getByTestId("menu-history").click();
+  await openHistory(page);
   await expect(page.getByTestId("page-history")).toBeVisible();
   await move(page, mod, -1);
   await expect(lane(page, b)).toHaveAttribute("aria-current", "true");
@@ -106,7 +106,7 @@ test("the first place and a fresh page load have no history to go back to", asyn
 
 test("text fields, the code pane and a real xterm keep both keys", async ({ page }) => {
   const mod = await setup(page);
-  await page.getByTestId("menu-home").click();
+  await page.getByTestId("menu-new").click();
   await openCode(page);
   const id = await startLane(page, "Checkout QR");
   const before = await current(page);

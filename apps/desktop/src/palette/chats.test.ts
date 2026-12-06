@@ -1,0 +1,88 @@
+// The chats ⌘K offers (item 323): History's rows as the palette's candidates, minus the ones the person archived. An archived chat
+// is neither one of the newest chats Search opens on before anything is typed, nor found by a word typed, because the sidebar leaves
+// it out too and History's Archive is where it is found (sidebar/ChatList.tsx).
+import { afterEach, describe, expect, it, vi } from "vitest";
+import { MockHost, MockRuntime } from "../runtime/mock";
+import { createStore } from "../state/store";
+import { threadRowKey, type RowMarks } from "../sidebar/rows";
+import { chatRows } from "./chats";
+import { buildGroups, flat } from "./groups";
+import type { PaletteCtx } from "./registry";
+
+const noop = () => {};
+/** The palette with only the parts it cannot be built without: these tests read its chats, not its pages and actions. */
+const ctx: PaletteCtx = {
+  lang: "en",
+  bots: [],
+  buddy: null,
+  people: false,
+  places: {},
+  openPage: noop,
+  openHistory: noop,
+  openSettings: noop,
+  newThread: noop,
+  setLanguage: noop,
+  openNewSessionMenu: noop,
+  openKeySheet: noop,
+  openLaneSwitcher: noop,
+  toggleSide: noop,
+  workflows: [],
+  runWorkflow: noop,
+};
+
+/** A store of its own on a fresh demo runtime, listing the whole team as the app does on a first run. */
+async function demoStore() {
+  const store = createStore(new MockRuntime(new MockHost()), { firstRoster: "all", hiddenBots: () => [], resume: () => null });
+  await store.actions.init();
+  return store;
+}
+
+describe("the chats ⌘K offers", () => {
+  afterEach(() => vi.useRealTimers());
+
+  async function withThreads() {
+    vi.useFakeTimers();
+    const store = await demoStore();
+    await store.actions.startTaskThread("buddy", "Discount for a bulk order", "What can we offer for twenty candles?");
+    await store.actions.startTaskThread("buddy", "Weekend sale post", "Draft the weekend sale post.");
+    await vi.advanceTimersByTimeAsync(5_000);
+    await store.actions.loadThreads("buddy");
+    const s = store.getSnapshot();
+    return { s, key: (title: string) => threadRowKey("buddy", s.threads.buddy.find((r) => r.title === title)!.thread) };
+  }
+  const labels = (rows: { label: string }[]) => rows.map((r) => r.label).sort();
+
+  it("are every chat there is while none is archived, each named by its title and the member it is with", async () => {
+    const { s } = await withThreads();
+    const rows = chatRows(s, [], {}, Date.now());
+    expect(labels(rows)).toEqual(["Discount for a bulk order", "Weekend sale post"]);
+    // the member's name as the store shows it, which a rename of the lead (item 320) must not break
+    const who = s.bots.find((b) => b.name === "buddy")!.display_name;
+    expect(new Set(rows.map((r) => r.hint))).toEqual(new Set([who]));
+    expect(rows.every((r) => r.id.startsWith("chat:buddy:"))).toBe(true);
+  });
+
+  it("leave an archived chat out of Recent, which Search opens on before anything is typed", async () => {
+    const { s, key } = await withThreads();
+    const marks: RowMarks = { [key("Weekend sale post")]: { archived: 5 } };
+    const recent = buildGroups(ctx, "", chatRows(s, [], marks, Date.now())).find((g) => g.key === "recent");
+    expect(recent && labels(recent.rows)).toEqual(["Discount for a bulk order"]);
+    // with no mark of it the same chat is among the newest, so the mark is what keeps it out
+    const unmarked = buildGroups(ctx, "", chatRows(s, [], {}, Date.now())).find((g) => g.key === "recent");
+    expect(unmarked && labels(unmarked.rows)).toEqual(["Discount for a bulk order", "Weekend sale post"]);
+  });
+
+  it("leave an archived chat out of what a typed word finds, and keep finding the others", async () => {
+    const { s, key } = await withThreads();
+    const marks: RowMarks = { [key("Weekend sale post")]: { archived: 5 } };
+    const found = (q: string) => flat(buildGroups(ctx, q, chatRows(s, [], marks, Date.now()))).filter((r) => r.id.startsWith("chat:"));
+    expect(found("weekend sale")).toEqual([]);
+    expect(labels(found("bulk order"))).toEqual(["Discount for a bulk order"]);
+  });
+
+  it("keep a pinned, snoozed or settled chat, which is still in the list: only archiving puts a chat away", async () => {
+    const { s, key } = await withThreads();
+    const marks: RowMarks = { [key("Weekend sale post")]: { snoozed: Date.now() + 3_600_000 }, [key("Discount for a bulk order")]: { pinned: 1 } };
+    expect(labels(chatRows(s, [], marks, Date.now()))).toEqual(["Discount for a bulk order", "Weekend sale post"]);
+  });
+});

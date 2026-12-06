@@ -6,7 +6,10 @@ import { readOperatorKey } from "../src/ops/operatorKey";
 import { renderWithApi } from "./helpers";
 
 // Owner messages on LINE in the operator console, against the practice-mode fake: whether a shop's owner is linked,
-// getting a link code with how to use it, unlinking, and each card's delivery on its reply.
+// getting a link code with how to use it, and unlinking. A reply's card and its delivery are not on this tab: the old page of
+// replies and its "Send the card again" went with the Messages tab (the owner, 5 Dec 2026: match the spec). The owner then gave
+// the send back without a reply's words (5 Dec 2026), as a row of each approval waiting on One shop, the page a row of the
+// Shops table opens, so OneShop.test.tsx and ConsoleNoCustomerWords.test.tsx hold the cards and this tab still offers none.
 
 const NOW = Date.parse("2026-11-23T03:00:00Z"); // 10:00 in Bangkok
 
@@ -14,8 +17,10 @@ function fakeApi(options: { ownerLineEnabled?: boolean } = {}) {
   return createFakeApi({ operatorKey: readOperatorKey, now: () => NOW, webOrigin: "https://web.test", ...options });
 }
 
+// The console opens on the Shops table, so a shop's own page is opened from the side menu.
 async function openOwnerTab(shopName: string) {
-  fireEvent.click(await screen.findByRole("button", { name: shopName }));
+  const nav = await screen.findByRole("navigation", { name: "Console" });
+  fireEvent.click(await within(nav).findByRole("button", { name: shopName }));
   fireEvent.click(await screen.findByRole("tab", { name: "Owner on LINE" }));
   return screen.findByRole("tabpanel", { name: "Owner on LINE" });
 }
@@ -89,60 +94,15 @@ describe("the console's owner on LINE", () => {
     expect(await screen.findByText("Owner not linked on LINE")).toBeTruthy();
   });
 
-  it("shows each card's delivery on its reply, and sends a failed one again", async () => {
+  it("lists no reply and offers no card to send again on this tab, since the cards are on One shop", async () => {
     const api = fakeApi();
     const retry = vi.spyOn(api, "retryOwnerCard");
     renderWithApi(<OpsConsole />, api);
-    const replies = await screen.findByRole("list", { name: "Replies" });
-    await within(replies).findByText("The card to Fon did not go out: LINE refused it (provider_429).");
-    expect(within(replies).getAllByText(/^Card sent to Fon on LINE/).length).toBeGreaterThan(0);
-    expect(within(replies).getByText(
-      "Not sure the card reached Fon: LINE did not answer. Sending it again is safe, since LINE never shows it twice.")).toBeTruthy();
-    // Only replies that still wait, and whose card may not have arrived, offer it.
-    expect(within(replies).getAllByRole("button", { name: "Send the card again" })).toHaveLength(2);
-
-    const row = within(replies).getByText("The card to Fon did not go out: LINE refused it (provider_429).").closest("li")!;
-    fireEvent.click(within(row as HTMLElement).getByRole("button", { name: "Send the card again" }));
-    await waitFor(() => expect(retry).toHaveBeenCalledWith("shop_baanmali", "act_nok"));
-    await waitFor(() => expect(within(replies).queryByText(
-      "The card to Fon did not go out: LINE refused it (provider_429).")).toBeNull());
-    expect(within(replies).getAllByRole("button", { name: "Send the card again" })).toHaveLength(1);
-  });
-
-  it("offers the card of a waiting reply that has none for the owner linked now, and sends it", async () => {
-    const api = fakeApi();
-    // Khun Nok's reply waits for Fon with no card for this link: its first push never began, or Fon linked after it.
-    const listActions = api.listActions.bind(api);
-    let sent = false;
-    vi.spyOn(api, "listActions").mockImplementation(async (tenant) => (await listActions(tenant)).map((action) => {
-      if (action.actionId !== "act_nok" || sent) return action;
-      const { ownerCard: _card, ...rest } = action;
-      return rest;
-    }));
-    const retryOwnerCard = api.retryOwnerCard.bind(api);
-    const send = vi.spyOn(api, "retryOwnerCard").mockImplementation(async (tenant, actionId) => {
-      sent = true;
-      return retryOwnerCard(tenant, actionId);
-    });
-    renderWithApi(<OpsConsole />, api);
-    const replies = await screen.findByRole("list", { name: "Replies" });
-    const row = (await within(replies).findByText("No card was sent to Fon on LINE.")).closest("li") as HTMLElement;
-    fireEvent.click(within(row).getByRole("button", { name: "Send the card" }));
-    await waitFor(() => expect(send).toHaveBeenCalledWith("shop_baanmali", "act_nok"));
-    await within(row).findByText(/^Card sent to Fon on LINE/);
-    expect(within(row).queryByText("No card was sent to Fon on LINE.")).toBeNull();
-    expect(within(row).queryByRole("button", { name: /^Send the card/ })).toBeNull();
-  });
-
-  it("offers no card for a reply while the owner is not linked", async () => {
-    const api = fakeApi();
-    await api.unlinkOwnerLine("shop_baanmali");
-    renderWithApi(<OpsConsole />, api);
-    const replies = await screen.findByRole("list", { name: "Replies" });
-    await within(replies).findAllByText(/^To Khun/);
-    expect(within(replies).queryByText("No card was sent to Fon on LINE.")).toBeNull();
-    expect(within(replies).queryByRole("button", { name: /^Send the card/ })).toBeNull();
-    // A card sent before the unlink was for a link that is gone, so it is not shown.
-    expect(within(replies).queryByText(/^Card sent to Fon on LINE/)).toBeNull();
+    const panel = await openOwnerTab("Baan Mali");
+    await within(panel).findByText("Fon linked on LINE on 20 November at 10:00.");
+    expect(screen.queryByRole("list", { name: "Replies" })).toBeNull();
+    expect(screen.queryByRole("button", { name: /^Send the card/ })).toBeNull();
+    expect(document.body.textContent).not.toMatch(/Card sent to Fon|No card was sent|did not go out/);
+    expect(retry).not.toHaveBeenCalled();
   });
 });

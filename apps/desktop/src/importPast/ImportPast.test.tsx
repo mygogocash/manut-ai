@@ -8,6 +8,7 @@ import { renderToString } from "react-dom/server";
 import { setLang } from "../i18n";
 import { ImportPastView, importParts, offerOnLaunch, skippedLine, type ImportViewProps } from "./ImportPast";
 import { closeImport, getImportRecord, importOpen, importReduce, NO_SKIPS, resetImportRecordForTests, setImportRecord, type ImportFound, type ImportStep } from "./offer";
+import { withoutTags } from "../withoutTags";
 
 /** The person said in the setup that they write code (item 310): the launch looks only then. */
 const yes = () => true;
@@ -29,7 +30,7 @@ const pick = (listed: string[] = [OLD]): ImportStep => importReduce({ at: "looki
 const noop = () => {};
 const props = (step: ImportStep, over: Partial<ImportViewProps> = {}): ImportViewProps => ({ step, home: HOME, nowMs: NOW, onEvent: noop, onClose: noop, onBring: noop, onHistory: noop, ...over });
 const html = (step: ImportStep, over: Partial<ImportViewProps> = {}) => renderToString(<ImportPastView {...props(step, over)} />);
-const text = (h: string) => h.replace(/<[^>]*>/g, " ").replace(/&#x27;/g, "'").replace(/&amp;/g, "&").replace(/\s+/g, " ").trim();
+const text = (h: string) => withoutTags(h).replace(/&#x27;/g, "'").replace(/&amp;/g, "&").replace(/\s+/g, " ").trim();
 
 function drawn(node: ReactNode): ReactElement<Record<string, unknown>>[] {
   if (Array.isArray(node)) return node.flatMap(drawn);

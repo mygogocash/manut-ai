@@ -15,11 +15,11 @@
 /// Every route here is the app's alone, and this is the only code in the API that reads those cookies. Every other route
 /// takes a bearer token in its `Authorization` header and nothing else, so no route the desktop or a helper's app calls
 /// ever accepts a credential a browser sends by itself. Each route here hands the request to the route that does the work,
-/// with the right bearer from the cookies: the person's own routes for their shops (`GET /v1/shops`,
-/// `POST /v1/shops/session`, `POST /v1/shops/session/end`), the lifted auth to sign in, refresh and sign out, and the
-/// shop's approvals with that shop's own session (`GET /v1/approvals`, `POST /v1/approvals/{requestId}/decision`). So a
-/// decision made here is made by the same code, under the same session and role, as one from the desktop, and goes through
-/// approval-core's rules in the request's own task.
+/// with the right bearer from the cookies: the lifted auth to sign in, refresh and sign out; the person's own routes for
+/// their shops, self-serve shop creation, owner link codes and account deletion; and the shop's own session for approvals,
+/// chat, routines, schedules, team controls, first-week questions, memory, budget, vault sign-ins and outposts, Google
+/// Sheets, cloud consent and tenant export. So every action made here is made by the same code, under the same session and
+/// role, as one from the desktop, and every approval goes through approval-core's rules.
 ///
 /// Against requests another site makes a browser send (CSRF), three things, each enough alone for a browser that keeps to
 /// the standards: the cookies are `SameSite=Strict`, so a browser sends none with a request another site starts; every
@@ -29,28 +29,65 @@
 /// every path, so another host under the same domain can neither set one nor shadow it.
 ///
 /// No answer here carries a token. The page learns that someone is signed in and which shops they are in, never a
-/// credential, and every answer is `no-store`.
+/// credential, and every answer is `no-store` with no CORS headers.
 ///
 /// A shop cookie lasts its session's 30 days, which can outlive the sign-in it was opened under: past the lifted auth's 90
 /// days, or once the person's data is wiped. So every route that uses one checks the sign-in first (`stillSignedIn`), and
 /// once it is over answers `signed_out` and clears every shop cookie the browser sent (`signedOut`): no shop session reads
-/// or decides for a browser whose sign-in is over.
+/// or acts for a browser whose sign-in is over.
 
-import { isValidTenant } from "./companies";
+import { accountRoute, type AccountEnv } from "./account-deletion";
 import { approvalsRoute, type ApprovalsEnv } from "./approvals";
 import { sha256Hex } from "./auth";
 import { readBodyBytes, readJsonBody } from "./body";
+import { ownerVaultRoute } from "./browser-control";
+import { chatRoute, type ChatEnv } from "./chat";
+import { isValidTenant } from "./companies";
 import { emailExchange, emailSignIn, type EmailSignInEnv } from "./email-code";
-import type { JobFlags } from "./job-flow";
+import { googleRoute, type GoogleRouteEnv } from "./google-connect";
+import { memoryRoute } from "./memory";
 import { hasExactly } from "./people";
+import { routinesRoute, type RoutineEnv } from "./routines";
+import { SEARCH_PATH, searchRoute } from "./search";
+import { signUpsOpen, type SelfServeEnv } from "./self-serve";
+import { budgetRoute, type BudgetEnv } from "./shop-budget";
+import { readUpdates } from "./updates";
 import { shopsRoute } from "./shops";
+import type { VaultEnv } from "./sign-in-vault";
 import { authCall, type TenantDataEnv } from "./tenant-data";
 
-export type WebSessionEnv = ApprovalsEnv & TenantDataEnv & EmailSignInEnv;
+export type WebSessionEnv =
+  ApprovalsEnv &
+  TenantDataEnv &
+  EmailSignInEnv &
+  ChatEnv &
+  RoutineEnv &
+  BudgetEnv &
+  VaultEnv &
+  GoogleRouteEnv &
+  SelfServeEnv &
+  AccountEnv;
+
+export type WebSessionFlags = () => Promise<{
+  officeCloud: boolean;
+  officeExternalWrites: boolean;
+  buddyChat: boolean;
+}>;
 
 export const SIGN_IN_COOKIE = "__Host-manut-sign-in";
 export const ACCESS_COOKIE = "__Host-manut-access";
 export const SHOP_COOKIE_PREFIX = "__Host-manut-shop-";
+export const WEB_ACCOUNT_DELETION_PATH = "/v1/web/account/deletion";
+/// The web app's search (item 348a). The Worker's ingress gate counts it in `CHAT_LIMITER` with `POST /v1/search`.
+export const WEB_SEARCH_PATH = "/v1/web/search";
+
+/// Whether a path is the web app's chat proxy: `/v1/web/chat` and everything under `/v1/web/chat/`. The Worker's ingress
+/// gate counts every call to one of these against `CHAT_LIMITER`, matching `isChatPath`, so the web proxy can never bypass
+/// the chat's ingress limit.
+export function isWebChatPath(pathname: string): boolean {
+  return pathname === "/v1/web/chat" || pathname.startsWith("/v1/web/chat/");
+}
+
 /// The header every route here needs. A page on another origin cannot send it without a CORS preflight, which nothing in
 /// this API answers.
 const WEB_HEADER = "x-manut-web";
@@ -63,6 +100,12 @@ const ACCESS_EARLY_SECONDS = 60;
 /// A shop cookie goes an hour before its session ends, and the next read of the person's shops opens a new one.
 const SHOP_EARLY_SECONDS = 3600;
 const MAX_BODY_BYTES = 16 * 1024;
+/// Account deletion allows up to 64 shops in `owned`, matching account-deletion.ts.
+const DELETION_BODY_BYTES = 32 * 1024;
+/// Chat thread removal bodies carry at most 64 KB in chat.ts, plus room for the `shop` selector field here.
+const CHAT_REMOVAL_BODY_BYTES = 64 * 1024 + 512;
+/// Chat messages may carry an attached text file up to 192 KB in chat.ts, plus room for the `shop` selector field here.
+const CHAT_MESSAGE_BODY_BYTES = 192 * 1024 + 512;
 /// A token of the lifted auth: 32 random bytes in hex (auth-object.ts, `randomToken`).
 const LIFTED_TOKEN = /^[0-9a-f]{64}$/;
 /// The device id this route mints for a sign-in: `web-` and a UUID. The page never names one.
@@ -78,28 +121,373 @@ type Role = "owner" | "helper";
 type Jar = {
   signIn: { deviceId: string; refresh: string } | null;
   access: string | null;
-  shops: Map<string, { as: string; token: string }>;
+  shops: Map<string, { as: string; token: string; device: string | null }>;
 };
 
 /// A shop as the app is told of it: who owns it, the person's role there and the id their decisions name, and whether a
 /// session for it is ready. Never its session.
-type ShopView = { id: string; name: string; ownerName: string; role: Role; you: string | null; ready: boolean };
+type ShopView = {
+  id: string;
+  name: string;
+  ownerName: string;
+  role: Role;
+  you: string | null;
+  ready: boolean;
+  teamWaits?: string;
+};
+
+/// Allowed body fields for a shop-scoped write once `shop` is stripped: either an exact set of keys or an allowlist with
+/// optional required keys for routes that take optional fields.
+type KeysSpec =
+  | { exact: readonly string[] }
+  | { allowed: readonly string[]; required?: readonly string[] };
+
+type InnerCall = (request: Request, url: URL) => Promise<Response | null>;
+
+type ShopGetSpec = {
+  innerPath: string;
+  query: readonly string[];
+  target: (env: WebSessionEnv, ctx: ExecutionContext, flags: WebSessionFlags) => InnerCall;
+};
+
+type ShopWriteSpec = {
+  method: "POST" | "PUT";
+  innerPath: string;
+  keys: KeysSpec;
+  maxBytes?: number;
+  target: (env: WebSessionEnv, ctx: ExecutionContext, flags: WebSessionFlags) => InnerCall;
+};
+
+type ShopRouteEntry = {
+  GET?: ShopGetSpec;
+  POST?: ShopWriteSpec;
+  PUT?: ShopWriteSpec;
+};
+
+const callApprovals = (env: WebSessionEnv, _ctx: ExecutionContext, flags: WebSessionFlags): InnerCall =>
+  (request, url) => approvalsRoute(request, url, env, flags);
+const callChat = (env: WebSessionEnv, _ctx: ExecutionContext, flags: WebSessionFlags): InnerCall =>
+  (request, url) => chatRoute(request, url, env, flags);
+const callRoutines = (env: WebSessionEnv, ctx: ExecutionContext, _flags: WebSessionFlags): InnerCall =>
+  (request, url) => routinesRoute(request, url, env, ctx);
+const callMemory = (env: WebSessionEnv, ctx: ExecutionContext, _flags: WebSessionFlags): InnerCall =>
+  (request, url) => memoryRoute(request, url, env, ctx);
+const callBudget = (env: WebSessionEnv, _ctx: ExecutionContext, _flags: WebSessionFlags): InnerCall =>
+  (request, url) => budgetRoute(request, url, env);
+const callUpdates = (env: WebSessionEnv, _ctx: ExecutionContext, _flags: WebSessionFlags): InnerCall =>
+  (request, url) => readUpdates(request, url, env);
+const callVault = (env: WebSessionEnv, _ctx: ExecutionContext, _flags: WebSessionFlags): InnerCall =>
+  (request, url) => ownerVaultRoute(request, url, env);
+const callGoogle = (env: WebSessionEnv, _ctx: ExecutionContext, flags: WebSessionFlags): InnerCall =>
+  (request, url) => googleRoute(request, url, env, { flags });
+const callShops = (env: WebSessionEnv, ctx: ExecutionContext, _flags: WebSessionFlags): InnerCall =>
+  (request, url) => shopsRoute(request, url, env, ctx);
+const callSearch = (env: WebSessionEnv, _ctx: ExecutionContext, _flags: WebSessionFlags): InnerCall =>
+  (request, url) => searchRoute(request, url, env);
+
+/// Every static shop-scoped proxy route under `/v1/web/*`. Each checks `stillSignedIn` before using the shop's cookie,
+/// validates the query or body keys before forwarding, and passes the inner route's answer back through `passOn`.
+const SHOP_ROUTES: ReadonlyMap<string, ShopRouteEntry> = new Map([
+  // Approvals
+  ["/v1/web/approvals", { GET: { innerPath: "/v1/approvals", query: ["state", "limit"], target: callApprovals } }],
+
+  // Chat (static paths live here so `/removal` and `/remove` are never matched as a thread id)
+  ["/v1/web/chat/threads", { GET: { innerPath: "/v1/chat/threads", query: [], target: callChat } }],
+  // The shop's lifelong conversation with Manut (item 342a). Messages to it go through `/v1/web/chat/messages` with
+  // `thread: "companion"`, a value the field already carries, so that route's allowlist is unchanged.
+  ["/v1/web/chat/companion", { GET: { innerPath: "/v1/chat/companion", query: [], target: callChat } }],
+  ["/v1/web/chat/messages", {
+    POST: {
+      method: "POST",
+      innerPath: "/v1/chat/messages",
+      keys: { allowed: ["thread", "text", "note", "sentOnFrom", "file"], required: ["text"] },
+      maxBytes: CHAT_MESSAGE_BODY_BYTES,
+      target: callChat,
+    },
+  }],
+  ["/v1/web/chat/threads/removal", {
+    POST: {
+      method: "POST",
+      innerPath: "/v1/chat/threads/removal",
+      keys: { exact: ["id", "title"] },
+      maxBytes: CHAT_REMOVAL_BODY_BYTES,
+      target: callChat,
+    },
+  }],
+  ["/v1/web/chat/threads/removal/decision", {
+    POST: {
+      method: "POST",
+      innerPath: "/v1/chat/threads/removal/decision",
+      keys: { exact: ["approval", "seenRevision", "approve"] },
+      maxBytes: CHAT_REMOVAL_BODY_BYTES,
+      target: callChat,
+    },
+  }],
+  // The owner's pin on a task thread (item 343), kept with the thread so it follows them to every device.
+  ["/v1/web/chat/threads/pin", {
+    POST: {
+      method: "POST",
+      innerPath: "/v1/chat/threads/pin",
+      keys: { exact: ["id", "pinned"] },
+      target: callChat,
+    },
+  }],
+  ["/v1/web/chat/threads/remove", {
+    POST: {
+      method: "POST",
+      innerPath: "/v1/chat/threads/remove",
+      keys: { exact: ["id", "approval"] },
+      maxBytes: CHAT_REMOVAL_BODY_BYTES,
+      target: callChat,
+    },
+  }],
+
+  // Routines, schedules, team and first-week questions
+  ["/v1/web/routines", {
+    GET: { innerPath: "/v1/routines", query: [], target: callRoutines },
+    POST: {
+      method: "POST",
+      innerPath: "/v1/routines",
+      keys: { allowed: ["name", "action", "trigger", "timeZone", "asksFirst", "member"] },
+      target: callRoutines,
+    },
+  }],
+  ["/v1/web/schedules", { GET: { innerPath: "/v1/schedules", query: [], target: callShops } }],
+  ["/v1/web/routines/pause", {
+    POST: { method: "POST", innerPath: "/v1/routines/pause", keys: { exact: ["routineId"] }, target: callRoutines },
+  }],
+  ["/v1/web/routines/resume", {
+    POST: { method: "POST", innerPath: "/v1/routines/resume", keys: { exact: ["routineId"] }, target: callRoutines },
+  }],
+  // A routine's removal is the same three-step ask as a team member's: the exact routine and the name the owner saw, the
+  // owner's one press, then the removal that consumes that yes (routines.ts, removal-approval.ts).
+  ["/v1/web/routines/removal", {
+    POST: { method: "POST", innerPath: "/v1/routines/removal", keys: { exact: ["routineId", "name"] }, target: callRoutines },
+  }],
+  ["/v1/web/routines/removal/decision", {
+    POST: {
+      method: "POST",
+      innerPath: "/v1/routines/removal/decision",
+      keys: { exact: ["approval", "seenRevision", "approve"] },
+      target: callRoutines,
+    },
+  }],
+  ["/v1/web/routines/remove", {
+    POST: { method: "POST", innerPath: "/v1/routines/remove", keys: { exact: ["routineId", "approval"] }, target: callRoutines },
+  }],
+  ["/v1/web/routines/allowance", {
+    POST: {
+      method: "POST",
+      innerPath: "/v1/routines/allowance",
+      keys: { exact: ["routineId", "scope"] },
+      target: callRoutines,
+    },
+  }],
+  ["/v1/web/routines/allowance/revoke", {
+    POST: {
+      method: "POST",
+      innerPath: "/v1/routines/allowance/revoke",
+      keys: { exact: ["routineId"] },
+      target: callRoutines,
+    },
+  }],
+  ["/v1/web/team/pause", {
+    POST: { method: "POST", innerPath: "/v1/team/pause", keys: { exact: [] }, target: callRoutines },
+  }],
+  ["/v1/web/team/resume", {
+    POST: { method: "POST", innerPath: "/v1/team/resume", keys: { exact: [] }, target: callRoutines },
+  }],
+  ["/v1/web/team/member/pause", {
+    POST: { method: "POST", innerPath: "/v1/team/member/pause", keys: { exact: ["member"] }, target: callRoutines },
+  }],
+  ["/v1/web/team/member/resume", {
+    POST: { method: "POST", innerPath: "/v1/team/member/resume", keys: { exact: ["member"] }, target: callRoutines },
+  }],
+  ["/v1/web/team/add", {
+    POST: { method: "POST", innerPath: "/v1/team/add", keys: { exact: ["member"] }, target: callRoutines },
+  }],
+  ["/v1/web/team/removal", {
+    POST: { method: "POST", innerPath: "/v1/team/removal", keys: { exact: ["member"] }, target: callRoutines },
+  }],
+  ["/v1/web/team/removal/decision", {
+    POST: {
+      method: "POST",
+      innerPath: "/v1/team/removal/decision",
+      keys: { exact: ["approval", "seenRevision", "approve"] },
+      target: callRoutines,
+    },
+  }],
+  ["/v1/web/team/remove", {
+    POST: { method: "POST", innerPath: "/v1/team/remove", keys: { exact: ["member", "approval"] }, target: callRoutines },
+  }],
+  ["/v1/web/questions/answer", {
+    POST: { method: "POST", innerPath: "/v1/questions/answer", keys: { exact: ["questionId", "text"] }, target: callRoutines },
+  }],
+
+  // Customize / Memory (owner forget settles once through the three-step removal approval)
+  ["/v1/web/memory", { GET: { innerPath: "/v1/memory", query: [], target: callMemory } }],
+  ["/v1/web/memory/remember", {
+    POST: { method: "POST", innerPath: "/v1/memory/remember", keys: { exact: ["text"] }, target: callMemory },
+  }],
+  ["/v1/web/memory/confirm", {
+    POST: { method: "POST", innerPath: "/v1/memory/confirm", keys: { exact: ["id"] }, target: callMemory },
+  }],
+  ["/v1/web/memory/correct", {
+    POST: { method: "POST", innerPath: "/v1/memory/correct", keys: { exact: ["id", "text"] }, target: callMemory },
+  }],
+  ["/v1/web/memory/removal", {
+    POST: { method: "POST", innerPath: "/v1/memory/removal", keys: { exact: ["id", "text"] }, target: callMemory },
+  }],
+  ["/v1/web/memory/removal/decision", {
+    POST: {
+      method: "POST",
+      innerPath: "/v1/memory/removal/decision",
+      keys: { exact: ["approval", "seenRevision", "approve"] },
+      target: callMemory,
+    },
+  }],
+  ["/v1/web/memory/forget", {
+    POST: { method: "POST", innerPath: "/v1/memory/forget", keys: { exact: ["id", "approval"] }, target: callMemory },
+  }],
+
+  // Budget & limits
+  ["/v1/web/budget", { GET: { innerPath: "/v1/budget", query: [], target: callBudget } }],
+
+  // Manut's update feed (item 333a): the posts only. The live socket stays the desktop's, opened with its own ticket.
+  ["/v1/web/feed", { GET: { innerPath: "/v1/feed", query: ["before", "limit"], target: callUpdates } }],
+
+  // Search (item 348a): the words, the scope and the limit, and nothing else.
+  // The words travel in the body, never the URL: Cloudflare's request logs keep each URL. A GET is refused (405).
+  [WEB_SEARCH_PATH, {
+    POST: {
+      method: "POST",
+      innerPath: SEARCH_PATH,
+      keys: { allowed: ["q", "scope", "limit"], required: ["q"] },
+      target: callSearch,
+    },
+  }],
+
+  // Vault sign-ins and outposts (owner Connections)
+  ["/v1/web/vault/sign-ins", {
+    GET: { innerPath: "/v1/vault/sign-ins", query: [], target: callVault },
+    POST: {
+      method: "POST",
+      innerPath: "/v1/vault/sign-ins",
+      keys: { exact: ["site", "origins", "username", "password", "members"] },
+      target: callVault,
+    },
+  }],
+  ["/v1/web/vault/sign-ins/password", {
+    POST: {
+      method: "POST",
+      innerPath: "/v1/vault/sign-ins/password",
+      keys: { exact: ["signInId", "password"] },
+      target: callVault,
+    },
+  }],
+  ["/v1/web/vault/sign-ins/members", {
+    POST: {
+      method: "POST",
+      innerPath: "/v1/vault/sign-ins/members",
+      keys: { exact: ["signInId", "members"] },
+      target: callVault,
+    },
+  }],
+  ["/v1/web/vault/sign-ins/rename", {
+    POST: {
+      method: "POST",
+      innerPath: "/v1/vault/sign-ins/rename",
+      keys: { exact: ["signInId", "site"] },
+      target: callVault,
+    },
+  }],
+  ["/v1/web/vault/sign-ins/change", {
+    POST: {
+      method: "POST",
+      innerPath: "/v1/vault/sign-ins/change",
+      keys: { exact: ["signInId", "origins", "username", "password"] },
+      target: callVault,
+    },
+  }],
+  ["/v1/web/vault/sign-ins/remove", {
+    POST: { method: "POST", innerPath: "/v1/vault/sign-ins/remove", keys: { exact: ["signInId"] }, target: callVault },
+  }],
+  ["/v1/web/vault/outposts", { GET: { innerPath: "/v1/vault/outposts", query: [], target: callVault } }],
+  ["/v1/web/vault/outposts/rename", {
+    POST: {
+      method: "POST",
+      innerPath: "/v1/vault/outposts/rename",
+      keys: { exact: ["outpostId", "name"] },
+      target: callVault,
+    },
+  }],
+  ["/v1/web/vault/outposts/remove", {
+    POST: { method: "POST", innerPath: "/v1/vault/outposts/remove", keys: { exact: ["outpostId"] }, target: callVault },
+  }],
+
+  // Google Sheets for Ton's books
+  ["/v1/web/google", { GET: { innerPath: "/v1/google", query: [], target: callGoogle } }],
+  ["/v1/web/google/connect", {
+    POST: { method: "POST", innerPath: "/v1/google/connect", keys: { exact: [] }, target: callGoogle },
+  }],
+  ["/v1/web/google/disconnect", {
+    POST: { method: "POST", innerPath: "/v1/google/disconnect", keys: { exact: [] }, target: callGoogle },
+  }],
+  ["/v1/web/google/books", {
+    POST: { method: "POST", innerPath: "/v1/google/books", keys: { exact: ["month"] }, target: callGoogle },
+  }],
+
+  // Cloud consent and shop export
+  ["/v1/web/consent/cloud", {
+    GET: { innerPath: "/v1/consent/cloud", query: [], target: callShops },
+    PUT: { method: "PUT", innerPath: "/v1/consent/cloud", keys: { exact: ["enabled"] }, target: callShops },
+  }],
+  ["/v1/web/tenant/export", { GET: { innerPath: "/v1/tenant/export", query: [], target: callShops } }],
+]);
 
 /// `/v1/web/*`. Answers null for every other path. The browser checks come first, before the method or the cookies, so a
 /// request another site made a browser send learns nothing, not even which routes exist.
 export async function webSessionRoute(request: Request, url: URL, env: WebSessionEnv, ctx: ExecutionContext,
-  flags: JobFlags): Promise<Response | null> {
+  flags: WebSessionFlags): Promise<Response | null> {
   if (!url.pathname.startsWith("/v1/web/")) return null;
   const refused = fromThisApp(request, url);
   if (refused) return refused;
   const jar = cookiesOf(request);
-  const decision = /^\/v1\/web\/approvals\/([^/]+)\/decision$/.exec(url.pathname);
   try {
+    // Signed-in person routes (mint, refresh, list shops, create shop, mint owner link code, sign out, delete account).
     if (url.pathname === "/v1/web/sign-in") return await signIn(request, url, env, ctx, jar);
     if (url.pathname === "/v1/web/shops") return await shops(request, url, env, ctx, jar);
+    if (url.pathname === "/v1/web/shops/new") return await newShop(request, url, env, ctx, jar);
+    if (url.pathname === "/v1/web/shops/owner-code") return await ownerCode(request, url, env, ctx, jar);
     if (url.pathname === "/v1/web/sign-out") return await signOut(request, url, env, ctx, jar);
-    if (url.pathname === "/v1/web/approvals") return await approvals(request, url, env, flags, jar);
-    if (decision?.[1]) return await decide(request, url, env, flags, jar, decision[1]);
+    if (url.pathname === WEB_ACCOUNT_DELETION_PATH) return await accountDeletion(request, url, env, jar);
+
+    // Static shop-scoped proxy routes. Checked before parameterized patterns so `/threads/remove` never matches `:id`.
+    const entry = SHOP_ROUTES.get(url.pathname);
+    if (entry) return await dispatchShopRoute(request, url, env, ctx, flags, jar, entry);
+
+    // Parameterized shop-scoped proxy routes.
+    const approval = /^\/v1\/web\/approvals\/([^/]+)\/(decision|pass-on)$/.exec(url.pathname);
+    if (approval?.[1] && approval[2]) {
+      if (request.method !== "POST") return answer({ error: "method_not_allowed" }, 405);
+      const leaf = approval[2];
+      return await shopWrite(request, url, env, jar, {
+        method: "POST",
+        innerPath: `/v1/approvals/${approval[1]}/${leaf}`,
+        keys: leaf === "decision" ? { exact: ["optionId", "seenRevision"] } : { exact: ["note"] },
+        target: callApprovals,
+      }, ctx, flags);
+    }
+
+    const thread = /^\/v1\/web\/chat\/threads\/([^/]+)$/.exec(url.pathname);
+    if (thread?.[1]) {
+      if (request.method !== "GET") return answer({ error: "method_not_allowed" }, 405);
+      return await shopGet(request, url, env, jar, {
+        innerPath: `/v1/chat/threads/${thread[1]}`,
+        query: ["before", "limit"],
+        target: callChat,
+      }, ctx, flags);
+    }
   } catch {
     return answer({ error: "web_unavailable" }, 503);
   }
@@ -112,8 +500,8 @@ export async function webSessionRoute(request: Request, url: URL, env: WebSessio
 
 /// The refusal for a request this app's page did not make, or null. The header is needed on every route, reads included,
 /// so no plain link or form can reach one; a request that names its origin must name this one; and a change must name
-/// it, as every browser does on a POST.
-function fromThisApp(request: Request, url: URL): Response | null {
+/// it, as every browser does on a POST or PUT.
+export function fromThisApp(request: Request, url: URL): Response | null {
   if (request.headers.get(WEB_HEADER) !== "1") return answer({ error: "csrf_required" }, 403);
   const origin = request.headers.get("origin");
   if (origin !== null && origin !== url.origin) return answer({ error: "origin_forbidden" }, 403);
@@ -140,10 +528,16 @@ function cookiesOf(request: Request): Jar {
     } else if (name === ACCESS_COOKIE && !jar.access) {
       if (LIFTED_TOKEN.test(value)) jar.access = value;
     } else if (name.startsWith(SHOP_COOKIE_PREFIX) && !jar.shops.has(name)) {
-      const tilde = value.indexOf("~");
-      const as = value.slice(0, tilde);
-      const token = value.slice(tilde + 1);
-      if (tilde > 0 && DECIDER.test(as) && SHOP_TOKEN.test(token)) jar.shops.set(name, { as, token });
+      // A value is `<device>!<as>~<token>`, bound to the sign-in that opened it. One without the binding (from before it
+      // existed) reads as unbound and is never used: the shops listing replaces it.
+      const bang = value.indexOf("!");
+      const bound = bang > 0 && WEB_DEVICE.test(value.slice(0, bang));
+      const device = bound ? value.slice(0, bang) : null;
+      const rest = bound ? value.slice(bang + 1) : value;
+      const tilde = rest.indexOf("~");
+      const as = rest.slice(0, tilde);
+      const token = rest.slice(tilde + 1);
+      if (tilde > 0 && DECIDER.test(as) && SHOP_TOKEN.test(token)) jar.shops.set(name, { as, token, device });
     }
   }
   return jar;
@@ -176,15 +570,28 @@ function clearCookie(name: string): string {
   return `${name}=; Max-Age=0; Path=/; Secure; HttpOnly; SameSite=Strict`;
 }
 
-/// An answer of this file: JSON, never stored by a browser or a proxy, with the cookies it sets or clears.
-function answer(body: unknown, status = 200, cookies: readonly string[] = []): Response {
-  const headers = new Headers({ "content-type": "application/json", "cache-control": "no-store" });
+/// An answer of this file: JSON, never stored by a browser or a proxy, with zero CORS headers and only the cookies and
+/// safe extra headers (such as `retry-after`) it explicitly sets.
+function answer(body: unknown, status = 200, cookies: readonly string[] = [], extra: Record<string, string> = {}): Response {
+  const headers = new Headers({ "content-type": "application/json", "cache-control": "no-store", ...extra });
   for (const cookie of cookies) headers.append("set-cookie", cookie);
   return new Response(JSON.stringify(body), { status, headers });
 }
 
+function retryHeader(response: Response): Record<string, string> {
+  const retryAfter = response.headers.get("retry-after");
+  return retryAfter ? { "retry-after": retryAfter } : {};
+}
+
 function isRecord(value: unknown): value is Record<string, unknown> {
   return value !== null && typeof value === "object" && !Array.isArray(value);
+}
+
+/// Whether `body` matches `spec`: exact keys when `exact` is set, or every key in `allowed` plus every `required` key.
+function keysMatch(body: Record<string, unknown>, spec: KeysSpec): boolean {
+  if ("exact" in spec) return hasExactly(body, spec.exact);
+  const present = Object.keys(body);
+  return present.every((key) => spec.allowed.includes(key)) && (spec.required ?? []).every((key) => key in body);
 }
 
 /// A body of exactly `{}`, or none at all; anything else is refused, so nothing a page adds is ever read.
@@ -250,6 +657,22 @@ async function accessOf(env: WebSessionEnv, jar: Jar, cookies: string[], again =
   return tokens.accessToken;
 }
 
+/// Calls a signed-in person route with the person's access token, refreshing once on a 401 so an access token that just
+/// expired or was rotated seamlessly renews. Returns null when the person is signed out.
+async function withPersonSession(env: WebSessionEnv, jar: Jar, cookies: string[],
+  run: (access: string) => Promise<Response | null>): Promise<Response | null> {
+  let response: Response | null = null;
+  for (let attempt = 0; attempt < 2; attempt += 1) {
+    const access = await accessOf(env, jar, cookies, attempt > 0);
+    if (!access) return null;
+    response = await run(access);
+    // An access token the lifted auth no longer holds (signed out elsewhere, or past its hour) is refreshed once.
+    if (response?.status !== 401) break;
+    await response.body?.cancel();
+  }
+  return !response || response.status === 401 ? null : response;
+}
+
 /// Ends, best effort, every session the browser holds: each shop session through `POST /v1/shops/session/end`, as the
 /// desktop does on signing out, and the sign-in through the lifted auth's own `DELETE /v1/auth/session`, with an access
 /// token refreshed for it when the browser holds none. A session that cannot be ended now runs out by itself: a shop
@@ -281,7 +704,7 @@ function clearAll(jar: Jar): string[] {
 }
 
 /// Whether the person's sign-in still holds, which every route here that uses a shop cookie asks first: a shop session
-/// reads and decides nothing for a browser whose sign-in is over, whether it ran out at the lifted auth's 90 days, ended
+/// reads and acts on nothing for a browser whose sign-in is over, whether it ran out at the lifted auth's 90 days, ended
 /// with the person's data, or was signed out. The access cookie's token is checked as the lifted auth checks every
 /// session, and with none, or one it no longer holds, the sign-in cookie refreshes it, with the cookies that refresh sets
 /// added to `cookies`. A check that cannot be made throws, so it is answered as the API being unavailable, never as
@@ -298,7 +721,7 @@ async function stillSignedIn(env: WebSessionEnv, jar: Jar, cookies: string[]): P
 }
 
 /// What every route here answers once the sign-in is over: 401 `signed_out`, with `emailSignIn` as on opening, and every
-/// shop cookie the browser sent cleared with the access cookie, so nothing it keeps can read or decide for a shop any
+/// shop cookie the browser sent cleared with the access cookie, so nothing it keeps can read or act for a shop any
 /// more. The sign-in cookie is left as it is: another tab's refresh may just have set the one that works, and one that no
 /// longer works only fails again, until a new sign-in replaces it or it runs out.
 function signedOut(env: WebSessionEnv, jar: Jar): Response {
@@ -306,8 +729,102 @@ function signedOut(env: WebSessionEnv, jar: Jar): Response {
     [clearCookie(ACCESS_COOKIE), ...[...jar.shops.keys()].map(clearCookie)]);
 }
 
+/// A shop cookie's value, bound to the sign-in whose device id is in the jar. A response that lands after the browser
+/// switched accounts would otherwise install the previous person's shop session beside the new person's sign-in, and
+/// `stillSignedIn` alone would let it through. Each sign-in has its own random device id, which a refresh keeps. With no
+/// sign-in to bind to the value is left unbound, which `boundToSignIn` never accepts.
+function shopValue(jar: Jar, as: string, token: string): string {
+  return jar.signIn ? `${jar.signIn.deviceId}!${as}~${token}` : `${as}~${token}`;
+}
+
+/// Whether a held shop session was opened under the sign-in the browser holds now.
+function boundToSignIn(jar: Jar, held: { device: string | null }): boolean {
+  return held.device !== null && jar.signIn !== null && held.device === jar.signIn.deviceId;
+}
+
+/// The session the browser holds for `shop`, with its cookie's name, or null.
+async function heldFor(jar: Jar, shop: string): Promise<{ name: string; token: string } | null> {
+  const name = await shopCookieName(shop);
+  const held = jar.shops.get(name);
+  return held && tokenShop(held.token) === shop && boundToSignIn(jar, held) ? { name, token: held.token } : null;
+}
+
+/// A shop route's answer, passed on as it was, with its shop named on a 401, and the cookies a refresh of the sign-in set
+/// (`cookies`). A shop session the shop no longer holds is answered 401 `session_ended`, and its cookie cleared, so the
+/// app reads the person's shops again, which opens a new one; a session that removal or unlinking ended keeps its own
+/// answer (`removed`, `unlinked`, with when), and its cookie is cleared too, as nothing can open it again.
+async function passOn(response: Response, shop: string, name: string, cookies: readonly string[]): Promise<Response> {
+  const body = await jsonOf(response);
+  if (response.status === 401) {
+    const ended = isRecord(body) && (body.error === "removed" || body.error === "unlinked") ? body : { error: "session_ended" };
+    return answer({ ...ended, shop }, 401, [...cookies, clearCookie(name)]);
+  }
+  return answer(body, response.status, cookies, retryHeader(response));
+}
+
 // ---------------------------------------------------------------------------
-// The routes
+// Shop-scoped proxy helpers
+// ---------------------------------------------------------------------------
+
+/// Dispatches a static shop-scoped route by method, refusing any unsupported method with 405 before touching cookies.
+async function dispatchShopRoute(request: Request, url: URL, env: WebSessionEnv, ctx: ExecutionContext,
+  flags: WebSessionFlags, jar: Jar, entry: ShopRouteEntry): Promise<Response> {
+  if (request.method === "GET" && entry.GET) return shopGet(request, url, env, jar, entry.GET, ctx, flags);
+  if (request.method === "POST" && entry.POST) return shopWrite(request, url, env, jar, entry.POST, ctx, flags);
+  if (request.method === "PUT" && entry.PUT) return shopWrite(request, url, env, jar, entry.PUT, ctx, flags);
+  return answer({ error: "method_not_allowed" }, 405);
+}
+
+/// Proxies a `GET` route scoped to one shop: `?shop=<tenant>` plus only the query keys listed in `spec.query`, with no
+/// repeated parameters. Checks `stillSignedIn` before forwarding with that shop's own session cookie.
+async function shopGet(request: Request, url: URL, env: WebSessionEnv, jar: Jar, spec: ShopGetSpec,
+  ctx: ExecutionContext, flags: WebSessionFlags): Promise<Response> {
+  if (request.method !== "GET") return answer({ error: "method_not_allowed" }, 405);
+  const names = [...url.searchParams.keys()];
+  const shop = url.searchParams.get("shop");
+  if (names.some((name) => name !== "shop" && !spec.query.includes(name)) ||
+      names.length !== new Set(names).size || !isValidTenant(shop)) {
+    return answer({ error: "invalid_request" }, 400);
+  }
+  const cookies: string[] = [];
+  if (!(await stillSignedIn(env, jar, cookies))) return signedOut(env, jar);
+  const held = await heldFor(jar, shop);
+  if (!held) return answer({ error: "session_ended", shop }, 401, cookies);
+  const query = new URLSearchParams();
+  for (const name of spec.query) {
+    const value = url.searchParams.get(name);
+    if (value !== null) query.set(name, value);
+  }
+  const targetPath = query.size > 0 ? `${spec.innerPath}?${query.toString()}` : spec.innerPath;
+  const sent = inner(url, targetPath, "GET", held.token);
+  const response = await spec.target(env, ctx, flags)(sent.request, sent.url);
+  return response ? passOn(response, shop, held.name, cookies) : answer({ error: "not_found" }, 404, cookies);
+}
+
+/// Proxies a `POST` or `PUT` route scoped to one shop: no query string, JSON body holding `shop` plus only the keys
+/// allowed by `spec.keys`. Strips `shop`, checks `stillSignedIn`, and forwards the remaining body with that shop's own
+/// session cookie so role, tenant and approval-core enforcement run identically to the desktop.
+async function shopWrite(request: Request, url: URL, env: WebSessionEnv, jar: Jar, spec: ShopWriteSpec,
+  ctx: ExecutionContext, flags: WebSessionFlags): Promise<Response> {
+  if (request.method !== spec.method) return answer({ error: "method_not_allowed" }, 405);
+  if (url.search !== "") return answer({ error: "invalid_request" }, 400);
+  const parsed = await readJsonBody<unknown>(request, spec.maxBytes ?? MAX_BODY_BYTES);
+  if (!parsed.ok) return answer({ error: parsed.error }, parsed.status);
+  const body = parsed.value;
+  if (!isRecord(body) || !isValidTenant(body.shop)) return answer({ error: "invalid_request" }, 400);
+  const { shop, ...rest } = body;
+  if (!keysMatch(rest, spec.keys)) return answer({ error: "invalid_request" }, 400);
+  const cookies: string[] = [];
+  if (!(await stillSignedIn(env, jar, cookies))) return signedOut(env, jar);
+  const held = await heldFor(jar, shop);
+  if (!held) return answer({ error: "session_ended", shop }, 401, cookies);
+  const sent = inner(url, spec.innerPath, spec.method, held.token, rest);
+  const response = await spec.target(env, ctx, flags)(sent.request, sent.url);
+  return response ? passOn(response, shop, held.name, cookies) : answer({ error: "not_found" }, 404, cookies);
+}
+
+// ---------------------------------------------------------------------------
+// Signed-in person routes
 // ---------------------------------------------------------------------------
 
 /// `POST /v1/web/sign-in` with exactly `{ email, code }`: signs in with a code sent by email, as `POST /v1/auth/exchange`
@@ -361,17 +878,11 @@ async function shops(request: Request, url: URL, env: WebSessionEnv, ctx: Execut
   const refused = await emptyBody(request);
   if (refused) return refused;
   const cookies: string[] = [];
-  let listed: Response | null = null;
-  for (let attempt = 0; attempt < 2; attempt += 1) {
-    const access = await accessOf(env, jar, cookies, attempt > 0);
-    if (!access) return signedOut(env, jar);
+  const listed = await withPersonSession(env, jar, cookies, (access) => {
     const list = inner(url, "/v1/shops", "GET", access);
-    listed = await shopsRoute(list.request, list.url, env, ctx);
-    // An access token the lifted auth no longer holds (signed out elsewhere, or past its hour) is refreshed once.
-    if (listed?.status !== 401) break;
-    await listed.body?.cancel();
-  }
-  if (!listed || listed.status === 401) return signedOut(env, jar);
+    return shopsRoute(list.request, list.url, env, ctx);
+  });
+  if (!listed) return signedOut(env, jar);
   const body = await jsonOf(listed);
   if (!listed.ok || !isRecord(body) || !Array.isArray(body.shops)) return answer({ error: "shops_unavailable" }, 503, cookies);
   const access = jar.access ?? "";
@@ -383,9 +894,15 @@ async function shops(request: Request, url: URL, env: WebSessionEnv, ctx: Execut
     const name = await shopCookieName(entry.id);
     if (kept.has(name)) continue;
     kept.add(name);
-    const shop = { id: entry.id, name: entry.name, ownerName: entry.ownerName, role: entry.role as Role };
+    const shop = {
+      id: entry.id,
+      name: entry.name,
+      ownerName: entry.ownerName,
+      role: entry.role as Role,
+      ...(typeof entry.teamWaits === "string" ? { teamWaits: entry.teamWaits } : {}),
+    };
     const held = jar.shops.get(name);
-    if (held && tokenShop(held.token) === shop.id) {
+    if (held && tokenShop(held.token) === shop.id && boundToSignIn(jar, held)) {
       views.push({ ...shop, you: held.as, ready: true });
       continue;
     }
@@ -400,7 +917,7 @@ async function shops(request: Request, url: URL, env: WebSessionEnv, ctx: Execut
     if (opened?.ok && typeof token === "string" && tokenShop(token) === shop.id && typeof expiresAt === "string" &&
         (role === "owner" || role === "helper") && typeof as === "string" && DECIDER.test(as)) {
       const seconds = (Date.parse(expiresAt) - Date.now()) / 1000 - SHOP_EARLY_SECONDS;
-      cookies.push(setCookie(name, `${as}~${token}`, seconds));
+      cookies.push(setCookie(name, shopValue(jar, as, token), seconds));
       views.push({ ...shop, role, you: as, ready: true });
     } else {
       views.push({ ...shop, you: null, ready: false });
@@ -408,6 +925,73 @@ async function shops(request: Request, url: URL, env: WebSessionEnv, ctx: Execut
   }
   for (const name of jar.shops.keys()) if (!kept.has(name)) cookies.push(clearCookie(name));
   return answer({ shops: views }, 200, cookies);
+}
+
+/// `POST /v1/web/shops/new` with exactly `{ name, ownerName, template }`: makes a self-serve shop for the signed-in person
+/// through `POST /v1/shops/new`. The inner route returns the newly minted owner session token, which this proxy stores in
+/// an `HttpOnly` shop cookie and strips from the JSON response so no bearer token ever reaches browser script.
+async function newShop(request: Request, url: URL, env: WebSessionEnv, ctx: ExecutionContext, jar: Jar): Promise<Response> {
+  if (request.method !== "POST") return answer({ error: "method_not_allowed" }, 405);
+  // Closed: nothing is read and AUTH is not woken while sign-ups are closed, matching self-serve.ts.
+  if (!signUpsOpen(env)) return answer({ error: "sign_ups_closed" }, 403);
+  if (url.search !== "") return answer({ error: "invalid_request" }, 400);
+  const parsed = await readJsonBody<unknown>(request, MAX_BODY_BYTES);
+  if (!parsed.ok) return answer({ error: parsed.error }, parsed.status);
+  const body = parsed.value;
+  if (!isRecord(body) || !hasExactly(body, ["name", "ownerName", "template"])) {
+    return answer({ error: "invalid_request" }, 400);
+  }
+  const cookies: string[] = [];
+  const response = await withPersonSession(env, jar, cookies, (access) => {
+    const create = inner(url, "/v1/shops/new", "POST", access, body);
+    // The inner route counts every make against the source it came from (self-serve.ts, `SELF_SERVE_MAKES_PER_SOURCE_DAY`)
+    // and makes nothing when it cannot read one, so the browser's own address, which Cloudflare set on the outer request,
+    // goes with it. A browser cannot set this header on the outer request: Cloudflare replaces it at the edge.
+    const ip = request.headers.get("cf-connecting-ip");
+    if (ip !== null) create.request.headers.set("cf-connecting-ip", ip);
+    return shopsRoute(create.request, create.url, env, ctx);
+  });
+  if (!response) return signedOut(env, jar);
+  const result = await jsonOf(response);
+  if (!response.ok) return answer(result, response.status, cookies, retryHeader(response));
+  if (!isRecord(result)) return answer({ error: "web_unavailable" }, 503, cookies);
+  const shop = isRecord(result.shop) ? result.shop : null;
+  const session = isRecord(result.session) ? result.session : null;
+  const account = isRecord(result.account) ? result.account : null;
+  const shopId = shop && isValidTenant(shop.id) ? shop.id : null;
+  const token = session && typeof session.accessToken === "string" ? session.accessToken : null;
+  const expiresAt = session && typeof session.expiresAt === "string" ? session.expiresAt : null;
+  const as = account && typeof account.id === "string" && DECIDER.test(account.id) ? account.id : null;
+  if (!shop || !shopId || typeof shop.name !== "string" || typeof shop.ownerName !== "string" ||
+      result.role !== "owner" || !token || tokenShop(token) !== shopId || !expiresAt || !as) {
+    return answer({ error: "web_unavailable" }, 503, cookies);
+  }
+  const seconds = (Date.parse(expiresAt) - Date.now()) / 1000 - SHOP_EARLY_SECONDS;
+  cookies.push(setCookie(await shopCookieName(shopId), shopValue(jar, as, token), seconds));
+  return answer({
+    shop: { id: shopId, name: shop.name, ownerName: shop.ownerName, template: shop.template ?? null },
+    role: "owner",
+    account: { id: as },
+    you: as,
+    ready: true,
+    ...(typeof result.teamWaits === "string" ? { teamWaits: result.teamWaits } : {}),
+  }, response.status, cookies);
+}
+
+/// `POST /v1/web/shops/owner-code` with `{}` or no body: mints a one-use operator link code for the signed-in person
+/// through `POST /v1/shops/owner-code`.
+async function ownerCode(request: Request, url: URL, env: WebSessionEnv, ctx: ExecutionContext, jar: Jar): Promise<Response> {
+  if (request.method !== "POST") return answer({ error: "method_not_allowed" }, 405);
+  if (url.search !== "") return answer({ error: "invalid_request" }, 400);
+  const refused = await emptyBody(request);
+  if (refused) return refused;
+  const cookies: string[] = [];
+  const response = await withPersonSession(env, jar, cookies, (access) => {
+    const ask = inner(url, "/v1/shops/owner-code", "POST", access, {});
+    return shopsRoute(ask.request, ask.url, env, ctx);
+  });
+  if (!response) return signedOut(env, jar);
+  return answer(await jsonOf(response), response.status, cookies, retryHeader(response));
 }
 
 /// `POST /v1/web/sign-out` with `{}`: ends every session the browser holds (`endEverything`) and clears every cookie,
@@ -421,71 +1005,31 @@ async function signOut(request: Request, url: URL, env: WebSessionEnv, ctx: Exec
   return answer({ signedOut: true, shopsEnded }, 200, clearAll(jar));
 }
 
-/// The session the browser holds for `shop`, with its cookie's name, or null.
-async function heldFor(jar: Jar, shop: string): Promise<{ name: string; token: string } | null> {
-  const name = await shopCookieName(shop);
-  const held = jar.shops.get(name);
-  return held && tokenShop(held.token) === shop ? { name, token: held.token } : null;
-}
-
-/// A shop route's answer, passed on as it was, with its shop named on a 401, and the cookies a refresh of the sign-in set
-/// (`cookies`). A shop session the shop no longer holds is answered 401 `session_ended`, and its cookie cleared, so the
-/// app reads the person's shops again, which opens a new one; a session that removal or unlinking ended keeps its own
-/// answer (`removed`, `unlinked`, with when), and its cookie is cleared too, as nothing can open it again.
-async function passOn(response: Response, shop: string, name: string, cookies: readonly string[]): Promise<Response> {
-  const body = await jsonOf(response);
-  if (response.status === 401) {
-    const ended = isRecord(body) && (body.error === "removed" || body.error === "unlinked") ? body : { error: "session_ended" };
-    return answer({ ...ended, shop }, 401, [...cookies, clearCookie(name)]);
-  }
-  return answer(body, response.status, cookies);
-}
-
-/// `GET /v1/web/approvals?shop=…&state=open|recent[&limit=…]`: that shop's approvals, as `GET /v1/approvals` answers
-/// them to the shop's own session. Only `shop`, `state` and `limit` may be in the query, and the shop route checks the
-/// last two. 401 `signed_out`, with every shop cookie cleared, once the person's sign-in is over (`stillSignedIn`), and
-/// 401 `session_ended` with `shop` when the browser holds no session for it.
-async function approvals(request: Request, url: URL, env: WebSessionEnv, flags: JobFlags, jar: Jar): Promise<Response> {
-  if (request.method !== "GET") return answer({ error: "method_not_allowed" }, 405);
-  const names = [...url.searchParams.keys()];
-  const shop = url.searchParams.get("shop");
-  if (names.some((name) => name !== "shop" && name !== "state" && name !== "limit") ||
-      names.length !== new Set(names).size || !isValidTenant(shop)) {
-    return answer({ error: "invalid_request" }, 400);
-  }
-  const cookies: string[] = [];
-  if (!(await stillSignedIn(env, jar, cookies))) return signedOut(env, jar);
-  const held = await heldFor(jar, shop);
-  if (!held) return answer({ error: "session_ended", shop }, 401, cookies);
-  const query = new URLSearchParams();
-  for (const name of ["state", "limit"]) {
-    const value = url.searchParams.get(name);
-    if (value !== null) query.set(name, value);
-  }
-  const list = inner(url, `/v1/approvals?${query.toString()}`, "GET", held.token);
-  const response = await approvalsRoute(list.request, list.url, env, flags);
-  return response ? passOn(response, shop, held.name, cookies) : answer({ error: "not_found" }, 404, cookies);
-}
-
-/// `POST /v1/web/approvals/{requestId}/decision` with exactly `{ shop, optionId, seenRevision }`: decides one of that
-/// shop's requests through `POST /v1/approvals/{requestId}/decision` with the shop's own session, which takes who decides
-/// from that session and passes the decision through approval-core. The route's answers are passed on as they are. Once
-/// the person's sign-in is over nothing is decided: 401 `signed_out`, with every shop cookie cleared (`stillSignedIn`).
-async function decide(request: Request, url: URL, env: WebSessionEnv, flags: JobFlags, jar: Jar, requestId: string):
-  Promise<Response> {
+/// `POST /v1/web/account/deletion` with exactly `{ owned: [{ shop, name }] }`: deletes the signed-in person's own account
+/// through `POST /v1/account/deletion`. On success, every web cookie is cleared (just like sign-out) without emitting any
+/// refreshed session cookie. On a refusal or an incomplete wipe, the session cookies remain so the person can correct a
+/// name or retry to finish the deletion.
+async function accountDeletion(request: Request, url: URL, env: WebSessionEnv, jar: Jar): Promise<Response> {
   if (request.method !== "POST") return answer({ error: "method_not_allowed" }, 405);
-  const parsed = await readJsonBody<unknown>(request, MAX_BODY_BYTES);
+  if (url.search !== "") return answer({ error: "invalid_request" }, 400);
+  const parsed = await readJsonBody<unknown>(request, DELETION_BODY_BYTES);
   if (!parsed.ok) return answer({ error: parsed.error }, parsed.status);
   const body = parsed.value;
-  if (!isRecord(body) || !hasExactly(body, ["shop", "optionId", "seenRevision"]) || !isValidTenant(body.shop)) {
-    return answer({ error: "invalid_request" }, 400);
-  }
+  if (!isRecord(body) || !hasExactly(body, ["owned"])) return answer({ error: "invalid_request" }, 400);
   const cookies: string[] = [];
-  if (!(await stillSignedIn(env, jar, cookies))) return signedOut(env, jar);
-  const held = await heldFor(jar, body.shop);
-  if (!held) return answer({ error: "session_ended", shop: body.shop }, 401, cookies);
-  const sent = inner(url, `/v1/approvals/${requestId}/decision`, "POST", held.token,
-    { optionId: body.optionId, seenRevision: body.seenRevision });
-  const response = await approvalsRoute(sent.request, sent.url, env, flags);
-  return response ? passOn(response, body.shop, held.name, cookies) : answer({ error: "not_found" }, 404, cookies);
+  let response: Response | null;
+  try {
+    response = await withPersonSession(env, jar, cookies, (access) => {
+      const del = inner(url, "/v1/account/deletion", "POST", access, body);
+      return accountRoute(del.request, del.url, env);
+    });
+  } catch {
+    // The sign-in may have been rotated just before AUTH failed: the new cookies must reach the browser, or its old
+    // grant is already spent and the next try answers signed_out although nothing was deleted.
+    return answer({ error: "web_unavailable" }, 503, cookies);
+  }
+  if (!response) return signedOut(env, jar);
+  const result = await jsonOf(response);
+  if (response.ok) return answer(result, response.status, clearAll(jar));
+  return answer(result, response.status, cookies);
 }

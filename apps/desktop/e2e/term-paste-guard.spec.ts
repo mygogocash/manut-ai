@@ -4,6 +4,7 @@
 // guard covers the right-click paste and the bottom panel's terminals, and Settings > Terminal has the switch.
 import { expect, test, type Page } from "@playwright/test";
 import { feed, mock, newTerminal, openApp, settle, typed } from "./term-find-helpers";
+import { settingsFromMenu } from "./start";
 
 test.use({ colorScheme: "dark" });
 test.beforeEach(async () => {
@@ -145,7 +146,7 @@ test("the bottom panel's terminal asks before a multi-line paste reaches its she
 
 test("Settings > Terminal has \"Confirm multi-line paste\", on by default, and turning it off is stored", async ({ page }) => {
   await openApp(page);
-  await page.getByTestId("nav-settings").click();
+  await settingsFromMenu(page);
   await page.getByTestId("settings-nav-terminal").click();
   const sw = page.getByTestId("term-confirm-paste");
   await expect(page.getByTestId("term-confirm-paste-row")).toContainText("Confirm multi-line paste");

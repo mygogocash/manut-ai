@@ -2,7 +2,7 @@ import type { pal as en } from "../en/pal";
 
 export const pal: Record<keyof typeof en, string> = {
   "pal.title": "명령 팔레트",
-  "pal.ph": "페이지로 이동, 작업 실행, 채팅 찾기",
+  "pal.ph": "채팅, 팀원, 작업 검색",
   "pal.go": "이동",
   "pal.do": "작업",
   "pal.chats": "채팅",
@@ -20,4 +20,13 @@ export const pal: Record<keyof typeof en, string> = {
   "pal.bucket.recent": "Recent",
   "pal.switchHelp": "Press again to move, Shift to go back. Release the modifier to open. Esc cancels.",
   "pal.switchKeysHelp": "Arrows to move, Enter to open. Esc cancels.",
+  // ⌘K as the sidebar's Search (item 323, chat.md "Search everything"): the newest chats before anything is typed, the members
+  // found by name, how many results a screen reader hears, and the way forward when nothing matches
+  "pal.recent": "최근",
+  "pal.member": "팀원",
+  "pal.count": "결과 {n}개",
+  "pal.count1": "결과 1개",
+  "pal.noneIn": "채팅 {n}개에서 \"{q}\"와 일치하는 것이 없습니다",
+  "pal.noneIn1": "채팅 1개에서 \"{q}\"와 일치하는 것이 없습니다",
+  "pal.askManut": "대신 Manut에게 묻기",
 };

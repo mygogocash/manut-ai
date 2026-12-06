@@ -2,6 +2,8 @@
 // in a pseudo-terminal (src-tauri/src/sessions.rs) or in its structured chat mode on pipes
 // (src-tauri/src/agent_chat.rs). In a plain browser (dev, e2e against the mock bridge) there is no shell,
 // so a mock host echoes terminal typing and a mock agent answers chats with the same events.
+import type { Read } from "./journalProtocol.gen";
+import type { Effect } from "./outbox.gen";
 import type { LaneFiles, FileView, FileSearch, FileSaved } from "../code/fileRead";
 import type { HistoryHost } from "./term/history";
 import { type AgentId, type AgentInfo } from "./agents";
@@ -16,6 +18,7 @@ import { type LaneFolder, type LaneReview } from "../code/laneFolder";
 import { type LaneRemote } from "../code/laneRemote";
 import type { SavedKeys } from "../code/secrets";
 import { type GitView } from "../code/moved";
+import type { GitSettings } from "../code/command";
 import { type KeptLane, type LaneCleaned, type LaneLanded, type LaneMade, type LaneReleased, type LaneRemoveAsk, type LaneRemoved, type ProjectBranch } from "../code/laneBranch";
 import { type AgentConfig } from "../settings/mcp/agentConfig";
 import { type InstallAsk, type InstallDone, type LinkRead, type ReadSkill } from "../runtime/skillBundle";
@@ -23,6 +26,7 @@ import { type MergeMark, type MergeMethod, type NewProjectMade, type Pulled, typ
 import { type ProviderPatch, type ProviderView, type SignIn } from "../settings/providers/model";
 import { type ImportFound } from "../importPast/offer";
 import { inTauri } from "../lib/tauri";
+import type { OwnKeyHost } from "../runtime/ownKey";
 import { TauriHost } from "./host.tauri";
 import { MockHost } from "./host.mock";
 import type { LaneStart } from "./host.mock";
@@ -53,6 +57,12 @@ export type ChatInput =
  *  `approval.request`, `turn.end`, …) plus `session.info`, `session.models`, `session.error` and, once,
  *  `exit`. */
 export type ChatEvent = { event: string; [k: string]: unknown };
+
+/** A page of a session's journal (item 217), its type generated from the core's Rust. */
+export type JournalRead = Read;
+
+/** A piece of a turn's end work the core holds in its outbox (item 219), its type generated from the core's Rust. */
+export type OutboxEffect = Effect;
 
 /** A chat the app's process still runs from an earlier page load (`chat_list`, item 213). */
 export interface HeldChat {
@@ -97,6 +107,8 @@ export interface CoreAnswer {
   answer?: string | ClarifyAnswers;
   /** an agent's ask is never revised, so every surface saw revision 1 */
   seen_revision: number;
+  /** The core's stamp on the ask the surface showed, when it was shown one: a press on an ask the core has since replaced is refused. */
+  ask_gen?: number;
   /** "local:owner" for a press on this Mac, or a paired phone's device id once its passkey answer checked out */
   by: string;
 }
@@ -137,7 +149,7 @@ export interface TitleRequest {
   agent: string;
   model: string;
   effort: string;
-  purpose: "title" | "pull";
+  purpose: "title" | "pull" | "commit";
   key: string;
   material: string;
 }
@@ -156,8 +168,16 @@ export interface SessionHost extends HistoryHost {
   /** Take up chat `id`, started for SESSIONS id `session`: its record comes first on `onEvent` as a replay (153h's markers, each
    *  ask its agent still waits on among it), then it goes on live there. Nothing is written to the agent. */
   chatAdopt?(id: number, session: string, onEvent: (ev: ChatEvent) => void): Promise<number>;
-  /** This page handled chat `id`'s turn ends up to the one whose `chat_seq` is `seq` (item 213). */
-  chatAck?(id: number, seq: number): Promise<void>;
+  /** Take SESSIONS row `session`'s turn-end work from the core's outbox, each effect marked taken by this page first (item 219,
+   *  `session_core/outbox.rs`). A host without it has no outbox, and the page works each turn's end as it hears it. */
+  outboxTake?(session: string): Promise<OutboxEffect[]>;
+  /** The effects `ids` have run; the outbox forgets them (item 219). */
+  outboxDone?(ids: string[]): Promise<void>;
+  /** One page of SESSIONS row `session`'s journal, oldest first: the newest entries before seq `before` (all, when none), as the
+   *  app's process kept them, masked (item 217, `session_core/journal.rs`). A host without it keeps no journal. */
+  journalRead?(session: string, before?: number): Promise<JournalRead>;
+  /** Forget the journal of every row but those in `keep` (item 217). */
+  journalPrune?(keep: string[]): Promise<void>;
   /** The notice of chat `id`'s turn end whose `chat_seq` is `seq` (item 216b, `chat_notice`): given to the first page that asks and
    *  to none after it, null once taken. A host without it sends no `chat_seq`, and its chats notify as they always did. */
   chatNotice?(id: number, seq: number): Promise<import("./turnNotice").TurnNotice | null>;
@@ -169,6 +189,8 @@ export interface SessionHost extends HistoryHost {
   daemonEnabled?(): Promise<boolean>;
   agents(): Promise<AgentInfo[]>;
   home(): Promise<string>;
+  /** The app's scratch folder, made on the first call (null when it cannot be made): where a chat with no recent folder starts (item 298c). */
+  scratchFolder?(): Promise<string | null>;
   /** Native folder picker; null when the person cancels. */
   pickFolder(defaultPath: string): Promise<string | null>;
   /** Start `agent` in `cwd` in a terminal. Only the agent id goes to the shell: never a command line.
@@ -219,6 +241,10 @@ export interface SessionHost extends HistoryHost {
   /** The git branch checked out in `cwd` (read from its `.git/HEAD`; no program runs), "" when it is not a
    *  repository, a short commit id when detached. */
   branch(cwd: string): Promise<string>;
+  /** What the person's git settings make a git step in `cwd` do, for Kit's dial (item 234b, the shell's `git_settings.rs`):
+   *  names and yes or no only, never a remote's address; null when git could not list them. Absent in a shell older than
+   *  the read: every step the settings decide then asks. */
+  gitSettings?(cwd: string): Promise<GitSettings | null>;
   /** Make a lane's own working folder (src/code/laneBranch.ts): a git worktree under `~/.manut/lanes`, on the first of
    *  `names` that no branch has yet, made from the commit the folder `cwd` is on. The developer's folder is not touched (its
    *  branch, index, stash and HEAD stay as they are), and nothing is pushed or merged. Rejects with a short code
@@ -297,6 +323,11 @@ export interface SessionHost extends HistoryHost {
    *  is not there, with git started in it by the app's own git (no hook, no template). Writes only on this Mac. Rejects with a code
    *  (`bad_path`, `outside_home`, `not_empty`, `not_a_folder`, `link`, `git_missing`, `init_failed:<line>`, ...). */
   projectNew?(path: string): Promise<NewProjectMade>;
+  /** Open an existing project from GitHub (item 258, src-tauri/src/repo_clone.rs): the repository `url` (a GitHub address or
+   *  `owner/repo`), cloned into `path` inside the person's home by the app's own git with a fixed argument list. Rejects with a code
+   *  (`not_github`, the folder's own as `projectNew`'s, `clone_failed:<line>`, `git_missing`). Reads the repository; writes only that
+   *  folder. */
+  projectClone?(url: string, path: string): Promise<NewProjectMade>;
   /** The ask to make the GitHub repository `name` from the new project at `folder`, private unless `isPublic` (review.rs `ask_repo`):
    *  the exact `gh repo create` line. Writes nothing and pushes nothing; a Yes goes through `reviewSettle` like every ask. */
   repoAsk?(folder: string, name: string, isPublic: boolean): Promise<RepoAsk>;
@@ -326,8 +357,9 @@ export interface SessionHost extends HistoryHost {
   /** The main branch moving while Kit worked (src/code/moved.ts): what the person's own `git` says of `cwd`, read-only
    *  (src-tauri/src/git_moved.rs): its branch, the branch it started from, and the files each side changed since. `show`
    *  are the paths whose two diffs are wanted; `base` names the branch it started from (none: `origin/HEAD`'s, else
-   *  `main`, else `master`). null when there is nothing to say: not a repository, a detached HEAD, no git, the base itself. */
-  mainMoved(cwd: string, o?: { base?: string | null; show?: string[] }): Promise<GitView | null>;
+   *  `main`, else `master`); `branch` names the lane's branch (none: the one the folder has checked out), read from its own commits
+   *  when the folder is on another. null when there is nothing to say: not a repository, a detached HEAD, no git, the base itself. */
+  mainMoved(cwd: string, o?: { base?: string | null; branch?: string | null; show?: string[] }): Promise<GitView | null>;
   /** What really changed in the lane's own folder `worktree` since the lane started, from git (the Diff beside the lane): each file
    *  with its state and text, bounded. null when this host cannot read a folder; rejects for a folder the app did not make. */
   laneDiff(worktree: string): Promise<LaneFolder | null>;
@@ -377,6 +409,10 @@ export interface SessionHost extends HistoryHost {
    *  from `cwd` as the shell found it, or null for one that is missing, a folder, outside `cwd` or a link out of it. Absent on
    *  a shell older than the item: a terminal then has no file links. */
   filesInFolder?(cwd: string, paths: string[]): Promise<(string | null)[]>;
+  /** Save `text` as a CSV file (item 237b): the shell opens its save dialog with `name` as the suggestion and writes only to the
+   *  path the person picks there, so the page never names a path. "cancelled" is the person closing the dialog; a refusal or a
+   *  failed write rejects. Absent on a shell older than the item and in a plain browser: the page then says it cannot save. */
+  saveCsv?(name: string, text: string): Promise<"saved" | "cancelled">;
   /** The recent conversations `agent` keeps for `cwds`, newest first (read-only). */
   pastChats(agent: "claude" | "codex", cwds: string[]): Promise<PastChat[]>;
   /** The last messages of `agent`'s conversation `id` in `cwd`. */
@@ -414,6 +450,10 @@ export interface SessionHost extends HistoryHost {
   /** Agent `id`'s sign-in as its own status command says it (Cursor, Antigravity: `signinAgent`), or null when it says
    *  nothing. Never a token: whether it is signed in, and an email at most. */
   providerSignin?(id: string): Promise<SignIn | null>;
+  /** A session's one-press sign-in (item 260b): Claude Code's or Codex's own login for `account` (the one the session ran
+   *  as; absent: the one new sessions use), started by the shell with fixed arguments and its output never read. Resolves
+   *  to whether the agent is now signed in, and nothing else. */
+  agentSignIn?(agent: string, account?: string): Promise<boolean>;
   /** Settings › Agents: the person's own agents, read and checked by the shell from manut's own file, and the broken
    *  entries. */
   customList(): Promise<CustomList>;
@@ -474,7 +514,7 @@ export { TauriHost } from "./host.tauri";
 export { MockHost } from "./host.mock";
 export type { MockCall, LaneStart, MockGlobals, MockDaemon } from "./host.mock";
 
-let host: (SessionHost & BuddyHost) | null = null;
-export function getHost(): SessionHost & BuddyHost {
+let host: (SessionHost & BuddyHost & OwnKeyHost) | null = null;
+export function getHost(): SessionHost & BuddyHost & OwnKeyHost {
   return (host ??= inTauri() ? new TauriHost() : new MockHost());
 }

@@ -8,9 +8,10 @@
 // every level and keeps no rule. A command built from several takes its strictest part. Paths are compared as
 // written, after `.` and `..` are taken out: nothing is looked up on disk, so a link that leads out is not seen, and
 // `~` is outside unless the home folder is known.
-export { type Where, type Say, type Rule, type ReadCommand } from "./command/types";
+export { type Where, type Say, type Rule, type ReadCommand, type GitSettings } from "./command/types";
+export { gitDefaults, readGitSettings } from "./command/git";
 export { insideProject, folderOf } from "./command/paths";
-export { guardedPath } from "./command/protected";
+export { gitConfigFile, guardedPath } from "./command/protected";
 export { IN_GIT_DIR } from "./command/programs";
 export { readCommand, foldersAfter, scriptRun } from "./command/whole";
 export { ruleMatches, ruleCovers, ruleText } from "./command/rules";

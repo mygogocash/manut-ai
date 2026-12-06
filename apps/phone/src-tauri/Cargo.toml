@@ -19,6 +19,20 @@ tauri = { version = "2", features = [] }
 tauri-plugin-manut-vault = { path = "vault" }
 # Notifications and the Live Activity's tokens (push/, a Swift plugin; items 241 and 242).
 tauri-plugin-manut-push = { path = "push" }
+# Listening and reading aloud (voice/, a Swift plugin; item 346a).
+tauri-plugin-manut-voice = { path = "voice" }
+# Non-secret UI preferences in UserDefaults, separate from the Face ID vault (prefs/, a Swift plugin; item 335c).
+tauri-plugin-manut-prefs = { path = "prefs" }
+# The haptics (haptics/, a Swift plugin; item 347).
+tauri-plugin-manut-haptics = { path = "haptics" }
+# The camera QR reader for pairing (scanner/, a Swift plugin; item 347).
+tauri-plugin-manut-scanner = { path = "scanner" }
+# The pipe to the API's /v1/web/* routes, with the owner's session in a cookie jar the page never sees (api/, a Swift
+# plugin; item 341a).
+tauri-plugin-manut-api = { path = "api" }
+# The sealed offline copy, off until the person turns it on: AES-256-GCM under a Keychain key, bound to the person and
+# workspace, at most 11 MiB (offline/, a Swift plugin; item 345).
+tauri-plugin-manut-offline = { path = "offline" }
 
 [features]
 # The spike build's one extra command (src/lib.rs, `spike_report`): it prints the spike page's results to standard output,

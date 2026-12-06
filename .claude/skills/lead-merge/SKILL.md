@@ -141,13 +141,36 @@ detached, takes it from there every 3 minutes:
 
 - `scripts/cr-state.sh <pr> --ask` reads CodeRabbit's word: `none` (it asks `@coderabbitai review` once a head, since
   CodeRabbit skips drafts), `pending`, `clean`, or `open <n>` unresolved threads of CodeRabbit's.
-- `clean`: the entry moves to the merge queue with a merge message, and the queue merges it on green CI.
+- `clean`: the entry moves to the merge queue with a merge message, and the queue merges it on green CI (2b).
 - `open <n>`: one Sonnet helper starts in the item's worktree with `scripts/cr-fix-brief.md`, fixes the real findings
   with tests, answers the rest on their threads, resolves them and asks CodeRabbit again. A worktree that already has a
   helper in it is left until that helper ends.
 
 The lead still reads the diff itself where CodeRabbit cannot judge: a change to `packages/approval-core`'s rules, to how
 a secret is kept, or to what is allowed to send, post, pay or delete.
+
+## 2b. The merge queue looks ahead (item 299c, 5 Dec 2026)
+
+`scripts/pipeline-q.sh`, run detached, merges the entries of `/tmp/lead-cc/merge-queue.txt` (`q-add.sh` adds one while it
+runs) and logs to `pipeline-q.out`. CI runs on Depot since #491, about 7 minutes a run and already paid for, so the queue
+no longer takes one entry at a time. Each minute it:
+
+- keeps the first `LOOKAHEAD` entries (3 by default) on alpha with their CI started, once per head. An entry whose run
+  is going, or green, on an older alpha is left alone; a run is cancelled only when its entry has a newer head.
+- merges an entry green on a head that holds the current alpha with `finish-item.sh --ci`, as before.
+- merges the front entry green on an older alpha with **no new run** when `merge-disjoint.sh` agrees: the files alpha
+  changed since the head's merge-base with alpha do not meet the entry's, the merge is clean, and the merged tree passes
+  the type check (and `cargo check --locked` when either side touched `apps/desktop/src-tauri`). The log says "merging
+  #N: green on its head, alpha's changes since are disjoint", and the item's worktree goes as finish-item.sh's would.
+  Otherwise it says why ("not merged without a run (...); taking alpha in") and takes alpha in for a fresh run.
+- stops merging while alpha's own push run is red ("holding #N at the front: alpha red after #P",
+  `merge-alpha-red.txt`) until a newer run of alpha is green. A second merge with no run of its own also waits for
+  alpha's run on the first (`merge-merged.txt` records how each alpha head was made), so at most one combination is
+  ever unchecked.
+
+A red entry is re-run once and then held in `merge-held.txt`, as before. A conflict taking alpha in holds it too, except one in `docs/backlog.md` alone, which the queue settles by writing the backlog again with `backlog.py` (item 299d). Every merge uses the entry's message file in
+`merge-msgs/` (with its Co-Authored-By lines), never merges into main and never forces. Restart the queue after a change
+to it; the tests are `scripts/merge-queue.test.mjs`.
 
 ## 3. Merge, mark, push, clean up
 
@@ -287,7 +310,7 @@ request's rules (`open-pr.sh`, the check in `finish-item.sh`, `delete-merged.sh`
 up (tools checked, the clone, the lead's worktree, one worktree per item in flight, the helper accounts' folders).
 The scripts the lead kept in `/tmp/lead-cc` until then are here now: `claude-resume.sh`, `merge-disjoint.sh`,
 `merge-queue.sh`, `day-scheduler.py` and `watch-helpers.sh`; that document says what each does.
-The other lead session's queue of 3 Dec is here too: `pipeline-q.sh` (merges in turn, re-merging alpha into each entry
-whose run went stale; `LEAD_WORKTREE` is the worktree it merges in, the lead's by default), `q-add.sh` (adds an entry
+The other lead session's queue of 3 Dec is here too: `pipeline-q.sh` (the merge queue, looking ahead since item 299c:
+section 2b; `LEAD_WORKTREE` is the worktree it merges in, the lead's by default), `q-add.sh` (adds an entry
 while it runs), `pr-state.sh`, `resolve.sh`, `cr-events2.sh` (CodeRabbit's events on a pull request) and
 `watch-done.sh`; `docs/handoff.md`, "The other lead session's state at the move", says how it was run.

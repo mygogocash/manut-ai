@@ -9,6 +9,7 @@
 // The codes here are made up, in the API's alphabet (Crockford base 32), and name nobody's account.
 import { expect, test, type Page } from "@playwright/test";
 import { join } from "node:path";
+import { settingsFromMenu } from "./start";
 
 const PORT = Number(process.env.MANUT_PORT || 5307);
 /** Where the page's clock starts, and from where it runs on: Thursday 3 December 2026, 03:00 UTC. */
@@ -49,7 +50,7 @@ test.beforeEach(async ({ page }) => {
 /** Settings › People as a person gets there: the account row, then People under Shop. `ready` is what the page shows once it has read. */
 async function openPeople(page: Page, ready: string) {
   await page.goto("/");
-  await page.getByTestId("nav-settings").click();
+  await settingsFromMenu(page);
   await page.getByTestId("settings-nav-people").click();
   await expect(page.getByTestId(ready)).toBeVisible();
   await expect(page.getByTestId("people-code")).toBeVisible();
@@ -114,10 +115,10 @@ test.describe("in Practice", () => {
     const requests = apiRequests(page);
     await openPeople(page, "people-who");
     await expect(link(page)).toHaveAttribute("data-state", "idle");
-    await expect(link(page)).toContainText("Link a shop to your account");
+    await expect(link(page)).toContainText("Link a workspace to your account");
     // in Practice the person is in shops already, so the lead is about another one
-    await expect(page.getByTestId("people-code-lead")).toContainText("Have another shop with Manut AI?");
-    await expect(page.getByTestId("people-code-lead")).toContainText("who looks after that shop.");
+    await expect(page.getByTestId("people-code-lead")).toContainText("Have another workspace with Manut AI?");
+    await expect(page.getByTestId("people-code-lead")).toContainText("who looks after that workspace.");
     await expect(page.getByTestId("people-code-practice")).toHaveText("Practice: this code is pretend. It links nothing, and nothing is sent.");
     await expect(page.getByTestId("people-code-why")).toHaveCount(0);
     await expect(code(page)).toHaveCount(0);
@@ -127,7 +128,7 @@ test.describe("in Practice", () => {
     await expect(link(page)).toHaveAttribute("data-state", "showing");
     await expect(page.getByTestId("people-code-ends")).toHaveText(`It works once, and it ends at ${await timeOfDay(page, NOW + 15 * MIN)}.`);
     await expect(page.getByTestId("people-code-left")).toHaveText("15 minutes left");
-    await expect(page.getByTestId("people-code-send")).toHaveText("Send it in your shop's own LINE chat with Manut AI, or read it out on a call with them. Don't send it anywhere else.");
+    await expect(page.getByTestId("people-code-send")).toHaveText("Send it in your own LINE chat with Manut AI, or read it out on a call with them. Don't send it anywhere else.");
     // the lead and the first button give way to the code; there is no Copy: a code on the clipboard would outlive the screen's
     await expect(page.getByTestId("people-code-lead")).toHaveCount(0);
     await expect(page.getByTestId("people-code-ask")).toHaveCount(0);
@@ -146,7 +147,7 @@ test.describe("in Practice", () => {
     await page.clock.fastForward("01:05");
     await expect(link(page)).toHaveAttribute("data-state", "ended");
     await expect(code(page)).toHaveCount(0);
-    await expect(page.getByTestId("people-code-ended")).toHaveText("That code has ended. Get a new one if you still need to link your shop.");
+    await expect(page.getByTestId("people-code-ended")).toHaveText("That code has ended. Get a new one if you still need to link your workspace.");
     expect(await timesOnPage(page, PRACTICE_CODE)).toBe(0);
     await expect(page.getByTestId("people-code-ask")).toHaveText("Get a new code");
     expect(requests).toEqual([]);
@@ -220,9 +221,9 @@ test.describe("in Practice", () => {
   });
 
   for (const [lang, title, ask, again, send] of [
-    ["ja", "お店をアカウントにつなぐ", "コードを受け取る", "新しいコードを受け取る", "LINE"],
-    ["ko", "가게를 내 계정에 연결하기", "코드 받기", "새 코드 받기", "LINE"],
-    ["zh", "把店铺关联到你的账号", "获取代码", "获取新代码", "LINE"],
+    ["ja", "ワークスペースをアカウントにつなぐ", "コードを受け取る", "新しいコードを受け取る", "LINE"],
+    ["ko", "워크스페이스를 내 계정에 연결하기", "코드 받기", "새 코드 받기", "LINE"],
+    ["zh", "把工作区关联到你的账号", "获取代码", "获取新代码", "LINE"],
   ] as const) {
     test(`says all of it in ${lang}, with the code the same in every language`, async ({ page }) => {
       await page.addInitScript((l) => localStorage.setItem("manut.lang", l), lang);
@@ -341,11 +342,11 @@ test.describe("connected, in no shop", () => {
     const said = consoleText(page);
     await connected(page, EMAIL, "code");
     await openPeople(page, "people-unavailable");
-    await expect(page.getByTestId("people-unavailable")).toContainText("No shop is linked to your account yet");
+    await expect(page.getByTestId("people-unavailable")).toContainText("No workspace is linked to your account yet");
     await expect(page.getByTestId("people-code-why")).toHaveText(
-      "You signed in with your email, and no shop is linked to this email sign-in yet. Each way of signing in is its own account, so a shop linked to another one, such as Apple, does not show here.",
+      "You signed in with your email, and no workspace is linked to this email sign-in yet. Each way of signing in is its own account, so a workspace linked to another one, such as Apple, does not show here.",
     );
-    await expect(page.getByTestId("people-code-lead")).toContainText("Ask for a code here, then send it to the person at Manut AI who looks after your shop.");
+    await expect(page.getByTestId("people-code-lead")).toContainText("Ask for a code here, then send it to the person at Manut AI who looks after your workspace.");
     await expect(page.getByTestId("people-code-practice")).toHaveCount(0);
     // nothing is asked for until the person asks
     expect(await sent(page, "/v1/shops/owner-code")).toEqual([]);

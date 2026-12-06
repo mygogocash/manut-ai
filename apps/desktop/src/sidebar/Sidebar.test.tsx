@@ -1,108 +1,131 @@
-// The side menu as the design canvas draws it, drawn with react-dom/server: the rows in order, the one current row,
-// the Needs-you count, Recent, Search and the account row. The last test draws the connected menu on the app's own
-// store, where menu.ts decides the current row.
+// The side menu as the chat-first redesign draws it (item 323), drawn with react-dom/server: the workspace's name on top, the
+// five links in order, the one lit row, the Needs-you count, the chats by day with their dots, and at the foot More, Code and
+// the person's name, each of the last a menu button. The store tests draw the connected menu on the app's own store, where
+// menu.ts decides the lit row.
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { renderToString } from "react-dom/server";
 import { setLang } from "../i18n";
 import { forgetKeys, KEYS_KEY, setKeys } from "../app/keys";
-import { getStore } from "../state/store";
-import { SideMenu, Sidebar, type Budget, type RecentItem } from "./Sidebar";
-import type { MenuRow } from "./menu";
+import { getStore, selectSidebarBots } from "../state/store";
+import { SideMenu, Sidebar, type Budget, type RecentItem, type SideMenuProps } from "./Sidebar";
+import type { SideRow } from "./menu";
+import { withoutTags } from "../withoutTags";
 
-const words = (html: string) => html.replace(/<[^>]*>/g, " ").replace(/\s+/g, " ");
+/** The words drawn, without each chat's "⋯" (its menu button's glyph). */
+const words = (html: string) => withoutTags(html).replace(/⋯/g, " ").replace(/\s+/g, " ");
 const count = (html: string, needle: string) => html.split(needle).length - 1;
 const noop = () => {};
 
-function menu(over: { current?: MenuRow | null; needs?: number; recent?: RecentItem[]; settings?: boolean; account?: { name: string; initial: string }; budget?: Budget } = {}) {
+function menu(over: Partial<SideMenuProps> & { current?: SideRow | null; budget?: Budget } = {}) {
   setLang("en");
   return renderToString(
     <SideMenu
-      current={over.current === undefined ? "new" : over.current}
-      needs={over.needs ?? 0}
-      recent={over.recent ?? []}
-      settings={over.settings ?? false}
-      account={over.account}
-      budget={over.budget}
+      needs={0}
+      recent={[]}
+      settings={false}
       onRow={noop}
       onSearch={noop}
       onAccount={noop}
+      {...over}
+      current={over.current === undefined ? "new" : over.current}
     />,
   );
 }
 
-/** The test id of the row marked current, or null. */
-const currentOf = (html: string) => /aria-current="page"[^>]*data-testid="([^"]+)"/.exec(html)?.[1] ?? null;
+/** The test id of each element marked as the page open, in order. */
+const currentOf = (html: string) => [...html.matchAll(/aria-current="page"[^>]*data-testid="([^"]+)"/g)].map((m) => m[1]);
 
 describe("the side menu", () => {
-  it("has the canvas's rows, top to bottom, under the brand mark and Search", () => {
+  it("has the redesign's order: the workspace, New chat, Manut, Search, Needs you, My team, the chats, then More, Code and the person", () => {
     const html = menu();
     expect(html).toContain('data-testid="sidebar"');
-    expect(html).toContain('aria-label="Manut AI home"');
-    expect(html).toMatch(/<button[^>]*aria-label="Search"[^>]*data-testid="menu-search"/);
-    expect(words(html)).toMatch(/New Needs you Team Code Artifacts Customize History/);
-    // New is the canvas's highlighted first row
-    expect(html).toMatch(/class="nav new"[^>]*data-testid="menu-new"/);
+    expect(words(html)).toMatch(/Your workspace New chat Manut Search Needs you My team .*More Code Y You $/);
+    // Manut's row has Manut's own mark, unchanged, at 16px
+    expect(html).toMatch(/data-testid="menu-manut"[^>]*><svg class="sb-mark" width="16" height="16"/);
+    // the old brand button, and the rows that moved into More, are not rows any more
+    for (const gone of ["menu-home", "menu-artifacts", "menu-customize", "menu-history"]) expect(html, gone).not.toContain(`data-testid="${gone}"`);
   });
 
-  it("has Hide beside Search, and a hidden menu takes no focus and no clicks (the owner's ask of 27 Nov 2026)", () => {
-    const shown = renderToString(<SideMenu current="new" needs={0} recent={[]} settings={false} onRow={noop} onSearch={noop} onAccount={noop} onHide={noop} />);
-    expect(shown).toMatch(/data-testid="menu-search"[\s\S]*aria-label="Hide the side menu"[^>]*data-testid="menu-hide"/);
+  it("has Hide beside the workspace's name, and a hidden menu takes no focus and no clicks (the owner's ask of 27 Nov 2026)", () => {
+    const shown = menu({ onHide: noop });
+    expect(shown).toMatch(/data-testid="shop-switch"[\s\S]*aria-label="Hide the side menu"[^>]*data-testid="menu-hide"/);
     expect(shown).not.toMatch(/data-testid="sidebar"[^>]*inert/);
-    const hidden = renderToString(<SideMenu current="new" needs={0} recent={[]} settings={false} onRow={noop} onSearch={noop} onAccount={noop} onHide={noop} hidden />);
+    const hidden = menu({ onHide: noop, hidden: true });
     expect(hidden).toMatch(/<nav[^>]*inert=""[^>]*aria-hidden="true"|<nav[^>]*aria-hidden="true"[^>]*inert=""/);
     // without the action, no button
     expect(menu()).not.toContain("menu-hide");
   });
 
-  it("marks exactly the current row, or none", () => {
-    for (const row of ["new", "needs", "team", "code", "artifacts", "customize", "history"] as const) {
-      const html = menu({ current: row });
-      expect(count(html, 'aria-current="page"'), row).toBe(1);
-      expect(currentOf(html), row).toBe(`menu-${row}`);
-    }
-    expect(count(menu({ current: null }), 'aria-current="page"')).toBe(0);
+  it("lights exactly the row of the place open, or none", () => {
+    for (const row of ["new", "manut", "needs", "team", "code", "more"] as const) expect(currentOf(menu({ current: row })), row).toEqual([`menu-${row}`]);
+    expect(currentOf(menu({ current: null }))).toEqual([]);
+    // the person's name is lit while Settings is open
+    expect(currentOf(menu({ current: null, settings: true }))).toEqual(["nav-settings"]);
   });
 
   it("counts the open asks beside Needs you, and shows no count at 0", () => {
     expect(menu({ needs: 0 })).not.toContain('class="cnt"');
-    expect(menu({ needs: 4 })).toMatch(/data-testid="menu-needs"[^>]*>.*Needs you<span class="cnt"[^>]*>4<\/span>/);
+    expect(menu({ needs: 4 })).toMatch(/data-testid="menu-needs"[^>]*>[\s\S]*?Needs you<\/span><span class="cnt" data-testid="menu-needs-count">4<\/span>/);
   });
 
-  it("names the three recent threads under Recent, and leaves out the heading with none", () => {
-    const recent = ["Discount for a bulk order", "Replies about late parcels", "New thread"].map((title, i) => ({ key: `k${i}`, title, open: noop }));
-    const html = menu({ recent });
-    const text = words(html);
-    expect(text).toMatch(/Recent Discount for a bulk order Replies about late parcels New thread/);
-    expect(count(html, 'data-testid="menu-recent"')).toBe(3);
-    expect(words(menu({ recent: [] }))).not.toContain("Recent");
-  });
-
-  it("marks a pinned chat and a settled chat, and gives each Recent row its menu button (item 76)", () => {
-    const recent = [
-      { key: "a", title: "Pinned one", open: noop, place: "pinned" as const, rowKey: "thread:buddy:a" },
-      { key: "b", title: "Plain one", open: noop, rowKey: "thread:buddy:b" },
-      { key: "c", title: "Settled one", open: noop, place: "settled" as const, rowKey: "thread:buddy:c" },
+  it("lists the chats under their day, newest first, and says so when there are none", () => {
+    const now = Date.now() / 1000;
+    const recent: RecentItem[] = [
+      { key: "a", title: "Discount for a bulk order", open: noop, ts: now - 60 },
+      { key: "b", title: "Replies about late parcels", open: noop, ts: now - 60 },
+      { key: "c", title: "Christmas post", open: noop, ts: now - 40 * 86400 },
     ];
     const html = menu({ recent });
+    expect(words(html)).toMatch(/Today Discount for a bulk order Replies about late parcels Earlier Christmas post/);
+    expect(count(html, 'data-testid="menu-recent"')).toBe(3);
+    expect(words(menu({ recent: [] }))).toContain("No chats yet. New chat starts one.");
+    expect(menu({ recent: [], loading: true })).toMatch(/aria-busy="true" aria-label="Loading your chats" data-testid="menu-chats-loading"/);
+  });
+
+  it("marks a pinned chat and a settled chat, and gives each chat its menu button (item 76)", () => {
+    const recent: RecentItem[] = [
+      { key: "a", title: "Pinned one", open: noop, place: "pinned", rowKey: "thread:buddy:a" },
+      { key: "b", title: "Plain one", open: noop, rowKey: "thread:buddy:b" },
+      { key: "c", title: "Settled one", open: noop, place: "settled", rowKey: "thread:buddy:c" },
+    ];
+    const html = menu({ recent });
+    expect(words(html)).toMatch(/Pinned Pinned one Today Plain one Done for now Settled one/);
     expect(count(html, 'data-testid="menu-recent-pin"')).toBe(1);
     expect(count(html, 'data-testid="row-more"')).toBe(3);
     expect(html).toMatch(/data-place="settled"/);
-    // the menu itself stays shut until it is asked for
+    // the menus stay shut until they are asked for
     expect(html).not.toContain('role="menu"');
   });
 
-  it("ends on the account row, which opens Settings and is current while Settings is open", () => {
-    const html = menu();
-    expect(words(html)).toMatch(/You , Settings/);
-    expect(html).toMatch(/<button[^>]*class="acct"[^>]*data-testid="nav-settings"/);
-    expect(menu({ current: null, settings: true })).toMatch(/class="acct" aria-current="page"/);
+  it("gives a chat a live dot while a member works in it and an amber one while it waits, each with its words", () => {
+    const recent: RecentItem[] = [
+      { key: "a", title: "Answering a customer", open: noop, working: true },
+      { key: "b", title: "Christmas post", open: noop, needs: true, working: true },
+      { key: "c", title: "Receipts", open: noop },
+    ];
+    const html = menu({ recent });
+    expect(count(html, 'data-testid="menu-dot-live"')).toBe(1);
+    expect(count(html, 'data-testid="menu-dot-wait"')).toBe(1);
+    expect(html).toMatch(/Answering a customer<\/span><span class="vh">, <!-- -->a team member is working in it<\/span>/);
+    expect(html).toMatch(/Christmas post<\/span><span class="vh">, <!-- -->waiting for you<\/span>/);
+    // the dots are drawings: their words are on the row
+    expect(html).toMatch(/<span class="rec-dot live" aria-hidden="true"/);
   });
 
-  it("names the person and the shop on the account row once they are known, as the canvas's Fon, Baan Mali", () => {
-    const html = menu({ account: { name: "Fon, Baan Mali", initial: "F" } });
-    expect(html).toMatch(/<span class="av" aria-hidden="true">F<\/span><span class="acct-n">Fon, Baan Mali<\/span>/);
-    expect(words(html)).toMatch(/Fon, Baan Mali , Settings/);
-    // until then it says You, as before
+  it("names the workspace at the top, as a menu button, with Helper when the person only helps there", () => {
+    const html = menu({ workspace: "Baan Mali", helping: true });
+    expect(html).toMatch(/<button type="button" class="sb-ws" aria-haspopup="menu" aria-expanded="false" aria-label="Workspace: Baan Mali" title="Baan Mali" data-testid="shop-switch">/);
+    expect(html).toMatch(/<span class="sb-ws-sq" aria-hidden="true">B<\/span><span class="sb-ws-n">Baan Mali<\/span><span class="acct-role" data-testid="acct-role">Helper<\/span>/);
+    expect(menu()).toMatch(/aria-label="Workspace: Your workspace"/);
+    expect(menu()).not.toContain("acct-role");
+  });
+
+  it("ends on More, Code and the person's name, each a menu button but Code", () => {
+    const html = menu({ account: { name: "Fon", initial: "F" } });
+    expect(html).toMatch(/<button type="button" class="nav" aria-haspopup="menu" aria-expanded="false" aria-label="More" data-testid="menu-more">/);
+    expect(html).toMatch(/<button type="button" class="nav"[^>]*data-testid="menu-code">/);
+    expect(html).toMatch(/<button type="button" class="acct" aria-haspopup="menu" aria-expanded="false" aria-label="Account: Fon" data-testid="nav-settings"><span class="av" aria-hidden="true">F<\/span><span class="acct-n">Fon<\/span>/);
+    // until the person is known it says You
     expect(menu()).toMatch(/<span class="av" aria-hidden="true">Y<\/span><span class="acct-n">You<\/span>/);
   });
 
@@ -115,54 +138,79 @@ describe("the side menu", () => {
     expect(menu({ budget: { spentSatang: -1, capSatang: 30000 } })).not.toContain("planp");
   });
 
-  it("ends as the canvas's foot does: the budget pill, then the person with their shop (item 85i)", () => {
-    const html = menu({ budget: { spentSatang: 18600, capSatang: 30000 }, account: { name: "Fon, Baan Mali", initial: "F" } });
+  it("keeps the canvas's budget pill in the foot, above More, Code and the person (item 85i)", () => {
+    const html = menu({ budget: { spentSatang: 18600, capSatang: 30000 }, account: { name: "Fon", initial: "F" } });
     expect(html).toMatch(/<span class="planp" role="img" aria-label="AI budget this month: ฿186 of ฿300" data-testid="menu-budget">฿186 of ฿300<\/span>/);
-    expect(words(html)).toMatch(/฿186 of ฿300 F Fon, Baan Mali , Settings/);
+    expect(words(html)).toMatch(/฿186 of ฿300 More Code F Fon $/);
     // the coding tools' marks are not in the menu's foot: they are on the Code page
     expect(html).not.toContain('data-testid="usage"');
   });
 });
 
 describe("the menu on the app's store", () => {
-  it("marks New on Home, where the app starts, Team on a member's main chat, a page its own row, and nothing in Settings", async () => {
+  it("lights New chat on Home, Manut on the lead's chat, My team on another member's, More on its pages, and nothing in Settings", async () => {
     setLang("en");
     const store = getStore();
     await store.actions.init();
     expect(store.getState().selectedBot).toBe("buddy");
     expect(store.getState().ui.view).toBe("home");
-    expect(currentOf(renderToString(<Sidebar />))).toBe("menu-new");
-    // Buddy's main chat is Buddy's page now that Home is its own place
+    const lit = () => currentOf(renderToString(<Sidebar />));
+    expect(lit()).toEqual(["menu-new"]);
+    // Buddy is the seed's lead (is_default), so its main chat is Manut's
     await store.actions.selectBot("buddy");
-    expect(currentOf(renderToString(<Sidebar />))).toBe("menu-team");
+    expect(lit()).toEqual(["menu-manut"]);
     store.actions.openPage("home");
-    expect(currentOf(renderToString(<Sidebar />))).toBe("menu-new");
+    expect(lit()).toEqual(["menu-new"]);
     await store.actions.selectBot("ton");
-    expect(currentOf(renderToString(<Sidebar />))).toBe("menu-team");
+    expect(lit()).toEqual(["menu-team"]);
+    // History is ⌘K's now, and lights no row
     store.actions.openPage("history");
-    expect(currentOf(renderToString(<Sidebar />))).toBe("menu-history");
+    expect(lit()).toEqual([]);
+    store.actions.openPage("artifacts");
+    expect(lit()).toEqual(["menu-more"]);
     store.actions.openAutomations();
-    expect(currentOf(renderToString(<Sidebar />))).toBe("menu-customize");
+    expect(lit()).toEqual(["menu-more"]);
+    store.actions.openActivity();
+    expect(lit()).toEqual(["menu-more"]);
     store.actions.openSettings();
     const html = renderToString(<Sidebar />);
-    expect(count(html, 'class="nav')).toBe(7);
-    expect(html).not.toMatch(/class="nav[^"]*" aria-current/);
-    expect(html).toMatch(/class="acct" aria-current="page"/);
+    expect(currentOf(html)).toEqual(["nav-settings"]);
+    // the five links, More and Code
+    expect(count(html, 'class="nav"')).toBe(7);
   });
 
-  it("names the person and the shop the first-run setup kept, as soon as a step's Next keeps them", async () => {
+  it("shows the workspace the first run kept at the top as soon as the name's Continue keeps it, and the account row says You, which the setup no longer asks for", async () => {
     setLang("en");
     const store = getStore();
     await store.actions.init();
     const a = store.actions;
     a.openFirstRun();
-    a.firstRunDo({ type: "edit", field: "person", value: "Fon" });
-    a.firstRunDo({ type: "edit", field: "shop", value: "Baan Mali" });
-    a.firstRunDo({ type: "place", channel: "line" });
+    a.firstRunDo({ type: "name", value: "Baan Mali" });
     expect(words(renderToString(<Sidebar />))).not.toContain("Baan Mali");
     a.firstRunDo({ type: "next" });
-    expect(renderToString(<Sidebar />)).toMatch(/<span class="av" aria-hidden="true">F<\/span><span class="acct-n">Fon, Baan Mali<\/span>/);
+    const html = renderToString(<Sidebar />);
+    expect(html).toMatch(/<span class="av" aria-hidden="true">Y<\/span><span class="acct-n">You<\/span>/);
+    expect(html).toMatch(/<span class="sb-ws-n">Baan Mali<\/span>/);
     a.firstRunEnd();
+  });
+
+  it("draws the quiet bars only while the lists are being read, and says there are no chats once they were, though a member's list never came (CodeRabbit on #473)", async () => {
+    setLang("en");
+    const store = getStore();
+    await store.actions.init();
+    // every member's list is absent again (a switch of shop drops them), and the first member's is then read with no chat in it: the
+    // others' never come, as an offline member's is never asked for and a read that failed is not read again
+    store.dispatch({ type: "shop.switched" });
+    const members = selectSidebarBots(store.getState()).map((b) => b.name);
+    expect(members.length).toBeGreaterThan(1);
+    store.dispatch({ type: "threads", bot: members[0]!, threads: [] });
+    expect(store.getState().threads[members[1]!]).toBeUndefined();
+    store.dispatch({ type: "threads.loading", on: true });
+    expect(renderToString(<Sidebar />)).toContain('aria-busy="true" aria-label="Loading your chats" data-testid="menu-chats-loading"');
+    store.dispatch({ type: "threads.loading", on: false });
+    const html = renderToString(<Sidebar />);
+    expect(html).toContain('data-testid="menu-chats-empty"');
+    expect(html).not.toContain("menu-chats-loading");
   });
 });
 
@@ -184,12 +232,12 @@ describe("the buttons that have a key say it in their tooltip (item 167d)", () =
     return { title: /title="([^"]*)"/.exec(tag)?.[1], keys: /aria-keyshortcuts="([^"]*)"/.exec(tag)?.[1], label: /aria-label="([^"]*)"/.exec(tag)?.[1] };
   };
 
-  it("names the palette's, the side menu's and Settings' keys on Search, Hide and the account row", () => {
+  it("names the palette's and the side menu's keys on Search and Hide", () => {
     setLang("en");
     const html = withHide();
-    expect(tip(html, "menu-search")).toEqual({ title: "Search (⌘K)", keys: "Meta+K", label: "Search" });
+    // Search is a row with its word now, which names it; Hide is an icon, named by its label
+    expect(tip(html, "menu-search")).toEqual({ title: "Search (⌘K)", keys: "Meta+K", label: undefined });
     expect(tip(html, "menu-hide")).toEqual({ title: "Hide the side menu (⇧⌘S)", keys: "Shift+Meta+S", label: "Hide the side menu" });
-    expect(tip(html, "nav-settings")).toEqual({ title: "Settings (⌘,)", keys: "Meta+,", label: undefined });
   });
 
   it("draws the keys of the keyboard it is on", () => {
@@ -208,10 +256,8 @@ describe("the buttons that have a key say it in their tooltip (item 167d)", () =
     expect(tip(withHide(), "menu-search").keys).toBe("Meta+U");
     storage.set(KEYS_KEY, JSON.stringify({ search: [], sidebar: [] }));
     forgetKeys();
-    expect(tip(withHide(), "menu-search")).toEqual({ title: "Search", keys: undefined, label: "Search" });
+    expect(tip(withHide(), "menu-search")).toEqual({ title: "Search", keys: undefined, label: undefined });
     expect(tip(withHide(), "menu-hide")).toEqual({ title: "Hide the side menu", keys: undefined, label: "Hide the side menu" });
-    // the other keys are as they were
-    expect(tip(withHide(), "nav-settings").title).toBe("Settings (⌘,)");
   });
 
   it("writes the tooltip in the language's own brackets", () => {

@@ -1,6 +1,7 @@
 export const pal = {
   "pal.title": "Command palette",
-  "pal.ph": "Go to a page, do something, or find a chat",
+  // the flow's "Search chats, files and actions" names files, which Search does not look in yet; it names what it finds instead
+  "pal.ph": "Search chats, team members and actions",
   "pal.go": "Go to",
   "pal.do": "Actions",
   "pal.chats": "Chats",
@@ -18,4 +19,14 @@ export const pal = {
   "pal.bucket.recent": "Recent",
   "pal.switchHelp": "Press again to move, Shift to go back. Release the modifier to open. Esc cancels.",
   "pal.switchKeysHelp": "Arrows to move, Enter to open. Esc cancels.",
+  // ⌘K as the sidebar's Search (item 323, chat.md "Search everything"): the newest chats before anything is typed, the members
+  // found by name, how many results a screen reader hears, and the way forward when nothing matches
+  "pal.recent": "Recent",
+  "pal.member": "Team member",
+  "pal.count": "{n} results",
+  "pal.count1": "1 result",
+  // the words in the quotes History's row beside it uses
+  "pal.noneIn": "Nothing matches \"{q}\" in {n} chats",
+  "pal.noneIn1": "Nothing matches \"{q}\" in 1 chat",
+  "pal.askManut": "Ask Manut instead",
 };

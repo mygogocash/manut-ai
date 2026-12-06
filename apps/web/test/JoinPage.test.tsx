@@ -180,8 +180,8 @@ describe("the join page, against the real client", () => {
     openJoin(api);
     await signIn("beam.k@example.com");
 
-    expect(await screen.findByText("This invite to Baan Mali is for another email address. You signed in as beam.k@example.com."))
-      .toBeTruthy();
+    expect(await screen.findByRole("heading", { name: "This invite to Baan Mali is for another email address" })).toBeTruthy();
+    expect(screen.getByText("Signed in as beam.k@example.com")).toBeTruthy();
     expect(screen.getByText("Sign in with the address Fon sent the invite to, or ask Fon for a new one.")).toBeTruthy();
     expect(document.body.textContent).not.toContain("beam@baanmali.example");
     await waitFor(() => expect(seen.filter((call) => call.method === "DELETE")).toHaveLength(1));
@@ -231,8 +231,8 @@ describe("the join page's answers", () => {
     });
     renderWithApi(<JoinPage token={TOKEN} />, api);
     await signIn("beam.k@example.com");
-    expect(await screen.findByText("This invite to Baan Mali is for a LINE account. You signed in as beam.k@example.com."))
-      .toBeTruthy();
+    expect(await screen.findByRole("heading", { name: "This invite to Baan Mali is for a LINE account" })).toBeTruthy();
+    expect(screen.getByText("Signed in as beam.k@example.com")).toBeTruthy();
     expect(screen.getByText("Manut AI can't sign you in with LINE yet. Ask Fon to invite your email address instead.")).toBeTruthy();
     expect(screen.getByRole("button", { name: "Switch account" })).toBeTruthy();
   });
@@ -253,7 +253,10 @@ describe("the join page's answers", () => {
     const { api, signOut } = signedInApi({ acceptInvite: accept });
     renderWithApi(<JoinPage token={TOKEN} />, api);
     await signIn("mint@baanmali.example");
-    expect(await screen.findByRole("heading", { name: "You have not joined yet" })).toBeTruthy();
+    expect(await screen.findByRole("heading", { name: "Couldn't check this link" })).toBeTruthy();
+    // The page cannot tell whether the join landed before the answer was lost, so it never says that it did not.
+    expect(screen.getByText("We could not confirm whether you joined. Check your connection and try again.")).toBeTruthy();
+    expect(screen.queryByText(/have not joined/)).toBeNull();
     expect(screen.getByText("Signed in as mint@baanmali.example")).toBeTruthy();
     expect(signOut).not.toHaveBeenCalled();
     fireEvent.click(screen.getByRole("button", { name: "Try again" }));
@@ -417,6 +420,138 @@ describe("the join page's sign-in", () => {
     fireEvent.click(screen.getByRole("button", { name: "Send code" }));
     fireEvent.click(await screen.findByRole("button", { name: "Use another email" }));
     expect((screen.getByLabelText("Email") as HTMLInputElement).value).toBe("mint@baanmali.example");
+  });
+});
+
+/// Item 331, docs/design/redesign/flows/weblinks.md, "Join link": at every step and for every ending the page is one card
+/// with one heading, the Manut mark and one primary button, and each ending names its own tab.
+describe("the join page as single cards", () => {
+  /// One card, whose one heading is its name for a screen reader, with the mark, and the tab's title.
+  async function expectOneCard(heading: string, tabTitle = heading) {
+    expect(document.querySelectorAll("article")).toHaveLength(1);
+    expect(screen.getAllByRole("heading", { level: 1 }).map((element) => element.textContent)).toEqual([heading]);
+    const card = screen.getByRole("article", { name: heading });
+    expect(card.querySelector("svg")).not.toBeNull();
+    expect(card.textContent).toContain("Manut AI");
+    await waitFor(() => expect(document.title).toBe(tabTitle));
+  }
+
+  it("shows the address, the code and the check as one card each, with the focus where the person types", async () => {
+    const pending = deferred<JoinAnswer>();
+    const { api } = signedInApi({ acceptInvite: vi.fn(() => pending.promise) });
+    renderWithApi(<JoinPage token={TOKEN} />, api);
+
+    await expectOneCard("You've been invited to help with a shop on Manut AI", "Join a shop");
+    expect(document.activeElement).toBe(screen.getByLabelText("Email"));
+    fireEvent.change(screen.getByLabelText("Email"), { target: { value: "mint@baanmali.example" } });
+    fireEvent.click(screen.getByRole("button", { name: "Send code" }));
+    await screen.findByLabelText("6-digit code");
+    await expectOneCard("Check your email", "Join a shop");
+    expect(document.activeElement).toBe(screen.getByLabelText("6-digit code"));
+
+    fireEvent.change(screen.getByLabelText("6-digit code"), { target: { value: "246810" } });
+    await screen.findByRole("heading", { name: "Checking your link…" });
+    await expectOneCard("Checking your link…");
+    // Nothing to press while the answer is awaited, and who is signed in is said.
+    expect(screen.queryAllByRole("button")).toEqual([]);
+    expect(screen.getByText("Signed in as mint@baanmali.example")).toBeTruthy();
+
+    await act(async () => pending.resolve(JOINED));
+    await screen.findByRole("heading", { name: "You've joined Baan Mali." });
+    await expectOneCard("You've joined Baan Mali.");
+  });
+
+  const endings: [JoinAnswer, string][] = [
+    [JOINED, "You've joined Baan Mali."],
+    [{ answer: "wrong_account", shop: { name: "Baan Mali", ownerName: "Fon" }, invitedOn: "email" },
+      "This invite to Baan Mali is for another email address"],
+    [{ answer: "wrong_account", shop: { name: "Baan Mali", ownerName: "Fon" }, invitedOn: "line" },
+      "This invite to Baan Mali is for a LINE account"],
+    [{ answer: "expired" }, "This invite has expired"],
+    [{ answer: "revoked" }, "This invite was cancelled"],
+    [{ answer: "already_used" }, "This invite has already been used"],
+    [{ answer: "helper_limit" }, "This shop already has 3 helpers"],
+    [{ answer: "unknown" }, "This invite link does not work"],
+  ];
+
+  for (const [answer, heading] of endings) {
+    it(`gives ${answer.answer} (${heading}) a card and a tab title of its own`, async () => {
+      const { api } = signedInApi({ acceptInvite: vi.fn(async () => answer) });
+      renderWithApi(<JoinPage token={TOKEN} />, api);
+      await signIn("mint@baanmali.example");
+      await screen.findByRole("heading", { name: heading });
+      await expectOneCard(heading);
+    });
+  }
+
+  it("puts the focus on the one thing to do at each ending, and none on an ending with nothing to do", async () => {
+    const focused = async (answer: JoinAnswer | Error, heading: string) => {
+      const { api } = signedInApi({ acceptInvite: vi.fn(async () => (answer instanceof Error ? Promise.reject(answer) : answer)) });
+      const { unmount } = renderWithApi(<JoinPage token={TOKEN} />, api);
+      await signIn("mint@baanmali.example");
+      await screen.findByRole("heading", { name: heading });
+      const activeName = () => (document.activeElement?.tagName === "BODY" ? null : (document.activeElement?.textContent ?? null));
+      // An ending with nothing to press never gets focus, so there is nothing to wait for and none is awaited.
+      const nothingToDo = !(answer instanceof Error) && ["expired", "revoked", "helper_limit", "unknown"].includes(answer.answer);
+      if (!nothingToDo) await waitFor(() => expect(activeName()).not.toBeNull());
+      const name = activeName();
+      unmount();
+      return name;
+    };
+    expect(await focused(JOINED, "You've joined Baan Mali.")).toBe("Continue in the browser");
+    expect(await focused({ answer: "already_used" }, "This invite has already been used")).toBe("Open Manut AI");
+    expect(await focused({ answer: "wrong_account", shop: { name: "Baan Mali", ownerName: "Fon" }, invitedOn: "email" },
+      "This invite to Baan Mali is for another email address")).toBe("Switch account");
+    expect(await focused(new ApiError(0, "network"), "Couldn't check this link")).toBe("Try again");
+    // An expired invite has nothing to press: the person asks the owner for a new one.
+    expect(await focused({ answer: "expired" }, "This invite has expired")).toBeNull();
+  });
+
+  it("sends a helper who joined, or who joined before, on to the owner's app, in this tab", async () => {
+    for (const [answer, heading, label] of [
+      [JOINED, "You've joined Baan Mali.", "Continue in the browser"],
+      [{ answer: "already_used" } as JoinAnswer, "This invite has already been used", "Open Manut AI"],
+    ] as const) {
+      const { api } = signedInApi({ acceptInvite: vi.fn(async () => answer) });
+      const { unmount } = renderWithApi(<JoinPage token={TOKEN} />, api);
+      await signIn("mint@baanmali.example");
+      await screen.findByRole("heading", { name: heading });
+      const link = screen.getByRole("link", { name: label });
+      expect(link.getAttribute("href")).toBe("/app/");
+      expect(link.getAttribute("target")).toBeNull();
+      // The link carries no token: the invite is spent and the sign-in is ended, so the app signs in as it does for anyone.
+      expect(link.outerHTML).not.toContain(TOKEN);
+      unmount();
+    }
+  });
+
+  it("offers no link on an ending that has nothing to go to", async () => {
+    for (const answer of [{ answer: "expired" }, { answer: "revoked" }, { answer: "unknown" }, { answer: "helper_limit" }] as const) {
+      const { api } = signedInApi({ acceptInvite: vi.fn(async () => answer) });
+      const { unmount } = renderWithApi(<JoinPage token={TOKEN} />, api);
+      await signIn("mint@baanmali.example");
+      await screen.findByRole("heading", { level: 1, name: /invite|helpers/ });
+      expect(screen.queryAllByRole("link")).toEqual([]);
+      expect(screen.queryAllByRole("button")).toEqual([]);
+      unmount();
+    }
+  });
+
+  it("says one thing for a link that is cut short, changed or never was: the mark, a heading and one sentence", async () => {
+    const { api } = signedInApi({ acceptInvite: vi.fn(async () => ({ answer: "unknown" as const })) });
+    renderWithApi(<JoinPage token={TOKEN} />, api);
+    await signIn("mint@baanmali.example");
+    await screen.findByRole("heading", { name: "This invite link does not work" });
+    // Nothing says which of those it was, so a guessed link learns nothing about a shop.
+    expect(screen.getByRole("article").textContent).toBe(
+      "Manut AIThis invite link does not workIt may be cut short or changed. Ask the shop's owner to send it again.",
+    );
+  });
+
+  it("is the page's language, and reads the practice banner as a note", () => {
+    openJoin(createFakeApi(), "fake", DEMO_JOIN_TOKENS.joined);
+    expect(document.documentElement.lang).toBe("en");
+    expect(screen.getByRole("note").textContent).toBe("Practice mode. This page uses sample data and sends no email.");
   });
 });
 

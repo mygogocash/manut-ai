@@ -3,9 +3,10 @@
 // no note about Slack threads it does not have, and Settings shows whole names (the in-use model, a profile id).
 import { expect, test, type Page } from "@playwright/test";
 import { motionDone } from "./motion";
-import { openChat, startDone } from "./start";
+import { openChat, startDone, settingsFromMenu } from "./start";
+import { MOCK_PORT } from "./mockPort";
 
-const MOCK = Number(process.env.MANUT_MOCK_PORT || 5308);
+const MOCK = MOCK_PORT;
 
 async function mock(op: string, params: Record<string, unknown> = {}): Promise<any> {
   const ws = new WebSocket(`ws://127.0.0.1:${MOCK}/?token=e2e`);
@@ -100,7 +101,7 @@ test.skip("Settings: the in-use model's name is whole", async ({ page }) => {
   await open(page);
   // OMH TUI runs Sonnet 5.5: the longest of its provider's three names, and the one with the check
   await openChat(page, "omh-tui");
-  await page.getByTestId("nav-settings").click();
+  await settingsFromMenu(page);
   await page.getByTestId("settings-nav-providers").click();
   const on = page.locator("[data-testid=provider-model].on");
   await expect(on).toHaveAttribute("data-id", "Sonnet 5.5");
@@ -114,7 +115,7 @@ test.skip("Settings: the in-use model's name is whole", async ({ page }) => {
 
 test("Settings: a profile id chip stays on one line", async ({ page }) => {
   await open(page);
-  await page.getByTestId("nav-settings").click();
+  await settingsFromMenu(page);
   await page.getByTestId("settings-nav-bots").click();
   const chip = page.getByTestId("bot-card-omh-tui").locator(".bc-id code");
   await expect(chip).toHaveText("omh-tui");

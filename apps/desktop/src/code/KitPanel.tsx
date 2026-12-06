@@ -6,11 +6,12 @@
 // as props and uses no hooks, so a test can draw it; `KitPanel` reads the stores.
 //
 // Two views (item 251, `docs/code-editor.md`, "The owner's view of Kit's work"; row 251e). The developer's is everything above and
-// the Lanes band's machinery. The owner's is the box that asks "What should Kit build?", the project's lanes as rows of work
-// (OwnerWork.tsx), then the dial with "Going live always asks, at every level". The view changes what is drawn and never what may be
-// done or who decides: a key found in a change, what Kit was stopped from touching and what the person allowed it stay in both, since
-// each is Kit's permission and a record of an ask, and the Settings switches that work in the background (Automatically pull, removing
-// the folders of merged lanes) keep working in both.
+// the Lanes band's machinery. The owner's, the Code room's Simple view since item 328 (docs/design/redesign/flows/code.md), is the
+// project's lanes as cards (OwnerWork.tsx), the box that asks "What should Kit build?" under them, then the dial with "Going live
+// always asks, at every level". The view changes what is drawn and never what may be done or who decides: a key found in a change,
+// what Kit was stopped from touching and what the person allowed it stay in both, since each is Kit's permission and a record of an
+// ask, and the Settings switches that work in the background (Automatically pull, removing the folders of merged lanes) keep working in
+// both.
 import "./kit.css";
 import { useCallback, useEffect, useMemo, useState, type ReactNode } from "react";
 import { KIT_LEVELS, type KitLevel } from "@manut/member-grants";
@@ -28,7 +29,7 @@ import { projectName, sessionsWithKeys, useKeysVersion } from "./kitAsks";
 import { showPull } from "../tasks/state";
 import { useRowMarks } from "../sidebar/rows";
 import { MachineRows } from "../machines/MachineRows";
-import { laneBase, LanesView, openLane, useLaneRows, useLaneSettle, type LaneRow, type LanesProps } from "./Lanes";
+import { laneBase, laneNoteBase, laneOrder, LanesView, openLane, useLaneRows, useLaneSettle, type LaneRow, type LanesProps } from "./Lanes";
 import { openNewSessionMenu } from "../sessions/newMenu";
 import { usePlace } from "../palette/places";
 import { getHost } from "../sessions/host";
@@ -48,7 +49,9 @@ import { useKeyShown, withKey, type KeyShown } from "../app/keyHints";
 import { setCodeProject, shownProject, useCodeProject } from "./codeProject";
 import { NextStep } from "./NextStep";
 import { useCodeView, type CodeView } from "./codeView";
-import { OwnerWorkView } from "./OwnerWork";
+import { OwnerWorkView, useCardNews } from "./OwnerWork";
+import { RoomLoading } from "./roomStates";
+import { folderLabels } from "./folderLabels";
 
 /** A session of this project whose changes hold a key. */
 interface KeyNote {
@@ -94,12 +97,14 @@ export interface KitPanelProps {
   /** The project's own icon (item 100b, ProjectIcon.tsx), shown before its name when its folder keeps one. */
   icon?: string | null;
   /** The next step under the Lanes band while the project has nothing in it yet (item 167g; KitPanel fills it: NextStep.tsx). In the
-   *  owner's view it is the box over the rows of work, whether or not the project has lanes. */
+   *  owner's view it is the box under the cards, whether or not the project has lanes, or the room's loading cards while it waits. */
   next?: ReactNode;
-  /** The view the panel is drawn in (item 251e). The owner's draws the box, the lanes as rows of work and the dial, and leaves the
-   *  Lanes band, the Board, the kept folders and the project's notes (a pull, a preview, the main branch moving) to the developer's.
-   *  Missing is the developer's, which is how every draw was before the view existed. */
+  /** The view the panel is drawn in (item 251e). The owner's draws the lanes as cards, the box and the dial, and leaves the Lanes band,
+   *  the Board, the kept folders and the project's notes (a pull, a preview, the main branch moving) to the developer's. Missing is the
+   *  developer's, which is how every draw was before the view existed. */
   view?: CodeView;
+  /** What a screen reader is told of the last card that turned into one that wants the person (OwnerWork.tsx `useCardNews`). */
+  news?: string;
 }
 
 /** A folder as the developer reads it: `~` for the home folder. */
@@ -108,14 +113,15 @@ const tilde = (path: string, home: string | null) => (home && (path === home || 
 export function KitPanelView(p: KitPanelProps) {
   const { root, project, home } = p;
   const name = projectName(root);
+  const projectLabels = folderLabels(p.projects);
   const owner = p.view === "owner";
   return (
     <section className="kitp" aria-labelledby="kit-dial-title" data-testid="kit-panel" data-view={owner ? "owner" : "developer"}>
       {owner ? (
         <>
-          {/* the box that asks what Kit should build, over Kit's work as rows: the order the owner's page asks and shows in */}
+          {/* what is being built comes first, as the room opens on it (item 328), and the box that starts something new under it */}
+          <OwnerWorkView rows={p.lanes ?? []} marks={p.laneBack?.marks} now={p.now ?? 0} onOpen={p.onOpenLane ?? (() => undefined)} news={p.news ?? ""} />
           {p.next}
-          <OwnerWorkView rows={p.lanes ?? []} marks={p.laneBack?.marks} now={p.now ?? 0} onOpen={p.onOpenLane ?? (() => undefined)} />
         </>
       ) : (
         <>
@@ -132,14 +138,18 @@ export function KitPanelView(p: KitPanelProps) {
           <ProjectIconView icon={p.icon ?? null} />
           {p.projects.length > 1 ? (
             <select aria-label={t("kit.project")} value={root} onChange={(e) => p.onProject(e.currentTarget.value)} data-testid="kit-project">
+              {/* two projects of one name are told apart by the folder each is in: the picker shows no path in either view */}
               {p.projects.map((r) => (
                 <option key={r} value={r}>
-                  {projectName(r)}
+                  {projectLabels.get(r) ?? projectName(r)}
                 </option>
               ))}
             </select>
+          ) : owner ? (
+            // the project by its name alone: the Simple view never shows a path, not even on hover (item 328)
+            <span data-testid="kit-project-name">{name}</span>
           ) : (
-            <span className="mono" title={root}>
+            <span className="mono" title={root} data-testid="kit-project-name">
               {name}
             </span>
           )}
@@ -262,11 +272,13 @@ function LaneBelow({ root, row, backOpen, onCloseBack }: { root: string; row: La
   // a helper lane's work goes back to its lead by landing (item 102i), never by merging its lead's branch into it or by a pull request
   // of its own (docs/several-agents.md, "What it does not do"): it offers neither main-moved's merge nor Put up for review
   const own = row.helper ? null : laneBase(row);
+  // the note also reads a lane whose folder Kit switched to another branch, from the lane's own commits
+  const note = row.helper ? null : laneNoteBase(row);
   return (
     <>
       {backOpen && row.canBringBack ? <BringBack id={row.id} onClose={onCloseBack} /> : null}
       {own && row.worktree && <LaneSync worktree={row.worktree} mark={`${row.status}:${row.lastAt ?? 0}`} />}
-      {own && <MainMoved root={root} {...(row.dir ? { dir: row.dir } : {})} base={own.base} branch={own.branch} lane={row.id} />}
+      {note && <MainMoved root={root} {...(row.dir ? { dir: row.dir } : {})} base={note.base} branch={note.branch} lane={row.id} />}
       {own && row.worktree && <LaneReview root={root} worktree={row.worktree} branch={own.branch} title={row.title} />}
       {own && row.worktree && <LaneFolderRemove worktree={row.worktree} status={row.status} />}
     </>
@@ -295,7 +307,8 @@ export function LanesEmpty({ onNew, children }: { onNew: () => void; children?: 
   );
 }
 
-/** The owner's page with no project yet (item 251e): the box that asks what Kit should build, and nothing around it. The developer's has
+/** The owner's page with no project yet (item 251e): the box that asks what Kit should build under the flow's empty room (item 328), or
+ *  the room's loading cards while the box waits, and nothing around it. The developer's has
  *  the Lanes band with its New lane over the same box (`LanesEmpty`); an owner has no band, since the box starts a lane by that same
  *  menu's path. */
 export function OwnerEmpty({ children }: { children?: ReactNode }) {
@@ -344,6 +357,7 @@ export function KitPanel({ onJobView }: { onJobView?: (job: string) => void } = 
               setEditorWhy("");
               void openFolderInEditor(getHost(), root).catch((e: unknown) => setEditorWhy(e instanceof Error ? e.message : ""));
             },
+            folder: root,
           }
         : null,
     [root],
@@ -363,13 +377,21 @@ export function KitPanel({ onJobView }: { onJobView?: (job: string) => void } = 
   const [jobsOpen, setJobsOpen] = useState<string[]>([]);
   // the time a turn has run moves while one does
   const now = useNow(lanes.some((l) => l.status === "working"), 1_000);
+  // what a screen reader is told when a card turns into one that wants the person, followed in both views so a switch says nothing stale
+  const news = useCardNews(lanes, rowMarks, now);
+  // The Simple view's empty room is the box under "Nothing is being built", whose starters need to know which coding agents this Mac
+  // has; lanes are this Mac's own and are drawn at once. While that is being asked and there is no card to show, the room is two
+  // loading cards (item 328), and since the box is not drawn to ask for the agents itself, the room asks.
+  const nothing = laneOrder(lanes, rowMarks, now).length === 0;
+  const loading = owner && nothing && ss.agents === null;
+  useEffect(() => {
+    if (loading) void getSessions().loadAgents();
+  }, [loading]);
   // No project yet: the canvas's Lanes band with its New lane, over the next step that says what a lane is and starts one (item
   // 167g), so the page opens on Kit's work and never on an empty list of terminals (item 85i, finding 5).
   if (!root)
     return owner ? (
-      <OwnerEmpty>
-        <NextStep root="" />
-      </OwnerEmpty>
+      <OwnerEmpty>{loading ? <RoomLoading /> : <NextStep root="" simple nothing />}</OwnerEmpty>
     ) : (
       <LanesEmpty onNew={() => openNewSessionMenu({ chat: true })}>
         <NextStep root="" />
@@ -378,6 +400,12 @@ export function KitPanel({ onJobView }: { onJobView?: (job: string) => void } = 
   const keys: KeyNote[] = sessionsWithKeys()
     .map((k) => ({ session: k.chat.slice("agent:".length), files: k.files }))
     .filter((k) => pathKey(ss.list.find((r) => r.id === k.session)?.cwd ?? "") === root);
+  // the owner's box stands under the cards whether the project has lanes or not (items 251e and 328); the developer's only while the
+  // project is empty
+  let next: ReactNode;
+  // with cards over it the box does not take the focus as it is drawn: the room opens on the cards, not scrolled down to the box
+  if (owner) next = loading ? <RoomLoading /> : <NextStep root={root} simple nothing={nothing} focus={nothing} />;
+  else if (offersNextStep(ss.list, root)) next = <NextStep root={root} />;
   return (
     <>
       {editorWhy && (
@@ -425,9 +453,9 @@ export function KitPanel({ onJobView }: { onJobView?: (job: string) => void } = 
         onLaneView={setLaneView}
         kept={<KeptLanes root={root} board={laneView === "board"} />}
         icon={icon}
-        // the owner's box stands over the rows of work whether the project has lanes or not (item 251e); the developer's only while it is empty
-        next={owner || offersNextStep(ss.list, root) ? <NextStep root={root} /> : undefined}
+        next={next}
         view={view}
+        news={news}
       >
         {/* Settings › Source control › Automatically pull: what the last pull of this project's default branch did, or why not */}
         <AutoPull root={root} />

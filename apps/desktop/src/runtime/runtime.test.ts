@@ -4,8 +4,9 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 import { BridgeClient } from "../lib/bridge";
 import { ALL_CAPABILITIES, NO_CAPABILITIES } from "./adapter";
 import { HTTP_CAPABILITIES, HttpRuntime, sharedHttpHost } from "./http";
-import { answersOnSend, can, createRuntime, forgetStartedRuntime, runtimeCapabilities, runtimeKind, startedRuntime } from "./index";
+import { answersOnSend, can, createRuntime, forgetStartedRuntime, runtimeCapabilities, runtimeKind, startedRuntime, teamKey, teamLasts } from "./index";
 import { MockRuntime } from "./mock";
+import { MADE_SHOP, OWN_SHOP } from "./mock/shops";
 import { RUNTIME_KEY } from "./setting";
 
 const win = globalThis as unknown as { window?: Record<string, unknown> };
@@ -39,13 +40,35 @@ describe("the runtime this computer chose", () => {
   });
 
   it("shows the shop's schedules when connected, and none of the groups only a runtime on this computer has", () => {
-    expect(HTTP_CAPABILITIES).toEqual({ elsewhere: false, automations: true, plugins: false, restart: false, accounts: false, models: false });
+    // nor renaming a member, which Connected does not do yet (its bots.rename says not yet)
+    expect(HTTP_CAPABILITIES).toEqual({ elsewhere: false, automations: true, plugins: false, restart: false, accounts: false, models: false, rename: false });
   });
 
   it("is still the WebSocket adapter when the page names a URL (the e2e suite), whatever was chosen", () => {
     win.window = { __MANUT_BRIDGE_URL__: async () => "ws://127.0.0.1:5308/?token=e2e" };
     expect(runtimeKind(CONNECTED)).toBe("websocket");
     expect(createRuntime(CONNECTED)).toBeInstanceOf(BridgeClient);
+  });
+
+  it("names the team the app shows by the runtime it started with and the shop being viewed, so what is kept by member stays with its team", () => {
+    // Practice, a runtime on this computer and every connected shop each have a Nam: each team is its own
+    expect(teamKey(null)).toBe("practice");
+    expect(teamKey(null, CONNECTED)).toBe("https://dev.manut.xyz");
+    expect(teamKey("s1", CONNECTED)).toBe("https://dev.manut.xyz s1");
+    expect(teamKey("s2", CONNECTED)).not.toBe(teamKey("s1", CONNECTED));
+    // the same shop id on another origin is another shop
+    expect(teamKey("s1", { mode: "connected", origin: "https://manut.xyz" })).not.toBe(teamKey("s1", CONNECTED));
+    win.window = { __MANUT_BRIDGE_URL__: async () => "ws://127.0.0.1:5308/?token=e2e" };
+    expect(teamKey(null, CONNECTED)).toBe("local");
+  });
+
+  it("keeps what is kept for a shop made in Practice for the run only, since Practice numbers its made shops from 1 again at every start", () => {
+    expect(teamLasts(teamKey(null))).toBe(true);
+    expect(teamLasts(teamKey(OWN_SHOP))).toBe(true);
+    expect(teamLasts(teamKey(`${MADE_SHOP}1`))).toBe(false);
+    // a connected shop lasts, whatever its id
+    expect(teamLasts(teamKey(`${MADE_SHOP}1`, CONNECTED))).toBe(true);
+    expect(teamLasts(teamKey("s1", CONNECTED))).toBe(true);
   });
 
   it("reads the choice once: one saved later waits for the next start, as the store keeps the runtime it was built with", () => {
@@ -84,10 +107,11 @@ describe("createRuntime", () => {
   });
 
   it("hides the feature groups the in-process runtime does not have, and shows them for a full runtime", () => {
-    expect(runtimeCapabilities()).toEqual({ ...NO_CAPABILITIES, models: true });
+    expect(runtimeCapabilities()).toEqual({ ...NO_CAPABILITIES, models: true, rename: true });
     for (const f of ["elsewhere", "automations", "plugins", "restart", "accounts"] as const) expect(can(f), f).toBe(false);
-    // the demo names models for its members, so its chat box has the model menu
+    // the demo names models for its members, so its chat box has the model menu, and it renames them
     expect(can("models")).toBe(true);
+    expect(can("rename")).toBe(true);
     win.window = { __MANUT_BRIDGE_URL__: async () => "ws://127.0.0.1:1/?token=x" };
     expect(runtimeCapabilities()).toEqual(ALL_CAPABILITIES);
     expect(can("plugins")).toBe(true);

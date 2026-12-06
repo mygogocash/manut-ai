@@ -8,7 +8,7 @@
 import { mkdirSync } from "node:fs";
 import { join } from "node:path";
 import { expect, test, type Page } from "@playwright/test";
-import { openCode, openSettings } from "./start";
+import { openCode, openSettings, settingsFromMenu } from "./start";
 
 const ROOT = "/home/you/code/baanmali-preorder";
 const REPO = "you/baanmali-preorder";
@@ -95,7 +95,8 @@ async function seesOnly(page: Page, view: View) {
   // what both views keep: the title, Kit's state, the one button, the conversation and its box
   await expect(head(page).getByTestId("session-title")).toBeVisible();
   await expect(head(page).getByTestId("session-status")).toBeVisible();
-  await expect(button(page)).toHaveText("Put up for review");
+  // the same button in each view's words (item 251d)
+  await expect(button(page)).toHaveText(shown ? "Put up for review" : "Send for review");
   await expect(lane(page).locator(".ss-chat")).toBeVisible();
 }
 
@@ -203,24 +204,35 @@ test.describe("the main window's lane", () => {
     await expect(panel(page).getByTestId("review-done")).toHaveAttribute("data-outcome", "opened");
     expect(await count(page, "review.settle")).toBe(1);
     expect((await standing()).approval).toBe("decided");
-    // the request it opened is the lane's: the button names the next step in the owner's view as it does in the developer's
+    // the request it opened is the lane's: the owner's view waits for its own read of it before it offers a merge (item 251d), and
+    // the developer's names the next step with the request's number
+    await expect(head(page).getByTestId("lane-owner-line")).toBeVisible();
+    await expect(button(page)).toHaveCount(0);
+    await switchTo(page, "developer");
     await expect(button(page)).toHaveText("Merge");
     await expect(head(page).getByTestId("lane-step-pull")).toHaveText(/^#\d+$/);
   });
 
   test("leaving the lane takes a waiting ask back in either view, as it did before there were two", async ({ page }) => {
+    const askState = (page: Page) =>
+      page.evaluate(async () => {
+        const host = ((await import(/* @vite-ignore */ "/src/sessions/host.ts" as string)) as { getHost(): { asks: Map<string, { state: string }> } }).getHost();
+        return [...host.asks.values()].map((e) => e.state).pop();
+      });
     for (const view of ["owner", "developer"] as const) {
       await setup(page, view);
       await laneOpen(page);
       await button(page).click();
       await panel(page).getByTestId("review-ask-button").click();
       await expect(panel(page).getByTestId("review-ask")).toBeVisible();
-      await page.getByTestId("nav-settings").click();
-      await expect(page.getByTestId("settings-view")).toBeVisible();
-      await expect.poll(async () => page.evaluate(async () => {
-        const host = ((await import(/* @vite-ignore */ "/src/sessions/host.ts" as string)) as { getHost(): { asks: Map<string, { state: string }> } }).getHost();
-        return [...host.asks.values()].map((e) => e.state).pop();
-      }), view).toBe("withdrawn");
+      // Settings is a window over the lane since item 326: it does not leave the lane, which stays drawn behind it, so the ask still waits
+      await settingsFromMenu(page);
+      await expect(page.getByTestId("settings-window")).toBeVisible();
+      expect(await askState(page), view).toBe("waiting");
+      // another page of the app does leave it, and takes the ask back (the window is closed first: the side menu is behind it)
+      await page.getByTestId("settings-close").click();
+      await page.getByTestId("menu-team").click();
+      await expect.poll(() => askState(page), view).toBe("withdrawn");
       expect(await count(page, "review.settle"), view).toBe(0);
     }
   });

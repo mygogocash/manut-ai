@@ -7,6 +7,12 @@
 //
 // It opens from a quiet "more" button on the row and from the right-click that a terminal's row already answers. The menu is
 // placed at a point inside the window and is the same `row-menu` the sessions' own menu uses.
+//
+// A chat's menu has the chat-first redesign's order (item 323, chat.md "Rename, pin, share or delete a chat"): Rename, Pin and
+// Share… first, then the inbox's own choices after a divider (Snooze, Done for now, Archive: no feature leaves), and Delete…
+// last, in red, after another divider, through the one removal question (threads/RemoveConversation.tsx). Rename and Share… are
+// drawn as the design has them but cannot be pressed yet: the runtime has no way to rename a chat or share it as a link, so each
+// says so and waits for an item of its own (docs/decisions/323-redesign-sidebar.md).
 import { useCallback, useEffect, useRef, useState, type MouseEvent as ReactMouseEvent, type ReactNode } from "react";
 import { t, type Key } from "../i18n";
 import { MenuIcon } from "../ui/MenuIcon";
@@ -34,6 +40,18 @@ const LABEL: Record<RowChoice, Key> = {
   archive: "row.archive",
   restore: "row.restore",
 };
+
+/** One line of a chat's menu: a choice, Rename or Share… (drawn, not yet working), or a divider. */
+export type ChatLine = RowChoice | "rename" | "share" | "sep";
+
+/** A chat's menu for its `choices` (`rowChoices`): Rename, then Pin or Unpin when it is offered, then Share…, then the other choices
+ *  after a divider. An archived chat's one choice, Restore, sits after the divider too. Delete… is the row's `extra`, after it. */
+export function chatLines(choices: readonly RowChoice[]): ChatLine[] {
+  const [first, ...rest] = choices;
+  const pinned = first === "pin" || first === "unpin";
+  const others = pinned ? rest : [...choices];
+  return ["rename", ...(pinned ? [first] : []), "share", ...(others.length ? (["sep", ...others] as const) : [])];
+}
 
 /** Each choice's icon of the set (item 122: every menu led by an icon). */
 export const CHOICE_ICON: Record<RowChoice, IconName> = {
@@ -111,8 +129,9 @@ export function RowMenu({ rowKey, kind, mark, name, at, onDismiss, extra, workin
     document.addEventListener("mousedown", onDown);
     return () => document.removeEventListener("mousedown", onDown);
   }, [onDismiss]);
-  // the first item takes focus again when the menu changes step (the date field, when picking a time)
-  useEffect(() => ref.current?.querySelector<HTMLElement>(step === "pick" ? "input" : "button")?.focus(), [step]);
+  // the first item that can be pressed takes focus again when the menu changes step (the date field, when picking a time): a chat's
+  // Rename, drawn but not working yet, is passed over
+  useEffect(() => ref.current?.querySelector<HTMLElement>(step === "pick" ? "input" : 'button:not([aria-disabled="true"])')?.focus(), [step]);
   const many = keys && keys.length > 1 ? keys : null;
   const done = (a: RowAction) => {
     actOnRows(many ?? [rowKey], a, name);
@@ -205,12 +224,22 @@ export function RowMenu({ rowKey, kind, mark, name, at, onDismiss, extra, workin
         </>
       ) : (
         <>
-          {choices.map((c) => (
-            <button key={c} type="button" role="menuitem" className="row-mi" onClick={() => (c === "snooze" ? setStep("snooze") : done(ACTION[c]!))} data-testid={`row-${c}`}>
-              <MenuIcon name={CHOICE_ICON[c]} />
-              {t(LABEL[c])}
-            </button>
-          ))}
+          {(kind === "chat" && !many ? chatLines(choices) : choices).map((c, i) =>
+            c === "sep" ? (
+              <div key={`sep-${i}`} className="row-sep" role="separator" />
+            ) : c === "rename" || c === "share" ? (
+              // drawn as the redesign has it, and said to be coming: the runtime cannot rename or share a chat yet
+              <button key={c} type="button" role="menuitem" className="row-mi soon" aria-disabled="true" title={t("row.soon")} aria-description={t("row.soon")} data-testid={`row-${c}`}>
+                <MenuIcon name={c === "rename" ? "pencil" : "link"} />
+                {t(c === "rename" ? "row.rename" : "row.share")}
+              </button>
+            ) : (
+              <button key={c} type="button" role="menuitem" className="row-mi" onClick={() => (c === "snooze" ? setStep("snooze") : done(ACTION[c]!))} data-testid={`row-${c}`}>
+                <MenuIcon name={CHOICE_ICON[c]} />
+                {t(LABEL[c])}
+              </button>
+            ),
+          )}
           {!many && (typeof extra === "function" ? extra(() => onDismiss(true)) : extra)}
         </>
       )}
@@ -223,19 +252,56 @@ export function useRowMenu(props: { rowKey: string; kind: RowKind; mark: RowMark
   const [at, setAt] = useState<{ x: number; y: number } | null>(null);
   // what had the focus when the menu opened (its "more" button), or the row a right-click opened it on: where the focus goes back
   const opener = useRef<HTMLElement | null>(null);
-  const close = useCallback((back?: boolean) => {
-    setAt(null);
-    const el = opener.current;
-    opener.current = null;
-    if (!back || !el?.isConnected) return;
-    // a row moves as it is pinned or settled, but it is the same element: focusing it keeps ⌘Z on it
-    (el.matches("button, [tabindex]") ? el : el.querySelector<HTMLElement>("button"))?.focus();
-  }, []);
+  const { rowKey } = props;
+  const close = useCallback(
+    (back?: boolean) => {
+      setAt(null);
+      const el = opener.current;
+      opener.current = null;
+      if (!back || !el?.isConnected) return;
+      const focusIn = (target: HTMLElement) => (target.matches("button, [tabindex]") ? target : target.querySelector<HTMLElement>("button"))?.focus();
+      // a row moves as it is pinned or settled; within its list it is the same element, and focusing it keeps ⌘Z on it
+      focusIn(el);
+      // Into another of the sidebar's groups (Pinned, a day, Done for now: item 323) it is drawn anew, when the choice is applied,
+      // which may be a moment later. Once the old row has gone, the focus goes to the same place in the new one, found by the row's
+      // key in the same list, so ⌘Z still acts on it; but only if the focus went with the old row, never from where the person
+      // has put it since. A row that stays in its list ends the watch after a while.
+      if (!rowKey || typeof MutationObserver === "undefined") return;
+      const own = el.closest<HTMLElement>("[data-select-scope]");
+      const scope: HTMLElement = own ?? document.body;
+      const testId = el.dataset.testid;
+      // The rows drawn around it now, nearest first (those after it, then those before), in its list: where the focus goes when
+      // the choice leaves the row drawn nowhere (Archive and Snooze take it out of the list, and Done for now puts it in a group a
+      // long list has not drawn yet), so the keyboard keeps its place and ⌘Z still reaches the side menu. Rows the choice took
+      // away too, as a selection's, are drawn nowhere either and are passed over.
+      const list = own ?? el.closest<HTMLElement>("[data-row-key]")?.parentElement ?? null;
+      const drawn = list ? [...list.querySelectorAll<HTMLElement>("[data-row-key]")].map((r) => r.dataset.rowKey ?? "") : [];
+      const at = drawn.indexOf(rowKey);
+      const nearby = at < 0 ? [] : [...drawn.slice(at + 1), ...drawn.slice(0, at).reverse()].filter(Boolean);
+      const watch = new MutationObserver(() => {
+        if (el.isConnected) return;
+        watch.disconnect();
+        const now = document.activeElement;
+        if (now && now !== document.body) return;
+        const row = scope.querySelector<HTMLElement>(`[data-row-key="${CSS.escape(rowKey)}"]`);
+        const again = row
+          ? ((testId ? row.querySelector<HTMLElement>(`[data-testid="${CSS.escape(testId)}"]`) : null) ?? row)
+          : nearby.map((k) => list?.querySelector<HTMLElement>(`[data-row-key="${CSS.escape(k)}"]`) ?? null).find((r) => r?.isConnected);
+        if (again) focusIn(again);
+      });
+      watch.observe(scope, { childList: true, subtree: true });
+      setTimeout(() => watch.disconnect(), 3000);
+    },
+    [rowKey],
+  );
   const open = (x: number, y: number, from?: HTMLElement | null) => {
     const active = typeof document !== "undefined" ? document.activeElement : null;
     opener.current = from ?? (active instanceof HTMLElement && active !== document.body ? active : null);
-    // the snooze step is the longest: Back, three times, until it finishes and a picked time
-    setAt(menuAt(x, y, Math.max(rowChoices(props.kind, props.mark).length + (props.extra ? 1 : 0), 6)));
+    // the snooze step is the longest of the others: Back, three times, until it finishes and a picked time. A chat's own menu is
+    // longer (Rename, Share… and the dividers, chatLines), and a divider is counted as a row, which keeps the room generous.
+    const choices = rowChoices(props.kind, props.mark);
+    const lines = props.kind === "chat" ? chatLines(choices).length : choices.length;
+    setAt(menuAt(x, y, Math.max(lines + (props.extra ? 2 : 0), 6)));
   };
   const menu = at ? <RowMenu {...props} at={at} onDismiss={close} /> : null;
   const onContextMenu = (e: ReactMouseEvent<HTMLElement>) => {

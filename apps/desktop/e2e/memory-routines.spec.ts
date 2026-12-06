@@ -9,6 +9,7 @@
 import { expect, test, type Page } from "@playwright/test";
 import { mkdirSync } from "node:fs";
 import { join } from "node:path";
+import { openMore } from "./start";
 
 const PORT = Number(process.env.MANUT_PORT || 5307);
 const SHOTS = process.env.MANUT_SHOTS;
@@ -49,7 +50,7 @@ test.beforeEach(async ({ page }) => {
 /** Customize › Memory and routines, as a person gets there: the side menu. */
 async function openCustomize(page: Page): Promise<void> {
   await page.goto("/");
-  await page.getByTestId("menu-customize").click();
+  await openMore(page, "customize");
   await expect(page.getByTestId("memory-pane")).toBeVisible();
   await expect(page.getByTestId("routines")).toBeVisible();
 }
@@ -94,7 +95,7 @@ test.describe("in Practice", () => {
     await page.getByTestId("remember-input").fill("  We ship on weekdays  ");
     await page.getByTestId("remember-submit").click();
     await expect(known(page)).toHaveCount(5);
-    await expect(fact(page, "We ship on weekdays")).toContainText("You told Buddy");
+    await expect(fact(page, "We ship on weekdays")).toContainText("You told Manut");
     await expect(page.getByTestId("remember-input")).toHaveValue("");
     // the same words again are the team's already, in the owner's words
     await page.getByTestId("remember-input").fill("we ship on WEEKDAYS");
@@ -164,9 +165,9 @@ test.describe("in Practice", () => {
     // Choosing a shop shows it on every page, which leaves Customize for the chat; Customize is opened again.
     await page.getByTestId("shop-switch").click();
     await page.getByTestId("shop-menu").getByRole("menuitemradio").nth(1).click();
-    await page.getByTestId("menu-customize").click();
-    await expect(page.getByTestId("memory-unavailable")).toContainText("Only Noi, the shop's owner, sees or changes what the team knows at Ran Pa Noi.");
-    await expect(page.getByTestId("routines-unavailable")).toContainText("Only Noi, the shop's owner, sees or changes the team's routines at Ran Pa Noi.");
+    await openMore(page, "customize");
+    await expect(page.getByTestId("memory-unavailable")).toContainText("Only Noi, the workspace's owner, sees or changes what the team knows at Ran Pa Noi.");
+    await expect(page.getByTestId("routines-unavailable")).toContainText("Only Noi, the workspace's owner, sees or changes the team's routines at Ran Pa Noi.");
     for (const id of ["remember-form", "routine-new", "fact-forget", "fact-correct", "routine-remove", "routine-switch"]) await expect(page.getByTestId(id), id).toHaveCount(0);
   });
 
@@ -274,6 +275,8 @@ async function stubShell(page: Page, shops: "one" | "several" = "one") {
     const sessions = new Map<string, { shop: string; role: "owner" | "helper" }>();
     const removals = new Map<string, { shop: string; factId: string; text?: string; expiresAt: number; answer?: boolean; consumed: boolean }>();
     let removalSeq = 0;
+    const routineRemovals = new Map<string, { shop: string; routineId: string; name: string; expiresAt: number; answer?: boolean; consumed: boolean }>();
+    let routineRemovalSeq = 0;
     let n = 0;
     (window as unknown as { __TAURI_INTERNALS__: unknown }).__TAURI_INTERNALS__ = {
       metadata: { currentWindow: { label: "main" }, currentWebview: { label: "main", windowLabel: "main" } },
@@ -401,9 +404,38 @@ async function stubShell(page: Page, shops: "one" | "several" = "one") {
             shop.routines.push(routineMade);
             return reply(200, { routine: routineMade });
           }
+          // Removing a routine takes the shared removal approval, as apps/api's does (item 238b).
+          if (key === "POST /v1/routines/removal") {
+            const found = shop.routines.find((r) => r.id === body?.routineId);
+            if (!found) return reply(404, { error: "not_found" });
+            if (found.name !== body?.name) return reply(409, { error: "routine_changed" });
+            const id = `routine-removal-${++routineRemovalSeq}`;
+            const expiresAt = Date.now() + 600_000;
+            routineRemovals.set(id, { shop: at.shop, routineId: found.id, name: found.name, expiresAt, consumed: false });
+            return reply(200, { request: { id, kind: "command", revision: 1, createdAt: Date.now(), expiresAt,
+              detail: { action: "routine.remove", tenant: at.shop, shopName: at.shop, routineId: found.id, name: found.name },
+              options: [{ id: "remove", label: "Remove routine", effect: "approve" }, { id: "keep", label: "Cancel", effect: "decline" }],
+            } });
+          }
+          if (key === "POST /v1/routines/removal/decision") {
+            const held = routineRemovals.get(body?.approval);
+            if (!held || held.shop !== at.shop) return reply(404, { error: "approval_not_found" });
+            if (held.answer !== undefined) return reply(409, { error: "already_decided" });
+            if (held.expiresAt <= Date.now()) return reply(410, { error: "approval_expired" });
+            if (body?.seenRevision !== 1 || typeof body?.approve !== "boolean") return reply(409, { error: "approval_mismatch" });
+            held.answer = body.approve;
+            return reply(200, { decision: { requestId: body.approval, seenRevision: 1, optionId: body.approve ? "remove" : "keep",
+              decidedBy: "owner-account-1", role: "owner", decidedAt: Date.now(),
+            } });
+          }
           if (key === "POST /v1/routines/remove") {
+            const held = routineRemovals.get(body?.approval);
+            if (!held || held.shop !== at.shop || held.routineId !== body?.routineId) return reply(409, { error: "approval_required" });
+            if (held.consumed) return reply(409, { error: "approval_consumed" });
+            if (held.answer !== true) return reply(409, { error: "approval_required" });
             const i = shop.routines.findIndex((r) => r.id === body?.routineId);
             if (i < 0) return reply(404, { error: "not_found" });
+            held.consumed = true;
             shop.routines.splice(i, 1);
             return reply(200, { removed: body?.routineId });
           }
@@ -439,7 +471,7 @@ test.describe("connected to an API", () => {
 
     await page.getByTestId("remember-input").fill("  We ship on weekdays  ");
     await page.getByTestId("remember-submit").click();
-    await expect(fact(page, "We ship on weekdays")).toContainText("You told Buddy");
+    await expect(fact(page, "We ship on weekdays")).toContainText("You told Manut");
     await fact(page, "Closed on Mondays").getByTestId("fact-confirm").click();
     await expect(waiting(page)).toHaveCount(0);
     await fact(page, "Reply warmly").getByTestId("fact-correct").click();
@@ -511,7 +543,7 @@ test.describe("connected to an API", () => {
     expect((await changes(page)).filter(([path]) => path === "/v1/memory/remember")).toHaveLength(1);
   });
 
-  test("makes a routine with exactly { name, action, trigger } and removes one with exactly { routineId }, each with the shop's own session", async ({ page }) => {
+  test("makes a routine with exactly { name, action, trigger } and removes one through its exact ask, each with the shop's own session", async ({ page }) => {
     await stubShell(page);
     await openCustomize(page);
     await expect(page.getByTestId("routine")).toHaveCount(1);
@@ -523,14 +555,33 @@ test.describe("connected to an API", () => {
     await makeRoutine(page, "Answer parcel questions", "reply", "09:30");
     await expect(routine(page, "Answer parcel questions")).toContainText("Asks first.");
 
+    // opening the question opens the exact ask and nothing more; only Remove settles it, then consumes it
     await routine(page, "Remind me about parcels").getByTestId("routine-remove").click();
+    await expect.poll(async () => (await changes(page)).filter(([path]) => path === "/v1/routines/removal").length).toBe(1);
+    expect((await changes(page)).filter(([path]) => path === "/v1/routines/removal/decision" || path === "/v1/routines/remove")).toEqual([]);
     await page.getByTestId("routine-remove-yes").click();
     await expect(routine(page, "Remind me about parcels")).toHaveCount(0);
 
     expect(await changes(page)).toEqual([
       ["/v1/routines", OWNER_MALI, { name: "Remind me about parcels", action: "draft", trigger: { kind: "daily", at: "15:00" } }],
       ["/v1/routines", OWNER_MALI, { name: "Answer parcel questions", action: "reply", trigger: { kind: "daily", at: "09:30" } }],
-      ["/v1/routines/remove", OWNER_MALI, { routineId: "rt-made-1" }],
+      ["/v1/routines/removal", OWNER_MALI, { routineId: "rt-made-1", name: "Remind me about parcels" }],
+      ["/v1/routines/removal/decision", OWNER_MALI, { approval: "routine-removal-1", seenRevision: 1, approve: true }],
+      ["/v1/routines/remove", OWNER_MALI, { routineId: "rt-made-1", approval: "routine-removal-1" }],
+    ]);
+  });
+
+  test("Keep settles the exact routine request with a no and removes nothing", async ({ page }) => {
+    await stubShell(page);
+    await openCustomize(page);
+    await routine(page, "Morning brief").getByTestId("routine-remove").click();
+    await page.getByTestId("routine-remove-keep").click();
+    await expect(page.getByTestId("routine-remove-question")).toHaveCount(0);
+    await expect(routine(page, "Morning brief")).toBeVisible();
+    const id = (await changes(page))[0]?.[2] as { routineId?: string } | undefined;
+    expect(await changes(page)).toEqual([
+      ["/v1/routines/removal", OWNER_MALI, { routineId: id?.routineId, name: "Morning brief" }],
+      ["/v1/routines/removal/decision", OWNER_MALI, { approval: "routine-removal-1", seenRevision: 1, approve: false }],
     ]);
   });
 
@@ -553,8 +604,8 @@ test.describe("connected to an API", () => {
     await openCustomize(page);
     await page.getByTestId("shop-switch").click();
     await page.getByTestId("shop-menu").getByRole("menuitemradio").filter({ hasText: "Ran Pa Noi" }).click();
-    await page.getByTestId("menu-customize").click();
-    await expect(page.getByTestId("memory-unavailable")).toHaveText("Only the shop's owner sees and changes what the team knows.");
+    await openMore(page, "customize");
+    await expect(page.getByTestId("memory-unavailable")).toHaveText("Only the workspace's owner sees and changes what the team knows.");
     await expect(page.getByTestId("routines-unavailable")).toContainText("Only Noi can see and change the team at Ran Pa Noi.");
     for (const id of ["remember-form", "routine-new", "fact-forget", "routine-remove"]) await expect(page.getByTestId(id), id).toHaveCount(0);
     // the helper's session was never sent a memory or routines request
@@ -568,7 +619,7 @@ test.describe("connected to an API", () => {
     await expect(fact(page, "Free shipping")).toHaveCount(1);
     await page.getByTestId("shop-switch").click();
     await page.getByTestId("shop-menu").getByRole("menuitemradio").filter({ hasText: "Baan Suk" }).click();
-    await page.getByTestId("menu-customize").click();
+    await openMore(page, "customize");
     await expect(fact(page, "Baan Suk opens at ten")).toHaveCount(1);
     await expect(fact(page, "Free shipping")).toHaveCount(0);
     await page.getByTestId("remember-input").fill("Baan Suk ships on Fridays");

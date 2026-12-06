@@ -26,7 +26,8 @@ export async function clientFixture(level: Level = "work") {
   await keyring.setPairing(true);
   const made = await keyring.makePasskey({ rpId: "dev.manut.xyz", origin: ORIGIN, challenge: toBase64Url(new Uint8Array(32)), reason: "test pairing" });
   await keyring.add({ host: HOST, device: DEVICE, token: toBase64Url(new Uint8Array(32).fill(84)), k: "07".repeat(32), credential: made.credentialId, rpId: "dev.manut.xyz", pairedAt: clock.now });
-  const state = { level, name: "Shop Mac", working: 0, ready: true, disk: "ok", refuse: false, challenge: true };
+  // `role` is what the machine says it is kept for (item 278f); left out, a machine from before roles. `refuseWith` makes a start refuse with that reason.
+  const state = { level, name: "Shop Mac", working: 0, ready: true, disk: "ok", refuse: false, challenge: true, role: undefined as unknown, refuseWith: null as string | null };
   const sent: Message[] = [];
   const link: MacLink = {
     onEnd: null, onEvent: null,
@@ -34,7 +35,7 @@ export async function clientFixture(level: Level = "work") {
     request: async (message) => {
       sent.push(message);
       switch (message.t) {
-        case "status": return { t: "status", grant: { level: state.level, terminal: false, manage: false }, requests: ["status", "list", "open", "catchup", "picture", "allow", "reply", "stop", "projects", "start", "send", "revoke"], binding: "test-channel", status: { name: state.name, atOnce: 2, working: state.working, waiting: 0, disk: { level: state.disk, free: 100 }, agents: [{ id: "claude", name: "Claude Code", ready: state.ready }] } };
+        case "status": return { t: "status", grant: { level: state.level, terminal: false, manage: false }, requests: ["status", "list", "open", "catchup", "picture", "allow", "reply", "stop", "projects", "start", "send", "revoke"], binding: "test-channel", status: { name: state.name, atOnce: 2, working: state.working, waiting: 0, disk: { level: state.disk, free: 100 }, agents: [{ id: "claude", name: "Claude Code", ready: state.ready }], ...(state.role === undefined ? {} : { role: state.role }) } };
         case "list": return { t: "chats", chats: [{ chat: CHAT.chat, title: CHAT.title, state: CHAT.state, updatedAt: 1 }] };
         case "open": case "catchup": return { t: "chat", view: CHAT, cursor: { journal: "j1", seq: 0 } };
         case "projects": return { t: "projects", projects: [{ id: "shop", name: "Shop", identity: { remote: "github.com/test/shop", first: "first" } }] };
@@ -44,6 +45,7 @@ export async function clientFixture(level: Level = "work") {
         }
         case "stop": return { t: "done" };
         case "start": case "send": case "revoke": {
+          if (state.refuseWith && message.t === "start") return { t: "refused", reason: state.refuseWith };
           if (state.refuse) return null;
           if (state.challenge && !message.passkey && !(message.t === "revoke" && message.device === DEVICE)) {
             const { t, ...payload } = message;

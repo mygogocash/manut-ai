@@ -36,7 +36,7 @@ const WORKING = new Set(["running", "verifying", "recovering"]);
 const MEMBERS = MEMBER_TEMPLATES;
 
 /** The name a member goes by. */
-export const memberName = (bot: string): string => (bot === TEAM ? "Buddy" : (MEMBERS[bot]?.name ?? bot));
+export const memberName = (bot: string): string => (bot === TEAM ? "Manut" : (MEMBERS[bot]?.name ?? bot));
 
 /** The member a task is: the one whose run has it now, the newest claimed (a job passed on is the member it went to, once
  *  they took it up), when that is one of the team; else Buddy, who leads the rest. */
@@ -111,7 +111,7 @@ const asking = (snapshot: ShopSnapshot) => new Set(snapshot.approvals.filter(isA
 
 /** The team: Buddy, online once the shop has been read and working while a task of his is; then, for a shop the person
  *  owns, each member the shop has on, in the roster's order, working while a job of theirs runs and held while Pause
- *  everyone is on. Buddy is never held: the lead keeps answering, so the owner can ask why. */
+ *  everyone is on or the owner paused them alone. Buddy is never held: the lead keeps answering, so the owner can ask why. */
 export function team(snapshot: ShopSnapshot | null): Bot[] {
   const bot = (name: string): Bot => ({
     name,
@@ -123,7 +123,7 @@ export function team(snapshot: ShopSnapshot | null): Bot[] {
     model: "",
     provider: "",
     avatar_rev: null,
-    ...(name !== TEAM && snapshot?.team?.paused ? { paused: true } : {}),
+    ...(name !== TEAM && (snapshot?.team?.paused || snapshot?.team?.pausedMembers?.[name] !== undefined) ? { paused: true } : {}),
   });
   return [bot(TEAM), ...(snapshot?.team?.members.filter((m) => m !== TEAM) ?? []).map(bot)];
 }
@@ -167,6 +167,8 @@ export function taskOpen(task: ShopTask, readAt = Date.now()): ThreadOpenResult 
   const first = task.createdAt ?? last;
   const actions = [...task.actions].sort((a, b) => (a.proposedAt ?? last) - (b.proposedAt ?? last));
   const draft = task.draft;
+  // The draft is the member's who wrote it, while the thread is Manut's, so its job tag names the writer for the draft card.
+  const writer = draft ? memberName(draft.member || memberOf(task)) : "";
   const messages: Msg[] = [
     { id: `${task.id}:task`, role: "assistant", text: t("rt.task", { title: titleOf(task), objective: task.objective }).trim(), ts: sec(first) },
     ...actions.map((a): Msg => ({
@@ -175,7 +177,7 @@ export function taskOpen(task: ShopTask, readAt = Date.now()): ThreadOpenResult 
       text: t("rt.taskAction", { action: actionText(a), state: actionStateText(a.state) }),
       ts: sec(a.proposedAt ?? last),
     })),
-    ...(draft ? [{ id: `${task.id}:draft`, role: "assistant" as const, text: t("rt.taskDraft", { who: memberName(draft.member || memberOf(task)), text: draft.text }), ts: sec(draft.at ?? last) }] : []),
+    ...(draft ? [{ id: `${task.id}:draft`, role: "assistant" as const, text: t("rt.taskDraft", { who: writer, text: draft.text }), ts: sec(draft.at ?? last), job: { id: task.id, draft: true, who: writer } }] : []),
     { id: `${task.id}:now`, role: "assistant", text: t("rt.taskNow", { state: stateText(task.state) }), ts: sec(last) },
   ];
   return { thread: task.id, session_id: task.id, title: titleOf(task), cwd: "", messages, running: false, model: "", provider: "", reasoning: "" };

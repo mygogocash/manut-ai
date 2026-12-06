@@ -59,10 +59,12 @@ describe("the People page", () => {
     sessionStorage.setItem("manut.pilot.operatorKey", "op-key-123");
     renderWithApi(<OpsConsole />, fakeApi(readOperatorKey));
 
-    const nav = await screen.findByRole("button", { name: "People" });
-    expect(screen.getByRole("button", { name: "Memory" })).toBeTruthy();
-    expect(screen.getByRole("button", { name: "Audit" })).toBeTruthy();
-    await screen.findByRole("button", { name: "Baan Mali" });
+    // The console opens on the Shops table, which also names each shop, so the menu is told apart from it.
+    const menu = await screen.findByRole("navigation", { name: "Console" });
+    const nav = await within(menu).findByRole("button", { name: "People" });
+    expect(within(menu).getByRole("button", { name: "Memory" })).toBeTruthy();
+    expect(within(menu).getByRole("button", { name: "Audit" })).toBeTruthy();
+    await within(menu).findByRole("button", { name: "Baan Mali" });
     fireEvent.click(nav);
     expect(await screen.findByRole("heading", { level: 1, name: "People" })).toBeTruthy();
     expect(nav.getAttribute("aria-current")).toBe("page");
@@ -79,7 +81,7 @@ describe("the People page", () => {
     expect(screen.queryByText(/cannot change this list/)).toBeNull();
 
     // Going back to a shop leaves the People page.
-    fireEvent.click(screen.getByRole("button", { name: "Sabai Tea" }));
+    fireEvent.click(within(menu).getByRole("button", { name: "Sabai Tea" }));
     expect(await screen.findByRole("heading", { level: 1, name: "Sabai Tea" })).toBeTruthy();
     expect(nav.getAttribute("aria-current")).toBeNull();
   });
@@ -142,7 +144,7 @@ describe("the People page", () => {
     expect(within(cover()).getByRole("button", { name: "End cover" })).toBeTruthy();
   });
 
-  it("shows the notes helpers passed on, newest first, with the kind of request and who passed it on", async () => {
+  it("shows the notes helpers passed on, newest first, with the kind of request and who passed it on, and not a word of any note", async () => {
     const people = emptyPeople({
       helpers: [MINT],
       passedOn: [
@@ -161,14 +163,15 @@ describe("the People page", () => {
     const refund = notes[1]!;
     expect(within(refund).getByText("Passed on by Mint")).toBeTruthy();
     expect(within(refund).getByText("Money")).toBeTruthy();
-    expect(within(refund).getByText("The customer sent a photo of the broken jar. It looks right to me.")).toBeTruthy();
     expect(within(refund).getByText("23 November at 07:00")).toBeTruthy();
-    // A kind this console does not know yet is shown as it is, a name that is no longer a helper's still stands, and Thai
-    // words are marked as Thai.
+    // A kind this console does not know yet is shown as it is, and a name that is no longer a helper's still stands.
     expect(within(notes[0]!).getByText("something_new")).toBeTruthy();
     expect(within(notes[0]!).getByText("Passed on by Kai")).toBeTruthy();
-    expect(within(notes[0]!).getByText("ขอให้ตรวจสอบหน่อยค่ะ").getAttribute("lang")).toBe("th");
     expect(within(notes[2]!).getByText("Public post")).toBeTruthy();
+    // A note is often about what a customer asked for, so its words are not shown, in any language, and the page says so.
+    expect(screen.getByText("The words of a note are not shown in this console.")).toBeTruthy();
+    expect(document.body.textContent).not.toMatch(/photo of the broken jar|Older note|ขอให้ตรวจสอบหน่อยค่ะ/);
+    expect(document.querySelector('[lang="th"]')).toBeNull();
   });
 
   it("has only the owner, no cover and no notes for a shop that has been given no helpers", async () => {

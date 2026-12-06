@@ -1,0 +1,212 @@
+{
+  "requests": {
+    "allow": {
+      "level": "answer",
+      "permission": null,
+      "passkey": "each"
+    },
+    "catchup": {
+      "level": "watch",
+      "permission": null,
+      "passkey": "none"
+    },
+    "editor_open": {
+      "level": "work",
+      "permission": "terminal",
+      "passkey": "each"
+    },
+    "file_read": {
+      "level": "work",
+      "permission": null,
+      "passkey": "session"
+    },
+    "file_save": {
+      "level": "work",
+      "permission": "terminal",
+      "passkey": "session"
+    },
+    "files_list": {
+      "level": "work",
+      "permission": null,
+      "passkey": "none"
+    },
+    "list": {
+      "level": "watch",
+      "permission": null,
+      "passkey": "none"
+    },
+    "move_in": {
+      "level": "work",
+      "permission": null,
+      "passkey": "each"
+    },
+    "move_list": {
+      "level": "work",
+      "permission": null,
+      "passkey": "none"
+    },
+    "move_out": {
+      "level": "work",
+      "permission": null,
+      "passkey": "each"
+    },
+    "notify": {
+      "level": "watch",
+      "permission": null,
+      "passkey": "none"
+    },
+    "open": {
+      "level": "watch",
+      "permission": null,
+      "passkey": "none"
+    },
+    "pair_allow": {
+      "level": "work",
+      "permission": "manage",
+      "passkey": "each"
+    },
+    "pair_code": {
+      "level": "work",
+      "permission": "manage",
+      "passkey": "each"
+    },
+    "picture": {
+      "level": "watch",
+      "permission": null,
+      "passkey": "none"
+    },
+    "projects": {
+      "level": "work",
+      "permission": null,
+      "passkey": "none"
+    },
+    "reply": {
+      "level": "answer",
+      "permission": null,
+      "passkey": "each",
+      "no": {
+        "level": "watch",
+        "permission": null,
+        "passkey": "none"
+      }
+    },
+    "report": {
+      "level": "work",
+      "permission": "manage",
+      "passkey": "none"
+    },
+    "revoke": {
+      "level": "watch",
+      "permission": null,
+      "passkey": "each",
+      "own": {
+        "level": "watch",
+        "permission": null,
+        "passkey": "none"
+      }
+    },
+    "search": {
+      "level": "watch",
+      "permission": null,
+      "passkey": "none"
+    },
+    "send": {
+      "level": "work",
+      "permission": null,
+      "passkey": "session"
+    },
+    "set_level": {
+      "level": "work",
+      "permission": "manage",
+      "passkey": "each",
+      "own": {
+        "level": "watch",
+        "permission": null,
+        "passkey": "none"
+      }
+    },
+    "sim_list": {
+      "level": "work",
+      "permission": null,
+      "passkey": "none"
+    },
+    "sim_power": {
+      "level": "work",
+      "permission": null,
+      "passkey": "session"
+    },
+    "start": {
+      "level": "work",
+      "permission": null,
+      "passkey": "session"
+    },
+    "status": {
+      "level": "watch",
+      "permission": null,
+      "passkey": "none"
+    },
+    "stop": {
+      "level": "watch",
+      "permission": null,
+      "passkey": "none"
+    },
+    "term_close": {
+      "level": "work",
+      "permission": "terminal",
+      "passkey": "none"
+    },
+    "term_input": {
+      "level": "work",
+      "permission": "terminal",
+      "passkey": "none"
+    },
+    "term_open": {
+      "level": "work",
+      "permission": "terminal",
+      "passkey": "each"
+    },
+    "term_resize": {
+      "level": "work",
+      "permission": "terminal",
+      "passkey": "none"
+    },
+    "update": {
+      "level": "work",
+      "permission": "manage",
+      "passkey": "each"
+    },
+    "view_close": {
+      "level": "work",
+      "permission": null,
+      "passkey": "session"
+    },
+    "view_input": {
+      "level": "work",
+      "permission": null,
+      "passkey": "session"
+    },
+    "view_open": {
+      "level": "work",
+      "permission": null,
+      "passkey": "session"
+    }
+  },
+  "stays": [
+    "allow_always",
+    "allow_session",
+    "always",
+    "consent",
+    "dial",
+    "folder",
+    "mode",
+    "pair",
+    "road",
+    "session",
+    "settings",
+    "sign_in",
+    "sim_erase",
+    "switch",
+    "unpair",
+    "vault"
+  ]
+}

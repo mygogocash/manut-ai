@@ -2,7 +2,7 @@
 // checked as it is read so one changed by hand that breaks the text rule or holds anything but colours is left out; and
 // the stylesheet that puts the picked one on the page, with the terminal told which colours it brings.
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { allThemes, freeName, MAX_THEMES, newThemeId, parseThemes, putTheme, reloadThemes, removeTheme, themeById, THEMES_KEY } from "./library";
+import { allThemes, freeName, MAX_THEMES, newThemeId, parseThemes, putTheme, reloadThemes, removeTheme, themeBehind, themeById, THEMES_KEY } from "./library";
 import { applyTheme, THEME_STYLE_ID } from "./apply";
 import { appTermColors, setAppTermColors } from "../sessions/term/appColors";
 import { copyOf, type UserTheme } from "./themes";
@@ -27,10 +27,138 @@ describe("the themes kept on this Mac", () => {
   });
 
   it("saves a theme and reads it back after a restart", () => {
-    expect(putTheme(night)).toEqual({ ok: true });
+    expect(putTheme(night)).toEqual({ ok: true, kept: true });
     expect(JSON.parse(disk.get(THEMES_KEY)!)).toEqual({ v: 1, themes: [night] });
     reloadThemes();
     expect(themeById(night.id)).toEqual(night);
+  });
+
+  // The themes in memory are the library's one authority and the storage holds a copy it can lose (CodeRabbit on #478): a theme is in
+  // use for the run whatever the storage does, and `kept` is how a caller that says "Saved" hears that the copy was not written.
+  describe("when the copy on this Mac cannot be written", () => {
+    /** A storage that takes reads and refuses writes while `shut` holds, as a full one does (the browser throws on the write). */
+    function refusing(shut = true) {
+      const state = { shut };
+      vi.stubGlobal("localStorage", {
+        getItem: (k: string) => disk.get(k) ?? null,
+        setItem: (k: string, v: string) => {
+          if (state.shut) throw new DOMException("The quota has been exceeded.", "QuotaExceededError");
+          disk.set(k, v);
+        },
+        removeItem: (k: string) => void disk.delete(k),
+      });
+      return state;
+    }
+
+    it("keeps the theme for the run, ok, and says its copy was not kept, so the next start has not got it", () => {
+      refusing();
+      expect(putTheme(night)).toEqual({ ok: true, kept: false });
+      expect(themeById(night.id)).toEqual(night);
+      expect(disk.has(THEMES_KEY)).toBe(false);
+      reloadThemes();
+      expect(allThemes()).toEqual([]);
+    });
+
+    it("says the same for a rename of a theme that was kept: the name is in use, and the copy still has the old one", () => {
+      const storage = refusing(false);
+      expect(putTheme(night)).toEqual({ ok: true, kept: true });
+      storage.shut = true;
+      expect(putTheme({ ...night, name: "Night 2" })).toEqual({ ok: true, kept: false });
+      expect(themeById(night.id)?.name).toBe("Night 2");
+      expect(JSON.parse(disk.get(THEMES_KEY)!).themes[0].name).toBe("Night");
+    });
+
+    it("catches the copy up at the next write that goes through, which writes every theme the run holds", () => {
+      const storage = refusing();
+      expect(putTheme(night)).toEqual({ ok: true, kept: false });
+      storage.shut = false;
+      expect(putTheme(copyOf(null, "mine-second01", "Second"))).toEqual({ ok: true, kept: true });
+      reloadThemes();
+      expect(allThemes().map((t) => t.id)).toEqual([night.id, "mine-second01"]);
+    });
+
+    it("says it was not kept when there is no storage at all, and still keeps the theme for the run", () => {
+      vi.stubGlobal("localStorage", undefined);
+      expect(putTheme(night)).toEqual({ ok: true, kept: false });
+      expect(themeById(night.id)).toEqual(night);
+    });
+
+    it("has no `kept` to say for a theme it refused: nothing was changed, and nothing was written", () => {
+      refusing();
+      expect(putTheme({ ...night, dark: { "--main": "#101820", "--aui-ink": "#18202a" } })).toEqual({ ok: false, why: "invalid" });
+      expect(allThemes()).toEqual([]);
+      expect(themeBehind(night.id)).toBe(false);
+    });
+
+    // Which theme's copy is behind is the library's to say, not a field's: the Settings window can be closed and opened again, which draws
+    // every field anew, and the name that was not kept is still a try that is waiting (CodeRabbit on #478).
+    describe("which theme's copy is behind", () => {
+      const second = copyOf(null, "mine-second01", "Second");
+
+      it("is the theme whose last write was refused, and no other, and none while every write has gone through", () => {
+        const storage = refusing(false);
+        putTheme(night);
+        putTheme(second);
+        expect(themeBehind(night.id)).toBe(false);
+        expect(themeBehind(second.id)).toBe(false);
+        storage.shut = true;
+        putTheme({ ...night, name: "Night 2" });
+        expect(themeBehind(night.id)).toBe(true);
+        expect(themeBehind(second.id)).toBe(false);
+        expect(themeBehind("mine-nothing01")).toBe(false);
+      });
+
+      it("is behind as well when there is no storage at all", () => {
+        vi.stubGlobal("localStorage", undefined);
+        putTheme(night);
+        expect(themeBehind(night.id)).toBe(true);
+      });
+
+      it("is every theme the run changed since a write went through, and a write that goes through, for any theme, catches them all up", () => {
+        const storage = refusing();
+        putTheme(night);
+        putTheme(second);
+        expect(themeBehind(night.id) && themeBehind(second.id)).toBe(true);
+        storage.shut = false;
+        putTheme(copyOf(null, "mine-third001", "Third"));
+        // it wrote the whole list, so the copy has all three
+        for (const id of [night.id, second.id, "mine-third001"]) expect(themeBehind(id), id).toBe(false);
+        reloadThemes();
+        expect(allThemes()).toHaveLength(3);
+      });
+
+      it("stays behind for a theme when a later write for another is refused too: a refusal does not catch anything up", () => {
+        refusing();
+        putTheme(night);
+        putTheme(second);
+        putTheme({ ...second, name: "Second 2" });
+        expect(themeBehind(night.id)).toBe(true);
+        expect(themeBehind(second.id)).toBe(true);
+      });
+
+      it("is forgotten for a theme that was removed, the others staying behind, and for all of them when the copy is read again", () => {
+        refusing();
+        putTheme(night);
+        putTheme(second);
+        removeTheme(night.id);
+        expect(themeBehind(night.id)).toBe(false);
+        expect(themeBehind(second.id)).toBe(true);
+        reloadThemes();
+        expect(themeBehind(second.id)).toBe(false);
+      });
+
+      it("is left as it was by a theme the library refused, which changed nothing and tried no write", () => {
+        const storage = refusing(false);
+        putTheme(night);
+        storage.shut = true;
+        const broken = { ...night, dark: { "--main": "#101820", "--aui-ink": "#18202a" } };
+        expect(putTheme(broken)).toEqual({ ok: false, why: "invalid" });
+        expect(themeBehind(night.id)).toBe(false);
+        putTheme({ ...night, name: "Night 2" });
+        expect(putTheme(broken)).toEqual({ ok: false, why: "invalid" });
+        expect(themeBehind(night.id)).toBe(true);
+      });
+    });
   });
 
   it("changes a theme in place by its id, and removes it", () => {
@@ -49,7 +177,7 @@ describe("the themes kept on this Mac", () => {
     for (let i = 0; i < MAX_THEMES; i++) expect(putTheme({ ...night, id: `mine-t${String(i).padStart(4, "0")}` }).ok).toBe(true);
     expect(putTheme({ ...night, id: "mine-onemore1" })).toEqual({ ok: false, why: "many" });
     // changing one already kept is still fine
-    expect(putTheme({ ...night, id: "mine-t0003", name: "Changed" })).toEqual({ ok: true });
+    expect(putTheme({ ...night, id: "mine-t0003", name: "Changed" })).toEqual({ ok: true, kept: true });
   });
 
   it("reads tolerantly: junk, a wrong shape, a theme changed by hand to break the rule, twice the same id", () => {

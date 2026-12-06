@@ -32,7 +32,7 @@ export function ComputerView(p: ComputerViewProps) {
   if (!p.offered) {
     return (
       <div className="st-page" data-testid="computer-page">
-        <div className="st-gh st-gh0">{t("set.computer")}</div>
+        <div className="st-gh st-gh0 st-gh-title">{t("set.computer")}</div>
         <div className="st-note" data-testid="computer-not-here">
           {t("computer.notMac")}
         </div>
@@ -44,7 +44,7 @@ export function ComputerView(p: ComputerViewProps) {
   const access = (on: boolean | undefined) => (on === undefined ? t("computer.checking") : on ? t("computer.granted") : t("computer.notGranted"));
   return (
     <div className="st-page" data-testid="computer-page">
-      <div className="st-gh st-gh0">{t("set.computer")}</div>
+      <div className="st-gh st-gh0 st-gh-title">{t("set.computer")}</div>
       {p.appStore && (
         // the page stays, so a person sees what the feature is; the sandbox's refusal is said first (app_store.rs)
         <div className="st-note" data-testid="computer-store">

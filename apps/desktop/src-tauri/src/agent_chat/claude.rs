@@ -1867,6 +1867,7 @@ mod tests {
     fn a_claude_chat_keeps_the_usage_record_of_its_account_and_sees_every_line() {
         let home = std::env::temp_dir().join(format!("manut-usage-tap-{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&home);
+        std::fs::create_dir_all(home.join(".manut/accounts/claude/work")).unwrap();
         let event = r#"{"type":"rate_limit_event","rate_limit_info":{"status":"allowed","resetsAt":1795420800,"rateLimitType":"seven_day","overageStatus":"rejected","unifiedWindows":{"seven_day":{"utilization":0.06,"resetsAt":1795420800,"status":"allowed"}}}}"#;
         let init = r#"{"type":"system","subtype":"init","session_id":"s1","model":"claude-opus-4-1"}"#;
         let mut plain = Claude::new("/w/proj");

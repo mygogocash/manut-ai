@@ -4,7 +4,8 @@
 //    the folder glyph;
 // 2. New project makes the folder (refusing one with files in it, and one outside the home folder) and lists it at once;
 // 3. Make it on GitHub too is the ask: the exact command shown whole, private unless public is chosen, Change takes the ask back,
-//    Not now makes nothing, and a Yes runs it once.
+//    Not now makes nothing, and a Yes runs it once;
+// 4. the Code room's switch of views waits while the ask is opening or an answer to it is settling (item 328), and says why.
 // Shots (MANUT_SHOTS=<dir>): the Code page with an icon, the form and the ask, light and dark.
 import { expect, test, type Page } from "@playwright/test";
 import { mkdirSync } from "node:fs";
@@ -136,6 +137,87 @@ test("a GitHub ask the shell refuses says why and asks nothing", async ({ page }
   expect((await calls(page)).filter((x) => x.op !== "project.new")).toEqual([]);
 });
 
+// Item 328 (CodeRabbit on #476): the Simple view draws no New project, so a change of view would take the panel away. It cannot safely
+// go while GitHub's ask is opening (the request's id is known only when the shell has answered, so nothing could take it back) or an
+// answer to it is settling (the result is shown in that panel only), so the page holds the switch and the switch says why. Closing the
+// panel would end the hold, so the top bar's New project button and the panel's Cancel wait too. The mock shell is held at each point
+// (`__manutRepoAsk.hold`) until the spec lets go (`__manutRepoRelease`).
+test("the view cannot change while GitHub's ask is opening or an answer to it is settling, and the switch says why", async ({ page }) => {
+  await setup(page, "light", { __manutRepoAsk: { hold: "ask" } });
+  const simple = page.getByTestId("code-view-simple");
+  const developer = page.getByTestId("code-view-developer");
+  const release = () => page.evaluate(() => (window as unknown as { __manutRepoRelease: () => void }).__manutRepoRelease());
+  const reason = "New project is still working with GitHub. You can change the view when it is done.";
+  const closeReason = "New project is still working with GitHub. You can close it when it is done.";
+  // the top bar's own button, which the done step's "open the link" button shares a test id with
+  const toggle = page.locator('[data-testid="np-open"][aria-expanded]');
+  await makeProject(page);
+  await page.getByTestId("np-github").click();
+  // nothing is under way yet: the switch is the one it always is
+  await expect(simple).not.toHaveAttribute("aria-disabled", "true");
+  await expect(simple).toHaveAttribute("title", /^Kit's work in plain words/);
+
+  // the ask is opening and the shell has not answered: the switch is held, says why, and chooses nothing
+  await page.getByTestId("np-ask-button").click();
+  await expect(page.getByTestId("np-ask-button")).toHaveAttribute("aria-busy", "true");
+  await expect(simple).toHaveAttribute("aria-disabled", "true");
+  await expect(simple).toHaveAttribute("title", reason);
+  await expect(simple).toHaveAttribute("aria-describedby", "code-view-hold");
+  await expect(page.locator("#code-view-hold")).toHaveText(reason);
+  // the other ways to close the panel would end the hold while the shell still works (CodeRabbit on #476): the top bar's button says why
+  // and refuses the press, and the panel's Cancel waits, as the No beside a working Yes does
+  await expect(toggle).toHaveAttribute("aria-disabled", "true");
+  await expect(toggle).toHaveAttribute("title", closeReason);
+  await expect(page.getByTestId("np-cancel")).toBeDisabled();
+  await toggle.click({ force: true });
+  await expect(page.getByTestId("np-repo")).toBeVisible();
+  await expect(toggle).toHaveAttribute("aria-expanded", "true");
+  // held and still focusable: the option the person is on stays in the tab order, and a press or an arrow changes nothing
+  await expect(developer).not.toHaveAttribute("disabled", /.*/);
+  await simple.click({ force: true });
+  await developer.focus();
+  await page.keyboard.press("ArrowLeft");
+  await expect(developer).toBeFocused();
+  await expect(developer).toHaveAttribute("aria-checked", "true");
+  await expect(simple).toHaveAttribute("aria-checked", "false");
+  await expect(page.getByTestId("np-repo")).toBeVisible();
+
+  // the shell answers: the ask is there to be answered, and nothing holds the switch while it waits for the person
+  await release();
+  await expect(page.getByTestId("np-ask")).toBeVisible();
+  await expect(simple).not.toHaveAttribute("aria-disabled", "true");
+  await expect(page.locator("#code-view-hold")).toHaveCount(0);
+  await expect(toggle).not.toHaveAttribute("aria-disabled", "true");
+
+  // the person says Yes and the shell is settling it: held again until the result is shown, in the panel
+  await page.evaluate(() => {
+    (window as unknown as Record<string, unknown>).__manutRepoAsk = { hold: "settle" };
+  });
+  await page.getByTestId("np-yes").click();
+  await expect(page.getByTestId("np-yes")).toHaveAttribute("aria-busy", "true");
+  await expect(simple).toHaveAttribute("aria-disabled", "true");
+  await expect(simple).toHaveAttribute("title", reason);
+  await simple.click({ force: true });
+  await expect(developer).toHaveAttribute("aria-checked", "true");
+  await expect(toggle).toHaveAttribute("aria-disabled", "true");
+  await expect(toggle).toHaveAttribute("title", closeReason);
+  await toggle.click({ force: true });
+  await expect(page.getByTestId("np-ask")).toBeVisible();
+  await release();
+  await expect(page.getByTestId("np-result")).toHaveAttribute("data-outcome", "created");
+
+  // the result was shown where it belongs, the switch is free, and a change of view takes the finished panel away as it always did
+  await expect(simple).not.toHaveAttribute("aria-disabled", "true");
+  await expect(toggle).not.toHaveAttribute("aria-disabled", "true");
+  await simple.click();
+  await expect(simple).toHaveAttribute("aria-checked", "true");
+  await expect(page.getByTestId("np-panel")).toHaveCount(0);
+  // the shell was asked once and settled once: holding the switch added no call
+  const c = await calls(page);
+  expect(c.filter((x) => x.op === "repo.ask")).toHaveLength(1);
+  expect(c.filter((x) => x.op === "repo.settle")).toEqual([{ op: "repo.settle", path: NEW, yes: true, command: `gh repo create shop-site --private --source ${NEW} --remote origin` }]);
+});
+
 test.describe("shots", () => {
   test.skip(!SHOTS, "MANUT_SHOTS unset");
   for (const theme of ["light", "dark"] as const)
@@ -156,4 +238,49 @@ test.describe("shots", () => {
       await expect(page.getByTestId("np-result")).toBeVisible();
       await shot(page, `np-done-${theme}`);
     });
+});
+
+// Item 258, part 2: an existing project opened from GitHub, against the mock host (window.__manutCloneFails names a repository git
+// cannot reach; window.__manutCloneHold, a promise, holds the clone so the running state can be seen).
+const cloneCalls = (page: Page) => page.evaluate(() => (((window as any).__manutSessionCalls ?? []) as any[]).filter((c) => c.op === "project.clone"));
+
+test("Open a project from GitHub: the folder follows the name, a wrong address is told, and a clone lists the project", async ({ page }) => {
+  await setup(page);
+  await page.getByTestId("np-open").click();
+  await page.getByTestId("np-from-github").click();
+  await expect(page.getByTestId("np-clone-go")).toBeDisabled();
+  await page.getByTestId("np-clone-url").fill("https://gitlab.com/you/shop-site");
+  await expect(page.getByTestId("np-clone-go")).toBeDisabled();
+  await page.getByTestId("np-clone-url").fill("https://github.com/you/shop-site.git");
+  await expect(page.getByTestId("np-path")).toHaveValue("~/shop-site");
+  await page.getByTestId("np-path").fill("~/code/shop-site");
+  await page.getByTestId("np-clone-go").click();
+  await expect(page.getByTestId("np-cloned")).toContainText("shop-site is cloned from GitHub");
+  await expect(group(page, NEW)).toBeVisible();
+  expect(await cloneCalls(page)).toEqual([{ op: "project.clone", path: NEW, name: "you/shop-site" }]);
+  await shot(page, "np-cloned");
+  await page.getByTestId("np-done").click();
+  await expect(page.getByTestId("np-panel")).toHaveCount(0);
+});
+
+test("a clone shows that it is running, and a failure says why in words and keeps the form to try again", async ({ page }) => {
+  await setup(page, "light", { __manutCloneFails: ["you/private-one"] });
+  await page.evaluate(() => {
+    (window as any).__manutCloneHold = new Promise<void>((go) => ((window as any).__manutCloneGo = go));
+  });
+  await page.getByTestId("np-open").click();
+  await page.getByTestId("np-from-github").click();
+  await page.getByTestId("np-clone-url").fill("you/private-one");
+  await page.getByTestId("np-clone-go").click();
+  await expect(page.getByTestId("np-clone-wait")).toContainText("Cloning private-one from GitHub");
+  await shot(page, "np-cloning");
+  await page.evaluate(() => (window as any).__manutCloneGo());
+  await expect(page.getByTestId("np-why")).toHaveText("Git could not clone it: fatal: repository not found");
+  await expect(page.getByTestId("np-clone-url")).toHaveValue("you/private-one");
+  await expect(page.getByTestId("np-clone-go")).toBeEnabled();
+  // nothing was listed for the failed try
+  await expect(group(page, "/home/you/private-one")).toHaveCount(0);
+  // the way back to a new folder is still there
+  await page.getByTestId("np-from-folder").click();
+  await expect(page.getByTestId("np-make")).toBeVisible();
 });

@@ -25,6 +25,11 @@ describe("money and time", () => {
   it("writes 24-hour times in the shop's time zone", () => {
     expect(formatClock("2026-11-23T12:42:00Z")).toBe("19:42");
     expect(formatClock("2026-11-22T17:05:00Z")).toBe("00:05");
+    // The same 14:05 in every language the link pages are written in: Thai's own pattern would add "น." after it.
+    for (const locale of ["en-GB", "th-TH", "th-TH-u-ca-gregory", "ja-JP", "ko-KR", "zh-CN"]) {
+      expect(formatClock("2026-12-04T07:05:00Z", locale), locale).toBe("14:05");
+      expect(formatClock("2026-12-04T17:00:00Z", locale), locale).toBe("00:00");
+    }
     const now = Date.parse("2026-11-23T03:00:00Z");
     expect(dayOffset("2026-11-23T16:59:00Z", now)).toBe(0);
     expect(dayOffset("2026-11-23T17:00:00Z", now)).toBe(1);

@@ -5,7 +5,9 @@ import { acc } from "./ko/acc";
 import { acct } from "./ko/acct";
 import { acpreg } from "./ko/acpreg";
 import { act } from "./ko/act";
+import { addm } from "./ko/addm";
 import { ag } from "./ko/ag";
+import { ans } from "./ko/ans";
 import { art } from "./ko/art";
 import { ashare } from "./ko/ashare";
 import { ask } from "./ko/ask";
@@ -13,12 +15,14 @@ import { att } from "./ko/att";
 import { auto } from "./ko/auto";
 import { aw } from "./ko/aw";
 import { awake } from "./ko/awake";
+import { bai } from "./ko/bai";
 import { bb } from "./ko/bb";
 import { bot } from "./ko/bot";
 import { box } from "./ko/box";
 import { brief } from "./ko/brief";
 import { bub } from "./ko/bub";
 import { buddy } from "./ko/buddy";
+import { canvas } from "./ko/canvas";
 import { card } from "./ko/card";
 import { carry } from "./ko/carry";
 import { chat } from "./ko/chat";
@@ -42,6 +46,7 @@ import { dw } from "./ko/dw";
 import { editor } from "./ko/editor";
 import { ef } from "./ko/ef";
 import { ew } from "./ko/ew";
+import { face } from "./ko/face";
 import { failed } from "./ko/failed";
 import { fb } from "./ko/fb";
 import { files } from "./ko/files";
@@ -49,6 +54,7 @@ import { find } from "./ko/find";
 import { gate } from "./ko/gate";
 import { gathered } from "./ko/gathered";
 import { google } from "./ko/google";
+import { gpt } from "./ko/gpt";
 import { graph } from "./ko/graph";
 import { harness } from "./ko/harness";
 import { head } from "./ko/head";
@@ -84,8 +90,10 @@ import { mention } from "./ko/mention";
 import { menu } from "./ko/menu";
 import { mode } from "./ko/mode";
 import { move } from "./ko/move";
+import { mfeed } from "./ko/mfeed";
 import { mp } from "./ko/mp";
 import { nav } from "./ko/nav";
+import { nc } from "./ko/nc";
 import { needs } from "./ko/needs";
 import { nextstep } from "./ko/nextstep";
 import { note } from "./ko/note";
@@ -104,6 +112,7 @@ import { paste } from "./ko/paste";
 import { pause } from "./ko/pause";
 import { peer } from "./ko/peer";
 import { people } from "./ko/people";
+import { phone } from "./ko/phone";
 import { pl } from "./ko/pl";
 import { plan } from "./ko/plan";
 import { plans } from "./ko/plans";
@@ -122,6 +131,7 @@ import { risk } from "./ko/risk";
 import { rm } from "./ko/rm";
 import { rn } from "./ko/rn";
 import { role } from "./ko/role";
+import { room } from "./ko/room";
 import { routines } from "./ko/routines";
 import { row } from "./ko/row";
 import { rp } from "./ko/rp";
@@ -139,6 +149,7 @@ import { several } from "./ko/several";
 import { shops } from "./ko/shops";
 import { side } from "./ko/side";
 import { signin } from "./ko/signin";
+import { signup } from "./ko/signup";
 import { sims } from "./ko/sims";
 import { skills } from "./ko/skills";
 import { skl } from "./ko/skl";
@@ -151,6 +162,7 @@ import { src } from "./ko/src";
 import { ss } from "./ko/ss";
 import { st } from "./ko/st";
 import { stash } from "./ko/stash";
+import { states } from "./ko/states";
 import { sub } from "./ko/sub";
 import { suggest } from "./ko/suggest";
 import { tailscale } from "./ko/tailscale";
@@ -178,6 +190,8 @@ import { vault } from "./ko/vault";
 import { voice } from "./ko/voice";
 import { watch } from "./ko/watch";
 import { wf } from "./ko/wf";
+import { wfform } from "./ko/wfform";
+import { wfstep } from "./ko/wfstep";
 import { win } from "./ko/win";
 import { worktrees } from "./ko/worktrees";
 import { zone } from "./ko/zone";
@@ -188,7 +202,9 @@ export const ko: Record<Key, string> = {
   ...acct,
   ...acpreg,
   ...act,
+  ...addm,
   ...ag,
+  ...ans,
   ...art,
   ...ashare,
   ...ask,
@@ -196,12 +212,14 @@ export const ko: Record<Key, string> = {
   ...auto,
   ...aw,
   ...awake,
+  ...bai,
   ...bb,
   ...bot,
   ...box,
   ...brief,
   ...bub,
   ...buddy,
+  ...canvas,
   ...card,
   ...carry,
   ...chat,
@@ -225,6 +243,7 @@ export const ko: Record<Key, string> = {
   ...editor,
   ...ef,
   ...ew,
+  ...face,
   ...failed,
   ...fb,
   ...files,
@@ -232,6 +251,7 @@ export const ko: Record<Key, string> = {
   ...gate,
   ...gathered,
   ...google,
+  ...gpt,
   ...graph,
   ...harness,
   ...head,
@@ -267,8 +287,10 @@ export const ko: Record<Key, string> = {
   ...menu,
   ...mode,
   ...move,
+  ...mfeed,
   ...mp,
   ...nav,
+  ...nc,
   ...needs,
   ...nextstep,
   ...note,
@@ -287,6 +309,7 @@ export const ko: Record<Key, string> = {
   ...pause,
   ...peer,
   ...people,
+  ...phone,
   ...pl,
   ...plan,
   ...plans,
@@ -305,6 +328,7 @@ export const ko: Record<Key, string> = {
   ...rm,
   ...rn,
   ...role,
+  ...room,
   ...routines,
   ...row,
   ...rp,
@@ -322,6 +346,7 @@ export const ko: Record<Key, string> = {
   ...shops,
   ...side,
   ...signin,
+  ...signup,
   ...sims,
   ...skills,
   ...skl,
@@ -334,6 +359,7 @@ export const ko: Record<Key, string> = {
   ...ss,
   ...st,
   ...stash,
+  ...states,
   ...sub,
   ...suggest,
   ...tailscale,
@@ -361,6 +387,8 @@ export const ko: Record<Key, string> = {
   ...voice,
   ...watch,
   ...wf,
+  ...wfform,
+  ...wfstep,
   ...win,
   ...worktrees,
   ...zone,

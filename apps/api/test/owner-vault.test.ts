@@ -123,6 +123,7 @@ function everyRoute(signInId: string, outpostId: string): [string, string, unkno
       username: "baan.mali", password: NEW_PASSWORD, members: ["nam"] }],
     ["POST", "/v1/vault/sign-ins/password", { signInId, password: NEW_PASSWORD }],
     ["POST", "/v1/vault/sign-ins/members", { signInId, members: ["kit"] }],
+    ["POST", "/v1/vault/sign-ins/rename", { signInId, site: "Carrier portal" }],
     ["POST", "/v1/vault/sign-ins/change", { signInId, origins: ["https://track.carrier.example"], username: "baan.mali",
       password: NEW_PASSWORD }],
     ["POST", "/v1/vault/sign-ins/change", { signInId, origins: [ORIGINS[0]], username: USERNAME, password: null }],
@@ -265,7 +266,7 @@ describe("the owner's view of the shop's vault and outposts", () => {
     // The shop's sign-ins take two: `GET` lists them and `POST` adds one. Every other route takes one.
     for (const [method, path] of [["PUT", "/v1/vault/sign-ins"], ["DELETE", "/v1/vault/sign-ins"],
       ["PATCH", "/v1/vault/sign-ins"], ["GET", "/v1/vault/sign-ins/password"], ["GET", "/v1/vault/sign-ins/members"],
-      ["PUT", "/v1/vault/sign-ins/members"], ["GET", "/v1/vault/sign-ins/change"], ["PATCH", "/v1/vault/sign-ins/change"],
+      ["PUT", "/v1/vault/sign-ins/members"], ["GET", "/v1/vault/sign-ins/rename"], ["DELETE", "/v1/vault/sign-ins/rename"], ["GET", "/v1/vault/sign-ins/change"], ["PATCH", "/v1/vault/sign-ins/change"],
       ["GET", "/v1/vault/sign-ins/remove"], ["DELETE", "/v1/vault/sign-ins/remove"], ["POST", "/v1/vault/outposts"],
       ["PUT", "/v1/vault/outposts"], ["GET", "/v1/vault/outposts/rename"], ["GET", "/v1/vault/outposts/remove"]] as const) {
       const answer = await send(owner, method, path, method === "GET" || method === "DELETE" ? undefined : {});

@@ -1,12 +1,14 @@
 // Settings as one quiet column (item 85h; docs/design-audit.md findings 4, 10, 13, 19 and 20): the everyday pages first,
 // the developer pages under one "Under the hood" entry that a deep link opens, Home's pill as the one segmented switch,
-// the canvas's scale and rhythm, tokens in the dark Appearance preview, and the list stacked above the page at 900 wide.
+// the canvas's scale and rhythm, tokens in the dark Appearance preview, and the list stacked above the page when the Settings
+// window is too narrow for both (the window's width decides since item 326; the page's did at 900 before it).
 // Every other spec starts with the hood left open (playwright.config.ts); these start as everyone does, with it closed.
-// SETTINGS_SHOTS=<dir> keeps pictures of General, Voice, a bot's page and two developer pages, at 1280 and 900 wide, in
-// light and dark, to set beside the canvas's Settings board.
+// SETTINGS_SHOTS=<dir> keeps pictures of General, Appearance, Updates, Voice, a bot's page and two developer pages, at 1280 and 760
+// wide, in light and dark, to set beside the canvas's Settings board.
 import { expect, test, type Page } from "@playwright/test";
 import { join } from "node:path";
 import { motionDone } from "./motion";
+import { settingsFromMenu } from "./start";
 
 const SHOTS = process.env.SETTINGS_SHOTS;
 
@@ -22,9 +24,14 @@ async function fresh(page: Page, theme: "light" | "dark" = "light") {
   await page.goto("/");
 }
 
-async function settings(page: Page) {
-  await page.getByTestId("nav-settings").click();
+/** Opens the Settings window, on General or on the page named (a page of its own since item 326: Appearance, Updates). */
+async function settings(page: Page, pageId?: string) {
+  await settingsFromMenu(page);
   await expect(page.getByTestId("settings-view")).toBeVisible();
+  if (pageId) {
+    await page.getByTestId(`settings-nav-${pageId}`).click();
+    await expect(page.getByTestId(`settings-page-${pageId}`)).toBeVisible();
+  }
 }
 
 const mod = (page: Page) => page.evaluate(() => (/Mac/.test(navigator.platform) ? "Meta" : "Control"));
@@ -38,7 +45,7 @@ test("the everyday pages come first; the developer pages wait under one entry, w
   await expect(page.getByTestId("settings-hood-list")).toHaveCount(0);
   await expect(page.getByTestId("settings-nav-terminal")).toHaveCount(0);
   const names = await page.locator(".st-nav button").allTextContents();
-  expect(names.slice(0, 3)).toEqual(["General", "Shortcuts", "Voice"]);
+  expect(names.slice(0, 5)).toEqual(["General", "Appearance", "Shortcuts", "Manut's AI", "Voice"]);
   expect(names.at(-1)).toBe("Under the hood");
 
   // the chevron turns with the Switch move, as the kit's accordion's does
@@ -144,14 +151,14 @@ test("Settings' segmented switches are the kit's 28px pill", async ({ page }) =>
     const cs = getComputedStyle(el);
     return { height: Math.round(el.getBoundingClientRect().height), size: cs.fontSize, weight: cs.fontWeight, radius: parseFloat(cs.borderTopLeftRadius) > 100 };
   };
-  await settings(page);
+  await settings(page, "appearance");
   const theme = await page.getByTestId("theme-seg").getByRole("radio", { name: "System" }).evaluate(pill);
   expect(theme).toEqual({ height: 28, size: "13px", weight: "500", radius: true });
 });
 
 test("dark: the Appearance preview's chip reads, dark words on the light accent", async ({ page }) => {
   await fresh(page, "dark");
-  await settings(page);
+  await settings(page, "appearance");
   const [fg, bg] = await page.locator(".ap-pv-chip").evaluate((el) => {
     const cs = getComputedStyle(el);
     return [cs.color, cs.backgroundImage];
@@ -168,24 +175,27 @@ test("dark: the Appearance preview's chip reads, dark words on the light accent"
   expect((hi + 0.05) / (lo + 0.05)).toBeGreaterThan(4.5);
 });
 
-for (const width of [1280, 900]) {
-  test(`at ${width} wide the page has room: ${width === 900 ? "the list stacks above it" : "the list sits beside it"}`, async ({ page }) => {
+// The window's own width decides (settings.css, a container query), not the app's: the window is the screen less 24px at each side, up to
+// 880, and the list sits beside the page while the window has the 756 the list and a page need. So at 900 wide, where the window is 852,
+// both fit (item 326; the page itself stacked at 900 before the window), and under about 805 the list runs across the top.
+for (const [width, stacked] of [[1280, false], [900, false], [760, true]] as const) {
+  test(`in an app ${width} wide the window has ${stacked ? "no room for both: the list stacks above the page" : "room for both: the list sits beside the page"}`, async ({ page }) => {
     await page.setViewportSize({ width, height: 820 });
     await fresh(page);
     await settings(page);
     await motionDone(page);
     const box = await page.getByTestId("settings-view").evaluate((root) => {
       const r = (sel: string) => root.querySelector(sel)!.getBoundingClientRect();
-      return { nav: r(".st-nav").toJSON(), body: r(".st-body").toJSON(), view: root.getBoundingClientRect().toJSON(), over: document.documentElement.scrollWidth > innerWidth };
+      return { nav: r(".st-nav").toJSON(), main: r(".st-main").toJSON(), body: r(".st-body").toJSON(), view: root.getBoundingClientRect().toJSON(), over: document.documentElement.scrollWidth > innerWidth };
     });
     expect(box.over).toBe(false);
-    if (width === 900) {
-      // two columns, the side menu and the page; the list runs across the top
-      expect(box.nav.bottom).toBeLessThanOrEqual(box.body.top + 1);
-      expect(box.body.width).toBe(box.view.width);
+    if (stacked) {
+      // two rows, the list across the top and the page under it, each as wide as the window
+      expect(box.nav.bottom).toBeLessThanOrEqual(box.main.top + 1);
+      expect(box.main.width).toBe(box.view.width);
       expect(box.nav.width).toBe(box.view.width);
     } else {
-      expect(box.nav.right).toBeLessThanOrEqual(box.body.left + 1);
+      expect(box.nav.right).toBeLessThanOrEqual(box.main.left + 1);
       expect(box.nav.width).toBe(196);
     }
     expect(box.body.width).toBeGreaterThan(560);
@@ -202,11 +212,11 @@ test("pictures of Settings beside the canvas's board (SETTINGS_SHOTS)", async ({
   await fresh(page);
   for (const theme of ["light", "dark"] as const) {
     await page.evaluate((th) => localStorage.setItem("manut.theme", th), theme);
-    for (const width of [1280, 900]) {
+    for (const width of [1280, 760]) {
       await page.setViewportSize({ width, height: 900 });
       await page.reload();
       await settings(page);
-      for (const id of ["general", "voice", "bot:kami", "terminal", "providers"]) {
+      for (const id of ["general", "appearance", "updates", "voice", "bot:kami", "terminal", "providers"]) {
         await page.evaluate(async (pid) => {
           const store = (await import(/* @vite-ignore */ "/src/state/store.ts" as string)) as { getStore(): { actions: { openSettings(p: string): void } } };
           store.getStore().actions.openSettings(pid);

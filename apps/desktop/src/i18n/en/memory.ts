@@ -1,6 +1,6 @@
 export const memory = {
   // Customize: what the team knows (src/pages/memory.ts, CustomizePage.tsx)
-  "memory.src.owner": "You told Buddy",
+  "memory.src.owner": "You told Manut",
   "memory.src.document": "From your {name}, {date}",
   "memory.src.edits": "Learned from {n} of your edits",
   "memory.src.edit1": "Learned from your edit",
@@ -22,7 +22,7 @@ export const memory = {
   "memory.forget": "Forget",
   "memory.itsTrue": "It's true",
   "memory.remember": "Remember",
-  "memory.rememberLabel": "Tell Buddy something to remember",
+  "memory.rememberLabel": "Tell Manut something to remember",
   "memory.notConfirmed": "Not confirmed",
   "memory.correctLabel": "New words for this fact",
   "memory.save": "Save",
@@ -31,8 +31,8 @@ export const memory = {
   "memory.forgetYes": "Forget it",
   "memory.keep": "Keep it",
   "memory.loading": "Loading what your team knows…",
-  "memory.err.ownerOnly": "Only the shop's owner sees and changes what the team knows.",
-  "memory.err.noShop": "No shop is linked to your account yet, so there is nothing the team knows to show here.",
+  "memory.err.ownerOnly": "Only the workspace's owner sees and changes what the team knows.",
+  "memory.err.noShop": "No workspace is linked to your account yet, so there is nothing the team knows to show here.",
   "memory.err.unavailable": "What your team knows did not load. Try again.",
   "memory.err.unreadable": "The answer was not one this version of the app can read, so nothing is shown.",
 };

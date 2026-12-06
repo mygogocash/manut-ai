@@ -4,6 +4,7 @@
 // of it. Practice is the app's own runtime, so the page asks for it (`__MANUT_IN_PROCESS__`, src/lib/bridge.ts): the suite's server
 // is built for the mock bridge, which has no shop's consent.
 import { expect, test, type Page } from "@playwright/test";
+import { settingsFromMenu } from "./start";
 
 const PORT = Number(process.env.MANUT_PORT || 5307);
 
@@ -32,10 +33,10 @@ test.beforeEach(async ({ page }) => {
   });
 });
 
-/** Opens Settings › Permission as a person does: Settings, then Permission under Shop. */
+/** Opens Settings › Permission as a person does: Settings, then Permission under Workspace. */
 async function openConsent(page: Page): Promise<void> {
   await page.goto("/");
-  await page.getByTestId("nav-settings").click();
+  await settingsFromMenu(page);
   await page.getByTestId("settings-nav-consent").click();
   await expect(page.getByTestId("consent-switch")).toBeVisible();
 }
@@ -46,7 +47,7 @@ const today = (page: Page) => page.evaluate(() => new Date().toLocaleDateString(
 const TAKE_BACK =
   "If you take it back, Manut AI stops working for Baan Mali in the cloud: nothing new starts, work already under way stops at its next step, replies waiting for you cannot be sent until you allow it again, and a reply already being sent still arrives.";
 
-test("shows the shop's permission in the approval link's words, given, under Shop after People", async ({ page }) => {
+test("shows the shop's permission in the approval link's words, given, under Workspace after People", async ({ page }) => {
   await openConsent(page);
   const order = await page.locator(".st-nav").evaluate((nav) => [...nav.querySelectorAll("[data-testid]")].map((e) => e.getAttribute("data-testid")));
   expect(order.indexOf("settings-nav-consent")).toBe(order.indexOf("settings-nav-people") + 1);
@@ -114,29 +115,34 @@ test("giving it is the switch alone, with no question, as the link's Allow is", 
   await expect(page.getByTestId("consent-state")).toHaveText(`Allowed on ${await today(page)}.`);
 });
 
-test("a shop listed with no name reads as your shop in the link's words, in the words' own language", async ({ page }) => {
+test("a workspace listed with no name reads as your workspace in the link's words, in the words' own language", async ({ page }) => {
   await page.addInitScript(() => localStorage.removeItem("manut.shop"));
   await openConsent(page);
-  await expect(page.getByTestId("consent-switch")).toHaveAttribute("aria-label", "Allow Manut AI to send messages for your shop on LINE");
-  await expect(page.getByTestId("consent-intro")).toContainText("Nam writes replies to your shop's customers.");
+  await expect(page.getByTestId("consent-switch")).toHaveAttribute("aria-label", "Allow Manut AI to send messages for your workspace on LINE");
+  await expect(page.getByTestId("consent-intro")).toContainText("Nam writes replies to your workspace's customers.");
   await page.getByTestId("consent-switch").click();
-  await expect(page.getByTestId("consent-question")).toContainText("Manut AI stops working for your shop in the cloud");
+  await expect(page.getByTestId("consent-question")).toContainText("Manut AI stops working for your workspace in the cloud");
 });
 
 test("a shop the person only helps at has no Permission: no entry, and nothing of it on the page", async ({ page }) => {
   await openConsent(page);
-  // choosing a shop shows it on every page, which leaves Settings for the chat as it does for any page
+  // the shop switch is in the side menu, behind the Settings window (item 326): the window is closed first, as a press on the dimmed
+  // app would; choosing a shop shows it on every page, which leaves Settings for the chat as it does for any page
+  await page.keyboard.press("Escape");
+  await expect(page.getByTestId("settings-window")).toHaveCount(0);
   await page.getByTestId("shop-switch").click();
   await page.getByTestId("shop-menu").getByRole("menuitemradio").nth(1).click();
-  await page.getByTestId("nav-settings").click();
+  await settingsFromMenu(page);
   await expect(page.getByTestId("settings-nav-people")).toBeVisible();
   await expect(page.getByTestId("settings-nav-consent")).toHaveCount(0);
   await expect(page.getByTestId("consent")).toHaveCount(0);
   await expect(page.getByTestId("consent-switch")).toHaveCount(0);
   // switching back lists it again, as it was
+  await page.keyboard.press("Escape");
+  await expect(page.getByTestId("settings-window")).toHaveCount(0);
   await page.getByTestId("shop-switch").click();
   await page.getByTestId("shop-menu").getByRole("menuitemradio").nth(0).click();
-  await page.getByTestId("nav-settings").click();
+  await settingsFromMenu(page);
   await page.getByTestId("settings-nav-consent").click();
   await expect(page.getByTestId("consent-switch")).toHaveAttribute("aria-checked", "true");
 });

@@ -5,6 +5,10 @@
 /// on the phone") gives the greeting, "{n} need you", Buddy's morning brief and the tabs; a request's card says what it
 /// does and shows its exact words, as the approval page does. Signing in uses the join page's words (join/strings.ts).
 
+import { macEn, type ControlsWords, type MacStrings, type SettingsWords } from "@manut/mobile-ui";
+import type { CompanionRefusal } from "./companion";
+import type { AttachWords } from "@manut/mobile-ui";
+
 export type AppStrings = {
   locale: string;
   brand: string;
@@ -26,7 +30,48 @@ export type AppStrings = {
   needYou: (n: number) => string;
   tabs: { today: string; needs: string; chat: string; shops: string; mac: string };
   sections: string;
-  greeting: (part: "morning" | "afternoon" | "evening", name: string | null) => string;
+  /// The mobile shell's words (item 336), shown only with its switch on (src/app/shellSwitch.ts). They name a workspace,
+  /// never a shop: the audience is anyone who works with AI (the owner, 4 Dec 2026).
+  shell: {
+    home: string;
+    manut: string;
+    more: string;
+    back: string;
+    menu: string;
+    closeMenu: string;
+    tabs: string;
+    practice: string;
+    exitPractice: string;
+    workspaces: string;
+    workspacesTitle: string;
+    youOwnWorkspace: string;
+    workspaceNotReady: string;
+    /// More's grid and its pins (item 339).
+    moreHint: string;
+    pin: string;
+    unpin: string;
+    options: string;
+    replaceTitle: string;
+    replaceWith: string;
+    cancel: string;
+    pinned: string;
+    unpinned: string;
+    search: string;
+    settings: string;
+    /// Home (item 337), under the keys the phone's dictionaries use (`phone.greetNamed` and the rest).
+    greetNamed: string;
+    homeAsk: string;
+    cannotStart: string;
+    deck: string;
+    allClear: string;
+    needsYouCount: string;
+  };
+  /// The words of Settings and Search in the mobile shell (item 340), under the same keys the phone's dictionaries use
+  /// (apps/desktop/src/i18n/<lang>/phone.ts), so the one screen is drawn with either. Workspace, never shop.
+  settings: SettingsWords;
+  /// The words of Scheduled and Customize (item 344a). English, as the app's other words are until its Thai table (item 334).
+  controls: ControlsWords;
+  greeting:(part: "morning" | "afternoon" | "evening", name: string | null) => string;
 
   briefTitle: string;
   briefWaits: string;
@@ -35,6 +80,33 @@ export type AppStrings = {
 
   chatTitle: string;
   chatBody: string;
+  /// The Manut tab's lifelong conversation (item 342), in the mobile shell.
+  companion: {
+    messageLabel: string;
+    send: string;
+    you: string;
+    sending: string;
+    notSent: string;
+    tryAgain: string;
+    earlier: string;
+    loading: string;
+    empty: string;
+    /// The person owns no workspace that is open now: the conversation is an owner's.
+    noOwned: string;
+    /// Why it could not be read, or a message not sent.
+    why: Record<CompanionRefusal, string>;
+    /// A helper handing the owner a request they may not decide.
+    passOnNote: (owner: string) => string;
+    passOn: (owner: string) => string;
+    passingOn: string;
+    passedOn: (owner: string) => string;
+    passOnBadNote: string;
+    passOnFailed: string;
+    /// Under the person's message the server let through to the model (item 343): never on a timer, never assumed.
+    seen: string;
+    /// The composer's + and its sheet (item 343).
+    attach: AttachWords;
+  };
 
   shopsTitle: string;
   youOwn: string;
@@ -107,385 +179,9 @@ export type AppStrings = {
   mac: MacStrings;
 };
 
-/// Every word of the Your Mac tab. A phone pairs with the person's Mac by its code, then watches the Mac's chats and
-/// answers their asks. The approval card's own words are the Mac's ("Allow once", "Approval needed", "in {cwd}",
-/// "Start working on this plan?", apps/desktop/src/i18n/en.ts), so an ask reads the same on both.
-export const machineManagementWords = {
-  "machines.manage.details": "Details",
-  "machines.manage.narrow": "Narrow this connection",
-  "machines.manage.level": "Level",
-  "machines.manage.watch": "Watch",
-  "machines.manage.answer": "Answer",
-  "machines.manage.work": "Work",
-  "machines.manage.manage": "Work and Manage",
-  "machines.manage.terminal": "Work and Terminal",
-  "machines.manage.both": "Work, Terminal and Manage",
-  "machines.manage.apply": "Apply level",
-  "machines.manage.connections": "Connections",
-  "machines.manage.lastSeen": "Last seen: {at}",
-  "machines.manage.neverSeen": "Not seen yet",
-  "machines.manage.version": "Version: {version}; newest: {newest}",
-  "machines.manage.unknown": "Not reported",
-  "machines.manage.room": "{working} of {cap} agents; {waiting} waiting; {asks} asks waiting",
-  "machines.manage.disk": "Disk: {level}; {free} GB free",
-  "machines.manage.disk.ok": "OK",
-  "machines.manage.disk.low": "Low",
-  "machines.manage.disk.critical": "Critical",
-  "machines.manage.awake": "Keep awake: {state}",
-  "machines.manage.on": "On",
-  "machines.manage.off": "Off",
-  "machines.manage.tailscale": "Tailscale: {state}",
-  "machines.manage.tailscale.off": "Off",
-  "machines.manage.tailscale.starting": "Starting",
-  "machines.manage.tailscale.on": "On",
-  "machines.manage.tailscale.failed": "Failed",
-  "machines.manage.roads": "Roads on: {roads}",
-  "machines.manage.road": "Road in use: {road}",
-  "machines.manage.relay": "Relay",
-  "machines.manage.tailnet": "Tailscale",
-  "machines.manage.none": "None",
-  "machines.manage.agents": "Agents: {agents}",
-  "machines.manage.agent": "{name}: installed {installed}, enabled {enabled}, signed in {signedIn}",
-  "machines.manage.signOut": "After a loss, sign out at these providers: {agents}. This is what the machine last reported.",
-  "machines.manage.pair": "Pair a device from afar",
-  "machines.manage.pairHelp": "Open this code on the new device. Type its four digits here, pick its level, then answer your passkey. A wrong or late code ends this pairing.",
-  "machines.manage.pairState": "Pairing: {state}",
-  "machines.manage.digits": "New device’s four digits",
-  "machines.manage.allow": "Pair this device",
-  "machines.manage.failed": "The machine did not confirm this request. Check its state before trying again.",
-  "machines.manage.preference": "Use this machine",
-  "machines.manage.prefer": "Prefer",
-  "machines.manage.normal": "Normal",
-  "machines.manage.less": "Less often",
-  "machines.manage.manual": "Manual only",
-  "machines.manage.updateAll": "Update all",
-  "machines.manage.updateBody": "Each included machine checks its own signed feed and restarts when no turn runs and no ask waits. It waits up to a day, then expires if still busy. Nothing resumes by itself after the restart.",
-  "machines.manage.updateRow": "{name}: {current} → {newest}; {working} lanes working; {result}",
-  "machines.manage.restart": "Will restart",
-  "machines.manage.skip.offline": "Skipped: offline",
-  "machines.manage.skip.manual": "Skipped: Manual only",
-  "machines.manage.skip.level": "Skipped: Manage required",
-  "machines.manage.skip.unsupported": "Skipped: this version does not serve update",
-  "machines.manage.skip.current": "Skipped: no update reported",
-  "machines.manage.turns": "Now stops these turns first: {turns}",
-  "machines.manage.whenIdle": "When idle",
-  "machines.manage.now": "Now, stop named turns first",
-  "machines.manage.updateAsked": "Update requested; the next status will show the result.",
-  "machines.manage.updateState": "Update: {state}",
-  "machines.manage.update.idle": "No update queued",
-  "machines.manage.update.waiting": "Waiting for idle",
-  "machines.manage.update.installing": "Installing",
-  "machines.manage.update.failed": "Did not update",
-  "machines.manage.reason.check_failed": "Could not check the signed feed.",
-  "machines.manage.reason.install_failed": "Could not install the signed update or restart.",
-  "machines.manage.reason.expired": "Did not become idle within a day. Request the update again.",
-  "machines.manage.reason.level": "Manage permission was removed.",
-  "machines.manage.reason.not_taken": "The connection changed. Request the update again.",
-  "machines.manage.reason.unknown": "The update did not finish. Check the machine before trying again.",
-  "machines.manage.permission": "Manage {name}",
-  "machines.manage.currentLevel": "This connection: {level}",
-  "machines.manage.pair.idle": "No pairing open",
-  "machines.manage.pair.showing": "Open the code on the new device",
-  "machines.manage.pair.checking": "Checking the new device",
-  "machines.manage.pair.code": "Type the new device’s four digits",
-  "machines.manage.pair.finishing": "Waiting for the new device’s passkey",
-  "machines.manage.pair.paired": "Device paired",
-  "machines.manage.pair.failed": "Pairing ended; request a new code"
-};
-
-// The preview from a machine (item 108g). The machine's own window title is the desktop's words, in its language, so none of
-// that is here: only what this page says about the picture it shows.
-export const previewWords = {
-  "open": "View preview",
-  "port": "Preview port on the machine",
-  "failed": "The preview could not open. Check that its preview server is running on this machine.",
-  "unavailable": "The machine could not take a preview picture. Close this view and try again after updating the machine.",
-  "idle": "The preview closed after 15 minutes without use. Open it again to keep looking.",
-  "loading": "Waiting for a preview picture...",
-  "picture": "Preview picture from the machine",
-  "take": "Take control",
-  "held": "You are holding control. Click the picture or send typing.",
-  "hold": "Hold Take control while clicking or sending typing. Release to stop.",
-  "text": "Typing for the preview",
-  "send": "Send typing",
-  "close": "Close preview"
-};
-
-/// A machine's phone simulators (item 110, docs/phone-simulators.md): listed, started and shut down with Work, and shown
-/// on 108g's picture screen. Erasing one stays on the machine.
-export const simWords = {
-  "title": "Phone simulators",
-  "help": "The iPhone simulators and Android virtual devices on this machine. Starting one and seeing its screen need your passkey; erasing one is done on the machine itself.",
-  "open": "Show phone simulators",
-  "close": "Hide phone simulators",
-  "loading": "Asking the machine for its simulators...",
-  "failed": "The machine did not list its simulators. Try again.",
-  "none": "This machine has no phone simulators. It needs Xcode or Android Studio.",
-  "iosFailed": "Xcode is on the machine but did not list its simulators.",
-  "androidFailed": "Android Studio is on the machine but did not list its virtual devices.",
-  "empty": "The machine has no simulators yet.",
-  "off": "Off",
-  "starting": "Starting",
-  "on": "On",
-  "stopping": "Stopping",
-  "busy": "Busy",
-  "start": "Start",
-  "stop": "Shut down",
-  "show": "Show screen",
-  "closeScreen": "Close screen",
-  "screenOnly": "An iPhone simulator shows its screen only. Taps and typing work on an Android device.",
-  "ascii": "Only English letters, digits and punctuation can be typed into an Android device from here.",
-  "tooLong": "Up to seven %s can be typed into an Android device in one go. Send the rest separately.",
-  "openFailed": "The simulator's screen could not open. Check that it is on, then try again."
-};
-
-/// A remote lane's files, read only (item 278h, docs/multi-machine.md, part 15): listed with Work, and a file opened with the
-/// session's passkey. Saving one is item 278i's, so nothing here writes.
-export const fileWords = {
-  "title": "Files",
-  "help": "This lane's files on the machine, read only. Opening a file may ask for your passkey first.",
-  "open": "Show files",
-  "close": "Hide files",
-  "refresh": "List again",
-  "loading": "Asking the machine for this lane's files...",
-  "empty": "This lane has no files.",
-  "cut": "The file list was cut short, so some files are not in it.",
-  "find": "Find a file by name",
-  "noMatch": "No listed file matches.",
-  "more": (left: number) => `Show more files (${left} left)`,
-  "reading": "Reading the file...",
-  "back": "Back to the files",
-  "readOnly": "Read only",
-  "fileCut": "This file was cut short. The rest is only on the machine.",
-  "binary": "This file is not text or a picture, so it is not shown here."
-};
-
-export type MacStrings = {
-  preview: typeof previewWords;
-  sims: typeof simWords;
-  files: typeof fileWords;
-  terminalTitle: (machine: string) => string;
-  terminalHelp: (machine: string) => string;
-  terminalOpen: string;
-  terminalOpening: string;
-  terminalClose: string;
-  terminalClosed: string;
-  terminalFailed: string;
-  terminalInputFailed: string;
-  terminalFolder: string;
-  terminalHome: string;
-  terminalInput: string;
-  management: typeof machineManagementWords;
-  title: string;
-  pairMachine: string;
-  machine: string;
-  machineList: string;
-  newThread: string;
-  project: string;
-  agent: string;
-  chooseAgent: string;
-  freest: string;
-  noMachine: string;
-  noRoom: string;
-  pickChanged: string;
-  start: string;
-  startFailed: string;
-  threadTitle: string;
-  firstMessage: string;
-  model: string;
-  effort: string;
-  machineDefault: string;
-  messageLabel: string;
-  sendMessage: string;
-  pictureFailed: string;
-  revoke: string;
-  revokeDevice: string;
-  revokeBody: string;
-  revokeConfirm: string;
-  actionDone: string;
-  actionUnknown: string;
-  chooseProject: string;
-  revokeEverywhere: string;
-  revokeEverywhereBody: string;
-  revokeEverywhereConfirm: string;
-  revokeEverywhereAsked: (asked: number, missed: number) => string;
-  online: string;
-  rowConnecting: string;
-  chooseMachine: string;
-  chipAgent: string;
-  notSeen: string;
-  loadFailed: string;
-  machineNumber: (n: number) => string;
-  freestNamed: (name: string) => string;
-  projectOn: (project: string, machine: string) => string;
-  lastSeen: (when: string) => string;
-  machineLoad: (working: number, waiting: number, asks: number) => string;
-  showPicture: (name: string) => string;
-  checking: string;
-  unavailableTitle: string;
-  unavailableBody: string;
-
-  scanTitle: string;
-  scanBody: string;
-  scan: string;
-  scanning: string;
-  cancelScan: string;
-  noScanner: string;
-  cameraRefused: string;
-  scanNotCode: string;
-  pasteLabel: string;
-  pasteHelp: string;
-  pasteFirst: string;
-  pair: string;
-  outsideTitle: string;
-  outsideBody: string;
-  copyLink: string;
-  copied: string;
-
-  connecting: string;
-  digitsTitle: string;
-  digitsBody: string;
-  digitsSpoken: (digits: string) => string;
-  waitingForMac: string;
-  passkeyTitle: string;
-  passkeyBody: string;
-  makePasskey: string;
-  passkeyClosed: string;
-  finishing: string;
-  failed: Record<
-    | "bad_link"
-    | "other_site"
-    | "used"
-    | "storage"
-    | "no_passkeys"
-    | "door"
-    | "relay_off"
-    | "unreachable"
-    | "mac_away"
-    | "ended"
-    | "taken"
-    | "full"
-    | "passkey_failed",
-    string
-  >;
-  failedTitle: string;
-  startAgain: string;
-
-  live: string;
-  reaching: string;
-  down: (why: string, away: "offline" | "paused" | "sleeping" | "off" | null) => string;
-  greyed: (when: string) => string;
-  /// A chat kept from before, shown at once while the Mac is asked for what it missed (item 278c).
-  catchingUp: (when: string) => string;
-  clearedTitle: string;
-  clearedBody: string;
-  forgottenTitle: string;
-  forgottenBody: string;
-  states: { working: string; needs_you: string; done: string };
-  loadingChats: string;
-  /// Under an open chat whose answer is slower than 3 seconds (docs/multi-machine.md, part 13).
-  stillLoading: string;
-  /// What stands in place of a chat's messages while nothing of it is held: never an empty chat.
-  chatLoading: string;
-  chatNotLoaded: string;
-  /// The chat is gone at the Mac (`no_chat`): the person is back at the list, and is told so.
-  chatGone: string;
-  noChatsTitle: string;
-  noChatsBody: string;
-  updated: (when: string) => string;
-  allChats: string;
-  stepNow: (step: string) => string;
-  you: string;
-  reply: string;
-  messagesTitle: string;
-  linksNote: string;
-  asksTitle: string;
-
-  approvalNeeded: string;
-  startPlan: string;
-  inCwd: (cwd: string) => string;
-  askedBy: (who: string) => string;
-  allowOnce: string;
-  allowing: string;
-  no: string;
-  sayingNo: string;
-  confirm: string;
-  answerLabel: string;
-  otherLabel: string;
-  sendAnswer: string;
-  answerFirst: string;
-  sending: string;
-  skipHint: string;
-  onlyOnMac: string;
-  /// A command longer than a phone is sent: its start is shown, and only the Mac can allow it.
-  tooLongHere: string;
-  /// A command the Mac shows as it is because it may hold a key: it stays on the Mac, and only the Mac can allow it.
-  keyedHere: string;
-  /// A command that holds characters that do not show: each is a visible mark, as on the Mac's card.
-  hiddenHere: string;
-  answerWhenBack: string;
-  /// An ask shown without its buttons until the Mac has answered for its chat on this link, since it may have been settled there.
-  askWaiting: string;
-  notes: Record<
-    | "allowed"
-    | "declined"
-    | "answered"
-    | "stopped"
-    | "confirm"
-    | "passkey_failed"
-    | "changed"
-    | "closed"
-    | "gone"
-    | "not_offered"
-    | "needs_update"
-    | "busy"
-    | "late"
-    | "not_taken"
-    | "no_turn"
-    | "passkey_refused"
-    | "forgotten"
-    | "level"
-    | "no_answer"
-    | "uncertain"
-    | "in_use"
-    | "already_open"
-    | "one_preview"
-    | "too_long"
-    | "no_lane"
-    | "path_refused"
-    | "unread"
-    | "not_editable"
-    | "too_large"
-    | "unwritten"
-    | "displaced_kept",
-    string
-  >;
-  outcomes: { allowed: string; declined: string; expired: string; answered: string };
-  stop: string;
-  stopping: string;
-
-  forget: string;
-  forgetting: string;
-  forgetTitle: string;
-  forgetBody: string;
-  forgetConfirm: string;
-  keep: string;
-  forgetFailed: string;
-
-  /// "Tell me when my Mac needs me" (item 78d): the switch, what it does, and why it did not turn on.
-  notifyTitle: string;
-  notifyBody: string;
-  notifyInstall: string;
-  notifyNotes: Record<"denied" | "failed" | "refused" | "mac" | "later", string>;
-  /// The notification itself, which the service worker shows on a push (src/app/swPush.ts holds the same words, since the
-  /// worker is built on its own and cannot import this table; a test keeps the two the same).
-  pushTitle: string;
-
-  passkeyName: string;
-  practice: string;
-  practiceDigits: string;
-  practiceTypeDigits: string;
-};
+// The Your Mac tab's words and their type live in @manut/mobile-ui (item 335b), which the iPhone app's frame reads too.
+// They keep their names here for what imports them from this file.
+export { fileWords, machineManagementWords, macEn, previewWords, simWords, type MacStrings } from "@manut/mobile-ui";
 
 /// Who decided, as the app can tell: the person, the shop's owner (from the LINE link or another way), a helper whose
 /// name the app is not told, or someone in a role this build does not know.
@@ -569,16 +265,206 @@ export const en: AppStrings = {
   needYou: (n) => `${n} need you`,
   tabs: { today: "Today", needs: "Needs you", chat: "Chat", shops: "Shops", mac: "Your machines" },
   sections: "Sections",
-  greeting: (part, name) => `Good ${part}${name ? `, ${name}` : ""}`,
+  shell: {
+    home: "Home",
+    manut: "Manut",
+    more: "More",
+    back: "Back",
+    menu: "Menu",
+    closeMenu: "Close the menu",
+    tabs: "Sections",
+    practice: "Practice",
+    exitPractice: "Exit",
+    workspaces: "Workspaces",
+    workspacesTitle: "Your workspaces",
+    youOwnWorkspace: "You own this workspace",
+    workspaceNotReady: "Manut AI could not open this workspace just now. Its requests show once it can.",
+    moreHint: "Tap and hold an item to pin it to the tab bar",
+    pin: "Pin to tab bar",
+    unpin: "Unpin from tab bar",
+    options: "Options for {name}",
+    replaceTitle: "The tab bar holds two pinned items. Replace which one?",
+    replaceWith: "Replace {name}",
+    cancel: "Cancel",
+    pinned: "{name} is pinned to the tab bar.",
+    unpinned: "{name} is no longer pinned.",
+    search: "Search",
+    settings: "Settings",
+    greetNamed: "{greeting}, {name}",
+    homeAsk: "What would you like to work on?",
+    cannotStart: "Chatting with Manut is not available yet. It comes once the team's AI model is switched on.",
+    deck: "Right now",
+    allClear: "Nothing needs you",
+    needsYouCount: "Needs you, {count} waiting",
+  },
+  controls: {
+    scheduled: "Scheduled",
+    scheduledHint: "What your team does on its own, and when. Pause one any time.",
+    scheduledEmpty: "Nothing is scheduled yet.",
+    customize: "Customize",
+    customizeHint: "What Manut remembers about your business. You can read, correct and remove all of it.",
+    customizeEmpty: "Nothing remembered yet.",
+    loading: "Loading…",
+    loadFailed: "This did not load. Try again.",
+    retry: "Try again",
+    changeFailed: "That did not work. Check the list to see where things stand now.",
+    paused: "Paused",
+    nextRun: "Next: {when}",
+    pause: "Pause",
+    resume: "Resume",
+    pauseNamed: "Pause {name}",
+    resumeNamed: "Resume {name}",
+    nightLabel: "Night replies without asking",
+    nightSays:
+      "From {from} to {to}, replies that only say where a customer's order is go out without asking you. Anything about money, refunds, or an order that cannot be found still asks first.",
+    nightTurnOn: "Turn on",
+    nightCancel: "Cancel",
+    nightIsOn: "Order-status replies go out on their own from {from} to {to}. Anything else still asks first.",
+    nightNotReply: "Night replies are only for a routine that replies to customers.",
+    nightNotNight: "Night replies are only for a routine that runs in a window crossing midnight, such as 21:00 to 08:00.",
+    remove: "Remove",
+    removeNamed: "Remove {name}",
+    removeAsk: "Remove this routine? It stops running and its past runs are deleted. This cannot be undone.",
+    removeYes: "Remove it",
+    keepRoutine: "Keep it",
+    notFound: "That is gone already.",
+    ownerOnly: "Only the owner can do this.",
+    waiting: "Waiting for your OK",
+    waitingNote: "A fact waiting for your OK is not used until you confirm it.",
+    itsTrue: "It's true",
+    correct: "Correct",
+    forget: "Forget",
+    itsTrueNamed: "It's true: {text}",
+    correctNamed: "Correct: {text}",
+    forgetNamed: "Forget: {text}",
+    remember: "Remember",
+    rememberLabel: "Tell Manut something to remember",
+    correctLabel: "New words for this fact",
+    save: "Save",
+    cancel: "Cancel",
+    forgetAsk: "Forget “{text}”? Manut stops using it and does not learn it again unless you say it yourself.",
+    forgetYes: "Forget it",
+    keep: "Keep it",
+    sourceOwner: "You told Manut",
+    sourceLearned: "Learned by Manut",
+    corrected: "Corrected by you",
+    alreadyKnown: "Manut already knows this.",
+    invalidText: "Say it in 1 to 280 characters.",
+    full: "Manut already holds {max} facts. Forget one first.",
+    factGone: "That fact is gone already.",
+    factChanged: "That fact changed while you were looking. Look again.",
+    askEnded: "That question ran out, so nothing was forgotten. Press Forget to ask again.",
+    forgotten: "Forgotten.",
+  },
+  settings: {
+    "phone.set.title": "Settings",
+    "phone.set.close": "Close settings",
+    "phone.set.about": "About this app",
+    "phone.set.version": "Version {version}",
+    "phone.set.you": "You",
+    "phone.set.workspace": "Workspace",
+    "phone.set.switchWorkspace": "Switch workspace",
+    "phone.set.general": "General",
+    "phone.set.theme": "Theme",
+    "phone.set.themeLight": "Light",
+    "phone.set.themeDark": "Dark",
+    "phone.set.themeSystem": "System",
+    "phone.set.oled": "Pure black in dark",
+    "phone.set.textSize": "Text size",
+    "phone.set.textSmall": "Small",
+    "phone.set.textNormal": "Medium",
+    "phone.set.textLarge": "Large",
+    "phone.set.language": "Language",
+    "phone.set.budget": "Budget",
+    "phone.set.budgetUsed": "Used this month",
+    "phone.set.budgetLimit": "Monthly limit",
+    "phone.set.notifications": "Notifications",
+    "phone.set.on": "On",
+    "phone.set.off": "Off",
+    "phone.set.security": "Security and login",
+    "phone.set.pairedMacs": "Paired Macs",
+    "phone.set.noMacs": "No Mac is paired",
+    "phone.set.faceId": "Face ID",
+    "phone.set.faceIdBody": "Face ID guards the keys this phone holds for your paired Macs.",
+    "phone.set.code": "Code and machines",
+    "phone.set.codeLive": "Connected",
+    "phone.set.codeAway": "Away",
+    "phone.set.storage": "Storage",
+    "phone.set.storageBody": "Chats are kept in memory only. They go when you close this page.",
+    "phone.set.signOut": "Sign out",
+    "phone.set.signingOut": "Signing out",
+    "phone.set.exitPractice": "Exit Practice",
+    "phone.find.search": "Search",
+    "phone.find.close": "Close search",
+    "phone.find.empty": "Search what waits for you, your chats and your projects",
+    "phone.find.none": "Nothing found for \u201c{query}\u201d",
+    "phone.find.waiting": "Waiting for you",
+    "phone.find.chats": "Chats",
+    "phone.find.projects": "Projects",
+    "phone.find.results": "{count} results",
+  },
+  greeting:(part, name) => `Good ${part}${name ? `, ${name}` : ""}`,
 
-  briefTitle: "Buddy's morning brief",
-  briefWaits: "Buddy writes a brief each morning once the team's AI model is switched on. It isn't on yet.",
+  briefTitle: "Manut's morning brief",
+  briefWaits: "Manut writes a brief each morning once the team's AI model is switched on. It isn't on yet.",
   waitingCount: (n) => (n === 0 ? "Nothing waits for you right now." : `${plural(n, "request waits", "requests wait")} for you.`),
   openNeeds: "Open Needs you",
 
-  chatTitle: "Chat with Buddy",
+  chatTitle: "Chat with Manut",
   chatBody:
-    "Chatting with Buddy comes once the team's AI model is switched on. Until then, the team asks before anything public, costly or final, and you answer in Needs you.",
+    "Chatting with Manut comes once the team's AI model is switched on. Until then, the team asks before anything public, costly or final, and you answer in Needs you.",
+  companion: {
+    messageLabel: "Message Manut",
+    send: "Send",
+    you: "You",
+    sending: "Sending",
+    notSent: "Didn't send",
+    tryAgain: "Try again",
+    earlier: "Show earlier messages",
+    loading: "Opening your chat with Manut",
+    empty: "Say hello to Manut. Anything public, costly or final still asks you first, here in this chat.",
+    noOwned: "Chatting with Manut belongs to a workspace's owner. What waits for you is here.",
+    why: {
+      offline: "Manut AI could not confirm this was sent, as the connection failed. Check your chat before you try again.",
+      signed_out: "You're signed out. Sign in again to chat with Manut.",
+      session_ended: "Manut AI could not open this workspace just now. Try again in a moment.",
+      owner_only: "Only the workspace's owner chats with Manut.",
+      switched_off: "Chatting with Manut isn't switched on for this workspace yet.",
+      consent_required: "Manut needs your consent to work in the cloud before it can answer.",
+      rate_limited: "That's a lot of messages this hour. Try again in a few minutes.",
+      budget_exceeded: "This month's AI budget is used up, so Manut can't answer until it's raised.",
+      companion_full: "Your chat with Manut is full. Remove an old part of it to go on.",
+      not_configured: "Manut can't answer yet: the AI model isn't set up for this workspace.",
+      too_long: "That message is too long. Send it in parts.",
+      bad_file: "That file can't be sent. Attach a text file of up to 20,000 characters.",
+      unavailable: "Manut couldn't answer just now. Try again in a moment.",
+    },
+    passOnNote: (owner) => `A note for ${owner}`,
+    passOn: (owner) => `Pass on to ${owner}`,
+    passingOn: "Passing on",
+    passedOn: (owner) => `Passed on to ${owner}. It waits for them.`,
+    passOnBadNote: "Write a note of up to 500 characters.",
+    passOnFailed: "It could not be passed on just now. Try again in a moment.",
+    seen: "Seen",
+    attach: {
+      attach: "Attach a text file",
+      title: "Attach to your next message",
+      chooseFile: "Choose a text file",
+      pasteLabel: "Or paste text",
+      nameLabel: "Name it (optional)",
+      addPasted: "Attach the text",
+      cancel: "Cancel",
+      textOnly: "Text files only for now: pictures and other files can't be sent yet.",
+      remove: (name) => `Remove ${name}`,
+      chars: (count) => `${count.toLocaleString("en-GB")} characters`,
+      why: {
+        binary: "Only a text file can be attached. Pictures and other files can't be sent yet.",
+        too_long: "That's more than 20,000 characters. Attach a shorter part.",
+        empty: "There's nothing in it to attach.",
+        bad_name: "That name can't be used. Use up to 120 characters on one line, with no double quotes.",
+      },
+    },
+  },
 
   shopsTitle: "Your shops",
   youOwn: "You own this shop",
@@ -656,242 +542,7 @@ export const en: AppStrings = {
   offlineHeld: (when) => `Read at ${when}. These may have changed, so they can't be answered until you're back online.`,
   backOnline: "Back online. Reading what waits for you again.",
 
-  mac: {
-    preview: previewWords,
-    sims: simWords,
-    files: fileWords,
-    terminalTitle: (machine) => `Terminal on ${machine}`,
-    terminalHelp: (machine) => `What you type here runs on ${machine}, as if you sat at it. It closes after 15 minutes without typing, and when the connection drops.`,
-    terminalOpen: "Open a terminal",
-    terminalOpening: "Opening terminal",
-    terminalClose: "Close terminal",
-    terminalClosed: "Terminal closed. Open again with your passkey.",
-    terminalFailed: "The terminal could not open. Try again.",
-    terminalInputFailed: "Your typing could not be sent. Close the terminal and open it again.",
-    terminalFolder: "Start in",
-    terminalHome: "Home folder",
-    terminalInput: "Type in terminal",
-    management: machineManagementWords,
-    title: "Your machines",
-    pairMachine: "Pair a machine",
-    machine: "Machine",
-    machineList: "Paired machines",
-    newThread: "New thread",
-    project: "Project",
-    agent: "Agent",
-    chooseAgent: "Choose an agent",
-    freest: "Freest",
-    noMachine: "No machine can take this thread.",
-    noRoom: "No room now. This thread will wait.",
-    pickChanged: "The machine pick changed. Read the chip and press Start again.",
-    start: "Start",
-    startFailed: "The thread did not start. Read the result and try again.",
-    threadTitle: "Thread title",
-    firstMessage: "First message",
-    model: "Model",
-    effort: "Effort",
-    machineDefault: "Machine default",
-    messageLabel: "Message this coding chat",
-    sendMessage: "Send message",
-    pictureFailed: "This picture could not be read. Try again.",
-    revoke: "Revoke a device",
-    revokeDevice: "Device id (leave empty for this browser)",
-    revokeBody: "This machine removes the device and closes its connections. Revoking another device needs its own passkey confirmation. Revoking this browser needs none.",
-    revokeConfirm: "Revoke on this machine",
-    actionDone: "Done on this machine.",
-    actionUnknown: "The machine did not confirm the result. Check its chats before trying again.",
-    chooseProject: "Choose a project",
-    revokeEverywhere: "Revoke this browser everywhere",
-    revokeEverywhereBody: "Remove this browser from every connected machine? A machine that is offline still lists it until you revoke it there.",
-    revokeEverywhereConfirm: "Revoke everywhere",
-    revokeEverywhereAsked: (asked, missed) =>
-      `Asked ${asked === 1 ? "1 machine" : `${asked} machines`} to remove this browser.${missed > 0 ? ` ${missed === 1 ? "1 machine was" : `${missed} machines were`} not connected and still ${missed === 1 ? "lists" : "list"} it.` : ""}`,
-    online: "Online",
-    rowConnecting: "Connecting",
-    chooseMachine: "Choose a machine to see its chats.",
-    chipAgent: "Choose an agent to see which machine takes this thread.",
-    notSeen: "Not seen in this tab yet",
-    loadFailed: "The paired machines could not be read. Try opening this tab again.",
-    machineNumber: (n) => `Machine ${n}`,
-    freestNamed: (name) => `Freest: ${name}`,
-    projectOn: (project, machine) => `${project} (on ${machine})`,
-    lastSeen: (when) => `Last seen ${when}`,
-    machineLoad: (working, waiting, asks) => `${working} working, ${waiting} waiting, ${asks} need you`,
-    showPicture: (name) => `Show picture: ${name}`,
-    checking: "Checking whether your Mac can be reached",
-    unavailableTitle: "Reaching your Mac isn't available yet",
-    unavailableBody: "Manut AI hasn't switched on the way a phone reaches a Mac. Sharing and access in your Mac's Settings says when it is.",
-
-    scanTitle: "Scan the code on your Mac",
-    scanBody: "On your Mac, open Settings, then Sharing and access, and press Pair a phone.",
-    scan: "Scan",
-    scanning: "Point the camera at the code on your Mac.",
-    cancelScan: "Cancel",
-    noScanner: "This browser can't read a code with the camera. Press Copy link on your Mac and paste it below.",
-    cameraRefused: "The camera isn't available, so nothing was scanned. Paste the link instead.",
-    scanNotCode: "That code isn't from Manut AI. Scan the code under Pair a phone on your Mac.",
-    pasteLabel: "or paste the link",
-    pasteHelp: "The link your Mac copies when you press Copy link. It works once.",
-    pasteFirst: "Paste the link from your Mac first.",
-    pair: "Pair",
-    outsideTitle: "Pair from the app on your Home Screen",
-    outsideBody:
-      "This link opened in the browser, which keeps nothing for the app on your Home Screen, so nothing was paired. Copy the link, open Manut AI from your Home Screen, go to Your machines and paste it there.",
-    copyLink: "Copy link",
-    copied: "Copied. Paste it in the app.",
-
-    connecting: "Reaching your Mac",
-    digitsTitle: "Type these on your Mac",
-    digitsBody: "Your Mac asks for the four digits this phone shows. They work once.",
-    digitsSpoken: (digits) => `The four digits are ${digits.split("").join(" ")}`,
-    waitingForMac: "Waiting for your Mac",
-    passkeyTitle: "Your Mac took the code",
-    passkeyBody: "Make a passkey to finish. Your phone asks for Face ID or its passcode, and every Allow from this phone asks again.",
-    makePasskey: "Make a passkey",
-    passkeyClosed: "The passkey wasn't made. Press Make a passkey again while your Mac waits.",
-    finishing: "Finishing",
-    failed: {
-      bad_link: "That isn't a pairing code from Manut AI. Copy the link on your Mac again.",
-      other_site: "That code is for another Manut AI address. Pair from the Manut AI your Mac uses.",
-      used: "This phone already used that code. On your Mac, press Pair a phone again for a new one.",
-      storage: "This phone could not keep the pairing. If your Mac lists this phone, unpair it there, then start again.",
-      no_passkeys: "This browser can't make a passkey, so it can't answer for your Mac. Use Safari on an iPhone, or Chrome on Android.",
-      door: "That code has run out or was used. On your Mac, press Pair a phone again for a new one.",
-      relay_off: "Reaching your Mac isn't available yet.",
-      unreachable: "Manut AI could not be reached. Check your connection, then start again on your Mac.",
-      mac_away: "Your Mac isn't connected. Open Manut AI on your Mac, then start again there.",
-      ended: "Your Mac ended this pairing. If the digits were typed wrong or too late, press Pair a phone on your Mac and start again.",
-      taken: "That passkey already belongs to another phone your Mac knows. Start again on your Mac.",
-      full: "Your Mac already has the most phones it pairs. Unpair one on your Mac, then start again.",
-      passkey_failed: "This phone could not make the passkey. Start again on your Mac.",
-    },
-    failedTitle: "This phone isn't paired",
-    startAgain: "Start again",
-
-    live: "Connected to your Mac",
-    reaching: "Reaching your Mac",
-    down: (why, away) =>
-      why === "offline"
-        ? "You're offline."
-        : why === "mac_away"
-          ? away === "sleeping"
-            ? "Your Mac is asleep."
-            : away === "paused" || away === "off"
-              ? "Your Mac has reaching it from a phone switched off."
-              : "Your Mac isn't connected."
-          : why === "relay_off"
-            ? "Reaching your Mac isn't available right now."
-            : why === "replaced"
-              ? "Another copy of this phone connected to your Mac."
-              : "Your Mac isn't answering.",
-    greyed: (when) => `What you see was current at ${when}. Nothing can be answered until your Mac is back, and this clears 15 minutes after that time.`,
-    catchingUp: (when) => `As of ${when}. Bringing it up to date.`,
-    clearedTitle: "Waiting for your Mac",
-    clearedBody: "Your Mac hasn't answered for 15 minutes, so this phone cleared what it showed. It shows again when your Mac is back.",
-    forgottenTitle: "Your Mac doesn't know this phone",
-    forgottenBody: "It was unpaired on the Mac. Forget this Mac here, then pair again from your Mac if you want to.",
-    states: { working: "Working", needs_you: "Needs you", done: "Done" },
-    loadingChats: "Loading your Mac's chats",
-    stillLoading: "Still loading",
-    chatLoading: "Loading",
-    chatNotLoaded: "Not loaded. Your Mac is not connected.",
-    chatGone: "That chat is no longer on your Mac.",
-    noChatsTitle: "No chats yet",
-    noChatsBody: "Chats you start on your Mac show here.",
-    updated: (when) => `Updated ${when}`,
-    allChats: "All chats",
-    stepNow: (step) => `Now: ${step}`,
-    you: "You",
-    reply: "Reply",
-    messagesTitle: "Messages",
-    linksNote: "Links in replies don't open from here. Open them on your Mac.",
-    asksTitle: "Asks",
-
-    approvalNeeded: "Approval needed",
-    startPlan: "Start working on this plan?",
-    inCwd: (cwd) => `in ${cwd}`,
-    askedBy: (who) => `Asked by ${who}`,
-    allowOnce: "Allow once",
-    allowing: "Allowing",
-    no: "No",
-    sayingNo: "Saying no",
-    confirm: "Confirm",
-    answerLabel: "Your answer",
-    otherLabel: "Or type your own",
-    sendAnswer: "Send answer",
-    answerFirst: "Choose or type an answer first.",
-    sending: "Sending",
-    skipHint: "Leave one empty to skip it.",
-    onlyOnMac: "Answer this one on your Mac.",
-    tooLongHere: "This command is too long to show here in full, so only your Mac can allow it.",
-    keyedHere: "This command may hold a key, so it stays on your Mac, and only your Mac can allow it.",
-    hiddenHere: "This command holds hidden characters. Each is shown here as a mark like ⟨U+202E⟩.",
-    answerWhenBack: "It can be answered once your Mac is back.",
-    askWaiting: "Waiting for your Mac",
-    notes: {
-      allowed: "Allowed once.",
-      declined: "You said no.",
-      answered: "Answer sent.",
-      stopped: "Stopped.",
-      confirm: "This needs Face ID or your passcode. Press Confirm to try again.",
-      passkey_failed: "This phone could not use its passkey. Answer it on your Mac instead.",
-      changed: "It changed since you saw it. Read it again before you answer.",
-      closed: "This was already answered.",
-      gone: "This is no longer on your Mac.",
-      not_offered: "That answer is only on your Mac.",
-      needs_update: "This needs a newer Manut AI on the Mac. Answer it on your Mac.",
-      busy: "Your Mac has too many answers waiting. Try again in a moment.",
-      late: "That took too long. Try again.",
-      not_taken: "Your Mac could not do it. Look on your Mac.",
-      uncertain: "It may have typed part of that. Look at the picture before sending it again.",
-      in_use: "Another phone has control of that, or your Mac is busy with it. Try again in a moment.",
-      already_open: "Your Mac already has that screen open for this phone. Close it first. If you cannot see it here, try again in a few seconds.",
-      one_preview: "Your Mac can show only one preview at a time, and one is open now. Try again once it is closed.",
-      too_long: "That has too many %s to type in one go. Send it in parts.",
-      no_turn: "Nothing is running in this chat now.",
-      passkey_refused: "Your Mac did not accept this phone's passkey. Answer it on your Mac instead.",
-      forgotten: "Your Mac doesn't know this phone any more.",
-      level: "Your Mac doesn't let this phone do that. Answer it on your Mac, or change what this phone can do in Settings, Sharing and access on your Mac.",
-      no_answer: "Your Mac did not answer, so nothing was done. Try again once it is back.",
-      no_lane: "That lane is no longer on your Mac.",
-      path_refused: "Your Mac doesn't show that file from here. List the files again and try once more.",
-      unread: "Your Mac could not read that. Try again.",
-      not_editable: "Your Mac does not save that file from here: it shows it masked, cut short or as not text. Nothing was written.",
-      too_large: "That text is over the 256 KiB a save carries. Nothing was written.",
-      unwritten: "Your Mac could not write the file. Nothing was written.",
-      displaced_kept: "Your Mac may have written your draft, and a newer version of the file was kept beside it in a .manut-edit file. Look at the file before you save again.",
-    },
-    outcomes: { allowed: "Allowed", declined: "Declined", expired: "Nobody answered in time", answered: "Answered" },
-    stop: "Stop",
-    stopping: "Stopping",
-
-    forget: "Forget this machine",
-    forgetting: "Forgetting",
-    forgetTitle: "Forget this machine?",
-    forgetBody:
-      "This browser deletes its key for this machine and stops showing its chats. If connected, it also asks the machine to revoke this browser. If offline, unpair it on the machine too. The passkey stays in this phone's passwords until you delete it there.",
-    forgetConfirm: "Forget",
-    keep: "Keep it",
-    forgetFailed: "This phone could not delete its key. Try again.",
-
-    notifyTitle: "Tell me when a machine needs me",
-    notifyBody:
-      "When something waits for you and this phone isn't connected, it shows “Your Mac needs you” and nothing more. To send it, the relay keeps this phone's push address.",
-    notifyInstall: "To be told when your Mac needs you, open Manut AI from your Home Screen.",
-    notifyNotes: {
-      denied: "Notifications are off for Manut AI on this phone. Turn them on in the phone's Settings, then try again.",
-      failed: "This phone could not turn on notifications. Try again.",
-      refused: "This browser's notifications can't come from your Mac. Use Safari on an iPhone, or Chrome on Android.",
-      mac: "Your Mac can't send notifications yet. Update Manut AI on your Mac, then try again.",
-      later: "Your Mac hears this the next time this phone connects.",
-    },
-    pushTitle: "Your Mac needs you",
-
-    passkeyName: "Your Mac",
-    practice: "There is no Mac in practice: paste any text to pair with a pretend one, which is forgotten when the page reloads.",
-    practiceDigits: "There is no Mac in practice to type these into.",
-    practiceTypeDigits: "Type them for me",
-  },
+  mac: macEn,
 };
 
 export function appStrings(): AppStrings {

@@ -1,11 +1,13 @@
-// Several shops (docs/several-shops.md), against the mock bridge: a person in one shop sees no switcher and the account
-// row opens Settings as before; in two, the switch button at the row's end lists them, the owned one first with a tick,
-// and choosing one shows it; asks from both shops wait in one Needs you, newest first, each naming its shop, and a
-// helper's ask that only the owner may decide offers Ask <owner>, which passes it on with a note.
+// Several shops (docs/several-shops.md), against the mock bridge. The workspace's name at the top of the sidebar opens the
+// switcher (item 323): a person in one shop sees it ticked alone before New workspace…, and the account menu opens
+// Settings; in two, the switcher lists them, the owned one first with a tick, and choosing one shows it; asks from both
+// shops wait in one Needs you, newest first, each naming its shop, and a helper's ask that only the owner may decide
+// offers Ask <owner>, which passes it on with a note.
 import { expect, test } from "@playwright/test";
-import { chatOpen, startDone } from "./start";
+import { chatOpen, startDone, settingsFromMenu } from "./start";
+import { MOCK_PORT } from "./mockPort";
 
-const MOCK = Number(process.env.MANUT_MOCK_PORT || 5308);
+const MOCK = MOCK_PORT;
 
 async function mock(op: string, params: Record<string, unknown> = {}): Promise<any> {
   const ws = new WebSocket(`ws://127.0.0.1:${MOCK}/?token=e2e`);
@@ -37,35 +39,42 @@ test.afterAll(async () => {
   await mock("mock.reset");
 });
 
-test("a person in one shop sees no switcher, and the account row still opens Settings", async ({ page }) => {
+test("a person in one shop sees it named at the top, ticked alone in its switcher before New workspace…, and the account menu opens Settings", async ({ page }) => {
   await mock("mock.shops", { shops: [OWNED] });
   await page.goto("/");
   await chatOpen(page);
   await startDone(page);
-  await expect(page.getByTestId("shop-switch")).toHaveCount(0);
+  const button = page.getByTestId("shop-switch");
+  await expect(button).toContainText("Baan Mali");
   await expect(page.getByTestId("acct-role")).toHaveCount(0);
-  await page.getByTestId("nav-settings").click();
+  await button.click();
+  const items = page.getByTestId("shop-menu").getByRole("menuitemradio");
+  await expect(items).toHaveCount(1);
+  await expect(items.nth(0)).toHaveAttribute("aria-checked", "true");
+  await expect(page.getByTestId("ws-new")).toHaveText("New workspace…");
+  await page.keyboard.press("Escape");
+  await expect(page.getByTestId("shop-menu")).toHaveCount(0);
+  await settingsFromMenu(page);
   await expect(page.getByTestId("settings-view")).toBeVisible();
 });
 
-test("a person who only helps at one shop sees no switcher, and the account row marks the shop as one they help at", async ({ page }) => {
+test("a person who only helps at one shop sees it named at the top, marked as one they help at", async ({ page }) => {
   await mock("mock.shops", { shops: [HELPED] });
   await page.goto("/");
   await chatOpen(page);
   await startDone(page);
-  await expect(page.getByTestId("shop-switch")).toHaveCount(0);
-  await expect(page.getByTestId("nav-settings")).toContainText("Ran Pa Noi");
+  await expect(page.getByTestId("shop-switch")).toContainText("Ran Pa Noi");
   await expect(page.getByTestId("acct-role")).toHaveText("Helper");
 });
 
-test("in two shops, the switch button lists them, owned first, and choosing one shows it on the account row", async ({ page }) => {
+test("in two shops, the workspace's name lists them, owned first, and choosing one shows it there", async ({ page }) => {
   await mock("mock.shops", { shops: [OWNED, HELPED] });
   await page.goto("/");
   await chatOpen(page);
   await startDone(page);
   const button = page.getByTestId("shop-switch");
   await expect(button).toHaveAttribute("aria-expanded", "false");
-  await expect(button).toHaveAttribute("aria-label", "Switch shop");
+  await expect(button).toHaveAttribute("aria-label", "Workspace: Baan Mali");
   await button.click();
   const menu = page.getByTestId("shop-menu");
   const items = menu.getByRole("menuitemradio");
@@ -82,8 +91,8 @@ test("in two shops, the switch button lists them, owned first, and choosing one 
   await page.keyboard.press("Enter");
   await expect(menu).toHaveCount(0);
   await expect.poll(async () => (await calls("shops.switch")).map((c: any) => c.params.shop)).toEqual([HELPED.id]);
-  await expect(page.getByTestId("nav-settings")).toContainText("Ran Pa Noi");
-  // the row marks a shop the person only helps at, as the list does
+  await expect(button).toContainText("Ran Pa Noi");
+  // the name marks a shop the person only helps at, as the list does
   await expect(page.getByTestId("acct-role")).toHaveText("Helper");
   // Escape closes the list and gives the focus back to the button
   await button.click();

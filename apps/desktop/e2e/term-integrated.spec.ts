@@ -10,7 +10,7 @@
 //      is the most visible one.
 // Chromium (Playwright's headless shell); nothing here ran in the Tauri window.
 import { expect, test, type Page } from "@playwright/test";
-import { openChat, openCode } from "./start";
+import { openChat, openCode, settingsFromMenu } from "./start";
 import { feed, mock, modKey, newTerminal, openApp, pointAt } from "./term-find-helpers";
 
 test.beforeEach(async () => {
@@ -36,7 +36,10 @@ const show = async (page: Page, id: string) => {
   await expect(page.getByTestId("terminal")).toHaveAttribute("data-session", id);
 };
 const settings = async (page: Page) => {
-  await page.getByTestId("nav-settings").click();
+  // Settings is a window over whatever page is open (item 326), so a terminal on the page would stay drawn behind it. The tests
+  // that need no terminal on the page leave for a bot's chat first, as they did for Settings, and open the window over that
+  await openChat(page, "kami");
+  await settingsFromMenu(page);
   await page.getByTestId("settings-nav-terminal").click();
   await expect(page.getByTestId("term-settings")).toBeVisible();
 };
@@ -98,6 +101,9 @@ test.describe("credit through the engine's feed", () => {
   });
 
     test("a session that is not on the page keeps acknowledging: another session shown, then Settings, then a bot's chat", async ({ page }) => {
+    // three floods in turn, each waited for, and the second starts a good while after it is asked for (below): more than the default 30 s
+    // on a runner under load
+    test.setTimeout(60_000);
     await openApp(page);
     const a = await newTerminal(page);
     const b = await newTerminal(page);
@@ -116,8 +122,10 @@ test.describe("credit through the engine's feed", () => {
     // B stayed on the page the whole time
     await expect(page.getByTestId("terminal")).toHaveAttribute("data-session", b);
 
-    // no terminal on the page at all: Settings
-    await run(page, "after 1500 flood 3");
+    // no terminal on the page at all: Settings. Getting there is more than a click now (a bot's chat first, then the name, Settings and the
+    // Terminal page, whose module is fetched the first time), and a runner under load took over four seconds to do it, while the flood
+    // started after 1.5: the check that it had not started failed there twice. It waits for ten, and the check stays as it was
+    await run(page, "after 10000 flood 3");
     await settings(page);
     await expect(page.getByTestId("terminal")).toHaveCount(0);
     expect((await flow(page)).filter((f) => f.id === idB && f.bytes === MESSAGE)).toHaveLength(0);

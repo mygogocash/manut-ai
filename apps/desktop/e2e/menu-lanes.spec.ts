@@ -8,9 +8,10 @@ import { expect, test, type Page } from "@playwright/test";
 import { join } from "node:path";
 import { motionDone } from "./motion";
 import { openCode } from "./start";
+import { MOCK_PORT } from "./mockPort";
 
 const SHOTS = process.env.MENU_LANES_SHOTS;
-const MOCK = Number(process.env.MANUT_MOCK_PORT || 5308);
+const MOCK = MOCK_PORT;
 const ROOT = "/home/you/code/baanmali-preorder";
 const OTHER = "/home/you/code/gift-shop";
 
@@ -89,7 +90,7 @@ test("the menu lists every project's lanes in Recent's place while the code mode
   // a lane started opens it: the code mode, so the menu lists the lanes
   await expect(page.getByTestId("menu-lanes")).toHaveCount(2);
   // Home is Buddy's side: Recent, and no lanes
-  await page.getByTestId("menu-home").click();
+  await page.getByTestId("menu-new").click();
   await expect(page.getByTestId("page-home")).toBeVisible();
   await expect(page.getByTestId("menu-lanes")).toHaveCount(0);
   await expect(page.getByTestId("menu-recent").filter({ hasText: "Late parcels" })).toBeVisible();
@@ -120,7 +121,7 @@ test("the menu lists every project's lanes in Recent's place while the code mode
   await expect(lists).toHaveCount(2);
 
   // Home is Buddy's: Recent comes back, and the lanes go
-  await page.getByTestId("menu-home").click();
+  await page.getByTestId("menu-new").click();
   await expect(page.getByTestId("page-home")).toBeVisible();
   await expect(page.getByTestId("menu-lanes")).toHaveCount(0);
   await expect(page.getByTestId("menu-recent").filter({ hasText: "Late parcels" })).toBeVisible();

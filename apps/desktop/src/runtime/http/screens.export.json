@@ -561,7 +561,7 @@
             "private": true
           },
           "at": 1795395770,
-          "title": "Buddy sent a reply on LINE",
+          "title": "Manut sent a reply on LINE",
           "approval": "You approved it",
           "status": "sent",
           "undo": "No. LINE messages can’t be unsent."
@@ -579,7 +579,7 @@
             "private": true
           },
           "at": 1795395690,
-          "title": "Buddy asks to send a reply on LINE",
+          "title": "Manut asks to send a reply on LINE",
           "approval": "Waiting for you",
           "status": "needs_you",
           "undo": "Nothing goes out until you approve."
@@ -629,7 +629,8 @@
         }
       ],
       "holds": "routines",
-      "templates": []
+      "templates": [],
+      "pausedMembers": {}
     },
     "chat": [
       [
@@ -926,7 +927,7 @@
           "note": "",
           "text": null,
           "at": 1795395695,
-          "title": "Buddy asks: Create a Linear issue: “Order more jasmine candles”",
+          "title": "Manut asks: Create a Linear issue: “Order more jasmine candles”",
           "approval": "Waiting for you",
           "status": "needs_you",
           "undo": "Nothing goes out until you approve."
@@ -944,7 +945,7 @@
             "private": true
           },
           "at": 1795395690,
-          "title": "Buddy asks to send a reply on LINE",
+          "title": "Manut asks to send a reply on LINE",
           "approval": "Waiting for you",
           "status": "needs_you",
           "undo": "Nothing goes out until you approve."

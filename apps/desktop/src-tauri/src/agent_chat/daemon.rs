@@ -21,6 +21,54 @@ pub(super) fn valid_lane_key(key: &str) -> bool {
         && key[1..].bytes().all(|b| b.is_ascii_digit())
 }
 
+/// Which family of adapter a kept lane's agent speaks, and so how its replay is rebuilt (item 268). Claude Code and Codex
+/// were audited in 153h; oh-my-pi (pi's RPC), the ACP agents and the custom agents (ACP too) were audited in item 268, each
+/// replay proved in `daemon/tests.rs` before the agent was let into the helper. pi and OmO stay refused by the no-ask rule,
+/// and DeepSeek Harness, which runs one process per turn, has nothing to keep.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(super) enum Kind {
+    Claude,
+    Codex,
+    Omp,
+    Acp,
+    Custom,
+}
+
+/// The kind of agent `agent` as a kept lane, or `None` when it stays local.
+pub(super) fn keepable(agent: &str) -> Option<Kind> {
+    match agent {
+        "claude" => Some(Kind::Claude),
+        "codex" => Some(Kind::Codex),
+        "omp" => Some(Kind::Omp),
+        _ if crate::sessions::NO_ASKS.contains(&agent) => None,
+        _ if acp_agent(agent).is_some() => Some(Kind::Acp),
+        // An id that names no built-in agent may be one the person added (Settings › Agents). The start itself looks it up
+        // and refuses one that is not there; the adapter is then made from what the seed recorded of it.
+        _ if crate::sessions::agent(agent).is_none() && crate::custom_agents::id_ok(agent) => Some(Kind::Custom),
+        _ => None,
+    }
+}
+
+/// What a custom agent's adapter is made from: its name and its program, which its adapter row names as its sign-in line
+/// (`custom_agents::adapter_row`). The replay makes the row from these, never from the agent's entry as it is now, so an
+/// entry the person edited or removed since the start cannot change how its running process is read.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub(super) struct CustomSeed {
+    label: String,
+    program: String,
+}
+
+/// The names an ACP lane's start said about its MCP servers (`acp_mcp::Approved`): those whose entry in the lane differs from
+/// the approved one, and those that would run the lane's own files. Only the names, which its first events show: the servers'
+/// commands, variables and headers, which may hold a key, only ever go into the agent's own write, which a replay discards.
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub(super) struct McpNotes {
+    differs: Vec<String>,
+    lane_files: Vec<String>,
+}
+
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub(super) struct Seed {
@@ -32,6 +80,17 @@ pub(super) struct Seed {
     fork: bool,
     key: String,
     account_home: Option<String>,
+    /// The app's own MCP servers for a Codex lane's threads ([`Codex::with_servers`]), names alone. Not kept in the lane's
+    /// record: only the first start writes a thread's settings to Codex, a replay discards what its adapter writes, and a
+    /// record an older or a newer app reads never has a field it does not know.
+    #[serde(skip)]
+    servers: serde_json::Map<String, Value>,
+    /// Item 268's fields. Absent from a Claude Code or Codex seed, so a tape written before it still reads, and one written
+    /// now reads the same as before for those two.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    custom: Option<CustomSeed>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    mcp: Option<McpNotes>,
 }
 
 impl Seed {
@@ -43,7 +102,8 @@ impl Seed {
         fork: bool,
         key: &str,
     ) -> Option<Self> {
-        if !matches!(agent, "claude" | "codex") || !valid_lane_key(key) {
+        keepable(agent)?;
+        if !valid_lane_key(key) {
             return None;
         }
         Some(Self {
@@ -55,42 +115,114 @@ impl Seed {
             fork,
             key: key.into(),
             account_home: None,
+            servers: serde_json::Map::new(),
+            custom: None,
+            mcp: None,
         })
     }
 
-    pub(super) fn with_account(mut self, env: &[(String, String)]) -> Self {
-        let name = if self.agent == "claude" {
-            "CLAUDE_CONFIG_DIR"
-        } else {
-            "CODEX_HOME"
-        };
-        self.account_home = env
-            .iter()
-            .rev()
-            .find(|(key, _)| key == name)
-            .map(|(_, value)| value.clone())
-            .or_else(|| std::env::var(name).ok())
-            .filter(|value| !value.is_empty());
+    /// The app's own MCP servers for a Codex lane (`mcp_servers::for_codex`'s settings); a Claude Code lane's are in its
+    /// file, named on its command line, so it takes none here.
+    pub(super) fn with_servers(mut self, config: &serde_json::Map<String, Value>) -> Self {
+        if self.agent == "codex" {
+            self.servers = config.clone();
+        }
         self
     }
 
+    /// The account home the agent runs with, from the variable that agent reads for it (`accounts::home_var`); none for an
+    /// agent without accounts. It is compared on every attach, so a lane is never handed to another account's chat.
+    pub(super) fn with_account(mut self, env: &[(String, String)]) -> Self {
+        self.account_home = crate::accounts::home_var(&self.agent).and_then(|name| {
+            env.iter()
+                .rev()
+                .find(|(key, _)| key == name)
+                .map(|(_, value)| value.clone())
+                .or_else(|| std::env::var(name).ok())
+                .filter(|value| !value.is_empty())
+        });
+        self
+    }
+
+    /// The custom agent this lane starts, as it is at the start.
+    pub(super) fn with_custom(mut self, c: &crate::custom_agents::CustomAgent) -> Self {
+        self.custom = Some(CustomSeed {
+            label: c.label.clone(),
+            program: c.program.clone(),
+        });
+        self
+    }
+
+    /// The names an ACP lane's start says about its MCP servers, so the replay's first events are the live ones.
+    pub(super) fn with_mcp(mut self, mcp: &crate::acp_mcp::Approved) -> Self {
+        self.mcp = Some(McpNotes {
+            differs: mcp.differs().to_vec(),
+            lane_files: mcp.lane_files().to_vec(),
+        });
+        self
+    }
+
+    fn mcp_notes(&self) -> crate::acp_mcp::Approved {
+        let notes = self.mcp.clone().unwrap_or_default();
+        crate::acp_mcp::Approved::notes_only(notes.differs, notes.lane_files)
+    }
+
+    /// A fresh adapter made exactly as the start made the live one, from the seed alone: the same agent row, folder,
+    /// conversation, mode and first events. It reads no setting, file or entry as it is now.
     fn adapter(&self) -> Result<Box<dyn Adapter>, String> {
+        let unavailable = || "lane reconstruction is unavailable".to_string();
+        let kind = keepable(&self.agent).ok_or_else(|| "lane adapter has not been audited for replay".to_string())?;
+        // A conversation id of the form that agent reports: a UUID for Claude Code and Codex, an ACP session id for the ACP
+        // and custom agents, and none for oh-my-pi, which the app never resumes.
+        let resume_ok = match (kind, self.resume.as_deref()) {
+            (_, None) => true,
+            (Kind::Claude | Kind::Codex, Some(r)) => is_uuid(r),
+            (Kind::Acp | Kind::Custom, Some(r)) => is_acp_session_id(r),
+            (Kind::Omp, Some(_)) => false,
+        };
         if self.version != 1
             || !valid_lane_key(&self.key)
             || !Path::new(&self.cwd).is_absolute()
-            || self.resume.as_deref().is_some_and(|r| !is_uuid(r))
+            || !resume_ok
+            || (self.fork && !matches!(kind, Kind::Claude | Kind::Codex))
+            || (self.custom.is_some() != (kind == Kind::Custom))
+            || (self.mcp.is_some() && !matches!(kind, Kind::Acp | Kind::Custom))
         {
-            return Err("lane reconstruction is unavailable".into());
+            return Err(unavailable());
         }
         let mode = start_mode(&self.agent, self.mode.as_deref())?;
-        match self.agent.as_str() {
-            "claude" => Ok(Box::new(Claude::new(&self.cwd))),
-            "codex" => Ok(Box::new(
+        match kind {
+            Kind::Claude => Ok(Box::new(Claude::new(&self.cwd))),
+            Kind::Codex => Ok(Box::new(
                 Codex::new(&self.cwd, self.resume.as_deref())
                     .forking(self.fork)
-                    .starting_in(mode.unwrap_or("ask")),
+                    .starting_in(mode.unwrap_or("ask"))
+                    .with_servers(self.servers.clone()),
             )),
-            _ => Err("lane adapter has not been audited for replay".into()),
+            // as `adapter_for` makes it: pi's RPC under oh-my-pi's own name
+            Kind::Omp => {
+                let label = crate::sessions::agent("omp").map(|a| a.label).ok_or_else(unavailable)?;
+                Ok(Box::new(Pi::new(&self.cwd, label)))
+            }
+            Kind::Acp => {
+                let row = acp_agent(&self.agent).ok_or_else(unavailable)?;
+                Ok(Box::new(Acp::new(row, &self.cwd, self.resume.as_deref()).with_mcp(self.mcp_notes())))
+            }
+            Kind::Custom => {
+                let c = self.custom.as_ref().ok_or_else(unavailable)?;
+                if !crate::custom_agents::label_ok(&c.label) {
+                    return Err(unavailable());
+                }
+                let entry = crate::custom_agents::CustomAgent {
+                    id: self.agent.clone(),
+                    label: c.label.clone(),
+                    program: c.program.clone(),
+                    args: vec![],
+                    install: String::new(),
+                };
+                let row = crate::custom_agents::adapter_row(&entry);
+                Ok(Box::new(Acp::new(row, &self.cwd, self.resume.as_deref()).with_mcp(self.mcp_notes())))
+            }
         }
     }
 }
@@ -163,13 +295,20 @@ struct Automatic {
     only_reads: bool,
 }
 
+/// Whether every line of an unsent automatic write is a read the agent never waits for: Claude Code's context and settings
+/// queries, and oh-my-pi's reads on the side (`Pi::read`: its usage after a turn, its thinking levels and its commands), whose
+/// answers only refresh the meter and the lists. An ACP agent's automatic writes all answer the agent or open its conversation,
+/// so none is such a read.
 fn only_reads(lines: &[String]) -> bool {
     lines.iter().all(|l| {
         serde_json::from_str::<Value>(l).ok().is_some_and(|v| {
             matches!(
                 v["request"]["subtype"].as_str(),
                 Some("get_context_usage" | "get_settings")
-            )
+            ) || (matches!(
+                v["type"].as_str(),
+                Some("get_session_stats" | "get_available_thinking_levels" | "get_commands")
+            ) && v["id"].as_str().is_some_and(|id| id.starts_with("manut-r")))
         })
     })
 }
@@ -185,6 +324,9 @@ struct State {
     history: Vec<u8>,
     stderr: String,
     exited: bool,
+    /// Its connection to the helper ended under it, and the lanes' reconnect (item 267) has not taken it up again yet. Only such a
+    /// lane is reattached: one the helper let go of alone (its queue full) stays as it is until the person's Stop or Resume.
+    lost: bool,
     id: String,
     event_seq: u64,
     /// Where a Claude Code lane's live `rate_limit_event`s are recorded (the person's home, the account), as a local chat's are
@@ -219,6 +361,7 @@ impl State {
                 history: vec![],
                 stderr: String::new(),
                 exited: false,
+                lost: false,
                 id: String::new(),
                 event_seq: 0,
                 usage,
@@ -317,6 +460,10 @@ impl State {
                     events.extend(fresh.adapter.on_input(saved.restore())?.events)
                 }
                 Entry::Automatic { offset } => {
+                    // A read the helper never sent has no receipt, so it must not stand ahead of a later reply that has one.
+                    while automatic.front().is_some_and(|a| a.only_reads && a.offset != offset) {
+                        automatic.pop_front();
+                    }
                     if automatic.pop_front().is_none_or(|a| a.offset != offset) {
                         return Err("lane reply reconstruction changed".into());
                     }
@@ -452,6 +599,18 @@ fn without_history(sink: &Sink) {
     );
 }
 
+/// The page learns that this process's connection to the helper ended and is being made again (item 267): the row says so, with
+/// no Stop or Resume yet, since the replay that follows makes it live again by itself. Nothing is stopped and nothing is sent.
+fn reconnecting(sink: &Sink) {
+    emit(
+        sink,
+        vec![ev(
+            "session.kept",
+            json!({"history_missing": true, "idle": false, "adopted": true, "reconnecting": true}),
+        )],
+    );
+}
+
 fn receive(state: &Arc<Mutex<State>>, sink: &Sink, client: &Client, id: &str, output: LaneOut) {
     let mut state = state.lock().unwrap();
     match output {
@@ -522,13 +681,22 @@ fn receive(state: &Arc<Mutex<State>>, sink: &Sink, client: &Client, id: &str, ou
                 }
             }
         }
-        LaneOut::Unavailable => {
+        LaneOut::Unavailable | LaneOut::Released => {
             state.replaying = false;
             state.history_missing = true;
             state.pending.clear();
             state.tape.clear();
             state.history.clear();
-            without_history(sink);
+            // The whole connection ended, and the lanes' reconnect waits for that end (item 267): the row says it is reconnecting,
+            // and takes no input meanwhile, as one without history takes none. The reconnect then replays it or, failing, says it
+            // runs without history. A lane the helper let go of (`Released`) says so at once, whatever became of the connection
+            // meanwhile: it is another attach's now, and taking it up again would be a second reader of one lane.
+            if matches!(output, LaneOut::Unavailable) && !client.alive() && client.watched() {
+                state.lost = true;
+                reconnecting(sink);
+            } else {
+                without_history(sink);
+            }
         }
         LaneOut::Exit(code) => {
             state.exited = true;
@@ -542,14 +710,15 @@ fn receive(state: &Arc<Mutex<State>>, sink: &Sink, client: &Client, id: &str, ou
 }
 
 /// The most an input's write to agent `agent` can hold, known before the adapter takes the input: its text as JSON escapes it
-/// and, for Claude Code, which sends a picture inline, each picture's base64 (Codex reads the saved copy itself, by its path),
+/// and, for Claude Code and oh-my-pi, which send a picture inline, each picture's base64 (Codex reads the saved copy itself, by its path),
 /// with room for the line around them and anything the adapter writes with it.
 fn write_bound(agent: &str, input: &Input) -> usize {
     const ROOM: usize = 64 * 1024;
     let escaped = |text: &str| serde_json::to_string(text).map_or(usize::MAX, |s| s.len());
     let body = match input {
         Input::Send { text, images, .. } => images.iter().fold(escaped(text), |n, p| {
-            let inline = if agent == "claude" { p.data.len().saturating_add(p.mime.len()) } else { 0 };
+            // oh-my-pi takes a picture inline as Claude Code does (its rpc prompt's `images`); an ACP agent takes none here
+            let inline = if matches!(agent, "claude" | "omp") { p.data.len().saturating_add(p.mime.len()) } else { 0 };
             n.saturating_add(escaped(&p.path)).saturating_add(inline)
         }),
         Input::Steer { text, .. } => escaped(text),
@@ -604,6 +773,146 @@ impl ChatSessions {
         self.closed_lanes.lock().unwrap().insert(remote.record.id.clone());
     }
 
+    /// Asks for the lanes' reconnect when `client`'s connection ends (item 267), once a connection. Before this item a lane whose
+    /// connection ended showed "Running without history" until the next launch (153e's rule). The hook holds this app's sessions
+    /// weakly, so it keeps nothing alive, and a ChatSessions made without [`ChatSessions::new`] (a test's) asks for none.
+    fn watch(&self, client: &Arc<Client>) {
+        let me = self.me.clone();
+        if me.strong_count() == 0 {
+            return;
+        }
+        let dead = Arc::downgrade(client);
+        client.on_end_once(move || {
+            // its own thread: the hook runs on the thread that read the connection, and the reconnect waits on a new one
+            thread::spawn(move || {
+                if let (Some(chats), Some(dead)) = (me.upgrade(), dead.upgrade()) {
+                    chats.reconnect_lanes(&dead);
+                }
+            });
+        });
+    }
+
+    /// Puts a lane in the list under the page's id and asks for its connection's reconnect (item 267). The connection can end
+    /// between the lane's attach and this insert: its end then marked the lane lost and ran the one hook before the lane was in
+    /// the list, so that reconnect found nothing and the row would say "reconnecting" for good. Asking again once the lane is
+    /// listed covers it; a reconnect that has nothing lost to take up returns at once, and they run one at a time.
+    fn publish(&self, id: u32, remote: Remote) {
+        let client = remote.client.clone();
+        self.watch(&client);
+        self.remote.lock().unwrap().insert(id, remote);
+        if !client.alive() {
+            let me = self.me.clone();
+            thread::spawn(move || {
+                if let Some(chats) = me.upgrade() {
+                    chats.reconnect_lanes(&client);
+                }
+            });
+        }
+    }
+
+    /// The lanes' reconnect (item 267): after the connection `dead` ended, reaches the same helper again ([`Backend::redial`],
+    /// trying for [`REDIAL_FOR`], never starting one) and takes each lane that heard that end up again under the id the page
+    /// already has, through the same attach and replay as a page that comes back ([`ChatSessions::try_attach_lane`]). It never
+    /// starts an agent and never sends one a byte of input: an attach is a message to the helper, and the replay rebuilds the
+    /// lane's adapter from the helper's record without writing anything (rule S3). A lane it cannot take up again says it runs
+    /// without history, as every lane did before this item, and keeps its Stop and Resume.
+    ///
+    /// [`Backend::redial`]: crate::term_daemon::client::Backend::redial
+    /// [`REDIAL_FOR`]: crate::term_daemon::client::REDIAL_FOR
+    pub(super) fn reconnect_lanes(&self, dead: &Arc<Client>) {
+        let _one = self.reconnecting.lock().unwrap();
+        let lost = || -> Vec<(u32, Remote)> {
+            self.remote
+                .lock()
+                .unwrap()
+                .iter()
+                .filter(|(_, r)| Arc::ptr_eq(&r.client, dead) && r.state.lock().unwrap().lost)
+                .map(|(id, r)| (*id, r.clone()))
+                .collect()
+        };
+        if lost().is_empty() {
+            return;
+        }
+        let window = self.redial_for();
+        let until = Instant::now() + window;
+        let mut wait = Duration::from_millis(50);
+        let client = loop {
+            let reached = self.daemon.lock().unwrap().as_mut().and_then(|b| b.redial(dead));
+            if reached.is_some() || Instant::now() + wait > until {
+                break reached;
+            }
+            thread::sleep(wait);
+            wait = (wait * 2).min(Duration::from_secs(2));
+        };
+        // Each lane taken up again is on the new connection, whose own end asks for the next reconnect: asked before any attach, so
+        // a lane that hears that end in the middle of this one waits for it too.
+        if let Some(client) = &client {
+            self.watch(client);
+        }
+        // read again: a person's Stop may have closed one while the helper was being reached
+        for (id, old) in lost() {
+            let back = client.as_ref().is_some_and(|client| self.reattach(id, &old, client));
+            if !back {
+                old.state.lock().unwrap().lost = false;
+                without_history(&old.sink);
+            }
+        }
+    }
+
+    /// How long a reconnect tries to reach the helper: [`REDIAL_FOR`](crate::term_daemon::client::REDIAL_FOR), or a test's own.
+    fn redial_for(&self) -> Duration {
+        #[cfg(test)]
+        if let Some(window) = *self.redial_window.lock().unwrap() {
+            return window;
+        }
+        crate::term_daemon::client::REDIAL_FOR
+    }
+
+    /// One lost lane taken up again on `client`, under the page's id `id`, with the page's own sink: true when the helper handed it
+    /// back. It must be the very process the lane ran (its record by the helper's id, its agent and folder) and not one this app
+    /// closed; one that ended while the connection was down is attached all the same, so its replay and its exit reach the row.
+    fn reattach(&self, id: u32, old: &Remote, client: &Arc<Client>) -> bool {
+        if self.closed_lanes.lock().unwrap().contains(&old.record.id) {
+            return false;
+        }
+        let Ok(records) = client.list() else { return false };
+        let Some(record) = records.into_iter().find(|r| r.id == old.record.id && r.kind == SessionKind::Lane) else {
+            return false;
+        };
+        if record.label != old.record.label || record.folder != old.record.folder {
+            return false;
+        }
+        let seed = old.state.lock().unwrap().expected.clone();
+        // The fresh adapter's own start (Claude Code's `initialize`) is never sent: the agent had it at its real start (rule S3).
+        let Ok((mut state, _)) = State::new(seed, true) else { return false };
+        state.id = record.id.clone();
+        let state = Arc::new(Mutex::new(state));
+        let (st, output, connection, daemon_id) = (state.clone(), old.sink.clone(), client.clone(), record.id.clone());
+        if client
+            .attach_lane(&record.id, move |out| receive(&st, &output, &connection, &daemon_id, out))
+            .is_err()
+        {
+            return false;
+        }
+        let mut remotes = self.remote.lock().unwrap();
+        // A person's Stop that came while the helper replayed took the lane out of the list: it stays out, and this attach goes.
+        if !remotes.get(&id).is_some_and(|r| Arc::ptr_eq(&r.client, &old.client)) {
+            drop(remotes);
+            let _ = client.detach(&record.id);
+            return true;
+        }
+        remotes.insert(
+            id,
+            Remote {
+                record,
+                client: client.clone(),
+                state,
+                sink: old.sink.clone(),
+            },
+        );
+        true
+    }
+
     /// The lane the helper keeps for session `key`, handed back. `must_reach`: the page knows the helper may keep it (it saved
     /// the session as kept, or it is coming back to it), so a helper that cannot be asked (the switch turned off, a refused
     /// hand-over, two failed starts, a dead connection) answers [`KEPT_UNREACHABLE`] and the caller starts nothing: never a
@@ -619,9 +928,7 @@ impl ChatSessions {
         must_reach: bool,
         sink: Sink,
     ) -> Option<Result<u32, String>> {
-        if !matches!(agent, "claude" | "codex") {
-            return None;
-        }
+        keepable(agent)?;
         let client = self
             .daemon
             .lock()
@@ -650,7 +957,19 @@ impl ChatSessions {
         if record.label != agent || Path::new(&record.folder) != cwd {
             return Some(Err("kept lane identity differs".into()));
         }
-        let seed = Seed::new(agent, cwd, None, None, false, key)?.with_account(account_env);
+        let mut seed = Seed::new(agent, cwd, None, None, false, key)?.with_account(account_env);
+        // A custom agent's adapter until the replay makes the real one from the tape's seed: its entry as it is now, or its id
+        // when the person has removed it since. Only an exit before a replay finishes reads it, for its words.
+        if keepable(agent) == Some(Kind::Custom) {
+            let entry = crate::custom_agents::lookup(agent).unwrap_or_else(|| crate::custom_agents::CustomAgent {
+                id: agent.into(),
+                label: agent.into(),
+                program: agent.into(),
+                args: vec![],
+                install: String::new(),
+            });
+            seed = seed.with_custom(&entry);
+        }
         let (state, _) = match State::new(seed, true) {
             Ok(s) => s,
             Err(e) => return Some(Err(e)),
@@ -670,15 +989,7 @@ impl ChatSessions {
             return Some(Err(e));
         }
         let id = self.next.fetch_add(1, Ordering::SeqCst) + 1;
-        self.remote.lock().unwrap().insert(
-            id,
-            Remote {
-                record,
-                client,
-                state,
-                sink,
-            },
-        );
+        self.publish(id, Remote { record, client, state, sink });
         Some(Ok(id))
     }
 
@@ -779,15 +1090,7 @@ impl ChatSessions {
         emit(&sink, first_events);
         emit(&sink, vec![ev("session.live", json!({}))]);
         let id = self.next.fetch_add(1, Ordering::SeqCst) + 1;
-        self.remote.lock().unwrap().insert(
-            id,
-            Remote {
-                record,
-                client,
-                state,
-                sink,
-            },
-        );
+        self.publish(id, Remote { record, client, state, sink });
         Ok(id)
     }
 

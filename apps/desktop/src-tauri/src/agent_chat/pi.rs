@@ -436,6 +436,17 @@ impl Adapter for Pi {
         self.turn
     }
 
+    /// The dialogs still open, by the agent's own id: a kept lane's replay shows these once and no other (item 268).
+    fn pending_requests(&self) -> Vec<String> {
+        self.pending.keys().cloned().collect()
+    }
+
+    /// Idle when a close loses nothing: no run, no dialog, no message waiting, no background command or subagent, and no
+    /// failed run whose retry it may still start.
+    fn safe_idle(&self) -> bool {
+        !self.turn && !self.streaming && !self.held && self.pending.is_empty() && self.waiting.is_empty() && self.background == 0 && self.subs.open().is_empty()
+    }
+
     fn on_line(&mut self, line: &str) -> Step {
         let mut st = Step::default();
         let Ok(v) = serde_json::from_str::<Value>(line) else { return st };

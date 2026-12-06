@@ -381,8 +381,11 @@ export const PRACTICE_SIGN_IN_CODE = "123456";
 
 /// The join page's demo links (`/join/{token}`). Each is about Khao Soi Nimman, a shop that is not on the console's list,
 /// and answers as its name says whoever signs in, so practising one changes nothing anywhere. `signInOff` stands for an
-/// environment where signing in by email is off, which every real one is today. Any other token is an unknown invite, but
-/// a practice invite's own link from a People page (`practice-<invite id>`), which that shop's people answer.
+/// environment where signing in by email is off, which every real one is today. Two stand for an accept that gets no
+/// answer, so the page's checking card and its no-connection card can be seen and measured, which a real, quick answer
+/// would never leave on screen: `checking` never answers (the card stays as it is until the page is closed) and `offline`
+/// cannot reach the API. Any other token is an unknown invite, but a practice invite's own link from a People page
+/// (`practice-<invite id>`), which that shop's people answer.
 export const DEMO_JOIN_TOKENS = {
   joined: "demo-join",
   wrongEmail: "demo-join-wrong",
@@ -391,6 +394,8 @@ export const DEMO_JOIN_TOKENS = {
   used: "demo-join-used",
   revoked: "demo-join-revoked",
   signInOff: "demo-join-off",
+  checking: "demo-join-checking",
+  offline: "demo-join-offline",
 } as const;
 
 /// The shop the join page's demo links are about, its owner, and the name its owner gave the invite.
@@ -2020,9 +2025,17 @@ export function createFakeApi(options: FakeApiOptions = {}): PilotApi & { reset(
       }),
 
     // The session first (401 for none), then the body, then the invite: a demo link's answer, a practice invite's by its
-    // shop's people, and `unknown` for anything else.
-    acceptInvite: (input) =>
-      run((): JoinAnswer => {
+    // shop's people, and `unknown` for anything else. The two demo links that get no answer still need the session, as a
+    // real accept does, and write nothing.
+    acceptInvite: async (input) => {
+      if (input.inviteToken === DEMO_JOIN_TOKENS.checking || input.inviteToken === DEMO_JOIN_TOKENS.offline) {
+        await quiet(() => {
+          if (!signIns.has(input.accessToken)) throw new ApiError(401, "unauthorized");
+        });
+        if (input.inviteToken === DEMO_JOIN_TOKENS.offline) throw new ApiError(0, "network");
+        return new Promise<JoinAnswer>(() => undefined);
+      }
+      return run((): JoinAnswer => {
         const address = signIns.get(input.accessToken);
         if (!address) throw new ApiError(401, "unauthorized");
         if (typeof input.inviteToken !== "string") throw new ApiError(400, "invalid_request");
@@ -2030,7 +2043,8 @@ export function createFakeApi(options: FakeApiOptions = {}): PilotApi & { reset(
         if (demo) return demo;
         const practice = /^practice-(.+)$/.exec(input.inviteToken);
         return practice?.[1] ? joinPractice(practice[1], address) : { answer: "unknown" };
-      }),
+      });
+    },
 
     // Ends exactly the one helper session, as the API's sign-out of a device does: it leaves the helper's open sessions and
     // the log says `helper.session_ended`; the helper stays a helper. A token no shop holds is 401.
@@ -2078,6 +2092,31 @@ export function createFakeApi(options: FakeApiOptions = {}): PilotApi & { reset(
     webDecide: async (input) => {
       await quiet(() => undefined);
       return webSession ? webSession.world.decide(input) : { status: 401, body: { error: "session_ended", shop: input.shop } };
+    },
+    webShop: async (call) => {
+      await quiet(() => undefined);
+      return webSession ? webSession.world.shop(call) : { status: 401, body: { error: "session_ended", shop: call.shop } };
+    },
+    webPassOn: async (input) => {
+      await quiet(() => undefined);
+      return webSession ? webSession.world.passOn(input) : { status: 401, body: { error: "session_ended", shop: input.shop } };
+    },
+    webCompanion: async (shop) => {
+      await quiet(() => undefined);
+      return webSession ? webSession.world.companion.read(shop) : { status: 401, body: { error: "session_ended", shop } };
+    },
+    webChatThread: async (shop, id, page) => {
+      await quiet(() => undefined);
+      return webSession ? webSession.world.companion.page(shop, id, page) : { status: 401, body: { error: "session_ended", shop } };
+    },
+    webCompanionSend: async (input) => {
+      await quiet(() => undefined);
+      return webSession ? webSession.world.companion.send(input.shop, input.text, input.file) : { status: 401, body: { error: "session_ended", shop: input.shop } };
+    },
+    // Practice keeps no task threads, only the companion, which is never pinned (item 343): every pin names no thread.
+    webChatPin: async (input) => {
+      await quiet(() => undefined);
+      return webSession ? { status: 404, body: { error: "thread_not_found" } } : { status: 401, body: { error: "session_ended", shop: input.shop } };
     },
     webSignOut: async () => {
       await quiet(() => {
@@ -3263,7 +3302,7 @@ const SHOP_TEMPLATES: ShopTemplate[] = [
       "How long does each product keep?",
       "Where do you deliver, and what is the day's cut-off time?",
       "Which products must stay cold?",
-      "What should Buddy say when a customer asks about allergies? (Buddy never answers allergy questions from guesswork.)",
+      "What should Manut say when a customer asks about allergies? (Manut never answers allergy questions from guesswork.)",
     ],
   },
 ];

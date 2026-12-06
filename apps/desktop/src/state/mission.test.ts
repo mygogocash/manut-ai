@@ -14,38 +14,71 @@ async function demoStore(): Promise<Store> {
 /** Lets the events a request caused reach the store. */
 const settle = () => new Promise((r) => setTimeout(r, 10));
 
-describe("the job view and the activity log as places", () => {
-  it("opens a job from History and the back arrow returns to History", async () => {
+describe("a job as the canvas beside the place shown (item 325)", () => {
+  it("opens a job from History beside History, which stays the place shown, and closing it leaves History as it was", async () => {
     const { actions, getState } = await demoStore();
     actions.openPage("history");
     actions.openJob("late-parcels");
-    expect(getState().ui).toMatchObject({ view: "job", job: "late-parcels", back: "history" });
-    actions.closeSettings();
-    expect(getState().ui.view).toBe("history");
+    expect(getState().ui).toMatchObject({ view: "history", canvas: { kind: "job", job: "late-parcels" } });
+    actions.closeCanvas();
+    expect(getState().ui).toMatchObject({ view: "history", canvas: null });
   });
 
-  it("opens a job from Home or from a member's chat, and returns to where it was opened from", async () => {
+  it("opens a job beside a member's chat, and the draft a job wrote as its own kind", async () => {
     const store = await demoStore();
-    store.actions.openPage("home");
-    store.actions.openJob("late-parcels");
-    expect(store.getState().ui).toMatchObject({ view: "job", back: "home" });
-    store.actions.closeSettings();
-    expect(store.getState().ui.view).toBe("home");
     await store.actions.selectBot("nam");
     store.actions.openJob("order-status");
-    expect(store.getState().ui).toMatchObject({ view: "job", job: "order-status", back: "chat" });
-    store.actions.closeSettings();
-    expect(store.getState().ui.view).toBe("chat");
+    expect(store.getState().ui).toMatchObject({ view: "chat", canvas: { kind: "job", job: "order-status" } });
     expect(store.getState().selectedBot).toBe("nam");
+    store.actions.openDraft("teaser-post");
+    expect(store.getState().ui.canvas).toEqual({ kind: "draft", job: "teaser-post" });
   });
 
-  it("opens the activity log from History, and a job opened from it goes back to History, as the other pages do", async () => {
+  it("stands alone right of the chat: opening it closes the side panel, and opening the panel closes it", async () => {
+    const store = await demoStore();
+    await store.actions.selectBot("nam");
+    store.actions.togglePanel(true);
+    store.actions.openJob("late-parcels");
+    expect(store.getState().ui).toMatchObject({ panelOpen: false, canvas: { job: "late-parcels" } });
+    store.actions.togglePanel(true);
+    expect(store.getState().ui).toMatchObject({ panelOpen: true, canvas: null });
+  });
+
+  it("is not a place: going back after opening one returns to the page before, and does not reopen it", async () => {
+    const store = await demoStore();
+    store.actions.openPage("home");
+    store.actions.openPage("history");
+    store.actions.openJob("late-parcels");
+    store.actions.navigateHistory(-1);
+    expect(store.getState().ui.view).toBe("home");
+    store.actions.closeCanvas();
+    store.actions.navigateHistory(1);
+    expect(store.getState().ui).toMatchObject({ view: "history", canvas: null });
+  });
+
+  it("keeps the job an answer is about on the chat's item, so the answer can carry its card, and on no person's row", async () => {
+    const store = await demoStore();
+    await store.actions.selectBot("pim");
+    await settle();
+    const items = store.getState().chats.pim.items;
+    expect(items.filter((i) => i.kind === "assistant" && i.job).map((i) => i.kind === "assistant" && i.job)).toEqual([{ id: "teaser-post", draft: true }]);
+    expect(items.some((i) => i.kind === "user" && "job" in i)).toBe(false);
+  });
+
+  it("closes when the shop switches, since its job is the last shop's", () => {
+    const store = createStore(new MockRuntime(new MockHost()), { firstRoster: "all", hiddenBots: () => [], resume: () => null });
+    store.actions.openJob("late-parcels");
+    store.dispatch({ type: "shop.switched" });
+    expect(store.getState().ui.canvas).toBeNull();
+  });
+
+  it("opens the activity log from History, and a job opened from it opens beside the log", async () => {
     const { actions, getState } = await demoStore();
     actions.openPage("history");
     actions.openActivity();
     expect(getState().ui).toMatchObject({ view: "activity", back: "history" });
     actions.openJob("late-parcels");
-    expect(getState().ui).toMatchObject({ view: "job", job: "late-parcels", back: "history" });
+    expect(getState().ui).toMatchObject({ view: "activity", canvas: { job: "late-parcels" } });
     actions.closeSettings();
     expect(getState().ui.view).toBe("history");
   });
@@ -66,6 +99,14 @@ describe("what the store asks of the runtime for Mission Control", () => {
   it("refuses with the runtime's own error, so a page can say why", async () => {
     const { actions } = await demoStore();
     await expect(actions.missionJob("no-such-job")).rejects.toMatchObject({ code: "not_found" });
+  });
+
+  it("offers no Do it again in Practice, whose demo jobs are told and not run, and refuses one sent anyway as not yet (item 238g)", async () => {
+    const { actions } = await demoStore();
+    const job = await actions.missionJob("late-parcels");
+    expect(job.redo).toBeUndefined();
+    expect(job.askTo).toBeUndefined();
+    await expect(actions.missionRedo("late-parcels", "Shorter")).rejects.toMatchObject({ code: "not_yet" });
   });
 
   it("pauses the team and the members' rows say so, then resumes and they do not", async () => {

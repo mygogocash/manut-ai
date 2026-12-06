@@ -78,9 +78,9 @@ describe("on the Code page", () => {
 
   it("Kit's band shows the project's icon before its name when it keeps one, and nothing more when it does not", () => {
     const withIcon = renderToString(<KitPanelView {...props({ icon: SVG_URL })} />);
-    expect(withIcon).toMatch(/<span class="kit-proj"><img [^>]*data-testid="project-icon"[^>]*\/?><span class="mono" title="\/code\/site">site<\/span><\/span>/);
+    expect(withIcon).toMatch(/<span class="kit-proj"><img [^>]*data-testid="project-icon"[^>]*\/?><span class="mono" title="\/code\/site" data-testid="kit-project-name">site<\/span><\/span>/);
     const without = renderToString(<KitPanelView {...props()} />);
     expect(without).not.toContain("project-icon");
-    expect(without).toContain('<span class="kit-proj"><span class="mono" title="/code/site">site</span></span>');
+    expect(without).toContain('<span class="kit-proj"><span class="mono" title="/code/site" data-testid="kit-project-name">site</span></span>');
   });
 });

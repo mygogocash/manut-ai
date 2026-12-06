@@ -37,8 +37,13 @@ MUTANTS = [
     ("whole-text-at-once", MASK, "if !self.lines || !(t.contains(", "if true || !(t.contains(", 1, TABLE),
     ("line-end-crlf-only", MASK, 'out += r"(?:$|(?-R:$))";', "out.push('$');", 1, TABLE),
     ("no-cut-after-carriage-return", MASK, "(self.starts && ch == '" + B + "n' && at > 0 && b[at - 1] == b'" + B + "r')", "false", 1, READING),
-    ("counts-not-halved", MASK, "if halve {", "if false {", 1, TABLE),
-    ("halved-counts-not-judged", MASK, "if units.is_match(&wide) {", "if true {", 1, READING),
+    # Item 205a: a text with a character outside the BMP read as Rust's characters rather than JavaScript's UTF-16 units,
+    # a match JavaScript would end inside such a character narrowed rather than widened, a CRLF key block given the
+    # mask line's old fixed `\n`, and a heredoc word that keeps a line's `\r` left unread.
+    ("astral-not-read-as-units", MASK, "if !(self.wide && t.chars()", "if true || !(self.wide && t.chars()", 1, READING),
+    ("split-character-narrowed", MASK, "let (from, to) = (down(m.start()).max(last), up(m.end()));", "let (from, to) = (up(m.start()).max(last), down(m.end()));", 1, READING),
+    ("block-break-always-lf", MASK, 'let sep = s.block_break.find(&c[2]).map_or("' + B + 'n", |m| m.as_str());', 'let sep = "' + B + 'n";', 1, TABLE),
+    ("heredoc-word-without-cr", MASK, 'r"^[A-Za-z0-9_.-]+' + B + 'r?$"', 'r"^[A-Za-z0-9_.-]+$"', 1, TABLE),
     ("unicode-word-boundary", MASK, "'b' => (r\"(?-u:" + B + "b)\".into(), false),", "'b' => (r\"" + B + "b\".into(), false),", 1, TABLE),
     ("unicode-digits", MASK, "'d' => (\"[0-9]\".into(), false),", "'d' => (r\"" + B + "d\".into(), false),", 1, READING),
     ("file-view-sent-unmasked", LANE, "let masked = mask_secrets(text);", "let masked = text.to_string();", 1, BOUNDARY),

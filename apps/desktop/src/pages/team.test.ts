@@ -3,7 +3,7 @@ import { describe, expect, it } from "vitest";
 import { asksOf, memberActions, memberStatus } from "./team";
 import type { Ask, Chat } from "../state/store";
 
-const bot = (over: { status?: "online" | "offline"; running?: boolean; paused?: boolean } = {}) => ({
+const bot = (over: { status?: "online" | "offline" | "starting"; running?: boolean; paused?: boolean } = {}) => ({
   status: over.status ?? "online",
   running: over.running ?? false,
   ...(over.paused ? { paused: true } : {}),
@@ -29,6 +29,18 @@ describe("a member's status", () => {
 
   it("is Not connected when the runtime cannot reach them", () => {
     expect(memberStatus(bot({ status: "offline" }), chat({ outcome: "error" }), 0)).toBe("offline");
+  });
+
+  // The team flow's Partial state: a member whose status is not known yet says Checking… and is never guessed idle or working.
+  it("is Checking while their agent is starting, and never guessed from what else is known", () => {
+    expect(memberStatus(bot({ status: "starting" }), undefined, 0)).toBe("checking");
+    expect(memberStatus(bot({ status: "starting", running: true }), chat({ turn: true }), 0)).toBe("checking");
+    expect(memberStatus(bot({ status: "starting" }), chat({ outcome: "error" }), 0)).toBe("checking");
+  });
+
+  it("keeps Paused and Needs you above Checking: both are known whatever the agent is doing", () => {
+    expect(memberStatus(bot({ status: "starting", paused: true }), undefined, 0)).toBe("paused");
+    expect(memberStatus(bot({ status: "starting" }), undefined, 1)).toBe("needs");
   });
 
   it("is Working while a turn runs in their chat, or the runtime says they are busy", () => {

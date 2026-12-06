@@ -3,9 +3,10 @@ import { expect, test, type Page } from "@playwright/test";
 import { mkdirSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
-import { chatOpen, openChat } from "./start";
+import { chatOpen, homeOpen, openChat } from "./start";
+import { MOCK_PORT } from "./mockPort";
 
-const MOCK = Number(process.env.MANUT_MOCK_PORT || 5308);
+const MOCK = MOCK_PORT;
 const SHOTS = join(dirname(fileURLToPath(import.meta.url)), "__shots__");
 
 test.use({ colorScheme: "dark" });
@@ -141,6 +142,24 @@ test("Details panel: identity, where the bot is, note, routines", async ({ page 
 
   await panel.getByRole("button", { name: "Close details" }).click();
   await expect.poll(async () => Math.round((await page.getByTestId("details").boundingBox())?.width ?? 0)).toBeLessThan(2);
+});
+
+test("Details panel in Practice: Manut's id is read as manut, never as the wire id buddy (item 320)", async ({ page }) => {
+  // The app's own runtime, as Practice runs it, where Manut is the lead and its chat opens from Team. The panel's id line is the one
+  // place that printed a member's id, so for Manut it printed the identifier that item 320b renames, not the name.
+  await page.addInitScript(() => {
+    (window as unknown as { __MANUT_IN_PROCESS__: boolean }).__MANUT_IN_PROCESS__ = true;
+    localStorage.removeItem("manut.resume");
+  });
+  await page.goto("/");
+  await homeOpen(page);
+  await openChat(page, "buddy", "Manut");
+  await page.getByTestId("panel-button").click();
+  await page.getByTestId("panel-tabs").getByRole("tab").first().click();
+  const panel = page.locator("[data-tab=details]").first();
+  await expect(panel).toContainText("ID · manut");
+  await expect(panel).toContainText("Talk to Manut here, in Manut AI.");
+  await expect(panel).not.toContainText(/buddy/i);
 });
 
 test("elsewhere.update re-fetches the list; no request names another session", async ({ page }) => {

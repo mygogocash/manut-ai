@@ -18,8 +18,10 @@ import { setLang, t } from "../i18n";
 import { planName } from "../settings/accounts/rules";
 import { statusLine, type ProviderView } from "../settings/providers/model";
 import type { SessionHost } from "../sessions/host";
+import { getSessions } from "../sessions/sessions";
 import type { AccountHost } from "../settings/accounts/native";
 import type { AccountGroup } from "../lib/protocol";
+import { withoutTags } from "../withoutTags";
 
 const ROOT = "/home/you/project";
 let saved: Map<string, string>;
@@ -73,7 +75,7 @@ it("offers the project card instead of the build box on the first Code visit", (
 const ORDER = ["project", "agent", "dial", "view"] as const;
 
 describe("the visit", () => {
-  it("asks one thing at a time, in order; Next or Skip advances and the last step ends it for good", () => {
+  it("asks one thing at a time, in order; Next or Skip advances and the last step ends it for good", async () => {
     for (const step of ORDER) {
       expect(codePreferences().stage).toBe(step);
       const html = renderToString(<CodePreferences visit />);
@@ -87,6 +89,12 @@ describe("the visit", () => {
     }
     expect(codePreferences().stage).toBe("done");
     expect(renderToString(<CodePreferences visit />)).toBe("");
+    // the visit over, the page is the Code room: in the Simple view its loading cards while this Mac says which coding agents it has
+    // (item 328), then the box that starts a lane
+    const after = renderToString(<CodePage />);
+    expect(after).not.toContain("code-first-visit");
+    expect(after).toContain('data-testid="room-loading"');
+    await getSessions().loadAgents();
     expect(renderToString(<CodePage />)).toContain('data-testid="next-step"');
     expect(saved.get(CODE_VISIT_KEY)).toBe("done");
   });
@@ -149,7 +157,7 @@ describe("the visit", () => {
 });
 
 /** The words of a drawn page, as a person reads them. */
-const said = (html: string) => html.replace(/<[^>]*>/g, " ").replace(/&#x27;/g, "'").replace(/&quot;/g, '"').replace(/&amp;/g, "&").replace(/\s+/g, " ");
+const said = (html: string) => withoutTags(html).replace(/&#x27;/g, "'").replace(/&quot;/g, '"').replace(/&amp;/g, "&").replace(/\s+/g, " ");
 
 describe("the fourth card: what to see of Kit's work (item 251a)", () => {
   it("comes fourth and last, straight after the dial", () => {
@@ -182,8 +190,14 @@ describe("the fourth card: what to see of Kit's work (item 251a)", () => {
 
   it("is the card whose Next says Done, and the three before it say Next", () => {
     for (const step of ORDER) {
-      const next = /data-testid="code-visit-next">([^<]*)</.exec(renderToString(<CodePreferences visit />))?.[1];
+      const html = renderToString(<CodePreferences visit />);
+      // the words follow the kit button's own attributes (its class comes after the test id)
+      const next = /data-testid="code-visit-next"[^>]*>([^<]*)</.exec(html)?.[1];
       expect(next, step).toBe(step === "view" ? "Done" : "Next");
+      // the card's one action is the kit's primary button, and the two ways past it are the kit's quiet ones
+      expect(html, step).toMatch(/<button[^>]*data-testid="code-visit-next"[^>]*class="k-btn k-primary"/);
+      for (const id of ["code-visit-skip", "code-visit-skip-all"]) expect(html, `${step} ${id}`).toMatch(new RegExp(`<button[^>]*data-testid="${id}"[^>]*class="k-btn k-quiet"`));
+      expect(html, step).not.toMatch(/class="btn"/);
       advanceCodeVisit();
       resetCodeVisit();
     }
@@ -487,5 +501,20 @@ describe("provider states and words", () => {
       expect(t("codevisit.viewHint", undefined, lang)).toContain("Kit");
     }
     for (const k of keys) expect(t(k, undefined, "en")).not.toContain(emDash);
+  });
+});
+
+describe("the first visit's buttons (item 307)", () => {
+  it("has one primary, Next or Done, with the two Skips beside it as quiet buttons", () => {
+    resetCodeVisit();
+    const html = renderToString(<CodePreferences visit />);
+    // The footer is the kit's Button now (the card-by-card test above checks each step), so this one holds the rule that
+    // item 307 set: a card has exactly one primary, and it is Next, with both Skips quiet and placed before it.
+    expect(html.match(/k-primary/g) ?? []).toHaveLength(1);
+    expect(html).toMatch(/<button[^>]*data-testid="code-visit-next"[^>]*class="k-btn k-primary"/);
+    for (const id of ["code-visit-skip-all", "code-visit-skip"]) {
+      expect(html, id).toMatch(new RegExp(`<button[^>]*data-testid="${id}"[^>]*class="k-btn k-quiet"`));
+      expect(html.indexOf(`data-testid="${id}"`), id).toBeLessThan(html.indexOf('data-testid="code-visit-next"'));
+    }
   });
 });

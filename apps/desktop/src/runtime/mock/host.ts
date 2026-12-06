@@ -56,8 +56,9 @@ import {
   ROUTINE_SEED,
   SKILL_SEED,
   type BotSeed,
+  type HistorySeed,
 } from "./seed";
-import { HELPED_INTRO, HELPED_REFUSAL, HELPED_SHOP, OWN_SHOP, PRACTICE_OWNER_CODE, sampleAsks, sampleShops, SHOPS_SAID, type WaitingAsk } from "./shops";
+import { HELPED_INTRO, HELPED_REFUSAL, HELPED_SHOP, MADE_SHOP, OWN_SHOP, PRACTICE_OWNER_CODE, sampleAsks, sampleShops, SHOPS_SAID, type WaitingAsk } from "./shops";
 import { PracticePeople, type PeopleResult } from "./people";
 import { PracticeGoogle, readPracticeGoogleStart, type GoogleResult } from "./google";
 import { PracticeConsent } from "./consent";
@@ -65,6 +66,7 @@ import { isShopTemplateId, MADE_SHOPS_LIMIT, shopNameOf } from "../makeShop";
 import { OWNER_CODE_LIFE_MS } from "../ownerCode";
 import { PracticeVault, type VaultResult } from "./vault";
 import { AgentBuddy, fileLine, NO_AGENTS, pageKeeping, type BuddyLine, type BuddyMind, type BuddyOut } from "./buddy";
+import { aiChoice, ChoosingBuddy, KeyBuddy, onAiChoice } from "../ownKey";
 import { bytesOf } from "../../sessions/attach";
 import { getHost } from "../../sessions/host";
 import { t } from "../../i18n";
@@ -219,6 +221,9 @@ export class MockHost {
   private jobs: Job[] = [];
   private activity: ActivityEvent[] = [];
   private paused: { since: number; stopped: string[] } | null = null;
+  /** The members the owner paused one at a time (the redesign's "Pause or remove one member"), each held exactly as Pause
+   *  everyone holds the whole team, with when it began and the jobs of theirs that were running then. */
+  private pausedAlone = new Map<string, { since: number; stopped: string[] }>();
   /** What the team knows about the shop, in `@manut/shop-memory`'s own state: the package decides every change to it. */
   private memory: MemoryState = emptyState();
   private removalAsks = new Map<string, ApprovalRecord>();
@@ -277,9 +282,9 @@ export class MockHost {
     const boot = this.now();
     this.bots = Object.fromEntries(BOT_SEED.map((b) => [b.name, { ...b, running: false }]));
     // Buddy's welcome is said in the person's language, and says how Buddy answers
-    const seeded = (name: string): readonly (readonly ["user" | "assistant", string, number])[] => (name === "buddy" ? [["assistant", t("buddy.hello"), 3600]] : (HISTORY_SEED[name] ?? []));
+    const seeded = (name: string): readonly HistorySeed[] => (name === "buddy" ? [["assistant", t("buddy.hello"), 3600]] : (HISTORY_SEED[name] ?? []));
     this.history = Object.fromEntries(
-      BOT_SEED.map((b) => [b.name, seeded(b.name).map(([role, text, ago], i) => ({ id: `seed-${b.name}-${i}`, role, text, ts: boot - ago }))]),
+      BOT_SEED.map((b) => [b.name, seeded(b.name).map(([role, text, ago, job], i) => ({ id: `seed-${b.name}-${i}`, role, text, ts: boot - ago, ...(job ? { job: { ...job } } : {}) }))]),
     );
     // Buddy's model is whatever answers it, the person's own coding agent; it has no reasoning level of the demo's
     this.models = Object.fromEntries(
@@ -294,6 +299,7 @@ export class MockHost {
     this.threadHistory = new Map();
     this.seq = 0;
     this.paused = null;
+    this.pausedAlone = new Map();
     this.jobs = JOB_SEED.map((j) => {
       const steps = j.steps.map(([stage, ago]) => ({ stage, at: boot - ago }));
       const last = steps[steps.length - 1];
@@ -311,6 +317,7 @@ export class MockHost {
         costSatang: j.costSatang,
         tookSeconds: j.tookSeconds,
         trace: j.trace.map((t) => ({ ...t })),
+        ...(j.draft ? { draft: j.draft } : {}),
       };
     });
     this.activity = ACTIVITY_SEED.map(({ ago, ...e }) => ({ ...e, text: e.text ? { ...e.text } : null, at: boot - ago }));
@@ -382,6 +389,9 @@ export class MockHost {
       case "thread.create":
       case "automations.add":
       case "team.pause":
+      case "team.pauseMember":
+      case "team.resumeMember":
+      case "jobs.stop":
         throw new OpError("not_yet", HELPED_REFUSAL);
     }
     return undefined;
@@ -516,19 +526,50 @@ export class MockHost {
 
   // ---- Mission Control -------------------------------------------------------------------------------------------
 
-  /** Pause everyone stops every member but the lead, who keeps answering so the owner can ask why it is paused. */
+  /** Pause everyone stops every member but the lead, who keeps answering so the owner can ask why it is paused; a member the
+   *  owner paused alone is stopped the same way. */
   private stoppedByPause(bot: string): boolean {
-    return !!this.paused && !!this.bots[bot] && !this.bots[bot].is_default;
+    return (!!this.paused || this.pausedAlone.has(bot)) && !!this.bots[bot] && !this.bots[bot].is_default;
   }
 
-  private refusePaused(bot: string): void {
-    if (this.stoppedByPause(bot)) throw new OpError("paused", PAUSED);
+  /** When a job was held, if it was: by Pause everyone, or by its member's own pause. */
+  private heldSince(j: Job): number | null {
+    if (this.paused?.stopped.includes(j.id)) return this.paused.since;
+    const alone = this.pausedAlone.get(j.bot);
+    return alone?.stopped.includes(j.id) ? alone.since : null;
+  }
+
+  /** Stops `bot`'s turns at once, as Pause everyone does for every member, except one that waits on the owner's answer, which
+   *  keeps waiting: a pause answers and cancels nothing the member asked. */
+  private stopTurnsOf(bot: string | null): void {
+    for (const key of Object.keys(this.turns)) {
+      const who = splitKey(key)[0];
+      if ((bot !== null && who !== bot) || !this.stoppedByPause(who)) continue;
+      if ([...this.pending.values()].some((w) => w.key === key)) continue;
+      this.endTurn(key, "interrupted");
+    }
+  }
+
+  /** The member a one-member pause names: a member of the team, never the lead, who is paused only with everyone. */
+  private memberToPause(member: unknown): string {
+    const name = this.needText(member, "member");
+    // An own-property check: "constructor" and the like are on every object but are no member.
+    if (!Object.hasOwn(this.bots, name) || this.bots[name].is_default) throw new OpError("not_found", t("team.members.notOn"));
+    return name;
+  }
+
+  /** Refuses what a pause holds. An answer to what a member asked (`answering`) is held by Pause everyone only, as the canvas
+   *  draws it: a member paused alone keeps its asks answerable, since pausing one member answers and cancels nothing. */
+  private refusePaused(bot: string, answering = false): void {
+    if (!this.stoppedByPause(bot)) return;
+    if (this.paused) throw new OpError("paused", PAUSED);
+    if (!answering) throw new OpError("paused", t("team.pauseOne.refused", { name: this.bots[bot]?.display_name ?? bot }));
   }
 
   /** A job as the runtime reports it now: one that Pause everyone stopped reads "paused" from the moment of the pause. */
   private jobView(j: Job): Job {
-    if (!this.paused || !this.paused.stopped.includes(j.id)) return copy(j);
-    const since = this.paused.since;
+    const since = this.heldSince(j);
+    if (since === null) return copy(j);
     return copy({ ...j, stage: "paused" as const, at: since, steps: [...j.steps, { stage: "paused" as const, at: since }] });
   }
 
@@ -583,6 +624,7 @@ export class MockHost {
       members: Object.values(this.bots).filter((b) => !b.is_default).map((b) => b.name),
       routines: this.routines.filter((r) => r.enabled).length,
       running,
+      pausedMembers: Object.fromEntries([...this.pausedAlone].map(([bot, held]) => [bot, held.since])),
     };
   }
 
@@ -841,8 +883,14 @@ export class MockHost {
   /** The next held message of a chat starts its turn, once the reply to the request that ended the last one is out. */
   private startQueued(key: string): void {
     if (this.turns[key]) return;
-    const next = this.queues[key]?.shift();
-    if (next !== undefined) this.soon(() => !this.turns[key] && this.startTurn(key, next));
+    if (!this.queues[key]?.length) return;
+    this.soon(() => {
+      // The message leaves the queue only when it starts, so a pause that lands before this tick, or a lane that got
+      // busy, leaves the queue as it was and in order for the next resume.
+      if (this.turns[key] || this.stoppedByPause(splitKey(key)[0])) return;
+      const next = this.queues[key]?.shift();
+      if (next !== undefined) this.startTurn(key, next);
+    });
   }
 
   private scriptNormal(key: string): void {
@@ -1023,7 +1071,7 @@ export class MockHost {
     "approval.respond": (p) => {
       if (typeof p.request_id === "string" && this.shopAsks.has(p.request_id)) return this.answerShopAsk(p.request_id, p.choice);
       const key = this.target(p);
-      this.refusePaused(splitKey(key)[0]);
+      this.refusePaused(splitKey(key)[0], true);
       const id = this.needText(p.request_id, "request_id");
       if (!CHOICES.includes(p.choice)) throw new OpError("bad_request", "bad choice");
       const wait = this.pending.get(id);
@@ -1046,7 +1094,7 @@ export class MockHost {
     "shops.ownerCode": () => this.ownerCode(),
     "clarify.respond": (p) => {
       const key = this.target(p);
-      this.refusePaused(splitKey(key)[0]);
+      this.refusePaused(splitKey(key)[0], true);
       const id = this.needText(p.request_id, "request_id");
       const answers = p.answers;
       if (answers !== undefined) {
@@ -1211,7 +1259,7 @@ export class MockHost {
       const cur = this.models[b.name];
       if (b.name === "buddy") {
         const same = (p.model === undefined || p.model === cur.model) && (p.provider === undefined || p.provider === cur.provider || (!cur.provider && p.provider === "none")) && (p.reasoning === undefined || p.reasoning === cur.reasoning);
-        if (!same) throw new OpError("bad_request", "Buddy answers through your coding agent; its model is chosen in that agent.");
+        if (!same) throw new OpError("bad_request", "Manut answers through your coding agent; its model is chosen in that agent.");
         return { ...cur };
       }
       if (p.provider !== undefined && !PROVIDERS.some((x) => x.slug === p.provider)) throw new OpError("bad_request", `unknown provider ${p.provider}`);
@@ -1233,7 +1281,7 @@ export class MockHost {
     },
     "agent.set": (p) => {
       const key = this.target(p);
-      if (this.needBot(p).name !== "buddy") throw new OpError("bad_request", "only Buddy's chat answers through your coding agent");
+      if (this.needBot(p).name !== "buddy") throw new OpError("bad_request", "only Manut's chat answers through your coding agent");
       const choice = { ...(typeof p.model === "string" ? { model: p.model } : {}), ...(typeof p.effort === "string" ? { effort: p.effort } : {}), ...(typeof p.approval === "string" ? { approval: p.approval } : {}) };
       try {
         return { box: this.mind.set(key, choice) };
@@ -1347,26 +1395,60 @@ export class MockHost {
     // Practice's lists hold everything the sample shop has and never say there is more, so no screen asks; if one did, there is
     // nothing older to read.
     "jobs.older": () => ({ older: "end" as const }),
+    // Practice's demo jobs are told, not run by a model, so there is nothing to do again: no job view offers it, and an op sent
+    // anyway is "not yet" (docs/connected-writes.md, 5: Practice's job view asks the member's demo thread instead).
+    "jobs.redo": () => { throw new OpError("not_yet", t("rt.notYet")); },
     "team.state": () => this.teamState(),
     // Pausing is the one op here that acts. Every member but the lead stops at once, except a turn that waits on the
     // owner's answer, which keeps waiting (nothing expires while paused). It touches nothing already done.
     "team.pause": () => {
       if (!this.paused) {
         this.paused = { since: this.now(), stopped: this.runningJobs().map((j) => j.id) };
-        for (const key of Object.keys(this.turns)) {
-          if (!this.stoppedByPause(splitKey(key)[0])) continue;
-          if ([...this.pending.values()].some((w) => w.key === key)) continue;
-          this.endTurn(key, "interrupted");
-        }
+        this.stopTurnsOf(null);
         this.tellMembers();
       }
       return this.teamState();
+    },
+    // Stop ends one running demo job at once: it reads cancelled from then on, as a stopped job does on the connected runtime. A job
+    // that is not running (done, or held by Pause everyone) answers `already`, as the API's `not_running` does.
+    "jobs.stop": (p) => {
+      const id = this.needText(p.job, "job");
+      const job = this.jobs.find((j) => j.id === id);
+      if (!job) throw new OpError("not_found", `no job ${id}`);
+      if (job.stage !== "working" || this.heldSince(job) !== null) return { job: id, already: true };
+      const at = this.now();
+      job.stage = "cancelled";
+      job.at = at;
+      job.steps.push({ stage: "cancelled", at });
+      job.tookSeconds = Math.max(0, Math.round(at - (job.steps[0]?.at ?? at)));
+      return { job: id, already: false };
     },
     "team.resume": () => {
       if (this.paused) {
         this.paused = null;
         this.tellMembers();
-        for (const key of Object.keys(this.queues)) this.startQueued(key);
+        // A member the owner paused alone stays paused, and its waiting messages keep waiting for its own Resume.
+        for (const key of Object.keys(this.queues)) if (!this.stoppedByPause(splitKey(key)[0])) this.startQueued(key);
+      }
+      return this.teamState();
+    },
+    // One member paused alone (the redesign's "Pause or remove one member"): Pause everyone's hold, for that member only.
+    // Its turns stop at once but one that waits on the owner's answer, and its running jobs read paused. Pausing it again
+    // changes nothing and keeps when it began.
+    "team.pauseMember": (p) => {
+      const bot = this.memberToPause(p.member);
+      if (!this.pausedAlone.has(bot)) {
+        this.pausedAlone.set(bot, { since: this.now(), stopped: this.jobs.filter((j) => j.bot === bot && j.stage === "working").map((j) => j.id) });
+        this.stopTurnsOf(bot);
+        this.broadcast({ event: "bots.update", bot });
+      }
+      return this.teamState();
+    },
+    "team.resumeMember": (p) => {
+      const bot = this.memberToPause(p.member);
+      if (this.pausedAlone.delete(bot)) {
+        this.broadcast({ event: "bots.update", bot });
+        if (!this.stoppedByPause(bot)) for (const key of Object.keys(this.queues)) if (splitKey(key)[0] === bot) this.startQueued(key);
       }
       return this.teamState();
     },
@@ -1450,6 +1532,32 @@ export class MockHost {
       }),
     "routine.pause": (p) => this.atTeam(p.shop, ROUTINES_WORDS, () => ({ routine: this.switchRoutine(p.routine, false) })),
     "routine.resume": (p) => this.atTeam(p.shop, ROUTINES_WORDS, () => ({ routine: this.switchRoutine(p.routine, true) })),
+    // Removing a routine takes the same exact ask as the connected runtime's (item 238b): opened by Customize's Remove question,
+    // settled once by its press, and consumed by the removal, with approval-core's own transitions over the demo.
+    "routine.removal": (p) =>
+      this.atTeam(p.shop, ROUTINES_WORDS, () => {
+        const stored = this.routines.find((r) => r.routine.id === p.routine);
+        if (!stored) throw new OpError("not_found", "No such routine.");
+        if (stored.routine.name !== p.name) throw new OpError("routine_changed", t("rt.change.refused"));
+        const id = this.nextId("routine-removal");
+        const { result, next } = openTransition(undefined, { id, kind: "command", expiresAt: this.nowMs() + 600_000,
+          detail: { action: "routine.remove", tenant: p.shop, routineId: stored.routine.id, name: stored.routine.name },
+          options: [{ id: "remove", label: "Remove routine", effect: "approve" }, { id: "keep", label: "Cancel", effect: "decline" }],
+        }, this.nowMs());
+        if (!result.ok || !next) throw new OpError("approval_required", t("rt.change.refused"));
+        this.removalAsks.set(id, next);
+        return { id, revision: result.request.revision };
+      }),
+    "routine.removalDecision": (p) => this.atTeam(p.shop, ROUTINES_WORDS, () => {
+      const record = this.removalAsks.get(p.approval.id);
+      const detail = record?.request.detail as { action?: string; tenant?: string } | undefined;
+      if (detail?.action !== "routine.remove" || detail.tenant !== p.shop) throw new OpError("approval_mismatch", t("rt.change.refused"));
+      const { result, next } = decideTransition(record, { requestId: p.approval.id, seenRevision: p.approval.revision,
+        optionId: p.approve ? "remove" : "keep", role: "owner", decidedBy: "practice-owner" }, { running: {}, now: this.nowMs() });
+      if (!result.ok) throw new OpError(result.refused === "expired" ? "approval_expired" : result.refused, t("rt.change.refused"));
+      if (next) this.removalAsks.set(p.approval.id, next);
+      return {};
+    }),
     "routine.allowNightReplies": (p) => this.atTeam(p.shop, ROUTINES_WORDS, () => ({ routine: this.setNightReplies(p.routine, true) })),
     "routine.stopNightReplies": (p) => this.atTeam(p.shop, ROUTINES_WORDS, () => ({ routine: this.setNightReplies(p.routine, false) })),
     "routine.remove": (p) =>
@@ -1457,6 +1565,15 @@ export class MockHost {
         const key = this.needText(p.routine, "routine");
         const at = this.routines.findIndex((r) => r.routine.id === key);
         if (at < 0) throw new OpError("not_found", "No such routine.");
+        const approval = typeof p.approval === "string" ? this.removalAsks.get(p.approval) : undefined;
+        const detail = approval?.request.detail as { action?: string; tenant?: string; routineId?: string; name?: string } | undefined;
+        if (!approval || approval.status !== "decided" || approval.decision.optionId !== "remove" ||
+            detail?.action !== "routine.remove" || detail.tenant !== p.shop || detail.routineId !== key ||
+            detail.name !== this.routines[at]!.routine.name || !approval.request.expiresAt ||
+            approval.request.expiresAt <= this.nowMs() || this.consumedRemovals.has(p.approval!)) {
+          throw new OpError("approval_required", t("rt.change.refused"));
+        }
+        this.consumedRemovals.add(p.approval!);
         this.routines.splice(at, 1);
         return { routine: key };
       }),
@@ -1476,6 +1593,10 @@ export class MockHost {
     "connections.members": (p) => this.atVault(p.shop, () => {
       const changed = this.vault.members(p.signIn, p.members);
       return changed.ok ? { ok: true, value: { signIn: changed.value } } : changed;
+    }),
+    "connections.renameSignIn": (p) => this.atVault(p.shop, () => {
+      const renamed = this.vault.renameSignIn(p.signIn, p.site);
+      return renamed.ok ? { ok: true, value: { signIn: renamed.value } } : renamed;
     }),
     "connections.change": (p) => this.atVault(p.shop, () => {
       const { shop: _shop, signIn, ...fields } = p;
@@ -1510,6 +1631,15 @@ export class MockHost {
     "artifacts.removal": () => this.practiceLinks(),
     "artifacts.removalDecision": () => this.practiceLinks(),
     "artifacts.remove": () => this.practiceLinks(),
+
+    // ---- Manut's update feed (item 333a): Practice has no shop in the cloud to post from, so its feed is empty, and the Manut page
+    // shows only Kit's coding jobs on this Mac.
+    "updates.list": () => ({ shop: this.shop, posts: [], next: null }),
+    // The daily summary (item 333b) spends from a shop's AI budget, which Practice has none of, so its switch is not shown.
+    "updates.summary": () => ({ shop: this.shop, summary: null }),
+    "updates.setSummary": () => {
+      throw new OpError("unavailable", t("mfeed.err.unavailable"));
+    },
 
     // ---- Settings › People: the sample owner, helper and invite, which only the person's own shop has. The list is the shop
     // being viewed; a change acts on the shop its list was read for, as on the connected runtime.
@@ -1555,14 +1685,14 @@ export class MockHost {
    *  with their other shops and shown on every page, with the demo team, as the API's own shop would be. */
   private makeShop(p: OpMap["shops.make"]["params"]): OpMap["shops.make"]["result"] {
     const name = shopNameOf(p.name);
-    if (!name) throw new OpError("invalid_name", "A shop's name is 1 to 80 characters.");
+    if (!name) throw new OpError("invalid_name", "A workspace's name is 1 to 80 characters.");
     const ownerName = shopNameOf(p.ownerName);
     if (!ownerName) throw new OpError("invalid_owner_name", "Your name is 1 to 80 characters.");
-    if (p.template !== null && !isShopTemplateId(p.template)) throw new OpError("unknown_template", "There is no such kind of shop.");
+    if (p.template !== null && !isShopTemplateId(p.template)) throw new OpError("unknown_template", "There is no such kind of business.");
     if (this.made.length >= MADE_SHOPS_LIMIT) {
-      throw new OpError("too_many_shops", `One account can make ${MADE_SHOPS_LIMIT} shops, and this one has.`);
+      throw new OpError("too_many_shops", `One account can make ${MADE_SHOPS_LIMIT} workspaces, and this one has.`);
     }
-    const shop: ShopRow = { id: `practice:made-${this.made.length + 1}`, name, owner: ownerName, role: "owner" };
+    const shop: ShopRow = { id: `${MADE_SHOP}${this.made.length + 1}`, name, owner: ownerName, role: "owner" };
     this.made.push(shop);
     this.shop = shop.id;
     this.soon(() => this.broadcast({ event: "shops.update", bot: "buddy" }));
@@ -1579,7 +1709,7 @@ export class MockHost {
   /** Runs a Connections op on `shop`'s sample vault: the person's own shop's. At Ran Pa Noi they are a helper, and only Noi,
    *  its owner, sees its sign-ins and outposts, as the API answers a helper's session; any other shop is not theirs. */
   private atVault<T>(shop: unknown, run: () => VaultResult<T>): T {
-    if (shop === HELPED_SHOP) throw new OpError("owner_only", "Only Noi, the shop's owner, sees its sign-ins and outposts.");
+    if (shop === HELPED_SHOP) throw new OpError("owner_only", "Only Noi, the workspace's owner, sees its sign-ins and outposts.");
     if (this.made.some((one) => one.id === shop)) throw new OpError("not_yet", MADE_IN_PRACTICE);
     if (shop !== OWN_SHOP) throw new OpError("not_found", "no such shop");
     const done = run();
@@ -1590,7 +1720,7 @@ export class MockHost {
   /** Runs a Google Sheets op on `shop`'s sample sheet: the person's own shop's. At Ran Pa Noi they are a helper, and only Noi, its
    *  owner, sees or changes its Google Sheets, as the API answers a helper's session; any other shop is not theirs. */
   private atGoogle<T>(shop: unknown, run: () => GoogleResult<T>): T {
-    if (shop === HELPED_SHOP) throw new OpError("owner_only", "Only Noi, the shop's owner, sees or changes its Google Sheets.");
+    if (shop === HELPED_SHOP) throw new OpError("owner_only", "Only Noi, the workspace's owner, sees or changes its Google Sheets.");
     if (this.made.some((one) => one.id === shop)) throw new OpError("not_yet", MADE_NO_SHEET);
     if (shop !== OWN_SHOP) throw new OpError("not_found", "no such shop");
     const done = run();
@@ -1601,7 +1731,7 @@ export class MockHost {
   /** Runs a People op on `shop`'s sample people: the person's own shop's. At Ran Pa Noi they are a helper, and only Noi, its owner,
    *  sees or changes who can help there, as the API answers a helper's session; any other shop is not theirs. */
   private atPeople<T>(shop: unknown, run: () => PeopleResult<T>): T {
-    if (shop === HELPED_SHOP) throw new OpError("owner_only", "Only Noi, the shop's owner, sees or changes who can help at Ran Pa Noi.");
+    if (shop === HELPED_SHOP) throw new OpError("owner_only", "Only Noi, the workspace's owner, sees or changes who can help at Ran Pa Noi.");
     if (this.made.some((one) => one.id === shop)) throw new OpError("not_yet", MADE_IN_PRACTICE);
     if (shop !== OWN_SHOP) throw new OpError("not_found", "no such shop");
     const done = run();
@@ -1613,7 +1743,7 @@ export class MockHost {
    *  demo team as every page shows it. At Ran Pa Noi they are a helper, and only Noi, its owner, sees or changes what its team knows
    *  and its routines, as the API answers a helper's session; any other shop is not theirs. `what` says which, for the words. */
   private atTeam<T>(shop: unknown, what: string, run: () => T): T {
-    if (shop === HELPED_SHOP) throw new OpError("owner_only", `Only Noi, the shop's owner, sees or changes ${what} at Ran Pa Noi.`);
+    if (shop === HELPED_SHOP) throw new OpError("owner_only", `Only Noi, the workspace's owner, sees or changes ${what} at Ran Pa Noi.`);
     if (shop !== OWN_SHOP && !this.made.some((one) => one.id === shop)) throw new OpError("not_found", "no such shop");
     return run();
   }
@@ -1634,8 +1764,8 @@ const ROUTINES_WORDS = "the team's routines";
 const CONSENT_WORDS = "whether the team may work in the cloud";
 
 /** What People and Connections say about a shop made in Practice, which has no sample people or sign-ins of its own. */
-const MADE_NO_SHEET = "A shop you made in Practice has no sample Google Sheet. Switch back to your own shop to try it.";
-const MADE_IN_PRACTICE = "A shop you made in Practice has no sample helpers or sign-ins. Switch back to your own shop to try them.";
+const MADE_NO_SHEET = "A workspace you made in Practice has no sample Google Sheet. Switch back to your own workspace to try it.";
+const MADE_IN_PRACTICE = "A workspace you made in Practice has no sample helpers or sign-ins. Switch back to your own workspace to try them.";
 
 let shared: MockHost | null = null;
 /** The one runtime every adapter in this page talks to, as every client of a real runtime would. */
@@ -1643,5 +1773,15 @@ export function sharedHost(): MockHost {
   // Buddy answers through the coding agent on this computer: the shell's Buddy chat in the app, the stand-in agent in a
   // plain browser (src/sessions/host.ts). Its box's choices are kept past a restart in this page's storage (item 248), for
   // the chats that exist again at the next start (`lastsAcrossRuns`).
-  return (shared ??= new MockHost({ buddy: new AgentBuddy(() => getHost(), pageKeeping(lastsAcrossRuns)) }));
+  // Item 304: which road answers is the person's choice in Settings › Buddy's AI (ownKey.ts): their own key, kept in the
+  // keychain by the shell, or the coding agent; Manut AI's hosted allowance stays "coming soon" here, since Practice has
+  // no backend to ask whether it is on.
+  if (shared) return shared;
+  const chooser = new ChoosingBuddy(new AgentBuddy(() => getHost(), pageKeeping(lastsAcrossRuns)), new KeyBuddy(() => getHost()), {
+    choice: aiChoice,
+    keys: () => getHost().ownKeyStatus(),
+    hosted: async () => false,
+  });
+  onAiChoice(() => void chooser.pick());
+  return (shared = new MockHost({ buddy: chooser }));
 }

@@ -6,4 +6,21 @@ export const upd = {
   "upd.restarting": "Restarting…",
   "upd.updating": "Updating…",
   "upd.updatingPct": "Updating {n}%",
+  // Settings › Updates (item 326): how the update is going, in the flow's words
+  "upd.checking": "Checking for updates",
+  "upd.upToDate": "You’re up to date.",
+  "upd.on": "You’re on {version}.",
+  "upd.ready": "Version {version} is ready",
+  "upd.readyHint": "Restart to update. Your chats, panels and sessions pick up where you left off.",
+  "upd.laterHint": "Restart whenever you like.",
+  "upd.restartNow": "Restart to update",
+  "upd.later": "Later",
+  "upd.downloading": "Downloading {version}…",
+  "upd.downloadingPct": "Downloading {version}… {n}%",
+  "upd.downloadFailed": "Couldn’t download the update. Will try again later.",
+  "upd.offline": "You’re on {version}. Updates need a connection.",
+  "upd.offlineBare": "Updates need a connection.",
+  "upd.checkFailed": "Couldn’t check for updates. Will try again later.",
+  // said after the person's name by a screen reader when the quiet dot is there: "Fon, Settings, update ready" (the flow's Updates)
+  "upd.dotName": "update ready",
 };

@@ -1,37 +1,33 @@
-// The brand's team faces (src/ui/Avatar.tsx, face.ts and face.css; the canvas's KitFaces and States: team faces boards),
-// in the app as a person sees them. In Practice, the app's own runtime (`__MANUT_IN_PROCESS__`, src/lib/bridge.ts), whose
-// team is the canvas's: Buddy, Nam, Pim, Ton and Kit.
+// The Manut family's faces in the app (item 322: src/ui/Avatar.tsx draws every face from packages/faces), as a person sees
+// them. Most of it runs in Practice, the app's own runtime (`__MANUT_IN_PROCESS__`, src/lib/bridge.ts), whose team is the
+// redesign's: Manut (`buddy`), Nam, Pim, Ton and Kit. The one face that works runs on the mock bridge, whose manual turn keeps
+// Kami working until the test is done.
 //
-// It checks that each member's face is the kit's SVG on the member's own colour, with the state the word beside it says
-// (Nam asks before sending, the others are idle, and Pause everyone pauses them all), that a face keeps the footprint of
-// the picture it replaced wherever it shows, and that with reduced motion no face moves.
+// It checks that each member's face is the logo's figure in the member's own look, saying the state the word beside it says
+// (Nam asks before sending, the others are idle, Pause everyone greys them all), that a face fills exactly the box its place
+// gives it, that only work moves and stops for Faces move and for reduced motion, and the look editor end to end: a choice
+// repaints at once, nothing is kept until Save, Save puts the new face everywhere and keeps it, closing with changes asks once,
+// and Manut's own face is never offered for editing.
 //
-// With FACES_SHOTS set to a folder it also photographs the pages that show members (Home, Team, a chat, Needs you,
-// Settings, History) and a strip of every kit state at the kit's four sizes as the app draws them, in light and dark.
-// With FACES_BOARD set as well, to the StatesFaces board expanded to plain HTML by the canvas's own tool
-// (`python3 -I <canvas>/tools/expand_boards.py <canvas>/app-screens/project <dir>`, then <dir>/StatesFaces.html), it
-// photographs that board's "Every state" beside them. The tool draws the board with every move off, so the app's strip is
-// drawn so too, and the two show the same still frame. Screenshots never go in the repository.
-import { expect, test, type Page } from "@playwright/test";
+// With FACES_SHOTS set to a folder it also photographs every state at 18, 34 and 56px, still and mid-move, and the look
+// editor, in light and dark. Screenshots never go in the repository.
+import { expect, test, type Locator, type Page } from "@playwright/test";
 import { mkdirSync } from "node:fs";
-import { join } from "node:path";
+import { dirname, join } from "node:path";
+import { fileURLToPath } from "node:url";
+import { chatOpen, leaveSettings, settingsFromMenu } from "./start";
+import { MOCK_PORT } from "./mockPort";
 
 const PORT = Number(process.env.MANUT_PORT || 5307);
+const MOCK = MOCK_PORT;
 const SHOTS = process.env.FACES_SHOTS;
-const BOARD = process.env.FACES_BOARD;
-const TAG = process.env.FACES_TAG || "after";
+/** The faces package's source, which the dev server serves, so a picture can draw any state the app has no screen for yet. */
+const FACES_SRC = join(dirname(fileURLToPath(import.meta.url)), "..", "..", "..", "packages", "faces", "src", "index.ts");
 
-/** The canvas's team and their colours (the Colour board; src/ui/face.ts TEAM_LOOKS). */
-const TEAM: Record<string, string> = { nam: "#CDDDEB", pim: "#DBD6EC", ton: "#CEDFCE", kit: "#E6D9C2" };
-/** Every state the kit draws, in its board's order. */
-const STATES = ["idle", "listen", "think", "do", "solve", "write", "ask", "done", "stuck", "pause", "practice", "rest"];
-/** The kit's four sizes: its class and the footprint it keeps. */
-const SIZES = [
-  { cls: "", size: 24 },
-  { cls: "md", size: 32 },
-  { cls: "lg", size: 40 },
-  { cls: "xl", size: 96 },
-];
+/** Practice's members and the ground of the look each wears: dressed as the redesign's members who do the same work. */
+const TEAM: Record<string, string> = { nam: "#F6D5CB", pim: "#EADCF6", ton: "#F5E8C4", kit: "#D6E2FA" };
+/** Manut's ground and ink: the logo's own. */
+const MANUT = { ground: "#E3E1DB", ink: "#1F2022" };
 
 test.use({
   timezoneId: "Asia/Bangkok",
@@ -50,19 +46,27 @@ test.use({
   },
 });
 
-test.beforeEach(async ({ page }) => {
-  await page.addInitScript(() => {
+async function mock(op: string, params: Record<string, unknown> = {}): Promise<unknown> {
+  const ws = new WebSocket(`ws://127.0.0.1:${MOCK}/?token=e2e`);
+  await new Promise<void>((res, rej) => {
+    ws.onopen = () => res();
+    ws.onerror = () => rej(new Error("mock websocket error"));
+  });
+  const out = await new Promise<{ result: unknown }>((res) => {
+    ws.onmessage = (m) => {
+      const msg = JSON.parse(String(m.data)) as { id: string; result: unknown };
+      if (msg.id === "x1") res(msg);
+    };
+    ws.send(JSON.stringify({ id: "x1", op, ...params }));
+  });
+  ws.close();
+  return out.result;
+}
+
+const practice = (page: Page) =>
+  page.addInitScript(() => {
     (window as unknown as { __MANUT_IN_PROCESS__: boolean }).__MANUT_IN_PROCESS__ = true;
   });
-});
-
-async function shoot(page: Page, name: string, theme: string): Promise<void> {
-  if (!SHOTS) return;
-  mkdirSync(SHOTS, { recursive: true });
-  await page.mouse.move(1, 1);
-  await page.waitForTimeout(400);
-  await page.screenshot({ path: join(SHOTS, `${name}-${TAG}-${theme}.png`) });
-}
 
 /** Practice's own demo: Nam asks before sending, so Team, Home and Needs you show a member waiting on the person. */
 async function namAsks(page: Page): Promise<void> {
@@ -75,183 +79,404 @@ async function namAsks(page: Page): Promise<void> {
 }
 
 const face = (page: Page, row: string, member: string) => page.getByTestId(row).locator(`.ui-av[data-face="${member}"]`);
+/** A face's ground: the first thing its drawing fills, under the figure. */
+const ground = (f: Locator) => f.locator("svg.mf > g > rect").first();
+/** The face moves running on the page, by name, how often and how long. */
+const moves = (page: Page) =>
+  page.evaluate(() =>
+    document
+      .getAnimations()
+      .filter((a) => a.playState === "running" && !!((a.effect as KeyframeEffect | null)?.target as Element | null)?.closest(".mf"))
+      .map((a) => ({ name: (a as CSSAnimation).animationName, iterations: a.effect!.getTiming().iterations, ms: Number(a.effect!.getTiming().duration) })),
+  );
 
-test("each member's face is the kit's SVG on their own colour, with the state the word beside it says", async ({ page }) => {
-  await page.goto("/");
-  await expect(page.getByTestId("page-home")).toBeVisible();
-  await namAsks(page);
-  await page.getByTestId("menu-team").click();
-  await expect(page.getByTestId("page-team")).toBeVisible();
+test.describe("in Practice", () => {
+  test.beforeEach(async ({ page }) => practice(page));
 
-  for (const [m, fill] of Object.entries(TEAM)) {
-    const av = face(page, `team-${m}`, m);
-    const f = av.locator("span.face.lg");
-    await expect(f.locator("svg rect.fg")).toHaveAttribute("fill", fill);
-    await expect(f.locator("svg path.fs")).toHaveCount(1);
-    await expect(f).toHaveAttribute("data-st", m === "nam" ? "ask" : "idle");
-    await expect(page.getByTestId(`team-row-${m}`).locator(".tag")).toHaveText(m === "nam" ? "Needs you" : "Idle");
-  }
-  // Buddy keeps the blue face, with no frame
-  await expect(face(page, "team-buddy", "buddy").locator('svg circle[fill="#4DA3FF"]')).toHaveCount(1);
-  await expect(face(page, "team-buddy", "buddy").locator("span.face")).toHaveCount(0);
-
-  // the face keeps the 40px footprint of the picture it replaced; the kit's lg face spills 6.5px past each edge
-  const box = (await face(page, "team-nam", "nam").boundingBox())!;
-  const drawn = (await face(page, "team-nam", "nam").locator("span.face").boundingBox())!;
-  expect([box.width, box.height]).toEqual([40, 40]);
-  expect([drawn.width, drawn.x - box.x, drawn.y - box.y]).toEqual([53, -6.5, -6.5]);
-
-  // Home and Needs you show Nam waiting there too; a message's face shows no state, as no word is beside it
-  await page.getByTestId("menu-home").click();
-  await expect(page.locator('[data-testid="page-home"] .ui-av[data-face="nam"] span.face')).toHaveAttribute("data-st", "ask");
-  await page.getByTestId("menu-needs").click();
-  await expect(page.locator('[data-testid="page-needs"] .ui-av[data-face="nam"] span.face').first()).toHaveAttribute("data-st", "ask");
-  await page.getByTestId("menu-team").click();
-  await page.getByTestId("team-nam").click();
-  const msgFace = page.locator('[data-testid="bubble-bot"] .msg-face span.face').first();
-  await expect(msgFace.locator("rect.fg")).toHaveAttribute("fill", TEAM.nam);
-  await expect(msgFace).not.toHaveAttribute("data-st", /.+/);
-
-  // Pause everyone pauses every face, and the word beside each says so
-  await page.getByTestId("menu-team").click();
-  await page.getByTestId("pause-open").click();
-  await page.getByTestId("pause-confirm").click();
-  for (const m of Object.keys(TEAM)) {
-    await expect(face(page, `team-${m}`, m).locator("span.face")).toHaveAttribute("data-st", "pause");
-    await expect(page.getByTestId(`team-row-${m}`).locator(".tag")).toHaveText("Paused");
-  }
-  await page.getByTestId("pause-resume").click();
-  await expect(face(page, "team-pim", "pim").locator("span.face")).toHaveAttribute("data-st", "idle");
-});
-
-test("a face keeps the footprint its place asked for: chat header, a message, Home, Settings", async ({ page }) => {
-  await page.goto("/");
-  await namAsks(page);
-  const size = async (sel: string) => {
-    const el = page.locator(sel).first();
-    const b = (await el.boundingBox())!;
-    const f = (await el.locator("span.face").boundingBox())!;
-    return { box: [b.width, b.height], spill: Math.round((f.width - b.width) * 100) / 100 };
-  };
-  // Each size is read until it settles: a page that has just opened may still be playing its entrance, and on a CI
-  // runner the Settings page's 64px face once measured 63.99999 twice in a row (26 Nov 2026). The sizes must still
-  // be exact once it has.
-  // the header's 26 and a message's 28 are not the kit's sizes: drawn in its proportions, a third larger than the box
-  await expect.poll(() => size('[data-testid="who"] .ui-av')).toEqual({ box: [26, 26], spill: 8.5 });
-  await expect.poll(() => size('[data-testid="bubble-bot"] .msg-face')).toEqual({ box: [28, 28], spill: 9.5 });
-  await page.getByTestId("menu-home").click();
-  await expect.poll(() => size('[data-testid="page-home"] .ui-av[data-face="nam"]')).toEqual({ box: [32, 32], spill: 11 });
-  await page.getByTestId("nav-settings").click();
-  await page.getByTestId("settings-nav-bot-nam").click();
-  await expect.poll(() => size('[data-testid="settings-nav-bot-nam"] .ui-av')).toEqual({ box: [18, 18], spill: 6 });
-  await expect.poll(() => size('[data-testid="avatar-edit"] .ui-av')).toEqual({ box: [64, 64], spill: 21.5 });
-});
-
-test("with reduced motion no face moves; without it the face that waits for the person does", async ({ page }) => {
-  const moving = () =>
-    page.evaluate(() => {
-      const faces = [...document.querySelectorAll("span.face")];
-      return faces.flatMap((f) => f.getAnimations({ subtree: true })).filter((a) => a.playState === "running").length;
-    });
-  await page.goto("/");
-  await namAsks(page);
-  await page.getByTestId("menu-team").click();
-  await expect(face(page, "team-nam", "nam").locator("span.face")).toHaveAttribute("data-st", "ask");
-  expect(await moving()).toBeGreaterThan(0);
-
-  // turned on while the page is open, as a person does in System Settings: every face's move ends where it stands
-  await page.emulateMedia({ reducedMotion: "reduce" });
-  await expect.poll(moving).toBe(0);
-  // and a face drawn after it ends its moves at once (motion.css: 0.01 ms, one run), within the frame it is drawn in
-  await page.getByTestId("menu-home").click();
-  await page.getByTestId("menu-team").click();
-  await expect(face(page, "team-nam", "nam").locator("span.face")).toHaveAttribute("data-st", "ask");
-  await expect.poll(moving, { intervals: [50, 50, 100] }).toBe(0);
-  await page.waitForTimeout(500);
-  expect(await moving()).toBe(0);
-  // still the state: the amber frame and the question badge stay
-  await expect(face(page, "team-nam", "nam").locator(".fb")).toBeVisible();
-});
-
-for (const theme of ["light", "dark"] as const) {
-  test(`pages with faces, and every state beside the board, ${theme}`, async ({ page }) => {
-    test.skip(!SHOTS, "FACES_SHOTS not set");
-    await page.addInitScript((th) => localStorage.setItem("manut.theme", th), theme);
+  test("each member's face is the logo's figure in their own look, saying what the word beside it says", async ({ page }) => {
     await page.goto("/");
     await expect(page.getByTestId("page-home")).toBeVisible();
     await namAsks(page);
-    await page.waitForTimeout(500);
-    await shoot(page, "chat-nam", theme);
-    await page.getByTestId("menu-home").click();
-    await expect(page.getByTestId("page-home")).toBeVisible();
-    await page.waitForTimeout(800);
-    await shoot(page, "home", theme);
     await page.getByTestId("menu-team").click();
     await expect(page.getByTestId("page-team")).toBeVisible();
-    await page.waitForTimeout(500);
-    await shoot(page, "team", theme);
+
+    for (const [m, fill] of Object.entries(TEAM)) {
+      const f = face(page, `team-${m}`, m);
+      await expect(ground(f)).toHaveAttribute("fill", fill);
+      await expect(f.locator("svg.mf")).toHaveAttribute("data-s", m === "nam" ? "ask" : "idle");
+      // a member is the logo's own rounded square
+      await expect(f.locator("svg.mf clipPath rect")).toHaveAttribute("rx", "115.2");
+      await expect(page.getByTestId(`team-row-${m}`).locator(".k-tag")).toHaveText(m === "nam" ? "Waiting for you" : "Free");
+    }
+    // Manut is the logo itself
+    const manut = face(page, "team-buddy", "buddy");
+    await expect(ground(manut)).toHaveAttribute("fill", MANUT.ground);
+    await expect(manut.locator(`svg.mf linearGradient stop[stop-color="${MANUT.ink}"]`)).toHaveCount(2);
+    // Nam's ask is its hand up, held still
+    await expect(face(page, "team-nam", "nam").locator("svg.mf .mf-hr")).toHaveCount(1);
+
+    // Home and Needs you show Nam asking too; a message's face shows no state, as no word is beside it
+    await page.getByTestId("menu-new").click();
+    await expect(page.locator('[data-testid="page-home"] .ui-av[data-face="nam"] svg.mf').first()).toHaveAttribute("data-s", "ask");
     await page.getByTestId("menu-needs").click();
-    await expect(page.getByTestId("page-needs")).toBeVisible();
-    await page.waitForTimeout(500);
-    await shoot(page, "needs", theme);
+    await expect(page.locator('[data-testid="page-needs"] .ui-av[data-face="nam"] svg.mf').first()).toHaveAttribute("data-s", "ask");
     await page.getByTestId("menu-team").click();
-    await page.getByTestId("team-buddy").click();
-    await expect(page.getByTestId("who")).toBeVisible();
-    await page.waitForTimeout(500);
-    await shoot(page, "chat-buddy", theme);
-    await page.getByTestId("nav-settings").click();
-    await page.getByTestId("settings-nav-bot-nam").click();
-    await page.waitForTimeout(500);
-    await shoot(page, "settings", theme);
-    await page.getByTestId("menu-history").click();
-    await page.waitForTimeout(500);
-    await shoot(page, "history", theme);
+    await page.getByTestId("team-nam").click();
+    const msgFace = page.locator('[data-testid="bubble-bot"] .ui-av.msg-face').first();
+    await expect(ground(msgFace)).toHaveAttribute("fill", TEAM.nam!);
+    await expect(msgFace.locator("svg.mf")).toHaveAttribute("data-s", "idle");
+    await expect(msgFace).not.toHaveAttribute("data-s", /.+/);
 
-    // Every kit state at its four sizes, as the app's own markup and face.css draw them: Nam's face from Team, copied
-    // once for each state and size onto the page's ground, the members' order and colours as the board's cards.
+    // Pause everyone greys every face and closes its eye; the word beside each says Paused
     await page.getByTestId("menu-team").click();
-    await page.setViewportSize({ width: 1360, height: 820 });
-    const src = face(page, "team-nam", "nam").locator("span.face");
-    await expect(src).toBeVisible();
-    await page.evaluate(
-      ({ states, sizes, looks }) => {
-        const strip = document.createElement("div");
-        strip.id = "face-strip";
-        strip.style.cssText = "position:fixed;inset:0;z-index:9999;overflow:auto;background:var(--bg);padding:24px;display:grid;grid-template-columns:repeat(3,1fr);align-content:start;gap:8px 24px";
-        const from = document.querySelectorAll<HTMLElement>(".ui-av[data-face] span.face");
-        const byMember = new Map([...from].map((f) => [f.closest<HTMLElement>(".ui-av")!.dataset.face!, f]));
-        states.forEach((st, i) => {
-          const cell = document.createElement("div");
-          cell.style.cssText = "display:flex;align-items:flex-end;gap:30px;padding:16px 8px;color:var(--muted);font:12px var(--font)";
-          const who = byMember.get(looks[i % looks.length])!;
-          for (const { cls } of sizes) {
-            const f = who.cloneNode(true) as HTMLElement;
-            f.className = cls ? `face ${cls}` : "face";
-            f.removeAttribute("style");
-            f.dataset.st = st;
-            cell.appendChild(f);
-          }
-          const word = document.createElement("span");
-          word.textContent = st;
-          cell.appendChild(word);
-          strip.appendChild(cell);
-        });
-        document.body.appendChild(strip);
-      },
-      // the board's members per card: Pim, Nam, Pim, Nam, Kit, Nam, Ton, Nam, Kit, Pim, Kit, Ton
-      { states: STATES, sizes: SIZES, looks: ["pim", "nam", "pim", "nam", "kit", "nam", "ton", "nam", "kit", "pim", "kit", "ton"] },
-    );
-    // every move off, as the expanded board is drawn
-    await page.addStyleTag({ content: "#face-strip *{animation:none!important}" });
-    await page.locator("#face-strip").screenshot({ path: join(SHOTS!, `states-app-${TAG}-${theme}.png`) });
-
-    if (!BOARD) return;
-    // The board as the canvas's tool expands it. Its dark twin imports it with the dark theme on; the theme here is set
-    // the same way, on the sheet itself.
-    await page.goto(`file://${BOARD}`);
-    await expect(page.locator("span.face.xl").nth(11)).toBeVisible({ timeout: 15_000 });
-    if (theme === "dark") await page.evaluate(() => document.querySelectorAll(".r").forEach((r) => r.setAttribute("data-t", "dark")));
-    const every = page.locator("section", { has: page.locator("h2", { hasText: "Every state" }) });
-    await every.screenshot({ path: join(SHOTS!, `states-board-${theme}.png`) });
+    await page.getByTestId("pause-open").click();
+    await page.getByTestId("pause-confirm").click();
+    for (const [m, fill] of Object.entries(TEAM)) {
+      const f = face(page, `team-${m}`, m);
+      await expect(f.locator("svg.mf")).toHaveAttribute("data-s", "paused");
+      await expect(f.locator("svg.mf > g")).toHaveAttribute("opacity", ".7");
+      await expect(ground(f)).not.toHaveAttribute("fill", fill);
+      await expect(page.getByTestId(`team-row-${m}`).locator(".k-tag")).toHaveText("Paused");
+    }
+    await page.getByTestId("pause-resume").click();
+    await expect(face(page, "team-pim", "pim").locator("svg.mf")).toHaveAttribute("data-s", "idle");
   });
-}
+
+  test("a face fills exactly the box its place gives it, and nothing spills past it", async ({ page }) => {
+    await page.goto("/");
+    await namAsks(page);
+    const fit = async (sel: string) => {
+      const el = page.locator(sel).first();
+      const b = (await el.boundingBox())!;
+      const s = (await el.locator("svg.mf").boundingBox())!;
+      return [b.width, b.height, s.width, s.height, s.x - b.x, s.y - b.y];
+    };
+    // Each size is read until it settles: a page that has just opened may still be playing its entrance.
+    await expect.poll(() => fit('[data-testid="who"] .ui-av')).toEqual([26, 26, 26, 26, 0, 0]);
+    // an answer's face is the kit's md, 32 (item 324, the design system's Message), as Home's is
+    await expect.poll(() => fit('[data-testid="bubble-bot"] .msg-face')).toEqual([32, 32, 32, 32, 0, 0]);
+    await page.getByTestId("menu-new").click();
+    await expect.poll(() => fit('[data-testid="page-home"] .ui-av[data-face="nam"]')).toEqual([32, 32, 32, 32, 0, 0]);
+    await page.getByTestId("menu-team").click();
+    // a tile's face is 44, as the team flow draws it (item 327; the row it replaced had 40)
+    await expect.poll(() => fit('[data-testid="team-nam"] .ui-av')).toEqual([44, 44, 44, 44, 0, 0]);
+    await settingsFromMenu(page);
+    await page.getByTestId("settings-nav-bot-nam").click();
+    await expect.poll(() => fit('[data-testid="settings-nav-bot-nam"] .ui-av')).toEqual([18, 18, 18, 18, 0, 0]);
+    await expect.poll(() => fit('[data-testid="avatar-edit"] .ui-av')).toEqual([64, 64, 64, 64, 0, 0]);
+  });
+
+  test("the look editor: a choice repaints at once, Save puts the new face everywhere and keeps it, closing with changes asks once", async ({ page }) => {
+    await page.goto("/");
+    await page.getByTestId("menu-team").click();
+    const nam = face(page, "team-nam", "nam");
+    await expect(ground(nam)).toHaveAttribute("fill", TEAM.nam!);
+    // Manut's face is the logo, so its menu offers no Edit look
+    await page.getByTestId("team-more-buddy").click();
+    await expect(page.getByTestId("team-menu-buddy")).toBeVisible();
+    await expect(page.getByTestId("team-menu-look-buddy")).toHaveCount(0);
+    await page.keyboard.press("Escape");
+
+    await page.getByTestId("team-more-nam").click();
+    await page.getByTestId("team-menu-look-nam").click();
+    const ed = page.getByTestId("look-editor");
+    await expect(ed).toBeVisible();
+    await expect(ed).toHaveAccessibleName("Edit Nam's look");
+    const preview = page.getByTestId("look-preview");
+    await expect(preview).toHaveAttribute("aria-label", "Nam, peach, with a headset");
+    // the focus starts on the chosen colour, and the arrows move through the colours as a radio group's do
+    await expect(page.getByTestId("look-colour-peach")).toBeFocused();
+    await page.keyboard.press("ArrowRight");
+    await expect(page.getByTestId("look-colour-sky")).toBeChecked();
+    await expect(preview).toHaveAttribute("aria-label", "Nam, sky, with a headset");
+    // a click repaints at once, and nothing is saved yet
+    await page.getByTestId("look-colour-mint").click();
+    await page.getByTestId("look-thing-cap").click();
+    await expect(preview).toHaveAttribute("aria-label", "Nam, mint, with a cap");
+    await expect(ground(preview)).toHaveAttribute("fill", "#D3EEDD");
+    await expect(ground(nam)).toHaveAttribute("fill", TEAM.nam!);
+
+    // Esc with changes asks once; Keep editing keeps every choice
+    await page.keyboard.press("Escape");
+    await expect(page.getByTestId("look-unsaved")).toContainText("Save your changes to Nam's look?");
+    await expect(page.getByTestId("look-keep")).toBeFocused();
+    await page.getByTestId("look-keep").click();
+    await expect(page.getByTestId("look-unsaved")).toHaveCount(0);
+    await expect(preview).toHaveAttribute("aria-label", "Nam, mint, with a cap");
+
+    // ⌘Enter saves from anywhere in the editor; the page says Saved and the new face is on Team, in the chat and in Settings
+    await page.keyboard.press("ControlOrMeta+Enter");
+    await expect(ed).toHaveCount(0);
+    await expect(page.getByTestId("team-look-saved")).toHaveText("Saved");
+    await expect(ground(nam)).toHaveAttribute("fill", "#D3EEDD");
+    await expect(page.getByTestId("team-more-nam")).toBeFocused();
+    await page.getByTestId("team-nam").click();
+    await expect(ground(page.getByTestId("who").locator(".ui-av"))).toHaveAttribute("fill", "#D3EEDD");
+    await settingsFromMenu(page);
+    await expect(ground(page.getByTestId("settings-nav-bot-nam").locator(".ui-av"))).toHaveAttribute("fill", "#D3EEDD");
+
+    // kept on this computer: a reload draws it again
+    await page.reload();
+    await page.getByTestId("menu-team").click();
+    await expect(ground(face(page, "team-nam", "nam"))).toHaveAttribute("fill", "#D3EEDD");
+
+    // Cancel with changes asks, and Discard leaves the face as it was
+    await page.getByTestId("team-more-nam").click();
+    await page.getByTestId("team-menu-look-nam").click();
+    await page.getByTestId("look-colour-rose").click();
+    await page.getByTestId("look-cancel").click();
+    await page.getByTestId("look-discard").click();
+    await expect(page.getByTestId("look-editor")).toHaveCount(0);
+    await expect(ground(face(page, "team-nam", "nam"))).toHaveAttribute("fill", "#D3EEDD");
+  });
+
+  test("a member's Settings page opens the editor too, renames the member there, and says Saved", async ({ page }) => {
+    await page.goto("/");
+    await settingsFromMenu(page);
+    await page.getByTestId("settings-nav-bot-pim").click();
+    await page.getByTestId("look-edit").click();
+    await expect(page.getByTestId("look-editor")).toBeVisible();
+    await page.getByTestId("look-colour-aqua").click();
+    await page.getByTestId("look-name").fill("Pim Posts");
+    await expect(page.getByTestId("look-preview")).toHaveAttribute("aria-label", "Pim Posts, aqua, with a beret");
+    await page.getByTestId("look-save").click();
+    await expect(page.getByTestId("look-editor")).toHaveCount(0);
+    await expect(page.getByTestId("look-saved")).toHaveText("Saved");
+    await expect(page.getByTestId("bot-name")).toHaveText("Pim Posts");
+    await expect(ground(page.getByTestId("avatar-edit").locator(".ui-av"))).toHaveAttribute("fill", "#DCEFF3");
+    await expect(page.getByTestId("look-edit")).toBeFocused();
+    // Manut's page offers no Edit look
+    await page.getByTestId("settings-nav-bot-buddy").click();
+    await expect(page.getByTestId("look-edit")).toHaveCount(0);
+  });
+
+  test("an Escape that ends an input method's word in the name leaves the editor as it is; the next Escape asks", async ({ page }) => {
+    await page.goto("/");
+    await page.getByTestId("menu-team").click();
+    await page.getByTestId("team-more-nam").click();
+    await page.getByTestId("team-menu-look-nam").click();
+    const name = page.getByTestId("look-name");
+    await name.fill("Nam ไ");
+    // the keydown an input method sends for the Escape that drops the word it is composing (a Thai, Japanese or Chinese
+    // word): marked composing, it is the input method's, so no question and no closing
+    await name.evaluate((e) => e.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape", code: "Escape", isComposing: true, bubbles: true, cancelable: true })));
+    await expect(page.getByTestId("look-editor")).toBeVisible();
+    await expect(page.getByTestId("look-unsaved")).toHaveCount(0);
+    await expect(name).toHaveValue("Nam ไ");
+    // a plain Escape is the person's: with a changed name, it asks once
+    await page.keyboard.press("Escape");
+    await expect(page.getByTestId("look-unsaved")).toBeVisible();
+    await page.getByTestId("look-discard").click();
+    await expect(page.getByTestId("look-editor")).toHaveCount(0);
+  });
+
+  for (const theme of ["light", "dark"] as const)
+    test(`pictures: every state at 18, 34 and 56, still and mid-move, and the look editor (${theme})`, async ({ page }) => {
+      test.skip(!SHOTS, "FACES_SHOTS not set");
+      mkdirSync(SHOTS!, { recursive: true });
+      await page.addInitScript((th) => localStorage.setItem("manut.theme", th), theme);
+      await page.goto("/");
+      await page.getByTestId("menu-team").click();
+      await expect(page.getByTestId("page-team")).toBeVisible();
+      await page.setViewportSize({ width: 1180, height: 820 });
+      // Every state, each at the three sizes, for Manut, two members and a person, drawn by the package itself into the app's
+      // page, so the app's own stylesheets and theme draw them; the dot is set as Avatar sets it below 24px.
+      await page.evaluate(
+        async ({ src }) => {
+          const m = (await import(/* @vite-ignore */ `/@fs${src}`)) as typeof import("../../../packages/faces/src/index");
+          const strip = document.createElement("div");
+          strip.id = "face-strip";
+          strip.style.cssText =
+            "position:fixed;inset:0;z-index:9999;overflow:auto;background:var(--bg);color:var(--muted);font:12px var(--font);padding:20px;display:grid;grid-template-columns:max-content;gap:6px;align-content:start";
+          const who: [string, import("../../../packages/faces/src/index").FaceLook][] = [
+            ["manut", m.MANUT_LOOK],
+            ["mali", m.FAMILY.mali!],
+            ["kit", m.FAMILY.kit!],
+            ["person", m.OWNER_LOOK],
+          ];
+          // one row a state, its name first, so each state's twelve faces sit side by side
+          for (const st of m.FACE_STATES) {
+            const cell = document.createElement("div");
+            cell.style.cssText = "display:flex;align-items:center;gap:14px;padding:8px 4px";
+            const word = document.createElement("span");
+            word.style.cssText = "width:48px";
+            word.textContent = st;
+            cell.appendChild(word);
+            for (const [name, look] of who)
+              for (const size of [18, 34, 56]) {
+                const box = document.createElement("span");
+                box.className = `ui-av${look.round ? " round" : ""}${size < 24 && ["ask", "done", "work"].includes(st) ? " dot" : ""}`;
+                box.dataset.s = st;
+                box.style.cssText = `width:${size}px;height:${size}px`;
+                box.innerHTML = m.face(look, st, size, { id: `${st}-${size}-${name}` });
+                cell.appendChild(box);
+              }
+            strip.appendChild(cell);
+          }
+          document.body.appendChild(strip);
+        },
+        { src: FACES_SRC },
+      );
+      const strip = page.locator("#face-strip");
+      // still: as reduced motion and Faces move off draw them
+      const still = await page.addStyleTag({ content: "#face-strip *{animation:none!important}" });
+      await strip.screenshot({ path: join(SHOTS!, `faces-still-${theme}.png`) });
+      await still.evaluate((e) => e.remove());
+      // mid-move: every move stopped a quarter of a second in, where done's hands are up and join's wave is at its height
+      await page.addStyleTag({ content: "#face-strip *{animation-delay:-.25s!important;animation-play-state:paused!important}" });
+      await strip.screenshot({ path: join(SHOTS!, `faces-moving-${theme}.png`) });
+      await strip.evaluate((e) => e.remove());
+
+      // the look editor, on Nam, with a colour and a thing chosen
+      await page.getByTestId("team-more-nam").click();
+      await page.getByTestId("team-menu-look-nam").click();
+      await page.getByTestId("look-colour-lilac").click();
+      await page.getByTestId("look-thing-glasses").click();
+      await page.mouse.move(1, 1);
+      await page.waitForTimeout(400);
+      await page.getByTestId("look-editor").screenshot({ path: join(SHOTS!, `look-editor-${theme}.png`) });
+      await page.keyboard.press("Escape");
+      await expect(page.getByTestId("look-unsaved")).toBeVisible();
+      await page.getByTestId("look-editor").screenshot({ path: join(SHOTS!, `look-editor-unsaved-${theme}.png`) });
+    });
+});
+
+test.describe("on the mock bridge, with Kami at work", () => {
+  test.beforeEach(async () => {
+    await mock("mock.reset");
+    await mock("mock.manual", { bot: "kami" });
+  });
+  // A worker's bridge outlives this file, so the turn left running here would be the next file's Kami.
+  test.afterAll(async () => {
+    await mock("mock.reset");
+  });
+
+  test("only work moves, a 1 s bob for as long as the work lasts; Faces move off or reduced motion stands it still", async ({ page }) => {
+    await page.goto("/");
+    await page.getByTestId("menu-team").click();
+    await page.getByTestId("team-kami").click();
+    await chatOpen(page);
+    await page.getByTestId("composer").fill("Refactor the gateway retry code");
+    await page.getByTestId("composer").press("Enter");
+    await expect(page.getByTestId("stop")).toBeVisible();
+    await page.getByTestId("menu-team").click();
+    const kami = face(page, "team-kami", "kami");
+    await expect(kami.locator("svg.mf")).toHaveAttribute("data-s", "work");
+    await expect(page.getByTestId("team-row-kami").locator(".k-tag")).toHaveText("Working");
+    // the one face move on the page is the work bob, looping while the work lasts; the faces at rest stand still
+    await expect.poll(() => moves(page)).toEqual([{ name: "mf-type", iterations: Infinity, ms: 1000 }]);
+
+    // Faces move off (Settings › Appearance): the face stands on its still drawing, the laptop still there. Settings is one window over
+    // the app (item 326), so the menu is reached again by closing it, as a person does, and the switch says Saved by its own row.
+    await settingsFromMenu(page);
+    await page.getByTestId("settings-nav-appearance").click();
+    const sw = page.getByTestId("faces-move");
+    await expect(sw).toHaveAttribute("aria-checked", "true");
+    await sw.click();
+    await expect(sw).toHaveAttribute("aria-checked", "false");
+    await expect(sw.locator("xpath=ancestor::div[contains(@class,'st-row')][1]").getByTestId("row-save")).toHaveText("Saved");
+    await expect(page.locator("html")).toHaveAttribute("data-faces", "still");
+    await leaveSettings(page);
+    await page.getByTestId("menu-team").click();
+    await expect(kami.locator("svg.mf")).toHaveAttribute("data-s", "work");
+    await expect.poll(() => moves(page)).toEqual([]);
+
+    // back on, it moves again
+    await settingsFromMenu(page);
+    await page.getByTestId("settings-nav-appearance").click();
+    await page.getByTestId("faces-move").click();
+    await leaveSettings(page);
+    await page.getByTestId("menu-team").click();
+    await expect.poll(() => moves(page)).toEqual([{ name: "mf-type", iterations: Infinity, ms: 1000 }]);
+
+    // the system's reduced motion, turned on while the app is open, stands it still at once, and the switch says why it is off
+    await page.emulateMedia({ reducedMotion: "reduce" });
+    await expect.poll(() => moves(page)).toEqual([]);
+    await settingsFromMenu(page);
+    await page.getByTestId("settings-nav-appearance").click();
+    await expect(page.getByTestId("faces-move")).toHaveAttribute("aria-checked", "false");
+    await expect(page.getByTestId("faces-move")).toBeDisabled();
+    await expect(page.getByTestId("faces-hint")).toHaveText("Off while your computer is set to reduce motion");
+
+    // the person's own choice is kept: turned off with no reduced motion, it is off again after a reload
+    await page.emulateMedia({ reducedMotion: "no-preference" });
+    await expect(page.getByTestId("faces-move")).toHaveAttribute("aria-checked", "true");
+    await page.getByTestId("faces-move").click();
+    await page.reload();
+    await expect(page.locator("html")).toHaveAttribute("data-faces", "still");
+    await settingsFromMenu(page);
+    await page.getByTestId("settings-nav-appearance").click();
+    await expect(page.getByTestId("faces-move")).toHaveAttribute("aria-checked", "false");
+  });
+});
+
+test.describe("on the mock bridge, in a shop of their own and one they help at", () => {
+  const OWNED = { id: "pilot:a", name: "Baan Mali", owner: "Fon", role: "owner" };
+  const HELPED = { id: "pilot:b", name: "Ran Pa Noi", owner: "Noi", role: "helper" };
+  test.beforeEach(async () => {
+    await mock("mock.reset");
+    await mock("mock.shops", { shops: [OWNED, HELPED], current: OWNED.id });
+  });
+  // A worker's bridge outlives this file. A spec that starts with no shops (quiet-sweep, whose person owns Baan Mali) would
+  // find the person a helper at it, as the tests here leave them, and its Team page would not show Pause everyone.
+  test.afterAll(async () => {
+    await mock("mock.reset");
+  });
+
+  test("a shop where they become a helper while the editor holds changes still asks before the changes go", async ({ page }) => {
+    await page.goto("/");
+    await page.getByTestId("menu-team").click();
+    await page.getByTestId("team-more-kami").click();
+    await page.getByTestId("team-menu-look-kami").click();
+    const ed = page.getByTestId("look-editor");
+    await expect(ed).toBeVisible();
+    // Kami wears mint, the third free colour on this team, so rose is a change
+    await page.getByTestId("look-colour-rose").click();
+    await expect(page.getByTestId("look-preview")).toHaveAttribute("aria-label", "Kami, rose");
+    // the shop is read again, and the person is now a helper there: the same shop, so the page stays (a switch to another
+    // shop opens its chat instead), nothing can be chosen and Save waits, but the change they made is still theirs to keep
+    // or let go
+    await mock("mock.shops", { shops: [{ ...OWNED, role: "helper" }, HELPED], current: OWNED.id });
+    await mock("mock.emit", { events: [{ event: "shops.update", bot: "kami" }] });
+    await expect(page.getByTestId("look-why-helper")).toHaveText("Helpers can't edit looks.");
+    await page.keyboard.press("Escape");
+    await expect(page.getByTestId("look-unsaved")).toBeVisible();
+    // the question's Save waits as the editor's does, and says why
+    await expect(page.getByTestId("look-unsaved-save")).toBeDisabled();
+    await expect(page.getByTestId("look-unsaved-save")).toHaveAccessibleDescription("Helpers can't edit looks.");
+    // Keep editing gives the focus back to Close, the one thing to press here
+    await page.getByTestId("look-keep").click();
+    await expect(page.getByTestId("look-unsaved")).toHaveCount(0);
+    await expect(page.getByTestId("look-close")).toBeFocused();
+    // Close asks too, and Discard lets the change go
+    await page.getByTestId("look-close").click();
+    await expect(page.getByTestId("look-unsaved")).toBeVisible();
+    await page.getByTestId("look-discard").click();
+    await expect(ed).toHaveCount(0);
+  });
+
+  test("made a helper while the editor asks, from a member's Settings page: the focus stays on Keep editing, and goes back to Edit look only as the editor goes", async ({ page }) => {
+    await page.goto("/");
+    await settingsFromMenu(page);
+    await page.getByTestId("settings-nav-bot-kami").click();
+    await page.getByTestId("look-edit").click();
+    await expect(page.getByTestId("look-editor")).toBeVisible();
+    await page.getByTestId("look-colour-rose").click();
+    await page.keyboard.press("Escape");
+    await expect(page.getByTestId("look-keep")).toBeFocused();
+    // Edit look, which opened the editor, is still on the page behind it: the change of role must not hand the focus to it
+    await mock("mock.shops", { shops: [{ ...OWNED, role: "helper" }, HELPED], current: OWNED.id });
+    await mock("mock.emit", { events: [{ event: "shops.update", bot: "kami" }] });
+    await expect(page.getByTestId("look-why-helper")).toBeVisible();
+    await expect(page.getByTestId("look-keep")).toBeFocused();
+    // so a stray Enter keeps the change, and the focus goes to Close, the one thing left to press
+    await page.keyboard.press("Enter");
+    await expect(page.getByTestId("look-unsaved")).toHaveCount(0);
+    await expect(page.getByTestId("look-close")).toBeFocused();
+    await page.keyboard.press("Enter");
+    await expect(page.getByTestId("look-unsaved")).toBeVisible();
+    await page.getByTestId("look-discard").click();
+    await expect(page.getByTestId("look-editor")).toHaveCount(0);
+    await expect(page.getByTestId("look-edit")).toBeFocused();
+  });
+});

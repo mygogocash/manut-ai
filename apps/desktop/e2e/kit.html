@@ -1,0 +1,35 @@
+<!doctype html>
+<html lang="en" data-theme="dark">
+  <!-- Test page only (served by the vite dev server in e2e, not part of the app build): the kit's controls in every
+       state, and the nine state patterns (e2e/kit-gallery.tsx, e2e/kit-gallery.spec.ts). -->
+  <head>
+    <meta charset="UTF-8" />
+    <title>manut kit gallery</title>
+    <style>
+      /* the gallery's own frame, on the app's tokens; the controls inside are drawn only by the kit's controls.css */
+      html, body, #root { height: auto; }
+      body { overflow: auto; background: var(--main); color: var(--aui-ink); }
+      .g { padding: 24px 28px 64px; display: flex; flex-direction: column; gap: 28px; max-width: 1180px; }
+      .g h1 { font-size: var(--fs-16); font-weight: 600; margin: 0; }
+      .g h2 { font-size: var(--fs-14); font-weight: 600; margin: 0 0 10px; }
+      .g-sub { color: var(--aui-muted); font-size: var(--fs-12-5); margin: 4px 0 0; }
+      .g-mx { border-collapse: collapse; width: 100%; }
+      .g-mx th { text-align: left; font-size: var(--fs-12); font-weight: 600; color: var(--aui-muted); padding: 6px 10px; border-bottom: 1px solid var(--aui-border); }
+      .g-mx td { padding: 10px; border-bottom: 1px solid var(--aui-border); vertical-align: middle; }
+      .g-mx td.g-name { font-size: var(--fs-12-5); color: var(--aui-muted); white-space: nowrap; width: 150px; }
+      .g-mx td.g-na { font-size: var(--fs-12); color: var(--aui-muted); }
+      .g-mx .k-field { width: 150px; }
+      .g-menu { display: flex; flex-direction: column; min-width: 150px; padding: 4px; border-radius: var(--rad-lg); border: 1px solid var(--aui-border); background: var(--aui-overlay); }
+      .g-row { display: flex; flex-wrap: wrap; gap: 10px; align-items: center; }
+      .g-cards { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 14px; }
+      .g-card { border: 1px solid var(--aui-border); border-radius: var(--rad-lg); background: var(--aui-surface); padding: 14px; display: flex; flex-direction: column; gap: 10px; min-width: 0; }
+      .g-card h3 { font-size: var(--fs-13); font-weight: 600; margin: 0; }
+      .g-th { font-size: var(--fs-12-5); color: var(--aui-muted); border-top: 1px dashed var(--aui-border); padding-top: 8px; margin: auto 0 0; }
+      .g-th b { font-weight: 500; color: var(--aui-ink); }
+      .g-line { display: flex; gap: 8px; align-items: center; justify-content: space-between; font-size: var(--fs-13); }
+      .g-lock { display: flex; gap: 8px; align-items: center; color: var(--aui-muted); font-size: var(--fs-12-5); }
+      .g-menuspace { min-height: 230px; }
+    </style>
+  </head>
+  <body><div id="root"></div><script type="module" src="/e2e/kit-gallery.tsx"></script></body>
+</html>

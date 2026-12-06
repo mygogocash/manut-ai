@@ -14,7 +14,7 @@
 import { expect, test, type Page } from "@playwright/test";
 import { mkdirSync } from "node:fs";
 import { join } from "node:path";
-import { openChat } from "./start";
+import { openChat, openHistory } from "./start";
 
 const PORT = Number(process.env.MANUT_PORT || 5307);
 const SHOTS = process.env.MANUT_SHOTS || "";
@@ -195,11 +195,11 @@ async function stubShell(page: Page, long = 0) {
 
 const calls = (page: Page) => page.evaluate(() => (window as unknown as { __calls: Call[] }).__calls);
 
-test("a message to Buddy goes to the shop's chat with its owner session, Buddy answers, and a refused one is marked not sent", async ({ page }) => {
+test("a message to Manut goes to the shop's chat with its owner session, Manut answers, and a refused one is marked not sent", async ({ page }) => {
   await stubShell(page);
   await page.goto("/");
   await expect(page.getByTestId("page-home")).toBeVisible();
-  await openChat(page, "buddy", "Buddy");
+  await openChat(page, "buddy", "Manut");
   // Connected answers with the API's model: the chat has no model menu, and never says a model is missing
   await expect(page.getByTestId("composer")).toBeVisible();
   await expect(page.getByTestId("model-pill")).toHaveCount(0);
@@ -213,10 +213,14 @@ test("a message to Buddy goes to the shop's chat with its owner session, Buddy a
   await page.getByTestId("composer").fill("And again?");
   await page.getByTestId("send").click();
   const refused = page.getByTestId("bubble-user").filter({ hasText: "And again?" });
-  await expect(refused.locator(".msg-err")).toContainText("Not sent · Buddy takes at most 60 messages an hour. Try again at");
+  await expect(refused.locator(".msg-err")).toContainText("Didn't send · Manut takes at most 60 messages an hour. Try again at");
   // no second answer came for it
   await expect(page.getByTestId("bubble-bot")).toHaveCount(1);
   await shot(page, "main");
+  // Try again puts the words back in the box for its own Send (item 324): nothing goes again by itself
+  await refused.getByTestId("bubble-retry").click();
+  await expect(page.getByTestId("composer")).toHaveValue("And again?");
+  await expect(page.getByTestId("composer")).toBeFocused();
 
   const sent = (await calls(page)).filter((c) => c.method === "POST" && c.path === "/v1/chat/messages");
   expect(sent.map((c) => [c.bearer, c.body])).toEqual([
@@ -225,11 +229,11 @@ test("a message to Buddy goes to the shop's chat with its owner session, Buddy a
   ]);
 });
 
-test("while the API works on an answer the chat shows Buddy writing, the line then says how long it took, and a refused message is no failed turn", async ({ page }) => {
+test("while the API works on an answer the chat shows Manut writing, the line then says how long it took, and a refused message is no failed turn", async ({ page }) => {
   await stubShell(page);
   await page.goto("/");
   await expect(page.getByTestId("page-home")).toBeVisible();
-  await openChat(page, "buddy", "Buddy");
+  await openChat(page, "buddy", "Manut");
   await page.evaluate(() => {
     (window as unknown as { __chatDelay: number }).__chatDelay = 1_500;
   });
@@ -254,7 +258,7 @@ test("while the API works on an answer the chat shows Buddy writing, the line th
   await page.getByTestId("send").click();
   await expect(page.getByTestId("typing")).toBeVisible();
   const refused = page.getByTestId("bubble-user").filter({ hasText: "And again?" });
-  await expect(refused.locator(".msg-err")).toContainText("Not sent · Buddy takes at most 60 messages an hour.");
+  await expect(refused.locator(".msg-err")).toContainText("Didn't send · Manut takes at most 60 messages an hour.");
   // the bubble goes with the refusal, and nothing says a turn failed: the one line is the first answer's
   await expect(page.getByTestId("typing")).toHaveCount(0);
   await expect(page.getByTestId("activity")).toHaveCount(1);
@@ -266,12 +270,12 @@ test("History lists the conversation, which opens with both messages and says it
   await stubShell(page);
   await page.goto("/");
   await expect(page.getByTestId("page-home")).toBeVisible();
-  await openChat(page, "buddy", "Buddy");
+  await openChat(page, "buddy", "Manut");
   await page.getByTestId("composer").fill("How were sales today?");
   await page.getByTestId("send").click();
   await expect(page.getByTestId("bubble-bot")).toHaveCount(1);
 
-  await page.getByTestId("menu-history").click();
+  await openHistory(page);
   const row = page.getByTestId("history-row").filter({ hasText: "How were sales today?" });
   await expect(row).toBeVisible();
   // the team's work is listed once, as its job, apart from the conversation
@@ -289,7 +293,7 @@ test("History lists the conversation, which opens with both messages and says it
 
 /** Opens the row of `title` in History. */
 async function openFromHistory(page: Page, title: string) {
-  await page.getByTestId("menu-history").click();
+  await openHistory(page);
   await page.getByTestId("history-row").filter({ hasText: title }).click();
   await expect(page.getByTestId("thread-chat")).toBeVisible();
 }
@@ -300,19 +304,19 @@ test("Remove opens an approval: Cancel settles no and keeps it; the confirmation
   await stubShell(page);
   await page.goto("/");
   await expect(page.getByTestId("page-home")).toBeVisible();
-  await openChat(page, "buddy", "Buddy");
+  await openChat(page, "buddy", "Manut");
   await page.getByTestId("composer").fill("How were sales today?");
   await page.getByTestId("send").click();
   await expect(page.getByTestId("bubble-bot")).toHaveCount(1);
   await openFromHistory(page, "How were sales today?");
 
-  // the row in Recent: its menu has its own choices, then Remove
+  // the row in the sidebar's chats: its menu has its own choices, then Delete… after a divider (item 323)
   const recent = page.getByTestId("sidebar").locator(".rec-li").filter({ hasText: "How were sales today?" });
   await recent.hover();
   await recent.getByTestId("row-more").click();
   const menu = page.getByTestId("row-menu");
   await expect(menu.getByTestId("row-pin")).toBeVisible();
-  await expect(menu.getByTestId("row-remove")).toHaveText("Remove conversation…");
+  await expect(menu.getByTestId("row-remove")).toHaveText("Delete…");
   if (SHOTS) await page.waitForTimeout(500);
   await shot(page, "remove-menu");
   await menu.getByTestId("row-remove").click();
@@ -330,6 +334,9 @@ test("Remove opens an approval: Cancel settles no and keeps it; the confirmation
   if (SHOTS) await page.waitForTimeout(700);
   await shot(page, "remove");
 
+  // The question opens at once and the request that names it follows about ten milliseconds later, which a fast machine's checks above
+  // outrun. So wait for that one request to be recorded, then hold it to exactly the words below, as before.
+  await expect.poll(async () => (await calls(page)).filter(c => c.path === "/v1/chat/threads/removal").length).toBe(1);
   expect((await calls(page)).filter(c => c.path === "/v1/chat/threads/removal").map(c => [c.bearer, c.body])).toEqual([[OWNER_MALI, { id: CHAT_ID, title: "How were sales today?" }]]);
   expect((await calls(page)).filter(c => c.path === "/v1/chat/threads/removal/decision")).toEqual([]);
   expect(await removals(page)).toEqual([]);
@@ -363,7 +370,7 @@ test("Remove opens an approval: Cancel settles no and keeps it; the confirmation
   await expect(page.getByTestId("sidebar").locator(".rec-li").filter({ hasText: "How were sales today?" })).toHaveCount(0);
   expect((await removals(page)).map((c) => [c.bearer, c.body])).toEqual([[OWNER_MALI, { id: CHAT_ID, approval: "removal-4" }]]);
   expect((await calls(page)).filter(c => c.path === "/v1/chat/threads/removal/decision").at(-1)?.body).toEqual({ approval: "removal-4", seenRevision: 1, approve: true });
-  await page.getByTestId("menu-history").click();
+  await openHistory(page);
   await expect(page.getByTestId("history-row").filter({ hasText: "How were sales today?" })).toHaveCount(0);
   // the team's work is still listed, and nothing else was sent to the chat's removal
   await expect(page.getByTestId("history-row").filter({ hasText: "Reply to Khun Mali" })).toBeVisible();
@@ -374,11 +381,11 @@ test("a refused removal is said in the question and leaves the row; the team's w
   await stubShell(page);
   await page.goto("/");
   await expect(page.getByTestId("page-home")).toBeVisible();
-  await openChat(page, "buddy", "Buddy");
+  await openChat(page, "buddy", "Manut");
   await page.getByTestId("composer").fill("How were sales today?");
   await page.getByTestId("send").click();
   await expect(page.getByTestId("bubble-bot")).toHaveCount(1);
-  await page.getByTestId("menu-history").click();
+  await openHistory(page);
   const row = page.locator(".hist-li").filter({ has: page.getByTestId("history-row").filter({ hasText: "How were sales today?" }) });
   await expect(row).toBeVisible();
 

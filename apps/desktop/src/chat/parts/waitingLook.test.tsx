@@ -1,12 +1,14 @@
 // While a turn waits on its card nothing is being worked on (item 167b; docs/motion.md: only work in progress loops, and approvals do not
-// bounce): no working ring turns beside the face, no spinner spins on the activity line and its words do not shimmer, and the face
-// wears the kit's waiting look (KitFaces' Needs you) in the ring's place. Drawn with react-dom/server as the other component tests are.
+// bounce): no working ring turns beside the face, no spinner spins on the activity line and its words do not shimmer, and in the ring's
+// place the face asks (item 322: its hand up and still) under the still amber dot. Drawn with react-dom/server as the other component
+// tests are.
 import { renderToString } from "react-dom/server";
 import { describe, expect, it } from "vitest";
 import Activity from "../activity/Activity.slot";
 import { initialState, reduce, type Action, type ActivityItem, type AppState } from "../../state/store";
 import type { BridgeEvent } from "../../lib/protocol";
 import { LiveFace } from "./Typing";
+import { ANSWER_FACE } from "./faceSize";
 import { Bubble } from "./Bubble";
 import { liveFaceRow, turnWaits } from "./liveFace";
 
@@ -18,22 +20,31 @@ describe("the face of the live run", () => {
     const html = renderToString(<LiveFace bot="agent:s1" face={mark} />);
     expect(html).toContain('class="ui-ring"');
     expect(html).toContain('data-testid="face-ring"');
-    expect(html).not.toContain('data-st="ask"');
+    expect(html).not.toContain('data-s="ask"');
     expect(html).not.toContain("face-waiting");
   });
 
-  it("draws no ring while the turn waits on a card, and the face wears its waiting look: the amber frame and the question badge", () => {
+  it("draws no ring while the turn waits on a card: the still amber dot sits over the face, which stays", () => {
     const html = renderToString(<LiveFace bot="agent:s1" face={mark} waiting />);
     // the box the ring would turn in stays, so nothing moves; the arc that turns is not drawn
     expect(html).not.toMatch(/class="ui-ring"/);
     expect(html).not.toContain("face-ring");
-    expect(html).toContain('data-testid="face-waiting"');
-    expect(html).toContain('data-st="ask"');
-    expect(html).toContain('class="fr"');
-    expect(html).toContain('class="b-ask"');
-    // the face itself stays, and the frame is drawn over its footprint
+    expect(html).toContain(`<span class="ui-ring-w ui-wait dot" data-s="ask" style="width:${ANSWER_FACE}px;height:${ANSWER_FACE}px" data-testid="face-waiting">`);
+    // an agent mark has no hand to raise: the dot alone says it waits
     expect(html).toContain('class="agent-mark"');
-    expect(html).toMatch(/class="face" data-st="ask" aria-hidden="true" style="position:absolute;/);
+    // nothing of the old waiting look is left to breathe
+    expect(html).not.toMatch(/class="(fr|b-ask|face)"/);
+  });
+
+  it("draws a member's own face asking, its hand up, under the dot", () => {
+    const html = renderToString(<LiveFace bot="kami" waiting />);
+    expect(html).toContain('data-testid="face-waiting"');
+    expect(html).toContain(`<span class="ui-av msg-face" style="width:${ANSWER_FACE}px;height:${ANSWER_FACE}px" data-face="kami" data-s="ask" aria-hidden="true">`);
+    expect(html).toMatch(/<svg [^>]*class="mf" data-s="ask"/);
+    // the face is the drawn one, its hand up: the ask's raised right hand
+    expect(html).toContain('class="mf-hr"');
+    // and working, it is the working face in the ring
+    expect(renderToString(<LiveFace bot="kami" />)).not.toContain('data-s="ask"');
   });
 
   it("is the same in a streaming bubble, whose face wore the ring while the answer was written", () => {
@@ -42,9 +53,9 @@ describe("the face of the live run", () => {
     expect(renderToString(<Bubble {...props} />)).toContain('class="ui-ring"');
     const waiting = renderToString(<Bubble {...props} waiting />);
     expect(waiting).not.toMatch(/class="ui-ring"/);
-    expect(waiting).toContain('data-st="ask"');
+    expect(waiting).toContain('class="ui-ring-w ui-wait dot" data-s="ask"');
     // a bubble that is not the live one never wore a ring, and wears no waiting look either
-    expect(renderToString(<Bubble {...props} live={false} waiting />)).not.toContain('data-st="ask"');
+    expect(renderToString(<Bubble {...props} live={false} waiting />)).not.toContain('data-s="ask"');
   });
 });
 

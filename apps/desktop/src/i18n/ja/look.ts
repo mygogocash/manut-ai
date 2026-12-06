@@ -75,4 +75,11 @@ export const look: Record<keyof typeof en, string> = {
   "look.widthHint": "会話の列の幅",
   "look.narrow": "狭い",
   "look.wide": "広い",
+  "look.saidSystem": "システムのテーマ",
+  "look.saidLight": "ライトテーマ",
+  "look.saidDark": "ダークテーマ",
+  // Faces move (item 322): the switch on Appearance, off while the system asks for less motion
+  "look.faces": "顔を動かす",
+  "look.facesHint": "メンバーが作業中は顔が動き、加わったときに手を振ります",
+  "look.facesReduced": "パソコンで視差効果を減らす設定がオンのため、オフです",
 };

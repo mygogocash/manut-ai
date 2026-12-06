@@ -18,21 +18,21 @@ class Host extends TauriHost {
   }
 }
 
-describe("Buddy's chat in the app", () => {
-  it("goes through the shell's Buddy commands, never the coding sessions' chat ones", async () => {
+describe("Manut's chat in the app", () => {
+  it("goes through the shell's Manut commands, never the coding sessions' chat ones", async () => {
     const h = new Host();
-    expect(await h.buddyStart("claude", "You are Buddy.", () => {})).toBe(4);
+    expect(await h.buddyStart("claude", "You are Manut.", () => {})).toBe(4);
     await h.buddyInput(4, { kind: "send", text: "hi" });
     await h.buddyInput(4, { kind: "approve", request_id: "r1", choice: "once" });
     await h.buddyClose(4);
     await h.buddyCloseAll();
     expect(h.calls.map(([cmd]) => cmd)).toEqual(["buddy_start", "buddy_input", "buddy_input", "buddy_close", "buddy_close_all"]);
-    expect(h.calls[0][1]).toMatchObject({ agent: "claude", prompt: "You are Buddy." });
+    expect(h.calls[0][1]).toMatchObject({ agent: "claude", prompt: "You are Manut." });
     expect(Object.keys(h.calls[0][1] ?? {}).sort()).toEqual(["agent", "onEvent", "prompt"]);
     expect(h.calls[1][1]).toEqual({ id: 4, input: { kind: "send", text: "hi" } });
   });
 
-  it("sends the box's choices through the same Buddy command, and an attached file's bytes raw to its own", async () => {
+  it("sends the box's choices through the same Manut command, and an attached file's bytes raw to its own", async () => {
     const h = new Host();
     await h.buddyInput(4, { kind: "model", model: "opus" });
     await h.buddyInput(4, { kind: "effort", effort: "low" });
@@ -42,16 +42,33 @@ describe("Buddy's chat in the app", () => {
     expect(h.calls.slice(0, 3).map(([, a]) => a?.input)).toEqual([{ kind: "model", model: "opus" }, { kind: "effort", effort: "low" }, { kind: "mode", mode: "plan" }]);
     expect(h.calls[3][1]).toEqual(new Uint8Array([1, 2, 3]));
   });
+
+  // Item 304: the person's own AI key crosses to the shell once, in the save, and in no other command; the chat names only a
+  // provider, so the page can neither pick the host the key goes to nor be handed the key back.
+  it("hands a pasted key to the shell only in the save, and names only a provider everywhere else", async () => {
+    const h = new Host();
+    const key = "sk-made-up-0000000000000000";
+    await h.ownKeySave("openai", key);
+    await h.ownKeyStatus();
+    await h.ownKeyTest("openai");
+    await h.ownKeyChat("openai", "You are Buddy.", [{ role: "user", text: "hi" }], () => {});
+    await h.ownKeyStop(3);
+    await h.ownKeyClear("openai");
+    expect(h.calls.map(([cmd]) => cmd)).toEqual(["own_key_save", "own_key_status", "own_key_test", "own_key_chat", "own_key_stop", "own_key_clear"]);
+    expect(h.calls[0][1]).toEqual({ provider: "openai", key });
+    for (const [cmd, args] of h.calls.slice(1)) expect(JSON.stringify(args ?? {}), cmd).not.toContain(key);
+    expect(Object.keys(h.calls[3][1] ?? {}).sort()).toEqual(["lines", "onEvent", "provider", "system"]);
+  });
 });
 
-describe("Buddy's chat in a plain browser", () => {
+describe("Manut's chat in a plain browser", () => {
   const wait = (ms: number) => new Promise<void>((r) => setTimeout(r, ms));
 
   it("answers through the stand-in Claude Code, which says it is a stand-in, on a list apart from the sessions", async () => {
     const g: MockGlobals = {};
     const h = new MockHost(g);
     const events: ChatEvent[] = [];
-    const id = await h.buddyStart("claude", "You are Buddy.", (ev) => events.push(ev));
+    const id = await h.buddyStart("claude", "You are Manut.", (ev) => events.push(ev));
     await h.buddyInput(id, { kind: "send", text: "hi" });
     await wait(800);
     expect(events.filter((e) => e.event === "message").map((e) => e.text)).toEqual(["(mock Claude Code) You said: hi"]);
@@ -63,31 +80,31 @@ describe("Buddy's chat in a plain browser", () => {
     await expect(h.buddyInput(id, { kind: "send", text: "gone" })).rejects.toThrow("no such session");
   });
 
-  it("takes the box's choices as the shell does: Buddy's own levels, and a model the stand-in listed", async () => {
+  it("takes the box's choices as the shell does: Manut's own levels, and a model the stand-in listed", async () => {
     const h = new MockHost({});
     const events: ChatEvent[] = [];
-    const id = await h.buddyStart("claude", "You are Buddy.", (ev) => events.push(ev));
+    const id = await h.buddyStart("claude", "You are Manut.", (ev) => events.push(ev));
     await wait(50);
     expect(events.find((e) => e.event === "session.models")).toBeTruthy();
     await h.buddyInput(id, { kind: "mode", mode: "plan" });
     await h.buddyInput(id, { kind: "model", model: "haiku" });
-    await expect(h.buddyInput(id, { kind: "mode", mode: "acceptEdits" })).rejects.toThrow("Buddy's chat takes");
-    await expect(h.buddyInput(id, { kind: "mode", mode: "bypassPermissions" })).rejects.toThrow("Buddy's chat takes");
+    await expect(h.buddyInput(id, { kind: "mode", mode: "acceptEdits" })).rejects.toThrow("Manut's chat takes");
+    await expect(h.buddyInput(id, { kind: "mode", mode: "bypassPermissions" })).rejects.toThrow("Manut's chat takes");
     await expect(h.buddyInput(id, { kind: "model", model: "gpt-6.1-sol" })).rejects.toThrow("not a model Claude Code offered");
     expect(await h.buddySaveFile("notes.txt", new Uint8Array([104, 105]))).toBe("/home/you/.manut/buddy/files/1-notes.txt");
     expect(await h.buddySaveFile("notes.txt", new Uint8Array([104]))).toBe("/home/you/.manut/buddy/files/2-notes.txt");
     await h.buddyCloseAll();
   });
 
-  it("refuses an agent that does not answer as Buddy, or one that is not installed", async () => {
-    await expect(new MockHost({}).buddyStart("codex", "You are Buddy.", () => {})).rejects.toThrow("cannot answer as Buddy");
-    await expect(new MockHost({ __manutMockAgents: ["codex"] }).buddyStart("claude", "You are Buddy.", () => {})).rejects.toThrow("Claude Code is not installed");
+  it("refuses an agent that does not answer as Manut, or one that is not installed", async () => {
+    await expect(new MockHost({}).buddyStart("codex", "You are Manut.", () => {})).rejects.toThrow("cannot answer as Manut");
+    await expect(new MockHost({ __manutMockAgents: ["codex"] }).buddyStart("claude", "You are Manut.", () => {})).rejects.toThrow("Claude Code is not installed");
   });
 
   it("says Claude Code is not signed in when a test signs it out", async () => {
     const h = new MockHost({ __manutMockBuddySignedOut: true });
     const events: ChatEvent[] = [];
-    const id = await h.buddyStart("claude", "You are Buddy.", (ev) => events.push(ev));
+    const id = await h.buddyStart("claude", "You are Manut.", (ev) => events.push(ev));
     await h.buddyInput(id, { kind: "send", text: "hi" });
     await wait(100);
     expect(events.find((e) => e.event === "turn.end")).toMatchObject({ outcome: "error", error: expect.stringContaining("is not signed in") });

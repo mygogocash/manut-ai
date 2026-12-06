@@ -2,6 +2,7 @@
 // sidebar (on the menu's own surface, so it belongs to that row), in an offline bot's chat, in the Plugins sheet.
 // 12px lines; Cancel first and quiet, the press that goes ahead outlined; nothing filled or coloured.
 import type { Bot, WorkUnit } from "../lib/protocol";
+import { memberName } from "../lib/lead";
 import { t } from "../i18n";
 import { getRestarts, useRestart } from "./restart";
 
@@ -58,7 +59,7 @@ export function RestartLine({ bot, testId = "restart-line", pop = false }: { bot
   );
   if (st.step === "refused") {
     const shared = st.bots.length > 1;
-    const who = (u: WorkUnit) => (shared && u.bot ? (st.bots.find((b) => b.name === u.bot)?.display_name ?? u.bot) : undefined);
+    const who = (u: WorkUnit) => (shared && u.bot ? memberName(st.bots, u.bot) : undefined);
     return (
       <div className={cls} role="alertdialog" aria-label={t("rs.busyTitle", { bot: bot.display_name })} data-testid={testId} data-step="refused">
         <p className="rs-t">{st.work.length > 1 ? t("rs.busy", { n: st.work.length }) : t("rs.busy1")}</p>

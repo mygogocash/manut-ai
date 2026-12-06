@@ -49,7 +49,7 @@ export function WorktreesView(p: WorktreesViewProps) {
   const unchanged = p.prefixText === p.saved.prefix;
   return (
     <div className="st-page" data-testid="worktrees-page">
-      <div className="st-gh st-gh0">{t("set.worktrees")}</div>
+      <div className="st-gh st-gh0 st-gh-title">{t("set.worktrees")}</div>
       <div className="st-grp">
         <Row title={t("worktrees.where.title")} hint={p.rootError ? rootWords(p.rootError) : t("worktrees.where.hint")}>
           <span className="st-pair">

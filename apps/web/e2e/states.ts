@@ -1,7 +1,8 @@
 import type { Page } from "@playwright/test";
 
 // Every state of the owner's pages, and how an owner gets there: the approval and deletion pages a link opens, the page
-// an invite link opens (join), and the owner's web app (`/app/`). The practice home page ("/") has one link for each
+// an invite link opens (join), the page Stripe sends an owner back to (paid), a payment's receipt and the hand-off to the
+// app (both practice pages), and the owner's web app (`/app/`). The practice home page ("/") has one link for each
 // state a link can open; the states an owner reaches by pressing a button (the permission step, a send under way, a send
 // that failed, signing in with the practice code) are reached here the same way, by tapping. The specs run each state on
 // every phone, so adding a demo link to the practice home page without a line here fails `home page lists only states
@@ -9,7 +10,7 @@ import type { Page } from "@playwright/test";
 //
 // This file imports nothing but a type, so a plain script can load it too (the screenshots in the report do).
 
-export type OwnerPage = "approval" | "deletion" | "join" | "app";
+export type OwnerPage = "approval" | "deletion" | "join" | "paid" | "receipt" | "open" | "app";
 
 export type PageState = {
   page: OwnerPage;
@@ -25,6 +26,8 @@ export type PageState = {
   /// The buttons the state offers, by name. The checks measure every button on the page whatever this says; the list
   /// makes sure the state really offers them, so a page that lost its buttons cannot pass as having none to measure.
   buttons: string[];
+  /// The links the state offers that are drawn as buttons (a way on to the owner's app), by name, checked the same way.
+  links?: string[];
 };
 
 const tap = (page: Page, name: string) => page.getByRole("button", { name, exact: true }).tap();
@@ -73,6 +76,11 @@ async function goOffline(page: Page): Promise<void> {
   });
 }
 
+/// The shop's name typed in the deletion page's field, which turns Delete forever on.
+async function typeShopName(page: Page, name: string): Promise<void> {
+  await page.getByLabel("Type the shop's name to confirm").fill(name);
+}
+
 /// Your Mac in practice: a pasted link, Pair, and the pretend Mac's four digits.
 async function macDigits(page: Page): Promise<void> {
   await page.getByLabel("or paste the link").fill("https://dev.manut.xyz/app/#pair=practice");
@@ -97,7 +105,7 @@ async function macPaired(page: Page): Promise<void> {
 /// One chat open, with its approval and its question.
 async function macChat(page: Page): Promise<void> {
   await macPaired(page);
-  await page.getByRole("button", { name: /Shop launch plan/ }).tap();
+  await page.getByRole("button", { name: /October launch plan/ }).tap();
   await page.getByRole("button", { name: "Allow once", exact: true }).waitFor();
 }
 
@@ -125,6 +133,31 @@ export const STATES: PageState[] = [
     shows: "Approved. Sending the reply to Khun Ploy.",
     buttons: [],
   },
+  // The phone loses its connection while the ask or the permission step is open: both answers wait, with the reason beside
+  // them, and nothing is sent. The page listens only once it is on screen, so each waits for its own button first.
+  {
+    page: "approval",
+    name: "the phone is offline, so the answers wait",
+    path: "/approve/demo",
+    reach: async (page) => {
+      await page.getByRole("button", { name: "Approve", exact: true }).waitFor();
+      await goOffline(page);
+    },
+    shows: "You're offline. Connect to answer.",
+    buttons: ["Approve", "No"],
+  },
+  {
+    page: "approval",
+    name: "the phone is offline on the permission step",
+    path: "/approve/demo",
+    reach: async (page) => {
+      await tap(page, "Approve");
+      await page.getByRole("button", { name: "Allow and send this reply", exact: true }).waitFor();
+      await goOffline(page);
+    },
+    shows: "You're offline. Connect to answer.",
+    buttons: ["Allow and send this reply", "Not now"],
+  },
   {
     page: "approval",
     name: "approved, and the send failed",
@@ -132,6 +165,7 @@ export const STATES: PageState[] = [
     reach: approveAndAllow,
     shows: "You approved, but LINE did not accept the reply. Nothing was sent to Khun Nok.",
     buttons: [],
+    links: ["Open the app"],
   },
   {
     page: "approval",
@@ -140,6 +174,7 @@ export const STATES: PageState[] = [
     reach: approveAndAllow,
     shows: "We are not sure it was sent. Do not send it again; we will check.",
     buttons: [],
+    links: ["Open the app"],
   },
   {
     page: "approval",
@@ -147,6 +182,7 @@ export const STATES: PageState[] = [
     path: "/approve/demo-sent",
     shows: "Approved. Nam sent the reply to Khun Mai.",
     buttons: [],
+    links: ["Open the app"],
   },
   {
     page: "approval",
@@ -154,6 +190,7 @@ export const STATES: PageState[] = [
     path: "/approve/demo-declined",
     shows: "You said no. Nothing was sent to Khun Fah.",
     buttons: [],
+    links: ["Open the app"],
   },
   {
     page: "approval",
@@ -161,6 +198,7 @@ export const STATES: PageState[] = [
     path: "/approve/demo-old",
     shows: "Nobody answered in 24 hours, so nothing was sent.",
     buttons: [],
+    links: ["Open the app"],
   },
   {
     page: "approval",
@@ -232,6 +270,7 @@ export const STATES: PageState[] = [
     reach: (page) => tap(page, "No"),
     shows: "You said no. Nothing was sent to Khun_Wichai_Chaiyaphum_01.",
     buttons: [],
+    links: ["Open the app"],
   },
   // On a phone with a weak connection the request does not arrive: the page says so and offers one button.
   {
@@ -246,13 +285,34 @@ export const STATES: PageState[] = [
     name: "the shop's data waits for the owner",
     path: "/delete/demo-delete",
     shows: "Delete everything Manut AI stores for Khao Soi Nimman?",
-    buttons: ["Delete everything", "Keep my data"],
+    buttons: ["Delete forever", "Keep it"],
+  },
+  // The name typed, so Delete forever is on; and the phone offline, so both answers wait.
+  {
+    page: "deletion",
+    name: "the shop's name is typed and Delete forever is on",
+    path: "/delete/demo-delete",
+    reach: (page) => typeShopName(page, "Khao Soi Nimman"),
+    shows: "The name matches. Delete forever is on.",
+    buttons: ["Delete forever", "Keep it"],
+  },
+  {
+    page: "deletion",
+    name: "the phone is offline, so the answers wait",
+    path: "/delete/demo-delete",
+    // After the ask is on screen, so the page is listening for the phone's connection when it goes.
+    reach: async (page) => {
+      await page.getByRole("button", { name: "Keep it", exact: true }).waitFor();
+      await goOffline(page);
+    },
+    shows: "You're offline. Connect to answer.",
+    buttons: ["Delete forever", "Keep it"],
   },
   {
     page: "deletion",
     name: "being deleted",
     path: "/delete/demo-delete-deleting",
-    shows: "You said yes. Deleting Khao Soi Nimman's data.",
+    shows: "Deleting Khao Soi Nimman's data…",
     buttons: [],
   },
   {
@@ -296,7 +356,16 @@ export const STATES: PageState[] = [
     name: "a shop with a long Thai name waits for the owner",
     path: "/delete/demo-delete-long",
     shows: "Delete everything Manut AI stores for ร้านขนมไทยโบราณและเครื่องแกงสดบ้านคุณยายสมศรี",
-    buttons: ["Delete everything", "Keep my data"],
+    buttons: ["Delete forever", "Keep it"],
+  },
+  // The same shop, its whole name typed into the field, which must hold it without widening the page.
+  {
+    page: "deletion",
+    name: "a long Thai name typed into the field",
+    path: "/delete/demo-delete-long",
+    reach: (page) => typeShopName(page, "ร้านขนมไทยโบราณและเครื่องแกงสดบ้านคุณยายสมศรี สาขาเชียงใหม่ ถนนนิมมานเหมินท์ ซอย 9"),
+    shows: "The name matches. Delete forever is on.",
+    buttons: ["Delete forever", "Keep it"],
   },
   {
     page: "deletion",
@@ -331,13 +400,14 @@ export const STATES: PageState[] = [
     reach: signIn,
     shows: "You've joined Khao Soi Nimman.",
     buttons: [],
+    links: ["Continue in the browser"],
   },
   {
     page: "join",
     name: "the invite is for another email",
     path: "/join/demo-join-wrong",
     reach: signIn,
-    shows: "This invite to Khao Soi Nimman is for another email address.",
+    shows: "This invite to Khao Soi Nimman is for another email address",
     buttons: ["Switch account"],
   },
   {
@@ -345,7 +415,7 @@ export const STATES: PageState[] = [
     name: "the invite is for a LINE account",
     path: "/join/demo-join-line",
     reach: signIn,
-    shows: "This invite to Khao Soi Nimman is for a LINE account.",
+    shows: "This invite to Khao Soi Nimman is for a LINE account",
     buttons: ["Switch account"],
   },
   {
@@ -363,6 +433,7 @@ export const STATES: PageState[] = [
     reach: signIn,
     shows: "This invite has already been used",
     buttons: [],
+    links: ["Open Manut AI"],
   },
   {
     page: "join",
@@ -391,6 +462,119 @@ export const STATES: PageState[] = [
     shows: "Joining by email isn't on yet",
     buttons: [],
   },
+  // An accept that gets no answer: the checking card stays up while it waits, and a request that cannot reach Manut AI
+  // is told as not confirmed (the join may have landed before the answer was lost), with the one button that asks again.
+  {
+    page: "join",
+    name: "checking the link, which has not answered yet",
+    path: "/join/demo-join-checking",
+    reach: signIn,
+    shows: "Checking your link…",
+    buttons: [],
+  },
+  {
+    page: "join",
+    name: "the link cannot be checked: no connection",
+    path: "/join/demo-join-offline",
+    reach: signIn,
+    shows: "We could not confirm whether you joined. Check your connection and try again.",
+    buttons: ["Try again"],
+  },
+  // The page Stripe sends an owner to after paying: one card that thanks them and claims nothing.
+  {
+    page: "paid",
+    name: "the thanks after paying on Stripe",
+    path: "/paid",
+    shows: "You can close this page.",
+    buttons: [],
+  },
+  // A payment's receipt, a practice page: paid with its VAT and total, the PDF pressed (where practice makes no file), a payment
+  // still settling, a refund, a visitor who may not see it, a receipt that cannot be loaded, and one that has not answered yet.
+  {
+    page: "receipt",
+    name: "a paid receipt",
+    path: "/receipt/demo-receipt",
+    shows: "Paid 4 Dec 2026 14:05 · approved by Fon",
+    buttons: ["Download PDF"],
+  },
+  {
+    page: "receipt",
+    name: "Download PDF, where practice makes no file",
+    path: "/receipt/demo-receipt",
+    reach: async (page) => {
+      await tap(page, "Download PDF");
+      // The button stays, and the ui-kit shrinks a pressed one (`.btn:active`) and lets it spring back over a moment: a size
+      // measured in that moment is not the button's, so the state is reached once it is back at rest.
+      await page.waitForFunction(() => {
+        const button = [...document.querySelectorAll("button")].find((candidate) => candidate.textContent === "Download PDF");
+        return button !== undefined && getComputedStyle(button).transform === "none";
+      });
+    },
+    shows: "Practice mode: there is no file to download here.",
+    buttons: ["Download PDF"],
+  },
+  {
+    page: "receipt",
+    name: "a payment still settling",
+    path: "/receipt/demo-receipt-pending",
+    shows: "The payment is still settling. The PDF is ready when it is final.",
+    buttons: [],
+  },
+  {
+    page: "receipt",
+    name: "a refunded payment",
+    path: "/receipt/demo-receipt-refunded",
+    shows: "Refunded 5 Dec",
+    buttons: ["Download PDF"],
+  },
+  {
+    page: "receipt",
+    name: "a visitor with no right to the receipt sees only a sign-in",
+    path: "/receipt/demo-receipt-signed-out",
+    shows: "Receipts are not public.",
+    buttons: [],
+    links: ["Sign in"],
+  },
+  {
+    page: "receipt",
+    name: "the receipt cannot be loaded",
+    path: "/receipt/demo-receipt-error",
+    shows: "Couldn't load this receipt.",
+    buttons: ["Try again"],
+  },
+  {
+    page: "receipt",
+    name: "the receipt is loading",
+    path: "/receipt/demo-receipt-loading",
+    shows: "Practice mode. This page uses sample data and no file is made.",
+    buttons: [],
+  },
+  // The page a link to a chat opens first, a practice page: opening, a chat that is missing or not the visitor's, and a
+  // terminal, which only the Mac has.
+  {
+    page: "open",
+    name: "opening Manut AI, with the browser to use instead",
+    path: "/open/demo-open",
+    shows: "If nothing happens:",
+    buttons: [],
+    links: ["Use the browser instead"],
+  },
+  {
+    page: "open",
+    name: "the chat does not exist or is not the visitor's",
+    path: "/open/demo-open-missing",
+    shows: "This chat doesn't exist or you can't see it.",
+    buttons: [],
+    links: ["Go to my chats"],
+  },
+  {
+    page: "open",
+    name: "a terminal, which opens on the Mac",
+    path: "/open/demo-open-mac",
+    shows: "Terminals and local files live on your Mac, so the browser cannot show them.",
+    buttons: [],
+    links: ["Go to my chats"],
+  },
   // The owner's web app, which a person adds to their home screen: signing in, then Today, Needs you across a shop they
   // own and one they help at, the answers, Chat and their shops. Practice's person owns Baan Mali and helps at Khao Soi
   // Nimman; the sign-in-off link stands for every real environment today.
@@ -412,7 +596,7 @@ export const STATES: PageState[] = [
   },
   {
     page: "app",
-    name: "today: Buddy's brief and the oldest requests",
+    name: "today: Manut's brief and the oldest requests",
     path: "/app/",
     reach: (page) => appTab(page, "Today"),
     shows: "6 requests wait for you.",
@@ -460,7 +644,7 @@ export const STATES: PageState[] = [
     name: "chat waits for the team's model",
     path: "/app/",
     reach: (page) => appTab(page, "Chat"),
-    shows: "Chat with Buddy",
+    shows: "Chat with Manut",
     buttons: [],
   },
   {
@@ -613,5 +797,8 @@ export async function openState(page: Page, state: PageState): Promise<void> {
   // them all.
   for (const name of state.buttons) {
     await page.getByRole("button", { name, exact: true }).first().waitFor({ state: "visible", timeout: 15_000 });
+  }
+  for (const name of state.links ?? []) {
+    await page.getByRole("link", { name, exact: true }).first().waitFor({ state: "visible", timeout: 15_000 });
   }
 }

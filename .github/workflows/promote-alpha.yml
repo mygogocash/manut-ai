@@ -47,6 +47,8 @@ jobs:
     name: Promote alpha into main
     # Only a green run of a push to alpha: not a pull request's run, nor one that failed or was cancelled.
     if: github.event.workflow_run.conclusion == 'success' && github.event.workflow_run.event == 'push'
+    # Promotion and the automatic rollback of main must not depend on a third-party runner being up. The job is short, so
+    # Depot buys nothing here (#490, 5 Dec 2026).
     runs-on: ubuntu-latest
     timeout-minutes: 10
     # PROMOTE_TOKEN lives here, and this environment admits main alone, so no other branch's workflow can read it.

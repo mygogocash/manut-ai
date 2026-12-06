@@ -46,6 +46,14 @@ export const row: Record<keyof typeof en, string> = {
   "row.why.quiet": "{n}일 동안 조용해서 일단 완료",
   "row.why.quiet1": "하루 동안 조용해서 일단 완료",
   "row.why.merged": "일단 완료: 풀 리퀘스트가 병합되었습니다",
-  // Remove, on a conversation's row menu (item 102l-6)
-  "row.removeChat": "Remove conversation…",
+  // Remove, on a conversation's row menu (item 102l-6), worded Delete… by the chat-first redesign (item 323)
+  "row.removeChat": "삭제…",
+  // the chat row's menu in the chat-first redesign (item 323, chat.md "Rename, pin, share or delete a chat"): Rename and
+  // Share… are drawn where the flow puts them and wait for the runtime to rename and share a chat; Delete… waits for the
+  // connection while the API cannot be reached
+  "row.rename": "이름 바꾸기",
+  "row.share": "공유…",
+  "row.soon": "아직 사용할 수 없습니다",
+  "row.needsConnection": "연결이 필요합니다",
+  "row.movedTo": "{name}을(를) 고정한 채팅 {total}개 중 {n}번째로 옮겼어요",
 };

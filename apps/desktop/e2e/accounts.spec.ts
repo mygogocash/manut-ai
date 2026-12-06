@@ -7,8 +7,9 @@ import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { expect, test, type Page } from "@playwright/test";
 import { chatOpen, openChat, openSettings } from "./start";
+import { MOCK_PORT } from "./mockPort";
 
-const MOCK = Number(process.env.MANUT_MOCK_PORT || 5308);
+const MOCK = MOCK_PORT;
 const SHOTS = process.env.MANUT_SHOTS_DIR || join(dirname(fileURLToPath(import.meta.url)), "__shots__");
 
 async function mock(op: string, params: Record<string, unknown> = {}): Promise<any> {
@@ -289,6 +290,8 @@ test("auto-switch: the in-use account hits its limit → the next one, a toast a
   const toast = page.getByTestId("accounts-codex").getByTestId("accounts-toast");
   await expect(toast).toHaveText(/^Switched Codex to Work for new sessions \(limit on This computer, resets .+\)$/);
   expect((await callsOf("accounts.set_active")).map((c) => c.params)).toEqual([{ cli: "codex", account: "work" }]);
+  // the chats are in the side menu, behind the Settings window (item 326): the window is closed first
+  await page.getByTestId("settings-close").click();
   await openChat(page, "kami");
   const line = page.getByTestId("system-line");
   await expect(line).toHaveCount(1);
@@ -371,8 +374,10 @@ test("pi has no accounts since item 170: no group, no + Add account and no pi te
   // a pi account added before item 170, still in the list a stand-in or an older shell sends, and picked for new sessions
   await mock("accounts.add", { cli: "pi", label: "Play" });
   await mock("accounts.set_active", { cli: "pi", account: "play" });
-  await openSettings(page, "bots");
-  await openSettings(page, "providers");
+  // the page reads the accounts as it opens: another page of the Settings window and back to Providers (the side menu, where
+  // `openSettings` starts, is behind the window since item 326)
+  await page.getByTestId("settings-nav-bots").click();
+  await page.getByTestId("settings-nav-providers").click();
   await expect(page.getByTestId("accounts-page")).toBeVisible();
   await expect(page.getByTestId("accounts-claude")).toBeVisible();
   await expect(page.getByTestId("accounts-pi")).toHaveCount(0);

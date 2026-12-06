@@ -7,9 +7,10 @@
 // page's storage) and written back, dimmed, under a "--- restored <time> ---" line before the new output; closing
 // removes it; Settings > Terminal turns it off. The bottom panel's tabs come back with their folders and scrollback.
 import { expect, test, type Page } from "@playwright/test";
-import { openCode, startDone } from "./start";
+import { openCode, startDone, settingsFromMenu } from "./start";
+import { MOCK_PORT } from "./mockPort";
 
-const MOCK = Number(process.env.MANUT_MOCK_PORT || 5308);
+const MOCK = MOCK_PORT;
 const FOLDER = "/home/you/code/web-app";
 const UUID4 = /^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/;
 
@@ -365,7 +366,7 @@ test("the scrollback comes back dimmed, under a divider, before the program's ne
 test("Keep terminal history off: one clear, and no history call after it", async ({ page }) => {
   await open(page);
   const id = await newTerm(page, "claude");
-  await page.getByTestId("nav-settings").click();
+  await settingsFromMenu(page);
   await page.getByTestId("settings-nav-terminal").click();
   const sw = page.getByTestId("term-keep-history");
   await expect(page.getByTestId("term-keep-history-row")).toContainText("Keep history across restarts");
@@ -405,7 +406,7 @@ test("a save already on its way when history is turned off does not make the fil
     window.dispatchEvent(new Event("pagehide"));
   });
   await expect.poll(() => page.evaluate(() => !!(window as unknown as { __savePending?: boolean }).__savePending)).toBe(true);
-  await page.getByTestId("nav-settings").click();
+  await settingsFromMenu(page);
   await page.getByTestId("settings-nav-terminal").click();
   await page.getByTestId("term-keep-history").getByRole("radio", { name: "Off" }).click();
   await expect.poll(async () => (await history(page)).some((c) => c.op === "history.clear")).toBe(true);

@@ -6,7 +6,7 @@
 // Connected. The same sign-in is on the first run's Welcome and in Settings › General (first-run-sign-in.spec.ts, item 231).
 import { expect, test, type Page } from "@playwright/test";
 import { apiRequests, sentToSignIn, stubConnectedShell } from "./connectedShell";
-import { openHood } from "./start";
+import { openHood, settingsFromMenu } from "./start";
 
 const PORT = Number(process.env.MANUT_PORT || 5307);
 
@@ -36,7 +36,7 @@ test.beforeEach(async ({ page }) => {
 /** Settings › Developer, as a person gets there: the account row, then Under the hood and Developer in Settings' list. */
 async function openDeveloper(page: Page) {
   await page.goto("/");
-  await page.getByTestId("nav-settings").click();
+  await settingsFromMenu(page);
   await openHood(page);
   await page.getByTestId("settings-nav-developer").click();
   await expect(page.getByTestId("dev-email")).toBeVisible();
@@ -62,9 +62,9 @@ test.describe("in Practice", () => {
     await openDeveloper(page);
     // the app is on its own Practice runtime, not the mock bridge's
     await expect(page.getByTestId("mode-line")).toHaveText("Practice mode");
-    // what each runtime means for the shop is said under the control, in an owner's words (item 231)
-    await expect(page.getByTestId("signin-practice")).toContainText("A sample shop to try the app on this computer.");
-    await expect(page.getByTestId("signin-connected")).toContainText("Your real shop.");
+    // what each runtime means for the person's work is said under the control, in an owner's words (item 231)
+    await expect(page.getByTestId("signin-practice")).toContainText("A sample workspace to try the app on this computer.");
+    await expect(page.getByTestId("signin-connected")).toContainText("Your real account");
     const form = page.getByTestId("dev-email");
     await expect(form).toContainText("Practice: nothing is sent and nothing is kept.");
     // Practice has no API, so there is no Apple row and no keychain to sign in to

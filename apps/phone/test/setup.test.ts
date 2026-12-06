@@ -70,6 +70,19 @@ describe("the app's setup", () => {
     expect(typeof practice.typeDigits).toBe("function");
   });
 
+  it("gives Practice the full composer: its pretend Mac gives Work, and the floor still holds Terminal and Manage back", async () => {
+    const setup = phoneSetup({ ...options, apiOrigin: undefined, watch: new VaultWatch() });
+    const { backend, practice } = setup.practice();
+    expect(practice).toBeTruthy();
+    // A Mac as the vault keeps one; the pretend link reads only its two ids.
+    const opened = await backend.connect({ hostId: "P".repeat(43), deviceId: "0F8FAD5B-D9CB-469F-A165-70867728950E" } as never);
+    if (!opened.ok) throw new Error("practice did not connect");
+    const status = await opened.link.request({ t: "status" });
+    expect(status?.grant).toEqual({ level: "work", terminal: false, manage: false });
+    expect(await opened.link.request({ t: "term_open" })).toEqual({ t: "refused", reason: "level" });
+    opened.link.close();
+  });
+
   it("tells the frame what the vault said", async () => {
     const watch = new VaultWatch();
     const keychain = memoryKeychain();

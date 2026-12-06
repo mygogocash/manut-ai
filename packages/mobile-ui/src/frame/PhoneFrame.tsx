@@ -1,0 +1,573 @@
+// The phone app's one screen once it has something to show (item 330, inside item 336's shell; docs/design/redesign/flows/
+// machines.md, "Chat on the phone" and "Approve on the phone"): the chat the app opens on, Home with what waits, More with
+// the Macs, the drawer for everything else, and an approval as a bottom sheet over everything.
+//
+// It owns the one list of Macs (`useMachines`), and hands each page the `MacRemote` it draws from, so the app holds one
+// session to each Mac whichever page is open. Nothing here answers anything: the sheet and the cards answer through the
+// remote, which the Mac settles through approval-core (AskSheet.tsx, model.ts). What the frame decides is only where the
+// person is: which page (a stack, so a chat opened from a card has Back), whether the drawer is out, and which sheet, if
+// any, is up. A tab, Back or the drawer closes a sheet the way Answer later does: nothing is sent.
+//
+// Before a Mac is paired there is no chat to open: the bare frame holds the Your Mac page's pairing screen, as before.
+// The Your Mac page itself (pairing, the Macs and their controls) is the host's (host.tsx `YourMac`).
+import type { MacBackend } from "@manut/machine-client";
+import { BrandMark, Button, Skeleton, ToastShelf, useToasts } from "@manut/ui-kit";
+import { useCallback, useEffect, useId, useMemo, useRef, useState, type ReactNode } from "react";
+import { ChatTitle } from "../chat/ChatTitle";
+import { CloudAccount, CloudSessionProvider, useCloudSession } from "../cloud/CloudAccount";
+import { cloudClient, type CloudWorkspace } from "../cloud/client";
+import { CloudChatPage, CloudManutPage, FeedCard } from "../cloud/CloudPages";
+import { useWorkspaceReads, workspaceOf } from "../cloud/useWorkspaceReads";
+import { detailOf } from "../cloud/asks";
+import { offlineEn } from "../strings/offline";
+import { cloudReadsEn } from "../strings/cloudReads";
+import { OfflineStorage } from "../offline/OfflineStorage";
+import { isCompanion } from "../chat/model";
+import { MobileHostProvider, useMobileHost } from "../host";
+import { useMachines } from "../mac/useMachines";
+import { MoreAction, MoreHub, MorePill, usePrefs, type MoreTile } from "../more";
+import { SearchOverlay } from "../settings/SearchOverlay";
+import { SettingsSheet } from "../settings/SettingsSheet";
+import { useSettingsPrefs } from "../settings/useLook";
+import { MobileShell, PracticePill, type PracticeNote } from "../shell/MobileShell";
+import { pinTab, popOff, pushOnto, rootOf, topOf, type PinnedTab, type Stack, type TabId } from "../shell/model";
+import { fill, moreWordsOf, shellWordsOf, type MobileStrings, type MobileWords } from "../strings/frame";
+import { AskSheet } from "./AskSheet";
+import { useAskHaptics } from "./askHaptics";
+import { ChatPage } from "./ChatPage";
+import { Drawer, placeOf, type Page } from "./Drawer";
+import { useBackOnline, useKeyboardInset, useNow, useSwipe, useWide } from "./hooks";
+import { MacIcon, NeedsIcon, NewChatIcon } from "./icons";
+import {
+  EDGE_PX,
+  chatLive,
+  chatsOf,
+  firstChat,
+  forgetSheets,
+  listsSettled,
+  rememberSheet,
+  samePlace,
+  sheetAsk,
+  sheetDone,
+  sheetKey,
+  type ChatPlace,
+  type PhoneChat,
+} from "./model";
+import { ManutPage, MorePage, NeedsPage, NewPage } from "./Pages";
+import { searchSourcesOf } from "./searchSources";
+import { HomeComposer, composerState } from "../screens/home";
+import { PhoneHome } from "../screens/home/PhoneHome";
+import "./frame.css";
+
+/** How long the app waits for every Mac's chats before it opens on what it has: a Mac that is slow to answer does not keep a
+ *  person from the chat another has already sent. */
+export const SETTLE_MS = 4000;
+
+/** The pinned tabs this frame can open (MobileHost `pinnedTabs`, or the preferences store's `pinnedTabs`): Needs you, the tile Gate
+ *  G2 names, and Your Mac. Each is also a tile of More (item 339). */
+const PINNABLE: Readonly<Record<string, Page>> = { needs: { kind: "needs" }, machines: { kind: "mac" } };
+
+export interface FrameProps {
+  s: MobileStrings;
+  words: MobileWords;
+  /** The live backend, or Practice mode's pretend Mac. */
+  backend: MacBackend;
+  /** Whether this is Practice mode, for the pill that says so. The host's Your Mac page knows the pretend Mac itself. */
+  practice: boolean;
+  /** What the Practice pill says to a screen reader, and its way out (item 336). The frame's own note when not given. */
+  practiceNote?: PracticeNote;
+  /** The clock, in milliseconds. `Date.now` in the app; a test hands its own. */
+  clock?: () => number;
+  /** A note under the chrome for as long as it is shown. */
+  bar?: ReactNode;
+  /** Under the pairing screen while no Mac is paired (the way into Practice mode). */
+  unpaired?: ReactNode;
+}
+
+/** The frame before there is a chat to open: the brand's mark and name where the title is, and the page's own content. */
+export function BareFrame({ children, bar, practice }: { children: ReactNode; bar?: ReactNode; practice?: { words: { practice: string; exitPractice: string }; note: PracticeNote } | null }) {
+  return (
+    <main className="pf pf-bare" data-testid="phone-frame">
+      <header className="pf-bar">
+        <BrandMark />
+        {/* Not a heading: the page under it (the pairing screen, "Your Mac") has its own, and a page has one. */}
+        <span className="pf-title">Manut AI</span>
+        {practice && <PracticePill words={practice.words} practice={practice.note} />}
+      </header>
+      {bar}
+      <div className="pf-scroll">
+        <div className="pf-page">{children}</div>
+      </div>
+    </main>
+  );
+}
+
+/** The tab a page belongs to, read from the root of its stack: Home holds Needs you, Manut holds the chats, More holds the
+ *  Macs and New chat. Needs you is its own tab when the person pinned it. */
+function tabOf(root: Page, pinned: ReadonlySet<string>): TabId {
+  switch (root.kind) {
+    case "home":
+      return "home";
+    case "needs":
+      return pinned.has("needs") ? pinTab("needs") : "home";
+    case "mac":
+      return pinned.has("machines") ? pinTab("machines") : "more";
+    case "more":
+    case "new":
+      return "more";
+    default:
+      return "manut";
+  }
+}
+
+/** The Manut tab's page: on a signed-in phone, the workspace's lifelong conversation (item 341e, the `manut` page);
+ *  otherwise Manut's own chat (`buddy`) where a Mac lists one, else the chat the app opens on (model.ts `firstChat`), else
+ *  Manut's greeting. */
+function manutPage(chats: readonly PhoneChat[], cloud: boolean): Page {
+  if (cloud) return { kind: "manut" };
+  const chat = chats.find((c) => c.row.chat === "buddy") ?? firstChat(chats);
+  return chat ? { kind: "chat", place: placeOf(chat) } : { kind: "manut" };
+}
+
+/** The client the reads hook holds while the frame has no session: it is never asked, since there is no workspace. */
+const NO_CLIENT = cloudClient({ send: async () => ({ error: "offline" }), forget: async () => false });
+
+/** The workspaces of the session the frame last knew signed in. They are kept while the account checks the session again
+ *  (a read found it over) or cannot reach the API, so the screens do not empty and read again by themselves while it
+ *  checks; they go when the account says the person is signed out. */
+function useKnownWorkspaces(): readonly CloudWorkspace[] | null {
+  const session = useCloudSession();
+  const phase = session?.account.phase ?? null;
+  const [known, setKnown] = useState<readonly CloudWorkspace[] | null>(null);
+  useEffect(() => {
+    if (phase === null || phase.name === "out" || phase.name === "off" || phase.name === "email" || phase.name === "code") setKnown(null);
+    else if (phase.name === "in") setKnown(phase.workspaces);
+  }, [phase]);
+  return phase?.name === "in" ? phase.workspaces : known;
+}
+
+/** The frame, with the one cloud session its screens share where the host has a cloud (item 341e). */
+export function PhoneFrame(props: FrameProps) {
+  return (
+    <CloudSessionProvider {...(props.clock ? { clock: props.clock } : {})}>
+      <FrameBody {...props} />
+    </CloudSessionProvider>
+  );
+}
+
+function FrameBody({ s, words, backend, practice, practiceNote, clock = Date.now, bar, unpaired }: FrameProps) {
+  const m = s.mac;
+  const f = words.frame;
+  const shellWords = shellWordsOf(f);
+  const machines = useMachines(backend);
+  const host = useMobileHost();
+  const { YourMac, haptics, pinnedTabs: hostPins, start, onSearch, settings } = host;
+  const sw = words.settings;
+  const lookPrefs = useSettingsPrefs();
+  const { prefs } = usePrefs();
+  const wide = useWide();
+  const keyboard = useKeyboardInset();
+  const now = useNow(clock);
+  const drawerId = useId();
+  const toasts = useToasts();
+  // The workspace a signed-in phone reads (item 341e): its conversations, its lifelong conversation with Manut, its update
+  // feed and its requests, through the shared cloud client. None in practice, with no API, or signed out.
+  const session = useCloudSession();
+  const { offline: copy } = useMobileHost();
+  const workspace = workspaceOf(useKnownWorkspaces() ?? []);
+  const check = session?.account.check;
+  const keepWords = useMemo(() => ({ you: m.you, manut: f["phone.manut"] }), [m.you, f]);
+  const ended = useMemo(() => () => void check?.(), [check]);
+  const reads = useWorkspaceReads({
+    client: session?.client ?? NO_CLIENT,
+    workspace: session ? workspace : null,
+    ended,
+    offline: copy,
+    keepWords,
+    feedWords: words.feed ?? null,
+    reason: offlineEn.reason,
+    clock,
+  });
+  const cloudOn = session !== null && workspace !== null;
+  const cloudChats = reads.threads.state === "ok" ? reads.threads.value : [];
+  const [stack, setStack] = useState<Stack<Page> | null>(null);
+  const [menu, setMenu] = useState(false);
+  const menuOpen = useRef(false);
+  menuOpen.current = menu;
+  const [sheet, setSheet] = useState<{ place: ChatPlace; ask: string } | null>(null);
+  const [shown, setShown] = useState<ReadonlySet<string>>(() => new Set());
+  const [patient, setPatient] = useState(false);
+  // Settings (a page sheet) or Search (a full-screen overlay), opened from More and the drawer (item 340). Either is modal: the page
+  // under it is out of reach, and closing it only closes it.
+  const [top, setTop] = useState<"settings" | "search" | null>(null);
+  // The host a screen under the shell sees: this frame draws Settings and Search itself (they need its Macs and chats), so it
+  // gives More and the drawer the two ways in. With no words for them, none is given and nothing is drawn dead.
+  // When either opens from the drawer, its close hands the focus to the menu button: the drawer is shut and inert by then, so
+  // the element the overlay would return to cannot take it and the focus would drop to the top of the page.
+  const fromDrawer = useRef(false);
+  const openSettings = useCallback(() => {
+    fromDrawer.current = menuOpen.current;
+    setMenu(false);
+    setTop("settings");
+  }, []);
+  const openSearch = useCallback(() => {
+    fromDrawer.current = menuOpen.current;
+    setMenu(false);
+    setTop("search");
+  }, []);
+  const closeTop = () => {
+    // A result that opened a page has already asked for the page's title: the destination is announced, not the menu button.
+    if (fromDrawer.current && refocus.current !== "title") refocus.current = "menu";
+    fromDrawer.current = false;
+    setTop(null);
+  };
+  const shellHost = useMemo(() => (sw ? { ...host, onSearch: openSearch, onSettings: openSettings } : host), [host, sw, openSearch, openSettings]);
+  const frame = useRef<HTMLDivElement>(null);
+  const title = useRef<HTMLHeadingElement>(null);
+  // Where the focus goes after the next render: the page's title when a page was opened (so a screen reader says where it
+  // is), the menu button when the drawer was closed without going anywhere.
+  const refocus = useRef<"title" | "menu" | null>(null);
+
+  const page = stack ? topOf(stack) : null;
+  const ready = machines?.ready === true;
+  const entries = machines?.entries ?? [];
+  const chats = machines ? chatsOf(machines) : [];
+  const multi = entries.length > 1;
+  const settled = machines ? listsSettled(machines) : false;
+  const place = page?.kind === "chat" ? page.place : null;
+  const remote = (place && entries.find((e) => e.id === place.host)?.remote) || null;
+  const view = remote?.view ?? null;
+  const modal = !wide;
+  const waitingCount = chats.filter((c) => c.row.state === "needs_you").length;
+  // The tabs pinned beside the three: the host's own list where it gives one, else what the person pinned on More, kept in the
+  // preferences store. Each is named in the frame's words.
+  const labelOf = (id: string): PinnedTab =>
+    id === "needs"
+      ? { id, label: f["phone.needsYou"], ...(waitingCount > 0 ? { badge: waitingCount } : {}) }
+      : { id, label: f["phone.yourMac"] };
+  const pinnedTabs: readonly PinnedTab[] = hostPins ?? prefs.pinnedTabs.filter((id) => Object.hasOwn(PINNABLE, id)).map(labelOf);
+  const pinnedIds = new Set(pinnedTabs.map((t) => t.id).filter((id) => Object.hasOwn(PINNABLE, id)));
+
+  useBackOnline(machines, () => toasts.say(f["phone.backOnline"]));
+  // The chat on screen is where an answer is pressed, on its card or on its sheet: a haptic once the Mac settles or refuses it.
+  useAskHaptics(haptics, place ? `${place.host}\n${place.chat}` : null, view?.phase === "paired" && view.open ? view.open.asks : null);
+
+  // The app opens on the last chat that needs the person, else the newest, else Manut's greeting, once every Mac has said
+  // what it has (or the wait has gone on long enough). A starting place the host was given (a notification's tap) opens at
+  // once, over Home, so Back leads to everything else that waits.
+  useEffect(() => {
+    if (!ready || entries.length === 0 || stack !== null) return;
+    const wait = setTimeout(() => setPatient(true), SETTLE_MS);
+    return () => clearTimeout(wait);
+  }, [ready, entries.length, stack]);
+  const startHost = start && entries.some((e) => e.id === start.host) ? start.host : null;
+  const startChat = startHost !== null ? (start?.chat ?? null) : null;
+  // A signed-in phone with no Mac opens at once on the Manut tab, its workspace's lifelong conversation (item 341e).
+  const opening = stack === null && ready && ((entries.length > 0 && (startChat !== null || settled || patient)) || (entries.length === 0 && cloudOn));
+  const opensOn = opening && startChat === null ? firstChat(chats) : null;
+  const opensHost = opensOn?.host, opensChat = opensOn?.row.chat;
+  useEffect(() => {
+    if (!opening) return;
+    if (startHost !== null && startChat !== null) {
+      const at: ChatPlace = { host: startHost, chat: startChat };
+      setShown((was) => forgetSheets(was, at));
+      setStack(pushOnto(rootOf<Page>({ kind: "home" }), { kind: "chat", place: at }));
+      return;
+    }
+    setStack(rootOf<Page>(opensHost !== undefined && opensChat !== undefined ? { kind: "chat", place: { host: opensHost, chat: opensChat } } : { kind: "manut" }));
+  }, [opening, opensHost, opensChat, startHost, startChat]);
+
+  // The chat on screen is the one its Mac has open: ask for it when the page is a chat, and again if the Mac comes up late.
+  const paired = view?.phase === "paired";
+  const chatId = place?.chat ?? null, chatHost = place?.host ?? null;
+  useEffect(() => {
+    if (remote && chatId !== null && paired) void remote.openChat(chatId);
+  }, [remote, chatId, paired]);
+
+  // The sheet: the next approval of the chat on screen that this phone can answer, once; closed, it waits in the chat.
+  const candidate = place && remote && view ? sheetAsk(view, place, remote, shown) : null;
+  const candidateId = candidate?.id ?? null;
+  const sheetOn = sheet !== null;
+  // The drawer is a cover over the page on a phone only. On a tablet it is a sidebar beside the page and covers nothing, so a
+  // menu left open when the screen widened neither holds a sheet back nor makes the page modal; and the open state is let go
+  // of at the widening, or narrowing again would bring back a drawer that nobody opened, over whatever is in front by then.
+  const drawerOpen = modal && menu;
+  const modalOpen = drawerOpen || sheetOn || top !== null;
+  useEffect(() => {
+    if (wide) setMenu(false);
+  }, [wide]);
+  useEffect(() => {
+    if (!sheetOn && candidateId !== null && chatHost !== null && chatId !== null && !drawerOpen && top === null) setSheet({ place: { host: chatHost, chat: chatId }, ask: candidateId });
+  }, [sheetOn, candidateId, chatHost, chatId, drawerOpen, top]);
+  const sheetRemote = sheet ? (entries.find((e) => e.id === sheet.place.host)?.remote ?? null) : null;
+  const sheetView = sheetRemote?.view ?? null;
+  // The sheet goes by itself once its ask is settled (by this phone's answer, or at the Mac), or its Mac is gone; a closed or
+  // answered one is remembered, so it does not come back for the same ask.
+  const sheetGone = sheet !== null && (!sheetView || sheetDone(sheetView, sheet.place, sheet.ask));
+  const closeSheet = () => {
+    if (!sheet) return;
+    setShown((was) => rememberSheet(was, sheetKey(sheet.place, sheet.ask)));
+    setSheet(null);
+  };
+  useEffect(() => {
+    if (!sheetGone || !sheet) return;
+    setShown((was) => rememberSheet(was, sheetKey(sheet.place, sheet.ask)));
+    setSheet(null);
+  }, [sheetGone, sheet]);
+
+  useEffect(() => {
+    const to = refocus.current;
+    refocus.current = null;
+    if (to === "title") title.current?.focus();
+    // A page with Back has no menu button, so the focus falls back to Back: shut, the drawer is inert and would drop it.
+    else if (to === "menu") frame.current?.querySelector<HTMLElement>("[data-menu], [data-testid=shell-back]")?.focus();
+  });
+
+  /** Moves to the stack `next`: the Mac of the chat left goes back to its list, unless the page now on screen is a chat of
+   *  the same Mac, which takes over. A sheet that was up is closed as Answer later closes it: remembered, never answered. */
+  const moveTo = (next: Stack<Page>) => {
+    const to = topOf(next);
+    // A tick for reaching another page; pressing the page already shown (a chat opened again for its sheet) moves nothing.
+    const moved = page === null || page.kind !== to.kind || (page.kind === "chat" && to.kind === "chat" && !samePlace(page.place, to.place));
+    if (moved) haptics?.selection();
+    if (page?.kind === "chat" && !(to.kind === "chat" && to.place.host === page.place.host)) {
+      entries.find((e) => e.id === page.place.host)?.remote.closeChat();
+    }
+    if (sheet) setShown((was) => rememberSheet(was, sheetKey(sheet.place, sheet.ask)));
+    refocus.current = "title";
+    setSheet(null);
+    setStack(next);
+    setMenu(false);
+    setTop(null);
+  };
+  /** A drawer row and a page's link open a root; a card (`again`) opens its chat on top of the page it is on, with Back, and
+   *  puts the chat's waiting approval up again even if it was closed before. */
+  const go = (next: Page, again = false) => {
+    moveTo(again && stack ? pushOnto(stack, next) : rootOf(next));
+    // After moveTo, which remembers a sheet that was up: the card's chat puts its approval up again all the same.
+    if (again && next.kind === "chat") setShown((was) => forgetSheets(was, next.place));
+  };
+  const back = stack && stack.length > 1 ? () => moveTo(popOff(stack)) : null;
+  const onTab = (tab: TabId) => {
+    const target: Page | undefined =
+      tab === "home" ? { kind: "home" } : tab === "more" ? { kind: "more" } : tab === "manut" ? manutPage(chats, cloudOn) : PINNABLE[tab.slice(4)];
+    if (!target) return;
+    // The tab the person is on takes them back to its root, as a tab bar does; the root itself is left as it is. The tab is read
+    // from the root, not by resolving Manut's page again: a chat that arrived since would otherwise look like another page and
+    // replace the open root, throwing away what was stacked above it.
+    if (stack && tabOf(stack[0], pinnedIds) === tab) {
+      if (stack.length > 1) moveTo(rootOf(stack[0]));
+      return;
+    }
+    moveTo(rootOf(target));
+  };
+  const closeMenu = () => {
+    refocus.current = "menu";
+    setMenu(false);
+  };
+  // The edge is refused where the touch starts if something modal is up, and again where the lift ends: a sheet can come up
+  // while the finger is on its way in, and the drawer must not open over it.
+  const edge = useSwipe(
+    (way) => {
+      if (way === "open" && modal && !modalOpen) setMenu(true);
+    },
+    (x) => x <= EDGE_PX && !modalOpen,
+  );
+
+  const pill = practice ? (practiceNote ?? { note: f["phone.practiceNote"] }) : null;
+  const barePractice = pill ? { words: shellWords, note: pill } : null;
+  if (!machines || !ready) {
+    return (
+      <BareFrame {...(bar ? { bar } : {})} practice={barePractice}>
+        <Skeleton label={m.checking} lines={["100%", "72%"]} />
+      </BareFrame>
+    );
+  }
+  if (entries.length === 0 && !cloudOn) {
+    return (
+      <BareFrame {...(bar ? { bar } : {})} practice={barePractice}>
+        <YourMac machines={machines} now={clock} />
+        <CloudAccount />
+        <OfflineStorage />
+        {unpaired}
+      </BareFrame>
+    );
+  }
+
+  const canStart = entries.some((e) => e.remote.may("start"));
+  const row = place ? chats.find((c) => samePlace(placeOf(c), place)) : undefined;
+  const cloudThread = page?.kind === "cloud" ? cloudChats.find((t) => t.id === page.thread) : undefined;
+  // The drawer lists the workspace's chats after the Macs', each saying where it lives; with cloud chats beside them, a
+  // Mac's chat says which Mac it is on even when there is only one.
+  // A failed read of the chats says so in the drawer and offers to read again, and is not shown as no chats.
+  const threadsFailed = reads.threads.state === "failed" ? reads.threads : null;
+  const cloudList =
+    cloudOn && (cloudChats.length > 0 || threadsFailed)
+      ? {
+          where: cloudReadsEn.inCloud,
+          chats: cloudChats,
+          ...(threadsFailed ? { failed: { text: threadsFailed.offline ? cloudReadsEn.offline : cloudReadsEn.failed, retryLabel: cloudReadsEn.retry, retry: () => void reads.retry() } } : {}),
+        }
+      : null;
+  const markWhere = multi || cloudList !== null;
+  // The Manut tab on a signed-in phone is a chat too: the lifelong conversation, under the floating title (item 341e).
+  const cloudManut = cloudOn && page?.kind === "manut";
+  const chatLike = page?.kind === "chat" || page?.kind === "cloud" || cloudManut;
+  const heading =
+    page?.kind === "chat"
+      ? ((view?.phase === "paired" && view.open?.view.chat === page.place.chat ? view.open.view.title : "") || row?.row.title || "")
+      : page?.kind === "cloud"
+        ? (cloudThread?.title ?? "")
+      : page?.kind === "needs"
+        ? f["phone.needsYou"]
+        : page?.kind === "more"
+          ? f["phone.more"]
+          : page?.kind === "mac"
+            ? f["phone.yourMac"]
+          : page?.kind === "new"
+            ? f["phone.newChat"]
+            : page?.kind === "home"
+              ? f["phone.home"]
+              : f["phone.manut"];
+
+  let content: ReactNode;
+  if (page === null) {
+    content = (
+      <div className="pf-scroll">
+        <div className="pf-page">
+          <Skeleton label={m.loadingChats} lines={["100%", "72%", "48%"]} />
+        </div>
+      </div>
+    );
+  } else if (page.kind === "chat") {
+    content = remote ? (
+      <ChatPage key={`${page.place.host}\n${page.place.chat}`} s={s} words={f} remote={remote} place={page.place} now={now} companion={isCompanion(page.place.chat)} />
+    ) : (
+      <div className="pf-scroll" />
+    );
+  } else if (page.kind === "cloud") {
+    content =
+      cloudOn && session && workspace ? (
+        <CloudChatPage
+          key={page.thread}
+          client={session.client}
+          workspace={workspace}
+          thread={page.thread}
+          title={cloudThread?.title ?? ""}
+          w={cloudReadsEn}
+          s={s}
+          manut={f["phone.manut"]}
+          now={now}
+          offline={copy}
+          keepWords={keepWords}
+          reason={offlineEn.reason}
+          ended={ended}
+          clock={clock}
+        />
+      ) : (
+        <div className="pf-scroll" />
+      );
+  } else if (page.kind === "home") {
+    const feed = cloudOn && words.feed ? <FeedCard feed={reads.feed} words={words.feed} w={cloudReadsEn} s={s} now={now} retry={() => void reads.retry()} /> : null;
+    const waiting = cloudOn && reads.asks.state === "ok" ? reads.asks.value : [];
+    const first = waiting[0] ? (detailOf(waiting[0].record.request).text ?? cloudReadsEn.waiting) : "";
+    const cloudNeeds = waiting.length > 0 ? { count: waiting.length, title: first, open: () => go({ kind: "manut" }) } : null;
+    content = <PhoneHome s={s} words={f} machines={machines} chats={chats} multi={multi} settled={settled} now={now} go={go} feed={feed} cloudNeeds={cloudNeeds} />;
+  } else if (page.kind === "needs") {
+    content = <NeedsPage s={s} words={f} machines={machines} chats={chats} multi={multi} settled={settled} now={now} go={go} />;
+  } else if (page.kind === "more") {
+    // What exists now, and nothing that does not: Needs you (with its count) and Your Mac. A tile opens its page on top of More,
+    // so Back returns here.
+    const tiles: MoreTile[] = [
+      {
+        id: "needs",
+        title: f["phone.needsYou"],
+        hue: "arm",
+        icon: <NeedsIcon />,
+        ...(waitingCount > 0 ? { badge: waitingCount, name: fill(f["phone.needsYouCount"], { count: waitingCount }) } : {}),
+        open: () => go({ kind: "needs" }, true),
+      },
+      { id: "machines", title: f["phone.yourMac"], hue: "kit", icon: <MacIcon />, open: () => go({ kind: "mac" }, true) },
+    ];
+    content = <MoreHub words={moreWordsOf(f)} tiles={tiles} />;
+  } else if (page.kind === "mac") {
+    content = <MorePage machines={machines} now={clock} />;
+  } else if (page.kind === "new") {
+    content = <NewPage m={m} machines={machines} done={() => go({ kind: "manut" })} />;
+  } else if (cloudManut && workspace) {
+    content = <CloudManutPage reads={reads} workspace={workspace} w={cloudReadsEn} s={s} manut={f["phone.manut"]} now={now} />;
+  } else {
+    // `patient` ends the wait for the first page and nothing else: the loading lines follow the Macs' lists, however late.
+    content = <ManutPage s={s} words={f} machines={machines} chats={chats} multi={multi} settled={settled} now={now} go={go} />;
+  }
+
+  const sheetAskView = sheetView?.phase === "paired" && sheetView.open ? sheetView.open.view.asks.find((a) => a.id === sheet?.ask) : undefined;
+  return (
+    <MobileHostProvider host={shellHost}>
+    <MobileShell
+      words={shellWords}
+      tab={stack ? tabOf(stack[0], pinnedIds) : null}
+      onTab={onTab}
+      pinnable={(id) => Object.hasOwn(PINNABLE, id)}
+      // A chat has no bar: its name floats at the top centre over the one blur the thread scrolls under (item 338).
+      title={
+        page?.kind === "chat" ? (
+          <ChatTitle companion={isCompanion(page.place.chat)} name={f["phone.manut"]} title={heading} />
+        ) : chatLike ? (
+          <ChatTitle companion={cloudManut} name={f["phone.manut"]} title={heading} />
+        ) : (
+          heading
+        )
+      }
+      float={chatLike}
+      titleRef={title}
+      back={back}
+      menu={modal ? { open: menu, controls: drawerId, onOpen: () => setMenu(true) } : null}
+      action={
+        page?.kind === "more" ? (
+          <MoreAction words={moreWordsOf(f)} />
+        ) : // A chat's top right is Call's (item 346), left empty until it is built; New chat is in the drawer and More.
+        canStart && !chatLike ? (
+          <Button kind="icon" label={f["phone.newChat"]} className="ps-round" onClick={() => go({ kind: "new" })} testId="phone-new">
+            <NewChatIcon />
+          </Button>
+        ) : null
+      }
+      pinned={pinnedTabs}
+      practice={pill}
+      // Home's composer pill, or its one line saying why there is none, sits in the shell's slot above the tab bar. No other
+      // page has one yet (the chat keeps its own foot until item 338).
+      pill={page?.kind === "more" && (sw || onSearch) ? <MorePill words={moreWordsOf(f)} /> : page?.kind === "home" && entries.length > 0 ? <HomeComposer words={f} state={composerState(canStart)} onStart={() => go({ kind: "new" })} /> : null}
+      notes={bar}
+      keyboard={keyboard}
+      wide={wide}
+      modal={modalOpen}
+      rootRef={frame}
+      rootProps={edge}
+      sidebar={<Drawer m={m} words={f} chats={chats} cloud={cloudList} page={page} now={now} canStart={canStart} multi={markWhere} go={go} modal={false} open close={closeMenu} id={drawerId} inert={sheetOn} />}
+      drawer={<Drawer m={m} words={f} chats={chats} cloud={cloudList} page={page} now={now} canStart={canStart} multi={markWhere} go={go} modal open={menu} close={closeMenu} id={drawerId} />}
+      overlay={
+        <>
+          {sheet && sheetRemote && sheetView?.phase === "paired" && sheetView.open && sheetAskView?.kind === "approval" && (
+            <AskSheet
+              key={sheetKey(sheet.place, sheet.ask)}
+              m={m}
+              words={f}
+              ask={sheetAskView}
+              state={sheetView.open.asks.get(sheet.ask) ?? null}
+              remote={sheetRemote}
+              live={chatLive(sheetView)}
+              close={closeSheet}
+            />
+          )}
+          {sw && top === "settings" && <SettingsSheet words={sw} m={m} host={{ ...(settings ?? { version: "" }), prefs: lookPrefs }} machines={machines} practice={practice ? { exit: practiceNote?.exit } : null} close={closeTop} />}
+          {sw && top === "search" && <SearchOverlay words={sw} sources={searchSourcesOf(machines, chats, { multi, canStart, go })} close={closeTop} />}
+          <ToastShelf notes={toasts.notes} onGone={toasts.gone} />
+        </>
+      }
+    >
+      {content}
+    </MobileShell>
+    </MobileHostProvider>
+  );
+}

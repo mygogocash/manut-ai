@@ -7,9 +7,10 @@
 import { expect, test, type Page } from "@playwright/test";
 import { mkdirSync } from "node:fs";
 import { join } from "node:path";
-import { chatOpen } from "./start";
+import { chatOpen, settingsFromMenu } from "./start";
+import { MOCK_PORT } from "./mockPort";
 
-const MOCK = Number(process.env.MANUT_MOCK_PORT || 5308);
+const MOCK = MOCK_PORT;
 const SHOTS = process.env.MANUT_SHOTS || "";
 const TAG = process.env.MANUT_SHOT_TAG || "after";
 
@@ -47,7 +48,7 @@ async function open(page: Page, theme = "dark") {
   );
   await page.goto("/");
   await chatOpen(page);
-  await page.getByTestId("nav-settings").click();
+  await settingsFromMenu(page);
   await page.getByTestId("settings-nav-providers").click();
   await expect(page.getByTestId("providers-page")).toBeVisible();
   await expect(page.getByTestId("acpreg-pin")).toBeVisible();

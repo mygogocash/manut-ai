@@ -69,6 +69,8 @@ test("no update: the user row shows no button", async ({ page }) => {
   await expect.poll(() => calls(page)).toEqual(["check"]);
   await expect(page.getByTestId("update-btn")).toHaveCount(0);
   await expect(page.getByTestId("update-progress")).toHaveCount(0);
+  // and no dot on the person's name
+  await expect(page.getByTestId("update-dot")).toHaveCount(0);
 });
 
 test("a failed check stays quiet", async ({ page }) => {
@@ -85,6 +87,10 @@ test("update available: button with the version, in the side menu's foot above S
   // the side menu's foot holds the update button, above the account row (the foot slot sits there in the side menu)
   const btn = page.getByTestId("sidebar").getByTestId("update-btn");
   await expect(btn).toHaveText("Update to 0.1.2");
+  // a quiet dot is on the person's name as well (item 326, the flow's Updates), and a screen reader is told what it is: the name's
+  // button is named by its aria-label ("Account: <name>"), which gains ", update ready" while a version is ready
+  await expect(page.getByTestId("update-dot")).toBeVisible();
+  await expect(page.getByTestId("nav-settings")).toHaveAccessibleName(/^Account: .+, update ready$/);
   // inside the sidebar, above Settings, and nothing in the row overflows the sidebar
   const side = (await page.getByTestId("sidebar").boundingBox())!;
   const b = (await btn.boundingBox())!;
@@ -105,6 +111,8 @@ test("update available: button with the version, in the side menu's foot above S
   const prog = page.getByTestId("update-progress");
   await expect(prog).toHaveText("Updating 42%");
   await expect(page.getByTestId("update-btn")).toHaveCount(0);
+  // the download is the button's to say: the dot, which is for a version that is ready, has gone
+  await expect(page.getByTestId("update-dot")).toHaveCount(0);
   if (SHOTS) await page.getByTestId("sidebar").screenshot({ path: join(SHOTS, "manut-update-progress.png") });
   await page.evaluate(() => (window as unknown as { __updGo: () => void }).__updGo());
   await expect.poll(() => calls(page)).toEqual(["check", "install", "relaunch"]);

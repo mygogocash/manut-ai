@@ -1,13 +1,14 @@
-// The side menu's rules as the design canvas draws them: which row is current for each place in the app, the page each
-// row opens, which member Home's ask box talks to, and which threads the Recent list names.
+// The side menu's rules as the chat-first redesign draws it (item 323): which row is lit for each place in the app, More's
+// entries, the page each row opens, which member Home's ask box talks to, which threads the chats list, and the day each sits
+// under.
 import { describe, expect, it } from "vitest";
-import { currentRow, homeBot, MENU_ROWS, recentParts, recentThreads, rowPage } from "./menu";
+import { byChatDay, chatDay, currentMore, currentRow, homeBot, MENU_ROWS, MORE_ENTRIES, moreEntries, recentParts, recentThreads, rowPage, TOP_ROWS } from "./menu";
 import { threadRowKey } from "./rows";
 import type { Ui } from "../state/store";
 import type { ThreadRow } from "../threads/types";
 
-/** The row marked current with `view` open. */
-const at = (view: Ui["view"], selectedBot: string | null = "buddy", thread: string | null = null) => currentRow({ view, thread }, selectedBot);
+/** The row lit with `view` open; Buddy is the lead, as the seed's default member is. */
+const at = (view: Ui["view"], selectedBot: string | null = "buddy", thread: string | null = null) => currentRow({ view, thread }, selectedBot, "buddy");
 
 const row = (thread: string, title: string, started_at: number, last?: number): ThreadRow => ({
   thread,
@@ -21,8 +22,32 @@ const row = (thread: string, title: string, started_at: number, last?: number): 
 });
 
 describe("the side menu's rows", () => {
-  it("are the canvas's rows, top to bottom", () => {
+  it("are New chat, Manut, Search, Needs you and My team at the top, as the redesign's SidebarRow orders them", () => {
+    expect(TOP_ROWS).toEqual(["new", "manut", "search", "needs", "team"]);
+  });
+
+  it("keep every page the menu opened, for ⌘K's Go to and the pages' empty states", () => {
     expect(MENU_ROWS).toEqual(["new", "needs", "team", "code", "artifacts", "customize", "history"]);
+  });
+});
+
+describe("More's entries", () => {
+  it("are Artifacts, Customize, Activity, Automations and Machines", () => {
+    expect(MORE_ENTRIES).toEqual(["artifacts", "customize", "activity", "automations", "machines"]);
+    expect(moreEntries(false)).toEqual(MORE_ENTRIES);
+  });
+
+  it("leave out of a helper's menu Activity and Automations, which are the owner's pages alone", () => {
+    expect(moreEntries(true)).toEqual(["artifacts", "customize", "machines"]);
+  });
+
+  it("mark the entry whose page is open: Plugins is Customize's, and Machines is Settings' page", () => {
+    const more = (view: Ui["view"], settingsPage = "general") => currentMore({ view, settingsPage });
+    for (const e of ["artifacts", "customize", "activity", "automations"] as const) expect(more(e), e).toBe(e);
+    expect(more("plugins")).toBe("customize");
+    expect(more("settings", "machines")).toBe("machines");
+    expect(more("settings", "general")).toBeNull();
+    for (const v of ["home", "chat", "needs", "team", "code", "history"] as const) expect(more(v), v).toBeNull();
   });
 });
 
@@ -33,38 +58,76 @@ describe("the page a row opens", () => {
   });
 });
 
-describe("the current row", () => {
-  it("is New on Home, the page the New row and the brand mark open", () => {
+describe("the lit row", () => {
+  it("is New chat on Home, the page New chat opens", () => {
     expect(at("home")).toBe("new");
   });
 
-  it("is New before any member is open, as the app starts on Home", () => {
+  it("is New chat before any member is open, as the app starts on Home", () => {
     expect(at("chat", null)).toBe("new");
   });
 
-  it("is Team on any member's main chat, Buddy's too: a member's page marks Team", () => {
-    for (const bot of ["buddy", "nam", "pim", "ton", "kit"]) expect(at("chat", bot), bot).toBe("team");
+  it("is Manut on the lead's main chat, and My team on any other member's", () => {
+    expect(at("chat", "buddy")).toBe("manut");
+    for (const bot of ["nam", "pim", "ton", "kit"]) expect(at("chat", bot), bot).toBe("team");
+    // Manut's updates are a page of the Manut page, so its row stays lit there (item 333a)
+    expect(at("updates")).toBe("manut");
+    // with no lead known, every member's chat is the team's
+    expect(currentRow({ view: "chat", thread: null }, "buddy")).toBe("team");
   });
 
-  it("is none in a thread, Buddy's or another member's", () => {
+  it("is none in a thread, the lead's or another member's: a chat is a conversation, not a place", () => {
     expect(at("chat", "buddy", "t1")).toBeNull();
     expect(at("chat", "kit", "t2")).toBeNull();
   });
 
-  it("is the page's own row on Needs you, Team, Artifacts, Customize and History", () => {
-    for (const page of ["needs", "team", "artifacts", "customize", "history"] as const) expect(at(page), page).toBe(page);
+  it("is the page's own row on Needs you and My team", () => {
+    for (const page of ["needs", "team"] as const) expect(at(page), page).toBe(page);
   });
 
   it("is Code on the Code page, in a terminal session and on Tasks", () => {
     for (const view of ["code", "session", "tasks"] as const) expect(at(view), view).toBe("code");
   });
 
-  it("is Customize on Automations and Plugins, the entries Customize offers", () => {
-    for (const view of ["automations", "plugins"] as const) expect(at(view), view).toBe("customize");
+  it("is More on Artifacts, Customize, Activity, Automations and Plugins, the pages its menu opens", () => {
+    for (const view of ["artifacts", "customize", "activity", "automations", "plugins"] as const) expect(at(view), view).toBe("more");
   });
 
-  it("is none in Settings", () => {
+  it("is none on History, which ⌘K's Search opens, and none in Settings", () => {
+    expect(at("history")).toBeNull();
     expect(at("settings")).toBeNull();
+  });
+});
+
+describe("the day a chat sits under", () => {
+  // Friday 4 December 2026, 15:00 here
+  const NOW = new Date(2026, 11, 4, 15, 0).getTime();
+  const sec = (d: number, h = 10, m = 0) => new Date(2026, 11, d, h, m).getTime() / 1000;
+
+  it("is Today from midnight, Yesterday the calendar day before, This week the five before that, and Earlier before", () => {
+    expect(chatDay(sec(4, 0, 0), NOW)).toBe("today");
+    expect(chatDay(sec(4, 14, 59), NOW)).toBe("today");
+    expect(chatDay(sec(3, 23, 59), NOW)).toBe("yesterday");
+    expect(chatDay(sec(3, 0, 0), NOW)).toBe("yesterday");
+    expect(chatDay(sec(2, 23, 59), NOW)).toBe("week");
+    // six calendar days back is the week's first day, and the seventh is Earlier
+    expect(chatDay(new Date(2026, 10, 28, 0, 0).getTime() / 1000, NOW)).toBe("week");
+    expect(chatDay(new Date(2026, 10, 27, 23, 59).getTime() / 1000, NOW)).toBe("earlier");
+    expect(chatDay(0, NOW)).toBe("earlier");
+  });
+
+  it("counts a time ahead of the clock as today", () => {
+    expect(chatDay(NOW / 1000 + 3600, NOW)).toBe("today");
+  });
+
+  it("groups the chats in that order, keeping their order inside a day and leaving out a day with none", () => {
+    const rows = [{ id: "a", ts: sec(4) }, { id: "b", ts: sec(4, 9) }, { id: "c", ts: sec(1) }, { id: "d", ts: new Date(2026, 10, 10).getTime() / 1000 }];
+    expect(byChatDay(rows, NOW).map((g) => [g.day, g.rows.map((r) => r.id)])).toEqual([
+      ["today", ["a", "b"]],
+      ["week", ["c"]],
+      ["earlier", ["d"]],
+    ]);
+    expect(byChatDay([], NOW)).toEqual([]);
   });
 });
 
@@ -123,9 +186,8 @@ describe("the Recent list", () => {
 });
 
 describe("the places Mission Control adds", () => {
-  it("marks History for the activity log, which is History's own place, and no row for a job's page", () => {
-    expect(at("activity")).toBe("history");
-    expect(at("job")).toBeNull();
+  it("lights More for the activity log, More's Activity", () => {
+    expect(at("activity")).toBe("more");
   });
 });
 

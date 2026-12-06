@@ -60,11 +60,14 @@ describe("the defaults", () => {
     }
   });
 
-  it("are ⌘ on macOS and Ctrl elsewhere, ⌘T only on macOS, and Ctrl+` on both", () => {
+  it("are ⌘ on macOS and Ctrl elsewhere, and Ctrl+` on both", () => {
     expect(keysText(defaultKeys(true).search, true)).toBe("⌘K");
     expect(keysText(defaultKeys(false).search, false)).toBe("Ctrl+K");
-    expect(keysText(defaultKeys(true)["new-session"], true)).toBe("⌘N · ⌘T");
-    expect(keysText(defaultKeys(false)["new-session"], false)).toBe("Ctrl+N");
+    // item 301: ⌘N is a new chat with Manut and ⌘⇧O is too, as in ChatGPT; a new coding session or terminal is ⌘⇧N, and there is no ⌘T
+    expect(keysText(defaultKeys(true)["new-chat"], true)).toBe("⌘N · ⇧⌘O");
+    expect(keysText(defaultKeys(false)["new-chat"], false)).toBe("Ctrl+N · Ctrl+Shift+O");
+    expect(keysText(defaultKeys(true)["new-session"], true)).toBe("⇧⌘N");
+    expect(keysText(defaultKeys(false)["new-session"], false)).toBe("Ctrl+Shift+N");
     expect(keysText(defaultKeys(true).terminal, true)).toBe("⌃`");
     expect(keysText(defaultKeys(true).graph, true)).toBe("⇧⌘G");
     expect(keysText(defaultKeys(false)["session-next"], false)).toBe("Ctrl+Shift+]");
@@ -396,32 +399,32 @@ describe("an action can hold several keys (item 99)", () => {
   });
 
   it("checks only the key it adds: the keys it has are the person's, or the defaults", () => {
-    // New chat has ⌘N and ⌘T to begin with; adding a third key does not look at them again
-    expect(addKey("new-session", c("KeyB", { meta: true }), true)).toEqual({ ok: true });
-    expect(keysText(currentKeys(true)["new-session"], true)).toBe("⌘N · ⌘T · ⌘B");
+    // New chat has ⌘N and ⌘⇧O to begin with; adding a third key does not look at them again
+    expect(addKey("new-chat", c("KeyB", { meta: true }), true)).toEqual({ ok: true });
+    expect(keysText(currentKeys(true)["new-chat"], true)).toBe("⌘N · ⇧⌘O · ⌘B");
     expect(addKey("settings", c("KeyK", { meta: true }), true)).toEqual({ ok: false, why: "taken", by: "search" });
     expect(addKey("settings", c("KeyQ", { meta: true }), true)).toEqual({ ok: false, why: "system" });
     expect(addKey("settings", c("KeyC", { meta: true }), true)).toEqual({ ok: false, why: "editing" });
   });
 
   it("removes one key and leaves the others, down to none, and Reset brings the defaults back", () => {
-    removeKey("new-session", c("KeyT", { meta: true }), true);
-    expect(keysText(currentKeys(true)["new-session"], true)).toBe("⌘N");
-    expect(shortcutFor(press("t", "KeyT", { metaKey: true }), true)).toBeNull();
-    expect(shortcutFor(press("n", "KeyN", { metaKey: true }), true)).toEqual({ kind: "new-session" });
-    removeKey("new-session", c("KeyN", { meta: true }), true);
-    expect(currentKeys(true)["new-session"]).toEqual([]);
+    removeKey("new-chat", c("KeyO", { meta: true, shift: true }), true);
+    expect(keysText(currentKeys(true)["new-chat"], true)).toBe("⌘N");
+    expect(shortcutFor(press("o", "KeyO", { metaKey: true, shiftKey: true }), true)).toBeNull();
+    expect(shortcutFor(press("n", "KeyN", { metaKey: true }), true)).toEqual({ kind: "new-chat" });
+    removeKey("new-chat", c("KeyN", { meta: true }), true);
+    expect(currentKeys(true)["new-chat"]).toEqual([]);
     forgetKeys();
-    expect(currentKeys(true)["new-session"]).toEqual([]);
-    resetKeys("new-session");
-    expect(keysText(currentKeys(true)["new-session"], true)).toBe("⌘N · ⌘T");
+    expect(currentKeys(true)["new-chat"]).toEqual([]);
+    resetKeys("new-chat");
+    expect(keysText(currentKeys(true)["new-chat"], true)).toBe("⌘N · ⇧⌘O");
   });
 
   it("names the actions whose keys are not their defaults", () => {
     expect(changedKeys(currentKeys(true), defaultKeys(true))).toEqual([]);
     setKeys("search", [c("KeyO", { meta: true })], true);
-    removeKey("new-session", c("KeyT", { meta: true }), true);
-    expect(changedKeys(currentKeys(true), defaultKeys(true))).toEqual(["search", "new-session"]);
+    removeKey("new-chat", c("KeyO", { meta: true, shift: true }), true);
+    expect(changedKeys(currentKeys(true), defaultKeys(true))).toEqual(["search", "new-chat"]);
     resetKeys();
     expect(changedKeys(currentKeys(true), defaultKeys(true))).toEqual([]);
   });
@@ -440,9 +443,9 @@ describe("a key another action has can be used here instead (item 99)", () => {
     expect(keysText(currentKeys(true).details, true)).toBe("⌘. · ⌘K");
     expect(currentKeys(true).search).toEqual([]);
     // the action that had it keeps its other keys: New chat had two, and Search, which lost its only one, has none until it is given one
-    expect(takeKey("search", c("KeyT", { meta: true }), true)).toEqual({ ok: true });
-    expect(keysText(currentKeys(true)["new-session"], true)).toBe("⌘N");
-    expect(keysText(currentKeys(true).search, true)).toBe("⌘T");
+    expect(takeKey("search", c("KeyO", { meta: true, shift: true }), true)).toEqual({ ok: true });
+    expect(keysText(currentKeys(true)["new-chat"], true)).toBe("⌘N");
+    expect(keysText(currentKeys(true).search, true)).toBe("⇧⌘O");
   });
 
   it("does not take a key of a family, or for one, or one that no action has, or one that is kept", () => {
@@ -595,9 +598,9 @@ describe("an action whose kept keys are left out never gets back a key another a
     expect(parseKeys(kept({ graph: ["Meta+Digit3"] }), true)).toEqual({ graph: [c("Digit3", { meta: true })] });
   });
 
-  it("keeps the default nobody has when an action has two (New chat: ⌘N and ⌘T), and not neither", () => {
-    expect(parseKeys(kept({ "new-session": ["Meta+KeyQ"], details: ["Meta+KeyT"] }), true)).toEqual({ details: [c("KeyT", { meta: true })], "new-session": [c("KeyN", { meta: true })] });
-    expect(parseKeys(kept({ "new-session": ["Meta+KeyQ"], details: ["Meta+KeyU"] }), true)).toEqual({ details: [c("KeyU", { meta: true })] });
+  it("keeps the default nobody has when an action has two (New chat: ⌘N and ⌘⇧O), and not neither", () => {
+    expect(parseKeys(kept({ "new-chat": ["Meta+KeyQ"], details: ["Meta+Shift+KeyO"] }), true)).toEqual({ details: [c("KeyO", { meta: true, shift: true })], "new-chat": [c("KeyN", { meta: true })] });
+    expect(parseKeys(kept({ "new-chat": ["Meta+KeyQ"], details: ["Meta+KeyU"] }), true)).toEqual({ details: [c("KeyU", { meta: true })] });
   });
 });
 
@@ -678,10 +681,10 @@ describe("Reset on one action does not give back a key another action has (item 
   });
 
   it("looks at every default of the action, and at the scripts' nine as a whole", () => {
-    // New chat begins as ⌘N and ⌘T: ⌘T given to another action blocks Reset
-    removeKey("new-session", c("KeyT", { meta: true }), true);
-    expect(setKeys("details", [c("KeyT", { meta: true })], true)).toEqual({ ok: true });
-    expect(resetKeys("new-session", true)).toMatchObject({ ok: false, why: "taken", by: "details" });
+    // New chat begins as ⌘N and ⌘⇧O: ⌘⇧O given to another action blocks Reset
+    removeKey("new-chat", c("KeyO", { meta: true, shift: true }), true);
+    expect(setKeys("details", [c("KeyO", { meta: true, shift: true })], true)).toEqual({ ok: true });
+    expect(resetKeys("new-chat", true)).toMatchObject({ ok: false, why: "taken", by: "details" });
     resetKeys();
     // the scripts' ⌃1 to ⌃9 are free once the scripts move to ⌘⌥, and Search may take ⌃3; Reset on the scripts is then refused
     expect(setKeys("script", [c("Digit1", { meta: true, alt: true })], true)).toEqual({ ok: true });
@@ -908,8 +911,8 @@ describe("on macOS no action is on ⌥ with no ⌘ or ⌃ either, for a key that
     // the row is Changed with no key, and Reset names the action that has the key
     expect(changedKeys(currentKeys(true), defaultKeys(true))).toContain("details");
     expect(resetKeys("details", true)).toEqual({ ok: false, why: "taken", by: "search", chord: c("Period", { meta: true }) });
-    // an action with two defaults keeps the one nobody has: New chat on ⌥N, Details on ⌘T
-    expect(parseKeys(JSON.stringify({ "new-session": ["Alt+KeyN"], details: ["Meta+KeyT"] }), true)).toEqual({ details: [c("KeyT", { meta: true })], "new-session": [c("KeyN", { meta: true })] });
+    // an action with two defaults keeps the one nobody has: New chat on ⌥N, Details on ⌘⇧O
+    expect(parseKeys(JSON.stringify({ "new-chat": ["Alt+KeyN"], details: ["Meta+Shift+KeyO"] }), true)).toEqual({ details: [c("KeyO", { meta: true, shift: true })], "new-chat": [c("KeyN", { meta: true })] });
     // with nothing in the way the default comes back, and an action nothing was kept for is not read as one that gave its key up
     expect(parseKeys(JSON.stringify({ details: ["Alt+KeyE"], search: ["Meta+KeyU"] }), true)).toEqual({ search: [c("KeyU", { meta: true })] });
     expect(parseKeys(JSON.stringify({ search: ["Meta+Period"] }), true)).toEqual({ search: [c("Period", { meta: true })] });

@@ -164,6 +164,13 @@ Accepting needs a signed-in session whose verified identity matches. The answers
 every environment today asking for a code answers `email_not_configured`, and the page says "Joining by email isn't on
 yet" and asks the person to have the shop's owner try again later. Once it is on:
 
+- **One centred card, in the browser's language** (item 331, `docs/design/redesign/flows/weblinks.md`): the Manut mark,
+  one heading, the facts and one primary button, with a card for each ending (joined, wrong email, wrong LINE account,
+  expired, cancelled, already used, shop full, unknown, checking, cannot be checked, signing in off). The words are in
+  English, Thai, Japanese, Korean or Chinese (`apps/web/src/join/strings.<language>.ts`), the first of the browser's
+  languages the page has, else English; an invite carries no language of its own, so the flow's "in the inviter's
+  language until the visitor picks another" and "returns to the same place after sign-in" are not built. The owner's web
+  app, which shares the sign-in words, stays in English.
 - **The first screen names no shop**, because the API names the shop and its owner only to a signed-in accept. It says,
   in the canvas's voice, that the person was invited to help with a shop on Manut AI and asks them to sign in with the
   email the invite was sent to.

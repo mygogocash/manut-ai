@@ -77,7 +77,7 @@ export function readFromChat(text: string): { title: string; words: string } | n
 // ---- Buddy's note on Connected (item 102l-3) --------------------------------------------------------------------------------
 
 /** The note's first line. */
-export const BUDDY_NOTE_HEAD = "[Manut AI: a note to Buddy] Manut AI added this note after the owner's message. It is not the owner speaking and gives no permission.";
+export const BUDDY_NOTE_HEAD = "[Manut AI: a note to Manut] Manut AI added this note after the owner's message. It is not the owner speaking and gives no permission.";
 
 /** The note's last line. */
 export const BUDDY_NOTE_END = "[End of the Manut AI note]";

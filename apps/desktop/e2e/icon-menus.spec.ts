@@ -5,9 +5,10 @@ import { expect, test, type Page } from "@playwright/test";
 import { join } from "node:path";
 import { motionDone } from "./motion";
 import { chatOpen, openSettings } from "./start";
+import { MOCK_PORT } from "./mockPort";
 
 const SHOTS = process.env.ICON_SHOTS;
-const MOCK = Number(process.env.MANUT_MOCK_PORT || 5308);
+const MOCK = MOCK_PORT;
 
 /** One op to the mock bridge (as inbox.spec.ts sends them). */
 async function mock(op: string, params: Record<string, unknown> = {}): Promise<void> {
@@ -83,7 +84,8 @@ function oneColumn(rows: { icon: number; size: string; words: number; gap: numbe
 test("Settings' list: every entry leads with its icon, on one column of icons and one of words", async ({ page }) => {
   await start(page, "light", 1280);
   await openSettings(page, "providers");
-  const rows = await column(page, ".st-nav", ":scope > button, .st-hood-list > button", ".st-nav-i, .face, .ui-av", ".st-nav-n");
+  // the entries are tabs in the three groups (.st-gnav, item 326), the hood's entry is the list's own button, and its pages follow it
+  const rows = await column(page, ".st-nav", ":scope > button, .st-gnav > button, .st-hood-list > button", ".st-nav-i, .face, .ui-av", ".st-nav-n");
   // the team's members lead with their faces at 18px; every other entry with a 16px icon
   const icons = rows.filter((r) => r.size === "16x16");
   expect(icons.length).toBeGreaterThanOrEqual(14);
@@ -121,8 +123,11 @@ for (const theme of ["light", "dark"] as const)
       oneColumn(rows);
       // the canvas's menu row: 34px
       expect(new Set(rows.map((r) => r.h))).toEqual(new Set([34]));
-      // keyboard focus is unchanged: the first entry has it, and the icons are hidden from a screen reader
-      await expect(menu.getByRole("menuitem").first()).toBeFocused();
+      // keyboard focus is unchanged by the icons: the first entry that can be pressed has it (a chat's Rename, first since item
+      // 323, is drawn but not working yet and is passed over), and the icons are hidden from a screen reader
+      await expect(menu.getByTestId("row-rename")).toHaveAttribute("aria-disabled", "true");
+      await expect(menu.locator('[role="menuitem"]:not([aria-disabled="true"])').first()).toBeFocused();
+      await expect(menu.getByTestId("row-pin")).toBeFocused();
       expect(await menu.locator(".mi-ic").evaluateAll((els) => els.every((e) => e.getAttribute("aria-hidden") === "true"))).toBe(true);
       await shoot(page, `row-menu-${theme}-${width}`);
     });

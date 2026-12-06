@@ -2,33 +2,33 @@ import type { CSSProperties, FormEvent } from "react";
 import { CODE_LENGTH, normalizeEmail } from "../api/email";
 import { PRACTICE_SIGN_IN_CODE } from "../api/fake";
 import { maskEmail, waitText, waitWords } from "../join/code";
-import type { JoinStrings } from "../join/strings";
+import type { SignInStrings } from "../join/strings";
 import { OWNER_CARD as CARD, Pulse } from "../ui/owner";
 import type { CodeSignIn } from "./useCodeSignIn";
 
 /// The two steps of signing in with a code sent by email, as the canvas draws them ("States: sign-in, files and forms"):
 /// the address, then the code. The join page and the owner's app show them alike; each gives the first step its own
 /// title and words, and its own ids for the titles and fields.
+///
+/// A step is a form and a frame. The form (`EmailForm`, `CodeForm`) is what both share. The frame is the card the form sits
+/// in: the owner's app uses `EmailStep` and `CodeStep`, which draw the card with a heading of its own, and the join page
+/// puts the same forms in its single card (`LinkCard`, whose heading is the page's one).
 
 /// A button drawn as a link is still pressed with a thumb: 44px tall, as every button on the owner's phone pages
 /// (apps/web/e2e/layout.ts).
 const LINK_BUTTON: CSSProperties = { minHeight: 44 };
 
-export function EmailStep({
-  s,
-  flow,
-  title,
-  body,
-  titleId,
-  idPrefix,
-}: {
-  s: JoinStrings;
+type EmailFormProps = {
+  s: SignInStrings;
   flow: CodeSignIn;
-  title: string;
+  /// What signing in is for, said under the title.
   body: string;
-  titleId: string;
   idPrefix: string;
-}) {
+  /// Puts the cursor in the address as the step opens, so a person can start typing.
+  autoFocus?: boolean;
+};
+
+export function EmailForm({ s, flow, body, idPrefix, autoFocus = false }: EmailFormProps) {
   const busy = flow.busy === "send";
   const ready = normalizeEmail(flow.email) !== null;
   const submit = (event: FormEvent) => {
@@ -36,10 +36,7 @@ export function EmailStep({
     void flow.sendCode();
   };
   return (
-    <article className="box" style={CARD} aria-labelledby={titleId}>
-      <h2 className="big" id={titleId}>
-        {title}
-      </h2>
+    <>
       <p style={{ margin: 0 }}>{body}</p>
       {flow.note && (
         <div className="banner warn" role="status">
@@ -58,6 +55,7 @@ export function EmailStep({
             autoCapitalize="none"
             autoCorrect="off"
             spellCheck={false}
+            autoFocus={autoFocus}
             value={flow.email}
             // Read-only rather than disabled while the code is asked for, so the field keeps its focus and a phone its
             // keyboard.
@@ -95,23 +93,38 @@ export function EmailStep({
           )}
         </button>
       </form>
+    </>
+  );
+}
+
+export function EmailStep({
+  s,
+  flow,
+  title,
+  body,
+  titleId,
+  idPrefix,
+}: {
+  s: SignInStrings;
+  flow: CodeSignIn;
+  title: string;
+  body: string;
+  titleId: string;
+  idPrefix: string;
+}) {
+  return (
+    <article className="box" style={CARD} aria-labelledby={titleId}>
+      <h2 className="big" id={titleId}>
+        {title}
+      </h2>
+      <EmailForm s={s} flow={flow} body={body} idPrefix={idPrefix} />
     </article>
   );
 }
 
-export function CodeStep({
-  s,
-  flow,
-  practice,
-  titleId,
-  idPrefix,
-}: {
-  s: JoinStrings;
-  flow: CodeSignIn;
-  practice: boolean;
-  titleId: string;
-  idPrefix: string;
-}) {
+type CodeFormProps = { s: SignInStrings; flow: CodeSignIn; practice: boolean; idPrefix: string };
+
+export function CodeForm({ s, flow, practice, idPrefix }: CodeFormProps) {
   if (flow.step.name !== "code") return null;
   const { sentTo, life } = flow.step;
   const { busy, code, codeError: error, notice, waitLeft } = flow;
@@ -127,10 +140,7 @@ export function CodeStep({
     </p>
   ) : null;
   return (
-    <article className="box rise" style={CARD} aria-labelledby={titleId}>
-      <h2 className="big" id={titleId}>
-        {s.codeTitle}
-      </h2>
+    <>
       <p style={{ margin: 0 }}>{s.codeSentTo(maskEmail(sentTo), waitWords(life, s))}</p>
       {practice && (
         <div className="banner info" role="note">
@@ -216,6 +226,18 @@ export function CodeStep({
           {s.anotherEmail}
         </button>
       </div>
+    </>
+  );
+}
+
+export function CodeStep({ s, flow, practice, titleId, idPrefix }: CodeFormProps & { titleId: string }) {
+  if (flow.step.name !== "code") return null;
+  return (
+    <article className="box rise" style={CARD} aria-labelledby={titleId}>
+      <h2 className="big" id={titleId}>
+        {s.codeTitle}
+      </h2>
+      <CodeForm s={s} flow={flow} practice={practice} idPrefix={idPrefix} />
     </article>
   );
 }

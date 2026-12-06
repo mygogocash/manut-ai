@@ -20,7 +20,7 @@ vi.mock("../sessions/sessions", () => ({
     savedTaskLane: (id: string) => (f.waiting.has(id) ? { first: "Work on this issue.", title: "#1 Issue", place: 0 } : null), savedPlaceHeld: () => false,
   }),
 }));
-vi.mock("./drafts", () => ({ allDrafts: () => ({}), loadDrafts: f.loadDrafts, onDraftChange: () => () => {} }));
+vi.mock("./drafts", () => ({ allDrafts: () => ({}), allUnsentWords: () => ({}), leftOutKeys: () => [], loadDrafts: f.loadDrafts, onDraftChange: () => () => {} }));
 
 let values: Map<string, string>;
 let storage: { getItem: ReturnType<typeof vi.fn>; setItem: ReturnType<typeof vi.fn>; removeItem: ReturnType<typeof vi.fn> };
@@ -50,9 +50,9 @@ it("consumes a durable update marker by restoring every saved session in manual 
   const snap = saved();
   const boot = await import("./resumeBoot");
   values.set(boot.MACHINE_UPDATE_HOLD, "1");
-  boot.bootResume();
+  void boot.bootResume();
   expect(f.restore).toHaveBeenCalledExactlyOnceWith(snap.sessions, true, snap.at);
-  expect(f.loadDrafts).toHaveBeenCalledExactlyOnceWith({ kami: "Unsent words" });
+  expect(f.loadDrafts).toHaveBeenCalledExactlyOnceWith({ kami: "Unsent words" }, undefined, undefined);
   // nothing of this boot is saved yet, and the old snapshot still holds the waiting issue lanes' queue (item 259): the marker stays
   expect(values.has(boot.MACHINE_UPDATE_HOLD)).toBe(true);
   expect(f.storeSubscribe).not.toHaveBeenCalled();
@@ -72,7 +72,7 @@ it.each(["refuses", "discards"] as const)("keeps the update marker when the stor
     if (key !== RESUME_KEY) values.set(key, value);
     else if (failure === "refuses") throw new Error("storage full");
   });
-  boot.bootResume();
+  void boot.bootResume();
   await Promise.resolve();
   // the old snapshot, with its queue, is all that is stored, and the marker is what keeps the next boot from starting it
   expect(values.get(RESUME_KEY)).toBe(JSON.stringify(snap));
@@ -82,7 +82,7 @@ it.each(["refuses", "discards"] as const)("keeps the update marker when the stor
 
 it("ordinary restarts retain their existing restore mode", async () => {
   const snap = saved(), boot = await import("./resumeBoot");
-  boot.bootResume();
+  void boot.bootResume();
   expect(f.restore).toHaveBeenCalledExactlyOnceWith(snap.sessions, false, snap.at);
   await Promise.resolve();
   // there was no marker to remove
@@ -92,7 +92,7 @@ it("ordinary restarts retain their existing restore mode", async () => {
 it("uses manual restoration if the update marker cannot be read", async () => {
   const snap = saved(), boot = await import("./resumeBoot");
   storage.getItem.mockImplementation((key: string) => { if (key === boot.MACHINE_UPDATE_HOLD) throw new Error("storage unavailable"); return values.get(key) ?? null; });
-  boot.bootResume();
+  void boot.bootResume();
   expect(f.restore).toHaveBeenCalledExactlyOnceWith(snap.sessions, true, snap.at);
   await Promise.resolve();
 });
@@ -101,7 +101,7 @@ it("refuses installation before resume is live, then durably writes and verifies
   const boot = await import("./resumeBoot");
   expect(() => boot.holdResumeForMachineUpdate()).toThrow("resume_not_ready");
   expect(storage.setItem.mock.calls.some(([key]) => key === boot.MACHINE_UPDATE_HOLD || key === RESUME_KEY)).toBe(false);
-  boot.bootResume(); await Promise.resolve();
+  void boot.bootResume(); await Promise.resolve();
   storage.setItem.mockClear();
   const release = boot.holdResumeForMachineUpdate();
   expect(storage.setItem.mock.calls.map((call) => call[0])).toEqual([boot.MACHINE_UPDATE_HOLD, RESUME_KEY]);
@@ -111,7 +111,7 @@ it("refuses installation before resume is live, then durably writes and verifies
 
 it.each(["throw", "discard"] as const)("a storage write that would %s the marker cannot authorize installation", async (failure) => {
   const boot = await import("./resumeBoot");
-  boot.bootResume(); await Promise.resolve();
+  void boot.bootResume(); await Promise.resolve();
   storage.setItem.mockImplementation((key: string, value: string) => {
     if (key === boot.MACHINE_UPDATE_HOLD) { if (failure === "throw") throw new Error("storage full"); return; }
     values.set(key, value);
@@ -151,7 +151,7 @@ async function bootWhileStoreReads(waiting: string[], listed = queue.map((s) => 
   f.waiting = new Set(waiting);
   const boot = await import("./resumeBoot");
   const { flushResume } = await import("./resume");
-  boot.bootResume();
+  void boot.bootResume();
   return { snap, stored, flushResume, now: () => parseResume(values.get(RESUME_KEY) ?? null) };
 }
 
@@ -192,7 +192,7 @@ it("with no old snapshot nothing is written before the store has resumed", async
   f.getState.mockReturnValue(BEFORE);
   const boot = await import("./resumeBoot");
   const { flushResume } = await import("./resume");
-  boot.bootResume();
+  void boot.bootResume();
   flushResume();
   expect(resumeWrites()).toBe(0);
 });
@@ -202,7 +202,7 @@ it("once the store has resumed a wait's end writes the whole snapshot", async ()
   saved();
   const boot = await import("./resumeBoot");
   const { flushResume } = await import("./resume");
-  boot.bootResume();
+  void boot.bootResume();
   await Promise.resolve();
   const before = resumeWrites();
   f.list = [...f.list, { id: "s9", agent: "codex", cwd: "/w/till", startedAt: 9, view: "chat", status: "draft" }];

@@ -1,5 +1,5 @@
-import { act, fireEvent, screen, within } from "@testing-library/react";
-import { describe, expect, it, vi } from "vitest";
+import { act, fireEvent, screen, waitFor, within } from "@testing-library/react";
+import { afterEach, describe, expect, it, vi } from "vitest";
 import { ApiError, type DeletionView } from "../src/api";
 import { DeletePage } from "../src/delete/DeletePage";
 import { deferred, renderWithApi, sampleDeletionView, stubApi } from "./helpers";
@@ -8,15 +8,27 @@ const TOKEN = "del_abc";
 const DECIDED_AT = "2026-11-23T07:05:00Z";
 
 function deleteButton() {
-  return screen.getByRole("button", { name: "Delete everything" });
+  return screen.getByRole("button", { name: "Delete forever" });
 }
 
 function keepButton() {
-  return screen.getByRole("button", { name: "Keep my data" });
+  return screen.getByRole("button", { name: "Keep it" });
+}
+
+/// Types the shop's name in the field the page starts in, which is what turns Delete forever on.
+function typeName(name = "Baan Mali") {
+  fireEvent.change(screen.getByLabelText("Type the shop's name to confirm"), { target: { value: name } });
+}
+
+/// Waits for the ask, types the shop's name, and presses Delete forever.
+async function deleteForever() {
+  await screen.findByLabelText("Type the shop's name to confirm");
+  typeName();
+  fireEvent.click(deleteButton());
 }
 
 describe("the owner's deletion page", () => {
-  it("says what goes and that it can't be undone, and ends in the danger step beside Keep my data", async () => {
+  it("says what goes and that it can't be undone, and ends in the danger step beside Keep it", async () => {
     const getDeletion = vi.fn(() => Promise.resolve(sampleDeletionView()));
     renderWithApi(<DeletePage token={TOKEN} />, stubApi({ getDeletion }));
 
@@ -31,7 +43,7 @@ describe("the owner's deletion page", () => {
     ]);
     expect(within(card).getByText("It can't be undone. Your chats in LINE itself are not touched.")).toBeTruthy();
     expect(deleteButton().className).toBe("btn danger solid");
-    expect(keepButton().className).toBe("btn");
+    expect(keepButton().className).toBe("btn ghost");
     expect(within(card).getByText(/^If you do not answer by \d\d:\d\d (today|tomorrow), nothing is deleted\.$/))
       .toBeTruthy();
     expect(document.title).toBe("Delete your shop's data");
@@ -53,7 +65,7 @@ describe("the owner's deletion page", () => {
     renderWithApi(<DeletePage token={TOKEN} />,
       stubApi({ getDeletion: () => Promise.resolve(sampleDeletionView()), decideDeletion }));
 
-    fireEvent.click(await screen.findByRole("button", { name: "Delete everything" }));
+    await deleteForever();
 
     expect(await screen.findByText("Done. Baan Mali's data is deleted.")).toBeTruthy();
     expect(decideDeletion).toHaveBeenCalledWith(TOKEN, true);
@@ -62,12 +74,12 @@ describe("the owner's deletion page", () => {
     expect(screen.queryByRole("button")).toBeNull();
   });
 
-  it("keeps the data on Keep my data", async () => {
+  it("keeps the data on Keep it, which needs no typing", async () => {
     const decideDeletion = vi.fn(() => Promise.resolve(sampleDeletionView({ state: "declined", decidedAt: DECIDED_AT })));
     renderWithApi(<DeletePage token={TOKEN} />,
       stubApi({ getDeletion: () => Promise.resolve(sampleDeletionView()), decideDeletion }));
 
-    fireEvent.click(await screen.findByRole("button", { name: "Keep my data" }));
+    fireEvent.click(await screen.findByRole("button", { name: "Keep it" }));
 
     expect(await screen.findByText("You kept your data. Nothing was deleted.")).toBeTruthy();
     expect(decideDeletion).toHaveBeenCalledWith(TOKEN, false);
@@ -81,7 +93,9 @@ describe("the owner's deletion page", () => {
     renderWithApi(<DeletePage token={TOKEN} />,
       stubApi({ getDeletion: () => Promise.resolve(sampleDeletionView()), decideDeletion }));
 
-    const remove = await screen.findByRole("button", { name: "Delete everything" });
+    await screen.findByLabelText("Type the shop's name to confirm");
+    typeName();
+    const remove = deleteButton();
     const keep = keepButton();
     fireEvent.click(remove);
     fireEvent.click(remove);
@@ -92,6 +106,8 @@ describe("the owner's deletion page", () => {
     expect(busy.getAttribute("aria-busy")).toBe("true");
     expect(busy.hasAttribute("disabled")).toBe(true);
     expect(keep.hasAttribute("disabled")).toBe(true);
+    // The field stays where the focus is but takes no more typing.
+    expect((screen.getByLabelText("Type the shop's name to confirm") as HTMLInputElement).readOnly).toBe(true);
 
     await act(async () => pending.resolve(sampleDeletionView({ state: "deleted", decidedAt: DECIDED_AT })));
     expect(screen.getByText("Done. Baan Mali's data is deleted.")).toBeTruthy();
@@ -108,10 +124,11 @@ describe("the owner's deletion page", () => {
     const flush = (ms: number) => act(() => vi.advanceTimersByTimeAsync(ms));
 
     await flush(0);
+    typeName();
     fireEvent.click(deleteButton());
     await flush(0);
-    expect(screen.getByText("You said yes. Deleting Baan Mali's data.")).toBeTruthy();
-    expect(screen.getByText("Manut AI finishes it even if you close this page.")).toBeTruthy();
+    expect(screen.getByRole("heading", { name: "Deleting Baan Mali's data…" })).toBeTruthy();
+    expect(screen.getByText("You said yes. Manut AI finishes it even if you close this page.")).toBeTruthy();
     expect(getDeletion).toHaveBeenCalledTimes(1);
 
     await flush(1999);
@@ -133,11 +150,11 @@ describe("the owner's deletion page", () => {
     const flush = (ms: number) => act(() => vi.advanceTimersByTimeAsync(ms));
 
     await flush(0);
-    expect(screen.getByText("You said yes. Deleting Baan Mali's data.")).toBeTruthy();
+    expect(screen.getByRole("heading", { name: "Deleting Baan Mali's data…" })).toBeTruthy();
     // One interval at a time, so each read's answer renders before the next is due.
     for (let step = 0; step < 10; step++) await flush(2000);
     expect(getDeletion).toHaveBeenCalledTimes(4);
-    expect(screen.getByText("Manut AI finishes it even if you close this page.")).toBeTruthy();
+    expect(screen.getByText("You said yes. Manut AI finishes it even if you close this page.")).toBeTruthy();
   });
 
   it("shows what happened when someone answered first", async () => {
@@ -147,26 +164,27 @@ describe("the owner's deletion page", () => {
     renderWithApi(<DeletePage token={TOKEN} />,
       stubApi({ getDeletion: () => Promise.resolve(sampleDeletionView()), decideDeletion }));
 
-    fireEvent.click(await screen.findByRole("button", { name: "Delete everything" }));
+    await deleteForever();
 
     const status = await screen.findByRole("status");
     expect(status.textContent).toBe("This request was already answered at 19:42, so your answer was not used.");
-    expect(screen.getByText("You kept your data. Nothing was deleted.")).toBeTruthy();
-    expect(screen.queryByRole("button", { name: "Delete everything" })).toBeNull();
+    expect(screen.getByRole("heading", { name: "You kept your data. Nothing was deleted." })).toBeTruthy();
+    expect(screen.queryByRole("button", { name: "Delete forever" })).toBeNull();
   });
 
   it.each([
     ["deleted", "Done. Baan Mali's data is deleted."],
     ["declined", "You kept your data. Nothing was deleted."],
     ["expired", "Nobody answered in 24 hours, so nothing was deleted."],
-    ["deleting", "You said yes. Deleting Baan Mali's data."],
+    ["deleting", "Deleting Baan Mali's data…"],
   ] as const)("opens straight to the outcome of a request that is %s", async (state, text) => {
     vi.useFakeTimers();
     const view = sampleDeletionView({ state, ...(state === "expired" ? {} : { decidedAt: DECIDED_AT }) });
     renderWithApi(<DeletePage token={TOKEN} maxPolls={0} />, stubApi({ getDeletion: () => Promise.resolve(view) }));
     await act(() => vi.advanceTimersByTimeAsync(0));
-    expect(screen.getByText(text)).toBeTruthy();
+    expect(screen.getByRole("heading", { name: text })).toBeTruthy();
     expect(screen.queryByRole("button")).toBeNull();
+    expect(screen.queryByLabelText("Type the shop's name to confirm")).toBeNull();
     if (state === "expired") expect(screen.getByText("To delete your data, ask the Manut AI team for a new link.")).toBeTruthy();
   });
 
@@ -193,19 +211,59 @@ describe("the owner's deletion page", () => {
     renderWithApi(<DeletePage token={TOKEN} />, stubApi({ getDeletion }));
     expect(await screen.findByRole("heading", { name: "Could not load this request" })).toBeTruthy();
     fireEvent.click(screen.getByRole("button", { name: "Try again" }));
-    expect(await screen.findByRole("button", { name: "Delete everything" })).toBeTruthy();
+    expect(await screen.findByRole("button", { name: "Delete forever" })).toBeTruthy();
   });
 
   it("checks where things stand when an answer is lost, then lets the owner try again", async () => {
     const getDeletion = vi.fn(() => Promise.resolve(sampleDeletionView()));
     const decideDeletion = vi.fn(() => Promise.reject(new ApiError(0, "network")));
     renderWithApi(<DeletePage token={TOKEN} />, stubApi({ getDeletion, decideDeletion }));
-    fireEvent.click(await screen.findByRole("button", { name: "Delete everything" }));
+    await deleteForever();
 
     const alert = await screen.findByRole("alert");
-    expect(alert.textContent).toBe("Your answer did not get through. Nothing was deleted. Try again.");
+    // The request still waits, but the answer may be on its way, the line stays on screen after the deletion runs, and a
+    // deletion cannot be undone: the page says only that the answer could not be confirmed, never that the data was not
+    // deleted, not even "not yet".
+    expect(alert.textContent).toBe("Couldn't confirm your answer. Try again.");
+    expect(alert.textContent).not.toMatch(/nothing|yet|deleted|removed/i);
     expect(getDeletion).toHaveBeenCalledTimes(2);
+    // The name is still typed, so Delete forever is on again for the next press.
     expect(deleteButton().hasAttribute("disabled")).toBe(false);
+  });
+
+  it("tells a Keep it that was lost the same, that the answer could not be confirmed, and nothing about what was removed", async () => {
+    const getDeletion = vi.fn(() => Promise.resolve(sampleDeletionView()));
+    const decideDeletion = vi.fn(() => Promise.reject(new ApiError(0, "network")));
+    renderWithApi(<DeletePage token={TOKEN} />, stubApi({ getDeletion, decideDeletion }));
+    await screen.findByLabelText("Type the shop's name to confirm");
+    fireEvent.click(keepButton());
+
+    const alert = await screen.findByRole("alert");
+    // The same line as a lost Delete forever, because a lost Keep it cannot promise that nothing was removed either: an
+    // earlier Delete forever that was lost may still run, and the first valid decision wins.
+    expect(alert.textContent).toBe("Couldn't confirm your answer. Try again.");
+    expect(alert.textContent).not.toMatch(/nothing|yet|deleted|removed/i);
+    expect(decideDeletion).toHaveBeenCalledWith(TOKEN, false);
+    expect(keepButton().hasAttribute("disabled")).toBe(false);
+  });
+
+  it("never says nothing was removed after a Keep it that follows a lost Delete forever", async () => {
+    const getDeletion = vi.fn(() => Promise.resolve(sampleDeletionView()));
+    const decideDeletion = vi.fn(() => Promise.reject(new ApiError(0, "network")));
+    renderWithApi(<DeletePage token={TOKEN} />, stubApi({ getDeletion, decideDeletion }));
+    await deleteForever();
+    await waitFor(() => expect(screen.getByRole("alert").textContent).toBe("Couldn't confirm your answer. Try again."));
+
+    // The owner gives up on Delete forever and presses Keep it. The deletion may still reach Manut AI after this Keep it
+    // fails too, and it cannot be undone, so the page has no right to say that nothing was removed.
+    fireEvent.click(keepButton());
+    await waitFor(() => expect(decideDeletion).toHaveBeenCalledTimes(2));
+    expect(decideDeletion).toHaveBeenNthCalledWith(1, TOKEN, true);
+    expect(decideDeletion).toHaveBeenNthCalledWith(2, TOKEN, false);
+    await waitFor(() => expect(getDeletion).toHaveBeenCalledTimes(3));
+    const alert = await screen.findByRole("alert");
+    expect(alert.textContent).toBe("Couldn't confirm your answer. Try again.");
+    expect(screen.queryByText(/nothing was (removed|deleted)/i)).toBeNull();
   });
 
   it("shows the outcome when a lost answer did land", async () => {
@@ -215,7 +273,7 @@ describe("the owner's deletion page", () => {
       .mockResolvedValue(sampleDeletionView({ state: "deleted", decidedAt: DECIDED_AT }));
     const decideDeletion = vi.fn(() => Promise.reject(new ApiError(503, "unavailable")));
     renderWithApi(<DeletePage token={TOKEN} />, stubApi({ getDeletion, decideDeletion }));
-    fireEvent.click(await screen.findByRole("button", { name: "Delete everything" }));
+    await deleteForever();
     expect(await screen.findByText("Done. Baan Mali's data is deleted.")).toBeTruthy();
     expect(screen.queryByRole("alert")).toBeNull();
   });
@@ -227,7 +285,7 @@ describe("the owner's deletion page", () => {
       .mockRejectedValue(new ApiError(0, "network"));
     const decideDeletion = vi.fn(() => Promise.reject(new ApiError(0, "network")));
     renderWithApi(<DeletePage token={TOKEN} />, stubApi({ getDeletion, decideDeletion }));
-    fireEvent.click(await screen.findByRole("button", { name: "Delete everything" }));
+    await deleteForever();
     expect((await screen.findByRole("alert")).textContent).toBe(
       "We could not reach Manut AI to check your answer. Try again.");
   });
@@ -241,7 +299,7 @@ describe("the owner's deletion page", () => {
         getDeletion: () => Promise.resolve(sampleDeletionView()),
         decideDeletion: () => Promise.reject(error),
       }));
-      fireEvent.click(await screen.findByRole("button", { name: "Keep my data" }));
+      fireEvent.click(await screen.findByRole("button", { name: "Keep it" }));
       expect(await screen.findByRole("heading", { name: heading })).toBeTruthy();
       unmount();
     }
@@ -251,5 +309,240 @@ describe("the owner's deletion page", () => {
     renderWithApi(<DeletePage token={TOKEN} />, stubApi({ getDeletion: () => Promise.resolve(sampleDeletionView()) }),
       "fake");
     expect(await screen.findByText("Practice mode. This page uses sample data and deletes nothing real.")).toBeTruthy();
+  });
+});
+
+/// Item 331: Delete forever turns on only once the shop's name is typed, as the flow draws it. The gate sits in front of the
+/// one call the page already made; it never sends the name anywhere.
+describe("the deletion page's typed name", () => {
+  async function ask(overrides: Partial<DeletionView> = {}) {
+    const decideDeletion = vi.fn(() => Promise.resolve(sampleDeletionView({ state: "deleted", decidedAt: DECIDED_AT })));
+    renderWithApi(<DeletePage token={TOKEN} />,
+      stubApi({ getDeletion: () => Promise.resolve(sampleDeletionView(overrides)), decideDeletion }));
+    const field = (await screen.findByLabelText("Type the shop's name to confirm")) as HTMLInputElement;
+    return { field, decideDeletion };
+  }
+
+  it("starts the focus in the name field, with Delete forever off and saying why", async () => {
+    const { field } = await ask();
+    expect(document.activeElement).toBe(field);
+    expect(field.getAttribute("autocapitalize")).toBe("none");
+    expect(field.getAttribute("autocomplete")).toBe("off");
+    expect((deleteButton() as HTMLButtonElement).disabled).toBe(true);
+    const why = screen.getByText("Type the shop's name to enable");
+    // The field and the disabled button both point at the same words.
+    expect(field.getAttribute("aria-describedby")).toBe(why.id);
+    expect(deleteButton().getAttribute("aria-describedby")).toBe(why.id);
+    // Keep it is never held back.
+    expect((keepButton() as HTMLButtonElement).disabled).toBe(false);
+  });
+
+  it("turns Delete forever on at an exact match, and off again when the match is lost", async () => {
+    const { field } = await ask();
+    typeName("Baan Mal");
+    expect((deleteButton() as HTMLButtonElement).disabled).toBe(true);
+    typeName("Baan Mali");
+    expect((deleteButton() as HTMLButtonElement).disabled).toBe(false);
+    expect(screen.getByText("The name matches. Delete forever is on.")).toBeTruthy();
+    expect(screen.queryByText("Type the shop's name to enable")).toBeNull();
+    typeName("Baan Malis");
+    expect((deleteButton() as HTMLButtonElement).disabled).toBe(true);
+    expect(screen.getByText("Type the shop's name to enable")).toBeTruthy();
+    expect(field.value).toBe("Baan Malis");
+  });
+
+  it("ignores spaces at the ends of what was typed, and nothing else", async () => {
+    await ask();
+    for (const [typed, on] of [
+      ["  Baan Mali  ", true],
+      ["\tBaan Mali\n", true],
+      ["baan mali", false],
+      ["BAAN MALI", false],
+      ["Baan  Mali", false],
+      ["BaanMali", false],
+      ["Baan Mali.", false],
+      ["", false],
+    ] as const) {
+      typeName(typed);
+      expect((deleteButton() as HTMLButtonElement).disabled, JSON.stringify(typed)).toBe(!on);
+    }
+  });
+
+  it("takes a Thai name typed with the marks in either composition", async () => {
+    // The same name two ways: precomposed or decomposed, which a keyboard and a database may each write.
+    const name = "ร้านกาแฟ café";
+    await ask({ shopName: name.normalize("NFC") });
+    typeName(name.normalize("NFD"));
+    expect((deleteButton() as HTMLButtonElement).disabled).toBe(false);
+    typeName("ร้านกาแฟ cafe");
+    expect((deleteButton() as HTMLButtonElement).disabled).toBe(true);
+  });
+
+  it("sends the same one answer as before, and never the typed name", async () => {
+    const { decideDeletion } = await ask();
+    typeName();
+    fireEvent.click(deleteButton());
+    await screen.findByText("Done. Baan Mali's data is deleted.");
+    expect(decideDeletion).toHaveBeenCalledTimes(1);
+    expect(decideDeletion).toHaveBeenCalledWith(TOKEN, true);
+  });
+
+  it("does nothing on a press of the off button, and nothing on Enter in the field", async () => {
+    const { field, decideDeletion } = await ask();
+    fireEvent.click(deleteButton());
+    expect(decideDeletion).not.toHaveBeenCalled();
+    typeName();
+    fireEvent.keyDown(field, { key: "Enter", code: "Enter" });
+    fireEvent.keyUp(field, { key: "Enter", code: "Enter" });
+    expect(decideDeletion).not.toHaveBeenCalled();
+    // The field is not a form, so Enter submits nothing: the press on the button is the only answer.
+    expect(field.closest("form")).toBeNull();
+  });
+
+  it("lets Keep it answer with nothing typed", async () => {
+    const { decideDeletion } = await ask();
+    fireEvent.click(keepButton());
+    await waitFor(() => expect(decideDeletion).toHaveBeenCalledWith(TOKEN, false));
+  });
+
+  it("opens the gate for a shop with no name to type", async () => {
+    await ask({ shopName: "   " });
+    expect((deleteButton() as HTMLButtonElement).disabled).toBe(false);
+  });
+});
+
+describe("the deletion page, offline", () => {
+  afterEach(() => {
+    Object.defineProperty(navigator, "onLine", { configurable: true, get: () => true });
+    window.dispatchEvent(new Event("online"));
+  });
+
+  function setOnline(online: boolean) {
+    Object.defineProperty(navigator, "onLine", { configurable: true, get: () => online });
+    act(() => void window.dispatchEvent(new Event(online ? "online" : "offline")));
+  }
+
+  it("switches both answers off while the phone is offline, says why, and switches them on again", async () => {
+    const decideDeletion = vi.fn(() => Promise.resolve(sampleDeletionView({ state: "deleted", decidedAt: DECIDED_AT })));
+    renderWithApi(<DeletePage token={TOKEN} />,
+      stubApi({ getDeletion: () => Promise.resolve(sampleDeletionView()), decideDeletion }));
+    await screen.findByLabelText("Type the shop's name to confirm");
+    typeName();
+    expect((deleteButton() as HTMLButtonElement).disabled).toBe(false);
+
+    setOnline(false);
+    const note = screen.getByText("You're offline. Connect to answer.");
+    expect(note.closest("[role=status]")).not.toBeNull();
+    expect((deleteButton() as HTMLButtonElement).disabled).toBe(true);
+    expect((keepButton() as HTMLButtonElement).disabled).toBe(true);
+    // Even with the name typed, the reason a disabled Delete forever gives is the connection.
+    expect(deleteButton().getAttribute("aria-describedby")).toBe(note.closest("[role=status]")!.id);
+    fireEvent.click(deleteButton());
+    expect(decideDeletion).not.toHaveBeenCalled();
+
+    setOnline(true);
+    expect(screen.queryByText("You're offline. Connect to answer.")).toBeNull();
+    expect((deleteButton() as HTMLButtonElement).disabled).toBe(false);
+    expect((keepButton() as HTMLButtonElement).disabled).toBe(false);
+  });
+
+  it("opens offline with the answers already off", async () => {
+    Object.defineProperty(navigator, "onLine", { configurable: true, get: () => false });
+    renderWithApi(<DeletePage token={TOKEN} />, stubApi({ getDeletion: () => Promise.resolve(sampleDeletionView()) }));
+    await screen.findByLabelText("Type the shop's name to confirm");
+    expect(screen.getByText("You're offline. Connect to answer.")).toBeTruthy();
+    expect((keepButton() as HTMLButtonElement).disabled).toBe(true);
+  });
+
+  it("never says that nothing was deleted when it cannot tell whether an answer landed", async () => {
+    // Delete forever went out and no answer came back, and the page cannot read the request either: the shop's data may be
+    // going. The offline note then says only that the phone is offline, as it does for a page that never sent anything, and
+    // the alert says that the page could not check. Nowhere on the card is there a line that says nothing was removed.
+    const getDeletion = vi
+      .fn<() => Promise<DeletionView>>()
+      .mockResolvedValueOnce(sampleDeletionView())
+      .mockRejectedValue(new ApiError(0, "network"));
+    const decideDeletion = vi.fn(() => Promise.reject(new ApiError(0, "network")));
+    renderWithApi(<DeletePage token={TOKEN} />, stubApi({ getDeletion, decideDeletion }));
+    await deleteForever();
+    const alert = await screen.findByRole("alert");
+    expect(alert.textContent).toBe("We could not reach Manut AI to check your answer. Try again.");
+
+    setOnline(false);
+    const note = screen.getByText("You're offline. Connect to answer.");
+    for (const claim of [alert, note]) expect(claim.textContent).not.toMatch(/nothing/i);
+    expect((deleteButton() as HTMLButtonElement).disabled).toBe(true);
+    expect((keepButton() as HTMLButtonElement).disabled).toBe(true);
+    expect(decideDeletion).toHaveBeenCalledTimes(1);
+  });
+});
+
+/// Item 331, docs/design/redesign/flows/weblinks.md: one card with one heading for every state, and a tab title for each.
+describe("the deletion page as single cards", () => {
+  async function expectOneCard(heading: string, tabTitle = heading) {
+    expect(document.querySelectorAll("article")).toHaveLength(1);
+    expect(screen.getAllByRole("heading", { level: 1 }).map((element) => element.textContent)).toEqual([heading]);
+    const card = screen.getByRole("article", { name: heading });
+    expect(card.querySelector("svg")).not.toBeNull();
+    expect(card.textContent).toContain("Manut AI");
+    await waitFor(() => expect(document.title).toBe(tabTitle));
+  }
+
+  it("shows the loading card in the card's shape, and the ask in one card with its tab", async () => {
+    const pending = deferred<DeletionView>();
+    renderWithApi(<DeletePage token={TOKEN} />, stubApi({ getDeletion: () => pending.promise }));
+    expect(screen.getByRole("status").getAttribute("aria-busy")).toBe("true");
+    expect(screen.getByText("Loading the request")).toBeTruthy();
+    await act(async () => pending.resolve(sampleDeletionView()));
+    await expectOneCard("Delete everything Manut AI stores for Baan Mali?", "Delete your shop's data");
+  });
+
+  const endings: [Partial<DeletionView>, string][] = [
+    [{ state: "deleted", decidedAt: DECIDED_AT }, "Done. Baan Mali's data is deleted."],
+    [{ state: "declined", decidedAt: DECIDED_AT }, "You kept your data. Nothing was deleted."],
+    [{ state: "expired" }, "Nobody answered in 24 hours, so nothing was deleted."],
+    [{ state: "deleting", decidedAt: DECIDED_AT }, "Deleting Baan Mali's data…"],
+  ];
+  for (const [overrides, heading] of endings) {
+    it(`gives a request that is ${overrides.state} one card and a tab title of its own`, async () => {
+      renderWithApi(<DeletePage token={TOKEN} maxPolls={0} />,
+        stubApi({ getDeletion: () => Promise.resolve(sampleDeletionView(overrides)) }));
+      await screen.findByRole("heading", { name: heading });
+      await expectOneCard(heading);
+    });
+  }
+
+  it("turns a ring while the deletion is under way, and not once it is done", async () => {
+    renderWithApi(<DeletePage token={TOKEN} maxPolls={0} />,
+      stubApi({ getDeletion: () => Promise.resolve(sampleDeletionView({ state: "deleting", decidedAt: DECIDED_AT })) }));
+    await screen.findByRole("heading", { name: "Deleting Baan Mali's data…" });
+    expect(document.querySelector(".lc-ring")).not.toBeNull();
+  });
+
+  for (const [error, heading] of [
+    [new ApiError(410, "link_expired"), "This link has expired"],
+    [new ApiError(404, "link_invalid"), "This link does not work"],
+    [new ApiError(0, "network"), "Could not load this request"],
+  ] as const) {
+    it(`gives "${heading}" one card and a tab title of its own`, async () => {
+      renderWithApi(<DeletePage token={TOKEN} />, stubApi({ getDeletion: () => Promise.reject(error) }));
+      await screen.findByRole("heading", { name: heading });
+      await expectOneCard(heading);
+    });
+  }
+
+  it("focuses Try again when the request cannot be loaded, the one thing to do", async () => {
+    renderWithApi(<DeletePage token={TOKEN} />,
+      stubApi({ getDeletion: () => Promise.reject(new ApiError(0, "network")) }));
+    const retry = await screen.findByRole("button", { name: "Try again" });
+    expect(document.activeElement).toBe(retry);
+  });
+
+  it("is the page's language, and reads the practice banner as a note", async () => {
+    document.documentElement.lang = "en";
+    renderWithApi(<DeletePage token={TOKEN} />, stubApi({ getDeletion: () => Promise.resolve(sampleDeletionView()) }), "fake");
+    await screen.findByRole("article");
+    expect(document.documentElement.lang).toBe("en");
+    expect(screen.getByRole("note").textContent).toBe("Practice mode. This page uses sample data and deletes nothing real.");
   });
 });

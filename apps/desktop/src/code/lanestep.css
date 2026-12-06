@@ -1,46 +1,27 @@
-/* The lane's next step (LaneStep.tsx, item 167e): the design canvas's Code board draws the lane's top bar with the branch as a mono tag,
-   the state as a tag, and one dark button at its right. The canvas's rules (.tag, .tag.mono, .tag.ok, .tag.err, .tag.warn and .btn.dark
-   from packages/ui-kit/app.css) are copied and scoped under the header's new parts, as lanepane.css scopes the pane's. The canvas's short
-   token names map onto the desktop's (src/theme/tokens.css): --band is --aui-subtle, --oki and --erri are --aui-success and
-   --aui-danger, --pri and --onpri are --aui-primary and --aui-on-primary. Lines that are the desktop's own say so. */
+/* The lane's next step (LaneStep.tsx, item 167e): the design canvas's Code board draws the lane's top bar with the branch, the state as a
+   tag, and one primary button at its right. Since item 328 the tag and the button are the UI kit's (packages/ui-kit/controls.css), drawn
+   there and not here, and the branch is quiet code text; this sheet holds where each stands in the header and how each gives way. Lines
+   that are the desktop's own say so. */
 
 /* The branch and the state, after the header's own words, each the header's own item. The desktop's own: the branch, which can be a long
    name and is also under the composer, gives way first after the path, down to a few letters and an ellipsis; the state never does. */
 .ss-head-lane {
   display: contents;
 }
-.ss-head-lane .tag {
-  display: inline-flex;
-  align-items: center;
-  gap: 6px;
+.ss-head-lane .k-tag {
   flex: none;
-  padding: 2px 8px;
-  border-radius: var(--rad-pill);
-  background: var(--aui-subtle);
-  color: var(--ink);
-  font-size: var(--fs-12);
-  font-weight: 500;
-  white-space: nowrap;
 }
-.ss-head-lane .tag.mono {
+.ss-head-lane .lane-branch {
   display: block;
   flex: 0 10000000 auto;
   min-width: 5.5em;
   max-width: 240px;
   overflow: hidden;
   text-overflow: ellipsis;
+  white-space: nowrap;
   font-family: var(--aui-font-mono);
-}
-.ss-head-lane .tag.ok {
-  background: var(--okbg);
-  color: var(--aui-success);
-}
-.ss-head-lane .tag.err {
-  background: var(--errbg);
-  color: var(--aui-danger);
-}
-.ss-head-lane .tag.warn {
-  background: var(--warnbg);
+  font-size: var(--fs-12);
+  color: var(--aui-muted);
 }
 
 /* The desktop's own: the header's slot is no box of its own, so the request's state and the button are the header's own items. The
@@ -63,8 +44,8 @@
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
-  font-size: var(--fs-11-5);
-  color: var(--muted);
+  font-size: var(--fs-12);
+  color: var(--aui-muted);
 }
 .ss-step-pull {
   padding: 0;
@@ -77,42 +58,22 @@
   cursor: pointer;
 }
 .ss-step-pull:hover {
-  color: var(--ink);
+  color: var(--aui-ink);
 }
 /* Tasks' own colours for a request's checks (tasks/pulls.css .prs-ck) */
 .ss-step-w[data-tone="ok"] {
-  color: var(--ok);
+  color: var(--aui-success);
 }
 .ss-step-w[data-tone="fail"] {
-  color: var(--danger);
+  color: var(--aui-danger);
 }
 .ss-step-w[data-tone="run"] {
-  color: var(--spin);
+  color: var(--aui-info);
 }
 
-/* The one dark button: the canvas's .btn.dark. It never gives way. */
+/* The one primary button is the kit's; here it only never gives way. */
 .ss-step-btn {
-  position: relative;
-  display: inline-flex;
-  align-items: center;
-  justify-content: center;
   flex: none;
-  min-height: 34px;
-  padding: 0 12px;
-  border-radius: var(--rad);
-  border: 1px solid var(--aui-primary);
-  background: var(--aui-primary);
-  color: var(--aui-on-primary);
-  font-size: var(--fs-13);
-  font-weight: 500;
-  white-space: nowrap;
-}
-.ss-step-btn:hover {
-  opacity: 0.88;
-}
-.ss-step-btn:focus-visible {
-  outline: 2px solid var(--aui-border-strong);
-  outline-offset: 1px;
 }
 
 /* The desktop's own: a lane's header gives way one item after another, each only once the one before is at its least: the path, then
@@ -122,7 +83,7 @@
 .ss-lane-head .ss-head-path {
   flex-shrink: 1e20;
 }
-.ss-lane-head .ss-head-lane .tag.mono {
+.ss-lane-head .ss-head-lane .lane-branch {
   flex-shrink: 1e15;
 }
 .ss-lane-head .ss-step-state {

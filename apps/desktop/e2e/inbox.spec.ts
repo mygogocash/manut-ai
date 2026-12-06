@@ -4,9 +4,10 @@ import { expect, test, type Page } from "@playwright/test";
 import { mkdirSync } from "node:fs";
 import { join } from "node:path";
 import { usePlatform } from "./term-find-helpers";
-import { chatOpen } from "./start";
+import { chatOpen, settingsFromMenu } from "./start";
+import { MOCK_PORT } from "./mockPort";
 
-const MOCK = Number(process.env.MANUT_MOCK_PORT || 5308);
+const MOCK = MOCK_PORT;
 async function mock(op: string, params: Record<string, unknown> = {}): Promise<any> {
   const ws = new WebSocket(`ws://127.0.0.1:${MOCK}/?token=e2e`);
   await new Promise<void>((res, rej) => {
@@ -117,7 +118,7 @@ for (const theme of ["light", "dark"] as const) {
     test("the Working group is off by default; on, a working chat waits there and is back on top when it finishes", async ({ page }) => {
       await begin(page, theme);
       // off by default: Settings says so, and a working chat stays in Recent
-      await page.getByTestId("nav-settings").click();
+      await settingsFromMenu(page);
       await expect(page.getByTestId("set-inbox")).toBeVisible();
       await expect(page.getByTestId("set-working")).toHaveAttribute("aria-checked", "false");
       await turn(page, "The 12.12 teaser", true);
@@ -177,7 +178,7 @@ for (const theme of ["light", "dark"] as const) {
 
     test("a chat quiet for three days settles by itself, says why, and is back when opened", async ({ page }) => {
       await begin(page, theme);
-      await page.getByTestId("nav-settings").click();
+      await settingsFromMenu(page);
       await expect(page.getByTestId("set-quiet-days")).toBeVisible();
       await page.getByTestId("set-inbox").scrollIntoViewIfNeeded();
       await shot(page, `settle-settings-${theme}`);
@@ -191,6 +192,8 @@ for (const theme of ["light", "dark"] as const) {
       const row = recent(page, "Check the books");
       await expect(row).toHaveAttribute("data-place", "settled");
       await expect(row.getByTestId("menu-recent-why")).toHaveText("Done after 3 quiet days");
+      // the side menu is behind the Settings window (item 326): the person closes it, and sees the row
+      await page.getByTestId("settings-close").click();
       await shot(page, `settled-why-${theme}`);
       await row.getByTestId("menu-recent").click();
       await expect(row).not.toHaveAttribute("data-place", "settled");

@@ -61,6 +61,12 @@ export const ss = {
   "ss.notSignedIn": "Not signed in",
   "ss.signedOutTip": "{agent} is not signed in on this computer. To sign in, run {command} in a terminal. You can still start it.",
   "ss.signedOutTipPlain": "{agent} is not signed in on this computer. Sign in with its own command in a terminal. You can still start it.",
+  "ss.signin.press": "Sign in",
+  "ss.signin.waiting": "Signing in",
+  "ss.signin.browser": "Finish signing in to {agent} in your browser. Manut AI waits up to 5 minutes.",
+  "ss.signin.done": "{agent} is signed in. Press Restart to carry on.",
+  "ss.signin.not": "{agent} is still not signed in. Press Sign in to try again, or sign in from a terminal.",
+  "ss.signin.failed": "The sign-in for {agent} could not start here. Sign in from a terminal instead.",
   "ss.copiedInstall": "Copied",
   "ss.noRulesAgent": "{agent} did not start because Manut AI could not confirm it would keep your own {agent} permission rules.",
   "ss.lookingAgents": "Looking for agents…",
@@ -97,6 +103,7 @@ export const ss = {
   "ss.paused": "Paused",
   "ss.newTitle": "New session",
   "ss.termClaude": "Terminal view: Claude Code's own terminal, continuing this conversation (--resume). Back to chat continues it too.",
+  "ss.termCodex": "Terminal view: Codex's own terminal, continuing this conversation (codex resume). Back to chat continues it too.",
   "ss.termOmh": "Terminal view: starts oh-my-hermes in a new terminal; this chat stays as it is.",
   "ss.termFresh": "Terminal view: starts {agent} fresh in its own terminal; this chat stays as it is.",
   "ss.missing": "{program} was not found on this computer · {how}",
@@ -114,7 +121,10 @@ export const ss = {
   "ss.newConversation": "The earlier conversation was not found, so a new one started here.",
   "ss.turnEndedReloading": "This turn ended while Manut AI reloaded, so its other follow-ups may not have run.",
   "ss.mcpDiffers": "Not started in this lane: {names}. The lane's .mcp.json entry differs from the one you approved in your project folder.",
-  "ss.mcpLaneFiles": "Not started in this lane: {names}. It runs files from the lane's own folder, which the lane's agent can change. It starts in a chat in your project folder.",
+  // Manut AI's own servers a chat was not handed because there was no room for them as its agent started (agent_chat/live.rs, `left_note`)
+  "ss.mcpAppLeft": "Not handed to this chat: {names}. Its agent had no room left for them when it started. Turn off servers you do not need in Settings › MCP and Skills.",
+  "ss.mcpAppUnwritten": "Not handed to this chat: {names}. The app could not get them ready for it, which it never does for a chat in your home folder. Open the chat in a project folder to use them.",
+  "ss.mcpLaneFiles": "Not started in this lane: {names}. It may run files from the lane's own folder, which the lane's agent can change. It starts in a chat in your project folder.",
   "ss.notes.read": "Read this project's {names}.",
   "ss.notes.left": "Left out: {items}.",
   "ss.notes.more": "{n} more",
@@ -147,6 +157,8 @@ export const ss = {
   "ss.noAsksCheck": "{agent} did not start because Manut AI could not check that its own settings make it ask first. Check that omp config list --json works in a terminal in this folder and that PI_CONFIG_FILES is not set, then start the chat again.",
   // oh-my-pi in a folder whose own tools, plugins or .env variables would act as it starts (item 139b)
   "ss.ompProjectCode": "{agent} did not start because this folder holds its own code or variables for it ({what}), which would run or apply as soon as it starts, before anything asks you. To use them, open this folder in a terminal session of {agent}; otherwise remove {what} (for .env, only its lines that start with PI_ or OMP_), then start the chat again.",
+  // Qwen Code or Cursor in a folder holding their own settings files, which no switch leaves out (item 233)
+  "ss.projectFiles": "{agent} did not start because this folder holds its own settings for it ({what}), which could run a program or let a tool run before anything asks you. To use them, open this folder in a terminal session of {agent}, which asks its own questions; otherwise move what you need into your own {agent} settings, remove {what}, then start the chat again.",
   "ss.shellReturn": "Press {key} in the terminal to start a new shell.",
   "ss.plan": "Your {agent} plan",
 };

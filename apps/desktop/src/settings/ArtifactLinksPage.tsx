@@ -23,7 +23,7 @@ export interface ArtifactLinksViewProps {
 export function ArtifactLinksView({ publish, skills, onPublish, onSkills, onOpen }: ArtifactLinksViewProps) {
   return (
     <div className="st-page" data-testid="artifact-links-page">
-      <div className="st-gh st-gh0">{t("set.artifacts")}</div>
+      <div className="st-gh st-gh0 st-gh-title">{t("set.artifacts")}</div>
       <div className="st-note">{t("art.set.intro")}</div>
       <div className="st-grp">
         <Row title={t("art.set.publish")} hint={t("art.set.publishHint")}>

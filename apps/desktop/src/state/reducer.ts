@@ -3,8 +3,9 @@
 import type { BridgeStatus } from "../lib/bridge";
 import type { Place } from "./navigation";
 import { t as tr, type Lang } from "../i18n";
-import type { FlowState } from "../onboarding/flow";
+import type { FirstHello, FlowState } from "../onboarding/flow";
 import type { ShopProfile } from "../onboarding/shop";
+import type { FacePick } from "@manut/faces";
 import type {
   Away,
   ApprovalChoice,
@@ -48,6 +49,7 @@ import {
   type MenuPage,
   type Ui,
   type AppState,
+  type CanvasRef,
 } from "./types";
 import { activityText, THINKING, THINKING_MAX, parsePlan, answerSoFar, shownText, ownBlocksHidden } from "./activity";
 import { hasHelperBlock, streamingHelpers } from "../jobs/helperBlocks";
@@ -141,6 +143,7 @@ export type Action =
   | { type: "approval.passed"; bot: string; request_id: string; passed: PassedOnNote }
   | { type: "shops"; list: ShopRow[]; current: string | null; left: ShopLeft[] }
   | { type: "shops.dismiss"; id: string }
+  | { type: "shops.switching"; to: string | null }
   | { type: "shop.switched" }
   | { type: "clarify.resolved"; bot: string; request_id: string; answer: string; answers?: ClarifyAnswers }
   | { type: "elsewhere"; bot: string; sessions: Away[] }
@@ -152,9 +155,11 @@ export type Action =
   | { type: "ui.automations"; job?: string | null }
   | { type: "ui.plugins"; bot?: string | null }
   | { type: "ui.tasks" }
-  /** One job's page, or the activity log, each returning to where it was opened from. */
-  | { type: "ui.job"; job: string }
+  /** The canvas beside the place shown: a job or its draft, or null to close it (item 325). The activity log, after it, is a page that returns to where it was opened from. */
+  | { type: "ui.canvas"; canvas: CanvasRef | null }
   | { type: "ui.activity" }
+  /** Manut's update feed (item 333a), returning to where it was opened from. */
+  | { type: "ui.updates" }
   /** A page of the side menu fills the main column; `find` also asks History's search box for the focus. */
   | { type: "ui.page"; page: MenuPage; find?: boolean; query?: string }
   /** A history move restores navigation fields only. It never replays the action that opened the place. */
@@ -164,6 +169,7 @@ export type Action =
   | { type: "ui.shop"; shop: ShopProfile }
   /** The first-run setup moved, opened again from Settings, or ended (null). */
   | { type: "ui.firstRun"; flow: FlowState | null }
+  | { type: "ui.hello"; hello: FirstHello | null }
   | { type: "models"; bot: string; options: ModelOptions }
   | { type: "agentBox"; key: string; box: AgentBox | null }
   | { type: "model.set"; bot: string; current: ModelCurrent }
@@ -178,6 +184,8 @@ export type Action =
   | { type: "ui.closeSettings" }
   | { type: "system.note"; bot: string; text: string; now: number; detail?: { label: string; text: string } }
   | { type: "ui.pin"; bot: string; on: boolean }
+  /** A member's look as the look editor saved it (item 322), or null to draw the member in its own default look again. */
+  | { type: "ui.face"; team: string; bot: string; pick: FacePick | null }
   | { type: "ui.roster"; roster: string[] }
   /** A sidebar row moved (drag or ⌥↑/⌥↓): the pin list and roster in their new order. */
   | { type: "ui.order"; pinned: string[]; roster: string[] }
@@ -193,8 +201,12 @@ export type Action =
   /** A page of older messages read for a conversation (Show older, item 102l-6): its rows go above everything the chat holds, the
    *  ones it already holds skipped, and `older` is the cursor of the page before them (null: these reach the first message). */
   | { type: "chat.older"; bot: string; messages: { id: string; role: "user" | "assistant"; text: string; ts: number }[]; older: string | null }
+  /** Messages the journal kept after the last one a chat shows, put at its end (only where the chat could not be taken up live). */
+  | { type: "chat.newer"; bot: string; messages: { id: string; role: "user" | "assistant"; text: string; ts: number }[] }
   /** A bot's threads as `thread.list` read them (rows the app already holds keep their live title and time). */
   | { type: "threads"; bot: string; threads: ThreadRow[] }
+  /** The start or a switch of shop begins (`on`) or has ended reading the members' lists (`State.threadsLoading`). */
+  | { type: "threads.loading"; on: boolean }
   /** One thread joined (made here, or the bot opened one) or changed (named, active). */
   | { type: "thread.upsert"; bot: string; row: ThreadRow }
   /** A thread was archived: its row, its chat and the asks in it go. */
@@ -423,6 +435,7 @@ function reduceEvent(state: AppState, ev: BridgeEvent, now: number): AppState {
             ...(ev.subagent?.id ? { subagent: ev.subagent } : {}),
             ...(c.turn || !bot.startsWith("agent:") ? {} : { outside: true }),
             ...(ev.outdated ? { outdated: true } : {}),
+            ...(typeof ev.ask_gen === "number" ? { ask_gen: ev.ask_gen } : {}),
           },
           ev,
         );
@@ -453,6 +466,7 @@ function reduceEvent(state: AppState, ev: BridgeEvent, now: number): AppState {
           question: ev.question || qs[0]?.question || "",
           choices: ev.choices,
           ...(ev.multi_select ? { multi: true } : {}),
+          ...(typeof ev.ask_gen === "number" ? { ask_gen: ev.ask_gen } : {}),
           ...(qs.length > 1 ? { questions: qs } : {}),
           ...(ev.subagent?.id ? { subagent: ev.subagent } : {}),
           ...(c.turn || !bot.startsWith("agent:") ? {} : { outside: true }),
@@ -479,11 +493,18 @@ function reduceEvent(state: AppState, ev: BridgeEvent, now: number): AppState {
         let base = c;
         // A done turn that streamed text but never sent the final message: keep what was said.
         // Only what came after the latest tool call: the text before it was commentary on that call, not the answer.
+        // A turn that was stopped or failed halfway keeps what the person watched being written, marked `partial` (item 324, the
+        // flow's "Stopped answers keep what was written" and "the answer keeps what arrived"): whole lines, as `answerSoFar` showed
+        // them, so a line that was still being typed or a code block left open is never put in front of them as if it had been
+        // said. A session that simply ended (`ended`) has no answer to keep.
         const said = c.turn ? shownText(c.turn, c.turn.streaming.slice(c.turn.cut ?? 0).trim()) : "";
-        if (ev.outcome === "done" && c.turn && said) {
-          const text = said;
+        const halfway = ev.outcome === "interrupted" || ev.outcome === "error";
+        const kept = !c.turn ? "" : ev.outcome === "done" ? said : halfway ? answerSoFar(c.turn) : "";
+        if (c.turn && kept) {
           const slot = answerSlot(c);
-          base = withItems(c, [...c.items.slice(0, slot), { kind: "assistant", id: `${c.turn.id}-a`, ts: now / 1000, text }, ...c.items.slice(slot)]);
+          // cut short with a reason of its own (the runtime says why) is not the person's stop: it reads as failed, as turnEnd.ts says
+          const partial = halfway ? { partial: ev.outcome === "interrupted" && !ev.error?.trim() ? ("stopped" as const) : ("failed" as const) } : {};
+          base = withItems(c, [...c.items.slice(0, slot), { kind: "assistant", id: `${c.turn.id}-a`, ts: now / 1000, text: kept, ...partial }, ...c.items.slice(slot)]);
           base = patchTurn(base, (t) => ({ ...t, streaming: "", cut: undefined }));
         }
         // a steer read with no note before the end: what the turn said last is the bot's word on it
@@ -635,6 +656,9 @@ export function reduce(state: AppState, a: Action): AppState {
       });
       return { ...state, threads: { ...state.threads, [a.bot]: rows } };
     }
+    case "threads.loading":
+      // the same state back when nothing changes, so the sidebar is not drawn again for the end of a read that was not begun
+      return state.threadsLoading === a.on ? state : { ...state, threadsLoading: a.on };
     case "thread.upsert": {
       const list = state.threads[a.bot] ?? [];
       const i = list.findIndex((r) => r.thread === a.row.thread);
@@ -712,6 +736,14 @@ export function reduce(state: AppState, a: Action): AppState {
         const rows: MessageItem[] = a.messages.filter((m) => !have.has(m.id)).map((m) => ({ kind: m.role, id: m.id, ts: m.ts, text: m.text }));
         const { older: _older, ...rest } = withItems(c, [...rows, ...c.items]);
         return a.older === null ? rest : { ...rest, older: a.older };
+      });
+    case "chat.newer":
+      // the same rules as `chat.older`, at the other end: messages the journal kept after the snapshot was saved
+      if (!state.chats[a.bot]) return state;
+      return touchChat(state, a.bot, (c) => {
+        const have = new Set(c.items.map((i) => i.id));
+        const rows: MessageItem[] = a.messages.filter((m) => !have.has(m.id)).map((m) => ({ kind: m.role, id: m.id, ts: m.ts, text: m.text }));
+        return withItems(c, [...c.items, ...rows]);
       });
     case "thread.gone": {
       const list = state.threads[a.bot];
@@ -795,13 +827,16 @@ export function reduce(state: AppState, a: Action): AppState {
       return { ...state, shops: { ...state.shops, list: a.list, current: a.current, left: a.left, loaded: true } };
     case "shops.dismiss":
       return state.shops.dismissed.includes(a.id) ? state : { ...state, shops: { ...state.shops, dismissed: [...state.shops.dismissed, a.id] } };
+    case "shops.switching":
+      return state.shops.switching === a.to ? state : { ...state, shops: { ...state.shops, switching: a.to } };
     case "shop.switched": {
       // Every page shows another shop now: what the last one's pages showed goes (its chats, threads, schedules, places),
       // and is read again for the new one. Every shop's asks stay, since Needs you is one across the shops.
       const chats = Object.fromEntries(
         Object.entries(state.chats).map(([k, c]) => [k, withItems(emptyChat(), c.items.filter((i) => i.kind === "approval" && !!i.shop))]),
       );
-      const ui = { ...state.ui, thread: null, ...(state.ui.view === "job" ? { view: "home" as const, job: null } : {}) };
+      // A job of the last shop is not one of this shop's, so its canvas closes.
+      const ui = { ...state.ui, thread: null, canvas: null };
       return { ...state, chats, threads: {}, routines: {}, automations: null, elsewhere: {}, peeks: {}, unread: {}, replyTo: {}, ui };
     }
     case "approval.resolved":
@@ -861,8 +896,12 @@ export function reduce(state: AppState, a: Action): AppState {
       return { ...state, ui: { ...state.ui, view: "plugins", back: backOf(state.ui), ...(a.bot ? { pluginsBot: a.bot } : {}) } };
     case "ui.tasks":
       return { ...state, ui: { ...state.ui, view: "tasks", back: backOf(state.ui) } };
-    case "ui.job":
-      return { ...state, ui: { ...state.ui, view: "job", back: backOf(state.ui), job: a.job } };
+    case "ui.canvas":
+      // The canvas and the side panel share the room right of the chat, and only one stands there (the redesign has no
+      // standing right panel): opening the canvas closes the panel, and the panel closes the canvas (below).
+      return { ...state, ui: { ...state.ui, canvas: a.canvas, ...(a.canvas ? { panelOpen: false, panelMax: false } : {}) } };
+    case "ui.updates":
+      return { ...state, ui: { ...state.ui, view: "updates", back: backOf(state.ui) } };
     case "ui.activity":
       return { ...state, ui: { ...state.ui, view: "activity", back: backOf(state.ui) } };
     case "ui.navigate":
@@ -877,6 +916,8 @@ export function reduce(state: AppState, a: Action): AppState {
       return { ...state, ui: { ...state.ui, shop: a.shop } };
     case "ui.firstRun":
       return { ...state, ui: { ...state.ui, firstRun: a.flow } };
+    case "ui.hello":
+      return { ...state, ui: { ...state.ui, hello: a.hello } };
     case "models":
       return { ...state, models: { ...state.models, [a.bot]: a.options } };
     case "agentBox":
@@ -901,16 +942,16 @@ export function reduce(state: AppState, a: Action): AppState {
     case "ui.panel": {
       const open = a.open ?? !state.ui.panelOpen;
       // closing the panel also restores it: it opens again at its own width
-      return { ...state, ui: { ...state.ui, panelOpen: open, ...(open ? {} : { panelMax: false }) } };
+      return { ...state, ui: { ...state.ui, panelOpen: open, ...(open ? { canvas: null } : { panelMax: false }) } };
     }
     case "ui.panelTab":
-      return { ...state, ui: { ...state.ui, panelOpen: true, panelTab: a.tab } };
+      return { ...state, ui: { ...state.ui, panelOpen: true, canvas: null, panelTab: a.tab } };
     case "ui.run":
-      return { ...state, ui: { ...state.ui, panelOpen: true, panelTab: "runs", runId: a.run } };
+      return { ...state, ui: { ...state.ui, panelOpen: true, canvas: null, panelTab: "runs", runId: a.run } };
     case "ui.panelMax":
       return {
         ...state,
-        ui: { ...state.ui, panelMax: a.open, ...(a.open ? { panelOpen: true, ...(a.tab ? { panelTab: a.tab } : {}) } : {}) },
+        ui: { ...state.ui, panelMax: a.open, ...(a.open ? { panelOpen: true, canvas: null, ...(a.tab ? { panelTab: a.tab } : {}) } : {}) },
       };
     case "ui.draft":
       return { ...state, ui: { ...state.ui, draft: { bot: a.bot, text: a.text, n: (state.ui.draft?.n ?? 0) + 1 } } };
@@ -941,6 +982,14 @@ export function reduce(state: AppState, a: Action): AppState {
     case "ui.pin": {
       const rest = state.ui.pinned.filter((b) => b !== a.bot);
       return { ...state, ui: { ...state.ui, pinned: a.on ? [...rest, a.bot] : rest } };
+    }
+    case "ui.face": {
+      // The team's looks are a new object each time, so every face that reads them draws again, and only then (src/ui/face.ts
+      // lookIn); another team's stay the same objects. A team left with no look of its own is dropped.
+      const { [a.team]: was = {}, ...others } = state.ui.faces;
+      const { [a.bot]: _gone, ...rest } = was;
+      const team = a.pick ? { ...rest, [a.bot]: a.pick } : rest;
+      return { ...state, ui: { ...state.ui, faces: Object.keys(team).length ? { ...others, [a.team]: team } : others } };
     }
     case "ui.roster":
       return { ...state, ui: { ...state.ui, roster: a.roster } };

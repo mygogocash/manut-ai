@@ -32,7 +32,7 @@ afterEach(() => {
 });
 
 describe("Mission Control for the signed-in tenant", () => {
-  it("lists its tasks as Buddy's jobs: one waiting for the owner is proposed, one whose reply went out is sent", async () => {
+  it("lists its tasks as Manut's jobs: one waiting for the owner is proposed, one whose reply went out is sent", async () => {
     const sent = taskJson({
       task: { id: "task-2", title: "Reply to Khun Nok", state: "completed", updatedAt: iso(T0 + 400_000) },
       actions: [actionJson({ id: "action-2", state: "confirmed", approval: { by: "owner-session", at: iso(T0 + 300_000) }, dispatch: { at: iso(T0 + 301_000) } })],
@@ -62,8 +62,8 @@ describe("Mission Control for the signed-in tenant", () => {
     const { events, keptMonths } = await req("activity.list", {});
     expect(keptMonths).toBeNull();
     expect(events.map((e: { id: string; status: string; title: string; approval: string }) => [e.id, e.status, e.title, e.approval])).toEqual([
-      ["task-2:action-2", "sent", t("rt.ev.sentReply", { who: "Buddy" }), t("rt.ev.youApproved")],
-      ["task-1:action-1", "needs_you", t("rt.ev.askReply", { who: "Buddy" }), t("rt.ev.waiting")],
+      ["task-2:action-2", "sent", t("rt.ev.sentReply", { who: "Manut" }), t("rt.ev.youApproved")],
+      ["task-1:action-1", "needs_you", t("rt.ev.askReply", { who: "Manut" }), t("rt.ev.waiting")],
     ]);
     expect(events[0]).toMatchObject({ kind: "msg", where: t("rt.ev.line"), undo: t("rt.ev.undoLine"), text: { body: "It left today.", private: true } });
     // the title never holds the customer's words: a hidden message cannot be found by them
@@ -86,7 +86,7 @@ describe("Mission Control for the signed-in tenant", () => {
     const { req } = await connected();
     for (const op of ["team.pause", "team.resume"]) expect(await refusal(req(op, {})), op).toEqual({ code: "not_yet", message: t("rt.notYet") });
     expect(await refusal(req("routine.pause", { routine: "sched-1" })), "routine.pause").toEqual({ code: "not_yet", message: t("rt.notYet") });
-    expect(await refusal(req("automations.pause", { bot: "buddy", job: "sched-1" }))).toEqual({ code: "not_yet", message: t("rt.notYet") });
+    expect(await refusal(req("automations.pause", { bot: "buddy", job: "sched-1" }))).toEqual({ code: "not_yet", message: t("rt.notRoutine") });
   });
 
   it("sends nothing to the API for any of them, and lists no member, paused or not", async () => {

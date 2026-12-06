@@ -12,7 +12,8 @@ import "../accounts/accounts.css";
 import { AgentMark } from "../../sessions/AgentMark";
 import { getHost } from "../../sessions/host";
 import { getSessions } from "../../sessions/sessions";
-import { setProviderSignin } from "../../sessions/providerSignins";
+import { setProviderSignin, useProviderSignins } from "../../sessions/providerSignins";
+import { oldNote, tooOld } from "./minVersions";
 import { asksFirst, installLine } from "../../sessions/agents";
 import { isAppStore } from "../../appStore";
 import { Toggle } from "../../pages/kit";
@@ -41,6 +42,13 @@ import {
 /** The arguments field's example: an option, not words to translate. */
 const ARGS_EXAMPLE = "--model=opus";
 
+/** An agent's on/off switch. It shows the stored preference even when the program is not installed, and stays
+ *  pressable: the person may turn a missing agent off or on before installing it, and the save re-reads whether the
+ *  program is there, so the row updates without the page being reopened. */
+export function ProviderSwitch({ v, onChange }: { v: ProviderView; onChange: (on: boolean) => void }) {
+  return <Toggle on={!v.off} label={t("prov.switchOf", { agent: shownName(v) })} onChange={onChange} testId={`provider-switch-${v.id}`} />;
+}
+
 /** `focus`: the part to scroll to when the page opens (Settings › Accounts and Tasks' Connect open the accounts). */
 export function ProvidersPage({ focus }: { focus?: "accounts" }) {
   const host = getHost();
@@ -50,6 +58,8 @@ export function ProvidersPage({ focus }: { focus?: "accounts" }) {
   const [chosen, setChosen] = useState<string | null>(null);
   const [err, setErr] = useState("");
   const acc = useAccounts();
+  // what each agent's last chat said of its sign-in, for the agents with no status command (item 260b)
+  const reported = useProviderSignins();
   const accounts = useRef<HTMLDivElement>(null);
 
   const load = async () => {
@@ -88,11 +98,11 @@ export function ProvidersPage({ focus }: { focus?: "accounts" }) {
   }, [focus, views === null]); // eslint-disable-line react-hooks/exhaustive-deps
 
   /** The sign-in the Accounts copy read for the account new sessions of `id` use (Claude Code and Codex), else the one
-   *  its own status command gave (Cursor, Antigravity). */
+   *  its own status command gave (Cursor, Antigravity), else what its last chat said (item 260b). */
   const signinOf = (id: string): SignIn | null => {
     const g = acc.groups?.find((x) => x.cli === id);
     const st = acc.status[`${id}:${g?.active ?? "default"}`];
-    return st ?? signins[id] ?? null;
+    return st ?? signins[id] ?? reported[id] ?? null;
   };
 
   const put = (v: ProviderView) => setViews((cur) => (cur ? cur.map((x) => (x.id === v.id ? v : x)) : cur));
@@ -111,7 +121,7 @@ export function ProvidersPage({ focus }: { focus?: "accounts" }) {
   const view = views?.find((v) => v.id === chosen) ?? null;
   return (
     <div className="st-page prov" data-testid="providers-page">
-      <div className="st-gh st-gh0">{t("set.providers")}</div>
+      <div className="st-gh st-gh0 st-gh-title">{t("set.providers")}</div>
       <p className="prov-lead">{t("prov.lead")}</p>
       {err && (
         <p className="ag-err" role="status" data-testid="providers-error">
@@ -140,8 +150,12 @@ export function ProvidersPage({ focus }: { focus?: "accounts" }) {
                       <b>{shownName(v)}</b>
                       {v.name && <span className="prov-own">{v.label}</span>}
                       {versions[v.id] && (
-                        <span className="prov-ver" data-testid={`provider-version-${v.id}`}>
-                          {versions[v.id]}
+                        <span
+                          className={`prov-ver${tooOld(v.id, versions[v.id]) ? " old" : ""}`}
+                          title={oldNote(v.id, versions[v.id]) || undefined}
+                          data-testid={`provider-version-${v.id}`}
+                        >
+                          {tooOld(v.id, versions[v.id]) ? t("prov.verOld", { v: versions[v.id]! }) : versions[v.id]}
                         </span>
                       )}
                     </span>
@@ -151,7 +165,7 @@ export function ProvidersPage({ focus }: { focus?: "accounts" }) {
                   </span>
                 </button>
                 {/* pi and OmO are offered nowhere whatever a switch says (item 170), so they have none */}
-                {asksFirst(v.id) && <Toggle on={!v.off} label={t("prov.switchOf", { agent: shownName(v) })} onChange={(on) => void toggle(v, on)} testId={`provider-switch-${v.id}`} />}
+                {asksFirst(v.id) && <ProviderSwitch v={v} onChange={(on) => void toggle(v, on)} />}
               </div>
               {/* the chosen agent's settings open under its own row, where the person pressed */}
               {open && view && (
@@ -269,6 +283,11 @@ export function ProviderDetail({ v, version, signin, onSaved }: { v: ProviderVie
           <b>{t("prov.status")}</b>
           <span data-testid="provider-detail-status">{status.text}</span>
           {version && <span>{t("prov.version", { v: version })}</span>}
+          {version && oldNote(v.id, version) && (
+            <span className="prov-old" data-testid="provider-old-version">
+              {oldNote(v.id, version)}
+            </span>
+          )}
           {v.found ? (
             <span className="prov-mono">{t("prov.foundAt", { path: v.found })}</span>
           ) : installLine(v.id) ? (

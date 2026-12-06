@@ -19,6 +19,17 @@
 /// make room, because deleting a conversation is the owner's to do (and the export promises what was said is kept until
 /// then). The owner deletes a thread, or starts a new one.
 ///
+/// The companion (item 342a, docs/decisions/342a-companion-thread.md). One conversation with Manut is the shop's for life: a
+/// message whose `thread` is `"companion"` (or names any of its segments) goes to it. It is kept as segments, each an
+/// ordinary thread record marked `companion: true` with its `segment` number and, after the first, `continues` naming the
+/// segment before it. When the live segment (the highest number) cannot take the next two messages, or the next file, the
+/// exchange is kept in a new segment instead, made in the same transaction as the write: so it is made at the commit,
+/// where two messages arriving at the boundary are put one after the other, and never at the admit, where both would see
+/// the old segment's room. Earlier segments are not written while a later one is live, are never trimmed, and go only through the removal
+/// approval. They do not count toward MAX_THREADS; they have their own cap, MAX_COMPANION_SEGMENTS, and past it the next
+/// message is refused (409 `companion_full`) as a full thread is. The model's history crosses the boundary: a segment with
+/// fewer than HISTORY_READ messages is given the rest from the segment it continues.
+///
 /// Atomicity. As in memory-store.ts, each change runs in `transactionSync` with the synchronous KV API, so the checks, the
 /// writes and the audit entry commit together and no other request runs in between. A message is let through (`admit`:
 /// the thread is there and has room, and the hour has room, which is counted) before the model is called, and kept
@@ -34,6 +45,13 @@
 /// went with a note from Manut AI to Buddy, and nothing of the note: it is given to the model for that one message and kept
 /// nowhere. A thread's title is made from the words alone, so a conversation is named by what the owner wrote.
 ///
+/// Pins and Seen (item 343, docs/decisions/343-attach-pins-seen.md). A task thread may carry `pinned: true`, which the owner
+/// sets and clears (`/chat/pin`), so a chat pinned on one device is pinned on every device the owner signs in on; a companion
+/// segment is never pinned, since the companion is always the Manut tab. An owner's message carries `seenAt`, the moment the
+/// shop's object let it through to the model (`admit`), which the Worker hands to the commit. Only a message the model was
+/// given has one: a message refused at the admit, or one whose call failed, is never kept, so it never has a `seenAt`, and a
+/// message kept before this item has none, because no one recorded when it was let through.
+///
 /// What is never stored or logged. A message's words live only in its record and a thread's title in the thread's record;
 /// the audit entries name the thread and the owner's message by their ids (audit-log.ts). chat.ts masks keys before any
 /// text reaches here.
@@ -48,10 +66,20 @@ import { actorOr, auditPutSync, type AuditActor } from "./audit-log";
 import { readJsonBody } from "./body";
 import { isValidTenant } from "./companies";
 import { keyPages, sortableId } from "./pilot-store";
+import { foldQuery, MAX_QUERY_CHARS, snippetOf } from "./search-match";
 
-/// The most threads a shop keeps, and messages a thread keeps, the owner's and Buddy's both counted.
+/// The most threads a shop keeps, and messages a thread keeps, the owner's and Buddy's both counted. Companion segments are
+/// not among the MAX_THREADS, so a busy companion never blocks a new task chat.
 export const MAX_THREADS = 50;
-const MAX_THREAD_MESSAGES = 1_000;
+export const MAX_THREAD_MESSAGES = 1_000;
+/// The most companion segments a shop keeps: 10,000 messages. The arithmetic is in docs/decisions/342a-companion-thread.md;
+/// the binding limit is the tenant export, which holds the whole chat in one Worker's memory. The cap keeps only a typical
+/// companion's export (about 20 MB) inside that memory. It does not bound bytes: ten segments of the longest allowed
+/// messages come to far more than 128 MB, and the export would then fail whole until the owner removes a segment. Streaming
+/// the chat one thread at a time is the real fix and is not built yet, so do not read this cap as making the export safe.
+export const MAX_COMPANION_SEGMENTS = 10;
+/// What a message's `thread` says to go to the shop's companion rather than a task thread.
+export const COMPANION = "companion";
 /// The most messages a shop may send Buddy in any hour: the abuse limit. The gateway's monthly cap is the money limit.
 export const MESSAGES_PER_HOUR = 60;
 export const HOUR_MS = 60 * 60 * 1000;
@@ -73,9 +101,16 @@ export const MAX_FROM_CHARS = 120;
 /// character (every line break among them, and the C1 controls), a line or paragraph separator, and the double quote that
 /// would end the mark's own.
 const FROM_REFUSED = /[\p{Cc}\p{Zl}\p{Zp}"]/u;
-/// The owner's text as the Worker sends it, masked, is at most 8,000 characters, and Buddy's at most MAX_ANSWER_CHARS:
-/// JSON can write a character as six bytes, so this is room for both with the rest of the body.
-const MAX_BODY_BYTES = 256 * 1024;
+/// The longest text file the owner may attach to one message, in characters (code points), and the longest name of one
+/// (item 238d, docs/connected-writes.md, 3). A file is material for Manut to read, kept with the owner's message.
+export const MAX_FILE_CHARS = 20_000;
+export const MAX_FILE_NAME_CHARS = 120;
+/// The most files one conversation keeps. The eleventh is refused (409 `files_full`): the owner starts a new conversation.
+export const MAX_THREAD_FILES = 10;
+/// The owner's text as the Worker sends it, masked, is at most 8,000 characters, a file's name 120 and its words 20,000, and
+/// Manut's answer at most MAX_ANSWER_CHARS: JSON can write a character as six bytes, so the four come to 360,720 bytes, and
+/// this is room for them with the rest of the body. Only the Worker reaches these paths.
+const MAX_BODY_BYTES = 384 * 1024;
 /// Durable Object storage takes at most 128 keys per delete call.
 const STORAGE_BATCH = 128;
 const STOP_REASON = /^[a-z_]{1,32}$/;
@@ -85,7 +120,13 @@ export const THREAD_ID = /^cht-[0-9a-z]{9}-[0-9a-z]{3}-[0-9a-f]{8}$/;
 /// A message's id within its thread: `m` and its number.
 export const MESSAGE_ID = /^m([1-9][0-9]{0,5})$/;
 
-export type ThreadRecord = { id: string; title: string; createdAt: number; updatedAt: number; count: number; next: number };
+/// `files` is how many of the thread's messages came with a file, left out while there are none. A companion segment says
+/// so (`companion`), its number from 1 (`segment`), and the segment it continues, if any (`continues`), which may name one
+/// the owner has since removed.
+export type ThreadRecord = { id: string; title: string; createdAt: number; updatedAt: number; count: number; next: number;
+  files?: number; companion?: true; segment?: number; continues?: string; pinned?: true };
+/// A text file kept with the owner's message: its name and its words, both masked by the Worker.
+export type KeptFile = { name: string; text: string };
 type MessageRecord = {
   id: string;
   from: "owner" | "buddy";
@@ -96,10 +137,16 @@ type MessageRecord = {
   sentOnFrom?: string;
   /// An owner's message only: it went with Manut AI's note to Buddy (the note itself is not kept).
   noted?: true;
+  /// An owner's message only: the text file the owner attached to it (item 238d).
+  file?: KeptFile;
+  /// An owner's message only: when the shop's object let it through to the model (item 343).
+  seenAt?: number;
 };
 
-/// What a route answers for a thread and a message: ISO times, as the rest of the API answers them.
-export type ThreadView = { id: string; title: string; createdAt: string; updatedAt: string; messageCount: number };
+/// What a route answers for a thread and a message: ISO times, as the rest of the API answers them. A message read back names
+/// its file and how many characters it has, not its words, so a page of a thread stays small; the export carries the words.
+export type ThreadView = { id: string; title: string; createdAt: string; updatedAt: string; messageCount: number;
+  companion?: true; segment?: number; continues?: string; pinned?: true };
 export type MessageView = {
   id: string;
   from: "owner" | "buddy";
@@ -108,7 +155,11 @@ export type MessageView = {
   stopReason?: string;
   sentOnFrom?: string;
   noted?: true;
+  file?: { name: string; chars: number };
+  seenAt?: string;
 };
+/// A message as the tenant export carries it: as it is read back, but with its file's words.
+export type ExportedMessage = Omit<MessageView, "file"> & { file?: KeptFile };
 
 const enc = encodeURIComponent;
 const keys = {
@@ -137,14 +188,24 @@ const iso = (ms: number) => new Date(ms).toISOString();
 
 function threadView(thread: ThreadRecord): ThreadView {
   return { id: thread.id, title: thread.title, createdAt: iso(thread.createdAt), updatedAt: iso(thread.updatedAt),
-    messageCount: thread.count };
+    messageCount: thread.count,
+    ...(thread.companion ? { companion: true as const, segment: thread.segment ?? 1 } : {}),
+    ...(thread.continues !== undefined ? { continues: thread.continues } : {}),
+    ...(thread.pinned === true ? { pinned: true as const } : {}) };
 }
 
 function messageView(message: MessageRecord): MessageView {
   return { id: message.id, from: message.from, text: message.text, at: iso(message.at),
     ...(message.stopReason !== undefined ? { stopReason: message.stopReason } : {}),
     ...(message.sentOnFrom !== undefined ? { sentOnFrom: message.sentOnFrom } : {}),
-    ...(message.noted === true ? { noted: true as const } : {}) };
+    ...(message.noted === true ? { noted: true as const } : {}),
+    ...(message.file !== undefined ? { file: { name: message.file.name, chars: [...message.file.text].length } } : {}),
+    ...(message.seenAt !== undefined ? { seenAt: iso(message.seenAt) } : {}) };
+}
+
+function exportedMessage(message: MessageRecord): ExportedMessage {
+  const { file: _file, ...view } = messageView(message);
+  return { ...view, ...(message.file !== undefined ? { file: { name: message.file.name, text: message.file.text } } : {}) };
 }
 
 /// Whether `title` can be kept as the conversation a message was sent on from: text of 1 to MAX_FROM_CHARS characters with
@@ -153,6 +214,19 @@ export function isSentOnFrom(title: unknown): title is string {
   if (typeof title !== "string" || title !== title.trim()) return false;
   const length = [...title].length;
   return length >= 1 && length <= MAX_FROM_CHARS && !FROM_REFUSED.test(title);
+}
+
+/// Whether `name` can be kept as a file's name: the same shape as a title (MAX_FILE_NAME_CHARS is MAX_FROM_CHARS), since the
+/// model's fence names it on one line between double quotes.
+export function isFileName(name: unknown): name is string {
+  return isSentOnFrom(name);
+}
+
+/// Whether `file` can be kept with a message: exactly `{ name, text }`, a name `isFileName` takes and words of 1 to
+/// MAX_FILE_CHARS characters with something in them.
+export function isKeptFile(file: unknown): file is KeptFile {
+  if (!isRecord(file) || Object.keys(file).length !== 2 || !isFileName(file.name) || typeof file.text !== "string") return false;
+  return file.text.trim() !== "" && [...file.text].length <= MAX_FILE_CHARS;
 }
 
 /// A thread's title: the first words of the owner's first message, on one line, cut at TITLE_CHARS characters.
@@ -176,11 +250,78 @@ function lastMessages(kv: SyncKvStorage, tenant: string, id: string, count: numb
     .map(([, message]) => message).reverse();
 }
 
+/// The shop's companion segments, the live one (the highest number) first.
+function companionSegments(threads: ThreadRecord[]): ThreadRecord[] {
+  return threads.filter((one) => one.companion).sort((a, b) => (b.segment ?? 1) - (a.segment ?? 1));
+}
+
+/// Whether a thread can take one more exchange: two messages, and a file if one comes.
+function hasRoom(thread: ThreadRecord, withFile: boolean): boolean {
+  return thread.count + 2 <= MAX_THREAD_MESSAGES && (!withFile || (thread.files ?? 0) < MAX_THREAD_FILES);
+}
+
+type Answer = { status: number; body: unknown; headers?: Record<string, string> };
+/// Where one exchange goes: an existing thread, or a new one (`thread: null`), a companion segment continuing `previous`
+/// when `companion` is set. Or the refusal to give.
+type Target = { thread: ThreadRecord | null; companion: boolean; previous: ThreadRecord | null } | { refused: Answer };
+
+/// Where the next exchange goes, from what the shop keeps now. `admit` and `commit` both ask, each in its own transaction,
+/// so the commit decides again with whatever was written while Buddy answered: a companion segment another message filled
+/// meanwhile is rolled over at this commit, not refused.
+function targetOf(threads: ThreadRecord[], id: string | null, withFile: boolean): Target {
+  const named = id === null || id === COMPANION ? null : threads.find((one) => one.id === id) ?? null;
+  if (id !== null && id !== COMPANION && !named) return { refused: { status: 404, body: { error: "thread_not_found" } } };
+  if (id === COMPANION || named?.companion) {
+    const segments = companionSegments(threads);
+    const live = segments[0] ?? null;
+    if (live && hasRoom(live, withFile)) return { thread: live, companion: true, previous: null };
+    if (segments.length >= MAX_COMPANION_SEGMENTS) {
+      return { refused: { status: 409, body: { error: "companion_full", maxSegments: MAX_COMPANION_SEGMENTS } } };
+    }
+    return { thread: null, companion: true, previous: live };
+  }
+  if (named && named.count + 2 > MAX_THREAD_MESSAGES) {
+    return { refused: { status: 409, body: { error: "thread_full", maxMessages: MAX_THREAD_MESSAGES } } };
+  }
+  if (withFile && named && (named.files ?? 0) >= MAX_THREAD_FILES) {
+    return { refused: { status: 409, body: { error: "files_full", maxFiles: MAX_THREAD_FILES } } };
+  }
+  if (!named && threads.filter((one) => !one.companion).length >= MAX_THREADS) {
+    return { refused: { status: 409, body: { error: "threads_full", maxThreads: MAX_THREADS } } };
+  }
+  return { thread: named, companion: false, previous: null };
+}
+
+/// The newest HISTORY_READ messages for the model, oldest first: the thread's own, and, for a companion segment with fewer,
+/// the rest from the segments it continues, walked back one at a time until the read is full or the chain ends. A segment
+/// rolled over by its file cap holds as few as 20 messages, so one segment back is not always enough. A new segment's
+/// history is its predecessor's, and the predecessors before that when the predecessor is short.
+function historyOf(kv: SyncKvStorage, tenant: string, threads: ThreadRecord[], target: Exclude<Target, { refused: Answer }>):
+  MessageRecord[] {
+  let at: ThreadRecord | null = target.thread ?? target.previous;
+  const messages: MessageRecord[] = [];
+  // The chain is at most MAX_COMPANION_SEGMENTS long; the guard keeps a corrupt `continues` loop from spinning.
+  for (let hops = 0; at && messages.length < HISTORY_READ && hops <= MAX_COMPANION_SEGMENTS; hops += 1) {
+    messages.unshift(...lastMessages(kv, tenant, at.id, HISTORY_READ - messages.length));
+    const next: string | undefined = at.continues;
+    at = next === undefined ? null : threads.find((one) => one.id === next) ?? null;
+  }
+  return messages;
+}
+
+/// The shop's companion: its live segment, or null before the first message, and every earlier one, newest first.
+export function companionOf(kv: SyncKvStorage, tenant: string): { current: ThreadView | null; earlier: ThreadView[] } {
+  const segments = companionSegments(readThreads(kv, tenant));
+  return { current: segments[0] ? threadView(segments[0]) : null, earlier: segments.slice(1).map(threadView) };
+}
+
 /// `/chat/*` on a TenantObject:
-/// - `GET /chat/threads?tenant=`: the shop's threads, newest first;
+/// - `GET /chat/threads?tenant=`: the shop's threads, newest first, companion segments marked;
+/// - `GET /chat/companion?tenant=`: the companion's live segment and its earlier ones (`companionOf`); it makes nothing;
 /// - `GET /chat/thread?tenant=&id=&before=&limit=`: one thread and a page of its messages, oldest first, the newest page
 ///   unless `before` names the message the page ends before, with the id to ask the next page before (`next`);
 /// - `GET /chat/export?tenant=`: every thread with every message, for the tenant export;
+/// - `POST /chat/pin` with `{ thread, pinned }`: the owner's pin on a task thread (item 343);
 /// - `POST /chat/admit`, `POST /chat/commit` and the removal steps `/chat/removal`, `/chat/removal/decision`, `/chat/delete`,
 ///   the Worker's writes with its `x-chat` header. The last consumes an exact settled approval; there is no direct delete.
 export async function chatTenantRoute(storage: DurableObjectStorage, request: Request, url: URL): Promise<Response> {
@@ -189,6 +330,7 @@ export async function chatTenantRoute(storage: DurableObjectStorage, request: Re
     if (!isValidTenant(tenant)) return json({ error: "invalid_request" }, 400);
     if (url.pathname === "/chat/threads") return json({ threads: readThreads(storage.kv, tenant).map(threadView) });
     if (url.pathname === "/chat/thread") return readThread(storage.kv, tenant, url);
+    if (url.pathname === "/chat/companion") return json(companionOf(storage.kv, tenant));
     if (url.pathname === "/chat/export") return json(exportChat(storage.kv, tenant));
     return json({ error: "not_found" }, 404);
   }
@@ -200,7 +342,13 @@ export async function chatTenantRoute(storage: DurableObjectStorage, request: Re
   if (!isRecord(body) || !isValidTenant(body.tenant)) return json({ error: "invalid_request" }, 400);
   const tenant = body.tenant;
   const thread = body.thread === undefined || body.thread === null ? null : body.thread;
-  if (thread !== null && (typeof thread !== "string" || !THREAD_ID.test(thread))) return json({ error: "invalid_request" }, 400);
+  if (thread !== null && (typeof thread !== "string" || !(THREAD_ID.test(thread) || thread === COMPANION))) {
+    return json({ error: "invalid_request" }, 400);
+  }
+  // The companion is written to by `admit` and `commit` only; a removal names a segment by its id.
+  if (thread === COMPANION && url.pathname !== "/chat/admit" && url.pathname !== "/chat/commit") {
+    return json({ error: "invalid_request" }, 400);
+  }
   // The role was checked at ingress. Recheck the live owner session inside each removal transaction too, so an
   // unlink, sign-out or ownership transfer cannot race between that earlier read and the destructive write.
   const removalAction = (act: () => { status: number; body: unknown }) => storage.transactionSync(() => {
@@ -212,10 +360,20 @@ export async function chatTenantRoute(storage: DurableObjectStorage, request: Re
   });
   let answer: { status: number; body: unknown; headers?: Record<string, string> };
   switch (url.pathname) {
+    case "/chat/search": {
+      // A read, but a POST with the Worker's header, so the words asked for travel in a body and never in a URL.
+      const limit = body.limit;
+      if (typeof body.q !== "string" || foldQuery(body.q) === "" || [...body.q].length > MAX_QUERY_CHARS ||
+          typeof limit !== "number" || !Number.isSafeInteger(limit) || limit < 1 || limit > SEARCH_MAX_HITS) {
+        return json({ error: "invalid_request" }, 400);
+      }
+      return json(searchChat(storage.kv, tenant, foldQuery(body.q), limit, Date.now));
+    }
     case "/chat/admit": {
-      if (!isTime(body.nowMs)) return json({ error: "invalid_request" }, 400);
+      if (!isTime(body.nowMs) || (body.withFile !== undefined && body.withFile !== true)) return json({ error: "invalid_request" }, 400);
       const nowMs = body.nowMs;
-      answer = storage.transactionSync(() => admit(storage.kv, tenant, thread, nowMs));
+      const withFile = body.withFile === true;
+      answer = storage.transactionSync(() => admit(storage.kv, tenant, thread, nowMs, withFile));
       break;
     }
     case "/chat/commit": {
@@ -223,6 +381,17 @@ export async function chatTenantRoute(storage: DurableObjectStorage, request: Re
       if (!kept) return json({ error: "invalid_request" }, 400);
       const actor = actorOr(body.actor, { kind: "owner" });
       answer = storage.transactionSync(() => commit(storage.kv, tenant, thread, kept, actor));
+      break;
+    }
+    case "/chat/pin": {
+      // Exactly the tenant, the thread, the pin and who asked: nothing else rides on a pin.
+      if (thread === null || typeof body.pinned !== "boolean" ||
+          !Object.keys(body).every((key) => ["tenant", "thread", "pinned", "actor"].includes(key))) {
+        return json({ error: "invalid_request" }, 400);
+      }
+      const actor = actorOr(body.actor, { kind: "owner" });
+      const pinned = body.pinned;
+      answer = storage.transactionSync(() => pin(storage.kv, tenant, thread, pinned, actor));
       break;
     }
     case "/chat/removal": {
@@ -260,15 +429,14 @@ export async function chatTenantRoute(storage: DurableObjectStorage, request: Re
 /// counted in it. Answers the thread's newest messages, for the model's context. A message refused here never reaches
 /// the gateway and is not counted. An owner's message that was sent on from another conversation comes back with its title
 /// (`sentOnFrom`), so every later request gives the model the mark after those words; no note ever comes back, because none is kept.
-function admit(kv: SyncKvStorage, tenant: string, id: string | null, nowMs: number):
-  { status: number; body: unknown; headers?: Record<string, string> } {
+/// A message that comes with a file (`withFile`) needs the thread to have room for one more (MAX_THREAD_FILES), and a kept file
+/// comes back with its message, so the model reads it again in every later turn the budget holds.
+/// A message to the companion (`COMPANION`, or any segment's id) is let through when the live segment has room or another
+/// segment may be made (`targetOf`); nothing is made here, since the commit decides again.
+function admit(kv: SyncKvStorage, tenant: string, id: string | null, nowMs: number, withFile: boolean): Answer {
   const threads = readThreads(kv, tenant);
-  const thread = id === null ? null : threads.find((one) => one.id === id) ?? null;
-  if (id !== null && !thread) return { status: 404, body: { error: "thread_not_found" } };
-  if (thread && thread.count + 2 > MAX_THREAD_MESSAGES) {
-    return { status: 409, body: { error: "thread_full", maxMessages: MAX_THREAD_MESSAGES } };
-  }
-  if (!thread && threads.length >= MAX_THREADS) return { status: 409, body: { error: "threads_full", maxThreads: MAX_THREADS } };
+  const target = targetOf(threads, id, withFile);
+  if ("refused" in target) return target.refused;
   const hour = hourOf(kv, tenant, nowMs);
   if (hour.length >= MESSAGES_PER_HOUR) {
     // The hour has room again once its oldest message is an hour old.
@@ -277,16 +445,20 @@ function admit(kv: SyncKvStorage, tenant: string, id: string | null, nowMs: numb
       headers: { "retry-after": String(retryAfter) } };
   }
   kv.put(keys.hour(tenant), [...hour, nowMs]);
-  const history = thread ? lastMessages(kv, tenant, thread.id, HISTORY_READ) : [];
+  const history = historyOf(kv, tenant, threads, target);
   return { status: 200, body: { history: history.map((message) => ({ from: message.from, text: message.text,
-    ...(message.sentOnFrom !== undefined ? { sentOnFrom: message.sentOnFrom } : {}) })) } };
+    ...(message.sentOnFrom !== undefined ? { sentOnFrom: message.sentOnFrom } : {}),
+    ...(message.file !== undefined ? { file: message.file } : {}) })) } };
 }
 
 type Exchange = {
   owner: string;
   sentOnFrom?: string;
   noted?: true;
+  file?: KeptFile;
   sentAtMs: number;
+  /// When the admit let the message through to the model (item 343): never before it was sent, never after Buddy answered.
+  seenAtMs?: number;
   answer: string;
   stopReason: string;
   nowMs: number;
@@ -295,46 +467,69 @@ type Exchange = {
 /// The exchange a commit keeps, checked: the owner's words (1 to MAX_TEXT_CHARS characters), the title of the conversation
 /// they were sent on from if they were (`isSentOnFrom`), whether the message went with a note (only `true`, never the note),
 /// Buddy's words (empty for a refusal that said nothing, up to MAX_ANSWER_CHARS), the stop reason as a code, and the two
-/// times. Null for anything else.
+/// times, a file if the owner attached one (`isKeptFile`), and when the admit let the message through (`seenAtMs`, between the
+/// two times). Null for anything else.
 function keptExchange(body: Record<string, unknown>): Exchange | null {
-  const { owner, sentOnFrom, noted, sentAtMs, answer, stopReason, nowMs } = body;
+  const { owner, sentOnFrom, noted, file, sentAtMs, seenAtMs, answer, stopReason, nowMs } = body;
   if (typeof owner !== "string" || owner.trim() === "" || [...owner].length > MAX_TEXT_CHARS) return null;
   if (sentOnFrom !== undefined && !isSentOnFrom(sentOnFrom)) return null;
   if (noted !== undefined && noted !== true) return null;
+  if (file !== undefined && !isKeptFile(file)) return null;
   if (typeof answer !== "string" || [...answer].length > MAX_ANSWER_CHARS) return null;
   if (typeof stopReason !== "string" || !STOP_REASON.test(stopReason)) return null;
   if (!isTime(sentAtMs) || !isTime(nowMs) || sentAtMs > nowMs) return null;
-  return { owner, ...(sentOnFrom !== undefined ? { sentOnFrom } : {}), ...(noted === true ? { noted } : {}), sentAtMs, answer,
-    stopReason, nowMs };
+  if (seenAtMs !== undefined && (!isTime(seenAtMs) || seenAtMs < sentAtMs || seenAtMs > nowMs)) return null;
+  return { owner, ...(sentOnFrom !== undefined ? { sentOnFrom } : {}), ...(noted === true ? { noted } : {}),
+    ...(file !== undefined ? { file: { name: file.name, text: file.text } } : {}), sentAtMs,
+    ...(seenAtMs !== undefined ? { seenAtMs } : {}), answer, stopReason, nowMs };
 }
 
 /// Keeps one exchange: the owner's message and Buddy's answer, in the thread named or a new one, with the thread's record
 /// and the audit entry, in one transaction. The checks of `admit` run again, as the thread may have gone or filled while
-/// Buddy answered.
-function commit(kv: SyncKvStorage, tenant: string, id: string | null, kept: Exchange, actor: AuditActor | undefined):
-  { status: number; body: unknown } {
+/// Buddy answered. A companion exchange the live segment cannot take makes the next segment here, in this transaction, so
+/// two exchanges at the boundary make one new segment between them and lose neither.
+function commit(kv: SyncKvStorage, tenant: string, id: string | null, kept: Exchange, actor: AuditActor | undefined): Answer {
   const threads = readThreads(kv, tenant);
-  let thread = id === null ? null : threads.find((one) => one.id === id) ?? null;
-  if (id !== null && !thread) return { status: 404, body: { error: "thread_not_found" } };
-  if (thread && thread.count + 2 > MAX_THREAD_MESSAGES) {
-    return { status: 409, body: { error: "thread_full", maxMessages: MAX_THREAD_MESSAGES } };
-  }
-  if (!thread) {
-    if (threads.length >= MAX_THREADS) return { status: 409, body: { error: "threads_full", maxThreads: MAX_THREADS } };
-    thread = { id: sortableId("cht", kept.sentAtMs, 0), title: titleOf(kept.owner), createdAt: kept.sentAtMs,
-      updatedAt: kept.sentAtMs, count: 0, next: 1 };
-  }
+  const target = targetOf(threads, id, kept.file !== undefined);
+  if ("refused" in target) return target.refused;
+  const thread: ThreadRecord = target.thread ?? {
+    id: sortableId("cht", kept.sentAtMs, 0), title: titleOf(kept.owner), createdAt: kept.sentAtMs,
+    updatedAt: kept.sentAtMs, count: 0, next: 1,
+    ...(target.companion ? { companion: true as const, segment: (target.previous?.segment ?? 0) + 1 } : {}),
+    ...(target.previous ? { continues: target.previous.id } : {}),
+  };
   const mine: MessageRecord = { id: `m${thread.next}`, from: "owner", text: kept.owner, at: kept.sentAtMs,
-    ...(kept.sentOnFrom !== undefined ? { sentOnFrom: kept.sentOnFrom } : {}), ...(kept.noted ? { noted: true as const } : {}) };
+    ...(kept.sentOnFrom !== undefined ? { sentOnFrom: kept.sentOnFrom } : {}), ...(kept.noted ? { noted: true as const } : {}),
+    ...(kept.file ? { file: kept.file } : {}), ...(kept.seenAtMs !== undefined ? { seenAt: kept.seenAtMs } : {}) };
   const buddys: MessageRecord = { id: `m${thread.next + 1}`, from: "buddy", text: kept.answer, at: kept.nowMs,
     stopReason: kept.stopReason };
   kv.put(keys.message(tenant, thread.id, thread.next), mine);
   kv.put(keys.message(tenant, thread.id, thread.next + 1), buddys);
-  const updated: ThreadRecord = { ...thread, count: thread.count + 2, next: thread.next + 2, updatedAt: kept.nowMs };
+  const files = (thread.files ?? 0) + (kept.file ? 1 : 0);
+  const updated: ThreadRecord = { ...thread, count: thread.count + 2, next: thread.next + 2, updatedAt: kept.nowMs,
+    ...(files > 0 ? { files } : {}) };
   kv.put(keys.threads(tenant), [updated, ...threads.filter((one) => one.id !== updated.id)]);
   auditPutSync(kv, tenant, actor ? { actor, action: "chat.message_sent",
     subject: { threadId: updated.id, messageId: mine.id }, outcome: "ok" } : null, "chat.message_sent");
   return { status: 200, body: { thread: threadView(updated), message: messageView(mine), answer: messageView(buddys) } };
+}
+
+/// The owner's pin on one task thread, set or cleared, with the audit entry naming the thread by its id, in one transaction.
+/// A companion segment is refused (409 `not_pinnable`): the companion is always the Manut tab, so a pin would only list it
+/// twice. Setting a pin that is set, or clearing one that is not, changes nothing and writes no audit entry.
+function pin(kv: SyncKvStorage, tenant: string, id: string, pinned: boolean, actor: AuditActor | undefined): Answer {
+  const threads = readThreads(kv, tenant);
+  const current = threads.find((one) => one.id === id);
+  if (!current) return { status: 404, body: { error: "thread_not_found" } };
+  if (current.companion) return { status: 409, body: { error: "not_pinnable" } };
+  if ((current.pinned === true) === pinned) return { status: 200, body: { thread: threadView(current) } };
+  const { pinned: _was, ...rest } = current;
+  const updated: ThreadRecord = pinned ? { ...rest, pinned: true } : rest;
+  // The list keeps its order: a pin is not a write to the conversation, so it does not move the thread to the top.
+  kv.put(keys.threads(tenant), threads.map((one) => (one.id === id ? updated : one)));
+  const action = pinned ? "chat.thread_pinned" : "chat.thread_unpinned";
+  auditPutSync(kv, tenant, actor ? { actor, action, subject: { threadId: id }, outcome: "ok" } : null, action);
+  return { status: 200, body: { thread: threadView(updated) } };
 }
 
 /// The owner's deletion of one thread: its record and every message, with the audit entry, in one transaction. A thread
@@ -380,15 +575,110 @@ function readThread(kv: SyncKvStorage, tenant: string, url: URL): Response {
   return json({ thread: threadView(thread), messages: shown.map(messageView), next: more ? shown[0]!.id : null });
 }
 
-/// Every thread, newest first, each with every message, oldest first: what the tenant export carries as `chat`.
-function exportChat(kv: SyncKvStorage, tenant: string): { threads: (ThreadView & { messages: MessageView[] })[] } {
+/// Every thread, newest first, each with every message, oldest first: what the tenant export carries as `chat`. A message's
+/// file goes with it, name and words, since the export promises everything the owner gave the chat.
+function exportChat(kv: SyncKvStorage, tenant: string): { threads: (ThreadView & { messages: ExportedMessage[] })[] } {
   return {
     threads: readThreads(kv, tenant).map((thread) => ({
       ...threadView(thread),
       messages: [...kv.list<MessageRecord>({ prefix: keys.thread(tenant, thread.id) })].map(([, message]) =>
-        messageView(message)),
+        exportedMessage(message)),
     })),
   };
+}
+
+/// The bounds of one search of the chat (item 348a; docs/decisions/348a-search-api.md has the arithmetic). Messages are one
+/// key each, so a search reads newest first and stops at the first of: SEARCH_MAX_KEYS message keys read, SEARCH_MAX_CHARS
+/// characters (UTF-16 units) of message records read, a file's words included, or SEARCH_MAX_MS by the object's clock (which
+/// workerd moves only between I/O, so in practice the two counts are what bind). Characters are counted as each page is
+/// loaded, and a page is sized so that it cannot carry the count more than one record past SEARCH_MAX_CHARS.
+/// Stopping at a bound with history left unread answers `partial: true`.
+export const SEARCH_MAX_KEYS = 1_000;
+export const SEARCH_MAX_CHARS = 500_000;
+const SEARCH_MAX_MS = 200;
+/// The most hits one search answers, of every kind together; the Worker asks for at most this many.
+export const SEARCH_MAX_HITS = 50;
+/// Message keys read from one thread at a time.
+const SEARCH_PAGE = 25;
+/// The most characters one message record can hold: the longer of an owner's words and Buddy's answer, a file's words and its
+/// name, and the newline between the text and the name. `kv.list` takes a count of records and not of characters, so this is
+/// what a page is sized by.
+const SEARCH_MAX_RECORD_CHARS = Math.max(MAX_TEXT_CHARS, MAX_ANSWER_CHARS) + MAX_FILE_CHARS + MAX_FILE_NAME_CHARS + 1;
+/// What a message record weighs in the scan's character count: its words, a file's name and its words.
+function recordChars(message: MessageRecord): number {
+  return message.text.length + (message.file ? 1 + message.file.name.length + message.file.text.length : 0);
+}
+
+/// What the chat's search answers for one hit: a thread whose title matched, or one message. Only a snippet travels, never a
+/// whole message.
+export type ChatSearchHit =
+  | { kind: "thread"; threadId: string; at: number; snippet: string }
+  | { kind: "message"; threadId: string; messageId: string; from: "owner" | "buddy"; at: number; snippet: string };
+
+/// One thread's place in the scan: the messages read from it and not yet compared, the key the next page ends before, and
+/// the newest time any message still unread there can have (its newest message's at first, then the last one compared).
+type Cursor = { thread: ThreadRecord; buffered: MessageRecord[]; end: string | null; done: boolean; bound: number };
+
+/// The chat's part of a search: thread titles (one key, read whole), then messages newest first across every thread, merged
+/// by time, until `limit` messages matched or a bound was reached. Read only, so it needs no transaction: a message written
+/// while the scan runs is simply not found this time.
+export function searchChat(kv: SyncKvStorage, tenant: string, needle: string, limit: number, now: () => number):
+  { hits: ChatSearchHit[]; partial: boolean; keysRead: number } {
+  const started = now();
+  const threads = readThreads(kv, tenant);
+  const hits: ChatSearchHit[] = [];
+  for (const thread of threads) {
+    const snippet = snippetOf(thread.title, needle);
+    if (snippet !== null) hits.push({ kind: "thread", threadId: thread.id, at: thread.updatedAt, snippet });
+  }
+  const cursors: Cursor[] = threads.map((thread) => ({ thread, buffered: [], end: null, done: thread.count === 0,
+    bound: thread.updatedAt }));
+  let keysRead = 0;
+  let chars = 0;
+  let found = 0;
+  while (found < limit) {
+    // The thread whose next unread message may be the newest of all. A thread's bound never rises, so taking the highest
+    // bound each time reads every thread's messages in one order, newest first, without reading ahead.
+    let next: Cursor | null = null;
+    for (const cursor of cursors) {
+      if (cursor.buffered.length === 0 && cursor.done) continue;
+      if (!next || cursor.bound > next.bound) next = cursor;
+    }
+    if (!next) break;
+    if (next.buffered.length === 0) {
+      if (keysRead >= SEARCH_MAX_KEYS || chars >= SEARCH_MAX_CHARS || now() - started > SEARCH_MAX_MS) {
+        return { hits, partial: true, keysRead };
+      }
+      // Only as many records as the budget left could hold if each were the longest, and always at least one, so what has
+      // been read never passes the bound by more than one record.
+      const room = Math.floor((SEARCH_MAX_CHARS - chars) / SEARCH_MAX_RECORD_CHARS);
+      const want = Math.min(SEARCH_PAGE, SEARCH_MAX_KEYS - keysRead, Math.max(1, room));
+      const page = [...kv.list<MessageRecord>({ prefix: keys.thread(tenant, next.thread.id), reverse: true,
+        limit: want, ...(next.end !== null ? { end: next.end } : {}) })];
+      keysRead += page.length;
+      for (const [, message] of page) chars += recordChars(message);
+      if (page.length === 0) {
+        next.done = true;
+        continue;
+      }
+      next.end = page[page.length - 1]![0];
+      next.buffered = page.map(([, message]) => message);
+      // A short page is the thread's first message reached.
+      if (page.length < want) next.done = true;
+      next.bound = next.buffered[0]!.at;
+      continue;
+    }
+    const message = next.buffered.shift()!;
+    next.bound = next.buffered[0]?.at ?? message.at;
+    const text = message.file ? `${message.text}\n${message.file.name}` : message.text;
+    const snippet = snippetOf(text, needle);
+    if (snippet !== null) {
+      hits.push({ kind: "message", threadId: next.thread.id, messageId: message.id, from: message.from, at: message.at,
+        snippet });
+      found++;
+    }
+  }
+  return { hits, partial: false, keysRead };
 }
 
 /// Part of the TenantObject's tenant wipe: every thread, message, removal approval and the hour's count, a page at a time.

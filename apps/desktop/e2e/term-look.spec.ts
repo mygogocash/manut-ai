@@ -3,9 +3,10 @@
 // field filters the list, the preview is a real terminal, and the page fits a 900x700 window.
 import { expect, test, type Page } from "@playwright/test";
 import { feed } from "./term-find-helpers";
-import { openCode, startDone } from "./start";
+import { openCode, startDone, settingsFromMenu } from "./start";
+import { MOCK_PORT } from "./mockPort";
 
-const MOCK = Number(process.env.MANUT_MOCK_PORT || 5308);
+const MOCK = MOCK_PORT;
 
 test.use({ colorScheme: "dark" });
 
@@ -78,7 +79,7 @@ async function terminalClaude(page: Page) {
 }
 
 async function settings(page: Page) {
-  await page.getByTestId("nav-settings").click();
+  await settingsFromMenu(page);
   await page.getByTestId("settings-nav-terminal").click();
   await expect(page.getByTestId("term-settings")).toBeVisible();
 }
@@ -96,12 +97,12 @@ test.beforeEach(async () => {
 
 test("Terminal is the first page under the hood; manut's own two themes lead the list and are picked", async ({ page }) => {
   await open(page);
-  await page.getByTestId("nav-settings").click();
+  await settingsFromMenu(page);
   const nav = page.locator(".st-nav button");
   const names = await nav.allTextContents();
-  // General, Shortcuts (item 99) and Voice lead the list (Voice since the chat box got its microphone, item 81); Terminal opens
-  // the developer pages under "Under the hood" (item 85h)
-  expect(names.slice(0, 3)).toEqual(["General", "Shortcuts", "Voice"]);
+  // General, Appearance (a page of its own since item 326), Shortcuts (item 99), Manut's AI (item 304) and Voice lead the list (Voice
+  // since the chat box got its microphone, item 81); Terminal opens the developer pages under "Under the hood" (item 85h)
+  expect(names.slice(0, 5)).toEqual(["General", "Appearance", "Shortcuts", "Manut's AI", "Voice"]);
   expect(names[names.indexOf("Under the hood") + 1]).toBe("Terminal");
   await page.getByTestId("settings-nav-terminal").click();
   await expect(page.getByTestId("settings-nav-terminal")).toHaveAttribute("aria-current", "page");
@@ -138,7 +139,7 @@ test("Dracula picked for dark reaches the open terminal at once and is still the
   await settings(page);
   await page.getByTestId("term-theme-dracula").click();
   await expect(page.getByTestId("term-theme-dracula")).toHaveAttribute("aria-checked", "true");
-  // the terminal is off the page while Settings is open, and has the theme already
+  // the terminal stays drawn behind the Settings window, and has the theme already
   expect((await look(page))?.background).toBe("#282a36");
   expect(await page.evaluate(() => JSON.parse(localStorage.getItem("manut.term") || "{}").themeDark)).toBe("dracula");
 
@@ -172,7 +173,8 @@ test("a light app theme uses the light pick, a dark one the dark pick", async ({
   // the app is dark: the open terminal keeps the dark pick
   expect((await look(page))?.background).toBe("#282a36");
 
-  await page.getByTestId("settings-nav-general").click();
+  // the app theme is on the Appearance page (item 326)
+  await page.getByTestId("settings-nav-appearance").click();
   await page.getByTestId("theme-seg").getByRole("radio", { name: "Light" }).click();
   await expect(page.locator("html")).toHaveAttribute("data-theme", "light");
   await session(page);
@@ -182,7 +184,7 @@ test("a light app theme uses the light pick, a dark one the dark pick", async ({
   await expect(page.getByTestId("term-slot").getByRole("radio", { name: "Light app theme" })).toHaveAttribute("aria-checked", "true");
   await expect(page.getByTestId("term-preview")).toHaveAttribute("data-theme-id", "solarized-light");
 
-  await page.getByTestId("settings-nav-general").click();
+  await page.getByTestId("settings-nav-appearance").click();
   await page.getByTestId("theme-seg").getByRole("radio", { name: "Dark" }).click();
   await session(page);
   await expect.poll(async () => (await look(page))?.background).toBe("#282a36");
@@ -280,6 +282,21 @@ test("font size 16 changes how many columns fit, and the program is told the new
   // the steps stop at the ends of the range
   await page.getByTestId("term-font-size").getByRole("button", { name: "Increase Font size" }).click();
   await expect(size).toHaveValue("16.5");
+});
+
+test("Enter in a number field settles it and keeps the keyboard in Settings, so Esc still closes the window", async ({ page }) => {
+  await open(page);
+  await settings(page);
+  const size = page.getByTestId("term-font-size").locator("input");
+  await size.fill("99");
+  await size.press("Enter");
+  // out of range is not applied, and the value in force is back, as when the field is left (13 is the size a clean start has)
+  await expect(size).toHaveValue("13");
+  expect(await page.evaluate(() => JSON.parse(localStorage.getItem("manut.term") || "{}").fontSize)).not.toBe(99);
+  // the field still holds the keyboard: one that was nowhere would be outside the window, which hears Tab and Esc only from inside it
+  await expect(size).toBeFocused();
+  await page.keyboard.press("Escape");
+  await expect(page.getByTestId("settings-window")).toHaveCount(0);
 });
 
 test("cursor, contrast and the other options reach the open terminal and are kept", async ({ page }) => {

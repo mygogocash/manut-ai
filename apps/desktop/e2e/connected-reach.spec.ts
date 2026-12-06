@@ -14,7 +14,7 @@
 import { expect, test, type Page } from "@playwright/test";
 import { mkdirSync } from "node:fs";
 import { join } from "node:path";
-import { openChat } from "./start";
+import { openChat, openHistory } from "./start";
 
 const PORT = Number(process.env.MANUT_PORT || 5307);
 const SHOTS = process.env.MANUT_SHOTS || "";
@@ -41,7 +41,7 @@ const OWNER_MALI = "mos1.pilot-shop-a";
 const PRICES = "cht-000000001-abc-00000001";
 const MADE = "cht-000000002-abc-00000002";
 const STARTED = "cht-000000003-abc-00000003";
-const NOTE_HEAD = "[Manut AI: a note to Buddy]";
+const NOTE_HEAD = "[Manut AI: a note to Manut]";
 
 type Call = { method?: string; path?: string; bearer?: string | null; body?: { thread?: string; text?: string; note?: string; sentOnFrom?: string } | null };
 
@@ -158,28 +158,28 @@ const calls = (page: Page) => page.evaluate(() => (window as unknown as { __call
 /** Every write the app sent to the API's chat, each a message to Buddy (the live feed's ticket and the shop's session are reads). */
 const writes = async (page: Page) => (await calls(page)).filter((c) => c.method !== "GET" && !!c.path?.startsWith("/v1/chat"));
 
-test("a read card and a send card over Buddy's conversations post nothing before their press, then exactly what they showed, once", async ({ page }) => {
+test("a read card and a send card over Manut's conversations post nothing before their press, then exactly what they showed, once", async ({ page }) => {
   await stubShell(page);
   await page.goto("/");
   await expect(page.getByTestId("page-home")).toBeVisible();
-  await openChat(page, "buddy", "Buddy");
+  await openChat(page, "buddy", "Manut");
 
   // the list under the box: the shop's other conversation, added at the person's own press
   const list = page.getByTestId("reach-list");
-  await expect(list.getByTestId("reach-add")).toHaveText("Let Buddy reach another conversation…");
+  await expect(list.getByTestId("reach-add")).toHaveText("Let Manut reach another conversation…");
   await list.getByTestId("reach-add").click();
   await page.getByTestId("bring-option").filter({ hasText: "Price list for March" }).click();
   await expect(list.getByTestId("reach-chip")).toHaveText(/1\s*Price list for March/);
-  await expect(list).toContainText("Buddy may reach");
+  await expect(list).toContainText("Manut may reach");
   expect(await writes(page)).toEqual([]);
 
   // Buddy, told the list after the owner's words, asks to read it: a card, and nothing more is posted
   await page.getByTestId("composer").fill("What did we say about rice prices?");
   await page.getByTestId("send").click();
-  const read = page.getByTestId("reach-card").filter({ hasText: "Buddy asks to read “Price list for March”" });
+  const read = page.getByTestId("reach-card").filter({ hasText: "Manut asks to read “Price list for March”" });
   await expect(read).toBeVisible();
   await expect(read.getByTestId("reach-text")).toContainText("Rice is ฿45 a bag and eggs ฿4 each this month.");
-  await expect(read.getByTestId("reach-cost")).toHaveText("Let Buddy read sends this to Buddy as your next message here: one message, billed to the shop's monthly limit.");
+  await expect(read.getByTestId("reach-cost")).toHaveText("Let Manut read sends this to Manut as your next message here: one message, billed to your workspace's monthly limit.");
   // the block is the card's: the bubble keeps Buddy's words alone
   await expect(page.getByTestId("bubble-bot").filter({ hasText: "I will look at that conversation." })).toBeVisible();
   await expect(page.getByTestId("bubble-bot").filter({ hasText: "manut-read" })).toHaveCount(0);
@@ -196,7 +196,7 @@ test("a read card and a send card over Buddy's conversations post nothing before
   await shot(page, "read");
 
   await read.getByTestId("reach-yes").click();
-  await expect(page.getByTestId("reach-line").filter({ hasText: "Buddy read “Price list for March”." })).toBeVisible();
+  await expect(page.getByTestId("reach-line").filter({ hasText: "Manut read “Price list for March”." })).toBeVisible();
   await expect(page.getByTestId("bubble-bot").filter({ hasText: "In March rice was ฿45 a bag." })).toBeVisible();
   sent = await writes(page);
   expect(sent).toHaveLength(2);
@@ -214,7 +214,7 @@ test("a read card and a send card over Buddy's conversations post nothing before
   const send = page.getByTestId("reach-card").filter({ hasText: "Send this to “Price list for March”?" });
   await expect(send).toBeVisible();
   await expect(send.getByTestId("reach-text")).toHaveText("Rice is now ฿48 a bag.");
-  await expect(send.getByTestId("reach-cost")).toContainText("billed to the shop's monthly limit");
+  await expect(send.getByTestId("reach-cost")).toContainText("billed to your workspace's monthly limit");
   expect(await writes(page)).toHaveLength(3);
   await page.waitForTimeout(500);
   expect(await writes(page)).toHaveLength(3);
@@ -232,7 +232,7 @@ test("a read card and a send card over Buddy's conversations post nothing before
   expect((await calls(page)).filter((c) => c.path?.startsWith("/v1/approvals") && c.method !== "GET")).toEqual([]);
 
   // the conversation the main chat made is named by the owner's words alone, not by the start of a note after them
-  await page.getByTestId("menu-history").click();
+  await openHistory(page);
   await expect(page.getByTestId("history-row").filter({ hasText: "What did we say about rice prices?" })).toBeVisible();
   await expect(page.getByTestId("history-row").filter({ hasText: "Manut AI" })).toHaveCount(0);
   // the conversation it reached says where the message came from, above its words
@@ -246,7 +246,7 @@ test("a Start conversation card posts the brief alone as the words, the conversa
   await stubShell(page);
   await page.goto("/");
   await expect(page.getByTestId("page-home")).toBeVisible();
-  await openChat(page, "buddy", "Buddy");
+  await openChat(page, "buddy", "Manut");
   const list = page.getByTestId("reach-list");
   await list.getByTestId("reach-add").click();
   await page.getByTestId("bring-option").filter({ hasText: "Price list for March" }).click();
@@ -255,7 +255,7 @@ test("a Start conversation card posts the brief alone as the words, the conversa
   // Buddy asks to start a conversation: the card shows the brief whole, and only the owner's own message has gone
   await page.getByTestId("composer").fill("Can we plan a sale?");
   await page.getByTestId("send").click();
-  const start = page.getByTestId("reach-card").filter({ hasText: "Buddy asks to start a new conversation" });
+  const start = page.getByTestId("reach-card").filter({ hasText: "Manut asks to start a new conversation" });
   await expect(start).toBeVisible();
   await expect(start.getByTestId("reach-text")).toHaveText("Plan the Songkran sale");
   expect(await writes(page)).toHaveLength(1);
@@ -269,7 +269,7 @@ test("a Start conversation card posts the brief alone as the words, the conversa
   expect((await writes(page))[1].body).toEqual({ text: "Plan the Songkran sale", sentOnFrom: "Can we plan a sale?" });
 
   // the API names the conversation by the words it was given, and a brief this short is all of them: no start of a mark follows it
-  await page.getByTestId("menu-history").click();
+  await openHistory(page);
   const row = page.getByTestId("history-row").filter({ hasText: "Plan the Songkran sale" });
   await expect(row).toBeVisible();
   await expect(page.getByTestId("history-row").filter({ hasText: "Manut AI" })).toHaveCount(0);

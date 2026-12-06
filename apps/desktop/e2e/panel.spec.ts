@@ -1,8 +1,9 @@
 // Right panel tabs: Details · Terminal · Schedule · Worktrees · Diff · Runs, all read-only. Plus the default faces.
 import { expect, test, type Page } from "@playwright/test";
 import { chatOpen, openChat } from "./start";
+import { MOCK_PORT } from "./mockPort";
 
-const MOCK = Number(process.env.MANUT_MOCK_PORT || 5308);
+const MOCK = MOCK_PORT;
 
 async function mock(op: string, params: Record<string, unknown> = {}): Promise<any> {
   const ws = new WebSocket(`ws://127.0.0.1:${MOCK}/?token=e2e`);
@@ -128,14 +129,16 @@ test("a bot with nothing yet says so instead of an empty panel", async ({ page }
 test("each member's face is the brand's drawn face, on a team colour no other member has", async ({ page }) => {
   await page.goto("/");
   await chatOpen(page);
-  // the Team page draws each member's face, as the sidebar's rows did: the kit's SVG, never a picture cropped to a circle
+  // the Team page draws each member's face, as the sidebar's rows did: the logo's figure from @manut/faces (item 322), in the
+  // logo's own rounded square, never a picture cropped to a circle
   await page.getByTestId("menu-team").click();
   const av = page.getByTestId("team-kami").locator(".ui-av");
-  await expect(av.locator("span.face svg path.fs")).toHaveCount(1);
+  await expect(av.locator("svg.mf")).toHaveCount(1);
+  await expect(av.locator("svg.mf clipPath rect")).toHaveAttribute("rx", "115.2");
   expect(await av.evaluate((e) => getComputedStyle(e).borderRadius)).toBe("0px");
   // the mock's four members are none of the canvas's team, so each takes one of the team colours, and no two the same
   const fills = await page
-    .locator(["kami", "friren", "default", "omh-tui"].map((m) => `[data-testid="team-${m}"] .ui-av rect.fg`).join(", "))
+    .locator(["kami", "friren", "default", "omh-tui"].map((m) => `[data-testid="team-${m}"] .ui-av svg.mf > g > rect:first-child`).join(", "))
     .evaluateAll((els) => els.map((e) => e.getAttribute("fill")));
   expect(fills.length).toBe(4);
   expect(new Set(fills).size).toBe(fills.length);
@@ -165,16 +168,19 @@ test("the closed panel takes no focus; it comes after the chat in tab order", as
   await page.goto("/");
   await chatOpen(page);
   await expect(page.getByTestId("details")).toHaveAttribute("inert", "");
-  // from the composer (focused on open), Tab reaches the box's model button (in the box since item 85f), then leaves
-  // the page instead of entering the hidden panel
+  // from the composer (focused on open), Tab walks the box as it is drawn (since item 324 the + under the words, then the model
+  // button, which has been in the box since item 85f), then leaves the page instead of entering the hidden panel
   await expect(page.getByTestId("composer")).toBeFocused();
+  await page.keyboard.press("Tab");
+  await expect(page.locator(".cw").getByTestId("attach")).toBeFocused();
   await page.keyboard.press("Tab");
   await expect(page.locator(".cw").getByTestId("model-pill")).toBeFocused();
   await page.keyboard.press("Tab");
   expect(await page.evaluate(() => document.activeElement === document.body)).toBe(true);
-  // the next stop is the page's first control: the side menu's brand mark (the sidebar's Add a bot before)
+  // the next stop is the page's first control: the side menu's workspace name (its brand mark before item 323, and the
+  // sidebar's Add a bot before that)
   await page.keyboard.press("Tab");
-  await expect(page.getByTestId("menu-home")).toBeFocused();
+  await expect(page.getByTestId("shop-switch")).toBeFocused();
   // walk the whole page: no stop lands inside the closed panel
   for (let i = 0; i < 40; i++) {
     expect(await page.evaluate(() => !!document.activeElement?.closest("[data-testid=details]"))).toBe(false);

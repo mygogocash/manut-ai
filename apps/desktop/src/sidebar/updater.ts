@@ -10,7 +10,7 @@
 //
 // The Mac App Store edition never asks (`isAppStore`, docs/app-store.md): the App Store updates it, an app that updates
 // itself is refused there (Guideline 2.4.5(vii)), and its shell does not even carry the updater plugin. Settings ›
-// General › System says so instead.
+// Updates says so instead.
 import { isAppStore } from "../appStore";
 import { t } from "../i18n";
 import { inTauri } from "../lib/tauri";
@@ -29,6 +29,8 @@ export interface UpdateHost {
   /** A newer signed release, or null when this is the newest. */
   check(): Promise<PendingUpdate | null>;
   relaunch(): Promise<void>;
+  /** The version running now, for Settings › Updates to say "You're on 1.7.2". A host that cannot say leaves it out. */
+  version?(): Promise<string>;
 }
 
 const MIN = 60 * 1000;
@@ -41,6 +43,10 @@ const RETRY_FIRST_MS = 2 * MIN;
 const RETRY_MAX_MS = 60 * MIN;
 /** While checks fail, coming back to the window asks again once the last try is this old. */
 const RETRY_GAP_MS = MIN;
+/** A check skipped because an install runs is looked at again this soon. Asking costs nothing while paused, and the install
+ *  can fail with the window open, which gives nothing else to wake the watcher (CodeRabbit on #478), so a check owed to
+ *  a channel change or a missed turn is not left for six hours. */
+const PAUSED_RECHECK_MS = MIN;
 /** A check gives up after this long, so one request that never answers cannot hold back every later check. */
 export const CHECK_TIMEOUT_MS = 30 * 1000;
 
@@ -79,6 +85,10 @@ export function tauriHost(): UpdateHost {
       const { relaunch } = await import("@tauri-apps/plugin-process");
       await relaunch();
     },
+    async version() {
+      const { getVersion } = await import("@tauri-apps/api/app");
+      return getVersion();
+    },
   };
 }
 
@@ -101,11 +111,17 @@ export function retryDelay(failures: number): number {
  * one (see `retryDelay`), and when the window is shown or focused again while the last good check is half an hour
  * old or more. That last one does not depend on a timer, so it also covers a Mac that slept and a window that was
  * hidden. One request at a time; `paused` (an install is running) skips a check. Returns the stop function.
+ * A check that fails stays quiet to the person but tells `failed`, so Settings › Updates can say it could not check (item 326)
+ * instead of saying "up to date" about a check that never came back. A channel that changes tells `changed` before it asks the new
+ * feed, so what was found or failed for the old one is not taken for the new one's answer: the page says it is checking until the new
+ * feed has answered (CodeRabbit on #478). The answer of a check that was in flight meanwhile is for the old channel, and says nothing.
  */
 export function watchForUpdates(
   host: UpdateHost,
   found: (u: PendingUpdate | null) => void,
   paused: () => boolean = () => false,
+  failed: () => void = () => {},
+  changed: () => void = () => {},
 ): () => void {
   let live = true;
   let flying = false;
@@ -121,19 +137,23 @@ export function watchForUpdates(
   };
   const run = async () => {
     if (!live || flying) return;
-    if (paused()) return plan(CHECK_EVERY_MS);
+    if (paused()) return plan(PAUSED_RECHECK_MS);
     flying = true;
     lastTry = Date.now();
     clearTimeout(timer);
     try {
       const u = await host.check();
       failures = 0;
+      // An answer that lands while an install runs is dropped (the button must not change under it), so it is not a
+      // good check yet: it is asked again a minute on, once the install has let go, whatever way that ended.
+      if (live && paused() && !askAgain) return plan(PAUSED_RECHECK_MS);
       lastOk = Date.now();
-      if (live && !paused() && !askAgain) found(u);
+      if (live && !askAgain) found(u);
       plan(CHECK_EVERY_MS);
     } catch {
       // offline or the endpoint is down: stay quiet and try again soon
       failures += 1;
+      if (live && !askAgain) failed();
       plan(retryDelay(failures));
     } finally {
       flying = false;
@@ -145,6 +165,7 @@ export function watchForUpdates(
   };
   // a new channel means a new feed: forget how recent the last check was and ask it now
   const switched = () => {
+    changed();
     if (flying) askAgain = true;
     else void run();
   };

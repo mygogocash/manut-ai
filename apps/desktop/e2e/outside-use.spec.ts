@@ -5,9 +5,10 @@ import { mkdirSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { expect, test, type Page } from "@playwright/test";
-import { chatOpen, openCode, openSettings } from "./start";
+import { chatOpen, openCode, openSettings, settingsFromMenu } from "./start";
+import { MOCK_PORT } from "./mockPort";
 
-const MOCK = Number(process.env.MANUT_MOCK_PORT || 5308);
+const MOCK = MOCK_PORT;
 const SHOTS = process.env.MANUT_SHOTS_DIR || join(dirname(fileURLToPath(import.meta.url)), "__shots__");
 
 async function mock(op: string): Promise<void> {
@@ -100,13 +101,16 @@ test("the switch in Settings turns the lines on and off, and a close cancels wha
   await expect(sw).toHaveAttribute("aria-checked", "true");
   expect(await page.evaluate(() => localStorage.getItem("manut.outsideuse"))).toBe("1");
   await page.screenshot({ path: join(SHOTS, "outside-switch-light.png") });
+  // the side menu is behind the Settings window (item 326): the window is closed first, each time
+  await page.getByTestId("settings-close").click();
   await openCode(page);
   await expect(page.getByTestId("outside-claude")).toBeVisible();
   // leaving the page (the lines unmount) cancels any read still running; here the reads are done, so only the page's own
   // switch off stops new ones
-  await page.getByTestId("nav-settings").click();
+  await settingsFromMenu(page);
   await page.getByTestId("settings-nav-providers").click();
   await page.getByTestId("outside-switch").click();
+  await page.getByTestId("settings-close").click();
   await openCode(page);
   await expect(page.getByTestId("outside-off")).toBeVisible();
   const scans = await page.evaluate(() => (window as any).__outside.scans.length);

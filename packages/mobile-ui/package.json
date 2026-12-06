@@ -1,0 +1,43 @@
+{
+  "name": "@manut/mobile-ui",
+  "private": true,
+  "type": "module",
+  "description": "The shared mobile views (item 335b, Gate G3): the phone's chat frame, the ask cards, the Mac pages' words and forms, and the MobileHost each platform gives them. For the iPhone app and the owner's web app at /app/; never the desktop app or the web's link pages.",
+  "exports": {
+    ".": "./src/index.ts",
+    "./frame": "./src/frame/index.ts",
+    "./frame.css": "./src/frame/frame.css",
+    "./shell": "./src/shell/index.ts",
+    "./prefs": "./src/prefsSchema.ts",
+    "./voice": "./src/voice/index.ts"
+  },
+  "scripts": {
+    "test": "vitest run",
+    "typecheck": "tsc --noEmit"
+  },
+  "dependencies": {
+    "@manut/approval-core": "workspace:*",
+    "@manut/faces": "workspace:*",
+    "@manut/format": "workspace:*",
+    "@manut/machine-client": "workspace:*",
+    "@manut/mask-secrets": "workspace:*",
+    "@manut/ui-kit": "workspace:*",
+    "@manut/voice": "workspace:*"
+  },
+  "peerDependencies": {
+    "react": "^19",
+    "react-dom": "^19"
+  },
+  "devDependencies": {
+    "@testing-library/react": "^16.3.3",
+    "@types/node": "^26.6.11",
+    "@types/react": "^19.3.3",
+    "@types/react-dom": "^19.3.0",
+    "jsdom": "^31.0.1",
+    "react": "^19.3.1",
+    "react-dom": "^19.3.1",
+    "typescript": "7.0.2",
+    "vite": "^8.3.8",
+    "vitest": "5.1.2"
+  }
+}

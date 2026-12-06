@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useState, type FormEvent } from "react";
+import { useEffect, useMemo, useRef, useState, type FormEvent, type ReactElement } from "react";
 import { useApiSetup } from "../api";
 import {
   AuditIcon,
@@ -16,12 +16,17 @@ import {
   useColorScheme,
 } from "../ui/marks";
 import { AuditView } from "./AuditView";
+import type { ShopPage } from "./console/pages";
+import { NotStaff, OfflineBanner, SessionEnded } from "./console/screens";
+import { consoleStrings } from "./console/strings";
+import { useIdleTimeout } from "./console/useIdleTimeout";
+import { useOnline } from "./console/useOnline";
 import { ConnectionsView } from "./ConnectionsView";
 import { DeletionNotices } from "./DeletionNotices";
 import { DraftsView } from "./DraftsView";
 import { GateView } from "./GateView";
+import { LineTab } from "./LineTab";
 import { MemoryView } from "./MemoryView";
-import { MessagesTab } from "./MessagesTab";
 import { ModelSpendView } from "./ModelSpendView";
 import { NewShopForm } from "./NewShopForm";
 import { forgetOperatorKey, readOperatorKey, saveOperatorKey } from "./operatorKey";
@@ -31,7 +36,7 @@ import { PeopleView } from "./PeopleView";
 import { QuestionsTab } from "./QuestionsTab";
 import { RoutinesView } from "./RoutinesView";
 import { ShopDataTab } from "./ShopDataTab";
-import { ShopsView, type ShopPage } from "./ShopsView";
+import { ShopsView } from "./ShopsView";
 import { SwitchesView } from "./SwitchesView";
 import { useLoad } from "./useLoad";
 import { deletionOf, isDeleting, useShopDeletion } from "./useShopDeletion";
@@ -42,6 +47,7 @@ import {
   errorText,
   gateWords,
   isAuthError,
+  lineConnectWords,
   memoryWords,
   modelSpendWords,
   newShopWords,
@@ -55,8 +61,11 @@ import {
 } from "./words";
 
 /// The operator console for the concierge pilot, desktop first, in the canvas's side-menu layout: shops in
-/// the side menu, the chosen shop's messages, replies, payments and data in the main column. The Shops overview, first
-/// in the menu, lists every shop at a glance with a link to each of its pages. The Pilot gate puts every shop in the main
+/// the side menu, the chosen shop's LINE account, payments, data and owner link in the main column. The console opens on the Shops
+/// overview, first in the menu, as the spec says (docs/design/redesign/flows/weblinks.md, "The operator console"): it lists every shop
+/// at a glance with a link to each of its pages. The console never shows a customer's name or the text of a message anywhere, so
+/// it has no page of messages: what a shop's customers wrote and what the team replied is not read here, and a page that reads such
+/// words with its figures drops them as the answer arrives (`console/redact.ts`). The Pilot gate puts every shop in the main
 /// column at once too: where the pilot stands against its Phase 1 gate.
 /// The Audit page beside it reads one shop's audit log: who did what for it, and when. The Memory page reads what the
 /// team knows about one shop, and is where an operator relays the owner's say over it. The Drafts page reads what Nam,
@@ -69,29 +78,52 @@ import {
 /// operator pauses, resumes or removes a routine, or pauses everyone and resumes: until the owner's account is linked, a pilot
 /// shop's routines are the operator's.
 
-const REFRESH_MS = 15000;
-
-/// `owner` is the shop's owner on LINE: whether Manut AI's messages reach them. `questions` is a shop's first week, for a
-/// shop made from a template.
-type Tab = "messages" | "payments" | "data" | "owner" | "questions";
-/// What the main column shows: the chosen shop, every shop at a glance, the Pilot gate across all of them, one shop's audit
-/// log, memory, drafts, people, model spend, connections or routines, or the switches every shop shares.
+/// `line` is the shop's own LINE account, where it is connected: the first tab, and so the one an operator lands on, since it holds
+/// nothing that deletes. `owner` is the shop's owner on LINE: whether Manut AI's messages reach them. `questions` is a shop's first
+/// week, for a shop made from a template.
+type Tab = "line" | "payments" | "data" | "owner" | "questions";
+/// What the main column shows: every shop at a glance (where the console opens), the chosen shop, the Pilot gate across all of
+/// them, one shop's audit log, memory, drafts, people, model spend, connections or routines, or the switches every shop shares.
 type Page = "overview" | "shop" | "gate" | "audit" | "memory" | "drafts" | "people" | "model" | "connections" | "routines" |
   "switches";
+
+/// The side menu's pages, in order, under the "Console" label. A shop's own page is not here: it is the shop list below them.
+const NAV: readonly { page: Page; Icon: () => ReactElement; label: string }[] = [
+  { page: "overview", Icon: ShopsIcon, label: shopsWords.nav },
+  { page: "gate", Icon: FlagIcon, label: gateWords.nav },
+  { page: "audit", Icon: AuditIcon, label: auditWords.nav },
+  { page: "memory", Icon: MemoryIcon, label: memoryWords.nav },
+  { page: "drafts", Icon: DraftIcon, label: draftsWords.nav },
+  { page: "people", Icon: PeopleIcon, label: peopleWords.nav },
+  { page: "model", Icon: SpendIcon, label: modelSpendWords.nav },
+  { page: "connections", Icon: ConnectionsIcon, label: connectionsWords.nav },
+  { page: "routines", Icon: RoutinesIcon, label: routinesWords.nav },
+  { page: "switches", Icon: SwitchesIcon, label: switchesWords.nav },
+];
 
 export function OpsConsole() {
   const { api, mode } = useApiSetup();
   const scheme = useColorScheme();
+  const online = useOnline();
   const [hasKey, setHasKey] = useState(() => readOperatorKey() !== null);
+  /// Staff sessions end after 30 minutes idle: the key is forgotten, and the page says so until the person signs in again.
+  const [ended, setEnded] = useState(false);
+  /// An answer refused the key, which the Shops page, a shop's page or the lists say: the console then draws nothing but that.
+  const [refused, setRefused] = useState(false);
+  /// Each press of Shops in the menu starts that page again from its table, even from inside one shop.
+  const [overviewKey, setOverviewKey] = useState(0);
   const [tenant, setTenant] = useState<string | null>(null);
-  const [tab, setTab] = useState<Tab>("messages");
-  const [page, setPage] = useState<Page>("shop");
+  const [tab, setTab] = useState<Tab>("line");
+  /// The console opens on the Shops table, as the spec says, and opens on it again when a key is entered after the last was forgotten.
+  const [page, setPage] = useState<Page>("overview");
   /// The new-shop form, open at the top of the shop page.
   const [creating, setCreating] = useState(false);
 
-  const shops = useLoad(hasKey ? () => api.listShops() : null, `shops:${hasKey}`);
-  // After a deletion the operator lands on the next shop's messages, never on its delete button.
-  const deletion = useShopDeletion(api, { onAnswered: shops.reload, onDeleted: () => setTab("messages") });
+  // Held while offline, as the Shops page's own reads are: an answer that lands after the browser went offline does not change which shops
+  // appear, or take a shop's page away, under a page that says it is frozen. The list is read again when the browser is back.
+  const shops = useLoad(hasKey ? () => api.listShops() : null, `shops:${hasKey}`, { hold: !online });
+  // After a deletion the operator lands on the next shop's LINE account, never on its delete button.
+  const deletion = useShopDeletion(api, { onAnswered: shops.reload, onDeleted: () => setTab("line") });
   // A shop whose deletion stopped after removing its own record has nothing left to open, so no page lists it; the
   // notices above the shop's page offer to finish its deletion instead (DeletionNotices).
   const shopList = useMemo(
@@ -101,10 +133,6 @@ export function OpsConsole() {
   const shop = shopList?.find((s) => s.tenant === tenant) ?? null;
   // A live shop's deletion waits for its owner: the header says so, and the Shop data tab shows the link.
   const shopDeletion = shop ? deletionOf(shop, deletion.asked) : null;
-  const messages = useLoad(shop ? () => api.listMessages(shop.tenant) : null, `messages:${shop?.tenant ?? ""}`);
-  const actions = useLoad(shop ? () => api.listActions(shop.tenant) : null, `actions:${shop?.tenant ?? ""}`);
-  const { reload: reloadMessages } = messages;
-  const { reload: reloadActions } = actions;
 
   useEffect(() => {
     document.title = "Pilot console";
@@ -119,27 +147,18 @@ export function OpsConsole() {
     setTenant((current) => (shopList.some((s) => s.tenant === current) ? current : first.tenant));
   }, [shopList]);
 
-  // Only a shop made from a template has a first week; another shop opens on its messages.
+  // Only a shop made from a template has a first week; another shop opens on its LINE account.
   useEffect(() => {
-    if (tab === "questions" && shop && !shop.template) setTab("messages");
+    if (tab === "questions" && shop && !shop.template) setTab("line");
   }, [tab, shop]);
 
-  // Owners answer from their phones, so the lists refresh themselves while the console shows them.
-  useEffect(() => {
-    if (!shop || page !== "shop") return;
-    const timer = setInterval(() => {
-      if (document.visibilityState === "hidden") return;
-      reloadMessages();
-      reloadActions();
-    }, REFRESH_MS);
-    return () => clearInterval(timer);
-  }, [shop, page, reloadMessages, reloadActions]);
-
-  /// The overview's links: the page opens on that shop, a shop's own page on its messages.
+  /// The overview's links and the menu's shops: the page opens on that shop, a shop's own page on its LINE account. The menu
+  /// goes through here too, so that moving from one shop's Shop data tab, which holds its deletion, to another shop never
+  /// lands on that shop's deletion, as a finished deletion never does (see `useShopDeletion` above).
   const open = (target: string, next: ShopPage) => {
     setTenant(target);
     setPage(next);
-    if (next === "shop") setTab("messages");
+    if (next === "shop") setTab("line");
     setCreating(false);
     deletion.dismissFinished();
   };
@@ -147,17 +166,53 @@ export function OpsConsole() {
   const forget = () => {
     forgetOperatorKey();
     setHasKey(false);
+    setRefused(false);
     setTenant(null);
-    setPage("shop");
+    setPage("overview");
   };
+
+  /// Thirty minutes without use: the key is forgotten, as Forget does, and the page says why it asks for the key again.
+  const endSession = () => {
+    forget();
+    setEnded(true);
+  };
+  useIdleTimeout(hasKey, endSession);
+
+  // Back online after being offline, what the side menu and the shop on screen show is read again at once.
+  const wasOffline = useRef(false);
+  const { reload: reloadShops } = shops;
+  useEffect(() => {
+    if (!online) {
+      wasOffline.current = true;
+      return;
+    }
+    if (!wasOffline.current) return;
+    wasOffline.current = false;
+    reloadShops();
+  }, [online, reloadShops]);
 
   const refresh = () => {
     shops.reload();
-    reloadMessages();
-    reloadActions();
   };
 
-  const authFailed = [shops.error, messages.error, actions.error].some(isAuthError);
+  const authFailed = isAuthError(shops.error);
+
+  // Signed in, but the API says this is not a staff key, or the session ended: the page is that, and nothing else. No shop, no
+  // number and no menu is drawn, so nothing is shown to someone who is not meant to see it.
+  if (ended) {
+    return (
+      <div className="r" data-t={scheme} style={{ minHeight: "100vh" }}>
+        <SessionEnded onSignIn={() => setEnded(false)} />
+      </div>
+    );
+  }
+  if (hasKey && (refused || authFailed)) {
+    return (
+      <div className="r" data-t={scheme} style={{ minHeight: "100vh" }}>
+        <NotStaff onEnterAnother={forget} />
+      </div>
+    );
+  }
 
   return (
     <div className="r app" data-t={scheme}>
@@ -170,106 +225,25 @@ export function OpsConsole() {
         </div>
         {hasKey && (
           <>
-            <button
-              type="button"
-              className="nav"
-              style={{ width: "100%" }}
-              aria-current={page === "overview" ? "page" : undefined}
-              onClick={() => setPage("overview")}
-            >
-              <ShopsIcon />
-              <span style={{ flex: 1, minWidth: 0 }}>{shopsWords.nav}</span>
-            </button>
-            <button
-              type="button"
-              className="nav"
-              style={{ width: "100%" }}
-              aria-current={page === "gate" ? "page" : undefined}
-              onClick={() => setPage("gate")}
-            >
-              <FlagIcon />
-              <span style={{ flex: 1, minWidth: 0 }}>{gateWords.nav}</span>
-            </button>
-            <button
-              type="button"
-              className="nav"
-              style={{ width: "100%" }}
-              aria-current={page === "audit" ? "page" : undefined}
-              onClick={() => setPage("audit")}
-            >
-              <AuditIcon />
-              <span style={{ flex: 1, minWidth: 0 }}>{auditWords.nav}</span>
-            </button>
-            <button
-              type="button"
-              className="nav"
-              style={{ width: "100%" }}
-              aria-current={page === "memory" ? "page" : undefined}
-              onClick={() => setPage("memory")}
-            >
-              <MemoryIcon />
-              <span style={{ flex: 1, minWidth: 0 }}>{memoryWords.nav}</span>
-            </button>
-            <button
-              type="button"
-              className="nav"
-              style={{ width: "100%" }}
-              aria-current={page === "drafts" ? "page" : undefined}
-              onClick={() => setPage("drafts")}
-            >
-              <DraftIcon />
-              <span style={{ flex: 1, minWidth: 0 }}>{draftsWords.nav}</span>
-            </button>
-            <button
-              type="button"
-              className="nav"
-              style={{ width: "100%" }}
-              aria-current={page === "people" ? "page" : undefined}
-              onClick={() => setPage("people")}
-            >
-              <PeopleIcon />
-              <span style={{ flex: 1, minWidth: 0 }}>{peopleWords.nav}</span>
-            </button>
-            <button
-              type="button"
-              className="nav"
-              style={{ width: "100%" }}
-              aria-current={page === "model" ? "page" : undefined}
-              onClick={() => setPage("model")}
-            >
-              <SpendIcon />
-              <span style={{ flex: 1, minWidth: 0 }}>{modelSpendWords.nav}</span>
-            </button>
-            <button
-              type="button"
-              className="nav"
-              style={{ width: "100%" }}
-              aria-current={page === "connections" ? "page" : undefined}
-              onClick={() => setPage("connections")}
-            >
-              <ConnectionsIcon />
-              <span style={{ flex: 1, minWidth: 0 }}>{connectionsWords.nav}</span>
-            </button>
-            <button
-              type="button"
-              className="nav"
-              style={{ width: "100%" }}
-              aria-current={page === "routines" ? "page" : undefined}
-              onClick={() => setPage("routines")}
-            >
-              <RoutinesIcon />
-              <span style={{ flex: 1, minWidth: 0 }}>{routinesWords.nav}</span>
-            </button>
-            <button
-              type="button"
-              className="nav"
-              style={{ width: "100%" }}
-              aria-current={page === "switches" ? "page" : undefined}
-              onClick={() => setPage("switches")}
-            >
-              <SwitchesIcon />
-              <span style={{ flex: 1, minWidth: 0 }}>{switchesWords.nav}</span>
-            </button>
+            <div className="con-label" aria-hidden="true">
+              {consoleStrings.navGroup}
+            </div>
+            {NAV.map(({ page: target, Icon, label }) => (
+              <button
+                key={target}
+                type="button"
+                className="nav"
+                style={{ width: "100%" }}
+                aria-current={page === target ? "page" : undefined}
+                onClick={() => {
+                  setPage(target);
+                  if (target === "overview") setOverviewKey((key) => key + 1);
+                }}
+              >
+                <Icon />
+                <span style={{ flex: 1, minWidth: 0 }}>{label}</span>
+              </button>
+            ))}
             <div style={{ display: "flex", alignItems: "center", gap: 8, padding: "12px 10px 4px" }}>
               <span className="mut" style={{ flex: 1, fontSize: 12 }} id="shops-label">
                 Shops
@@ -295,12 +269,7 @@ export function OpsConsole() {
                       className="nav"
                       style={{ width: "100%" }}
                       aria-current={page === "shop" && s.tenant === tenant ? "page" : undefined}
-                      onClick={() => {
-                        setTenant(s.tenant);
-                        setPage("shop");
-                        setCreating(false);
-                        deletion.dismissFinished();
-                      }}
+                      onClick={() => open(s.tenant, "shop")}
                     >
                       <StoreIcon />
                       <span style={{ flex: 1, minWidth: 0, display: "flex", flexDirection: "column" }}>
@@ -337,16 +306,31 @@ export function OpsConsole() {
         </div>
       </nav>
 
-      <div className="mainc">
+      {/* The page's main landmark, so a screen reader can jump past the side menu to what the page is about. */}
+      <main className="mainc">
+        {/* The Shops page says its own offline state, with the time its table is frozen at; every other page gets this line. */}
+        {hasKey && !online && page !== "overview" ? (
+          <div style={{ padding: "12px 16px 0" }}>
+            <OfflineBanner>{consoleStrings.offline.elsewhere}</OfflineBanner>
+          </div>
+        ) : null}
         {!hasKey ? (
           <KeyForm
             practice={mode === "fake"}
             onSaved={() => {
+              setRefused(false);
               setHasKey(true);
             }}
           />
         ) : page === "overview" ? (
-          <ShopsView shops={shopList} listError={shops.error} onRetry={shops.reload} onOpen={open} onForget={forget} />
+          <ShopsView
+            key={overviewKey}
+            shops={shopList}
+            list={{ error: shops.error, loadedAt: shops.loadedAt, reload: shops.reload }}
+            online={online}
+            onOpen={open}
+            onRefused={() => setRefused(true)}
+          />
         ) : page === "gate" ? (
           <GateView onForget={forget} />
         ) : page === "audit" ? (
@@ -393,13 +377,13 @@ export function OpsConsole() {
                 <button
                   type="button"
                   role="tab"
-                  id="tab-messages"
+                  id="tab-line"
                   className="tab"
-                  aria-selected={tab === "messages"}
-                  aria-controls="panel-messages"
-                  onClick={() => setTab("messages")}
+                  aria-selected={tab === "line"}
+                  aria-controls="panel-line"
+                  onClick={() => setTab("line")}
                 >
-                  Messages
+                  {lineConnectWords.tab}
                 </button>
                 <button
                   type="button"
@@ -461,24 +445,14 @@ export function OpsConsole() {
                   setCreating(false);
                   setTenant(created.tenant);
                   // A shop made from a template opens on what Buddy asks its owner first.
-                  setTab(created.template ? "questions" : "messages");
+                  setTab(created.template ? "questions" : "line");
                   shops.reload();
                 }}
                 onCancel={shopList && shopList.length > 0 ? () => setCreating(false) : null}
                 onForget={forget}
               />
             )}
-            {authFailed && (
-              <div style={{ padding: "12px 16px 0" }}>
-                <div className="banner err" role="alert">
-                  <span className="grow">{errorText(shops.error ?? messages.error ?? actions.error)}</span>
-                  <button type="button" className="btn" style={{ color: "var(--ink)" }} onClick={forget}>
-                    Enter another key
-                  </button>
-                </div>
-              </div>
-            )}
-            {shops.error && !authFailed ? (
+            {shops.error ? (
               <div style={{ padding: 16 }}>
                 <div className="banner err" role="alert">
                   <span className="grow">{errorText(shops.error)}</span>
@@ -498,19 +472,8 @@ export function OpsConsole() {
             ) : shop ? (
               tab === "questions" && shop.template ? (
                 <QuestionsTab key={shop.tenant} shop={shop} />
-              ) : tab === "messages" || tab === "questions" ? (
-                <MessagesTab
-                  key={shop.tenant}
-                  shop={shop}
-                  messages={messages}
-                  actions={actions}
-                  onChanged={() => {
-                    reloadMessages();
-                    reloadActions();
-                  }}
-                  onShopChanged={shops.reload}
-                  onForget={forget}
-                />
+              ) : tab === "line" || tab === "questions" ? (
+                <LineTab key={shop.tenant} shop={shop} onConnected={shops.reload} onForget={forget} />
               ) : tab === "payments" ? (
                 <PaymentsTab key={shop.tenant} shop={shop} />
               ) : tab === "owner" ? (
@@ -528,7 +491,7 @@ export function OpsConsole() {
             ) : null}
           </>
         )}
-      </div>
+      </main>
     </div>
   );
 }

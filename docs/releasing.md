@@ -10,6 +10,14 @@ nightly signs with a key of its own ("The two environments and the nightly key",
 
 ## Cutting a release
 
+The API goes first. A desktop is built against the API the shops run, and an older API refuses what a newer desktop
+sends. Since item 320 (4 Dec 2026) the desktop writes the note head `[Manut AI: a note to Manut]`, which an API from
+before that item answers with 400 `invalid_request`, so the owner's message that carries a note is refused. The API at
+or after item 320 takes both heads; have it live, in dev and then in production, before step 1, and do not roll the API
+back past it while a desktop that writes the new head is out. The nightly channel (below) builds `alpha` on its own and
+the Deploy dev workflow is started by hand, so after item 320 reaches `alpha`, run Deploy dev before the next nightly is
+cut, or an Alpha desktop's notes are refused by the dev API until it is.
+
 1. Set the version in `apps/desktop/src-tauri/tauri.conf.json` (and `Cargo.toml` and `package.json`, which should match) and merge it.
 2. Start the build, either way. Both cost macOS minutes, so do it once the version is final.
    - Push a tag that is exactly `desktop-v` and the version, for example `desktop-v0.1.0`. The run refuses a tag that
@@ -88,7 +96,7 @@ updater`) and the nightly feed as its updater config, so it trusts only nightly 
 With no such variable the run stops before building and says why, and the feed job refuses a night whose signatures name
 another key. Nothing else is signed: no Apple secret is read, the Mac app is ad hoc, the Windows installer is unsigned.
 
-- **The row in each build (items 141c and 111f).** Settings > General > Updates shows the channel to people as Stable
+- **The row in each build (items 141c and 111f).** Settings > Updates (a page of its own since item 326) shows the channel to people as Stable
   or "Alpha (early builds)", with a line in an owner's words: newer features sooner, may have rough edges, back to
   Stable any time. Inside, the channel is still named `nightly`, as are the workflow, the feed and the key. A build
   offers Alpha only when it was made holding the alpha key (below); one made without it offers Stable only, with a line
@@ -144,6 +152,8 @@ a log. The workflows print names only.
 | `NIGHTLY_SIGNING_PRIVATE_KEY` | `nightly` | The nightly's own updater signing key, which only nightly builds trust | Below, step 4 | Not added |
 | `NIGHTLY_SIGNING_PRIVATE_KEY_PASSWORD` | `nightly` | That key's password | Same step | Not added |
 | `NIGHTLY_UPDATER_PUBKEY` | a repository variable | The nightly key's public half (`nightly.key.pub`), public by nature | Same step | Not added |
+| `MANUT_API_ORIGIN` | a repository variable | The API address a release build carries (item 305), such as `https://api.example`; unset, a build carries none and opens on Practice as before | Settings, Secrets and variables, Actions, Variables | Not added |
+| `MANUT_NIGHTLY_API_ORIGIN` | a repository variable | The API address a nightly build carries (item 305), the dev API's while the owner wants nightlies on dev | Same place | Not added |
 
 The five `APPLE_` names are the ones Tauri's macOS signing guide uses (https://v2.tauri.app/distribute/sign/macos/). With
 any of the five missing the build still runs, unsigned, and the summary names which are missing.

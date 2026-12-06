@@ -14,10 +14,14 @@ export interface FormKey {
 }
 
 /** The `onKeyDown` of a form, or of a row that holds one. An Enter that only commits a composition does not submit it. With
- *  `close`, an Escape that is not cancelling a composition calls it. */
+ *  `close`, an Escape that is not cancelling a composition calls it, and marks the key as taken: the Settings window closes on
+ *  Esc and leaves it to the layer nearest the key (item 326), so one Esc closes the question and not the window behind it. */
 export const formKeys =
   (close?: () => void) =>
   (e: FormKey): void => {
     holdImeEnter(e);
-    if (close && e.key === "Escape" && !composing(e)) close();
+    if (close && e.key === "Escape" && !composing(e)) {
+      e.preventDefault();
+      close();
+    }
   };

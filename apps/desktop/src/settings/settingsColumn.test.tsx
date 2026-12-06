@@ -7,7 +7,7 @@ import { join } from "node:path";
 import { afterEach, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
 import type { ReactElement } from "react";
 import { renderToString } from "react-dom/server";
-import { setLang } from "../i18n";
+import { setLang, t } from "../i18n";
 import { parseCss, type CssRule } from "../theme/cssRules";
 import { Modes } from "../ui/Modes";
 import { APP_PAGES, EVERYDAY_PAGES, HOOD_PAGES, inHood, LIST_ICON } from "./pages";
@@ -25,10 +25,11 @@ const noop = () => {};
 
 describe("Settings' pages", () => {
   it("lists the everyday pages first and the developer pages under the hood, every id kept", () => {
-    expect(EVERYDAY_PAGES.map((p) => p.id)).toEqual(["general", "shortcuts", "voice"]);
+    // Appearance and Updates became pages of their own in item 326; Sharing and access and Machines moved under the hood in item 310. Every id is kept.
+    expect(EVERYDAY_PAGES.map((p) => p.id)).toEqual(["general", "appearance", "shortcuts", "ai", "voice", "updates"]);
     expect(HOOD_PAGES.map((p) => p.id)).toEqual(["remote", "machines", "terminal", "code", "providers", "computer", "worktrees", "source", "artifacts", "mcp", "workflows", "developer", "report"]);
     // Code joins the developer pages without changing the other pages' order or ids.
-    expect(APP_PAGES.map((p) => p.id)).toEqual(["general", "shortcuts", "voice", "remote", "machines", "terminal", "code", "providers", "computer", "worktrees", "source", "artifacts", "mcp", "workflows", "developer", "report"]);
+    expect(APP_PAGES.map((p) => p.id)).toEqual(["general", "appearance", "shortcuts", "ai", "voice", "updates", "remote", "machines", "terminal", "code", "providers", "computer", "worktrees", "source", "artifacts", "mcp", "workflows", "developer", "report"]);
     expect(inHood("terminal")).toBe(true);
     expect(inHood("code")).toBe(true);
     expect(inHood("general")).toBe(false);
@@ -51,17 +52,41 @@ describe("Settings' list", () => {
   const nav = (html: string) => html.slice(html.indexOf("<nav"), html.indexOf("</nav>"));
   const at = (html: string, testId: string) => html.indexOf(`data-testid="${testId}"`);
 
-  it("starts with the hood closed: the everyday pages and the team first, then one entry for the developer pages", () => {
+  it("starts with the hood closed: the groups You, Workspace and App first, each with its pages, then one entry for the developer pages (item 326)", () => {
     vi.stubGlobal("localStorage", fakeStorage());
     const list = nav(renderToString(<Settings page="general" onClose={noop} />));
     expect(list).toMatch(/aria-expanded="false"[^>]*data-testid="settings-hood"[^>]*><span class="st-nav-i" aria-hidden="true"><svg[^]*?<\/svg><\/span><span class="st-nav-n">Under the hood</);
     for (const p of HOOD_PAGES) expect(list).not.toContain(`settings-nav-${p.id}"`);
+    // You, then Shop, then App, then the hood, and each page in its own group
+    expect(at(list, "settings-group-you")).toBeLessThan(at(list, "settings-group-shop"));
+    expect(at(list, "settings-group-shop")).toBeLessThan(at(list, "settings-group-app"));
+    expect(at(list, "settings-group-app")).toBeLessThan(at(list, "settings-hood"));
     expect(at(list, "settings-nav-general")).toBeLessThan(at(list, "settings-nav-voice"));
-    expect(at(list, "settings-nav-voice")).toBeLessThan(at(list, "settings-nav-bots"));
-    expect(at(list, "settings-nav-bots")).toBeLessThan(at(list, "settings-hood"));
+    expect(at(list, "settings-nav-voice")).toBeLessThan(at(list, "settings-group-shop"));
+    expect(at(list, "settings-group-shop")).toBeLessThan(at(list, "settings-nav-bots"));
+    expect(at(list, "settings-nav-bots")).toBeLessThan(at(list, "settings-group-app"));
+    expect(at(list, "settings-group-app")).toBeLessThan(at(list, "settings-nav-updates"));
     expect(list).toMatch(/data-testid="settings-nav-general"[^>]*>.*?<span class="st-nav-n">General</);
-    // the group names are words in sentence case; the stylesheet draws them as bands
-    expect(list).toContain('<div class="st-sh">Team members</div>');
+    // the group names are words in sentence case, small and quiet over their pages; the stylesheet never draws them as capitals
+    expect(list).toContain('<div class="st-gl" id="st-g-you">You</div>');
+    expect(list).toContain('<div class="st-gl" id="st-g-shop">Workspace</div>');
+    expect(list).toContain('<div class="st-gl" id="st-g-app">App</div>');
+  });
+
+  it("is a tab list, as the flow's last block says: one tab per page, the open page the selected one and the list's one stop of the Tab key", () => {
+    vi.stubGlobal("localStorage", fakeStorage());
+    const list = nav(renderToString(<Settings page="voice" onClose={noop} />));
+    expect(list).toMatch(/role="tablist" aria-orientation="vertical" aria-label="Settings sections"/);
+    const tabs = [...list.matchAll(/<button[^>]*role="tab"[^>]*>/g)].map((m) => m[0]);
+    expect(tabs.length).toBeGreaterThan(5);
+    for (const tab of tabs) expect(tab).toContain('aria-controls="settings-panel"');
+    // exactly one is selected and reachable by Tab; the others are reached by the arrow keys
+    expect(tabs.filter((tab) => tab.includes('aria-selected="true"'))).toHaveLength(1);
+    expect(tabs.filter((tab) => tab.includes('tabindex="0"'))).toHaveLength(1);
+    expect(tabs.find((tab) => tab.includes('aria-selected="true"'))).toMatch(/data-testid="settings-nav-voice"/);
+    // the page it opens is the tab panel, named by the tab
+    const page = renderToString(<Settings page="voice" onClose={noop} />);
+    expect(page).toMatch(/role="tabpanel" id="settings-panel" aria-labelledby="settings-tab-voice"/);
   });
 
   it("leads every entry of the list with an icon of the set, hidden from a screen reader, before its words (item 122)", () => {
@@ -69,9 +94,9 @@ describe("Settings' list", () => {
     const list = nav(renderToString(<Settings page="general" onClose={noop} />));
     const entries = [...list.matchAll(/<button[^>]*data-testid="(settings-nav-[a-z]+|settings-hood)"[^>]*>([^]*?)<\/button>/g)];
     const ids = entries.map((m) => m[1]);
-    // Practice's own shop is the person's, so its Permission is listed after its People (item 232)
-    expect(ids).toEqual(["settings-nav-general", "settings-nav-shortcuts", "settings-nav-voice", "settings-nav-bots", "settings-nav-people", "settings-nav-consent", "settings-hood", ...HOOD_PAGES.map((p) => `settings-nav-${p.id}`)]);
-    for (const [, id, inner] of entries) expect(inner, id).toMatch(/^<span class="st-nav-i" aria-hidden="true"><svg class="ic" width="16" height="16"/);
+    // You (General, Appearance, Shortcuts, Manut's AI, Voice), then Shop (the team, People, and Permission, which Practice's own shop has because the
+    // person owns it, item 232), then App (Updates only: Sharing and access and Machines moved under the hood, item 310), then the hood
+    expect(ids).toEqual(["settings-nav-general", "settings-nav-appearance", "settings-nav-shortcuts", "settings-nav-ai", "settings-nav-voice", "settings-nav-bots", "settings-nav-people", "settings-nav-consent", "settings-nav-updates", "settings-hood", ...HOOD_PAGES.map((p) => `settings-nav-${p.id}`)]);
     // every page's icon is its own, and so is each entry's that is not an App page
     const icons = [...EVERYDAY_PAGES, ...HOOD_PAGES].map((p) => p.icon);
     expect(new Set(icons).size).toBe(icons.length);
@@ -79,12 +104,45 @@ describe("Settings' list", () => {
     expect(new Set(all).size).toBe(all.length);
   });
 
+  it("draws Appearance and the update channel on pages of their own, and General no longer draws them (item 326)", () => {
+    vi.stubGlobal("localStorage", fakeStorage());
+    const general = renderToString(<Settings page="general" onClose={noop} />);
+    // the language row stays in General; the look of the app and how it updates have moved
+    expect(general).toContain('data-testid="language"');
+    expect(general).not.toContain('data-testid="appearance"');
+    expect(general).not.toContain('data-testid="theme-pick"');
+    expect(general).not.toContain('data-testid="update-channel-seg"');
+    expect(general).not.toContain(">Appearance</div>");
+    const look = renderToString(<Settings page="appearance" onClose={noop} />);
+    expect(look).toContain('data-testid="settings-page-appearance"');
+    expect(look).toContain('data-testid="appearance"');
+    expect(look).toContain('data-testid="theme-pick"');
+    expect(look).toContain('<h2 class="st-h" data-testid="settings-title">Appearance</h2>');
+    const updates = renderToString(<Settings page="updates" onClose={noop} />);
+    expect(updates).toContain('data-testid="settings-page-updates"');
+    expect(updates).toContain('data-testid="update-channel-seg"');
+    expect(updates).toContain('<h2 class="st-h" data-testid="settings-title">Updates</h2>');
+  });
+
+  it("opens General for a link to a member's page when that member is not there, and the member's own page when they are (Qodo on #478)", async () => {
+    vi.stubGlobal("localStorage", fakeStorage());
+    const { getStore } = await import("../state/store");
+    await getStore().actions.init();
+    const gone = renderToString(<Settings page="bot:removed-long-ago" onClose={noop} />);
+    expect(nav(gone)).toMatch(/aria-selected="true"[^>]*data-testid="settings-nav-general"/);
+    expect(gone).toContain('data-testid="settings-page-general"');
+    const member = getStore().getState().bots[0]?.name;
+    expect(member).toBeTruthy();
+    const here = renderToString(<Settings page={`bot:${member}`} onClose={noop} />);
+    expect(nav(here)).toMatch(new RegExp(`aria-selected="true"[^>]*data-testid="settings-nav-bot-${member}"`));
+  });
+
   it("lists Permission for a shop the person owns, and not for one they help at, where a link to it opens General (item 232)", async () => {
     vi.stubGlobal("localStorage", fakeStorage());
     const { getStore } = await import("../state/store");
     const { HELPED_SHOP, OWN_SHOP } = await import("../runtime/mock/shops");
     const owned = renderToString(<Settings page="consent" onClose={noop} />);
-    expect(nav(owned)).toMatch(/class="on" aria-current="page" data-testid="settings-nav-consent"/);
+    expect(nav(owned)).toMatch(/class="on" aria-selected="true" aria-current="page"[^>]*data-testid="settings-nav-consent"/);
     expect(owned).toContain('data-testid="settings-page-consent"');
     await getStore().actions.switchShop(HELPED_SHOP);
     try {
@@ -103,12 +161,12 @@ describe("Settings' list", () => {
     for (const id of ["remote", "machines", "terminal", "code", "workflows", "developer", "report"]) {
       const html = renderToString(<Settings page={id} onClose={noop} />);
       expect(nav(html), id).toMatch(/aria-expanded="true"[^>]*data-testid="settings-hood"/);
-      expect(nav(html), id).toMatch(new RegExp(`class="on" aria-current="page" data-testid="settings-nav-${id}"`));
+      expect(nav(html), id).toMatch(new RegExp(`class="on" aria-selected="true" aria-current="page"[^>]*data-testid="settings-nav-${id}"`));
       expect(html, id).toContain(`data-testid="settings-page-${id}"`);
     }
     // the ids of the two pages Providers replaced still land on it, inside the hood
     const html = renderToString(<Settings page="accounts" onClose={noop} />);
-    expect(nav(html)).toMatch(/class="on" aria-current="page" data-testid="settings-nav-providers"/);
+    expect(nav(html)).toMatch(/class="on" aria-selected="true" aria-current="page"[^>]*data-testid="settings-nav-providers"/);
     expect(html).toContain('data-testid="settings-page-providers"');
   });
 
@@ -137,14 +195,16 @@ describe("the one segmented switch", () => {
     expect(html).toContain('role="radio" aria-checked="true" class="ui-mode">Dark<');
   });
 
-  it("is the only one Settings uses: no page of Settings imports the old one; Home's mode is the top-left picker now", () => {
+  it("is the only one Settings uses: no page of Settings imports the old one; Home's mode is the new chat's strip now", () => {
     for (const f of ["settings/Settings.slot.tsx", "settings/Appearance.tsx", "settings/VoicePage.tsx", "settings/DeveloperPage.tsx", "settings/terminal/TerminalPage.tsx"]) {
       expect(read(f), f).not.toMatch(/chat\/model\/Seg|<Seg\b/);
     }
-    // Home's mode moved to the top left, as ChatGPT names its model there (ModePicker.tsx, the owner's ask of 27 Nov 2026)
-    expect(read("pages/HomePage.tsx")).toContain("<ModePicker");
+    // Home's mode is the strip over the new chat's box (item 324), the kit's Segmented, which is this same switch; it was a
+    // menu at the top left from 27 Nov 2026 until then
+    expect(read("pages/HomePage.tsx")).toContain("<Segmented");
     expect(read("pages/home.css")).not.toMatch(/\.mode\b|\.modes\b/);
-    const ui = parseCss(read("ui/ui.css")).rules;
+    // the switch and its look moved into the kit in item 321 (packages/ui-kit/controls.css), unchanged
+    const ui = parseCss(read("../../../packages/ui-kit/controls.css")).rules;
     const decl = (sel: string, prop: string) => ui.find((r) => r.selector === sel)?.decls.find((d) => d.prop === prop)?.value;
     expect(decl(".ui-mode", "min-height")).toBe("28px");
     // sizes are steps of the type scale (item 303): the token, which is 13px at "medium"
@@ -177,11 +237,19 @@ describe("Settings' stylesheets", () => {
     }
   });
 
-  it("draws a group's name as a grey band in sentence case, weight 600", () => {
-    expect(decl(".st-sh, .st-gh", "background")).toBe("var(--aui-subtle)");
-    expect(decl(".st-sh, .st-gh", "font-weight")).toBe("600");
-    expect(decl(".st-sh, .st-gh", "font-size")).toBe("var(--fs-13)");
-    expect(decl(".st-sh, .st-gh", "min-height")).toBe("32px");
+  it("draws a group's name on a page as a grey band in sentence case, weight 600", () => {
+    expect(decl(".st-gh", "background")).toBe("var(--aui-subtle)");
+    expect(decl(".st-gh", "font-weight")).toBe("600");
+    expect(decl(".st-gh", "font-size")).toBe("var(--fs-13)");
+    expect(decl(".st-gh", "min-height")).toBe("32px");
+  });
+
+  it("draws a group's name in the window's list as small quiet words, weight 600, with no band behind them (item 326)", () => {
+    expect(decl(".st-gl", "font-size")).toBe("var(--fs-12)");
+    expect(decl(".st-gl", "font-weight")).toBe("600");
+    expect(decl(".st-gl", "color")).toBe("var(--aui-muted)");
+    expect(decl(".st-gl", "background")).toBeUndefined();
+    expect(decl(".st-gl", "text-transform")).toBeUndefined();
   });
 
   it("keeps the rhythm: rows 44, buttons 34, fields 40, text 696 at most, body 14, 24 between groups", () => {
@@ -210,12 +278,39 @@ describe("Settings' stylesheets", () => {
     expect(decl(".st-body > *", "--rise-by")).toBe("var(--arrive-by)");
   });
 
-  it("stacks the list above the page when the main column is under the side menu's 196 and a page's 560", () => {
+  it("stacks the list above the page when the window is under the list's 196 and a page's 560 (the window's box is the container, item 326)", () => {
     const narrow = ["@container settings (max-width: 755px)"];
-    expect(decl(".settings-body", "container")).toBe("settings / inline-size");
+    const window = parseCss(read("settings/window/window.css")).rules;
+    expect(window.find((r) => r.selector === ".sw-body")?.decls.find((d) => d.prop === "container")?.value).toBe("settings / inline-size");
+    // the old full-page wrapper is gone from both stylesheets, so nothing else claims the container
+    expect(settings.some((r) => r.selector === ".settings-body")).toBe(false);
+    expect(parseCss(read("app/app.css")).rules.some((r) => r.selector === ".settings-body")).toBe(false);
     expect(decl(".st", "grid-template-columns")).toBe("196px minmax(0, 1fr)");
     expect(decl(".st", "grid-template-columns", narrow)).toBe("minmax(0, 1fr)");
     expect(decl(".st-nav", "flex-wrap", narrow)).toBe("wrap");
     expect(decl(".st-hood-list", "display", narrow)).toBe("contents");
+  });
+});
+
+describe("native controls and fields (item 307)", () => {
+  const rules = parseCss(read("settings/settings.css")).rules;
+  const decl = (sel: string, prop: string) => rules.find((r) => r.selector === sel)?.decls.find((d) => d.prop === prop)?.value;
+
+  it("draws the select and the time inputs as the app's own field, with a chevron in the muted token", () => {
+    expect(decl("select.dev-in, select.vc-select", "appearance")).toBe("none");
+    expect(decl("select.dev-in, select.vc-select", "background-image")).toContain("var(--aui-muted)");
+    expect(decl('input[type="time"].dev-in', "appearance")).toBe("none");
+    expect(decl('input[type="time"].dev-in', "background-color")).toBe("var(--aui-surface)");
+  });
+
+  it("makes the focus ring red as well as the border while a field is invalid", () => {
+    expect(decl('.dev-in[aria-invalid="true"]:focus-visible', "outline")).toBe("2px solid var(--aui-danger)");
+    expect(decl('.dev-in[aria-invalid="true"], .dev-in[aria-invalid="true"]:focus', "border-color")).toBe("var(--aui-danger)");
+  });
+
+  it("names the team's row in the list shortly enough for the 196px column", () => {
+    setLang("en");
+    const html = renderToString(<span>{t("set.allBotsNav")}</span>);
+    expect(html.replace(/<[^>]*>/g, "").length).toBeLessThanOrEqual(12);
   });
 });

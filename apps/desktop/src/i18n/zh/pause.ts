@@ -13,7 +13,7 @@ export const pause: Record<keyof typeof en, string> = {
   "pause.waiting1": "1 条在等待。",
   "pause.kept": "{who}的工作会保留。",
   "pause.button": "全员暂停",
-  "pause.resume": "全员恢复",
+  "pause.resume": "恢复",
   "pause.askTitle": "现在让所有人暂停吗？",
   "pause.stops": "{names}会在下一个安全点停下。",
   "pause.stops1": "{names}会在下一个安全点停下。",
@@ -41,6 +41,14 @@ export const pause: Record<keyof typeof en, string> = {
   "pause.r.still3": "定时任务会跳过运行。",
   "pause.r.still4": "定时任务不会使用 AI 预算。",
   "pause.r.hint": "一个按钮就能停下团队的所有定时任务。当你觉得哪里不对、想先看一看时可以用它。",
+  "pause.j.keeps": "等你回复的工作会继续等待。“需要你处理”里的请求会一直等待，直到过期。",
+  "pause.j.banner": "从{since}起全员已暂停。不会开始新工作，正在进行的工作会在下一个安全点停下。",
+  "pause.j.stopping": "{who}会在下一个安全点停下。",
+  "pause.j.waits": "{who}正在“需要你处理”里等你的回复。",
   "pause.not1": "它不会撤回任何已发出的内容。",
   "pause.not2": "它不会让你的页面下线。",
+  // what a screen reader hears once when the Paused banner arrives on a page (Banner `say`)
+  "pause.say": "所有人已暂停。",
+  // Resume, on the banner over every page, while it works (the kit's busy button holds its width)
+  "pause.resuming": "正在恢复…",
 };

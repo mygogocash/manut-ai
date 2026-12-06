@@ -18,13 +18,13 @@ import { LOADING, type Load } from "./load";
 import { createStore } from "../state/store";
 import { MEMORY_START, memoryCallsFor, memoryDo, memoryReduce, type MemoryUi } from "./memory";
 import { FORM_START, formProblem, ROUTINES_START, routineCallsFor, routineDo, routinesReduce, type RoutineForm, type RoutinesUi } from "./routines";
+import { withoutTags } from "../withoutTags";
 
 const NOW = Date.UTC(2026, 10, 22, 3, 0);
 const BOOT = NOW / 1000;
 
 const words = (html: string) =>
-  html
-    .replace(/<[^>]*>/g, " ")
+  withoutTags(html)
     .replace(/&quot;/g, '"')
     .replace(/&#x27;/g, "'")
     .replace(/&gt;/g, ">")
@@ -134,10 +134,10 @@ describe("the board, as the canvas draws it, on the demo runtime", () => {
     expect(count(html, 'data-testid="fact-confirm"')).toBe(1);
   });
 
-  it("has a box to tell Buddy something to remember, labelled, with a Remember button", async () => {
+  it("has a box to tell Manut something to remember, labelled, with a Remember button", async () => {
     const html = await drawDemo();
-    expect(html).toMatch(/<label[^>]*for="remember"[^>]*>Tell Buddy something to remember<\/label>/);
-    expect(html).toMatch(/<input[^>]*id="remember"[^>]*placeholder="Tell Buddy something to remember"/);
+    expect(html).toMatch(/<label[^>]*for="remember"[^>]*>Tell Manut something to remember<\/label>/);
+    expect(html).toMatch(/<input[^>]*id="remember"[^>]*placeholder="Tell Manut something to remember"/);
     expect(html).toMatch(/<button[^>]*type="submit"[^>]*data-testid="remember-submit"[^>]*>Remember<\/button>/);
   });
 
@@ -406,7 +406,7 @@ describe("the memory when it cannot be shown as a list", () => {
   it("says in the canvas's words that there is nothing remembered yet, and still offers the box", () => {
     const html = draw(memoryPane(ready([])), routinesPane(ready([])));
     expect(words(between(html, "customize-empty"))).toContain("Nothing remembered yet");
-    expect(words(between(html, "customize-empty"))).toContain("What your team learns about your shop shows here.");
+    expect(words(between(html, "customize-empty"))).toContain("What your team learns about your business shows here.");
     expect(html).toContain('data-testid="remember-form"');
     expect(html).not.toContain('data-testid="fact"');
   });
@@ -759,7 +759,7 @@ describe("the owner's journey, through the page's own steps on the demo runtime"
     const html = draw(memoryPane(ready(facts)), routinesPane(ready([])));
     const known = words(between(html, "memory-known", "remember-form"));
     expect(known).toContain("Closed on Mondays");
-    expect(known).toContain("We ship on weekdays You told Buddy");
+    expect(known).toContain("We ship on weekdays You told Manut");
     expect(html).not.toContain('data-testid="memory-waiting"');
   });
 
@@ -989,10 +989,13 @@ describe("the page names the shop its lists were read for", () => {
     const { actions } = store;
     const listed = await actions.routineList();
     const calls = routineCallsFor(actions, listed.shop);
-    const step = await routineDo(calls, listed.routines, { what: "remove", row: listed.routines[0] });
+    const first = listed.routines[0]!;
+    const ask = await actions.routineRemoval(listed.shop, first.id, first.name);
+    await actions.routineRemovalDecision(listed.shop, ask, true);
+    const step = await routineDo(calls, listed.routines, { what: "remove", row: first, approval: ask.id });
     expect(step.rows.map((r) => r.id)).toEqual(listed.routines.slice(1).map((r) => r.id));
     // the same calls for a shop that is not the person's change nothing there, and the page says it in the runtime's words
-    const elsewhere = await routineDo(routineCallsFor(actions, "practice:someone-elses"), step.rows, { what: "remove", row: step.rows[0] });
+    const elsewhere = await routineDo(routineCallsFor(actions, "practice:someone-elses"), step.rows, { what: "remove", row: step.rows[0]!, approval: ask.id });
     expect(elsewhere.action).toEqual({ type: "failed", message: t("rt.notFound") });
     // a shop the person only helps at is its owner's: the page shows the runtime's words in place of the list
     await actions.switchShop(HELPED_SHOP);
@@ -1013,7 +1016,7 @@ describe("night replies on a routine's card", () => {
     return { rows, view: <CustomizeView memory={memoryPane(ready([]))} routines={routinesPane(ready(rows), over, routinesUi)} /> };
   }
   const night = (rows: RoutineRow[]) => rows.find((r) => r.nightRepliesAllowable) as RoutineRow;
-  const SAYS = "From 21:00 to 08:00, replies that only say where a customer's order is go out without asking you. Anything about money, refunds, or an order the shop cannot find still asks first.";
+  const SAYS = "From 21:00 to 08:00, replies that only say where a customer's order is go out without asking you. Anything about money, refunds, or an order that cannot be found still asks first.";
 
   it("offers the switch on the one routine that may have it, never on a brief, a send or a schedule, and still says it asks first", async () => {
     const { rows, view: v } = await view({});

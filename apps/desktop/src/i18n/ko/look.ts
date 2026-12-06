@@ -75,4 +75,11 @@ export const look: Record<keyof typeof en, string> = {
   "look.widthHint": "대화 열의 너비",
   "look.narrow": "좁게",
   "look.wide": "넓게",
+  "look.saidSystem": "시스템 테마",
+  "look.saidLight": "밝은 테마",
+  "look.saidDark": "어두운 테마",
+  // Faces move (item 322): the switch on Appearance, off while the system asks for less motion
+  "look.faces": "얼굴 움직임",
+  "look.facesHint": "멤버가 일하는 동안 얼굴이 움직이고, 합류하면 손을 흔듭니다",
+  "look.facesReduced": "컴퓨터에서 동작 줄이기가 켜져 있어 꺼져 있습니다",
 };

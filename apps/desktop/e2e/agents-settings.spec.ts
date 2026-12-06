@@ -9,9 +9,10 @@
 import { expect, test, type Page } from "@playwright/test";
 import { mkdirSync } from "node:fs";
 import { join } from "node:path";
-import { chatOpen, openCode } from "./start";
+import { chatOpen, openCode, settingsFromMenu } from "./start";
+import { MOCK_PORT } from "./mockPort";
 
-const MOCK = Number(process.env.MANUT_MOCK_PORT || 5308);
+const MOCK = MOCK_PORT;
 const SHOTS = process.env.MANUT_SHOTS || "";
 const TAG = process.env.MANUT_SHOT_TAG || "after";
 
@@ -71,7 +72,7 @@ async function open(page: Page, opts: { theme?: string; lang?: string; file?: un
 }
 
 async function agentsPage(page: Page) {
-  await page.getByTestId("nav-settings").click();
+  await settingsFromMenu(page);
   await page.getByTestId("settings-nav-providers").click();
   await expect(page.getByTestId("providers-page")).toBeVisible();
   await expect(page.getByTestId("provider-row-cline")).toBeVisible();
@@ -101,7 +102,8 @@ test("the page lists every agent's status and switches only for offered agents, 
     "claude", "codex", "omo", "dsh", "pi", "omp", "grok", "opencode", "gemini", "qwen", "kimi", "copilot", "cline", "cursor-agent", "agy",
   ]);
   // oh-my-hermes is offered nowhere, so it is not listed either
-  await expect(page.getByTestId("provider-status-gemini")).toHaveText("Installed");
+  // its sign-in is not read here, so it is unknown, never "Signed in" (item 260b)
+  await expect(page.getByTestId("provider-status-gemini")).toHaveText("Installed · sign-in unknown");
   await expect(page.getByTestId("provider-status-qwen")).toHaveText("Not installed");
   await expect(page.getByTestId("provider-version-claude")).toHaveText("2.1.332");
   await expect(page.getByTestId("provider-switch-claude")).toHaveAttribute("aria-checked", "true");
@@ -123,9 +125,10 @@ test("Cursor and Antigravity say whether they are signed in, from their own stat
   await agentsPage(page);
   await expect(page.getByTestId("provider-status-cursor-agent")).toHaveText("Signed in as me@example.com");
   await expect(page.getByTestId("provider-status-agy")).toHaveText("Not signed in");
-  await expect(page.getByTestId("provider-version-agy")).toHaveText("1.0.0");
-  // an agent whose sign-in is not read here still says only that it is installed
-  await expect(page.getByTestId("provider-status-gemini")).toHaveText("Installed");
+  // the stand-in's 1.0.0 is older than the 1.5.17 Antigravity was checked with (item 260b)
+  await expect(page.getByTestId("provider-version-agy")).toHaveText("1.0.0 · older");
+  // an agent whose sign-in is not read here says it is unknown (item 260b)
+  await expect(page.getByTestId("provider-status-gemini")).toHaveText("Installed · sign-in unknown");
 });
 
 test("an agent turned off leaves both parts of the + menu at once, and comes back when turned on", async ({ page }) => {
@@ -257,7 +260,7 @@ test.skip("Add writes it; it appears in the + menu after the generic ACP agents 
   const session = await page.evaluate(() => document.querySelector("[data-testid=session-chat]")?.getAttribute("data-pane"));
 
   // remove: one confirm, then gone; its open session ends cleanly
-  await page.getByTestId("nav-settings").click();
+  await settingsFromMenu(page);
   await page.getByTestId("settings-nav-providers").click();
   await page.getByTestId("agents-remove-stub-acp").click();
   await expect(page.getByTestId("agents-remove-confirm")).toContainText("Remove Stub ACP? Its open sessions end.");
@@ -283,7 +286,7 @@ test.skip("a broken entry of the file is listed as broken, never offered, and ca
   await expect(page.getByTestId("session-agent-evil")).toHaveCount(0);
   await expect(page.getByTestId("session-agent-acme")).toBeVisible();
   await page.keyboard.press("Escape");
-  await page.getByTestId("nav-settings").click();
+  await settingsFromMenu(page);
   await page.getByTestId("settings-nav-providers").click();
   await page.getByTestId("agents-remove-evil").click();
   await page.getByTestId("agents-remove-yes").click();
@@ -299,7 +302,7 @@ for (const [lang, title, off, add, card] of [
 ] as const) {
   test(`the page and its card read in ${lang}`, async ({ page }) => {
     await open(page, { lang });
-    await page.getByTestId("nav-settings").click();
+    await settingsFromMenu(page);
     await expect(page.getByTestId("settings-nav-providers")).toHaveText(title);
     await page.getByTestId("settings-nav-providers").click();
     await page.getByTestId("provider-switch-gemini").click();

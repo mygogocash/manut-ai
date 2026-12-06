@@ -308,6 +308,12 @@
   border-radius: var(--rad);
 }
 
+/* The same form on the Automations page (item 238c), which has no routines column around it. */
+.brain.au-routine-form {
+  display: block;
+  min-height: 0;
+}
+
 /* The New routine form: a boxed set of short fields, in the routines column. */
 .brain .rform {
   margin: 4px 0 10px;
@@ -429,6 +435,10 @@
 /* The desktop's own: the Connections tab is one column, the canvas's aside, with the Vault box above this Mac's Outposts box
    and every outpost of the shop below it (ConnectionsPane.tsx). The canvas's left pane, the shop's channels and AI models,
    is a later slice. */
+/* The one column is centred like the other pages' (item 307), not left in a strip with the rest of the page empty. */
+.brain.conn {
+  justify-content: center;
+}
 .brain .conncol {
   flex: 0 1 600px;
   min-width: 0;

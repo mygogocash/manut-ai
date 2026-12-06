@@ -4,9 +4,10 @@ import { expect, test, type Page } from "@playwright/test";
 import { mkdirSync } from "node:fs";
 import { join } from "node:path";
 import { termSample } from "../src/sessions/term/look-sample";
-import { openCode, startDone } from "./start";
+import { openCode, startDone, settingsFromMenu } from "./start";
+import { MOCK_PORT } from "./mockPort";
 
-const MOCK = Number(process.env.MANUT_MOCK_PORT || 5308);
+const MOCK = MOCK_PORT;
 const SHOTS = process.env.MANUT_SHOTS || "";
 
 async function mock(op: string, params: Record<string, unknown> = {}): Promise<void> {
@@ -44,7 +45,7 @@ async function open(page: Page, theme: string, lang = "en") {
 }
 
 async function settings(page: Page) {
-  await page.getByTestId("nav-settings").click();
+  await settingsFromMenu(page);
   await page.getByTestId("settings-nav-terminal").click();
   await expect(page.getByTestId("term-preview").locator(".xterm-rows")).toContainText("42 passed");
 }
@@ -146,6 +147,9 @@ for (const theme of ["dark", "light"] as const) {
     test.use({ colorScheme: theme });
 
     test(`Settings > Terminal fits at 1280x820 and 900x700 in every language (${theme})`, async ({ page }) => {
+      // Eight page loads in one test: about 15 seconds on a quiet runner, and 30 on a busy shard, where it timed out
+      // inside `open` on 5 Dec 2026 (run 47478755242) with nothing wrong on the page. Triple the usual limit.
+      test.slow();
       for (const lang of ["en", "ko", "ja", "zh"]) {
         for (const size of [{ width: 1280, height: 820 }, { width: 900, height: 700 }]) {
           await page.setViewportSize(size);

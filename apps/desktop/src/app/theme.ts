@@ -22,16 +22,35 @@ export function useResolvedTheme(theme: Theme): "dark" | "light" {
   return resolveTheme(theme);
 }
 
-/** Writes the look (bubble style, text size, chat width) to <html data-bubbles|data-text|data-chat-width>. The colours
- *  are src/theme/apply.ts's: it writes data-palette with the theme it draws, which is the brand's when the one saved is
- *  gone. */
+/** Writes the look (bubble style, text size, chat width, whether the faces move) to <html data-bubbles|data-text|
+ *  data-chat-width|data-faces>. The colours are src/theme/apply.ts's: it writes data-palette with the theme it draws, which
+ *  is the brand's when the one saved is gone. `data-faces="still"` stands every face on its still drawing
+ *  (@manut/faces/faces.css). */
 export function useLookAttributes(look: Look) {
   useEffect(() => {
     const d = document.documentElement.dataset;
     d.bubbles = look.bubbles;
     d.text = look.text;
     d.chatWidth = look.width;
-  }, [look.bubbles, look.text, look.width]);
+    d.faces = look.faces;
+  }, [look.bubbles, look.text, look.width, look.faces]);
+}
+
+const motionQuery = () => (typeof window !== "undefined" && window.matchMedia ? window.matchMedia("(prefers-reduced-motion: reduce)") : null);
+
+/** Whether the system asks for less motion, live: it changes when the person turns Reduce Motion on or off while the app is
+ *  open (the Faces move switch shows off and cannot be turned on while it is). */
+export function useReducedMotion(): boolean {
+  const [reduced, setReduced] = useState(() => !!motionQuery()?.matches);
+  useEffect(() => {
+    const mq = motionQuery();
+    if (!mq) return;
+    const on = () => setReduced(mq.matches);
+    on();
+    mq.addEventListener("change", on);
+    return () => mq.removeEventListener("change", on);
+  }, []);
+  return reduced;
 }
 
 /** Writes the resolved theme to <html data-theme>; "system" follows the OS live. */

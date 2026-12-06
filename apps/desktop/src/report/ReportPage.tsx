@@ -112,7 +112,7 @@ export function ReportView(p: ReportViewProps) {
   const none = p.agents.length === 0;
   return (
     <div className="st-page rp" data-testid="report-page">
-      <div className="st-gh st-gh0">{t("set.report")}</div>
+      <div className="st-gh st-gh0 st-gh-title">{t("set.report")}</div>
       <p className="rp-lead">{t("rp.lead")}</p>
       <div className="st-gh">
         <span>{t("rp.what")}</span>
@@ -192,7 +192,7 @@ export function ReportPage() {
   const agents = offered.map((a) => ({ id: a.id, label: agentLabel(a.id, ss.agents) }));
   const first = ss.agents ? draftAgent(ss.recent, ss.agents) : null;
   const chosen = agent && agents.some((a) => a.id === agent) ? agent : agents.some((a) => a.id === first) ? first : (agents[0]?.id ?? null);
-  const at = folder ?? draftFolder(ss.recent, ss.home);
+  const at = folder ?? draftFolder(ss.recent, ss.scratch);
   const address = REPO ? `https://github.com/${REPO}/issues/new` : null;
 
   const copy = () => {

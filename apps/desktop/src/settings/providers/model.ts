@@ -109,6 +109,7 @@ type Why =
   | "arg_many"
   | "arg_unchecked"
   | "arg_cmd"
+  | "arg_screen"
   | "var_name"
   | "var_own"
   | "var_home"
@@ -241,6 +242,7 @@ const WHY_KEY: Record<Why, Key> = {
   arg_many: "prov.why.argMany",
   arg_unchecked: "prov.why.argUnchecked",
   arg_cmd: "prov.why.argCmd",
+  arg_screen: "prov.why.argScreen",
   var_name: "prov.why.varName",
   var_own: "prov.why.varOwn",
   var_home: "prov.why.varHome",
@@ -279,8 +281,8 @@ export interface SignIn {
 }
 
 /** The row's line under the name: turned off, not installed, its set path no longer a program, else the sign-in when
- *  the app can read one (Claude Code, Codex, Cursor, Antigravity), else installed. An agent with no check of its own gets
- *  none. */
+ *  the app can read one (Claude Code, Codex, Cursor, Antigravity), else what its last chat showed, else "sign-in unknown"
+ *  for an agent with no check of its own (item 260b). */
 export function statusLine(v: ProviderView, signin: SignIn | null | undefined, plan: (p?: string | null) => string): { text: string; tone: "off" | "warn" | "ok" | "quiet" } {
   if (v.off) return { text: t("prov.offLine"), tone: "off" };
   if (v.path && !v.path_ok) return { text: t("prov.pathGone"), tone: "warn" };
@@ -289,6 +291,12 @@ export function statusLine(v: ProviderView, signin: SignIn | null | undefined, p
     if (!signin.logged_in) return { text: t("prov.signedOut"), tone: "warn" };
     const who = [signin.email, plan(signin.plan)].filter(Boolean).join(" · ");
     return { text: who ? t("prov.signedInAs", { who }) : t("prov.signedIn"), tone: "ok" };
+  }
+  // item 260b: an agent with no status command of its own (oh-my-pi, OpenCode, DeepSeek Harness, the ACP agents) is told
+  // only by what its last chat in this run said (`reportSignin`); with none, the line says it is unknown, never signed in
+  if (!v.signin) {
+    if (signin) return signin.logged_in ? { text: t("prov.signedInChat"), tone: "ok" } : { text: t("prov.signedOutChat"), tone: "warn" };
+    return { text: t("prov.signinUnknown"), tone: "ok" };
   }
   return { text: t("ag.installed"), tone: "ok" };
 }

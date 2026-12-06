@@ -4,10 +4,11 @@ import { expect, test, type Page } from "@playwright/test";
 import { mkdirSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
-import { chatOpen } from "./start";
+import { chatOpen, settingsFromMenu } from "./start";
 import { tokenColor } from "./tokens";
+import { MOCK_PORT } from "./mockPort";
 
-const MOCK = Number(process.env.MANUT_MOCK_PORT || 5308);
+const MOCK = MOCK_PORT;
 const SHOTS = join(dirname(fileURLToPath(import.meta.url)), "__shots__");
 
 test.use({ colorScheme: "dark" });
@@ -42,8 +43,10 @@ const css = (page: Page, testId: string, prop: string) =>
     .locator(".b")
     .evaluate((el, p) => getComputedStyle(el).getPropertyValue(p), prop);
 
+// Appearance is a page of its own in the Settings window (item 326), the second of the You group, not a group of General
 async function appearance(page: Page) {
-  await page.getByTestId("nav-settings").click();
+  await settingsFromMenu(page);
+  await page.getByTestId("settings-nav-appearance").click();
   await expect(page.getByTestId("appearance")).toBeVisible();
 }
 
@@ -147,11 +150,13 @@ test("text size moves answers, messages and the composer a step along the board'
   expect(await css(page, "bubble-bot", "font-size")).toBe("20px");
   expect(await css(page, "bubble-user", "font-size")).toBe("17px");
   expect(await page.getByTestId("composer").evaluate((e) => getComputedStyle(e).fontSize)).toBe("17px");
+  // the saved look carries every choice, Faces move's too (item 322), at its default here
   expect(JSON.parse((await page.evaluate(() => localStorage.getItem("manut.look"))) ?? "{}")).toEqual({
     palette: "manut",
     bubbles: "soft",
     text: "large",
     width: "medium",
+    faces: "move",
     v: 2,
   });
   await page.evaluate(() => sessionStorage.setItem("kept", "1"));
@@ -221,7 +226,8 @@ test("text size scales the side menu and Settings too, and the largest size brea
   expect(await overflow()).toBeLessThanOrEqual(0);
   await page.getByRole("button", { name: "Close settings" }).click();
   expect(await overflow()).toBeLessThanOrEqual(0);
-  await page.getByTestId("nav-settings").click();
+  await settingsFromMenu(page);
+  await page.getByTestId("settings-nav-appearance").click();
   await page.getByTestId("text-seg").getByRole("radio", { name: "Small" }).click();
   expect(await menuSize()).toBeCloseTo(medium * (14 / 15), 0);
 });

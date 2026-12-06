@@ -528,6 +528,8 @@ const AUDIT_ACTIONS: Readonly<Record<string, (entry: AuditEntry, context: AuditC
   "team.resumed": () => "resumed everyone",
   "team.member_added": (entry) => `added ${entry.subject.memberId ?? "a member"} to the team`,
   "team.member_removed": (entry) => `removed ${entry.subject.memberId ?? "a member"} from the team`,
+  "team.member_paused": (entry) => `paused ${entry.subject.memberId ?? "a member"}`,
+  "team.member_resumed": (entry) => `resumed ${entry.subject.memberId ?? "a member"}`,
   "template.applied": () => "set the shop up from a template",
   "question.answered": () => "recorded the owner's answer to a first-week question",
   // The owner's people (docs/people.md). The log holds ids only, so a name comes from the people list when it has one.
@@ -601,6 +603,8 @@ const AUDIT_ACTIONS: Readonly<Record<string, (entry: AuditEntry, context: AuditC
   "signin.members_changed": () => "changed who may use a site sign-in",
   // The owner's own Connections: the log keeps the sign-in's id, never the account or an address. A change that could send
   // the password somewhere new needs it typed again, so the words say it was.
+  // The owner's own Connections: the log keeps the sign-in's id, never the name typed.
+  "signin.renamed": () => "renamed a site sign-in",
   "signin.changed": () => "changed a site sign-in's account or addresses, and typed its password again",
   "signin.narrowed": () => "took addresses away from a site sign-in, keeping its password",
   "outpost.removed": () => "removed an outpost",
@@ -656,8 +660,10 @@ const AUDIT_ACTIONS: Readonly<Record<string, (entry: AuditEntry, context: AuditC
   "artifact.removed": () => "removed a public link",
   // Buddy's chat with the owner (docs/connected-chat.md). The log names the thread and the message by their ids only, never
   // a word of the chat.
-  "chat.message_sent": () => "talked with Buddy in a chat thread",
-  "chat.thread_deleted": () => "deleted a chat thread with Buddy",
+  "chat.message_sent": () => "talked with Manut in a chat thread",
+  "chat.thread_deleted": () => "deleted a chat thread with Manut",
+  "chat.thread_pinned": () => "pinned a chat with Manut",
+  "chat.thread_unpinned": () => "unpinned a chat with Manut",
   // Stripe payment links (docs/pilot-api.md, "Stripe payment links"): a link made, which sends nothing, and a payment Stripe
   // reported that could not count. A payment Stripe confirmed is `subscription_payment.recorded`, by Manut AI.
   "subscription_checkout.created": (entry) => `made a Stripe payment link for the subscription${amountOf(entry)}`,
@@ -818,6 +824,7 @@ const AUDIT_REASONS: Readonly<Record<string, string>> = {
   routine_paused: "The routine was paused.",
   team_paused: "Everyone was paused.",
   member_off: "Its team member was not on.",
+  member_paused: "Its team member was paused.",
   // A shop its owner made does no work, and spends nothing on the model, until an operator counts it in (Count it).
   not_counted_in: "The shop's owner made it, and it is not counted in yet.",
   routines_off: "Routines were switched off.",
@@ -1342,12 +1349,12 @@ export const newShopWords = {
   noTemplateHelp: "Every team member on, no routines and no first-week questions.",
   templatesUnavailable: "The API could not list the templates, so the shop can only start without one. Try again later.",
   summaryLabel: (template: string) => `What ${template} sets up`,
-  teamLine: (team: string[]) => `Turns on ${listOf(team.map(memberName))}. Buddy is always on.`,
+  teamLine: (team: string[]) => `Turns on ${listOf(team.map(memberName))}. Manut is always on.`,
   routinesNote: "Each starts paused until the owner turns it on, so nothing runs by surprise. A run only ever drafts.",
   routineLine: (routine: { when: string; does: string; asksFirst: boolean }) =>
     `${routine.when}: ${routine.does}${routine.asksFirst ? ". Asks first." : ""}`,
   questionsLine: (count: number, owner: string) =>
-    `${count} questions for Buddy to ask ${owner || "the owner"} in the first week.`,
+    `${count} questions for Manut to ask ${owner || "the owner"} in the first week.`,
   create: "Create shop",
   creating: "Creating",
   cancel: "Cancel",
@@ -1593,6 +1600,9 @@ export const peopleWords = {
   notePassedBy: (name: string) => `Passed on by ${name}`,
   noteWhen: (at: string) => `${formatDate(at)} at ${formatClock(at)}`,
   noteRequest: (requestId: string) => `request ${requestId}`,
+  /// A note is often about what a customer asked for, so the console does not hold its words (`withoutNoteWords`): who passed it on,
+  /// when and for which kind of request is all it keeps.
+  notesHidden: "The words of a note are not shown in this console.",
   noNotes: (owner: string) =>
     `No notes yet. When a helper cannot approve a request, they can pass it to ${owner} with a note, and it shows here.`,
 
@@ -1685,7 +1695,13 @@ export const memoryWords = {
   nav: "Memory",
   title: "Memory",
   intro: (owner: string) =>
-    `What Buddy's team knows about this shop, and where each fact came from. Correct or forget a fact only when ${owner} asks you to. What a customer said is not used until ${owner} says it is true.`,
+    `What Manut's team knows about this shop, and where each fact came from. Correct or forget a fact only when ${owner} asks you to. What a customer said is not used until ${owner} says it is true, and is not shown in this console.`,
+  /// Stands where a fact is when a customer said it. The console does not hold the words or the chat (`withoutCustomerWords`), so the
+  /// row says what it is and has no Correct, Forget or It's true: an operator cannot relay the owner's say over words they cannot read.
+  customerFact: (confirmed: boolean, owner: string) =>
+    confirmed
+      ? `Something a customer said, which ${owner} said is true. Its words are not shown in this console.`
+      : `Something a customer said, waiting for ${owner}. Its words are not shown in this console.`,
   shopLabel: "Shop",
   refresh: "Refresh",
   tryAgain: "Try again",
@@ -1697,12 +1713,12 @@ export const memoryWords = {
   // The board's groups: each band has its title, and a note on what its rows are
   knownTitle: "What your team knows",
   sourceLabel: "Where it came from",
-  knownEmpty: "Nothing yet. Tell Buddy something to remember below.",
+  knownEmpty: "Nothing yet. Tell Manut something to remember below.",
   waitingTitle: "Waiting for your OK",
   waitingNote: "Not used until you confirm",
   /// The group's one name for a list or a screen reader: the band's two parts as the plan writes them.
   waitingLabel: "Waiting for your OK: not used until you confirm",
-  tellTitle: "Tell Buddy something to remember",
+  tellTitle: "Tell Manut something to remember",
 
   // One fact
   corrected: "Corrected",
@@ -1762,8 +1778,9 @@ export function factSourceText(source: FactSource, ownerName: string): string {
       const detail = source.detail.trim();
       return detail ? `From your ${detail} in ${source.name}` : `From ${source.name}`;
     }
+    // The chat is never said: it identifies the customer, and the console does not hold it (`withoutCustomerWords`).
     case "customer":
-      return `A customer said it, in chat ${source.chat}`;
+      return "A customer said it";
     default: {
       const kind: unknown = (source as { kind?: unknown }).kind;
       return typeof kind === "string" && kind ? `From ${kind}` : UNKNOWN_SOURCE;
@@ -1792,14 +1809,14 @@ export function memoryErrorText(error: unknown): string {
 }
 
 /// The Drafts page: what Nam, Pim and Ton did for one shop (docs/pilot-api.md, "Workers' drafts"), newest first. A draft is
-/// only a draft: the page says so on every one, and nothing on it sends anything. A reply goes out only by being proposed
-/// on the Messages tab and approved by its owner, which is the path every reply takes. A code or a member this console does
-/// not know yet is shown as it is, never dropped. Sentences that hold a name or a figure are functions.
+/// only a draft: the page says so on every one, and nothing on it sends anything. A reply goes out only when its owner approves
+/// it. The words of a draft are not shown: the console shows counts, states and times, never message text. A code or a member this
+/// console does not know yet is shown as it is, never dropped. Sentences that hold a name or a figure are functions.
 export const draftsWords = {
   nav: "Drafts",
   title: "Drafts",
   intro:
-    "What Nam, Pim and Ton wrote for this shop, newest first. Every one is only a draft: it has not been sent to anyone, and nothing on this page sends it. A reply goes out only when you propose it as a reply on the Messages tab and its owner approves it.",
+    "What Nam, Pim and Ton did for this shop, newest first: who had each job, how it ended and what it cost. Every draft is only a draft: it has not been sent to anyone, and nothing on this page sends it. A reply goes out only when its owner approves it. The words of a draft are not shown in this console.",
   shopLabel: "Shop",
   refresh: "Refresh",
   tryAgain: "Try again",
@@ -1915,12 +1932,12 @@ export function jobAboutText(about: WorkerDraft["about"]): string | null {
   return parts.length === 0 ? null : parts.join(" · ");
 }
 
-/// What sending a reply would take. Never a way to send it from here: it points at the Messages tab, where an operator
-/// proposes a reply and the owner approves it. Only a reply has such a note.
+/// What sending a reply would take. Never a way to send it from here: the owner approves a reply before anything is sent, and
+/// the console has no button to propose or send one. Only a reply has such a note.
 export function draftSendText(send: WorkerDraft["send"], ownerName: string): string | null {
   if (!send || send.kind !== "reply") return null;
   if (send.answer === "ask") {
-    return `To send it, propose it as a reply on the Messages tab. ${ownerName} approves it before anything is sent.`;
+    return `${ownerName} approves a reply before anything is sent.`;
   }
   if (send.answer === "draft_only") {
     return "The shop's LINE connection is still in practice mode, so a reply can only be drafted for now.";
@@ -2141,7 +2158,7 @@ export const routinesWords = {
   nav: "Routines",
   title: "Routines",
   intro:
-    "What Buddy's team does for this shop on its own schedule, with each routine's next run in Bangkok time. A routine only makes a draft for the owner to read: nothing it does is sent, posted or paid without the owner's yes.",
+    "What Manut's team does for this shop on its own schedule, with each routine's next run in Bangkok time. A routine only makes a draft for the owner to read: nothing it does is sent, posted or paid without the owner's yes.",
   shopLabel: "Shop",
   refresh: "Refresh",
   tryAgain: "Try again",
@@ -2562,7 +2579,7 @@ export const shopsWords = {
   spendOf: (spentSatang: number, capSatang: number) => `${moneyText(spentSatang)} of ${moneyText(capSatang)}`,
   /// The pages a shop's row opens, in the order its links are laid out.
   open: {
-    shop: "Messages", drafts: "Drafts", audit: "Audit", memory: "Memory", people: "People", model: "Model spend",
+    shop: "Shop page", drafts: "Drafts", audit: "Audit", memory: "Memory", people: "People", model: "Model spend",
     connections: "Connections", routines: "Routines",
   },
   openLabel: (page: string, shop: string) => `${page} for ${shop}`,
@@ -2579,16 +2596,16 @@ export const switchesWords = {
     "Each shop's owner still has their own say: their consent, and their approval of every send. Turning a switch off " +
     "stops that work at once, which is how to halt it in a hurry.",
   rows: [
-    { flag: "buddyChat", name: "Buddy's chat",
-      does: "Owners write to Buddy from the app. Each message is one model call billed to the shop's monthly cap, and " +
-        "Buddy answers only once the model key is set." },
+    { flag: "buddyChat", name: "Manut's chat",
+      does: "Owners write to Manut from the app. Each message is one model call billed to the shop's monthly cap, and " +
+        "Manut answers only once the model key is set." },
     { flag: "officeCloud", name: "Cloud work",
       does: "The team works for shops in the cloud: Nam, Pim and Ton's drafts, routines' runs, and every decision an owner " +
         "makes on a reply link. Each shop's consent to cloud work still applies." },
     { flag: "officeExternalWrites", name: "Writes that leave the app",
       does: "A reply sent on LINE, a form submitted, a sheet appended: each only after its owner approves it, and only once." },
     { flag: "officeInbound", name: "Messages in",
-      does: "Customers' LINE messages reach each shop's Messages tab. While it is off, LINE's deliveries are refused, and " +
+      does: "Customers' LINE messages reach each shop's team. While it is off, LINE's deliveries are refused, and " +
         "so is the Verify button in LINE's console." },
     { flag: "ownerLine", name: "Owner messages on LINE",
       does: "Manut AI's own LINE account sends each linked owner a card for every reply waiting for them, and a morning " +
@@ -2642,6 +2659,9 @@ export function switchesErrorText(error: unknown, action: "read" | "write"): str
 /// Connecting a shop's LINE account (LineConnect.tsx; `POST /v1/admin/pilot/line-connections`). The owner hands over three
 /// things from LINE Developers Console, and the API asks LINE for the rest with the token.
 export const lineConnectWords = {
+  /// The shop page's first tab, where the connection is made. Customers' messages are not shown in the console, so this is all
+  /// that is left of what the Messages tab was for.
+  tab: "LINE account",
   title: "Connect the shop's LINE account",
   again: "Connect again",
   againNote: "Connecting again replaces this connection: its webhook URL stops receiving, and its secrets are wiped.",

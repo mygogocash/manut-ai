@@ -35,8 +35,9 @@ enum CodexAsk {
     File(Value),
     /// `item/tool/requestUserInput`: JSON-RPC id and question ids
     Input(Value, Vec<String>),
-    /// a question in an agent message (`questions`), answered by steering the turn
-    Message,
+    /// a question in an agent message (`questions`), answered by steering the turn; with its card, which is put to the page
+    /// again when the message that answered it never reached Codex
+    Message(Event),
 }
 
 pub struct Codex {
@@ -56,6 +57,16 @@ pub struct Codex {
     queued: Vec<(String, Vec<Picture>, String)>,
     /// open approvals and questions by our request id
     pending: HashMap<String, CodexAsk>,
+    /// questions in agent messages that a message just answered, by the RPC id of the `turn/start` or `turn/steer` that carried
+    /// the answer: settled when Codex accepts that very call, and put back in `pending` with their cards when it refuses it, so
+    /// a later, unrelated refusal never reopens a question an accepted steer answered
+    answered: HashMap<u64, Vec<(String, CodexAsk)>>,
+    /// questions a message answered that waits for the thread (`queued`): they go with the first of those messages to be sent,
+    /// and are open again if the queue is dropped unsent
+    answer_queued: Vec<(String, CodexAsk)>,
+    /// the request ids the last normal message answered, so a send that could not be written ([`Adapter::input_unsent`]) puts
+    /// back exactly those and no question another call still carries
+    sending: Vec<String>,
     /// the sub-agent thread that asked each pending request, when one did
     ask_helpers: HashMap<String, String>,
     /// diff summaries of fileChange items, shown on their approval card
@@ -89,6 +100,8 @@ pub struct Codex {
     summarized: std::collections::HashSet<String>,
     /// turn/steer request id -> the steered message's bubble id
     steers: HashMap<u64, String>,
+    /// the app's own MCP servers for this chat's threads ([`Codex::with_servers`]): names, never a value
+    servers: Option<serde_json::Map<String, Value>>,
 }
 
 const CODEX_SIGNED_OUT: &str = "Codex is not signed in. Sign in from Settings › Accounts (or run `codex login`), then Restart.";
@@ -110,6 +123,9 @@ impl Codex {
             labels: HashMap::new(),
             queued: vec![],
             pending: HashMap::new(),
+            answered: HashMap::new(),
+            answer_queued: vec![],
+            sending: vec![],
             ask_helpers: HashMap::new(),
             changes: HashMap::new(),
             change_paths: HashMap::new(),
@@ -126,6 +142,7 @@ impl Codex {
             revert_to: None,
             summarized: Default::default(),
             steers: HashMap::new(),
+            servers: None,
         }
     }
     /// Fork is a protocol operation, not the interactive CLI command (0.169.0 ThreadForkParams).
@@ -143,10 +160,24 @@ impl Codex {
         }
         self
     }
-    /// `thread/start` or `thread/resume` for this chat: `base`, and the mode in force as the thread's approval policy and
-    /// sandbox (`ThreadStartParams`/`ThreadResumeParams` in `codex app-server generate-json-schema`, 0.169.0, which spell the
-    /// sandbox `read-only` and `workspace-write` where a turn's `sandboxPolicy.type` says `readOnly` and `workspaceWrite`).
+    /// The app's own MCP servers that are on, as settings for this chat's threads (`mcp_servers::for_codex`): each server by
+    /// name, with the variables of Codex's own environment that hold its values, and never a value. Every `thread/start`,
+    /// `thread/resume` and `thread/fork` carries them as its `config` (each of the three takes one in Codex 0.173.0), which
+    /// Codex lays over its own configuration for that thread and writes nowhere. None, or an empty set, leaves the threads
+    /// as they were.
+    pub fn with_servers(mut self, config: serde_json::Map<String, Value>) -> Codex {
+        self.servers = (!config.is_empty()).then_some(config);
+        self
+    }
+
+    /// `thread/start` or `thread/resume` for this chat: `base`, the app's own servers ([`Codex::with_servers`]), and the mode
+    /// in force as the thread's approval policy and sandbox (`ThreadStartParams`/`ThreadResumeParams` in `codex app-server
+    /// generate-json-schema`, 0.169.0, which spell the sandbox `read-only` and `workspace-write` where a turn's
+    /// `sandboxPolicy.type` says `readOnly` and `workspaceWrite`).
     fn thread_params(&self, mut base: Value) -> Value {
+        if let Some(config) = &self.servers {
+            base["config"] = Value::Object(config.clone());
+        }
         if let Some((policy, sandbox)) = self.mode {
             let sandbox = match sandbox {
                 "readOnly" => "read-only",
@@ -160,18 +191,40 @@ impl Codex {
     }
     fn refuse_fork(&mut self, st: &mut Step, why: &str) {
         // A refused copy must never resume or send into its source thread.
-        self.queued.clear();
+        self.drop_queued(st);
         self.fork_failed = true;
         let message = clip(&format!("Codex could not fork the conversation: {why}"), 200);
         self.end(st, "error", Some(message.clone()));
         st.emit(ev("session.error", json!({"kind": "fork_failed", "message": message})));
     }
-    fn call(&mut self, st: &mut Step, method: &'static str, params: Value) {
+    /// Messages waiting for the thread are dropped unsent: a question one of them answered is open again.
+    fn drop_queued(&mut self, st: &mut Step) {
+        self.queued.clear();
+        let asks = std::mem::take(&mut self.answer_queued);
+        self.reopen(st, asks);
+    }
+    /// Questions whose answer never reached Codex are open again, and each card is put to the page again: the page and the
+    /// record a reloading page is given (`adopt.rs`) let the card go when the answer was sent, and only an event brings it back.
+    fn reopen(&mut self, st: &mut Step, asks: Vec<(String, CodexAsk)>) {
+        for (k, a) in asks {
+            if let CodexAsk::Message(card) = &a {
+                st.emit(card.clone());
+            }
+            self.pending.insert(k, a);
+        }
+    }
+    /// The questions an answer was carried for by call `n`, now that Codex accepted or refused it.
+    fn carried(&mut self, n: u64) -> Vec<(String, CodexAsk)> {
+        self.answered.remove(&n).unwrap_or_default()
+    }
+    /// Send JSON-RPC call `method`, and give its id, by which its answer is matched.
+    fn call(&mut self, st: &mut Step, method: &'static str, params: Value) -> u64 {
         self.seq += 1;
         self.calls.insert(self.seq, method);
         st.out(json!({"id": self.seq, "method": method, "params": params}));
+        self.seq
     }
-    fn turn_start(&mut self, st: &mut Step, text: String, images: &[Picture], id: &str) {
+    fn turn_start(&mut self, st: &mut Step, text: String, images: &[Picture], id: &str) -> u64 {
         let thread = self.thread.clone().unwrap_or_default();
         // pictures as app-server `localImage` items: Codex reads the saved copy itself
         let mut input: Vec<Value> = images.iter().map(|p| json!({"type": "localImage", "path": p.path})).collect();
@@ -198,7 +251,7 @@ impl Codex {
         if !id.is_empty() {
             p["clientUserMessageId"] = Value::String(id.into());
         }
-        self.call(st, "turn/start", p);
+        self.call(st, "turn/start", p)
     }
     /// The effort levels of `model`, as model/list gave them.
     fn efforts_event(&self, model: &str) -> Option<Event> {
@@ -230,7 +283,7 @@ impl Codex {
             // background subagents' do); a question asked in a message is answered with the next turn
             let open = self.helpers.open();
             let keep: Vec<String> = self.ask_helpers.iter().filter(|(_, t)| open.contains(t)).map(|(r, _)| r.clone()).collect();
-            self.pending.retain(|r, a| matches!(a, CodexAsk::Message) || keep.contains(r));
+            self.pending.retain(|r, a| matches!(a, CodexAsk::Message(_)) || keep.contains(r));
             self.ask_helpers.retain(|r, _| keep.contains(r));
             let mut f = json!({"outcome": outcome});
             if let Some(e) = error.filter(|e| !e.is_empty()) {
@@ -415,6 +468,23 @@ impl Adapter for Codex {
         self.pending.keys().cloned().collect()
     }
 
+    // Codex never saw the message, so no response will settle or reopen its questions: they are open again here, each with its
+    // card. A question asked again under the same id in the meantime is newer and stays.
+    fn input_unsent(&mut self) -> Step {
+        let mut st = Step::default();
+        let keys = std::mem::take(&mut self.sending);
+        let mut back: Vec<(String, CodexAsk)> = vec![];
+        for list in self.answered.values_mut().chain(std::iter::once(&mut self.answer_queued)) {
+            let (mine, rest): (Vec<_>, Vec<_>) = std::mem::take(list).into_iter().partition(|(k, _)| keys.contains(k));
+            *list = rest;
+            back.extend(mine);
+        }
+        self.answered.retain(|_, v| !v.is_empty());
+        back.retain(|(k, _)| !self.pending.contains_key(k));
+        self.reopen(&mut st, back);
+        st
+    }
+
     // every request Codex waits on is in `pending`, by the RPC id it is answered with (`codex.rs`, item 213)
     fn adoptable(&self) -> bool {
         true
@@ -448,8 +518,13 @@ impl Adapter for Codex {
                     self.revert_to = None;
                     st.emit(ev("session.error", json!({"message": clip(&format!("Not taken back: {msg}"), 200)})));
                 } else if what == "turn/start" {
+                    // the answer this call carried never reached Codex: its question is open again
+                    let asks = self.carried(n);
+                    self.reopen(&mut st, asks);
                     self.end(&mut st, "error", Some(clip(&msg, 200)));
                 } else if what == "turn/steer" {
+                    let asks = self.carried(n);
+                    self.reopen(&mut st, asks);
                     // the turn ended or moved on first: the message never reached it, and says so
                     if let Some(id) = self.steers.remove(&n) {
                         self.waiting.refused(&mut st, &id);
@@ -460,7 +535,7 @@ impl Adapter for Codex {
                     st.emit(ev("status", json!({"text": clip(&format!("Codex did not stop: {msg}"), 160)})));
                 } else if what == "thread/start" {
                     // no thread to send to: a message waiting for one ends its turn with the reason
-                    self.queued.clear();
+                    self.drop_queued(&mut st);
                     let m = clip(&format!("Codex could not start a conversation: {msg}"), 200);
                     if self.turn {
                         self.end(&mut st, "error", Some(m));
@@ -481,11 +556,11 @@ impl Adapter for Codex {
                             let mut base = json!({"threadId": thread});
                             if self.fork { base["cwd"] = json!(self.cwd); }
                             let params = self.thread_params(base);
-                            self.call(&mut st, if self.fork { "thread/fork" } else { "thread/resume" }, params)
+                            self.call(&mut st, if self.fork { "thread/fork" } else { "thread/resume" }, params);
                         }
                         None => {
                             let params = self.thread_params(json!({"cwd": self.cwd.clone()}));
-                            self.call(&mut st, "thread/start", params)
+                            self.call(&mut st, "thread/start", params);
                         }
                     }
                     self.call(&mut st, "model/list", json!({}));
@@ -523,11 +598,18 @@ impl Adapter for Codex {
                     if let Some(e) = self.efforts_event(&self.model_id) {
                         st.emit(e);
                     }
+                    // the questions a waiting message answered go with the first message sent
+                    let mut asks = std::mem::take(&mut self.answer_queued);
                     for (text, images, id) in std::mem::take(&mut self.queued) {
-                        self.turn_start(&mut st, text, &images, &id);
+                        let n = self.turn_start(&mut st, text, &images, &id);
+                        if !asks.is_empty() {
+                            self.answered.insert(n, std::mem::take(&mut asks));
+                        }
                     }
                 }
                 "turn/start" => {
+                    // Codex took the message: the questions it answered are settled
+                    self.carried(n);
                     if let Some(t) = r["turn"].get("id").and_then(Value::as_str) {
                         self.named(&mut st, t);
                     }
@@ -535,6 +617,7 @@ impl Adapter for Codex {
                 // the thread is back to before the person's last turn (its files stay as they are)
                 // the steer was taken: its request is done (the message's own userMessage item says so)
                 "turn/steer" => {
+                    self.carried(n);
                     self.steers.remove(&n);
                 }
                 "thread/revert" => {
@@ -766,8 +849,9 @@ impl Adapter for Codex {
                             .filter(|q| !q.1.is_empty())
                             .collect();
                         if !qs.is_empty() {
-                            self.pending.insert(iid.clone(), CodexAsk::Message);
-                            st.emit(clarify_event(&iid, &qs));
+                            let card = clarify_event(&iid, &qs);
+                            self.pending.insert(iid.clone(), CodexAsk::Message(card.clone()));
+                            st.emit(card);
                             return st;
                         }
                         let t = s(&item, "text");
@@ -845,6 +929,11 @@ impl Adapter for Codex {
         let mut st = Step::default();
         match input {
             Input::Send { text, images, id } => {
+                // a normal message answers a question asked in an agent message: left pending, the question would still be
+                // reported to a page that adopts the chat, and the chat would never count as idle
+                let asked: Vec<String> = self.pending.iter().filter(|(_, a)| matches!(a, CodexAsk::Message(_))).map(|(k, _)| k.clone()).collect();
+                let asks: Vec<(String, CodexAsk)> = asked.into_iter().filter_map(|k| self.pending.remove(&k).map(|a| (k, a))).collect();
+                self.sending = asks.iter().map(|(k, _)| k.clone()).collect();
                 // a message sent while a turn runs joins it once Codex records it
                 self.waiting.push(&mut st, id.clone(), self.turn);
                 if !self.turn {
@@ -853,16 +942,22 @@ impl Adapter for Codex {
                 }
                 if self.thread.is_none() {
                     self.queued.push((text, images, id));
+                    self.answer_queued.extend(asks);
                 } else {
-                    self.turn_start(&mut st, text, &images, &id);
+                    let n = self.turn_start(&mut st, text, &images, &id);
+                    if !asks.is_empty() {
+                        self.answered.insert(n, asks);
+                    }
                 }
             }
             Input::Interrupt => match (self.thread.clone(), self.turn_id.clone()) {
-                (Some(thread), Some(turn)) => self.call(&mut st, "turn/interrupt", json!({"threadId": thread, "turnId": turn})),
+                (Some(thread), Some(turn)) => {
+                    self.call(&mut st, "turn/interrupt", json!({"threadId": thread, "turnId": turn}));
+                }
                 _ if !self.turn => return Err("nothing is running".into()),
                 // the message still waits for the thread: it is never sent
                 (None, _) => {
-                    self.queued.clear();
+                    self.drop_queued(&mut st);
                     self.waiting.all_dropped(&mut st);
                     self.end(&mut st, "interrupted", None);
                 }
@@ -895,10 +990,10 @@ impl Adapter for Codex {
                     }
                     st.out(json!({"id": rpc_id, "result": {"answers": answers}}));
                 }
-                Some(CodexAsk::Message) => {
+                Some(ask @ CodexAsk::Message(_)) => {
                     let text = answers_by_qid(&answer, &["q1".to_string()]).into_iter().filter_map(|(_, a)| a).collect::<Vec<_>>().join("\n");
                     let thread = self.thread.clone().unwrap_or_default();
-                    match self.turn_id.clone() {
+                    let n = match self.turn_id.clone() {
                         // the turn is still waiting for the answer: steer it
                         Some(turn) if self.turn => self.call(&mut st, "turn/steer", json!({"threadId": thread, "input": [{"type": "text", "text": text}], "expectedTurnId": turn})),
                         _ => {
@@ -906,9 +1001,11 @@ impl Adapter for Codex {
                                 self.turn = true;
                                 st.emit(ev("turn.start", json!({})));
                             }
-                            self.turn_start(&mut st, text, &[], "");
+                            self.turn_start(&mut st, text, &[], "")
                         }
-                    }
+                    };
+                    // settled or reopened by that very call's answer, never by another's
+                    self.answered.entry(n).or_default().push((request_id.clone(), ask));
                 }
                 Some(other) => {
                     self.pending.insert(request_id, other);
@@ -1226,6 +1323,21 @@ mod tests {
     }
 
     #[test]
+    fn a_typed_message_lets_go_of_an_open_message_question() {
+        let mut x = codex_up();
+        x.on_input(Input::send("ask")).unwrap();
+        let st = run(&mut x, &real("codex-5-question.jsonl"));
+        let q = of(&st.events, "clarify.request")[0].clone();
+        let rid = s(&q, "request_id");
+        assert_eq!(x.pending_requests(), [rid.clone()]);
+        // No `prompt.expired` here since alpha's item 217 (CodeRabbit on #419): the page lets the card go as the message is sent,
+        // and a message Codex refuses puts the question back with its card (`reopen`), so the send settles nothing for good.
+        x.on_input(Input::send("never mind")).unwrap();
+        assert!(x.pending_requests().is_empty(), "a reload must not put the answered question back as waiting");
+        assert!(x.on_input(Input::Clarify { request_id: rid, answer: json!("hi") }).is_err());
+    }
+
+    #[test]
     fn real_codex_5_answer_after_the_turn_ended_starts_a_new_turn() {
         let mut x = codex_up();
         x.on_input(Input::send("ask")).unwrap();
@@ -1235,6 +1347,100 @@ mod tests {
         let ans = x.on_input(Input::Clarify { request_id: s(&q, "request_id"), answer: json!("hello") }).unwrap();
         assert_eq!(names(&ans.events), ["turn.start"]);
         assert_eq!(written(&ans)[0]["method"], "turn/start");
+    }
+
+    #[test]
+    fn a_normal_message_answers_a_question_asked_in_an_agent_message() {
+        let mut x = codex_up();
+        x.on_input(Input::send("ask")).unwrap();
+        let st = run(&mut x, &real("codex-5-question.jsonl"));
+        let q = of(&st.events, "clarify.request")[0].clone();
+        assert_eq!(x.pending_requests(), [s(&q, "request_id")]);
+        x.on_input(Input::send("just this")).unwrap();
+        assert!(x.pending_requests().is_empty(), "the answered question is not still open");
+    }
+
+    /// CodeRabbit on #419: a message that could not be written to Codex never gets a response, so the question it answered is
+    /// put back by the sender, with its card.
+    #[test]
+    fn a_message_that_could_not_be_written_leaves_the_answered_question_open() {
+        let mut x = codex_up();
+        x.on_input(Input::send("ask")).unwrap();
+        let st = run(&mut x, &real("codex-5-question.jsonl"));
+        let q = s(&of(&st.events, "clarify.request")[0], "request_id");
+        x.on_input(Input::send("just this")).unwrap();
+        assert!(x.pending_requests().is_empty());
+        let back = x.input_unsent();
+        assert_eq!(x.pending_requests(), [q.clone()]);
+        assert_eq!(of(&back.events, "clarify.request").len(), 1, "the card comes back with the question");
+        assert!(x.input_unsent().events.is_empty(), "nothing is put back twice");
+    }
+
+    #[test]
+    fn a_refused_turn_start_leaves_the_answered_question_open() {
+        let mut x = codex_up();
+        x.on_input(Input::send("ask")).unwrap();
+        let st = run(&mut x, &real("codex-5-question.jsonl"));
+        let q = s(&of(&st.events, "clarify.request")[0], "request_id");
+        let sent = x.on_input(Input::send("just this")).unwrap();
+        let call = written(&sent).into_iter().find(|v| v["method"] == "turn/start").expect("the answer is sent")["id"].clone();
+        assert!(x.pending_requests().is_empty());
+        let refused = x.on_line(&json!({"id": call, "error": {"code": -32600, "message": "not signed in"}}).to_string());
+        assert_eq!(x.pending_requests(), [q.clone()], "Codex refused the answer, so the question can be answered again");
+        // the page and the adoption record let the card go when the message was sent: the card comes back with the question
+        let cards = of(&refused.events, "clarify.request");
+        assert_eq!(cards.len(), 1, "{:?}", refused.events);
+        assert_eq!(s(&cards[0], "request_id"), q);
+        assert_eq!(cards[0], of(&st.events, "clarify.request")[0], "the same card as before");
+    }
+
+    /// CodeRabbit on #419: an answer steered into the running turn is settled by that steer's own acceptance, so a later,
+    /// unrelated `turn/start` that Codex refuses does not reopen it.
+    #[test]
+    fn an_accepted_steer_settles_its_question_and_a_later_refused_start_leaves_it_settled() {
+        let mut x = codex_up();
+        x.on_input(Input::send("ask")).unwrap();
+        // the question while its turn still runs: the answer steers that turn
+        let lines = real("codex-5-question.jsonl");
+        let st = run(&mut x, &lines[..6]);
+        assert!(x.in_turn());
+        let q = s(&of(&st.events, "clarify.request")[0], "request_id");
+        let ans = x.on_input(Input::Clarify { request_id: q, answer: json!("hi") }).unwrap();
+        let steer = written(&ans).into_iter().find(|v| v["method"] == "turn/steer").expect("the turn is steered")["id"].clone();
+        x.on_line(&json!({"id": steer, "result": {"turnId": "t"}}).to_string());
+        let later = x.on_input(Input::send("and another thing")).unwrap();
+        let start = written(&later).into_iter().find(|v| v["method"] == "turn/start").expect("sent")["id"].clone();
+        let refused = x.on_line(&json!({"id": start, "error": {"message": "busy"}}).to_string());
+        assert!(x.pending_requests().is_empty(), "the steer was accepted: its question stays answered");
+        assert!(of(&refused.events, "clarify.request").is_empty());
+    }
+
+    #[test]
+    fn a_refused_steer_reopens_only_the_question_it_carried() {
+        let mut x = codex_up();
+        x.on_input(Input::send("ask")).unwrap();
+        let lines = real("codex-5-question.jsonl");
+        let st = run(&mut x, &lines[..6]);
+        let q = s(&of(&st.events, "clarify.request")[0], "request_id");
+        let ans = x.on_input(Input::Clarify { request_id: q.clone(), answer: json!("hi") }).unwrap();
+        let steer = written(&ans).into_iter().find(|v| v["method"] == "turn/steer").expect("the turn is steered")["id"].clone();
+        assert!(x.pending_requests().is_empty());
+        let refused = x.on_line(&json!({"id": steer, "error": {"message": "no active turn"}}).to_string());
+        assert_eq!(x.pending_requests(), [q.clone()]);
+        assert_eq!(s(&of(&refused.events, "clarify.request")[0], "request_id"), q);
+    }
+
+    #[test]
+    fn an_accepted_turn_start_settles_the_answered_question() {
+        let mut x = codex_up();
+        x.on_input(Input::send("ask")).unwrap();
+        run(&mut x, &real("codex-5-question.jsonl"));
+        let sent = x.on_input(Input::send("just this")).unwrap();
+        let call = written(&sent).into_iter().find(|v| v["method"] == "turn/start").expect("the answer is sent")["id"].clone();
+        x.on_line(&json!({"id": call, "result": {"turn": {"id": "turn_2"}}}).to_string());
+        assert!(x.pending_requests().is_empty());
+        x.on_line(&json!({"id": 9999, "error": {"message": "late"}}).to_string());
+        assert!(x.pending_requests().is_empty(), "an accepted answer is never restored");
     }
 
     #[test]

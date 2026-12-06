@@ -200,6 +200,9 @@ export interface ConnectionOps {
   /** Who may use one sign-in of `shop` from now on. Nothing else about it changes. Refused `invalid_members`,
    *  `sign_in_not_found`. */
   "connections.members": { params: { shop: string | null; signIn: string; members: string[] }; result: { signIn: VaultSignIn } };
+  /** A new name for the site of one sign-in of `shop`, which only the owner's label changes: the password, account,
+   *  addresses and members stay. Refused `invalid_site`, `sign_in_not_found`. */
+  "connections.renameSignIn": { params: { shop: string | null; signIn: string; site: string }; result: { signIn: VaultSignIn } };
   /** One sign-in of `shop` at a new account or new addresses, by the vault's rule (`signInChangeRefusal`): its password
    *  typed again with the change, or `password` null to keep the one sealed, which only taking addresses away may do. Who may
    *  use it stays. Refused `invalid_origins`, `invalid_username`, `invalid_password`, `no_change`, `password_required`,

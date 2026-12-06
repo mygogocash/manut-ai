@@ -35,7 +35,7 @@
 import { MachineTerminal, terminalBytes } from "./terminal";
 import { MachinePreview, PREVIEW_ID } from "./preview";
 import { SIM_ACTIONS, SIM_ID, SIM_LIST_MS, SIM_POWER_MS, readSimListing, type SimAction, type SimListing } from "./simulators";
-import { answerOption, apnsTargetOf, apnsTargetOk, decisionChallenge, fromBase64Url, pushAddressOk, mayGive, isGrant, DEVICE_ID, type ApnsTarget, type Grant, type Preference } from "@manut/remote-channel";
+import { answerOption, apnsTargetOf, apnsTargetOk, decisionChallenge, fromBase64Url, pushAddressOk, mayGive, isGrant, DEVICE_ID, type ApnsTarget, type Grant, type Preference, type RemoteEditorId } from "@manut/remote-channel";
 import { type SignedDecision, allowDecision, answerDecision, proofOf } from "./decision";
 import { mayRequest, readMachine, readProjects, startPayload, type MachineInfo, type MachineProject, type WorkStart } from "./work";
 import { MOVE_REQUESTS, MOVE_SLOW_MS } from "./move";
@@ -44,6 +44,7 @@ import type { NativePush, PhonePush } from "./notify";
 import type { PairFailure, PairResult, PairStep } from "./pair";
 import { PasskeyCancelled, type Passkeys } from "./passkeys";
 import type { Timers } from "./relay";
+import { SEARCH_MS, readFound, readLimit, readQuery, type SearchFound } from "./search";
 import { REQUEST_MS } from "./session";
 import type { MacLink, Message, SessionEnd } from "./session";
 import type { PairedMac, PhoneVault, Road } from "./vault";
@@ -174,6 +175,12 @@ export type AskNote =
   | "path_refused"
   /// The machine could not read the lane's files or that file, or sent something this client cannot show (item 278h).
   | "unread"
+  /// The machine does not have that editor now (item 278k): it was removed there since its status was read.
+  | "no_editor"
+  /// The project is not on the machine's list now (item 278k), as a terminal's opening says of one it does not know.
+  | "no_project"
+  /// The machine is kept for other projects than the one a start named, and refused it (part 14, item 278f): its role changed after the pick was shown.
+  | "role"
   /// The machine would show that file masked, cut or as not text, so it is not saved from afar (item 278i).
   | "not_editable"
   /// The text is over the 256 KiB a save carries (item 278i).
@@ -279,6 +286,12 @@ export type MacView =
       /// The Mac unpaired this phone.
       readonly forgotten: boolean;
       readonly chats: readonly ChatRow[] | null;
+      /// The Mac has answered `list` on the link that is up, with the app in view (item 330). `chats` is no proof of it: a drop
+      /// keeps the list for the greyed view, and time out of view leaves it unrefreshed, so a list can be on the page that the Mac
+      /// has not confirmed since. False from the moment a link opens or the app leaves view until the next answer, and while no
+      /// link is up; an answer to a request sent before the app left view or came back does not count, and is dropped. A page
+      /// that says nothing needs the person must go by this, not by `chats`.
+      readonly listed: boolean;
       readonly open: OpenChat | null;
       /// The chat on screen is no longer on the machine (`no_chat`): its kept copy was dropped and the person is back at the
       /// list, which says so until the next chat is opened.
@@ -373,6 +386,14 @@ export function noteFor(reason: unknown, request?: string): AskNote {
       return "path_refused";
     case "unread":
       return "unread";
+    // Opening in an editor on the machine (item 278k).
+    case "no_editor":
+      return "no_editor";
+    case "no_project":
+      return "no_project";
+    // A start outside what the machine is kept for (part 14, item 278f): said in its own words, never as a passkey's.
+    case "role":
+      return "role";
     // A save's refusals (item 278i): each wrote nothing.
     case "not_editable":
       return "not_editable";
@@ -443,6 +464,9 @@ export class MacRemote {
   #saving: { chat: string; path: string; sent: { maybe: boolean } } | null = null;
   #saveTurn = 0;
   #visible = true;
+  /// Counts the app's going out of view and coming back, so a list read that began before either is told from one that began
+  /// after: what it answers is the Mac's word from before the change, and says nothing of now.
+  #views = 0;
   #online = true;
   #disposed = false;
   #generation = 0;
@@ -527,7 +551,7 @@ export class MacRemote {
   }
 
   #fresh(): Paired {
-    return { phase: "paired", link: "connecting", down: null, confirmedAt: null, cleared: false, forgotten: false, chats: null, open: null, chatGone: false, forgetting: false, notify: this.#notify, machine: null, projects: [], operation: { busy: false, note: null, confirm: null } };
+    return { phase: "paired", link: "connecting", down: null, confirmedAt: null, cleared: false, forgotten: false, chats: null, listed: false, open: null, chatGone: false, forgetting: false, notify: this.#notify, machine: null, projects: [], operation: { busy: false, note: null, confirm: null } };
   }
 
   /// How this phone is woken: the iPhone app's APNs where the app gives it (item 241), otherwise the browser's Web Push;
@@ -712,7 +736,8 @@ export class MacRemote {
       this.#link = null;
       this.#down(end.why);
     };
-    this.#paired((v) => ({ ...v, link: "live", down: null, cleared: false, forgotten: false, machine: null, projects: [], operation: { busy: false, note: null, confirm: null } }));
+    // Live, with whatever list the greyed view held until the Mac answers this link's `list`: `listed` says which it is.
+    this.#paired((v) => ({ ...v, link: "live", down: null, cleared: false, forgotten: false, listed: false, machine: null, projects: [], operation: { busy: false, note: null, confirm: null } }));
     this.#confirmed();
     await this.#refresh();
     if (this.#link === link) await this.#syncNotify();
@@ -777,6 +802,7 @@ export class MacRemote {
         link: "down",
         down: why,
         forgotten,
+        listed: false,
         operation: { busy: false, note: null, confirm: null },
         open: open ? { ...open, asks: new Map([...open.asks].map(([id, a]) => [id, { ...a, busy: null, confirm: null }])), stopping: false } : null,
       };
@@ -821,10 +847,12 @@ export class MacRemote {
   setVisible(visible: boolean): void {
     const wasVisible = this.#visible;
     this.#visible = visible;
+    if (visible !== wasVisible) this.#views += 1;
     if (!visible) {
       this.#clearPreviews(true);
       if (this.#listTimer !== null) this.#backend.timers.clear(this.#listTimer);
       this.#listTimer = null;
+      this.#paired((v) => ({ ...v, listed: false }));
       return;
     }
     this.#checkClear();
@@ -869,11 +897,16 @@ export class MacRemote {
       this.#listTimer = null;
     }
     if (machine) await this.#readMachine();
+    const views = this.#views;
     const answer = await this.#ask({ t: "list" });
+    // A read that crossed the app's leaving view or coming back is over: the read the return starts is the one that counts,
+    // and this older answer must neither confirm the list nor land over a newer one (the return re-arms the timer too).
+    if (views !== this.#views) return;
     if (answer?.t === "chats" && Array.isArray(answer.chats)) {
       const chats = answer.chats.map(readRow).filter((r): r is ChatRow => r !== null);
-      // A chat nothing of is held yet is drawn from its row, so it follows the list.
-      this.#paired((v) => { const next = { ...v, chats }; return { ...next, open: this.#frontOf(next) }; });
+      // A chat nothing of is held yet is drawn from its row, so it follows the list. Out of view nothing keeps the list
+      // current, so an answer that comes then is the new list but not yet a confirmed one: the read on coming back is.
+      this.#paired((v) => { const next = { ...v, chats, listed: this.#visible }; return { ...next, open: this.#frontOf(next) }; });
       this.#showActivity(chats);
     }
     if (this.#link && this.#view.phase === "paired" && this.#visible) {
@@ -1254,15 +1287,24 @@ export class MacRemote {
       }
       return true;
     };
+    // What the person's tap started is over when the ask can no longer be answered from here before the prompt opens or while it
+    // is open (the Mac settled it, or the chat left the screen): nothing is sent for it, and nothing may go on saying an answer
+    // is on its way, which would hold the ask's sheet shut. On another link `#down` has cleared it, and that link's state is not
+    // this one's.
+    const letGo = (): void => {
+      if (this.#link === link) this.#setAsk(chat, id, { busy: null, confirm: null });
+    };
     const prompt = (): void => {
-      if (!stillAllowed()) return;
+      // No prompt opens past this guard, so nothing later could clear the busy state it leaves: the ask can have been settled
+      // at the Mac while the challenge was being worked out, or a Confirm can be pressed after it was.
+      if (!stillAllowed()) return letGo();
       // Started inside the person's tap when it comes from Confirm: the prompt opens before anything awaits.
       const asked = this.#backend.passkeys.get({ rpId: mac.rpId, challenge: signed, credentialId: mac.credentialId, purpose: decision.busy === "allow" ? "allow" : "answer" });
       this.#setAsk(chat, id, { busy: decision.busy, confirm: null });
       asked.then(
-        async (passkey) => { if (stillAllowed()) settle(await this.#ask({ ...decision.request, ...decision.second, [decision.proofField]: proofOf(nonce, passkey) })); },
+        async (passkey) => { if (stillAllowed()) settle(await this.#ask({ ...decision.request, ...decision.second, [decision.proofField]: proofOf(nonce, passkey) })); else letGo(); },
         (error: unknown) => {
-          if (!stillAllowed()) return;
+          if (!stillAllowed()) return letGo();
           // A closed prompt, or one the browser would not open without a fresh tap: the challenge still holds, so the
           // person can confirm again while it lasts. The Mac refuses it once it ran out.
           if (error instanceof PasskeyCancelled) this.#setAsk(chat, id, { busy: null, note: "confirm", confirm: prompt });
@@ -1441,6 +1483,17 @@ export class MacRemote {
     }
     return { t: "report", report: result.report, connections };
   }
+  /// Finds words in this machine's chats (item 348b, search.ts): its answer, or null when the words are not a query the
+  /// machine takes, the connection is down, this machine does not offer `search` (one from before it), or the answer was not
+  /// one. The words go to the machine inside the encrypted session and nowhere else: nothing here keeps them or the hits,
+  /// which are the caller's to show and forget.
+  async search(q: string, opts: { limit?: number } = {}): Promise<SearchFound | null> {
+    const query = readQuery(q);
+    const limit = readLimit(opts.limit);
+    if (query === null || limit === null || !this.may("search")) return null;
+    const answer = await this.#ask({ t: "search", q: query, ...(opts.limit === undefined ? {} : { limit }) }, SEARCH_MS);
+    return readFound(answer);
+  }
   async pairCode(): Promise<Message | null> { return this.#operate("pair_code", {}); }
   async pairAllow(digits: string, grant: Grant): Promise<Message | null> {
     const info = this.#view.phase === "paired" ? this.#view.machine : null;
@@ -1498,6 +1551,26 @@ export class MacRemote {
     if (answer?.t === "refused" && answer.reason === "no_lane") return this.#setFiles(chat, turn, { list: null, file: null, reading: null });
     const file = answer?.t === "done" ? readFileView(answer.file, path) : null;
     this.#setFiles(chat, turn, { reading: null, ...(file ? { file } : answer?.t === "done" ? { note: "unread" as const } : {}) });
+  }
+  /// The editors the machine says it has (item 278k, its `status`), in 107's order; none while this connection may not open one.
+  editors(): readonly RemoteEditorId[] {
+    const info = this.#view.phase === "paired" ? this.#view.machine : null;
+    return info && this.may("editor_open") ? info.status.editors ?? [] : [];
+  }
+  /// Opens a coding chat's lane, or a project the machine listed, in one of the editors it says it has, on the machine's own
+  /// screen (item 278k; docs/multi-machine.md, part 15). It asks for the passkey each time, through the one path every request a
+  /// passkey answers takes, and the sheet names the opening. Nothing is sent for a chat that is not a coding chat, a project
+  /// the machine did not list or an editor it did not name: the machine would refuse each, and the person would have touched
+  /// for nothing. The request is built in the machine's own order, the target and then the editor, which the passkey binds.
+  async openInEditor(target: { chat: string } | { project: string }, editor: RemoteEditorId): Promise<Message | null> {
+    const view = this.#view;
+    if (view.phase !== "paired" || !this.editors().includes(editor)) return null;
+    if ("chat" in target) {
+      if (!target.chat.startsWith("agent:")) return null;
+      return this.#operate("editor_open", { chat: target.chat, editor });
+    }
+    if (!view.projects.some((p) => p.id === target.project)) return null;
+    return this.#operate("editor_open", { project: target.project, editor });
   }
   /// Back to the list: the file shown, or the one on its way, goes from memory.
   closeFile(): void {
@@ -1696,7 +1769,7 @@ export class MacRemote {
       if (!current() || this.#backend.now() >= (first.expiresAt as number)) return finish(null);
       state({ busy: true, note: null, confirm: null });
       try {
-        const passkey = await this.#backend.passkeys.get({ rpId: mac.rpId, challenge: signed, credentialId: mac.credentialId, ...(["start", "send", "view_open", "view_input", "term_open", "move_out", "move_in", "revoke", "update", "pair_code", "pair_allow", "set_level", "file_read", "file_save"].includes(name) ? { purpose: name as import("./passkeys").PasskeyPurpose } : {}) });
+        const passkey = await this.#backend.passkeys.get({ rpId: mac.rpId, challenge: signed, credentialId: mac.credentialId, ...(["start", "send", "view_open", "view_input", "term_open", "move_out", "move_in", "revoke", "update", "pair_code", "pair_allow", "set_level", "file_read", "file_save", "editor_open"].includes(name) ? { purpose: name as import("./passkeys").PasskeyPurpose } : {}) });
         if (!current()) return finish(null);
         if (sent) sent.maybe = true;
         return finish(await this.#ask({ ...request, passkey: proofOf(first.nonce as string, passkey) }, ms ?? (name === "revoke" ? REQUEST_MS : undefined)));

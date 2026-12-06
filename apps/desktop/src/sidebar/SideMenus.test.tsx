@@ -1,0 +1,167 @@
+// The sidebar's three small menus (item 323), drawn open with react-dom/server: the workspace switcher under the workspace's
+// name, More's pages and the account menu over the person's name. What a press does in them (the keys, the focus, a step's
+// change, closing) is the browser's to show: e2e/sidebar-redesign.spec.ts.
+import { renderToString } from "react-dom/server";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { forgetKeys } from "../app/keys";
+import { setLang } from "../i18n";
+import type { ShopRow } from "../lib/protocol";
+import { AccountMenu, type AccountMenuProps } from "./AccountMenu";
+import { MORE_ICON, MoreMenu } from "./MoreMenu";
+import { PAGES } from "../settings/pages";
+import { startAt } from "./SidePop";
+import { WorkspaceMenu, workspaceInitial } from "./WorkspaceMenu";
+import { withoutTags } from "../withoutTags";
+
+const noop = () => {};
+const words = (html: string) => withoutTags(html).replace(/\s+/g, " ").trim();
+/** The test ids of a menu's items, in order. */
+const items = (html: string) => [...html.matchAll(/role="menuitem(?:radio)?"[^>]*data-testid="([^"]+)"/g)].map((m) => m[1]);
+
+afterEach(() => setLang("en"));
+
+describe("a sidebar menu", () => {
+  it("starts on the ticked choice when there is one, else on the first item", () => {
+    expect(startAt([])).toBe(0);
+    expect(startAt([{}, {}])).toBe(0);
+    expect(startAt([{ checked: false }, { checked: true }, {}])).toBe(1);
+  });
+
+  it("is shut until it is asked for, its button saying what it opens", () => {
+    setLang("en");
+    const html = renderToString(<MoreMenu helper={false} lit={false} current={null} onOpen={noop} />);
+    expect(html).toMatch(/<button type="button" class="nav" aria-haspopup="menu" aria-expanded="false" aria-label="More" data-testid="menu-more">/);
+    expect(html).not.toContain('role="menu"');
+  });
+});
+
+describe("the workspace switcher", () => {
+  const A: ShopRow = { id: "pilot:a", name: "Baan Mali", owner: "Fon", role: "owner" };
+  const B: ShopRow = { id: "pilot:b", name: "Ran Pa Noi", owner: "Noi", role: "helper" };
+  const open = (list: ShopRow[], current: string | null, name = "Baan Mali") =>
+    renderToString(<WorkspaceMenu name={name} list={list} current={current} onSwitch={noop} onNew={noop} startOpen />);
+
+  it("lists the person's workspaces with their role and a tick on the one shown, then New workspace…", () => {
+    setLang("en");
+    const html = open([A, B], A.id);
+    expect(html).toMatch(/role="menu" aria-label="Your workspaces" data-testid="shop-menu"/);
+    expect(items(html)).toEqual(["shop-item", "shop-item", "ws-new"]);
+    expect(words(html)).toMatch(/Baan Mali Owner Ran Pa Noi Helper New workspace…$/);
+    expect(html).toMatch(/role="menuitemradio" aria-checked="true" class="sb-mi" data-testid="shop-item"><span class="sb-mi-tick" aria-hidden="true"><svg/);
+    expect(html).toMatch(/role="menuitemradio" aria-checked="false" class="sb-mi" data-testid="shop-item"><span class="sb-mi-tick" aria-hidden="true"><\/span>/);
+    // New workspace… is set apart by a divider
+    expect(html).toMatch(/<div class="sb-sep" role="separator"><\/div><button[^>]*data-testid="ws-new"/);
+  });
+
+  it("names the one workspace of a runtime that lists none, ticked, so the menu says where the person is", () => {
+    setLang("en");
+    const html = open([], null, "");
+    expect(html).toMatch(/aria-checked="true" aria-disabled="true" data-testid="shop-item"/);
+    expect(words(html)).toMatch(/Your workspace New workspace…$/);
+  });
+
+  it("puts the workspace's first letter in its square, and M for one with no name yet", () => {
+    expect(workspaceInitial("baan mali")).toBe("B");
+    expect(workspaceInitial("  บ้านขนมแดง")).toBe("บ");
+    expect(workspaceInitial("")).toBe("M");
+  });
+});
+
+describe("More", () => {
+  it("offers Artifacts, Customize, Activity, Automations and Machines, in that order", () => {
+    setLang("en");
+    const html = renderToString(<MoreMenu helper={false} lit current={null} onOpen={noop} startOpen />);
+    expect(html).toMatch(/aria-current="page" data-testid="menu-more"/);
+    expect(html).toMatch(/role="menu" aria-label="More" data-testid="more-menu"/);
+    expect(items(html)).toEqual(["menu-artifacts", "menu-customize", "menu-activity", "menu-automations", "menu-machines"]);
+    expect(words(html)).toMatch(/More Artifacts Customize Activity Automations Machines$/);
+  });
+
+  it("leaves out of a helper's menu the pages that are the owner's alone", () => {
+    setLang("en");
+    const html = renderToString(<MoreMenu helper lit={false} current={null} onOpen={noop} startOpen />);
+    expect(items(html)).toEqual(["menu-artifacts", "menu-customize", "menu-machines"]);
+  });
+
+  it("marks the entry whose page is open", () => {
+    setLang("en");
+    const html = renderToString(<MoreMenu helper={false} lit current="automations" onOpen={noop} startOpen />);
+    expect([...html.matchAll(/aria-current="page" data-testid="([^"]+)"/g)].map((m) => m[1])).toEqual(["menu-more", "menu-automations"]);
+  });
+
+  it("draws Machines as Settings' list draws the page both open", () => {
+    expect(MORE_ICON.machines).toBe(PAGES.find((p) => p.id === "machines")!.icon);
+  });
+
+  it("has words in every language, Machines kept as Settings names it", () => {
+    setLang("ja");
+    const html = renderToString(<MoreMenu helper={false} lit={false} current={null} onOpen={noop} startOpen />);
+    expect(words(html)).toBe("その他 成果物 カスタマイズ アクティビティ 自動化 Machines");
+  });
+});
+
+describe("the account menu", () => {
+  const storage = new Map<string, string>();
+  beforeEach(() => {
+    storage.clear();
+    (globalThis as { localStorage?: unknown }).localStorage = { getItem: (k: string) => storage.get(k) ?? null, setItem: (k: string, v: string) => void storage.set(k, v), removeItem: (k: string) => void storage.delete(k) };
+    vi.stubGlobal("navigator", { platform: "MacIntel" });
+    forgetKeys();
+  });
+  afterEach(() => vi.unstubAllGlobals());
+
+  const props = (over: Partial<AccountMenuProps> = {}): AccountMenuProps => ({
+    account: { name: "Fon", initial: "F" },
+    settings: false,
+    lang: "en",
+    signedIn: false,
+    onSettings: noop,
+    onLanguage: noop,
+    onKeySheet: noop,
+    onReport: noop,
+    onSignOut: noop,
+    startOpen: true,
+    ...over,
+  });
+
+  it("offers Settings with its key, Language and Help, each of the last two opening its own list", () => {
+    setLang("en");
+    const html = renderToString(<AccountMenu {...props()} />);
+    expect(html).toMatch(/role="menu" aria-label="Account" data-testid="acct-menu"/);
+    expect(items(html)).toEqual(["acct-settings", "acct-lang", "acct-help"]);
+    expect(html).toMatch(/<button type="button" role="menuitem" class="sb-mi" aria-keyshortcuts="Meta\+," data-testid="acct-settings">/);
+    expect(html).toMatch(/data-testid="acct-settings">[\s\S]*?<kbd class="kcap">⌘<\/kbd><kbd class="kcap">,<\/kbd>/);
+    expect(html).toMatch(/aria-haspopup="menu" data-testid="acct-lang"/);
+    expect(html).toMatch(/aria-haspopup="menu" data-testid="acct-help"/);
+    // no sign-in is held, so there is nothing to sign out of
+    expect(html).not.toContain("acct-signout");
+  });
+
+  it("ends with Sign out…, after a divider, while a sign-in is held", () => {
+    setLang("en");
+    const html = renderToString(<AccountMenu {...props({ signedIn: true })} />);
+    expect(items(html)).toEqual(["acct-settings", "acct-lang", "acct-help", "acct-signout"]);
+    expect(html).toMatch(/<div class="sb-sep" role="separator"><\/div><button[^>]*data-testid="acct-signout">[\s\S]*?Sign out…/);
+  });
+
+  it("lists the app's languages, each in its own words, with a tick on the one in use", () => {
+    setLang("en");
+    const html = renderToString(<AccountMenu {...props({ lang: "ko", startStep: "lang" })} />);
+    expect(items(html)).toEqual(["acct-back", "acct-lang-en", "acct-lang-ko", "acct-lang-ja", "acct-lang-zh"]);
+    expect([...html.matchAll(/aria-checked="true"[^>]*data-testid="([^"]+)"/g)].map((m) => m[1])).toEqual(["acct-lang-ko"]);
+    expect(html).toMatch(/lang="ja" data-testid="acct-lang-ja"/);
+  });
+
+  it("offers the key sheet and Report a problem… under Help", () => {
+    setLang("en");
+    const html = renderToString(<AccountMenu {...props({ startStep: "help" })} />);
+    expect(items(html)).toEqual(["acct-back", "acct-keys", "acct-report"]);
+    expect(words(html)).toMatch(/Back Show every shortcut ⌘ \/ Report a problem…$/);
+  });
+
+  it("names the person on its button, lit while Settings is open", () => {
+    setLang("en");
+    const html = renderToString(<AccountMenu {...props({ settings: true, startOpen: false })} />);
+    expect(html).toMatch(/class="acct" aria-haspopup="menu" aria-expanded="false" aria-label="Account: Fon" aria-current="page" data-testid="nav-settings"/);
+  });
+});

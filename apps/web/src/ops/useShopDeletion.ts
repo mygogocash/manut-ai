@@ -42,7 +42,7 @@ type FinishedDeletion = { name: string; result: DeletedShop | null };
 
 export type ShopDeletion = {
   /// Shops the API has confirmed deleted. The console hides them at once rather than wait for the list to
-  /// reload, so a deleted shop's messages never show under the success note.
+  /// reload, so a deleted shop's page never shows under the success note.
   gone: ReadonlySet<string>;
   finished: FinishedDeletion | null;
   unfinished: UnfinishedDeletion[];

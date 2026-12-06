@@ -3,9 +3,10 @@
 // which re-exports every name here, so a UI node still imports the view model from the store alone.
 import type { BridgeStatus } from "../lib/bridge";
 import type { Lang } from "../i18n";
-import type { FlowState } from "../onboarding/flow";
+import type { FirstHello, FlowState } from "../onboarding/flow";
 import type { ShopProfile } from "../onboarding/shop";
 import type { ThemeId } from "../theme/themes";
+import type { FacePick } from "@manut/faces";
 import type {
   Away,
   ApprovalChoice,
@@ -28,6 +29,7 @@ import type {
   PassedOnNote,
   ShopLeft,
   ShopRow,
+  MsgJob,
 } from "../lib/protocol";
 import type { ThreadRow } from "../threads/types";
 import type { HelpersAsk } from "../jobs/helperAsks";
@@ -139,6 +141,14 @@ export type MessageItem = {
   text: string;
   /** assistant rows only: the answer to an automation's delivered result, drawn under a "Watch · <name>" line. */
   watch?: { name: string; ts: number };
+  /** assistant rows only: the team's job the answer is about (item 325), whose card under it opens the job's steps, or with
+   *  `draft` the draft it wrote, in the canvas beside the chat. */
+  job?: MsgJob;
+  /** assistant rows only: the words that were written when the turn was stopped (`stopped`) or failed (`failed`) before the answer was
+   *  whole. They stay in the chat as they were shown, marked so (the flow's "Stopped answers keep what was written", item 324), and the
+   *  answer's row offers Try again in Regenerate's place. A finished answer has none. Kept for this run only: a history read back from
+   *  the runtime holds what the runtime kept. */
+  partial?: "stopped" | "failed";
   /** user rows only: the send failed (text of the bridge error). */
   error?: string;
   /** user rows only: sent while a turn ran, and the agent has not taken it yet (`queued`), or Stop threw it away
@@ -191,6 +201,9 @@ export interface SentFile {
 export interface OutFile extends SentFile {
   attach: AttachKind;
   read: () => Promise<string>;
+  /** When the file was last changed (ms), where the box knows it. Set aside keeps it with the saved copy, so the file comes back from
+   *  Drafts as the same file (`fileSig`) and not as one made at the moment it was read back. */
+  modified?: number;
 }
 export type ActivityItem = { kind: "activity"; id: string; ts: number; turn: Turn };
 /** Why an ask stopped waiting without an answer from manut: the gateway timed it out, withdrew it, or it was
@@ -220,6 +233,8 @@ export type ApprovalItem = {
   outside?: boolean;
   /** This app cannot answer it (a kind or a state this version does not know): no answer is offered, and the card says
    *  to update the app. */
+  /** The core's stamp for this ask (`ask_gen`), sent back with each press so it never settles a later ask that reused the request id. */
+  ask_gen?: number;
   outdated?: boolean;
   resolved?: ApprovalChoice;
   /** Who settled it, when it was not the person at this Mac: a paired phone's device id (src/remote/serve.ts). */
@@ -248,6 +263,7 @@ export type ClarifyItem = {
   multi?: boolean;
   /** An interview: every question of the ask (2-5), answered in one card. */
   questions?: ClarifyQuestion[];
+  ask_gen?: number;
   subagent?: AskSubagent;
   outside?: boolean;
   answer?: string;
@@ -432,11 +448,16 @@ export type TextSize = "small" | "medium" | "large";
 /** How wide the conversation's column runs (item 99b): medium is the Chat board's 696px, the default. */
 export type ChatWidth = "narrow" | "medium" | "wide";
 export const CHAT_WIDTHS: ChatWidth[] = ["narrow", "medium", "wide"];
+/** Whether the team's faces move (item 322, the "Faces move" switch): "move" lets a working face bob and a face that is
+ *  done or joins play its once-only move; "still" stands every face on its state's still drawing, as the system's reduced
+ *  motion does. */
+export type FaceMoves = "move" | "still";
 export interface Look {
   palette: Palette;
   bubbles: BubbleStyle;
   text: TextSize;
   width: ChatWidth;
+  faces: FaceMoves;
 }
 /** The looks the app itself has: the brand's. The person's own themes are kept beside it on this Mac (src/theme/library.ts). */
 export const PALETTES: Palette[] = ["manut"];
@@ -447,6 +468,13 @@ export const PALETTES: Palette[] = ["manut"];
 export const MENU_PAGES = ["home", "needs", "team", "code", "artifacts", "customize", "history"] as const;
 export type MenuPage = (typeof MENU_PAGES)[number];
 export const isMenuPage = (view: string): view is MenuPage => (MENU_PAGES as readonly string[]).includes(view);
+
+/** What the canvas beside the chat shows (item 325). Both read the same job: `job` leads with its steps and controls, `draft`
+ *  with the words a member wrote, for reading at full size. */
+export interface CanvasRef {
+  kind: "job" | "draft";
+  job: string;
+}
 
 export interface Ui {
   panelOpen: boolean;
@@ -461,10 +489,10 @@ export interface Ui {
   theme: Theme;
   look: Look;
   /** "session" = a terminal session (listed on the Code page) fills the main column; `session` names it.
-   *  "automations" and "plugins" are entries of the Customize page; "job" is one job's page (`job` names it) and
-   *  "activity" the shop's activity log, both opened from History, Home or a member's page and returning to where they
-   *  were opened from; the menu's own pages are `MenuPage`. */
-  view: "chat" | "settings" | "session" | "automations" | "plugins" | "tasks" | "job" | "activity" | MenuPage;
+   *  "automations" and "plugins" are entries of the Customize page; "activity" is the shop's activity log, opened from
+   *  History, Home or a member's page and returning to where it was opened from; "updates" is Manut's update feed (item 333a), opened from Manut's chat and returning there; the menu's own pages are `MenuPage`. A
+   *  job is not a place: it opens as the canvas beside whichever of these shows (`canvas`, item 325). */
+  view: "chat" | "settings" | "session" | "automations" | "plugins" | "tasks" | "activity" | "updates" | MenuPage;
   /** Where a page's back arrow (and Settings' ×) returns: the chat, the session or the menu page it was opened from. */
   back: "chat" | "session" | MenuPage;
   /** Bumped by the command palette's "Search History for ..." row: the History page's search box takes the focus on each new value. */
@@ -473,14 +501,20 @@ export interface Ui {
   findQuery: string;
   /** Automations: the job the detail panel shows (`<bot>:<id>`); Plugins: the bot whose plugins the page shows. */
   automation: string | null;
-  /** The job view: the job it shows (a `jobs.list` id). */
-  job: string | null;
+  /** The canvas beside the place shown (item 325): a member's job with its steps, or the draft a job wrote, by its
+   *  `jobs.list` id. Null while none is open. It is not a place of its own, so going back and forth never reopens one. */
+  canvas: CanvasRef | null;
   pluginsBot: string | null;
   /** The UI language (Settings › General › Language), saved as `manut.lang`. */
   lang: Lang;
   settingsPage: string;
   /** Sidebar: bots pinned to the top (in pin order). Saved on this computer. */
   pinned: string[];
+  /** Each member's look as the person chose it in the look editor (item 322): a colour of the fixed set and a thing to
+   *  wear, by team (runtime/index.ts `teamKey`: the runtime and the shop it was chosen in), then by member, since every
+   *  team has a Nam. Kept on this computer as `manut.faces`; a member with no look in the team being viewed is drawn in
+   *  its own default look (src/ui/face.ts). */
+  faces: Readonly<Record<string, Readonly<Record<string, FacePick>>>>;
   /** The roster: the bots the sidebar lists, in the order they joined (`manut.roster`). null until the first run of
    *  this build has chosen it (seedRoster). Others join from Settings › All bots. */
   roster: string[] | null;
@@ -495,6 +529,8 @@ export interface Ui {
   /** The first-run setup while it fills the window (src/onboarding), or null. `view` stays where the app will be when
    *  the setup ends, which is Home. */
   firstRun: FlowState | null;
+  /** The first chat's hello, shown once after a first run (src/onboarding/flow.ts `FirstHello`), or null. */
+  hello: FirstHello | null;
 }
 
 export interface FocusAsk {
@@ -515,6 +551,10 @@ export interface ShopsState {
   dismissed: string[];
   /** whether the list was read once: a change of `current` after that is a switch, and the pages are read again */
   loaded: boolean;
+  /** The shop a switch is on its way to, from the press until a list read after the runtime answered says which shop it shows, or names this
+   *  one. Meanwhile the shop on the screen may not be the runtime's, and the team ops name no shop, so the team is neither read nor changed
+   *  (state/createStore.ts `whileShown`). Null when the app and the runtime show the same shop. */
+  switching: string | null;
 }
 
 export interface AppState {
@@ -539,6 +579,10 @@ export interface AppState {
   replyTo: Record<string, ReplyChip | null>;
   /** Per bot: its threads (bridge `thread.list`), newest first; absent until read. */
   threads: Record<string, ThreadRow[]>;
+  /** The start, or a switch of shop, is still reading the members' lists: the sidebar draws quiet bars where the chats will be. It
+   *  ends with those reads, whether a list came, the read failed, or none was asked for (an offline member's). A list that is
+   *  absent says nothing about whether it is still coming, so this is its own state and not read from `threads`. */
+  threadsLoading: boolean;
   shops: ShopsState;
   ui: Ui;
 }

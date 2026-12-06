@@ -33,7 +33,7 @@
 
 **Manut** (มนุษย์) is Thai for *human*. That's the whole idea: the AI does the busywork, the human makes the calls.
 
-- **A chat that runs your shop.** Talk to Buddy and your AI team. They answer customers, draft replies, chase payments and remember what matters.
+- **A chat that runs your shop.** Talk to Manut and your AI team. They answer customers, draft replies, chase payments and remember what matters.
 - **They ask before anything big.** Sending, spending or publishing lands in *Needs you* first. No surprise posts, no surprise bills.
 - **A code editor that drives your agents.** Claude Code, Codex, Gemini CLI, Grok, OpenCode, Qwen Code and friends, signed in with your own accounts, each job in its own lane, nothing live until you approve. An agent that cannot ask before it runs a tool (pi, OmO) is listed and never started.
 - **Built for Thai shop owners.** Money is whole satang and shows as baht, and the operator console draws PromptPay QR codes. Messages to owners on LINE are built and switched off for now, and Thai words for the app are on the list.
@@ -50,7 +50,7 @@
 
 | | |
 | --- | --- |
-| **Buddy and the team** | One chat, a whole crew. Each member has a job (customer replies, research, admin) and a face of its own. Pause everyone with one button. |
+| **Manut and the team** | One chat, a whole crew. Each member has a job (customer replies, research, admin) and a face of its own. Pause everyone with one button. |
 | **Needs you** | The inbox for decisions. When the team wants to send, spend or publish, it asks here first, with the exact action spelled out. |
 | **Kit, the code editor** | Ask Kit to build or fix something. Each piece of work gets a lane (its own git worktree), a diff you can read, and a pull request on GitHub or GitLab when you say so. |
 | **Reads every command** | Kit reads what an agent wants to run. Reads and checks go alone; anything that writes, pushes or spends asks you, with the whole command shown and only the keys hidden. |
@@ -111,7 +111,7 @@ A pnpm monorepo. Four apps, a stack of small shared packages.
 | [`apps/api`](apps/api) | The backend on Cloudflare Workers and Durable Objects: shops, people, tasks with exact-action approvals, an encrypted credential vault, schedules, retention. |
 | [`apps/web`](apps/web) | The owner's approval page, invite links, the phone web app and the operator console, served from the API's own origin. |
 | [`apps/phone`](apps/phone) | The iPhone and iPad app: Tauri 2's iOS target hosting the web app's Your Mac pages as they are, with the paired Macs in the Keychain behind Face ID. Watch and Answer only; Practice mode without a Mac. |
-| [`packages/*`](packages) | The shared rules: approvals that settle once, one event contract for every agent, money and time formatting, the one masker for keys, notification rules, PromptPay QR, the phone's encrypted channel, the design tokens, and more. |
+| [`packages/*`](packages) | The shared rules: approvals that settle once, one event contract for every agent, money and time formatting, the one masker for keys, notification rules, PromptPay QR, the phone's encrypted channel, the design tokens and controls (`packages/ui-kit`), the team's faces drawn from the logo (`packages/faces`), the shared mobile views for the iPhone app and the web's `/app/` (`packages/mobile-ui`), voice's rules and voice mode for every app (`packages/voice`), and more. |
 
 The plan lives in [`docs/plan.md`](docs/plan.md) and the current state in [`docs/handoff.md`](docs/handoff.md). Every call we made and why is in [`docs/decisions/`](docs/decisions/): [`archive.md`](docs/decisions/archive.md) up to 26 Nov 2026, then one file per item.
 

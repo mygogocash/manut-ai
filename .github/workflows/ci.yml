@@ -1,6 +1,6 @@
-# Every check a change has to pass, run on GitHub's machines so a developer's Mac stays free. The repository is
-# public, so GitHub-hosted standard runners (Linux, Windows and macOS) cost nothing. The jobs run side by side and
-# fail separately, so a red check names the part that broke.
+# Every check a change has to pass, run on Depot's machines so a developer's Mac stays free. The organisation already
+# pays for Depot runners and Depot Cache, so CI uses that spare capacity (ticket 490, 5 Dec 2026). The jobs run side by
+# side and fail separately, so a red check names the part that broke.
 #
 # A run does only what its change needs (the owner, 25 Nov 2026: skip what is not used, so CI is faster). The first job
 # works out which parts changed since the last commit CI passed on, and each other job runs only when its part did: a
@@ -19,14 +19,10 @@
 # merge's run checks only what the lead added on top (the plan marked), not the item again (30 Nov 2026), and nothing at
 # all when the merge left the item's tree as it was.
 #
-# How many runs fit at once: GitHub's Free plan runs 20 jobs at a time for the whole organisation, 5 of them on macOS
-# (GitHub's "Actions limits", job concurrency for standard hosted runners). A full run is 19 jobs at its widest, once
-# What changed is done: eleven checks (two of them on macOS, the Rust tests' two halves) and eight Playwright shards. So one
-# full run fits, and a second full run started at the same moment begins with 1 place and takes the rest as the first
-# run's short jobs end, a minute or two later; two full runs' macOS halves fit at once, and a third run's wait. Most
-# pushes are not full runs: a docs push is three jobs, and a push to the desktop app thirteen. Item 180 (1 Dec 2026) made
-# the long jobs shorter rather than fewer: a full run takes about as many runner minutes as before, in about half the
-# time when runners are free.
+# Jobs now run on Depot, which has no GitHub-hosted 20-job or 5-macOS concurrency cap for us (ticket 490, 5 Dec 2026).
+# The organisation's unused Depot capacity can serve several runs without waiting for those GitHub slots. Depot's own
+# runner availability still matters, especially on macOS. The eight Playwright shards and two macOS Rust halves stay
+# as they are so this move measures the runners without changing how tests are split.
 name: CI
 
 on:
@@ -56,7 +52,7 @@ jobs:
     # Which jobs this run needs. It also runs the tests of the script that decides, on every run, because a wrong
     # answer there would skip a check without anyone seeing. If this job fails, nothing else runs and the run is red.
     name: What changed
-    runs-on: ubuntu-latest
+    runs-on: depot-ubuntu-24.04
     timeout-minutes: 5
     permissions:
       contents: read
@@ -101,7 +97,7 @@ jobs:
     name: Typecheck
     needs: changes
     if: needs.changes.outputs.typecheck == 'true'
-    runs-on: ubuntu-latest
+    runs-on: depot-ubuntu-24.04
     timeout-minutes: 15
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -121,12 +117,11 @@ jobs:
     # oxlint reads the same sources and tsconfig files the type check reads, and what else decides its answer, its config
     # (.oxlintrc.json), its version (package.json and the lockfile) and the install, is in files that run every job. So
     # a push of words or of the shell's Rust has nothing for it to read, and a pull request into main runs it with every
-    # other job. The lint itself takes seconds; what the job costs is the install it shares with the others, and one
-    # place of the organisation's 20 for a minute or two.
+    # other job. The lint itself takes seconds; the install it shares with the other jobs accounts for most of its time.
     name: Lint
     needs: changes
     if: needs.changes.outputs.typecheck == 'true'
-    runs-on: ubuntu-latest
+    runs-on: depot-ubuntu-24.04
     timeout-minutes: 10
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -142,7 +137,7 @@ jobs:
     name: API tests
     needs: changes
     if: needs.changes.outputs.api == 'true'
-    runs-on: ubuntu-latest
+    runs-on: depot-ubuntu-24.04-4
     timeout-minutes: 20
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -162,7 +157,7 @@ jobs:
     name: Web tests
     needs: changes
     if: needs.changes.outputs.web == 'true'
-    runs-on: ubuntu-latest
+    runs-on: depot-ubuntu-24.04-4
     timeout-minutes: 15
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -186,14 +181,12 @@ jobs:
     # only its own browser. Each job runs the projects whose names end in its engine, (Chromium) or (WebKit), and keeps
     # its own summary and artifacts.
     #
-    # Four workers, one to each of the runner's CPUs. These tests are short page checks with motion turned off, against
-    # one shared dev server, so the CPUs were not full: on 1 Dec 2026 two workers ran the specs in 6m 2s (WebKit) and
-    # 5m 8s (Chromium), and four in 3m 18s and 2m 58s, each test 8 to 13 percent slower and none retried (item 180). The
-    # desktop's shards stay at three (their job says why).
+    # Three workers on the 4-CPU Depot runner leave a CPU for the shared dev server and browser overhead (ticket 490,
+    # 5 Dec 2026), matching the desktop shards' worker budget, whose load limit item 133 measured.
     name: Web on phones (${{ matrix.engine }})
     needs: changes
     if: needs.changes.outputs.phones == 'true'
-    runs-on: ubuntu-latest
+    runs-on: depot-ubuntu-24.04-4
     timeout-minutes: 25
     strategy:
       # One engine failing says nothing about the other, so neither is cancelled for it.
@@ -227,7 +220,7 @@ jobs:
         working-directory: apps/web
         env:
           PLAYWRIGHT_JSON_OUTPUT_FILE: ${{ runner.temp }}/playwright-results-web-phones-${{ matrix.browser }}.json
-        run: pnpm exec playwright test --project="*(${{ matrix.engine }})" --forbid-only --workers=4 --retries=1 --reporter=list,json --global-timeout=1200000
+        run: pnpm exec playwright test --project="*(${{ matrix.engine }})" --forbid-only --workers=3 --retries=1 --reporter=list,json --global-timeout=1200000
       - name: Write the counts to the job summary
         if: ${{ !cancelled() }}
         run: node .github/scripts/playwright-summary.mjs --title "Web on phones (${{ matrix.engine }})" --note "Every demo state of the owner's two pages on this engine's two phone sizes, in light and dark and at larger text. A failing test fails the run. docs/phone-pass.md says what this covers and what only a real phone can." "$RUNNER_TEMP/playwright-results-web-phones-${{ matrix.browser }}.json"
@@ -254,7 +247,7 @@ jobs:
     name: Desktop tests
     needs: changes
     if: needs.changes.outputs.desktop == 'true'
-    runs-on: ubuntu-latest
+    runs-on: depot-ubuntu-24.04-4
     timeout-minutes: 15
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -275,14 +268,14 @@ jobs:
     name: Package tests
     needs: changes
     if: needs.changes.outputs.packages == 'true'
-    runs-on: ubuntu-latest
+    runs-on: depot-ubuntu-24.04-4
     timeout-minutes: 15
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
       - uses: ./.github/actions/setup-workspace
-      # Every package under packages/ that has tests; ui-kit has none, and --if-present skips it.
+      # Every package under packages/ that has tests (ui-kit's since item 321); --if-present skips one with none.
       - run: pnpm --filter "./packages/*" --if-present test
 
   rust:
@@ -399,11 +392,11 @@ jobs:
     # longest file is now about 2m 30s, since panel-max's slide cases were split into four files). Three workers is the
     # most a 4-CPU runner holds: each makes a test about a third slower than one alone would, and four made tests fail
     # (item 133). Eight shards cost about the same runner minutes as four, plus a minute of setup each, and a full run
-    # is 18 jobs at its widest (19 since item 208's lint job), within the organisation's 20.
+    # uses Depot capacity without counting against GitHub's hosted runner concurrency cap (ticket 490).
     name: Desktop Playwright (shard ${{ matrix.shard }} of ${{ strategy.job-total }})
     needs: changes
     if: needs.changes.outputs.e2e == 'true'
-    runs-on: ubuntu-latest
+    runs-on: depot-ubuntu-24.04-4
     timeout-minutes: 30
     # Each shard's Playwright workers, each against a stand-in of its own (apps/desktop/playwright.config.ts). The split
     # reads the same number, so it plays out the order in which Playwright hands the shard's files to them.
@@ -476,7 +469,7 @@ jobs:
     name: Desktop Playwright (all shards)
     needs: [changes, e2e]
     if: ${{ !cancelled() && needs.changes.outputs.e2e == 'true' }}
-    runs-on: ubuntu-latest
+    runs-on: depot-ubuntu-24.04
     timeout-minutes: 5
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -535,7 +528,7 @@ jobs:
     name: ${{ github.event_name == 'pull_request' && github.base_ref == 'main' && 'CI result' || 'CI result (not main)' }}
     needs: [changes, typecheck, lint, api, web, web-phones, desktop, packages, rust, e2e, e2e-summary]
     if: ${{ always() }}
-    runs-on: ubuntu-latest
+    runs-on: depot-ubuntu-24.04
     timeout-minutes: 5
     steps:
       - name: Every job that ran passed

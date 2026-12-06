@@ -5,8 +5,9 @@
 import { expect, test, type Page } from "@playwright/test";
 import { join } from "node:path";
 import { chatOpen, openChat, startDone } from "./start";
+import { MOCK_PORT } from "./mockPort";
 
-const MOCK = Number(process.env.MANUT_MOCK_PORT || 5308);
+const MOCK = MOCK_PORT;
 // Screenshots stay out of the repo (NEEDS_SHOTS dir, else Playwright's ignored test-results).
 const SHOTS = process.env.NEEDS_SHOTS || "test-results";
 
@@ -58,9 +59,10 @@ test("asks on bots you are not looking at: the menu counts them, Needs you lists
   // a count on the menu's Needs you row, and Team marks both members as waiting on you
   await expect(page.getByTestId("menu-needs-count")).toHaveText("2");
   await page.getByTestId("menu-team").click();
-  await expect(page.getByTestId("team-friren")).toContainText("Needs you");
-  await expect(page.getByTestId("team-default")).toContainText("Needs you");
-  await expect(page.getByTestId("team-kami")).not.toContainText("Needs you");
+  // a member whose ask waits says so in the team flow's word (item 327), under its name
+  await expect(page.getByTestId("team-friren")).toContainText("Waiting for you");
+  await expect(page.getByTestId("team-default")).toContainText("Waiting for you");
+  await expect(page.getByTestId("team-kami")).not.toContainText("Waiting for you");
 
   // the page lists each ask with who asks and which kind; asks of the same second keep no fixed order, so the rows
   // are found by who asks
@@ -278,7 +280,7 @@ test("Team's menu: Pin to top moves a member to the top and marks them, Unpin pu
   await expect(page.locator('[data-testid^="team-pinned-"]')).toHaveCount(0);
 
   await page.getByTestId("team-more-default").click();
-  await expect(page.getByTestId("team-menu-default").getByRole("menuitem")).toHaveText([/^New thread · /, "Pin to top", "Restart"]);
+  await expect(page.getByTestId("team-menu-default").getByRole("menuitem")).toHaveText(["Message", "Edit look", "Pin to top", "Restart"]);
   await page.getByTestId("team-menu-pin-default").click();
   await expect.poll(order).toEqual(["team-row-default", "team-row-kami", "team-row-friren", "team-row-omh-tui"]);
   await expect(page.getByTestId("team-pinned-default")).toBeVisible();

@@ -1,5 +1,6 @@
 // Pick up where the person left off after manut restarts (an update, a quit and reopen, a crash): one snapshot
-// under `manut.resume` in this computer's storage, with a version and a time. It holds the selected bot, and the
+// under `manut.resume` in this computer's storage, with a version and a time. In the desktop app the SESSIONS list part of it is
+// held by the app's process since item 218 (`coreSessions.ts`, `joinResume`), and the page's storage keeps the view alone. It holds the selected bot, and the
 // session or Home when one of them filled the main column, the right panel, the Plans full view, the composers' unsent text, and the SESSIONS list (agent,
 // folder, account, view, the agent's own conversation id, whether it was running, and the last messages of its
 // chat, which manut draws itself). These functions are pure; resumeBoot.ts reads, writes and applies them.
@@ -9,8 +10,10 @@ import { isLinkId } from "../sessions/termLink";
 import { parseEntries, type ReachEntry } from "../jobs/reachList";
 import { cleanShellId } from "../sessions/term/settings";
 import { isObj } from "../lib/guards";
+import { boundWords, cutDraft } from "./draftCut";
 import { parseSavedRounds, type SavedRounds } from "../jobs/helperRestore";
 import { isDaemonId } from "../sessions/term/daemon";
+import { isWorkflowLevel, type WorkflowLevel } from "../workflows/level";
 
 export const RESUME_KEY = "manut.resume";
 export const RESUME_VERSION = 1;
@@ -21,7 +24,6 @@ const PANEL_TABS: readonly PanelTabId[] = ["details", "terminal", "schedule", "w
 const MAX_CHATS = 20;
 const MAX_MESSAGES = 40;
 const MAX_TEXT = 4_000;
-const MAX_DRAFT = 20_000;
 /** The most a waiting issue lane's message may be for the snapshot to keep it: the longest template Settings keeps (16 KiB) around one
  *  description (4 KiB), a title and a link is about 21,000 characters. A longer one (a template that repeats the description) is never
  *  cut, since the agent would then be sent less than the person's template says: that lane is not kept as waiting. */
@@ -124,6 +126,8 @@ export interface SavedSession {
   lane?: SavedLane;
   /** A lane a workflow started: the workflow's name (SessionRec `workflow`), so it keeps asking before every change. */
   workflow?: string;
+  /** Item 273: its workflow's level (SessionRec `workflowLevel`). */
+  workflowLevel?: WorkflowLevel;
   /** Helpers is on in the lane's box (SessionRec `helpers`, item 102e). */
   helpers?: true;
   /** The "Kit may reach" list under the chat's box (SessionRec `reach`, item 102k). */
@@ -165,9 +169,28 @@ export interface ResumeSnap {
   runId: string | null;
   /** Unsent composer text by chat key (a bot's name, or a session chat's `agent:<id>`). */
   drafts: Record<string, string>;
+  /** The chats among `drafts` whose draft was put back short of some of its words (item 324, drafts.ts `draftLeftOut`), so the box
+   *  still says so after a restart. Absent in a snapshot written before it was kept, and then no draft says so. */
+  leftOut?: string[];
+  /** The words of files made by Attach as file that were in a chat's box unsent (drafts.ts `setUnsentWords`), by chat key: a restart
+   *  puts them in front of that chat's draft, as leaving the chat does. Absent when there are none, and in older snapshots. */
+  unsent?: Record<string, string>;
   sessions: SavedSession[];
 }
 
+/** The chats in `v` (a list of keys) that have a draft in `drafts`: the mark that a draft came back short means nothing without it. */
+const shortOf = (v: unknown, drafts: Record<string, string>): string[] =>
+  Array.isArray(v) ? [...new Set(v.filter((k): k is string => typeof k === "string" && Object.hasOwn(drafts, k)))] : [];
+/** The unsent words in `v` (chat key to words) of the chats `keep` says are known, each bounded as the store bounds them (`boundWords`): no more of
+ *  it can come back (drafts.ts `setUnsentWords`). */
+const wordsOf = (v: unknown, keep: (k: string) => boolean): Record<string, string> => {
+  if (!isObj(v)) return {};
+  const out: Record<string, string> = {};
+  for (const [k, w] of Object.entries(v)) if (k && keep(k) && typeof w === "string" && w.trim()) out[k] = boundWords(w);
+  return out;
+};
+/** `{ unsent }` when there are any, so a snapshot with none is as it was before they were kept. */
+const withUnsent = (unsent: Record<string, string>) => (Object.keys(unsent).length ? { unsent } : {});
 const str = (v: unknown, max = 4096): string | undefined => (typeof v === "string" && v && v.length <= max ? v : undefined);
 const cut = (s: string, max: number) => (s.length > max ? s.slice(0, max) : s);
 const withoutMessages = ({ messages: _, ...s }: SavedSession): SavedSession => s;
@@ -254,6 +277,8 @@ function parseSession(v: unknown): SavedSession | null {
     const s = str(v[k], 200);
     if (s) out[k] = s;
   }
+  // item 273: a workflow's lane's level, only one a workflow may name; anything else leaves it asking every time
+  if (out.workflow && isWorkflowLevel(v.workflowLevel)) out.workflowLevel = v.workflowLevel;
   const shell = cleanShellId(v.shell);
   if (shell) out.shell = shell;
   const lane = parseLane(v.lane);
@@ -291,8 +316,12 @@ export function parseResume(raw: string | null | undefined): ResumeSnap | null {
   const sessions: SavedSession[] = [];
   for (const s of v.sessions.map(parseSession)) if (s && !sessions.some((x) => x.id === s.id)) sessions.push(s);
   const drafts: Record<string, string> = {};
-  for (const [k, d] of Object.entries(v.drafts)) if (k && typeof d === "string" && d) drafts[k] = cut(d, MAX_DRAFT);
-  const session = typeof v.session === "string" && sessions.some((s) => s.id === v.session) ? v.session : null;
+  for (const [k, d] of Object.entries(v.drafts)) if (k && typeof d === "string" && d) drafts[k] = cutDraft(d);
+  const leftOut = shortOf(v.leftOut, drafts);
+  // A snapshot whose sessions the core holds (item 218) names the session shown without listing it: the store reads the view from
+  // here alone, and the core's list was saved with it in the same write.
+  const inCore = v.sessionsIn === SESSIONS_IN_CORE && sessions.length === 0;
+  const session = typeof v.session === "string" && (sessions.some((s) => s.id === v.session) || (inCore && SESSION_ID.test(v.session))) ? v.session : null;
   return {
     v: RESUME_VERSION,
     at: v.at,
@@ -304,19 +333,71 @@ export function parseResume(raw: string | null | undefined): ResumeSnap | null {
     runsFull: v.runsFull === true,
     runId: typeof v.runId === "string" && v.runId ? v.runId : null,
     drafts,
+    ...(leftOut.length ? { leftOut } : {}),
+    ...withUnsent(wordsOf(v.unsent, () => true)),
     sessions: sessions.map((s, n) => (n < MAX_CHATS ? s : withoutMessages(s))),
   };
 }
+
+/** The core's session list (item 218, `session_core/table.rs`) as `core_sessions` answers it. */
+export interface CoreList {
+  saved: boolean;
+  at: number;
+  list: unknown[];
+}
+
+/**
+ * The snapshot to restore when the core holds the session list (item 218): the view from the page's own storage (`raw`), and the
+ * sessions from the core, each read by the same `parseSession` as before. A snapshot that holds the list itself (one written
+ * before item 218, or after a save to the core failed, which carries no `sessionsIn`) wins when it is as new as or newer than the core's
+ * list or the core has none yet, which is how the list first moves there. With no view saved, the core's sessions come back
+ * with an empty view.
+ */
+export function joinResume(raw: string | null | undefined, core: CoreList | null): ResumeSnap | null {
+  const own = parseResume(raw);
+  if (!core?.saved || !Number.isFinite(core.at) || !Array.isArray(core.list)) return own;
+  let view: Record<string, unknown> = { v: RESUME_VERSION, at: core.at, bot: null, drafts: {} };
+  if (own) {
+    try {
+      view = JSON.parse(raw!) as Record<string, unknown>;
+    } catch {
+      /* parseResume read it, so it parses */
+    }
+    if (view.sessionsIn !== SESSIONS_IN_CORE && own.at >= core.at) return own;
+  }
+  // the view joined with the core's list is checked against that list, as a snapshot that held its own always was
+  const { sessionsIn: _, ...rest } = view;
+  return parseResume(JSON.stringify({ ...rest, at: Math.max(own?.at ?? 0, core.at), sessions: core.list }));
+}
+
+/** Whether `raw` is a snapshot that leaves its sessions to the core (item 218): with the core unread it holds no list at all, which is
+ *  not the same as an empty one. */
+export function leavesListToCore(raw: string | null | undefined): boolean {
+  if (!raw) return false;
+  try {
+    return (JSON.parse(raw) as { sessionsIn?: unknown } | null)?.sessionsIn === SESSIONS_IN_CORE;
+  } catch {
+    return false;
+  }
+}
+
+/** What a snapshot whose sessions the core holds says in `sessionsIn` (item 218); its own `sessions` are then empty. */
+export const SESSIONS_IN_CORE = "core";
+
+/** The snapshot as the page's storage keeps it once the core holds the list: the view alone (item 218). */
+export const viewOnly = (snap: ResumeSnap): ResumeSnap & { sessionsIn: typeof SESSIONS_IN_CORE } => ({ ...snap, sessions: [], sessionsIn: SESSIONS_IN_CORE });
 
 /** What the store restores once the bot list is known: a bot that is gone takes its panel, Plans view and
  *  draft with it (the app then opens the first bot as on a fresh start). */
 export function forBots(snap: ResumeSnap, bots: readonly string[]): ResumeSnap {
   const known = !!snap.bot && bots.includes(snap.bot);
   const sessionKeys = new Set(snap.sessions.map((s) => `agent:${s.id}`));
-  const drafts = Object.fromEntries(Object.entries(snap.drafts).filter(([k]) => bots.includes(k) || sessionKeys.has(k)));
-  return known
-    ? { ...snap, drafts }
-    : { ...snap, bot: null, panelOpen: false, runsFull: false, runId: null, drafts };
+  const listed = (k: string) => bots.includes(k) || sessionKeys.has(k);
+  const drafts = Object.fromEntries(Object.entries(snap.drafts).filter(([k]) => listed(k)));
+  const { leftOut: _, unsent: __, ...rest } = snap;
+  const short = shortOf(snap.leftOut, drafts);
+  const kept = { ...rest, drafts, ...(short.length ? { leftOut: short } : {}), ...withUnsent(wordsOf(snap.unsent, listed)) };
+  return known ? kept : { ...kept, bot: null, panelOpen: false, runsFull: false, runId: null };
 }
 
 /** What the snapshot is built from (resumeBoot.ts reads the app store, SESSIONS and the drafts). */
@@ -330,6 +411,10 @@ export interface ResumeInput {
   runsFull: boolean;
   runId: string | null;
   drafts: Record<string, string>;
+  /** The chats whose draft was put back short (drafts.ts `leftOutKeys`). */
+  leftOut?: readonly string[];
+  /** The words of files made by Attach as file, unsent, by chat key (drafts.ts `allUnsentWords`). */
+  unsent?: Record<string, string>;
   sessions: Omit<SavedSession, "messages">[];
   /** A session chat's messages by session id. */
   messages: (id: string) => SavedMsg[] | undefined;
@@ -348,6 +433,8 @@ export function buildResume(i: ResumeInput, now: number): ResumeSnap {
   const ids = new Set(sessions.map((s) => s.id));
   const session = i.view === "session" && i.session && ids.has(i.session) ? i.session : null;
   const keep = (k: string) => i.bots.includes(k) || (k.startsWith("agent:") && ids.has(k.slice(6)));
+  const drafts = Object.fromEntries(Object.entries(i.drafts).filter(([k, d]) => d && keep(k)).map(([k, d]) => [k, cutDraft(d)]));
+  const leftOut = shortOf(i.leftOut, drafts);
   return {
     v: RESUME_VERSION,
     at: now,
@@ -360,7 +447,9 @@ export function buildResume(i: ResumeInput, now: number): ResumeSnap {
     panelTab: i.panelTab,
     runsFull: i.runsFull,
     runId: i.runId,
-    drafts: Object.fromEntries(Object.entries(i.drafts).filter(([k, d]) => d && keep(k)).map(([k, d]) => [k, cut(d, MAX_DRAFT)])),
+    drafts,
+    ...(leftOut.length ? { leftOut } : {}),
+    ...withUnsent(wordsOf(i.unsent, keep)),
     sessions,
   };
 }

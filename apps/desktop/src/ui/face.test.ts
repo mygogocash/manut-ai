@@ -1,28 +1,23 @@
-// The brand's team faces: which of the kit's states a member's status shows, and each member's colour (the canvas's
-// KitFaces, States: team faces and Colour boards; the kit's app.css and tokens.json in packages/ui-kit).
+// A member's face (item 322): which state it shows for each of the app's member statuses, which look each member wears
+// (Manut's logo, the person's choice, the member's own default, or a colour no one else on the team has), and a person's
+// round face. The drawing itself is @manut/faces' (its own tests); face.css only boxes it.
 import { readFileSync } from "node:fs";
 import { join } from "node:path";
 import { describe, expect, it } from "vitest";
-import { BUDDY, EXTRA, FACE_COLOURS, FACE_SIZES, HAIR, TEAM_LOOKS, faceBox, faceState, faceStateIn, lookIn, lookOf, teamLooks } from "./face";
+import { FAMILY, MANUT_LOOK, OWNER_LOOK, SWATCHES, lookOf, type FacePick } from "@manut/faces";
+import { BUDDY, DEFAULT_PICKS, DOT_BELOW, DOT_STATES, faceState, faceStateIn, lookIn, memberLook, personFace, pickIn, shownId, teamLooks, wearsDot } from "./face";
 import type { MemberStatus } from "../pages/team";
+import { teamKey } from "../runtime";
 import type { AppState } from "../state/store";
 
-const KIT_DIR = join(__dirname, "..", "..", "..", "..", "packages", "ui-kit");
-const KIT = readFileSync(join(KIT_DIR, "app.css"), "utf8");
 const FACE_CSS = readFileSync(join(__dirname, "face.css"), "utf8");
-/** The kit's fixed colours by name (tokens.json `fixedColor`): the team's, the owner's and the spare. */
-const TOKEN: Record<string, string> = Object.fromEntries(
-  (JSON.parse(readFileSync(join(KIT_DIR, "tokens.json"), "utf8")).fixedColor as { name: string; value: string }[]).map((c) => [c.name, c.value]),
-);
+const grounds = SWATCHES.map((s) => s.ground);
 
 describe("a member's face state", () => {
-  it("maps each of the app's statuses to the kit's data-st, and Not connected to the plain face", () => {
-    const all: Record<MemberStatus, string | null> = { working: "do", needs: "ask", stuck: "stuck", paused: "pause", idle: "idle", offline: null };
+  it("maps each of the app's statuses to a face: work moves, an ask raises a hand, paused closes the eye", () => {
+    // Checking (the agent is still starting) shows no state either: nothing is known, so the face does not guess one.
+    const all: Record<MemberStatus, string | null> = { working: "work", needs: "ask", paused: "paused", idle: "idle", stuck: "idle", offline: null, checking: null };
     for (const [status, st] of Object.entries(all)) expect(faceState(status as MemberStatus), status).toBe(st);
-  });
-
-  it("names only states the kit draws", () => {
-    for (const st of ["do", "ask", "stuck", "pause", "idle"]) expect(KIT, st).toContain(`.face[data-st="${st}"]`);
   });
 
   const state = () =>
@@ -41,121 +36,171 @@ describe("a member's face state", () => {
 
   it("reads the store by the Team page's own rule: working, an ask waiting, paused, not connected, unknown", () => {
     const s = state();
-    expect(faceStateIn(s, "nam")).toBe("do");
+    expect(faceStateIn(s, "nam")).toBe("work");
     expect(faceStateIn(s, "pim")).toBe("ask");
-    expect(faceStateIn(s, "ton")).toBe("pause");
+    expect(faceStateIn(s, "ton")).toBe("paused");
     expect(faceStateIn(s, "kit")).toBeNull();
     expect(faceStateIn(s, "nobody")).toBeNull();
   });
 
-  it("works a member's state out again when the store's team or chats change", () => {
+  it("works a member's state out again when the store's team or chats change; a turn that failed stands the face at rest", () => {
     const s = state();
-    expect(faceStateIn(s, "nam")).toBe("do");
+    expect(faceStateIn(s, "nam")).toBe("work");
     const stopped = { ...s, bots: s.bots.map((b) => (b.name === "nam" ? { ...b, running: false } : b)) } as AppState;
     expect(faceStateIn(stopped, "nam")).toBe("idle");
     const failed = { ...stopped, chats: { ...stopped.chats, nam: { items: [], turn: null, lastTurn: { id: "x", outcome: "error" } } } } as unknown as AppState;
-    expect(faceStateIn(failed, "nam")).toBe("stuck");
+    expect(faceStateIn(failed, "nam")).toBe("idle");
+  });
+
+  it("puts a dot on a face too small for its drawing to say an ask, work or done", () => {
+    expect(DOT_BELOW).toBe(24);
+    expect([...DOT_STATES].sort()).toEqual(["ask", "done", "work"]);
+    for (const st of ["ask", "done", "work"] as const) {
+      expect(wearsDot(st, 18, false), st).toBe(true);
+      expect(wearsDot(st, 23, false), st).toBe(true);
+      // at 24px and up the drawing says it: the raised hand, the cheer, the laptop
+      expect(wearsDot(st, 24, false), st).toBe(false);
+      expect(wearsDot(st, 56, false), st).toBe(false);
+    }
+    // the states with no dot never wear one, however small, and a face showing no state wears none either
+    for (const st of ["idle", "join", "paused", null] as const) expect(wearsDot(st, 18, false), String(st)).toBe(false);
+  });
+
+  it("always puts the dot over the member's own picture, which cannot show a state, and only for a state that has one", () => {
+    for (const st of ["ask", "done", "work"] as const) expect(wearsDot(st, 56, true), st).toBe(true);
+    for (const st of ["idle", "join", "paused", null] as const) expect(wearsDot(st, 56, true), String(st)).toBe(false);
   });
 });
 
-describe("a member's colour", () => {
-  it("gives the canvas's team their own colour, hair and extra (Colour board, AUTHORING.md)", () => {
-    expect(TEAM_LOOKS).toEqual({
-      nam: { fill: "#CDDDEB", hair: "short", extra: "headset" },
-      pim: { fill: "#DBD6EC", hair: "bun", extra: "none" },
-      ton: { fill: "#CEDFCE", hair: "swoop", extra: "glasses" },
-      kit: { fill: "#E6D9C2", hair: "beanie", extra: "none" },
-    });
-    // the same colours the kit's tokens.json names for them
-    expect([TEAM_LOOKS.nam.fill, TEAM_LOOKS.pim.fill, TEAM_LOOKS.ton.fill, TEAM_LOOKS.kit.fill]).toEqual([TOKEN.teamNam, TOKEN.teamPim, TOKEN.teamTon, TOKEN.teamKit]);
-    const looks = teamLooks(["buddy", "nam", "pim", "ton", "kit"]);
-    expect(looks.get("nam")).toBe(TEAM_LOOKS.nam);
-    // Buddy keeps the blue face, so Buddy takes none of the six
-    expect(looks.has(BUDDY)).toBe(false);
+describe("a member's id as a person reads it (item 320)", () => {
+  it("reads Manut's id, which is `buddy` on the wire, as manut, and leaves every other member's id as it is", () => {
+    expect(BUDDY).toBe("buddy");
+    expect(shownId(BUDDY)).toBe("manut");
+    expect(shownId("nam")).toBe("nam");
+    expect(shownId("kit")).toBe("kit");
+    expect(shownId("kami")).toBe("kami");
+    // only the whole id is Manut's: an id that merely holds the letters is not
+    expect(shownId("buddy-2")).toBe("buddy-2");
+  });
+});
+
+describe("a member's look", () => {
+  it("draws Manut as the logo, and the app's members dressed as the redesign's members who do the same work", () => {
+    const looks = teamLooks([BUDDY, "nam", "pim", "ton", "kit"]);
+    expect(looks.get(BUDDY)).toBe(MANUT_LOOK);
+    expect(looks.get("nam")).toEqual(FAMILY.mali);
+    expect(looks.get("pim")).toEqual(FAMILY.ploy);
+    expect(looks.get("ton")).toEqual(FAMILY.arm);
+    expect(looks.get("kit")).toEqual(FAMILY.kit);
+    // the redesign's own names wear their own
+    for (const m of ["mali", "nok", "ploy", "arm"]) expect(teamLooks([m]).get(m), m).toEqual(FAMILY[m]);
   });
 
-  it("gives a member the person added a colour no one else on the team has: the kit's spare, then the owner's", () => {
-    const looks = teamLooks(["buddy", "nam", "pim", "ton", "kit", "stock", "ads"]);
-    // sorted by id, ads before stock; the spare ("A sixth team member") is the first colour the canvas's team leaves free
-    expect(looks.get("ads")!.fill).toBe(TOKEN.spare);
-    expect(looks.get("stock")!.fill).toBe(TOKEN.owner);
-    const fills = [...looks.values()].map((l) => l.fill);
-    expect(new Set(fills).size).toBe(fills.length);
+  it("gives a member the person added a colour no one else on the team has, wearing nothing", () => {
+    const looks = teamLooks([BUDDY, "nam", "pim", "ton", "kit", "stock", "ads"]);
+    const taken = new Set(["nam", "pim", "ton", "kit"].map((m) => looks.get(m)!.ground));
+    for (const m of ["ads", "stock"]) {
+      expect(taken.has(looks.get(m)!.ground), m).toBe(false);
+      expect(looks.get(m)!.accessory).toBe("none");
+    }
+    expect(looks.get("ads")!.ground).not.toBe(looks.get("stock")!.ground);
   });
 
-  it("is the same whatever order the team is listed in, and comes round again only past six", () => {
+  it("is the same whatever order the team is listed in, and comes round again only past the set", () => {
     const a = teamLooks(["kami", "friren", "default", "omh-tui"]);
     const b = teamLooks(["omh-tui", "default", "friren", "kami"]);
     expect([...a.entries()].sort()).toEqual([...b.entries()].sort());
-    // with none of the canvas's team on it, their colours are free and go first
-    expect([...a.values()].map((l) => l.fill).sort()).toEqual([TOKEN.teamNam, TOKEN.teamPim, TOKEN.teamTon, TOKEN.teamKit].sort());
-    const many = teamLooks(["a", "b", "c", "d", "e", "f", "g"]);
-    expect(Array.from("abcdefg", (m) => many.get(m)!.fill)).toEqual([TOKEN.teamNam, TOKEN.teamPim, TOKEN.teamTon, TOKEN.teamKit, TOKEN.spare, TOKEN.owner, TOKEN.teamNam]);
+    expect(new Set([...a.values()].map((l) => l.ground)).size).toBe(4);
+    const ids = Array.from("abcdefgh");
+    const many = teamLooks(ids);
+    expect(ids.map((m) => many.get(m)!.ground)).toEqual([...grounds, grounds[0]]);
   });
 
-  it("draws an added member with one of the kit's hairs, chosen by id, and no extra", () => {
-    const one = teamLooks(["stock"]).get("stock")!;
-    expect(Object.keys(HAIR)).toContain(one.hair);
-    expect(one.extra).toBe("none");
-    expect(teamLooks(["stock", "ads"]).get("stock")!.hair).toBe(one.hair);
-    expect(lookOf("stock").hair).toBe(one.hair);
+  it("wears the person's choice over the member's own, and the choice's colour is then taken", () => {
+    const chosen: Record<string, FacePick> = { nam: { colour: "mint", accessory: "glasses" }, stock: { colour: "sky", accessory: "flower" } };
+    const looks = teamLooks(["nam", "kit", "stock", "ads"], chosen);
+    expect(looks.get("nam")).toEqual(lookOf(chosen.nam!));
+    expect(looks.get("stock")).toEqual(lookOf(chosen.stock!));
+    // Kit keeps its own sky even though the person chose sky for another: a choice is the person's to make
+    expect(looks.get("kit")).toEqual(FAMILY.kit);
+    expect([lookOf(chosen.nam!).ground, FAMILY.kit!.ground]).not.toContain(looks.get("ads")!.ground);
+    // Manut cannot be changed, whatever is kept for it
+    expect(teamLooks([BUDDY], { [BUDDY]: { colour: "rose", accessory: "bowtie" } }).get(BUDDY)).toBe(MANUT_LOOK);
   });
 
-  it("keeps a look for a member the store does not list, from the id alone", () => {
-    expect(lookOf("nam")).toBe(TEAM_LOOKS.nam);
-    expect(lookOf("gone")).toEqual(lookOf("gone"));
-    expect(FACE_COLOURS).toContain(lookOf("gone").fill);
-    const s = { bots: [{ name: "nam" }] } as unknown as AppState;
-    expect(lookIn(s, "nam")).toBe(lookIn(s, "nam"));
-    expect(lookIn(s, "gone")).toEqual(lookOf("gone"));
+  it("reads only a member's own entry, so a member named like a property every object has still takes a free colour", () => {
+    const looks = teamLooks(["constructor", "toString"], {});
+    expect(looks.get("constructor")!.accessory).toBe("none");
+    expect(grounds).toContain(looks.get("constructor")!.ground);
+    expect(looks.get("constructor")!.ground).not.toBe(looks.get("toString")!.ground);
+    expect(memberLook("constructor").accessory).toBe("none");
   });
 
-  it("draws with the kit's six face colours, all from tokens.json, and its hairs and extras", () => {
-    expect(new Set(FACE_COLOURS)).toEqual(new Set([TOKEN.teamNam, TOKEN.teamPim, TOKEN.teamTon, TOKEN.teamKit, TOKEN.owner, TOKEN.spare]));
-    expect(Object.keys(HAIR)).toEqual(["short", "curly", "bun", "long", "beanie", "swoop"]);
-    expect(Object.keys(EXTRA)).toEqual(["none", "glasses", "headset"]);
+  it("keeps a look for a member the store does not list, from the choice, the default or the id alone", () => {
+    expect(memberLook("nam")).toEqual(FAMILY.mali);
+    expect(memberLook(BUDDY)).toBe(MANUT_LOOK);
+    expect(memberLook("gone")).toEqual(memberLook("gone"));
+    expect(grounds).toContain(memberLook("gone").ground);
+    expect(memberLook("gone", { gone: { colour: "aqua", accessory: "bowtie" } })).toEqual(lookOf({ colour: "aqua", accessory: "bowtie" }));
+  });
+
+  it("reads the store's team and choices, the same object until either changes, so a face draws again only then", () => {
+    const bots = [{ name: "nam" }, { name: "stock" }];
+    const s = { bots, ui: { faces: {} }, shops: { current: null } } as unknown as AppState;
+    const first = lookIn(s, "stock");
+    expect(lookIn(s, "stock")).toBe(first);
+    expect(lookIn({ ...s, ui: { ...s.ui } } as AppState, "stock")).toBe(first);
+    const chose = { bots, ui: { faces: { [teamKey(null)]: { stock: { colour: "rose", accessory: "flower" } } } } } as unknown as AppState;
+    expect(lookIn(chose, "stock")).toEqual(lookOf({ colour: "rose", accessory: "flower" }));
+    expect(lookIn(chose, "gone")).toEqual(memberLook("gone"));
+    // a state with no choices at all (a test's stand-in) reads as none chosen
+    expect(lookIn({ bots } as unknown as AppState, "nam")).toEqual(FAMILY.mali);
+  });
+
+  it("opens the look editor on what the member wears now, said as a choice of the set", () => {
+    const s = { bots: [{ name: "nam" }, { name: "stock" }], ui: { faces: {} } } as unknown as AppState;
+    expect(pickIn(s, "nam")).toEqual(DEFAULT_PICKS.nam);
+    const stock = pickIn(s, "stock");
+    expect(stock.accessory).toBe("none");
+    expect(lookOf(stock).ground).toBe(lookIn(s, "stock").ground);
+    const chose = { ...s, ui: { faces: { [teamKey(null)]: { nam: { colour: "aqua", accessory: "cap" } } } } } as unknown as AppState;
+    expect(pickIn(chose, "nam")).toEqual({ colour: "aqua", accessory: "cap" });
+  });
+
+  it("draws a look only on the team it was chosen in: Practice's Nam and each shop's Nam are their own", () => {
+    // every team has a Nam (runtime/index.ts teamKey), so a choice for one never dresses another
+    const bots = [{ name: "nam" }, { name: "pim" }];
+    const faces = { [teamKey(null)]: { nam: { colour: "aqua", accessory: "cap" } }, [teamKey("s1")]: { nam: { colour: "rose", accessory: "flower" } } };
+    const at = (current: string | null) => ({ bots, ui: { faces }, shops: { current } }) as unknown as AppState;
+    expect(lookIn(at(null), "nam")).toEqual(lookOf({ colour: "aqua", accessory: "cap" }));
+    expect(lookIn(at("s1"), "nam")).toEqual(lookOf({ colour: "rose", accessory: "flower" }));
+    // a shop with no choices of its own: each member's own default, in the editor too
+    expect(lookIn(at("s2"), "nam")).toEqual(FAMILY.mali);
+    expect(pickIn(at("s2"), "nam")).toEqual(DEFAULT_PICKS.nam);
   });
 });
 
-describe("a face's size", () => {
-  it("uses the kit's classes for its four sizes and its proportions for the rest, keeping the footprint", () => {
-    expect(FACE_SIZES).toEqual({ 24: "", 32: "md", 40: "lg", 96: "xl" });
-    // the kit's own: 24 in 32 (-4), 96 in 128 (-16)
-    expect(faceBox(24)).toEqual({ width: 32, height: 32, margin: -4 });
-    expect(faceBox(96)).toEqual({ width: 128, height: 128, margin: -16 });
-    for (const size of [12, 14, 18, 20, 26, 28, 34, 64]) {
-      const b = faceBox(size);
-      expect(b.width + 2 * b.margin, String(size)).toBeCloseTo(size, 5);
-      expect(b.width / size).toBeCloseTo(4 / 3, 1);
-    }
+describe("a person's face", () => {
+  it("is round and wears nothing: the owner on the logo's ground, a helper in a colour from their id", () => {
+    expect(personFace(null)).toBe(OWNER_LOOK);
+    const helper = personFace("h-12");
+    expect(helper.round).toBe(true);
+    expect(helper.accessory).toBeUndefined();
+    expect(grounds).toContain(helper.ground);
+    expect(personFace("h-12")).toEqual(helper);
   });
 });
 
 describe("face.css", () => {
-  it("is the kit's face section word for word, with the app's tokens for the kit's short names, on span.face", () => {
-    const section = KIT.slice(KIT.indexOf(".face{position"), KIT.indexOf("/* movement setting */"));
-    const asApp = (css: string) =>
-      css
-        // a selector's .face is span.face here (face.css says why); declarations are left as they are
-        .replace(/(^|[,}])\.face\b/gm, "$1span.face")
-        .replace(/var\(--blue\)/g, "var(--aui-blue)")
-        .replace(/var\(--ok\)/g, "var(--aui-green)")
-        .replace(/var\(--band\)/g, "var(--aui-subtle)")
-        .replace(/var\(--mut\)/g, "var(--muted)");
-    const rules = (css: string) =>
-      css
-        .replace(/\/\*[\s\S]*?\*\//g, "")
-        .split("\n")
-        .map((l) => l.trim())
-        .filter(Boolean);
-    const ours = new Set(rules(FACE_CSS));
-    // the busy button's spinner is not a face's, and the think dots' delays sit in the shorthand (face.css says why)
-    const skip = (l: string) => /fspin/.test(l) || /o-dots circle:nth-child\([23]\)\{animation-delay/.test(l);
-    expect(rules(asApp(section)).filter((l) => !skip(l) && !ours.has(l))).toEqual([]);
-    expect(ours).toContain('span.face[data-st="think"] .o-dots circle:nth-child(2){animation:fdot 1.5s .2s ease-in-out infinite}');
-    expect(ours).toContain('span.face[data-st="think"] .o-dots circle:nth-child(3){animation:fdot 1.5s .4s ease-in-out infinite}');
-    // no keyframes of its own beyond the kit's face moves
-    const kitMoves = new Set([...section.matchAll(/@keyframes\s+([\w-]+)/g)].map((m) => m[1]));
-    for (const m of FACE_CSS.matchAll(/@keyframes\s+([\w-]+)/g)) expect(kitMoves, m[1]).toContain(m[1]);
+  it("only boxes the face: no move of its own, since every face's move is the faces package's", () => {
+    const text = FACE_CSS.replace(/\/\*[\s\S]*?\*\//g, "");
+    expect(text).not.toMatch(/@keyframes|animation|transition/);
+    expect(text).toContain(".ui-av{position:relative;display:block;flex:none}");
+  });
+
+  it("colours the dot by the state it says: amber asks, blue works, green is done", () => {
+    expect(FACE_CSS).toMatch(/\.ui-av\.dot\[data-s="ask"\]::after[^{]*\{background:var\(--aui-amber\)\}/);
+    expect(FACE_CSS).toContain('.ui-av.dot[data-s="work"]::after{background:var(--aui-blue)}');
+    expect(FACE_CSS).toContain('.ui-av.dot[data-s="done"]::after{background:var(--aui-green)}');
   });
 });

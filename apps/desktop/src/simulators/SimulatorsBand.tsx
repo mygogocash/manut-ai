@@ -9,6 +9,7 @@
 // and erasing it are local and can be made again. Erase is offered only while a device is off, behind its own confirm.
 // Nothing here installs on a real phone or publishes.
 import { type ReactNode, useCallback, useEffect, useId, useRef, useState, useSyncExternalStore } from "react";
+import { Button } from "@manut/ui-kit";
 import { type Key, t } from "../i18n";
 import { simTakesInput } from "@manut/machine-client";
 import { type Device, type Found, type Listing, type SimulatorShell, refusal, simulatorShell, typingRefusal } from "./shell";
@@ -144,9 +145,9 @@ export function SimulatorsView(p: SimulatorsViewProps) {
       <div className="band">
         <span id="sims-h">{t("sims.title")}</span>
         {any && (
-          <button type="button" className="btn" aria-expanded={open} data-testid="sims-open" onClick={p.onOpen}>
+          <Button aria-expanded={open} testId="sims-open" onClick={p.onOpen}>
             {open ? t("sims.close") : t("sims.open")}
-          </button>
+          </Button>
         )}
       </div>
       {found && !any && <p className="none" data-testid="sims-none">{t("sims.none")}</p>}
@@ -170,25 +171,26 @@ export function SimulatorsView(p: SimulatorsViewProps) {
                     </div>
                     <span className={`tag ${TONE[d.state]}`.trim()} data-testid="sims-state">{t(STATE[d.state])}</span>
                     <div className="sims-acts">
-                      {d.state === "off" && <button type="button" className="btn" disabled={busy.has(d.id)} onClick={() => p.onAct(d, "start")}>{t("sims.start")}</button>}
+                      {d.state === "off" && <Button disabled={busy.has(d.id)} onClick={() => p.onAct(d, "start")}>{t("sims.start")}</Button>}
                       {d.state === "on" && (
-                        <button type="button" className="btn" aria-pressed={shown === d.id} onClick={() => p.onShow(d.id)}>
+                        <Button aria-pressed={shown === d.id} onClick={() => p.onShow(d.id)}>
                           {shown === d.id ? t("sims.hide") : t("sims.show")}
-                        </button>
+                        </Button>
                       )}
-                      {(d.state === "on" || d.state === "starting") && <button type="button" className="btn" disabled={busy.has(d.id)} onClick={() => p.onAct(d, "stop")}>{t("sims.stop")}</button>}
+                      {(d.state === "on" || d.state === "starting") && <Button disabled={busy.has(d.id)} onClick={() => p.onAct(d, "stop")}>{t("sims.stop")}</Button>}
                       {d.state === "off" && (
-                        <button type="button" className="btn" disabled={busy.has(d.id)} aria-expanded={asking === d.id} onClick={() => p.onAsk(d.id)}>
+                        <Button disabled={busy.has(d.id)} aria-expanded={asking === d.id} onClick={() => p.onAsk(d.id)}>
                           {simTakesInput(d.id) ? t("sims.eraseStart") : t("sims.erase")}
-                        </button>
+                        </Button>
                       )}
                     </div>
                   </div>
                   {asking === d.id && d.state === "off" && (
                     <div className="sims-ask" role="group" aria-label={simTakesInput(d.id) ? t("sims.eraseStart") : t("sims.erase")}>
                       <p>{t(simTakesInput(d.id) ? "sims.eraseAskAndroid" : "sims.eraseAsk", { name: d.name })}</p>
-                      <button type="button" className="btn" data-testid="sims-erase-yes" onClick={() => p.onAct(d, "erase")}>{simTakesInput(d.id) ? t("sims.eraseStart") : t("sims.erase")}</button>
-                      <button type="button" className="btn" onClick={() => p.onAsk(null)}>{t("sims.cancel")}</button>
+                      {/* the confirm of an erase is the kit's danger button, and the way back its quiet one */}
+                      <Button kind="danger" testId="sims-erase-yes" onClick={() => p.onAct(d, "erase")}>{simTakesInput(d.id) ? t("sims.eraseStart") : t("sims.erase")}</Button>
+                      <Button kind="quiet" onClick={() => p.onAsk(null)}>{t("sims.cancel")}</Button>
                     </div>
                   )}
                   {p.held(d.id) && <p className="sims-note" role="status" data-testid="sims-held">{t("sims.held")}</p>}
@@ -281,7 +283,7 @@ function Screen({ shell, device }: { shell: SimulatorShell; device: Device }) {
         >
           <label htmlFor={textId}>{t("sims.text")}</label>
           <input id={textId} className="input" value={text} maxLength={4096} onChange={(e) => { setText(e.target.value); setNote(null); }} />
-          <button type="submit" className="btn" disabled={!text || sending} aria-busy={sending || undefined}>{t("sims.send")}</button>
+          <Button type="submit" disabled={!text} busy={sending}>{t("sims.send")}</Button>
         </form>
       )}
       {note && <p className="sims-note" role="alert" data-tone="err">{t(note)}</p>}

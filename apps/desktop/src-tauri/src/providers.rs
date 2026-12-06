@@ -84,7 +84,8 @@ pub struct Stored {
     pub path: String,
     /// The agent's home folder, as its home variable ("" = the CLI's own default).
     pub home: String,
-    /// Arguments added after every argument the app adds.
+    /// Arguments added after every argument the app adds (but in a Grok chat, which takes some before its `stdio`:
+    /// [`grok_chat_split`]).
     pub args: Vec<String>,
     /// Variables for this agent's chats and terminals.
     pub env: Vec<Var>,
@@ -125,6 +126,9 @@ pub enum Why {
     ArgUnchecked,
     /// an argument holds a character Windows' `cmd.exe` would read as a command (an agent started through a `.cmd` shim)
     ArgCmd,
+    /// an argument Grok's chat (`grok agent stdio`) does not take as written: a limit of its screen's, or a model or an
+    /// effort with no value or in another spelling ([`grok_chat_split`])
+    ArgScreen,
     /// a variable name is not `^[A-Za-z_][A-Za-z0-9_]*$`, is too long, or is there twice
     VarName,
     /// a variable the app sets itself, or one that sets the agent's sandbox or asks
@@ -911,6 +915,50 @@ pub fn extra_args(id: &str, s: &Stored, through_cmd: bool) -> Result<Vec<OsStrin
         .collect()
 }
 
+/// Where one of the person's arguments goes in Grok's chat ([`grok_chat_split`]).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum GrokPlace {
+    /// between `agent` and `stdio`: an option of `grok agent`'s own, which every one of its transports takes
+    Agent,
+    /// after `stdio`, last of all as every agent's are: an option of `grok agent stdio`'s own
+    Stdio,
+    /// not passed: an option that only changes how Grok's own screen is drawn, and a chat has no screen
+    Left,
+}
+
+/// Where Grok's chat takes each of the person's arguments (item 234b), already checked by [`check_args`]. The chat runs
+/// `grok … agent stdio`, where Grok Build 1.0.102 takes options in two places. Its guide (`15-agent-mode.md`, "Agent options
+/// apply to every transport ... They go after `agent` and before the mode name") and `grok agent --help` give `grok agent`
+/// the model and the reasoning effort, and `grok agent stdio --help` gives `stdio` `--debug`. Grok parses its line with
+/// clap, which stops at any option a place does not take, so before item 234b, with every argument after `stdio`, a
+/// model the person set kept the chat from starting at all. Of the rest of Grok's list ([`ArgRules::allow`]),
+/// `--no-alt-screen` only draws Grok's own screen inline, and is left out. The others are its screen's limits
+/// (`--disable-web-search`, `--disallowed-tools`, `--max-turns`), which neither place takes: left out, a limit the person
+/// set would not hold with nothing said, so the chat is refused, naming the option. A model or an effort is taken only
+/// joined to its value and spelled as Grok spells it (`--model=grok-4`): one with no value before `stdio` would take
+/// `stdio` for its value, and a spelling [`check_args`] reads as the same name (`--reasoning_effort`) Grok does not take.
+pub fn grok_chat_split(args: &[String]) -> Result<Vec<GrokPlace>, String> {
+    args.iter()
+        .map(|a| {
+            let (name, long) = option_of(a).unwrap_or(("", false));
+            let valued = a.split_once('=').is_some_and(|(_, v)| !v.is_empty());
+            match (name, long) {
+                ("m", false) | ("model", true) | ("reasoning-effort", true) if valued => Ok(GrokPlace::Agent),
+                ("debug", true) if !a.contains('=') => Ok(GrokPlace::Stdio),
+                ("no-alt-screen", true) if !a.contains('=') => Ok(GrokPlace::Left),
+                _ => {
+                    let shown = match (name, long) {
+                        ("", _) => String::new(),
+                        (n, true) => format!("--{n}"),
+                        (n, false) => format!("-{n}"),
+                    };
+                    Err(format!("grok cannot start its chat: an extra argument set in Settings › Providers is refused ({})", Refusal::on(Why::ArgScreen, &shown).text()))
+                }
+            }
+        })
+        .collect()
+}
+
 /// The environment a session of agent `id` starts with besides the app's own: the person's variables (when `with_vars`;
 /// never for Buddy), then the home: `account_env` (an added account's folder, which wins) or else the home folder the
 /// person set. Variables that no longer pass [`check_vars`] are left out, so a file changed by hand adds nothing the page
@@ -1459,6 +1507,40 @@ mod tests {
         for a in ["-c=features.x=true", "-c=projects.\"/\".trust_level=\"trusted\"", "-c=mcp_servers.x.default_tools_approval_mode=\"approve\"", "-c=default_permissions=\":danger-full-access\"", "--enable=x", "--disable=x"] {
             assert_eq!(check_args("codex", &s(&[a])).unwrap_err().why, Why::ArgSkips, "{a}");
         }
+    }
+
+    /// Item 234b: Grok's chat (`grok … agent stdio`) takes `grok agent`'s own options before `stdio` and `--debug` after
+    /// it, as Grok Build 1.0.102 parses them (each line checked on this Mac with `--help` last, so that nothing started),
+    /// leaves out `--no-alt-screen`, which only draws its screen, and refuses the rest of Grok's list, which neither place
+    /// takes, naming the option and never its value. A model or an effort with no value, or in a spelling Grok does not
+    /// take, is refused too.
+    #[test]
+    fn a_grok_chat_takes_each_option_where_grok_agent_stdio_takes_it() {
+        use GrokPlace::{Agent, Left, Stdio};
+        let all = ["-m=grok-4", "--model=grok-4-fast", "--reasoning-effort=high", "--debug", "--no-alt-screen"];
+        assert!(check_args("grok", &s(&all)).is_ok());
+        assert_eq!(grok_chat_split(&s(&all)).unwrap(), [Agent, Agent, Agent, Stdio, Left]);
+        assert!(grok_chat_split(&[]).unwrap().is_empty());
+        for (a, shown) in [
+            ("--disable-web-search", "--disable-web-search"),
+            ("--disallowed-tools=web_search", "--disallowed-tools"),
+            ("--max-turns=5", "--max-turns"),
+            ("--model", "--model"),
+            ("-m", "-m"),
+            ("--model=", "--model"),
+            ("--reasoning-effort", "--reasoning-effort"),
+            ("--reasoning_effort=high", "--reasoning_effort"),
+            ("--Model=grok-4", "--Model"),
+            ("--debug=1", "--debug"),
+            ("--no-alt-screen=1", "--no-alt-screen"),
+        ] {
+            // each is on Grok's list, in a spelling its check takes, so only the chat's own split refuses it
+            assert!(check_args("grok", &s(&[a])).is_ok(), "{a}");
+            let e = grok_chat_split(&s(&["--model=grok-4", a])).unwrap_err();
+            assert!(e.ends_with(&format!("({})", Refusal::on(Why::ArgScreen, shown).text())), "{a}: {e}");
+            assert!(!e.contains("web_search") && !e.contains("=5") && !e.contains("high"), "{a}: {e}");
+        }
+        assert_eq!(Why::ArgScreen.code(), "arg_screen");
     }
 
     /// A variable a CLI's own documentation or program names as skipping its asks, lifting or changing its sandbox, or

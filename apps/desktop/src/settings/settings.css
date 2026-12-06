@@ -5,11 +5,9 @@
    The canvas's short token names map onto the desktop's (src/theme/tokens.css) as in menuPages.css: --band is
    --aui-subtle, --mut is --aui-muted, the canvas's surface --bg is --aui-surface. */
 
-/* The Settings view's own box is what decides whether the list sits beside the page or above it (see the end of this
-   block), so the main column's width counts, not the window's: the side menu can be hidden or narrower. */
-.settings-body {
-  container: settings / inline-size;
-}
+/* The Settings window's own box (`.sw-body`, window/window.css, which declares the "settings" container) is what decides whether the
+   list sits beside the page or above it (see the end of this block), so the window's width counts, not the app's: on a narrow
+   screen the window is as wide as the screen leaves it. */
 .st {
   height: 100%;
   min-height: 0;
@@ -22,6 +20,8 @@
 .st-nav {
   padding: 16px 8px;
   border-right: 1px solid var(--line);
+  /* the window's list sits on the side menu's own tone, as the drawing's does, and the page on the main one */
+  background: var(--side);
   display: flex;
   flex-direction: column;
   gap: 2px;
@@ -48,14 +48,14 @@
 .st-nav button.on {
   font-weight: 500;
 }
-/* a group's name in the list and on a page: a grey band in sentence case (the canvas's .band), never capitals */
-.st-sh,
+/* a group's name on a page: a grey band in sentence case (the canvas's .band), never capitals, with 24px above it between groups */
 .st-gh {
   display: flex;
   align-items: center;
   justify-content: space-between;
   gap: 10px;
   min-height: 32px;
+  margin: 24px 0 8px;
   padding: 0 10px;
   border-radius: var(--rad);
   background: var(--aui-subtle);
@@ -63,8 +63,23 @@
   font-size: var(--fs-13);
   font-weight: 600;
 }
-.st-sh {
-  margin: 16px 0 4px;
+/* a group's name in the window's list (item 326): the drawing's You, Shop and App, small quiet words in sentence case over the
+   group's pages and no band, so the list reads as a short column with its parts named and not as a stack of boxes */
+.st-tabs,
+.st-gnav {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+}
+.st-gl {
+  padding: 0 10px;
+  margin: 14px 0 4px;
+  font-size: var(--fs-12);
+  font-weight: 600;
+  color: var(--aui-muted);
+}
+.st-gnav:first-child .st-gl {
+  margin-top: 4px;
 }
 /* "Under the hood": one entry for the developer pages. Its chevron turns with the Switch move, as the kit's accordion's
    does; the list it opens sits under it, a step in. */
@@ -184,11 +199,41 @@
   .st-find {
     flex: 1 1 100%;
     margin-bottom: 4px;
+    /* stacked, the window's ✕ (window.css) stands over the end of this row, so the field stops short of it */
+    margin-inline-end: 32px;
   }
+}
+
+/* the right of the window: the page's name, then the page. The name stays where it is while a long page scrolls under it. */
+.st-main {
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
+  min-height: 0;
+}
+/* the page's name, on the page's own column (the same 696 and 20px at its sides), clear of the window's ✕ in its corner */
+.st-head {
+  flex: none;
+  display: flex;
+  align-items: center;
+  min-height: 56px;
+  padding: 0 52px 0 20px;
+  border-bottom: 1px solid var(--line);
+}
+.st-h {
+  flex: 1 1 0;
+  max-width: 696px;
+  margin: 0 auto;
+  padding: 0 10px;
+  font-size: var(--fs-17);
+  font-weight: 600;
+  line-height: 1.3;
+  color: var(--ink);
 }
 
 /* the page: one reading column, 736 wide with 20px at its sides, so its text runs 696 at most (BrandLayout) */
 .st-body {
+  flex: 1 1 0;
   overflow-y: auto;
   padding: 24px 20px 32px;
   min-height: 0;
@@ -218,9 +263,6 @@
 .st-title span {
   font-size: var(--fs-13);
   color: var(--aui-muted);
-}
-.st-gh {
-  margin: 24px 0 8px;
 }
 .st-gh0,
 .st-page > .st-gh:first-child {
@@ -286,6 +328,47 @@
   font-family: var(--font);
   font-size: var(--fs-12-5);
   color: var(--aui-muted);
+}
+/* What a row says about its saving (item 326, window/SaveMark.tsx). The place is always in the row, as a live region a screen reader
+   is on, so it is not hidden while empty: with nothing in it it is no width and no gap. "Saved" is a quiet word, not a colour to learn;
+   the ring is the kit's Spinner. Nothing here moves, so there is nothing for reduced motion to turn off. */
+.st-save {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  margin-right: 10px;
+  font-size: var(--fs-12-5);
+  color: var(--aui-muted);
+  white-space: nowrap;
+}
+.st-save:empty {
+  margin-right: 0;
+}
+/* a change that could not be saved: the reason, in red, under the row's own name (the canvas's "Couldn't save. Try again.") */
+.st-k span.st-why {
+  margin-top: 2px;
+  font-size: var(--fs-12-5);
+  color: var(--danger);
+}
+/* a row that needs the server when there is none: "Offline" stands where its value was, and it is not a control */
+.st-val.st-off {
+  color: var(--aui-muted);
+}
+/* Settings › Updates (UpdatesPage.tsx): a download's bar, a track with the accent over it as wide as the part that has come. The accent is
+   the colour of work in progress (app.css), and the bar does not animate: it is as wide as the download is, at each step it reports. */
+.upd-bar {
+  display: block;
+  width: 160px;
+  height: 6px;
+  border-radius: 3px;
+  background: var(--aui-subtle);
+  overflow: hidden;
+}
+.upd-bar > i {
+  display: block;
+  height: 100%;
+  border-radius: inherit;
+  background: var(--accent);
 }
 .st-tag {
   border: 1px solid var(--line);
@@ -419,8 +502,12 @@
     border-bottom: 1px solid var(--line);
     overflow: visible;
   }
-  .st-sh {
+  .st-gl {
     display: none;
+  }
+  .st-tabs,
+  .st-gnav {
+    display: contents;
   }
   .st-nav .st-hood {
     margin-top: 0;
@@ -493,6 +580,11 @@
 .be-err {
   font-size: var(--fs-12-5);
   color: var(--danger);
+}
+/* the look editor's Saved (item 322), quiet beside the link that opened it */
+.be-saved {
+  font-size: var(--fs-12-5);
+  color: var(--aui-muted);
 }
 .be-id {
   min-width: 0;
@@ -683,6 +775,46 @@
 .dev-in:focus {
   outline: none;
   border-color: var(--ink);
+}
+/* A field that is wrong stays red while it has the focus: the ring is red too, never the blue one beside a red border (item 307). */
+.dev-in[aria-invalid="true"],
+.dev-in[aria-invalid="true"]:focus {
+  border-color: var(--aui-danger);
+}
+.dev-in[aria-invalid="true"]:focus-visible {
+  outline: 2px solid var(--aui-danger);
+  outline-offset: 2px;
+}
+/* A native select drawn as the app's own field (item 307): the browser's arrows and grey are dropped for the field token and a
+   chevron made of two token-coloured gradients, so it follows both themes. Its list is the system's, which takes the page's
+   color-scheme (theme/tokens.css). The time inputs keep their own clock button, also drawn in the page's colour scheme. */
+select.dev-in,
+select.vc-select {
+  appearance: none;
+  padding-right: 34px;
+  background-image:
+    linear-gradient(45deg, transparent 50%, var(--aui-muted) 50%),
+    linear-gradient(135deg, var(--aui-muted) 50%, transparent 50%);
+  background-position:
+    calc(100% - 18px) 50%,
+    calc(100% - 13px) 50%;
+  background-size: 5px 5px;
+  background-repeat: no-repeat;
+  cursor: pointer;
+}
+input[type="time"].dev-in {
+  appearance: none;
+  background-color: var(--aui-surface);
+  font-family: inherit;
+}
+input[type="time"].dev-in::-webkit-calendar-picker-indicator {
+  opacity: 0.6;
+  cursor: pointer;
+}
+select.dev-in:disabled,
+select.vc-select:disabled {
+  opacity: 0.5;
+  cursor: default;
 }
 /* Settings › Developer › Sign in by email (EmailSignIn.tsx): the code box reads as six digits (the indent keeps them
    centred, since the spacing after the last one is part of the line), a line about what went wrong is in the danger
@@ -1492,6 +1624,17 @@
 .keys-cell .keys-row {
   flex-wrap: wrap;
   justify-content: flex-end;
+}
+/* Change and Add a key show on a row only while it is pointed at or holds the focus, or while one is waiting for its key, so a list of
+   twenty actions is not twenty rows of the same two buttons (item 307). Where nothing can hover they stay shown. */
+@media (hover: hover) {
+  .keys-act:not([aria-pressed="true"]) {
+    opacity: 0;
+  }
+  .st-row:hover .keys-act,
+  .st-row:focus-within .keys-act {
+    opacity: 1;
+  }
 }
 .keys-chip {
   display: inline-flex;

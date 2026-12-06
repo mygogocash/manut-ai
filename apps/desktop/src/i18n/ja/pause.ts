@@ -13,7 +13,7 @@ export const pause: Record<keyof typeof en, string> = {
   "pause.waiting1": "1 件が待機中です。",
   "pause.kept": "{who}の作業はそのまま保存されます。",
   "pause.button": "全員を一時停止",
-  "pause.resume": "全員を再開",
+  "pause.resume": "再開",
   "pause.askTitle": "今すぐ全員を一時停止しますか？",
   "pause.stops": "{names}は次の安全なところで止まります。",
   "pause.stops1": "{names}は次の安全なところで止まります。",
@@ -41,6 +41,14 @@ export const pause: Record<keyof typeof en, string> = {
   "pause.r.still3": "ルーティンは実行をスキップします。",
   "pause.r.still4": "ルーティンは AI 予算を使いません。",
   "pause.r.hint": "ボタン1つでチームのルーティンをすべて止めます。何かおかしいと感じて、まず確かめたいときに使ってください。",
+  "pause.j.keeps": "あなたの返事を待っている仕事は、そのまま待ちます。「対応が必要」のリクエストは期限が切れるまで待ち続けます。",
+  "pause.j.banner": "{since}から全員が一時停止中です。新しい仕事は始まらず、実行中の仕事は次の安全なところで止まります。",
+  "pause.j.stopping": "{who}は次の安全なところで止まります。",
+  "pause.j.waits": "{who}は「対応が必要」であなたの返事を待っています。",
   "pause.not1": "送信済みのものを取り消すことはありません。",
   "pause.not2": "ページを非公開にすることはありません。",
+  // what a screen reader hears once when the Paused banner arrives on a page (Banner `say`)
+  "pause.say": "全員が一時停止中です。",
+  // Resume, on the banner over every page, while it works (the kit's busy button holds its width)
+  "pause.resuming": "再開しています…",
 };

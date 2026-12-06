@@ -52,7 +52,7 @@ textarea {
 }
 code {
   font-family: var(--mono);
-  font-size: var(--fs-11-5);
+  font-size: var(--fs-12);
   background: var(--raise);
   padding: 1px 4px;
   border-radius: 3px;
@@ -60,7 +60,7 @@ code {
 }
 pre {
   font-family: var(--mono);
-  font-size: var(--fs-11-5);
+  font-size: var(--fs-12);
 }
 a {
   color: inherit;

@@ -6,7 +6,7 @@ import { renderToString } from "react-dom/server";
 import { describe, expect, it } from "vitest";
 import { MenuIcon } from "./MenuIcon";
 import { ICONS } from "./icons";
-import { CHOICE_ICON, RowMenu, SNOOZE_ICON, rowChoices } from "../sidebar/RowMenu";
+import { chatLines, CHOICE_ICON, RowMenu, SNOOZE_ICON, rowChoices } from "../sidebar/RowMenu";
 import { ROW_ACTION_ICON, rowMenuItems, termMenuItems } from "../sessions/SessionsSection";
 import { TERM_MENU_ICON } from "../sessions/term/TermMenu";
 import { withoutTags } from "../testkit/html";
@@ -40,17 +40,18 @@ describe("a row's menu (a chat's, a lane's, a terminal's)", () => {
   const menu = (props: Partial<Parameters<typeof RowMenu>[0]>) =>
     renderToString(createElement(RowMenu, { rowKey: "thread:b:t", kind: "chat", mark: undefined, name: "Weekend sale post", at: { x: 4, y: 4 }, onDismiss: () => undefined, ...props }));
 
-  it("leads Pin, Snooze, Done for now and Archive with their icons, and the extra rows given it keep theirs", () => {
+  it("leads Rename, Pin, Share…, Snooze, Done for now and Archive with their icons, and the extra rows given it keep theirs", () => {
     const rows = entries(menu({ extra: <button type="button" role="menuitem" className="row-mi"><MenuIcon mark={{ id: "cursor", title: "Cursor" }} />Open in Cursor</button> }));
-    expect(rows.map((r) => r.words)).toEqual(["Pin to top", "Snooze", "Done for now", "Archive", "Open in Cursor"]);
+    expect(rows.map((r) => r.words)).toEqual(["Rename", "Pin to top", "Share…", "Snooze", "Done for now", "Archive", "Open in Cursor"]);
     for (const r of rows) expect(r.lead, r.words).toMatch(/^<svg/);
-    expect(rows[4].lead).toContain('data-agent="cursor"');
+    expect(rows[6].lead).toContain('data-agent="cursor"');
   });
 
   it("leads every other state's choices too", () => {
     for (const mark of [{ pinned: 1 }, { snoozed: 5 }, { archived: 5 }]) {
       const rows = entries(menu({ mark }));
-      expect(rows.length).toBe(rowChoices("chat", mark).length);
+      // a chat's menu (item 323): its choices, Rename and Share…; the dividers are not entries
+      expect(rows.length).toBe(chatLines(rowChoices("chat", mark)).filter((l) => l !== "sep").length);
       for (const r of rows) expect(r.lead, r.words).toMatch(/^<svg/);
     }
   });

@@ -2,7 +2,8 @@
 //! them (`chat_close_all` in the page's `reset()`).
 //!
 //! Each chat the page starts keeps a [`Page`]: what the chat sent, bounded as a kept lane's history is ([`CHAT_RECORD`]), each
-//! ask's event kept apart from that bound, and the turn ends no page has acknowledged. The page's `Channel` is the one part
+//! ask's event kept apart from that bound, and the turn ends whose work the outbox still holds (item 219, which replaced the
+//! page's acknowledgement of each turn's end, `chat_ack`). The page's `Channel` is the one part
 //! that can be replaced. When main's page starts loading, every chat's channel is let go ([`Page::detach`]), since Tauri
 //! delivers a channel's message by running a callback the new page does not have and still answers `Ok` (the study, "Why a
 //! channel and a cursor"). The new page then adopts each chat it has a row for ([`Page::adopt`]), which replays the record
@@ -24,9 +25,10 @@ use std::collections::VecDeque;
 /// back "Running without history".
 pub(crate) const CHAT_RECORD: usize = 16 * 1024 * 1024;
 
-/// How many turn ends no page acknowledged are kept apart from the record. A page acknowledges each turn's end as it handles
-/// it, so more than one waits only when several turns end while no page listens; the most recent are the ones worth a line.
-const UNACKED_ENDS: usize = 8;
+/// How many turn ends whose work the outbox still holds are kept apart from the record, so a replay past the bound still ends
+/// the turn the page shows. A page takes each end's work as it hears it, so more than one waits only when several turns end
+/// while no page listens; the most recent are the ones worth keeping.
+const HELD_ENDS: usize = 8;
 
 /// How many turn ends' notices no page has taken are kept. More than one waits only when several turns end while no page is
 /// open; the newest are the ones worth telling.
@@ -52,10 +54,122 @@ pub struct Notice {
     pub text: String,
 }
 
+/// One chat's way into the app's journal (item 217), shared by everything that journals the chat: its recorder (the agent's
+/// events and its exit, from the chat's reader) and [`super::ChatSessions::input`] (what the person sent). Its lock is held
+/// only for the append itself, never while a message is sent to the agent, so the chat's own sink, which runs on the sending
+/// thread and on the reader's, can never wait on it in a cycle.
+///
+/// While an input is being sent ([`JournalGate::hold`]) the agent's events are held back in order and journalled after the
+/// person's message, since they may answer it: an agent cannot see a message before it is sent, so nothing it says after the
+/// send began belongs before it, which is also the order the page draws them in. A send the chat refused releases them
+/// without a message. Closing the chat ([`JournalGate::stop`]) takes the same lock, so no append, held back or not, lands
+/// after it and makes a pruned row's file again.
+#[derive(Default)]
+pub(crate) struct JournalGate {
+    state: Mutex<GateState>,
+    free: std::sync::Condvar,
+}
+
+#[derive(Default)]
+struct GateState {
+    /// The journal and the chat's SESSIONS id; none for a chat with no such id, and none once the chat is closed.
+    to: Option<(Arc<crate::session_core::journal::Journal>, String)>,
+    /// An input is being sent: the agent's events wait in `held_back` until it is settled.
+    holding: bool,
+    held_back: Vec<Value>,
+}
+
+/// An input being sent to the chat, from [`JournalGate::hold`]. Settled once: with the person's message when the chat took it
+/// ([`Holding::taken`]), or without one when it refused it or the sender went (dropped).
+pub(crate) struct Holding {
+    gate: Arc<JournalGate>,
+    settled: bool,
+}
+
+impl JournalGate {
+    fn lock(&self) -> std::sync::MutexGuard<'_, GateState> {
+        self.state.lock().unwrap_or_else(|e| e.into_inner())
+    }
+
+    /// Journal `event`, or hold it back behind the input being sent.
+    fn keep(&self, event: Value) {
+        // A streamed piece of an answer is never journalled (the `message` after it repeats it whole), so it is dropped before
+        // the hold-back buffer too: a long send would otherwise keep every piece in memory outside the journal's own bounds.
+        if event.get("event").and_then(Value::as_str) == Some("delta") {
+            return;
+        }
+        let mut g = self.lock();
+        if g.to.is_none() {
+            return;
+        }
+        if g.holding {
+            g.held_back.push(event);
+        } else if let Some((j, session)) = &g.to {
+            j.append(session, event);
+        }
+    }
+
+    /// An input is about to be sent. Waits while another input of the chat is being sent, which holds nothing the waiter needs,
+    /// so two inputs from two surfaces journal in the order they were sent.
+    pub(crate) fn hold(self: &Arc<Self>) -> Holding {
+        let mut g = self.lock();
+        while g.holding {
+            g = self.free.wait(g).unwrap_or_else(|e| e.into_inner());
+        }
+        g.holding = true;
+        Holding { gate: self.clone(), settled: false }
+    }
+
+    /// The chat is closed: nothing more of it is journalled, what was held back included.
+    pub(crate) fn stop(&self) {
+        let mut g = self.lock();
+        g.to = None;
+        g.held_back.clear();
+    }
+
+    fn settle(&self, message: Option<Value>) {
+        let mut g = self.lock();
+        let held_back = std::mem::take(&mut g.held_back);
+        if let Some((j, session)) = &g.to {
+            for e in message.into_iter().chain(held_back) {
+                j.append(session, e);
+            }
+        }
+        g.holding = false;
+        drop(g);
+        self.free.notify_one();
+    }
+}
+
+impl Holding {
+    /// The chat took the input: `message` (the person's, as the journal keeps it) goes first, then what the agent said meanwhile.
+    pub(crate) fn taken(mut self, message: Value) {
+        self.settled = true;
+        self.gate.settle(Some(message));
+    }
+}
+
+impl Drop for Holding {
+    fn drop(&mut self) {
+        if !self.settled {
+            self.gate.settle(None);
+        }
+    }
+}
+
 /// One chat's record and the page that listens to it, shared between the chat's sink and [`super::ChatSessions`].
 #[derive(Clone)]
 pub(crate) struct Page {
     inner: Arc<Mutex<Held>>,
+    gate: Arc<JournalGate>,
+}
+
+/// Each chat's ordinals begin in a room of their own, so two chats of one session that reach a turn end at the same count still
+/// give their effects different ids, and the second turn's work is never taken for the first's.
+fn next_chat_base() -> u64 {
+    static N: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
+    // 2^32 events to a chat; the page reads the ordinals as numbers, which hold up to 2^53, so 2^21 chats of one run
+    (N.fetch_add(1, std::sync::atomic::Ordering::SeqCst) % (1 << 20)) << 32
 }
 
 struct Held {
@@ -68,7 +182,8 @@ struct Held {
     /// holds): nothing is kept for it and its events pass straight to the page.
     recording: bool,
     bound: usize,
-    /// The ordinal of the last event recorded. Ordinals start at 1 and never repeat for one chat.
+    /// The ordinal of the last event recorded. Ordinals never repeat for one chat, nor across the chats of one run (each chat's
+    /// begin past the last chat's room, [`next_chat_base`]), since a turn end's ordinal names its effects in a session's outbox.
     seq: u64,
     events: VecDeque<(u64, Event, usize)>,
     bytes: usize,
@@ -76,12 +191,15 @@ struct Held {
     dropped: bool,
     /// Each ask's last event, by its request id, apart from the bound. Only those the adapter still holds are replayed.
     asks: HashMap<String, (u64, Event)>,
-    /// Turn ends recorded after the last one a page acknowledged, the newest [`UNACKED_ENDS`].
+    /// The newest [`HELD_ENDS`] turn ends; only those whose work the outbox still holds are replayed past the bound.
     ends: VecDeque<(u64, Event)>,
-    /// The ordinal of the last turn end a page said it handled (`chat_ack`).
-    acked: u64,
+    /// What the core does at each turn's end (item 219): the Rewind point, and the page's work raised in the outbox.
+    turn_end: Option<Arc<crate::session_core::turn_end::TurnEnd>>,
     /// How the chat's program ended, when it did, so a page that adopts it afterwards learns that too.
     exit: Option<(Option<i32>, String)>,
+    /// The chat's way into the app's journal (item 217), which keeps every event of the session whether or not the chat can be
+    /// adopted. The same gate as [`Page`]'s, so the person's messages and the agent's events go through one order.
+    gate: Arc<JournalGate>,
     /// The last message the agent said in the turn running now, for its end's notice.
     said: String,
     /// Each turn end's notice no page has taken yet, by the end's ordinal, the newest [`NOTICES`].
@@ -121,24 +239,47 @@ impl Page {
     }
 
     pub(crate) fn bounded(agent: &str, session: Option<&str>, bound: usize) -> Page {
+        let gate = Arc::new(JournalGate::default());
         let held = Held {
             agent: agent.to_string(),
             session: session.filter(|s| valid_session(s)).map(str::to_string),
             out: None,
             recording: true,
             bound,
-            seq: 0,
+            seq: next_chat_base(),
             events: VecDeque::new(),
             bytes: 0,
             dropped: false,
             asks: HashMap::new(),
             ends: VecDeque::new(),
-            acked: 0,
+            turn_end: None,
             exit: None,
+            gate: gate.clone(),
             said: String::new(),
             notices: VecDeque::new(),
         };
-        Page { inner: Arc::new(Mutex::new(held)) }
+        Page { inner: Arc::new(Mutex::new(held)), gate }
+    }
+
+    /// Keep every event of this chat in the app's journal too (item 217), under its SESSIONS id. A chat with no such id keeps
+    /// nothing there.
+    pub(crate) fn with_journal(self, journal: Option<Arc<crate::session_core::journal::Journal>>) -> Page {
+        let session = self.held().session.clone();
+        self.gate.lock().to = journal.zip(session);
+        self
+    }
+
+    /// The chat's way into the journal, for what the person sends it ([`super::ChatSessions::input`]).
+    pub(crate) fn journal_gate(&self) -> Arc<JournalGate> {
+        self.gate.clone()
+    }
+
+    /// Work each turn's end of this chat in the core (item 219): its Rewind point is kept and the page's work raised in the
+    /// outbox, and the end says which effects it raised (`outbox`). Only a chat that can be adopted does this; any other's page
+    /// works its turn ends as it hears them, as before.
+    pub(crate) fn with_turn_end(self, turn_end: Option<Arc<crate::session_core::turn_end::TurnEnd>>) -> Page {
+        self.held().turn_end = turn_end;
+        self
     }
 
     fn held(&self) -> std::sync::MutexGuard<'_, Held> {
@@ -165,6 +306,14 @@ impl Page {
         h.ends.clear();
         h.notices.clear();
         h.bytes = 0;
+        // its page works its turn ends as it hears them, as before item 219
+        h.turn_end = None;
+    }
+
+    /// Journal nothing more of this chat. A chat that was closed or reset can still deliver its exit a moment later, and the
+    /// journal of a row the page closed must not be made again by it (`Journal::prune` keeps no record of what it removed).
+    pub(crate) fn stop_journal(&self) {
+        self.gate.stop();
     }
 
     /// The notice of the turn end numbered `seq`, to the first page that asks and never again: a page takes it before it shows the
@@ -174,11 +323,9 @@ impl Page {
         let mut h = self.held();
         let at = h.notices.iter().position(|(n, _)| *n == seq)?;
         let taken = h.notices.remove(at).map(|(_, notice)| notice);
-        // an acknowledged end was kept only for its notice, so only the end whose notice was just taken goes: another end whose
-        // notice still waits stays, or a reload past the bound could not offer that notice
-        let acked = h.acked;
-        let waiting: Vec<u64> = h.notices.iter().map(|(n, _)| *n).collect();
-        h.ends.retain(|(n, _)| *n > acked || waiting.contains(n));
+        // an end whose work the outbox no longer holds was kept only for its notice, so only the end whose notice was just taken
+        // goes: another end whose notice still waits stays, or a reload past the bound could not offer that notice
+        h.trim_ends();
         taken
     }
 
@@ -200,28 +347,24 @@ impl Page {
         Some(Listed { id, session, agent: h.agent.clone(), exited: h.exit.is_some() })
     }
 
-    /// A page handled every turn end up to ordinal `seq`. An ordinal not yet given is refused, so a page cannot acknowledge a turn
-    /// end that has not happened.
-    pub(crate) fn ack(&self, seq: u64) -> Result<(), String> {
-        let mut h = self.held();
-        if seq > h.seq {
-            return Err("no such event".into());
-        }
-        if seq > h.acked {
-            h.acked = seq;
-            // an end whose notice no page took stays, so a reload past the bound still offers that notice
-            let waiting: Vec<u64> = h.notices.iter().map(|(n, _)| *n).collect();
-            h.ends.retain(|(n, _)| *n > seq || waiting.contains(n));
-        }
-        Ok(())
+    /// How many turn ends whose work the outbox still holds are recorded, for a test that waits until the recorder has the end
+    /// of a turn that finished while no page listened.
+    #[cfg(test)]
+    pub(crate) fn held_ends(&self) -> usize {
+        let h = self.held();
+        h.ends.iter().filter(|(n, _)| h.holds(*n)).count()
     }
 
-    /// How many turn ends no page has acknowledged are held, for a test that waits until the recorder has the end of a turn
-    /// that finished while no page listened.
+    /// How many turn ends have a notice no page has taken, for a test that waits until the recorder has a turn's end.
     #[cfg(test)]
-    pub(crate) fn unacked_ends(&self) -> usize {
-        let h = self.held();
-        h.ends.iter().filter(|(n, _)| *n > h.acked).count()
+    pub(crate) fn waiting_notices(&self) -> usize {
+        self.held().notices.len()
+    }
+
+    /// Whether some event has gone past the bound, for a test that waits until the record no longer holds the whole chat.
+    #[cfg(test)]
+    pub(crate) fn dropped(&self) -> bool {
+        self.held().dropped
     }
 
     /// Forget each ask the adapter no longer holds (answered, taken back, or ended with its turn), so the asks kept apart from the
@@ -233,7 +376,8 @@ impl Page {
     /// The chat's events since the page let it go, for a page that adopts it with channel `out`: `session.kept`, the record (or,
     /// past the bound, only what must not be lost), `session.live`, and the exit if it came. `pending` is what the adapter still
     /// holds, read under its lock by the caller, so an ask is replayed if and only if the agent still waits on it, and only its
-    /// last event. A turn end no page acknowledged says `unhandled`, so the page runs what is safe late for it once.
+    /// last event. A replay is state only: the work of a turn that ended while no page listened waits in the outbox, which the
+    /// page takes once it is live (item 219).
     ///
     /// Refused while a page still listens: only a page that loaded after the chat's last page was let go ([`Page::detach`]) takes
     /// it up, so a second adoption (a page that asks twice, or a stray call) cannot take the chat from the page that has it and
@@ -259,6 +403,11 @@ impl Held {
     fn take(&mut self, o: ChatOut) {
         match o {
             ChatOut::Event(mut e) => {
+                // a daemon replay of a kept chat's history (marked `replay`) is what the journal already holds from the run that
+                // lived it: journalling it again would store each event twice and fold doubles into the restored timeline
+                if e.get("replay") != Some(&Value::Bool(true)) {
+                    self.gate.keep(e.clone());
+                }
                 if self.recording {
                     self.seq += 1;
                     let n = self.seq;
@@ -275,8 +424,13 @@ impl Held {
                             e["chat_seq"] = json!(n);
                         }
                         "turn.end" => {
-                            // the ordinal the page acknowledges once it has handled this end, and takes its notice by
+                            // the turn's ordinal in this chat, which names its effects in the outbox (item 219) and by which the page
+                            // takes its notice (item 216b)
                             e["chat_seq"] = json!(n);
+                            if let (Some(te), Some(session)) = (&self.turn_end, &self.session) {
+                                let ids = te.ended(session, n, &s(&e, "outcome"), e.get("replay").and_then(Value::as_bool) == Some(true));
+                                e["outbox"] = json!(ids);
+                            }
                             self.ends.push_back((n, e.clone()));
                             let notice = Notice { outcome: s(&e, "outcome"), error: s(&e, "error"), text: std::mem::take(&mut self.said) };
                             self.notices.push_back((n, notice));
@@ -307,6 +461,7 @@ impl Held {
                 }
             }
             ChatOut::Exit(code, why) => {
+                self.gate.keep(json!({"event": "exit", "code": code, "error": why}));
                 if self.recording {
                     self.exit = Some((code, why.clone()));
                 }
@@ -317,17 +472,17 @@ impl Held {
         }
     }
 
-    /// Keep the two kinds of turn end under their own limits: the newest [`UNACKED_ENDS`] no page acknowledged, and every end
-    /// whose notice still waits (at most [`NOTICES`]). One limit must not evict what the other keeps, or a reload past the
-    /// record's bound would never learn the ordinal of an acknowledged end whose notice no page took.
+    /// Keep the two kinds of turn end under their own limits: the newest [`HELD_ENDS`] whose work the outbox still holds (item
+    /// 219), and every end whose notice still waits (at most [`NOTICES`], item 216b). One limit must not evict what the other
+    /// keeps, or a reload past the record's bound would never learn the ordinal of a worked end whose notice no page took.
     fn trim_ends(&mut self) {
         let waiting: Vec<u64> = self.notices.iter().map(|(n, _)| *n).collect();
-        let acked = self.acked;
-        self.ends.retain(|(n, _)| *n > acked || waiting.contains(n));
-        let mut unacked = self.ends.iter().filter(|(n, _)| *n > acked).count();
+        let holding: Vec<u64> = self.ends.iter().map(|(n, _)| *n).filter(|n| self.holds(*n)).collect();
+        self.ends.retain(|(n, _)| holding.contains(n) || waiting.contains(n));
+        let mut held = holding.iter().filter(|n| self.ends.iter().any(|(m, _)| m == *n)).count();
         self.ends.retain(|(n, _)| {
-            if *n > acked && unacked > UNACKED_ENDS {
-                unacked -= 1;
+            if holding.contains(n) && !waiting.contains(n) && held > HELD_ENDS {
+                held -= 1;
                 false
             } else {
                 true
@@ -335,9 +490,17 @@ impl Held {
         });
     }
 
+    /// Whether the outbox still holds work of the turn that ended at ordinal `n`.
+    fn holds(&self, n: u64) -> bool {
+        match (&self.turn_end, &self.session) {
+            (Some(te), Some(session)) => te.outbox.holds(session, n),
+            _ => false,
+        }
+    }
+
     fn replay(&self, id: u32, pending: &[String]) -> Vec<Event> {
         let process = format!("chat-{id}");
-        let unhandled = |n: u64| self.ends.iter().any(|(m, _)| *m == n) && n > self.acked;
+        let unhandled = |n: u64| self.ends.iter().any(|(m, _)| *m == n) && self.holds(n);
         let held = |rid: &str, n: u64| pending.iter().any(|p| p == rid) && self.asks.get(rid).is_some_and(|(m, _)| *m == n);
         let mut chosen: Vec<(u64, Event)> = if self.dropped {
             // Past the bound the page cannot be given the chat, only what must not be lost: each ask still waiting, and each
@@ -359,10 +522,8 @@ impl Held {
         for (n, e) in chosen.iter_mut() {
             e["replay"] = Value::Bool(true);
             e["daemon_event"] = json!(format!("{process}:{n}"));
-            if s(e, "event") == "turn.end" && unhandled(*n) {
-                e["unhandled"] = Value::Bool(true);
-            }
-            // a turn end whose notice no page has taken: the adopting page takes it, once (item 216b)
+            // a turn end whose notice no page has taken: the adopting page takes it, once (item 216b). No `unhandled` mark since
+            // item 219: the end's work waits in the outbox, which the page takes once it is live, so a replay is state only.
             if s(e, "event") == "turn.end" && self.notices.iter().any(|(m, _)| m == n) {
                 e["notice"] = Value::Bool(true);
             }
@@ -407,6 +568,20 @@ mod tests {
 
     fn line(text: &str) -> ChatOut {
         ChatOut::Event(ev("message", json!({"text": text})))
+    }
+
+    /// CodeRabbit on #419: a delta that arrives while an input is being sent is not buffered for the journal at all.
+    #[test]
+    fn a_delta_is_not_held_back_behind_a_send() {
+        use crate::session_core::journal::{Journal, SESSION_FILE, SESSION_MEMORY, TOTAL_MEMORY};
+        let j = Arc::new(Journal::with_bounds(None, SESSION_MEMORY, TOTAL_MEMORY, SESSION_FILE));
+        let p = Page::new("claude", Some("s9")).with_journal(Some(j));
+        let mut sink = p.recorder(|_| {});
+        let holding = p.journal_gate().hold();
+        sink(ChatOut::Event(ev("delta", json!({"text": "par"}))));
+        sink(line("whole"));
+        assert_eq!(p.journal_gate().lock().held_back.len(), 1, "only the message waits");
+        holding.taken(json!({"event": "user.message", "text": "hi", "id": "local-1"}));
     }
 
     #[test]
@@ -482,34 +657,67 @@ mod tests {
         assert_eq!(got[1]["replay"], true);
     }
 
-    #[test]
-    fn a_turn_end_no_page_acknowledged_comes_back_unhandled_once_and_an_acknowledged_one_does_not() {
-        let (p, seen, mut sink) = page(CHAT_RECORD);
-        sink(ChatOut::Event(ev("turn.start", json!({}))));
-        sink(ChatOut::Event(ev("turn.end", json!({"outcome": "done"}))));
-        let first = seen.lock().unwrap().iter().filter_map(|o| if let ChatOut::Event(e) = o { e.get("chat_seq").and_then(Value::as_u64) } else { None }).next().unwrap();
-        p.ack(first).unwrap();
-        sink(ChatOut::Event(ev("turn.start", json!({}))));
-        p.detach();
-        // this one ends while no page listens (or its page went before it said it had handled it)
-        sink(ChatOut::Event(ev("turn.end", json!({"outcome": "done"}))));
-        let got = events(&adopt(&p, &[]));
-        let ends: Vec<&Event> = got.iter().filter(|e| s(e, "event") == "turn.end").collect();
-        assert_eq!(ends.len(), 2);
-        assert!(ends[0].get("unhandled").is_none(), "the old page handled it");
-        assert_eq!(ends[1]["unhandled"], true);
-        // the new page acknowledges it; the next adoption has nothing unhandled
-        let second = ends[1]["chat_seq"].as_u64().unwrap();
-        p.ack(second).unwrap();
-        let again = events(&adopt(&p, &[]));
-        assert!(again.iter().all(|e| e.get("unhandled").is_none()), "{again:?}");
-        // nobody acknowledges what has not happened
-        assert!(p.ack(second + 100).is_err());
+    /// A chat whose turn ends are worked in the core (item 219), with a stand-in for the Rewind point that counts its calls.
+    fn worked(bound: usize) -> (Page, Arc<Mutex<Vec<ChatOut>>>, impl FnMut(ChatOut) + Send + 'static, Arc<crate::session_core::outbox::Outbox>, Arc<Mutex<Vec<String>>>) {
+        use crate::session_core::{outbox::Outbox, turn_end::TurnEnd};
+        let outbox = Arc::new(Outbox::default());
+        let kept: Arc<Mutex<Vec<String>>> = Arc::default();
+        let k2 = kept.clone();
+        let te = Arc::new(TurnEnd::new(outbox.clone(), Some(Box::new(move |s: &str| k2.lock().unwrap().push(s.to_string())))));
+        let p = Page::bounded("claude", Some("s7"), bound).with_turn_end(Some(te));
+        let seen: Arc<Mutex<Vec<ChatOut>>> = Arc::default();
+        let s2 = seen.clone();
+        let sink = p.recorder(move |o| s2.lock().unwrap().push(o));
+        (p, seen, sink, outbox, kept)
     }
 
     #[test]
-    fn past_the_bound_a_turn_end_no_page_handled_still_comes_back() {
-        let (p, _seen, mut sink) = page(1_000);
+    fn two_chats_of_one_session_ending_a_turn_at_the_same_count_raise_work_of_their_own() {
+        let (_p1, _s1, mut first, outbox, _k) = worked(CHAT_RECORD);
+        // a second chat of the same session, into the same outbox
+        let second_page = Page::bounded("claude", Some("s7"), CHAT_RECORD)
+            .with_turn_end(Some(Arc::new(crate::session_core::turn_end::TurnEnd::new(outbox.clone(), None))));
+        let mut second = second_page.recorder(|_| {});
+        first(ChatOut::Event(ev("turn.end", json!({"outcome": "done"}))));
+        second(ChatOut::Event(ev("turn.end", json!({"outcome": "done"}))));
+        // each chat's first event is its first count, yet the work of both turns is held, the first's left unchanged
+        assert_eq!(outbox.take("main", "s7").len(), 8);
+    }
+
+    #[test]
+    fn each_turn_end_keeps_its_rewind_point_and_raises_its_work_once_whether_or_not_a_page_listens() {
+        let (p, seen, mut sink, outbox, kept) = worked(CHAT_RECORD);
+        sink(ChatOut::Event(ev("turn.start", json!({}))));
+        sink(ChatOut::Event(ev("turn.end", json!({"outcome": "done"}))));
+        let end = events(&seen.lock().unwrap()).into_iter().find(|e| s(e, "event") == "turn.end").unwrap();
+        let ids: Vec<String> = end["outbox"].as_array().unwrap().iter().map(|v| v.as_str().unwrap().to_string()).collect();
+        assert_eq!(ids.len(), 4, "{end:?}");
+        assert_eq!(*kept.lock().unwrap(), ["s7"]);
+        // the page heard it live: it takes the work and says it is done
+        let taken = outbox.take("main", "s7");
+        assert_eq!(taken.iter().map(|e| e.id.clone()).collect::<Vec<_>>(), ids);
+        outbox.done("main", &ids);
+        // this one ends while no page listens
+        sink(ChatOut::Event(ev("turn.start", json!({}))));
+        p.detach();
+        outbox.page_gone("main");
+        sink(ChatOut::Event(ev("turn.end", json!({"outcome": "interrupted"}))));
+        assert_eq!(kept.lock().unwrap().len(), 2, "its Rewind point is kept with no page");
+        assert_eq!(p.held_ends(), 1);
+        let got = events(&adopt(&p, &[]));
+        let ends: Vec<&Event> = got.iter().filter(|e| s(e, "event") == "turn.end").collect();
+        assert_eq!(ends.len(), 2, "both ends are replayed, as state");
+        assert!(ends.iter().all(|e| e["replay"] == true && e.get("unhandled").is_none()));
+        // the replay raised nothing again and kept no second Rewind point; the work of the end no page heard waits for the page
+        assert_eq!(kept.lock().unwrap().len(), 2);
+        let late = outbox.take("main", "s7");
+        assert_eq!(late.len(), 3, "an interrupted turn runs no title");
+        assert!(late.iter().all(|e| e.outcome == "interrupted"));
+    }
+
+    #[test]
+    fn past_the_bound_a_turn_end_whose_work_waits_still_comes_back_and_a_worked_one_does_not() {
+        let (p, _seen, mut sink, outbox, _kept) = worked(1_000);
         sink(ChatOut::Event(ev("turn.start", json!({}))));
         sink(ChatOut::Event(ev("turn.end", json!({"outcome": "done"}))));
         for i in 0..100 {
@@ -518,7 +726,22 @@ mod tests {
         let got = events(&adopt(&p, &[]));
         let kinds: Vec<String> = got.iter().map(|e| s(e, "event")).collect();
         assert_eq!(kinds, ["session.kept", "turn.end", "session.live"]);
-        assert_eq!(got[1]["unhandled"], true);
+        let end = seq_of(got.iter().find(|e| s(e, "event") == "turn.end").unwrap());
+        let ids: Vec<String> = outbox.take("main", "s7").into_iter().map(|e| e.id).collect();
+        outbox.done("main", &ids);
+        // worked, but its notice still waits (item 216b), so it still comes back, for the notice alone
+        let waiting: Vec<String> = events(&adopt(&p, &[])).iter().map(|e| s(e, "event")).collect();
+        assert_eq!(waiting, ["session.kept", "turn.end", "session.live"]);
+        assert!(p.take_notice(end).is_some());
+        let again: Vec<String> = events(&adopt(&p, &[])).iter().map(|e| s(e, "event")).collect();
+        assert_eq!(again, ["session.kept", "session.live"]);
+    }
+
+    #[test]
+    fn a_chat_with_no_turn_end_worker_raises_nothing() {
+        let (_p, seen, mut sink) = page(CHAT_RECORD);
+        sink(ChatOut::Event(ev("turn.end", json!({"outcome": "done"}))));
+        assert!(events(&seen.lock().unwrap()).iter().all(|e| e.get("outbox").is_none()));
     }
 
     #[test]
@@ -546,7 +769,7 @@ mod tests {
 
     /// Item 213's reloads, with item 212's stand-in agent (`apps/desktop/scripts/standin-claude.sh`) started as Settings › Providers'
     /// path starts Claude Code and read by the app's own adapter: mid-ask, mid-turn, a turn that ends while no page listens, and a
-    /// turn whose end a page was sent but never acknowledged. Each page is a channel of its own; a reload is the core letting go of
+    /// turn whose work a page took and never finished (item 219). Each page is a channel of its own; a reload is the core letting go of
     /// one (`detach_pages`) and the next taking the chat up (`adopt`). The agent is one process throughout, and nothing is ever
     /// written to it but the person's own messages and answers.
     #[cfg(unix)]
@@ -566,6 +789,14 @@ mod tests {
         let var = |name: &str, value: &Path| Var { name: name.into(), value: value.to_string_lossy().into_owned() };
         let mine = Stored { path: prog.to_string_lossy().into_owned(), env: vec![var("STANDIN_CLAUDE_NOTE", &note), var("TMPDIR", &dir.join("tmp"))], ..Stored::default() };
         let c = ChatSessions::default();
+        let outbox = Arc::new(crate::session_core::outbox::Outbox::default());
+        c.set_turn_end(Arc::new(crate::session_core::turn_end::TurnEnd::new(outbox.clone(), None)));
+        // a page takes a turn's work and says it ran it, as `sessions.ts` does
+        let work = || -> Vec<crate::session_core::outbox::Effect> {
+            let got = outbox.take("main", "s41");
+            outbox.done("main", &got.iter().map(|e| e.id.clone()).collect::<Vec<_>>());
+            got
+        };
 
         type Seen = Arc<Mutex<Vec<Event>>>;
         let channel = || -> (Seen, Box<dyn FnMut(ChatOut) + Send>) {
@@ -584,6 +815,7 @@ mod tests {
         let send = |text: &str, local: &str| c.input(id, Input::Send { text: text.into(), images: vec![], id: local.into() }).unwrap();
         let reload = |session: &str| -> Seen {
             c.detach_pages();
+            outbox.page_gone("main");
             let (seen, out) = channel();
             c.adopt(id, session, out).unwrap();
             seen
@@ -614,32 +846,35 @@ mod tests {
         assert_eq!(first.lock().unwrap().len(), before, "the page that went hears nothing more");
         let end = named(&second, "turn.end")[0].clone();
         assert!(end.get("replay").is_none(), "heard live");
-        c.ack(id, end["chat_seq"].as_u64().unwrap()).unwrap();
+        assert_eq!(end["outbox"].as_array().map(Vec::len), Some(4), "{end:?}");
+        assert_eq!(work().len(), 4);
 
-        // a turn that ends while no page listens: the page that takes the chat up hears its end once, as one no page handled
+        // a turn that ends while no page listens: its work waits in the outbox for the page that takes the chat up, once
         c.detach_pages();
+        outbox.page_gone("main");
         send("please fill 30 now", "local-2");
         assert!(wait_for(|| std::fs::read_to_string(&note).unwrap().contains(" filling 30 messages"), 10));
         // The note proves only that the stand-in began; the recorder must hold the turn's end before the page adopts, or a
         // slow reader would let the adoption run first and see the earlier turn alone.
-        assert!(wait_for(|| c.unacked_ends(id) == 1, 10), "the detached turn's end was never recorded");
+        assert!(wait_for(|| c.held_ends(id) == 1, 10), "the detached turn's end was never recorded");
         let (third, out) = channel();
         c.adopt(id, "s41", out).unwrap();
         let ends = named(&third, "turn.end");
         assert_eq!(ends.len(), 2, "{ends:?}");
-        assert!(ends[0].get("unhandled").is_none(), "the earlier end was acknowledged");
-        assert_eq!(ends[1]["unhandled"], true);
+        assert!(ends.iter().all(|e| e["replay"] == true), "a replay is state only");
         assert!(named(&third, "approval.request").is_empty(), "an answered ask is never put again");
-        // a turn's end sent to a page that never acknowledged it (the page went first) is one no page handled, too
+        let late = work();
+        assert_eq!(late.len(), 4, "the work of the end no page heard, and only it");
+        assert!(late.iter().all(|e| e.turn == ends[1]["chat_seq"].as_u64().unwrap()));
+        // a turn whose work a page took and did not finish (the page went first): what only reads runs again on the next page
         send("please fill 5 now", "local-3");
         assert!(wait_for(|| named(&third, "turn.end").len() == 3, 10));
+        assert_eq!(outbox.take("main", "s41").len(), 4, "taken, and never said done");
         let fourth = reload("s41");
-        let unhandled: Vec<Event> = named(&fourth, "turn.end").into_iter().filter(|e| e["unhandled"] == true).collect();
-        assert_eq!(unhandled.len(), 2, "both ends no page acknowledged");
-        let last = unhandled.last().unwrap()["chat_seq"].as_u64().unwrap();
-        c.ack(id, last).unwrap();
+        assert!(named(&fourth, "turn.end").iter().all(|e| e["replay"] == true));
+        assert_eq!(work().len(), 4, "handed again to the page that loaded");
         let fifth = reload("s41");
-        assert!(named(&fifth, "turn.end").iter().all(|e| e.get("unhandled").is_none()), "handled once, then never again");
+        assert!(work().is_empty(), "worked once, then never again");
 
         // mid-turn: the turn goes on into the new page, every message once across the replay and what follows it
         send("please fill 400 now", "local-4");
@@ -693,7 +928,9 @@ mod tests {
         for i in 0..60 {
             c.input(id, Input::Send { text: format!("meanwhile {i}"), images: vec![], id: format!("local-m{i}") }).unwrap();
         }
-        thread::sleep(Duration::from_millis(500));
+        // the sends return before the stand-in has said enough to pass the bound: wait for the record to have let some go, or a
+        // slow runner would adopt a whole record and see `history_missing: false`
+        assert!(wait_for(|| c.history_dropped(id), 10), "the record never passed its bound");
         c.detach_pages();
         let back: Arc<Mutex<Vec<Event>>> = Arc::default();
         let b2 = back.clone();
@@ -746,7 +983,7 @@ mod tests {
         c.adopt(id, "s16", move |o| if let ChatOut::Event(e) = o { b2.lock().unwrap().push(e) }).unwrap();
         assert_eq!(back.lock().unwrap().iter().filter(|e| s(e, "event") == "approval.request").count(), 1);
 
-        let press = |cmd: &str, option: &str, by: &str| Answer { command_id: cmd.into(), request_id: rid.clone(), option: option.into(), answer: None, seen_revision: 1, by: by.into() };
+        let press = |cmd: &str, option: &str, by: &str| Answer { command_id: cmd.into(), request_id: rid.clone(), option: option.into(), answer: None, seen_revision: 1, ask_gen: None, by: by.into() };
         let surfaces = [press("card-1", "once", "local:owner"), press("phone-1", "deny", "phone:dev-7"), press("window-1", "once", "local:owner")];
         let handles: Vec<_> = surfaces.into_iter().map(|a| {
             let c = c.clone();
@@ -801,37 +1038,48 @@ mod tests {
         assert_eq!(ends.iter().filter(|e| e["notice"] == true).count(), 1, "{ends:?}");
         let late = seq_of(ends.last().unwrap());
         assert_eq!(p.take_notice(late), Some(Notice { outcome: "error".into(), error: "API Error: 529 overloaded".into(), text: "trying".into() }));
-        // the page reloads again before it acknowledged the end: offered no notice, though the end is still unhandled
+        // the page reloads again: offered no notice, and the end comes back as state only, since its work (if any) waits in the
+        // outbox rather than riding on the replay (item 219)
         let second = events(&adopt(&p, &[]));
         let again: Vec<&Event> = second.iter().filter(|e| s(e, "event") == "turn.end").collect();
-        assert_eq!(again.last().unwrap()["unhandled"], true);
+        assert!(again.last().unwrap().get("unhandled").is_none());
         assert!(again.iter().all(|e| e.get("notice").is_none()), "{again:?}");
         assert_eq!(p.take_notice(late), None);
     }
 
+    /// A page takes every effect of the chat the outbox still holds and says it finished those of turn `n` only, as `sessions.ts`
+    /// does once it has worked that end (item 219). The others stay held, so the outbox still holds their turns. A page before it
+    /// is let go first, so what an earlier call took is handed over again.
+    fn work_turn(outbox: &crate::session_core::outbox::Outbox, n: u64) {
+        outbox.page_gone("main");
+        let ids: Vec<String> = outbox.take("main", "s7").into_iter().filter(|e| e.turn == n).map(|e| e.id).collect();
+        assert!(!ids.is_empty(), "turn {n} raised no work");
+        outbox.done("main", &ids);
+    }
+
     #[test]
-    fn past_the_bound_a_notice_no_page_took_is_still_offered_after_its_end_was_acknowledged() {
+    fn past_the_bound_a_notice_no_page_took_is_still_offered_after_its_end_was_worked() {
         // a bound this small drops the record at once, so the replay is the kept turn ends alone
-        let (p, _seen, mut sink) = page(1);
+        let (p, _seen, mut sink, outbox, _kept) = worked(1);
         sink(ChatOut::Event(ev("turn.start", json!({}))));
         sink(line("finished"));
         sink(ChatOut::Event(ev("turn.end", json!({"outcome": "done"}))));
         let first = events(&adopt(&p, &[]));
         let end = seq_of(first.iter().find(|e| s(e, "event") == "turn.end").unwrap());
-        // the page handled the end but reloaded before it took the notice
-        p.ack(end).unwrap();
+        // the page worked the end but reloaded before it took the notice
+        work_turn(&outbox, end);
         let back = events(&adopt(&p, &[]));
         let ends: Vec<&Event> = back.iter().filter(|e| s(e, "event") == "turn.end").collect();
         assert_eq!(ends.len(), 1, "{back:?}");
         assert_eq!(ends[0]["notice"], true);
         assert!(ends[0].get("unhandled").is_none(), "the end's own work is not repeated");
         assert!(p.take_notice(end).is_some());
-        assert!(events(&adopt(&p, &[])).iter().all(|e| s(e, "event") != "turn.end"), "taken and acknowledged, so the end is let go");
+        assert!(events(&adopt(&p, &[])).iter().all(|e| s(e, "event") != "turn.end"), "taken and worked, so the end is let go");
     }
 
     #[test]
-    fn past_the_bound_taking_one_notice_keeps_another_acknowledged_end_whose_notice_waits() {
-        let (p, _seen, mut sink) = page(1);
+    fn past_the_bound_taking_one_notice_keeps_another_worked_end_whose_notice_waits() {
+        let (p, _seen, mut sink, outbox, _kept) = worked(1);
         for said in ["first", "second"] {
             sink(ChatOut::Event(ev("turn.start", json!({}))));
             sink(line(said));
@@ -840,7 +1088,9 @@ mod tests {
         let all = events(&adopt(&p, &[]));
         let ends: Vec<u64> = all.iter().filter(|e| s(e, "event") == "turn.end").map(seq_of).collect();
         assert_eq!(ends.len(), 2, "{all:?}");
-        p.ack(ends[1]).unwrap();
+        // the first end is worked and its notice taken; the second is worked and its notice still waits
+        work_turn(&outbox, ends[1]);
+        work_turn(&outbox, ends[0]);
         assert!(p.take_notice(ends[0]).is_some());
         let back = events(&adopt(&p, &[]));
         let left: Vec<&Event> = back.iter().filter(|e| s(e, "event") == "turn.end").collect();
@@ -850,8 +1100,8 @@ mod tests {
     }
 
     #[test]
-    fn past_the_bound_newer_unacknowledged_ends_do_not_evict_an_acknowledged_end_whose_notice_waits() {
-        let (p, _seen, mut sink) = page(1);
+    fn past_the_bound_newer_ends_whose_work_waits_do_not_evict_a_worked_end_whose_notice_waits() {
+        let (p, _seen, mut sink, outbox, _kept) = worked(1);
         let mut end = |said: &str| {
             sink(ChatOut::Event(ev("turn.start", json!({}))));
             sink(line(said));
@@ -861,11 +1111,12 @@ mod tests {
         end("b");
         let first = events(&adopt(&p, &[]));
         let ends: Vec<u64> = first.iter().filter(|e| s(e, "event") == "turn.end").map(seq_of).collect();
-        // the page acknowledged A and took B's notice without acknowledging B, then went; seven more turns end meanwhile
-        p.ack(ends[0]).unwrap();
+        // the page worked A and took B's notice without working B, then went; seven more turns end meanwhile
+        work_turn(&outbox, ends[0]);
         assert!(p.take_notice(ends[1]).is_some());
         p.detach();
-        for _ in 0..UNACKED_ENDS - 1 {
+        outbox.page_gone("main");
+        for _ in 0..HELD_ENDS - 1 {
             end("more");
         }
         let back = events(&adopt(&p, &[]));
@@ -929,13 +1180,12 @@ mod tests {
         assert_eq!(taken.outcome, "done");
         assert!(!taken.text.is_empty());
         assert_eq!(c.notice(id, end).unwrap(), None);
-        c.ack(id, end).unwrap();
 
         // a turn that starts and ends while no page is open: the Mac is kept awake for it all the same
         c.detach_pages();
         send("fill 2", "local-2");
         // the busy edge can come before the recorder has stored the end, so wait for the end too, or the adopt may find no notice
-        assert!(wait_for(|| edges.lock().unwrap().len() == 4 && c.unacked_ends(id) == 1, 10), "{:?}", edges.lock().unwrap());
+        assert!(wait_for(|| edges.lock().unwrap().len() == 4 && c.waiting_notices(id) == 1, 10), "{:?}", edges.lock().unwrap());
         assert_eq!(*edges.lock().unwrap(), [true, false, true, false]);
         assert_eq!(c.turns.busy(), 0);
         let back: Arc<Mutex<Vec<Event>>> = Arc::default();
@@ -950,12 +1200,287 @@ mod tests {
         let _ = std::fs::remove_dir_all(&dir);
     }
 
+    /// Item 217: every event of a SESSIONS chat goes into the journal, adopted or not, its exit included, and a chat with no
+    /// SESSIONS id keeps nothing there.
     #[test]
-    fn asks_the_adapter_let_go_are_forgotten() {
+    fn the_journal_keeps_every_event_of_a_sessions_chat_even_one_that_cannot_be_adopted() {
+        use crate::session_core::journal::{Journal, READ_MAX, SESSION_FILE, SESSION_MEMORY, TOTAL_MEMORY};
+        let j = Arc::new(Journal::with_bounds(None, SESSION_MEMORY, TOTAL_MEMORY, SESSION_FILE));
+        let p = Page::new("claude", Some("s7")).with_journal(Some(j.clone()));
+        let mut sink = p.recorder(|_| {});
+        p.pass_through();
+        sink(ChatOut::Event(ev("turn.start", json!({}))));
+        sink(ChatOut::Event(ev("delta", json!({"text": "o"}))));
+        sink(line("ok"));
+        sink(ChatOut::Exit(Some(0), "done".into()));
+        let kinds: Vec<String> = j.read("s7", None, READ_MAX).unwrap().entries.iter().map(|e| s(&e.event, "event")).collect();
+        assert_eq!(kinds, ["turn.start", "message", "exit"], "a delta is not kept");
+        // a replayed event of a reattached chat is not kept a second time, a live one after it is
+        let mut replayed = ev("message", json!({"text": "old"}));
+        replayed["replay"] = json!(true);
+        sink(ChatOut::Event(replayed));
+        assert_eq!(j.read("s7", None, READ_MAX).unwrap().entries.len(), 3);
+        // a chat that was closed leaves nothing more in the journal, even if its exit arrives late
+        p.stop_journal();
+        sink(ChatOut::Exit(Some(0), "late".into()));
+        assert_eq!(j.read("s7", None, READ_MAX).unwrap().entries.len(), 3);
+        let nameless = Page::new("claude", None).with_journal(Some(j.clone()));
+        let mut sink = nameless.recorder(|_| {});
+        sink(line("nowhere"));
+        assert_eq!(j.hello("main").cursor, 3);
+    }
+
+    /// Item 217 with item 212's stand-in agent: what the person sends joins the journal once the chat took it, before the agent's
+    /// answer, so a page that reads the journal draws both sides of the chat.
+    #[cfg(unix)]
+    #[test]
+    fn the_journal_holds_what_the_person_sent_and_what_the_agent_answered() {
+        use crate::agent_chat::tests::wait_for;
+        use crate::agent_chat::ChatSessions;
+        use crate::providers::{Stored, Var};
+        use crate::session_core::journal::{Journal, READ_MAX};
+        let base = std::env::temp_dir().join(format!("manut-journal-chat-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&base);
+        std::fs::create_dir_all(base.join("tmp")).unwrap();
+        std::fs::create_dir_all(base.join("project")).unwrap();
+        let dir = base.canonicalize().unwrap();
+        let prog = Path::new(env!("CARGO_MANIFEST_DIR")).join("../scripts/standin-claude.sh").canonicalize().unwrap();
+        let var = |name: &str, value: &Path| Var { name: name.into(), value: value.to_string_lossy().into_owned() };
+        let mine = Stored { path: prog.to_string_lossy().into_owned(), env: vec![var("STANDIN_CLAUDE_NOTE", &dir.join("agent.note")), var("TMPDIR", &dir.join("tmp"))], ..Stored::default() };
+        let c = ChatSessions::default();
+        let j = Arc::new(Journal::open(dir.join("journal")));
+        c.set_journal(j.clone());
+        let id = c.start_recorded_mine("claude", &dir.join("project"), "s12", &mine, CHAT_RECORD, |_| {}).unwrap();
+        c.input(id, Input::Send { text: "please fill 2 now".into(), images: vec![], id: "local-1".into() }).unwrap();
+        let read = || j.read("s12", None, READ_MAX).unwrap().entries;
+        assert!(wait_for(|| read().iter().any(|e| s(&e.event, "event") == "turn.end"), 10), "{:?}", read());
+        let entries = read();
+        let user: Vec<&Value> = entries.iter().map(|e| &e.event).filter(|e| s(e, "event") == "user.message").collect();
+        assert_eq!(user.len(), 1);
+        assert_eq!(s(user[0], "text"), "please fill 2 now");
+        assert_eq!(s(user[0], "id"), "local-1");
+        let at = |kind: &str| entries.iter().position(|e| s(&e.event, "event") == kind).unwrap();
+        assert!(at("user.message") < at("turn.end"));
+        assert!(entries.windows(2).all(|w| w[0].seq + 1 == w[1].seq && w[0].cursor < w[1].cursor));
+        c.close(id);
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    /// The stand-in chat of the tests below, journalled as `s<n>` in `dir`'s journal.
+    #[cfg(unix)]
+    fn journalled_standin(dir: &Path, session: &str) -> (crate::agent_chat::ChatSessions, Arc<crate::session_core::journal::Journal>, u32) {
+        use crate::providers::{Stored, Var};
+        std::fs::create_dir_all(dir.join("tmp")).unwrap();
+        std::fs::create_dir_all(dir.join("project")).unwrap();
+        let prog = Path::new(env!("CARGO_MANIFEST_DIR")).join("../scripts/standin-claude.sh").canonicalize().unwrap();
+        let var = |name: &str, value: &Path| Var { name: name.into(), value: value.to_string_lossy().into_owned() };
+        let mine = Stored { path: prog.to_string_lossy().into_owned(), env: vec![var("STANDIN_CLAUDE_NOTE", &dir.join("agent.note")), var("TMPDIR", &dir.join("tmp"))], ..Stored::default() };
+        let c = crate::agent_chat::ChatSessions::default();
+        let j = Arc::new(crate::session_core::journal::Journal::open(dir.join("journal")));
+        c.set_journal(j.clone());
+        let id = c.start_recorded_mine("claude", &dir.join("project"), session, &mine, CHAT_RECORD, |_| {}).unwrap();
+        (c, j, id)
+    }
+
+    /// CodeRabbit on #419: the agent can answer before the sending thread journals the person's message. Here the sender pauses
+    /// until the agent's whole turn is in the chat's record; the journal still has the message first.
+    #[cfg(unix)]
+    #[test]
+    fn the_person_s_message_is_journalled_before_an_answer_that_came_while_it_was_being_sent() {
+        use crate::agent_chat::tests::wait_for;
+        use crate::session_core::journal::READ_MAX;
+        let base = std::env::temp_dir().join(format!("manut-journal-order-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&base);
+        std::fs::create_dir_all(&base).unwrap();
+        let dir = base.canonicalize().unwrap();
+        let (c, j, id) = journalled_standin(&dir, "s14");
+        *c.after_input.lock().unwrap() = Some(Box::new(move |c| assert!(wait_for(|| c.waiting_notices(id) == 1, 10), "the agent never answered")));
+        c.input(id, Input::Send { text: "please fill 2 now".into(), images: vec![], id: "local-1".into() }).unwrap();
+        let entries = j.read("s14", None, READ_MAX).unwrap().entries;
+        let kinds: Vec<String> = entries.iter().map(|e| s(&e.event, "event")).collect();
+        let at = |kind: &str| kinds.iter().position(|k| k == kind).unwrap_or_else(|| panic!("no {kind}: {kinds:?}"));
+        assert!(at("user.message") < at("message"), "{kinds:?}");
+        assert!(at("user.message") < at("turn.end"), "{kinds:?}");
+        assert!(entries.windows(2).all(|w| w[0].seq + 1 == w[1].seq && w[0].cursor < w[1].cursor));
+        c.close(id);
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    /// CodeRabbit on #419: a send that pauses after the chat took it, while the chat is closed and its row's journal pruned,
+    /// must not make the pruned file again.
+    #[cfg(unix)]
+    #[test]
+    fn a_send_paused_across_a_close_and_a_prune_does_not_make_the_journal_again() {
+        let base = std::env::temp_dir().join(format!("manut-journal-pruned-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&base);
+        std::fs::create_dir_all(&base).unwrap();
+        let dir = base.canonicalize().unwrap();
+        let (c, j, id) = journalled_standin(&dir, "s15");
+        let file = dir.join("journal/s15.jsonl");
+        let j2 = j.clone();
+        *c.after_input.lock().unwrap() = Some(Box::new(move |c| {
+            c.close(id);
+            j2.prune(&[]).unwrap();
+        }));
+        c.input(id, Input::Send { text: "please fill 2 now".into(), images: vec![], id: "local-1".into() }).unwrap();
+        assert!(!file.exists(), "the closed row's journal was made again");
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn what_the_agent_says_while_an_input_is_sent_follows_it_and_a_refused_input_leaves_no_message() {
+        use crate::session_core::journal::{Journal, READ_MAX, SESSION_FILE, SESSION_MEMORY, TOTAL_MEMORY};
+        let j = Arc::new(Journal::with_bounds(None, SESSION_MEMORY, TOTAL_MEMORY, SESSION_FILE));
+        let p = Page::new("claude", Some("s8")).with_journal(Some(j.clone()));
+        let mut sink = p.recorder(|_| {});
+        let texts = || j.read("s8", None, READ_MAX).unwrap().entries.iter().map(|e| format!("{}:{}", s(&e.event, "event"), s(&e.event, "text"))).collect::<Vec<_>>();
+        // refused: what came meanwhile is kept, in order, and no message of the person's
+        let held = p.journal_gate().hold();
+        sink(line("one"));
+        assert!(texts().is_empty(), "held back behind the input");
+        drop(held);
+        assert_eq!(texts(), ["message:one"]);
+        // taken: the person's message, then what came meanwhile
+        let held = p.journal_gate().hold();
+        sink(line("two"));
+        held.taken(json!({"event": "user.message", "id": "local-1", "text": "hi"}));
+        assert_eq!(texts(), ["message:one", "user.message:hi", "message:two"]);
+        // a second input waits for the first, and a closed chat journals nothing, held back or not
+        let held = p.journal_gate().hold();
+        let gate = p.journal_gate();
+        let second = std::thread::spawn(move || gate.hold().taken(json!({"event": "user.message", "id": "local-3", "text": "later"})));
+        thread::sleep(Duration::from_millis(100));
+        held.taken(json!({"event": "user.message", "id": "local-2", "text": "first"}));
+        second.join().unwrap();
+        assert_eq!(texts()[3..], ["user.message:first", "user.message:later"]);
+        let held = p.journal_gate().hold();
+        sink(line("after close"));
+        p.stop_journal();
+        held.taken(json!({"event": "user.message", "id": "local-4", "text": "gone"}));
+        assert_eq!(texts().len(), 5);
+    }
+
+    /// CodeRabbit on #419: a chat closed between its spawn and its journal route being registered leaves no route open.
+    #[cfg(unix)]
+    #[test]
+    fn a_chat_closed_while_it_starts_keeps_no_journal_route() {
+        let base = std::env::temp_dir().join(format!("manut-journal-start-close-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&base);
+        std::fs::create_dir_all(&base).unwrap();
+        let dir = base.canonicalize().unwrap();
+        let (c, _j, id) = {
+            // the chat is started by hand here so the close can land inside the start
+            use crate::providers::{Stored, Var};
+            std::fs::create_dir_all(dir.join("tmp")).unwrap();
+            std::fs::create_dir_all(dir.join("project")).unwrap();
+            let prog = Path::new(env!("CARGO_MANIFEST_DIR")).join("../scripts/standin-claude.sh").canonicalize().unwrap();
+            let var = |name: &str, value: &Path| Var { name: name.into(), value: value.to_string_lossy().into_owned() };
+            let mine = Stored { path: prog.to_string_lossy().into_owned(), env: vec![var("STANDIN_CLAUDE_NOTE", &dir.join("agent.note")), var("TMPDIR", &dir.join("tmp"))], ..Stored::default() };
+            let c = crate::agent_chat::ChatSessions::default();
+            let j = Arc::new(crate::session_core::journal::Journal::open(dir.join("journal")));
+            c.set_journal(j.clone());
+            *c.in_start.lock().unwrap() = Some(Box::new(|c| c.close_all()));
+            let id = c.start_recorded_mine("claude", &dir.join("project"), "s15", &mine, CHAT_RECORD, |_| {}).unwrap();
+            (c, j, id)
+        };
+        assert_eq!(c.journal_routes(), 0, "chat {id} was closed, so its route is not left open");
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    /// CodeRabbit on #419: a DeepSeek Harness chat is held in `dsh`, not `live`, and still keeps its journal route until closed.
+    #[cfg(unix)]
+    #[test]
+    fn a_dsh_chat_keeps_its_journal_route_until_it_is_closed() {
+        use crate::providers::Stored;
+        let base = std::env::temp_dir().join(format!("manut-journal-dsh-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&base);
+        std::fs::create_dir_all(base.join("project")).unwrap();
+        let dir = base.canonicalize().unwrap();
+        let prog = Path::new(env!("CARGO_MANIFEST_DIR")).join("../scripts/standin-claude.sh").canonicalize().unwrap();
+        let mine = Stored { path: prog.to_string_lossy().into_owned(), ..Stored::default() };
+        let c = crate::agent_chat::ChatSessions::default();
+        c.set_journal(Arc::new(crate::session_core::journal::Journal::open(dir.join("journal"))));
+        let id = c.start_recorded_mine("dsh", &dir.join("project"), "s16", &mine, CHAT_RECORD, |_| {}).unwrap();
+        assert_eq!(c.journal_routes(), 1, "chat {id} is open in `dsh`, so its route stays");
+        c.close(id);
+        assert_eq!(c.journal_routes(), 0);
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    /// A page that begins loading while a chat is starting is one `detach_pages` cannot see the record of yet: the chat must not
+    /// keep that page's channel, or the new page could neither list nor adopt it.
+    #[cfg(unix)]
+    #[test]
+    fn a_chat_started_while_the_page_reloads_is_offered_to_the_new_page() {
+        use crate::providers::{Stored, Var};
+        let base = std::env::temp_dir().join(format!("manut-adopt-race-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&base);
+        std::fs::create_dir_all(base.join("tmp")).unwrap();
+        std::fs::create_dir_all(base.join("project")).unwrap();
+        let dir = base.canonicalize().unwrap();
+        let prog = Path::new(env!("CARGO_MANIFEST_DIR")).join("../scripts/standin-claude.sh").canonicalize().unwrap();
+        let var = |name: &str, value: &Path| Var { name: name.into(), value: value.to_string_lossy().into_owned() };
+        let mine = Stored { path: prog.to_string_lossy().into_owned(), env: vec![var("STANDIN_CLAUDE_NOTE", &dir.join("agent.note")), var("TMPDIR", &dir.join("tmp"))], ..Stored::default() };
+        let c = ChatSessions::default();
+        *c.in_start.lock().unwrap() = Some(Box::new(|c| c.detach_pages()));
+        let id = c.start_recorded_mine("claude", &dir.join("project"), "s13", &mine, CHAT_RECORD, |_| {}).unwrap();
+        assert_eq!(c.list().iter().map(|l| l.id).collect::<Vec<_>>(), [id], "no page listens to it, so the new page may take it up");
+        c.close(id);
+        let _ = std::fs::remove_dir_all(&base);
+    }
+
+    // ---- carried from item 218's branch (its CodeRabbit rounds on #422) ----
+
+    /// CodeRabbit on #422: a chat whose start was still completing when its page began loading another is offered to the page that
+    /// loads, not kept attached to the channel of the page that left.
+    #[cfg(unix)]
+    #[test]
+    fn a_chat_started_across_a_page_reload_is_listed_for_the_page_that_loads() {
+        use crate::agent_chat::ChatSessions;
+        use crate::providers::{Stored, Var};
+        let base = std::env::temp_dir().join(format!("manut-reload-chat-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&base);
+        std::fs::create_dir_all(base.join("tmp")).unwrap();
+        std::fs::create_dir_all(base.join("project")).unwrap();
+        let dir = base.canonicalize().unwrap();
+        let prog = Path::new(env!("CARGO_MANIFEST_DIR")).join("../scripts/standin-claude.sh").canonicalize().unwrap();
+        let var = |name: &str, value: &Path| Var { name: name.into(), value: value.to_string_lossy().into_owned() };
+        let mine = Stored { path: prog.to_string_lossy().into_owned(), env: vec![var("STANDIN_CLAUDE_NOTE", &dir.join("agent.note")), var("TMPDIR", &dir.join("tmp"))], ..Stored::default() };
+        let c = ChatSessions::default();
+        // the page begins loading another once the chat has started and before its record is kept (alpha's in_start hook)
+        *c.in_start.lock().unwrap() = Some(Box::new(|c| c.detach_pages()));
+        let across = c.start_recorded_mine("claude", &dir.join("project"), "s30", &mine, CHAT_RECORD, |_| {}).unwrap();
+        let same = c.start_recorded_mine("claude", &dir.join("project"), "s31", &mine, CHAT_RECORD, |_| {}).unwrap();
+        let listed: Vec<u32> = c.list().iter().map(|l| l.id).collect();
+        assert_eq!(listed, [across], "the chat the loading page never started is its to take; the one it started itself is not");
+        c.close(across);
+        c.close(same);
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    /// CodeRabbit on #422: an ask the agent raised while another was being answered stays replayable.
+    #[test]
+    fn answering_one_ask_leaves_one_raised_meanwhile() {
         let (p, _seen, mut sink) = page(CHAT_RECORD);
+        // alpha settles asks by what the adapter still holds ([`Page::keep_asks`]): "a" was answered, "b" was raised meanwhile
         sink(ask("a"));
         sink(ask("b"));
         p.keep_asks(&["b".to_string()]);
         assert_eq!(p.held().asks.keys().cloned().collect::<Vec<_>>(), ["b"]);
+    }
+
+    /// CodeRabbit on #422: what the terminal helper replays on a reattach is not journaled a second time.
+    #[test]
+    fn a_replayed_event_is_not_journaled_again() {
+        use crate::session_core::journal::{Journal, READ_MAX, SESSION_FILE, SESSION_MEMORY, TOTAL_MEMORY};
+        let j = Arc::new(Journal::with_bounds(None, SESSION_MEMORY, TOTAL_MEMORY, SESSION_FILE));
+        let p = Page::new("claude", Some("s8")).with_journal(Some(j.clone()));
+        let mut sink = p.recorder(|_| {});
+        sink(line("first"));
+        let mut again = ev("message", json!({"text": "first"}));
+        again["replay"] = Value::Bool(true);
+        sink(ChatOut::Event(again));
+        sink(line("second"));
+        assert_eq!(j.read("s8", None, READ_MAX).unwrap().entries.len(), 2);
     }
 }

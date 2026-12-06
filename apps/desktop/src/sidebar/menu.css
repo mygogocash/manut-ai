@@ -1,9 +1,13 @@
-/* The side menu (Sidebar.tsx), as the design canvas draws it: the shell rules of packages/ui-kit/app.css, lines 43 to
-   59 (.sb, .brand, .nav, .rec, .cnt, .acct, .planp), with the canvas's .ic, .ib and .av,
-   copied and scoped under the menu's root class, .sb. The scope matters: the desktop already has global .brand and .nav
-   rules (sidebar.css, still loaded for the disk chip, the usage meters and .vh), so the copied rules also set back what
-   those would otherwise lend the menu; each such line says so. The canvas's short token names map onto the desktop's
-   (src/theme/tokens.css): --mut is --aui-muted. Lines that are the desktop's own rather than the canvas's say so. */
+/* The side menu (Sidebar.tsx), as the chat-first redesign draws it (item 323): the design system's SidebarRow and Menu
+   (docs/design/redesign/design-system/components) and screens P3 and P13, on the shell rules the canvas gave the menu before
+   (packages/ui-kit/app.css, lines 43 to 59: .sb, .nav, .rec, .cnt, .acct, .planp, with the canvas's .ic, .ib and .av), copied
+   and scoped under the menu's root class, .sb. The scope matters: the desktop already has global .brand and .nav rules
+   (sidebar.css, still loaded for the disk chip, the usage meters and .vh), so the copied rules also set back what those would
+   otherwise lend the menu; each such line says so. The canvas's short token names map onto the desktop's (src/theme/tokens.css):
+   --mut is --aui-muted. Lines that are the desktop's own rather than the canvas's say so.
+
+   The menu's width stays the window grid's 196px (--side-w, which the person can drag wider): the redesign draws 220px, and
+   every panel's measure is taken against the grid's column, so that change is the layout's to make, not the menu's. */
 
 .sb {
   /* The canvas's root type (.r): the desktop's body text is 13px, and the canvas's screens are 14px. */
@@ -18,7 +22,8 @@
   padding: 10px 8px;
   background: var(--side);
   border-right: 1px solid var(--line);
-  /* The desktop's own: a short window scrolls the menu instead of cutting off the account row. */
+  /* The desktop's own: only the chats scroll, and a window too short for the links and the foot scrolls the whole menu
+     instead of cutting off the account row. */
   overflow-y: auto;
 }
 .sb .ic {
@@ -33,21 +38,11 @@
   /* This sets back sidebar.css's .nav svg, which greys every icon in a .nav. */
   color: inherit;
 }
-
-/* The brand mark and Search. */
-.sb .brand {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  padding: 4px 6px 10px;
-  /* This sets back sidebar.css's .brand. */
-  gap: 0;
-  flex: none;
-}
-.sb .sb-home,
 .sb .sb-mark {
   display: block;
-  border-radius: 7px;
+  flex: none;
+  /* the brand mark's own corner, 22.5% of its side */
+  border-radius: 22.5%;
 }
 .sb .ib {
   position: relative;
@@ -56,20 +51,81 @@
   justify-content: center;
   width: 34px;
   height: 34px;
-  margin-left: auto;
+  flex: none;
   border-radius: var(--rad);
   color: var(--aui-muted);
+  transition: var(--tr-control);
 }
 .sb .ib:hover {
   background: var(--hov);
   color: var(--ink);
 }
-/* Hide sits right beside Search (the owner's ask of 27 Nov 2026), both on the row's right */
-.sb .ib + .ib {
-  margin-left: 0;
+
+/* The top: the workspace's name, which opens the switcher (WorkspaceMenu.tsx; screen P3's .shop), and Hide on its right. */
+.sb .sb-top {
+  position: relative;
+  display: flex;
+  align-items: center;
+  gap: 2px;
+  flex: none;
+  padding-bottom: 6px;
+}
+/* The switcher opens across the whole top row, Hide's place too, from the row rather than from the button: a menu only as
+   wide as the name cut "New workspace…" short. */
+.sb .sb-top > .sb-popwrap {
+  position: static;
+  flex: 1;
+  min-width: 0;
+}
+.sb .sb-top .sb-pop-down {
+  /* 4px under the button, over the row's own 6px below it */
+  top: calc(100% - 2px);
+}
+.sb .sb-ws {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  width: 100%;
+  min-height: 38px;
+  padding: 0 8px;
+  border-radius: var(--rad-lg);
+  font-size: var(--fs-14);
+  font-weight: 600;
+  color: var(--ink);
+  text-align: left;
+  transition: var(--tr-control);
+}
+.sb .sb-ws:hover,
+.sb .sb-ws[aria-expanded="true"] {
+  background: var(--hov);
+}
+.sb .sb-ws > .ic {
+  color: var(--aui-muted);
+}
+/* The workspace's square: its first letter, in screen P3's warm fill. The letter is decoration beside the name, which is
+   read out; the fill is one of the literal colours the canvas allows, the same in light and dark. */
+.sb .sb-ws-sq {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 24px;
+  height: 24px;
+  flex: none;
+  border-radius: 7px;
+  background: #e8836b;
+  color: #fff;
+  font-size: var(--fs-12);
+  font-weight: 600;
+}
+.sb .sb-ws-n {
+  flex: 1;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
 }
 
-/* A menu row. New is always lit, as the canvas's first row is. */
+/* A row (SidebarRow): 34px, 13.5px ink, the hover fill fading in; the row of the page open has the fill and weight 500. */
 .sb .nav {
   position: relative;
   display: flex;
@@ -78,21 +134,33 @@
   min-height: 34px;
   padding: 0 10px;
   border-radius: var(--rad);
-  color: var(--aui-muted);
+  color: var(--ink);
+  transition: var(--tr-control);
   /* This sets back sidebar.css's .nav (12px type, its own padding) and makes the row a full-width button. */
   flex: none;
   width: 100%;
-  font-size: inherit;
+  font-size: var(--fs-13-5);
   text-align: left;
 }
 .sb .nav:hover,
 .sb .nav[aria-current="page"],
-.sb .nav.new {
+.sb .nav[aria-expanded="true"] {
   background: var(--hov);
-  color: var(--ink);
 }
 .sb .nav[aria-current="page"] {
   font-weight: 500;
+}
+.sb .nav-t {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.sb .sb-links {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  flex: none;
 }
 /* The count of open asks beside Needs you. */
 .sb .cnt {
@@ -109,7 +177,21 @@
   font-variant-numeric: tabular-nums;
 }
 
-/* Recent: the heading the canvas writes in quiet 12px, then one line per thread. */
+/* The chats (ChatList.tsx): the one part of the menu that scrolls, so the links and the foot stay where they are. It keeps a
+   few rows' height before the whole menu scrolls instead. */
+.sb .sb-chats {
+  flex: 1 1 auto;
+  min-height: 120px;
+  overflow-y: auto;
+  overscroll-behavior: contain;
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  /* room for a focused row's ring, which the scroll box would otherwise cut */
+  margin: 0 -4px;
+  padding: 0 4px 4px;
+}
+/* A group's heading (Today, Yesterday, This week, Earlier; Pinned, Working, Done for now): quiet 12px. */
 .sb .sb-h {
   flex: none;
   padding: 12px 10px 4px;
@@ -126,21 +208,38 @@
 }
 .sb .rec {
   position: relative;
-  display: block;
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  column-gap: 6px;
+  min-height: 34px;
   padding: 6px 10px;
   border-radius: var(--rad);
-  font-size: var(--fs-13);
-  color: var(--aui-muted);
-  white-space: nowrap;
-  overflow: hidden;
-  text-overflow: ellipsis;
+  font-size: var(--fs-13-5);
+  color: var(--ink);
+  transition: var(--tr-control);
   /* The desktop's own: a full-width button, not the canvas's link. */
   width: 100%;
   text-align: left;
 }
-.sb .rec:hover {
+.sb .rec:hover,
+.sb .rec:focus-visible,
+.sb .rec-li.menu-open > .rec {
   background: var(--hov);
-  color: var(--ink);
+}
+/* The title, cut with an ellipsis (its whole in the row's tooltip), leaving room on the right for the dot or "···". */
+.sb .rec .rec-t {
+  flex: 1;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.sb .rec-li.has-dot > .rec,
+.sb .rec-li:hover > .rec,
+.sb .rec-li:focus-within > .rec,
+.sb .rec-li.menu-open > .rec {
+  padding-right: 30px;
 }
 /* The canvas's larger touch targets: each row and button reaches 5px past its top and bottom. */
 .sb .nav::after,
@@ -151,12 +250,78 @@
   inset: -5px 0;
 }
 
-/* The foot: what the runtime and this computer add, then the budget pill and the account row. */
+/* A chat's dot (SidebarRow): blue while a member works in it, pulsing as the working dot does; amber, still, while it waits
+   for the person. "···" takes its place on hover, on keyboard focus and while the row's menu is open. */
+.sb .rec-dot {
+  position: absolute;
+  top: 50%;
+  right: 12px;
+  width: 7px;
+  height: 7px;
+  margin-top: -3.5px;
+  border-radius: 50%;
+  pointer-events: none;
+}
+.sb .rec-dot.live {
+  background: var(--aui-blue);
+  animation: var(--anim-pulse);
+}
+.sb .rec-dot.wait {
+  background: var(--aui-amber);
+}
+.sb .rec-li:hover > .rec-dot,
+.sb .rec-li:focus-within > .rec-dot,
+.sb .rec-li.menu-open > .rec-dot {
+  opacity: 0;
+}
+
+/* While the chats are read: three quiet bars (the app's Loading), never a spinner. */
+.sb .sb-skel-list {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  padding: 14px 10px;
+}
+.sb .sb-skel {
+  display: block;
+  height: 12px;
+}
+.sb .sb-skel:nth-child(2) {
+  width: 78%;
+}
+.sb .sb-skel:nth-child(3) {
+  width: 62%;
+}
+/* No chat yet: one quiet line where the list would be. */
+.sb .sb-none {
+  margin: 0;
+  padding: 12px 10px;
+  font-size: var(--fs-13);
+  color: var(--aui-muted);
+}
+/* More chats: a quiet button at the list's end, which the list also presses when its end scrolls into view. */
+.sb .sb-more-chats {
+  width: 100%;
+  min-height: 30px;
+  padding: 0 10px;
+  border-radius: var(--rad);
+  font-size: var(--fs-12);
+  color: var(--aui-muted);
+  text-align: left;
+  transition: var(--tr-control);
+}
+.sb .sb-more-chats:hover {
+  background: var(--hov);
+  color: var(--ink);
+}
+
+/* The foot: what the runtime and this computer add, the notice and the budget pill, then More, Code and the account row. */
 .sb .sb-foot {
   margin-top: auto;
   display: flex;
   flex-direction: column;
   gap: 2px;
+  flex: none;
   padding-top: 6px;
 }
 /* Which runtime the app runs on (ModeLine.tsx): quiet, small and muted, so it reads as a fact, not a control. */
@@ -165,7 +330,7 @@
   max-width: 100%;
   padding: 2px 10px;
   border-radius: var(--rad);
-  font-size: var(--fs-11);
+  font-size: var(--fs-12);
   color: var(--aui-muted);
   text-align: left;
   overflow: hidden;
@@ -195,6 +360,7 @@
   font-size: var(--fs-13);
   font-variant-numeric: tabular-nums;
 }
+/* The person's name, which opens the account menu (screen P3's .me). */
 .sb .acct {
   display: flex;
   align-items: center;
@@ -202,13 +368,16 @@
   min-height: 44px;
   padding: 0 8px;
   border-radius: var(--rad);
-  font-size: var(--fs-13);
+  font-size: var(--fs-13-5);
+  color: var(--ink);
+  transition: var(--tr-control);
   /* The desktop's own: a full-width button, not the canvas's link. */
   width: 100%;
   text-align: left;
 }
 .sb .acct:hover,
-.sb .acct[aria-current="page"] {
+.sb .acct[aria-current="page"],
+.sb .acct[aria-expanded="true"] {
   background: var(--hov);
 }
 .sb .acct-n {
@@ -230,22 +399,8 @@
   border-radius: var(--rad-pill);
   background: #efd3cc;
   color: #111110;
-  font-size: var(--fs-11);
+  font-size: var(--fs-12);
   font-weight: 600;
-}
-
-/* The desktop's own (the canvas draws no switcher; docs/several-shops.md): the account row with the shop switcher at its
-   end, the list of shops that opens above it, and the notice that a shop's place ended. The row keeps the canvas's look;
-   the switcher is a quiet icon button like Search, and the list a small menu on the overlay ground. */
-.sb .acct-row {
-  position: relative;
-  display: flex;
-  align-items: center;
-  gap: 2px;
-}
-.sb .acct-row .acct {
-  flex: 1;
-  min-width: 0;
 }
 /* A shop the person only helps at, said after its name as the switcher's list says it: a quiet word, never cut, which the
    name gives way to. */
@@ -255,64 +410,19 @@
   border: 1px solid var(--line);
   border-radius: var(--rad-pill);
   color: var(--aui-muted);
-  font-size: var(--fs-11);
-}
-.sb .acct-switch {
-  flex: none;
-  margin-left: 0;
-}
-.sb .shop-menu {
-  position: absolute;
-  bottom: calc(100% + 4px);
-  left: 0;
-  right: 0;
-  z-index: 20;
-  display: flex;
-  flex-direction: column;
-  gap: 2px;
-  padding: 4px;
-  border-radius: var(--rad-lg);
-  background: var(--pop);
-  box-shadow: var(--pop-shadow);
-  --rise-by: var(--arrive-by);
-  animation: var(--anim-arrive);
-}
-.sb .shop-item {
-  display: flex;
-  align-items: center;
-  gap: 8px;
-  min-height: 36px;
-  padding: 0 10px;
-  border-radius: var(--rad);
-  font-size: var(--fs-13);
-  color: var(--ink);
-  text-align: left;
-}
-.sb .shop-item:hover,
-.sb .shop-item:focus-visible {
-  background: var(--hov);
-}
-.sb .shop-item[aria-checked="true"] {
-  font-weight: 600;
-}
-.sb .shop-n {
-  flex: 1;
-  min-width: 0;
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
-}
-.sb .shop-r {
-  flex: none;
-  font-size: var(--fs-11);
+  font-size: var(--fs-12);
   font-weight: 400;
-  color: var(--aui-muted);
 }
-.sb .shop-tick {
+/* The quiet dot for an update that is ready (UpdateDot.tsx), after the person's name: the accent, small, still. It never moves or
+   blinks, so it holds for a person who asked for less motion, and it is not the only sign: the button's name says "update ready". */
+.sb .acct-dot {
   flex: none;
-  width: 12px;
-  text-align: center;
+  width: 8px;
+  height: 8px;
+  border-radius: var(--rad-pill);
+  background: var(--accent);
 }
+/* That the person's place in a shop ended (docs/several-shops.md), above the foot's rows until dismissed. */
 .sb .sb-shop-note {
   display: flex;
   align-items: flex-start;
@@ -332,7 +442,109 @@
   height: 24px;
 }
 
-/* The desktop's own (item 76): a Recent row's quiet "more" button, a pinned row's mark and a settled row's small, quiet type. The
+/* The three small menus (SidePop.tsx: the switcher, More, the account menu), as the design system's Menu draws them: on the
+   overlay ground with a hairline and the card shadow, 4px inside; they arrive 4px towards where they open and leave with a
+   short fade. Each opens over the sidebar, as wide as its button (the switcher as wide as the top row), so it never leaves
+   the window. */
+.sb .sb-popwrap {
+  position: relative;
+  flex: none;
+}
+.sb .sb-pop {
+  position: absolute;
+  left: 0;
+  right: 0;
+  z-index: 20;
+  display: flex;
+  flex-direction: column;
+  padding: 4px;
+  border: 1px solid var(--aui-border);
+  border-radius: var(--rad-lg);
+  background: var(--aui-overlay);
+  box-shadow: var(--aui-shadow-card);
+  animation: var(--anim-arrive);
+}
+.sb .sb-pop-down {
+  top: calc(100% + 4px);
+  --rise-by: calc(-1 * var(--arrive-by));
+}
+.sb .sb-pop-up {
+  bottom: calc(100% + 4px);
+  --rise-by: var(--arrive-by);
+}
+.sb .sb-pop[data-leaving] {
+  animation: var(--anim-leave);
+}
+.sb .sb-pop-step {
+  display: flex;
+  flex-direction: column;
+}
+/* A menu's item: 34px, 13.5px, its icon or tick first; the key that does the same sits at its end in the mono face. */
+.sb .sb-mi {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  min-height: 34px;
+  padding: 0 10px;
+  border-radius: var(--rad);
+  font-size: var(--fs-13-5);
+  color: var(--ink);
+  text-align: left;
+  transition: var(--tr-control);
+}
+.sb .sb-mi:hover,
+.sb .sb-mi:focus-visible {
+  background: var(--hov);
+}
+.sb .sb-mi[aria-current="page"],
+.sb .sb-mi[aria-checked="true"] {
+  font-weight: 500;
+}
+.sb .sb-mi-static {
+  cursor: default;
+}
+.sb .sb-mi-static:hover {
+  background: none;
+}
+.sb .sb-mi-tick {
+  display: inline-flex;
+  width: 16px;
+  flex: none;
+  justify-content: center;
+}
+.sb .sb-mi-n {
+  flex: 1;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.sb .sb-mi-r {
+  flex: none;
+  font-size: var(--fs-12);
+  font-weight: 400;
+  color: var(--aui-muted);
+}
+.sb .sb-mi-k {
+  flex: none;
+  margin-left: auto;
+  font-family: var(--mono);
+  font-size: var(--fs-12);
+  color: var(--aui-muted);
+}
+.sb .sb-mi-on {
+  flex: none;
+  margin-left: auto;
+  color: var(--aui-muted);
+}
+.sb .sb-sep {
+  flex: none;
+  height: 1px;
+  margin: 4px 0;
+  background: var(--aui-border);
+}
+
+/* The desktop's own (item 76): a chat row's quiet "···" button, a pinned row's mark and a settled row's small, quiet type. The
    button shows on hover, on focus and while its menu is open, so no row carries a button it does not need. */
 .sb .rec-li {
   position: relative;
@@ -342,14 +554,15 @@
   top: 50%;
   right: 4px;
   transform: translateY(-50%);
-  width: 22px;
-  height: 22px;
+  width: 24px;
+  height: 24px;
   border-radius: var(--r-sm);
   color: var(--aui-muted);
   opacity: 0;
+  transition: var(--tr-control);
 }
 .sb .rec-li:hover .rec-more,
-.sb .rec-more:focus-visible,
+.sb .rec-li:focus-within .rec-more,
 .sb .rec-li.menu-open .rec-more {
   opacity: 1;
 }
@@ -358,12 +571,12 @@
   color: var(--ink);
 }
 .sb .rec-pin {
-  display: inline-block;
-  margin-right: 6px;
+  display: inline-flex;
+  flex: none;
   color: var(--aui-muted);
-  vertical-align: -3px;
 }
 .sb .rec-li.settled .rec {
+  min-height: 28px;
   padding-top: 3px;
   padding-bottom: 3px;
   font-size: var(--fs-12);
@@ -377,18 +590,35 @@
 }
 /* Why a chat settled by itself (item 94): its quiet second line */
 .sb .rec .rec-why {
-  display: block;
+  flex: 0 0 100%;
+  min-width: 0;
   overflow: hidden;
   text-overflow: ellipsis;
+  white-space: nowrap;
   font-size: var(--fs-12);
   color: var(--muted);
 }
 
-/* The desktop's own (item 167a): the lanes listed in Recent's place while the code mode is open (MenuLanes.tsx). A lane is a Recent
-   row with the lane's one mark before its title (the kit's status dot, KitStatus's dotst, in the tone of the band's tag: LaneDot.tsx
-   and laneDot.css, item 167b); the open lane takes the hover fill and the ink, as KitNavigation marks an open Recent item; a helper
-   lane sits indented under its lead, as the band draws it; and the More button shows while the row has the keyboard focus too, as
-   well as on hover. Only the working dot pulses: Needs you and a failure appear and stay still (docs/motion.md). */
+/* The desktop's own (item 167a): the lanes listed in the chats' place while the code mode is open (MenuLanes.tsx). A lane is a
+   chat row with the lane's one mark before its title (the kit's status dot, KitStatus's dotst, in the tone of the band's tag:
+   LaneDot.tsx and laneDot.css, item 167b); the open lane takes the hover fill and the ink, as KitNavigation marks an open
+   Recent item; a helper lane sits indented under its lead, as the band draws it; and the More button shows while the row has
+   the keyboard focus too, as well as on hover. Only the working dot pulses: Needs you and a failure appear and stay still
+   (docs/motion.md). */
+.sb .lane-li .rec {
+  display: block;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.sb .lane-li .rec .rec-why {
+  display: block;
+}
+.sb .lane-li .rec-pin {
+  display: inline-block;
+  margin-right: 6px;
+  vertical-align: -3px;
+}
 .sb .lane-li .rec[aria-current="true"] {
   background: var(--hov);
   color: var(--ink);
@@ -408,9 +638,6 @@
 }
 .sb .lane-li.helper .rec {
   padding-left: 22px;
-}
-.sb .lane-li:focus-within .rec-more {
-  opacity: 1;
 }
 /* Why Open in <editor> failed (item 107), under the row, in the band's quiet words */
 .sb .lane-li .lane-editor-why {

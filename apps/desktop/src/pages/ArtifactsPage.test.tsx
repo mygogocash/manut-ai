@@ -1,6 +1,8 @@
 // The Artifacts page (item 83), drawn from the state it is given as menuPages.test.tsx draws the menu's pages: why Share cannot be used
 // yet in each case, with nothing to send; the ask, which shows exactly what will be published and that anyone with the link can open
 // it; the list with Open, Copy link and Remove; and Practice, which refuses every link op.
+import { readFileSync } from "node:fs";
+import { join } from "node:path";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { renderToString } from "react-dom/server";
 import { setLang, t } from "../i18n";
@@ -11,8 +13,9 @@ import { ArtifactsPage, ArtifactsView, gate, type ArtifactsViewProps } from "./A
 import { blockedReason, ownSkills, planFromFile, planFromReads, sizeText } from "./artifacts";
 import { FileReview } from "../runtime/fileReview";
 import type { ReadSkill, SkillsPlan } from "../runtime/skillBundle";
+import { withoutTags } from "../withoutTags";
 
-const words = (html: string) => html.replace(/<[^>]*>/g, " ").replace(/&quot;/g, '"').replace(/&#x27;/g, "'").replace(/&amp;/g, "&").replace(/\s+/g, " ");
+const words = (html: string) => withoutTags(html).replace(/&quot;/g, '"').replace(/&#x27;/g, "'").replace(/&amp;/g, "&").replace(/\s+/g, " ");
 const NOW = Date.UTC(2026, 10, 25, 5);
 const LINK: ArtifactLink = { id: "art-1", title: "Menu", kind: "html", bytes: 2560, createdAt: NOW / 1000 - 3600, url: "https://links.example/a/s.k" };
 const PLAN: SharePlan = { shop: "pilot:shop-a", title: "Opening hours", kind: "markdown", text: "# Open every day", bytes: 16 };
@@ -39,11 +42,11 @@ describe("why Share cannot be used yet", () => {
   it("says it in plain words for the switch, Practice, no sign-in, and the API's own reasons, with Share off", () => {
     const cases: [ArtifactsViewProps["state"], string][] = [
       [{ kind: "switched_off" }, "Publishing public links is off on this Mac. Turn it on in Settings › Artifacts."],
-      [{ kind: "practice" }, "Public links can be made once Manut AI is connected to your shop."],
-      [{ kind: "signed_out" }, "Sign in to your shop first: a link belongs to your shop's account."],
+      [{ kind: "practice" }, "Public links can be made once Manut AI is connected to your workspace."],
+      [{ kind: "signed_out" }, "Sign in to your workspace first: a link belongs to your workspace's account."],
       [{ kind: "ready", shop: "s", publishing: "feature_disabled" }, "Public links are not turned on for Manut AI yet."],
       [{ kind: "ready", shop: "s", publishing: "artifact_origin_not_configured" }, "Public links have no web address of their own yet, so none can be made."],
-      [{ kind: "failed", code: "owner_only", message: t("art.err.ownerOnly") }, "Only the shop's owner shares or removes its links."],
+      [{ kind: "failed", code: "owner_only", message: t("art.err.ownerOnly") }, "Only the workspace's owner shares or removes its links."],
     ];
     for (const [state, said] of cases) {
       const html = draw({ state });
@@ -242,5 +245,23 @@ describe("sharing skills as a link (item 84)", () => {
     expect(html).toContain('data-testid="skl-pick-settings"');
     // while the picker is open, neither share button can start another
     expect(/<button[^>]*disabled=""[^>]*data-testid="art-share-skills"/.test(html)).toBe(true);
+  });
+});
+
+describe("the empty page (item 307)", () => {
+  it("has an icon, one line and one action, like Needs you and History, and the action is Share", () => {
+    const html = draw({});
+    expect(html).toContain('data-testid="artifacts-empty"');
+    expect(words(html.slice(html.indexOf('data-testid="artifacts-empty"')))).toContain("No public links yet");
+    expect(html).toMatch(/<button[^>]*class="btn dark"[^>]*data-testid="art-empty-share"[^>]*>Share a file as a link<\/button>/);
+    // where Share cannot be used the empty page's button is held back as the top bar's is, and says why in the banner
+    expect(/<button[^>]*disabled=""[^>]*data-testid="art-empty-share"/.test(draw({ state: { kind: "ready", shop: "s", publishing: "feature_disabled" } }))).toBe(true);
+  });
+
+  it("draws a button it cannot use outlined and faint, never as a grey filled primary", () => {
+    const css = readFileSync(join(__dirname, "home.css"), "utf8");
+    const rule = /\.mpage \.btn\.dark:disabled \{([^}]*)\}/.exec(css)?.[1] ?? "";
+    expect(rule).toContain("background: transparent");
+    expect(rule).toMatch(/opacity: 0\.[1-5]/);
   });
 });

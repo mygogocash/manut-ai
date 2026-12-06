@@ -31,9 +31,9 @@ export const kit: Record<keyof typeof en, string> = {
   "kit.seeChange": "查看改动",
   "kit.sample.title": "预览",
   "kit.sample.tag": "示例",
-  "kit.sample.shop_id": "预览中还没有店铺 ID，所以二维码是示例。",
+  "kit.sample.shop_id": "预览中还没有商户 ID，所以二维码是示例。",
   "kit.sample.key": "预览中还没有 {name} 的值，所以需要它的部分是示例。",
-  "kit.sample.add.shop_id": "添加店铺 ID",
+  "kit.sample.add.shop_id": "添加商户 ID",
   "kit.sample.add.key": "添加这个值",
   "kit.sample.vault": "保管项目密钥的保险库会晚一些推出。在那之前，预览会一直使用示例，所以测试付款不会误入你的账户。",
   "kit.moved.one": "Kit 工作期间，{base} 发生了变化。有 1 个文件需要同时保留两边的改动。",
@@ -91,6 +91,8 @@ export const kit: Record<keyof typeof en, string> = {
   "kit.say.script": "运行项目的 {name} 脚本，该脚本未经事先检查。",
   "kit.say.unknown": "运行 {program}，该程序未经事先检查。",
   "kit.say.opaque": "运行一条无法事先读懂的命令。",
+  "kit.say.gitRuns": "运行 git 设置中指定的程序，该程序未经事先检查。",
+  "kit.say.gitKey": "显示保存在 git 设置中的密钥。",
   // item 251e: the owner's view draws the project's lanes as rows of work under this heading
   "kit.work": "Kit 的工作",
 };

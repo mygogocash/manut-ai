@@ -30,7 +30,8 @@
 //! exactly what a phone could do then, and Answer is written as no level at all, so a build from before the item still
 //! reads every record whose phone was never narrowed. A level this build does not know is refused with the whole
 //! document, as any field it cannot read is: never read as Answer or anything wider. The page checks the level for every
-//! request; the shell only keeps it.
+//! request, and since item 206 the shell's gate (`remote_gate.rs`) checks it too, from the levels it learns here each time
+//! the record is read or written.
 
 use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
@@ -678,6 +679,15 @@ pub mod relay_key {
     }
 }
 
+/// Passes a keychain read through, and when it failed makes the shell's gate forget every phone first: an item that cannot
+/// be read must not leave the last grant it held in force (item 206). A later read that works teaches the gate again.
+pub fn forget_on_failure<T>(read: Result<T, &'static str>) -> Result<T, &'static str> {
+    if read.is_err() {
+        crate::remote_gate::learn(None);
+    }
+    read
+}
+
 #[cfg(target_os = "macos")]
 pub mod mac {
     use super::{b64url, host_id, is_relay_challenge, page_text, parse, relay_key, write_text, Doc, ACCOUNT};
@@ -687,13 +697,21 @@ pub mod mac {
     use zeroize::Zeroizing;
 
     /// Reading the document and writing it back are one step under this lock, so two changes at once never lose one.
-    static LOCK: Mutex<()> = Mutex::new(());
+    /// Visible to this file's tests too, because they learn into the same process-wide gate that every read and change here updates.
+    pub(super) static LOCK: Mutex<()> = Mutex::new(());
 
     /// The item as the page is given it: no `d`, and K only `with_k`.
     pub fn read(keychain: &SecKeychain, with_k: bool) -> Result<Option<Zeroizing<String>>, &'static str> {
         let _lock = LOCK.lock().unwrap_or_else(|e| e.into_inner());
-        let Some(held) = read_item(keychain, ACCOUNT)? else { return Ok(None) };
-        match parse(&held) {
+        // The shell's gate learns each phone's level from what is kept, here and after every write (item 206), so the page
+        // never tells it one. An item that is missing or unreadable keeps no phone, so the gate admits none.
+        let Some(held) = super::forget_on_failure(read_item(keychain, ACCOUNT))? else {
+            crate::remote_gate::learn(None);
+            return Ok(None);
+        };
+        let doc = parse(&held);
+        crate::remote_gate::learn(doc.as_ref());
+        match doc {
             Some(doc) => page_text(&doc, with_k).map(Some),
             None => Ok(None),
         }
@@ -715,13 +733,49 @@ pub mod mac {
         let _lock = LOCK.lock().unwrap_or_else(|e| e.into_inner());
         let doc = read_item(keychain, ACCOUNT)?.and_then(|held| parse(&held)).unwrap_or_default();
         let next = edit(doc)?;
-        write_item(keychain, ACCOUNT, &write_text(&next)?)
+        write_item(keychain, ACCOUNT, &write_text(&next)?)?;
+        // Learned only once written, so the gate never holds a level the keychain does not (item 206).
+        crate::remote_gate::learn(Some(&next));
+        Ok(())
     }
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// A keychain read that fails leaves the gate holding no phone, so a grant learned before it cannot admit anything.
+    #[test]
+    fn an_unreadable_item_makes_the_gate_forget_its_grants() {
+        let id = "AAAAAAAA-AAAA-4AAA-8AAA-AAAAAAAAAAAA";
+        let phone = Device {
+            id: id.into(),
+            name: "Phone".into(),
+            paired_at: 1,
+            last_seen: None,
+            k: "0".repeat(64),
+            token_hash: "A".repeat(43),
+            credential_id: "cred".into(),
+            public_key: "A".repeat(43),
+            sign_count: 0,
+            level: Level::Work,
+            terminal: false,
+            manage: false,
+        };
+        // On macOS the keychain tests run in this process and each read or change teaches the same gate, so this sequence
+        // holds their lock to keep another test from replacing the grants between the learn and the assertions.
+        #[cfg(target_os = "macos")]
+        let _serial = super::mac::LOCK.lock().unwrap_or_else(|e| e.into_inner());
+        crate::remote_gate::learn(Some(&Doc { v: 1, host: None, devices: vec![phone] }));
+        {
+            let gate = crate::remote_gate::gate();
+            assert!(gate.as_ref().unwrap().admit(id, "list", crate::remote_gate::Form::Full).is_ok());
+        }
+        assert_eq!(forget_on_failure::<u8>(Err("keychain")), Err("keychain"));
+        assert_eq!(forget_on_failure(Ok(7u8)), Ok(7));
+        let gate = crate::remote_gate::gate();
+        assert_eq!(gate.as_ref().unwrap().admit(id, "list", crate::remote_gate::Form::Full), Err("unknown_device"));
+    }
 
     const D: &str = "ND3D5rH1njNLwBqTX5kqQnpFLNKx73U6tRrpFvS5o1g";
     const X: &str = "ib4IYB2I05R5eSGPoGQYYa5fikBQPHuN_FW2mvDAWps";

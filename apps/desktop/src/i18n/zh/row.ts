@@ -46,6 +46,14 @@ export const row: Record<keyof typeof en, string> = {
   "row.why.quiet": "安静了 {n} 天，暂时完成",
   "row.why.quiet1": "安静了一天，暂时完成",
   "row.why.merged": "暂时完成：拉取请求已合并",
-  // Remove, on a conversation's row menu (item 102l-6)
-  "row.removeChat": "Remove conversation…",
+  // Remove, on a conversation's row menu (item 102l-6), worded Delete… by the chat-first redesign (item 323)
+  "row.removeChat": "删除…",
+  // the chat row's menu in the chat-first redesign (item 323, chat.md "Rename, pin, share or delete a chat"): Rename and
+  // Share… are drawn where the flow puts them and wait for the runtime to rename and share a chat; Delete… waits for the
+  // connection while the API cannot be reached
+  "row.rename": "重命名",
+  "row.share": "共享…",
+  "row.soon": "暂不可用",
+  "row.needsConnection": "需要连接网络",
+  "row.movedTo": "已将 {name} 移到置顶聊天的第 {n} 位（共 {total} 个）",
 };

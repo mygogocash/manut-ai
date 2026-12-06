@@ -109,6 +109,10 @@ tauri-plugin-updater = "2"
 # Only lib.rs's tests: Tauri's mock runtime (`tauri::test`), so a command can be sent through Tauri's own check as a framed
 # page's call arrives, and seen refused. The feature adds no crate (Cargo.lock is unchanged).
 tauri = { version = "2", features = ["test"] }
+# Only session_core/journal.rs's tests (item 217): the journal's protocol types are written once in Rust, and a test writes
+# their TypeScript for the page (src/sessions/journalProtocol.gen.ts) and fails when the file in the repository differs, as
+# codex-rs does with ts-rs (MIT). Being a development dependency, it never reaches the app. It adds ts-rs, its macros and termcolor.
+ts-rs = "12.0.1"
 
 [target.'cfg(target_os = "macos")'.dev-dependencies]
 # Only api_link.rs's tests: they make a throwaway keychain and must take it off the search list again (the sys crate is a

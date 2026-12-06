@@ -12,8 +12,9 @@ import { expect, test, type Locator, type Page } from "@playwright/test";
 import { mkdirSync } from "node:fs";
 import { join } from "node:path";
 import { chatOpen, openChat, startDone } from "./start";
+import { MOCK_PORT } from "./mockPort";
 
-const MOCK = Number(process.env.MANUT_MOCK_PORT || 5308);
+const MOCK = MOCK_PORT;
 const DIR = process.env.ASK_SHOTS || "";
 const THEMES = ["light", "dark"] as const;
 type Theme = (typeof THEMES)[number];
@@ -333,7 +334,7 @@ for (const theme of THEMES) {
       ],
     });
     await mock("mock.ask", { bot: "friren", kind: "approval" });
-    await page.getByTestId("menu-home").click();
+    await page.getByTestId("menu-new").click();
     const rows = page.getByTestId("home-need");
     await expect(rows).toHaveCount(2);
     const plain = rows.filter({ hasText: "git status --short" });

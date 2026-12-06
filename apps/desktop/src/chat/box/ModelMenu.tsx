@@ -18,6 +18,7 @@ import { EffortCard } from "./EffortCard";
 import { brandColour, defaultEffort, effortTitle } from "./effort";
 import { settingUltrathink, ultrathinkRow } from "./ultrathink";
 import { useBoxDraft } from "./boxDraft";
+import { offerModelMenu } from "./askModel";
 
 /** One model the agent listed. */
 export interface BoxModel {
@@ -79,6 +80,9 @@ export interface ModelMenuProps {
   foot: string;
   /** Where the card opens: above the box, as a chat's does, or below it where the box sits high on the page (Home's, item 248). */
   side?: "top" | "bottom";
+  /** The key of the chat this box belongs to: the thread's "Try a faster model" (after a minute of waiting) opens this menu, on its
+   *  list of models, by it. Left out where there is no thread beside the box (Home's). */
+  chat?: string;
 }
 
 /** The model and its effort, as one quiet button in the chat box; the card opens above the box (or below it, with `side`). */
@@ -134,6 +138,18 @@ export function ModelMenu(p: ModelMenuProps) {
     fromList.current = true;
     setView("effort");
   };
+  // the thread's "Try a faster model" (askModel.ts): open straight on the models, with the search cleared. It only opens the list;
+  // picking is the person's, in the list, as ever
+  const chatKey = p.chat;
+  useEffect(() => {
+    if (!chatKey) return;
+    return offerModelMenu(chatKey, () => {
+      setView("models");
+      setQuery("");
+      setActive(0);
+      setOpen(true);
+    });
+  }, [chatKey]);
   const level = held ?? p.effort;
   const pickLevel = (next: string) => {
     if (!p.canPick || next === level || !p.efforts.includes(next)) return;

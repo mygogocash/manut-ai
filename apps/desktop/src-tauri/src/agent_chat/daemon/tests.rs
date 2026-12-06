@@ -295,8 +295,9 @@ fn missing_or_misaligned_tape_and_account_changes_refuse_replay() {
     for key in ["s", "s1/2", "../s1", "lane-1"] {
         assert!(!valid_lane_key(key));
     }
-    for agent in ["pi", "omo", "omp", "opencode", "grok", "not-an-agent"] {
-        assert!(Seed::new(agent, Path::new("/private/tmp"), None, None, false, "s1").is_none());
+    // pi and OmO never ask, DeepSeek Harness and Oh My Hermes run no process to keep, and an id no agent could have stays out
+    for agent in ["pi", "omo", "dsh", "omh", "Not An Agent", ""] {
+        assert!(Seed::new(agent, Path::new("/private/tmp"), None, None, false, "s1").is_none(), "{agent}");
     }
 }
 
@@ -671,4 +672,718 @@ fn a_replayed_usage_line_is_not_recorded_and_a_live_one_is() {
     assert!(!file.exists(), "a replayed line was recorded");
     state.lines(format!("{RATE_EVENT}\n").as_bytes(), true);
     assert!(file.exists(), "a live line was not recorded");
+}
+
+/// Slice b of Manut AI's own MCP servers: a Codex lane's thread is handed the app's servers as a chat's is, from the seed
+/// the lane's adapter is made from; the lane's record never keeps them (a replay discards what its adapter writes, and a
+/// record that another version of the app reads has no field it does not know); a Claude Code lane's seed takes none, since
+/// its servers are in its file.
+#[test]
+fn a_codex_lanes_thread_is_handed_the_apps_servers_and_its_record_keeps_none() {
+    let mut config = serde_json::Map::new();
+    config.insert("mcp_servers.shop-db".into(), json!({"command": "/bin/sh", "env_vars": ["MANUT_MCP_1"]}));
+    let codex = seed("codex").with_servers(&config);
+    let (mut state, _) = State::new(codex.clone(), true).unwrap();
+    let thread = state
+        .lines(b"{\"id\":1,\"result\":{}}\n", true)
+        .into_iter()
+        .flat_map(|(_, step)| step.write)
+        .filter_map(|w| serde_json::from_str::<Value>(&w).ok())
+        .find(|w| w["method"] == "thread/start")
+        .expect("a thread is started");
+    assert_eq!(thread["params"]["config"], Value::Object(config.clone()));
+    let record = serde_json::to_string(&codex).unwrap();
+    assert!(!record.contains("mcp_servers") && !record.contains("MANUT_MCP_"), "{record}");
+    let read_back: Seed = serde_json::from_str(&record).unwrap();
+    assert!(read_back.servers.is_empty());
+    assert!(seed("claude").with_servers(&config).servers.is_empty());
+}
+
+// ---- Item 268: the replays of oh-my-pi, the ACP agents and the custom agents, each proved before it is kept --------------
+
+/// One thing that happened to a live lane, in order: a line the agent printed whose automatic reply (if any) reached it, a
+/// line whose automatic reply had not been sent when the app detached, or something the person did.
+enum Act {
+    Line(String),
+    Unsent(String),
+    Do(Input),
+}
+
+fn acp_lines(name: &str) -> Vec<String> {
+    let p = Path::new(env!("CARGO_MANIFEST_DIR")).join("tests").join("fixtures").join("acp").join(name);
+    std::fs::read_to_string(p).unwrap().lines().filter(|l| !l.trim().is_empty()).map(String::from).collect()
+}
+fn omp_lines(name: &str) -> Vec<String> {
+    crate::agent_chat::tests::real(name)
+}
+fn lines(all: &[String], range: std::ops::RangeInclusive<usize>) -> Vec<Act> {
+    all[range].iter().cloned().map(Act::Line).collect()
+}
+
+const LANE_ID: &str = "lane-s153-0123456789abcdef";
+
+/// The live lane as `spawn_lane`, `receive` and `remote_input` drive it: the adapter, every event stamped as they stamp it, and
+/// the tape and history the helper keeps for it.
+fn record(seed: &Seed, acts: Vec<Act>) -> (State, Vec<u8>, Vec<u8>, Vec<Event>) {
+    let (mut live, first) = State::new(seed.clone(), false).unwrap();
+    live.id = LANE_ID.into();
+    let mut entries = vec![];
+    if !first.write.is_empty() {
+        entries.push(Entry::Automatic { offset: 0 });
+    }
+    let mut events = live.stamp(first.events);
+    let mut history = vec![];
+    for act in acts {
+        match act {
+            Act::Line(line) => {
+                let bytes = format!("{line}\n").into_bytes();
+                history.extend_from_slice(&bytes);
+                for (offset, step) in live.lines(&bytes, false) {
+                    if !step.write.is_empty() {
+                        entries.push(Entry::Automatic { offset });
+                    }
+                    let stamped = live.stamp(step.events);
+                    events.extend(stamped);
+                }
+            }
+            Act::Unsent(line) => {
+                let bytes = format!("{line}\n").into_bytes();
+                history.extend_from_slice(&bytes);
+                for (_, step) in live.lines(&bytes, false) {
+                    assert!(!step.write.is_empty(), "an unsent line must be one the adapter answers");
+                    let stamped = live.stamp(step.events);
+                    events.extend(stamped);
+                }
+            }
+            Act::Do(input) => {
+                entries.push(Entry::Input { offset: live.offset, saved: SavedInput::new(input.clone()) });
+                let step = live.adapter.on_input(input).unwrap();
+                let stamped = live.stamp(step.events);
+                events.extend(stamped);
+            }
+        }
+    }
+    (live, tape(seed, &entries), history, events)
+}
+
+/// An event as compared between the live lane and its replay: without the replay's mark, and without a step's measured time,
+/// which the clock decides and nothing else reads.
+fn norm(event: &Event) -> Event {
+    let mut e = event.clone();
+    if let Some(m) = e.as_object_mut() {
+        m.remove("replay");
+        m.remove("ms");
+    }
+    e
+}
+fn is_ask(e: &Event) -> bool {
+    matches!(s(e, "event").as_str(), "approval.request" | "clarify.request")
+}
+fn sorted(mut v: Vec<String>) -> Vec<String> {
+    v.sort();
+    v
+}
+
+/// The proof item 268 asks for before an agent is kept: two fresh adapters made from the tape alone rebuild the live one. Every
+/// event but the asks comes back in order with the ordinal the live lane gave it; the cards are exactly the requests still
+/// open, each once, as the live card was; and the replay is live. Returns the live state and the replayed one, so a test can
+/// check that the person's next input writes the same bytes through both.
+fn prove(seed: &Seed, acts: Vec<Act>) -> (State, State, Vec<Event>) {
+    let (live, tape, history, live_events) = record(seed, acts);
+    let (replayed, events) = replay(seed, &tape, &history, true);
+    let (_, again) = replay(seed, &tape, &history, true);
+    assert_eq!(events.iter().map(norm).collect::<Vec<_>>(), again.iter().map(norm).collect::<Vec<_>>(), "two replays of one tape differ");
+    assert!(!replayed.history_missing);
+    assert_eq!(kept(&events)["history_missing"], false);
+    assert!(events.iter().any(|e| s(e, "event") == "session.live"));
+    let rebuilt: Vec<Event> = events.iter().filter(|e| !is_ask(e) && !matches!(s(e, "event").as_str(), "session.kept" | "session.live")).map(norm).collect();
+    let shown: Vec<Event> = live_events.iter().filter(|e| !is_ask(e)).map(norm).collect();
+    assert_eq!(rebuilt, shown, "the replay's events are not the live ones");
+    let open = sorted(live.adapter.pending_requests());
+    assert_eq!(sorted(events.iter().filter(|e| is_ask(e)).map(|e| s(e, "request_id")).collect()), open, "one card for each open request");
+    assert_eq!(sorted(replayed.adapter.pending_requests()), open);
+    for card in events.iter().filter(|e| is_ask(e)) {
+        assert_eq!(card["replay"], true);
+        let was = live_events.iter().rev().find(|e| is_ask(e) && e["request_id"] == card["request_id"]).unwrap();
+        assert_eq!(norm(card), norm(was), "the card is not the one the live lane showed");
+    }
+    (live, replayed, events)
+}
+
+/// The person's next input writes the same bytes to the agent through the live adapter and the replayed one: the request ids,
+/// call numbers and conversation the replay rebuilt are the agent's own.
+fn same_next(live: &mut State, replayed: &mut State, input: Input) -> Vec<String> {
+    let a = live.adapter.on_input(input.clone()).unwrap();
+    let b = replayed.adapter.on_input(input).unwrap();
+    assert_eq!(a.write, b.write);
+    assert_eq!(a.events.iter().map(norm).collect::<Vec<_>>(), b.events.iter().map(norm).collect::<Vec<_>>());
+    b.write
+}
+
+fn approve(id: &str, choice: &str) -> Input {
+    Input::Approve { request_id: id.into(), choice: choice.into() }
+}
+
+fn custom_seed(key: &str, cwd: &Path) -> Seed {
+    let c = crate::custom_agents::CustomAgent { id: "my-agent".into(), label: "My Agent".into(), program: "my-agent".into(), args: vec![], install: String::new() };
+    Seed::new("my-agent", cwd, None, None, false, key).unwrap().with_account(&[]).with_custom(&c).with_mcp(&crate::acp_mcp::Approved::default())
+}
+fn acp_seed(agent: &str) -> Seed {
+    seed(agent).with_mcp(&crate::acp_mcp::Approved::default())
+}
+
+#[test]
+fn item_268_seeds_name_each_audited_agent_and_read_the_tapes_written_before() {
+    // the agents item 268 audited, and a custom agent's id (one the person may have added)
+    for agent in ["omp", "opencode", "grok", "agy", "gemini", "my-agent"] {
+        assert!(Seed::new(agent, Path::new("/private/tmp"), None, None, false, "s1").is_some(), "{agent}");
+    }
+    // a seed written before item 268 still reads, and a Claude Code seed written now is the same bytes as before
+    let old = json!({"version": 1, "agent": "claude", "cwd": "/private/tmp", "resume": null, "mode": null, "fork": false, "key": "s1", "account_home": null});
+    let read: Seed = serde_json::from_value(old.clone()).unwrap();
+    assert!(read.adapter().is_ok());
+    let now = serde_json::to_value(Seed::new("claude", Path::new("/private/tmp"), None, None, false, "s1").unwrap()).unwrap();
+    assert_eq!(now, old);
+    // each agent's account home comes from its own variable, and an agent without accounts has none
+    let env = [("GROK_HOME".to_string(), "/acct/grok".to_string()), ("CLAUDE_CONFIG_DIR".to_string(), "/acct/claude".to_string())];
+    assert_eq!(seed("grok").with_account(&env).account_home.as_deref(), Some("/acct/grok"));
+    assert_eq!(seed("opencode").with_account(&env).account_home, None);
+    // the replay refuses what no start of that agent makes: a custom agent with nothing recorded of it, MCP notes on Claude
+    // Code, a copy of an oh-my-pi conversation, an oh-my-pi conversation to resume, a conversation id of the wrong form
+    let cwd = Path::new("/private/tmp");
+    let bad = [
+        Seed::new("my-agent", cwd, None, None, false, "s1").unwrap(),
+        seed("claude").with_mcp(&crate::acp_mcp::Approved::default()),
+        Seed::new("omp", cwd, None, None, true, "s1").unwrap(),
+        Seed::new("omp", cwd, Some("01a1c3b9-4b7f-7542-900c-c5f4dc80eefa"), None, false, "s1").unwrap(),
+        Seed::new("opencode", cwd, Some("ses 1; rm"), None, false, "s1").unwrap(),
+        Seed::new("opencode", cwd, None, Some("plan"), false, "s1").unwrap(),
+    ];
+    for seed in bad {
+        assert!(seed.adapter().is_err(), "{seed:?}");
+    }
+    assert!(Seed::new("opencode", cwd, Some("ses_e34e2534cffe0WvMzCFxar3FpH"), None, false, "s1").unwrap().adapter().is_ok());
+}
+
+/// An ACP lane's seed keeps the names its start said of its MCP servers, and nothing else of them: the replay's first
+/// events are then the live ones, with the same ordinals.
+#[test]
+fn item_268_an_acp_seed_keeps_only_the_names_of_its_mcp_notes() {
+    let mcp = crate::acp_mcp::Approved::differing(&["shop-db"]);
+    let seed = seed("opencode").with_mcp(&mcp);
+    let text = serde_json::to_string(&seed).unwrap();
+    assert!(text.contains("\"mcp\":{\"differs\":[\"shop-db\"],\"lane_files\":[]}"), "{text}");
+    let all = acp_lines("opencode-1-plain.jsonl");
+    let (_, _, events) = prove(&seed, lines(&all, 0..=1));
+    let note = events.iter().find(|e| s(e, "event") == "session.note").unwrap();
+    assert_eq!(note["names"], json!(["shop-db"]));
+    let lane_files = seed_with_lane_files();
+    let (_, _, events) = prove(&lane_files, lines(&all, 0..=1));
+    assert_eq!(events.iter().find(|e| s(e, "event") == "session.note").unwrap()["kind"], "mcp_lane_files");
+}
+fn seed_with_lane_files() -> Seed {
+    seed("opencode").with_mcp(&crate::acp_mcp::Approved::lane_files_of(&["build-tool"]))
+}
+
+/// oh-my-pi's replay: its start-up queries, the person's message, a tool approval it asks as a dialog. The card that is open
+/// comes back once, with oh-my-pi's own id; one already answered never comes back; the answer goes once.
+#[test]
+fn item_268_oh_my_pi_replays_its_start_and_its_open_dialog_once() {
+    let seed = seed("omp");
+    let init = omp_lines("omp-init.jsonl");
+    let turn = omp_lines("omp-2-approvals.jsonl");
+    let opening = || {
+        let mut acts = lines(&init, 0..=1);
+        acts.push(Act::Do(Input::send("ls")));
+        acts.extend(lines(&turn, 0..=11));
+        acts
+    };
+    let (mut live, mut replayed, events) = prove(&seed, opening());
+    assert_eq!(events.iter().filter(|e| is_ask(e)).map(|e| s(e, "request_id")).collect::<Vec<_>>(), ["15c83d5cc8f4cc2c"]);
+    assert!(replayed.adapter.in_turn());
+    let wire = same_next(&mut live, &mut replayed, approve("15c83d5cc8f4cc2c", "once"));
+    assert_eq!(serde_json::from_str::<Value>(&wire[0]).unwrap(), json!({"type": "extension_ui_response", "id": "15c83d5cc8f4cc2c", "value": "Approve"}));
+    assert!(replayed.adapter.on_input(approve("15c83d5cc8f4cc2c", "once")).is_err(), "a second answer to one dialog");
+
+    // the first dialog answered before the app went, the second open: only the second comes back
+    let mut acts = opening();
+    acts.push(Act::Do(approve("15c83d5cc8f4cc2c", "deny")));
+    acts.extend(lines(&turn, 12..=23));
+    let (_, mut replayed, events) = prove(&seed, acts);
+    assert_eq!(events.iter().filter(|e| is_ask(e)).map(|e| s(e, "request_id")).collect::<Vec<_>>(), ["15c83d5ccab4cc2d"]);
+    assert!(replayed.adapter.on_input(approve("15c83d5cc8f4cc2c", "once")).is_err(), "an answered dialog reopened");
+
+    // the whole turn, its usage read after the end not yet sent when the app went: that read waits on nothing, so the lane is
+    // handed back live and proven idle
+    let mut acts = opening();
+    acts.push(Act::Do(approve("15c83d5cc8f4cc2c", "deny")));
+    acts.extend(lines(&turn, 12..=23));
+    acts.push(Act::Do(approve("15c83d5ccab4cc2d", "once")));
+    acts.extend(lines(&turn, 24..=35));
+    acts.push(Act::Do(approve("15c83d5cdb74cc2e", "session")));
+    acts.extend(lines(&turn, 36..=45));
+    acts.push(Act::Unsent(turn[46].clone()));
+    acts.extend(lines(&turn, 47..=47));
+    let (_, replayed, events) = prove(&seed, acts);
+    assert!(!events.iter().any(is_ask));
+    assert!(!replayed.adapter.in_turn());
+    assert!(replayed.adapter.safe_idle());
+}
+
+/// A kept lane never runs again a step that waited on an ask, and never sends a reply the agent waits for. oh-my-pi asked for
+/// an editor (which the app always cancels) while the app was away: that reply was never sent, so the replay cannot know what
+/// the agent did next, shows no card and is not live; the person's Stop or Resume decides.
+#[test]
+fn item_268_an_unsent_reply_oh_my_pi_waits_for_leaves_the_lane_without_history() {
+    let seed = seed("omp");
+    let mut acts = lines(&omp_lines("omp-init.jsonl"), 0..=1);
+    acts.push(Act::Do(Input::send("ls")));
+    acts.extend(lines(&omp_lines("omp-2-approvals.jsonl"), 0..=11));
+    acts.push(Act::Unsent(json!({"type": "extension_ui_request", "id": "ed-1", "method": "editor", "title": "Edit"}).to_string()));
+    let (_, tape, history, _) = record(&seed, acts);
+    let (state, events) = replay(&seed, &tape, &history, true);
+    assert!(state.history_missing);
+    assert_eq!(kept(&events)["history_missing"], true);
+    assert_eq!(kept(&events)["idle"], false, "a turn with an open dialog is never closed by itself");
+    assert!(!events.iter().any(is_ask));
+    assert!(!events.iter().any(|e| s(e, "event") == "session.live"));
+}
+
+/// OpenCode's replay (an ACP agent): `initialize`, `session/new` and the person's prompt, then a permission request. The open card
+/// comes back once with the agent's own JSON-RPC id, and the answer goes once; after the whole turn nothing comes back and the
+/// lane is proven idle.
+#[test]
+fn item_268_opencode_replays_its_conversation_and_its_open_permission_once() {
+    let seed = acp_seed("opencode");
+    let all = acp_lines("opencode-2-allow-once.jsonl");
+    let opening = || {
+        let mut acts = lines(&all, 0..=1);
+        acts.push(Act::Do(Input::send("run pwd")));
+        acts.extend(lines(&all, 2..=5));
+        acts
+    };
+    let (mut live, mut replayed, events) = prove(&seed, opening());
+    assert_eq!(events.iter().filter(|e| is_ask(e)).map(|e| s(e, "request_id")).collect::<Vec<_>>(), ["acp-0"]);
+    let wire = same_next(&mut live, &mut replayed, approve("acp-0", "once"));
+    let answer: Value = serde_json::from_str(&wire[0]).unwrap();
+    assert_eq!((answer["id"].clone(), answer["result"]["outcome"]["outcome"].clone()), (json!(0), json!("selected")));
+    assert!(replayed.adapter.on_input(approve("acp-0", "once")).is_err(), "a second answer to one request");
+    // Stop goes with the agent's own conversation id, so the replay rebuilt the conversation the agent holds
+    let (mut live, mut replayed, _) = prove(&seed, opening());
+    let stop = same_next(&mut live, &mut replayed, Input::Interrupt);
+    assert!(stop.iter().any(|l| l.contains("session/cancel") && l.contains("ses_e34e2534cffe0WvMzCFxar3FpH")));
+
+    let mut acts = opening();
+    acts.push(Act::Do(approve("acp-0", "once")));
+    acts.extend(lines(&all, 6..=10));
+    let (_, replayed, events) = prove(&seed, acts);
+    assert!(!events.iter().any(is_ask));
+    assert!(!replayed.adapter.in_turn());
+    assert!(replayed.adapter.safe_idle());
+}
+
+/// A generic ACP agent held to its asking mode (Antigravity). It left that mode while the app was away, with a card open: the app's
+/// switch back and its cancel of the card were not sent, so the replay never sends them, shows no card and is not live.
+#[test]
+fn item_268_an_acp_agent_that_left_its_asking_mode_while_away_is_never_answered_by_the_replay() {
+    let seed = acp_seed("agy");
+    let all = acp_lines("agy-2-allow-once.jsonl");
+    let opening = || {
+        let mut acts = lines(&all, 0..=1);
+        acts.push(Act::Do(Input::send("run pwd")));
+        acts.extend(lines(&all, 2..=7));
+        acts
+    };
+    // proved first: with the card open and nothing unsent, the card comes back once
+    let (_, _, events) = prove(&seed, opening());
+    assert_eq!(events.iter().filter(|e| is_ask(e)).count(), 1);
+    let mut acts = opening();
+    let left = json!({"jsonrpc": "2.0", "method": "session/update", "params": {"sessionId": "0b8f2c1e-5d6a-4c3b-9e7f-1a2b3c4d5e6f", "update": {"sessionUpdate": "current_mode_update", "currentModeId": "accept-edits"}}});
+    acts.push(Act::Unsent(left.to_string()));
+    let (_, tape, history, _) = record(&seed, acts);
+    let (state, events) = replay(&seed, &tape, &history, true);
+    assert!(state.history_missing);
+    assert!(!events.iter().any(is_ask));
+    assert!(!events.iter().any(|e| s(e, "event") == "session.live"));
+    // an unsupported request the app refuses by itself is a reply the agent waits for too
+    let mut acts = lines(&all, 0..=1);
+    acts.push(Act::Unsent(json!({"jsonrpc": "2.0", "id": 9, "method": "fs/read_text_file", "params": {}}).to_string()));
+    let (_, tape, history, _) = record(&seed, acts);
+    assert!(replay(&seed, &tape, &history, true).0.history_missing);
+}
+
+/// A custom agent's replay is made from what its seed recorded of it (its name and program), never from Settings › Agents as it
+/// is now: the same OpenCode conversation run as a custom agent proves the same way.
+#[test]
+fn item_268_a_custom_agent_replays_from_its_seed_alone() {
+    let seed = custom_seed("s153", Path::new("/private/tmp"));
+    let all = acp_lines("opencode-2-allow-once.jsonl");
+    let mut acts = lines(&all, 0..=1);
+    acts.push(Act::Do(Input::send("run pwd")));
+    acts.extend(lines(&all, 2..=5));
+    let (mut live, mut replayed, events) = prove(&seed, acts);
+    assert_eq!(events.iter().filter(|e| is_ask(e)).map(|e| s(e, "request_id")).collect::<Vec<_>>(), ["acp-0"]);
+    same_next(&mut live, &mut replayed, approve("acp-0", "deny"));
+    // a signed-out answer names the agent by the name the seed recorded, through the row the replay made
+    let mut acts = lines(&all, 0..=0);
+    acts.push(Act::Line(r#"{"jsonrpc":"2.0","id":2,"error":{"code":-32000,"message":"auth"}}"#.into()));
+    let (_, _, signed_out) = prove(&seed, acts);
+    let error = signed_out.iter().find(|e| s(e, "event") == "session.error").unwrap();
+    assert!(s(error, "message").starts_with("My Agent"), "{error}");
+}
+
+/// The stand-ins for item 268, through the real adapter, client, framing and pipes: oh-my-pi, OpenCode and a custom agent each ask
+/// while the app is attached, the app quits with Keep, and nothing reaches the agent while it is away or while a fresh adapter
+/// replays it. The card comes back once with the agent's own id, and the person's one answer reaches the agent once.
+#[test]
+fn item_268_standins_keep_their_ask_through_a_detach_and_take_one_answer() {
+    const OMP: &str = r#"
+IFS= read -r a; IFS= read -r b; IFS= read -r c; IFS= read -r d
+: > ready
+IFS= read -r prompt
+printf '%s\n' '{"type":"agent_start"}'
+printf '%s\n' '{"type":"extension_ui_request","id":"ui-1","method":"select","title":"Allow tool: bash\nCommand: git push","options":["Approve","Deny"]}'
+: > asked
+exec cat >> received
+"#;
+    const ACP: &str = r#"
+IFS= read -r initialize
+printf '%s\n' '{"jsonrpc":"2.0","id":1,"result":{"protocolVersion":1,"agentCapabilities":{}}}'
+IFS= read -r open
+printf '%s\n' '{"jsonrpc":"2.0","id":2,"result":{"sessionId":"ses_standin"}}'
+: > ready
+IFS= read -r prompt
+printf '%s\n' '{"jsonrpc":"2.0","id":0,"method":"session/request_permission","params":{"sessionId":"ses_standin","toolCall":{"toolCallId":"t1","title":"git push","kind":"execute","rawInput":{"command":"git push"}},"options":[{"optionId":"allow","kind":"allow_once","name":"Allow"},{"optionId":"reject","kind":"reject_once","name":"Reject"}]}}'
+: > asked
+exec cat >> received
+"#;
+    let cases: [(&str, &str, &str, Value); 3] = [
+        ("omp", OMP, "ui-1", json!({"type": "extension_ui_response", "id": "ui-1", "value": "Approve"})),
+        ("opencode", ACP, "acp-0", json!({"jsonrpc": "2.0", "id": 0, "result": {"outcome": {"outcome": "selected", "optionId": "allow"}}})),
+        ("my-agent", ACP, "acp-0", json!({"jsonrpc": "2.0", "id": 0, "result": {"outcome": {"outcome": "selected", "optionId": "allow"}}})),
+    ];
+    for (agent, script, request, want) in cases {
+        let home = Scratch::new(&format!("268-{agent}"));
+        let (chats, client) = connected();
+        let seed = match agent {
+            "my-agent" => custom_seed("s268", &home.0),
+            "opencode" => Seed::new(agent, &home.0, None, None, false, "s268").unwrap().with_account(&[]).with_mcp(&crate::acp_mcp::Approved::default()),
+            _ => Seed::new(agent, &home.0, None, None, false, "s268").unwrap().with_account(&[]),
+        };
+        let live: Seen = Arc::new(Mutex::new(vec![]));
+        let sink = live.clone();
+        let id = chats
+            .spawn_lane(seed, vec!["/bin/sh".into(), "-c".into(), script.into()], &home.0, None, &[], client.clone(), move |o| sink.lock().unwrap().push(o))
+            .unwrap();
+        home.wait("ready");
+        chats.input(id, Input::send("work")).unwrap();
+        home.wait("asked");
+        let deadline = Instant::now() + Duration::from_secs(5);
+        while cards(&live).is_empty() {
+            assert!(Instant::now() < deadline, "{agent}: the live card never came");
+            thread::sleep(Duration::from_millis(5));
+        }
+        // the app quits with Keep while the agent asks
+        chats.reset();
+        thread::sleep(Duration::from_millis(200));
+        assert_eq!(home.len("received"), 0, "{agent}: a byte reached the agent while no app was attached");
+        let replayed: Seen = Arc::new(Mutex::new(vec![]));
+        let attached = chats.try_attach_lane(agent, &home.0, "s268", &[], true, true, collect(replayed.clone())).unwrap().unwrap();
+        let ids: Vec<_> = cards(&replayed).iter().map(|c| s(c, "request_id")).collect();
+        assert_eq!(ids, [request], "{agent}: one card for the open request");
+        assert!(events(&replayed).iter().any(|e| s(e, "event") == "session.live"), "{agent}: handed back live");
+        thread::sleep(Duration::from_millis(150));
+        assert_eq!(home.len("received"), 0, "{agent}: the replay wrote to the agent");
+        let allow = approve(request, "once");
+        chats.input(attached, allow.clone()).unwrap();
+        assert!(chats.input(attached, allow).is_err(), "{agent}: a second answer to one request");
+        let deadline = Instant::now() + Duration::from_secs(5);
+        while home.len("received") == 0 {
+            assert!(Instant::now() < deadline, "{agent}: the answer never reached the agent");
+            thread::sleep(Duration::from_millis(5));
+        }
+        thread::sleep(Duration::from_millis(150));
+        let received = String::from_utf8(std::fs::read(home.0.join("received")).unwrap()).unwrap();
+        let answers: Vec<Value> = received.lines().map(|l| serde_json::from_str(l).unwrap()).collect();
+        assert_eq!(answers, [want], "{agent}: the answer reaches the agent once");
+        chats.close_all();
+    }
+}
+
+/// A start of a kept-able session whose helper cannot be asked starts nothing beside the lane it may keep, for every agent item
+/// 268 lets into the helper, as for Claude Code and Codex.
+#[test]
+fn item_268_a_kept_session_of_a_new_agent_starts_nothing_when_the_helper_cannot_be_reached() {
+    let home = Scratch::new("268-unreachable");
+    let away = ChatSessions::default();
+    for agent in ["omp", "opencode", "agy"] {
+        let err = away.start_lane_with(agent, &home.0, None, &[], None, false, None, false, Some("s8"), false, true, |_| {}).unwrap_err();
+        assert_eq!(err, KEPT_UNREACHABLE, "{agent}");
+        assert_eq!(away.count(), 0, "{agent}: no agent was started in the app beside the kept one");
+    }
+    // oh-my-pi has no conversation the app resumes, so a start naming one is refused before the helper is asked
+    assert_eq!(away.start_lane_with("omp", &home.0, Some("01a1c3b9-4b7f-7542-900c-c5f4dc80eefa"), &[], None, false, None, false, Some("s8"), false, true, |_| {}).unwrap_err(), "not a conversation id");
+}
+
+/// An unsent read that waits on nothing must not stand in the queue ahead of a later reply the helper did send: the receipt
+/// for that reply names its own offset, and the replay matches it past the read (review of #389).
+#[test]
+fn item_268_an_unsent_read_does_not_hide_a_later_receipted_reply() {
+    let seed = seed("omp");
+    let turn = omp_lines("omp-2-approvals.jsonl");
+    let mut acts = lines(&omp_lines("omp-init.jsonl"), 0..=1);
+    acts.push(Act::Do(Input::send("ls")));
+    acts.extend(lines(&turn, 0..=11));
+    acts.push(Act::Do(approve("15c83d5cc8f4cc2c", "deny")));
+    acts.extend(lines(&turn, 12..=23));
+    acts.push(Act::Do(approve("15c83d5ccab4cc2d", "once")));
+    acts.extend(lines(&turn, 24..=35));
+    acts.push(Act::Do(approve("15c83d5cdb74cc2e", "session")));
+    acts.extend(lines(&turn, 36..=45));
+    // the usage read after the turn's end was never sent, then oh-my-pi asked for an editor, which the app cancelled and sent
+    acts.push(Act::Unsent(turn[46].clone()));
+    acts.push(Act::Line(json!({"type": "extension_ui_request", "id": "ed-1", "method": "editor", "title": "Edit"}).to_string()));
+    let (_, tape, history, _) = record(&seed, acts);
+    let (state, events) = replay(&seed, &tape, &history, true);
+    assert!(!state.history_missing, "the unsent read hid the receipt that followed it");
+    assert!(events.iter().any(|e| s(e, "event") == "session.live"));
+}
+
+/// An ACP agent that can neither resume nor load a conversation starts a new one on Resume, so closing its lane would lose
+/// the conversation: it is never reported idle (review of #389).
+#[test]
+fn item_268_an_acp_agent_that_cannot_reopen_its_conversation_is_never_idle() {
+    let seed = acp_seed("opencode");
+    let all = acp_lines("opencode-1-plain.jsonl");
+    let (_, replayed, _) = prove(&seed, lines(&all, 0..=1));
+    assert!(replayed.adapter.safe_idle(), "the stand-in agent can resume");
+    let mut bare = all.clone();
+    bare[0] = json!({"jsonrpc": "2.0", "id": 1, "result": {"protocolVersion": 1, "agentCapabilities": {}}}).to_string();
+    let (_, replayed, _) = prove(&seed, lines(&bare, 0..=1));
+    assert!(!replayed.adapter.safe_idle(), "nothing could continue its conversation");
+}
+
+/// The stand-in of the S2 and S3 test, asking once before its connection ends and once while it is down, then recording every
+/// byte that reaches its standard input.
+fn two_asks() -> String {
+    format!(
+        "{STANDIN_START}{}",
+        r#"
+printf '%s\n' '{"type":"control_request","request_id":"standin-ask-a","request":{"subtype":"can_use_tool","tool_name":"Bash","input":{"command":"git push"},"tool_use_id":"tool-a"}}'
+: > asked-a
+while ! test -f go; do sleep 0.01; done
+printf '%s\n' '{"type":"control_request","request_id":"standin-ask-b","request":{"subtype":"can_use_tool","tool_name":"Bash","input":{"command":"rm -rf build"},"tool_use_id":"tool-b"}}'
+: > asked-b
+exec cat >> received
+"#
+    )
+}
+fn until(what: &str, mut done: impl FnMut() -> bool) {
+    // a minute: CI's Mac, three cores under the whole suite, is several times slower than a person's
+    let deadline = Instant::now() + Duration::from_secs(60);
+    while !done() {
+        assert!(Instant::now() < deadline, "timed out waiting for {what}");
+        thread::sleep(Duration::from_millis(5));
+    }
+}
+fn kept_events(seen: &Seen) -> Vec<Event> {
+    events(seen).into_iter().filter(|e| s(e, "event") == "session.kept").collect()
+}
+
+/// Item 267: a lane whose connection to the helper ends is taken up again in the same run, under the id the page has, through the
+/// same attach and replay as a page that comes back. The ask that came while the connection was down reaches the row once, the
+/// one it had already shown keeps its number (the page drops it as seen), not one byte reaches the agent until the person answers,
+/// and no second agent is started.
+#[test]
+fn item_267_a_lane_whose_connection_ends_is_reattached_and_replayed_without_a_byte_of_input() {
+    let _turn = crate::term_daemon::serial();
+    let home = Scratch::new("reconnect");
+    let helper = Arc::new(crate::term_daemon::terminals::TestHelper::new());
+    let first = helper.connect();
+    let chats = ChatSessions::new();
+    // The helper is reached again only once the agent has asked while the connection was down, so that ask is the replay's.
+    let (dial, asked) = (helper.clone(), home.0.join("asked-b"));
+    let dials = Arc::new(AtomicU32::new(0));
+    let counted = dials.clone();
+    *chats.daemon.lock().unwrap() = Some(crate::term_daemon::client::Backend::redialing(first.clone(), move || {
+        counted.fetch_add(1, Ordering::SeqCst);
+        asked.exists().then(|| dial.connect())
+    }));
+    let live: Seen = Arc::new(Mutex::new(vec![]));
+    let id = spawn(&chats, &first, &home.0, "s267", &two_asks(), live.clone());
+    home.wait("ready");
+    chats.input(id, Input::send("work")).unwrap();
+    home.wait("asked-a");
+    until("the live card", || !cards(&live).is_empty());
+    let shown_a = cards(&live)[0].clone();
+    assert!(shown_a.get("replay").is_none());
+    let daemon_id = chats.remote.lock().unwrap().get(&id).unwrap().record.id.clone();
+
+    helper.cut();
+    until("the reconnecting row", || kept_events(&live).iter().any(|e| e["reconnecting"] == true));
+    assert!(!first.alive());
+    assert!(
+        chats.input(id, Input::Approve { request_id: "standin-ask-a".into(), choice: "once".into() }).is_err(),
+        "a lane being reconnected takes no input"
+    );
+    std::fs::write(home.0.join("go"), b"go").unwrap();
+    home.wait("received");
+    until("the replay to end", || events(&live).iter().filter(|e| s(e, "event") == "session.live").count() >= 2);
+    assert!(dials.load(Ordering::SeqCst) >= 1);
+
+    let kept = kept_events(&live);
+    let back = kept.last().unwrap();
+    assert_eq!((back["history_missing"].clone(), back["adopted"].clone()), (json!(false), json!(true)), "{kept:?}");
+    assert!(back.get("reconnecting").is_none());
+    // the ask shown before has the number it had, so the page drops its replay as seen; the one from while it was down is new
+    let replayed: Vec<Event> = cards(&live).into_iter().filter(|c| c["replay"] == true).collect();
+    let ids: Vec<_> = replayed.iter().map(|c| s(c, "request_id")).collect();
+    assert_eq!(ids, ["standin-ask-a", "standin-ask-b"], "one card for each open request");
+    assert_eq!(replayed[0]["daemon_event"], shown_a["daemon_event"]);
+    thread::sleep(Duration::from_millis(200));
+    assert_eq!(home.len("received"), 0, "the reconnect sent the agent a byte");
+
+    // the same lane under the same id, on the new connection, and the helper still runs exactly one agent
+    let remote = chats.remote.lock().unwrap().get(&id).cloned().unwrap();
+    assert_eq!(remote.record.id, daemon_id);
+    assert!(!Arc::ptr_eq(&remote.client, &first) && remote.client.alive());
+    let records = remote.client.list().unwrap();
+    assert_eq!(records.iter().filter(|r| matches!(r.status, SessionState::Running {})).count(), 1, "{records:?}");
+    assert_eq!(chats.count(), 1);
+
+    // and it is live: the person's answers reach the agent once each
+    let allow = Input::Approve { request_id: "standin-ask-a".into(), choice: "once".into() };
+    chats.input(id, allow.clone()).unwrap();
+    assert!(chats.input(id, allow).is_err(), "a second answer to one request");
+    chats.input(id, Input::Approve { request_id: "standin-ask-b".into(), choice: "deny".into() }).unwrap();
+    until("the answers", || {
+        String::from_utf8_lossy(&std::fs::read(home.0.join("received")).unwrap()).lines().count() >= 2
+    });
+    thread::sleep(Duration::from_millis(200));
+    let received = String::from_utf8(std::fs::read(home.0.join("received")).unwrap()).unwrap();
+    let answers: Vec<Value> = received.lines().map(|l| serde_json::from_str(l).unwrap()).collect();
+    assert_eq!(answers.len(), 2, "each answer reaches the agent once: {received}");
+    assert_eq!(answers[0]["response"]["request_id"], "standin-ask-a");
+    assert_eq!(answers[1]["response"]["request_id"], "standin-ask-b");
+
+    // a second end is reconnected as the first was
+    helper.cut();
+    until("the second replay", || events(&live).iter().filter(|e| s(e, "event") == "session.live").count() >= 3);
+    assert!(chats.remote.lock().unwrap().get(&id).unwrap().client.alive());
+    chats.close_all();
+}
+
+/// Item 267: when the helper cannot be reached again within the reconnect's time, the lane says it runs without history, as every
+/// lane did before this item, keeps refusing input, and nothing is started: its agent still runs in the helper.
+#[test]
+fn item_267_a_helper_that_cannot_be_reached_again_leaves_the_lane_without_history_and_starts_nothing() {
+    let _turn = crate::term_daemon::serial();
+    let home = Scratch::new("redial-fails");
+    let helper = crate::term_daemon::terminals::TestHelper::new();
+    let first = helper.connect();
+    let chats = ChatSessions::new();
+    *chats.redial_window.lock().unwrap() = Some(Duration::from_millis(300));
+    *chats.daemon.lock().unwrap() = Some(crate::term_daemon::client::Backend::redialing(first.clone(), || None));
+    let live: Seen = Arc::new(Mutex::new(vec![]));
+    let id = spawn(&chats, &first, &home.0, "s268", "IFS= read -r init; : > ready; exec cat >> received", live.clone());
+    home.wait("ready");
+    helper.cut();
+    until("the lane to give up", || {
+        let kept = kept_events(&live);
+        kept.iter().any(|e| e["reconnecting"] == true) && kept.last().is_some_and(|e| e.get("reconnecting").is_none() && e["history_missing"] == true)
+    });
+    assert!(chats.input(id, Input::send("hello")).unwrap_err().contains("without history"));
+    assert_eq!(chats.count(), 1, "the row keeps its lane for the person's Stop or Resume");
+    let other = helper.connect();
+    let records = other.list().unwrap();
+    assert_eq!(records.iter().filter(|r| matches!(r.status, SessionState::Running {})).count(), 1, "nothing was started beside it");
+    assert_eq!(home.len("received"), 0);
+    for r in records {
+        other.close(&r.id);
+    }
+}
+
+/// Item 267: a ChatSessions not made by `ChatSessions::new` (no handle on itself) asks for no reconnect, so a lost connection says
+/// at once that its lane runs without history, as before; the one hook a connection takes is never asked for twice.
+#[test]
+fn item_267_without_a_reconnect_the_lane_says_at_once_that_it_runs_without_history() {
+    let _turn = crate::term_daemon::serial();
+    let home = Scratch::new("no-reconnect");
+    let helper = crate::term_daemon::terminals::TestHelper::new();
+    let first = helper.connect();
+    let chats = ChatSessions::default();
+    *chats.daemon.lock().unwrap() = Some(crate::term_daemon::client::Backend::connected(first.clone()));
+    let live: Seen = Arc::new(Mutex::new(vec![]));
+    spawn(&chats, &first, &home.0, "s269", "IFS= read -r init; : > ready; exec sleep 30", live.clone());
+    home.wait("ready");
+    assert!(!first.watched());
+    helper.cut();
+    until("without history", || kept_events(&live).last().is_some_and(|e| e["history_missing"] == true));
+    assert!(kept_events(&live).iter().all(|e| e.get("reconnecting").is_none()));
+    let other = helper.connect();
+    for r in other.list().unwrap() {
+        other.close(&r.id);
+    }
+}
+
+/// A client whose connection has already ended, as one the helper hung up on before the app used it.
+fn ended_client() -> Arc<Client> {
+    let (app, helper) = std::os::unix::net::UnixStream::pair().unwrap();
+    let client = Client::from_stream(app).unwrap();
+    drop(helper);
+    until("the connection to end", || !client.alive());
+    client
+}
+fn lost_state(home: &Path) -> Arc<Mutex<State>> {
+    let seed = Seed::new("claude", home, None, None, false, "s270").unwrap().with_account(&[]);
+    Arc::new(Mutex::new(State::new(seed, true).unwrap().0))
+}
+
+/// Item 267 review: a lane the helper released to another attach (a `detach` frame) is never one to reconnect, even when the
+/// connection also ends while that is delivered; a lane that merely lost its connection is.
+#[test]
+fn item_267_a_lane_the_helper_released_is_not_reconnected_when_the_connection_ends_too() {
+    let _turn = crate::term_daemon::serial();
+    let home = Scratch::new("released");
+    let client = ended_client();
+    client.on_end_once(|| {});
+    assert!(client.watched() && !client.alive());
+    for (output, lost) in [(LaneOut::Released, false), (LaneOut::Unavailable, true)] {
+        let seen: Seen = Arc::new(Mutex::new(vec![]));
+        let state = lost_state(&home.0);
+        receive(&state, &collect(seen.clone()), &client, "x", output);
+        assert_eq!(state.lock().unwrap().lost, lost);
+        let kept = kept_events(&seen);
+        assert_eq!(kept.last().unwrap()["reconnecting"] == true, lost, "{kept:?}");
+    }
+}
+
+/// Item 267 review: a connection that ends after a lane attaches and before the lane is listed has already run its one reconnect
+/// hook against an empty list. Listing the lane asks again, so the row does not say "reconnecting" with nothing ever coming.
+#[test]
+fn item_267_a_connection_that_ended_before_its_lane_was_listed_still_reconnects_it() {
+    let _turn = crate::term_daemon::serial();
+    let home = Scratch::new("unlisted");
+    let helper = crate::term_daemon::terminals::TestHelper::new();
+    let first = helper.connect();
+    let chats = ChatSessions::new();
+    *chats.redial_window.lock().unwrap() = Some(Duration::from_millis(100));
+    *chats.daemon.lock().unwrap() = Some(crate::term_daemon::client::Backend::redialing(first.clone(), || None));
+    let live: Seen = Arc::new(Mutex::new(vec![]));
+    let id = spawn(&chats, &first, &home.0, "s271", "IFS= read -r init; : > ready; exec sleep 30", live.clone());
+    home.wait("ready");
+    let record = chats.remote.lock().unwrap().get(&id).unwrap().record.clone();
+    // the lane's connection ended, and was told so, before the lane reached the list
+    let dead = ended_client();
+    let (state, seen) = (lost_state(&home.0), Arc::new(Mutex::new(vec![])));
+    state.lock().unwrap().lost = true;
+    *chats.daemon.lock().unwrap() = Some(crate::term_daemon::client::Backend::redialing(dead.clone(), || None));
+    chats.publish(77, Remote { record, client: dead, state: state.clone(), sink: collect(seen.clone()) });
+    until("the lane to be taken up or given up", || !state.lock().unwrap().lost);
+    until("the row to say it runs without history", || kept_events(&seen).last().is_some_and(|e| e["history_missing"] == true && e.get("reconnecting").is_none()));
+    chats.close_all();
+    let other = helper.connect();
+    for r in other.list().unwrap() {
+        other.close(&r.id);
+    }
 }

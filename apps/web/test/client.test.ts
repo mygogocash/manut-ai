@@ -1098,6 +1098,147 @@ describe("the API client, for a shop's routines and team", () => {
     await expect(api.pauseTeam({ tenant: "t1" })).rejects.toMatchObject({ status: 0, code: "network" });
   });
 
+  it("hands the signal of a shop's spend or routines read to the request, so the page can take it back, and sends none when it is given none", async () => {
+    const { api, fetch } = harness("op-key-123");
+    const controller = new AbortController();
+    await api.getModelUsage("t1", undefined, { signal: controller.signal });
+    await api.getRoutines("t1", { signal: controller.signal });
+    await api.getModelUsage("t1");
+    await api.getRoutines("t1");
+    const signals = fetch.mock.calls.map(([, init]) => init?.signal);
+    expect(signals[0]).toBe(controller.signal);
+    expect(signals[1]).toBe(controller.signal);
+    expect(signals[2]).toBeUndefined();
+    expect(signals[3]).toBeUndefined();
+  });
+
+  it("reports a read that was taken back as a request that got no answer, and not as anything the API said", async () => {
+    const controller = new AbortController();
+    const api = createHttpApi({
+      origin: "https://api.example.test",
+      operatorKey: () => "op-key-123",
+      // As the browser's fetch does: it rejects with an AbortError when the request's signal is aborted.
+      fetch: (_input, init) =>
+        new Promise<Response>((_resolve, reject) => {
+          init?.signal?.addEventListener("abort", () => reject(new DOMException("The operation was aborted.", "AbortError")));
+        }),
+    });
+    const usage = api.getModelUsage("t1", undefined, { signal: controller.signal });
+    const routines = api.getRoutines("t1", { signal: controller.signal });
+    controller.abort();
+    await expect(usage).rejects.toMatchObject({ status: 0, code: "network" });
+    await expect(routines).rejects.toMatchObject({ status: 0, code: "network" });
+  });
+
+  it("hands the signal of a card sent again to the request, so the console can take back a send it gave up on, and sends none when it is given none", async () => {
+    const card = { state: "sent", attempts: 1, lastTriedAt: "2026-12-04T07:00:00.000Z", sentAt: "2026-12-04T07:00:00.000Z" } as const;
+    const { api, fetch } = harness("op-key-123", () => json({ ownerCard: card }));
+    const controller = new AbortController();
+    expect(await api.retryOwnerCard("t1", "a1", { signal: controller.signal })).toEqual(card);
+    expect(await api.retryOwnerCard("t1", "a1")).toEqual(card);
+    expect(fetch.mock.calls.map(([, init]) => init?.signal)).toEqual([controller.signal, undefined]);
+  });
+
+  it("reports a card sent again that was taken back as a request that got no answer, and not as a refusal or as a card", async () => {
+    const controller = new AbortController();
+    const api = createHttpApi({
+      origin: "https://api.example.test",
+      operatorKey: () => "op-key-123",
+      fetch: (_input, init) =>
+        new Promise<Response>((_resolve, reject) => {
+          init?.signal?.addEventListener("abort", () => reject(new DOMException("The operation was aborted.", "AbortError")));
+        }),
+    });
+    const sent = api.retryOwnerCard("t1", "a1", { signal: controller.signal });
+    controller.abort();
+    await expect(sent).rejects.toMatchObject({ status: 0, code: "network" });
+  });
+
+  it("reports a read that was taken back after its headers came, while its body was still on its way, as a request that got no answer too", async () => {
+    const controller = new AbortController();
+    const api = createHttpApi({
+      origin: "https://api.example.test",
+      operatorKey: () => "op-key-123",
+      // The headers are in and the body is not: as the browser's does, the body errors with an AbortError when the signal is aborted
+      // then, so `json()` rejects with it.
+      fetch: async (_input, init) =>
+        new Response(
+          new ReadableStream({
+            start(body) {
+              init?.signal?.addEventListener("abort", () => body.error(new DOMException("The operation was aborted.", "AbortError")));
+            },
+          }),
+          { status: 200, headers: { "content-type": "application/json" } },
+        ),
+    });
+    const usage = api.getModelUsage("t1", undefined, { signal: controller.signal });
+    const routines = api.getRoutines("t1", { signal: controller.signal });
+    // Both calls have their headers and are waiting for the rest.
+    await new Promise((resolve) => setTimeout(resolve, 0));
+    controller.abort();
+    await expect(usage).rejects.toMatchObject({ status: 0, code: "network" });
+    await expect(routines).rejects.toMatchObject({ status: 0, code: "network" });
+  });
+
+  it("reports a read that was taken back while the body of a refusal was still on its way as a request that got no answer, and not as the key being refused", async () => {
+    // The status of headers whose body never arrived is not the API's word on the read: read as one, a 401 or a 403 would turn a read that
+    // the page itself gave up on into "Not staff".
+    for (const status of [401, 403]) {
+      const controller = new AbortController();
+      const api = createHttpApi({
+        origin: "https://api.example.test",
+        operatorKey: () => "op-key-123",
+        fetch: async (_input, init) =>
+          new Response(
+            new ReadableStream({
+              start(body) {
+                init?.signal?.addEventListener("abort", () => body.error(new DOMException("The operation was aborted.", "AbortError")));
+              },
+            }),
+            { status, headers: { "content-type": "application/json" } },
+          ),
+      });
+      const usage = api.getModelUsage("t1", undefined, { signal: controller.signal });
+      const routines = api.getRoutines("t1", { signal: controller.signal });
+      // Both calls have their headers and are waiting for the rest.
+      await new Promise((resolve) => setTimeout(resolve, 0));
+      controller.abort();
+      await expect(usage).rejects.toMatchObject({ status: 0, code: "network" });
+      await expect(routines).rejects.toMatchObject({ status: 0, code: "network" });
+    }
+  });
+
+  it("keeps the status and code of a refusal that was not taken back, whether its body came whole or never was JSON", async () => {
+    const controller = new AbortController();
+    const whole = harness("op-key-123", () => json({ error: "forbidden" }, 403));
+    await expect(whole.api.getRoutines("t1", { signal: controller.signal })).rejects.toMatchObject({ status: 403, code: "forbidden" });
+    const notJson = harness("op-key-123", () => new Response("<html>denied</html>", { status: 401, headers: { "content-type": "text/html" } }));
+    await expect(notJson.api.getRoutines("t1", { signal: controller.signal })).rejects.toMatchObject({ status: 401, code: "http_401" });
+    // A body that came whole is the API's word, even when the read had been taken back by the time it was read: only a body that failed
+    // to arrive is "no answer".
+    const late = new AbortController();
+    const completed = createHttpApi({
+      origin: "https://api.example.test",
+      operatorKey: () => "op-key-123",
+      fetch: async () => {
+        late.abort();
+        return json({ error: "forbidden" }, 403);
+      },
+    });
+    await expect(completed.getRoutines("t1", { signal: late.signal })).rejects.toMatchObject({ status: 403, code: "forbidden" });
+  });
+
+  it("still calls an answer that is not JSON the API failing, when the read was not taken back", async () => {
+    const controller = new AbortController();
+    const api = createHttpApi({
+      origin: "https://api.example.test",
+      operatorKey: () => "op-key-123",
+      fetch: async () => new Response("<html>bad gateway</html>", { status: 200, headers: { "content-type": "text/html" } }),
+    });
+    await expect(api.getRoutines("t1", { signal: controller.signal })).rejects.toMatchObject({ status: 200, code: "bad_response" });
+    await expect(api.getModelUsage("t1", undefined, { signal: controller.signal })).rejects.toMatchObject({ status: 200, code: "bad_response" });
+  });
+
   it("refuses every routine route with no key and sends nothing", async () => {
     const { api, fetch } = harnessOf(null);
     await expect(everyRoutineRoute(api)).rejects.toMatchObject({ code: "operator_key_missing" });

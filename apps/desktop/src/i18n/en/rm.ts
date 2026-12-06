@@ -3,13 +3,16 @@ export const rm = {
   // rm.consent.operator is a marked placeholder the owner writes: who runs the relay, and where.
   "rm.intro": "Watch your chats and answer their asks from your phone, wherever you are. Every Allow needs Face ID or the phone's passcode.",
   "rm.switch": "Reach this Mac from your phone",
-  "rm.state.off": "Off. Nothing outside this Mac can reach it.",
+  "rm.state.off": "Off. No phone can reach this Mac.",
   "rm.state.connecting": "On. Connecting to the relay.",
   "rm.state.ready": "On. Your paired phones can reach this Mac.",
   "rm.state.waiting": "On. The relay can't be reached right now. Trying again.",
   "rm.state.unavailable": "On. Not available yet: the relay isn't switched on.",
-  "rm.state.noOrigin": "Connect this app to your shop first, in Settings, Developer.",
+  "rm.state.noOrigin": "Connect this app to your workspace first, in Settings, Developer.",
   "rm.state.noKeychain": "This Mac's keychain can't keep the keys, so nothing was turned on.",
+  // item 274b: the webhook-only link, shown here so it can be turned off from Sharing and access too
+  "rm.hooks.on": "This Mac's link to the server is on for webhooks only. No phone can reach this Mac over it.",
+  "rm.hooks.off": "Turn off",
   "rm.connected": "{name} is connected.",
   "rm.connectedMany": "{n} phones are connected.",
   "rm.consent.title": "Reach this Mac from your phone?",

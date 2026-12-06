@@ -106,7 +106,7 @@ for (const env of [undefined, "dev", "staging", "prod"]) {
   const where = env ?? "top level";
   const vars = unstable_readConfig({ config: "wrangler.jsonc", env }, { hideWarnings: true }).vars ?? {};
   if (env === "dev") {
-    assert.equal(vars.BUDDY_CHAT, "1", `${where}: Buddy's chat is on in dev, and only "1" turns it on`);
+    assert.equal(vars.BUDDY_CHAT, "1", `${where}: Manut's chat is on in dev, and only "1" turns it on`);
     // As the gateway reads it, a whole number of satang written in quotes or bare, so compare the digits, not the type.
     assert.equal(String(vars.MODEL_DEFAULT_CAP_SATANG), String(OWNERS_CAP_SATANG), `${where}: each shop's monthly cap is $100 at 3500 satang a dollar`);
     assert.equal(vars.MODEL_SATANG_PER_USD, undefined, `${where}: the rate stays unset, so the cap is $100 at the default 3500 satang a dollar`);

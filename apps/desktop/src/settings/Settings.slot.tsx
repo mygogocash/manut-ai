@@ -1,9 +1,11 @@
-// Settings view (main column while `ui.view === "settings"`), as the design canvas's Settings board draws it (item
-// 85h): a quiet list of its pages beside one reading column. The list leads with the everyday pages (General, Voice),
-// then the team (Bots: one page per bot, Profile, Model, Work) and the shop's People; the developer pages (Terminal,
-// Code, Providers, Computer, Worktrees, Source control, Artifacts, MCP and Skills, Workflows, Developer) live under one entry,
-// "Under the hood", which opens their list. Each App page is one entry in pages.ts, with the component that draws it
-// (item 128), so a new page adds nothing here. Providers (item 74) is the coding agents with their settings, the person's
+// The content of the Settings window (the frame is window/SettingsWindow.tsx, item 326; `ui.view === "settings"` draws it over the
+// app): a list of its pages beside one reading column, as the design system's SettingsWindow draws it (item 85h drew the page
+// it replaced). The list is a tab list in three groups, You (General, Appearance, Shortcuts, Voice), Shop (the team: Bots, one
+// page per bot with its Profile, Model and Work; the shop's People; Permission) and App (Updates, Sharing and access, Machines),
+// then the developer pages (Terminal, Code, Providers, Computer, Worktrees, Source control, Artifacts, MCP and Skills,
+// Workflows, Developer, Report) under one entry, "Under the hood", which opens their list. Which pages a person is shown is
+// `window/groups.ts`. Each App page is one entry in pages.ts, with the component that draws it (item 128), so a new page adds
+// nothing here. Providers (item 74) is the coding agents with their settings, the person's
 // own agents and the accounts, in every mode; the page ids of the two pages it replaced, `agents` and `accounts`, open
 // it (`accounts` at its accounts). Pages are `bot:<name>` and the App page names; the page lives in the store
 // (`ui.settingsPage`) so the model popover can deep-link to a bot, and a link to a page under the hood opens the hood.
@@ -17,32 +19,34 @@ import { addToList } from "../addbot/bots";
 import { appSounds, setSoundsEnabled, soundsEnabled } from "../lib/sounds";
 import { LANG_NAMES, LANGS, t, type Key, type Lang } from "../i18n";
 import { Avatar, ModelIcon, SourceIcon } from "../ui";
-import { Modes } from "../ui/Modes";
+import { shownId } from "../ui/face";
+import { Modes, Toggle } from "./window/controls";
 import { SoundsRows } from "./SoundsRows";
 import { reasoningLabel } from "../chat/model/levels";
-import { Appearance } from "./Appearance";
-import { APP_PAGES, EVERYDAY_PAGES, HOOD_PAGES, LIST_ICON, inHood } from "./pages";
+import { APP_PAGES, HOOD_PAGES, LIST_ICON, inHood } from "./pages";
+import { GROUPS, mayOpen, pagesOf, type Viewer } from "./window/groups";
+import { tabKeys } from "./window/tabKeys";
 import { setBar, useTasks } from "../tasks/state";
 import { DISK_WARN_CHOICES, diskWarn, setDiskWarn } from "../lib/disk";
-import { hideDetails, quietHours, setHideDetails, setQuietHours } from "../lib/outside";
-import { Toggle } from "../pages/kit";
+import { formatQuiet, hideDetails, quietHours, setHideDetails, setQuietHours } from "../lib/outside";
 import { awakePreference, closeHides, isMacPlatform, setAwakeEnabled, setCloseHides } from "../lib/power";
 import { machineSetting } from "../remote/machine";
-import { isAppStore } from "../appStore";
-import { AvatarEditor, BotFacts, NameEditor, PictureActions, placeName, useBotInfo, usePictureEditor } from "./BotIdentity";
+import { AvatarEditor, BotFacts, LookLink, NameEditor, PictureActions, placeName, useBotInfo, usePictureEditor } from "./BotIdentity";
 import { ShopSettings } from "../onboarding/ShopSettings";
 import { PeoplePage, peopleOffered } from "../pages/PeoplePane";
 import { ConsentPage, consentOffered } from "../pages/ConsentPane";
 import { AccountRows, DeleteAccountPage, DELETE_PAGE } from "./DeleteAccount";
 import { SignInGroup } from "./SignInPanel";
+import { ChatgptRows } from "../chatgpt/Chatgpt";
 import { setSuggestOn, useSuggestOn } from "../lib/suggest";
 import { modLabel, setAfterSend, setFollowUp, useAfterSend, usePickedFollowUp, type AfterSend, type FollowUp } from "../chat/box/keys";
 import { QUIET_DAYS, setInbox, useInbox } from "../sidebar/inbox";
 import { TITLE_EFFORTS, TITLE_MODELS, setTitleModel, useTitleModel } from "../lib/titleModel";
 import { Icon, type IconName } from "../ui/icons";
 import { Row } from "./DevRow";
-import { availableChannels, holdsAlphaKey, parseChannel, pickChannel, setUpdateChannel, showsBackNote, updateChannel, type UpdateChannel } from "../sidebar/updateChannel";
-import { ConfirmDialog } from "../ui/ConfirmDialog";
+import { SavedRow } from "./window/SavedRow";
+import { kept } from "./window/kept";
+import { useRowSave } from "./window/rowSave";
 import { SEARCH_PAGES } from "./search/entries";
 import { searchSettings } from "./search/find";
 import { SearchBanner } from "./search/SearchBanner";
@@ -113,11 +117,12 @@ export default function Settings({ page }: SlotProps["settings"]) {
   const asked = pageOf(page);
   // Permission is the owner's: it is listed, and opens, only while the switcher shows a shop the person owns (ConsentPane.tsx).
   const consent = consentOffered(s.shops.list.find((r) => r.id === s.shops.current) ?? null);
-  const current = bot
-    ? `bot:${bot.name}`
-    : asked === "bots" || asked === DELETE_PAGE || (asked === "people" && peopleOffered()) || (asked === "consent" && consent) || APP_PAGES.some((p) => p.id === asked)
-      ? asked
-      : "general";
+  // Which pages are the person's (window/groups.ts): Permission is the owner's and People is where the runtime has them, and a link to
+  // a page that is not theirs opens General, as a page the list does not know always did.
+  const who: Viewer = { people: peopleOffered(), consent };
+  // A member's page is kept only while the member is there: a remembered or linked `bot:<name>` of one who was removed has no tab to mark and
+  // no page of its own, so it opens General (mayOpen cannot say, as it does not know the members).
+  const current = bot && mayOpen(`bot:${bot.name}`, who) ? `bot:${bot.name}` : asked.startsWith("bot:") ? "general" : asked === DELETE_PAGE || mayOpen(asked, who) ? asked : "general";
   const [hood, toggleHood] = useHood(current);
   // Delete account is General's own page, reached from its row: General stays marked in the list while it shows.
   const marked = current === DELETE_PAGE ? "general" : current;
@@ -159,58 +164,62 @@ export default function Settings({ page }: SlotProps["settings"]) {
     // `s` is the store's state, new at every change; the page and the results are what this follows
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [found, marked]);
+  // The page's name over it. Three pages and the team's members head themselves (their own title, and their picture and name), so the
+  // window adds none there; Permission is named as the list names it.
+  const own = current.startsWith("bot:") || current === "bots" || current === "people" || current === DELETE_PAGE;
+  const title = own ? null : current === "consent" ? t("consent.nav") : t(APP_PAGES.find((p) => p.id === current)?.label ?? "set.general");
   const shown = (id: string) => !found.active || !!found.counts[id];
   const count = (id: string) => found.active && <span className="st-count">{found.counts[id]}</span>;
+  // The list (window/groups.ts): each group's pages the person is shown. While a search is on only the pages with a result stay, and the
+  // shop's own pages (the team, its people) are not covered by it, so they leave; the team's members follow "All members".
+  const groups = GROUPS.map((g) => ({ ...g, ids: pagesOf(g.id, who).filter(shown) })).filter((g) => g.ids.length > 0);
   const hoodPages = HOOD_PAGES.filter((p) => shown(p.id));
+  const hoodShown = found.active || hood;
+  const listed = [
+    ...groups.flatMap((g) => g.ids.flatMap((id) => (id === "bots" ? ["bots", ...s.bots.map((b) => `bot:${b.name}`)] : [id]))),
+    ...(hoodShown ? hoodPages.map((p) => p.id) : []),
+  ];
+  // the list is one stop of the Tab key: the page that is open, or the first entry when the open page is not in the list
+  const stop = listed.includes(marked) ? marked : (listed[0] ?? marked);
+  const entry = (id: string, icon: React.ReactNode, label: string, extra?: React.ReactNode) => (
+    <NavItem key={id} id={id} current={marked} stop={stop} onPick={s.openSettings}>
+      {icon}
+      <span className="st-nav-n">{label}</span>
+      {extra}
+    </NavItem>
+  );
+  const entryOf = (id: string): React.ReactNode => {
+    if (id === "bots")
+      return [
+        entry("bots", <NavIcon name={LIST_ICON.bots} />, t("set.allBotsNav"), <span className="st-count">{s.bots.length}</span>),
+        ...s.bots.map((b) => entry(`bot:${b.name}`, <Avatar bot={b.name} size={18} />, b.display_name)),
+      ];
+    if (id === "people") return entry(id, <NavIcon name={LIST_ICON.people} />, t("set.people"));
+    if (id === "consent") return entry(id, <NavIcon name={LIST_ICON.consent} />, t("consent.nav"));
+    const p = APP_PAGES.find((x) => x.id === id);
+    return p ? entry(id, <NavIcon name={p.icon} />, t(p.label), count(id)) : null;
+  };
 
   return (
     <div className="st" data-testid="settings-view">
       <nav className="st-nav" aria-label={t("set.sections")}>
         <SearchField />
-        {EVERYDAY_PAGES.filter((p) => shown(p.id)).map((p) => (
-          <NavItem key={p.id} id={p.id} current={marked} onPick={s.openSettings}>
-            <NavIcon name={p.icon} />
-            <span className="st-nav-n">{t(p.label)}</span>
-            {count(p.id)}
-          </NavItem>
-        ))}
-        {!found.active && (
-          <>
-            <div className="st-sh">{t("set.bots")}</div>
-            <NavItem id="bots" current={current} onPick={s.openSettings}>
-              <NavIcon name={LIST_ICON.bots} />
-              <span className="st-nav-n">{t("set.allBots")}</span>
-              <span className="st-count">{s.bots.length}</span>
-            </NavItem>
-            {s.bots.map((b) => (
-              <NavItem key={b.name} id={`bot:${b.name}`} current={current} onPick={s.openSettings}>
-                <Avatar bot={b.name} size={18} />
-                <span className="st-nav-n">{b.display_name}</span>
-              </NavItem>
-            ))}
-            {/* who can use Manut AI for the shop the switcher shows: the shop's owner's, so it sits with the shop and not with the app */}
-            {peopleOffered() && (
-              <>
-                <div className="st-sh">{t("set.shop")}</div>
-                <NavItem id="people" current={current} onPick={s.openSettings}>
-                  <NavIcon name={LIST_ICON.people} />
-                  <span className="st-nav-n">{t("set.people")}</span>
-                </NavItem>
-                {consent && (
-                  <NavItem id="consent" current={current} onPick={s.openSettings}>
-                    <NavIcon name={LIST_ICON.consent} />
-                    <span className="st-nav-n">{t("consent.nav")}</span>
-                  </NavItem>
-                )}
-              </>
-            )}
-          </>
-        )}
+        {/* a tab list: the arrow keys move among the entries and the page follows (the WAI-ARIA tabs pattern, as the flow's last block says) */}
+        <div className="st-tabs" role="tablist" aria-orientation="vertical" aria-label={t("set.sections")} onKeyDown={tabKeys}>
+          {groups.map((g) => (
+            <div key={g.id} role="group" aria-labelledby={`st-g-${g.id}`} className="st-gnav" data-testid={`settings-group-${g.id}`}>
+              <div className="st-gl" id={`st-g-${g.id}`}>
+                {t(g.label)}
+              </div>
+              {g.ids.map(entryOf)}
+            </div>
+          ))}
+        </div>
         {hoodPages.length > 0 && (
           <button
             type="button"
-            className={`st-hood${!(found.active || hood) && inHood(current) ? " holds" : ""}`}
-            aria-expanded={found.active || hood}
+            className={`st-hood${!hoodShown && inHood(current) ? " holds" : ""}`}
+            aria-expanded={hoodShown}
             aria-controls="st-hood-list"
             // while a search is on the list shows the pages that have a result, the hood's among them: there is nothing to open or
             // shut, and a press must not change what the hood is remembered as for the next visit
@@ -223,64 +232,87 @@ export default function Settings({ page }: SlotProps["settings"]) {
             <HoodChevron />
           </button>
         )}
-        {(found.active || hood) && hoodPages.length > 0 && (
-          <div className="st-hood-list" id="st-hood-list" role="group" aria-label={t("set.hood")} data-testid="settings-hood-list">
-            {hoodPages.map((p) => (
-              <NavItem key={p.id} id={p.id} current={current} onPick={s.openSettings}>
-                <NavIcon name={p.icon} />
-                <span className="st-nav-n">{t(p.label)}</span>
-                {count(p.id)}
-              </NavItem>
-            ))}
+        {hoodShown && hoodPages.length > 0 && (
+          <div className="st-hood-list" id="st-hood-list" role="tablist" aria-orientation="vertical" aria-label={t("set.hood")} onKeyDown={tabKeys} data-testid="settings-hood-list">
+            {hoodPages.map((p) => entry(p.id, <NavIcon name={p.icon} />, t(p.label), count(p.id)))}
           </div>
         )}
       </nav>
-      <div className="st-body" ref={body} data-testid={`settings-page-${current.replace(":", "-")}`} data-find={found.active ? (whole ? "whole" : "rows") : undefined}>
-        {found.active && <SearchBanner query={query} total={found.total} />}
-        {/* keyed by the page, so each page's content comes in once, quietly, as it opens (settings.css); with nothing found there is no page to open */}
-        {found.active && found.total === 0 ? null : (
-          <Fragment key={current}>
-            {bot ? (
-              <BotPage bot={bot} />
-            ) : current === "bots" ? (
-              <BotsPage />
-            ) : current === "people" ? (
-              <PeoplePage />
-            ) : current === "consent" ? (
-              <ConsentPage />
-            ) : current === DELETE_PAGE ? (
-              <DeleteAccountPage />
-            ) : View ? (
-              <View page={page} />
-            ) : (
-              <GeneralPage />
-            )}
-          </Fragment>
+      <div className="st-main">
+        {/* the page's name over it, as the drawing has it; the team, its members, the people and Delete account head themselves */}
+        {title && (
+          <div className="st-head">
+            <h2 className="st-h" data-testid="settings-title">
+              {title}
+            </h2>
+          </div>
         )}
+        <div
+          className="st-body"
+          ref={body}
+          role="tabpanel"
+          id="settings-panel"
+          aria-labelledby={`settings-tab-${current.replace(":", "-")}`}
+          data-testid={`settings-page-${current.replace(":", "-")}`}
+          data-find={found.active ? (whole ? "whole" : "rows") : undefined}
+        >
+          {found.active && <SearchBanner query={query} total={found.total} />}
+          {/* keyed by the page, so each page's content comes in once, quietly, as it opens (settings.css); with nothing found there is no page to open */}
+          {found.active && found.total === 0 ? null : (
+            <Fragment key={current}>
+              {bot && current === `bot:${bot.name}` ? (
+                <BotPage bot={bot} />
+              ) : current === "bots" ? (
+                <BotsPage />
+              ) : current === "people" ? (
+                <PeoplePage />
+              ) : current === "consent" ? (
+                <ConsentPage />
+              ) : current === DELETE_PAGE ? (
+                <DeleteAccountPage />
+              ) : View ? (
+                <View page={page} />
+              ) : (
+                <GeneralPage />
+              )}
+            </Fragment>
+          )}
+        </div>
       </div>
     </div>
   );
 }
 
+/** One entry of the list: a tab. The page that is open is the selected one and the list's one stop of the Tab key (`stop`), so the
+ *  arrow keys move among the others (window/tabKeys.ts). `aria-current` stays beside `aria-selected`: the browser specs and the
+ *  palette's deep links read the page that is open from it. */
 function NavItem({
   id,
   current,
+  stop,
   onPick,
   children,
 }: {
   id: string;
   current: string;
+  stop: string;
   onPick: (id: string) => void;
   children: React.ReactNode;
 }) {
   const on = id === current;
+  const key = id.replace(":", "-");
   return (
     <button
       type="button"
+      role="tab"
+      id={`settings-tab-${key}`}
       className={on ? "on" : undefined}
+      aria-selected={on}
       aria-current={on ? "page" : undefined}
+      aria-controls="settings-panel"
+      tabIndex={id === stop ? 0 : -1}
       onClick={() => onPick(id)}
-      data-testid={`settings-nav-${id.replace(":", "-")}`}
+      data-testid={`settings-nav-${key}`}
     >
       {children}
     </button>
@@ -332,6 +364,7 @@ function BotPage({ bot }: { bot: Bot }) {
               {t("set.openChat")}
             </button>
             <PictureActions ed={picture} />
+            <LookLink bot={bot} />
           </div>
         </div>
       </div>
@@ -340,7 +373,7 @@ function BotPage({ bot }: { bot: Bot }) {
       <div className="st-gh">{t("set.profile")}</div>
       <div className="st-grp">
         <Row title={t("set.profileId")} hint={bot.is_default ? t("set.profileDefault") : t("set.profileHere")}>
-          <Value mono>{bot.name}</Value>
+          <Value mono>{shownId(bot.name)}</Value>
         </Row>
       </div>
 
@@ -454,7 +487,7 @@ function BotCard({ bot }: { bot: Bot }) {
           <span>
             <i className={`st-dot ${live ? "working" : bot.status}`} aria-hidden="true" />
             {live ? t("bot.working") : statusText(bot.status)}
-            {bot.name !== bot.display_name.toLowerCase() && <code>{bot.name}</code>}
+            {shownId(bot.name) !== bot.display_name.toLowerCase() && <code>{shownId(bot.name)}</code>}
           </span>
         </span>
       </span>
@@ -491,42 +524,18 @@ function BotCard({ bot }: { bot: Bot }) {
   );
 }
 
+// The preferences below are kept on this computer by writers that drop a storage that refuses them, and are read back from it, so each is
+// made with `kept` (window/kept.ts): a choice the storage did not keep is "Couldn't save" and the control stays on what is kept, where
+// it said "Saved" for a change that was gone at the next start (CodeRabbit on #478).
 function NotifySeg() {
   const [on, setOn] = useState(notifyEnabled());
-  return (
-    <Modes
-      label={t("set.notify")}
-      value={on ? "on" : "off"}
-      options={[
-        { value: "on", label: t("set.on") },
-        { value: "off", label: t("set.off") },
-      ]}
-      onChange={(v) => {
-        setNotifyEnabled(v === "on");
-        setOn(v === "on");
-      }}
-      testId="notify-seg"
-    />
-  );
+  // An on/off setting is a toggle, never a two-way segment (item 307).
+  return <Toggle on={on} label={t("set.notify")} onChange={(v) => kept(() => setNotifyEnabled(v), notifyEnabled, v, setOn)} testId="notify-seg" />;
 }
 
 function NotifyErrorsSeg() {
   const [on, setOn] = useState(notifyErrorsEnabled());
-  return (
-    <Modes
-      label={t("set.notifyErrors")}
-      value={on ? "on" : "off"}
-      options={[
-        { value: "on", label: t("set.on") },
-        { value: "off", label: t("set.off") },
-      ]}
-      onChange={(v) => {
-        setNotifyErrorsEnabled(v === "on");
-        setOn(v === "on");
-      }}
-      testId="notify-errors-seg"
-    />
-  );
+  return <Toggle on={on} label={t("set.notifyErrors")} onChange={(v) => kept(() => setNotifyErrorsEnabled(v), notifyErrorsEnabled, v, setOn)} testId="notify-errors-seg" />;
 }
 
 /** "Hide details": a notification shows no names, amounts or customers, only how many requests need you. Off by default. */
@@ -536,15 +545,7 @@ export function HideDetailsView({ on, onChange }: { on: boolean; onChange: (on: 
 
 export function HideDetailsToggle() {
   const [on, setOn] = useState(hideDetails());
-  return (
-    <HideDetailsView
-      on={on}
-      onChange={(v) => {
-        setHideDetails(v);
-        setOn(v);
-      }}
-    />
-  );
+  return <HideDetailsView on={on} onChange={(v) => kept(() => setHideDetails(v), hideDetails, v, setOn)} />;
 }
 
 /** A start and an end, as two time fields. An emptied field says nothing: the hours stay as they were. */
@@ -560,10 +561,8 @@ export function QuietHoursView({ start, end, onStart, onEnd }: { start: string; 
 
 export function QuietHoursInputs() {
   const [hours, setHours] = useState(quietHours());
-  const save = (next: { start: string; end: string }) => {
-    setQuietHours(next);
-    setHours(next);
-  };
+  const run = useRowSave();
+  const save = (next: { start: string; end: string }) => run(() => kept(() => setQuietHours(next), () => formatQuiet(quietHours()), formatQuiet(next), () => setHours(quietHours())));
   return <QuietHoursView start={hours.start} end={hours.end} onStart={(start) => save({ ...hours, start })} onEnd={(end) => save({ ...hours, end })} />;
 }
 
@@ -571,12 +570,12 @@ export function QuietHoursInputs() {
 export function OutsideRows() {
   return (
     <>
-      <Row title={t("out.hideDetails")} hint={t("out.hideDetailsHint")}>
+      <SavedRow title={t("out.hideDetails")} hint={t("out.hideDetailsHint")}>
         <HideDetailsToggle />
-      </Row>
-      <Row title={t("out.quiet")} hint={t("out.quietHint")}>
+      </SavedRow>
+      <SavedRow title={t("out.quiet")} hint={t("out.quietHint")}>
         <QuietHoursInputs />
-      </Row>
+      </SavedRow>
     </>
   );
 }
@@ -600,19 +599,7 @@ function SoundsSeg() {
       <button type="button" className="st-btn" disabled={!on} onClick={() => appSounds().preview()} data-testid="sounds-play">
         {t("sounds.play")}
       </button>
-      <Modes
-        label={t("sounds.title")}
-        value={on ? "on" : "off"}
-        options={[
-          { value: "on", label: t("sounds.on") },
-          { value: "off", label: t("sounds.off") },
-        ]}
-        onChange={(v) => {
-          setSoundsEnabled(v === "on");
-          setOn(v === "on");
-        }}
-        testId="sounds-seg"
-      />
+      <Toggle on={on} label={t("sounds.title")} onChange={(v) => kept(() => setSoundsEnabled(v), soundsEnabled, v, setOn)} testId="sounds-seg" />
     </span>
   );
 }
@@ -625,10 +612,7 @@ function DiskWarnSeg() {
       label={t("disk.setting")}
       value={String(v)}
       options={DISK_WARN_CHOICES.map((n) => ({ value: String(n), label: n ? t("disk.gb", { n }) : t("set.off") }))}
-      onChange={(x) => {
-        setV(Number(x));
-        setDiskWarn(Number(x));
-      }}
+      onChange={(x) => kept(() => setDiskWarn(Number(x)), diskWarn, Number(x), setV)}
       testId="set-disk-warn"
     />
   );
@@ -650,73 +634,9 @@ function CloseSeg({ machine }: { machine: boolean }) {
         { value: "tray", label: t("win.closeTray") },
         { value: "quit", label: t("win.closeQuit") },
       ]}
-      onChange={(v) => {
-        setCloseHides(v === "tray");
-        setHide(v === "tray");
-      }}
+      onChange={(v) => kept(() => setCloseHides(v === "tray"), closeHides, v === "tray", setHide)}
       testId="window-close-seg"
     />
-  );
-}
-
-/** Settings › General › Updates (item 111f): Stable, or Alpha when this build holds the alpha key. Alpha is the person's own
- *  opt-in: choosing it asks once with the shared confirm card, and nothing else turns it on. Going back to Stable is one
- *  click and says what happens on an Alpha build: the updater never installs an older version, so the next Stable release
- *  newer than this build is the one that comes (docs/decisions/111f-alpha-channel.md). */
-function UpdatesRow() {
-  const [channel, setChannel] = useState<UpdateChannel>(updateChannel());
-  const [asking, setAsking] = useState(false);
-  const choose = (next: UpdateChannel) => {
-    setUpdateChannel(next);
-    setChannel(updateChannel());
-  };
-  const alpha = holdsAlphaKey();
-  return (
-    <Row
-      title={t("set.updates")}
-      hint={t(alpha ? "set.updatesAlphaNote" : "set.updatesStableNote")}
-      hints={[showsBackNote(channel) ? t("set.updatesBackNote") : null]}
-    >
-      <Modes
-        label={t("set.updatesChannel")}
-        value={channel}
-        options={availableChannels().map((value) => ({ value, label: t(value === "stable" ? "set.channelStable" : "set.channelAlpha") }))}
-        onChange={(v) => {
-          const next = parseChannel(v);
-          const what = pickChannel(channel, next);
-          if (what === "ask") setAsking(true);
-          else if (what === "set") choose(next);
-        }}
-        testId="update-channel-seg"
-      />
-      {asking && (
-        <ConfirmDialog
-          title={t("set.alphaAskTitle")}
-          testId="alpha-ask"
-          onCancel={() => setAsking(false)}
-          buttons={(primary) => (
-            <>
-              <button ref={primary} type="button" className="upd-dlg-btn primary" onClick={() => setAsking(false)} data-testid="alpha-ask-no">
-                {t("set.alphaAskNo")}
-              </button>
-              <button
-                type="button"
-                className="upd-dlg-btn"
-                onClick={() => {
-                  setAsking(false);
-                  choose("nightly");
-                }}
-                data-testid="alpha-ask-yes"
-              >
-                {t("set.alphaAskYes")}
-              </button>
-            </>
-          )}
-        >
-          {t("set.alphaAskBody")}
-        </ConfirmDialog>
-      )}
-    </Row>
   );
 }
 
@@ -727,10 +647,7 @@ function AwakeToggle({ machine }: { machine: boolean }) {
       on={machine || on}
       disabled={machine}
       label={t("awake.title")}
-      onChange={(v) => {
-        setAwakeEnabled(v);
-        setOn(v);
-      }}
+      onChange={(v) => kept(() => setAwakeEnabled(v), awakePreference, v, setOn)}
       testId="set-awake"
     />
   );
@@ -769,6 +686,36 @@ function MergedToggle() {
   return <Toggle on={inbox.merged} label={t("inbox.merged")} onChange={(merged) => setInbox({ merged })} testId="set-settle-merged" />;
 }
 
+/** The model that writes titles: a select that reports its change to its row (window/rowSave.ts). */
+function TitleModelSelect() {
+  const m = useTitleModel();
+  const run = useRowSave();
+  return (
+    <select className="dev-in" value={m.model} aria-label={t("titles.model")} onChange={(e) => run(() => setTitleModel({ model: e.currentTarget.value as (typeof TITLE_MODELS)[number] }))} data-testid="set-titles-model">
+      {TITLE_MODELS.map((v) => (
+        <option key={v} value={v}>
+          {t(`titles.model.${v || "default"}` as Key)}
+        </option>
+      ))}
+    </select>
+  );
+}
+
+/** The effort it writes them with: the same. */
+function TitleEffortSelect() {
+  const m = useTitleModel();
+  const run = useRowSave();
+  return (
+    <select className="dev-in" value={m.effort} aria-label={t("titles.effort")} onChange={(e) => run(() => setTitleModel({ effort: e.currentTarget.value as (typeof TITLE_EFFORTS)[number] }))} data-testid="set-titles-effort">
+      {TITLE_EFFORTS.map((v) => (
+        <option key={v} value={v}>
+          {t(`titles.effort.${v || "default"}` as Key)}
+        </option>
+      ))}
+    </select>
+  );
+}
+
 /** Settings › General › Titles and words (lib/titleModel.ts, item 96): off until the person turns it on, since each title is an extra
  *  request on their own plan; the model and the effort that write them. */
 export function TitlesRows() {
@@ -777,28 +724,16 @@ export function TitlesRows() {
     <>
       <div className="st-gh">{t("titles.group")}</div>
       <div className="st-grp" data-testid="set-titles">
-        <Row title={t("titles.on.title")} hint={t("titles.on.hint")}>
+        <SavedRow title={t("titles.on.title")} hint={t("titles.on.hint")}>
           <Toggle on={m.on} label={t("titles.on.title")} onChange={(on) => setTitleModel({ on })} testId="set-titles-on" />
-        </Row>
+        </SavedRow>
         <Row title={t("titles.reads")} hint={t("titles.reads.hint")} />
-        <Row title={t("titles.model")} hint={t("titles.model.hint")}>
-          <select className="dev-in" value={m.model} aria-label={t("titles.model")} onChange={(e) => setTitleModel({ model: e.currentTarget.value as (typeof TITLE_MODELS)[number] })} data-testid="set-titles-model">
-            {TITLE_MODELS.map((v) => (
-              <option key={v} value={v}>
-                {t(`titles.model.${v || "default"}` as Key)}
-              </option>
-            ))}
-          </select>
-        </Row>
-        <Row title={t("titles.effort")}>
-          <select className="dev-in" value={m.effort} aria-label={t("titles.effort")} onChange={(e) => setTitleModel({ effort: e.currentTarget.value as (typeof TITLE_EFFORTS)[number] })} data-testid="set-titles-effort">
-            {TITLE_EFFORTS.map((v) => (
-              <option key={v} value={v}>
-                {t(`titles.effort.${v || "default"}` as Key)}
-              </option>
-            ))}
-          </select>
-        </Row>
+        <SavedRow title={t("titles.model")} hint={t("titles.model.hint")}>
+          <TitleModelSelect />
+        </SavedRow>
+        <SavedRow title={t("titles.effort")}>
+          <TitleEffortSelect />
+        </SavedRow>
         <Row title={t("suggest.agents")} hint={t("titles.agentsHint")}>
           <Value>{t("suggest.agentsValue")}</Value>
         </Row>
@@ -857,10 +792,10 @@ function GeneralPage() {
       <SignInGroup />
       {/* The account, and deleting it (item 124, App Review 5.1.1(v)): where the "You" row leads, so it is easy to find. */}
       <AccountRows />
-      <div className="st-gh">{t("set.appearance")}</div>
-      <Appearance />
+      {/* Bringing over from ChatGPT (item 311): its chats into History, and what it remembers into what the team knows. */}
+      <ChatgptRows />
       <div className="st-grp st-grp-lang">
-        <Row title={t("lang.title")} hint={t("lang.hint")}>
+        <SavedRow title={t("lang.title")} hint={t("lang.hint")}>
           <Modes
             label={t("lang.title")}
             value={s.ui.lang}
@@ -868,45 +803,45 @@ function GeneralPage() {
             options={LANGS.map((l) => ({ value: l, label: LANG_NAMES[l] }))}
             testId="language"
           />
-        </Row>
+        </SavedRow>
       </div>
       <div className="st-gh">{t("set.notifications")}</div>
       <div className="st-grp">
-        <Row title={t("set.notify")} hint={t("set.notifyHint")}>
+        <SavedRow title={t("set.notify")} hint={t("set.notifyHint")}>
           <NotifySeg />
-        </Row>
-        <Row title={t("set.notifyErrors")} hint={t("set.notifyErrorsHint")}>
+        </SavedRow>
+        <SavedRow title={t("set.notifyErrors")} hint={t("set.notifyErrorsHint")}>
           <NotifyErrorsSeg />
-        </Row>
+        </SavedRow>
         <OutsideRows />
-        <Row title={t("disk.setting")} hint={t("disk.settingHint")}>
+        <SavedRow title={t("disk.setting")} hint={t("disk.settingHint")}>
           <DiskWarnSeg />
-        </Row>
+        </SavedRow>
       </div>
       <OutsideNotes />
       {/* The sounds (item 131): the app's quiet sounds, then GoSpark's chimes with their own switches */}
       <div className="st-gh">{t("sounds.group")}</div>
       <div className="st-grp" data-testid="set-sounds">
-        <Row title={t("sounds.title")} hint={t("sounds.hint")}>
+        <SavedRow title={t("sounds.title")} hint={t("sounds.hint")}>
           <SoundsSeg />
-        </Row>
+        </SavedRow>
         <SoundsRows />
       </div>
       {/* The chat box's keys (item 95), beside its other choices: each has the default nobody needs to change. */}
       <div className="st-gh">{t("box.group")}</div>
       <div className="st-grp" data-testid="set-box">
-        <Row title={t("box.after")} hint={t("box.afterHint", { mod: modLabel() })}>
+        <SavedRow title={t("box.after")} hint={t("box.afterHint", { mod: modLabel() })}>
           <AfterSendSeg />
-        </Row>
-        <Row title={t("box.follow")} hint={t("box.followHint", { mod: modLabel() })}>
+        </SavedRow>
+        <SavedRow title={t("box.follow")} hint={t("box.followHint", { mod: modLabel() })}>
           <FollowUpSeg />
-        </Row>
+        </SavedRow>
       </div>
       <div className="st-gh">{t("suggest.group")}</div>
       <div className="st-grp">
-        <Row title={t("suggest.title")} hint={t("suggest.hintCost")}>
+        <SavedRow title={t("suggest.title")} hint={t("suggest.hintCost")}>
           <SuggestToggle />
-        </Row>
+        </SavedRow>
         <Row title={t("suggest.agents")} hint={t("suggest.agentsHint")}>
           <Value>{t("suggest.agentsValue")}</Value>
         </Row>
@@ -914,39 +849,28 @@ function GeneralPage() {
       {/* the side menu's own choices (item 94), with the menu's other one, the tasks bar */}
       <div className="st-gh">{t("inbox.group")}</div>
       <div className="st-grp" data-testid="set-inbox">
-        <Row title={t("inbox.working")} hint={t("inbox.workingHint")}>
+        <SavedRow title={t("inbox.working")} hint={t("inbox.workingHint")}>
           <WorkingToggle />
-        </Row>
-        <Row title={t("inbox.quiet")} hint={t("inbox.quietHint")}>
+        </SavedRow>
+        <SavedRow title={t("inbox.quiet")} hint={t("inbox.quietHint")}>
           <QuietDaysSeg />
-        </Row>
-        <Row title={t("inbox.merged")} hint={t("inbox.mergedHint")}>
+        </SavedRow>
+        <SavedRow title={t("inbox.merged")} hint={t("inbox.mergedHint")}>
           <MergedToggle />
-        </Row>
-        <Row title={t("tasks.barSetting")} hint={t("tasks.barSettingHint")}>
+        </SavedRow>
+        <SavedRow title={t("tasks.barSetting")} hint={t("tasks.barSettingHint")}>
           <TasksBarToggle />
-        </Row>
+        </SavedRow>
       </div>
       <TitlesRows />
       <div className="st-gh">{t("set.system")}</div>
       <div className="st-grp" data-testid="set-system">
-        <Row title={t("win.close")} hint={t(machine ? "machine.general" : isMacPlatform() ? "win.closeHint" : "win.closeHintOther")}>
+        <SavedRow title={t("win.close")} hint={t(machine ? "machine.general" : isMacPlatform() ? "win.closeHint" : "win.closeHintOther")}>
           <CloseSeg machine={machine} />
-        </Row>
-        <Row title={t("awake.title")} hint={t(machine ? "machine.general" : "awake.hint")}>
+        </SavedRow>
+        <SavedRow title={t("awake.title")} hint={t(machine ? "machine.general" : "awake.hint")}>
           <AwakeToggle machine={machine} />
-        </Row>
-        {/* the App Store edition's updates come from the store, so it says so where a person looks for updates
-            (docs/app-store.md); the GitHub build's own updater shows itself in the side menu when one is found */}
-        {isAppStore() ? (
-          <Row title={t("set.updates")} hint={t("set.updatesHint")}>
-            <Value>{t("set.updatesValue")}</Value>
-          </Row>
-        ) : (
-          // the channel is kept on this Mac and read at every check (src/sidebar/updateChannel.ts); the App Store
-          // edition has none, since the store updates it
-          <UpdatesRow />
-        )}
+        </SavedRow>
       </div>
       <div className="st-gh">{t("set.runtime")}</div>
       <div className="st-grp">

@@ -1,0 +1,111 @@
+from mk import *
+SUB="Anything public, costly or permanent waits for a yes. One ask, one answer, settled once, wherever you answer it: the chat, Needs you, the phone or a web link. Every ask goes through `packages/approval-core`. Approvals never animate: they appear and stay still."
+T1='ตอบลูกค้าเรื่องเค้กวันเกิด'; ASK=chip('Asks first','ask')
+W='“ได้เลย เค้ก 2 ปอนด์ส่งเสาร์นี้ 850 บาท”'
+def acard(b1='',b2='',b3='',busy=False): return card('Send a LINE reply · from Mali',W,btn('Sending…' if busy else 'Send it','p',b1,busy=busy)+btn('Change','',b2 or ('x' if busy else ''))+btn('Not now','g',b3 or ('x' if busy else '')),'to คุณฝน')
+SENT=card('Sent · 14:02','LINE reply to คุณฝน · “ได้เลย เค้ก 2 ปอนด์…”',tone='done')
+def chat(*a,face_s='ask',**kw): return desk(hd(T1)+col(ans('mali','ร่างเสร็จแล้ว รอคุณกดส่งนะ',face_s),*a)+box(chips=[ASK]),on='c0',**kw)
+PAY=card('Spend · from Kit','Pay <b>฿349.00</b> for baandang.co for one year',btn('Pay ฿349.00','p')+btn('Not now','g'))
+FEATURES=[
+dict(id="ask-appears",title="An approval appears",area="Approvals",refs="#409 approval-core",screens="P6, C3, ApprovalCard in the design system",
+ why="The moment of trust. The card must say exactly what will happen, to whom, and for how much.",
+ entry=["A member reaches a send, post, payment or delete in a chat","A routine or workflow step that asks","A coding agent's question (it becomes the same record, #409)"],
+ done="The card is answered, or it ends on its own and says how.",
+ steps=[
+  ("The card arrives","In the chat where the work happens: the label (kind · from whom), the exact words or amount, who it goes to, and the buttons. The member's face holds a raised hand, still. Needs you goes up by one and the chat's dot turns amber.","Read it.","A notification if the app is in the background, with the action in its title.","ส่งข้อความ LINE · จาก Mali / Send a LINE reply · from Mali",chat(acard(),need=3)),
+  ("Hover the buttons","Each button takes its hover fill; the primary dims slightly. Hovering the recipient shows who that is.","Move the pointer.","A tooltip on the recipient: the LINE name and when you last talked.","Tooltip: คุณฝน · LINE · last chat today 13:40",solo(acard('h')+'<div style="height:6px"></div>',cls='top')),
+  ("Read long text","Six lines, then a fade and Show all. Attachments are thumbnails.","Click Show all, or a thumbnail.","Expands in place. Nothing is sent by looking.","แสดงทั้งหมด / Show all",solo(card('Post to Facebook · from Ploy','ปีใหม่นี้ เค้กทุกปอนด์ลด 10% สั่งได้ถึง 31 ธ.ค. เท่านั้นนะ มีทั้งสตรอว์เบอร์รี ช็อกโกแลต และมะพร้าวอ่อน สั่งล่วงหน้า 2 วัน… <u>Show all</u>',btn('Post','p')+btn('Change')+btn('Not now','g'),'to บ้านขนมแดง · 2,140 followers',sub=ic('img')+' 3 photos'),cls='top')),
+ ],
+ states=dict(loading="A card never shows half-built: it appears once the action is fully prepared.",error="If the action can't be prepared (a missing address), the member says so in the chat instead of asking.",offline="Cards already on screen can be answered offline; the answer is kept and marked “Will send when you're back”.",denied="A helper sees the card read-only with “Only Fronk can approve this”, unless approvals were shared with them.",success="Card waiting, count raised."),
+ shots=[("A payment","The amount is exact, in baht with two decimals, and the button repeats it.",solo(PAY,cls='top')),
+  ("A delete","The one place red is used.",solo(card('Delete · from Kit','Delete 3 old test orders from the order form',btn('Delete 3 orders','d')+btn('Keep','g'),sub='This can’t be undone.',tone='bad'),cls='top')),
+  ("A question","A coding agent's question is the same card with answers as buttons.",solo(card('Question · from Kit','The form has two phone fields. Which one do customers use?',btn('Mobile')+btn('Shop line')+btn('Type an answer','g'),tone='info'),cls='top')),
+  ("Read-only for a helper","Same card, no buttons, and who can answer.",solo(card('Send a LINE reply · from Mali',W,to='to คุณฝน',sub=ic('lock','xs')+' Only Fronk can approve this.'),cls='top')),
+  ("Replaced","When a member asks again with new words, the old card says so.",solo(card('Replaced by a newer ask','“ได้เลย เค้ก 2 ปอนด์…”',tone='quiet')+acard(),cls='top'))],
+ edges=["Two approvals for the same customer at once both show, each with its own words; they are never merged.","An amount is computed from integer satang; never rounded.","Text longer than LINE allows: the member splits it before asking, and the card shows both parts, numbered.","A recipient with a very long name is cut in the middle, keeping the start and the end.","If the thing changes after the ask (the order is cancelled), the card ends itself and says why."],
+ kb="The card is a region named by its label. Buttons follow reading order: the action, Change, Not now. A screen reader hears one sentence: “Mali asks to send a LINE reply to คุณฝน: …”. New cards are announced politely, not assertively, so they don't interrupt typing.",
+ resp="Desktop: in the chat column (and on Needs you). Phone: the same card in the chat, or a bottom sheet when opened from a notification."),
+
+dict(id="answer-ask",title="Say yes, change it, or not now",area="Approvals",refs="approval-core",screens="C3",
+ why="Three choices, named by what they do.",
+ entry=["Any waiting card, on any surface"],
+ done="The card is settled and its buttons are gone for good.",
+ steps=[
+  ("Press the action","The button shrinks to 97% for 0.2s.","Click, or Enter on the focused button.","—","ส่งเลย / Send it · จ่าย ฿349.00 / Pay ฿349.00",solo(acard('pr')+'<div style="height:6px"></div>',cls='top')),
+  ("Sending","The primary shows a spinner and the ongoing verb; the other buttons are disabled.","Wait. You can leave the page.","Normally under 2s.","กำลังส่ง… / Sending…",solo(acard(busy=True),cls='top')),
+  ("Settled","A quiet card: what happened and when. No buttons, ever again. The member's face shows a happy eye and both hands up, once.","—","Needs you goes down by one. Activity gets a line: “you approved”.","ส่งแล้ว · 14:02 / Sent · 14:02",chat(SENT,face_s='done',need=1)),
+  ("Change instead","The card turns into an editor for exactly what can change: the words, the amount or the recipient.","Edit; Save and send, or Save and ask again, or Cancel.","Your edit is what gets sent; the member sees it and learns from it.","แก้ก่อนส่ง / Change · บันทึกแล้วส่ง / Save and send",solo(card('Send a LINE reply · from Mali','',tone='ask')+'',cls='top').replace('<div class="wh"></div>','<span class="fld s-f" style="min-height:44px;align-items:flex-start;padding:5px 8px">ได้เลย เค้ก 2 ปอนด์ส่งเสาร์นี้ 850 บาท ส่งฟรีในเมืองนะ<i class="caret"></i></span><div class="acts">'+btn('Save and send','p')+btn('Cancel','g')+'<span class="to">to คุณฝน</span></div>')),
+  ("Not now","—","Click Not now.","The card settles as “Not sent”. The member stops that step and says what it will do instead. Nothing is ever sent from a Not now.","ไว้ก่อน / Not now · ยังไม่ได้ส่ง / Not sent",chat(card('Not sent · 14:03','LINE reply to คุณฝน',tone='quiet'),ans('mali','โอเค ไม่ส่งนะ ถ้าอยากให้แก้ตรงไหนบอกได้เลย'),face_s='idle',need=1)),
+ ],
+ states=dict(loading="Sending… up to 10s; after that the card adds “Still sending. You can leave this page.”",error="Failed after yes: “Didn't send. LINE refused it. Nothing was sent.” with Copy the text and Tell Mali. It never retries by itself.",offline="Yes while offline: “Will send when you're back” with Undo until then.",partial="A batch (3 reminders): each line shows Sent or Didn't send; the card says “2 of 3 sent”.",denied="Spend over budget: Pay is replaced by “Over your ฿1,000 budget” and a link to raise it.",success="Settled card with the time."),
+ shots=[("Failed after yes","Says nothing was sent, and what you can still do.",solo(card('Didn’t send','LINE refused the reply: คุณฝน blocked this account. Nothing was sent.',btn('Copy the text')+btn('Tell Mali'),tone='bad'),cls='top')),
+  ("Yes while offline","Kept, with a way to take it back.",solo(card('Will send when you’re back',W,btn('Undo'),'to คุณฝน',tone='info'),cls='top')),
+  ("Some sent, some not","Each line has its own ending.",solo(card('2 of 3 reminders sent','',tone='plain')+lst(li('คุณฝน · ฿850.00','<span style="color:var(--ok)">Sent</span>'),li('คุณเอก · ฿1,200.00','<span style="color:var(--ok)">Sent</span>'),li('คุณมด · ฿450.00','<span style="color:var(--bad)">No LINE account</span>')),cls='top')),
+  ("Over budget","The spend can't be approved until the budget allows it.",solo(card('Spend · from Kit','Pay <b>฿349.00</b> for baandang.co for one year',btn('Raise the budget')+btn('Not now','g'),sub='This month: ฿812 of ฿1,000 used. This would go over.'),cls='top')),
+  ("Still sending","After 10s it tells you it's safe to leave.",solo(card('Send a LINE reply · from Mali',W,btn('Sending…','p',busy=True),sub='Still sending. You can leave this page.'),cls='top')),
+  ("Keyboard","Focus ring on the action; Tab moves to Change, then Not now.",solo(acard('f')+'<div style="height:4px"></div>',cls='top'))],
+ edges=["Double-click on Send: the second click does nothing. An approval settles once.","Answered on the phone a second earlier: the desktop card flips to “Answered on your phone” and the late click is ignored with that message.","Face ID or Touch ID for sends and spends on the phone: asked at most once in 15 minutes.","Change on a payment can lower the amount but never raise it; raising needs a new ask from the member.","The app quits while Sending…: on reopen the card shows the true result from the server, never a guess."],
+ kb="Enter on the focused button. After settling, focus moves to the next waiting card, else to the box. Announced: “Sent to คุณฝน”. In Change, ⌘Enter is Save and send, Esc is Cancel.",
+ resp="Desktop: buttons in a row. Phone: full-width 44px buttons in a bottom sheet, action first. Swiping the sheet down only closes it; the card stays waiting (closing is not an answer)."),
+
+dict(id="needs-you",title="Needs you",area="Approvals",refs="",screens="P6, C5",
+ why="Every waiting ask in one column, oldest first, so nothing hides in a long chat.",
+ entry=["Sidebar Needs you (with the count)","The notification “2 things need you”","Phone: the badge on the app icon, the drawer row"],
+ done="All clear.",
+ steps=[
+  ("Open","Cards oldest first, each with the member's face, how long it has waited, and a link to its chat.","Answer here, or open the chat for context.","Answering here settles the card everywhere at once.","รอคุณอยู่ 2 เรื่อง / 2 waiting",desk(hd('Needs you',sub='2 waiting')+col(card('Send a LINE reply · from Mali · 4 min',W,btn('Send it','p')+btn('Change')+btn('Not now','g'),'<u>Open chat</u>'),PAY),on='need')),
+  ("Answer one","The card settles and stays for a moment, then the next one moves up.","—","The count drops.","",desk(hd('Needs you',sub='1 waiting')+col(SENT,PAY),on='need',need=1)),
+  ("All clear","Manut cheers once, then stays still. The count leaves the sidebar.","—","—","ไม่มีอะไรรอคุณ วันนี้คุณตอบไป 5 เรื่อง / Nothing needs you. You answered 5 today.",desk(hd('Needs you')+empty('manut','done','Nothing needs you','When a member wants to send, post or pay, it shows here first. You answered 5 today.'),on='need',need=0)),
+ ],
+ states=dict(empty="Nothing needs you (C5).",loading="Two skeleton cards for up to 1s.",error="“Couldn't load what's waiting” with Try again; the sidebar keeps the last known count with a small “?”.",offline="Shows the cards it has; answers queue.",success="All clear."),
+ shots=[("Loading","Skeleton cards in the same shape.",desk(hd('Needs you')+col('<div class="cd plain">'+sk(40,90,30)+'</div>','<div class="cd plain">'+sk(35,75,30)+'</div>'),on='need')),
+  ("Couldn't load","The page says so and keeps the count honest.",desk(hd('Needs you')+col(bnr('bad','Couldn’t load what’s waiting.','Try again')),on='need',need='2?')),
+  ("Many waiting","Over 20: grouped by member with counts.",desk(hd('Needs you',sub='23 waiting')+col(lst(li('Mali','12 waiting ›',lead=face('mali','ask',16),s='h'),li('Arm','8 waiting ›',lead=face('arm','ask',16)),li('Kit','3 waiting ›',lead=face('kit','ask',16)))),on='need',need=23)),
+  ("Expired while you watched","It turns quiet in place and offers to ask again.",solo(card('Expired at 18:00','Post the New Year promotion · <u>Ask again</u>',tone='quiet'),cls='top'))],
+ edges=["There is no “Approve all”. Each ask is answered on its own.","Cards older than a day show the date, not the minutes.","A card whose chat was deleted still shows here, with “From a deleted chat”."],
+ kb="J and K move between cards; the link's name carries the count (“Needs you, 2 waiting”). When the list empties, “Nothing needs you” is announced.",
+ resp="Phone: Needs you is a row in the drawer; each card opens as a sheet."),
+
+dict(id="ask-ends",title="When an ask ends without you",area="Approvals",refs="approval-core",screens="C3, C27",
+ why="Every ending is shown, so nobody wonders whether something went out.",
+ entry=["An ask expires","It is answered on another device","Its member is removed or paused","The thing it was about changed"],
+ done="The card says what happened and what, if anything, to do.",
+ steps=[
+  ("Expired","A quiet card with the time it ended.","Ask again, if you still want it.","The member prepares it again and a new card appears.","หมดเวลาเมื่อ 18:00 · ขอใหม่ / Expired at 18:00 · Ask again",solo(card('Expired at 18:00','Post the New Year promotion · <u>Ask again</u>',tone='quiet'),cls='top')),
+  ("Answered elsewhere","Where and when, and what the answer was.","—","—","ตอบแล้วบนมือถือ / Answered on your phone",solo(card('Answered on your phone · 14:05','Pay ฿349.00 for baandang.co · Not now',tone='quiet'),cls='top')),
+  ("No longer needed","Why it ended.","—","—","",solo(card('No longer needed','The order was cancelled, so this reply wasn’t sent.',tone='quiet'),cls='top')),
+ ],
+ states=dict(success="Every ending is a quiet card; none has buttons."),
+ edges=["Default lifetimes: sends 24h, spends 1h, deletes 24h; a routine can set shorter.","A paused member's asks wait, paused, and say so; they don't expire while paused.","Removing a member ends its asks as “Ploy was removed”."],
+ kb="Ended cards read their status line first.",
+ resp="The same on every surface, including the web link page."),
+
+dict(id="allowance",title="Standing allowances",area="Approvals",refs="#417 #421",screens="C7, C17",
+ why="For safe, repeated work (night order-status replies), you can say yes once for a routine, and revoke it any time.",
+ entry=["An allowance card from a member on the Manut page","Automations › a routine › Allowance"],
+ done="The routine runs under the allowance, and every use is recorded.",
+ steps=[
+  ("Read what it covers","The card names the routine, what it may send, to whom and when, and what it may never do.","Allow for this routine, or Not now.","—","ตอบสถานะออเดอร์หลัง 22:00 โดยไม่ต้องถามทุกครั้งไหม",desk(hd(face('manut',w=14)+'&nbsp;Manut')+col(card('Allowance · from Mali','Reply to order-status questions after 22:00 without asking each time?',btn('Allow for this routine','p','h')+btn('Not now','g'),sub='Covers: “where is my order” replies to people who ordered. Never: prices, refunds, new orders.')),on='man')),
+  ("Granted","The routine row says it runs under your allowance; the card shows uses and Revoke.","—","Each reply sent is a line in Activity labelled “allowance”.","",desk(hd('Automations')+col(lst(li('Night order-status replies',sw(True),sub='22:00–08:00 · runs under your allowance',lead=face('mali',w=16))),card('Allowance for night replies','Granted 1 Dec · 14 replies sent',btn('Revoke','','h'),tone='plain')),on='more')),
+  ("Revoke","—","Click Revoke.","It stops at once. The next reply asks again.","ยกเลิกสิทธิ์แล้ว ครั้งหน้า Mali จะถามก่อน / Revoked. Mali will ask next time.",desk(hd('Automations')+col(lst(li('Night order-status replies',sw(True),sub='22:00–08:00 · asks each time',lead=face('mali',w=16)))),on='more',overlay='<div class="tst abs">Revoked. Mali will ask next time.</div>')),
+ ],
+ states=dict(denied="Helpers can't grant or revoke allowances.",error="Couldn't revoke: stays granted and says so in red; try again.",success="Granted, with a running count of uses."),
+ edges=["An allowance never covers money, posts or deletes.","A message that doesn't fit the allowance asks as usual.","Allowances pause with Pause everyone."],
+ kb="Revoke is a button named with the routine. The covers / never lines are read after the question.",
+ resp="Same on the phone."),
+
+dict(id="delete-ask",title="Delete and remove",area="Approvals",refs="#395 #402 #420",screens="C9",
+ why="One shared removal ask for chats, routines, members, files and sign-ins.",
+ entry=["Delete… or Remove… in any menu"],
+ done="Removed, with Undo for 8 seconds where undo is possible.",
+ steps=[
+  ("The ask","What goes and what stays. The red button names the thing. Focus starts on Keep.","Delete, or Keep. Esc is Keep.","—","ลบ … ไหม / Delete …?",desk(hd('Automations'),on='more',overlay=ask('<b>Delete “Payment reminders”?</b><span class="mu">Arm stops sending them. Reminders already sent stay in Activity.</span><div class="acts">'+btn('Delete routine','d')+btn('Keep','','f')+'</div>'))),
+  ("Gone","A toast with Undo when it can be undone.","Undo within 8s.","—","ลบแล้ว · เลิกทำ / Deleted · Undo",desk(hd('Automations')+col(lst(li('Night order-status replies',sw(True),lead=face('mali',w=16)))),on='more',overlay='<div class="tst abs">Routine deleted <u>Undo</u></div>')),
+ ],
+ states=dict(error="Couldn't delete: the item stays and the toast says why.",denied="Only the owner can remove members and routines.",offline="Delete is disabled offline.",success="Toast."),
+ shots=[("Can't be undone","Says so before, not after.",solo('<div class="dlg"><b>Remove the Shopee sign-in?</b><span class="mu">Arm can’t check Shopee orders until you connect it again. This can’t be undone.</span><div class="acts">'+btn('Remove sign-in','d')+btn('Keep')+'</div></div>',cls='top')),
+  ("Deleting many","Counts them and lists the first five.",solo('<div class="dlg"><b>Delete 12 chats?</b><span class="mu">ตั้งราคาเค้ก 2 ปอนด์, โพสต์คริสต์มาส, and 10 more.</span><div class="acts">'+btn('Delete 12 chats','d')+btn('Keep')+'</div></div>',cls='top'))],
+ edges=["A delete started offline is not queued; it is simply not possible until back online."],
+ kb="Focus starts on Keep, so Enter never deletes by accident. The dialog traps focus and returns it to the menu's row on close.",
+ resp="Phone: the ask is a sheet; Delete is last and red."),
+]

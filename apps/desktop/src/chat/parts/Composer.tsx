@@ -1,22 +1,26 @@
-import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from "react";
+import { useCallback, useEffect, useId, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from "react";
+import { ToastShelf, useToasts } from "@manut/ui-kit";
 import type { Bot, Skill } from "../../lib/protocol";
 import { useStore, type OutFile, type ReplyChip } from "../../state/store";
 import type { PluginRow } from "../../lib/protocol";
 import { ArrowUp, CloseIcon, SourceIcon, StopIcon } from "../../ui";
 import { AttachButton, Chips, chipsFor, pluginName, useDropZone, type Chip } from "./Attach";
+import { leftAfter, takeFiles } from "./attachFiles";
 import "./attach.css";
 import { CommandPicker, SkillPicker, mirrorText } from "./Skills";
 import { SIGIL, findTokens, fragmentAt, leadRow, matchSkills } from "./skillTokens";
 import { THREAD_CMD, threadCommand, threadFragment } from "./threadCommand";
 import { ThreadPicker } from "./ThreadPicker";
 import { commandQuery, matchCommands, parseCommands, pickText, type AgentCommand } from "./commands";
-import { getDraft, leftOfDraft, setDraft } from "../../app/drafts";
-import { t, tx } from "../../i18n";
+import { cutDraft } from "../../app/draftCut";
+import { draftLeftOut, getDraft, leftOfDraft, markLeftOut, putWordsBack, setDraft, setUnsentWords } from "../../app/drafts";
+import { locale, t, tx } from "../../i18n";
 import { composing as imeComposing } from "../../lib/ime";
 import { newer, older, onFirstLine, onLastLine, type Recall, type Step } from "./promptHistory";
 import { promptLog, walkable } from "../box/promptLog";
 import { addAt, matchMembers, mentionAt, putMention, withAction, withFolders, type Member } from "../box/context";
 import { CarriedChips, FolderChips, MentionPicker } from "../box/BoxParts";
+import { isPaused } from "../box/mentionState";
 import { getCarried, goes, setCarried, tookIn, useCarried, withCarried, type Scope } from "../box/carry";
 import { SelectionNote } from "../box/SelectionNote";
 import { BringPicker, bringInto, bringRows } from "../box/Bring";
@@ -27,14 +31,28 @@ import { voiceOffered } from "../../voice/engine";
 import { keysCaption, sendKey, stashKey, useFollowUp, whileRunning, type BoxKind, type FollowUp } from "../box/keys";
 import { filesOf, stashDraft, takeHanded, takeLoose } from "../../app/stash";
 import { BoxDraftContext } from "../box/boxDraft";
+import type { Away } from "../../app/connection";
+import { lengthOf, refusesInsert, wordsAsFile } from "./length";
+import { listenInBox } from "./boxNotes";
+import { frontAfter, handSpent, handWords, leaveWords, listenForSpent, listenForWords, releaseWords, typedAfter } from "./boxWords";
 
 const MAX_H = 200;
+
+/** How tall the text may grow before it scrolls inside the box: 40% of the window (the flow's "grows line by line up to 40% of
+ *  the window"), and never less than the 200px it always had, so a short window still shows a few lines. chat.css says the same. */
+export function boxMaxHeight(windowHeight: number = typeof window === "undefined" ? 0 : window.innerHeight): number {
+  return Math.max(MAX_H, Math.round(windowHeight * 0.4));
+}
 
 /** The text the app last put in a box (`ui.draft`) that a box took, by the draft's own object. A box that mounts again later
  *  (Home's, shown and left again) must not take an old one a second time, over what the person typed since; one that no box was
  *  there to take is still new when its chat opens, so a draft put in the chat that opens next is taken then. */
 // A set mutated in place, not a variable reassigned during render (react/globals); a draft object is new each time, so never taken twice.
 const takenDrafts = new WeakSet();
+
+// Each box's own name among its chat's kept words (app/drafts.ts `setUnsentWords`). Not `useId`, which gives a box opened again in the
+// same place the same name as the one that was left there, and so the same entry.
+let boxSeq = 0;
 
 /** Autosizing textarea with a + at its left edge for files (menu, drop on the chat, paste). Enter sends,
  * Shift+Enter breaks the line, Stop interrupts. Files go first (`chat.attach`), then
@@ -64,6 +82,7 @@ export function Composer({
   offline,
   onSend,
   onSendFiles,
+  onSendingFiles,
   onStop,
   reply,
   onClearReply,
@@ -79,6 +98,8 @@ export function Composer({
   history,
   onFolder,
   mentions,
+  onAddMember,
+  onResumeMember,
   actions,
   rows = false,
   suggestion,
@@ -94,6 +115,8 @@ export function Composer({
   sendTitle,
   autoFocus = true,
   canSend = true,
+  away = false,
+  maxChars,
 }: {
   bot: Bot;
   running: boolean;
@@ -108,7 +131,10 @@ export function Composer({
   onSend: (text: string, how?: FollowUp, key?: "enter" | "cmd") => void | boolean | Promise<boolean | void>;
   /** Files with the text (a bot's main chat, a SESSIONS chat agent). Without it there is no +, drop or file paste. It throws
    *  when a file cannot go, or resolves to `false` when nothing was sent, and the box then keeps the text and the chips. */
-  onSendFiles?: (text: string, files: OutFile[], how?: FollowUp, key?: "enter" | "cmd") => Promise<boolean | void>;
+  onSendFiles?: (text: string, files: OutFile[], how?: FollowUp, key?: "enter" | "cmd", taken?: string) => Promise<boolean | void>;
+  /** A send with files has begun (`true`), before its files are checked and handed over, and has ended (`false`), went or not. Told
+   *  even after the box has gone, as a send outlives its box: Home keeps no Drafts row of words a send still holds. */
+  onSendingFiles?: (on: boolean) => void;
   onStop: () => void;
   reply?: ReplyChip | null;
   onClearReply?: () => void;
@@ -136,8 +162,14 @@ export function Composer({
   history?: string[];
   /** Add context › Folder: picks a folder (null when the person cancelled); it is named in the message by its path. */
   onFolder?: () => Promise<string | null>;
-  /** Add context › Mention, and `@` typed at a word's start: the teammates this chat can mention. */
+  /** Add context › Mention, and `@` typed at a word's start: the teammates this chat can mention. An empty list is a team with no other
+   *  member yet: `@` then shows the one row that says where to add one (`onAddMember`). */
   mentions?: Member[];
+  /** The `@` list's one row on a team with nobody else on it: opens My team, where a member is added. */
+  onAddMember?: () => void;
+  /** Resume everyone, offered when a paused member is picked from the `@` list (the flow's "picking them offers Resume"): null once it
+   *  is taken, else why it was not. Left out, a paused member is mentioned as any other. */
+  onResumeMember?: () => Promise<string | null>;
   /** Add context › Actions: this chat has a `/` menu (the agent's commands and skills). */
   actions?: boolean;
   /** The text field on a row of its own, with the +, the controls and Send under it, as the design canvas draws its ask
@@ -175,11 +207,65 @@ export function Composer({
   autoFocus?: boolean;
   /** There is nobody to take the message (Home with no member to ask): the box keeps what is typed and Send, with Enter, does nothing. */
   canSend?: boolean;
+  /** No connection (item 324, the flow's Offline; app/connection.ts): on its own, unlike `offline`, the box still takes words,
+   *  kept as this chat's draft (app/drafts.ts) as any unsent text is, and Send, with Enter, waits for the connection. "offline"
+   *  (no connection for more than a moment) also says so in a chip while the box holds something; "connecting" says nothing yet.
+   *  Nothing sends by itself when the connection is back: the person presses Send. */
+  away?: Away;
+  /** The most one message may hold (item 324, chat/parts/length.ts `boxLimit`): a counter from 90% of it, no more words at
+   *  it, and past it (a paste) Send waits and the box offers to attach the words as a file. None: no limit (a coding
+   *  session's box, whose agent reads long pastes). */
+  maxChars?: number;
 }) {
   // unsent text survives switching chats and restarts (drafts.ts; the composer is keyed by its chat)
   const [text, setText] = useState(() => getDraft(bot.name));
-  useEffect(() => setDraft(bot.name, text), [bot.name, text]);
+  /** The words a failed send handed this box (`takeWords`), while they are still in front of its text. The box shows them and what was
+   *  typed whole, but the draft holds 20,000 characters, and what the person typed has its room first there (`putWordsBack`): the words
+   *  give way, as they do when a box is left with the file unsent. A box that was never handed words writes its text as it is. */
+  const front = useRef("");
+  /** Writes `shown`, the words the box holds, as this chat's draft. A box that is shown words with some in front of them writes the two
+   *  apart, so what was typed has its room first (`front` above). The box does it as each text draws (the effect below), and a change that
+   *  takes the person off the page in the same task writes it by hand, as the box may be gone before it draws. */
+  const keepDraft = useCallback(
+    (shown: string) => {
+      const typed = typedAfter(front.current, shown);
+      if (typed === null) setDraft(bot.name, shown);
+      else putWordsBack(bot.name, [front.current], typed);
+    },
+    [bot.name],
+  );
+  // Whether the draft a walk through earlier prompts began from had come back short (`leftOut`). The prompt on show is written as the
+  // draft while the walk lasts (a Retry or a queued message's edit joins onto what the box shows), which clears the mark, so it is put
+  // back when the walk returns to that draft or the box is left mid-walk. An edit ends the walk with the person's own text (`edit`).
+  const walkShort = useRef(false);
+  useEffect(() => {
+    keepDraft(text);
+    if (!recall.current && walkShort.current) {
+      walkShort.current = false;
+      markLeftOut(bot.name);
+    }
+  }, [keepDraft, text, bot.name]);
   const [chips, setChips] = useState<Chip[]>([]);
+  /** The words of the files made by Attach as file that are in the box unsent, kept beside the draft (app/drafts.ts `setUnsentWords`)
+   *  and not in it: the draft is what the box shows, and other places read it while the box is open (a Retry puts the failed message
+   *  back after it), where the file's words would be shown twice, once in the file and once in the text. Only a restart reads them, and
+   *  puts them in front of the draft as leaving the chat does, so a quit or a reload with the file unsent no longer loses them. A file a
+   *  send has been given (`given`) is the send's, so its words are not kept while the send is on its way. Until the send is given the
+   *  file (while each file is checked by its first byte) nothing else holds them, so they are still kept here. */
+  const given = useRef(new Set<string>());
+  // this box's own entry among its chat's kept words (app/drafts.ts): a box for the same chat opened later keeps its own beside it
+  const [owner] = useState(() => `box-${++boxSeq}`);
+  const keepUnsent = useCallback(() => {
+    const kept = [...asWords.current]
+      .filter(([id]) => latest.current.some((c) => c.id === id) && !given.current.has(id))
+      .map(([, words]) => words);
+    setUnsentWords(bot.name, kept, owner);
+  }, [bot.name, owner]);
+  // as the chips change: a file made, sent, set aside or taken out
+  useEffect(() => keepUnsent(), [keepUnsent, chips]);
+  /** The toasts this box says (the design system's Toast: 4 seconds, held while the pointer or the focus is on one): "Already attached",
+   *  and what the chat's answers say here, which is "Copied" (boxNotes.ts). */
+  const toasts = useToasts();
   /** Folders named for the next message (Add context › Folder), by path. */
   const [folders, setFolders] = useState<string[]>([]);
   /** Actions from the + over text already typed: the `/` menu is open for it, and a pick goes in front of the text. */
@@ -191,12 +277,19 @@ export function Composer({
   const [err, setErr] = useState<string | null>(null);
   /** Cmd+S just put the draft aside: one quiet line says where it went, until the person types again. */
   const [aside, setAside] = useState(false);
+  /** The words of a long file came back as this chat's draft with some of them left out for want of room (app/drafts.ts `putWordsBack`):
+   *  one line says so, from the moment the person comes back until they change the draft. */
+  const [leftOut, setLeftOut] = useState(() => draftLeftOut(bot.name));
   const ref = useRef<HTMLTextAreaElement>(null);
   const wrap = useRef<HTMLDivElement>(null);
   const mirror = useRef<HTMLDivElement>(null);
   const anchor = useRef<HTMLSpanElement>(null);
   const pop = useRef<HTMLDivElement>(null);
   const good = chips.filter((c) => !c.reason);
+  /** A file that could not be read when the message was sent (its chip is red): the message waits until the chip is removed. */
+  const stuck = chips.find((c) => c.broken);
+  /** The one red line over the box: what went wrong with the last send, else why the message waits for a red file to be removed. */
+  const redLine = err ?? (stuck ? t("att.stuck", { name: stuck.name }) : null);
   // notes and other chats' context this chat's box carries (item 97); only the ones that may go here count as something to send
   const carried = useCarried(bot.name);
   const going = goes(carried, scope);
@@ -217,19 +310,23 @@ export function Composer({
   // the walk begins, so a prompt sent meanwhile (in another window) never shifts the entry on show
   const recall = useRef<Recall>(null);
   const walked = useRef<string[]>([]);
-  // leaving this chat mid-walk keeps the text typed before the walk as the draft, not the prompt on show
-  useEffect(() => () => void (recall.current && setDraft(bot.name, recall.current.draft)), [bot.name]);
+  // The words in the box now, for a send that ends later than it began (its own `text` is from when it began) and for words handed to the
+  // box (`takeWords`). A render sets it, and so does every text the box accepts, as it is accepted (`edit`): two changes in one task,
+  // before the box has drawn, each build on the one before and not on the text of the last render, so the second never drops the first.
+  const nowText = useRef(text);
+  nowText.current = text;
   /** Every text change but a recall (typing, a pick, a plugin, Edit / Ask in chat, a send) goes through here: the
    *  text is the person's own again, so the walk ends and a later ArrowUp keeps this text as the draft. */
   const edit = (next: string) => {
     recall.current = null;
     setForced(false);
     setAside(false);
+    // the draft is no longer the one that came back short (the store forgets it as the text is written)
+    setLeftOut(false);
+    walkShort.current = false;
+    nowText.current = next;
     setText(next);
   };
-  // The words in the box now, for a send that ends later than it began: its own `text` is from when it began.
-  const nowText = useRef(text);
-  nowText.current = text;
   /** A send went and `taken` is what it took from the box (item 248). A send can be slow (Home makes a thread first, a file is
    *  attached first) and the box stays open meanwhile, so words typed since are the next message's: they stay, and what went
    *  does not come back with them. */
@@ -250,6 +347,28 @@ export function Composer({
     // voice only runs in a chat's own box, whose send answers nothing; Home's, which may answer with a promise, has none
     send: (said) => void onSend(said),
   });
+
+  // The message's length against the box's limit (item 324, chat/parts/length.ts): null where the box has none. What is counted is what
+  // goes (`full`): the words typed, and the folders named and the notes brought in, which go with them as lines of their own. Counting
+  // the typed words alone let a message at the limit with a folder named pass the box and be turned away by the runtime as too long.
+  const len = maxChars ? lengthOf(full(), maxChars) : null;
+  // at the limit the box takes no more words one by one: typing is refused before it lands, unless it replaces a selection. Text that
+  // comes in whole (a paste, a drop) is kept, and so is what is already there (past the limit it is offered as a file), so no word is
+  // ever cut off or turned away without a sign (chat/parts/length.ts `refusesInsert`).
+  const fullNow = useRef(false);
+  useEffect(() => {
+    fullNow.current = !!len?.full;
+  });
+  useEffect(() => {
+    const el = ref.current;
+    if (!el || !maxChars) return;
+    const refuse = (e: InputEvent) => {
+      if (refusesInsert(fullNow.current, e, el.selectionStart === el.selectionEnd)) e.preventDefault();
+    };
+    el.addEventListener("beforeinput", refuse);
+    return () => el.removeEventListener("beforeinput", refuse);
+  }, [maxChars]);
+  const countId = useId();
 
   const listPlugins = store.pluginsList;
   const readPlugins = useCallback(() => listPlugins(bot.name), [listPlugins, bot.name]);
@@ -281,6 +400,8 @@ export function Composer({
     };
   }, [wantSkills, skills, loadSkills, bot.name]);
   const names = useMemo(() => (skills ?? []).map((s) => s.name), [skills]);
+  // the + menu reads the same list when it opens, for its Skills row (item 324); the store asks once per member
+  const readSkills = useCallback(() => loadSkills(bot.name), [loadSkills, bot.name]);
   const threadCmd = onNewThread ? threadCommand(text) : null;
   const tokens = useMemo(() => {
     const found = findTokens(text, names);
@@ -352,20 +473,77 @@ export function Composer({
   };
 
   // `@` at a word's start: the teammates this chat can mention, narrowed as the name is typed
-  const mFrag = mentions?.length && caret !== null ? mentionAt(text, caret) : null;
+  const mFrag = mentions && caret !== null ? mentionAt(text, caret) : null;
   const mKey = mFrag ? `${mFrag.start}:${mFrag.query}` : null;
   const mItems = useMemo(() => (mFrag && mentions ? matchMembers(mentions, mFrag.query) : []), [mentions, mKey]); // eslint-disable-line react-hooks/exhaustive-deps
   const [mActive, setMActive] = useState(0);
   const [mDismissed, setMDismissed] = useState<string | null>(null);
-  const mentioning = !!mFrag && focused && mKey !== mDismissed && mItems.length > 0 && !cmdOpen;
+  // A team with nobody else on it has one row to show, which says where to add a member: after a lone `@` only (typed, or put in by
+  // the + menu's Teammate row). A name typed after it (`@alice`) is the person's own words, which Enter must send, not a member to add,
+  // and so is one the caret sits inside (`@|alice`): the name is read on both sides of the caret, as `mentionAt` reads only before it.
+  const addRow =
+    !!mentions && mentions.length === 0 && !!onAddMember && mFrag?.query === "" && caret !== null && !/^[a-z0-9_-]/i.test(text.slice(caret));
+  const mentioning = !!mFrag && focused && mKey !== mDismissed && (mItems.length > 0 || addRow) && !cmdOpen;
   const mAt = Math.min(mActive, Math.max(mItems.length - 1, 0));
-  useEffect(() => setMActive(0), [mKey]);
-  const pickMention = (m: Member) => {
+  // a paused member that was picked: the list gives way to the offer to resume first; typing on, or moving the caret, drops it
+  const [offer, setOffer] = useState<{ member: Member; busy: boolean; error: string | null; at: 0 | 1 } | null>(null);
+  // The resume the offer is waiting on, one object for each press of Resume everyone. The offer going away (typing on, moving the
+  // caret, Esc, Mention anyway) ends the wait: the team is resumed all the same, but the answer that comes after puts no name in, as
+  // it would into whatever `@` is at the caret by then.
+  const resuming = useRef<object | null>(null);
+  useEffect(() => {
+    setMActive(0);
+    resuming.current = null;
+    setOffer(null);
+  }, [mKey]);
+  const insertMention = (m: Member) => {
     if (!mFrag || caret === null) return;
     const r = putMention(text, mFrag.start, caret, m);
     placeCaret.current = r.caret;
     setCaret(r.caret);
     edit(r.text);
+  };
+  // the offer's answer comes after a call, when the box may have moved on: the newest render's insert is the one that runs, and an
+  // answer for an offer that is gone never gets here (`resuming`, above)
+  const insertLatest = useRef(insertMention);
+  insertLatest.current = insertMention;
+  const pickMention = (m: Member) => {
+    if (isPaused(m) && onResumeMember) setOffer({ member: m, busy: false, error: null, at: 0 });
+    else insertMention(m);
+  };
+  const answerOffer = async (choice: "resume" | "anyway") => {
+    if (!offer || offer.busy) return;
+    const member = offer.member;
+    if (choice === "anyway") {
+      resuming.current = null;
+      setOffer(null);
+      insertMention(member);
+      return;
+    }
+    const ticket = {};
+    resuming.current = ticket;
+    setOffer({ ...offer, busy: true, error: null });
+    const why = await onResumeMember?.();
+    if (resuming.current !== ticket) return;
+    resuming.current = null;
+    if (why) {
+      setOffer((o) => (o ? { ...o, busy: false, error: why } : o));
+      return;
+    }
+    setOffer(null);
+    insertLatest.current(member);
+  };
+  /** The one row of a team with nobody else on it: the lone `@` goes from the box, and My team opens. */
+  const addMember = () => {
+    if (!mFrag || caret === null) return;
+    placeCaret.current = mFrag.start;
+    setCaret(mFrag.start);
+    const next = text.slice(0, mFrag.start) + text.slice(caret);
+    edit(next);
+    // My team opens in the same task, and the box may be gone before it draws `next`, so its draft is still the text with the `@` in it:
+    // the person would find the `@`, and this row, again on coming back. The draft is written now, as it is written when the text draws.
+    keepDraft(next);
+    onAddMember?.();
   };
   /** Add context › Mention: an `@` at the caret, which opens the menu as typing one does. */
   const addMention = () => {
@@ -374,6 +552,16 @@ export function Composer({
     placeCaret.current = r.caret;
     setCaret(r.caret);
     setMDismissed(null);
+    edit(r.text);
+    el?.focus();
+  };
+  /** Add context › Skills (item 324): a `$` at the caret, as if typed, so the member's skills open under it. */
+  const addSkill = () => {
+    const el = ref.current;
+    const r = addAt(text, el ? el.selectionStart : text.length, "$");
+    placeCaret.current = r.caret;
+    setCaret(r.caret);
+    setDismissed(null);
     edit(r.text);
     el?.focus();
   };
@@ -393,6 +581,8 @@ export function Composer({
   /** A recalled prompt (or the draft back) fills the box, caret at the end; a picker its text would open stays shut,
    *  so the next arrow keeps walking. */
   const showRecalled = (el: HTMLTextAreaElement, step: Step) => {
+    // a walk begins: whether the draft it leaves had come back short, to mark it again when the walk returns to it
+    if (!recall.current && step.recall) walkShort.current = draftLeftOut(bot.name);
     recall.current = step.recall;
     const next = step.text;
     const f = fragmentAt(next, next.length);
@@ -420,18 +610,34 @@ export function Composer({
     m.scrollTop = el.scrollTop;
   }, []);
 
+  /** The field is as tall as its words, up to `boxMaxHeight()`, and scrolls inside that. */
+  const fit = useCallback(() => {
+    const el = ref.current;
+    if (!el) return;
+    const max = boxMaxHeight();
+    el.style.height = "auto";
+    el.style.height = `${Math.min(el.scrollHeight, max)}px`;
+    el.style.overflowY = el.scrollHeight > max ? "auto" : "hidden";
+  }, []);
+
   useLayoutEffect(() => {
     const el = ref.current;
     if (!el) return;
-    el.style.height = "auto";
-    el.style.height = `${Math.min(el.scrollHeight, MAX_H)}px`;
-    el.style.overflowY = el.scrollHeight > MAX_H ? "auto" : "hidden";
+    fit();
     if (placeCaret.current !== null) {
       el.setSelectionRange(placeCaret.current, placeCaret.current);
       placeCaret.current = null;
     }
     syncMirror();
-  }, [text, tokens, syncMirror]);
+  }, [text, tokens, fit, syncMirror]);
+
+  // The most the field may take is a share of the window's height (`boxMaxHeight`), and a window made shorter or taller changes it with no
+  // change to the words, so the field is fitted again then: left alone it would stay as tall as it was drawn, past the new cap. The
+  // observer below follows the field's own size, so it sees the result (the mirror moves with it) and needs no call from here.
+  useEffect(() => {
+    window.addEventListener("resize", fit);
+    return () => window.removeEventListener("resize", fit);
+  }, [fit]);
 
   useEffect(() => {
     const el = ref.current;
@@ -490,18 +696,83 @@ export function Composer({
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [draft?.n]);
 
-  const add = useCallback((files: File[]) => {
-    setErr(null);
-    setChips((cur) => [...cur, ...chipsFor(files, cur.filter((c) => !c.reason).length)]);
-    ref.current?.focus();
-  }, []);
+  // The chips as the last render drew them: what `add` checks a new file against, and what the cleanup below lets go of.
+  const latest = useRef(chips);
+  latest.current = chips;
+  // The words each Attach as file chip was made of, by the chip's id, in the order they were made (the effect below puts them back).
+  const asWords = useRef(new Map<string, string>());
 
-  const remove = (id: string) =>
+  // Files from the picker, a drop, a paste or a draft. One that is the same file as one already in the box (or earlier in the same
+  // batch) is left out and the box says so, in a toast: the flow's "The same file twice: the second is ignored with a toast
+  // 'Already attached'". `latest` is kept ahead of the render here, so two adds before it still see each other.
+  const say = toasts.say;
+  // What this chat's answers say in the shelf too: the Copy under an answer says "Copied" here for 4 seconds (boxNotes.ts).
+  useEffect(() => listenInBox(bot.name, say), [bot.name, say]);
+  // Words handed to this box by a send that failed after the box that began it had gone (boxWords.ts): what Attach as file put in the
+  // file. This box read its draft before they were in it and does not read it again, and what it holds may be longer than a draft is (a
+  // paste past the limit is kept whole here), so they are not written under it as the draft. They go in front of what it holds, whole,
+  // as a paste past the limit does, and the counter and the offer of a file say what is left to do. What it holds is what the person
+  // typed: mid-walk through earlier prompts that is the text typed before the walk, as leaving the chat keeps it. The box remembers
+  // them (`front`), so that the draft it writes keeps what was typed first and whole while the box shows everything. Two sends that
+  // fail together hand their words in one task, before the box has drawn: what it holds is then `nowText`, which `edit` keeps ahead of
+  // the render, so the second goes in front of the first and neither is dropped.
+  const takeWords = useRef<(words: readonly string[]) => void>(() => undefined);
+  takeWords.current = (words) => {
+    const put = words.join("\n\n");
+    if (!put.trim()) return;
+    const held = recall.current ? recall.current.draft : nowText.current;
+    front.current = frontAfter(front.current, held, put);
+    edit([put, held].filter((w) => w.trim()).join("\n\n"));
+  };
+  useEffect(() => listenForWords(bot.name, (words) => takeWords.current(words)), [bot.name]);
+  // Words a send took after the box that began it had gone (boxWords.ts `handSpent`): this box opened again meanwhile and read its draft
+  // while they were still in it. They come out of what it holds as they would have from the box that sent them (`spend`), so its next
+  // edit does not write them back as the draft and its next Enter does not send them twice; what was typed after them stays. Mid-walk
+  // through earlier prompts, what it holds is the text typed before the walk, as for `takeWords`.
+  const takeSpent = useRef<(taken: string) => void>(() => undefined);
+  takeSpent.current = (taken) => {
+    const held = recall.current ? recall.current.draft : nowText.current;
+    const left = leftOfDraft(taken, held);
+    if (left !== held) edit(left);
+  };
+  useEffect(() => listenForSpent(bot.name, (taken) => takeSpent.current(taken)), [bot.name]);
+  /** A send went and took `taken`: out of this box if it is still open, else out of the box open for this chat now, if any. */
+  const wentFrom = (taken: string) => {
+    if (mounted.current) spend(taken);
+    else handSpent(bot.name, taken);
+  };
+  const add = useCallback(
+    (files: File[]) => {
+      setErr(null);
+      // A red chip does not count: a file turned away (could not be read, a twenty-first) may be chosen again once it can go, and the
+      // new choice takes the red chip's place, which is counted afresh against the room left (attachFiles.ts `takeFiles`).
+      const { fresh, same, stale } = takeFiles(latest.current, files);
+      if (same) say(t("att.already"));
+      if (fresh.length) {
+        const gone = new Set(stale.map((c) => c.id));
+        for (const c of stale) {
+          if (c.url) URL.revokeObjectURL(c.url);
+          asWords.current.delete(c.id);
+        }
+        const kept = latest.current.filter((c) => !gone.has(c.id));
+        const made = chipsFor(fresh, kept.filter((c) => !c.reason).length);
+        latest.current = [...kept, ...made];
+        setChips((cur) => [...cur.filter((c) => !gone.has(c.id)), ...made]);
+      }
+      ref.current?.focus();
+    },
+    [say],
+  );
+
+  const remove = (id: string) => {
+    // a file the person took out is not one whose words come back when they leave
+    asWords.current.delete(id);
     setChips((cur) => {
       const gone = cur.find((c) => c.id === id);
       if (gone?.url) URL.revokeObjectURL(gone.url);
       return cur.filter((c) => c.id !== id);
     });
+  };
 
   // A draft taken from Home's Drafts into this chat (app/stash.ts): its files join the box, read back from their saved
   // copies. Its words came as the chat's draft.
@@ -519,21 +790,34 @@ export function Composer({
   }, [bot.name, draftN, add]);
 
   /** Cmd+S: the draft leaves the box for Drafts on Home, with its folders and files. Nothing is sent. A file that cannot
-   *  be saved keeps the whole draft in the box, with the reason. */
+   *  be saved keeps the whole draft in the box, with the reason. The box stays open while a file is copied, so only what the save took
+   *  leaves it, as a send's does (`spend`): words typed, a file pasted or dropped, or words made a file by Attach as file while it
+   *  ran are the next draft's and stay, instead of being cleared with the chip that was never saved. */
   const putAside = async () => {
     if (!has || sending || offline) return;
     const body = full();
+    // A Drafts row holds what a draft holds (app/draftCut.ts), and a box keeps a paste past that whole. Set aside empties the box, so
+    // words the row would cut are not set aside: they stay where they are, and the line says why nothing was kept.
+    if (cutDraft(body) !== body) {
+      setErr(t("stash.tooLong"));
+      return;
+    }
+    // what this save takes from the box, to tell it from what is put in meanwhile
+    const taken = text;
+    const saved = good;
     setSending(true);
     setErr(null);
     try {
-      await stashDraft({ text: body, files: good, from: bot.name });
-      edit("");
+      await stashDraft({ text: body, files: saved, from: bot.name });
+      spend(taken);
       setFolders([]);
       sentCarried();
-      setChips((cur) => {
-        cur.forEach((c) => !c.reason && c.url && URL.revokeObjectURL(c.url));
-        return cur.filter((c) => c.reason);
-      });
+      // the saved files let go of their local copies with their chips; any other chip stays (a red one was never saved)
+      for (const c of saved) if (c.url) URL.revokeObjectURL(c.url);
+      const took = new Set(saved.map((c) => c.id));
+      // the words behind a file made by Attach as file are in Drafts now, and no longer the box's to give back
+      releaseWords(asWords.current, took);
+      setChips((cur) => leftAfter(cur, took));
       setAside(true);
     } catch (e) {
       setErr(t("stash.failed", { error: e instanceof Error ? e.message : String(e) }));
@@ -545,8 +829,6 @@ export function Composer({
   // Unsent chips let go of their local copies when the composer goes; sent ones live on in the bubble. A chip handed to a
   // send that has not ended counts as sent: a box that goes first (Home opens the chat it started) must not take the
   // picture out of the bubble. If the send fails, the chips return to the draft or are released if the box already left.
-  const latest = useRef(chips);
-  latest.current = chips;
   const handedOver = useRef(new Set<string>());
   const mounted = useRef(false);
   useEffect(() => {
@@ -558,6 +840,39 @@ export function Composer({
       latest.current.forEach((c) => c.url && !handed.has(c.id) && URL.revokeObjectURL(c.url));
     };
   }, []);
+  // Words put in a file by Attach as file (item 324), while that file is in the box unsent: a box's files are not kept when the
+  // person leaves its chat, so leaving puts the words of every such file back as the chat's draft, in the order they were made and
+  // before anything typed after them, as much of them as is left of what a draft holds (app/drafts.ts `putWordsBack`, the same
+  // 20,000 characters any long paste is kept to). What was typed after them is saved first and whole: the files' words give way, not
+  // the person's. A file is past a whole draft by itself, so some of its words never fit, and the box says so when the person comes
+  // back (`leftOut`). There can be several: each Attach as file makes its own, and one that is sent or taken out is not among them.
+  useEffect(
+    () => () => {
+      // A file a send has taken is the send's, not the box's: Home opens the chat it started, and so leaves, before the send ends, and
+      // `latest` still holds the file then. If the send goes, none of its words may come back as a draft, and if it does not, `send`
+      // gives them back (`releaseFailed`), since by then the box and its file are gone.
+      const kept = [...asWords.current]
+        .filter(([id]) => latest.current.some((c) => c.id === id) && !handedOver.current.has(id))
+        .map(([, words]) => words);
+      // The words of files a send is still checking (taken by it, not yet given to it) are held by nothing but this entry: they stay kept
+      // for a restart until the send is given the files, or puts them back if it fails (`send`). Every other file's words go into the
+      // draft below, and the draft is kept for a restart.
+      const checking = [...asWords.current].filter(([id]) => handedOver.current.has(id) && !given.current.has(id)).map(([, words]) => words);
+      asWords.current.clear();
+      setUnsentWords(bot.name, checking, owner);
+      // leaving mid-walk through earlier prompts (promptHistory.ts) keeps the text typed before the walk as the draft, not the prompt on
+      // show; the same one write puts the files' words in front of it, so neither source is written over by the other. Words a failed
+      // send handed this box (`front`) are words too: they go before the files' and give way, as those do, to what was typed. The text is
+      // what the box accepted last (`nowText`), not what it drew last, so words handed to it in the task it was left in come back too.
+      const { words, typed } = leaveWords(front.current, recall.current ? recall.current.draft : nowText.current, kept);
+      if (words.length) putWordsBack(bot.name, words, typed);
+      else if (recall.current) {
+        setDraft(bot.name, typed);
+        if (walkShort.current) markLeftOut(bot.name);
+      }
+    },
+    [bot.name, owner],
+  );
 
   const overlay = useDropZone(wrap, !offline && !!onSendFiles, add);
   /** Another chat's context as one chip above the box (item 97), from a row dropped on it or picked in Bring context from…; a
@@ -580,7 +895,7 @@ export function Composer({
 
   /** Send with Enter or Cmd+Enter (`key`): while an answer runs they choose between waiting for it and adding it now. */
   const send = async (key: "enter" | "cmd" = "enter") => {
-    if (!has || offline || sending || waitNote || !canSend) return;
+    if (!has || offline || away || sending || waitNote || !canSend || len?.over || stuck) return;
     const how = running ? whileRunning(key, steers, follow) : undefined;
     vc.sending();
     if (threadCmd && onNewThread) {
@@ -609,7 +924,7 @@ export function Composer({
         }
       }
       if (took === false) return;
-      spend(taken);
+      wentFrom(taken);
       setFolders([]);
       sentCarried();
       return;
@@ -617,30 +932,77 @@ export function Composer({
     setSending(true);
     setErr(null);
     for (const c of good) handedOver.current.add(c.id);
+    onSendingFiles?.(true);
+    // The words of the files here that Attach as file made. A box that goes while this send is on its way does not put them back as the
+    // draft (the send has them, and may go), so a send that then fails has to: nothing went, and the box and its files are gone.
+    const madeWords = [...asWords.current].filter(([id]) => good.some((c) => c.id === id)).map(([, words]) => words);
     const releaseFailed = () => {
       for (const c of good) {
         handedOver.current.delete(c.id);
+        given.current.delete(c.id);
         if (!mounted.current && c.url) URL.revokeObjectURL(c.url);
       }
+      // the files are the box's again, and so are their words, kept for a restart
+      if (mounted.current) return keepUnsent();
+      // the box has gone: its entry held only this send's words, which go back below as the draft or to the box open now
+      setUnsentWords(bot.name, [], owner);
+      if (!madeWords.length) return;
+      // A box for this chat that opened again while the send was on its way read its draft before these words were in it, and does not
+      // read it again (its next edit would write what it holds over them), and what it holds may be longer than a draft: so it is
+      // handed the words, to put in front of what it holds (`takeWords`). With no box open they are the draft, as a box left with the
+      // file unsent would leave them: in front of what was typed, which is the draft already (it is written as it changes).
+      if (!handWords(bot.name, madeWords)) putWordsBack(bot.name, madeWords, getDraft(bot.name));
     };
     try {
-      if ((await onSendFiles(body, good, how, key)) === false) {
+      // Each file is asked for one byte first, so one that can no longer be read (taken off the disk since it was chosen) turns its own
+      // chip red and the message waits for it to be removed, as the flow says. Nothing is sent, and no file is held whole to find out.
+      const lost = new Set<string>();
+      await Promise.all(
+        good.map(async (c) => {
+          if ((await c.probe?.()) === false) lost.add(c.id);
+        }),
+      );
+      if (lost.size) {
+        releaseFailed();
+        setChips((cur) =>
+          cur.map((c) => {
+            if (!lost.has(c.id)) return c;
+            if (c.url) URL.revokeObjectURL(c.url);
+            return { ...c, url: null, reason: t("att.cantRead"), broken: true as const };
+          }),
+        );
+        return;
+      }
+      // From here the send holds the files, so their words leave what is kept for a restart (`keepUnsent`); a send that fails gives
+      // them back (`releaseFailed`).
+      for (const c of good) given.current.add(c.id);
+      // only this box's own entry changes: a box for the same chat opened meanwhile keeps its words. A box that has gone keeps nothing more.
+      if (mounted.current) keepUnsent();
+      else setUnsentWords(bot.name, [], owner);
+      // `taken` is what the box held when Send was pressed, so a caller that clears its own copy of the draft clears only that, not words
+      // typed while the files were checked
+      if ((await onSendFiles(body, good, how, key, taken)) === false) {
         releaseFailed();
         return;
       }
-      spend(taken);
+      wentFrom(taken);
       // the + waits for the send (`sending`), so no folder can be named meanwhile: the ones named went with it
       setFolders([]);
       sentCarried();
       // only the files this send took leave. Red chips stay, as they were never sent, and so does a picture pasted or a file
       // dropped while it was on its way: the box stayed open, and those are the next message's
       const took = new Set(good.map((c) => c.id));
-      setChips((cur) => cur.filter((c) => c.reason || !took.has(c.id)));
+      // the words behind a file made by Attach as file went with it, and a box that stays open need not keep them
+      releaseWords(asWords.current, took);
+      setChips((cur) => leftAfter(cur, took));
+      // those files have left the box, so nothing need remember that the send was given them
+      for (const id of took) given.current.delete(id);
     } catch (e) {
       releaseFailed();
       setErr(e instanceof Error ? e.message : String(e));
     } finally {
       setSending(false);
+      onSendingFiles?.(false);
     }
   };
 
@@ -664,7 +1026,7 @@ export function Composer({
   const ghost = suggestion && !text && !has && !offline && !reply && !running && !sending ? suggestion : null;
 
   // the parts of the row: the +, the text field and Send (or Stop); `rows` puts the field above the others
-  const attachEl = (onSendFiles || onFolder || !!mentions?.length || actions) && (
+  const attachEl = (onSendFiles || onFolder || !!mentions || actions) && (
     <AttachButton
       disabled={offline || sending}
       onFiles={onSendFiles ? add : undefined}
@@ -672,7 +1034,9 @@ export function Composer({
       onPlugin={addPlugin}
       onManage={() => store.openPlugins(bot.name)}
       onFolder={onFolder ? () => void addFolder() : undefined}
-      onMention={mentions?.length ? addMention : undefined}
+      onMention={mentions ? addMention : undefined}
+      onSkills={skillsOn ? addSkill : undefined}
+      readSkills={skillsOn ? readSkills : undefined}
       onActions={actions ? openActions : undefined}
       onBring={offline ? undefined : () => setBringing(true)}
     />
@@ -699,6 +1063,8 @@ export function Composer({
                 : (placeholderText ?? t("cmp.message", { bot: bot.display_name }))
         }
         aria-label={labelText ?? t("cmp.message", { bot: bot.display_name })}
+        // near the limit the field is described by the count in words (the counter beside Send is drawn for the eye only)
+        aria-describedby={len?.near ? countId : undefined}
         data-testid="composer"
         onChange={(e) => {
           vc.typed();
@@ -746,12 +1112,44 @@ export function Composer({
           }
           if (mentioning && !composing) {
             const n = mItems.length;
-            if (e.key === "ArrowDown" || e.key === "ArrowUp") {
+            if (offer) {
+              // Resume everyone first, then Mention anyway; Esc goes back to the list
+              if (e.key === "ArrowDown" || e.key === "ArrowUp" || e.key === "Tab") {
+                e.preventDefault();
+                setOffer({ ...offer, at: offer.at === 0 ? 1 : 0 });
+                return;
+              }
+              if (e.key === "Enter" && !e.shiftKey) {
+                e.preventDefault();
+                void answerOffer(offer.at === 0 ? "resume" : "anyway");
+                return;
+              }
+              if (e.key === "Escape") {
+                e.preventDefault();
+                resuming.current = null;
+                setOffer(null);
+                return;
+              }
+            }
+            if (n === 0) {
+              // only the add row is shown
+              if ((e.key === "Enter" || e.key === "Tab") && !e.shiftKey) {
+                e.preventDefault();
+                addMember();
+                return;
+              }
+              if (e.key === "Escape") {
+                e.preventDefault();
+                setMDismissed(mKey);
+                return;
+              }
+            }
+            if (n > 0 && (e.key === "ArrowDown" || e.key === "ArrowUp")) {
               e.preventDefault();
               setMActive((mAt + (e.key === "ArrowDown" ? 1 : n - 1)) % n);
               return;
             }
-            if ((e.key === "Enter" || e.key === "Tab") && !e.shiftKey) {
+            if (n > 0 && (e.key === "Enter" || e.key === "Tab") && !e.shiftKey) {
               e.preventDefault();
               pickMention(mItems[mAt]);
               return;
@@ -852,12 +1250,61 @@ export function Composer({
       className="send"
       aria-label={t("cmp.send")}
       title={sendTitle ?? t("cmp.send")}
-      disabled={!has || offline || sending || !!waitNote || !canSend}
+      disabled={!has || offline || !!away || sending || !!waitNote || !canSend || !!len?.over || !!stuck}
       onClick={() => void send()}
       data-testid="send"
     >
       <ArrowUp />
     </button>
+  );
+  // the flow's counter, from 90% of the limit: "18,000 / 20,000" beside Send, red past the limit; a screen reader hears the
+  // same count in words with the field (its aria-describedby)
+  const num = (n: number) => n.toLocaleString(locale());
+  const countEl = len?.near && maxChars && (
+    <>
+      <span className={`bx-count${len.over ? " over" : ""}`} aria-hidden="true" data-testid="composer-count">
+        {t("cmp.count", { n: num(len.n), max: num(maxChars) })}
+      </span>
+      <span id={countId} className="vh">
+        {t("cmp.countSay", { n: num(len.n), max: num(maxChars) })}
+      </span>
+    </>
+  );
+  /** Attach as file: the words past the limit go as a text file among the box's chips, and the box is empty for a line about
+   *  it. Until that file is sent its words are still this chat's: leaving the chat puts them back as its draft (above). */
+  const asFile = () => {
+    // A send on its way owns the words in the box (it took them when it was pressed), so they are not made into a file: the file would
+    // hold the sent words again and the next send would carry them twice (CodeRabbit, 5 Dec 2026). Typing and pasting stay open.
+    if (sending) return;
+    // The files already in the box are counted from `latest`, which `add` keeps ahead of the render: a file added in the task before this
+    // press has not drawn yet, and counted from the last draw the box would make a twenty-first.
+    const [chip] = chipsFor([new File([text], "message.txt", { type: "text/plain" })], latest.current.filter((c) => !c.reason).length);
+    // A box that already holds its twenty files turns the new one away, and a file that is turned away goes with no message. The words
+    // made into it would go nowhere, and Send, no longer held back by the limit, would send what is left without them. So nothing is
+    // made: the words stay in the box, past the limit as before, and the reason is said where a refused file's is. Taking a file out
+    // makes room, and the same button then makes the file.
+    if (chip.reason) {
+      setErr(chip.reason);
+      ref.current?.focus();
+      return;
+    }
+    // a file that was sent since is no longer in the box, and its words need no keeping
+    for (const id of asWords.current.keys()) if (!latest.current.some((c) => c.id === id)) asWords.current.delete(id);
+    asWords.current.set(chip.id, text);
+    setErr(null);
+    // ahead of the render, as `add` does, so a file added or made in this same task counts this one
+    latest.current = [...latest.current, chip];
+    setChips((cur) => [...cur, chip]);
+    edit("");
+    ref.current?.focus();
+  };
+  // the flow's Offline chip, once there is something to keep: the box's words stay as this chat's draft, and Send waits for the
+  // connection. A chat's box is also `offline` while the connection is away (it takes no new words then, its behaviour before
+  // item 324), and the chip still tells why what it holds does not go.
+  const awayEl = away === "offline" && has && (
+    <span className="bx-away" role="status" data-testid="composer-away">
+      {t("cmp.away")}
+    </span>
   );
 
   // the controls in the box's row read and write the draft through this (chat/box/boxDraft.ts): the effort card's
@@ -876,12 +1323,17 @@ export function Composer({
       }}
     >
       {overlay}
+      {/* The toasts rise just above the box, centred on the column: the kit's shelf is fixed at the window's bottom centre, which is
+          on the box's own buttons here. The shelf stays mounted so a screen reader hears each note as it is added. */}
+      <div className="cmp-toasts">
+        <ToastShelf notes={toasts.notes} onGone={toasts.gone} inline testId="composer-toasts" />
+      </div>
       <SelectionNote chatKey={bot.name} scope={scope} box={wrap} onDone={() => ref.current?.focus()} />
       {threadPicking && <ThreadPicker bot={bot.display_name} active onPick={pickThread} popRef={tPop} />}
       {picking && <SkillPicker items={items} active={at} onPick={pick} onHover={setActive} popRef={pop} />}
       {cmdOpen && cmd && <CommandPicker items={cmd.shown} more={cmd.total - cmd.shown.length} active={cmdAt} onPick={pickCommand} onHover={setCmdActive} popRef={cmdPop} />}
       {bringing && <BringPicker rows={listBring} onPick={(r) => void bring(r)} onClose={() => (setBringing(false), ref.current?.focus())} />}
-      {mentioning && <MentionPicker items={mItems} active={mAt} onPick={pickMention} onHover={setMActive} />}
+      {mentioning && <MentionPicker items={mItems} active={mAt} onPick={pickMention} onHover={setMActive} onAdd={addRow ? addMember : undefined} offer={offer} onOffer={(c) => void answerOffer(c)} />}
       {hint && (
         <div className="hint" role="note" data-testid="skill-hint" data-kind={hint}>
           <span className="hint-k">{hint === "sigil" ? "$skill" : "/skill"}</span>{" "}
@@ -917,12 +1369,12 @@ export function Composer({
             {t("carry.drop")}
           </div>
         )}
-        <Chips chips={chips} onRemove={remove} />
+        <Chips chips={chips} onRemove={remove} onEmpty={() => ref.current?.focus()} reading={sending} />
         <FolderChips folders={folders} onRemove={(f) => setFolders((cur) => cur.filter((x) => x !== f))} />
         <CarriedChips chatKey={bot.name} list={carried} scope={scope} onRemoved={() => ref.current?.focus()} />
-        {err && (
+        {redLine && (
           <div className="att-err" role="alert" data-testid="attach-error">
-            {err}
+            {redLine}
           </div>
         )}
         {reply && (
@@ -951,8 +1403,10 @@ export function Composer({
             {fieldEl}
             <div className="composer-row bx-row">
               {attachEl}
-              <span className="bx-gap" />
               {toolsEl}
+              {awayEl}
+              <span className="bx-gap" />
+              {countEl}
               {vc.buttons}
               {buttonEl}
             </div>
@@ -962,6 +1416,8 @@ export function Composer({
             {attachEl}
             {fieldEl}
             {toolsEl}
+            {awayEl}
+            {countEl}
             {vc.buttons}
             {buttonEl}
           </div>
@@ -999,6 +1455,17 @@ export function Composer({
           )}
         </div>
       )}
+      {/* Past the limit (a paste): Send waits, and the words can go as a file where the chat takes files (item 324). */}
+      {len?.over && maxChars && (
+        <div className="cmp-keys cmp-later cmp-long" role="alert" data-testid="composer-too-long">
+          <span>{t("cmp.tooLong", { max: num(maxChars) })}</span>
+          {onSendFiles && wordsAsFile() && (
+            <button type="button" className="card-btn" onClick={asFile} disabled={sending} data-testid="composer-as-file">
+              {t("cmp.asFile")}
+            </button>
+          )}
+        </div>
+      )}
       {waitNote && (
         <div className="cmp-keys" role="note" data-testid="composer-lane-wait">
           {waitNote}
@@ -1007,6 +1474,13 @@ export function Composer({
       {aside && (
         <div className="cmp-keys" role="status" data-testid="composer-stashed">
           {t("stash.put")}
+        </div>
+      )}
+      {/* The words of a long file came back as this draft, and some did not fit in it (item 324): said as the person comes back, in an
+          alert so a screen reader hears it with the box it opens in, and kept until they change the draft. */}
+      {leftOut && (
+        <div className="cmp-keys" role="alert" data-testid="composer-left-out">
+          {t("cmp.leftOut")}
         </div>
       )}
       {/* While an answer runs, what Enter does with what is typed, and what Cmd+Enter does instead (item 95). */}

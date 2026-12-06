@@ -1,3 +1,4 @@
+import { Button } from "@manut/ui-kit";
 import { useEffect, useRef, useSyncExternalStore } from "react";
 import { t } from "../i18n";
 import { FileActions, type ActionState } from "./fileEdit";
@@ -22,8 +23,9 @@ export function FileActionView({ state: s, flow }: { state: ActionState; flow: F
       </label>}
       {s.error && <p role="alert">{fileEditError(s.error)}</p>}
       <div className="lf-bar">
-        <button type="button" className="st-btn" disabled={s.busy} data-cancel onClick={() => flow.cancel()}>{t("files.cancel")}</button>
-        <button type={s.kind === "delete" ? "button" : "submit"} className="st-btn" disabled={s.busy || (s.kind !== "delete" && !s.to)} data-testid="lane-file-confirm" onClick={s.kind === "delete" ? () => void flow.confirm() : undefined}>{label}</button>
+        <Button disabled={s.busy} data-cancel onClick={() => flow.cancel()}>{t("files.cancel")}</Button>
+        {/* the kit's danger is for deleting only, and this is the press that deletes, after the question above it */}
+        <Button kind={s.kind === "delete" ? "danger" : "primary"} type={s.kind === "delete" ? "button" : "submit"} disabled={s.busy || (s.kind !== "delete" && !s.to)} testId="lane-file-confirm" onClick={s.kind === "delete" ? () => void flow.confirm() : undefined}>{label}</Button>
       </div>
     </form>
   </div>;

@@ -48,6 +48,7 @@ import { isObj } from "../../lib/guards";
 export const SIGN_INS_PATH = "/v1/vault/sign-ins";
 export const PASSWORD_PATH = "/v1/vault/sign-ins/password";
 export const MEMBERS_PATH = "/v1/vault/sign-ins/members";
+export const RENAME_SIGN_IN_PATH = "/v1/vault/sign-ins/rename";
 export const CHANGE_PATH = "/v1/vault/sign-ins/change";
 export const REMOVE_SIGN_IN_PATH = "/v1/vault/sign-ins/remove";
 export const OUTPOSTS_PATH = "/v1/vault/outposts";
@@ -119,8 +120,8 @@ const REFUSED: Record<string, () => string> = {
   invalid_origins: () => t("conn.err.origins", { max: MAX_ORIGINS }),
   invalid_username: () => t("conn.err.username", { max: MAX_USERNAME }),
   invalid_members: () => t("conn.err.members"),
-  too_many_sign_ins: () => t("conn.err.tooMany", { max: MAX_SIGN_INS }),
-  vault_not_configured: () => t("conn.err.vaultKey"),
+  too_many_sign_ins: () => t("conn.err.tooManyOwn", { max: MAX_SIGN_INS }),
+  vault_not_configured: () => t("conn.err.vaultKeyOwn"),
   no_change: () => t("conn.err.noChange"),
   password_required: () => t("conn.err.passwordAgain"),
   not_found: () => t("rt.notFound"),
@@ -158,7 +159,7 @@ export interface OwnerLink {
 
 type Handlers = { [K in keyof ConnectionOps]: (p: ConnectionOps[K]["params"]) => Promise<ConnectionOps[K]["result"]> };
 
-/** The eight Connections ops over `link`. */
+/** The nine Connections ops over `link`. */
 export function connectionHandlers(link: OwnerLink): Handlers {
   /** The JSON of an answer that did what it said, or the refusal to throw. The sign-in's 404 `not_found` (`shop` null) is a
    *  person in no shops, whose own tenant has no vault. */
@@ -250,6 +251,20 @@ export function connectionHandlers(link: OwnerLink): Handlers {
       const members = membersOf(p.members);
       if (!members) throw refusal("invalid_members");
       const json = ok(await link.write(shop, MEMBERS_PATH, { signInId, members }), shop);
+      const signIn = decodeSignIn(isObj(json) ? json.signIn : null);
+      if (!signIn) throw new OpError("unavailable", t("conn.err.unavailable"));
+      return { signIn };
+    },
+
+    // A new name carries no secret and sends the password nowhere, so it goes as every other change does. The site is checked
+    // here by the vault's own rule, so a name it would refuse is refused with nothing sent.
+    "connections.renameSignIn": async (p) => {
+      link.live();
+      const shop = target(p.shop);
+      const signInId = id(p.signIn, "sign_in_not_found");
+      const site = siteOf(p.site);
+      if (site === null) throw refusal("invalid_site");
+      const json = ok(await link.write(shop, RENAME_SIGN_IN_PATH, { signInId, site }), shop);
       const signIn = decodeSignIn(isObj(json) ? json.signIn : null);
       if (!signIn) throw new OpError("unavailable", t("conn.err.unavailable"));
       return { signIn };

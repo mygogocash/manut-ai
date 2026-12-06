@@ -1,5 +1,6 @@
 import { useEffect, useState, type ReactNode } from "react";
 import { KIT_LEVELS, type KitLevel } from "@manut/member-grants";
+import { Button } from "@manut/ui-kit";
 import { t } from "../i18n";
 import { getHost } from "../sessions/host";
 import { getSessions, useSessions } from "../sessions/sessions";
@@ -55,8 +56,8 @@ export function CodeChoiceView(p: ChoiceProps) {
           {p.projects.map((root) => <option key={root} value={root}>{folderName(root)}</option>)}
         </select>}
         <div className="code-choice-actions">
-          <button type="button" className="btn" onClick={p.onFolder} data-testid="code-visit-folder">{t("codevisit.addFolder")}</button>
-          {p.canNew && <button type="button" className="btn" onClick={p.onNew} data-testid="code-visit-new">{t("proj.new")}</button>}
+          <Button onClick={p.onFolder} testId="code-visit-folder">{t("codevisit.addFolder")}</Button>
+          {p.canNew && <Button onClick={p.onNew} testId="code-visit-new">{t("proj.new")}</Button>}
         </div>
         {p.children}
       </>}
@@ -69,7 +70,7 @@ export function CodeChoiceView(p: ChoiceProps) {
             <b className="prov-n">{shownName(v)}</b><span>{statusLine(v, p.providers?.signins[v.id], planName).text}</span>
           </button>)}
         </div>
-        {p.canBring && <button type="button" className="btn" onClick={p.onBring} data-testid="code-visit-bring">{t("codevisit.bring")}</button>}
+        {p.canBring && <Button onClick={p.onBring} testId="code-visit-bring">{t("codevisit.bring")}</Button>}
       </>}
       {p.step === "dial" && <>
         {p.project && <p className="mono">{folderName(p.project)}</p>}
@@ -173,9 +174,10 @@ export function CodePreferences({ visit = false }: { visit?: boolean }) {
       </CodeChoiceView>)}
       {!visit && <ShowCodeRow view={view} onView={setCodeView} />}
       {visit && <div className="code-choice-actions code-visit-foot">
-        <button type="button" className="btn" onClick={() => advanceCodeVisit(true)} data-testid="code-visit-skip-all">{t("codevisit.skipAll")}</button>
-        <button type="button" className="btn" onClick={() => advanceCodeVisit()} data-testid="code-visit-skip">{t("codevisit.skip")}</button>
-        <button type="button" className="btn" onClick={() => advanceCodeVisit()} data-testid="code-visit-next">{t(prefs.stage === "view" ? "codevisit.done" : "codevisit.next")}</button>
+        {/* the one action a card is for is Next (Done on the last), the kit's primary; Skip and Skip all are the quiet ways past */}
+        <Button kind="quiet" onClick={() => advanceCodeVisit(true)} testId="code-visit-skip-all">{t("codevisit.skipAll")}</Button>
+        <Button kind="quiet" onClick={() => advanceCodeVisit()} testId="code-visit-skip">{t("codevisit.skip")}</Button>
+        <Button kind="primary" onClick={() => advanceCodeVisit()} testId="code-visit-next">{t(prefs.stage === "view" ? "codevisit.done" : "codevisit.next")}</Button>
       </div>}
     </div>
   );

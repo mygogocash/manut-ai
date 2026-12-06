@@ -117,7 +117,7 @@ test("reads resources every two seconds on Code and stops as soon as that page i
   await expect.poll(count).toBeGreaterThan(0);
   const before = await count();
   await expect.poll(count, { timeout: 5_000 }).toBeGreaterThan(before);
-  await page.getByTestId("menu-home").click();
+  await page.getByTestId("menu-new").click();
   await expect(page.getByTestId("running-panel")).toHaveCount(0);
   const hidden = await count();
   await page.waitForTimeout(2_200);

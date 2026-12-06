@@ -10,6 +10,8 @@ import { EXPORT_START, NO_FILTERS, type ExportState, type Filters } from "./acti
 import { LOADING, type Load } from "./load";
 import { ActivityView, activityWords, csvName, downloadCsv, type ActivityViewProps } from "./ActivityPage";
 import { saveCsv } from "./saveFile";
+import { withoutTags } from "../withoutTags";
+import { MockHost as SessionMockHost, type MockGlobals } from "../sessions/host";
 
 const BOOT = new Date(2026, 10, 22, 10, 0).getTime() / 1000;
 const NOW = BOOT * 1000;
@@ -21,8 +23,7 @@ async function demoLog() {
 }
 
 const words = (html: string) =>
-  html
-    .replace(/<[^>]*>/g, " ")
+  withoutTags(html)
     .replace(/&quot;/g, '"')
     .replace(/&#x27;/g, "'")
     .replace(/&gt;/g, ">")
@@ -302,7 +303,14 @@ describe("Export to CSV", () => {
   it("says saving a file is not yet possible here, honestly, once Download CSV is pressed", async () => {
     const html = draw({ load: { kind: "ready", value: await demoLog() } }, {}, { open: true, note: "not_yet" });
     expect(html).toMatch(/role="status"[^>]*data-testid="act-export-notyet"|data-testid="act-export-notyet"[^>]*role="status"/);
-    expect(words(html)).toContain("Not yet: this app cannot save a file yet, so nothing was exported.");
+    expect(words(html)).toContain("Not yet: this version cannot save a file here, so nothing was exported.");
+  });
+
+  it("says a save that failed saved nothing, and says it apart from the not-yet note", async () => {
+    const html = draw({ load: { kind: "ready", value: await demoLog() } }, {}, { open: true, note: "failed" });
+    expect(html).toContain('data-testid="act-export-failed"');
+    expect(html).not.toContain('data-testid="act-export-notyet"');
+    expect(words(html)).toContain("The file could not be saved, so nothing was exported. Try another folder.");
   });
 });
 
@@ -344,10 +352,38 @@ describe("making the file", () => {
     expect(text).toContain("ขออภัยที่พัสดุล่าช้านะคะ");
   });
 
-  it("is not yet possible in the desktop shell, which has no save dialog or file writer, and says so", async () => {
+  it("saves through the host's save command, naming no path, and reads its answers", async () => {
+    const sent: [string, string][] = [];
+    const host = (answer: "saved" | "cancelled" | Error) => ({
+      saveCsv: async (name: string, text: string) => {
+        sent.push([name, text]);
+        if (answer instanceof Error) throw answer;
+        return answer;
+      },
+    });
+    expect(await saveCsv("x.csv", "a,b", host("saved"))).toBe("saved");
+    expect(sent).toEqual([["x.csv", "a,b"]]);
+    expect(await saveCsv("x.csv", "a,b", host("cancelled"))).toBe("cancelled");
+    expect(await saveCsv("x.csv", "a,b", host(new Error("write_failed: PermissionDenied")))).toBe("failed");
+  });
+
+  it("says not yet where the host has no save command (a plain browser, or a shell older than the item)", async () => {
+    expect(await saveCsv("x.csv", "a,b", {})).toBe("not_yet");
+  });
+
+  it("through the mock host, the file is saved with the customer's text left out, and a cancel or a failed write is told apart", async () => {
     const { events, words } = await ctx();
-    expect(await saveCsv("x.csv", "a,b")).toBe("not_yet");
-    expect(await downloadCsv(events, EXPORT_START, NOW, words)).toBe("not_yet");
+    const g: MockGlobals = {};
+    const host = new SessionMockHost(g);
+    const save = (name: string, text: string) => saveCsv(name, text, host);
+    expect(await downloadCsv(events, EXPORT_START, NOW, words, save)).toBe("saved");
+    const call = g.__manutSessionCalls?.[0];
+    expect(call?.name).toBe("manut-activity-2026-11-22.csv");
+    expect(call?.data).not.toContain("ขออภัยที่พัสดุล่าช้านะคะ");
+    g.__manutSaveCsv = "cancelled";
+    expect(await downloadCsv(events, EXPORT_START, NOW, words, save)).toBe("cancelled");
+    g.__manutSaveCsv = "write_failed";
+    expect(await downloadCsv(events, EXPORT_START, NOW, words, save)).toBe("failed");
   });
 });
 
@@ -358,5 +394,12 @@ describe("how long the log keeps an event", () => {
     const html = draw({ load: { kind: "ready", value: { ...log, keptMonths: null } } });
     expect(words(html)).not.toContain("Kept for");
     expect(words(html)).not.toContain("deleted for good");
+  });
+});
+
+describe("the Date filter (item 307)", () => {
+  it("keeps the label and its chips in one group, so a narrow window moves them together", async () => {
+    const html = draw({ load: { kind: "ready", value: await demoLog() } });
+    expect(html).toMatch(/<div class="datel-group"><span class="lab datel" id="act-date-l">Date<\/span><div role="group" aria-labelledby="act-date-l" class="fgroup">/);
   });
 });

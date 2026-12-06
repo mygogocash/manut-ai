@@ -35,8 +35,9 @@ describe("the sheet lists every key", () => {
     for (const g of groups) for (const r of g.rows) if (r.action) expect(GROUP_OF[r.action], r.id).toBe(g.group);
     const row = (a: string) => settable.find((r) => r.action === a)!;
     expect(row("search").keys).toEqual(["⌘K"]);
-    // ⌘N and ⌘T both open the + menu, and both are listed
-    expect(row("new-session").keys).toEqual(["⌘N", "⌘T"]);
+    // ⌘N and ⌘⇧O both start a new chat with Manut, and both are listed; a new session is ⌘⇧N (item 301)
+    expect(row("new-chat").keys).toEqual(["⌘N", "⇧⌘O"]);
+    expect(row("new-session").keys).toEqual(["⇧⌘N"]);
     expect(row("key-sheet").keys).toEqual(["⌘/"]);
     expect(row("key-sheet").label).toBe("Show every shortcut");
     expect(row("nav-back")).toMatchObject({ label: "Go back", keys: ["⌘["] });

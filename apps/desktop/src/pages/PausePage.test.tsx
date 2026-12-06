@@ -1,6 +1,7 @@
 // Pause everyone, which is the Team page's own (the design canvas's "Team: pause everyone"): the button in its top bar, the
-// question, the banners, each member's tag and the side panel, drawn with react-dom/server from what the demo runtime says
-// of the team (started at 10:00 on Sunday 22 November). The last tests run the call on the demo runtime and the connected
+// question, each member's tag and, while paused, what was running and what still happens under the tiles, drawn with
+// react-dom/server from what the demo runtime says of the team (started at 10:00 on Sunday 22 November). The banner over every
+// page is not this page's any more (app/PauseBanner.test.tsx). The last tests run the call on the demo runtime and the connected
 // one's refusal.
 import { afterEach, describe, expect, it } from "vitest";
 import { renderToString } from "react-dom/server";
@@ -11,6 +12,7 @@ import { LOADING, type Load } from "./load";
 import { PAUSE_START, pauseStep, type PauseUi } from "./pause";
 import { TeamView, teamRows, type TeamPauseProps, type TeamRow } from "./TeamPage";
 import { createStore } from "../state/store";
+import { withoutTags } from "../withoutTags";
 
 const BOOT = new Date(2026, 10, 22, 10, 0).getTime() / 1000;
 const NOW = BOOT * 1000;
@@ -18,8 +20,7 @@ const NAMES: Record<string, string> = { buddy: "Buddy", nam: "Nam", pim: "Pim", 
 const nameOf = (bot: string) => NAMES[bot] ?? bot;
 
 const words = (html: string) =>
-  html
-    .replace(/<[^>]*>/g, " ")
+  withoutTags(html)
     .replace(/&quot;/g, '"')
     .replace(/&#x27;/g, "'")
     .replace(/&gt;/g, ">")
@@ -44,21 +45,25 @@ function draw(state: Load<TeamState>, over: Partial<TeamPauseProps> = {}, member
   return renderToString(<TeamView members={members} pause={{ state, ui: PAUSE_START, nowMs: NOW, nameOf, onAsk: noop, onKeep: noop, onPause: noop, onResume: noop, onOpenJob: noop, ...over }} />);
 }
 const ui = (over: Partial<PauseUi>): PauseUi => ({ ...PAUSE_START, ...over });
+/** The opening tag of the button with this test id: the kit's Button writes its attributes in an order of its own. */
+const openTag = (html: string, id: string): string => html.match(new RegExp(`<button[^>]*data-testid="${id}"[^>]*>`))?.[0] ?? "";
+/** The button with what is inside it, to see whether it draws a ring. */
+const wholeButton = (html: string, id: string): string => html.match(new RegExp(`<button[^>]*data-testid="${id}"[^>]*>.*?</button>`))?.[0] ?? "";
 
 afterEach(() => setLang("en"));
 
 describe("Pause everyone before it is asked", () => {
-  it("offers one button in the top bar, and says what it does and does not do beside the team", async () => {
+  it("offers one button in the top bar and no panel beside the team: what pausing does is said by the question it opens", async () => {
     const rt = await demoRuntime();
     const html = draw({ kind: "ready", value: await rt.request("team.state", {}) });
-    // the Team board's quiet button, not red: pausing can be undone (item 85i)
-    expect(html).toMatch(/<button[^>]*class="btn"[^>]*data-testid="pause-open"[^>]*>Pause everyone<\/button>/);
+    // the kit's quiet button, as the flow draws it, and not red: pausing can be undone (item 85i)
+    expect(openTag(html, "pause-open")).toContain("k-quiet");
+    expect(words(after(html, "pause-open"))).toMatch(/^ *Pause everyone/);
     expect(html).not.toContain("disabled");
-    const side = words(after(html, "pause-side"));
-    expect(side).toContain("Pause everyone");
-    expect(side).toContain("One button stops the whole team at the next safe point. Use it when something looks wrong and you want to look first.");
-    expect(side).toContain("It does not unsend anything.");
-    expect(side).toContain("It does not take your pages offline.");
+    // the redesign's My team has the tiles and the people, not an explainer: an idle page draws no side panel at all
+    expect(html).not.toContain('data-testid="pause-side"');
+    // the one-line hint sits on the button as its title (item 307), since no panel beside the tiles says it any more
+    expect(html).toContain('title="One button stops the whole team at the next safe point. Use it when something looks wrong and you want to look first."');
     for (const id of ["pause-dialog", "pause-banner", "pause-back", "pause-error"]) expect(html, id).not.toContain(`data-testid="${id}"`);
     // the team is still listed as it was
     expect(words(html)).toContain("Nam");
@@ -66,8 +71,9 @@ describe("Pause everyone before it is asked", () => {
 
   it("waits with the button held back while the team's state is being read", () => {
     const html = draw(LOADING);
-    expect(html).toMatch(/<button[^>]*class="btn"[^>]*disabled=""[^>]*data-testid="pause-open"/);
-    expect(html).toContain('aria-busy="true"');
+    // held and dimmed, as the page's button was; no ring turns in it, so the header stays still as the tiles arrive
+    expect(openTag(html, "pause-open")).toContain('disabled=""');
+    expect(wholeButton(html, "pause-open")).not.toContain("ui-spin");
     // the question is never drawn without the state it quotes
     expect(draw(LOADING, { ui: ui({ ask: true }) })).not.toContain('data-testid="pause-dialog"');
   });
@@ -102,6 +108,10 @@ describe("the question", () => {
     expect(text).not.toContain("Captions for the pre-order page:");
   });
 
+  it("folds what Pause everyone does not do into the question, now that the panel is gone (item 307)", async () => {
+    expect(words(after(await ask(), "pause-dialog"))).toContain("It does not unsend anything. It does not take your pages offline.");
+  });
+
   it("says that requests in Needs you keep waiting and nothing expires", async () => {
     expect(words(after(await ask(), "pause-dialog"))).toContain("Requests in Needs you keep waiting. Nothing expires while the team is paused.");
   });
@@ -134,20 +144,21 @@ describe("while everyone is paused", () => {
     return { state, rows, html: draw({ kind: "ready", value: state }, {}, rows) };
   };
 
-  it("says since when, and that nothing is drafted, sent, posted or paid", async () => {
+  it("draws no banner of its own: the one over every page says since when, and is app/PauseBanner.tsx's", async () => {
     const { html } = await paused();
-    expect(html).toMatch(/role="status"[^>]*data-testid="pause-banner"|data-testid="pause-banner"[^>]*role="status"/);
-    expect(words(after(html, "pause-banner"))).toMatch(/^ *Everyone is paused since 10:00\. Nothing is drafted, sent, posted or paid\./);
+    expect(html).not.toContain('data-testid="pause-banner"');
   });
 
   it("tags each paused member Paused, and not the lead, who keeps answering", async () => {
     const { html } = await paused();
-    expect(count(html, "tag\">Paused<")).toBe(4);
+    // the kit's tag: a dot, then the word
+    expect(count(html, '<i aria-hidden="true"></i>Paused<')).toBe(4);
   });
 
-  it("offers Resume everyone in place of Pause everyone, and no question", async () => {
+  it("offers Resume in place of Pause everyone, and no question", async () => {
     const { html } = await paused();
-    expect(html).toMatch(/<button[^>]*class="btn dark"[^>]*data-testid="pause-resume"[^>]*>Resume everyone<\/button>/);
+    expect(openTag(html, "pause-resume")).toContain("k-primary");
+    expect(words(after(html, "pause-resume"))).toMatch(/^ *Resume/);
     expect(html).not.toContain('data-testid="pause-open"');
     expect(html).not.toContain('data-testid="pause-dialog"');
   });
@@ -191,7 +202,7 @@ describe("after Resume everyone", () => {
     expect(words(after(html, "pause-back"))).toMatch(/^ *Everyone is back at work\./);
     expect(html).toContain('data-testid="pause-open"');
     expect(html).not.toContain('data-testid="pause-banner"');
-    expect(count(html, "tag\">Paused<")).toBe(0);
+    expect(count(html, '<i aria-hidden="true"></i>Paused<')).toBe(0);
   });
 });
 
@@ -199,13 +210,13 @@ describe("on the connected runtime", () => {
   it("cannot say, so the button stays and the runtime's own \"not yet\" shows when it is pressed, with no question", () => {
     const refusal: Load<TeamState> = { kind: "unavailable", code: "not_yet", message: "Not yet: Connected mode cannot show this for now. It comes in a later version." };
     const idle = draw(refusal);
-    expect(idle).toMatch(/<button[^>]*class="btn"[^>]*data-testid="pause-open"/);
+    expect(openTag(idle, "pause-open")).toContain("k-quiet");
     expect(idle).not.toContain("disabled");
     const pressed = draw(refusal, { ui: ui({ ask: true, error: "Not yet: Connected mode cannot show this for now. It comes in a later version." }) });
     expect(words(after(pressed, "pause-error"))).toContain("Not yet: Connected mode cannot show this for now. It comes in a later version.");
     expect(pressed).not.toContain('data-testid="pause-dialog"');
-    // the explainer is still honest: it says what Pause everyone is, which is true of the button
-    expect(words(after(pressed, "pause-side"))).toContain("It does not unsend anything.");
+    // a runtime that cannot say whom it would stop has nothing to explain beside the tiles either
+    expect(pressed).not.toContain('data-testid="pause-side"');
   });
 });
 

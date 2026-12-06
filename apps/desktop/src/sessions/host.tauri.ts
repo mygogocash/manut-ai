@@ -12,17 +12,20 @@ import { readLaneFolder, readLaneReview } from "../code/laneFolder";
 import { readLaneRemote } from "../code/laneRemote";
 import { savedKeys } from "../code/secrets";
 import { readView } from "../code/moved";
+import { readGitSettings } from "../code/command";
 import { readCleaned, readKept, readMade, readReleased, readRemoved, type LaneLanded, type LaneRemoveAsk } from "../code/laneBranch";
 import { readAgentConfig } from "../settings/mcp/agentConfig";
 import { readInstallAsk, readInstallDone, readLinkRead, readSkillReads } from "../runtime/skillBundle";
 import { readAsk, readDone, readDraft, readMadeProject, readPulled, readRepoAsk, readTools, type MergeMark, type MergeMethod } from "../code/source";
 import { type ProviderPatch, type ProviderView, type SignIn } from "../settings/providers/model";
 import { readFound } from "../importPast/offer";
-import type { ChatInput, ChatEvent, CoreAnswer, CoreReceipt, HeldChat, PastChat, ConvState, PastMsg, BuddyChatInput, BuddyHost, TitleRequest, TitleWords, SessionHost, LaneStart } from "./host";
+import type { ChatInput, ChatEvent, CoreAnswer, CoreReceipt, HeldChat, JournalRead, OutboxEffect, PastChat, ConvState, PastMsg, BuddyChatInput, BuddyHost, TitleRequest, TitleWords, SessionHost, LaneStart } from "./host";
+import type { KeyEvent, KeyTest, OwnKeyHost, Provider } from "../runtime/ownKey";
+import type { BuddyLine } from "../runtime/mock/buddy";
 
 // ---- Tauri ----------------------------------------------------------------------------------
 
-export class TauriHost implements SessionHost, BuddyHost {
+export class TauriHost implements SessionHost, BuddyHost, OwnKeyHost {
   readonly kind = "tauri" as const;
   readonly turnFiles: TurnFilesHost = tauriTurnFiles(async () => (await this.core()).invoke);
   /** The shell's command bridge (a test stands in for it by overriding this). */
@@ -49,9 +52,21 @@ export class TauriHost implements SessionHost, BuddyHost {
     ch.onmessage = (ev) => onEvent(ev);
     return invoke<number>("chat_adopt", { id, session, onEvent: ch });
   }
-  async chatAck(id: number, seq: number) {
+  async outboxTake(session: string) {
     const { invoke } = await this.core();
-    await invoke("chat_ack", { id, seq });
+    return invoke<OutboxEffect[]>("core_outbox_take", { session });
+  }
+  async outboxDone(ids: string[]) {
+    const { invoke } = await this.core();
+    await invoke("core_outbox_done", { ids });
+  }
+  async journalRead(session: string, before?: number) {
+    const { invoke } = await this.core();
+    return invoke<JournalRead>("journal_read", { session, ...(before !== undefined ? { before } : {}) });
+  }
+  async journalPrune(keep: string[]) {
+    const { invoke } = await this.core();
+    await invoke("journal_prune", { keep });
   }
   async chatNotice(id: number, seq: number) {
     const { invoke } = await this.core();
@@ -73,6 +88,10 @@ export class TauriHost implements SessionHost, BuddyHost {
   async home() {
     const { homeDir } = await import("@tauri-apps/api/path");
     return homeDir();
+  }
+  async scratchFolder() {
+    const { invoke } = await this.core();
+    return (await invoke<string | null>("sessions_scratch_folder")) ?? null;
   }
   async pickFolder(defaultPath: string) {
     const { open } = await import("@tauri-apps/plugin-dialog");
@@ -126,6 +145,33 @@ export class TauriHost implements SessionHost, BuddyHost {
     const { invoke } = await this.core();
     // as a session's file: the bytes raw, the name in a header
     return invoke<string>("buddy_file_save", data, { headers: { "x-name": encodeURIComponent(name) } });
+  }
+  // ---- Buddy through the person's own key (own_key.rs): the key goes to the shell once, and never comes back ------
+  async ownKeyStatus() {
+    const { invoke } = await this.core();
+    return invoke<Record<Provider, boolean>>("own_key_status");
+  }
+  async ownKeySave(provider: Provider, key: string) {
+    const { invoke } = await this.core();
+    await invoke("own_key_save", { provider, key });
+  }
+  async ownKeyClear(provider: Provider) {
+    const { invoke } = await this.core();
+    await invoke("own_key_clear", { provider });
+  }
+  async ownKeyTest(provider: Provider) {
+    const { invoke } = await this.core();
+    return invoke<KeyTest>("own_key_test", { provider });
+  }
+  async ownKeyChat(provider: Provider, system: string, lines: BuddyLine[], onEvent: (ev: KeyEvent) => void) {
+    const { invoke, Channel } = await this.core();
+    const ch = new Channel<KeyEvent>();
+    ch.onmessage = (ev) => onEvent(ev);
+    return invoke<number>("own_key_chat", { provider, system, lines, onEvent: ch });
+  }
+  async ownKeyStop(id: number) {
+    const { invoke } = await this.core();
+    await invoke("own_key_stop", { id });
   }
   async saveFile(session: string, name: string, data: Uint8Array) {
     const { invoke } = await this.core();
@@ -229,6 +275,10 @@ export class TauriHost implements SessionHost, BuddyHost {
     const { invoke } = await this.core();
     return invoke<string>("session_branch", { cwd });
   }
+  async gitSettings(cwd: string) {
+    const { invoke } = await this.core();
+    return readGitSettings(await invoke<unknown>("session_git", { cwd }));
+  }
   async laneRootCheck(root: string) {
     const { invoke } = await this.core();
     return invoke<string>("lane_root_check", { root });
@@ -310,6 +360,12 @@ export class TauriHost implements SessionHost, BuddyHost {
   async projectNew(path: string) {
     const { invoke } = await this.core();
     const made = readMadeProject(await invoke<unknown>("project_new", { path }));
+    if (!made) throw new Error("unread");
+    return made;
+  }
+  async projectClone(url: string, path: string) {
+    const { invoke } = await this.core();
+    const made = readMadeProject(await invoke<unknown>("project_clone", { url, path }));
     if (!made) throw new Error("unread");
     return made;
   }
@@ -468,9 +524,9 @@ export class TauriHost implements SessionHost, BuddyHost {
     // with the commits a push would send (item 120)
     return savedKeys(await invoke<unknown>("lane_diff", { worktree, history: true }));
   }
-  async mainMoved(cwd: string, o: { base?: string | null; show?: string[] } = {}) {
+  async mainMoved(cwd: string, o: { base?: string | null; branch?: string | null; show?: string[] } = {}) {
     const { invoke } = await this.core();
-    return readView(await invoke<unknown>("session_main_moved", { cwd, base: o.base ?? null, show: o.show ?? [] }));
+    return readView(await invoke<unknown>("session_main_moved", { cwd, base: o.base ?? null, branch: o.branch ?? null, show: o.show ?? [] }));
   }
   async projectIcon(cwd: string) {
     const { invoke } = await this.core();
@@ -500,6 +556,12 @@ export class TauriHost implements SessionHost, BuddyHost {
     const got = await invoke<unknown>("session_files_in_folder", { cwd, paths });
     // one answer for each path asked, a string or null
     return paths.map((_, i) => (Array.isArray(got) && typeof got[i] === "string" ? (got[i] as string) : null));
+  }
+  async saveCsv(name: string, text: string) {
+    const { invoke } = await this.core();
+    // the shell opens the save dialog itself; only a suggested name and the text cross, never a path
+    const got = await invoke<unknown>("save_csv_file", { name, text });
+    return got === "saved" ? "saved" : "cancelled";
   }
   async pastChats(agent: "claude" | "codex", cwds: string[]) {
     const { invoke } = await this.core();
@@ -554,6 +616,10 @@ export class TauriHost implements SessionHost, BuddyHost {
   async providerSignin(id: string) {
     const { invoke } = await this.core();
     return invoke<SignIn | null>("provider_signin", { id });
+  }
+  async agentSignIn(agent: string, account?: string) {
+    const { invoke } = await this.core();
+    return invoke<boolean>("agent_signin_start", { agent, account: account ?? null });
   }
   async customList() {
     const { invoke } = await this.core();

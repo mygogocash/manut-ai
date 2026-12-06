@@ -1,7 +1,7 @@
-// The owner's ask of 27 Nov 2026: the side menu slides and can be sized, a button hides or shows all of it, and Home's mode sits
-// at the top left as ChatGPT names its model. Dragging the menu's edge sets its width and a double click gives the canvas's back;
-// Hide in its top row hides it and the button at the top left (or ⌘⇧S) shows it again; both are kept after a reload. The mode
-// picker opens a menu of the modes, and a pick changes what Home's box asks.
+// The owner's ask of 27 Nov 2026: the side menu slides and can be sized, and a button hides or shows all of it. Dragging the menu's
+// edge sets its width and a double click gives the canvas's back; Hide in its top row hides it and the button at the top left (or
+// ⌘⇧S) shows it again; both are kept after a reload. Home's mode, once a menu at the top left, is the strip over the box since
+// item 324: drawn only while the team can take both modes, and a choice changes what Home's box asks.
 import { join } from "node:path";
 import { expect, test, type Page } from "@playwright/test";
 import { usePlatform } from "./term-find-helpers";
@@ -9,8 +9,6 @@ import { chatOpen, homeOpen } from "./start";
 
 const SHOTS = process.env.SIDEBAR_SHOTS || "test-results";
 const width = (page: Page) => page.getByTestId("sidebar").evaluate((el) => Math.round(el.getBoundingClientRect().width));
-/** The mode menu arrives with a short Rise (ui.css `.ui-pop`); a screenshot taken before it lands shows no menu. */
-const landed = (page: Page) => page.locator(".ui-pop").evaluate((el) => Promise.all(el.getAnimations().map((a) => a.finished)));
 
 test("the side menu is sized by its edge, hidden and shown again by its buttons and ⌘⇧S, kept after a reload", async ({ page }) => {
   await usePlatform(page);
@@ -63,28 +61,20 @@ test("the side menu is sized by its edge, hidden and shown again by its buttons 
   await expect.poll(() => width(page)).toBe(196);
 });
 
-test("Home's mode at the top left: a menu of the modes, with Chat alone while the team has no Kit", async ({ page }) => {
+test("Home with Chat alone while the team has no Kit: no strip over the box, which says who takes the ask", async ({ page }) => {
   await page.setViewportSize({ width: 1280, height: 860 });
   await page.goto("/");
   await chatOpen(page);
-  await page.getByTestId("menu-home").click();
-  const pick = page.getByTestId("home-mode-pick");
-  await expect(page.getByTestId("home-mode-now")).toHaveText("Chat");
-  await expect(page.getByTestId("home-box").getByTestId("composer")).toHaveAttribute("placeholder", "Ask anything or give the team a job, in Thai or English");
-  await pick.click();
-  await expect(page.getByRole("menu")).toBeVisible();
-  // The mock bridge's team has no Kit, so Make, a conversation with Kit, is not offered (home.ts `offeredModes`)
-  await expect(page.getByRole("menuitemradio")).toHaveCount(1);
-  await expect(page.getByTestId("home-mode-chat")).toHaveAttribute("aria-checked", "true");
-  await landed(page);
-  await page.screenshot({ path: join(SHOTS, "home-mode-picker.png") });
-  // Esc closes the menu and gives the focus back to the button
-  await page.keyboard.press("Escape");
-  await expect(page.getByRole("menu")).toHaveCount(0);
-  await expect(pick).toBeFocused();
+  await page.getByTestId("menu-new").click();
+  await expect(page.getByTestId("home-box")).toBeVisible();
+  // The mock bridge's team has no Kit, so Make, a conversation with Kit, is not offered (home.ts `offeredModes`), and the strip
+  // (item 324, in the place of the old mode menu) is drawn only when there are two choices
+  await expect(page.getByTestId("nc-strip")).toHaveCount(0);
+  await expect(page.getByTestId("home-mode-pick")).toHaveCount(0);
+  await expect(page.getByTestId("home-box").getByTestId("composer")).toHaveAttribute("placeholder", /^Ask .+ anything$/);
 });
 
-test("a pick changes what Home's box asks: Make beside Chat while the team has Kit", async ({ page }) => {
+test("a choice on Home's strip changes what the box asks: Make with Kit beside Chat while the team has Kit", async ({ page }) => {
   await page.setViewportSize({ width: 1280, height: 860 });
   // The app's own runtime (Practice), whose team has Kit, starting on Home
   await page.addInitScript(() => {
@@ -93,19 +83,24 @@ test("a pick changes what Home's box asks: Make beside Chat while the team has K
   });
   await page.goto("/");
   await homeOpen(page);
-  const pick = page.getByTestId("home-mode-pick");
-  await pick.click();
-  // two modes since the owner's word of 3 Dec 2026: Chat (the canvas's Chat and Team as one) and Make (its Code)
-  await expect(page.getByRole("menuitemradio")).toHaveCount(2);
-  await expect(page.getByTestId("home-mode-chat")).toHaveAttribute("aria-checked", "true");
-  await landed(page);
-  await page.screenshot({ path: join(SHOTS, "home-mode-picker-make.png") });
-  await page.getByTestId("home-mode-make").click();
-  await expect(page.getByRole("menu")).toHaveCount(0);
-  await expect(page.getByTestId("home-mode-now")).toHaveText("Make");
-  await expect(page.getByTestId("home-box").getByTestId("composer")).toHaveAttribute("placeholder", "What should Manut make?");
-  await pick.click();
-  await page.getByTestId("home-mode-chat").click();
-  await expect(page.getByTestId("home-mode-now")).toHaveText("Chat");
-  await expect(page.getByTestId("home-box").getByTestId("composer")).toHaveAttribute("placeholder", "Ask anything or give the team a job, in Thai or English");
+  // two modes since the owner's word of 3 Dec 2026: Chat (the canvas's Chat and Team as one) and Make (its Code), as the strip
+  // over the box, a radio group the arrow keys move along (item 324)
+  const strip = page.getByTestId("nc-strip");
+  const chat = strip.getByRole("radio", { name: /^Chat/ });
+  const make = strip.getByRole("radio", { name: /^Make with Kit/ });
+  const ask = page.getByTestId("home-box").getByTestId("composer");
+  await expect(strip).toHaveAttribute("role", "radiogroup");
+  await expect(strip.getByRole("radio")).toHaveCount(2);
+  await expect(chat).toHaveAttribute("aria-checked", "true");
+  // the lead is Manut (item 320), and the box says so in the flow's words
+  await expect(ask).toHaveAttribute("placeholder", "Ask Manut anything");
+  await page.screenshot({ path: join(SHOTS, "home-strip.png") });
+  await make.click();
+  await expect(make).toHaveAttribute("aria-checked", "true");
+  await expect(ask).toHaveAttribute("placeholder", "What should Kit make?");
+  await page.screenshot({ path: join(SHOTS, "home-strip-make.png") });
+  await page.keyboard.press("ArrowLeft");
+  await expect(chat).toHaveAttribute("aria-checked", "true");
+  await expect(chat).toBeFocused();
+  await expect(ask).toHaveAttribute("placeholder", "Ask Manut anything");
 });

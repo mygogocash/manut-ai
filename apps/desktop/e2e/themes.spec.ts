@@ -8,10 +8,11 @@ import { expect, test, type Page } from "@playwright/test";
 import { mkdirSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
-import { chatOpen } from "./start";
+import { chatOpen, settingsFromMenu } from "./start";
 import { tokenColor } from "./tokens";
+import { MOCK_PORT } from "./mockPort";
 
-const MOCK = Number(process.env.MANUT_MOCK_PORT || 5308);
+const MOCK = MOCK_PORT;
 const HERE = dirname(fileURLToPath(import.meta.url));
 const HARBOR = join(HERE, "..", "src", "theme", "__fixtures__", "harbor-night-color-theme.json");
 const SHOTS = process.env.THEME_SHOTS ? join(HERE, "__shots__") : null;
@@ -54,7 +55,9 @@ test("imports a VS Code theme, makes and edits one of its own, keeps it, sets th
   await page.goto("/");
   await chatOpen(page);
   const brand = { bg: await tokenColor(page, "--bg"), side: await tokenColor(page, "--side"), body: await tokenColor(page, "--body") };
-  await page.getByTestId("nav-settings").click();
+  // Appearance is a page of its own in the Settings window (item 326)
+  await settingsFromMenu(page);
+  await page.getByTestId("settings-nav-appearance").click();
   await expect(page.getByTestId("appearance")).toBeVisible();
   await expect(page.getByTestId("theme-pick")).toHaveValue("manut");
   await shot(page, "themes-brand", "width-seg");
@@ -78,7 +81,7 @@ test("imports a VS Code theme, makes and edits one of its own, keeps it, sets th
   await page.getByTestId("settings-nav-terminal").click();
   await expect(page.getByTestId("term-theme-manut-dark")).toHaveAttribute("title", "Harbor Night");
   await expect(page.getByTestId("term-theme-manut-dark")).toHaveAttribute("aria-checked", "true");
-  await page.getByTestId("settings-nav-general").click();
+  await page.getByTestId("settings-nav-appearance").click();
 
   // a theme whose text cannot be read is refused, with why, and the one in force stays
   await page.getByTestId("theme-file").setInputFiles({
@@ -131,19 +134,22 @@ test("imports a VS Code theme, makes and edits one of its own, keeps it, sets th
   // the chat width moves the chat's column and its box
   const box = () => page.locator(".cw").first().evaluate((e) => Math.round(e.getBoundingClientRect().width));
   expect(await box()).toBe(696);
-  await page.getByTestId("nav-settings").click();
+  await settingsFromMenu(page);
+  await page.getByTestId("settings-nav-appearance").click();
   await page.getByTestId("width-seg").getByRole("radio", { name: "Wide" }).click();
   await page.getByRole("button", { name: "Close settings" }).click();
   await expect.poll(box).toBe(880);
   await shot(page, "themes-chat-wide");
-  await page.getByTestId("nav-settings").click();
+  await settingsFromMenu(page);
+  await page.getByTestId("settings-nav-appearance").click();
   await page.getByTestId("width-seg").getByRole("radio", { name: "Narrow" }).click();
   await page.getByRole("button", { name: "Close settings" }).click();
   await expect.poll(box).toBe(600);
   expect(JSON.parse((await page.evaluate(() => localStorage.getItem("manut.look"))) ?? "{}")).toMatchObject({ palette: id, width: "narrow" });
 
   // back to the brand's look: its own values, no theme stylesheet
-  await page.getByTestId("nav-settings").click();
+  await settingsFromMenu(page);
+  await page.getByTestId("settings-nav-appearance").click();
   await page.getByTestId("theme-pick").selectOption("manut");
   await expect(page.locator("html")).toHaveAttribute("data-palette", "manut");
   expect(await tokenColor(page, "--bg")).toBe(brand.bg);
@@ -168,7 +174,8 @@ test("imports a VS Code theme, makes and edits one of its own, keeps it, sets th
 test("a light theme picked while the app is dark turns the app light, and its colours apply there", async ({ page }) => {
   await page.goto("/");
   await chatOpen(page);
-  await page.getByTestId("nav-settings").click();
+  await settingsFromMenu(page);
+  await page.getByTestId("settings-nav-appearance").click();
   await page.getByTestId("theme-file").setInputFiles({
     name: "paper-color-theme.json",
     mimeType: "application/json",

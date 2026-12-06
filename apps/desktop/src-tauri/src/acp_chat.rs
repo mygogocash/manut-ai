@@ -481,12 +481,27 @@ fn effective(rules: Vec<(String, String, String)>) -> Vec<(String, String, Strin
     (0..rules.len()).filter(|&i| !dead(i)).map(|i| rules[i].clone()).collect()
 }
 
+/// What manut writes into one form of OpenCode's config (item 234b): the tools whose rules it turns into asks, the
+/// permissions it denies for every agent whatever the person set, and what the value says after the agents.
+struct Writes {
+    asked: &'static [(&'static str, &'static str)],
+    off: &'static [&'static str],
+    tail: &'static str,
+}
+
+/// OpenCode 1.x: `bash` and `edit` asked, nothing else denied, formatters and language servers off.
+const WRITES_1: Writes = Writes { asked: &ASKED, off: &[], tail: PROJECT_CODE_OFF };
+
+/// OpenCode 2.x: `shell` and `edit` asked, Code Mode denied ([`OFF_2`]), and its own schedules off as well
+/// ([`PROJECT_CODE_OFF_2`]).
+const WRITES_2: Writes = Writes { asked: &ASKED_2, off: &OFF_2, tail: PROJECT_CODE_OFF_2 };
+
 /// How a listing is read into agents: [`resolved`] for OpenCode 1.x's `agent list`, [`resolved_json`] for 2.x's `debug agents`.
-type Reader = fn(&str, &str, &[(&str, &str)], bool) -> Option<Vec<Listed>>;
+type Reader = fn(&str, &str, &Writes, bool) -> Option<Vec<Listed>>;
 
 /// Every agent of what `agent list` printed, as the agent resolved it (`fold`: as it matches on Windows). `None` when the listing has no `primary`
 /// agent (the default one: OpenCode's `build`) or holds a line, a mode or a rule this does not know.
-fn resolved(listing: &str, primary: &str, asked: &[(&str, &str)], fold: bool) -> Option<Vec<Listed>> {
+fn resolved(listing: &str, primary: &str, asked: &Writes, fold: bool) -> Option<Vec<Listed>> {
     let mut agents: Vec<(String, String, String)> = Vec::new();
     for line in listing.lines() {
         let head = !line.starts_with([' ', '\t', '[', ']', '{', '}']) && line.ends_with(')') && line.contains(" (");
@@ -527,7 +542,7 @@ fn resolved(listing: &str, primary: &str, asked: &[(&str, &str)], fold: bool) ->
 /// `resource` (the input, a pattern) and an `effect`, the last match deciding, else ask (2.3.0's `Permission` evaluate, read
 /// in its bundle). Its matcher is [`wildcard`] without folding on every platform: 2.3.0's builds its pattern with no case
 /// flag. `None` when it is not that array, has no `primary` agent, or holds an agent, a mode or a rule this does not know.
-fn resolved_json(listing: &str, primary: &str, asked: &[(&str, &str)], fold: bool) -> Option<Vec<Listed>> {
+fn resolved_json(listing: &str, primary: &str, asked: &Writes, fold: bool) -> Option<Vec<Listed>> {
     let agents: Vec<Value> = serde_json::from_str(listing.trim()).ok()?;
     let mut out = Vec::new();
     for a in &agents {
@@ -549,10 +564,11 @@ fn resolved_json(listing: &str, primary: &str, asked: &[(&str, &str)], fold: boo
 }
 
 /// One agent read from a listing, its rules in order (permission, pattern, action): per tool of `asked` each pattern once at
-/// its last place, and the rest ([`Listed`]).
-fn listed_agent(name: String, mode: String, rules: Vec<(String, String, String)>, asked: &[(&str, &str)], fold: bool) -> Listed {
+/// its last place, and the rest ([`Listed`]): every rule under a key manut does not write, so neither its asked keys, their
+/// guards, nor the permissions it switches off.
+fn listed_agent(name: String, mode: String, rules: Vec<(String, String, String)>, w: &Writes, fold: bool) -> Listed {
     let mut tools = Vec::new();
-    for (tool, _) in asked {
+    for (tool, _) in w.asked {
         let mut seen: Vec<(String, String)> = Vec::new();
         for (perm, pattern, action) in rules.iter().rev() {
             if wildcard(tool, perm, fold) && !seen.iter().any(|(p, _)| units(p, fold) == units(pattern, fold)) {
@@ -562,8 +578,14 @@ fn listed_agent(name: String, mode: String, rules: Vec<(String, String, String)>
         seen.reverse();
         tools.push(seen);
     }
-    let rest = effective(rules.iter().filter(|(perm, _, _)| !asked.iter().any(|(_, key)| key == perm || guard_keys(key).contains(perm))).cloned().collect());
+    let rest = effective(rules.iter().filter(|(perm, _, _)| !denied_keys(w).contains(perm) && !w.asked.iter().any(|(_, key)| key == perm)).cloned().collect());
     Listed { name, mode, tools, rest, rules }
+}
+
+/// Every key manut writes a blanket deny under, for every agent: the guards of its asked keys ([`guard_keys`]) and the
+/// permissions it switches off ([`Writes::off`]).
+fn denied_keys(w: &Writes) -> Vec<String> {
+    w.asked.iter().flat_map(|(_, key)| guard_keys(key)).chain(w.off.iter().map(|k| k.to_string())).collect()
 }
 
 /// OpenCode's `bash *` key also matches names beginning `bash `, not just `bash`. Those are not the tool manut
@@ -573,10 +595,13 @@ fn guard_keys(key: &str) -> Vec<String> {
     key.strip_suffix(" *").map(|tool| vec![format!("{tool} "), format!("{tool} ?*")]).unwrap_or_default()
 }
 
-/// The guards are blanket denies, and no later non-deny could match their permission names. This also checks a
-/// later config layer cannot undo them; conservative overlap is enough, and any uncertainty refuses the chat.
-fn guards_kept(agent: &Listed, asked: &[(&str, &str)], fold: bool) -> bool {
-    asked.iter().flat_map(|(_, key)| guard_keys(key)).all(|guard| {
+/// The guards and the permissions switched off are blanket denies, and no later non-deny could match their permission
+/// names. This also checks a later config layer cannot undo them; conservative overlap is enough, and any uncertainty
+/// refuses the chat. For Code Mode that is what keeps it off: OpenCode 2.4.2 switches it off only while every rule of its
+/// `execute` action denies (its `isActionDenied`: the last blanket rule clears the ones before it), so a later allow or
+/// ask anywhere for it would switch it on again.
+fn guards_kept(agent: &Listed, w: &Writes, fold: bool) -> bool {
+    denied_keys(w).into_iter().all(|guard| {
         agent.rules.iter().rposition(|(p, q, a)| *p == guard && q == "*" && a == "deny").is_some_and(|at| {
             agent.rules[at + 1..].iter().all(|(p, _, a)| a == "deny" || !may_overlap(p, &guard, fold))
         })
@@ -585,27 +610,31 @@ fn guards_kept(agent: &Listed, asked: &[(&str, &str)], fold: bool) -> bool {
 
 /// The ask rules for a chat, from what the agent's `agent list` printed without them: for every agent and each of
 /// `asked`, the person's own resolved rules repeated after theirs, in the same order, with allow turned into ask.
-/// What they allow asks, what asks still asks, what they deny stays denied, for blanket and pattern rules alike.
+/// What they allow asks, what asks still asks, what they deny stays denied, for blanket and pattern rules alike. Then,
+/// for every agent, a blanket deny for each permission `w` switches off, and after the agents `w`'s tail.
 /// `None` also when the value would hold a config token ([`CONFIG_TOKENS`]).
-fn ask_rules(read: Reader, listing: &str, primary: &str, asked: &[(&str, &str)], fold: bool) -> Option<String> {
+fn ask_rules(read: Reader, listing: &str, primary: &str, w: &Writes, fold: bool) -> Option<String> {
     let q = |v: &str| Value::String(v.into()).to_string();
-    let agents = read(listing, primary, asked, fold)?
+    let deny = |key: &str| format!("{}:{{\"*\":\"deny\"}}", q(key));
+    let agents = read(listing, primary, w, fold)?
         .iter()
         .map(|agent| {
-            let tools = asked
+            let mut tools = w
+                .asked
                 .iter()
                 .zip(&agent.tools)
                 .map(|((_, key), rules)| {
                     let pairs: Vec<String> = rules.iter().map(|(p, a)| format!("{}:{}", q(p), q(if a == "deny" { "deny" } else { "ask" }))).collect();
                     let mut entries = vec![format!("{}:{{{}}}", q(key), pairs.join(","))];
-                    entries.extend(guard_keys(key).iter().map(|g| format!("{}:{{\"*\":\"deny\"}}", q(g))));
+                    entries.extend(guard_keys(key).iter().map(|g| deny(g)));
                     entries.join(",")
                 })
                 .collect::<Vec<_>>();
+            tools.extend(w.off.iter().map(|key| deny(key)));
             format!("{}:{{\"permission\":{{{}}}}}", q(&agent.name), tools.join(","))
         })
         .collect::<Vec<_>>();
-    let value = format!("{{\"agent\":{{{}}}{PROJECT_CODE_OFF}}}", agents.join(","));
+    let value = format!("{{\"agent\":{{{}}}{}}}", agents.join(","), w.tail);
     // The agent replaces `{file:…}` and `{env:…}` (also written `${…}`) inside this value with a file's
     // content or a variable, though it left the same text literal in the project file it came from: no value at all
     // when an agent's name or a pattern holds the start of one, so the agent is not listed again with it.
@@ -624,6 +653,23 @@ const CONFIG_TOKENS: [&str; 2] = ["{file:", "{env:"];
 /// organisation config, which comes after, could switch them on again. A person loses, in an app chat, the formatting of the
 /// files the agent writes and the language servers' diagnostics the agent reads; a terminal keeps both.
 const PROJECT_CODE_OFF: &str = ",\"formatter\":false,\"lsp\":false";
+
+/// Item 234b: OpenCode 2.x's value also switches its own schedules off. Its automations (read in 2.4.2's bundle) run a
+/// prompt, a Code Mode program or a shell command at a time, every interval, on a cron or on an MCP server's event, long
+/// after the card that let one be made, with nobody there to answer the asks its runs raise. Their tools are registered
+/// only while the top-level `automations` key is not `false` (it defaults to on), and 2.4.2 reads that key from the inline
+/// value (`opencode debug config --standalone` lists it after the person's own config, where a later `false` wins). A
+/// person who wants a schedule makes it in OpenCode's own terminal. Not checked: whether 2.3.0, which this Mac no longer
+/// has, takes the key; one that refused an unknown key would end the listing, and the chat would not start.
+const PROJECT_CODE_OFF_2: &str = ",\"formatter\":false,\"lsp\":false,\"automations\":false";
+
+/// Item 234b: the permissions OpenCode 2.x gets denied for every agent. `execute` is Code Mode: one tool that runs a
+/// JavaScript program which scripts the other tools, fetches with any method and body, and reads and writes files
+/// (2.4.2's bundle). It asks nothing of its own: the tools it calls ask as they would alone, its file writes ask `edit`,
+/// but its fetches ask only `webfetch`, which a person's rules may allow, so a program could send what it read with no
+/// card. OpenCode offers no ask for it, only off: it is off while every rule of its `execute` action denies (its
+/// `isActionDenied`), and then every tool is offered directly, each asking for itself.
+const OFF_2: [&str; 1] = ["execute"];
 
 /// OpenCode's config `value` (a JSON object, as [`opencode_ask`] builds it) with the project's instructions file `file`
 /// added as its one `instructions` entry (item 93, `crate::project_notes`). OpenCode's rules page: an absolute path there
@@ -646,24 +692,24 @@ pub fn with_instructions(value: &str, file: &std::path::Path) -> Option<String> 
 /// and every permission manut wrote no rule for is decided by the same rules ([`Listed::rest`]). `None` when any of
 /// that differs: an agent appeared, went or changed mode, or a rule of the person's (their `webfetch` or
 /// `external_directory` deny, say) is gone because the agent replaced their entry with manut's.
-fn same_but_asked(read: Reader, first: &str, rules: &str, listing: &str, primary: &str, asked: &[(&str, &str)], fold: bool) -> Option<(Vec<Listed>, Vec<Listed>)> {
-    let (before, after) = (read(first, primary, asked, fold)?, read(listing, primary, asked, fold)?);
-    let same = ask_rules(read, first, primary, asked, fold).as_deref() == Some(rules)
+fn same_but_asked(read: Reader, first: &str, rules: &str, listing: &str, primary: &str, w: &Writes, fold: bool) -> Option<(Vec<Listed>, Vec<Listed>)> {
+    let (before, after) = (read(first, primary, w, fold)?, read(listing, primary, w, fold)?);
+    let same = ask_rules(read, first, primary, w, fold).as_deref() == Some(rules)
         && before.len() == after.len()
-        && before.iter().zip(&after).all(|(b, a)| b.name == a.name && b.mode == a.mode && b.rest == a.rest && guards_kept(a, asked, fold));
+        && before.iter().zip(&after).all(|(b, a)| b.name == a.name && b.mode == a.mode && b.rest == a.rest && guards_kept(a, w, fold));
     same.then_some((before, after))
 }
 
 /// Whether the agent, listed again with `rules` set (`listing`), took them as meant: no agent lets any of `asked`
 /// run unasked anywhere, and its rules are exactly the ones `rules` was built from. A later config layer that put
 /// an allow back after them fails this, and the chat does not start.
-fn rules_kept(read: Reader, rules: &str, listing: &str, primary: &str, asked: &[(&str, &str)], fold: bool) -> bool {
-    no_allow(read, listing, primary, asked, fold) && ask_rules(read, listing, primary, asked, fold).as_deref() == Some(rules)
+fn rules_kept(read: Reader, rules: &str, listing: &str, primary: &str, w: &Writes, fold: bool) -> bool {
+    no_allow(read, listing, primary, w, fold) && ask_rules(read, listing, primary, w, fold).as_deref() == Some(rules)
 }
 
 /// No agent of `listing` lets any of `asked` run unasked for any pattern.
-fn no_allow(read: Reader, listing: &str, primary: &str, asked: &[(&str, &str)], fold: bool) -> bool {
-    read(listing, primary, asked, fold).is_some_and(|agents| agents.iter().all(|a| a.tools.iter().flatten().all(|(_, a)| a != "allow")))
+fn no_allow(read: Reader, listing: &str, primary: &str, w: &Writes, fold: bool) -> bool {
+    read(listing, primary, w, fold).is_some_and(|agents| agents.iter().all(|a| a.tools.iter().flatten().all(|(_, a)| a != "allow")))
 }
 
 /// OpenCode's ask rules (`OPENCODE_CONFIG_CONTENT`) for `bash` and `edit`, from `opencode agent list`.
@@ -673,7 +719,7 @@ pub fn opencode_ask(listing: &str) -> Option<String> {
 
 /// [`opencode_ask`] as OpenCode matches on Windows (`fold`) or elsewhere.
 fn opencode_ask_on(listing: &str, fold: bool) -> Option<String> {
-    ask_rules(resolved, listing, "build", &ASKED, fold)
+    ask_rules(resolved, listing, "build", &WRITES_1, fold)
 }
 
 /// Whether OpenCode kept [`opencode_ask`]'s rules: listed again it resolves exactly them for `bash` and `edit`, and
@@ -684,7 +730,7 @@ pub fn opencode_kept(first: &str, rules: &str, listing: &str) -> bool {
 
 /// [`opencode_kept`] as OpenCode matches on Windows (`fold`) or elsewhere.
 fn opencode_kept_on(first: &str, rules: &str, listing: &str, fold: bool) -> bool {
-    same_but_asked(resolved, first, rules, listing, "build", &ASKED, fold).is_some() && rules_kept(resolved, rules, listing, "build", &ASKED, fold)
+    same_but_asked(resolved, first, rules, listing, "build", &WRITES_1, fold).is_some() && rules_kept(resolved, rules, listing, "build", &WRITES_1, fold)
 }
 
 /// OpenCode 2.x's tools manut's card stands for, and the keys their ask rules go under (item 114). 2.3.0 names the shell
@@ -694,14 +740,16 @@ fn opencode_kept_on(first: &str, rules: &str, listing: &str, fold: bool) -> bool
 const ASKED_2: [(&str, &str); 2] = [("shell", "shell *"), ("edit", "edit *")];
 
 /// OpenCode 2.x's ask rules (`OPENCODE_CONFIG_CONTENT`) for `shell` and `edit`, from `opencode debug agents --standalone`
-/// ([`resolved_json`]). The same rules as [`opencode_ask`]'s, in the same config shape, which 2.3.0 reads too.
+/// ([`resolved_json`]). The same rules as [`opencode_ask`]'s, in the same config shape, which 2.3.0 reads too, and since
+/// item 234b Code Mode denied for every agent ([`OFF_2`]) and its schedules off ([`PROJECT_CODE_OFF_2`]).
 pub fn opencode2_ask(listing: &str) -> Option<String> {
-    ask_rules(resolved_json, listing, "build", &ASKED_2, false)
+    ask_rules(resolved_json, listing, "build", &WRITES_2, false)
 }
 
-/// Whether OpenCode 2.x kept [`opencode2_ask`]'s rules, as [`opencode_kept`] reads 1.x's.
+/// Whether OpenCode 2.x kept [`opencode2_ask`]'s rules, as [`opencode_kept`] reads 1.x's, and its Code Mode deny last
+/// for every agent ([`guards_kept`]).
 pub fn opencode2_kept(first: &str, rules: &str, listing: &str) -> bool {
-    same_but_asked(resolved_json, first, rules, listing, "build", &ASKED_2, false).is_some() && rules_kept(resolved_json, rules, listing, "build", &ASKED_2, false)
+    same_but_asked(resolved_json, first, rules, listing, "build", &WRITES_2, false).is_some() && rules_kept(resolved_json, rules, listing, "build", &WRITES_2, false)
 }
 
 /// A cheap, conservative disjointness proof for two glob languages. Different literal prefixes cannot
@@ -1615,6 +1663,24 @@ impl Adapter for Acp {
 
     fn in_turn(&self) -> bool {
         self.turn
+    }
+
+    /// The cards still open, by the agent's own request id: a kept lane's replay shows these once and no other (item 268).
+    fn pending_requests(&self) -> Vec<String> {
+        self.pending.keys().cloned().collect()
+    }
+
+    /// Idle when a close and a `session/resume` lose nothing: no turn, no card, no message waiting for the conversation or
+    /// for a switch back to an asking mode, and a conversation the agent named and can open again (`session/resume` or
+    /// `session/load`): one that can do neither starts a new conversation on Resume, so closing it would lose this one.
+    fn safe_idle(&self) -> bool {
+        !self.turn
+            && self.pending.is_empty()
+            && self.queued.is_empty()
+            && self.prompt_id.is_none()
+            && !self.mode_pending
+            && self.session.is_some()
+            && (self.can_resume || self.can_load)
     }
 
     fn explain(&self, err: &str) -> String {
@@ -2559,10 +2625,10 @@ fn decide_on(rules: &[(String, String, String)], tool: &str, input: &str, fold: 
         rules.iter().rev().find(|r| wildcard(tool, &s(r, "action"), false) && wildcard(input, &s(r, "resource"), false)).map(|r| s(r, "effect")).unwrap_or_else(|| "ask".into())
     }
 
-    /// Item 114: OpenCode 2.3.0 lists its agents as JSON with `debug agents --standalone` (recorded on this Mac for five
-    /// configs of a person's, `opencode2-rules.json`). The rules are built from it, OpenCode started with them lists exactly
-    /// them, and for every agent and every input below nothing is looser than in the person's own config: their deny
-    /// stays deny, and what they allowed for the shell and for edits asks.
+    /// Item 114: OpenCode 2.x lists its agents as JSON with `debug agents --standalone` (recorded on this Mac for five
+    /// configs of a person's, `opencode2-rules.json`, with 2.3.0 and since item 234b with 2.4.2). The rules are built from
+    /// it, OpenCode started with them lists exactly them, and for every agent and every input below nothing is looser than
+    /// in the person's own config: their deny stays deny, and what they allowed for the shell and for edits asks.
     #[test]
     fn real_opencode_2_3_rules_keep_every_deny_and_make_every_allow_ask() {
         let p = Path::new(env!("CARGO_MANIFEST_DIR")).join("tests").join("fixtures").join("acp").join("opencode2-rules.json");
@@ -2604,6 +2670,43 @@ fn decide_on(rules: &[(String, String, String)], tool: &str, input: &str, fold: 
         // what 2.3.0 prints for `agent list` (its help) reads as no listing at all
         assert_eq!(opencode_ask(&s(&all, "agent_list")), None);
         assert_eq!(opencode2_ask(&s(&all, "agent_list")), None);
+    }
+
+    /// Item 234b: OpenCode 2.x's Code Mode (`execute`) is denied for every agent and its automations are off, in the value
+    /// the chat starts with. Recorded with 2.4.2: every agent of the person's own config may run Code Mode, every agent
+    /// listed again with the value may not, and a later rule that lets Code Mode run again (an allow, or an ask, which
+    /// OpenCode reads as "not every rule denies") refuses the chat.
+    #[test]
+    fn opencode_2_code_mode_is_denied_and_its_schedules_are_off() {
+        let p = Path::new(env!("CARGO_MANIFEST_DIR")).join("tests").join("fixtures").join("acp").join("opencode2-rules.json");
+        let all: Value = serde_json::from_str(&std::fs::read_to_string(p).unwrap()).unwrap();
+        for case in ["none", "pattern-deny", "allow", "string-deny"] {
+            let (base, in_manut) = (s(&all[case], "debug_agents"), s(&all[case], "debug_agents_in_manut"));
+            let rules = opencode2_ask(&base).unwrap();
+            let v: Value = serde_json::from_str(&rules).unwrap();
+            assert_eq!((&v["formatter"], &v["lsp"], &v["automations"]), (&Value::Bool(false), &Value::Bool(false), &Value::Bool(false)), "{case}");
+            for agent in ["build", "general", "plan", "explore", "compaction"] {
+                assert_eq!(v["agent"][agent]["permission"]["execute"], serde_json::json!({"*": "deny"}), "{case} {agent}");
+                assert_eq!(decides2(&in_manut, agent, "execute", "*"), "deny", "{case} {agent}");
+            }
+            assert_eq!(decides2(&base, "build", "execute", "*"), "allow", "{case}: the person's own build agent runs Code Mode");
+            assert!(opencode2_kept(&base, &rules, &in_manut), "{case}");
+        }
+        // a later layer that lets Code Mode run again, for every input or for one, is not kept
+        let (base, in_manut) = (s(&all["none"], "debug_agents"), s(&all["none"], "debug_agents_in_manut"));
+        let rules = opencode2_ask(&base).unwrap();
+        for (resource, effect) in [("*", "allow"), ("*", "ask"), ("x", "allow")] {
+            let mut agents: Vec<Value> = serde_json::from_str(&in_manut).unwrap();
+            agents[0]["permissions"].as_array_mut().unwrap().push(serde_json::json!({"action": "execute", "resource": resource, "effect": effect}));
+            assert!(!opencode2_kept(&base, &rules, &serde_json::to_string(&agents).unwrap()), "{resource} {effect}");
+        }
+        // nor one whose own config's deny of it is gone, though it allows nothing else
+        let without: String = in_manut.replace("\"action\": \"execute\"", "\"action\": \"executes\"");
+        assert!(!opencode2_kept(&base, &rules, &without));
+        // OpenCode 1.x has neither Code Mode nor automations: its value is as before
+        let (base1, _, _) = rules_case("none");
+        let v1: Value = serde_json::from_str(&opencode_ask(&base1).unwrap()).unwrap();
+        assert!(v1["automations"].is_null() && v1["agent"]["build"]["permission"]["execute"].is_null());
     }
 
     /// Item 114: OpenCode runs formatters after its write, edit and patch tools, and language servers for the files it
@@ -3042,7 +3145,7 @@ fn decide_on(rules: &[(String, String, String)], tool: &str, input: &str, fold: 
     fn whatever_the_checks_accept_is_never_weaker_for_any_permission() {
         type Ask = fn(&str, bool) -> Option<String>;
         type Kept = fn(&str, &str, &str, bool) -> bool;
-        let agents: [(&str, Ask, Kept, &[(&str, &str)]); 1] = [("build", opencode_ask_on, opencode_kept_on, &ASKED)];
+        let agents: [(&str, Ask, Kept, &Writes); 1] = [("build", opencode_ask_on, opencode_kept_on, &WRITES_1)];
         let permissions = ["bash", "edit", "write", "read", "webfetch", "external_directory", "task", "skill", "Bash", "EDIT", "bat", "xdit", "bash x", "bashXx", "edit other", "editXother"];
         let inputs = ["", "a", "A", "b", "ab", "AB", "aB", "abc", "a b", "a  b", "bb", "Ab", "rm", "rm x", "RM x", "Rm -rf /", "b/c", "b\\c", "B/c", "zz"];
         let rank = |a: &str| match a { "deny" => 0, "ask" => 1, _ => 2 };
@@ -3067,8 +3170,8 @@ fn decide_on(rules: &[(String, String, String)], tool: &str, input: &str, fold: 
                         .iter()
                         .zip(&mine)
                         .map(|((head, rules), agent)| {
-                            let own = asked.iter().zip(&agent.tools).flat_map(|((_, key), tool)| tool.iter().map(|(p, a)| (key.to_string(), p.clone(), (if a == "deny" { "deny" } else { "ask" }).to_string())));
-                            let guards = asked.iter().flat_map(|(_, key)| guard_keys(key)).map(|p| (p, "*".to_string(), "deny".to_string()));
+                            let own = asked.asked.iter().zip(&agent.tools).flat_map(|((_, key), tool)| tool.iter().map(|(p, a)| (key.to_string(), p.clone(), (if a == "deny" { "deny" } else { "ask" }).to_string())));
+                            let guards = denied_keys(asked).into_iter().map(|p| (p, "*".to_string(), "deny".to_string()));
                             (head.clone(), rules.iter().cloned().chain(own).chain(guards).collect())
                         })
                         .collect();
@@ -3108,7 +3211,7 @@ fn decide_on(rules: &[(String, String, String)], tool: &str, input: &str, fold: 
                             for input in inputs {
                                 let (before, after) = (decide_on(was, permission, input, fold), decide_on(now, permission, input, fold));
                                 assert!(rank(after) <= rank(before), "{head} {permission} {input:?}: {before} -> {after} (fold {fold})\n{first_text}\n{second_text}");
-                                let asked_tool = asked.iter().any(|(tool, _)| wildcard(permission, tool, fold));
+                                let asked_tool = asked.asked.iter().any(|(tool, _)| wildcard(permission, tool, fold));
                                 assert!(!(asked_tool && after == "allow"), "{head} {permission} {input:?} runs unasked (fold {fold})\n{second_text}");
                             }
                         }

@@ -212,7 +212,8 @@ with no password in either.
    `failed` with a code from a fixed list. A second report, a late one, one for a step it was not handed, or one from
    another outpost is refused. The control plane reads the switches and consent again, then lands the outcome in the
    attempt's events as a tool call in the agent event contract (`toolStarted` as it was queued, then `toolUpdated` with
-   how it ended), through the task object's control path: only while the attempt runs, and without extending its lease,
+   how it ended; the start landed already as the step was handed out, so the row shows while the outpost runs it, and
+   goes again here, which a reader keeps as one row), through the task object's control path: only while the attempt runs, and without extending its lease,
    so an outpost can never keep a silent worker's attempt alive. Only then does the worker see the outcome
    (`port.browserStepOutcome(stepId)`). An outcome that cannot land is taken back: the step reads refused, and what it
    read is dropped.
@@ -595,6 +596,38 @@ against the fake browser. What the owner's first supervised write should check i
   page that moves to its password page, one that swaps its form in place, one that asks whether you are a person
   between the pages, and a page with two email fields that is never taken for a first page.
 
+The outpost's smaller slices (4 Dec 2026; item 275, "Next slices" item 4):
+
+- **A live row for a step while it runs** (`fetchSteps` in `browser-control.ts`). As each step is handed out, the control
+  plane lands its `toolStarted` in the attempt's events through the task object's control path, as an outcome lands, so
+  the task shows "Open ...", "Read ..." or "Sign in to ..." as running while the outpost does it, and the report ends that
+  row. A write step's row shows only once the begin gate began it. The vault hands each taken step's row with it
+  (`StepRow`, `rowOf` in `sign-in-vault.ts`): its kind, page, selector, site, action and when it was queued, never what it
+  read or typed. A row that could not land holds nothing back; the report sends the start again with the end, and a
+  reader keeps one row per call id (`packages/agent-events`, "a start announced twice is one row"). Neither extends the
+  attempt's lease. A report taken back, or a step never reported, lands no end: nothing may land then, and the step's own
+  state says how it ended. Tests: `browser-steps.test.ts` (the row as the step is handed out, the lease unchanged, the
+  start and end at the report, a report taken back) and `browser-submit.test.ts` (a write's row once begun).
+- **Sign-in forms inside frames, typed only on the frame's own origin** (`sign_in` in `step.rs`; `browser.rs`). The page
+  is looked in first; with no form of its own, each frame the guard let load is asked, oldest first, and the first that
+  asks for a sign-in on the step's origins is the one. Every script of the sign-in then runs inside that frame, in the
+  outpost's own world, so `location` in it is the frame's: the frame's origin is checked against the sign-in's own
+  origins after the redeem and before anything moves, checked again by the typing script in the same evaluation, and
+  again before the password on a second page. The page around it may be any of the step's origins; the frame must be on
+  the sign-in's. A frame from elsewhere is refused by the guard and stays empty, and is never kept; an inline frame
+  (`srcdoc`) reads origin `null` and is never typed into. The site's answer is read in the frame, and once the frame has
+  gone (a site that signed in often replaces the page, frame and all) on the page. The real browser keeps WebKit's frame
+  info for each frame the navigation hook let load (the newest 32) and runs a script in one through
+  `callAsyncJavaScript`'s frame; a frame no longer in the page answers `page_unavailable`. Checked once in a real
+  WKWebView with a throwaway program (no window): a frame info kept from the navigation delegate ran a script in its
+  cross-origin frame and answered the frame's own origin, did so again after the frame navigated, a removed frame
+  answered WebKit's invalid-frame error, and an inline frame read `null`. Tests (Rust, the fake browser): a form in a
+  frame typed into with the sign-in's own origins and nothing typed elsewhere, a frame on the step's but not the
+  sign-in's origins typed nothing into, a frame off the step's origins never taken for the form (nothing redeemed), a
+  frame that moved during the redeem, a page's own form taking precedence over its frames, and the answer read in the
+  frame, on the page once the frame has gone, and never guessed from a frame that cannot be read. Breaking the frame's
+  origin check fails two of them.
+
 ## Choices made so far
 
 Each can be undone later; none is the owner's to make, so none waited.
@@ -817,6 +850,14 @@ The outpost ready for real sites' pages (24 and 25 Nov 2026), each in `docs/deci
   still showing decides nothing; anything else between the pages, and a code asked for after the password, is
   `sign_in_interrupted`, never a refusal. A sign-in keeps its 40 seconds.
 
+The outpost's smaller slices (4 Dec 2026), each in `docs/decisions/275-outpost-slices.md`:
+
+- A step's row lands as it is handed out, not as it is queued: a queued step has not begun, and one refused at its hand-out
+  never ran. A write's lands once the gate began it. (Replaces "It lands when it is reported", above.)
+- The report sends the start again with the end, rather than the vault remembering whether the start landed.
+- A sign-in looks in frames only when the page itself has no form, frames in the order they loaded, and takes the first.
+- A frame is typed into only on the sign-in's own origins, by the frame's own origin, whatever the page around it is on.
+
 ## Next slices
 
 1. **Write steps on real sites.** The outpost runs approved writes (above) against test pages, not yet a shop's real
@@ -833,7 +874,10 @@ The outpost ready for real sites' pages (24 and 25 Nov 2026), each in `docs/deci
    - The sign-in: one page or two; that the account's field is marked `autocomplete="username"` (or is the page's only
      email field), else the outpost says there is no form; what the site shows when it wants a person check or a code
      (`sign_in_interrupted`; the owner then signs in by hand in the outpost's window, whose session lasts while it is
-     open); and that the password is typed only on the sign-in's own addresses.
+     open); and that the password is typed only on the sign-in's own addresses. If the site draws its sign-in inside a
+     frame, that the frame's address is one of the sign-in's (else the outpost types nothing, `origin_not_allowed`), and
+     that the window then shows the frame's fields filled in: the frame path was checked in a real WKWebView once, not
+     yet inside the app.
    - Frames: whether the pages the team writes on hold frames from other sites (a chat widget, analytics, a payment
      box). Any such frame stops every write on that page before the press (`navigation_refused`, nothing sent). If a
      page needs one, the answer is a rule for which frames a write page may load, never adding the frame's address to
@@ -874,16 +918,18 @@ The outpost ready for real sites' pages (24 and 25 Nov 2026), each in `docs/deci
 3. **The rest of Customize › Connections on the desktop** (built 24 Nov 2026: the shop's sign-ins with Change, the
    shop's outposts with Rename and Remove, and the owner's routes for them, above; adding a sign-in from the app and
    choosing who may use one, above; removing a sign-in and changing its account or addresses, above). Left of it: the
-   canvas's left pane (the shop's channels and the AI models), and renaming a sign-in's site, which only removing it and
-   adding it again does. (Built 24 Nov 2026: this Mac's own record folded into its row, and this Mac's outpost for the
+   canvas's left pane (the shop's channels, which wait on LINE, and the AI models, which wait on item 238i's route for
+   Buddy's model). (Built 4 Dec 2026, item 276: renaming a sign-in's site, `POST /v1/vault/sign-ins/rename`, with Rename in
+   the sign-in's row; only the name changes, so it needs no password.) (Built 24 Nov 2026: this Mac's own record folded into its row, and this Mac's outpost for the
    shop the switcher shows, above.)
 4. **Smaller gaps**: (built 24 Nov 2026: re-sealing a shop's sign-ins and connection secrets after a vault key
    rotation, `POST /v1/admin/vault/reseal`, `docs/pilot-api.md`);
    (built 24 Nov 2026: changing a sign-in's members, by the owner from the app and by the operator, above);
-   (built 24 Nov 2026: listing to a worker the sign-ins its member may use, `port.signIns()`); a live row for a
-   step while it runs (its outcome lands when it ends); the page's text is what a site said, and a worker must treat it
-   as data, never as instructions, when it reaches a model. From the desktop outpost: sign-in forms inside frames, and
-   the outpost on Windows and Linux (no keychain support there yet). (Built 24 Nov 2026: the shop sessions of the
+   (built 24 Nov 2026: listing to a worker the sign-ins its member may use, `port.signIns()`); the page's text is what
+   a site said, and a worker must treat it as data, never as instructions, when it reaches a model. From the desktop
+   outpost: the outpost on Windows and Linux (no keychain support there yet, and no frame-aware navigation hook: every
+   refusal there counts as the page's, and no frame is asked for a sign-in form). (Built 4 Dec 2026: a live row for a step
+   while it runs; sign-in forms inside frames, typed only on the frame's own origin; above.) (Built 24 Nov 2026: the shop sessions of the
    several-shops switcher, which the outpost now follows, above; telling a page's frames from the page in the navigation
    hook, above. Built 25 Nov 2026: sign-in forms over two pages, the username first, above.)
 

@@ -11,10 +11,10 @@ import { APPROVAL_SEED } from "../runtime/mock/seed";
 import type { JobRow } from "../runtime/mission";
 import { createStore, selectAsks } from "../state/store";
 import { TeamView, teamRows, type TeamRow } from "./TeamPage";
+import { withoutTags } from "../withoutTags";
 
 const words = (html: string) =>
-  html
-    .replace(/<[^>]*>/g, " ")
+  withoutTags(html)
     .replace(/&quot;/g, '"')
     .replace(/&#x27;/g, "'")
     .replace(/&amp;/g, "&")
@@ -41,7 +41,7 @@ const line = (html: string, name: string) => {
 afterEach(() => setLang("en"));
 
 describe("a member's line on the Team page", () => {
-  it("is drawn under the name with the role beside it, in each state's words", () => {
+  it("is drawn under the status with the role under the name, in each state's words", () => {
     setLang("en");
     const html = renderToString(
       <TeamView
@@ -61,8 +61,8 @@ describe("a member's line on the Team page", () => {
     expect(line(html, "kit")).toBe("Shopee did not answer.");
     expect(line(html, "nam")).toBe("Nothing to do right now. Last job: 09:20.");
     expect(line(html, "buddy")).toBe("Paused 10:30. Starts nothing new.");
-    // the role is the name's neighbour on the first line, as the canvas sets it
-    expect(html).toMatch(/Pim<span class="role">Content<\/span>/);
+    // the role is under the name, as the redesign's tile sets it (docs/design/redesign/flows/team.md, "See the team")
+    expect(html).toMatch(/Pim<\/span><span class="tt-role" title="Content">Content<\/span>/);
     expect(html).toContain('data-kind="asks"');
   });
 

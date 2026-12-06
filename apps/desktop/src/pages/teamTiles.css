@@ -1,0 +1,711 @@
+/* My team as a grid of tiles, its menu, the People under it and the dialog that adds a member (item 327; TeamPage.tsx, TeamPeople.tsx,
+   AddMember.tsx; the redesign's team flow, docs/design/redesign/flows/team.md). It sits after mission.css, which still gives the page
+   its frame (.teamp, .pane), its buttons and the question that stands in the page, and after menuPages.css, whose .tmenu and .tag the
+   tiles reuse. Everything here is scoped under .mpage (the page) or .upd-dlg (a dialog over the app), so it reaches nothing else.
+   Lines that are the desktop's own rather than the flow's say so. */
+
+/* ---- the grid -------------------------------------------------------------------------------------------------------------- */
+
+/* "Desktop: 3 or 4 tiles a row": tiles are at least 168px and the grid stops at four of them, so a wide window does not spread the
+   team thin. Under 520px it is two a row, as the flow draws the phone. */
+.mpage .tgrid {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(168px, 1fr));
+  gap: 12px;
+  max-width: 800px;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+@media (max-width: 520px) {
+  .mpage .tgrid {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+}
+
+/* A tile: the member's face over their name, role and status, one button that opens their chat. The hovered tile's border darkens
+   and the pointer is a hand. The menu hangs from the tile, so the tile is its place. */
+.mpage .tt {
+  position: relative;
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
+  border: 1px solid var(--line);
+  border-radius: var(--rad-lg);
+  background: var(--aui-surface);
+  transition: border-color var(--tr-hover);
+}
+.mpage .tt:hover {
+  border-color: var(--aui-border-strong);
+}
+.mpage .tt-main {
+  flex: 1 1 auto;
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 4px;
+  min-width: 0;
+  width: 100%;
+  padding: 14px;
+  border-radius: inherit;
+  text-align: left;
+  cursor: pointer;
+  color: inherit;
+}
+.mpage .tt-main:focus-visible {
+  outline: 2px solid var(--focus);
+  outline-offset: 2px;
+}
+.mpage .tt-name {
+  margin-top: 6px;
+  max-width: 100%;
+  font-size: var(--fs-14);
+  font-weight: 600;
+  overflow-wrap: anywhere;
+}
+/* "A long role name wraps to two lines, then cuts with an ellipsis; the full role is on the member's page." Two lines of room are
+   kept even for a short role, so the status lines of a row of tiles sit level. */
+.mpage .tt-role {
+  display: -webkit-box;
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 2;
+  line-clamp: 2;
+  overflow: hidden;
+  min-height: 2.9em;
+  max-width: 100%;
+  color: var(--aui-muted);
+  font-size: var(--fs-13);
+  line-height: 1.45;
+}
+.mpage .tt-status {
+  margin-top: 6px;
+  max-width: 100%;
+}
+/* The flow draws a tile's status as a dot and words on the tile itself, not as a pill (flows/team.html, `.stt`): the kit's Tag, flattened.
+   Working is blue and its dot keeps the kit's Pulse, waiting is amber, just joined is green, a look is red, and the rest are grey. */
+.mpage .tt-status .k-tag {
+  min-height: 0;
+  padding: 0;
+  gap: 6px;
+  background: transparent;
+  color: var(--aui-muted);
+}
+.mpage .tt-status .k-tag > i {
+  width: 6px;
+  height: 6px;
+  background: var(--aui-border-strong);
+}
+.mpage .tt-status .k-tag[data-tone="work"] {
+  color: var(--aui-info);
+}
+.mpage .tt-status .k-tag[data-tone="work"] > i {
+  background: var(--aui-blue);
+}
+.mpage .tt-status .k-tag[data-tone="wait"] {
+  color: var(--aui-warning);
+}
+.mpage .tt-status .k-tag[data-tone="wait"] > i {
+  background: var(--aui-warning);
+}
+.mpage .tt-status .k-tag[data-tone="ok"] {
+  color: var(--aui-success);
+}
+.mpage .tt-status .k-tag[data-tone="ok"] > i {
+  background: var(--aui-success);
+}
+.mpage .tt-status .k-tag[data-tone="bad"] {
+  color: var(--aui-danger);
+}
+.mpage .tt-status .k-tag[data-tone="bad"] > i {
+  background: var(--aui-danger);
+}
+/* The top bar's buttons sit on whole pixels, across and down. A pressed button is drawn on a layer of its own, which lands on whole pixels, so
+   a label on a fraction moved by that fraction the moment it was pressed (e2e/motion-shots.spec.ts reads the press as starting from the
+   hovered button, and it did not). Down: the bar centres what it holds in 35px (its 52px less the padding and the line), which seats a
+   34px button half a pixel low, so the buttons stand at the top of the bar instead, a half pixel above the title's centre. Across: the
+   buttons are right-aligned, so a width with a fraction put the one to the left on a fraction; a minimum width a little over what the
+   English words need keeps both whole. A longer word in another language grows its button past the minimum, and that press may move a
+   fraction of a pixel; nothing here depends on it. */
+.mpage[data-testid="page-team"] > .top > .acts {
+  align-self: flex-start;
+}
+/* The buttons keep that layer of their own at rest too (will-change). Chromium on Linux draws the text of a layer with no opaque
+   background in greys, and the text of the page's own layer with coloured edges, so a quiet button that moved onto a layer at the press
+   changed every pixel along its letters though it had not moved (CI runs on Linux, and e2e/motion-shots.spec.ts read that as a jump,
+   at a share of 0.056 against the 0.02 it allows). With the layer there from the start, the hovered button and the pressed one are
+   drawn the same way. The cost is that a quiet button's label is drawn in greys where the system would give it coloured edges. */
+.mpage .tt-act {
+  min-width: 56px;
+  will-change: scale;
+}
+.mpage .tt-act-wide {
+  min-width: 128px;
+}
+/* The offline line, a little apart from the tiles under it. */
+.mpage .tt-note {
+  margin-bottom: 8px;
+}
+/* What the member is doing, or what waits for the person, under the status word. */
+.mpage .tt-line {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  gap: 2px 8px;
+  max-width: 100%;
+  min-width: 0;
+  margin-top: 2px;
+  color: var(--aui-muted);
+  font-size: var(--fs-12-5);
+  line-height: 1.4;
+}
+.mpage .tt-line .words {
+  min-width: 0;
+  display: -webkit-box;
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 2;
+  line-clamp: 2;
+  overflow: hidden;
+  overflow-wrap: anywhere;
+}
+.mpage .tt-line .when {
+  flex: none;
+  font-variant-numeric: tabular-nums;
+}
+/* "A member with a failed job shows 'Needs a look' in red words, with the reason on its page." */
+.mpage .tt[data-status="stuck"] .tt-line .words {
+  color: var(--aui-danger);
+}
+.mpage .tt-look {
+  align-self: flex-start;
+  margin: 0 14px 12px;
+}
+.mpage .tt-restart {
+  align-self: flex-start;
+  margin: 0 14px 12px;
+}
+.mpage .tt > .rs-line {
+  margin: 0 14px 12px;
+}
+
+/* The More button sits in the tile's corner, quiet until the tile is hovered or the button has the focus (it is always there for the
+   keyboard and for a finger, which has no hover). */
+.mpage .tt-more {
+  position: absolute;
+  top: 8px;
+  right: 8px;
+  width: 28px;
+  height: 28px;
+  opacity: 0.55;
+}
+.mpage .tt:hover .tt-more,
+.mpage .tt-more:focus-visible,
+.mpage .tt-more[aria-expanded="true"] {
+  opacity: 1;
+}
+.mpage .tt-more[aria-expanded="true"] {
+  background: var(--hov);
+  color: var(--ink);
+}
+.mpage .tt-more:focus-visible {
+  outline: 2px solid var(--focus);
+  outline-offset: 2px;
+}
+
+/* ---- the member's menu ------------------------------------------------------------------------------------------------------ */
+
+/* menuPages.css hangs .tmenu under a row; under a tile it hangs from the More button. It reaches 12px past the tile's right edge, so
+   in the first column it stays inside the page and in the last it does not pass the page's edge. */
+.mpage .tt .tmenu {
+  right: -12px;
+  top: 38px;
+  width: 188px;
+}
+.mpage .tmenu-sep {
+  margin-top: 4px;
+  padding-top: 4px;
+  border-top: 1px solid var(--line);
+}
+.mpage .tmenu-i.danger {
+  color: var(--aui-danger);
+}
+/* An entry that cannot be chosen now stays in the menu and in the keyboard's reach, so its reason can be read; it is only dimmed,
+   never taken away, and it does not light up as one that would act. */
+.mpage .tmenu-i[aria-disabled="true"] {
+  color: var(--aui-muted);
+  cursor: default;
+}
+.mpage .tmenu-i[aria-disabled="true"]:hover {
+  background: none;
+  color: var(--aui-muted);
+}
+.mpage .tmenu-i[aria-disabled="true"]:focus-visible {
+  background: var(--hov);
+}
+.mpage .tmenu-why {
+  display: block;
+  padding: 0 8px 6px;
+  color: var(--aui-muted);
+  font-size: var(--fs-12);
+  line-height: 1.4;
+}
+
+/* ---- Add a member, as a tile, and the three roles a first team starts with ------------------------------------------------- */
+
+.mpage .tt-addli {
+  border-style: dashed;
+  background: none;
+}
+.mpage .tt-add {
+  align-items: center;
+  justify-content: center;
+  min-height: 132px;
+  gap: 6px;
+  text-align: center;
+  color: var(--aui-muted);
+}
+.mpage .tt-add .tt-name {
+  margin-top: 0;
+  font-weight: 500;
+  color: var(--ink);
+}
+.mpage .tt-glyph {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 36px;
+  height: 36px;
+  border-radius: var(--rad-pill);
+  background: var(--aui-subtle);
+  color: var(--ink);
+}
+.mpage .tt-add[aria-disabled="true"] {
+  cursor: default;
+}
+.mpage .tt-add[aria-disabled="true"] .tt-glyph,
+.mpage .tt-add[aria-disabled="true"] .tt-name {
+  opacity: 0.55;
+}
+.mpage .tt-why {
+  max-width: 100%;
+  font-size: var(--fs-12);
+  line-height: 1.4;
+}
+.mpage .tsug {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  margin-top: 12px;
+}
+/* The caption has its own class: the kit's .hint is positioned absolutely where a tooltip uses it, which took the words off the page. */
+.mpage .tsug-title {
+  margin: 0;
+  color: var(--aui-muted);
+  font-size: var(--fs-12-5);
+  font-weight: 500;
+}
+.mpage .tsug-grid {
+  grid-template-columns: repeat(auto-fill, minmax(150px, 1fr));
+}
+.mpage .tt-sug {
+  gap: 2px;
+}
+
+/* ---- loading: tiles of the shape the team had last time ---------------------------------------------------------------------- */
+
+.mpage .tt-skel {
+  gap: 10px;
+  min-height: 132px;
+  padding: 14px;
+}
+.mpage .tt-skel-face {
+  width: 44px;
+  height: 44px;
+  border-radius: var(--rad-pill);
+}
+
+/* ---- Pause everyone ---------------------------------------------------------------------------------------------------------- */
+
+/* What was running and what still happens, under the tiles while the team is paused. The old side panel's flex sizing and left edge
+   were for a column beside the list; here it is a card under it. */
+.mpage .teamp .tp-paused {
+  flex: none;
+  max-width: 800px;
+  padding: 14px 16px;
+  border: 1px solid var(--line);
+  border-radius: var(--rad-lg);
+}
+/* The banner over every page (app/PauseBanner.tsx): a strip above the page's own top bar, in the page's own margins. */
+.pause-bar {
+  flex: none;
+  padding: 8px 12px 0;
+}
+.pause-bar-err {
+  color: var(--aui-danger);
+}
+
+/* ---- People, under the tiles ------------------------------------------------------------------------------------------------- */
+
+.mpage .ppl {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  max-width: 800px;
+  margin-top: 20px;
+}
+.mpage .ppl-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  min-height: 36px;
+}
+.mpage .ppl-title {
+  margin: 0;
+  font-size: var(--fs-14);
+  font-weight: 500;
+}
+.mpage .ppl-list {
+  display: flex;
+  flex-direction: column;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+.mpage .ppl-row {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  padding: 10px 0;
+  border-top: 1px solid var(--line);
+}
+.mpage .ppl-main {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px 12px;
+}
+.mpage .ppl-who {
+  flex: 1 1 200px;
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+}
+.mpage .ppl-name {
+  font-weight: 500;
+}
+.mpage .ppl-sub {
+  color: var(--aui-muted);
+  font-size: var(--fs-13);
+  overflow-wrap: anywhere;
+}
+.mpage .ppl-tags {
+  display: inline-flex;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+.mpage .ppl-tag {
+  display: inline-flex;
+  align-items: center;
+  padding: 2px 8px;
+  border-radius: var(--rad-pill);
+  background: var(--aui-subtle);
+  color: var(--ink);
+  font-size: var(--fs-12);
+  font-weight: 500;
+  white-space: nowrap;
+}
+.mpage .ppl-empty {
+  margin: 0;
+  padding: 8px 0;
+  color: var(--aui-muted);
+  font-size: var(--fs-13);
+}
+/* A helper's powers sit under their name, in line with it: a word on the left and its switch on the right, in rows a finger can
+   hit (44px at the phone's width, as the flow has them). */
+.mpage .ppl-powers {
+  display: flex;
+  flex-direction: column;
+  margin: 0;
+  padding: 0 0 0 52px;
+  list-style: none;
+}
+.mpage .ppl-power {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  min-height: 40px;
+  border-top: 1px solid var(--line);
+  font-size: var(--fs-13-5);
+}
+.mpage .ppl-power:first-child {
+  border-top: 0;
+}
+.mpage .ppl-cap {
+  flex: 1;
+  min-width: 0;
+}
+@media (max-width: 520px) {
+  .mpage .ppl-power {
+    min-height: 44px;
+  }
+}
+/* "Saved" by the switch for two seconds: quiet, green, and read by the list's own status line, not twice. */
+.mpage .ppl-saved {
+  color: var(--aui-success);
+  font-size: var(--fs-12);
+}
+.mpage .ppl-why {
+  margin: 0;
+  padding-left: 52px;
+  color: var(--aui-muted);
+  font-size: var(--fs-12-5);
+  line-height: 1.45;
+}
+.mpage .ppl-hours {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: flex-end;
+  gap: 8px 12px;
+  padding-left: 52px;
+}
+.mpage .ppl-h {
+  flex-basis: 100%;
+  font-size: var(--fs-13);
+  font-weight: 500;
+}
+.mpage .ppl-hours .ppl-why {
+  flex-basis: 100%;
+  padding-left: 0;
+}
+.mpage .ppl-days {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+.mpage .ppl-time {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  font-size: var(--fs-12);
+  color: var(--aui-muted);
+}
+.mpage .ppl-time input {
+  min-height: 32px;
+  padding: 0 8px;
+  border: 1px solid var(--aui-border-strong);
+  border-radius: var(--rad);
+  background: var(--aui-surface);
+  color: var(--ink);
+  font-size: var(--fs-13);
+}
+.mpage .ppl-time input:disabled {
+  background: var(--aui-subtle);
+  color: var(--aui-muted);
+}
+/* A person's picture and the words of the section that Settings › People draws with its own scoped sheet (people.css, under .people):
+   what a change said, the question before a helper is removed, and the link an invite was made with are the same elements, so the
+   few rules they need are here, under .ppl. */
+.mpage .ppl .msg,
+.upd-dlg.am .msg {
+  display: block;
+  margin: 0;
+  padding: 8px 10px;
+  border-radius: var(--rad);
+  font-size: var(--fs-13);
+}
+.mpage .ppl .msg.err,
+.upd-dlg.am .msg.err {
+  background: var(--errbg);
+  color: var(--aui-danger);
+}
+.mpage .ppl .msg.ok,
+.upd-dlg.am .msg.ok {
+  background: var(--okbg);
+  color: var(--aui-success);
+}
+.mpage .ppl .mut {
+  color: var(--aui-muted);
+}
+.mpage .ppl .sub {
+  display: block;
+  font-size: var(--fs-13);
+  overflow-wrap: anywhere;
+}
+.mpage .ppl .dialog {
+  max-width: 560px;
+  margin-left: 52px;
+}
+.mpage .ppl .linkbox {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  padding: 0 0 4px 52px;
+}
+.mpage .ppl .linkbox p {
+  margin: 0;
+}
+.mpage .ppl .linkrow {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+}
+.mpage .ppl .linkrow .input {
+  flex: 1 1 260px;
+  min-height: 34px;
+  padding: 0 8px;
+  border: 1px solid var(--aui-border-strong);
+  border-radius: var(--rad);
+  background: var(--aui-surface);
+  color: var(--ink);
+  font-family: var(--mono, ui-monospace, monospace);
+  font-size: var(--fs-12-5);
+}
+
+/* ---- the dialogs over the app: Add a member, and Invite a helper ------------------------------------------------------------- */
+
+/* The update confirm's card (sidebar.css .upd-dlg), wider for what these hold, with a body that scrolls inside the card when a window
+   is short, so the buttons at its foot are never pushed off the screen. */
+.upd-dlg.am {
+  width: min(520px, calc(100vw - 48px));
+  max-height: calc(100vh - 48px);
+  display: flex;
+  flex-direction: column;
+  font-size: var(--fs-13-5);
+}
+.am-step {
+  margin: -2px 0 8px;
+  color: var(--aui-muted);
+  font-size: var(--fs-12);
+}
+.am-body {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+  min-height: 0;
+  overflow-y: auto;
+  /* room for the focus ring of the first control, which the scrolling body would cut */
+  padding: 3px;
+  margin: -3px;
+}
+.am-body p {
+  margin: 0;
+}
+.am-roles {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(140px, 1fr));
+  gap: 8px;
+}
+.am-role {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 4px;
+  min-width: 0;
+  padding: 12px;
+  border: 1px solid var(--line);
+  border-radius: var(--rad-lg);
+  background: var(--aui-surface);
+  text-align: left;
+  cursor: pointer;
+}
+.am-role:hover {
+  border-color: var(--aui-border-strong);
+}
+.am-role[aria-current="true"] {
+  border-color: var(--ink);
+  box-shadow: inset 0 0 0 1px var(--ink);
+}
+.am-role:focus-visible,
+.am-scratch:focus-visible {
+  outline: 2px solid var(--focus);
+  outline-offset: 2px;
+}
+.am-role-n {
+  margin-top: 4px;
+  font-weight: 600;
+}
+.am-role-l {
+  color: var(--aui-muted);
+  font-size: var(--fs-13);
+  line-height: 1.4;
+}
+/* "Start from scratch" is drawn as a text link under the roles, held for now: it says why right under it. */
+.am-scratch {
+  align-self: flex-start;
+  padding: 2px 0;
+  border: 0;
+  background: none;
+  color: var(--aui-muted);
+  font-size: var(--fs-13);
+  text-decoration: underline;
+  text-underline-offset: 3px;
+  cursor: default;
+}
+.am-none,
+.am-why {
+  color: var(--aui-muted);
+  font-size: var(--fs-12-5);
+  line-height: 1.45;
+}
+.am-h {
+  margin: 4px 0 0;
+  font-size: var(--fs-13);
+  font-weight: 600;
+  color: var(--ink);
+}
+.am-powers {
+  display: flex;
+  flex-direction: column;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+.am-power {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  min-height: 36px;
+  border-top: 1px solid var(--line);
+  font-size: var(--fs-13-5);
+}
+.am-power:first-child {
+  border-top: 0;
+}
+.am-ans {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  flex: none;
+  color: var(--aui-muted);
+  font-size: var(--fs-13);
+}
+.am-ans[data-answer="allowed"] {
+  color: var(--ink);
+}
+.am-err {
+  margin-top: 10px;
+  padding: 8px 10px;
+  border-radius: var(--rad);
+  background: var(--errbg);
+  color: var(--aui-danger);
+  font-size: var(--fs-13);
+}
+.upd-dlg-f.am-foot {
+  flex: none;
+  flex-wrap: wrap;
+  align-items: center;
+}
+/* Back stays at the left, as a step back; the buttons that go on stay together at the right. */
+.upd-dlg-f.am-foot > :first-child:not(:last-child) {
+  margin-right: auto;
+}
+
+/* The invite's own words: what the kind of address typed needs, in the warm ground a warning has in Settings › People. */
+.upd-dlg.am .ppl-why {
+  padding: 6px 8px;
+  border-radius: var(--rad);
+  background: var(--warnbg);
+  color: var(--ink);
+}

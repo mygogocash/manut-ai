@@ -1,0 +1,20 @@
+/* The Manut family's moves (packages/faces; docs/motion.md, "Team faces"). The drawing is all in the SVG that face() returns,
+   so a face is right with no stylesheet; this sheet only moves it, and only as the Motion board allows: work is the one
+   state that loops (a 1 s typing bob, for as long as the work lasts); done raises both hands once and join waves once, each
+   in 0.6 s; ask is a still raised hand and paused a still grey face with its eye closed. The moves are the redesign's own
+   (m-type, m-upL, m-upR and m-wave in docs/design/redesign/design-system/components/bundle.css) at the brief's 0.6 s.
+
+   A hand waits 240 units below the frame (its transform in the SVG) and the move raises it about its wrist, which is the
+   hand group's own origin, so no transform-origin is set. The "Faces move" switch (data-faces="still" on an ancestor, the
+   desktop's <html>) and the system's reduced motion stop every move, and each face shows its state's still drawing. */
+.mf{display:block}
+.mf[data-s="work"] .mf-body{animation:mf-type 1s ease-in-out infinite}
+.mf[data-s="done"] .mf-hl{animation:mf-cheer-l .6s cubic-bezier(.34,1.56,.64,1)}
+.mf[data-s="done"] .mf-hr{animation:mf-cheer-r .6s cubic-bezier(.34,1.56,.64,1)}
+.mf[data-s="join"] .mf-hr{animation:mf-wave .6s ease-in-out}
+@keyframes mf-type{0%,100%{transform:translateY(0)}50%{transform:translateY(4px)}}
+@keyframes mf-cheer-l{0%,100%{transform:translateY(240px)}35%,70%{transform:translateY(0) rotate(8deg)}}
+@keyframes mf-cheer-r{0%,100%{transform:translateY(240px)}35%,70%{transform:translateY(0) rotate(-8deg)}}
+@keyframes mf-wave{0%,100%{transform:translateY(240px)}20%{transform:translateY(0) rotate(-6deg)}40%{transform:translateY(0) rotate(8deg)}60%{transform:translateY(0) rotate(-8deg)}80%{transform:translateY(0) rotate(4deg)}}
+[data-faces="still"] .mf *{animation:none!important}
+@media (prefers-reduced-motion:reduce){.mf *{animation:none!important}}

@@ -388,6 +388,9 @@
   color: var(--aui-muted);
   font-size: var(--fs-13-5);
 }
+.mpage .empty .btn {
+  margin-top: 8px;
+}
 
 /* History's search box, as the canvas's History board draws it: a bordered box holding the magnifier and the field.
    The focus ring goes round the box, not the borderless field inside it */
@@ -693,4 +696,18 @@
 .mpage .code-plans .out-table .num {
   text-align: right;
   font-variant-numeric: tabular-nums;
+}
+
+/* The line of a message that holds the searched words, under a chat's title (item 302). One line, cut with an ellipsis. */
+.mpage .hist-title {
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
+}
+.mpage .hist-line {
+  font-size: var(--fs-12);
+  color: var(--muted);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
 }

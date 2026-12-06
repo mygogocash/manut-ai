@@ -79,7 +79,8 @@ describe("the lane Board", () => {
       setLang(lang);
       const html = draw([], { removed: <div data-testid="kept-stand-in">kit/old</div> });
       for (const group of boardColumns([])) expect(html).toContain(t(`lane.column.${group.column}`));
-      expect(html.match(/No lanes here\./g)).toHaveLength(6);
+      // Item 282 translated the empty line, so it is read from the language's own dictionary, not matched in English.
+      expect(html.split(t("lane.board.empty")).length - 1).toBe(6);
       expect(html.indexOf('data-testid="lane-column-removed"')).toBeLessThan(html.indexOf('data-testid="kept-stand-in"'));
     }
   });
@@ -96,6 +97,15 @@ describe("the lane Board", () => {
     expect(p.onView).toHaveBeenNthCalledWith(1, "list");
     expect(p.onView).toHaveBeenNthCalledWith(2, "board");
     expect(p.onOpen).not.toHaveBeenCalled();
+  });
+
+  it("draws the pair as the kit's chips, the view in use pressed and so filled (item 328)", () => {
+    for (const view of ["list", "board"] as const) {
+      const other = view === "list" ? "board" : "list";
+      const html = draw([], { view });
+      expect(html, view).toMatch(new RegExp(`<button[^>]*class="k-chip"[^>]*aria-pressed="true"[^>]*data-testid="lane-view-${view}"`));
+      expect(html, other).toMatch(new RegExp(`<button[^>]*class="k-chip"[^>]*aria-pressed="false"[^>]*data-testid="lane-view-${other}"`));
+    }
   });
 });
 

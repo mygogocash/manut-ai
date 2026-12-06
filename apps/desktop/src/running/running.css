@@ -1,6 +1,6 @@
 /* What keeps running on the Code page (RunningPanel.tsx): the design canvas's StatesCodeDev board, "Something that keeps
-   running". The row is the canvas's .rowl with its .tag.run and its Stop (.btn), which menuPages.css and home.css give
-   under .mpage; the rules here are the panel's own, scoped under its root class as kit.css scopes Kit's. */
+   running". The row is the canvas's .rowl with its .tag.run, which menuPages.css and home.css give under .mpage, and its Stop, the
+   kit's button (item 328); the rules here are the panel's own, scoped under its root class as kit.css scopes Kit's. */
 
 .runp {
   display: flex;
@@ -52,9 +52,5 @@
 .runp .lk:hover {
   color: var(--ink);
 }
-/* The desktop's own: a Stop that was pressed stays where it is, so a key press does not lose its place, and says so in
-   the muted words of a button that waits. */
-.runp .btn[aria-busy="true"] {
-  color: var(--aui-muted);
-  cursor: progress;
-}
+/* A Stop that was pressed stays where it is, so a key press does not lose its place, and says so: that is the kit's busy button
+   (controls.css `.k-btn[aria-busy="true"]`), so nothing is set here. */

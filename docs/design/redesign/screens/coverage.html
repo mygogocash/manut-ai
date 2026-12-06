@@ -1,0 +1,691 @@
+<title>Every feature, every state</title>
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link href="https://fonts.googleapis.com/css2?family=Geist:wght@400;500;600;700&family=IBM+Plex+Sans+Thai:wght@400;500;600&display=swap" rel="stylesheet">
+<style>
+/* VOICE a design proposal the owner signs off: calm, exact, one screen per idea
+   IDEA every surface of Manut AI drawn in its own tokens, using ChatGPT's patterns, with the calls to confirm
+   LAYOUT surface groups (first run, desktop, phone, web links, operator console), each a grid of screen mocks with a
+   one-line "what changes"; a confirm form at the end that carries the earlier page's defaults */
+:root{color-scheme:light dark;
+--bg:light-dark(#fbfaf7,#171716);--side:light-dark(#f3f2ee,#111110);--card:light-dark(#ffffff,#1f1f1d);--soft:light-dark(#f4f3ef,#252523);--hov:light-dark(#eceae4,#2b2b28);
+--line:light-dark(#e7e5df,#30302d);--ink:light-dark(#111110,#f3f2ee);--muted:light-dark(#6a6964,#a3a29c);--prim:light-dark(#1a1a19,#f3f2ee);--onprim:light-dark(#fff,#111110);
+--blue:#4da3ff;--info:light-dark(#1764c0,#8cc4ff);--bluebg:light-dark(#e8f2fe,#13283f);--warn:light-dark(#7d5e0e,#e0b43a);--warnbg:light-dark(#f6efd3,#3a3318);
+--ok:light-dark(#177a3b,#5fd68a);--okbg:light-dark(#e4f5ea,#16301f);--bad:light-dark(#b3261e,#ff8a80);--badbg:light-dark(#fbe9e7,#3a1a17);
+--shadow:0 1px 2px rgba(0,0,0,.06),0 18px 40px -22px rgba(0,0,0,.35)}
+:root[data-theme=light]{color-scheme:light}:root[data-theme=dark]{color-scheme:dark}
+*{box-sizing:border-box;min-width:0}
+body{margin:0;background:var(--bg);color:var(--ink);font:16px/1.6 "Geist","IBM Plex Sans Thai",system-ui,sans-serif;overflow-x:clip}
+a{color:var(--info)}
+.band{padding-block:clamp(28px,4vw,52px);padding-inline:max(5vw,16px)}
+.wrap{max-width:1240px;margin:0 auto}
+.band+.band{border-top:1px solid var(--line)}
+h1{font-size:clamp(30px,4.2vw,48px);line-height:1.05;letter-spacing:-.02em;margin:0 0 14px}
+h2{font-size:clamp(23px,2.5vw,30px);line-height:1.15;letter-spacing:-.015em;margin:0 0 6px}
+h3{font-size:16px;margin:12px 0 4px}
+p{margin:0 0 12px}
+.lede{font-size:18px;max-width:66ch}
+.meta{color:var(--muted);font-size:14px}
+.top{display:grid;grid-template-columns:minmax(0,1.3fr) minmax(0,1fr);gap:32px;align-items:start}
+.news{display:grid;gap:6px;font-size:15px}
+.news div{display:grid;grid-template-columns:2.2em minmax(0,1fr);gap:8px;padding:8px 12px;background:var(--card);border:1px solid var(--line);border-radius:10px}
+.news b{font-variant-numeric:tabular-nums;color:var(--muted)}
+nav.toc{display:flex;gap:6px;flex-wrap:wrap;margin-top:20px}
+nav.toc a{font-size:14px;padding:7px 13px;border-radius:999px;border:1px solid var(--line);background:var(--card);color:var(--ink);text-decoration:none}
+.grid{display:grid;grid-template-columns:repeat(auto-fill,minmax(min(100%,560px),1fr));gap:28px;margin-top:22px}
+.grid.ph{grid-template-columns:repeat(auto-fill,minmax(min(100%,300px),1fr))}
+figure{margin:0}
+figcaption{margin-top:10px;font-size:14.5px}
+figcaption b{display:block;font-size:15.5px}
+figcaption .was{color:var(--muted);font-size:13.5px;display:block;margin-top:2px}
+.call{display:inline-block;margin-top:6px;background:var(--warnbg);color:var(--warn);border-radius:999px;padding:1px 10px;font-size:12.5px;font-weight:600}
+.newwork{background:var(--bluebg);color:var(--info)}
+
+/* desktop frame */
+.fr{border:1px solid var(--line);border-radius:12px;overflow:hidden;background:var(--bg);box-shadow:var(--shadow);height:360px;display:grid;grid-template-columns:150px minmax(0,1fr);grid-template-rows:minmax(0,1fr);font-size:12px;line-height:1.45;position:relative}
+.fr.solo{grid-template-columns:minmax(0,1fr)}
+.sbm{background:var(--side);border-right:1px solid var(--line);padding:8px 6px;display:flex;flex-direction:column;gap:1px;overflow:hidden}
+.sbm .ws{display:flex;gap:6px;align-items:center;font-weight:600;padding:4px 5px 8px}
+.sbm .ws i{width:18px;height:18px;border-radius:5px;background:#e8836b;color:#fff;font-style:normal;display:grid;place-items:center;font-size:10px}
+.r{display:flex;align-items:center;gap:6px;padding:4px 6px;border-radius:6px;white-space:nowrap;overflow:hidden}
+.r.on{background:var(--hov);font-weight:600}
+.r .n{margin-left:auto;background:var(--warnbg);color:var(--warn);border-radius:999px;padding:0 5px;font-size:10px;font-weight:600}
+.r .d{width:6px;height:6px;border-radius:50%;background:var(--blue);margin-left:auto;flex:none}
+.g{color:var(--muted);font-size:10.5px;padding:8px 6px 2px}
+.sbm .ft{margin-top:auto;border-top:1px solid var(--line);padding-top:4px}
+.ic{width:12px;height:12px;flex:none;stroke:currentColor;fill:none;stroke-width:2}
+.ic:has(use[href="#mk"]){stroke:none;width:13px;height:13px}
+.mn{display:flex;flex-direction:column;min-height:0;overflow:hidden;position:relative}
+.hd{display:flex;align-items:center;gap:8px;padding:9px 14px;font-weight:600;font-size:13px}
+.hd small{color:var(--muted);font-weight:500}
+.hd .sp{margin-left:auto;display:flex;gap:6px;font-weight:500}
+.btn{border:1px solid var(--line);background:var(--card);border-radius:999px;padding:2px 9px;font-size:11px;white-space:nowrap}
+.btn.p{background:var(--prim);color:var(--onprim);border-color:var(--prim)}
+.btn.w{background:var(--warnbg);color:var(--warn);border-color:transparent}
+.col{max-width:440px;width:100%;margin:0 auto;padding:4px 14px;display:flex;flex-direction:column;gap:8px}
+.mut{color:var(--muted)}
+.card{background:var(--card);border:1px solid var(--line);border-radius:10px;padding:8px 10px}
+.card.ap{border-color:color-mix(in srgb,var(--warn) 40%,var(--line))}
+.lab{font-size:10px;font-weight:600;color:var(--warn);text-transform:uppercase;letter-spacing:.04em}
+.box{margin:auto 14px 12px;max-width:440px;align-self:center;width:calc(100% - 28px);border:1px solid var(--line);background:var(--card);border-radius:16px;padding:7px 10px;display:flex;flex-direction:column;gap:6px}
+.box .ph{color:var(--muted)}
+.box .tl{display:flex;gap:5px;align-items:center}
+.box .tl .s{margin-left:auto;display:flex;gap:6px;align-items:center}
+.cir{width:20px;height:20px;border-radius:50%;display:grid;place-items:center;border:1px solid var(--line);font-size:11px}
+.cir.p{background:var(--prim);color:var(--onprim);border-color:var(--prim)}
+.chip{border:1px solid var(--line);border-radius:999px;padding:1px 8px;font-size:10.5px;white-space:nowrap}
+.list{display:flex;flex-direction:column}
+.li{display:flex;gap:8px;align-items:center;padding:7px 4px;border-bottom:1px solid var(--line)}
+.li:last-child{border-bottom:0}
+.li .x{margin-left:auto;display:flex;gap:5px}
+.av{width:22px;height:22px;border-radius:50%;display:grid;place-items:center;font-size:10px;color:#fff;flex:none;font-weight:600}
+.big{font-size:20px;font-weight:600;letter-spacing:-.01em;text-align:center;margin:0}
+.center{margin:auto;display:flex;flex-direction:column;gap:9px;align-items:center;max-width:320px;width:100%;padding:12px}
+.in{border:1px solid var(--line);background:var(--card);border-radius:9px;padding:6px 10px;width:100%;color:var(--muted)}
+.wide{width:100%;text-align:center;padding:6px;border-radius:9px}
+.code6{display:flex;gap:5px}.code6 i{width:26px;height:32px;border:1px solid var(--line);border-radius:7px;background:var(--card);display:grid;place-items:center;font-style:normal;font-weight:600;font-size:14px}
+.cards3{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:6px;width:100%}
+.cards3 .card{font-size:11px;padding:7px}
+.cards3 .card b{display:block;font-size:11.5px}
+.tbar{display:flex;gap:2px;background:var(--soft);border-radius:8px;padding:2px;font-size:11px;width:max-content}
+.tbar span{padding:2px 9px;border-radius:6px}.tbar .on{background:var(--card);font-weight:600;box-shadow:0 1px 2px rgba(0,0,0,.08)}
+.split{display:grid;grid-template-columns:minmax(0,1fr) minmax(0,1.05fr);min-height:0;flex:1}
+.split>div{min-height:0;overflow:hidden}
+.cv{border-left:1px solid var(--line);background:var(--card);padding:10px 12px;display:flex;flex-direction:column;gap:7px}
+.diff{font-family:ui-monospace,Menlo,monospace;font-size:10.5px;line-height:1.55;background:var(--soft);border-radius:7px;padding:6px 8px}
+.diff .a{color:var(--ok)}.diff .dl{color:var(--bad)}
+.lane{display:flex;gap:6px;align-items:center;padding:5px 6px;border-radius:6px}
+.lane.on{background:var(--hov)}
+.term{font-family:ui-monospace,Menlo,monospace;font-size:10.5px;background:#111110;color:#e9e7e1;border-radius:7px;padding:6px 8px;line-height:1.5}
+.scrim{position:absolute;inset:0;background:rgba(0,0,0,.28);display:grid;place-items:center;z-index:2}
+.modal{background:var(--bg);border:1px solid var(--line);border-radius:12px;width:86%;height:84%;display:grid;grid-template-columns:130px minmax(0,1fr);overflow:hidden;box-shadow:var(--shadow)}
+.modal .nav{background:var(--side);padding:8px 6px;display:flex;flex-direction:column;gap:1px;border-right:1px solid var(--line)}
+.modal .body{padding:10px 14px;display:flex;flex-direction:column;gap:0;overflow:hidden}
+.set{display:flex;justify-content:space-between;gap:8px;align-items:center;padding:7px 0;border-bottom:1px solid var(--line)}
+.set .v{color:var(--muted);white-space:nowrap}
+.tg{width:24px;height:14px;border-radius:999px;background:var(--prim);position:relative;flex:none}.tg::after{content:"";position:absolute;right:2px;top:2px;width:10px;height:10px;border-radius:50%;background:var(--onprim)}
+.tg.off{background:var(--line)}.tg.off::after{right:auto;left:2px;background:var(--card)}
+.pop{position:absolute;background:var(--card);border:1px solid var(--line);border-radius:10px;box-shadow:var(--shadow);padding:4px;font-size:11.5px;z-index:3;width:178px}
+.pop div{padding:5px 8px;border-radius:6px;display:flex;gap:7px;align-items:center}
+.pop div.h{background:var(--hov)}
+.pop hr{border:0;border-top:1px solid var(--line);margin:3px 0}
+.srch{position:absolute;left:50%;top:16%;transform:translateX(-50%);width:76%;background:var(--card);border:1px solid var(--line);border-radius:12px;box-shadow:var(--shadow);z-index:3;overflow:hidden}
+.srch .q{padding:9px 12px;border-bottom:1px solid var(--line);font-size:13px}
+.srch .g2{color:var(--muted);font-size:10.5px;padding:6px 12px 2px}
+.srch .it{padding:5px 12px;display:flex;gap:8px}.srch .it.h{background:var(--hov)}
+.srch .it small{margin-left:auto;color:var(--muted)}
+.tiles{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:8px}
+.tile{background:var(--card);border:1px solid var(--line);border-radius:10px;padding:8px;display:flex;flex-direction:column;gap:3px}
+.tile .av{width:26px;height:26px;font-size:11px}
+.st{font-size:10.5px;display:flex;gap:4px;align-items:center}
+.st i{width:6px;height:6px;border-radius:50%;background:var(--blue);display:inline-block}
+.st.idle i{background:var(--line)}
+.thumbs{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:8px}
+.th{border:1px solid var(--line);border-radius:9px;overflow:hidden;background:var(--card)}
+.th .im{height:54px;background:var(--soft);display:grid;place-items:center;color:var(--muted);font-size:10.5px}
+.th div:last-child{padding:5px 7px;font-size:10.5px}
+
+/* phone frame */
+.phn{width:100%;max-width:300px;margin:0 auto;height:560px;border:1px solid var(--line);border-radius:34px;padding:10px;background:var(--side);box-shadow:var(--shadow)}
+.scr{height:100%;border-radius:26px;background:var(--bg);overflow:hidden;display:flex;flex-direction:column;font-size:12.5px;line-height:1.45;position:relative}
+.sbar{display:flex;justify-content:space-between;padding:8px 18px 2px;font-size:11px;font-weight:600}
+.ptop{display:flex;align-items:center;gap:8px;padding:8px 14px;font-weight:600}
+.ptop .sp{margin-left:auto}
+.pbody{padding:6px 14px;display:flex;flex-direction:column;gap:8px;flex:1;min-height:0;overflow:hidden}
+.pbox{margin:auto 10px 14px;border:1px solid var(--line);background:var(--card);border-radius:22px;padding:8px 10px;display:flex;align-items:center;gap:7px;color:var(--muted)}
+.pbox .s{margin-left:auto;display:flex;gap:6px}
+.sheet{position:absolute;left:0;right:0;bottom:0;background:var(--card);border-radius:20px 20px 0 0;border-top:1px solid var(--line);padding:8px 16px 18px;display:flex;flex-direction:column;gap:8px;box-shadow:0 -12px 30px -18px rgba(0,0,0,.4)}
+.grab{width:34px;height:4px;border-radius:9px;background:var(--line);margin:0 auto 4px}
+.drawer{position:absolute;inset:0 22% 0 0;background:var(--side);border-right:1px solid var(--line);padding:30px 10px 10px;display:flex;flex-direction:column;gap:2px;z-index:2}
+.dim{position:absolute;inset:0;background:rgba(0,0,0,.3);z-index:1}
+
+/* browser frame */
+.brw{border:1px solid var(--line);border-radius:12px;overflow:hidden;background:var(--bg);box-shadow:var(--shadow);height:360px;display:flex;flex-direction:column;font-size:12px;line-height:1.45}
+.url{display:flex;align-items:center;gap:6px;padding:6px 10px;background:var(--side);border-bottom:1px solid var(--line);font-size:11px;color:var(--muted)}
+.url i{width:8px;height:8px;border-radius:50%;background:var(--line)}
+.url span{margin-left:8px;background:var(--card);border-radius:6px;padding:1px 10px;flex:1;max-width:320px}
+.page{flex:1;min-height:0;display:flex;overflow:hidden}
+.one{margin:auto;width:min(340px,92%);display:flex;flex-direction:column;gap:9px}
+.brand{display:flex;gap:6px;align-items:center;font-weight:600;font-size:12.5px}
+.ava{display:inline-block;flex:none}.ava svg{width:100%;height:100%;display:block}
+.sw{width:18px;height:18px;border-radius:50%;display:inline-block;border:2px solid transparent}.sw.on{border-color:var(--ink)}
+
+/* Faces move (S8), under the app's motion rules (docs/motion.md): only work in progress loops; every other move plays
+   once in under a second and then stays still; "needs you" never bounces, it is a still raised hand. */
+.ava{position:relative}
+.ava .fb{transform-box:view-box;transform-origin:256px 470px}
+.ava[data-s=work] .fb{animation:bob .9s ease-in-out infinite}
+.ava[data-s=work]{border-radius:30%;animation:ring 1.6s ease-out infinite}
+.ava[data-s=done] .fb{animation:hop .8s cubic-bezier(.34,1.56,.64,1) 1}
+.ava[data-s=join] .fb{animation:join .7s cubic-bezier(.34,1.56,.64,1) 1 both}
+.ava[data-s=paused]{filter:grayscale(.85) opacity(.7)}
+.ava[data-s=ask]::after,.ava[data-s=done]::after{content:"";position:absolute;right:-2px;top:-2px;width:32%;height:32%;min-width:7px;min-height:7px;max-width:20px;max-height:20px;border-radius:50%;border:2px solid var(--card)}
+.ava[data-s=ask]::after{background:#e0a21a}.ava[data-s=done]::after{background:#2fa35a}
+.ava:hover .fb{animation:tilt .5s ease-in-out 1}
+@keyframes bob{0%,100%{transform:rotate(0)}30%{transform:rotate(-5deg) translateY(4px)}60%{transform:rotate(2deg)}}
+@keyframes hop{0%,100%{transform:translateY(0)}35%{transform:translateY(-34px)}65%{transform:translateY(0)}}
+@keyframes join{0%{transform:translateX(160px);opacity:0}100%{transform:translateX(0);opacity:1}}
+@keyframes tilt{0%,100%{transform:rotate(0)}40%{transform:rotate(-9deg)}70%{transform:rotate(4deg)}}
+@keyframes ring{0%{box-shadow:0 0 0 0 rgba(77,163,255,.55)}100%{box-shadow:0 0 0 8px rgba(77,163,255,0)}}
+.still .ava .fb,.still .ava{animation:none!important}
+@media (prefers-reduced-motion:reduce){.ava .fb,.ava{animation:none!important}}
+
+/* Top-of-body figures (S7, S8): typing loops while working; cheer and wave play once; a raised hand holds still. */
+.bu{position:relative;display:inline-block;flex:none}.bu svg{width:100%;height:auto;display:block}
+.bu .fb,.bu .bd,.bu .hd,.bu .al,.bu .ar,.bu .lt{transform-box:view-box}
+.bu .fb{transform-origin:300px 640px}
+.bu .hd{transform-origin:310px 400px}
+.bu .al{transform-origin:190px 440px}.bu .ar{transform-origin:446px 440px}
+.bu .lt{opacity:0}
+.bu[data-s=work] .lt{opacity:1}
+.bu[data-s=work] .al{animation:typeL .5s ease-in-out infinite}.bu[data-s=work] .ar{animation:typeR .5s ease-in-out infinite}
+.bu[data-s=work] .hd{animation:nod 1.4s ease-in-out infinite}
+.bu[data-s=ask] .ar{transform:rotate(-155deg)}.bu[data-s=ask] .hd{transform:rotate(5deg)}
+.bu[data-s=done] .al{animation:cheerL .9s cubic-bezier(.34,1.56,.64,1) 1}.bu[data-s=done] .ar{animation:cheerR .9s cubic-bezier(.34,1.56,.64,1) 1}
+.bu[data-s=join] .ar{animation:wave .9s ease-in-out 1}.bu[data-s=join] .fb{animation:bjoin .5s cubic-bezier(.34,1.56,.64,1) 1 both}
+.bu:hover .hd{animation:tilt .5s ease-in-out 1}
+@keyframes typeL{0%,100%{transform:rotate(-38deg)}50%{transform:rotate(-32deg) translateY(-6px)}}
+@keyframes typeR{0%,100%{transform:rotate(32deg) translateY(-6px)}50%{transform:rotate(38deg)}}
+@keyframes nod{0%,100%{transform:rotate(0)}50%{transform:rotate(-4deg) translateY(6px)}}
+@keyframes cheerL{0%,100%{transform:rotate(0)}40%,70%{transform:rotate(150deg)}}
+@keyframes cheerR{0%,100%{transform:rotate(0)}40%,70%{transform:rotate(-150deg)}}
+@keyframes wave{0%,100%{transform:rotate(0)}25%{transform:rotate(-150deg)}45%{transform:rotate(-130deg)}65%{transform:rotate(-155deg)}85%{transform:rotate(-140deg)}}
+@keyframes bjoin{0%{transform:translateX(180px);opacity:0}100%{transform:translateX(0);opacity:1}}
+.bu[data-s=paused]{filter:grayscale(.85) opacity(.7)}
+.still .bu *,.bu.still *{animation:none!important}
+@media (prefers-reduced-motion:reduce){.bu *{animation:none!important}}
+.bu[data-s=ask]::after,.bu[data-s=done]::after{content:"";position:absolute;right:4%;top:4%;width:16%;height:auto;aspect-ratio:1;max-width:18px;border-radius:50%;border:2px solid var(--card)}.bu[data-s=ask]::after{background:#e0a21a}.bu[data-s=done]::after{background:#2fa35a}
+/* The Manut family (S7, S8): each member is the logo, with cut-out details; only "working" loops. */
+.tn svg{width:100%;height:auto;display:block}
+.tn .fb,.tn .hl,.tn .hr{transform-box:view-box}
+.tn .fb{transform-origin:256px 512px}
+.tn .hl{transform-origin:70px 560px;transform:translateY(240px)}.tn .hr{transform-origin:462px 560px;transform:translateY(240px)}
+.tn .e-focus,.tn .e-open,.tn .e-happy,.tn .br,.tn .sm,.tn .lt{display:none}
+.tn[data-s=work] .e-tick{display:none}.tn[data-s=work] .e-focus,.tn[data-s=work] .lt{display:inline}.tn[data-s=work] .fb{animation:type 1s ease-in-out infinite}
+.tn[data-s=ask] .e-tick{display:none}.tn[data-s=ask] .e-open,.tn[data-s=ask] .br{display:inline}.tn[data-s=ask] .hr{transform:translateY(0) rotate(-4deg)}
+.tn[data-s=done] .e-tick{display:none}.tn[data-s=done] .e-happy,.tn[data-s=done] .sm{display:inline}
+.tn[data-s=done] .hl{animation:upL .9s cubic-bezier(.34,1.56,.64,1) 1}.tn[data-s=done] .hr{animation:upR .9s cubic-bezier(.34,1.56,.64,1) 1}
+.tn[data-s=join] .sm{display:inline}.tn[data-s=join] .hr{animation:wave .9s ease-in-out 1}
+@keyframes type{0%,100%{transform:translateY(0)}50%{transform:translateY(4px)}}
+@keyframes upL{0%,100%{transform:translateY(240px)}35%,70%{transform:translateY(0) rotate(8deg)}}
+@keyframes upR{0%,100%{transform:translateY(240px)}35%,70%{transform:translateY(0) rotate(-8deg)}}
+@keyframes wave{0%,100%{transform:translateY(240px)}20%{transform:translateY(0) rotate(-6deg)}40%{transform:translateY(0) rotate(8deg)}60%{transform:translateY(0) rotate(-8deg)}80%{transform:translateY(0) rotate(4deg)}}
+.ava .fb{transform-origin:256px 512px}
+@media (prefers-reduced-motion:reduce){.tn *{animation:none!important}}
+.mk{flex:none;display:block;stroke:none}
+.mark{width:18px;height:18px;border-radius:5px;background:var(--prim);color:var(--onprim);display:grid;place-items:center;font-size:10px}
+.quote{border-left:3px solid var(--line);padding:4px 10px;background:var(--soft);border-radius:0 8px 8px 0}
+.okc{color:var(--ok);background:var(--okbg);border-radius:9px;padding:6px 10px}
+
+
+.you{align-self:flex-end;background:var(--soft);border-radius:12px;padding:5px 10px;max-width:80%}
+.ans{display:flex;gap:7px;align-items:flex-start}.ans b{font-size:11.5px}
+.arow{display:flex;gap:10px;color:var(--muted);font-size:10.5px;margin-top:3px}
+.shim{background:linear-gradient(90deg,var(--muted) 30%,var(--ink) 50%,var(--muted) 70%);background-size:200% 100%;-webkit-background-clip:text;background-clip:text;color:transparent;animation:shim 2.4s linear infinite}
+@keyframes shim{0%{background-position:100% 0}100%{background-position:-100% 0}}
+.err{display:flex;gap:8px;align-items:center;background:var(--badbg);color:var(--bad);border-radius:9px;padding:6px 10px}
+.err .btn{margin-left:auto}
+.file{display:flex;gap:6px;align-items:center;background:var(--soft);border-radius:8px;padding:4px 8px;font-size:11px}
+.file.bad{background:var(--badbg);color:var(--bad)}
+.queued{display:flex;gap:6px;align-items:center;background:var(--bluebg);color:var(--info);border-radius:8px;padding:4px 8px;font-size:11px}
+.card.done{background:var(--bg)}
+.lab.ok{color:var(--ok)}.lab.mu{color:var(--muted)}.lab.bd{color:var(--bad)}
+.acts{display:flex;gap:6px;margin-top:6px;align-items:center;flex-wrap:wrap}
+.btn.dg{background:#e5484d;border-color:#e5484d;color:#fff}
+.sk{height:10px;border-radius:6px;margin:6px 12px;background:linear-gradient(90deg,var(--soft) 25%,var(--hov) 50%,var(--soft) 75%);background-size:200% 100%;animation:shim 1.6s linear infinite}
+.col .sk{margin:2px 0}
+.feed{display:flex;gap:7px;align-items:flex-start;font-size:11.5px}
+.bnr{display:flex;gap:8px;align-items:center;background:var(--warnbg);border-radius:9px;padding:6px 10px;font-size:11.5px}
+.bnr.info{background:var(--bluebg)}.bnr.bad{background:var(--badbg)}
+.tagw{background:var(--bluebg);color:var(--info);border-radius:999px;padding:1px 8px;font-size:10.5px;font-weight:500}
+.bar{height:6px;border-radius:9px;background:var(--soft);overflow:hidden}.bar i{display:block;height:100%;background:var(--ok);border-radius:9px}
+.steps{display:flex;flex-direction:column;gap:3px;font-size:11px}.steps div{border:1px solid var(--line);border-radius:7px;padding:3px 8px;background:var(--card)}.steps .ask{border-color:color-mix(in srgb,var(--warn) 45%,var(--line))}
+.turn{font-size:11px;color:var(--muted)}
+.mono{font-family:ui-monospace,Menlo,monospace;font-size:10.5px}
+.dotc{display:inline-block;width:6px;height:6px;border-radius:50%;background:var(--warn);margin-left:4px}
+.toast{background:var(--prim);color:var(--onprim);border-radius:9px;padding:6px 12px;font-size:11.5px;align-self:center}
+.edit{border:1px solid var(--line);border-radius:6px;padding:1px 6px;background:var(--card)}
+.chip.on{background:var(--prim);color:var(--onprim);border-color:var(--prim)}
+.sts{display:flex;gap:5px;flex-wrap:wrap;margin-top:6px}.sts i{font-style:normal;font-size:12px;border:1px solid var(--line);border-radius:999px;padding:0 8px;color:var(--muted)}
+.tw{overflow-x:auto;margin-top:16px;border:1px solid var(--line);border-radius:12px;background:var(--card)}
+table.ck{border-collapse:collapse;width:100%;min-width:820px;font-size:14px}
+.ck th{text-align:left;font-size:12.5px;color:var(--muted);font-weight:600;padding:10px 12px;border-bottom:1px solid var(--line);position:sticky;top:0;background:var(--card)}
+.ck td{padding:9px 12px;border-bottom:1px solid var(--line);vertical-align:top}
+.ck tr:last-child td{border-bottom:0}
+.ck td.c{text-align:center;color:var(--muted)}
+.ck .nt{font-size:12.5px;color:var(--muted)}
+.ok2,.gap,.cl2,.lat{display:inline-block;border-radius:999px;padding:1px 10px;font-size:12.5px;font-weight:600;white-space:nowrap}
+.ok2{background:var(--okbg);color:var(--ok)}.gap{background:var(--badbg);color:var(--bad)}.cl2{background:var(--warnbg);color:var(--warn)}.lat{background:var(--soft);color:var(--muted)}
+figure{scroll-margin-top:16px}
+@media (prefers-reduced-motion:reduce){.shim{color:var(--muted);background:none}.sk{animation:none}}
+</style>
+<svg width="0" height="0" style="position:absolute" aria-hidden="true">
+ <symbol id="mk" viewBox="0 0 512 512"><clipPath id="mkr"><rect width="512" height="512" rx="115.2"/></clipPath><g clip-path="url(#mkr)"><rect width="512" height="512" fill="#E3E1DB"/><path fill="#1F2022" d="M186 168 C180 196 176 208 170 226 C162 244 146 256 138 270 C134 278 142 284 160 286 C164 292 158 298 158 304 C158 310 168 310 168 314 C168 320 158 322 160 330 C162 338 170 338 170 346 C172 366 178 386 204 392 C222 396 240 392 252 388 C258 410 256 430 246 444 C216 456 150 468 122 512 L512 512 L512 372 C470 366 428 356 404 330 C438 334 462 306 446 280 C478 268 482 222 452 208 C476 184 462 140 428 138 C432 104 392 76 362 92 C342 64 296 62 280 86 C252 70 212 84 208 116 C188 124 180 148 186 168 Z"/><path fill="none" stroke="#E3E1DB" stroke-width="28" stroke-linecap="round" stroke-linejoin="round" d="M192 232 L206 246 L232 216"/></g></symbol>
+ <symbol id="i-new" viewBox="0 0 24 24"><path d="M12 20h9M16.5 3.5a2.1 2.1 0 1 1 3 3L7 19l-4 1 1-4Z"/></symbol>
+ <symbol id="i-man" viewBox="0 0 24 24"><circle cx="11" cy="7" r="3.2"/><path d="M5 20c.6-4 3-6 6-6 1.2 0 2.3.3 3.2 1"/><path d="m15 18 2 2 4-4"/></symbol>
+ <symbol id="i-srch" viewBox="0 0 24 24"><circle cx="11" cy="11" r="6.5"/><path d="m20 20-4-4"/></symbol>
+ <symbol id="i-need" viewBox="0 0 24 24"><path d="M4 13h4l2 3h4l2-3h4M5 5h14l1 8v6H4v-6Z"/></symbol>
+ <symbol id="i-team" viewBox="0 0 24 24"><circle cx="9" cy="8" r="3"/><path d="M3 19c.5-3 3-5 6-5s5.5 2 6 5"/><circle cx="17" cy="9" r="2.4"/><path d="M16 14c2.6 0 4.5 1.6 5 4"/></symbol>
+ <symbol id="i-more" viewBox="0 0 24 24"><rect x="4" y="4" width="6" height="6" rx="1.5"/><rect x="14" y="4" width="6" height="6" rx="1.5"/><rect x="4" y="14" width="6" height="6" rx="1.5"/><rect x="14" y="14" width="6" height="6" rx="1.5"/></symbol>
+ <symbol id="i-code" viewBox="0 0 24 24"><path d="m8 8-4 4 4 4M16 8l4 4-4 4"/></symbol>
+</svg>
+<header class="band"><div class="wrap top">
+ <div>
+  <p class="meta">Manut AI · whole-platform redesign · 4 Dec 2026 · status: in review. Design only; nothing is built until you approve</p>
+  <h1>Every feature, every state</h1>
+  <p class="lede">The third page of the redesign. It checks every feature we have against a designed screen, and draws the 27 screens and states that were still missing: what a page shows when it is empty, while it loads, and when something fails.</p>
+  <p class="meta">Read with the <a href="https://claude.ai/artifact/7vt5b57FwrvwPsgfNEEZnv">chat-first redesign</a> (the chat and the box), the <a href="https://claude.ai/artifact/CkF2JdHUnSVbtMm17txgGr">platform screens</a> (P1 to P24) and the <a href="https://claude.ai/artifact/HhsqzZB5VLyzJpXABa2jD4">design system</a> · <a href="https://claude.ai/artifact/XD6bGFx4QCvzYT7Up1mHJP">every flow, step by step</a> (tokens, components, faces, motion and voice).</p>
+  <nav class="toc"><a href="#check">Checklist</a><a href="#chat">Chat</a><a href="#team">Team and jobs</a><a href="#more">More</a><a href="#codex">Code room</a><a href="#mach">Machines and phone</a><a href="#acct">Account and Settings</a><a href="#weblinks">Web links</a></nav>
+ </div>
+ <div class="news">
+  <div><b>38</b><span>features checked: the 29 feature-map rows, plus 9 more from today’s 105 pull requests</span></div>
+  <div><b>27</b><span>new screens here (C1 to C27), on top of the 27 on the platform page</span></div>
+  <div><b>31</b><span>features fully covered, with empty, loading and error states where they have them</span></div>
+  <div><b>4</b><span>gaps flagged, 2 calls for you, and 1 left for later</span></div>
+ </div>
+</div></header>
+
+<section class="band" id="check"><div class="wrap"><h2>Coverage checklist: feature to screen</h2><p class="meta">Every row of the feature map and every area of today’s 105 pull requests. P numbers are on the <a href="https://claude.ai/artifact/CkF2JdHUnSVbtMm17txgGr">platform screens</a> page; C numbers are on this page. ✓ means that state is drawn; a dash means the feature has no such state.</p>
+<div class="tw"><table class="ck"><thead><tr><th>Feature</th><th>Area</th><th>Screens</th><th>Normal</th><th>Empty</th><th>Loading</th><th>Error</th><th>Status</th></tr></thead><tbody>
+<tr><td>Message box: files, folder, @, $, /, voice, model, effort, approval, drafts, history, queue, Stop<div class="nt">#291 #443 #394</div></td><td>Chat</td><td><a href="https://claude.ai/artifact/7vt5b57FwrvwPsgfNEEZnv">First page</a> <a href="#C2">C2</a></td><td class="c">✓</td><td class="c">✓</td><td class="c">✓</td><td class="c">✓</td><td><span class="ok2">Covered</span></td></tr>
+<tr><td>Regenerate, cost per turn<div class="nt">#437 #382</div></td><td>Chat</td><td><a href="#C1">C1</a></td><td class="c">✓</td><td class="c">–</td><td class="c">✓</td><td class="c">✓</td><td><span class="ok2">Covered</span></td></tr>
+<tr><td>Plans, helper count, Details<div class="nt">item 167, #423</div></td><td>Chat</td><td><a href="https://claude.ai/artifact/7vt5b57FwrvwPsgfNEEZnv">First page</a> <a href="#C1">C1</a></td><td class="c">✓</td><td class="c">–</td><td class="c">✓</td><td class="c">–</td><td><span class="ok2">Covered</span></td></tr>
+<tr><td>Threads of a member, Reply there<div class="nt"></div></td><td>Chat</td><td><a href="https://claude.ai/artifact/7vt5b57FwrvwPsgfNEEZnv">First page</a></td><td class="c">✓</td><td class="c">–</td><td class="c">–</td><td class="c">–</td><td><span class="ok2">Covered</span></td></tr>
+<tr><td>Approval and question cards, settled once<div class="nt">approval-core, #409</div></td><td>Chat</td><td><a href="https://claude.ai/artifact/CkF2JdHUnSVbtMm17txgGr#desk">P6</a> <a href="#C3">C3</a></td><td class="c">✓</td><td class="c">✓</td><td class="c">–</td><td class="c">✓</td><td><span class="ok2">Covered</span></td></tr>
+<tr><td>Search ⌘K, full-text history, keyboard sheet, ⌘N<div class="nt">#437 #438</div></td><td>Chat</td><td><a href="https://claude.ai/artifact/CkF2JdHUnSVbtMm17txgGr#desk">P5</a> <a href="#C4">C4</a></td><td class="c">✓</td><td class="c">✓</td><td class="c">✓</td><td class="c">–</td><td><span class="ok2">Covered</span></td></tr>
+<tr><td>New chat with Chat and Make with Kit, machine picker<div class="nt">#312 #360 #366</div></td><td>Home</td><td><a href="https://claude.ai/artifact/7vt5b57FwrvwPsgfNEEZnv">First page</a> <a href="#C6">C6</a></td><td class="c">✓</td><td class="c">✓</td><td class="c">–</td><td class="c">✓</td><td><span class="ok2">Covered</span></td></tr>
+<tr><td>First-week questions<div class="nt">#318</div></td><td>Manut</td><td><a href="#C7">C7</a></td><td class="c">✓</td><td class="c">–</td><td class="c">–</td><td class="c">–</td><td><span class="ok2">Covered</span></td></tr>
+<tr><td>Manut feed of updates<div class="nt">Drawn; needs a runtime source of updates before it can be built</div></td><td>Manut</td><td><a href="#C7">C7</a></td><td class="c">✓</td><td class="c">–</td><td class="c">–</td><td class="c">–</td><td><span class="gap">Gap</span></td></tr>
+<tr><td>AI members from templates, remove through approval, name and face, look editor<div class="nt">#420 #381</div></td><td>Team</td><td><a href="https://claude.ai/artifact/CkF2JdHUnSVbtMm17txgGr#desk">P7</a> <a href="https://claude.ai/artifact/CkF2JdHUnSVbtMm17txgGr#desk">P7b</a> <a href="https://claude.ai/artifact/CkF2JdHUnSVbtMm17txgGr#desk">P7c</a> <a href="#C8">C8</a> <a href="#C9">C9</a></td><td class="c">✓</td><td class="c">✓</td><td class="c">–</td><td class="c">–</td><td><span class="ok2">Covered</span></td></tr>
+<tr><td>Helpers: invite, what each may see, usual hours<div class="nt">#424 #425</div></td><td>Team</td><td><a href="https://claude.ai/artifact/CkF2JdHUnSVbtMm17txgGr#desk">P7</a> <a href="#C11">C11</a></td><td class="c">✓</td><td class="c">✓</td><td class="c">–</td><td class="c">✓</td><td><span class="ok2">Covered</span></td></tr>
+<tr><td>Security page<div class="nt">#425</div></td><td>Team</td><td><a href="#C12">C12</a></td><td class="c">✓</td><td class="c">–</td><td class="c">–</td><td class="c">–</td><td><span class="ok2">Covered</span></td></tr>
+<tr><td>Pause everyone<div class="nt">#384</div></td><td>Team</td><td><a href="#C10">C10</a> account menu</td><td class="c">✓</td><td class="c">–</td><td class="c">✓</td><td class="c">–</td><td><span class="ok2">Covered</span></td></tr>
+<tr><td>A member’s job: Stop, Do it again, Something was wrong, Replay<div class="nt">#397 #400 #401 #410</div></td><td>Team</td><td><a href="https://claude.ai/artifact/CkF2JdHUnSVbtMm17txgGr#desk">P8</a> <a href="#C13">C13</a></td><td class="c">✓</td><td class="c">–</td><td class="c">✓</td><td class="c">✓</td><td><span class="ok2">Covered</span></td></tr>
+<tr><td>Needs you<div class="nt"></div></td><td>Pages</td><td><a href="https://claude.ai/artifact/CkF2JdHUnSVbtMm17txgGr#desk">P6</a> <a href="#C5">C5</a></td><td class="c">✓</td><td class="c">✓</td><td class="c">–</td><td class="c">–</td><td><span class="ok2">Covered</span></td></tr>
+<tr><td>Artifacts<div class="nt">#445</div></td><td>More</td><td><a href="https://claude.ai/artifact/CkF2JdHUnSVbtMm17txgGr#desk">P9</a> <a href="#C14">C14</a></td><td class="c">✓</td><td class="c">✓</td><td class="c">–</td><td class="c">–</td><td><span class="ok2">Covered</span></td></tr>
+<tr><td>Customize: Memory and routines, Connections<div class="nt">#374 #388</div></td><td>More</td><td><a href="https://claude.ai/artifact/CkF2JdHUnSVbtMm17txgGr#desk">P10</a> <a href="#C15">C15</a></td><td class="c">✓</td><td class="c">–</td><td class="c">–</td><td class="c">✓</td><td><span class="ok2">Covered</span></td></tr>
+<tr><td>Activity log with filters and CSV<div class="nt">#403 #445</div></td><td>More</td><td><a href="https://claude.ai/artifact/CkF2JdHUnSVbtMm17txgGr#desk">P11</a> <a href="#C16">C16</a></td><td class="c">✓</td><td class="c">–</td><td class="c">–</td><td class="c">✓</td><td><span class="ok2">Covered</span></td></tr>
+<tr><td>Automations, routines, night-reply allowance<div class="nt">#402 #395 #421 #407 #392</div></td><td>More</td><td><a href="https://claude.ai/artifact/CkF2JdHUnSVbtMm17txgGr#desk">P11</a> <a href="#C17">C17</a></td><td class="c">✓</td><td class="c">–</td><td class="c">–</td><td class="c">✓</td><td><span class="ok2">Covered</span></td></tr>
+<tr><td>Writing a workflow: form, edit, webhook, steps that ask, wait, choose<div class="nt">#368 #408 #405 #280</div></td><td>Settings</td><td><a href="#C18">C18</a></td><td class="c">✓</td><td class="c">–</td><td class="c">–</td><td class="c">✓</td><td><span class="ok2">Covered</span></td></tr>
+<tr><td>Code: lanes, editor tree, Diff, terminals, preview, tests, commit suggestion<div class="nt">#317 #287 #320 #372 #414</div></td><td>Code</td><td><a href="https://claude.ai/artifact/CkF2JdHUnSVbtMm17txgGr#code">P14</a> <a href="https://claude.ai/artifact/CkF2JdHUnSVbtMm17txgGr#code">P15</a> <a href="#C19">C19</a> <a href="#C20">C20</a></td><td class="c">✓</td><td class="c">–</td><td class="c">✓</td><td class="c">✓</td><td><span class="ok2">Covered</span></td></tr>
+<tr><td>Owner’s view, Kit’s one button, Ask Kit to fix it<div class="nt">#346 #354 #356 #396 #404 #363</div></td><td>Code</td><td><a href="https://claude.ai/artifact/CkF2JdHUnSVbtMm17txgGr#code">P14</a> <a href="#C19">C19</a></td><td class="c">✓</td><td class="c">–</td><td class="c">✓</td><td class="c">✓</td><td><span class="ok2">Covered</span></td></tr>
+<tr><td>Lane windows, remote lanes, open in an editor on another Mac<div class="nt">#428 #379 #415</div></td><td>Code</td><td><a href="https://claude.ai/artifact/CkF2JdHUnSVbtMm17txgGr#code">P15</a> <a href="#C20">C20</a></td><td class="c">✓</td><td class="c">–</td><td class="c">–</td><td class="c">–</td><td><span class="ok2">Covered</span></td></tr>
+<tr><td>Machines, roles, simulators, slow links<div class="nt">#352 #366 #376 #413 #351</div></td><td>Machines</td><td><a href="#C21">C21</a> <a href="#C6">C6</a></td><td class="c">✓</td><td class="c">–</td><td class="c">✓</td><td class="c">✓</td><td><span class="ok2">Covered</span></td></tr>
+<tr><td>Remote files from the phone, save conflicts<div class="nt">#350 #371 #416</div></td><td>Phone</td><td><a href="#C22">C22</a></td><td class="c">✓</td><td class="c">–</td><td class="c">–</td><td class="c">✓</td><td><span class="ok2">Covered</span></td></tr>
+<tr><td>Pairing, phone app, Live Activity, Face ID<div class="nt">#310 #429</div></td><td>Phone</td><td><a href="https://claude.ai/artifact/CkF2JdHUnSVbtMm17txgGr#phone">P16 to P19</a> <a href="#C22">C22</a></td><td class="c">✓</td><td class="c">–</td><td class="c">–</td><td class="c">✓</td><td><span class="ok2">Covered</span></td></tr>
+<tr><td>Webhooks without the relay, webhook-only link<div class="nt">#387 #406</div></td><td>Settings</td><td><a href="#C25">C25</a></td><td class="c">✓</td><td class="c">–</td><td class="c">–</td><td class="c">–</td><td><span class="ok2">Covered</span></td></tr>
+<tr><td>Workspaces: switcher, sign up, one per person<div class="nt">#440</div></td><td>Account</td><td><a href="https://claude.ai/artifact/CkF2JdHUnSVbtMm17txgGr#first">P1 to P4</a> <a href="#C23">C23</a></td><td class="c">✓</td><td class="c">–</td><td class="c">–</td><td class="c">✓</td><td><span class="ok2">Covered</span></td></tr>
+<tr><td>How Manut answers: Automatic, own key, coding agent, free allowance<div class="nt">#441. The price after the allowance is the owner’s call</div></td><td>Settings</td><td><a href="#C24">C24</a></td><td class="c">✓</td><td class="c">–</td><td class="c">✓</td><td class="c">✓</td><td><span class="cl2">Your call</span></td></tr>
+<tr><td>Settings: General, Appearance, Text size, Accounts, Agents, MCP, Voice, Shortcuts, Sounds, Updates, Developer<div class="nt">#435 #432 #362 #321</div></td><td>Settings</td><td><a href="https://claude.ai/artifact/CkF2JdHUnSVbtMm17txgGr#desk">P12</a> <a href="#C25">C25</a></td><td class="c">✓</td><td class="c">–</td><td class="c">–</td><td class="c">–</td><td><span class="ok2">Covered</span></td></tr>
+<tr><td>Budget and cost<div class="nt">#382</div></td><td>Account</td><td><a href="#C26">C26</a> <a href="#C1">C1</a></td><td class="c">✓</td><td class="c">–</td><td class="c">–</td><td class="c">✓</td><td><span class="ok2">Covered</span></td></tr>
+<tr><td>Offline, failed load, reconnect after reload, update ready<div class="nt">#380 #399 #428</div></td><td>Global</td><td><a href="#C26">C26</a> <a href="#C25">C25</a></td><td class="c">✓</td><td class="c">–</td><td class="c">✓</td><td class="c">✓</td><td><span class="ok2">Covered</span></td></tr>
+<tr><td>Web links: join, approve, delete, paid, web app<div class="nt"></div></td><td>Web</td><td><a href="https://claude.ai/artifact/CkF2JdHUnSVbtMm17txgGr#web">P20 to P23</a> <a href="#C27">C27</a></td><td class="c">✓</td><td class="c">–</td><td class="c">–</td><td class="c">✓</td><td><span class="ok2">Covered</span></td></tr>
+<tr><td>Operator console<div class="nt">Restyle only; its empty and error states are not drawn yet</div></td><td>Ops</td><td><a href="https://claude.ai/artifact/CkF2JdHUnSVbtMm17txgGr#ops">P24</a></td><td class="c">✓</td><td class="c">–</td><td class="c">–</td><td class="c">–</td><td><span class="gap">Gap</span></td></tr>
+<tr><td>No “shop” on screen; starter templates and role names<div class="nt">#439 #442 #444. Which templates and whether “See sales” becomes “See income” are the owner’s calls</div></td><td>Words</td><td><a href="https://claude.ai/artifact/7vt5b57FwrvwPsgfNEEZnv">First page</a> <a href="#C8">C8</a></td><td class="c">✓</td><td class="c">–</td><td class="c">–</td><td class="c">–</td><td><span class="cl2">Your call</span></td></tr>
+<tr><td>Thai dictionary<div class="nt">Wording, not a screen; needs its own item</div></td><td>Words</td><td>none</td><td class="c">–</td><td class="c">–</td><td class="c">–</td><td class="c">–</td><td><span class="gap">Gap</span></td></tr>
+<tr><td>ko, ja, zh wording<div class="nt">#375 #439 need a native read; no design change</div></td><td>Words</td><td>none</td><td class="c">–</td><td class="c">–</td><td class="c">–</td><td class="c">–</td><td><span class="gap">Gap</span></td></tr>
+<tr><td>Windows and Android<div class="nt">#431 marked later</div></td><td>Later</td><td>none</td><td class="c">–</td><td class="c">–</td><td class="c">–</td><td class="c">–</td><td><span class="lat">Later</span></td></tr>
+</tbody></table></div>
+<h3 style="margin-top:26px">No screen of their own</h3><p class="meta" style="max-width:80ch">These pull requests change what happens underneath (the Rust session core, the journal, approvals in Rust, asking rules, masking, the lane sandbox, CI and release plumbing), so they have no screen. Where they surface, they surface in a state drawn above: a reload that keeps chats (C26), an ask that settles once (C3), a slow link (C21). #284 #385 #409 #423 #419 #422 #426 #347 #361 #355 #389 #398 #349 #348 #411 #418 #369 #412 #386 #427 #377 #383 #417 #434 #433 #431 #393 #359 #390 #303 #373.</p>
+</div></section>
+<!-- ============ CHAT ============ -->
+<section class="band" id="chat"><div class="wrap">
+ <h2>Chat: every state of a turn</h2>
+ <p class="meta">The chat column, the box and the cards from the first page, now with what happens while a turn runs, when it stops, and when something fails.</p>
+ <div class="grid">
+  <figure id="C1"><div class="fr"><div class="sbm" data-on="t1"></div><div class="mn"><div class="hd">ตอบลูกค้าเรื่องเค้กวันเกิด</div>
+   <div class="col">
+    <div class="you">ช่วยร่างคำตอบลูกค้าเรื่องเค้กวันเกิดหน่อย</div>
+    <div class="ans"><span class="ava" data-m="manut" style="width:20px;height:20px"></span><div><b>Manut</b><div>ได้เลย Mali ร่างไว้ให้แล้วนะ ส่งได้เมื่อคุณกด Send</div><div class="arow"><span>⧉ Copy</span><span>↻ Regenerate</span><span>฿0.42</span></div></div></div>
+    <div class="ans"><span class="ava" data-m="mali" data-s="work" style="width:20px;height:20px"></span><div><b>Mali</b><div class="shim">Reading 3 earlier chats with คุณฝน…</div><div class="mut" style="font-size:10.5px">2 helpers · 0:14</div></div></div>
+    <div class="err">This answer stopped halfway: the connection dropped. <span class="btn">Try again</span></div>
+    <div class="mut" style="font-size:10.5px;text-align:center">— You stopped this turn. Nothing was sent. —</div>
+   </div>
+   <div class="box"><span class="ph">Ask Manut anything</span><div class="tl"><span class="cir">+</span><span class="chip">Asks first</span><span class="s"><span class="cir p">■</span></span></div></div>
+  </div></div>
+  <figcaption><b>C1 · A turn: working, answered, stopped, failed</b>Under the last answer: Copy, Regenerate and the turn’s exact cost. While a member works, one shimmer line says what it is doing and counts helpers. A stop or a dropped connection leaves one plain line and a way forward.<span class="was">#437 Regenerate, #382 cost per turn, item 167 helper count, #423 end of turn.</span><span class="sts"><i>default</i><i>loading</i><i>error</i><i>stopped</i></span></figcaption></figure>
+
+  <figure id="C2"><div class="fr solo" style="height:400px"><div class="mn" style="padding:10px 0;gap:8px;justify-content:flex-start">
+    <div class="box" style="margin:0 auto"><div class="file">📄 menu-dec.txt · 4,210 characters <span class="mut" style="margin-left:auto">×</span></div><span>ทำโพสต์ลดราคาเค้กปีใหม่ ใช้ราคาจากไฟล์นี้</span><div class="tl"><span class="cir">+</span><span class="chip">@Ploy</span><span class="s"><span class="cir p">↑</span></span></div></div>
+    <div class="box" style="margin:0 auto"><div class="file bad">📄 orders-2026.csv is 48,900 characters. Attach up to 20,000, or ask Nok to read it as a file.</div><span class="ph">Ask Manut anything</span><div class="tl"><span class="cir">+</span><span class="s"><span class="cir p" style="opacity:.35">↑</span></span></div></div>
+    <div class="box" style="margin:0 auto"><div class="queued">Queued: “แล้วส่งให้คุณฝนด้วยนะ” · sends when Ploy finishes <span class="mut" style="margin-left:auto">Edit · ×</span></div><span class="ph">Ploy is working…</span><div class="tl"><span class="cir">+</span><span class="s"><span class="cir p">■</span></span></div></div>
+    <div class="box" style="margin:0 auto;border-style:dashed"><span>ขอบคุณที่สั่งนะ เจอกันเสาร์นี้</span><div class="tl"><span class="chip" style="background:var(--warnbg);border-color:transparent">Offline · kept as a draft</span><span class="s"><span class="cir p" style="opacity:.35">↑</span></span></div></div>
+  </div></div>
+  <figcaption><b>C2 · The box: a file, a file too big, a queued message, offline</b>A text file sits above the words. Over the limit, the box says so and offers another way. While a turn runs, a new message waits in a queue you can edit. Offline, what you type is kept as a draft and sends when you are back.<span class="was">#394 text files, #291 queue and drafts, #443 one box.</span><span class="sts"><i>default</i><i>error</i><i>busy</i><i>offline</i></span></figcaption></figure>
+
+  <figure id="C3"><div class="fr solo"><div class="mn"><div class="col" style="max-width:520px;padding-top:12px">
+    <div class="card ap"><span class="lab">Send a LINE reply · from Mali</span><div>“ได้เลย เค้ก 2 ปอนด์ส่งเสาร์นี้ 850 บาท”</div><div class="acts"><span class="btn p">Send it</span><span class="btn">Change</span><span class="btn">Not now</span><span class="mut" style="margin-left:auto">to คุณฝน</span></div></div>
+    <div class="card done"><span class="lab ok">Sent · 14:02</span><div class="mut">LINE reply to คุณฝน · “ได้เลย เค้ก 2 ปอนด์…”</div></div>
+    <div class="card done"><span class="lab mu">Answered on your phone · 14:05</span><div class="mut">Pay ฿349.00 for baandang.co · Not now</div></div>
+    <div class="card done"><span class="lab mu">Expired at 18:00</span><div class="mut">Post the New Year promotion · <a>Ask again</a></div></div>
+    <div class="card" style="border-color:color-mix(in srgb,var(--bad) 40%,var(--line))"><span class="lab bd">Didn’t send</span><div>LINE refused the reply: คุณฝน blocked this account. Nothing was sent.</div><div class="acts"><span class="btn">Copy the text</span><span class="btn">Tell Mali</span></div></div>
+  </div></div></div>
+  <figcaption><b>C3 · One approval, every ending</b>Waiting, sent, answered elsewhere, expired, and failed after you said yes. Once settled, the buttons go and never come back, and a failure says nothing was sent twice.<span class="was">approval-core, #409 asks in the core.</span><span class="sts"><i>waiting</i><i>done</i><i>settled elsewhere</i><i>expired</i><i>error</i></span></figcaption></figure>
+
+  <figure id="C4"><div class="fr"><div class="sbm" data-on="srch"></div><div class="mn" style="filter:saturate(.6)"><div class="hd">Search</div></div>
+    <div class="srch" style="left:calc(50% + 75px);top:10%"><div class="q">ราคาส่งไปรษณีย์ญี่ปุ่น</div><div style="padding:16px 12px;text-align:center"><div><b>Nothing has “ราคาส่งไปรษณีย์ญี่ปุ่น” yet</b></div><div class="mut">Searched 214 chats, files and drafts.</div></div><div class="it h">✦ Ask Manut instead <small>Enter</small></div></div>
+    <div class="srch" style="left:calc(50% + 75px);top:58%"><div class="q">ราคาเค้ก</div><div class="g2">Chats</div><div class="sk" style="width:70%"></div><div class="sk" style="width:55%"></div></div>
+  </div>
+  <figcaption><b>C4 · Search: no match, and still searching</b>No match offers to ask Manut instead. A long history shows skeleton rows while it searches, never a spinner over the list.<span class="was">#437 full-text history, #438 one keystroke.</span><span class="sts"><i>empty</i><i>loading</i></span></figcaption></figure>
+
+  <figure id="C5"><div class="fr"><div class="sbm" data-on="need"></div><div class="mn"><div class="hd">Needs you</div>
+    <div class="center"><span class="bu" data-m="manut" data-s="done" style="width:70px"></span><p class="big" style="font-size:16px">Nothing needs you</p><p class="mut" style="text-align:center;margin:0">When a member wants to send, post or pay, it shows here first. You answered 5 today.</p></div></div></div>
+  <figcaption><b>C5 · Needs you, all clear</b>The empty page cheers once and then stays still.<span class="was">Needs you page, restyled.</span><span class="sts"><i>empty</i></span></figcaption></figure>
+
+  <figure id="C6"><div class="fr"><div class="sbm" data-on="new"></div><div class="mn"><div class="center" style="max-width:420px">
+    <div class="tbar"><span>Chat</span><span class="on">Make with Kit</span></div>
+    <p class="big">What should Kit make?</p>
+    <div class="box" style="margin:0;width:100%"><span class="ph">Describe the change, or paste an error</span><div class="tl"><span class="cir">+</span><span class="chip">เครื่องนี้ ⌄</span><span class="chip">order-form</span><span class="s"><span class="cir p">↑</span></span></div></div>
+    <div class="pop" style="position:static;width:100%"><div class="h">💻 This Mac · Anything</div><div>🖥 Mac Studio · order-form, website</div><div class="mut">📱 Fronk’s iPhone · can’t run code</div><hr><div class="mut">⚠ MacBook Air · offline since 09:12</div></div>
+    <div class="card" style="width:100%;font-size:11px"><b>No machine can run Kit right now.</b> Open Manut on a Mac, or <a>pair one</a>. You can still chat.</div>
+  </div></div></div>
+  <figcaption><b>C6 · Make with Kit: picking a machine</b>The strip above the box names the machine; its menu picks by each machine’s role and greys out ones that are offline. With none available, it says what still works.<span class="was">#360 Ask Kit from Home, #352 and #366 machine roles.</span><span class="sts"><i>default</i><i>offline</i><i>empty</i></span></figcaption></figure>
+
+  <figure id="C7"><div class="fr"><div class="sbm" data-on="man"></div><div class="mn"><div class="hd"><span class="ava" data-m="manut" style="width:18px;height:18px"></span>Manut</div>
+    <div class="col">
+     <div class="card"><span class="lab mu">First week · 2 of 5</span><div>What time do you stop taking orders for the next day?</div><div class="acts"><span class="btn">16:00</span><span class="btn">18:00</span><span class="btn">Type it</span><span class="mut" style="margin-left:auto">Skip</span></div></div>
+     <div class="card ap"><span class="lab">Allowance · from Mali</span><div>Reply to order-status questions after 22:00 without asking each time?</div><div class="acts"><span class="btn p">Allow for this routine</span><span class="btn">Not now</span></div></div>
+     <div class="feed"><span class="ava" data-m="arm" data-s="done" style="width:18px;height:18px"></span><div><b>Arm</b> · 10:40<br>Every order this week is paid. That’s a first 🎉</div></div>
+     <div class="feed mut"><span class="ava" data-m="nok" style="width:18px;height:18px"></span><div><b>Nok</b> · Mon<br>Saturday orders nearly double after a Thursday post. Want Ploy to draft one?</div></div>
+    </div></div></div>
+  <figcaption><b>C7 · The Manut page: first-week questions, allowances, updates</b>First-week questions are cards with quick answers; answers become facts with you as the source. A standing allowance to grant shows here as a card. Under them, short updates the team posts.<span class="was">#318 first-week questions, #421 night replies.</span><span class="call newwork">feed needs new runtime work</span><span class="sts"><i>default</i></span></figcaption></figure>
+ </div>
+</div></section>
+<!-- ============ TEAM ============ -->
+<section class="band" id="team"><div class="wrap">
+ <h2>My team, people and jobs</h2>
+ <p class="meta">A new workspace starts with no members. Every add, remove, pause and job control is drawn here with its ending.</p>
+ <div class="grid">
+  <figure id="C8"><div class="fr"><div class="sbm" data-on="team"></div><div class="mn"><div class="hd">My team</div>
+   <div class="center" style="max-width:420px"><span class="bu" data-m="manut" data-s="join" style="width:60px"></span><p class="big" style="font-size:16px">Add your first member</p><p class="mut" style="margin:0;text-align:center">Pick what you need help with. You can rename them and change their look.</p>
+    <div class="cards3"><div class="card"><span class="ava" data-m="mali" style="width:26px;height:26px"></span><b>Replies</b>Answers customers in LINE</div><div class="card"><span class="ava" data-m="ploy" style="width:26px;height:26px"></span><b>Posts</b>Writes and plans posts</div><div class="card"><span class="ava" data-m="arm" style="width:26px;height:26px"></span><b>Payments</b>Chases and records</div><div class="card"><span class="ava" data-m="kit" style="width:26px;height:26px"></span><b>Builder</b>Makes and fixes apps</div><div class="card"><span class="ava" data-m="nok" style="width:26px;height:26px"></span><b>Research</b>Finds and compares</div><div class="card" style="border-style:dashed;color:var(--muted)"><b>Your own</b>Describe a job</div></div>
+   </div></div></div>
+  <figcaption><b>C8 · My team, empty, with templates</b>A fresh workspace has no members; the page is the template picker. Adding one plays its wave once.<span class="was">#420 members as templates.</span><span class="sts"><i>empty</i><i>join</i></span></figcaption></figure>
+
+  <figure id="C9"><div class="fr"><div class="sbm" data-on="team"></div><div class="mn" style="filter:saturate(.7)"><div class="hd">My team</div></div>
+   <div class="scrim"><div class="card ap" style="width:70%;background:var(--card)"><span class="lab">Remove a member</span><div style="display:flex;gap:8px;align-items:center"><span class="ava" data-m="ploy" data-s="paused" style="width:30px;height:30px"></span><div>Remove <b>Ploy</b>? Her 3 routines stop and her chats stay in your history.</div></div><div class="acts"><span class="btn dg">Remove Ploy</span><span class="btn">Keep</span></div></div></div></div>
+  <figcaption><b>C9 · Removing a member</b>Removing goes through the shared removal approval, says what stops and what stays, and uses the one red button.<span class="was">#420, #395 shared removal approval.</span><span class="sts"><i>confirm</i></span></figcaption></figure>
+
+  <figure id="C10"><div class="fr"><div class="sbm" data-on="team"></div><div class="mn"><div class="hd">My team <span class="sp"><span class="btn">Resume everyone</span></span></div>
+   <div class="col" style="max-width:520px"><div class="bnr info">Everyone is paused. Jobs stop at the next safe point, then wait.</div>
+    <div class="tiles"><div class="tile"><span class="bu" data-m="mali" data-s="work" style="width:44px"></span><b>Mali</b><span class="st"><i></i>Stopping after this reply…</span></div><div class="tile"><span class="bu" data-m="kit" data-s="paused" style="width:44px"></span><b>Kit</b><span class="st idle"><i></i>Paused at a safe point</span></div><div class="tile"><span class="bu" data-m="arm" data-s="paused" style="width:44px"></span><b>Arm</b><span class="st idle"><i></i>Paused</span></div></div>
+   </div></div></div>
+  <figcaption><b>C10 · Pause everyone</b>One click in the team header or the account menu. A member mid-task finishes the step it is on, so nothing is left half sent, then waits. A banner says so until you resume.<span class="was">#384 pause at the next safe point.</span><span class="sts"><i>stopping</i><i>paused</i></span></figcaption></figure>
+
+  <figure id="C11"><div class="fr"><div class="sbm" data-on="team"></div><div class="mn"><div class="hd">My team › People <span class="sp"><span class="btn p">Invite</span></span></div>
+   <div class="col" style="max-width:520px">
+    <div class="list">
+     <div class="li"><span class="ava" data-m="fronk" style="width:22px;height:22px"></span>Fronk <span class="mut">Owner</span></div>
+     <div class="li"><span class="ava" data-m="jum" style="width:22px;height:22px"></span>Jum <span class="mut">Sees orders and chats · 9:00–18:00</span><span class="x"><span class="btn">···</span></span></div>
+     <div class="li"><span class="av" style="background:var(--line);color:var(--muted)">?</span>nan@… <span class="mut">Invited · link expires in 2 days</span><span class="x"><span class="btn">Resend</span></span></div>
+     <div class="li mut"><span class="av" style="background:var(--line);color:var(--muted)">?</span>pim@… <span>Invite expired</span><span class="x"><span class="btn">Invite again</span></span></div>
+    </div>
+    <div class="card" style="font-size:11px"><b>What Jum can see</b><div class="set"><span>Orders and customer chats</span><span class="tg"></span></div><div class="set"><span>Money and payments</span><span class="tg off"></span></div><div class="set"><span>Usual hours</span><span class="v">9:00–18:00 · off outside</span></div></div>
+    <p class="mut" style="font-size:10.5px;margin:0">3 of 3 helper places used. Remove someone to invite another.</p>
+   </div></div></div>
+  <figcaption><b>C11 · People: invite, what each may see, usual hours</b>Up to three helpers, free. An invite holds a place until it expires. Each helper has switches for what they may see and optional usual hours. At three, Invite explains why it is off.<span class="was">#424 helpers, #425 usual hours.</span><span class="sts"><i>default</i><i>pending</i><i>expired</i><i>full</i></span></figcaption></figure>
+
+  <figure id="C12"><div class="fr solo"><div class="mn"><div class="scrim" style="position:static;flex:1"><div class="modal"><div class="nav"><div class="r">General</div><div class="r">Appearance</div><div class="r on">Security</div><div class="r">How Manut answers</div><div class="r">Machines</div><div class="r">Sharing</div><div class="r">Updates</div></div>
+   <div class="body"><b style="font-size:13px">Security</b>
+    <div class="set">Signed in on<span class="v">This Mac, Fronk’s iPhone</span></div>
+    <div class="set">Face ID for sends and spends<span class="v">once per 15 min</span></div>
+    <div class="set">Helpers outside usual hours<span class="tg off"></span></div>
+    <div class="set">Sign-ins Manut keeps for sites<span class="v">4 · in the vault</span></div>
+    <div class="set">Last unusual sign-in<span class="v">None</span></div>
+    <div class="set" style="border:0"><span class="btn">Sign out everywhere else</span></div>
+   </div></div></div></div></div>
+  <figcaption><b>C12 · Settings › Security</b>Where you are signed in, how often Face ID asks, helper hours and the vault, on one page.<span class="was">#425 the owner’s Security page.</span><span class="sts"><i>default</i></span></figcaption></figure>
+
+  <figure id="C13"><div class="fr" style="height:430px"><div class="sbm" data-on="t2"></div><div class="mn"><div class="split"><div style="padding:8px 10px;display:flex;flex-direction:column;gap:8px"><div class="you" style="font-size:11px">ทำโพสต์คริสต์มาส</div><div class="ans"><span class="ava" data-m="ploy" data-s="work" style="width:18px;height:18px"></span><div style="font-size:11px"><b>Ploy</b><div>Job opened on the right.</div></div></div></div>
+   <div class="cv"><div style="display:flex;gap:6px;align-items:center"><b>Christmas post</b><span class="tagw">Working · 3 of 5 steps</span><span class="btn" style="margin-left:auto">■ Stop</span></div>
+    <div class="bar"><i style="width:60%"></i></div>
+    <div class="mut" style="font-size:11px">✓ Read last year’s post · ✓ Picked 3 photos · ● Writing the caption…</div>
+    <div class="card" style="font-size:11px"><b>Stopping…</b> Ploy finishes this step, then stops. Nothing is posted.</div>
+    <div class="card done" style="font-size:11px"><b>Stopped at step 3.</b><div class="acts"><span class="btn">Do it again with a note</span><span class="btn">Something was wrong</span><span class="btn">Replay as a test</span></div></div>
+    <div class="card" style="font-size:11px;border-color:color-mix(in srgb,var(--bad) 40%,var(--line))"><span class="lab bd">Failed at step 2</span><div>The photo folder moved. <a>Pick the folder</a> and Ploy goes on from step 2.</div></div>
+   </div></div></div></div>
+  <figcaption><b>C13 · A member’s job, as a canvas</b>The job opens beside the chat. Running: steps and a bar that fills once, with Stop. Stopping waits for a safe point. Stopped or done: Do it again with a note, Something was wrong, Replay as a test. Failed: what broke and how to go on.<span class="was">#397 Stop, #400 Do it again with a note, #401 the three buttons, #410 one progress bar.</span><span class="sts"><i>working</i><i>stopping</i><i>stopped</i><i>error</i></span></figcaption></figure>
+ </div>
+</div></section>
+
+<!-- ============ MORE ============ -->
+<section class="band" id="more"><div class="wrap">
+ <h2>Under More: Artifacts, Customize, Activity, Automations</h2>
+ <p class="meta">The pages that moved off the sidebar, each with its empty and error state.</p>
+ <div class="grid">
+  <figure id="C14"><div class="fr"><div class="sbm" data-on="more"></div><div class="mn"><div class="hd">Artifacts <small>12</small></div>
+   <div class="col" style="max-width:520px"><div class="thumbs"><div class="th"><div class="im">Price list</div><div>Price list Dec.pdf</div></div><div class="th"><div class="im">Post</div><div>Christmas post</div></div><div class="th"><div class="im">App</div><div>Order form</div></div></div>
+    <div class="card" style="text-align:center;padding:16px"><b>No artifacts yet</b><div class="mut">Drafts, files and small apps your team makes are kept here.</div></div></div></div></div>
+  <figcaption><b>C14 · Artifacts</b>A grid of what the team made. Shown with and without anything in it.<span class="was">#445 empty Artifacts page.</span><span class="sts"><i>default</i><i>empty</i></span></figcaption></figure>
+
+  <figure id="C15"><div class="fr"><div class="sbm" data-on="more"></div><div class="mn"><div class="hd">Customize <span class="tbar" style="margin-left:8px"><span>Memory and routines</span><span class="on">Connections</span></span></div>
+   <div class="col" style="max-width:520px"><div class="list">
+    <div class="li">🟢 LINE Official · baandang <span class="mut">Signed in</span><span class="x"><span class="btn">···</span></span></div>
+    <div class="li">🟢 <span class="edit">shopee.co.th → <b>Shopee shop</b></span><span class="x"><span class="btn p">Save name</span></span></div>
+    <div class="li">🟠 Google Drive <span class="mut">Sign-in expired</span><span class="x"><span class="btn w">Sign in again</span></span></div>
+    <div class="li mut">⚪ Facebook Page <span>Not connected</span><span class="x"><span class="btn">Connect</span></span></div>
+   </div><p class="mut" style="font-size:10.5px;margin:0">Passwords stay in the vault. Members never see them, only use them.</p></div></div></div>
+  <figcaption><b>C15 · Customize › Connections</b>Sign-ins Manut uses, each with a name you choose for its site, and an expired sign-in that asks you to sign in again.<span class="was">#374 rename a sign-in’s site, #388 outpost sign-in.</span><span class="sts"><i>default</i><i>editing</i><i>expired</i></span></figcaption></figure>
+
+  <figure id="C16"><div class="fr"><div class="sbm" data-on="more"></div><div class="mn"><div class="hd">Activity <span class="sp"><span class="btn">Download CSV</span></span></div>
+   <div class="col" style="max-width:520px"><div style="display:flex;gap:5px"><span class="chip on">Everyone</span><span class="chip">Sends</span><span class="chip">Spends</span><span class="chip">Today ⌄</span></div>
+    <div class="list"><div class="li"><span class="ava" data-m="mali" style="width:18px;height:18px"></span>Sent a LINE reply to คุณฝน <span class="x mut">14:02 · you approved</span></div><div class="li"><span class="ava" data-m="arm" style="width:18px;height:18px"></span>Sent 2 payment reminders <span class="x mut">10:40 · allowance</span></div><div class="li"><span class="ava" data-m="kit" style="width:18px;height:18px"></span>Paid ฿349.00 for baandang.co <span class="x mut">Mon · you approved</span></div></div>
+    <div class="toast">Saved activity-dec.csv to Downloads</div>
+    <div class="err" style="font-size:11px">Couldn’t save: Downloads is full. <span class="btn">Choose a folder</span></div>
+   </div></div></div>
+  <figcaption><b>C16 · Activity</b>Everything the team did, with who allowed it. Filters by person, kind and day. Download CSV saves through the system dialog, then a toast, or an error that says why.<span class="was">#403 CSV download, #445 Activity filters.</span><span class="sts"><i>default</i><i>done</i><i>error</i></span></figcaption></figure>
+
+  <figure id="C17"><div class="fr"><div class="sbm" data-on="more"></div><div class="mn"><div class="hd">Automations <span class="sp"><span class="btn p">+ New</span></span></div>
+   <div class="col" style="max-width:520px"><div class="list">
+    <div class="li"><span class="ava" data-m="mali" style="width:18px;height:18px"></span><div>Night order-status replies<br><span class="mut" style="font-size:10.5px">Every night 22:00–08:00 · runs under your allowance</span></div><span class="x"><span class="tg"></span></span></div>
+    <div class="li"><span class="ava" data-m="arm" style="width:18px;height:18px"></span><div>Payment reminders<br><span class="mut" style="font-size:10.5px">Mondays 10:00 · asks each time</span></div><span class="x"><span class="tg"></span></span></div>
+    <div class="li"><span class="ava" data-m="ploy" style="width:18px;height:18px"></span><div>Weekly post plan<br><span class="mut" style="font-size:10.5px;color:var(--bad)">Stopped at step 3 of 5 · Sat</span></div><span class="x"><span class="btn">Go on from step 4</span></span></div>
+   </div>
+   <div class="card" style="font-size:11px"><b>Allowance for night replies</b> · granted 1 Dec · 14 replies sent <span class="btn" style="float:right">Revoke</span></div></div></div></div>
+  <figcaption><b>C17 · Automations</b>Routines and workflows in one list, each with who runs it and how it asks. A stopped run offers to go on from the next step. A granted allowance shows how often it was used, with Revoke. Delete goes through the removal approval.<span class="was">#402 Automations page, #421 night replies, #407 go on, #395 removal.</span><span class="sts"><i>default</i><i>stopped</i></span></figcaption></figure>
+
+  <figure id="C18"><div class="fr solo" style="height:430px"><div class="mn"><div class="scrim" style="position:static;flex:1"><div class="modal"><div class="nav"><div class="r">General</div><div class="r on">Workflows</div><div class="r">Agents</div><div class="r">MCP</div></div>
+   <div class="body" style="gap:6px"><b style="font-size:13px">New workflow</b>
+    <div class="in" style="color:var(--ink)">Name: Weekly post plan</div>
+    <div class="in">When: Every Saturday 09:00 ⌄ · or a webhook <span class="chip">Copy URL</span></div>
+    <div class="steps"><div>1 · Ploy reads last week’s orders</div><div>2 · Ploy drafts 3 posts</div><div class="ask">3 · <b>Ask me</b> which post to use</div><div>4 · <b>Wait</b> until Thursday 18:00</div><div>5 · Post it (asks first)</div></div>
+    <div style="display:flex;gap:6px"><span class="btn">+ Step</span><span class="btn">📁 Folder</span><span class="btn p" style="margin-left:auto">Save</span></div>
+    <div class="err" style="font-size:11px">Step 5 needs a page to post to. Connect Facebook first.</div>
+   </div></div></div></div></div>
+  <figcaption><b>C18 · Writing a workflow</b>A form in Settings: a name, when it runs (a time or a webhook), and steps that do, ask, wait or choose. A step that can’t run yet says why before you save. Edit opens the same form.<span class="was">#368 form, #408 edit, webhook and folder, #405 steps that ask, wait or choose.</span><span class="sts"><i>new</i><i>edit</i><i>error</i></span></figcaption></figure>
+ </div>
+</div></section>
+<!-- ============ CODE ============ -->
+<section class="band" id="codex"><div class="wrap">
+ <h2>Code room: the owner’s view and the developer’s view, in every state</h2>
+ <p class="meta">Screens 14 and 15 on the platform page set the room. These add what a lane says while Kit works and what Kit’s one button does.</p>
+ <div class="grid">
+  <figure id="C19"><div class="fr"><div class="sbm" data-on="code"></div><div class="mn"><div class="hd">Order form <span class="tagw">Kit working</span><span class="sp"><span class="btn">Developer view</span></span></div>
+   <div class="col">
+    <div class="you">ทำปุ่มสั่งซ้ำในหน้าออเดอร์</div>
+    <div class="turn">✓ Worked for 2m 41s, 6 steps <span class="mut">· details</span></div>
+    <div class="okc">Checked: 14 tests passed</div>
+    <div class="card"><b>Ready to use</b><div class="mut">The change is fresh and checked.</div><div class="acts"><span class="btn p">Merge</span></div></div>
+    <div class="card"><b>main moved since Kit started</b><div class="mut">2 new changes on main.</div><div class="acts"><span class="btn p">Send for review</span><span class="btn">Use this change</span></div></div>
+    <div class="card" style="border-color:color-mix(in srgb,var(--bad) 40%,var(--line))"><span class="lab bd">2 tests failed</span><div class="mono">order.test.ts › reorder keeps the note</div><div class="acts"><span class="btn p">Ask Kit to fix it</span></div></div>
+   </div></div></div>
+  <figcaption><b>C19 · A lane in the owner’s view</b>Each turn is one plain line. Kit’s one button changes with the request: Merge only when fresh and checked; otherwise Send for review or Use this change; failing tests offer Ask Kit to fix it. A moved main says so on the lane.<span class="was">#354, #356, #396, #404, #363, #320, #378, #348, #349.</span><span class="sts"><i>ready</i><i>stale</i><i>failed</i></span></figcaption></figure>
+
+  <figure id="C20"><div class="fr"><div class="sbm" data-on="code"></div><div class="mn"><div class="split"><div style="padding:8px;display:flex;flex-direction:column;gap:4px;font-size:11px">
+    <b>Files</b><div>▾ src</div><div style="padding-left:10px">order.tsx <i class="dotc"></i></div><div style="padding-left:10px">order.test.ts <i class="dotc"></i></div><div style="padding-left:10px">api.ts</div>
+    <div class="g" style="padding-left:0">Kept lane folders</div><div class="li" style="padding:3px 0">reorder-button · 2 days <span class="x"><span class="btn">Remove</span></span></div>
+    <div class="li" style="padding:3px 0">Open on Mac Studio in VS Code <span class="x"><span class="btn">Open… (Touch ID)</span></span></div>
+   </div>
+   <div class="cv"><b>Diff · 2 files</b><div class="diff"><div class="dl">- &lt;Button&gt;Order&lt;/Button&gt;</div><div class="a">+ &lt;Button&gt;Order again&lt;/Button&gt;</div></div>
+    <div class="card" style="font-size:11px"><b>Suggested commit message</b><div class="mono">Add “Order again” to past orders</div><div class="acts"><span class="btn">Copy</span><span class="mut">Never commits by itself</span></div></div>
+    <div class="term">$ pnpm test<br>✓ 14 passed</div>
+   </div></div></div></div>
+  <figcaption><b>C20 · Developer view details</b>Files as a tree with change dots and saving; Diff for any session; a model-written commit message you copy; kept lane folders you can remove; opening a lane on another Mac with Touch ID; an editor per project; a no-project chat in a scratch folder.<span class="was">#317, #287, #372, #414, #370, #379, #415, #364, #365, #398.</span><span class="sts"><i>default</i></span></figcaption></figure>
+ </div>
+</div></section>
+
+<!-- ============ MACHINES & PHONE ============ -->
+<section class="band" id="mach"><div class="wrap">
+ <h2>Machines, the phone and files from afar</h2>
+ <div class="grid">
+  <figure id="C21"><div class="fr solo"><div class="mn"><div class="scrim" style="position:static;flex:1"><div class="modal"><div class="nav"><div class="r">General</div><div class="r on">Machines</div><div class="r">Sharing</div></div>
+   <div class="body"><b style="font-size:13px">Machines</b>
+    <div class="set"><span>💻 This Mac<br><span class="mut" style="font-size:10.5px">Anything · Xcode 17.2 · 2 simulators</span></span><span class="v">Online</span></div>
+    <div class="set"><span>🖥 Mac Studio<br><span class="mut" style="font-size:10.5px">Only order-form, website · Android SDK 36</span></span><span class="btn">Simulators ⌄</span></div>
+    <div class="set"><span>💻 MacBook Air<br><span class="mut" style="font-size:10.5px">Offline since 09:12</span></span><span class="v" style="color:var(--warn)">Offline</span></div>
+    <div class="set" style="border:0"><span class="mut">On a weak link, chats say “Still loading” and keep your place.</span></div>
+    <span class="btn" style="align-self:flex-start">Pair another machine</span>
+   </div></div></div></div></div>
+  <figcaption><b>C21 · Settings › Machines</b>Each machine with its role (anything, or certain projects), its tools and simulators, and whether it is online. A slow link keeps the session and says “Still loading”.<span class="was">#352, #366, #376, #413, #351.</span><span class="sts"><i>default</i><i>offline</i><i>slow</i></span></figcaption></figure>
+
+  <figure id="C22"><div class="grid ph" style="margin:0;gap:10px;grid-template-columns:repeat(2,minmax(0,1fr))">
+   <div class="phn" style="height:440px"><div class="scr"><div class="sbar"><span>14:20</span><span>●●●</span></div><div class="ptop">‹ order.tsx <span class="sp mut" style="font-weight:500">Mac Studio</span></div>
+    <div class="pbody"><div class="diff" style="font-size:10px">export function Order() {<br>&nbsp;&nbsp;return &lt;Button&gt;Order again&lt;/Button&gt;</div>
+     <div class="card" style="font-size:11px;border-color:color-mix(in srgb,var(--warn) 50%,var(--line))"><b>Changed on the Mac while you edited</b><div class="mut">Your version is kept. Pick one.</div><div class="acts"><span class="btn p">Keep mine</span><span class="btn">Use the Mac’s</span></div></div></div>
+    <div class="pbox">Save <span class="s"><span class="cir p">✓</span></span></div></div></div>
+   <div class="phn" style="height:440px;background:#111"><div class="scr" style="background:#1b1b1a;color:#f3f2ee"><div class="sbar"><span></span><span>14:21</span></div>
+    <div style="margin:60px 12px 0;background:rgba(255,255,255,.12);border-radius:20px;padding:10px 12px;font-size:11px;display:flex;gap:8px;align-items:center"><span class="ava" data-m="kit" data-s="work" style="width:24px;height:24px"></span><div><b>Kit · working</b><br>3 of 5 steps · 1 needs you</div></div>
+    <div style="margin:10px auto;background:#000;border-radius:999px;padding:6px 14px;font-size:10.5px;display:flex;gap:8px;align-items:center"><span class="ava" data-m="kit" data-s="work" style="width:14px;height:14px"></span>Kit · 3/5</div>
+    <div class="sheet" style="background:#262624;color:#f3f2ee;border-color:#30302d"><div class="grab"></div><b>Pair again</b><span style="font-size:11px;opacity:.8">This phone lost its link to Fronk’s Mac. Open Manut on the Mac and scan the code.</span><span class="btn p" style="text-align:center;padding:8px;background:#f3f2ee;color:#111">Scan</span></div>
+   </div></div>
+  </div>
+  <figcaption><b>C22 · Phone: a remote file, the Live Activity, pairing lost</b>Read and save a lane’s file from the phone; a clash becomes a choice, never a silent overwrite. The Lock Screen and Dynamic Island show status words and counts only. A lost link asks to pair again.<span class="was">#350, #371, #416 remote files; #310 Live Activity; #429 phone host.</span><span class="sts"><i>conflict</i><i>live</i><i>error</i></span></figcaption></figure>
+ </div>
+</div></section>
+
+<!-- ============ ACCOUNT ============ -->
+<section class="band" id="acct"><div class="wrap">
+ <h2>Account, workspace and Settings</h2>
+ <div class="grid">
+  <figure id="C23"><div class="fr"><div class="sbm" data-on="new"></div><div class="mn" style="filter:saturate(.7)"><div class="hd">New chat</div></div>
+   <div class="pop" style="left:8px;top:30px;width:200px"><div class="h">ข บ้านขนมแดง ✓</div><div>ส Studio Som</div><hr><div class="mut">+ New workspace</div></div>
+   <div class="brw" style="position:absolute;right:12px;bottom:12px;width:52%;height:62%"><div class="url"><i></i><i></i><span>manut.ai/signup</span></div><div class="page"><div class="one" style="gap:6px"><div class="brand"><svg class="mk" width="16" height="16"><use href="#mk"/></svg>Manut AI</div><b>You already have a workspace</b><div class="mut" style="font-size:11px">Each person gets one. Open บ้านขนมแดง, or ask its owner to invite you to theirs.</div><span class="btn p" style="text-align:center">Open my workspace</span><div class="mut" style="font-size:10.5px">Sign-ups are closed right now? We show “Join the waitlist” instead.</div></div></div></div>
+  </div>
+  <figcaption><b>C23 · Workspace switcher, and sign-up limits</b>The workspace name tops the sidebar; it opens a switcher only for people in more than one. Signing up a second time explains the one-per-person rule; with sign-ups switched off the page offers a waitlist.<span class="was">#440 sign up on your own.</span><span class="sts"><i>switcher</i><i>error</i><i>off</i></span></figcaption></figure>
+
+  <figure id="C24"><div class="fr solo"><div class="mn"><div class="scrim" style="position:static;flex:1"><div class="modal"><div class="nav"><div class="r">General</div><div class="r on">How Manut answers</div><div class="r">Agents</div><div class="r">MCP</div></div>
+   <div class="body"><b style="font-size:13px">How Manut answers</b>
+    <div class="set"><span>◉ Automatic <span class="mut">· free allowance</span></span><span class="v">฿38 of ฿50 used</span></div>
+    <div class="bar"><i style="width:76%;background:var(--warn)"></i></div>
+    <div class="set"><span>○ My own key</span><span class="v">OpenAI · saved in your keychain</span></div>
+    <div class="set"><span>○ A coding agent on this Mac</span><span class="v">Claude Code ✓ · Cursor: sign in</span></div>
+    <div class="err" style="font-size:11px;margin-top:6px">Your OpenAI key was refused. Manut is using the free allowance until you fix it. <span class="btn">Replace key</span></div>
+    <div class="card" style="font-size:11px;margin-top:6px"><b>Free allowance used up</b> · resets 1 Jan. Add a key, or continue for ฿0.12 a message.</div>
+   </div></div></div></div></div>
+  <figcaption><b>C24 · Settings › How Manut answers</b>Automatic with a free allowance meter, your own key kept in the keychain, or a coding agent with its sign-in marks. A refused key and a used-up allowance each say what happens now.<span class="was">#441 answers out of the box, #362 sign-in marks.</span><span class="call">price after the allowance is your call</span><span class="sts"><i>default</i><i>near limit</i><i>error</i><i>used up</i></span></figcaption></figure>
+
+  <figure id="C25"><div class="fr solo"><div class="mn"><div class="scrim" style="position:static;flex:1"><div class="modal"><div class="nav"><div class="r">Appearance</div><div class="r on">Updates</div><div class="r">Sharing</div><div class="r">MCP</div></div>
+   <div class="body"><b style="font-size:13px">Updates</b>
+    <div class="set">Version<span class="v">1.8.2 · up to date</span></div>
+    <div class="set"><span>Alpha channel<br><span class="mut" style="font-size:10.5px">Newest builds first. Can break.</span></span><span class="tg off"></span></div>
+    <div class="bnr info" style="margin:6px 0">1.8.3 is ready. Restart when you like; running chats come back.<span class="btn" style="margin-left:auto">Restart</span></div>
+    <b style="font-size:13px;margin-top:8px">Sharing</b>
+    <div class="set"><span>Webhook-only link<br><span class="mut" style="font-size:10.5px">Lets services post in without the phone relay</span></span><span class="tg"></span></div>
+    <b style="font-size:13px;margin-top:8px">Appearance</b>
+    <div class="set">Text size<span class="v">A− · <b>Normal</b> · A+</span></div>
+   </div></div></div></div></div>
+  <figcaption><b>C25 · Settings › Updates, Sharing, Appearance</b>The opt-in Alpha channel, an update ready (running chats come back after restart), the webhook-only link, and text size for the whole app.<span class="was">#432, #406, #435, #380 adopt on reload.</span><span class="sts"><i>default</i><i>update ready</i></span></figcaption></figure>
+
+  <figure id="C26"><div class="fr"><div class="sbm" data-on="me"></div><div class="mn"><div class="hd">ตอบลูกค้าเรื่องเค้กวันเกิด</div>
+   <div class="col"><div class="bnr">You’re offline. Messages wait here and send when you’re back.</div><div class="bnr bad">Something went wrong loading this chat. <span class="btn" style="margin-left:auto">Reload</span></div>
+    <div class="sk" style="width:60%;height:12px"></div><div class="sk" style="width:85%;height:12px"></div><div class="sk" style="width:40%;height:12px"></div>
+    <div class="toast" style="align-self:flex-end">Reconnected · 2 running chats picked up</div></div>
+   <div class="pop" style="left:8px;bottom:36px;top:auto;width:170px"><div>฿412 of ฿1,000 this month</div><span class="bar" style="display:block;margin:2px 8px 4px"><i style="width:41%"></i></span><hr><div>Settings ⌘,</div><div>Pause everyone</div><div>Help</div><hr><div>Sign out</div></div>
+  </div></div>
+  <figcaption><b>C26 · Whole-app states: offline, failed load, loading, reconnected, budget</b>Banners for states that last; skeleton lines while a chat loads; a toast when a reload picks running chats back up. The account menu carries the month’s budget and Pause everyone.<span class="was">#380, #399, #428 reload keeps sessions; #382 cost; #284 local counters.</span><span class="sts"><i>offline</i><i>error</i><i>loading</i><i>reconnected</i></span></figcaption></figure>
+ </div>
+</div></section>
+<section class="band" id="weblinks"><div class="wrap">
+ <h2>Web links: when the link no longer works</h2>
+ <div class="grid">
+  <figure id="C27"><div class="brw"><div class="url"><i></i><i></i><i></i><span>manut.ai/a/7Kd2…</span></div><div class="page" style="gap:14px;padding:14px;align-items:center;justify-content:center;flex-wrap:wrap">
+   <div class="card" style="width:46%;display:flex;flex-direction:column;gap:6px"><div class="brand"><svg class="mk" width="16" height="16"><use href="#mk"/></svg>Manut AI</div><b>This link has expired</b><span class="mut">Approval links last 24 hours. Open the app to see what’s waiting.</span><span class="btn p" style="text-align:center">Open Manut</span></div>
+   <div class="card" style="width:46%;display:flex;flex-direction:column;gap:6px"><div class="brand"><svg class="mk" width="16" height="16"><use href="#mk"/></svg>Manut AI</div><b>Already answered</b><span class="mut">Fronk said Send it on the app at 14:02. Nothing else to do.</span><span class="okc">✓ Sent to คุณฝน</span></div>
+  </div></div>
+  <figcaption><b>C27 · An approve, join or delete link that no longer works</b>Expired, already answered, or used on another device: one card, the reason, and where to go.<span class="was">Platform screens 20 to 23 draw the working links.</span><span class="sts"><i>expired</i><i>settled elsewhere</i></span></figcaption></figure>
+ </div>
+</div></section>
+
+<script>
+// The member face: the brand mark's silhouette on the member's own colour, plus one accessory for the role.
+const SIL="M186 168 C180 196 176 208 170 226 C162 244 146 256 138 270 C134 278 142 284 160 286 C164 292 158 298 158 304 C158 310 168 310 168 314 C168 320 158 322 160 330 C162 338 170 338 170 346 C172 366 178 386 204 392 C222 396 240 392 252 388 C258 410 256 430 246 444 C216 456 150 468 122 512 L512 512 L512 372 C470 366 428 356 404 330 C438 334 462 306 446 280 C478 268 482 222 452 208 C476 184 462 140 428 138 C432 104 392 76 362 92 C342 64 296 62 280 86 C252 70 212 84 208 116 C188 124 180 148 186 168 Z";
+const ACC={
+ none:()=>'',
+ tick:(c,bg)=>`<path fill="none" stroke="${bg}" stroke-width="28" stroke-linecap="round" stroke-linejoin="round" d="M192 232 L206 246 L232 216"/>`,
+ headset:(c)=>`<path fill="none" stroke="${c}" stroke-width="30" stroke-linecap="round" d="M236 112 C290 20 430 40 452 170"/><rect x="398" y="196" width="78" height="104" rx="34" fill="${c}"/><path fill="none" stroke="${c}" stroke-width="20" stroke-linecap="round" d="M420 296 C410 360 330 390 236 372"/><circle cx="226" cy="370" r="20" fill="${c}"/>`,
+ glasses:(c)=>`<circle cx="214" cy="226" r="40" fill="none" stroke="${c}" stroke-width="20"/><path stroke="${c}" stroke-width="20" stroke-linecap="round" d="M254 220 L372 206"/>`,
+ cap:(c)=>`<path fill="${c}" d="M196 150 C200 70 300 40 380 58 C440 72 474 112 470 168 Z"/><path fill="${c}" d="M110 172 C150 150 220 146 300 156 L300 180 C230 178 160 184 110 196 Z"/>`,
+ beret:(c)=>`<ellipse cx="330" cy="92" rx="150" ry="52" fill="${c}" transform="rotate(-8 330 92)"/><rect x="318" y="20" width="22" height="34" rx="10" fill="${c}"/>`,
+ coin:(c,bg)=>`<circle cx="400" cy="420" r="64" fill="${c}"/><text x="400" y="446" text-anchor="middle" font-size="76" font-weight="700" fill="${bg}" font-family="IBM Plex Sans Thai,sans-serif">฿</text>`,
+ bow:(c)=>`<path fill="${c}" d="M300 430 L230 396 L230 470 Z M300 430 L370 396 L370 470 Z"/><circle cx="300" cy="432" r="18" fill="${c}"/>`,
+ flower:(c,bg)=>`<g transform="translate(420 120)">${[0,72,144,216,288].map(a=>`<ellipse rx="26" ry="44" cy="-40" fill="${c}" transform="rotate(${a})"/>`).join('')}<circle r="24" fill="${bg}"/></g>`
+};
+function face(o){const bg=o.bg,fg=o.fg||"#1F2022",acc=o.acc||"none",ac=o.ac||fg,flip=o.flip?' transform="translate(512 0) scale(-1 1)"':'';
+ return `<svg viewBox="0 0 512 512" xmlns="http://www.w3.org/2000/svg"><clipPath id="c${o.id}"><rect width="512" height="512" rx="${o.round?256:115}"/></clipPath><g clip-path="url(#c${o.id})"><rect width="512" height="512" fill="${bg}"/><g class="fb"><g${flip}><path fill="${fg}" d="${SIL}"/>${ACC[acc](ac,bg)}</g></g></g></svg>`;}
+
+// Fills each small sidebar from one template, so all 13 desktop mocks show the same list with the right row lit.
+// The top-of-body figure (about the top 30%: head, neck, shoulders and a hint of chest): the logo's head, unchanged, on a simple bust with two arms, so a member can wave, type,
+// raise a hand or cheer. The logo's own shoulder is clipped off so the bust's shoulders take its place.
+function bust(o){const bg=o.bg,fg=o.fg||"#1F2022",acc=o.acc||"none",ac=o.ac||fg,id=o.id,lc=ac===bg?fg:ac;
+ const arm=(x1,y1,x2,y2)=>`<path d="M${x1} ${y1} L${x2} ${y2}" stroke="${bg}" stroke-width="60" stroke-linecap="round"/><path d="M${x1} ${y1} L${x2} ${y2}" stroke="${fg}" stroke-width="50" stroke-linecap="round"/>`;
+ return `<svg viewBox="60 60 480 420" xmlns="http://www.w3.org/2000/svg"><clipPath id="b${id}"><rect x="60" y="60" width="480" height="420" rx="80"/></clipPath><clipPath id="h${id}"><path d="M0 0 H520 V280 L446 280 C440 300 420 320 404 330 C380 360 366 420 362 470 L0 470 Z"/></clipPath><g clip-path="url(#b${id})"><rect x="60" y="60" width="480" height="420" fill="${bg}"/>
+ <g class="fb"><g class="bd"><rect x="290" y="330" width="86" height="80" fill="${fg}"/><path fill="${fg}" d="M130 640 L142 470 C150 412 214 386 318 384 C422 386 486 412 494 470 L506 640 Z"/></g>
+ <g class="hd"><g transform="translate(120 46) scale(.72)"><g clip-path="url(#h${id})"><path fill="${fg}" d="${SIL}"/></g>${ACC[acc](ac,bg)}</g></g>
+ <g class="al">${arm(190,440,186,610)}</g><g class="ar">${arm(446,440,450,610)}</g><g class="lt"><rect x="224" y="388" width="188" height="110" rx="12" fill="${lc}"/><circle cx="318" cy="430" r="10" fill="${bg}"/><path fill="${lc}" d="M176 596 L460 596 L480 630 L156 630 Z"/></g></g></g></svg>`;}
+// The Manut family: every member is the logo itself, its exact silhouette, frame, corner and 28-unit round stroke,
+// with details cut out of the silhouette in the background colour (as the logo cuts out its tick). The tick is the
+// resting eye; other states swap it for another cut-out eye, add a smile, raise a brow, or bring a hand into frame.
+const SILP="M186 168 C180 196 176 208 170 226 C162 244 146 256 138 270 C134 278 142 284 160 286 C164 292 158 298 158 304 C158 310 168 310 168 314 C168 320 158 322 160 330 C162 338 170 338 170 346 C172 366 178 386 204 392 C222 396 240 392 252 388 C258 410 256 430 246 444 C216 456 150 468 122 512 L512 512 L512 372 C470 366 428 356 404 330 C438 334 462 306 446 280 C478 268 482 222 452 208 C476 184 462 140 428 138 C432 104 392 76 362 92 C342 64 296 62 280 86 C252 70 212 84 208 116 C188 124 180 148 186 168 Z";
+function fam(o){const id=o.id,bg=o.bg||"#E3E1DB",fg=o.fg||"#1F2022",ac=o.ac||fg,acc=o.acc||"none";
+ const cut=(d,w)=>`<path d="${d}" fill="none" stroke="${bg}" stroke-width="${w||28}" stroke-linecap="round" stroke-linejoin="round"/>`;
+ const ACC={none:"",
+  headset:`<path fill="none" stroke="${ac}" stroke-width="28" stroke-linecap="round" d="M236 104 C292 28 430 50 446 168"/><rect x="404" y="196" width="66" height="96" rx="30" fill="${ac}"/><path fill="none" stroke="${ac}" stroke-width="14" stroke-linecap="round" d="M418 290 C404 350 320 372 222 354"/><circle cx="214" cy="352" r="16" fill="${ac}"/>`,
+  glasses:`<circle cx="214" cy="232" r="38" fill="none" stroke="${ac}" stroke-width="16"/><path stroke="${ac}" stroke-width="16" stroke-linecap="round" d="M252 226 L372 212"/>`,
+  cap:`<path fill="${ac}" d="M198 150 C202 70 300 40 380 58 C440 72 474 112 470 168 Z"/><path fill="${ac}" d="M104 176 C146 152 220 146 300 156 L300 182 C230 180 158 186 104 202 Z"/><path fill="none" stroke="#fff" stroke-opacity=".28" stroke-width="12" stroke-linecap="round" d="M270 76 C320 68 380 82 420 110"/>`,
+  beret:`<ellipse cx="330" cy="92" rx="150" ry="50" fill="${ac}" transform="rotate(-8 330 92)"/><rect x="318" y="20" width="22" height="34" rx="10" fill="${ac}"/><path fill="none" stroke="#fff" stroke-opacity=".28" stroke-width="12" stroke-linecap="round" d="M230 84 C280 62 360 58 410 70"/>`,
+  flower:`<g transform="translate(430 120)">${[0,72,144,216,288].map(a=>`<ellipse rx="24" ry="42" cy="-38" fill="${ac}" transform="rotate(${a})"/>`).join("")}<circle r="22" fill="${bg}"/></g>`,
+  coin:`<circle cx="410" cy="440" r="54" fill="${ac}"/><text x="410" y="466" text-anchor="middle" font-size="72" font-weight="700" fill="${bg}" font-family="IBM Plex Sans Thai,Geist,sans-serif">฿</text>`,
+  bowtie:`<path fill="${ac}" d="M300 452 L234 420 L234 488 Z M300 452 L366 420 L366 488 Z"/><circle cx="300" cy="454" r="18" fill="${ac}"/>`};
+ const hand=(cls,x,flip)=>`<g class="${cls}"><g transform="translate(${x} 0)${flip?" scale(-1 1)":""}"><path paint-order="stroke" stroke="${bg}" stroke-width="9" stroke-linejoin="round" fill="${fg}" d="M-46 560 L-42 420 C-48 384 -50 350 -42 322 C-38 308 -20 308 -18 322 L-16 344 L-12 304 C-11 290 8 290 9 304 L10 340 L14 310 C16 296 34 298 34 312 L33 352 L40 334 C44 322 62 326 59 342 L50 400 C46 420 44 440 46 560 Z"/>${cut("M-16 352 L-16 380 M10 346 L10 378 M33 356 L33 380",8)}</g></g>`;
+ return `<svg viewBox="0 0 512 512" xmlns="http://www.w3.org/2000/svg"><defs><clipPath id="r${id}"><rect width="512" height="512" rx="${o.round?256:115.2}"/></clipPath>
+ <radialGradient id="g${id}" cx=".25" cy=".2" r=".9"><stop offset="0" stop-color="#fff" stop-opacity=".5"/><stop offset=".7" stop-color="#fff" stop-opacity="0"/></radialGradient>
+ <linearGradient id="s${id}" x1="0" y1="0" x2="1" y2="1"><stop offset="0" stop-color="${fg}" stop-opacity=".86"/><stop offset=".5" stop-color="${fg}"/></linearGradient></defs>
+ <g clip-path="url(#r${id})"><rect width="512" height="512" fill="${bg}"/><rect width="512" height="512" fill="url(#g${id})"/>
+ <g class="fb">
+  <path fill="url(#s${id})" d="${SILP}"/>
+  ${cut("M268 470 C310 482 370 474 404 448",14)}
+  <g class="det">${cut("M372 136 C384 128 400 130 408 140",12)}${cut("M424 196 C436 196 446 206 446 218",12)}${cut("M412 262 C424 266 430 278 428 290",12)}${cut("M330 236 C346 230 360 244 354 262 C350 272 340 276 332 272",12)}</g>
+  <g class="e-tick">${cut("M192 232 L206 246 L232 216")}</g>
+  <g class="e-focus">${cut("M194 244 L230 240")}</g>
+  <g class="e-open"><circle cx="212" cy="232" r="15" fill="${bg}"/></g>
+  <g class="e-happy">${cut("M192 240 C200 222 222 222 230 240")}</g>
+  <g class="br">${cut("M188 190 C200 178 222 176 238 182",14)}</g>
+  <g class="sm">${cut("M174 318 C184 326 198 322 204 312",12)}</g>
+  ${ACC[acc]}
+  <g class="lt"><rect x="150" y="410" width="250" height="140" rx="18" fill="${ac===bg?fg:ac}"/>${cut("M250 470 L250 470",18)}</g>
+  ${hand("hl",70,true)}${hand("hr",462,false)}
+ </g></g></svg>`;}
+
+(function(){
+ // Each member's face: the brand silhouette, its own colour, and one thing it wears for its job (S7).
+ const FACES={manut:{bg:"#E3E1DB",fg:"#1F2022"},
+  mali:{bg:"#F6D5CB",fg:"#3a1d15",acc:"headset",ac:"#D0573A"},kit:{bg:"#D6E2FA",fg:"#16264a",acc:"cap",ac:"#3D6FD8"},
+  nok:{bg:"#D3EEDD",fg:"#123522",acc:"glasses",ac:"#2F9E62"},ploy:{bg:"#EADCF6",fg:"#2d1840",acc:"beret",ac:"#8A4FC0"},
+  arm:{bg:"#F5E8C4",fg:"#3a2d0b",acc:"coin",ac:"#B8871A"},fronk:{bg:"#E3E1DB",fg:"#3a3a38",round:1},jum:{bg:"#DCEFF3",fg:"#0f3640",round:1},
+  t1:{bg:"#F9D9E6",fg:"#3d1426",acc:"flower",ac:"#D6487F"},t2:{bg:"#DCEFF3",fg:"#0f3640",acc:"bowtie",ac:"#2A8CA3"},t3:{bg:"#D3EEDD",fg:"#123522",acc:"glasses",ac:"#2F9E62"}};
+ let fid=0;
+ function paintFaces(){document.querySelectorAll(".bu[data-m]").forEach(function(el){const f=FACES[el.dataset.m];if(f&&!el.firstChild){el.classList.add("tn");el.innerHTML=fam(Object.assign({id:"b"+(fid++)},f));}});document.querySelectorAll(".ava[data-m]").forEach(function(el){const f=FACES[el.dataset.m];if(f&&!el.firstChild){el.classList.add("tn");el.innerHTML=fam(Object.assign({id:"f"+(fid++)},f));}});}
+ const rows=[["new","i-new","New chat"],["man","mk","Manut"],["srch","i-srch","Search"],["need","i-need","Needs you",'<span class="n">2</span>'],["team","i-team","My team"]];
+ const chats=[["t1","ตอบลูกค้าเรื่องเค้ก",'<span class="d"></span>'],["t2","โพสต์คริสต์มาส",""],["t3","ตั้งราคาเค้ก 2 ปอนด์",""]];
+ document.querySelectorAll(".sbm[data-on]").forEach(function(el){
+  const on=el.dataset.on;
+  let h='<div class="ws"><i>ข</i>บ้านขนมแดง</div>';
+  rows.forEach(function(r){h+='<div class="r'+(on===r[0]?" on":"")+'"><svg class="ic"><use href="#'+r[1]+'"/></svg>'+r[2]+(r[3]||"")+'</div>';});
+  h+='<div class="g">Today</div>';
+  chats.forEach(function(c){h+='<div class="r'+(on===c[0]?" on":"")+'"><span style="overflow:hidden;text-overflow:ellipsis">'+c[1]+'</span>'+c[2]+'</div>';});
+  h+='<div class="ft"><div class="r'+(on==="more"?" on":"")+'"><svg class="ic"><use href="#i-more"/></svg>More</div><div class="r'+(on==="code"?" on":"")+'"><svg class="ic"><use href="#i-code"/></svg>Code</div><div class="r'+(on==="me"?" on":"")+'"><span class="ava" data-m="fronk" style="width:16px;height:16px"></span>Fronk</div></div>';
+  el.innerHTML=h;
+ });
+ paintFaces();
+})();
+</script>

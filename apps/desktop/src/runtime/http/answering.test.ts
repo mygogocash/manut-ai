@@ -225,7 +225,7 @@ describe("a refused answer", () => {
       [{ error: "superseded", result: { ok: false, refused: "superseded", reason: "attempt_ended" } }, 409, "No longer asked: the work it was for has stopped", "cancelled"],
       [{ error: "superseded", result: { ok: false, refused: "superseded", reason: "withdrawn" } }, 409, "Withdrawn: the team took it back", "cancelled"],
       [{ error: "expired", result: { ok: false, refused: "expired", expiredAt: AT } }, 410, `Expired at ${dayTime(AT, NOW)}`, "timeout"],
-      [{ error: "not_found" }, 404, "That is not in this shop any more.", "cancelled"],
+      [{ error: "not_found" }, 404, "That is not in this workspace any more.", "cancelled"],
     ];
     for (const [json, status, words, reason] of cases) {
       const { api, store } = await opened();
@@ -238,7 +238,7 @@ describe("a refused answer", () => {
 
   it("says what stands in the way when nothing was decided, and leaves the card open to try again", async () => {
     const cases: [Record<string, unknown>, number, string][] = [
-      [{ error: "consent_required" }, 403, "The shop has not agreed yet to let Manut AI send for it"],
+      [{ error: "consent_required" }, 403, "The workspace has not agreed yet to let Manut AI send for it"],
       [{ error: "feature_disabled", feature: "officeExternalWrites" }, 403, "Answering is switched off on this API for now"],
     ];
     for (const [json, status, words] of cases) {
@@ -327,7 +327,8 @@ describe("through the desktop shell", () => {
     await rt.connect();
     await rt.request("chat.open", { bot: "buddy" });
     await rt.request("approval.respond", { bot: "buddy", request_id: "action-1@1", choice: "once" });
-    const posts = shell.commands("api_request").filter((c) => c.args.method === "POST");
+    // The ask for a first workspace (item 305), which this fake API does not make, is not this test's.
+    const posts = shell.commands("api_request").filter((c) => c.args.method === "POST" && !String(c.args.url).endsWith("/v1/shops/first"));
     expect(posts.map((c) => c.args)).toEqual([{ url: `${origin}${PATH}`, method: "POST", bearer: "access-1", body: '{"optionId":"approve","seenRevision":1}' }]);
     await vi.waitFor(() => expect(api.to("GET", "/v1/approvals")).toHaveLength(2), PATIENT);
     rt.close();
@@ -335,7 +336,7 @@ describe("through the desktop shell", () => {
 });
 
 describe("Practice", () => {
-  it("answers as it always did: the demo settles it, and nothing reaches an API or the shell but Buddy's look for a coding agent", async () => {
+  it("answers as it always did: the demo settles it, and nothing reaches an API or the shell but Manut's look for a coding agent", async () => {
     const api = fakeApi();
     const shell = desktopShell(api, memoryCacheStore(), storedSession(NOW));
     const rt = createRuntime({ mode: "practice" });
@@ -352,8 +353,9 @@ describe("Practice", () => {
     rt.close();
     vi.useRealTimers();
     await vi.dynamicImportSettled();
-    // the shell is asked one thing, which coding agents this computer has, for Buddy to answer through (buddy.ts)
-    expect(shell.calls.filter((c) => c.cmd !== "sessions_agents")).toEqual([]);
+    // the shell is asked two things, which coding agents this computer has and which own AI key is saved, for Manut to answer
+    // through (buddy.ts, ownKey.ts)
+    expect(shell.calls.filter((c) => c.cmd !== "sessions_agents" && c.cmd !== "own_key_status")).toEqual([]);
     expect(api.calls).toEqual([]);
   });
 });

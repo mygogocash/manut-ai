@@ -28,8 +28,9 @@ export { ApiSession } from "./session";
 
 /** What the connected runtime offers beyond chat: the shop's schedules and its team's routines on the Automations page
  *  (an owner pauses and resumes a team routine there; the rest is read-only). The other groups belong to a runtime on
- *  this computer (Hermes' places, plugins, restarts, coding-CLI logins). */
-export const HTTP_CAPABILITIES: RuntimeCapabilities = { elsewhere: false, automations: true, plugins: false, restart: false, accounts: false, models: false };
+ *  this computer (Hermes' places, plugins, restarts, coding-CLI logins). A member is not renamed from here yet (host.ts
+ *  answers `bots.rename` with `rt.notYet`). */
+export const HTTP_CAPABILITIES: RuntimeCapabilities = { elsewhere: false, automations: true, plugins: false, restart: false, accounts: false, models: false, rename: false };
 
 const REFUSAL: Record<Exclude<LinkState, "open">, () => BridgeError> = {
   connecting: () => ({ code: "disconnected", message: t("bot.offline") }),
@@ -185,7 +186,7 @@ export function sharedHttpHost(origin: string): HttpHost {
   let host = hosts.get(origin);
   if (!host) {
     hosts.set(origin, (host = new HttpHost({ session: sessionFor(origin), cache: shopCache(), keeping: () => stillConnectedTo(origin),
-      feed: pageSocket() })));
+      feed: pageSocket(), landInFirst: true })));
   }
   return host;
 }

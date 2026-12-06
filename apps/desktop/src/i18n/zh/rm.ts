@@ -5,13 +5,16 @@ export const rm: Record<keyof typeof en, string> = {
   // rm.consent.operator is a marked placeholder the owner writes: who runs the relay, and where.
   "rm.intro": "无论身在何处，都能在手机上查看聊天并回答请求。每次允许都需要面容 ID 或手机密码。",
   "rm.switch": "从手机访问这台 Mac",
-  "rm.state.off": "已关闭。这台 Mac 之外的任何东西都无法访问它。",
+  "rm.state.off": "已关闭。手机无法访问这台 Mac。",
   "rm.state.connecting": "已开启。正在连接中继。",
   "rm.state.ready": "已开启。已配对的手机可以访问这台 Mac。",
   "rm.state.waiting": "已开启。暂时无法连接中继，正在重试。",
   "rm.state.unavailable": "已开启。暂不可用：中继尚未开启。",
-  "rm.state.noOrigin": "请先在设置的开发者中把这个应用连接到你的店铺。",
+  "rm.state.noOrigin": "请先在设置的开发者中把这个应用连接到你的工作区。",
   "rm.state.noKeychain": "这台 Mac 的钥匙串无法保存密钥，因此没有开启任何功能。",
+  // item 274b: the webhook-only link, shown here so it can be turned off from Sharing and access too
+  "rm.hooks.on": "This Mac's link to the server is on for webhooks only. No phone can reach this Mac over it.",
+  "rm.hooks.off": "Turn off",
   "rm.connected": "{name} 已连接。",
   "rm.connectedMany": "已有 {n} 部手机连接。",
   "rm.consent.title": "要从手机访问这台 Mac 吗？",

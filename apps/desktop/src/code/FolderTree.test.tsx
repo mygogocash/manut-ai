@@ -1,3 +1,4 @@
+import { Button, type ButtonProps } from "@manut/ui-kit";
 import { createElement, type ReactElement } from "react";
 import { renderToStaticMarkup } from "react-dom/server";
 import { describe, expect, it } from "vitest";
@@ -109,10 +110,12 @@ describe("the lane's files drawn as a tree", () => {
 });
 
 describe("Show more", () => {
-  /** The button as the page would draw it, and what pressing it asks for. MoreRows has no hooks, so it is called as a plain function. */
+  /** The button as the page would draw it, and what pressing it asks for. MoreRows has no hooks, so it is called as a plain function, and the
+   *  kit's button it returns (item 328) is a plain function too, drawn into its own <button> here as a render draws it. */
   const press = (shown: number, total: number) => {
     const asked: number[] = [];
-    const button = MoreRows({ shown, total, onMore: (limit) => asked.push(limit) }) as ReactElement<{ onClick(): void; "data-testid": string }> | null;
+    const kit = MoreRows({ shown, total, onMore: (limit) => asked.push(limit) }) as ReactElement<ButtonProps> | null;
+    const button = kit ? ((Button(kit.props) as ReactElement<{ children: ReactElement[] }>).props.children[0] as ReactElement<{ onClick(): void; "data-testid": string }>) : null;
     button?.props.onClick();
     return { button, asked };
   };

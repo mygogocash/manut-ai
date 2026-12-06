@@ -31,9 +31,9 @@ export const kit: Record<keyof typeof en, string> = {
   "kit.seeChange": "変更を見る",
   "kit.sample.title": "プレビュー",
   "kit.sample.tag": "サンプル",
-  "kit.sample.shop_id": "プレビューにはまだショップ ID がないので、QR コードはサンプルです。",
+  "kit.sample.shop_id": "プレビューにはまだマーチャント ID がないので、QR コードはサンプルです。",
   "kit.sample.key": "プレビューにはまだ {name} の値がないので、それが必要な部分はサンプルです。",
-  "kit.sample.add.shop_id": "ショップ ID を追加",
+  "kit.sample.add.shop_id": "マーチャント ID を追加",
   "kit.sample.add.key": "値を追加",
   "kit.sample.vault": "プロジェクトの秘密の値を預かる保管庫は、あとで用意されます。それまでプレビューはサンプルのままなので、テスト決済があなたのアカウントに届くことはありません。",
   "kit.moved.one": "Kit が作業している間に {base} が変わりました。1 個のファイルは両方の変更が必要です。",
@@ -91,6 +91,8 @@ export const kit: Record<keyof typeof en, string> = {
   "kit.say.script": "プロジェクトの {name} スクリプトを実行します。事前に確認されていないスクリプトです。",
   "kit.say.unknown": "{program} を実行します。事前に確認されていないプログラムです。",
   "kit.say.opaque": "事前に読めないコマンドを実行します。",
+  "kit.say.gitRuns": "git の設定にあるプログラムを実行します。事前に確認されていないプログラムです。",
+  "kit.say.gitKey": "git の設定に保存されたキーを表示します。",
   // item 251e: the owner's view draws the project's lanes as rows of work under this heading
   "kit.work": "Kit の作業",
 };

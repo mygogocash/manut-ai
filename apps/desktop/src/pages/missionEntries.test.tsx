@@ -10,6 +10,7 @@ import { createStore, type Store } from "../state/store";
 import { HistoryView, historyDays } from "./HistoryPage";
 import { HomeView, type HomeViewProps } from "./HomePage";
 import { MemberWorkView, RecentWorkList, recentRows, type RecentRow } from "./RecentWork";
+import { withoutTags } from "../withoutTags";
 
 const BOOT = new Date(2026, 10, 22, 10, 0).getTime() / 1000;
 const NOW = BOOT * 1000;
@@ -17,8 +18,7 @@ const NAMES: Record<string, string> = { buddy: "Buddy", nam: "Nam", pim: "Pim", 
 const nameOf = (bot: string) => NAMES[bot] ?? bot;
 
 const words = (html: string) =>
-  html
-    .replace(/<[^>]*>/g, " ")
+  withoutTags(html)
     .replace(/&quot;/g, '"')
     .replace(/&#x27;/g, "'")
     .replace(/&amp;/g, "&")
@@ -87,21 +87,26 @@ describe("History's jobs", () => {
     expect(historyDays(store.getSnapshot(), "", NOW, jobs).flatMap((d) => d.rows).filter((r) => r.title === "A reply to a customer")).toHaveLength(1);
   });
 
-  it("opens the job's page from its row, to return to History", async () => {
+  it("opens the job from its row as the canvas beside History, which stays shown (item 325)", async () => {
     const { store, jobs } = await demo();
     store.actions.openPage("history");
     const row = historyDays(store.getSnapshot(), "", NOW, jobs).flatMap((d) => d.rows).find((r) => r.title === "Replies about late parcels");
     row?.open();
-    expect(store.getState().ui).toMatchObject({ view: "job", job: "late-parcels", back: "history" });
+    expect(store.getState().ui).toMatchObject({ view: "history", canvas: { kind: "job", job: "late-parcels" } });
   });
 
-  it("draws a job's row with a Job tag and its stage, and the Activity log button beside the search", async () => {
+  it("draws a job's row with its stage and no Job tag while every row is a job, and the Activity log button beside the search", async () => {
     setLang("en");
     const { store, jobs } = await demo();
     const days = historyDays(store.getSnapshot(), "", NOW, jobs);
     const html = renderToString(<HistoryView days={days} query="" hasThreads onQuery={noop} onActivity={noop} />);
     expect(count(html, 'data-testid="history-row"')).toBe(6);
-    expect(count(html, '<span class="tag">Job</span>')).toBe(6);
+    // the same chip on every row says nothing (item 307)
+    expect(count(html, '<span class="tag">Job</span>')).toBe(0);
+    // beside a chat the kind tells them apart, so the Job tag comes back
+    const chat = { ...days[0].rows[0], kind: undefined, key: "a-chat" };
+    const mixed = renderToString(<HistoryView days={[{ ...days[0], rows: [...days[0].rows, chat] }]} query="" hasThreads onQuery={noop} />);
+    expect(count(mixed, '<span class="tag">Job</span>')).toBe(days[0].rows.length);
     expect(html).toMatch(/<span class="tag run">Working<\/span>/);
     expect(html).toMatch(/<span class="tag ok">Checked<\/span>/);
     expect(html).toMatch(/<span class="tag warn">Needs you<\/span>/);
@@ -146,7 +151,7 @@ describe("Home's Recent work", () => {
   const home = (over: Partial<HomeViewProps> = {}) => {
     setLang("en");
     return renderToString(
-      <HomeView mode="chat" modes={["chat"]} box={null} onMode={noop} onChip={noop} asks={[]} waiting={0} onSeeAll={noop} working={[]} onSeeTeam={noop} {...over} />,
+      <HomeView greeting="Morning." mode="chat" modes={["chat"]} box={null} onMode={noop} starters={null} onStarter={noop} asks={[]} waiting={0} onSeeAll={noop} working={[]} onSeeTeam={noop} {...over} />,
     );
   };
   const rows: RecentRow[] = [
@@ -155,7 +160,8 @@ describe("Home's Recent work", () => {
   ];
 
   it("lists the jobs under Working now, each opening its page, with a way on to History", () => {
-    const html = home({ recent: rows, onSeeHistory: noop });
+    // Working now shows only while someone works (item 324), so one member is at work here
+    const html = home({ recent: rows, onSeeHistory: noop, working: [{ name: "pim", displayName: "Pim", description: "", status: "", elapsed: null, open: noop }] });
     expect(html).toContain('data-testid="home-recent"');
     const text = words(html.slice(html.indexOf('data-testid="home-recent"')));
     expect(text).toContain("Recent work See history");
@@ -163,6 +169,16 @@ describe("Home's Recent work", () => {
     expect(text).toMatch(/Daily sales summary Ton Sent 06:52/);
     expect(count(html, 'data-testid="recent-row"')).toBe(2);
     expect(html.indexOf('data-testid="home-working"')).toBeLessThan(html.indexOf('data-testid="home-recent"'));
+  });
+
+  it("does not say nothing is running above a job its own row calls Working (item 307)", () => {
+    // Item 324's Home draws Working now only while someone works and has no "Nothing is running" line at all, so the
+    // line item 307 hid beside a Working row is never there, with or without one, and the row still says Working.
+    const running = home({ recent: [{ ...rows[0], word: "Working", cls: "tag run" }, rows[1]] });
+    expect(running).not.toContain('data-testid="home-idle"');
+    expect(running).not.toContain('data-testid="home-working"');
+    expect(running).toMatch(/<span class="tag run">Working<\/span>/);
+    expect(home({ recent: rows })).not.toContain('data-testid="home-idle"');
   });
 
   it("is not there when there is no work to show, or the runtime has none to give", () => {

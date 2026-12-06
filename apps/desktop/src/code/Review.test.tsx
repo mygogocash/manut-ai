@@ -7,9 +7,12 @@ import { LANGS, setLang, t } from "../i18n";
 import { doneWords, draftOf, ReviewView, whyWords, type ReviewStep, type ReviewViewProps } from "./Review";
 import type { ReviewAsk } from "./source";
 import { pullMaterial } from "../sessions/titleWords";
+import { withoutTags } from "../withoutTags";
 
-const words = (html: string) => html.replace(/<[^>]*>/g, " ").replace(/&#x27;/g, "'").replace(/&quot;/g, '"').replace(/&lt;/g, "<").replace(/&gt;/g, ">").replace(/&amp;/g, "&").replace(/\s+/g, " ").trim();
+const words = (html: string) => withoutTags(html).replace(/&#x27;/g, "'").replace(/&quot;/g, '"').replace(/&lt;/g, "<").replace(/&gt;/g, ">").replace(/&amp;/g, "&").replace(/\s+/g, " ").trim();
 const noop = () => {};
+/** The opening tag of the button with this test id, whatever order the kit's button writes its attributes in. */
+const buttonOf = (html: string, id: string) => html.match(new RegExp(`<button[^>]*data-testid="${id}"[^>]*>`))![0];
 const ASK: ReviewAsk = {
   id: "0123456789abcdef0123456789abcdef",
   kind: "open",
@@ -72,8 +75,16 @@ describe("Put up for review", () => {
     expect(text).toContain(t("review.ask.no"));
     // an empty body says so rather than showing nothing
     expect(words(draw({ at: "ask", ask: { ...ASK, body: "", uncommitted: 0 }, busy: false, why: null }))).toContain(t("review.empty"));
-    // while the answer runs, neither button can be pressed again
-    expect(draw({ at: "ask", ask: ASK, busy: true, why: null }).match(/disabled=""/g)?.length).toBeGreaterThanOrEqual(2);
+    // while the answer runs, neither button can be pressed again: the yes is the kit's busy button (it keeps its place, says it is working
+    // and takes no second press), and the no is switched off
+    const running = draw({ at: "ask", ask: ASK, busy: true, why: null });
+    expect(buttonOf(running, "review-yes")).toMatch(/aria-busy="true"/);
+    expect(buttonOf(running, "review-yes")).toMatch(/aria-disabled="true"/);
+    expect(buttonOf(running, "review-no")).toMatch(/disabled=""/);
+    // and idle, both can be pressed
+    const idle = draw({ at: "ask", ask: ASK, busy: false, why: null });
+    expect(buttonOf(idle, "review-yes")).not.toMatch(/aria-busy|aria-disabled|disabled/);
+    expect(buttonOf(idle, "review-no")).not.toMatch(/disabled/);
   });
 
   it("offers Merge for an open pull request, never for a draft, and starts from the method chosen", () => {
@@ -175,7 +186,8 @@ describe("Put up for review", () => {
     // while it writes, the button says so and waits
     const writing = draw({ ...step, writing: true }, { onSuggest: noop });
     expect(words(writing)).toContain(t("titles.suggesting"));
-    expect(writing).toMatch(/disabled[^>]*data-testid="review-suggest"|data-testid="review-suggest"[^>]*disabled/);
+    expect(buttonOf(writing, "review-suggest")).toMatch(/aria-busy="true"/);
+    expect(buttonOf(draw(step, { onSuggest: noop }), "review-suggest")).not.toMatch(/aria-busy|disabled/);
     for (const l of LANGS) {
       setLang(l);
       expect(t("titles.suggest")).not.toBe("");

@@ -14,8 +14,9 @@ import {
   type DeleteAccountViewProps,
   type DeleteError,
 } from "./DeleteAccount";
+import { withoutTags } from "../withoutTags";
 
-const words = (html: string) => html.replace(/<[^>]*>/g, " ").replace(/&#x27;/g, "'").replace(/\s+/g, " ").trim();
+const words = (html: string) => withoutTags(html).replace(/&#x27;/g, "'").replace(/\s+/g, " ").trim();
 const noop = () => {};
 const SHOP = { id: "pilot:a", name: "Baan Mali" };
 const HELPED = { id: "pilot:b", name: "Khao Hom" };
@@ -70,9 +71,9 @@ describe("the page", () => {
   it("step 1, for an owner, says exactly what goes, what stays, and that it cannot be undone", () => {
     const text = words(view({ helping: [HELPED] }));
     expect(text).toBe(
-      "Delete your account What goes Your Manut AI account, and your sign-in on every device. Baan Mali, the shop you own: its " +
+      "Delete your account What goes Your Manut AI account, and your sign-in on every device. Baan Mali, the workspace you own: its " +
         "customers' messages, the replies, the payments, the LINE connection, the team and what it remembers, and your helpers' " +
-        "access. Your access to Khao Hom as a helper. The shop and everything in it stay with its owner. What stays Nothing on " +
+        "access. Your access to Khao Hom as a helper. The workspace and everything in it stay with its owner. What stays Nothing on " +
         "this Mac is touched: your coding agents, your files and git stay as they are. Practice mode is unaffected. Step 1 of 2 " +
         "Delete your account? This cannot be undone. Continue Keep my account");
     // The one black button keeps the account; Continue is the quiet one; nothing is red yet.
@@ -91,7 +92,7 @@ describe("the page", () => {
   it("step 2, for an owner, asks for the shop's name in a labelled field, and the red button submits the form", () => {
     const empty = view({ step: { kind: "confirm", busy: false } });
     expect(words(empty)).toContain("Step 2 of 2 Delete Baan Mali and your account for good? This is the last step. You will be " +
-      "signed out, and nothing can be brought back. To confirm, type the shop's name exactly as it is shown. Type Baan Mali");
+      "signed out, and nothing can be brought back. To confirm, type the workspace's name exactly as it is shown. Type Baan Mali");
     expect(empty).toContain('<form class="st-del-dialog"');
     expect(confirmButton(empty)).toContain('type="submit"');
     expect(confirmButton(empty)).toContain('class="st-btn danger solid"');
@@ -103,7 +104,7 @@ describe("the page", () => {
 
   it("step 2, for an owner of several shops, asks for each name", () => {
     const html = view({ owned: [SHOP, { id: "pilot:c", name: "Second" }], step: { kind: "confirm", busy: false }, typed: { "pilot:a": "Baan Mali" } });
-    expect(words(html)).toContain("Delete your shops and your account for good?");
+    expect(words(html)).toContain("Delete your workspaces and your account for good?");
     expect(html).toContain('data-testid="delete-name-1"');
     // A wrong name marks only the field that is wrong.
     const wrong = view({ owned: [SHOP, { id: "pilot:c", name: "Second" }], step: { kind: "confirm", busy: false, error: "name" }, typed: { "pilot:a": "Baan Mali" } });
@@ -127,8 +128,8 @@ describe("the page", () => {
 
   it("says each error in its own words, where it happened", () => {
     const said: Record<DeleteError, string> = {
-      changed: "Your shops changed since this page opened. Read the list again, then continue.",
-      name: "That is not the shop's name. Type it exactly as it is shown above. Nothing was deleted.",
+      changed: "Your workspaces changed since this page opened. Read the list again, then continue.",
+      name: "That is not the workspace's name. Type it exactly as it is shown above. Nothing was deleted.",
       running: "A deletion is already running. Wait a minute, then try again.",
       incomplete: "Deleting did not finish. Press Delete account again to finish it.",
       offline: "No answer came back. If deleting started, pressing again finishes it.",
@@ -142,7 +143,7 @@ describe("the page", () => {
     }
     expect(view({ step: { kind: "confirm", busy: false, error: "name" } })).toContain('aria-invalid="true"');
     expect(view({ step: { kind: "confirm", busy: false, error: "name" }, typed: { "pilot:a": "Baan Mali" } })).not.toContain("aria-invalid");
-    expect(words(view({ step: { kind: "what", error: "changed" } }))).toContain("Your shops changed since this page opened.");
+    expect(words(view({ step: { kind: "what", error: "changed" } }))).toContain("Your workspaces changed since this page opened.");
   });
 
   it("when it is done, says so, what went, what became of Apple's link, and that Practice comes back at the next start", () => {

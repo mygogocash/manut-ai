@@ -44,8 +44,34 @@
 // mock.ready {bot, ok, signIn?} (what `bots.ready` answers for a bot: ok false = Hermes says it cannot answer; with
 // signIn: the strict check for that provider passes, as after `hermes auth add <id>`, and its models show in
 // models.options),
+// mock.team {on, templates?, paused?} (My team, item 327: the connected runtime's team.state / team.pause / team.resume / team.pauseMember /
+// team.resumeMember (one member paused alone, flagged whatever the pause holds) / team.add /
+// team.removal / team.removalDecision / team.remove. Off, and after every reset, they answer unknown_op as the Hermes bridge does, which
+// is what most specs want: the team page then says it could not read the team. On, Pause everyone holds every member but the lead, a
+// member is added from its template (nam, pim, ton) and a removal is an approval that settles once; `templates` limits which are on offer,
+// `paused` starts the team paused; `holds: "routines"` makes the pause hold routines alone, which flags no member (the Connected
+// runtime's pause); `shops: {<shop id>: {paused}}` gives each of the person's shops (mock.shops) a pause of its own, as the team ops name
+// no shop and act on the one `shops.current` shows (a shop not named shares `paused`). mock.teamRefuse {which, code, message, times?} makes
+// the next `times` calls (one by default) of the team op `which` refuse with that code (`which`, since the frame's own `op` already says it
+// is mock.teamRefuse); with `after: true` (team.add only) the add is made and then refused, as a reply lost on its way back is. A member
+// taken off keeps its template, its own record, its model and its history, so it can be added again as it was;
+// its turns and what waits behind them stop as it goes; a member made from its template for the first time starts on the lead's model as it
+// is now, which chat.set_model moves),
+// mock.hold {on} (a scripted turn's steps wait while it is on, so a spec can act before the turn goes on, whatever the machine's speed: a
+// step of a turn that ended meanwhile never runs, and the steps that waited run in the order they fell due when it is lifted; a reset lifts
+// it), mock.startDelay {ms} (sets, or with no ms reads, with the wait the last start had; how long a message taken off the queue waits after the turn before it ends, 50 by default, before its own turn
+// starts, and then only if the member's roster record is still the one it was taken under: a member removed and put back by Undo is another
+// record; a reset puts the 50 back) and mock.startHold {on} (a gate for that start: while it is on, a message whose delay is over waits for
+// it, so a spec can read or change what it has to between the moment the message is taken off the queue and the moment its turn starts,
+// whatever the machine's speed; it answers `{waiting}`, how many messages wait at the gate now, which is how a spec knows its message is there,
+// and lifting it starts what waited before it answers; a reset lifts it). The lane is a message's from the moment it is taken off the queue
+// until its turn starts, so a message sent meanwhile queues behind it, and it is dropped with whatever else the lane had waiting when the
+// lane's queue is dropped (chat.interrupt, folder.close, thread.remove, a member taken off the team, a reset),
 // mock.move {on} (the bridge died and came back on a new port: answers `{port}` once a second listener is up, then drops
-// every connection to the first port, which refuses WebSockets until `mock.move {on: false}` or mock.reset).
+// every connection to the first port, which refuses WebSockets until `mock.move {on: false}` or mock.reset). A plain
+// `GET /mock/unmove?token=T` on the first port, which the app never sends, does what `mock.move {on: false}` does and answers 200, and it
+// does nothing when the bridge was not moved: the way back for a spec that does not know the port the bridge moved to, as a Playwright
+// worker started again after a failure does not, and which needs no WebSocket to the first port, which takes none while the bridge is moved.
 import http from "node:http";
 import crypto from "node:crypto";
 import { readFileSync } from "node:fs";
@@ -608,10 +634,34 @@ let calls = [];
 // What the bridge would hand Hermes' prompt.submit (the text after the reply-target block is added).
 let submits = [];
 let bots, history, models, turns, pending, idSeq, queues, avatars, folders, runs, cliRuns, cliTitles, peers, peerBots;
+/** The asks whose giving up a test makes happen (`mock.ask` with `timeout_ms: "held"`, then `mock.expire`): by request id, the step that
+ *  gives up, which does nothing once the ask was answered, cancelled or its turn ended. A spec that must make something happen before an ask
+ *  gives up holds the moment instead of racing a timer on a slow machine (CodeRabbit, 5 Dec 2026). */
+const heldExpiries = new Map();
 // Automations and plugins: what the pages read and change (reset with everything else).
 let automations, plugins, inspected, offlineWrites;
 /** bots.restart: what the next restart answers per bot, which bot refused last (for "Restart anyway"). */
 let restartNext, restartRefused, pluginLoadNext;
+let team; // My team: null while the team ops are off, else { paused, since, removals: Map, refuse: Map }
+// Manut's updates (item 333a): the posts `updates.list` answers, newest first, as the API's `GET /v1/feed` would after decoding, or
+// "refused" while mock.updates set it to refuse. Empty after every reset, as a new shop's feed is.
+let updatePosts = [];
+// The daily summary's switch (item 333b), the owner's: off at 08:00 after every reset, as a new shop's is; null while mock.summary made
+// the person a helper, who is shown nothing of it.
+const SUMMARY_OFF = { on: false, hour: 8, minute: 0, timeZone: "Asia/Bangkok", language: "en", maxDailySatang: 2 };
+let summarySwitch = { ...SUMMARY_OFF };
+let held = false; // mock.hold: scripted steps wait while it is on (see `schedule`)
+let startDelayMs = 50; // mock.startDelay: how long a message taken off the queue waits before its own turn starts (see `endTurn`)
+// How long the last message taken off a queue waited, measured here, before its turn started: `mock.startDelay` with no `ms` answers it, so a
+// spec reads the wait from the bridge and not from when its own worker happened to look (CodeRabbit, 5 Dec 2026). Null before any.
+let lastStartWaitedMs = null;
+let startHeld = false; // mock.startHold: a message whose delay is over waits for the gate while it is on (see `endTurn`)
+// The steps that fell due while `held` was on, waiting for it to end (see `schedule`).
+const parked = [];
+let stepSeq = 0;
+// A lane's key (the bot, or `<bot>\u0000<folder chat or thread>`) -> the message taken off that lane's queue whose turn has not started yet:
+// { timer, due, start }. The lane is that message's from the moment it is taken off, so nothing else starts on it in the meantime (see `endTurn`).
+const starting = new Map();
 const STANDALONE = new Set(["omh-tui"]);
 const gatewayOf = (name) => (STANDALONE.has(name) ? name : "default");
 const gatewayBots = (gw) => Object.values(bots).filter((x) => gatewayOf(x.name) === gw);
@@ -767,6 +817,17 @@ function acctFind(p) {
 }
 
 function reset() {
+  updatePosts = [];
+  summarySwitch = { ...SUMMARY_OFF };
+  held = false;
+  startDelayMs = 50;
+  lastStartWaitedMs = null;
+  startHeld = false;
+  // the steps that waited belong to turns that are about to be dropped, so they are forgotten, not run
+  parked.length = 0;
+  // and so are the messages taken off a queue, whose turns would otherwise start on a bridge that has been reset
+  for (const s of starting.values()) clearTimeout(s.timer);
+  starting.clear();
   shops = { shops: [], current: null, left: [] };
   usageFixture = "default";
   skillsLater = { add: [], after: 0 };
@@ -815,7 +876,9 @@ function reset() {
   restartTimers.clear();
   restartRefused = new Set();
   pluginLoadNext = null;
+  team = null;
   pending = new Map();
+  heldExpiries.clear();
   asked = new Map();
   noBotChat = new Set();
   manual = new Set();
@@ -833,6 +896,148 @@ function reset() {
 reset();
 
 const nextId = (p) => `${p}-${++idSeq}`;
+
+// ---- My team (item 327): the connected runtime's team ops, turned on by `mock.team` --------------------------------------------
+// The members of the roster the owner can add from a template, in the runtime's order, with what each does as the app words it.
+const TEAM_TEMPLATES = {
+  nam: { display_name: "Nam", description: "Drafts replies to customers" },
+  pim: { display_name: "Pim", description: "Drafts posts and captions for your shop" },
+  ton: { display_name: "Ton", description: "Drafts the daily sales summary and flags refunds" },
+};
+/** A member of the team is any bot that is not the lead, not another computer's and not a standalone profile. */
+const isTeamMember = (b) => !b.is_default && !b.name.includes(":") && !STANDALONE.has(b.name);
+const teamNames = () => Object.values(bots).filter(isTeamMember).map((b) => b.name);
+function needTeam(op) {
+  if (!team) throw new OpError("unknown_op", `no such op: ${op}`);
+  const refusal = team.refuse.get(op);
+  if (!refusal) return undefined;
+  if (--refusal.times <= 0) team.refuse.delete(op);
+  const refuse = () => {
+    throw new OpError(refusal.code, refusal.message);
+  };
+  // A refusal marked `after` is a reply lost on its way back: the op does its work and then calls this, so the team has the change and
+  // the app is told it was refused, as the connected runtime's `unavailable` is.
+  if (refusal.after) return refuse;
+  return refuse();
+}
+/** The pause of the shop the runtime shows now. The team ops name no shop, they act on the one shown (`shops.switch`), so a person with two
+ *  shops has one pause for each: the one `mock.team {shops}` gave that shop, or the one every other shop shares. */
+const pauseNow = () => team.byShop.get(shops.current ?? "") ?? team;
+/** The members the owner paused one at a time in the shop shown (team.pauseMember), each with when it began, as the connected runtime
+ *  flags each one whatever its Pause everyone holds. */
+const aloneNow = () => (pauseNow().alone ??= new Map());
+function teamState() {
+  const shown = pauseNow();
+  return {
+    paused: shown.paused,
+    since: shown.paused ? shown.since : null,
+    members: teamNames(),
+    routines: 0,
+    running: [],
+    holds: team.holds,
+    templates: [...new Set([...team.templates, ...team.kept.keys()])].filter((n) => !bots[n]),
+    pausedMembers: Object.fromEntries([...aloneNow()].filter(([n]) => bots[n]).map(([n, since]) => [n, since])),
+  };
+}
+/** What the runtime adds a member from: a ready role on offer, or the template of a member taken off the team, which the runtime keeps. */
+const templateOf = (member) => {
+  if (typeof member !== "string") return undefined;
+  if (Object.hasOwn(TEAM_TEMPLATES, member) && team.templates.includes(member)) return TEAM_TEMPLATES[member];
+  return team.kept.get(member);
+};
+/** `on`: the member must be on the team now (a removal); otherwise it must have a template and not be on the team (an add). */
+function teamTemplate(member, on) {
+  const b = typeof member === "string" ? bots[member] : undefined;
+  if (on ? b && !isTeamMember(b) : !templateOf(member)) throw new OpError("not_found", "no such member");
+  if (Boolean(b) !== on) throw new OpError("not_found", on ? "This member is not on the team any more." : "This member is already on the team.");
+  return member;
+}
+function teamPause(on) {
+  needTeam(on ? "team.pause" : "team.resume");
+  const own = pauseNow();
+  own.paused = on;
+  own.since = on ? now() : null;
+  broadcast({ event: "bots.update", bot: "" });
+  return teamState();
+}
+/** Pauses one member of the team or resumes it, in the shop shown: a second press changes nothing and keeps when it began. */
+function teamPauseOne(member, on) {
+  needTeam(on ? "team.pauseMember" : "team.resumeMember");
+  teamTemplate(member, true);
+  const alone = aloneNow();
+  if (on && !alone.has(member)) alone.set(member, now());
+  if (!on) alone.delete(member);
+  broadcast({ event: "bots.update", bot: member });
+  return teamState();
+}
+function teamAdd(member) {
+  const lose = needTeam("team.add");
+  teamTemplate(member, false);
+  const t = templateOf(member);
+  // the lead's model as it is now: `chat.set_model` moves `models.default`, and `bots.list` reports that, not the record the bot began with
+  const lead = models.default;
+  // A member the runtime kept comes back as it left (its own record, its own model, its history): that is what Undo on a removal is
+  // for, and a bridge that handed it the lead's model would hide a restore that changes the member (CodeRabbit, 5 Dec 2026). Only a
+  // member made from its template for the first time takes the lead's model.
+  const kept = team.kept.get(member)?.bot;
+  bots[member] = kept
+    ? { ...kept, running: false }
+    : { name: member, display_name: t.display_name, is_default: false, model: lead.model, provider: lead.provider, description: t.description, status: "online", running: false, reasoning: "medium" };
+  models[member] ??= { model: lead.model, provider: lead.provider, reasoning: "medium" };
+  history[member] ??= [];
+  broadcast({ event: "bots.update", bot: member });
+  lose?.();
+  return teamState();
+}
+function teamRemoval(member) {
+  needTeam("team.removal");
+  teamTemplate(member, true);
+  const approval = { id: nextId("team-removal"), revision: 1 };
+  team.removals.set(approval.id, { member, decided: null });
+  return approval;
+}
+function teamDecision(approval, approve) {
+  needTeam("team.removalDecision");
+  const held = approval && typeof approval === "object" ? team.removals.get(approval.id) : null;
+  if (!held) throw new OpError("approval_required", "That question is not open any more.");
+  // an approval settles once: a second answer to it is refused, as the approval core refuses it
+  if (held.decided !== null) throw new OpError("already_decided", "That question was already answered.");
+  held.decided = approve === true;
+  return {};
+}
+function teamRemove(member, approval) {
+  needTeam("team.remove");
+  teamTemplate(member, true);
+  const held = typeof approval === "string" ? team.removals.get(approval) : null;
+  if (!held || held.member !== member || held.decided !== true) throw new OpError("approval_required", "That removal was not approved.");
+  // consumed in the same write: the one yes takes one member off, and nothing of the member's is deleted
+  team.removals.delete(approval);
+  // Its work stops as it goes, whole: the turn it is in, what waits behind it and the asks it was holding, in the main chat and in every
+  // folder chat or thread. A turn left scripted would call back into a roster the member is no longer in (a recorded answer that makes a
+  // thread asks for the bot, which is gone) from a timer, where nothing catches the refusal and the bridge stops for the test worker
+  // (CodeRabbit, 5 Dec 2026). Its history and its threads stay, for the Undo that brings it back.
+  const mine = (key) => key === member || key.startsWith(`${member}\u0000`);
+  // The asks it was holding are told they are over, before the turns that held them end, as `thread.remove` tells its own: an ask the app
+  // still draws would otherwise wait for an answer nobody can give, and `endTurn` forgets an ask without a word, which is right for a turn
+  // that ends by itself and not for one that is taken away (CodeRabbit, 5 Dec 2026).
+  for (const [id, w] of pending) {
+    if (!mine(w.bot)) continue;
+    pending.delete(id);
+    clearTimeout(w.timer);
+    ev(w.bot, "prompt.expired", { request_id: id, reason: "cancelled" });
+  }
+  for (const key of new Set([...Object.keys(turns), ...Object.keys(queues), ...starting.keys()])) {
+    if (!mine(key)) continue;
+    endTurn(key, "interrupted", { drop: true });
+    dropLane(key);
+  }
+  team.kept.set(member, { display_name: bots[member].display_name, description: bots[member].description, bot: { ...bots[member] } });
+  delete bots[member];
+  // Removal clears the member's own pause, as the API's removal does, so adding it again brings it back working.
+  aloneNow().delete(member);
+  broadcast({ event: "bots.update", bot: member });
+  return teamState();
+}
 
 // ---- SSH peers (the bridge's multiplexer, BOUNDARY rule 31) ------------------------------------
 const PEER_URL = /^ws:\/\/127\.0\.0\.1:[0-9]{1,5}\/\?token=[0-9a-f]{32}$/;
@@ -861,6 +1066,8 @@ const peerAsk = (text) =>
   !text.includes("manut-peer") && /(?<![A-Za-z])ssh(?![A-Za-z])|맥\s*미니|mac\s*mini|다른\s*컴퓨터|another\s+(computer|machine)/i.test(text) && /hermes|헤르메스|bot|봇|붙|연결|connect|attach|add/i.test(text);
 const publicBot = ({ reasoning, ...b }) => ({
   ...b,
+  // a pause that holds routines alone (`mock.team {holds: "routines"}`) flags no member, as the Connected runtime's does
+  ...(team && isTeamMember(b) && ((team.holds === "team" && pauseNow().paused) || aloneNow().has(b.name)) ? { paused: true } : {}),
   model: models[b.name].model,
   provider: models[b.name].provider,
   avatar_rev: avatars[b.name]?.rev ?? null,
@@ -942,6 +1149,24 @@ function attach(sock, onText) {
 }
 
 const server = http.createServer((req, res) => {
+  // split by hand: `new URL` throws on a request target it cannot read, and a throw here would stop the bridge for every spec on it
+  const [path, query = ""] = (req.url ?? "/").split("?");
+  // The way back from `mock.move` that needs no WebSocket and no memory of the port the bridge moved to: while it is moved, the first port
+  // destroys every WebSocket upgrade, so a spec that lost track of the new port (a Playwright worker started again after a failure starts
+  // with nothing, but the same stand-in bridge) could never reach `mock.move {on: false}`. A plain GET is not an upgrade, so it is answered
+  // here, and the app, which only ever opens a WebSocket, never sends one. It asks for the bridge's token as the WebSocket does.
+  if (req.method === "GET" && path === "/mock/unmove") {
+    if (!TOKENS.has(new URLSearchParams(query).get("token") ?? "")) {
+      res.writeHead(403, { "content-type": "text/plain" });
+      res.end("manut mock bridge: wrong token\n");
+      return;
+    }
+    // does nothing when the bridge was not moved, so a spec can always ask it
+    unmove();
+    res.writeHead(200, { "content-type": "text/plain" });
+    res.end("manut mock bridge: back on its first port\n");
+    return;
+  }
   res.writeHead(426, { "content-type": "text/plain" });
   res.end("manut mock bridge: WebSocket only\n");
 });
@@ -1264,7 +1489,9 @@ const OPS = {
       .map(([thread, f]) => ({ thread, title: f.title, cwd: f.listedCwd ?? f.cwd, started_at: f.started, running: Boolean(turns[folderTurnKey(b.name, thread)]),
         needs: [...pending.values()].some((w) => w.bot === folderTurnKey(b.name, thread)), message_count: threadHistory.get(thread)?.length ?? 0,
         // as Hermes' session.list: the session's first user message
-        preview: threadHistory.get(thread)?.find((m) => m.role === "user")?.text ?? "" }))
+        preview: threadHistory.get(thread)?.find((m) => m.role === "user")?.text ?? "",
+        // only a thread mock.threads gave a kind has one, as only the connected runtime marks its threads
+        ...(f.kind ? { kind: f.kind } : {}) }))
       .sort((x, y) => y.started_at - x.started_at);
     return { threads };
   },
@@ -1285,6 +1512,7 @@ const OPS = {
       clearTimeout(w.timer);
       ev(key, "prompt.expired", { request_id: id, reason: "cancelled" });
     }
+    dropLane(key);
     if (turns[key]) endTurn(key, "interrupted", { drop: true });
     f.archived = true;
     f.open = false;
@@ -1297,6 +1525,7 @@ const OPS = {
     if (!f || !f.open) throw new OpError("not_found", "no such folder chat");
     f.open = false;
     const key = folderTurnKey(f.bot, p.session);
+    dropLane(key);
     if (turns[key]) endTurn(key, "interrupted", { drop: true });
     return {};
   },
@@ -1332,13 +1561,14 @@ const OPS = {
           setTimeout(() => broadcast({ event: "session.title", bot: b.name, session: p.session, title: f.title }), 0);
         }
       }
-      // a message the app held (steer queue, `queued`) waits behind a still-running turn, as Hermes' own FIFO does
-      if (turns[key]) (queues[key] ??= []).push(text);
+      // a message the app held (steer queue, `queued`) waits behind a still-running turn, as Hermes' own FIFO does, and behind a message that
+      // was taken off the queue and has not started yet: the lane is that message's, so this one cannot start before it
+      if (laneBusy(key)) (queues[key] ??= []).push(text);
       else startTurn(key, text, f);
       return { input_id };
     }
     history[b.name].push({ id: nextId("u"), role: "user", text, ts: now(), ...(reply_to ? { reply_to } : {}) });
-    if (turns[b.name]) (queues[b.name] ??= []).push(text);
+    if (laneBusy(b.name)) (queues[b.name] ??= []).push(text);
     else startTurn(b.name, text);
     return { input_id };
   },
@@ -1354,12 +1584,15 @@ const OPS = {
   },
   "chat.interrupt": (p) => {
     const b = needBot(p);
+    // Stop drops what waits, and so a message taken off the queue whose turn has not started yet as well as the running turn's queue
     if (p.session !== undefined) {
       needFolder(p, b);
       const key = folderTurnKey(b.name, p.session);
+      dropLane(key);
       if (turns[key]) endTurn(key, "interrupted", { drop: true });
       return {};
     }
+    dropLane(b.name);
     if (turns[b.name]) endTurn(b.name, "interrupted", { drop: true });
     return {};
   },
@@ -1435,7 +1668,10 @@ const OPS = {
     const name = p.name.split(/\s+/).filter(Boolean).join(" ");
     if (name.length > 64) throw new OpError("bad_request", `name is too long (${name.length} characters, max 64)`);
     const seed = BOT_SEED.find((x) => x.name === b.name);
-    b.display_name = name || (b.name === "default" ? "Hermes" : seed?.name[0].toUpperCase() + seed?.name.slice(1));
+    // An empty name goes back to the member's own: the seed's, or for a member added from a template (`team.add`), which has no seed, the
+    // template's, and its id as the last word, never `undefined + undefined` (CodeRabbit, 5 Dec 2026).
+    const own = b.name === "default" ? "Hermes" : seed ? seed.name[0].toUpperCase() + seed.name.slice(1) : Object.hasOwn(TEAM_TEMPLATES, b.name) ? TEAM_TEMPLATES[b.name].display_name : b.name;
+    b.display_name = name || own;
     broadcast({ event: "bots.update", bot: b.name });
     return { display_name: b.display_name };
   },
@@ -1455,6 +1691,15 @@ const OPS = {
     broadcast({ event: "bots.update", bot: b.name });
     return { avatar_rev: avatars[b.name]?.rev ?? null };
   },
+  "team.state": () => (needTeam("team.state"), teamState()),
+  "team.pause": () => teamPause(true),
+  "team.resume": () => teamPause(false),
+  "team.pauseMember": (p) => teamPauseOne(p.member, true),
+  "team.resumeMember": (p) => teamPauseOne(p.member, false),
+  "team.add": (p) => teamAdd(p.member),
+  "team.removal": (p) => teamRemoval(p.member),
+  "team.removalDecision": (p) => teamDecision(p.approval, p.approve),
+  "team.remove": (p) => teamRemove(p.member, p.approval),
   "bots.info": (p) => {
     const b = needBot(p);
     const i = INFO_SEED[b.name] ?? { places: {}, first: null, skills: 0 };
@@ -1589,6 +1834,22 @@ const OPS = {
   }),
   // ---- automations: read from every bot's jobs.json; changes only through the bot's cron.manage
   "automations.list": () => ({ automations: automations.map(automationRow) }),
+  // ---- Manut's updates (item 333a): pages of 50 after the post `before` names, as the API reads them
+  "updates.list": (p) => {
+    if (updatePosts === "refused") throw new OpError("unavailable", "Manut's updates can't be read right now.");
+    const from = typeof p.before === "string" ? updatePosts.findIndex((x) => x.id === p.before) + 1 : 0;
+    const page = updatePosts.slice(from, from + 50);
+    return { shop: "pilot:mock", posts: page, next: from + 50 < updatePosts.length ? page[page.length - 1].id : null };
+  },
+  // The shop named is the one the person is in, as the runtime answers for its current shop; the page refuses an answer for another.
+  "updates.summary": () => ({ shop: shops.current ?? "", summary: summarySwitch }),
+  "updates.setSummary": (p) => {
+    if (summarySwitch === null) throw new OpError("owner_only", "Only the owner can change this.");
+    // `on` is optional in the contract: a change of hour alone leaves the switch as it was.
+    summarySwitch = { ...summarySwitch, ...(typeof p.on === "boolean" ? { on: p.on } : {}), ...(Number.isInteger(p.hour) ? { hour: p.hour } : {}),
+      ...(Number.isInteger(p.minute) ? { minute: p.minute } : {}) };
+    return { shop: shops.current ?? "", summary: summarySwitch };
+  },
   "automations.add": (p) => {
     const b = needWritable(p);
     for (const [k, n] of [["name", 120], ["schedule", 200], ["prompt", 8000]])
@@ -1886,6 +2147,16 @@ const OPS = {
     }
     return {};
   },
+  // mock.updates {posts} gives the feed these posts (newest first, `at` in ms); {refused: true} makes it refuse to be read
+  "mock.updates": (p) => {
+    updatePosts = p.refused === true ? "refused" : Array.isArray(p.posts) ? p.posts : [];
+    return {};
+  },
+  // mock.summary {helper: true} makes the person a helper, who is shown nothing of the summary's switch; {} makes them the owner again
+  "mock.summary": (p) => {
+    summarySwitch = p.helper === true ? null : { ...SUMMARY_OFF };
+    return {};
+  },
   "mock.pluginLoad": (p) => {
     pluginLoadNext = p.load ?? null;
     return {};
@@ -1958,7 +2229,9 @@ const OPS = {
         // `at` (seconds since epoch) pins the time for a test that fixes the page's clock; else `ago` before now
         started: at(t), archived: false, key: null,
         // a restored row the bridge lists before it attaches the thread: `listedCwd` (often "") until thread.open
-        ...(typeof t.listedCwd === "string" ? { listedCwd: t.listedCwd } : {}) });
+        ...(typeof t.listedCwd === "string" ? { listedCwd: t.listedCwd } : {}),
+        // the kind a connected runtime marks its threads with ("chat" or "task"): a "chat" row offers Delete… (canRemove)
+        ...(t.kind === "chat" || t.kind === "task" ? { kind: t.kind } : {}) });
       threadHistory.set(thread, (t.messages ?? []).map(([role, text], i) => ({ id: `seed-${thread}-${i}`, role, text, ts: at(t) + i })));
       ids.push(thread);
     }
@@ -1976,6 +2249,22 @@ const OPS = {
     else linearMcp.delete(b.name);
     return {};
   },
+  "mock.team": (p) => {
+    const templates = Array.isArray(p.templates) ? p.templates.filter((n) => Object.hasOwn(TEAM_TEMPLATES, n)) : Object.keys(TEAM_TEMPLATES);
+    // `shops`: { <shop id>: { paused } }, the pause each of the person's shops has of its own; a shop not named shares `paused`
+    const own = p.shops && typeof p.shops === "object" ? Object.entries(p.shops) : [];
+    const byShop = new Map(own.map(([id, s]) => [id, { paused: s?.paused === true, since: s?.paused === true ? now() : null }]));
+    team = p.on === false ? null : { paused: p.paused === true, since: p.paused === true ? now() : null, holds: p.holds === "routines" ? "routines" : "team", byShop, templates, removals: new Map(), refuse: new Map(), kept: new Map() };
+    broadcast({ event: "bots.update", bot: "" });
+    return {};
+  },
+  "mock.teamRefuse": (p) => {
+    if (!team) throw new OpError("bad_request", "turn the team on first (mock.team)");
+    const which = needStr(p, "which");
+    if (p.after === true && which !== "team.add") throw new OpError("bad_request", "after is for team.add only: the reply that is lost is the add's");
+    team.refuse.set(which, { code: needStr(p, "code"), message: typeof p.message === "string" ? p.message : p.code, times: Number.isInteger(p.times) && p.times > 0 ? p.times : 1, after: p.after === true });
+    return {};
+  },
   "mock.shops": (p) => {
     if (!Array.isArray(p.shops)) throw new OpError("bad_request", "shops must be an array");
     shops = { shops: p.shops.map((x) => ({ ...x })), current: p.current ?? p.shops[0]?.id ?? null, left: Array.isArray(p.left) ? p.left : [] };
@@ -1985,6 +2274,27 @@ const OPS = {
     unmove();
     reset();
     return {};
+  },
+  "mock.hold": (p) => {
+    held = p.on === true;
+    if (!held) releaseSteps();
+    return {};
+  },
+  // With `ms`, sets the delay; with none, only reads it. Either way it answers the delay now and how long the last message taken off a queue
+  // waited before its turn started (`lastStartWaitedMs`).
+  "mock.startDelay": (p) => {
+    if (p.ms !== undefined) {
+      if (!Number.isInteger(p.ms) || p.ms < 0) throw new OpError("bad_request", "ms must be a whole number of milliseconds");
+      startDelayMs = p.ms;
+    }
+    return { ms: startDelayMs, waited: lastStartWaitedMs };
+  },
+  // The gate for a message taken off the queue: its turn starts when its delay is over and the gate is open. Lifting it starts what waited,
+  // inside this call, so the events of those turns are on the socket before the answer. `waiting` is how many messages wait at the gate now.
+  "mock.startHold": (p) => {
+    startHeld = p.on === true;
+    if (!startHeld) for (const s of [...starting.values()]) if (s.due) s.start();
+    return { waiting: [...starting.values()].filter((s) => s.due).length };
   },
   "mock.move": (p) => {
     unmove();
@@ -2093,14 +2403,21 @@ const OPS = {
     const b = needBot(p);
     const kind = p.kind ?? "approval";
     if (!["approval", "clarify", "interview"].includes(kind)) throw new OpError("bad_request", "kind is approval, clarify or interview");
-    if (turns[b.name]) throw new OpError("bad_request", `${b.name} is busy`);
+    if (laneBusy(b.name)) throw new OpError("bad_request", `${b.name} is busy`);
     turns[b.name] = { timers: [], text: `(${kind})` };
     bots[b.name].running = true;
     ev(b.name, "bot.status", { status: bots[b.name].status, running: true });
     ev(b.name, "turn.start");
-    const timeout = Number.isInteger(p.timeout_ms) && p.timeout_ms > 0 ? p.timeout_ms : 0;
+    // "held": the ask gives up only when the test says so (`mock.expire`)
+    const timeout = p.timeout_ms === "held" ? "held" : Number.isInteger(p.timeout_ms) && p.timeout_ms > 0 ? p.timeout_ms : 0;
     const request_id = kind === "approval" ? raiseApproval(b.name, timeout) : kind === "clarify" ? raiseClarify(b.name, timeout) : raiseInterview(b.name, timeout);
     return { request_id };
+  },
+  // The moment a held ask (`mock.ask` with `timeout_ms: "held"`) gives up. `expired` says whether it still could: false when the ask was
+  // answered or cancelled first, or its turn ended.
+  "mock.expire": (p) => {
+    const giveUp = heldExpiries.get(needStr(p, "request_id"));
+    return { expired: giveUp ? giveUp() : false };
   },
 };
 
@@ -2148,14 +2465,46 @@ const ev = (bot, event, fields = {}) => {
 };
 const hangul = /[\u3131-\u318e\uac00-\ud7a3]/;
 
+// mock.hold {on}: while it is on, a scripted step that falls due waits and does not run, so a spec can do what it has to before the turn goes
+// on, whatever the speed of the machine. A step of a turn that has ended by then never runs. The steps that waited run when the hold ends, in
+// the order they fell due: those of one `schedule` by their time, and those of equal time as they were given. Each step used to look again on
+// a timer of its own every 20 ms, and the one that looked first after the hold ended ran first whatever its time, so a later step could run
+// before an earlier one, and a last step that ends the turn could take the ones before it with it (CodeRabbit, 5 Dec 2026).
+// mock.startDelay {ms} is how long a queued message waits after the turn before it ends before its own turn starts (50 ms by default), and
+// mock.startHold {on} holds it there once the delay is over (see `endTurn`). All three are declared with the other fixture state, above the
+// first `reset()`, which puts them back.
 function schedule(bot, steps) {
   const t = turns[bot];
+  const from = Date.now();
   for (const [ms, fn] of steps) {
-    const h = setTimeout(() => {
-      if (turns[bot] === t) fn();
-    }, ms);
-    t.timers.push(h);
+    const step = { bot, t, fn, due: from + ms, seq: ++stepSeq };
+    t.timers.push(setTimeout(() => runStep(step), ms));
   }
+}
+function runStep(step) {
+  if (turns[step.bot] !== step.t) return;
+  if (held) {
+    parked.push(step);
+    return;
+  }
+  step.fn();
+}
+/** The hold ended: the steps that waited run now, in the order they fell due; one that ends its turn takes the later steps of that turn with it. */
+function releaseSteps() {
+  const waiting = parked.splice(0).sort((a, b) => a.due - b.due || a.seq - b.seq);
+  for (const step of waiting) runStep(step);
+}
+
+/** A lane is busy while a turn runs on it, and from the moment a message is taken off its queue until that message's turn starts. */
+function laneBusy(key) {
+  return Boolean(turns[key]) || starting.has(key);
+}
+/** What a lane has waiting is dropped: the message taken off its queue whose turn has not started, and every message behind it. */
+function dropLane(key) {
+  const s = starting.get(key);
+  if (s) clearTimeout(s.timer);
+  starting.delete(key);
+  delete queues[key];
 }
 
 function endTurn(bot, outcome, { drop = false } = {}) {
@@ -2169,8 +2518,31 @@ function endTurn(bot, outcome, { drop = false } = {}) {
   ev(bot, "turn.end", { outcome });
   ev(bot, "bot.status", { status: bots[bot]?.status, running: false });
   const next = queues[bot]?.shift();
-  const [, session] = bot.split("\u0000");
-  if (next !== undefined) setTimeout(() => startTurn(bot, next, session !== undefined ? folders.get(session) : undefined), 50);
+  const [owner, session] = bot.split("\u0000");
+  // A message that was taken off the queue a moment ago still starts its turn, unless the roster record that was there when it was taken is
+  // not there now: a member taken off the team has left (a turn for a bot that is not there would call into a roster it is not in), and one
+  // put back by Undo is another record, which an old message must not start a turn for (CodeRabbit, 5 Dec 2026).
+  const record = bots[owner];
+  if (next === undefined || !record) return;
+  // The lane is the message's from here until its turn starts, which is `startDelayMs` on, and `startHold`'s gate after that. With the lane
+  // free in between, a message sent in that moment started at once, before the one that was taken off the queue before it, and the start of
+  // that one then came on top of it (CodeRabbit, 5 Dec 2026). So a send meanwhile queues behind it (`laneBusy`), and every path that drops
+  // what a lane has waiting drops this too (`dropLane`); a reset clears it.
+  const takenAt = Date.now();
+  const reservation = {
+    due: false,
+    timer: null,
+    start: () => {
+      starting.delete(bot);
+      lastStartWaitedMs = Date.now() - takenAt;
+      if (bots[owner] === record) startTurn(bot, next, session !== undefined ? folders.get(session) : undefined);
+    },
+  };
+  reservation.timer = setTimeout(() => {
+    if (startHeld) reservation.due = true;
+    else reservation.start();
+  }, startDelayMs);
+  starting.set(bot, reservation);
 }
 
 function say(bot, text) {
@@ -2413,17 +2785,24 @@ function scriptClarify(bot) {
   ]);
 }
 
-// An ask the gateway gives up on: after `timeout` ms it stops waiting (prompt.expired) and the turn goes on.
+// An ask the gateway gives up on: after `timeout` ms (or when a test says, for "held") it stops waiting (prompt.expired) and the turn goes on.
 function expireLater(bot, request_id, timeout) {
   if (!timeout) return undefined;
   const t = turns[bot];
-  const h = setTimeout(() => {
-    if (!pending.has(request_id) || turns[bot] !== t) return;
+  const giveUp = () => {
+    heldExpiries.delete(request_id);
+    if (!pending.has(request_id) || turns[bot] !== t) return false;
     pending.delete(request_id);
     ev(bot, "prompt.expired", { request_id, reason: "timeout" });
     say(bot, "No answer, so I left it as it was.");
     endTurn(bot, "done");
-  }, timeout);
+    return true;
+  };
+  if (timeout === "held") {
+    heldExpiries.set(request_id, giveUp);
+    return undefined;
+  }
+  const h = setTimeout(giveUp, timeout);
   t.timers.push(h);
   return h;
 }

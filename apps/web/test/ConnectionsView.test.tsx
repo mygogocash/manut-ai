@@ -887,12 +887,14 @@ describe("the Connections page in the console, over the practice world", () => {
 
   it("opens from the side menu beside Model spend, for the shop chosen there, and going back to a shop leaves it", async () => {
     practice();
-    const nav = await screen.findByRole("button", { name: "Connections" });
-    const names = screen.getAllByRole("navigation", { name: "Console" })[0]!.querySelectorAll("button.nav");
+    // The console opens on the Shops table, which also names each shop, so the menu is told apart from it.
+    const menu = await screen.findByRole("navigation", { name: "Console" });
+    const nav = await within(menu).findByRole("button", { name: "Connections" });
+    const names = menu.querySelectorAll("button.nav");
     expect([...names].map((button) => button.textContent).slice(0, 8)).toEqual([
       "Shops", "Pilot gate", "Audit", "Memory", "Drafts", "People", "Model spend", "Connections"]);
-    await screen.findByRole("button", { name: "Baan Mali" });
-    fireEvent.click(screen.getByRole("button", { name: "Sabai Tea" }));
+    await within(menu).findByRole("button", { name: "Baan Mali" });
+    fireEvent.click(within(menu).getByRole("button", { name: "Sabai Tea" }));
     fireEvent.click(nav);
     expect(await screen.findByRole("heading", { level: 1, name: "Connections" })).toBeTruthy();
     expect(nav.getAttribute("aria-current")).toBe("page");
@@ -900,7 +902,7 @@ describe("the Connections page in the console, over the practice world", () => {
     // Sabai Tea's vault is empty.
     expect(await screen.findByText("No site sign-ins yet. The owner adds one in their own app, under Customize › Connections.")).toBeTruthy();
 
-    fireEvent.click(screen.getByRole("button", { name: "Baan Mali" }));
+    fireEvent.click(within(menu).getByRole("button", { name: "Baan Mali" }));
     expect(await screen.findByRole("heading", { level: 1, name: "Baan Mali" })).toBeTruthy();
     expect(nav.getAttribute("aria-current")).toBeNull();
   });

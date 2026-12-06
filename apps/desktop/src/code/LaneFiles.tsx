@@ -1,3 +1,4 @@
+import { Button } from "@manut/ui-kit";
 import { useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import { t } from "../i18n";
 import { Markdown } from "../chat/parts/Markdown";
@@ -50,13 +51,13 @@ function LaneFilesView(p: FilesViewProps) {
   const [limit, setLimit] = useState(PAGE_ROWS);
   return <div className="lf" data-testid="lane-files">
     <div className="lf-bar">
-      <button type="button" className="st-btn" {...keyedProps(t("files.quickOpen"), keyShown(keys, "quick-open", isMacHere()))} onClick={p.onQuickOpen} data-testid="lane-files-quick">{t("files.quickOpen")}</button>
-      <button type="button" className="st-btn" onClick={p.onReload} disabled={p.state.reading}>{t("files.refresh")}</button>
-      {p.onNew && <button type="button" className="st-btn" onClick={p.onNew} data-testid="lane-file-new">{t("files.new")}</button>}
+      <Button {...keyedProps(t("files.quickOpen"), keyShown(keys, "quick-open", isMacHere()))} onClick={p.onQuickOpen} testId="lane-files-quick">{t("files.quickOpen")}</Button>
+      <Button onClick={p.onReload} disabled={p.state.reading}>{t("files.refresh")}</Button>
+      {p.onNew && <Button onClick={p.onNew} testId="lane-file-new">{t("files.new")}</Button>}
     </div>
     <form className="lf-bar" onSubmit={(e) => { e.preventDefault(); p.onSearch(); }}>
       <input className="st-input" aria-label={t("files.find")} placeholder={t("files.findPh")} value={p.query} onChange={(e) => p.onQuery(e.target.value)} maxLength={4096} data-testid="lane-files-query" />
-      <button type="submit" className="st-btn" disabled={!p.query.length || p.searching}>{t("files.find")}</button>
+      <Button type="submit" disabled={!p.query.length || p.searching}>{t("files.find")}</Button>
     </form>
     {(p.state.reading || p.searching || p.state.opening) && <p role="status">{t("files.loading")}</p>}
     {p.state.failed && <p role="alert">{t("files.unavailable")}</p>}
@@ -65,7 +66,7 @@ function LaneFilesView(p: FilesViewProps) {
     {p.state.files?.marks === null && <p role="status" className="mut" data-testid="lane-files-marks-unread">{t("files.marksUnread")}</p>}
     {p.state.fileFailed && <p role="alert">{t("files.readFailed")}</p>}
     {p.state.file && <div ref={reader} tabIndex={-1}>
-      {p.editor && <button type="button" className="st-btn" onClick={p.onEditor} data-testid="lane-file-editor">{t("editor.open", { name: p.editor })}</button>}
+      {p.editor && <Button onClick={p.onEditor} testId="lane-file-editor">{t("editor.open", { name: p.editor })}</Button>}
       {p.editorError && <p role="alert">{p.editorError}</p>}
       {p.renderFile ? p.renderFile(p.state.file) : <ReadOnlyFile file={p.state.file} />}
     </div>}
@@ -87,7 +88,7 @@ function LaneFilesView(p: FilesViewProps) {
 export function LaneFiles({ dir, mark, running = false }: { dir: string | null; mark: string; running?: boolean }) {
   const state = useFiles(dir, mark, true);
   const host = getHost();
-  const editor = useEditorChoice(host);
+  const editor = useEditorChoice(host, dir);
   const [query, setQuery] = useState("");
   const [search, setSearch] = useState<FileSearch | null>(null);
   const [searching, setSearching] = useState(false);

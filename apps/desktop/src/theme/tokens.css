@@ -1,6 +1,6 @@
 /* Manut AI's design tokens for the desktop app.
 
-   Two layers. The first is the design system itself: the values of packages/ui-kit/tokens.json (version 0.2), under
+   Two layers. The first is the design system itself: the values of packages/ui-kit/tokens.json (version 0.4), under
    the same names packages/ui-kit/app.css gives them (`--aui-*`, `--main`, `--soft`, `--hov`…), for dark and light.
    src/theme/tokens.test.ts reads tokens.json and fails when a value here drifts from it, so change the tokens there
    first. The second layer is the names the screens were written against in Oh My Hermes (`--bg`, `--raise`,
@@ -10,6 +10,7 @@
    Dark is the default (:root); light lives under [data-theme="light"]. The app resolves the "system" preference to
    dark or light in JS and writes the result to <html data-theme>. (The kit's canvas switches with `data-t="dark"`;
    the mechanism differs, the values are the same.) */
+@import "@manut/ui-kit/type-scale.css";
 
 :root {
   color-scheme: dark;
@@ -48,6 +49,10 @@
   --errbg: #3a1719;
   --aui-warning: #e0b43a;
   --warnbg: #3a3318;
+  --glass-bg: rgba(38, 38, 36, 0.78);
+  --glass-border: rgba(243, 242, 238, 0.14);
+  --glass-scrim: rgba(0, 0, 0, 0.55);
+  --surface-oled: #000000;
   --aui-shadow-card: 0 1px 2px rgba(0, 0, 0, 0.4), 0 10px 28px -14px rgba(0, 0, 0, 0.7);
 
   /* the same in both themes */
@@ -56,6 +61,32 @@
   --aui-amber: #e0b43a;
   --aui-red: #e5484d;
   --face-ink: #1f2022;
+  /* the brand mark's ground and figure, and each member's face (version 0.4, reconciled with @manut/faces):
+     a face carries its own ground, so it reads the same on any page in either theme */
+  --mark-ground: #e3e1db;
+  --mark-figure: #1f2022;
+  --face-mali-ground: #f6d5cb;
+  --face-mali-figure: #3a1d15;
+  --face-mali-wear: #ce5639;
+  --face-kit-ground: #d6e2fa;
+  --face-kit-figure: #16264a;
+  --face-kit-wear: #3d6fd8;
+  --face-nok-ground: #d3eedd;
+  --face-nok-figure: #123522;
+  --face-nok-wear: #2c955d;
+  --face-ploy-ground: #eadcf6;
+  --face-ploy-figure: #2d1840;
+  --face-ploy-wear: #8b51c1;
+  --face-arm-ground: #f5e8c4;
+  --face-arm-figure: #3a2d0b;
+  --face-arm-wear: #a97c18;
+  --face-t1-ground: #f9d9e6;
+  --face-t1-figure: #3d1426;
+  --face-t1-wear: #d6487f;
+  --face-t2-ground: #dceff3;
+  --face-t2-figure: #0f3640;
+  --face-t2-wear: #2a8ca3;
+  --face-person-ground: #e3e1db;
 
   /* ---- layer 2: the names the screens use --------------------------------------------------- */
 
@@ -129,26 +160,14 @@
   --fs-read-code: 14px;
   /* a line of the box's text: 20px at the board's 15px and at Small; Large below */
   --lh-box: 20px;
+  /* the space above and below the box's text, which the textarea and its mirror (parts/skills.css) share: the mirror draws the
+     $skill pills, and they sit on the textarea's text only while both have the same padding */
+  --py-box: 2px;
 
-  /* The type scale for the whole interface (item 303). Every `font-size` in a stylesheet is one of these, named by its
-     size at "medium", so a page looks as it did and Settings > Look > Text size moves them all by --ui-scale together
-     (small 14/15, large 17/15, the same steps the message sizes above take). Write `var(--fs-12)`, never `12px`;
-     src/theme/typeScale.test.ts fails on a literal size. */
-  --ui-scale: 1;
-  --fs-9: calc(9px * var(--ui-scale));
-  --fs-9-5: calc(9.5px * var(--ui-scale));
-  --fs-10: calc(10px * var(--ui-scale));
-  --fs-10-5: calc(10.5px * var(--ui-scale));
-  --fs-11: calc(11px * var(--ui-scale));
-  --fs-11-5: calc(11.5px * var(--ui-scale));
-  --fs-12: calc(12px * var(--ui-scale));
-  --fs-12-5: calc(12.5px * var(--ui-scale));
-  --fs-13: calc(13px * var(--ui-scale));
-  --fs-13-5: calc(13.5px * var(--ui-scale));
-  --fs-14: calc(14px * var(--ui-scale));
-  --fs-15: calc(15px * var(--ui-scale));
-  --fs-16: calc(16px * var(--ui-scale));
-  --fs-17: calc(17px * var(--ui-scale));
+  /* The type scale for the whole interface (item 303). Steps --fs-11 through --fs-17 and --ui-scale live in
+     @manut/ui-kit/type-scale.css (imported above) so desktop, phone and web share one scale. Write `var(--fs-12)`, never
+     `12px`; src/theme/typeScale.test.ts fails on literals. Nothing on the desktop is under 12px (item 281,
+     typeFloor.test.ts), so no step below --fs-12 is used here and none is defined. */
 
   /* shape + type */
   --r: var(--rad);
@@ -204,6 +223,10 @@
   --errbg: #fbe9ea;
   --aui-warning: #7d5e0e;
   --warnbg: #f6efd3;
+  --glass-bg: rgba(255, 255, 255, 0.78);
+  --glass-border: rgba(17, 17, 16, 0.12);
+  --glass-scrim: rgba(17, 17, 16, 0.4);
+  --surface-oled: #fbfaf7;
   --aui-shadow-card: 0 1px 2px rgba(17, 17, 16, 0.05), 0 10px 28px -14px rgba(17, 17, 16, 0.16);
 
   /* ---- layer 2: what differs from dark beyond the tokens themselves ------------------------- */
@@ -228,17 +251,16 @@
 }
 
 /* each a step of the Type board's scale (12, 12.5, 13, 14, 15, 17, 20); "medium" is the default above. Large keeps its
-   headings at 20px and lets weight carry them, as the next step (28px) is a figure's size, not a heading's. */
+   headings at 20px and lets weight carry them, as the next step (28px) is a figure's size, not a heading's.
+   --ui-scale itself moves via @manut/ui-kit/type-scale.css imported above. */
 [data-text="small"] {
   --fs-msg: 14px;
-  --ui-scale: 0.9333;
   --fs-read: 15px;
   --fs-read-h: 17px;
   --fs-read-code: 13px;
 }
 [data-text="large"] {
   --fs-msg: 17px;
-  --ui-scale: 1.1333;
   --lh-box: 23px;
   --fs-read: 20px;
   --fs-read-h: 20px;

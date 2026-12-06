@@ -5,11 +5,18 @@
 # owner may overrule it). Checks, in order: the pull request is open into alpha at exactly the given head; CI's push run
 # of that head is green (the fixed ci-wait.sh of row 196a); the files alpha changed since the item's base and the files
 # the item changed do not meet; the merge is clean; the merged tree passes the type check (and cargo check when Rust
-# changed). Then it commits the merge in the lead's worktree; the lead marks the plan and pushes, and alpha's own CI,
-# which runs on every push since #148, checks the combination. It never pushes, never merges into main, never forces.
+# changed on either side). Then it commits the merge in the lead's worktree; the lead marks the plan and pushes, and
+# alpha's own CI, which runs on every push since #148, checks the combination. It never pushes, never merges into main,
+# never forces.
+#
+# Since item 299c (5 Dec 2026) the merge queue (pipeline-q.sh) calls it for its front entry when that is green on a head
+# that does not hold the current alpha, and takes alpha in only when it refuses. Its logs go to MERGE_QUEUE_DIR
+# (/tmp/lead-cc by default), so the queue's tests keep theirs in a folder of their own.
 # Usage: merge-disjoint.sh <branch> <pull request number> <merge message file>
 set -u
 branch=${1:?branch}; pr=${2:?pull request number}; msg=${3:?merge message file}
+logs=${MERGE_QUEUE_DIR:-/tmp/lead-cc}
+mkdir -p "$logs"
 L=${LEAD_WORKTREE:-$HOME/.t3/worktrees/manut-ai/lead}
 waiter=$(cd "$(dirname "$0")" && pwd)/ci-wait.sh
 repo=mygogocash/manut-ai
@@ -32,15 +39,17 @@ git merge --no-ff --no-commit "$head" > /dev/null 2>&1 || { git merge --abort; e
 # type check can read them: item 240's apps/phone failed here on 3 Dec with "tsc: command not found", its own branch
 # being green. The install only fills node_modules; a lockfile that does not match fails it, as CI's frozen install would.
 if git diff --cached --name-only | grep -qE '(^|/)package\.json$|^pnpm-lock\.yaml$|^pnpm-workspace\.yaml$'; then
-  pnpm install --frozen-lockfile > /tmp/lead-cc/merge-disjoint-install.log 2>&1 \
-    || { git merge --abort; echo "the merged tree's install fails (/tmp/lead-cc/merge-disjoint-install.log): nothing merged"; exit 1; }
+  pnpm install --frozen-lockfile > "$logs/merge-disjoint-install.log" 2>&1 \
+    || { git merge --abort; echo "the merged tree's install fails ($logs/merge-disjoint-install.log): nothing merged"; exit 1; }
 fi
-if ! pnpm --config.verify-deps-before-run=false typecheck > /tmp/lead-cc/merge-disjoint-typecheck.log 2>&1; then
-  git merge --abort; echo "the merged tree fails the type check (/tmp/lead-cc/merge-disjoint-typecheck.log): nothing merged"; exit 1
+if ! pnpm --config.verify-deps-before-run=false typecheck > "$logs/merge-disjoint-typecheck.log" 2>&1; then
+  git merge --abort; echo "the merged tree fails the type check ($logs/merge-disjoint-typecheck.log): nothing merged"; exit 1
 fi
-if git diff --cached --name-only | grep -q '^apps/desktop/src-tauri/'; then
-  ( cd apps/desktop/src-tauri && CARGO_TARGET_DIR=$HOME/Library/Caches/manut-ai-cargo-target cargo check --locked --tests ) > /tmp/lead-cc/merge-disjoint-cargo.log 2>&1 \
-    || { git merge --abort; echo "the merged tree fails cargo check (/tmp/lead-cc/merge-disjoint-cargo.log): nothing merged"; exit 1; }
+# Rust is checked when either side touched it since the item's base: the item's own Rust was compiled by its run against
+# the old alpha, and alpha's new Rust was never compiled beside the item's other changes (item 299c).
+if { git diff --cached --name-only; git diff --name-only "$mb" HEAD; } | grep -q '^apps/desktop/src-tauri/'; then
+  ( cd apps/desktop/src-tauri && CARGO_TARGET_DIR=$HOME/Library/Caches/manut-ai-cargo-target cargo check --locked --tests ) > "$logs/merge-disjoint-cargo.log" 2>&1 \
+    || { git merge --abort; echo "the merged tree fails cargo check ($logs/merge-disjoint-cargo.log): nothing merged"; exit 1; }
 fi
 gh pr ready "$pr" --repo "$repo" > /dev/null 2>&1
 git commit -q -F "$msg" && echo "merged $branch (#$pr, ${head:0:8}) into alpha at $(git rev-parse --short=12 HEAD); alpha had moved since ${mb:0:8} only in files it does not touch"

@@ -130,6 +130,26 @@ export function arrange<T extends { key: string; needs?: boolean; working?: bool
   return out;
 }
 
+/** `marks` with the pinned row `key` moved to place `to` among the pinned rows `order` names (their keys as listed now, first on top;
+ *  item 258). Pinned rows are ordered by the time they were pinned, so a move gives the rows new times: the times they already had,
+ *  dealt out again in the new order (and made strictly rising, since a bulk pin gives several rows one time). No row changes
+ *  place, and a row that is not pinned, or is not in `order`, is never touched. The same object back when nothing moves. */
+export function movePinned(marks: RowMarks, order: readonly string[], key: string, to: number): RowMarks {
+  const keys = order.filter((k) => marks[k]?.pinned !== undefined);
+  const from = keys.indexOf(key);
+  if (from < 0) return marks;
+  const at = Math.max(0, Math.min(keys.length - 1, Math.trunc(to)));
+  if (at === from) return marks;
+  const next = [...keys];
+  next.splice(from, 1);
+  next.splice(at, 0, key);
+  const times = keys.map((k) => marks[k]!.pinned!).sort((a, b) => a - b);
+  for (let i = 1; i < times.length; i++) times[i] = Math.max(times[i]!, times[i - 1]! + 1);
+  const out: Record<string, RowMark> = { ...marks };
+  for (const [i, k] of next.entries()) out[k] = { pinned: times[i]! };
+  return out;
+}
+
 /** A change to one row. */
 export type RowAction =
   | { do: "pin" }
@@ -397,6 +417,10 @@ export function setRowMarks(next: RowMarks): void {
   }
   listeners.emit();
 }
+
+/** The person drags the pinned row `key` to place `to` among the pinned rows `order` (see `movePinned`). Kept on this computer; not
+ *  something Undo holds, since a drag shows where it went. */
+export const movePinnedRow = (order: readonly string[], key: string, to: number): void => setRowMarks(movePinned(load(), order, key, to));
 
 /** Do `action` to row `key`. */
 export const markRow = (key: string, action: RowAction, now: number = Date.now()): void => setRowMarks(applyRow(load(), key, action, now));

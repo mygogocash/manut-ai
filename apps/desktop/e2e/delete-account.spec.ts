@@ -7,6 +7,7 @@
 import { expect, test, type Page } from "@playwright/test";
 import { mkdirSync } from "node:fs";
 import { join } from "node:path";
+import { settingsFromMenu } from "./start";
 
 const PORT = Number(process.env.MANUT_PORT || 5307);
 const SHOTS = process.env.MANUT_SHOTS;
@@ -91,7 +92,7 @@ const calls = (page: Page) => page.evaluate(() => (window as unknown as { __call
 /** Settings › General, as a person opens it: the "You" row at the foot of the side menu. */
 async function openGeneral(page: Page) {
   await page.goto("/");
-  await page.getByTestId("nav-settings").click();
+  await settingsFromMenu(page);
   await expect(page.getByTestId("settings-page-general")).toBeVisible();
 }
 
@@ -134,7 +135,7 @@ test("an owner reads what goes, types the shop's name, deletes, and is signed ou
 
   const pageEl = page.getByTestId("delete-account");
   await expect(pageEl).toHaveAttribute("data-step", "what");
-  await expect(page.getByTestId("delete-goes")).toContainText("Baan Mali, the shop you own: its customers' messages, the replies, the payments, the LINE connection, the team and what it remembers, and your helpers' access.");
+  await expect(page.getByTestId("delete-goes")).toContainText("Baan Mali, the workspace you own: its customers' messages, the replies, the payments, the LINE connection, the team and what it remembers, and your helpers' access.");
   await expect(page.getByTestId("delete-stays")).toContainText("Nothing on this Mac is touched: your coding agents, your files and git stay as they are.");
   await expect(page.getByTestId("delete-stays")).toContainText("Practice mode is unaffected.");
   await expect(pageEl).toContainText("This cannot be undone.");
@@ -155,7 +156,7 @@ test("an owner reads what goes, types the shop's name, deletes, and is signed ou
   await expect(field).toBeFocused();
   await field.fill("Baan Mal");
   await confirm.click();
-  await expect(page.getByTestId("delete-error")).toHaveText("That is not the shop's name. Type it exactly as it is shown above. Nothing was deleted.");
+  await expect(page.getByTestId("delete-error")).toHaveText("That is not the workspace's name. Type it exactly as it is shown above. Nothing was deleted.");
   await expect(field).toHaveAttribute("aria-invalid", "true");
   await expect(field).toBeFocused();
   for (const t of ["light", "dark"] as const) {
@@ -202,7 +203,7 @@ test("a helper reads that only their account and access go, and presses the red 
   await stubShell(page, "helper");
   await openGeneral(page);
   await page.getByTestId("account-delete-open").click();
-  await expect(page.getByTestId("delete-goes")).toContainText("Your access to Baan Mali as a helper. The shop and everything in it stay with its owner.");
+  await expect(page.getByTestId("delete-goes")).toContainText("Your access to Baan Mali as a helper. The workspace and everything in it stay with its owner.");
   await expect(page.getByTestId("delete-goes")).not.toContainText("payments");
   await page.getByTestId("delete-continue").click();
   await expect(page.getByTestId("delete-confirm-step")).toContainText("Delete your account for good?");

@@ -44,6 +44,14 @@ export const row = {
   "row.why.quiet": "Done after {n} quiet days",
   "row.why.quiet1": "Done after a quiet day",
   "row.why.merged": "Done: its pull request merged",
-  // Remove, on a conversation's row menu (item 102l-6)
-  "row.removeChat": "Remove conversation…",
+  // Remove, on a conversation's row menu (item 102l-6), worded Delete… by the chat-first redesign (item 323)
+  "row.removeChat": "Delete…",
+  // the chat row's menu in the chat-first redesign (item 323, chat.md "Rename, pin, share or delete a chat"): Rename and
+  // Share… are drawn where the flow puts them and wait for the runtime to rename and share a chat; Delete… waits for the
+  // connection while the API cannot be reached
+  "row.rename": "Rename",
+  "row.share": "Share…",
+  "row.soon": "Not available yet",
+  "row.needsConnection": "Needs a connection",
+  "row.movedTo": "{name} moved to place {n} of {total} among the pinned chats",
 };

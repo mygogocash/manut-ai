@@ -1,14 +1,19 @@
-/// Every word on the owner's deletion page, in one table, as the approval page keeps its own. English for now; a
-/// Thai table is a second object of the same type. Sentences that hold a name or a number are functions, because
-/// Thai puts them in a different place. Copy rules from the canvas: plain words, sentence case, no exclamation
-/// marks, no emoji, no em dashes. The page never says "maybe" about deletion: it says what is deleted, what is
-/// not, and that it cannot be undone.
+import { linkLocale, type LinkLocale } from "../ui/locale";
+import { ja } from "./strings.ja";
+import { ko } from "./strings.ko";
+import { th } from "./strings.th";
+import { zh } from "./strings.zh";
+
+/// Every word on the owner's deletion page, in one table, as the approval page keeps its own: one table for each language, all
+/// of this type. Sentences that hold a name or a number are functions, because Thai puts them in a different place. Copy
+/// rules from the canvas: plain words, sentence case, no exclamation marks, no emoji, no em dashes. The page never says
+/// "maybe" about deletion: it says what is deleted, what is not, and that it cannot be undone. The typed name, the buttons'
+/// words and the error are the redesign's (docs/design/redesign/flows/weblinks.md, "Confirm a delete from a link").
 
 export type DeleteStrings = {
   /// For dates written by Intl, such as "24 November".
   locale: string;
   documentTitle: string;
-  brand: string;
   practiceMode: string;
   loading: string;
 
@@ -22,6 +27,14 @@ export type DeleteStrings = {
   goesPayments: (count: number) => string;
   goesLine: string;
   cantUndo: string;
+  /// The shop's name, typed before Delete forever turns on, and what the field says while it has not been.
+  nameLabel: string;
+  typeToEnable: string;
+  nameMatches: string;
+  /// The page cannot ask Manut AI while the phone is offline, so both answers wait. It says only that the phone is offline and
+  /// what to do: a Delete forever whose answer never came back may have landed, so a line about what was or was not deleted
+  /// could be false.
+  offline: string;
   deleteAll: string;
   deleting: string;
   keep: string;
@@ -30,10 +43,15 @@ export type DeleteStrings = {
   whenToday: (clock: string) => string;
   whenTomorrow: (clock: string) => string;
   whenOn: (clock: string, date: string) => string;
+  /// A Delete forever or a Keep it that got no answer, once the request was read again and still waits. One line for both,
+  /// and it says only that the answer could not be confirmed: never that the data was or was not deleted, not even "not
+  /// yet", and not "nothing was removed" after a Keep it either. The call may still be on its way, the line stays on screen
+  /// after the deletion runs, a deletion cannot be undone, and an earlier lost Delete forever can run after a later Keep it
+  /// fails too (the first valid decision wins and an earlier call is not cancelled). Pressing again is safe, since the
+  /// backend settles a decision once.
   decisionFailed: string;
   decisionUnclear: string;
 
-  deletingTag: string;
   deletingTitle: (shop: string) => string;
   deletingHint: string;
   deletedTag: string;
@@ -51,6 +69,9 @@ export type DeleteStrings = {
   linkExpiredTitle: string;
   linkExpiredBody: string;
   linkInvalidTitle: string;
+  /// A link that never worked, or one this backend holds no confirmation for. Nothing can have been deleted through
+  /// either, so these words may say so (the approval link's do not: a link taken back with the owner's LINE link answers
+  /// the same way after it sent a reply).
   linkInvalidBody: string;
   loadErrorTitle: string;
   loadErrorBody: string;
@@ -64,7 +85,6 @@ function count(n: number, one: string, many: string): string {
 export const en: DeleteStrings = {
   locale: "en-GB",
   documentTitle: "Delete your shop's data",
-  brand: "Manut AI",
   practiceMode: "Practice mode. This page uses sample data and deletes nothing real.",
   loading: "Loading the request",
 
@@ -78,20 +98,23 @@ export const en: DeleteStrings = {
   goesPayments: (n) => count(n, "payment record", "payment records"),
   goesLine: "The connection to your LINE account, so new messages stop arriving at Manut AI",
   cantUndo: "It can't be undone. Your chats in LINE itself are not touched.",
-  deleteAll: "Delete everything",
+  nameLabel: "Type the shop's name to confirm",
+  typeToEnable: "Type the shop's name to enable",
+  nameMatches: "The name matches. Delete forever is on.",
+  offline: "You're offline. Connect to answer.",
+  deleteAll: "Delete forever",
   deleting: "Deleting",
-  keep: "Keep my data",
+  keep: "Keep it",
   keeping: "Keeping",
   expiresHint: (when) => `If you do not answer by ${when}, nothing is deleted.`,
   whenToday: (clock) => `${clock} today`,
   whenTomorrow: (clock) => `${clock} tomorrow`,
   whenOn: (clock, date) => `${clock} on ${date}`,
-  decisionFailed: "Your answer did not get through. Nothing was deleted. Try again.",
+  decisionFailed: "Couldn't confirm your answer. Try again.",
   decisionUnclear: "We could not reach Manut AI to check your answer. Try again.",
 
-  deletingTag: "Deleting",
-  deletingTitle: (shop) => `You said yes. Deleting ${shop}'s data.`,
-  deletingHint: "Manut AI finishes it even if you close this page.",
+  deletingTitle: (shop) => `Deleting ${shop}'s data…`,
+  deletingHint: "You said yes. Manut AI finishes it even if you close this page.",
   deletedTag: "Deleted",
   deletedTitle: (shop) => `Done. ${shop}'s data is deleted.`,
   deletedBody:
@@ -118,6 +141,9 @@ export const en: DeleteStrings = {
   tryAgain: "Try again",
 };
 
-export function deleteStrings(): DeleteStrings {
-  return en;
+const TABLES: Record<LinkLocale, DeleteStrings> = { en, th, ja, ko, zh };
+
+/// The table for `locale`: the person's own language (`linkLocale`), or the one a caller names.
+export function deleteStrings(locale: LinkLocale = linkLocale()): DeleteStrings {
+  return TABLES[locale];
 }

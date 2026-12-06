@@ -43,7 +43,7 @@ import type { RemovalApproval } from "../../threads/types";
 import { dayTime } from "../../app/time";
 import { t } from "../../i18n";
 import { isObj } from "../../lib/guards";
-import type { BridgeEvent, ShopRole, ShopRow } from "../../lib/protocol";
+import type { AttachResult, BridgeEvent, ShopRole, ShopRow } from "../../lib/protocol";
 import type { ThreadEvent, ThreadOpenResult, ThreadRow } from "../../threads/types";
 import { hideReachBlocks } from "../../jobs/reachBlocks";
 import { fromChatText, isBuddyNote, isMarkTitle } from "../../jobs/reachMarks";
@@ -71,6 +71,41 @@ export const MAX_CHAT_TEXT = 8_000;
 const MAX_THREADS = 50;
 const MAX_THREAD_MESSAGES = 1_000;
 const PER_HOUR = 60;
+/** A text file to Manut (item 238d): its words at most 20,000 characters, its name 120, one a message and ten a conversation. */
+export const MAX_FILE_CHARS = 20_000;
+const MAX_FILE_NAME_CHARS = 120;
+const MAX_THREAD_FILES = 10;
+/** The most files held at once: the composer's own limit (attachFiles.ts), so memory stays bounded whatever a page asks. */
+const MAX_HELD_FILES = 20;
+/** What a file's name never keeps, since the API's fence names it on one line between double quotes: every control character, line
+ *  and paragraph separators, and the double quote, each replaced by what can stand for it. */
+const NAME_BREAKS = /[\p{Cc}\p{Zl}\p{Zp}]+/gu;
+/** Names that are pictures or PDFs, which Manut cannot read here yet (row 238j): refused in words with nothing held. */
+const NOT_TEXT_NAME = /\.(png|jpe?g|gif|webp|bmp|tiff?|svg|ico|heic|pdf)$/i;
+
+/** A text file held for the chat's next message: its name and words, as the API will be sent them, and the shop it was attached at. */
+type HeldFile = { name: string; text: string; shop: string | null };
+
+/** A file's name as the API keeps it: one line, no double quote, trimmed, at most 120 characters. Empty when nothing is left. */
+export function fileNameOf(name: string): string {
+  return [...name.replace(NAME_BREAKS, " ").replace(/"/g, "'").trim()].slice(0, MAX_FILE_NAME_CHARS).join("").trim();
+}
+
+/** A file's bytes read as UTF-8 text, or null when they are not text: not UTF-8, or holding a NUL byte, as no text file does. */
+export function textOf(data_base64: string): string | null {
+  let bytes: Uint8Array;
+  try {
+    bytes = Uint8Array.from(atob(data_base64), (c) => c.charCodeAt(0));
+  } catch {
+    return null;
+  }
+  if (bytes.includes(0)) return null;
+  try {
+    return new TextDecoder("utf-8", { fatal: true, ignoreBOM: false }).decode(bytes);
+  } catch {
+    return null;
+  }
+}
 
 /** The API's conversation ids are `cht-` and its own characters. A shape this loose is enough to tell a conversation from a task,
  *  whose ids the API never starts so, and the API checks the id exactly. */
@@ -114,6 +149,9 @@ const count = (v: unknown): number | null => (typeof v === "number" && Number.is
 
 function decodeChatThread(v: unknown): ChatThreadView | null {
   if (!isObj(v) || typeof v.id !== "string" || !API_ID.test(v.id) || typeof v.title !== "string") return null;
+  // A companion segment (item 342a) is not a task chat: this build lists no segments, because a send from an earlier one
+  // is answered by the live one and would give two rows the same conversation. The mobile companion reads them itself.
+  if (v.companion === true) return null;
   const createdAt = msOf(v.createdAt);
   const updatedAt = msOf(v.updatedAt);
   const messageCount = count(v.messageCount);
@@ -251,6 +289,9 @@ export class BuddyChat {
   /** The last message of each chat on its way, so the next one waits for it (`inTurn`). */
   private readonly turns = new WeakMap<object, Promise<unknown>>();
   private made = 0;
+  /** Text files attached for the next message (item 238d), by the id `attach` answered, in memory only, and how many were attached. */
+  private readonly held = new Map<string, HeldFile>();
+  private filed = 0;
   /** How many messages Buddy's main chat has sent this run, so opening it can tell one sent while it was opening (`openingMark`). */
   private mainSent = 0;
   /** The API's ids of the conversations removed this run. A read of the list that was on its way when one was removed may still name
@@ -283,6 +324,7 @@ export class BuddyChat {
 
   /** Forgets everything: the person signed out, or the host stopped. */
   forget(): void {
+    this.held.clear();
     this.removals.clear();
     this.main = null;
     this.convs.clear();
@@ -295,16 +337,47 @@ export class BuddyChat {
    *  sent on from (item 102l-5). Each is posted as a field of its own, `note` and `sentOnFrom`, and never joined to the words, which have
    *  all 8,000 characters; anything the API would refuse of either (a note that is not whole, a title it would not keep) is refused with
    *  nothing sent. */
-  async send(p: { text?: unknown; session?: unknown; note?: unknown; sent_on_from?: unknown }): Promise<{ input_id: string }> {
+  async send(p: { text?: unknown; session?: unknown; note?: unknown; sent_on_from?: unknown; files?: unknown }): Promise<{ input_id: string }> {
+    // Every held file goes with this send, whatever it comes to: posted with the message, or dropped with its refusal, so a file is
+    // never posted twice nor waits for a message it was not attached to.
+    const file = this.takeFile(p.files);
     this.link.live();
     const target = this.target(p.session);
     const shop = this.owned(target.main ? target.main.shop : target.conv.shop);
     if (p.note !== undefined && !isBuddyNote(p.note)) throw new OpError("invalid_request", t("rt.chat.refused"));
     if (p.sent_on_from !== undefined && !isMarkTitle(p.sent_on_from)) throw new OpError("invalid_request", t("rt.chat.refused"));
-    const lines = { ...(p.note !== undefined ? { note: p.note } : {}), ...(p.sent_on_from !== undefined ? { sentOnFrom: p.sent_on_from.trim() } : {}) };
+    if (file && file.shop !== shop.id) throw new OpError("file_gone", t("rt.chat.fileGone"));
+    const lines = { ...(p.note !== undefined ? { note: p.note } : {}), ...(p.sent_on_from !== undefined ? { sentOnFrom: p.sent_on_from.trim() } : {}),
+      ...(file ? { file: { name: file.name, text: file.text } } : {}) };
     const text = this.words(p.text);
     if (target.main) this.mainSent += 1;
     return this.inTurn(target.main ?? target.conv, () => this.post(shop, target, text, lines));
+  }
+
+  /** `chat.attach` for Manut on Connected (item 238d): a text file held in memory for the chat's next message, and its id, which that
+   *  message's `chat.send` names in `files`. What the API would refuse is refused here with nothing held: a picture or a PDF (row 238j),
+   *  bytes that are not UTF-8 text, no words, more than 20,000 characters, or a name with nothing in it. Nothing is sent or kept on disk;
+   *  the file's words never go in the message's text, so they take none of the owner's 8,000 characters. */
+  attach(p: { kind?: unknown; name?: unknown; data_base64?: unknown }): AttachResult {
+    this.link.live();
+    const shop = this.owned(this.link.viewing());
+    const raw = typeof p.name === "string" ? p.name : "";
+    if (p.kind !== "file" || NOT_TEXT_NAME.test(raw.trim())) throw new OpError("not_text", t("rt.chat.fileNotText", { name: raw }));
+    const name = fileNameOf(raw);
+    const text = typeof p.data_base64 === "string" ? textOf(p.data_base64) : null;
+    if (text === null || !name) throw new OpError("not_text", t("rt.chat.fileNotText", { name: raw }));
+    if (!text.trim()) throw new OpError("invalid_file", t("rt.chat.fileEmpty", { name }));
+    if (characters(text) > MAX_FILE_CHARS) throw new OpError("file_too_long", t("rt.chat.fileTooLong", { max: MAX_FILE_CHARS }));
+    if (this.held.size >= MAX_HELD_FILES) throw new OpError("files_full", t("rt.chat.oneFile"));
+    this.filed += 1;
+    const id = `file-${this.link.now().toString(36)}-${this.filed}`;
+    this.held.set(id, { name, text, shop: shop.id });
+    return { kind: "file", name, text: name, ref_text: "", id };
+  }
+
+  /** Drops every held file: the person switched shops, so none of them goes to a chat they were not attached for. */
+  dropFiles(): void {
+    this.held.clear();
   }
 
   /** `thread.create` for Buddy: a conversation prepared here, for the shop the switcher shows, with nothing sent. The API makes a
@@ -478,6 +551,20 @@ export class BuddyChat {
     return text;
   }
 
+  /** The held file a send names in `files`, taken out of what is held, and every other held file dropped. At most one a message, as the
+   *  API takes; an id this run no longer holds (dropped at a shop switch, sign-out or an earlier send) is refused, with nothing sent. */
+  private takeFile(files: unknown): HeldFile | null {
+    const held = new Map(this.held);
+    this.held.clear();
+    if (files === undefined) return null;
+    if (!Array.isArray(files) || !files.every((f) => typeof f === "string")) throw new OpError("invalid_request", t("rt.chat.refused"));
+    if (files.length === 0) return null;
+    if (files.length > 1) throw new OpError("one_file", t("rt.chat.oneFile"));
+    const file = held.get(files[0] as string);
+    if (!file) throw new OpError("file_gone", t("rt.chat.fileGone"));
+    return file;
+  }
+
   /** Runs `fn` after the message of the same chat before it, whatever that came to. */
   private inTurn<T>(chat: object, fn: () => Promise<T>): Promise<T> {
     const before = this.turns.get(chat) ?? Promise.resolve();
@@ -488,7 +575,8 @@ export class BuddyChat {
 
   /** Posts the words once, with `note` and `sentOnFrom` beside them when there are any: the body is `{ text }` or `{ thread, text }`, and
    *  those two fields only when present, as the API takes them. */
-  private async post(shop: ShopRow, target: Target, text: string, lines: { note?: string; sentOnFrom?: string }): Promise<{ input_id: string }> {
+  private async post(shop: ShopRow, target: Target, text: string, lines: { note?: string; sentOnFrom?: string; file?: { name: string; text: string } }):
+    Promise<{ input_id: string }> {
     const api = target.main ? target.main.api : target.conv.api;
     const asked = this.link.now();
     const answer = await this.link.write(shop.id, CHAT_MESSAGES_PATH, { ...(api === null ? {} : { thread: api }), text, ...lines });
@@ -605,6 +693,12 @@ export class BuddyChat {
         return said(t("rt.chat.threadsFull", { max: num(json.maxThreads) ?? MAX_THREADS }));
       case "text_too_long":
         return said(t("rt.chat.tooLong", { max: num(json.maxChars) ?? MAX_CHAT_TEXT }));
+      case "file_too_long":
+        return said(t("rt.chat.fileTooLong", { max: num(json.maxChars) ?? MAX_FILE_CHARS }));
+      case "files_full":
+        return said(t("rt.chat.filesFull", { max: num(json.maxFiles) ?? MAX_THREAD_FILES }));
+      case "invalid_file":
+        return said(t("rt.chat.fileRefused"));
       case "thread_not_found":
         return said(t("rt.chat.threadGone"));
       case "invalid_text":

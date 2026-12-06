@@ -1,0 +1,495 @@
+// The kit's controls, which the shell's buttons and its screen-reader text (`k-vh`) are drawn with, as the iPhone app loads
+// them (apps/phone/src/main.tsx). The app without the shell never loads this chunk, so its pages are as before; the sheet
+// styles only the kit's own `k-` and `ui-` classes.
+import "@manut/ui-kit/controls.css";
+import type { MacBackend } from "@manut/machine-client";
+import { MobileHostProvider, useMachines, type HostSettings, type MobileHost, type MobilePrefsStore, type PinnedTab, type YourMacProps } from "@manut/mobile-ui";
+import {
+  ChatTitle,
+  CustomizeIcon,
+  CustomizePage,
+  HomeIcon,
+  MacIcon,
+  HomeComposer,
+  HomeScreen,
+  MemberFace,
+  MobileShell,
+  MoreAction,
+  MoreHub,
+  MoreIcon,
+  MorePill,
+  NeedsIcon,
+  ScheduledIcon,
+  ScheduledPage,
+  SearchIcon,
+  SearchOverlay,
+  SettingsSheet,
+  ShellDrawer,
+  WorkspaceIcon,
+  pinTab,
+  composerState,
+  greetName,
+  partOfDay,
+  useKeyboardInset,
+  usePrefs,
+  useSettingsPrefs,
+  useWide,
+  type DrawerRow,
+  type HomeCard,
+  type MoreTile,
+  type SearchSources,
+  type TabId,
+} from "@manut/mobile-ui/shell";
+import { useEffect, useId, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from "react";
+import { ManutThread, type ManutThreadProps } from "./ManutThread";
+import type { ApiMode, PilotApi, WebShop } from "../api";
+import { detailOf } from "./asks";
+import { customizeApi, readBudget, scheduledApi } from "./controls";
+import { MacTab } from "./mac/MacTab";
+import type { Ask } from "./needs";
+import { createWebPrefsStore } from "./prefs";
+import type { PracticeBackend } from "./mac/practice";
+import { isUnknown } from "@manut/approval-core";
+import type { AppStrings } from "./strings";
+
+/// The owner's web app in the mobile shell (item 336, Gate G3), loaded only with its switch on (src/app/shellSwitch.ts).
+/// It moves the app's five views into the shell's places and changes none of them: Today and Needs you live under Home,
+/// Chat under Manut, and Workspaces (the Shops view) and Your machines under More. Items 337 to 340 draw each anew.
+///
+/// The views stay where the address names them (`#needs`, `#shops`), as without the shell, so a link and the browser's own
+/// Back keep working. A view opened from another (Needs you from Home, Workspaces or Your machines from More) has a Back
+/// button to that view's fixed parent (Needs you to Home, Workspaces and Your machines to More), wherever it was opened from, so
+/// Back is the same from the drawer, from More and from a link; the three tabs are roots. Nothing here answers an ask: the request cards answer by
+/// their own buttons, through the shop's session and approval-core, exactly as before.
+
+/// Where the shell is: a view of the app, or More, which only the shell has.
+export type ShellView = "today" | "needs" | "chat" | "shops" | "mac" | "more" | "scheduled" | "customize";
+
+/// What Home shows of the signed-in person's workspaces (item 337): their name where a workspace holds it, how many requests
+/// wait with the oldest one's line, and whether the first read of them has come back.
+export interface ShellHome {
+  name: string | null;
+  waiting: number;
+  oldest: string | null;
+  read: boolean;
+}
+
+/// The page each view was opened from, for its Back button. A tab's root has none.
+const PARENT: Partial<Record<ShellView, ShellView>> = { needs: "today", shops: "more", mac: "more", scheduled: "more", customize: "more" };
+
+/// The pinned tabs this app can open (item 339, 344a), by the store's names, each the view it opens. A pin the person made on another
+/// device or build that is not here is left out of the bar. Scheduled and Customize are the owner's: a pin of one is left out of the
+/// bar while the workspace being worked on has none of them (`pinnedViews` below).
+const PINNABLE: Readonly<Record<string, ShellView>> = { needs: "needs", shops: "shops", machines: "mac", scheduled: "scheduled", customize: "customize" };
+const PIN_OF: Partial<Record<ShellView, string>> = { needs: "needs", shops: "shops", mac: "machines", scheduled: "scheduled", customize: "customize" };
+const OWNER_VIEWS: ReadonlySet<string> = new Set(["scheduled", "customize"]);
+
+/// The workspace the controls work on until the person chooses another: the first they own, else the first they are in (the one
+/// Settings has always named).
+export function defaultWorkspace(shops: readonly WebShop[]): WebShop | undefined {
+  return shops.find((one) => one.role === "owner") ?? shops[0];
+}
+
+/// The tab a view belongs to: a view the person pinned is its own tab on the bar.
+export function tabOfView(view: ShellView, pinned: ReadonlySet<string> = new Set()): TabId {
+  const pin = PIN_OF[view];
+  if (pin && pinned.has(pin)) return pinTab(pin);
+  return view === "today" || view === "needs" ? "home" : view === "chat" ? "manut" : "more";
+}
+
+const go = (view: ShellView) => {
+  window.location.hash = view;
+};
+
+export interface OwnerShellProps {
+  s: AppStrings;
+  view: ShellView;
+  signedIn: boolean;
+  /// How many requests wait, for Home's drawer row.
+  waiting: number;
+  /// Practice mode's sentence, or null for the real app.
+  practice: string | null;
+  /// The offline note the app shows over its pages, or nothing.
+  notes?: ReactNode;
+  /// The view's own content, as the app draws it without the shell. More and, signed in, Home are the shell's own.
+  body: ReactNode;
+  /// What Home draws from (signed in only); the other views read none of it.
+  home?: ShellHome | null;
+  mac: { backend: MacBackend; practice: PracticeBackend | null };
+  /// The Manut tab's conversation and the requests in it (item 342), for a signed-in person; null otherwise, when the
+  /// Chat view shows the app's Chat view as before.
+  thread?: Omit<ManutThreadProps, "s"> | null;
+  /// Practice mode keeps what a person pins in memory only and writes nothing; the real app keeps it on this device.
+  mode?: ApiMode;
+  /// A store to keep the pins in, for a test; else this app's own (src/app/prefs.ts).
+  prefs?: MobilePrefsStore;
+  /// The requests that wait, for Search to look through (Search reads what is loaded and asks for nothing).
+  asks?: readonly Ask[];
+  /// What Settings shows of the person: their name and workspace, and signing out. Nothing while signed out.
+  account?: { name?: string; workspace?: string; signOut?: { run: () => void; busy: boolean; error: string | null } };
+  /// The person's workspaces and the client that reads and changes them (item 344a), once signed in: Settings switches between them,
+  /// and Scheduled, Customize and Budget work on the one chosen.
+  workspaces?: { shops: readonly WebShop[]; api: PilotApi };
+}
+
+/// Settings (item 340), with the list of Macs made when it opens: the Macs' status and this browser's Web Push switch are the
+/// Your Mac tab's own, read through the same client, so the sheet shows no second truth. It is its own component so the
+/// sessions to the Macs are made only while the sheet is up.
+function WebSettings({ s, host, mac, close, budget }: { s: AppStrings; host: HostSettings; mac: OwnerShellProps["mac"]; close: () => void; budget?: (() => Promise<{ spentSatang: number; capSatang: number } | null>) | undefined }) {
+  const machines = useMachines(mac.backend);
+  const prefs = useSettingsPrefs();
+  // The Budget group (item 344a) is read when Settings opens and drawn only if the API gave it to this person: an owner, or a helper
+  // the owner let see sales. A refusal, no answer or a figure that is not whole satang leaves the group out, never shows it empty.
+  const [spend, setSpend] = useState<{ spentSatang: number; capSatang: number } | null>(null);
+  useEffect(() => {
+    let live = true;
+    setSpend(null);
+    if (budget) {
+      void budget().then((got) => {
+        if (live) setSpend(got);
+      });
+    }
+    return () => {
+      live = false;
+    };
+  }, [budget]);
+  return <SettingsSheet words={s.settings} m={s.mac} host={{ ...host, prefs, ...(spend ? { budget: spend } : {}) }} machines={machines} close={close} />;
+}
+
+/// What Search looks through on the web: the requests that wait. The web has no chat list or project list of its own yet
+/// (the Manut chat is item 338), so those groups are empty here, never faked.
+function webSources(s: AppStrings, asks: readonly Ask[], open: () => void): SearchSources {
+  return {
+    waiting: asks.map((ask) => {
+      const request = ask.approval.record.request;
+      const kind = isUnknown(request.kind) ? request.kind.raw : request.kind;
+      const detail = detailOf(request);
+      return { id: `${ask.shop.id}\n${request.id}`, title: s.kindTag(kind, detail.operationType), ...(detail.text === undefined ? {} : { text: detail.text }), meta: ask.shop.name, open };
+    }),
+    chats: [],
+    projects: [],
+  };
+}
+
+/// The app's version, for Settings: the number the phone app's own settings show (apps/phone/src/version.ts).
+const VERSION = "0.1.0";
+
+/// The web's MobileHost: its Your Mac tab, with its own words, backend and Practice mode, and the store that keeps the pins
+/// (item 335c), and the two ways into Settings and Search (item 340), which the shell draws. No starting place (the web's pushes
+/// open the app on its address).
+function webHost(s: AppStrings, backend: MacBackend, practice: PracticeBackend | null, prefs: MobilePrefsStore, ways: { onSearch: () => void; onSettings: () => void }): MobileHost {
+  function YourMac({ machines, chats, now }: YourMacProps) {
+    return <MacTab s={s} backend={backend} machines={machines} {...(chats === undefined ? {} : { chats })} practice={practice} now={now} />;
+  }
+  return { YourMac, prefs, ...ways };
+}
+
+export function OwnerShell(props: OwnerShellProps) {
+  // One store for as long as the mode stays the same, so the pins are read once and Practice's stay in memory.
+  const { mac, mode, prefs: given } = props;
+  const prefs = useMemo(() => given ?? createWebPrefsStore({ mode: mode ?? "live" }), [given, mode]);
+  // Settings or Search, over the page: either is modal, and closing it only closes it.
+  const [top, setTop] = useState<"settings" | "search" | null>(null);
+  const host = useMemo(
+    () => webHost(props.s, mac.backend, mac.practice, prefs, { onSearch: () => setTop("search"), onSettings: () => setTop("settings") }),
+    [props.s, mac.backend, mac.practice, prefs],
+  );
+  return (
+    <MobileHostProvider host={host}>
+      <Shell {...props} top={top} setTop={setTop} />
+    </MobileHostProvider>
+  );
+}
+
+function Shell({ s, view, signedIn, waiting, practice, notes, body, home, mac, asks = [], account, workspaces, thread = null, top, setTop }: OwnerShellProps & { top: "settings" | "search" | null; setTop: (top: "settings" | "search" | null) => void }) {
+  const w = s.shell;
+  // The workspace Scheduled, Customize and Budget work on (item 344a): the one the person chose in Settings, else the first they own.
+  // It is this page's own state and sends nothing; a workspace the person is no longer in falls back to the default.
+  const [chosen, setChosen] = useState<string | null>(null);
+  const shops = workspaces?.shops ?? [];
+  const active = shops.find((one) => one.id === chosen) ?? defaultWorkspace(shops);
+  // Scheduled and Customize are the owner's: the API refuses a helper every one of their routes, so a helper's workspace has no tile,
+  // no pin and no page for them, and is never shown them greyed.
+  const owns = signedIn && workspaces !== undefined && active?.role === "owner";
+  const api = workspaces?.api;
+  const activeId = active?.id;
+  const scheduled = useMemo(() => (owns && api && activeId ? scheduledApi(api, activeId) : null), [owns, api, activeId]);
+  const customize = useMemo(() => (owns && api && activeId ? customizeApi(api, activeId, s.controls) : null), [owns, api, activeId, s.controls]);
+  const budget = useMemo(() => (api && activeId && signedIn ? () => readBudget(api, activeId) : undefined), [api, activeId, signedIn]);
+  // An address that names an owner's page, in a workspace that has none, goes to More instead of showing another page's body.
+  useEffect(() => {
+    if (signedIn && workspaces !== undefined && OWNER_VIEWS.has(view) && !owns) go("more");
+  }, [signedIn, workspaces, view, owns]);
+  const wide = useWide();
+  const keyboard = useKeyboardInset();
+  const drawerId = useId();
+  const [menu, setMenu] = useState(false);
+  const title = useRef<HTMLHeadingElement>(null);
+  const { prefs } = usePrefs();
+  // Where a view was opened from, where that is not its usual parent: Needs you from More's tile goes Back to More.
+  const [via, setVia] = useState<{ view: ShellView; from: ShellView } | null>(null);
+  const pinnedViews = new Set(prefs.pinnedTabs.filter((id) => Object.hasOwn(PINNABLE, id) && (signedIn || id === "machines") && (owns || !OWNER_VIEWS.has(PINNABLE[id] ?? ""))));
+  const page = useRef<HTMLDivElement>(null);
+  // Whether the page on screen draws its own level-one heading (Needs you, Workspaces, Your machines). If so that is the
+  // heading a screen reader hears, and the shell's title, still visible, is hidden from it so the name is not said twice.
+  const [ownHeading, setOwnHeading] = useState(false);
+  // Run after every render on purpose: what the page draws can change with no prop of this component changing (Your machines
+  // draws its heading only once it has loaded). The setState is guarded, so it settles after one more pass.
+  // oxlint-disable-next-line react-hooks/exhaustive-deps
+  useLayoutEffect(() => {
+    const own = page.current?.querySelector<HTMLElement>("h1") ?? null;
+    const has = own != null;
+    // The page's heading can arrive after the view took the focus on the shell's title (a page still loading). Hiding a
+    // focused element drops the focus, so hand it to the heading first, but only if the title still holds it.
+    if (own && !ownHeading && title.current && document.activeElement === title.current) {
+      own.tabIndex = -1;
+      own.focus();
+    }
+    if (has !== ownHeading) setOwnHeading(has);
+  });
+  const drawerOpen = !wide && menu;
+  const hostSettings: HostSettings = {
+    version: VERSION,
+    language: "English",
+    ...(account ? { person: { ...(account.name === undefined ? {} : { name: account.name }), ...((active?.name ?? account.workspace) === undefined ? {} : { workspace: (active?.name ?? account.workspace) as string }) } } : {}),
+    ...(signedIn && active && shops.length > 1
+      ? { workspaces: { current: active.id, options: shops.map((one) => ({ id: one.id, name: one.name })), choose: setChosen } }
+      : {}),
+    ...(account && signedIn ? { switchWorkspace: () => { setTop(null); go("shops"); } } : {}),
+    ...(account?.signOut ? { signOut: account.signOut } : {}),
+  };
+
+  // A view opened takes the focus on its title, so a screen reader says where it is, and the drawer closes behind it.
+  const first = useRef(true);
+  useEffect(() => {
+    setMenu(false);
+    if (first.current) {
+      first.current = false;
+      return;
+    }
+    // The page's own heading takes it when there is one (it is only focusable by script once given a tabindex).
+    const own = page.current?.querySelector<HTMLElement>("h1");
+    if (own) own.tabIndex = -1;
+    (own ?? title.current)?.focus();
+  }, [view]);
+  useEffect(() => {
+    if (wide) setMenu(false);
+  }, [wide]);
+  // A drawer closed without going anywhere (Escape, its Close button, a tap outside, a swipe) hands the focus back to the menu
+  // button: shut, it is inert, and the row that had the focus would otherwise drop it to the top of the document.
+  const backToMenu = useRef(false);
+  const closeMenu = () => {
+    backToMenu.current = true;
+    setMenu(false);
+  };
+  useEffect(() => {
+    if (menu || !backToMenu.current) return;
+    backToMenu.current = false;
+    document.querySelector<HTMLElement>("[data-menu]")?.focus();
+  }, [menu]);
+
+  // Search opened from the drawer: the row it came from is inert once the drawer shuts, and the overlay's own handback to "where
+  // the focus was" cannot land on it, so when Search closes the focus goes to the menu button, as for any drawer close.
+  const searchFromDrawer = useRef(false);
+  const openSearch = () => {
+    searchFromDrawer.current = true;
+    setMenu(false);
+    setTop("search");
+  };
+  useEffect(() => {
+    if (top !== null || !searchFromDrawer.current) return;
+    searchFromDrawer.current = false;
+    // A result that opened a view has already put the focus on that view's title: leave it there.
+    const now = document.activeElement;
+    if (now instanceof HTMLElement && (now === title.current || now.tagName === "H1")) return;
+    document.querySelector<HTMLElement>("[data-menu]")?.focus();
+  }, [top]);
+
+  const titleOf: Record<ShellView, string> = {
+    today: w.home,
+    needs: s.tabs.needs,
+    chat: w.manut,
+    shops: w.workspaces,
+    mac: s.tabs.mac,
+    more: w.more,
+    scheduled: s.controls.scheduled,
+    customize: s.controls.customize,
+  };
+  const tab = tabOfView(view, pinnedViews);
+  // A pinned view is a root of its own: no Back.
+  const parent = tab.startsWith("pin:") ? undefined : via?.view === view ? via.from : PARENT[view];
+  const onTab = (to: TabId) => {
+    setVia(null);
+    go(to === "home" ? "today" : to === "manut" ? "chat" : to === "more" ? "more" : (PINNABLE[to.slice(4)] ?? "more"));
+  };
+  const pinnedTabs: PinnedTab[] = [...pinnedViews].map((id) =>
+    id === "needs"
+      ? { id, label: s.tabs.needs, ...(waiting > 0 ? { badge: waiting } : {}) }
+      : { id, label: id === "shops" ? w.workspaces : id === "scheduled" ? s.controls.scheduled : id === "customize" ? s.controls.customize : s.tabs.mac },
+  );
+  const open = (to: ShellView) => () => {
+    setMenu(false);
+    go(to);
+  };
+  const rows: DrawerRow[] = [
+    { id: "today", label: w.home, icon: <HomeIcon />, current: view === "today", onClick: open("today") },
+    ...(signedIn
+      ? [
+          {
+            id: "needs",
+            label: s.tabs.needs,
+            icon: <NeedsIcon />,
+            current: view === "needs",
+            ...(waiting > 0 ? { badge: waiting, name: `${s.tabs.needs}, ${s.needYou(waiting)}` } : {}),
+            onClick: open("needs"),
+          },
+        ]
+      : []),
+    { id: "chat", label: w.manut, icon: <MemberFace member="manut" size={24} />, current: view === "chat", onClick: open("chat") },
+    ...(signedIn ? [{ id: "shops", label: w.workspaces, icon: <MoreIcon />, current: view === "shops", onClick: open("shops") }] : []),
+    { id: "mac", label: s.tabs.mac, icon: <MoreIcon />, current: view === "mac", onClick: open("mac") },
+    { id: "more", label: w.more, icon: <MoreIcon />, current: view === "more", onClick: open("more") },
+    // Search is an overlay, not a view, so it is never the current row: it closes the drawer and opens over the page.
+    { id: "search", label: w.search, icon: <SearchIcon />, current: false, onClick: openSearch },
+  ];
+  const drawerWords = { menu: w.menu, closeMenu: w.closeMenu };
+
+  // What exists now, and nothing that does not: Needs you and Workspaces once signed in, and Your machines always.
+  const openFromMore = (to: ShellView) => () => {
+    setVia({ view: to, from: "more" });
+    open(to)();
+  };
+  const tiles: MoreTile[] = [
+    ...(signedIn
+      ? ([
+          {
+            id: "needs",
+            title: s.tabs.needs,
+            hue: "arm",
+            icon: <NeedsIcon />,
+            ...(waiting > 0 ? { badge: waiting, name: `${s.tabs.needs}, ${s.needYou(waiting)}` } : {}),
+            open: openFromMore("needs"),
+          },
+          { id: "shops", title: w.workspaces, hue: "nok", icon: <WorkspaceIcon />, open: openFromMore("shops") },
+        ] satisfies MoreTile[])
+      : []),
+    // The owner's controls (item 344a), in the workspace being worked on: left out, never greyed, where the person is a helper.
+    ...(owns
+      ? ([
+          { id: "scheduled", title: s.controls.scheduled, hue: "mali", icon: <ScheduledIcon />, open: openFromMore("scheduled") },
+          { id: "customize", title: s.controls.customize, hue: "ploy", icon: <CustomizeIcon />, open: openFromMore("customize") },
+        ] satisfies MoreTile[])
+      : []),
+    { id: "machines", title: s.tabs.mac, hue: "kit", icon: <MacIcon />, open: openFromMore("mac") },
+  ];
+  const moreWords = {
+    more: w.more,
+    hint: w.moreHint,
+    pin: w.pin,
+    unpin: w.unpin,
+    options: w.options,
+    replaceTitle: w.replaceTitle,
+    replaceWith: w.replaceWith,
+    cancel: w.cancel,
+    pinned: w.pinned,
+    unpinned: w.unpinned,
+    search: w.search,
+    settings: w.settings,
+  };
+  // Home: the greeting, the one Needs you card (which opens the Needs you view, where each request has its own buttons) and the
+  // deck. The morning brief is item 333's, so its card says it is not on yet, as Today did. The cloud has no pill yet: a chat
+  // is started from the Manut tab (item 338).
+  const deck: HomeCard[] = [{ id: "brief", source: "brief", title: s.briefTitle, line: s.briefWaits, go: null }];
+  const homeWords = { "phone.greetNamed": w.greetNamed, "phone.homeAsk": w.homeAsk, "phone.deck": w.deck, "phone.allClear": w.allClear, "phone.needsYouCount": w.needsYouCount };
+  const homeView =
+    view === "today" && signedIn && home ? (
+      <HomeScreen
+        words={homeWords}
+        greeting={s.greeting(partOfDay(Date.now()), null)}
+        name={greetName(home.name)}
+        needs={home.waiting > 0 && home.oldest !== null ? { count: home.waiting, title: home.oldest } : null}
+        clear={home.read && home.waiting === 0}
+        deck={deck}
+        open={() => undefined}
+        openNeeds={() => go("needs")}
+      />
+    ) : null;
+
+  return (
+    <>
+      <MobileShell
+        words={w}
+        tab={tab}
+        pinned={pinnedTabs}
+        pinnable={(id) => Object.hasOwn(PINNABLE, id)}
+        onTab={onTab}
+        action={view === "more" ? <MoreAction words={moreWords} /> : undefined}
+        // The Chat view is the web's own chat with Manut, the companion (item 338): Manut's face and name float at the top
+        // centre over the one blur, with no bar. For a signed-in person it holds the lifelong conversation with the requests
+        // inline (item 342, ManutThread.tsx); before signing in, the app's Chat view as before.
+        title={view === "chat" ? <ChatTitle companion name={w.manut} title={w.manut} /> : titleOf[view]}
+        float={view === "chat"}
+        titleRef={title}
+        titleHidden={ownHeading}
+        back={parent ? () => go(parent) : null}
+        menu={wide ? null : { open: menu, controls: drawerId, onOpen: () => setMenu(true) }}
+        practice={practice ? { note: practice } : null}
+        // The cloud cannot start a chat from Home until item 338, so the pill slot says so in the phone's one line, by the same
+        // rule the phone uses, rather than showing nothing.
+        pill={
+          view === "more" ? (
+            <MorePill words={moreWords} />
+          ) : homeView ? (
+            <HomeComposer words={{ "phone.askAnything": "", "phone.cannotStart": w.cannotStart }} state={composerState(false)} onStart={() => go("chat")} />
+          ) : null
+        }
+        notes={notes}
+        keyboard={keyboard}
+        wide={wide}
+        modal={drawerOpen || top !== null}
+        testId="app-shell"
+        sidebar={<ShellDrawer words={drawerWords} brand={s.brand} rows={rows} modal={false} open close={() => setMenu(false)} id={drawerId} />}
+        drawer={<ShellDrawer words={drawerWords} brand={s.brand} rows={rows} modal open={menu} close={closeMenu} id={drawerId} />}
+        overlay={
+          <>
+            {top === "settings" && <WebSettings s={s} host={hostSettings} mac={mac} close={() => setTop(null)} budget={budget} />}
+            {top === "search" && <SearchOverlay words={s.settings} sources={webSources(s, asks, () => go("needs"))} close={() => setTop(null)} />}
+          </>
+        }
+      >
+        {thread && (
+          // The conversation scrolls in its own scroller, read upwards a page at a time, with the composer at its foot. It stays
+          // mounted when the person opens another tab, only hidden: a message still on its way, or waiting to be sent again,
+          // would otherwise be lost with the thread, and its failure would land on an instance nobody sees. Sign-out and a
+          // changed workspace still clear it (`thread` goes null; ManutThread is keyed by workspace).
+          <div style={{ display: view === "chat" ? "contents" : "none" }} data-testid="companion-slot">
+            <ManutThread s={s} {...thread} visible={view === "chat"} />
+          </div>
+        )}
+        {homeView ??
+          (view === "more" ? (
+            <MoreHub words={moreWords} tiles={tiles} />
+          ) : view === "scheduled" && scheduled ? (
+            <div className="pf-scroll">
+              <div className="pf-page" style={{ overflowWrap: "anywhere" }}>
+                <ScheduledPage key={activeId} words={s.controls} api={scheduled} />
+              </div>
+            </div>
+          ) : view === "customize" && customize ? (
+            <div className="pf-scroll">
+              <div className="pf-page" style={{ overflowWrap: "anywhere" }}>
+                <CustomizePage key={activeId} words={s.controls} api={customize} />
+              </div>
+            </div>
+          ) : view === "chat" && thread ? null : (
+          <div className="pf-scroll">
+            {/* As the owner's other pages (OWNER_MAIN): a word with nowhere to break breaks at its card's edge. */}
+            <div ref={page} className="pf-page" aria-live="polite" style={{ overflowWrap: "anywhere" }}>
+              {body}
+            </div>
+          </div>
+          ))}
+      </MobileShell>
+    </>
+  );
+}

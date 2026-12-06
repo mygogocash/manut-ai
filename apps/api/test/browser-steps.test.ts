@@ -287,10 +287,16 @@ describe("browser steps", () => {
     expect(lasts).toBeGreaterThan(110_000);
     expect(lasts).toBeLessThanOrEqual(120_000);
 
+    const queuedLease = await leaseOf(s, attemptId);
     expect(await mac.take()).toEqual([{ stepId: step.stepId, kind: "open", url: ORDERS, origins: ORIGINS,
       expiresAt: step.expiresAt }]);
     // Handed out once: the next fetch finds nothing.
     expect(await mac.take()).toEqual([]);
+    // Its row shows as running while the outpost holds it, and the row is not the worker's sign of life.
+    const started = { type: "toolStarted", id: step.stepId, call: { kind: "web", title: `Open ${ORDERS}`, output: "",
+      status: "running", edits: [], startedAt: step.queuedAt } };
+    expect(await landed(s, attemptId)).toEqual([started]);
+    expect(await leaseOf(s, attemptId)).toBe(queuedLease);
     expect((await outcome(nam, step.stepId)).state).toBe("taken");
 
     const lease = await leaseOf(s, attemptId);
@@ -301,9 +307,7 @@ describe("browser steps", () => {
     expect(await leaseOf(s, attemptId)).toBe(lease);
 
     expect(await outcome(nam, step.stepId)).toEqual({ ...step, state: "done" });
-    expect(await landed(s, attemptId)).toEqual([
-      { type: "toolStarted", id: step.stepId, call: { kind: "web", title: `Open ${ORDERS}`, output: "",
-        status: "running", edits: [], startedAt: step.queuedAt } },
+    expect(await landed(s, attemptId)).toEqual([started, started,
       { type: "toolUpdated", id: step.stepId, update: { status: "completed", output: "" } },
     ]);
 
@@ -398,9 +402,9 @@ describe("browser steps", () => {
     expect(failed).toEqual({ ...step, state: "failed", code: "sign_in_refused" });
     expect(await nam.signInBroken(failed.signInId ?? "")).toEqual({ ok: true, value: { signInId, state: "broken" } });
 
-    expect(await landed(s, attemptId)).toEqual([
-      { type: "toolStarted", id: step.stepId, call: { kind: "web", title: `Sign in to ${SITE}`, output: "",
-        status: "running", edits: [], startedAt: step.queuedAt } },
+    const started = { type: "toolStarted", id: step.stepId, call: { kind: "web", title: `Sign in to ${SITE}`, output: "",
+      status: "running", edits: [], startedAt: step.queuedAt } };
+    expect(await landed(s, attemptId)).toEqual([started, started,
       { type: "toolUpdated", id: step.stepId, update: { status: "failed", output: "sign_in_refused" } },
     ]);
     const bound = { stepId: step.stepId, outpostId: mac.id, taskId: s.taskId, attemptId, signInId, grantId };
@@ -596,7 +600,8 @@ describe("browser steps", () => {
     expect(await outcome(nam, late.stepId)).toEqual({ ...late, state: "expired", expiresAt: expect.any(String) });
     await refusal(await mac.report(crypto.randomUUID(), { outcome: "done" }), 404, "step_not_found");
     await refusal(await mac.report("not-a-step", { outcome: "done" }), 404, "step_not_found");
-    expect(await landed(s, nam.job.attemptId)).toHaveLength(2);
+    // The first's start as it was handed out, then its start and end as it was reported; the late one's start only.
+    expect(await landed(s, nam.job.attemptId)).toHaveLength(4);
 
     expect((await audit(s.tenant)).filter((entry) => entry.action === "browser_step.reported")
       .map((entry) => [entry.outcome, entry.reason])).toEqual([["refused", "step_not_fetched"], ["done", undefined],
@@ -655,10 +660,12 @@ describe("browser steps", () => {
     await consent(s.tenant, false);
     await refusal(await mac.report(read.stepId, { outcome: "done", text: "Shipped" }), 403, "consent_required");
     await consent(s.tenant, true);
-    // What it read is kept nowhere, and nothing landed in the attempt's events.
+    // What it read is kept nowhere, and nothing of it landed in the attempt's events: only the row it started as it
+    // was handed out, with no end, since nothing may land while consent is withdrawn.
     expect(await outcome(nam, read.stepId)).toEqual({ ...read, state: "refused", code: "consent_required" });
     expect(JSON.stringify(await stepRecords(s.tenant))).not.toContain("Shipped");
-    expect(await landed(s, nam.job.attemptId)).toEqual([]);
+    expect(JSON.stringify(await landed(s, nam.job.attemptId))).not.toContain("Shipped");
+    expect((await landed(s, nam.job.attemptId)).map((event) => (event as { type: string }).type)).toEqual(["toolStarted"]);
     await refusal(await mac.report(read.stepId, { outcome: "done", text: "Shipped" }), 409, "step_reported");
 
     const open = await queued(nam, { kind: "open", outpostId: mac.id, url: ORDERS });
@@ -667,7 +674,8 @@ describe("browser steps", () => {
     await refusal(await mac.report(open.stepId, { outcome: "done" }), 409, "attempt_ended");
     expect((await stepRecords(s.tenant)).find((record) => record.id === open.stepId))
       .toMatchObject({ state: "refused", code: "attempt_ended", text: null });
-    expect(await landed(s, nam.job.attemptId)).toEqual([]);
+    expect((await landed(s, nam.job.attemptId)).map((event) => (event as { type: string }).type))
+      .toEqual(["toolStarted", "toolStarted"]);
   });
 
   it("withholds a read that holds a sign-in's password, and keeps the text nowhere", async () => {

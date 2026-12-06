@@ -1,3 +1,4 @@
+import { Button } from "@manut/ui-kit";
 import { t } from "../i18n";
 import { maskSecrets, revealHidden } from "../lib/secrets";
 import { answerScriptCard, dismissScriptCard, useScriptCards, type ScriptCard } from "./laneScripts";
@@ -15,14 +16,14 @@ export function LaneScriptCardsView({ cards, onAnswer, onDismiss }: { cards: rea
     {c.list?.refused && <p role="alert">{t("lane.scripts.refused", { agent: c.list.refused })}</p>}
     {c.phase === "unreadable" && <p role="alert">{t("lane.scripts.unreadable")}</p>}
     {c.phase === "waiting" && <div className="lane-script-row">
-      <button type="button" className="st-btn" data-testid="lane-script-no" onClick={() => onAnswer(c.id, false)}>{t(c.kind === "teardown" ? "lane.scripts.skip" : "lane.scripts.notNow")}</button>
-      {!c.list?.refused && <button type="button" className="st-btn dark" data-testid="lane-script-allow" onClick={() => onAnswer(c.id, true)}>{t("lane.scripts.allow")}</button>}
+      <Button testId="lane-script-no" onClick={() => onAnswer(c.id, false)}>{t(c.kind === "teardown" ? "lane.scripts.skip" : "lane.scripts.notNow")}</Button>
+      {!c.list?.refused && <Button kind="primary" testId="lane-script-allow" onClick={() => onAnswer(c.id, true)}>{t("lane.scripts.allow")}</Button>}
     </div>}
     {c.phase === "running" && <p role="status">{t("lane.scripts.running")}</p>}
     {c.output && <pre role="log" aria-label={t("lane.scripts.output")} data-testid="lane-script-output">{revealHidden(c.output)}</pre>}
     {c.result && <p role="status">{c.result.timed_out ? t("lane.scripts.timeout") : c.result.code === 0 ? t("lane.scripts.finished") : t("lane.scripts.failed", { code: c.result.code ?? "?" })}</p>}
     {c.error && <p role="alert">{t("lane.scripts.error", { reason: shown(c.error) })}</p>}
-    {c.phase !== "waiting" && c.phase !== "running" && <div className="lane-script-row"><button type="button" className="st-btn" data-testid="lane-script-close" onClick={() => onDismiss(c.id)}>{t("lane.scripts.close")}</button></div>}
+    {c.phase !== "waiting" && c.phase !== "running" && <div className="lane-script-row"><Button testId="lane-script-close" onClick={() => onDismiss(c.id)}>{t("lane.scripts.close")}</Button></div>}
   </section>)}</div>;
 }
 

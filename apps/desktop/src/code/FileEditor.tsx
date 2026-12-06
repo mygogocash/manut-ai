@@ -1,3 +1,4 @@
+import { Button } from "@manut/ui-kit";
 import { lazy, Suspense, useEffect, useState, useSyncExternalStore, type ReactNode } from "react";
 import { t } from "../i18n";
 import type { FilesHost, FileView } from "./fileRead";
@@ -30,20 +31,21 @@ export function FileEditorView({ state: s, running, writable, flow, children, au
       {s.conflict && <div className="lf-conflict" role="alert" data-testid="lane-file-conflict">
         <p>{t("files.conflict")}</p>
         <div className="lf-bar">
-          <button type="button" className="st-btn" disabled={s.busy} onClick={() => flow.keepEditing()}>{t("files.keepEditing")}</button>
-          <button type="button" className="st-btn" disabled={s.busy} onClick={() => void flow.loadDisk()}>{t("files.loadDisk")}</button>
-          <button type="button" className="st-btn" disabled={s.busy} onClick={() => void flow.save(true)}>{t("files.overwrite")}</button>
+          <Button disabled={s.busy} onClick={() => flow.keepEditing()}>{t("files.keepEditing")}</Button>
+          <Button disabled={s.busy} onClick={() => void flow.loadDisk()}>{t("files.loadDisk")}</Button>
+          <Button disabled={s.busy} onClick={() => void flow.save(true)}>{t("files.overwrite")}</Button>
         </div>
       </div>}
       {/* Beside the banner and not in it: the banner holds the three answers, and this only shows what the file on disk says before one is given. */}
       {s.conflict && <div className="lf-bar">
-        <button type="button" className="st-btn" disabled={s.busy} data-testid="lane-file-compare-disk" onClick={() => void flow.compareDisk()}>{t("files.compareDisk")}</button>
+        <Button disabled={s.busy} testId="lane-file-compare-disk" onClick={() => void flow.compareDisk()}>{t("files.compareDisk")}</Button>
       </div>}
       {children}
       <div className="lf-bar">
-        <button type="button" className="st-btn" disabled={s.busy} data-testid="lane-file-save" onClick={() => void flow.save()}>{t(s.busy ? "files.saving" : "files.save")}</button>
-        <button type="button" className="st-btn" disabled={s.busy} onClick={() => flow.close()}>{t("files.closeEdit")}</button>
-        <button type="button" className="st-btn" disabled={s.busy} data-testid="lane-file-compare-toggle" onClick={() => s.compare === "saved" ? flow.endCompare() : flow.compareSaved()}>{t(s.compare === "saved" ? "files.compareHide" : "files.compare")}</button>
+        {/* Save is the editor's one action, so the kit's primary; while it saves it says so after a ring and keeps its width and its focus */}
+        <Button kind="primary" busy={s.busy} busyLabel={t("files.saving")} testId="lane-file-save" onClick={() => void flow.save()}>{t("files.save")}</Button>
+        <Button disabled={s.busy} onClick={() => flow.close()}>{t("files.closeEdit")}</Button>
+        <Button disabled={s.busy} testId="lane-file-compare-toggle" onClick={() => s.compare === "saved" ? flow.endCompare() : flow.compareSaved()}>{t(s.compare === "saved" ? "files.compareHide" : "files.compare")}</Button>
         {onAutoSave && <label className="lf-auto" title={t("files.autoSaveHint")}>
           <input type="checkbox" checked={autoSave} onChange={(e) => onAutoSave(e.target.checked)} data-testid="lane-file-autosave" />
           {t("files.autoSave")}
@@ -59,11 +61,11 @@ export function FileEditorView({ state: s, running, writable, flow, children, au
       {s.compare && <FileCompare path={s.file.path} title={t(s.compare === "disk" ? "files.compareDiskTitle" : "files.compareSavedTitle")} before={s.compare === "disk" ? s.disk ?? "" : s.baseline} after={s.text} />}
       {s.discarding && <div role="alertdialog" aria-modal="false" aria-label={t("files.discardAsk")}>
         <p>{t("files.discardAsk")}</p>
-        <button type="button" className="st-btn" onClick={() => flow.keepDraft()}>{t("files.keepEditing")}</button>
-        <button type="button" className="st-btn" onClick={() => flow.discard()}>{t("files.discard")}</button>
+        <Button onClick={() => flow.keepDraft()}>{t("files.keepEditing")}</Button>
+        <Button onClick={() => flow.discard()}>{t("files.discard")}</Button>
       </div>}
     </> : <>
-      {s.file.hash && writable ? <button type="button" className="st-btn" data-testid="lane-file-edit-start" onClick={() => flow.begin()}>{t("files.edit")}</button> : <p className="mut">{t("files.notEditable")}</p>}
+      {s.file.hash && writable ? <Button testId="lane-file-edit-start" onClick={() => flow.begin()}>{t("files.edit")}</Button> : <p className="mut">{t("files.notEditable")}</p>}
       <ReadOnlyFile file={s.file} />
     </>}
   </section>;
@@ -82,10 +84,10 @@ export function FileEditor({ dir, file, host, running, actions }: { dir: string;
   useEffect(() => () => releaseBuffer(dir, file.path, flow), [dir, file.path, flow]);
   return <><div className="lf-bar">
     {host.laneFileRename && <>
-      <button type="button" className="st-btn" disabled={state.editing || state.busy} onClick={() => actions.ask("rename", state.file)}>{t("files.rename")}</button>
-      <button type="button" className="st-btn" disabled={state.editing || state.busy} onClick={() => actions.ask("move", state.file)}>{t("files.move")}</button>
+      <Button disabled={state.editing || state.busy} onClick={() => actions.ask("rename", state.file)}>{t("files.rename")}</Button>
+      <Button disabled={state.editing || state.busy} onClick={() => actions.ask("move", state.file)}>{t("files.move")}</Button>
     </>}
-    {host.laneFileRemove && <button type="button" className="st-btn" disabled={state.editing || state.busy} onClick={() => actions.ask("delete", state.file)}>{t("files.delete")}</button>}
+    {host.laneFileRemove && <Button disabled={state.editing || state.busy} onClick={() => actions.ask("delete", state.file)}>{t("files.delete")}</Button>}
   </div><FileEditorView state={state} flow={flow} running={running} writable={!!host.laneFileSave} autoSave={autoSave} autoUnkept={autoUnkept} onAutoSave={setAutoSave}>
     <Suspense fallback={<p role="status">{t("files.loadingEditor")}</p>}>
       {state.editing && <CodeMirrorFile path={file.path} text={state.text} busy={state.busy && !state.autoSaving} onChange={(text) => flow.change(text)} onSave={() => void flow.save()} />}

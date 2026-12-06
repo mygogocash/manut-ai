@@ -12,10 +12,10 @@ import { createStore, selectAsks } from "../state/store";
 import { holdAsks, resetAskDisplay } from "../windows/askDisplay";
 import { NeedsView, needRows, terminalNeedRows, type NeedRow } from "./NeedsPage";
 import type { SessionRec } from "../sessions/agents";
+import { withoutTags } from "../withoutTags";
 
 const words = (html: string) =>
-  html
-    .replace(/<[^>]*>/g, " ")
+  withoutTags(html)
     .replace(/&quot;/g, '"')
     .replace(/&#x27;/g, "'")
     .replace(/&amp;/g, "&")
@@ -48,7 +48,7 @@ describe("an ask on Needs you", () => {
     const html = renderToString(<NeedsView rows={[full]} />);
     const text = words(html);
     expect(text).toContain("Send a reply to a customer");
-    expect(html).toContain('<code class="act">Reply to Khun Mali on LINE: &quot;Your order ships tomorrow morning.&quot;</code>');
+    expect(html).toContain('<code class="act quote">Reply to Khun Mali on LINE: &quot;Your order ships tomorrow morning.&quot;</code>');
     expect(text).toContain("Nam · Sales chat · Waiting since 09:14");
     // an ask from one of several shops names its shop beside who asks
     expect(words(renderToString(<NeedsView rows={[{ ...full, who: "Buddy", role: undefined, shop: "Ran Pa Noi" }]} />))).toContain("Buddy · Ran Pa Noi · Waiting since 09:14");

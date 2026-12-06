@@ -5,6 +5,9 @@
 //   open      one chat: its messages, its current step and its asks, with a cursor into its journal
 //   catchup   what a chat did since a cursor: its events, or with `compact: true` its changes (item 278a), or the whole chat
 //             again when the journal no longer holds the range or the whole chat is smaller
+//   search    words found in the chats as `open` would show them, waiting asks first and then newest first, each hit with
+//             its chat, when and a short masked snippet, within fixed bounds (`partial` when it stopped early), with Watch and
+//             no passkey (item 348b, search.ts). The words are answered and forgotten, never logged or kept
 //   allow     Allow once, in two steps: the Mac issues a one-use challenge bound to the device, the ask, its revision and
 //             the choice, and the phone answers it with a passkey (Face ID or the passcode). Only an answer
 //             `DecisionChallenges.verify` says `ok` to reaches `settleApproval`, with the phone's device id as who decided.
@@ -32,6 +35,9 @@
 //   files_list a lane's files (item 278h, files.ts): the paths its own `git ls-files` lists, naming the chat and never a
 //             folder, with Work and no passkey
 //   file_read one of them, read only, masked and cut by the shell as on this Mac, with Work and the session's passkey
+//   editor_open a lane's chat or a listed project opened in one of item 107's editors on this Mac's own screen (item 278k,
+//             editors.ts), with Work and Terminal and a passkey each time; the folder is this Mac's own for the chat or the
+//             project, and the editor an id of 107's list this Mac has, never a path, a flag or a command
 //   file_save whole text over one of them (item 278i), naming the hash it was opened with, written only by the shell's own
 //             save, with Work, Terminal and the session's passkey. Nothing is created, renamed, moved or deleted from afar
 //
@@ -50,6 +56,10 @@
 // checked against the level in that phone's own record, read by the channel's device id, before anything is done, and
 // again right before anything is settled, as Unpair is; a level named in a hello or a request is never read. A request
 // the level does not cover is refused whole as `level`, with no challenge issued and nothing settled.
+//
+// In the desktop app the shell's gate (item 206, `core`, coreGate.ts) decides each request too, from its own compiled table
+// and the level in the phone's keychain record, and keeps Work's 15 minutes on its own clock: a request goes on only when
+// both say yes, and the stricter passkey of the two is asked.
 //
 // Messages in the channel are JSON. Every request carries a number `id` the phone chose, and every answer names it:
 //   phone -> Mac   {"t":"allow","id",chat,ask,revision}, then again with "option":"once" and "answer":<passkey answer>
@@ -87,10 +97,11 @@ import {
   RemoteChannelError,
   answerOption,
   fromBase64Url,
+  isRemoteEditorId,
   toBase64Url,
 } from "@manut/remote-channel";
 import { type Cursor, EventJournal, eventBytes } from "./journal";
-import { type Grant, type Rule, STAYS_ON_MACHINE, covers, ruleFor, isGrant, mayGive } from "./levels";
+import { type Grant, type Rule, REQUEST_TABLE, STAYS_ON_MACHINE, covers, ruleFor, isGrant, mayGive } from "./levels";
 import { ANYTHING, roleTakes } from "./role";
 import { type AskView, type ChatEvent, type ChatSource, type ChatView, Projector, askBinding, chatChanges, chatEvents, chatRow } from "./project";
 import { WORK_IDLE_MS, type MachineWork, type WorkStart, type PictureRequest } from "./work";
@@ -103,7 +114,10 @@ import type { ViewAction } from "@manut/machine-client";
 import { MachineTerminals, TERMINAL_REQUESTS, terminalSize, type TerminalOpen } from "./terminals";
 import type { MachineMoves } from "./moves";
 import { FILE_REQUESTS, SAVE_HASH, saveText, type FileSave, type MachineFiles } from "./files";
+import { EDITOR_REQUESTS, type EditorOpen, type EditorTarget, type MachineEditors } from "./editors";
 import type { Timers } from "./link";
+import { type CoreForm, type CoreGate, stricter } from "./coreGate";
+import { answerSearch } from "./search";
 
 /** How long the chats of a device whose last channel closed by itself are held: still numbered in their journals and sent
  *  nothing, so a redial catches up from its cursor rather than taking each chat whole (docs/multi-machine.md, part 13). It
@@ -128,7 +142,7 @@ interface DeviceWatch {
 }
 
 /** The original phone requests and 108c's Work requests. Later phases add handlers for the other table entries. */
-export const REQUESTS =["list", "open", "catchup", "allow", "reply", "stop", "notify", "status", "projects", "start", "send", "picture", "revoke"] as const;
+export const REQUESTS =["list", "open", "catchup", "search", "allow", "reply", "stop", "notify", "status", "projects", "start", "send", "picture", "revoke"] as const;
 type RequestName = (typeof REQUESTS)[number];
 const MANAGE_REQUESTS = ["update", "report", "pair_code", "pair_allow", "set_level"] as const;
 /** The fields each step of a move may carry, besides `t` and `id`. A name or step outside this table, and a field outside its step's
@@ -209,6 +223,9 @@ export interface ServeDeps {
   readonly moves?: MachineMoves;
   /** A remote lane's files (items 278h and 278i, files.ts). Without it `files_list`, `file_read` and `file_save` are not served. */
   readonly files?: MachineFiles;
+  /** Opening a lane or a listed project in an editor on this Mac's screen (item 278k, editors.ts). Without it `editor_open` is not
+   *  served and `status` names no editors. */
+  readonly editors?: MachineEditors;
   /** The road a channel came by, so a move over the relay is held to the relay's smaller limit; null when it is not known, which
    *  counts as the relay. */
   road?(device: string, session: string): "relay" | "door" | null;
@@ -221,6 +238,9 @@ export interface ServeDeps {
    *  item 278b every event of the chat that channel has in front. Without it none of them is offered, and a device's
    *  channels are sent only the `state` events of its chats, by `push`. */
   pushSession?(device: string, session: string, message: Record<string, unknown>): void | Promise<void>;
+  /** The gate in the desktop's Rust core (item 206, coreGate.ts): asked beside this server's own checks, so a request goes on
+   *  only when both say yes. Without it this server decides alone, as before the item. */
+  readonly core?: CoreGate;
 }
 
 type Message = Record<string, unknown>;
@@ -280,6 +300,8 @@ export function laneOf(request: Message): Lane {
 
 /** What a connection needs to read `projects`, from the levels table itself. Null only if the table lost the row, which no connection then passes. */
 const READS_PROJECTS: Rule | null = ruleFor("projects", {});
+/** What a connection needs to open an editor here (item 278k), and so to be told which editors this Mac has. */
+const OPENS_EDITORS: Rule | null = ruleFor("editor_open", {});
 
 /** A role as `status` tells it to a connection that may not read `projects`: its kind, without the project ids (part 14). */
 function kindOnly(role: unknown): unknown {
@@ -316,6 +338,8 @@ export class Server {
    *  are stored in the order checked. */
   readonly #decisionChains = new Map<string, Promise<unknown>>();
   readonly #workSessions = new Map<string, WorkSession>();
+  /** Requests waiting on the shell's admission, so a channel's close can mark them. */
+  readonly #admitting = new Set<{ key: string; closed: boolean }>();
   readonly #statusWatches = new Map<string, { device: string; session: string; last: number; value: string; newest: string | null; timer: unknown; reading: boolean }>();
   /** Set when the switch goes off: nothing that was awaiting acts after it. */
   #closed = false;
@@ -324,6 +348,20 @@ export class Server {
     this.#deps = deps;
     this.#journal = deps.journal ?? new EventJournal<ChatEvent>();
     this.#projector = deps.projector ?? new Projector();
+    // A new server knows no channel, so the shell's graces of the last one's are let go (item 206): a page that reloaded
+    // asks every channel for its passkey anew, as the page's own graces, gone with it, already would.
+    deps.core?.reset();
+  }
+
+  /** Work's grace begins or is renewed for this channel, here and in the shell (item 206). */
+  async #renew(current: WorkSession, device: string, sessionId: string, epoch: number | null): Promise<void> {
+    // An act that finished after its channel closed, or after the phone's grant changed since the shell admitted it,
+    // reports what it did but renews no grace: the next Work request asks for the passkey (item 206, CodeRabbit on #429).
+    if (this.#workSessions.get(JSON.stringify([device, sessionId])) !== current) return;
+    const core = this.#deps.core;
+    // With a shell gate the page's own grace follows the shell's: a renewal the shell refused renews neither.
+    if (core && !(epoch !== null && (await core.renew(device, sessionId, epoch)))) return;
+    current.last = this.#deps.now();
   }
 
   get journal(): EventJournal<ChatEvent> {
@@ -331,7 +369,7 @@ export class Server {
   }
 
   get requests(): readonly string[] {
-    return [...REQUESTS, ...(this.#deps.views ? VIEW_REQUESTS : []), ...(this.#deps.simulators ? SIM_REQUESTS : []), ...(this.#deps.terminals ? TERMINAL_REQUESTS : []), ...(this.#deps.moves ? MOVE_REQUESTS : []), ...(this.#deps.files ? FILE_REQUESTS : []), ...(this.#deps.manage ? ["update", "report"] : []), ...(this.#deps.devices ? ["pair_code", "pair_allow", "set_level"] : [])];
+    return [...REQUESTS, ...(this.#deps.views ? VIEW_REQUESTS : []), ...(this.#deps.simulators ? SIM_REQUESTS : []), ...(this.#deps.terminals ? TERMINAL_REQUESTS : []), ...(this.#deps.moves ? MOVE_REQUESTS : []), ...(this.#deps.files ? FILE_REQUESTS : []), ...(this.#deps.editors ? EDITOR_REQUESTS : []), ...(this.#deps.manage ? ["update", "report"] : []), ...(this.#deps.devices ? ["pair_code", "pair_allow", "set_level"] : [])];
   }
 
   /** Answers one message from `deviceId`, the device the channel's handshake proved. */
@@ -381,12 +419,39 @@ export class Server {
     this.#releaseDue();
     this.#back(deviceId);
     // What it may do, from its own record, before anything is looked up, challenged or settled.
-    const rule = ruleFor(name, request, (name === "revoke" || name === "set_level") && request.device === deviceId);
-    if (rule === null) return refuse("unknown_request");
-    const allowed = this.#covered(deviceId, rule);
+    const own = (name === "revoke" || name === "set_level") && request.device === deviceId;
+    const pageRule = ruleFor(name, request, own);
+    if (pageRule === null) return refuse("unknown_request");
+    const allowed = this.#covered(deviceId, pageRule);
     if (allowed !== null) return refuse(allowed);
+    // The shell's gate decides as well, from its own table and the level in the phone's keychain record (item 206): a request
+    // it refuses is refused, and the stricter passkey of the two is the one asked.
+    let rule = pageRule;
+    let epoch: number | null = null;
+    if (this.#deps.core) {
+      // The form this server read, by the very row it took, so the shell is never told a narrower form than was read here.
+      const row = REQUEST_TABLE.get(name);
+      const form: CoreForm = row?.no === pageRule ? "no" : row?.own === pageRule ? "own" : "full";
+      // A channel that closes during the wait must not have this request start work afterwards: the wait is marked, and
+      // endSession closes the mark (a session deleted meanwhile would otherwise be made anew by #work).
+      const wait = { key: JSON.stringify([deviceId, sessionId]), closed: false };
+      this.#admitting.add(wait);
+      let core: Awaited<ReturnType<CoreGate["admit"]>>;
+      try {
+        core = await this.#deps.core.admit(deviceId, name, form);
+      } finally {
+        this.#admitting.delete(wait);
+      }
+      if (wait.closed) return refuse("unknown_device");
+      if ("refused" in core) return refuse(core.refused);
+      epoch = core.epoch;
+      // The phone may have been unpaired or narrowed while the shell answered.
+      const again = this.#mayAct(deviceId, pageRule);
+      if (again !== null) return refuse(again);
+      rule = { ...pageRule, passkey: stricter(pageRule.passkey, core.passkey) };
+    }
     if ((MOVE_REQUESTS as readonly string[]).includes(name)) return this.#move(deviceId, sessionId, id, name, request, refuse, rule);
-    if (["status", "projects", "start", "send", "picture", "revoke", ...MANAGE_REQUESTS, ...TERMINAL_REQUESTS, ...VIEW_REQUESTS, ...SIM_REQUESTS, ...FILE_REQUESTS].includes(name)) return this.#work(deviceId, sessionId, id, name, request, refuse, rule);
+    if (["status", "projects", "start", "send", "picture", "revoke", ...MANAGE_REQUESTS, ...TERMINAL_REQUESTS, ...VIEW_REQUESTS, ...SIM_REQUESTS, ...FILE_REQUESTS, ...EDITOR_REQUESTS].includes(name)) return this.#work(deviceId, sessionId, id, name, request, refuse, rule, epoch);
     switch (name as RequestName) {
       case "list":
         return [{ t: "chats", id, chats: this.#deps.chats.list().map(chatRow) }];
@@ -394,6 +459,11 @@ export class Server {
         return this.#open(deviceId, sessionId, id, request, refuse);
       case "catchup":
         return this.#catchUp(deviceId, sessionId, id, request, refuse);
+      case "search": {
+        // Answered and forgotten (search.ts): the words are in this request alone, and nothing here keeps them.
+        const found = answerSearch(this.#deps.chats, request, () => this.#deps.now());
+        return found === "malformed" ? refuse("malformed") : [{ t: "found", id, ...found }];
+      }
       case "allow":
         return this.#allow(deviceId, id, request, refuse, rule);
       case "reply":
@@ -406,7 +476,7 @@ export class Server {
     return refuse("unknown_request");
   }
 
-  async #work(device: string, sessionId: string, id: number, name: string, request: Message, refuse: (r: Refusal) => Message[], rule: Rule): Promise<Message[]> {
+  async #work(device: string, sessionId: string, id: number, name: string, request: Message, refuse: (r: Refusal) => Message[], rule: Rule, epoch: number | null): Promise<Message[]> {
     const fields: Record<string, string[]> = {
       view_open: ["port", "simulator", "passkey"], view_input: ["view", "action", "passkey"], view_close: ["view", "passkey"],
       term_open: ["project", "cols", "rows", "passkey"], term_input: ["terminal", "data"], term_resize: ["terminal", "cols", "rows"], term_close: ["terminal"],
@@ -414,12 +484,13 @@ export class Server {
       send: ["chat", "message", "passkey"], picture: ["chat", "message", "index", "offset"], revoke: ["device", "passkey"],
       sim_list: [], sim_power: ["simulator", "action", "passkey"],
       files_list: ["chat"], file_read: ["chat", "path", "passkey"], file_save: ["chat", "path", "content", "hash", "passkey"],
+      editor_open: ["chat", "project", "editor", "passkey"],
       update: ["now", "turns", "passkey"], report: [], pair_code: ["passkey"], pair_allow: ["digits", "grant", "passkey"], set_level: ["device", "grant", "passkey"],
     };
     if (Object.keys(request).some((key) => !["t", "id", ...(fields[name] ?? [])].includes(key))) return refuse("malformed");
     const work = this.#deps.work;
-    if ((!["revoke", ...MANAGE_REQUESTS, ...TERMINAL_REQUESTS, ...VIEW_REQUESTS, ...SIM_REQUESTS, ...FILE_REQUESTS].includes(name) && !work) || (name === "revoke" && !this.#deps.revoke)) return refuse("not_offered");
-    let payload: ViewTarget | { simulator: string; action: SimAction } | { view: string; action: ViewAction } | { view: string } | TerminalOpen | WorkStart | PictureRequest | { chat: string; message: string } | { chat: string; path?: string } | FileSave | { device: string } | { now: boolean; turns: string[] } | { digits: string; grant: Grant } | { device: string; grant: Grant } | Record<string, never> | null = name === "pair_code" ? {} : null;
+    if ((!["revoke", ...MANAGE_REQUESTS, ...TERMINAL_REQUESTS, ...VIEW_REQUESTS, ...SIM_REQUESTS, ...FILE_REQUESTS, ...EDITOR_REQUESTS].includes(name) && !work) || (name === "revoke" && !this.#deps.revoke)) return refuse("not_offered");
+    let payload: ViewTarget | { simulator: string; action: SimAction } | { view: string; action: ViewAction } | { view: string } | TerminalOpen | WorkStart | PictureRequest | { chat: string; message: string } | { chat: string; path?: string } | FileSave | EditorOpen | { device: string } | { now: boolean; turns: string[] } | { digits: string; grant: Grant } | { device: string; grant: Grant } | Record<string, never> | null = name === "pair_code" ? {} : null;
     if ((FILE_REQUESTS as readonly string[]).includes(name)) {
       const chat = text(request.chat), path = request.path;
       if (!chat || name !== "files_list" && (typeof path !== "string" || !path.length || path.length > 4096)) return refuse("malformed");
@@ -439,6 +510,32 @@ export class Server {
       // Built field by field, in the order the client signs them: the passkey binds this exact text and this exact hash.
       payload = name === "files_list" ? { chat } : name === "file_read" ? { chat, path: path as string }
         : { chat, path: path as string, content: request.content as string, hash: request.hash as string };
+    } else if (name === "editor_open") {
+      // Exactly one of a chat and a project, and an editor named by an id of 107's list exactly: a path, a flag, a command or any
+      // other word for the editor refuses the request whole, as a field outside the set did above. The passkey binds the target
+      // and the editor, so an answer for one lane or editor opens no other.
+      if ((request.chat === undefined) === (request.project === undefined) || !isRemoteEditorId(request.editor)) return refuse("malformed");
+      const chat = request.chat === undefined ? null : text(request.chat), project = request.project === undefined ? null : text(request.project, 128);
+      if (request.chat !== undefined && !chat || request.project !== undefined && !project) return refuse("malformed");
+      if (!this.#deps.editors) return refuse("not_offered");
+      const target: EditorTarget = chat !== null ? { chat } : { project: project! };
+      // What the machine can refuse before the person is asked to touch anything (a chat that is no lane here, a project it does
+      // not list, an editor it does not have) is refused here, so such a refusal never costs a touch. `open` checks all of it
+      // again after the sheet.
+      // The Work session is taken before the wait and looked for after it: a channel that closed meanwhile has had it ended
+      // (`endSession`), and the request is refused rather than given a new session below, which would let `may` accept a
+      // launch for a phone that has gone.
+      const preKey = JSON.stringify([device, sessionId]);
+      const held = this.#workSessions.get(preKey);
+      const preSession = held ?? { device, last: null, listing: null };
+      if (!held) this.#workSessions.set(preKey, preSession);
+      const why = await this.#deps.editors.check(target, request.editor);
+      if (this.#workSessions.get(preKey) !== preSession) return refuse("unknown_device");
+      if (why) {
+        if (!held) this.#workSessions.delete(preKey);
+        return refuse(why);
+      }
+      payload = chat !== null ? { chat, editor: request.editor } : { project: project!, editor: request.editor };
     } else if (name === "view_open") {
       // Exactly one of a preview's port and a simulator's id: the passkey binds whichever it is, as it bound the port.
       if ((request.port === undefined) === (request.simulator === undefined)) return refuse("malformed");
@@ -533,7 +630,7 @@ export class Server {
           // already, or one opening (item 110a), or the Mac's one preview window is open (item 110b). Nothing was opened, so
           // it renews nothing.
           if (typeof opened === "string") return refuse(opened);
-          current.last = this.#deps.now();
+          await this.#renew(current, device, sessionId, epoch);
           return [{ t: "done", id, view: opened.view }];
         }
         const p = payload as { view: string; action: ViewAction };
@@ -548,7 +645,7 @@ export class Server {
         if (result === null) return refuse("not_taken");
         // Looking at a page does not extend permission to act, and neither does letting go of it, which asks nobody: only an
         // opening, Take control, a click and typing renew Work's session grace, or a release would re-arm a lapsed one.
-        if (name === "view_open" || name === "view_input" && quiet === null) current.last = this.#deps.now();
+        if (name === "view_open" || name === "view_input" && quiet === null) await this.#renew(current, device, sessionId, epoch);
         return [{ t: "done", id, ...result }];
       }
       if ((TERMINAL_REQUESTS as readonly string[]).includes(name)) {
@@ -582,7 +679,7 @@ export class Server {
           current.listing?.acted.add(p.simulator);
         }
         if (why) return refuse(why);
-        current.last = this.#deps.now();
+        await this.#renew(current, device, sessionId, epoch);
         return [{ t: "done", id }];
       }
       if ((FILE_REQUESTS as readonly string[]).includes(name)) {
@@ -600,15 +697,23 @@ export class Server {
           // A save acts, as a send does, so a written file keeps Work's fifteen minutes going; a conflict wrote nothing and
           // renews them only when its own passkey was proved, as a read does. The answer is the shell's: written with the
           // text's new hash, or refused as changed with the hash the file's bytes have now (item 165's conflict).
-          if (saved.value.status === "saved" || proved) current.last = this.#deps.now();
+          if (saved.value.status === "saved" || proved) await this.#renew(current, device, sessionId, epoch);
           return [{ t: "done", id, saved: saved.value }];
         }
         const read = await files.read(p.chat, p.path!, may);
         if (!read.ok) return refuse(read.why);
         // Reading only looks, so a read in Work's 15 minutes does not keep them going, as a preview's picture does not; a read
         // whose own passkey was proved begins them, as any proved request does, so the next file opens with no sheet.
-        if (proved) current.last = this.#deps.now();
+        if (proved) await this.#renew(current, device, sessionId, epoch);
         return [{ t: "done", id, file: read.value }];
+      }
+      if ((EDITOR_REQUESTS as readonly string[]).includes(name)) {
+        const editors = this.#deps.editors;
+        if (!editors) return refuse("not_offered");
+        const p = payload as EditorOpen;
+        const why = await editors.open("chat" in p ? { chat: p.chat } : { project: p.project }, p.editor, may);
+        // An opening asks each time, as a terminal's does, so it neither needs nor renews Work's fifteen minutes.
+        return why ? refuse(why) : [{ t: "done", id }];
       }
       if (name === "update") {
         const p = payload as { now: boolean; turns: string[] };
@@ -650,13 +755,13 @@ export class Server {
       } else if (name === "start") {
         const result = await work!.start(payload as WorkStart, may);
         if (!result.ok) return refuse(result.why);
-        current.last = this.#deps.now();
+        await this.#renew(current, device, sessionId, epoch);
         return [{ t: "done", id, chat: result.chat }];
       } else {
         const { chat, message } = payload as { chat: string; message: string };
         const why = await work!.send(chat, message, may);
         if (why) return refuse(why);
-        current.last = this.#deps.now();
+        await this.#renew(current, device, sessionId, epoch);
       }
       return [{ t: "done", id }];
     };
@@ -677,7 +782,10 @@ export class Server {
       }
       if (rule.passkey === "session" && current.last !== null && this.#deps.now() >= current.last && this.#deps.now() - current.last < WORK_IDLE_MS) {
         const lapsed = await this.#oneAtATime(device, async () => current.last === null || this.#deps.now() < current.last || this.#deps.now() - current.last >= WORK_IDLE_MS);
-        return lapsed ? refuse("passkey_required") : await perform();
+        if (lapsed) return refuse("passkey_required");
+        // The shell keeps the grace too, on its own clock (item 206, coreGate.ts). Where it says the 15 minutes are over, the
+        // request is challenged as one past them is, never done on the page's word alone.
+        if (!this.#deps.core || await this.#deps.core.grace(device, sessionId)) return await perform();
       }
       // A picture only looks, so once the 15 minutes have passed it is refused here and never challenged: nobody answers a
       // challenge for a poll, and each one issued would hold one of the four places that this device's Allow and Start share
@@ -797,9 +905,11 @@ export class Server {
    *  chat in front: the chat goes out of front, unless another channel of the device has it in front too. */
   endSession(device: string, session: string): void {
     const key = JSON.stringify([device, session]);
+    for (const wait of this.#admitting) if (wait.key === key) wait.closed = true;
     this.#deps.terminals?.endSession(device, session);
     this.#deps.views?.endSession(device, session);
     this.#deps.moves?.endSession(device, session);
+    this.#deps.core?.end(device, session);
     this.#workSessions.delete(key);
     const watch = this.#statusWatches.get(key);
     if (watch?.timer !== null && watch?.timer !== undefined) this.#deps.timers?.clear(watch.timer);
@@ -839,10 +949,13 @@ export class Server {
 
   #statusFor(device: string, status: unknown): unknown {
     if (!status || typeof status !== "object") return status;
-    const { pairing, role, ...row } = status as Record<string, unknown>;
+    const { pairing, role, editors, ...row } = status as Record<string, unknown>;
     const grant = this.#deps.phones.grant(device);
     const out: Record<string, unknown> = { ...row };
     if (grant?.manage && pairing) out.pairing = pairing;
+    // The editors this Mac has (item 278k), ids only, go only to a connection that may open one and only while this Mac serves
+    // `editor_open`: no other connection has a use for them.
+    if (editors !== undefined && this.#deps.editors && grant && OPENS_EDITORS && covers(grant, OPENS_EDITORS)) out.editors = editors;
     // The project ids of a role go only to a connection that may read `projects` (part 14), by the same table row that guards that request,
     // so no connection learns from `status` what it could not read from `projects`; any other is told the kind alone.
     if (role !== undefined) out.role = grant && READS_PROJECTS && covers(grant, READS_PROJECTS) ? role : kindOnly(role);

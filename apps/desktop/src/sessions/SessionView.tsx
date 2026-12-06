@@ -21,17 +21,19 @@ import { composing } from "../lib/ime";
 import { modesOf, queueOff, steersOf, usageText } from "./controls";
 import { ModelMenu } from "../chat/box/ModelMenu";
 import { ApprovalMenu, DialRows } from "../chat/box/ApprovalMenu";
-import { DEFAULT_KIT_LEVEL, KIT_LEVELS } from "@manut/member-grants";
+import { KIT_LEVELS } from "@manut/member-grants";
 import { setLevel, updateKitProjects, useKitProject } from "../code/project";
-import { projectName } from "../code/kitAsks";
+import { projectName, workflowLevel } from "../code/kitAsks";
 import type { SessionQueue } from "../chat/parts/Timeline";
 import { ownSetting } from "./ownSetting";
 import type { Bot } from "../lib/protocol";
 import { AgentMark } from "./AgentMark";
+import { OnePressSignIn } from "./OnePressSignIn";
+import { getHost } from "./host";
 import { fgName, TermRowMark } from "./TermRowMark";
 import { terminalMark, TerminalStateMark } from "./terminalState";
 import { SessionFace } from "./SessionFace";
-import { KeptHistory } from "./KeptHistory";
+import { boxStops, KeptHistory } from "./KeptHistory";
 import { agentDef, agentLabel, asksFirst, continues, GONE, isCustom, isGone, STOPS_BACKGROUND, draftOpen, folderChoices, folderName, hermesOnly, missingNote, opensAs, parentPath, sessionMode, termFallbackName, termMarkAgent, terminalNote, tildePath, type AgentId, type OpenAs, type SessionRec, isShell } from "./agents";
 import { pickTitle } from "./titles";
 import { t as tr, tx, type Key } from "../i18n";
@@ -61,7 +63,7 @@ import { PaneEdge, PaneToggle } from "../code/PaneEdge";
 import { usePane } from "../code/paneState";
 import { LaneHeadTags, LaneTop } from "../code/LaneStep";
 import { useCodeView, type CodeView } from "../code/codeView";
-import { LaneSplitView, OwnerPreview, ownerLane } from "../code/ownerLane";
+import { LaneSplitView, OwnerPreview, boxChips, ownerLane } from "../code/ownerLane";
 import { showsCode } from "../code/viewChoice";
 import { isLaneChat, laneOf, useLanesVersion } from "../code/laneStore";
 import { laneFactsOf, laneStatus } from "../code/lane";
@@ -78,7 +80,8 @@ import { ForkLaneAction } from "./ForkLaneAction";
 import { AgentContinue, ContinueLines, useLaneWait } from "./ContinueMenu";
 import { usePlace } from "../palette/places";
 import { useLaneAway } from "../windows/displayState";
-import { LaneDisplayNote, MovedLane, OpenLaneAction } from "../windows/MovedLane";
+import { sessionAway, useSessionAway } from "../windows/termPlacement";
+import { LaneDisplayNote, MovedLane, MovedTerminal, OpenLaneAction } from "../windows/MovedLane";
 
 const STATUS: Record<string, Key> = { starting: "ss.starting", running: "ss.running", exited: "ss.ended", failed: "ss.couldNotStart" };
 
@@ -86,7 +89,14 @@ const STATUS: Record<string, Key> = { starting: "ss.starting", running: "ss.runn
  *  `background_tasks_changed` lists them beside its background commands). OmO counts commands only. */
 const COUNTS_BACKGROUND_SUBAGENTS: readonly AgentId[] = ["claude"];
 
-function TerminalPane({ rec, splits }: { rec: SessionRec; splits?: boolean }) {
+/** A session's terminal. While it is in its own window (item 266) its pane is the placeholder where it was, and no terminal is drawn whose keys
+ *  are refused; the terminal itself is kept, and comes back here when the window gives it back. */
+function TerminalPane(props: { rec: SessionRec; splits?: boolean }) {
+  const away = useSessionAway(props.rec.id);
+  return away ? <MovedTerminal sessionId={props.rec.id} /> : <TerminalPaneBody {...props} />;
+}
+
+function TerminalPaneBody({ rec, splits }: { rec: SessionRec; splits?: boolean }) {
   const s = useStore();
   const box = useRef<HTMLDivElement>(null);
   const wrap = useRef<HTMLDivElement>(null);
@@ -170,6 +180,8 @@ function ChatPane(props: { rec: SessionRec; chatKey: string }) {
 }
 
 function ChatPaneBody({ rec, chatKey }: { rec: SessionRec; chatKey: string }) {
+  // what the box draws beside its text: a lane in the owner's view has Kit's dial and none of the agent's own choices (item 251c)
+  const chips = boxChips(useCodeView(), isLaneChat(chatKey));
   const s = useStore();
   const ss = useSessions();
   const chat = s.chats[chatKey];
@@ -190,7 +202,7 @@ function ChatPaneBody({ rec, chatKey }: { rec: SessionRec; chatKey: string }) {
     status: rec.status === "running" ? "online" : rec.status === "starting" ? "starting" : "offline",
     running: !!chat?.turn,
   };
-  const offlineText = rec.historyMissing ? t("resume.historyMissing") : rec.paused
+  const offlineText = rec.historyMissing ? t(rec.reconnecting ? "resume.reconnecting" : "resume.historyMissing") : rec.paused
     ? tr("ss.isPaused", { agent: label })
     : rec.status === "failed"
       ? tr("ss.agentCouldNotStart", { agent: label })
@@ -229,7 +241,7 @@ function ChatPaneBody({ rec, chatKey }: { rec: SessionRec; chatKey: string }) {
         onEditLast={ss.live[rec.id]?.rewind && rec.status === "running" && !chat?.turn ? () => void getSessions().rewind(rec.id) : undefined}
       />
       {rec.paused ? <Paused rec={rec} /> : ended && <Ended rec={rec} />}
-      {rec.historyMissing && <KeptHistory stop={() => void getSessions().stopHistory(rec.id)} resume={() => void getSessions().resumeHistory(rec.id)} />}
+      {rec.historyMissing && <KeptHistory reconnecting={rec.reconnecting} stop={() => void getSessions().stopHistory(rec.id)} resume={() => void getSessions().resumeHistory(rec.id)} />}
       <OwnApprovals agent={rec.agent} />
       {/* the chat this one continued in or from (item 97), each with Open */}
       <ContinueLines rec={rec} />
@@ -238,7 +250,7 @@ function ChatPaneBody({ rec, chatKey }: { rec: SessionRec; chatKey: string }) {
       <Composer
         key={chatKey}
         bot={bot}
-        running={!!chat?.turn}
+        running={boxStops(!!chat?.turn, rec.reconnecting)}
         asking={asksIn(s, chatKey).length > 0}
         offline={rec.status !== "running" || !!rec.historyMissing}
         offlineText={offlineText}
@@ -268,10 +280,10 @@ function ChatPaneBody({ rec, chatKey }: { rec: SessionRec; chatKey: string }) {
         tools={
           <>
             {/* an agent chat's agent chip opens Continue with… (item 97); a Hermes folder chat's stays as it was */}
-            {takesFiles && rec.status !== "draft" ? <AgentContinue rec={rec} /> : <AgentFixed agent={rec.agent} />}
+            {chips.agent && (takesFiles && rec.status !== "draft" ? <AgentContinue rec={rec} /> : <AgentFixed agent={rec.agent} />)}
             {/* the chat box's model with its effort, and how much the agent may do before asking (item 80) */}
-            <SessionModel rec={rec} options={ss.models[rec.id]} note={ss.notes[rec.id]} />
-            {(modesOf(rec.agent).length > 0 || takesFiles) && <SessionApproval rec={rec} />}
+            {chips.model && <SessionModel rec={rec} options={ss.models[rec.id]} note={ss.notes[rec.id]} />}
+            {(modesOf(rec.agent).length > 0 || takesFiles) && <SessionApproval rec={rec} modes={chips.modes} />}
             {/* Helpers, beside the approval level: only in a lane's chat with a folder of its own (item 102e) */}
             <HelpersSwitch rec={rec} />
           </>
@@ -307,7 +319,7 @@ function LaneSplit({ rec, chatKey, chat, slot, view }: { rec: SessionRec; chatKe
       view={view}
       paneOff={pane.hidden || away}
       // a new key for each lane, so each walks its own steps and an ask left waiting is taken back when the lane goes
-      top={rec.lane?.worktree && <LaneTop key={chatKey} root={rec.cwd} worktree={rec.lane.worktree} branch={rec.lane.name} title={pickTitle(rec, folderName(rec.cwd)).title} slot={slot} />}
+      top={rec.lane?.worktree && <LaneTop key={chatKey} root={rec.cwd} worktree={rec.lane.worktree} branch={rec.lane.name} title={pickTitle(rec, folderName(rec.cwd)).title} slot={slot} view={view} />}
       chat={<ChatPane rec={rec} chatKey={chatKey} />}
       edge={<PaneEdge width={drag ?? pane.width} onDrag={setDrag} />}
       // A lane keeps its selected chip; a preview runs only in the lane's own folder. A session with no lane of its own works in the
@@ -522,17 +534,20 @@ function LiveFoot({ rec }: { rec: SessionRec }) {
  *  whose menu lists the modes manut offers for the agent (never one that skips approvals or lifts the sandbox), and
  *  under them Kit's dial for the session's project, the same setting as the Code page's (code/KitPanel.tsx). An agent
  *  with no presets shows the dial's level. */
-function SessionApproval({ rec }: { rec: SessionRec }) {
+function SessionApproval({ rec, modes: showModes = true }: { rec: SessionRec; modes?: boolean }) {
   const ss = useSessions();
   const live = rec.status === "running";
   const cur = ss.live[rec.id]?.mode ?? rec.mode;
-  const modes = modesOf(rec.agent);
+  // the owner's box (item 251c) lists no mode of the agent's own: its button says the dial's level, as an agent with no presets does
+  const modes = showModes ? modesOf(rec.agent) : [];
   // the agent's own setting, when it asks for nothing or reaches the whole disk: said where the mode is
   const own = ownSetting({ ...ss.live[rec.id], mode: cur });
   const project = useKitProject(rec.cwd);
   // a workflow's lane asks before every change, whatever the project's dial says (sessions.ts `kitAsk`): its box says that level
   // and why, and offers no dial, since the project's would not reach it
   const careful = !!rec.workflow;
+  // item 273: at its file's level, under the project's dial; a file that names none asks every time
+  const carefulLevel = workflowLevel(rec.workflowLevel, project.level);
   // a helper lane runs in its agent's Ask mode, set by the job: its box says so and offers no other (item 102h, rule R3)
   const helper = !!rec.helperOf;
   return (
@@ -542,14 +557,14 @@ function SessionApproval({ rec }: { rec: SessionRec }) {
       own={own ? { words: own, from: t("ctl.own.from", { agent: agentDef(rec.agent).label }) } : null}
       live={!helper && (live || !modes.length)}
       onPick={(m) => void getSessions().setMode(rec.id, m)}
-      label={helper ? t("helpers.run.modeSet") : t(`kit.level.${careful ? DEFAULT_KIT_LEVEL : project.level}`)}
+      label={helper ? t("helpers.run.modeSet") : t(`kit.level.${careful ? carefulLevel : project.level}`)}
       foot={rec.agent === "codex" ? t("ctl.modeFoot") : undefined}
       testId={modes.length ? "session-mode" : "session-approval"}
       extra={
         careful ? (
           <div className="bx-dial" role="group" aria-label={t("kit.dial")} data-testid="kit-box-careful">
-            <div className="ss-h ss-h-plain bx-dial-h">{`${t("kit.dial")} · ${t(`kit.level.${DEFAULT_KIT_LEVEL}`)}`}</div>
-            <p className="bx-dial-line">{t("wf.lane.careful", { name: rec.workflow ?? "" })}</p>
+            <div className="ss-h ss-h-plain bx-dial-h">{`${t("kit.dial")} · ${t(`kit.level.${carefulLevel}`)}`}</div>
+            <p className="bx-dial-line">{rec.workflowLevel ? t("wfstep.lane.level", { name: rec.workflow ?? "" }) : t("wf.lane.careful", { name: rec.workflow ?? "" })}</p>
           </div>
         ) : (
         <DialRows
@@ -689,6 +704,9 @@ function Ended({ rec }: { rec: SessionRec }) {
         {!signin && why ? ` · ${why}` : ""}
         {isShell(rec.agent) && <> {tr("ss.shellReturn", { key: enterName(isMac()) })}</>}
       </span>
+      {/* Claude Code and Codex: their own sign-in in one press, the browser opening as from a terminal (item 260b) */}
+      {/* keyed by session and account so another session never inherits this one's "done" */}
+      {signin && <OnePressSignIn key={`${rec.id}:${rec.account ?? ""}`} host={getHost()} agent={rec.agent} account={rec.account} label={agentDef(rec.agent).label} />}
       {signin && rec.cwd && (
         <button type="button" className="ss-restart" onClick={() => void getSessions().openTerminal(rec.id)} data-testid="session-signin-terminal">
           {tr("ss.menu.terminal")}
@@ -809,6 +827,8 @@ function SessionModel({ rec, options, note }: { rec: SessionRec; options: ModelO
       efforts={efforts}
       effort={effort}
       onEffort={(v) => getSessions().setEffort(rec.id, v)}
+      // this chat's thread can open the menu from its slow-model line (chat/box/askModel.ts)
+      chat={getSessions().chatKey(rec.id) ?? undefined}
       // the effort card's one-click Ultrathink row is Claude Code's keyword, so only its chats offer it (item 132)
       ultrathink={rec.agent === "claude"}
       empty={live ? tr("ss.loadingModels") : tr("ss.agentNotRunning", { agent: label })}
@@ -858,10 +878,12 @@ export function SessionView() {
   // and when the window comes back to it
   const shown = rec?.id ?? null;
   const unseen = shown ? ss.unseen[shown] : undefined;
+  // while the terminal is in the second window main shows a placeholder, which sees nothing; the effect runs again when it comes back
+  const termAway = useSessionAway(shown ?? "");
   useEffect(() => {
     if (!shown) return;
     const see = () => {
-      if (windowWatched()) getSessions().seen(shown);
+      if (windowWatched() && !sessionAway(shown)) getSessions().seen(shown);
     };
     see();
     window.addEventListener("focus", see);
@@ -870,10 +892,10 @@ export function SessionView() {
       window.removeEventListener("focus", see);
       document.removeEventListener("visibilitychange", see);
     };
-  }, [shown, unseen]);
+  }, [shown, unseen, termAway]);
   // The palette's Open this session in <editor>: the session's own folder (a lane's when it has one), through the store's host
   const editable = rec?.cwd ? shown : null;
-  const editorAction = useMemo(() => (editable ? { open: () => void getSessions().openInEditor(editable) } : null), [editable]);
+  const editorAction = useMemo(() => (editable ? { open: () => void getSessions().openInEditor(editable), folder: rec?.cwd } : null), [editable, rec?.cwd]);
   usePlace("editorSession", editorAction);
   // Quick open lists the lane's files to open one in the pane (`pickLaneFile`), and the owner's view has no pane to open it in
   const filesDir = rec?.view !== "terminal" && showsCode(codeView) ? rec?.lane?.dir : null;
@@ -1046,7 +1068,7 @@ export function SessionView() {
                 aria-pressed={rec.view === "terminal"}
                 aria-label={rec.view === "terminal" ? tr("ss.backToChat") : tr("ss.openTerminal")}
                 title={rec.view === "terminal" ? tr("ss.backToChat") : tr("ss.openTerminal")}
-                aria-description={rec.view === "terminal" ? undefined : terminalNote(rec.agent)}
+                aria-description={rec.view === "terminal" ? undefined : terminalNote(rec.agent, !!rec.agentSession)}
                 onClick={() => void getSessions().setView(rec.id, rec.view === "terminal" ? "chat" : "terminal")}
                 data-testid="session-terminal-toggle"
               >

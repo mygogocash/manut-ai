@@ -54,6 +54,8 @@ env:
 jobs:
   decide:
     name: Did alpha change
+    # The decision gates the whole night, so like the feed it stays on GitHub: a Depot outage must not silently skip a
+    # nightly build (#490, 5 Dec 2026).
     runs-on: ubuntu-latest
     timeout-minutes: 10
     outputs:
@@ -131,6 +133,7 @@ jobs:
             target: x86_64-apple-darwin
             args: --target x86_64-apple-darwin
             extra: ',"bundle":{"macOS":{"signingIdentity":"-"}}'
+          # Ubuntu 22.04 keeps the AppImage's glibc floor compatible with its current users (ticket 490).
           - label: Linux
             os: ubuntu-22.04
             target: ""
@@ -141,6 +144,8 @@ jobs:
             target: ""
             args: --bundles nsis
             extra: ""
+    # Secrets plus cache restores stay on GitHub's branch-scoped cache, as release-desktop.yml does.
+    # Depot Cache is repository-wide, so any branch could poison this signing build's cache (#490, 5 Dec 2026).
     runs-on: ${{ matrix.os }}
     timeout-minutes: 90
     # The nightly key is a secret of this environment, which only runs of `main` may use, so a branch pushed with its own
@@ -194,6 +199,8 @@ jobs:
           # The public half again, for the shell and the page to bake in as the Alpha channel's key (item 111f): since
           # then every check names its key itself, so the config's key above is not what an Alpha check reads.
           NIGHTLY_UPDATER_PUBKEY: ${{ needs.decide.outputs.pubkey }}
+          # The API address a nightly carries (item 305), the dev API's while the owner sets it so: unset, none.
+          MANUT_API_ORIGIN: ${{ vars.MANUT_NIGHTLY_API_ORIGIN }}
         with:
           projectPath: apps/desktop
           tagName: ${{ needs.decide.outputs.tag }}
@@ -210,6 +217,8 @@ jobs:
     name: Publish the nightly feed
     needs: [decide, build]
     if: ${{ needs.build.result == 'success' }}
+    # The feed must publish whenever the GitHub-hosted builds have published, so a Depot outage cannot leave a prerelease
+    # without its updater feed (#490, 5 Dec 2026).
     runs-on: ubuntu-latest
     timeout-minutes: 15
     permissions:

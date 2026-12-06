@@ -195,6 +195,13 @@ const NOT_ORDER_STATUS = [
   "ร้องเรียน",
   "cancel",
   "ยกเลิก",
+  "account",
+  "บัญชี",
+  "deposit",
+  "มัดจำ",
+  "invoice",
+  "ใบแจ้งหนี้",
+  "ค่าส่ง",
   "promptpay",
   "พร้อมเพย์",
   "http",
@@ -288,11 +295,23 @@ export function allowanceIdOf(decidedBy: string): string | null {
 }
 
 /// Whether the text says anything about money, a refund or a complaint. Read in lower case, so
-/// "Refund" and "REFUND" are the same word.
+/// "Refund" and "REFUND" are the same word. The text is first folded to its compatibility form
+/// (full-width "ｒｅｆｕｎｄ" becomes "refund") and stripped of invisible format characters
+/// (a zero-width space inside a word), because a customer's words can reach the drafted reply and
+/// this check is the only content control before an unattended send.
 export function touchesMoney(text: string): boolean {
-  const lower = text.toLowerCase();
-  return NOT_ORDER_STATUS.some((word) => lower.includes(word));
+  const lower = foldForMoneyCheck(text);
+  return FOLDED_NOT_ORDER_STATUS.some((word) => lower.includes(word));
 }
+
+/// The one folding both the text and the word list go through. The list must be folded too:
+/// compatibility folding splits the Thai sara am into two marks, so an unfolded "มัดจำ" would
+/// never match folded text.
+function foldForMoneyCheck(text: string): string {
+  return text.normalize("NFKC").replace(/\p{Cf}/gu, "").toLowerCase();
+}
+
+const FOLDED_NOT_ORDER_STATUS = NOT_ORDER_STATUS.map(foldForMoneyCheck);
 
 /// Whether `now` is inside a window that crosses midnight, in the window's own time zone. A window
 /// that does not cross midnight is never a night, so nothing is inside it.

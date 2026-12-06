@@ -10,6 +10,7 @@ export const run: Record<keyof typeof en, string> = {
   "run.stopAria": "停止 {command}",
   "run.stopFailed": "无法停止，请重试。",
   "run.none": "这里启动的内容都没有在运行。",
+  "run.here": "此会话中正在运行",
   "run.port": "端口 {ports}",
   "run.ports": "端口 {ports}",
   "run.unnamed": "命令",

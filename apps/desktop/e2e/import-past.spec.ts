@@ -10,7 +10,7 @@
 import { expect, test, type Page } from "@playwright/test";
 import { mkdirSync } from "node:fs";
 import { join } from "node:path";
-import { openCode } from "./start";
+import { openCode, openHistory } from "./start";
 
 const SHOTS = process.env.MANUT_SHOTS || "";
 const WEB = "/home/you/code/web-app";
@@ -168,7 +168,7 @@ test("bringing over again adds nothing twice, and the offer never opens by itsel
   expect(await looks(page)).toBe(0);
 
   // by hand from History: web-app is a project now, so only shop-api is new; bringing it adds it once
-  await page.getByTestId("menu-history").click();
+  await openHistory(page);
   await page.getByTestId("history-import").click();
   await expect(dialog(page)).toHaveAttribute("data-step", "pick");
   await expect(row(page, WEB).getByTestId("imp-here")).toBeVisible();
@@ -199,7 +199,7 @@ test("Not now adds nothing, and the offer does not open by itself again", async 
   await expect(dialog(page)).toHaveCount(0);
   expect((await folders(page)).added).toEqual([SITE]);
   expect(await record(page)).toEqual({ offered: true, folders: [] });
-  await page.getByTestId("menu-history").click();
+  await openHistory(page);
   await expect(page.locator('[data-testid="history-row"][data-kind="past"]')).toHaveCount(0);
   await page.reload();
   await expect(page.getByTestId("window")).toBeVisible();

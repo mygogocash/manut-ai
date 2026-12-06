@@ -18,6 +18,9 @@ import { ArtifactLinksPage } from "./ArtifactLinksPage";
 import { RemotePage } from "./RemotePage";
 import { MachinesPage } from "./MachinesPage";
 import { VoicePage } from "./VoicePage";
+import { AppearancePage } from "./AppearancePage";
+import { UpdatesPage } from "./UpdatesPage";
+import { BuddyAiPage } from "./BuddyAiPage";
 import { ShortcutsPage } from "./ShortcutsPage";
 import { ComputerPage } from "./ComputerPage";
 import { McpSkillsPage } from "./mcp/McpSkillsPage";
@@ -31,22 +34,32 @@ export type PageViewProps = { page: string };
  *  led by an icon; each drawing shows a thing the page is about), the part of the list it sits in, and what draws it.
  *  Everyday pages are the ones a person sees first in Settings' list (item 85h); the hood's live under one entry,
  *  "Under the hood" (the Voice board's words for logs, debug and trace), so an owner who is not technical never meets
- *  them unasked. A page with no `view` is General, drawn by Settings.slot.tsx itself. */
-export type Page = { id: string; label: Key; icon: IconName; where: "everyday" | "hood"; view?: ComponentType<PageViewProps> };
+ *  them unasked. An everyday page is in one of the window's groups (item 326, window/groups.ts): "you" (the person's own),
+ *  "shop" (the shop's, which a helper is not shown) or "app" (this app on this computer). A page with no `view` is General,
+ *  drawn by Settings.slot.tsx itself. */
+export type Page = { id: string; label: Key; icon: IconName; where: "everyday" | "hood"; group?: "you" | "shop" | "app"; view?: ComponentType<PageViewProps> };
 
 /** Providers opens at its accounts when asked for `accounts`, the id of the page it took in with item 74. */
 const ProvidersView = ({ page }: PageViewProps) => createElement(ProvidersPage, { focus: page === "accounts" ? "accounts" : undefined });
 const CodeView = () => createElement(CodePreferences);
+const BuddyAiRoute = () => createElement(BuddyAiPage);
 
 /** Every App page, in the order Settings' list shows each part's pages. */
 export const PAGES: Page[] = [
   // drawn by Settings.slot.tsx itself (GeneralPage), which is also what an id it does not know shows
-  { id: "general", label: "set.general", icon: "gear", where: "everyday" },
+  { id: "general", label: "set.general", icon: "gear", where: "everyday", group: "you" },
+  // light or dark, the bubbles, text size, chat width and colours, with a preview: only how this computer looks (AppearancePage.tsx)
+  { id: "appearance", label: "set.appearance", icon: "eye", where: "everyday", group: "you", view: AppearancePage },
   // every keyboard shortcut by group: set, add, remove and reset a key, kept on this Mac only (item 99, ShortcutsPage.tsx)
-  { id: "shortcuts", label: "set.shortcuts", icon: "keyboard", where: "everyday", view: ShortcutsPage },
+  { id: "shortcuts", label: "set.shortcuts", icon: "keyboard", where: "everyday", group: "you", view: ShortcutsPage },
+  // where Manut's answers come from: automatic, the person's own AI key (kept in the keychain), a coding agent; Manut AI's
+  // free allowance shown as coming soon (item 304, BuddyAiPage.tsx)
+  { id: "ai", label: "bai.page", icon: "sparkle", where: "everyday", group: "you", view: BuddyAiRoute },
   // the chat box's microphone and voice mode: the language spoken, this Mac or Apple, the voice (VoicePage.tsx)
-  { id: "voice", label: "set.voice", icon: "mic", where: "everyday", view: VoicePage },
-  // The next two led the everyday list until item 310 (the owner, 4 Dec 2026: a person who uses ChatGPT for work has no
+  { id: "voice", label: "set.voice", icon: "mic", where: "everyday", group: "you", view: VoicePage },
+  // how the app's own update is going and which channel it follows (UpdatesPage.tsx)
+  { id: "updates", label: "set.updates", icon: "rotate-cw", where: "everyday", group: "app", view: UpdatesPage },
+  // The next two were everyday App pages until item 310 (the owner, 4 Dec 2026: a person who uses ChatGPT for work has no
   // second computer or phone to pair at first), so they sit first under the hood and keep their ids, links and search rows.
   // reaching this Mac from a paired phone: the switch behind a consent sheet, off by default, pairing with the typed code,
   // the paired phones and Unpair (item 78b, RemotePage.tsx)

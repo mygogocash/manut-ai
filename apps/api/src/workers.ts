@@ -30,6 +30,7 @@
 
 import { buildRequest, type Job as PromptJob } from "@manut/agent-prompts";
 import { dailySummary, type DailySummary, type Flag } from "@manut/books";
+import { maskSecrets } from "@manut/mask-secrets";
 import { decide, newConnection, type Connection } from "@manut/member-grants";
 import { emptyState } from "@manut/shop-memory";
 import type { AuditActor } from "./audit-log";
@@ -54,8 +55,9 @@ import { bangkokDay } from "./pilot-gate";
 import type { InboundMessage, PilotShopRecord } from "./pilot-store";
 import type { AttemptJSON, DraftJSON, TaskDocJSON, TaskEventJSON } from "./task-object";
 import { readRoutines } from "./routine-setup";
-import { memberOn } from "./routine-store";
+import { heldFor } from "./routine-store";
 import { credStub, tenantCall, type TenantDataEnv } from "./tenant-data";
+import { postUpdate } from "./update-store";
 
 const WORKER_MEMBERS = ["nam", "pim", "ton"] as const;
 export type WorkerMember = (typeof WORKER_MEMBERS)[number];
@@ -136,8 +138,15 @@ export type WorkerRunInput = {
   tenant: string;
   member: WorkerMember;
   job: WorkerJob;
-  /// Who started the job, for the log: the operator, by their Access identity.
+  /// Who started the job, for the log: the operator, by their Access identity, or the owner.
   startedBy: AuditActor;
+  /// The job done again on its own task (item 238g, jobs-redo.ts): the task, the day its job is about (Ton's summary is of
+  /// the day it first ran for, not of yesterday again), and the owner's note, which the model reads as the owner's words.
+  /// No new task is made: the run is a new attempt on this one.
+  again?: { taskId: string; day: string; note: string };
+  /// The routine runner's own job: its routine's run posts how it ended to Manut's feed (routine-store.ts), so the job does
+  /// not post a second line about the same work.
+  quiet?: true;
 };
 
 /// How a job went. `member` is who did it: the member asked, or the one it was passed to, with `passedFrom` naming
@@ -145,16 +154,33 @@ export type WorkerRunInput = {
 export type WorkerRun =
   | { ok: true; taskId: string; member: WorkerMember; passedFrom?: WorkerMember; outcome: "done"; draft: DraftJSON }
   | { ok: true; taskId: string; member: WorkerMember; passedFrom?: WorkerMember; outcome: "failed"; reason: string }
+  /// Pause everyone stopped the job once it had started (item 239): at a step of its attempt, or at the pass-on to the
+  /// next member, which starts nothing while paused. Nothing went wrong, so it is not a failure.
+  | { ok: true; taskId: string; member: WorkerMember; passedFrom?: WorkerMember; outcome: "cancelled";
+    reason: "team_paused" | "member_paused" }
   /// The member asked the owner for an approval and stopped: the request's id and kind. Approving it sends the write.
   | { ok: true; taskId: string; member: WorkerMember; passedFrom?: WorkerMember; outcome: "asked"; requestId: string;
     kind: string }
   | Refused;
 
 /// What the job reads before anything is created for it.
-type Inputs = { shop: PilotShopRecord; message: InboundMessage | null; day: string };
+type Inputs = { shop: PilotShopRecord; message: InboundMessage | null; day: string; note?: string };
 
 /// Runs one job for a shop. See the module note for the order of things.
 export async function runWorker(env: JobFlowEnv, input: WorkerRunInput, options: JobOptions): Promise<WorkerRun> {
+  const run = await runJob(env, input, options);
+  // Manut's feed says how a job that started ended, from the member who did it (update-store.ts): its task's id, and a
+  // failure's code, never the draft. A refusal started nothing and says nothing there, and an ask is in Needs you already.
+  // The post waits for its answer only so a test can read it at once; it never throws and never changes the job's answer.
+  if (!input.quiet && run.ok && (run.outcome === "done" || run.outcome === "failed")) {
+    await postUpdate(env, input.tenant, { kind: run.outcome === "done" ? "job.done" : "job.failed", member: run.member,
+      at: Date.now(), opens: { task: run.taskId }, params: { taskId: run.taskId,
+        ...(run.outcome === "failed" && /^[a-z][a-z0-9_]{0,63}$/.test(run.reason) ? { reason: run.reason } : {}) } });
+  }
+  return run;
+}
+
+async function runJob(env: JobFlowEnv, input: WorkerRunInput, options: JobOptions): Promise<WorkerRun> {
   const { tenant, job } = input;
   const refused = await workGate(env, tenant, options.flags, false);
   if (refused) return refused;
@@ -168,9 +194,11 @@ export async function runWorker(env: JobFlowEnv, input: WorkerRunInput, options:
     if (read === null) return { ok: false, status: 404, error: "message_not_found" };
     message = read;
   }
-  const inputs: Inputs = { shop, message, day: bangkokYesterday(Date.now()) };
-  const taskId = `worker-task-${crypto.randomUUID()}`;
-  if (!(await createTask(env, tenant, taskId, job, inputs.day))) {
+  const { again } = input;
+  const inputs: Inputs = { shop, message, day: again ? again.day : bangkokYesterday(Date.now()),
+    ...(again ? { note: again.note } : {}) };
+  const taskId = again ? again.taskId : `worker-task-${crypto.randomUUID()}`;
+  if (!again && !(await createTask(env, tenant, taskId, job, inputs.day))) {
     return { ok: false, status: 503, error: "task_unavailable" };
   }
 
@@ -182,12 +210,18 @@ export async function runWorker(env: JobFlowEnv, input: WorkerRunInput, options:
     const by = passedFrom !== undefined ? { passedFrom } : {};
     if (!started.ok) {
       // The job's first attempt is refused as the run is. Once one member has passed the job on, the run did start,
-      // so the refusal is how it ended.
+      // so the refusal is how it ended: a pause cancelled it, anything else failed it.
       if (passedFrom === undefined) return started;
+      if (started.error === "team_paused" || started.error === "member_paused") {
+        return { ok: true, taskId, member, ...by, outcome: "cancelled", reason: started.error };
+      }
       return { ok: true, taskId, member, ...by, outcome: "failed", reason: started.error };
     }
     const worked = await work(env, workerPort(env, started.job, options), member, job, inputs, passedFrom !== undefined);
     if (worked.outcome === "done") return { ok: true, taskId, member, ...by, outcome: "done", draft: worked.draft };
+    if (worked.outcome === "failed" && (worked.reason === "team_paused" || worked.reason === "member_paused")) {
+      return { ok: true, taskId, member, ...by, outcome: "cancelled", reason: worked.reason };
+    }
     if (worked.outcome === "failed") return { ok: true, taskId, member, ...by, outcome: "failed", reason: worked.reason };
     if (worked.outcome === "asked") {
       return { ok: true, taskId, member, ...by, outcome: "asked", requestId: worked.requestId, kind: worked.kind };
@@ -303,7 +337,9 @@ async function work(
       const payments = await readPayments(env, tenant);
       if (!payments) return fail("payments_unavailable");
       const summary = dailySummary(entriesOf(payments), inputs.day);
-      if (summary.sales.count === 0 && summary.refunds.count === 0 && summary.flags.length === 0) {
+      // A quiet day needs no model, but a redo's note may ask for something the fixed line cannot give (the summary in Thai, say), so a
+      // job done again with a note goes on to the model.
+      if (summary.sales.count === 0 && summary.refunds.count === 0 && summary.flags.length === 0 && inputs.note === undefined) {
         return keep(`No sales were recorded on ${inputs.day}.`, { about });
       }
       promptJob = { member: "ton", numbers: numbersOf(summary) };
@@ -319,6 +355,9 @@ async function work(
     job: promptJob,
     model: WORKER_MODEL,
     maxOutputTokens: JOBS[job.kind].maxOutputTokens,
+    // The owner's note on a job done again: the owner's words, masked by the app's one masker, in the system prompt and never
+    // in a customer's message (@manut/agent-prompts).
+    ...(inputs.note !== undefined ? { ownerNote: inputs.note, mask: maskSecrets } : {}),
   });
   if (!built.ok) return fail(built.reason);
   const answered = await port.callModel(built.request);
@@ -354,7 +393,13 @@ async function appendBooks(port: WorkerPort, month: string, steps: Steps): Promi
     return steps.fail(asked.error, asked);
   }
   const closed = await port.report([{ type: "turnCompleted", status: "completed" }]);
-  if (!closed.ok) return steps.fail(closed.error, closed);
+  // A pause that lands after the request was stored refuses this report, but the request is the owner's to decide: the
+  // ordinary failure cleanup would end the attempt and supersede it, so the attempt goes on to wait for the owner.
+  // A refusal that already ended the attempt (the pause cancelled it because the owner had declined the request first)
+  // has nothing left to wait on, and is reported as the cancellation it was.
+  const pausedWithRequest = !closed.ok && !closed.ended && asked.value.outcome !== "draft_only" &&
+    (closed.error === "team_paused" || closed.error === "member_paused");
+  if (!closed.ok && !pausedWithRequest) return steps.fail(closed.error, closed);
   if (asked.value.outcome === "draft_only") {
     const finished = await port.finish("done");
     if (!finished.ok) return { outcome: "failed", reason: finished.error };
@@ -483,6 +528,11 @@ export function taskTitle(job: WorkerJob, day: string): string {
   }
 }
 
+/// Pim's objective is written around the topic, and a job done again reads the topic back from it (`jobToRedo`), since the
+/// task keeps the topic nowhere else. The same two pieces write it and read it.
+const POST_GOAL_HEAD = "Draft a post about ";
+const POST_GOAL_TAIL = ", for the owner to read.";
+
 function kindOfTitle(title: unknown): WorkerJob["kind"] | null {
   if (title === TITLE_REPLY) return "reply";
   if (title === TITLE_POST) return "post";
@@ -498,7 +548,7 @@ async function createTask(env: JobFlowEnv, tenant: string, taskId: string, job: 
   const named = {
     title: taskTitle(job, day),
     objective: job.kind === "reply" ? "Draft a reply to a customer's message for the owner to read."
-      : job.kind === "post" ? `Draft a post about ${job.topic}, for the owner to read.`
+      : job.kind === "post" ? `${POST_GOAL_HEAD}${job.topic}${POST_GOAL_TAIL}`
         : job.kind === "books_sheet"
           ? `Append the books for ${job.month} to the owner's Google Sheet, once the owner approves the rows.`
           : `Write the owner a short summary of the sales recorded on ${day}.`,
@@ -612,6 +662,63 @@ async function readJob(env: Pick<TenantDataEnv, "TASK">, tenant: string, taskId:
   } catch {
     return undefined;
   }
+}
+
+/// A job as the owner would do it again (item 238g, jobs-redo.ts): how it stands now, read as the console reads it, and the job
+/// rebuilt from its own task, with the day it is about. `job` is null when the task no longer holds enough to rebuild it: a
+/// reply whose attempts never kept a draft naming the customer's message. Null for no job of this shop, undefined when the
+/// task cannot be read.
+export type JobToRedo = { entry: WorkerJobEntry; job: WorkerJob | null; day: string };
+
+export async function jobToRedo(env: Pick<TenantDataEnv, "TASK">, tenant: string, taskId: string, nowMs: number):
+  Promise<JobToRedo | null | undefined> {
+  if (!JOB_TASK.test(taskId)) return null;
+  let exported: TaskExport;
+  try {
+    const response = await env.TASK.get(env.TASK.idFromName(taskId)).fetch(new Request("https://task/export",
+      { headers: { "x-tenant": tenant } }));
+    if (response.status === 404) {
+      await response.body?.cancel();
+      return null;
+    }
+    if (!response.ok) {
+      await response.body?.cancel();
+      return undefined;
+    }
+    exported = (await response.json()) as TaskExport;
+  } catch {
+    return undefined;
+  }
+  const entry = jobOf(taskId, exported, nowMs);
+  const title = exported.task?.title ?? "";
+  const objective = exported.task?.objective ?? "";
+  if (!entry) return null;
+  // The day a summary is about is in its title; any other job keeps the day it started, which nothing reads.
+  const day = entry.job === "daily_summary" ? title.slice(TITLE_SUMMARY.length) : entry.at.slice(0, 10);
+  let job: WorkerJob | null = null;
+  switch (entry.job) {
+    case "reply": {
+      // The newest draft that names the message it answers, of any attempt.
+      const named = [...(exported.drafts ?? [])].sort((a, b) => (a.at < b.at ? 1 : a.at > b.at ? -1 : 0))
+        .map((draft) => draft.about?.messageId).find((id): id is string => typeof id === "string" && id.length > 0);
+      job = named && named.length <= MAX_MESSAGE_ID ? { kind: "reply", messageId: named } : null;
+      break;
+    }
+    case "post": {
+      const topic = objective.startsWith(POST_GOAL_HEAD) && objective.endsWith(POST_GOAL_TAIL)
+        ? objective.slice(POST_GOAL_HEAD.length, objective.length - POST_GOAL_TAIL.length).trim() : "";
+      job = topic.length > 0 && [...topic].length <= MAX_TOPIC ? { kind: "post", topic } : null;
+      break;
+    }
+    case "daily_summary":
+      job = /^\d{4}-\d{2}-\d{2}$/.test(day) ? { kind: "daily_summary" } : null;
+      break;
+    case "books_sheet":
+      job = isBooksMonth(title.slice(TITLE_BOOKS.length)) ? { kind: "books_sheet", month: title.slice(TITLE_BOOKS.length) }
+        : null;
+      break;
+  }
+  return { entry, job, day };
 }
 
 function jobOf(taskId: string, exported: TaskExport, nowMs: number): WorkerJobEntry | null {
@@ -761,13 +868,13 @@ export async function workersAdminRoute(
   if (!isWorkerMember(body.member)) return json({ error: "unknown_member" }, 400);
   const job = parseJob(body.job);
   if (!job) return json({ error: "invalid_job" }, 400);
-  // Pause everyone, and a member the shop's template left off, start nothing new. The team's routines already skip a run
-  // then (routine-store.ts), and the operator's own start keeps the same rule, with the same reasons, so the Team page's
-  // "Starts nothing new" holds whoever starts the job. A team that cannot be read starts nothing either.
+  // Pause everyone, a member the shop's template left off, and a member the owner paused alone start nothing new. The
+  // team's routines already skip a run then (routine-store.ts, `heldFor`), and the operator's own start keeps the same
+  // rule, with the same reasons, so the Team page's "Starts nothing new" holds whoever starts the job. A team that cannot be read starts nothing either.
   const routines = await readRoutines(env, body.tenant);
   if (!routines) return json({ error: "unavailable" }, 503);
-  if (routines.team.paused) return json({ error: "team_paused" }, 409);
-  if (!memberOn(routines.team, body.member)) return json({ error: "member_off" }, 409);
+  const held = heldFor(routines.team, body.member);
+  if (held) return json({ error: held }, 409);
   const run = await runWorker(env, { tenant: body.tenant, member: body.member, job,
     startedBy: { kind: "operator", email: await operatorIdentity(ctx) } }, { flags });
   if (!run.ok) return json({ error: run.error, ...(run.feature ? { feature: run.feature } : {}) }, run.status);

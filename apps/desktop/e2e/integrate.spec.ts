@@ -14,9 +14,10 @@
 import { expect, test, type Page } from "@playwright/test";
 import { motionDone } from "./motion";
 import { mkdirSync } from "node:fs";
-import { chatOpen, openChat, openThread } from "./start";
+import { chatOpen, openChat, openCode, openThread, openHistory } from "./start";
+import { MOCK_PORT } from "./mockPort";
 
-const MOCK = Number(process.env.MANUT_MOCK_PORT || 5308);
+const MOCK = MOCK_PORT;
 const SHOTS = process.env.MANUT_SHOTS || process.env.MANUT_SHOTS_DIR || "";
 
 async function mock(op: string, params: Record<string, unknown> = {}): Promise<any> {
@@ -62,7 +63,7 @@ async function seed(page: Page) {
   await chatOpen(page);
   const [notes, nightly, slack, docs, og] = threads as string[];
   // History lists the threads and their states, as the thread tree under the bot row did
-  await page.getByTestId("menu-history").click();
+  await openHistory(page);
   await expect(historyRow(page, "OG 대시보드 502 원인 찾기")).toBeVisible();
   const sub = (id: string, index: number, extra: Record<string, unknown>) => ({
     event: "subagent", bot: "kami", session: og, id, index, count: 2, delegation: "deleg_og", state: "running", ...extra,
@@ -182,21 +183,25 @@ test("a restored thread listed without a folder: opening it gives the row its fo
   expect((await page.evaluate(() => (window as unknown as { __manutShellCalls: { op: string; at?: string }[] }).__manutShellCalls)).find((c) => c.op === "start")?.at).toBe("/work/restored");
 });
 
-test("SESSIONS is back as TERMINALS (2026-11-16): ⌘N opens its + menu, a terminal row focused beside Chat with Kit; ⌘⇧] with no terminal opens nothing", async ({ page }) => {
+test("SESSIONS is back as TERMINALS (2026-11-16): ⇧⌘N on the Code page opens its + menu, a terminal row focused beside Chat with Kit; ⌘⇧] with no terminal opens nothing", async ({ page }) => {
   await setup(page);
   const mod = await page.evaluate(() => (/Mac/.test(navigator.platform) ? "Meta" : "Control"));
   await page.keyboard.press(`${mod}+Shift+BracketRight`);
   await page.waitForTimeout(200);
   await expect(page.getByTestId("session-view")).toHaveCount(0);
-  // ⌘N opens the Code page, where TERMINALS went, with its + menu open
-  await page.keyboard.press(`${mod}+n`);
+  // New session is ⇧⌘N since item 301 (⌘N is a new chat) and is the Code page's, where TERMINALS went: off that page the key is left alone
+  await page.keyboard.press(`${mod}+Shift+n`);
+  await page.waitForTimeout(200);
+  await expect(page.getByTestId("session-menu")).toHaveCount(0);
+  await openCode(page);
+  await page.keyboard.press(`${mod}+Shift+n`);
   await expect(page.getByTestId("page-code").getByTestId("side-sessions")).toBeVisible();
   await expect(page.getByTestId("session-menu")).toBeVisible();
   await expect(page.getByTestId("session-agent-shell")).toBeVisible();
   // the draft's old Chat or Terminal choice is not in the menu: each way is its own row (item 66)
   await expect(page.getByTestId("session-menu").getByText(/^Chat$/)).toHaveCount(0);
   await expect(page.getByTestId("session-chat-head")).toBeVisible();
-  // ⌘N then Enter still starts a terminal: the focus is on the last agent's terminal row, never on a chat row
+  // ⇧⌘N then Enter still starts a terminal: the focus is on the last agent's terminal row, never on a chat row
   await expect(page.getByTestId("session-menu").locator("[data-testid^=session-agent-]:focus")).toHaveCount(1);
 });
 
@@ -306,7 +311,7 @@ test("split: link lines are a tight underlined list; Send there is primary; the 
   expect(deco).toContain("underline");
   const ids = await links.evaluateAll((els) => els.map((e) => e.getAttribute("data-thread")!));
   // both threads did their task, as History says (the thread tree under the bot row did before)
-  await page.getByTestId("menu-history").click();
+  await openHistory(page);
   for (const title of ["A 스레드", "B 스레드"]) await expect(historyRow(page, title)).toContainText("Done");
   await openChat(page, "kami");
   await mock("mock.answer", { bot: "kami", text: "그 스레드에서 이어가요.\n" + fence("manut-thread-route", { thread: ids[0] }) });

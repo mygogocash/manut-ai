@@ -80,7 +80,7 @@ export function SourceControlView(p: SourceControlViewProps) {
   );
   return (
     <div className="st-page" data-testid="source-page">
-      <div className="st-gh st-gh0">{t("set.source")}</div>
+      <div className="st-gh st-gh0 st-gh-title">{t("set.source")}</div>
       <div className="st-gh">{t("src.vcs")}</div>
       <div className="st-grp">
         <Row

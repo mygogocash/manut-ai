@@ -1,4 +1,6 @@
-import { lazy, Suspense, useEffect, useMemo } from "react";
+import { lazy, Suspense, useEffect, useMemo, useState } from "react";
+import { KitWordsProvider } from "@manut/ui-kit";
+import { unlistedName } from "../lib/lead";
 import "../theme/fonts.css";
 import "../theme/tokens.css";
 // after the tokens: more contrast for the people who ask the system for it (item 136)
@@ -15,6 +17,10 @@ import { SideResizer, SideShow, useSideDrag, useSideOnWindow } from "../sidebar/
 import { Chat } from "../chat/Chat";
 import { DetailsFallback } from "./DetailsFallback";
 import { PanelResizer } from "./PanelResizer";
+import { PauseBanner } from "./PauseBanner";
+import { useSharedPause } from "../pages/pauseShared";
+import { kitWords } from "../ui/kitWords";
+import { AppToasts } from "../ui/toasts";
 import { TermMenu } from "../sessions/term/TermMenu";
 import { CloseToasts } from "../sessions/CloseToasts";
 import { WindowNote } from "../windows/WindowNote";
@@ -34,11 +40,13 @@ import { CodePage } from "../pages/CodePage";
 import { ArtifactsPage } from "../pages/ArtifactsPage";
 import { CustomizePage } from "../pages/CustomizePage";
 import { HistoryPage } from "../pages/HistoryPage";
-import { JobPage } from "../pages/JobPage";
+import { CanvasHost } from "../canvas/CanvasHost";
 import { ActivityPage } from "../pages/ActivityPage";
+import { UpdatesPage } from "../pages/UpdatesPage";
 import { Onboarding } from "../onboarding/Onboarding";
 import { isFirstRunOpen } from "../onboarding/flow";
 import { ImportPast, useImportOffer } from "../importPast/ImportPast";
+import { Chatgpt } from "../chatgpt/Chatgpt";
 import { RemoveConversation } from "../threads/RemoveConversation";
 import { McpCards } from "../threadsMcp/Cards";
 import { LaneScriptCards } from "../code/LaneScriptCards";
@@ -97,16 +105,24 @@ export function App() {
   }, []);
 
   const bot = s.bots.find((b) => b.name === s.selectedBot) ?? null;
+  // Settings is a window over the app (item 326), not a page in the main column: the place it was opened from stays drawn behind
+  // it, which is where closing it lands (the store's `back`, with a session only while it is still open). Everything below that
+  // reads which place is showing reads this, so the chat's panel and the terminal stay as they were under the window.
+  const settingsOpen = s.ui.view === "settings";
+  // A canvas in a room too narrow for both is drawn over the page (item 325), so the page under it takes no focus, as under
+  // Settings: Shift+Tab out of the canvas would otherwise reach a chat control nobody can see. Beside it, both take the keys.
+  const [covered, setCovered] = useState(false);
+  const shown = settingsOpen ? (s.ui.back === "session" && !s.ui.session ? "chat" : s.ui.back) : s.ui.view;
   // the terminal panel's next tab starts in the open thread's folder (the bot's main chat: home)
-  const threadCwd = s.ui.view === "chat" && bot && s.ui.thread ? ((s.threads[bot.name] ?? []).find((r) => r.thread === s.ui.thread)?.cwd ?? null) : null;
+  const threadCwd = shown === "chat" && bot && s.ui.thread ? ((s.threads[bot.name] ?? []).find((r) => r.thread === s.ui.thread)?.cwd ?? null) : null;
   useEffect(() => setTerminalCwd(threadCwd), [threadCwd]);
   // `@name` in any chat text opens that bot's chat; the open chat's own bot is not a link
-  const current = s.ui.view === "chat" ? s.selectedBot : null;
+  const current = shown === "chat" ? s.selectedBot : null;
   const mentions = useMemo<Mentions>(() => {
     const names = new Map(s.bots.map((b) => [b.name, b.display_name || b.name]));
     return {
       resolve: botResolver(s.bots),
-      nameOf: (b) => names.get(b) ?? b,
+      nameOf: (b) => names.get(b) ?? unlistedName(b),
       current,
       open: (b) => {
         const st = getStore();
@@ -115,18 +131,34 @@ export function App() {
       },
     };
   }, [s.bots, current]);
+  // the kit's controls say a few words of their own (a field's count, a toast's Undo): in the person's language, made once per language
+  const kitSays = useMemo(() => kitWords(s.ui.lang), [s.ui.lang]);
   // a bot's chat shows its Details and Plans; a SESSIONS chat shows Plans for that session alone
-  const onSession = s.ui.view === "session" && !!s.ui.session;
-  const panelOpen = s.ui.panelOpen && ((s.ui.view === "chat" && !!bot) || onSession);
+  const onSession = shown === "session" && !!s.ui.session;
+  const panelOpen = s.ui.panelOpen && ((shown === "chat" && !!bot) || onSession);
   // maximised in place: the panel takes the chat column's room; the chat stays mounted (draft, scroll, stream)
   const panelMax = panelOpen && !onSession && s.ui.panelMax;
   const Details = slots.detailsPanel;
   const close = () => s.togglePanel(false);
-  const MenuPageView = isMenuPage(s.ui.view) ? MENU_PAGE_VIEWS[s.ui.view] : null;
+  const MenuPageView = isMenuPage(shown) ? MENU_PAGE_VIEWS[shown] : null;
 
   // the side menu's width and whether it shows, on the window (sidebar/SideEdge.tsx)
   const [sideDrag, setSideDrag] = useSideDrag();
   useSideOnWindow(sideDrag);
+
+  // While everyone is paused the banner is the page's first stop (PauseBanner.tsx), but it stands in the chat column, which a maximised
+  // panel folds away and makes inert, so a pause that arrives gives the column back (the panel stays open) and the person is told, with
+  // Resume in reach. Only the arrival does it: the panel's own button is the person's, and pressing it while paused is theirs to choose
+  // (CodeRabbit, 5 Dec 2026).
+  const team = useSharedPause(s.shops.current);
+  const teamPaused = team?.paused === true;
+  // What the app knows of the shown shop's team, on the window: paused, working, or nothing while nobody has read it. The banner draws nothing
+  // both for a team that works and for one not read yet, so this is how a spec can tell that the banner has read the shop shown before it
+  // says there is no banner (e2e/team-page.spec.ts, CodeRabbit, 5 Dec 2026).
+  const teamKnown = team ? (team.paused ? "paused" : "working") : undefined;
+  useEffect(() => {
+    if (teamPaused && getStore().getState().ui.panelMax) getStore().actions.setPanelMax(false);
+  }, [teamPaused]);
 
   // The first-run setup fills the window, as the canvas's Welcome and Onboarding boards have no side menu. The store
   // still starts behind it (the effect above), so Home and the team are ready when it ends.
@@ -134,26 +166,42 @@ export function App() {
 
   return (
     <MentionContext.Provider value={mentions}>
-    <div className={`window${panelOpen ? " panel-open" : ""}${panelMax ? " panel-max" : ""}`} data-testid="window" lang={s.ui.lang}>
+    <KitWordsProvider words={kitSays}>
+    <div className={`window${panelOpen ? " panel-open" : ""}${panelMax ? " panel-max" : ""}`} data-testid="window" data-team={teamKnown} lang={s.ui.lang}>
       <Sidebar />
       <SideResizer drag={sideDrag} onDrag={setSideDrag} />
       <SideShow />
       <main className="main" inert={panelMax} aria-hidden={panelMax || undefined}>
-        {MenuPageView ? <MenuPageView /> : s.ui.view === "settings" ? <SettingsView /> : s.ui.view === "automations" ? (
+        {/* while everyone is paused, on every page, first in the page: Resume is the first thing the keyboard reaches in the page, after the
+            side menu, which comes before every page (item 327; docs/design/redesign/flows/team.md, "Keyboard and screen reader") */}
+        <PauseBanner />
+        {/* The page is inert under the Settings window: it stays mounted behind it, and a field of it that takes the focus late (a new session's
+            composer, once its folder is read) would otherwise get the keys the window's own Tab handler cannot bring back. The terminal below
+            is left out of it, as before: Settings' GitHub sign-in opens a tab there and the page that asked for it stays open to hear it end.
+            `display: contents` keeps the page's own boxes where they were in the column.
+            The stage holds the page and, while one is open, the canvas beside it (item 325). With no canvas both boxes are
+            `display: contents`, so the page lays out exactly as before; with one they become a row, and the page stays the same
+            element either way, so opening a canvas never redraws the chat (its draft, its scroll, a turn streaming in). */}
+        <div className={`stage${s.ui.canvas ? " on" : ""}`} data-testid="stage">
+        <div className="stage-page" inert={settingsOpen || (covered && !!s.ui.canvas)}>
+        {MenuPageView ? <MenuPageView /> : shown === "automations" ? (
           <AutomationsPage />
-        ) : s.ui.view === "plugins" ? (
+        ) : shown === "plugins" ? (
           <PluginsPage />
-        ) : s.ui.view === "tasks" ? (
+        ) : shown === "tasks" ? (
           <TasksPage />
-        ) : s.ui.view === "job" ? (
-          <JobPage />
-        ) : s.ui.view === "activity" ? (
+        ) : shown === "updates" ? (
+          <UpdatesPage />
+        ) : shown === "activity" ? (
           <ActivityPage />
-        ) : s.ui.view === "session" ? (
+        ) : shown === "session" ? (
           <Suspense fallback={null}>
             <SessionView />
           </Suspense>
         ) : <Chat />}
+        </div>
+        <CanvasHost inert={settingsOpen} onOver={setCovered} />
+        </div>
         {term.mounted && (
           <Suspense fallback={null}>
             <TerminalPanel />
@@ -178,6 +226,9 @@ export function App() {
             <DetailsFallback bot={bot} onClose={close} />
           ))}
       </aside>
+      {/* Settings: one window over the app, with the place it was opened from still drawn behind it (item 326). It is under the
+          palette, the key sheet and the confirm cards, which open over it. */}
+      {settingsOpen && <SettingsView />}
       {/* The undo toasts of a closed terminal belong to the app, not to the Code page's list: ⌘W closes the terminal in
           view, and the list is not drawn then. */}
       <CloseToasts />
@@ -194,6 +245,8 @@ export function App() {
       <KeySheet />
       {/* Bring over's offer, over whatever is showing: once on a first launch, then from History */}
       <ImportPast />
+      {/* bringing over from ChatGPT: the import of an export, what it remembers, and an imported chat read (item 311) */}
+      <Chatgpt />
       {/* the question before a conversation with Buddy is removed for good, over whatever is showing (item 102l-6) */}
       <RemoveConversation />
       {/* a program outside Manut AI asking to be let in, to read a chat or to send one a message, over whatever is showing (item 103) */}
@@ -204,7 +257,10 @@ export function App() {
       <NewMachineThreadSheet />
       {/* Move to another machine (item 108i), opened from a project's menu: nothing is drawn until it is */}
       <MoveProjectSheet />
+      {/* the app's one shelf of toasts: what a page did, with Undo or a next step, outliving the page that said it (item 327) */}
+      <AppToasts />
     </div>
+    </KitWordsProvider>
     </MentionContext.Provider>
   );
 }

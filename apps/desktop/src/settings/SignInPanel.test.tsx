@@ -22,10 +22,12 @@ import {
   SignInGroup,
   SignInPanel,
   SignInPanelView,
+  keepsOpens,
   signedInTitle,
   signedOutNotice,
   type SignInPanelViewProps,
 } from "./SignInPanel";
+import { withoutTags } from "../withoutTags";
 
 // What the app runs, as this file says it: the API it started on, its session, and the kind of runtime. Everything else of
 // both modules is real, so the panel still draws the real EmailSignIn and the real rows.
@@ -33,6 +35,7 @@ const run = vi.hoisted(() => ({ origin: null as string | null, session: null as 
 vi.mock("../runtime/link", async (importOriginal) => ({
   ...(await importOriginal<typeof import("../runtime/link")>()),
   startedOrigin: () => run.origin,
+  signInOrigin: () => run.origin,
   useSignIn: () => run.session,
 }));
 vi.mock("../runtime", async (importOriginal) => ({
@@ -44,7 +47,7 @@ const ORIGIN = "https://api.example.com";
 const SIGNED_OUT: SignInState = { kind: "signed_out" };
 const SIGNED_IN: SignInState = { kind: "signed_in", tenant: "email:3f2a91", signedInAt: 0 };
 const noop = () => {};
-const words = (html: string) => html.replace(/<[^>]*>/g, " ").replace(/&#x27;/g, "'").replace(/&amp;/g, "&").replace(/\s+/g, " ").trim();
+const words = (html: string) => withoutTags(html).replace(/&#x27;/g, "'").replace(/&amp;/g, "&").replace(/\s+/g, " ").trim();
 /** The sign-in by email's form, whole, as it is drawn wherever it is. */
 const form = (html: string) => /<form class="dev-mail".*?<\/form>/s.exec(html)?.[0];
 /** The rows of a group, each from its opening tag to the next row's. */
@@ -58,9 +61,9 @@ function find(node: ReactNode, type: unknown): ReactElement<Record<string, unkno
   return [...(el.type === type ? [el] : []), ...find(el.props.children as ReactNode, type)];
 }
 
-const WELCOME: FlowState = { screen: "welcome", draft: EMPTY_SHOP, problems: [] };
+const WELCOME: FlowState = { screen: "welcome", draft: EMPTY_SHOP, problems: [], making: null };
 const welcome = (connected: boolean) =>
-  renderToString(<OnboardingView flow={WELCOME} lang="en" connected={connected} team={[]} onEvent={noop} onLang={noop} onEnd={noop} />);
+  renderToString(<OnboardingView flow={WELCOME} lang="en" connected={connected} onEvent={noop} onLang={noop} onMake={noop} />);
 
 const view = (over: Partial<SignInPanelViewProps> = {}): SignInPanelViewProps => ({
   signIn: null,
@@ -85,7 +88,7 @@ afterEach(() => setLang("en"));
 describe("with no API to sign in to", () => {
   it("says so in the place's own words, and draws no form: Practice has nothing to sign in to", () => {
     const general = draw({ noApi: "signin.noApi" });
-    expect(words(general)).toBe("Signing in isn't set up on this computer yet. To work on your real shop, choose Connected in Settings › Developer.");
+    expect(words(general)).toBe("Signing in isn't set up on this computer yet. To work on your real account, choose Connected in Settings › Developer.");
     expect(general).toContain('data-testid="signin-noapi"');
     expect(general).not.toContain("the-form");
     // the first run's Welcome says what to do there, where Developer is not yet in reach
@@ -96,7 +99,14 @@ describe("with no API to sign in to", () => {
     const html = draw({ restart: true });
     expect(html).not.toContain("signin-noapi");
     expect(html).toMatch(/data-testid="dev-restart"[^>]*>Restart to apply</);
-    expect(words(html)).toContain("Restarting stops the terminals it runs and other agents' chats; Claude Code and Codex chats carry on, except a helper's.");
+    expect(words(html)).toContain("Restarting stops the terminals it runs and other agents' chats; Claude Code and Codex chats can carry on, except a helper's; one that cannot is paused.");
+  });
+
+  it("offers that restart as opening the person's workspace when signing in at the build's API saved it (item 305)", () => {
+    const html = draw({ signIn: SIGNED_IN, restart: true, opens: true });
+    expect(html).toMatch(/data-testid="dev-restart"[^>]*>Open your workspace</);
+    expect(words(html)).toContain("You're signed in. Your workspace opens when Manut AI starts again, which closes any terminals open in the app.");
+    expect(words(html)).not.toContain("Restart to apply");
   });
 
   it("calls the restart when it is pressed", () => {
@@ -176,11 +186,11 @@ describe("the words for a signed-out state", () => {
 describe("Practice and Connected in an owner's words", () => {
   const line = (id: string, html: string) => rowsOf(html).find((r) => r.includes(`data-testid="${id}"`)) ?? "";
 
-  it("says what each means for the shop in one line, under its name", () => {
+  it("says what each means for the person's work in one line, under its name", () => {
     const html = renderToString(<RuntimeWords />);
-    expect(words(line("signin-practice", html))).toBe("Practice A sample shop to try the app on this computer. Nothing in it reaches a real customer.");
+    expect(words(line("signin-practice", html))).toBe("Practice A sample workspace to try the app on this computer. Nothing in it reaches anyone real.");
     expect(words(line("signin-connected", html))).toBe(
-      "Connected Your real shop. What your team does for it shows here, and nothing is sent, posted or paid until you approve it.",
+      "Connected Your real account, or your business's. What your team does shows here, and nothing is sent, posted or paid until you approve it.",
     );
   });
 
@@ -220,7 +230,7 @@ describe("Practice and Connected in an owner's words", () => {
       for (const k of ["signin.group", "signin.practice", "signin.connected", "signin.on", "signin.noApi", "dev.practice", "dev.connected"] as const) {
         expect(text, `${l} ${k}`).toContain(words(DICT[l][k]));
       }
-      if (l !== "en") expect(text, l).not.toContain("A sample shop");
+      if (l !== "en") expect(text, l).not.toContain("A sample workspace");
     }
   });
 });
@@ -252,7 +262,7 @@ describe("Settings › General's group", () => {
 
   it("is found by the search over Settings for what it says, on General and on Developer", () => {
     forgetIndex();
-    for (const query of ["sample shop", "your real shop"]) {
+    for (const query of ["sample workspace", "your real account"]) {
       const found = searchSettings(query);
       expect(found.pages, query).toContain("general");
       expect(found.pages, query).toContain("developer");
@@ -323,7 +333,7 @@ describe("the one sign-in", () => {
 
 describe("on the app's store", () => {
   // Settings loads every one of its pages' modules, which takes a few seconds on a cold run.
-  it("puts the group in General between Your shop and the account, leaves the pretend sign-in to Developer, and keeps Welcome's Practice card", { timeout: 30_000 }, async () => {
+  it("puts the group in General between Your workspace and the account, leaves the pretend sign-in to Developer, and keeps Welcome's Practice card", { timeout: 30_000 }, async () => {
     const { getStore } = await import("../state/store");
     const { default: Settings } = await import("./Settings.slot");
     await getStore().actions.init();
@@ -343,5 +353,15 @@ describe("on the app's store", () => {
     const connected = renderToString(<Onboarding />);
     expect(connected).not.toContain('data-testid="frun-way-practice"');
     expect(connected).toContain('data-testid="dev-email"');
+  });
+});
+
+describe("the restart row's wording after a sign-out", () => {
+  it("keeps offering to open the workspace only while signed in", () => {
+    expect(keepsOpens(true, "signed_in")).toBe(true);
+    expect(keepsOpens(true, "signed_out")).toBe(false);
+    expect(keepsOpens(true, "signing_in")).toBe(false);
+    expect(keepsOpens(true, undefined)).toBe(false);
+    expect(keepsOpens(false, "signed_in")).toBe(false);
   });
 });

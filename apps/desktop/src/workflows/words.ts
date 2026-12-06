@@ -5,14 +5,14 @@ import { lang, listText, locale, t, type Key } from "../i18n";
 import { computerZone, withZone } from "../lib/zone";
 import { nextLine } from "../pages/routines";
 import type { Standing } from "./allow";
-import type { Workflow, WorkflowWhy } from "./file";
+import type { Jump, Step, Workflow, WorkflowWhy } from "./file";
 import type { RunRec } from "./history";
 import type { HookRefusal, RunRefusal } from "./runner";
 import { hookKind, type HookEvent } from "./hooks";
 import { nextAt, zoneOf } from "./schedule";
 
 /** A weekday's name in the page's language, 0 being Sunday. 4 January 1970 was a Sunday. */
-const dayName = (d: number): string =>
+export const dayName = (d: number): string =>
   new Intl.DateTimeFormat(lang() === "en" ? "en-GB" : locale(), { weekday: "long", timeZone: "UTC" }).format(new Date(Date.UTC(1970, 0, 4 + d)));
 
 /** When the workflow runs by itself, with its zone when that is not this computer's; how it runs when it has no time. */
@@ -44,8 +44,9 @@ export const fileWhyWords = (why: WorkflowWhy, detail?: string): string => t(`wf
 /** Why a workflow cannot run yet (item 91): never allowed, or its file changed since it was. */
 export const standingWords = (s: Exclude<Standing, "allowed">): string => t(`wf.stand.${s}` as Key);
 
-/** Why a run did not start: Run now's own reasons, else the reason its skipped run keeps. */
-export const refusedWords = (r: RunRefusal): string => (r === "off" || r === "running" || r === "unreadable" ? t(`wf.refused.${r}` as Key) : t(`wf.why.${r}` as Key));
+/** Why a run did not start: Run now's own reasons (and Allow's, item 235), else the reason its skipped run keeps. */
+export const refusedWords = (r: RunRefusal): string =>
+  r === "off" || r === "running" || r === "unreadable" || r === "unkept" ? t(`wf.refused.${r}` as Key) : t(`wf.why.${r}` as Key);
 
 /** What starts a workflow by webhook (item 109): "Starts when a pull request opens on GitHub." */
 export const hookStartsWords = (event: HookEvent): string => t(`wf.hook.starts.${hookKind(event)}` as Key);
@@ -91,7 +92,31 @@ export function runLine(r: RunRec): string {
   if (r.by === "webhook" && r.event) parts.push(t(`wf.hook.by.${hookKind(r.event)}` as Key));
   parts.push(stateWords(r));
   if (r.state !== "skipped") parts.push(t("wf.reached", { step: r.reached, steps: r.steps }));
+  // item 272: a run picked up after a restart says so, since its lane's chat holds the step twice when it was sent again
+  if (r.resumed) parts.push(t("wf.resumed"));
   const why = whyWords(r);
   if (why) parts.push(why);
   return parts.join(" · ");
 }
+
+/** Where an `if` step goes, in words: "step 4", "the end". */
+const jumpWords = (j: Jump): string => (j === "end" ? t("wfstep.to.end") : t("wfstep.to.step", { n: j }));
+
+/** One step as the card lists it (item 273): a message as written, in full; an ask, a wait and an if each in a sentence, so
+ *  everything the run will do is read before it is allowed. */
+export function stepWords(s: Step): string {
+  switch (s.kind) {
+    case "say":
+      return s.text;
+    case "ask":
+      return t("wfstep.ask", { text: s.text });
+    case "wait":
+      return s.minutes === 1 ? t("wfstep.wait.one") : t("wfstep.wait.many", { n: s.minutes });
+    case "if":
+      return t("wfstep.if", { has: s.has, yes: jumpWords(s.yes), no: jumpWords(s.no) });
+  }
+}
+
+/** The 24-hour time a wait ends, on this computer's clock. */
+export const untilWords = (ms: number): string =>
+  new Intl.DateTimeFormat(lang() === "en" ? "en-GB" : locale(), { timeZone: computerZone() ?? undefined, hour: "2-digit", minute: "2-digit", hourCycle: "h23" }).format(new Date(ms));

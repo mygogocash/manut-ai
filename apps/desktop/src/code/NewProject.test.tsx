@@ -4,11 +4,12 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { renderToString } from "react-dom/server";
 import { LANGS, setLang, t } from "../i18n";
-import { askRepo, expandHome, nameFor, NewProjectView, projectWhy, tildeOf, type NewProjectViewProps, type NewStep } from "./NewProject";
+import { askRepo, cannotStop, expandHome, nameFor, NewProjectView, projectWhy, tildeOf, type NewProjectViewProps, type NewStep } from "./NewProject";
 import { answerReviewAsk, resetReviewAsks } from "./reviewAsk";
 import type { NewProjectMade, RepoAsk } from "./source";
+import { withoutTags } from "../withoutTags";
 
-const words = (html: string) => html.replace(/<[^>]*>/g, " ").replace(/&#x27;/g, "'").replace(/&quot;/g, '"').replace(/&amp;/g, "&").replace(/\s+/g, " ").trim();
+const words = (html: string) => withoutTags(html).replace(/&#x27;/g, "'").replace(/&quot;/g, '"').replace(/&amp;/g, "&").replace(/\s+/g, " ").trim();
 const noop = () => {};
 const HOME = "/home/you";
 const MADE: NewProjectMade = { folder: "/home/you/code/shop-site", name: "shop-site", existed: false };
@@ -16,7 +17,7 @@ const ASK: RepoAsk = { id: "a".repeat(32), kind: "repo", repo: "shop-site", fold
 
 function draw(step: NewStep, over: Partial<NewProjectViewProps> = {}) {
   return renderToString(
-    <NewProjectView step={step} home={HOME} onPath={noop} onChoose={noop} onMake={noop} onGithub={noop} onName={noop} onPublic={noop} onAsk={noop} onYes={noop} onNo={noop} onChange={noop} onClose={noop} onOpenUrl={noop} {...over} />,
+    <NewProjectView step={step} home={HOME} onPath={noop} onChoose={noop} onMake={noop} onFromGithub={noop} onFromFolder={noop} onUrl={noop} onClone={noop} canClone onGithub={noop} onName={noop} onPublic={noop} onAsk={noop} onYes={noop} onNo={noop} onChange={noop} onClose={noop} onOpenUrl={noop} {...over} />,
   );
 }
 
@@ -33,6 +34,38 @@ describe("the steps", () => {
     expect(words(html)).toContain(t("proj.make"));
     // the home folder itself is not a project
     expect(draw({ at: "form", path: "~/", busy: false, why: null })).toMatch(/<button[^>]*disabled=""[^>]*data-testid="np-make"/);
+  });
+
+  it("the folder step offers an existing project from GitHub only where the host can clone", () => {
+    const form: NewStep = { at: "form", path: "~/", busy: false, why: null };
+    expect(draw(form)).toContain('data-testid="np-from-github"');
+    expect(draw(form, { canClone: false })).not.toContain('data-testid="np-from-github"');
+  });
+
+  it("the clone step: the address, the folder, Clone the project only for an address GitHub could own, and the running clone says so", () => {
+    const step: NewStep = { at: "clone", url: "a/shop-site", path: "~/shop-site", own: false, busy: false, why: null };
+    const html = draw(step);
+    expect(html).toContain('value="a/shop-site"');
+    expect(words(html)).toContain(t("proj.clone"));
+    expect(html).not.toMatch(/<button[^>]*disabled=""[^>]*data-testid="np-clone-go"/);
+    expect(draw({ ...step, url: "https://evil.example/a/b" })).toMatch(/<button[^>]*disabled=""[^>]*data-testid="np-clone-go"/);
+    expect(words(draw({ ...step, busy: true }))).toContain(t("proj.cloning", { name: "shop-site", secs: 0 }));
+    expect(draw({ ...step, busy: true })).toContain('role="status"');
+    expect(words(draw({ at: "cloned", made: { ...MADE, name: "shop-site" } }))).toContain(t("proj.cloned", { name: "shop-site" }));
+  });
+
+  it("while a clone runs the address and the folder cannot be edited, so the words name the clone that is running", () => {
+    const step: NewStep = { at: "clone", url: "a/shop-site", path: "~/shop-site", own: false, busy: true, why: null };
+    const html = draw(step);
+    expect(html).toMatch(/<input[^>]*disabled=""[^>]*data-testid="np-clone-url"/);
+    expect(html).toMatch(/<input[^>]*disabled=""[^>]*data-testid="np-path"/);
+    expect(draw({ ...step, busy: false })).not.toMatch(/<input[^>]*disabled=""[^>]*data-testid="np-clone-url"/);
+  });
+
+  it("a clone's refusal is said in words, and git's own line is masked", () => {
+    expect(projectWhy("not_github")).toBe(t("proj.why.not_github"));
+    expect(projectWhy("clone_failed:fatal: repository not found")).toBe(t("proj.why.clone_failed", { error: "fatal: repository not found" }));
+    expect(projectWhy("clone_failed:fatal: unable to access https://x:ghp_abcdefghijklmnopqrstuvwxyz0123456789@github.com/a/b")).not.toContain("ghp_abcdefghijklmnopqrstuvwxyz0123456789");
   });
 
   it("what was made, with Make it on GitHub too beside it and no ask yet", () => {
@@ -64,6 +97,19 @@ describe("the steps", () => {
     expect(pub).toContain("--public");
   });
 
+  it("holds the Yes while the ask runs: the kit's busy button takes no second press, so one ask settles once", () => {
+    const tag = (html: string, id: string) => html.match(new RegExp(`<button[^>]*data-testid="${id}"[^>]*>`))![0];
+    const idle = draw({ at: "ask", made: MADE, ask: ASK, busy: false, why: null });
+    // the Yes is the kit's primary button; idle it can be pressed
+    expect(tag(idle, "np-yes")).toMatch(/class="k-btn k-primary"/);
+    expect(tag(idle, "np-yes")).not.toMatch(/aria-busy|aria-disabled|disabled/);
+    const running = draw({ at: "ask", made: MADE, ask: ASK, busy: true, why: null });
+    expect(tag(running, "np-yes")).toMatch(/aria-busy="true"/);
+    expect(tag(running, "np-yes")).toMatch(/aria-disabled="true"/);
+    // the No and the way back are switched off while it runs. That the kit's busy button refuses the press itself is packages/ui-kit's test.
+    expect(tag(running, "np-no")).toMatch(/disabled=""/);
+  });
+
   it("what a Yes did, and a failure in the CLI's own words, masked", () => {
     const made = draw({ at: "done", made: MADE, done: { outcome: "created", pushed: false, url: "https://github.com/you/shop-site", number: 0, step: "", error: "" } });
     expect(words(made)).toContain(t("proj.created", { repo: "you/shop-site" }));
@@ -71,6 +117,45 @@ describe("the steps", () => {
     expect(words(failed)).toContain("name already exists");
     expect(failed).not.toContain("ghp_abcdefghijklmnopqrstuvwxyz0123456789");
     expect(words(draw({ at: "done", made: MADE, done: { outcome: "failed", pushed: false, url: "", number: 0, step: "check", error: "changed" } }))).toContain(t("proj.check"));
+  });
+});
+
+// The Code page's switch of views takes the panel away (the Simple view draws no New project), and the page holds the switch while the panel
+// cannot safely go (CodePage.tsx; CodeRabbit on #476). That is when GitHub's ask is opening, since the request's id is known only when the
+// shell has answered and a panel closed before then has nothing to take back, and when an answer to the ask is settling, since a Yes runs
+// `gh repo create` once and its result is shown in this panel and nowhere else. The folder made on this Mac only is not held: it writes only
+// here, and the page lists the project whichever view is up.
+describe("when the panel cannot safely go", () => {
+  const FORM = { at: "form", path: "~/code/shop-site", busy: false, why: null } as const;
+  const REPO = { at: "repo", made: MADE, name: "shop-site", isPublic: false, busy: false, why: null } as const;
+  const WAITING = { at: "ask", made: MADE, ask: ASK, busy: false, why: null } as const;
+  const DONE = { outcome: "created", pushed: false, url: "https://github.com/you/shop-site", number: 0, step: "", error: "" } as const;
+
+  it("is so while GitHub's ask is opening and while an answer to it settles, and at no other step", () => {
+    const steps: [string, NewStep, boolean][] = [
+      ["closed", { at: "closed" }, false],
+      ["the folder, waiting for the person", FORM, false],
+      ["the folder, being made on this Mac", { ...FORM, busy: true }, false],
+      ["what was made", { at: "made", made: MADE }, false],
+      ["GitHub's step, waiting for the person", REPO, false],
+      ["GitHub's step, the ask opening", { ...REPO, busy: true }, true],
+      ["the ask, waiting for the person's answer", WAITING, false],
+      ["the ask, an answer settling", { ...WAITING, busy: true }, true],
+      ["what a Yes did", { at: "done", made: MADE, done: DONE }, false],
+      ["what a Yes did, when it failed", { at: "done", made: MADE, done: { ...DONE, outcome: "failed", step: "create", error: "no" } }, false],
+    ];
+    // an ask waiting for the person is not held: its id is kept, and closing the panel withdraws it on both sides (NewProject's `drop`)
+    for (const [name, step, held] of steps) expect(cannotStop(step), name).toBe(held);
+  });
+
+  // Closing the panel is how the hold would end early, so GitHub's step's Cancel waits while the ask opens, as the No beside a working Yes does.
+  // The top bar's New project button waits too, on the page's say-so, which only the browser spec can show: it needs the panel's effect to have run.
+  it("holds GitHub's step's Cancel while the ask is opening, and the folder's Cancel never", () => {
+    const cancel = (html: string) => html.match(/<button[^>]*data-testid="np-cancel"[^>]*>/)![0];
+    expect(cancel(draw(REPO))).not.toMatch(/disabled/);
+    expect(cancel(draw({ ...REPO, busy: true }))).toMatch(/disabled=""/);
+    // nothing in the folder's step reaches GitHub
+    expect(cancel(draw({ ...FORM, busy: true }))).not.toMatch(/disabled/);
   });
 });
 

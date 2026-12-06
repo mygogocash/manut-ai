@@ -4,7 +4,7 @@
 // environment answers until the owner opens them. Both run on the app's own runtime, so the page asks for it
 // (`__MANUT_IN_PROCESS__`, src/lib/bridge.ts): the suite's server is built for the mock bridge, which makes no shops.
 import { expect, test, type Page } from "@playwright/test";
-import { openHood } from "./start";
+import { openHood, settingsFromMenu } from "./start";
 
 const PORT = Number(process.env.MANUT_PORT || 5307);
 
@@ -34,7 +34,7 @@ test.beforeEach(async ({ page }) => {
 /** Settings › Developer, as a person gets there, with Make your shop on it. */
 async function openDeveloper(page: Page) {
   await page.goto("/");
-  await page.getByTestId("nav-settings").click();
+  await settingsFromMenu(page);
   await openHood(page);
   await page.getByTestId("settings-nav-developer").click();
   await expect(page.getByTestId("make-shop")).toBeVisible();
@@ -57,21 +57,21 @@ test.describe("in Practice", () => {
     await openDeveloper(page);
     await expect(page.getByTestId("mode-line")).toHaveText("Practice mode");
     const form = page.getByTestId("make-shop");
-    await expect(form).toContainText("Practice: the shop is made on this computer only. Nothing is sent, and it goes when the app closes.");
+    await expect(form).toContainText("Practice: the workspace is made on this computer only. Nothing is sent, and it goes when the app closes.");
     for (const name of ["Handmade and gifts", "Clothes and accessories", "Packaged food and drinks", "None of these"]) {
       await expect(form).toContainText(name);
     }
 
     // Nothing typed: it says what is missing, field by field, and makes nothing.
     await page.getByTestId("make-submit").click();
-    await expect(notice(page)).toHaveText("Give your shop a name.");
+    await expect(notice(page)).toHaveText("Give your workspace a name.");
     await page.getByTestId("make-name").fill("Khao Hom");
     await expect(notice(page)).toHaveCount(0);
     await page.getByTestId("make-submit").click();
     await expect(notice(page)).toHaveText("Give your own name.");
     await page.getByTestId("make-owner").fill("Dao");
     await page.getByTestId("make-submit").click();
-    await expect(notice(page)).toHaveText("Pick the kind of shop, or None of these.");
+    await expect(notice(page)).toHaveText("Pick the kind of business, or None of these.");
 
     // The kinds are a radio group: picking one by its label picks it, and Enter in a box makes the shop.
     await page.getByText("Packaged food and drinks", { exact: true }).click();
@@ -122,6 +122,9 @@ test.describe("connected to an API that has not opened sign-ups", () => {
           switch (url.pathname) {
             case "/v1/shops/new":
               return answer(403, { error: "sign_ups_closed" });
+            // the first workspace signing in asks for (item 305), closed as every environment is until the owner opens it
+            case "/v1/shops/first":
+              return answer(403, { error: "sign_ups_closed" });
             case "/v1/shops":
               return answer(200, { shops: [] });
             case "/v1/approvals":
@@ -144,13 +147,13 @@ test.describe("connected to an API that has not opened sign-ups", () => {
   test("offers it to a signed-in person in no shop, and says plainly that making your own shop isn't open yet", async ({ page }) => {
     await openDeveloper(page);
     await expect(page.getByTestId("mode-line")).toContainText("dev.manut.xyz");
-    await expect(page.getByTestId("make-shop")).toContainText("You're signed in and not in a shop yet. Make yours here: you're its owner from the start.");
+    await expect(page.getByTestId("make-shop")).toContainText("You're signed in and not in a workspace yet. Make yours here: you're its owner from the start.");
 
     await page.getByTestId("make-name").fill("  Khao Hom ");
     await page.getByTestId("make-owner").fill("Dao");
     await page.getByTestId("make-kind-none").check();
     await page.getByTestId("make-submit").click();
-    await expect(notice(page)).toHaveText("Making your own shop isn't open yet. For now, Manut AI sets each shop up with its owner.");
+    await expect(notice(page)).toHaveText("Making your own workspace isn't open yet. For now, Manut AI sets each workspace up with its owner.");
     // Nothing moved on: what was typed stays, and the form can be sent again once sign-ups open.
     await expect(page.getByTestId("make-shop")).toHaveAttribute("data-state", "form");
     await expect(page.getByTestId("make-name")).toHaveValue("  Khao Hom ");
@@ -158,5 +161,13 @@ test.describe("connected to an API that has not opened sign-ups", () => {
     const sent = await page.evaluate(() =>
       (window as unknown as { __sent: { method: string; path: string; body: unknown }[] }).__sent.filter((s) => s.path === "/v1/shops/new"));
     expect(sent).toEqual([{ method: "POST", path: "/v1/shops/new", body: { name: "Khao Hom", ownerName: "Dao", template: null } }]);
+  });
+
+  test("asks once for the person's first workspace, in their words, and nothing more while sign-ups are closed", async ({ page }) => {
+    await openDeveloper(page);
+    await expect(page.getByTestId("make-shop")).toBeVisible();
+    const firsts = () => page.evaluate(() =>
+      (window as unknown as { __sent: { method: string; path: string; body: unknown }[] }).__sent.filter((s) => s.path === "/v1/shops/first"));
+    await expect.poll(firsts).toEqual([{ method: "POST", path: "/v1/shops/first", body: { name: "My workspace", ownerName: "Owner" } }]);
   });
 });

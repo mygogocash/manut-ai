@@ -1,13 +1,14 @@
 // The side menu's drawings, from the brand's one set (src/ui/icons.tsx, the canvas's BrandIcons board): 16px stroke icons
-// on a 16-unit grid, drawn with the canvas's `.ic` look, and the brand mark at 28px in the mark's own two colours, the
-// only literal colours the canvas allows besides the pastel avatar fills.
+// on a 16-unit grid, drawn with the canvas's `.ic` look, and the brand mark in the mark's own two colours, the only literal
+// colours the canvas allows besides the pastel avatar fills.
 import { Icon, type IconName } from "../ui/icons";
 import type { MenuRow } from "./menu";
 
-/** Each row's drawing, named by what it is (the board's rule): a bell for Needs you, panels for Artifacts. */
+/** Each row's drawing, named by what it is (the board's rule), as the redesign's SidebarRow draws them (item 323): a pen for
+ *  New chat, a tray for Needs you, two people for My team, angle brackets for Code; panels for Artifacts. */
 const ROW_ICON: Record<MenuRow, IconName> = {
-  new: "plus",
-  needs: "bell",
+  new: "pencil",
+  needs: "inbox",
   team: "users",
   code: "code",
   artifacts: "panels",
@@ -20,14 +21,9 @@ export function MenuIcon({ row }: { row: MenuRow }) {
   return <Icon name={ROW_ICON[row]} />;
 }
 
-/** The magnifier of the menu's Search button and History's search box. */
+/** The magnifier of the menu's Search row and History's search box. */
 export function SearchGlyph() {
   return <Icon name="search" />;
-}
-
-/** Two chevrons, up and down: the account row's shop switcher, which opens a list above it. */
-export function SwitchGlyph() {
-  return <Icon name="chevrons-up-down" />;
 }
 
 /** A chevron pointing on, at the end of a row that opens a page. */
@@ -35,8 +31,9 @@ export function OnGlyph() {
   return <Icon name="chevron-right" />;
 }
 
-/** The brand mark: a person in profile with the tick cut out, on the mark's light ground. It is 28px in the menu and
- *  46px in Home's lockup, where the canvas draws the tick thinner (20 units of 512 instead of 28) so it keeps its weight. */
+/** The brand mark: a person in profile with the tick cut out, on the mark's light ground. It is 16px on Manut's row in the
+ *  menu and 46px in Home's lockup, where the canvas draws the tick thinner (20 units of 512 instead of 28) so it keeps its
+ *  weight. */
 export function BrandMark({ size = 28 }: { size?: number }) {
   return (
     <svg className="sb-mark" width={size} height={size} viewBox="0 0 512 512" aria-hidden="true">

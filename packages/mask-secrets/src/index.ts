@@ -22,8 +22,12 @@ export const MASK: string = spec.mask;
 /** Each `whole` pattern, and its kind: `word` (its match must stand alone as a word), `block` (a private key block, which a
  *  command masks through `BLOCKS` instead), or none. */
 const WHOLE = spec.whole.map((e) => [compile(e[0] as string, e[1] as string), (e[2] as string | undefined) ?? ""] as const);
-/** A command's private key blocks: [pattern with (BEGIN)(body)(END) groups, the line break that goes before the mask]. */
-const BLOCKS = spec.blocks.map((e) => [compile(e[0] as string, (e[3] as string | undefined) ?? ""), e[1] as string, e[2] === "unended"] as const);
+/** A command's private key blocks: [pattern with (BEGIN)(body)(END) groups, whether it is the form with no END]. */
+const BLOCKS = spec.blocks.map((e) => [compile(e[0] as string, (e[2] as string | undefined) ?? ""), e[1] === "unended"] as const);
+/** The line break a block's body starts with, which goes before its mask line, so a block whose lines end in `\r\n` keeps
+ *  its shape (item 205a). Every `blocks` body starts with one; `\n` stands in should one not. */
+const BLOCK_BREAK = new RegExp(spec.blockBreak);
+const blockBreak = (body: string): string => BLOCK_BREAK.exec(body)?.[0] ?? "\n";
 const BLOCK_BEGIN = new RegExp(spec.blockBegin);
 const BLOCK_END = new RegExp(spec.blockEnd);
 
@@ -42,12 +46,14 @@ interface Reading {
 }
 
 /** The terminator a heredoc's word names, and whether it was quoted (then nothing in the body runs): a plain word, a word
- *  in one pair of single or double quotes, or a word after one backslash. Any other form is not read (null). */
+ *  in one pair of single or double quotes, or a word after one backslash, each with the carriage return a line ending in
+ *  `\r\n` leaves on it. The shell reads that `\r` as part of the word, and finds it again at the end of the terminator's
+ *  line, so a command written with `\r\n` line ends is read as it runs (item 205a). Any other form is not read (null). */
 function heredocWord(w: string): { word: string; quoted: boolean } | null {
-  if (/^[A-Za-z0-9_.-]+$/.test(w)) return { word: w, quoted: false };
-  const m = /^(?:'([^']*)'|"([^"\\$`]*)"|\\([A-Za-z0-9_.-]+))$/.exec(w);
+  if (/^[A-Za-z0-9_.-]+\r?$/.test(w)) return { word: w, quoted: false };
+  const m = /^(?:'([^']*)'|"([^"\\$`]*)"|\\([A-Za-z0-9_.-]+))(\r?)$/.exec(w);
   const word = m?.[1] ?? m?.[2] ?? m?.[3];
-  return word === undefined ? null : { word, quoted: true };
+  return word === undefined ? null : { word: word + (m?.[4] ?? ""), quoted: true };
 }
 
 /** A command read as the shell reads it (item 121). Words part at a blank; `;`, `&`, `|`, `(`, `)`, `<`, `>` and a line break
@@ -357,11 +363,11 @@ function commandLine(line: string): string {
  *  where the whole block is data a writer only writes out (`lex`): its BEGIN and END lines stay, its body is one mask line. */
 function maskBlocks(text: string): string {
   if (!text.includes("PRIVATE KEY")) return text;
-  for (const [rx, sep, open] of BLOCKS) {
+  for (const [rx, open] of BLOCKS) {
     const { data } = lex(text);
-    text = text.replace(rx, (m: string, begin: string, _body: string, end: string, offset: number, whole: string) => {
+    text = text.replace(rx, (m: string, begin: string, body: string, end: string, offset: number, whole: string) => {
       const inData = data.slice(offset, offset + m.length).every(Boolean);
-      return (open && !unended(whole, offset + m.length)) || !inData ? m : `${begin}${sep}${spec.mask}${end}`;
+      return (open && !unended(whole, offset + m.length)) || !inData ? m : `${begin}${blockBreak(body)}${spec.mask}${end}`;
     });
   }
   return text;

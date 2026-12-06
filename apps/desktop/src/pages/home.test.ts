@@ -4,7 +4,7 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { setLang, t } from "../i18n";
 import type { AgentBox } from "../lib/protocol";
-import { createStore, selectAsks, type ApprovalItem, type Ask, type Chat, type ClarifyItem } from "../state/store";
+import { createStore, selectAsks, type Actions, type ApprovalItem, type Ask, type Chat, type ClarifyItem } from "../state/store";
 import { threadKey } from "../threads/types";
 import { MockHost, MockRuntime } from "../runtime/mock";
 import {
@@ -17,11 +17,15 @@ import {
   homeAsks,
   kitOf,
   liveChoice,
+  type MacKit,
+  modeLabel,
+  modePlaceholder,
   MODE_WORDS,
   newChatBox,
   offeredModes,
   sendAsk,
   settledAsks,
+  type StartLane,
   workingMembers,
 } from "./home";
 
@@ -45,6 +49,10 @@ const clarify = (over: Partial<ClarifyItem> = {}): ClarifyItem => ({
 });
 const ask = (bot: string, item: ApprovalItem | ClarifyItem): Ask => ({ bot, item, ts: item.ts });
 
+/** The Kit a Mac has on Connected (item 251f): the project and the agent the person chose on Code's first visit. pages/macKit.ts says when
+ *  a Mac has one; here it is only handed in. */
+const MAC: MacKit = { agent: "claude", agentWord: "Claude Code", folder: "/Users/mali/baanmali-preorder", account: "" };
+
 describe("the ask box's modes", () => {
   afterEach(() => setLang("en"));
 
@@ -53,37 +61,37 @@ describe("the ask box's modes", () => {
     expect(FIRST_MODE).toBe("chat");
   });
 
-  it("each say their words: the mode word, the placeholder, the suggestions' title and four suggestions", () => {
+  it("each say their words on the new-chat screen: the strip's name, the box's placeholder and three starter cards (item 324)", () => {
     setLang("en");
-    const words = (m: (typeof HOME_MODES)[number]) => {
-      const w = MODE_WORDS[m];
-      return { label: t(w.label), word: t(w.word), placeholder: t(w.placeholder), title: t(w.title), chips: w.chips.map((k) => t(k)) };
-    };
-    // Chat asks for a question or a job, and suggests three of the canvas's Team jobs and one of its Chat questions.
-    expect(words("chat")).toEqual({
+    const words = (m: (typeof HOME_MODES)[number], member: string) => ({
+      label: modeLabel(m, "Kit"),
+      placeholder: modePlaceholder(m, member),
+      starters: MODE_WORDS[m].starters.map((k) => t(k)),
+    });
+    // Chat names Manut (item 320), who takes the ask, as the flow's "Ask Manut anything", and starts from three of the canvas's
+    // suggestions
+    expect(words("chat", "Manut")).toEqual({
       label: "Chat",
-      word: "chat",
-      placeholder: "Ask anything or give the team a job, in Thai or English",
-      title: "Ask Buddy, or give the team a job",
-      chips: ["Reply to waiting customers", "Explain yesterday’s sales", "Draft a 12.12 post", "Set a routine"],
+      placeholder: "Ask Manut anything",
+      starters: ["Reply to waiting customers", "Explain yesterday’s sales", "Draft a 12.12 post"],
     });
-    // Make is the canvas's Code, saying "make" where it said "build", and naming Manut where it named Kit (the owner,
-    // 3 Dec 2026), though Kit still takes the ask; its suggestions are Code's.
-    expect(words("make")).toEqual({
-      label: "Make",
-      word: "make",
-      placeholder: "What should Manut make?",
-      title: "Ask Manut to make something",
-      chips: ["Build a pre-order page", "Fix the stock sync", "Make a booking form", "Add PromptPay to checkout"],
+    // Make names Kit on the strip and in the box, as the redesign's flow does; its cards are the canvas's Code suggestions
+    expect(words("make", "Kit")).toEqual({
+      label: "Make with Kit",
+      placeholder: "What should Kit make?",
+      starters: ["Build a pre-order page", "Fix the stock sync", "Make a booking form"],
     });
+    // the name is the one the team uses
+    expect(modeLabel("make", "Kiet")).toBe("Make with Kiet");
   });
 
   it("have their own words in every language, never English left in", () => {
     for (const lang of ["ja", "ko", "zh"] as const) {
       setLang(lang);
       for (const m of HOME_MODES) {
-        const w = MODE_WORDS[m];
-        for (const k of [w.label, w.word, w.placeholder, w.title]) expect(t(k), `${lang} ${k}`).not.toMatch(/^[A-Za-z ,?.]+$/);
+        for (const s of [modeLabel(m, "Kit"), modePlaceholder(m, "Manut"), ...MODE_WORDS[m].starters.map((k) => t(k))]) {
+          expect(s, `${lang} ${m}`).not.toMatch(/^[A-Za-z ,?.’0-9]+$/);
+        }
       }
     }
   });
@@ -94,10 +102,24 @@ describe("the ask box's modes", () => {
     expect(offeredModes("kit")).toEqual(["chat", "make"]);
     expect(offeredModes(null)).toEqual(["chat"]);
   });
+
+  // Item 251f: on Connected the team has no Kit, and Make is offered again while this Mac has the project and a signed-in agent.
+  it("offer Make on Connected too, while this Mac has the project and an agent, and leave it out without them", () => {
+    expect(offeredModes(null, MAC)).toEqual(["chat", "make"]);
+    expect(offeredModes(null, null)).toEqual(["chat"]);
+    expect(offeredModes(null)).toEqual(["chat"]);
+  });
+
+  it("leave Practice's Make as it was: a team's Kit is offered with this Mac's or without it", () => {
+    expect(offeredModes("kit", MAC)).toEqual(["chat", "make"]);
+    expect(offeredModes("kit", null)).toEqual(["chat", "make"]);
+    // Chat is never left out, whichever of the two is there
+    for (const kit of ["kit", null]) for (const mac of [MAC, null]) expect(offeredModes(kit, mac)[0]).toBe("chat");
+  });
 });
 
 describe("where an ask goes", () => {
-  it("Chat goes to Buddy's main chat, where Buddy answers a question or hands a job to the team", () => {
+  it("Chat goes to Manut's main chat, where Manut answers a question or hands a job to the team", () => {
     expect(askRoute("chat", "buddy", "kit")).toEqual({ to: "main", bot: "buddy" });
     expect(askRoute("chat", "buddy", null)).toEqual({ to: "main", bot: "buddy" });
   });
@@ -110,6 +132,76 @@ describe("where an ask goes", () => {
     expect(askRoute("chat", null, "kit")).toBeNull();
     expect(askRoute("chat", null, null)).toBeNull();
     expect(askRoute("make", "buddy", null)).toBeNull();
+    expect(askRoute("make", "buddy", null, null)).toBeNull();
+  });
+
+  // Item 251f: Make on Connected is a lane on this Mac, in the project and with the agent the person chose on Code's first visit.
+  it("Make starts a lane on this Mac where the team has no Kit and this Mac has the project and the agent", () => {
+    expect(askRoute("make", "buddy", null, MAC)).toEqual({ to: "lane", mac: MAC });
+    // a lane is Kit's work here and needs nobody on the team to take it
+    expect(askRoute("make", null, null, MAC)).toEqual({ to: "lane", mac: MAC });
+  });
+
+  it("Make still goes to a team's Kit when this Mac has one too, so Practice's Kit is unchanged", () => {
+    expect(askRoute("make", "buddy", "kit", MAC)).toEqual({ to: "thread", bot: "kit" });
+    expect(askRoute("make", "buddy", "kit", null)).toEqual({ to: "thread", bot: "kit" });
+  });
+
+  it("sends Chat to Buddy's main chat whatever this Mac has: a lane is Make's alone", () => {
+    expect(askRoute("chat", "buddy", null, MAC)).toEqual({ to: "main", bot: "buddy" });
+    expect(askRoute("chat", "buddy", "kit", MAC)).toEqual({ to: "main", bot: "buddy" });
+    expect(askRoute("chat", null, null, MAC)).toBeNull();
+  });
+});
+
+describe("sending a Make from Home as a lane on this Mac (item 251f)", () => {
+  const LANE = { to: "lane", mac: MAC } as const;
+  /** The store's actions as spies, which a lane must never call: it is Kit's work on this Mac and nothing of the team's, so nothing is sent
+   *  to the runtime (on Connected, the API). */
+  const spies = () => ({ sendTo: vi.fn(async () => undefined), sendAway: vi.fn(async () => undefined), newThreadWith: vi.fn(async () => "t1") });
+  const asActions = (a: ReturnType<typeof spies>) => a as unknown as Pick<Actions, "sendTo" | "sendAway" | "newThreadWith">;
+  const nothingSent = (a: ReturnType<typeof spies>) => {
+    expect(a.sendTo).not.toHaveBeenCalled();
+    expect(a.sendAway).not.toHaveBeenCalled();
+    expect(a.newThreadWith).not.toHaveBeenCalled();
+  };
+
+  it("starts one lane with exactly the box's words, in this Mac's project with its agent and account, and sends nothing to the team", async () => {
+    const a = spies();
+    const startLane = vi.fn<StartLane>(() => "s7");
+    const words = "Build a pre-order page\nwith a deposit";
+    const route = { to: "lane", mac: { ...MAC, account: "as work" } } as const;
+    expect(await sendAsk(asActions(a), route, words, false, {}, startLane)).toEqual({ to: "lane", lane: "s7" });
+    expect(startLane).toHaveBeenCalledTimes(1);
+    expect(startLane).toHaveBeenCalledWith({ agent: "claude", folder: MAC.folder, text: words, account: "as work" });
+    nothingSent(a);
+  });
+
+  it("opens the lane whichever key sent it: Cmd+Enter starts the same one, since a stay belongs to the team's chats", async () => {
+    const a = spies();
+    const startLane = vi.fn<StartLane>(() => "s7");
+    expect(await sendAsk(asActions(a), LANE, "Fix the stock sync", true, {}, startLane)).toEqual({ to: "lane", lane: "s7" });
+    expect(startLane).toHaveBeenCalledTimes(1);
+    expect(startLane).toHaveBeenCalledWith({ agent: "claude", folder: MAC.folder, text: "Fix the stock sync", account: "" });
+    nothingSent(a);
+  });
+
+  it("says nothing was started when the lane could not be, so the words stay in the box", async () => {
+    const a = spies();
+    expect(await sendAsk(asActions(a), LANE, "Fix the stock sync", false, {}, () => null)).toBeNull();
+    // and with no way to start one handed in
+    expect(await sendAsk(asActions(a), LANE, "Fix the stock sync")).toBeNull();
+    nothingSent(a);
+  });
+
+  it("starts no lane for the team's own routes, which are sent as they were", async () => {
+    const a = spies();
+    const startLane = vi.fn<StartLane>(() => "s7");
+    expect(await sendAsk(asActions(a), { to: "main", bot: "buddy" }, "Explain yesterday’s sales", false, {}, startLane)).toEqual({ to: "main", bot: "buddy" });
+    expect(await sendAsk(asActions(a), { to: "thread", bot: "kit" }, "Build a pre-order page", false, {}, startLane)).toEqual({ to: "thread", bot: "kit", thread: "t1" });
+    expect(a.sendTo).toHaveBeenCalledWith("buddy", "Explain yesterday’s sales", undefined);
+    expect(a.newThreadWith).toHaveBeenCalledWith("kit", "Build a pre-order page", false, {});
+    expect(startLane).not.toHaveBeenCalled();
   });
 });
 
@@ -321,7 +413,7 @@ describe("sending from the ask box, on the demo runtime", () => {
     vi.useRealTimers();
   });
 
-  it("Chat sends a question or a job to Buddy's main chat, and starts no thread of its own", async () => {
+  it("Chat sends a question or a job to Manut's main chat, and starts no thread of its own", async () => {
     vi.useFakeTimers();
     const store = await demoStore();
     store.actions.openPage("history");
@@ -362,7 +454,7 @@ describe("sending from the ask box, on the demo runtime", () => {
     expect(s.chats[threadKey("kit", thread)].items.filter((i) => i.kind === "user").map((i) => (i as { text: string }).text)).toEqual(["Build a pre-order page"]);
   });
 
-  it("Cmd+Enter (stay): Chat sends to Buddy's main chat once, and Home stays open", async () => {
+  it("Cmd+Enter (stay): Chat sends to Manut's main chat once, and Home stays open", async () => {
     vi.useFakeTimers();
     const store = await demoStore();
     store.actions.openPage("home");
@@ -379,5 +471,18 @@ describe("sending from the ask box, on the demo runtime", () => {
     const store = await demoStore();
     expect(await sendAsk(store.actions, { to: "thread", bot: "nobody" }, "Hello")).toBeNull();
     expect(selectAsks(store.getState())).toEqual([]);
+  });
+});
+
+// Customer and draft text reads as words (item 306): a quoted message is a quote in the reading face, a command stays mono.
+describe("how an ask's action is drawn", () => {
+  it("draws a quoted reply or a browser write's sentence as a quote, and a command as code", async () => {
+    const { actClass, isQuote } = await import("./home");
+    expect(actClass('Reply to Khun Mali on LINE: "Your order ships tomorrow morning."', false)).toBe("act quote");
+    expect(actClass("Reply to Khun Mali on LINE: “Your order ships.”", false)).toBe("act quote");
+    expect(actClass("On shop.example, type the name Mali", true)).toBe("act whole quote");
+    expect(actClass("rm -rf build && pnpm test", false)).toBe("act");
+    expect(isQuote("git commit -m fix", false)).toBe(false);
+    expect(actClass("printf 'Status: \"ok\"'", false)).toBe("act");
   });
 });

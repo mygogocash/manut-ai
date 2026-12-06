@@ -1,28 +1,49 @@
-// The side menu's rules, kept apart from its markup so they can be tested without a page. The menu is the design
-// canvas's `<nav class="sb">` (Approvals.dc.html): the brand mark and Search, then New, Needs you, Team, Code,
-// Artifacts, Customize and History, a Recent list, and the account row at the bottom.
+// The side menu's rules, kept apart from its markup so they can be tested without a page. The menu is the chat-first
+// redesign's sidebar (item 323, docs/design/redesign: the SidebarRow component and screens P3 and P13): the workspace's
+// name, which opens the switcher; New chat, Manut, Search, Needs you and My team; the chats, grouped by day; and at the
+// foot More (Artifacts, Customize, Activity, Automations, Machines), Code and the person's name, which opens the account
+// menu. History is no longer a row: ⌘K's Search finds every chat and lists History among the pages, where it still opens.
 //
-// Which row is current comes from the canvas too: Home marks New, a member's page marks Team, the menu's own pages
-// mark themselves, and a thread, a job and Settings mark none. New opens Home (src/pages/HomePage.tsx), and every
-// member's main chat, Buddy's included, is that member's page.
+// Which row is lit: Home marks New chat, the lead's own chat marks Manut (it is Manut's place: its first-week questions and
+// its updates arrive there), any other member's main chat and the Team page mark My team, the Code page and its places
+// mark Code, and More's five pages mark More. A thread, a job, History and Settings mark none.
 import type { Bot } from "../lib/protocol";
 import type { MenuPage, Ui } from "../state/store";
 import type { ThreadRow } from "../threads/types";
 import { arrange, threadRowKey, type RowMarks } from "./rows";
 
-/** A row of the menu. New is the row whose page is Home, so Home itself is not a row's name. */
+/** A page of the menu's world. New is the row whose page is Home, so Home itself is not a row's name. The command palette's
+ *  Go to rows and the pages' empty states name these. */
 export type MenuRow = "new" | Exclude<MenuPage, "home">;
 
-/** The rows, top to bottom. */
+/** Every page, in the order the palette's Go to lists them: History among them, though it is no longer a row of the sidebar. */
 export const MENU_ROWS: readonly MenuRow[] = ["new", "needs", "team", "code", "artifacts", "customize", "history"];
 
-/** The page a row opens: Home for New, as the canvas's New row and brand mark link to Home; each other row its own. */
+/** The page a row opens: Home for New, as the New chat row opens Home; each other row its own. */
 export function rowPage(row: MenuRow): MenuPage {
   return row === "new" ? "home" : row;
 }
 
-/** The row marked current (`aria-current="page"`) for what the main column shows, or null when none is. */
-export function currentRow(ui: Pick<Ui, "view" | "thread">, selectedBot: string | null): MenuRow | null {
+/** A row the sidebar draws and can light. Search opens ⌘K, More opens its menu, and Manut opens the lead's own chat. */
+export type SideRow = "new" | "manut" | "search" | "needs" | "team" | "more" | "code";
+
+/** The five links at the top, in the redesign's order. */
+export const TOP_ROWS: readonly SideRow[] = ["new", "manut", "search", "needs", "team"];
+
+/** What More's menu offers, in its order (flows/more.md, "Open More"). */
+export type MoreEntry = "artifacts" | "customize" | "activity" | "automations" | "machines";
+export const MORE_ENTRIES: readonly MoreEntry[] = ["artifacts", "customize", "activity", "automations", "machines"];
+
+/** More's entries for a person who owns the shop, or only helps at it (`helper`): a helper's menu leaves out the pages that
+ *  are the owner's alone, the activity log and the routines (docs/pilot-api.md, "A helper's own routes"), rather than open
+ *  a page that only says whose it is. */
+export function moreEntries(helper: boolean): MoreEntry[] {
+  return MORE_ENTRIES.filter((e) => !helper || (e !== "activity" && e !== "automations"));
+}
+
+/** The row lit (`aria-current="page"`) for what the main column shows, or null when none is. `lead` is the member Manut's row
+ *  opens (`homeBot`), so the lead's main chat lights Manut and every other member's lights My team. */
+export function currentRow(ui: Pick<Ui, "view" | "thread">, selectedBot: string | null, lead: string | null = null): SideRow | null {
   switch (ui.view) {
     case "home":
       return "new";
@@ -30,29 +51,48 @@ export function currentRow(ui: Pick<Ui, "view" | "thread">, selectedBot: string 
       // A thread is a conversation, not a place in the menu. Before any member is open the app is still starting,
       // and it starts on Home.
       if (ui.thread) return null;
-      return selectedBot === null ? "new" : "team";
+      if (selectedBot === null) return "new";
+      return selectedBot === lead ? "manut" : "team";
     case "needs":
     case "team":
     case "code":
+      return ui.view;
+    // Manut's update feed is part of the Manut page (item 333a), so it lights Manut's row.
+    case "updates":
+      return "manut";
+    // More's pages light More, the row their menu opens from; Plugins is an entry of Customize.
     case "artifacts":
     case "customize":
-    case "history":
-      return ui.view;
-    // The activity log is History's own place. A job's page is, like a thread, a conversation's worth of work and not a
-    // place in the menu.
     case "activity":
-      return "history";
-    case "job":
+    case "automations":
+    case "plugins":
+      return "more";
+    // History is found through Search now, and is not a row of the menu.
+    case "history":
       return null;
     // A terminal session and the Tasks page are the Code page's own places.
     case "session":
     case "tasks":
       return "code";
-    // Automations and Plugins are entries of the Customize page.
+    case "settings":
+      return null;
+  }
+}
+
+/** The entry of More's menu that is open, for its `aria-current`, or null: Plugins is Customize's, and Machines is a page of
+ *  Settings. */
+export function currentMore(ui: Pick<Ui, "view" | "settingsPage">): MoreEntry | null {
+  switch (ui.view) {
+    case "artifacts":
+    case "customize":
+    case "activity":
     case "automations":
+      return ui.view;
     case "plugins":
       return "customize";
     case "settings":
+      return ui.settingsPage === "machines" ? "machines" : null;
+    default:
       return null;
   }
 }
@@ -88,6 +128,8 @@ export interface RecentThread {
   ts: number;
   /** Its turn runs now (item 94). */
   working?: boolean;
+  /** It waits for the person: an ask in it is open (item 323's amber dot). */
+  needs?: boolean;
   /** What the runtime says it is (a conversation with Buddy, or the team's work, item 102l-2); a row's menu offers Remove for a conversation. */
   kind?: ThreadRow["kind"];
 }
@@ -125,7 +167,7 @@ export function recentParts(
   const working = opts.working ?? (() => false);
   const all = threadsNewestFirst(threads, members).map((e) => ({ key: threadRowKey(e.bot, e.row.thread), needs: needs(e.bot, e.row), working: working(e.bot, e.row), e }));
   const places = arrange(all, marks, now);
-  const of = (x: (typeof all)[number]): RecentThread => ({ bot: x.e.bot, thread: x.e.row.thread, title: x.e.row.title, ts: x.e.ts, working: x.working, ...(x.e.row.kind ? { kind: x.e.row.kind } : {}) });
+  const of = (x: (typeof all)[number]): RecentThread => ({ bot: x.e.bot, thread: x.e.row.thread, title: x.e.row.title, ts: x.e.ts, working: x.working, ...(x.needs ? { needs: true } : {}), ...(x.e.row.kind ? { kind: x.e.row.kind } : {}) });
   // a chat that needs the person stays in Recent whatever else it is doing
   const away = (x: (typeof all)[number]) => !!opts.group && x.working && !x.needs;
   return {
@@ -134,4 +176,41 @@ export function recentParts(
     settled: places.settled.slice(0, n).map(of),
     working: places.normal.filter(away).map(of),
   };
+}
+
+/** The groups the sidebar's chats sit in (chat.md, "Rename, pin, share or delete a chat": Today, Yesterday, This week, Earlier). */
+export type ChatDay = "today" | "yesterday" | "week" | "earlier";
+export const CHAT_DAYS: readonly ChatDay[] = ["today", "yesterday", "week", "earlier"];
+
+/** How many chats the list draws at first, and how many more each time the person scrolls to its end (chat.md: "the list loads
+ *  50 at a time as you scroll"). */
+export const CHAT_PAGE = 50;
+
+/** The group of a chat whose last activity was at `ts` (seconds) on `nowMs`, by this computer's calendar: today and yesterday
+ *  from their midnights (from the calendar, not 24 hours back, so a change of clocks cannot move them, as History's bands do),
+ *  This week for the five days before yesterday, so the three groups together are the last seven days, and Earlier before
+ *  that. A time ahead of the clock (another computer's) counts as today. */
+export function chatDay(ts: number, nowMs: number): ChatDay {
+  const n = new Date(nowMs);
+  const day = (back: number) => new Date(n.getFullYear(), n.getMonth(), n.getDate() - back).getTime();
+  const at = ts * 1000;
+  if (at >= day(0)) return "today";
+  if (at >= day(1)) return "yesterday";
+  if (at >= day(6)) return "week";
+  return "earlier";
+}
+
+/** `rows` (newest first) in their day groups, in CHAT_DAYS order and each still newest first; a group with no chat is left out. */
+export function byChatDay<T extends { ts: number }>(rows: readonly T[], nowMs: number): { day: ChatDay; rows: T[] }[] {
+  const groups = new Map<ChatDay, T[]>();
+  for (const r of rows) {
+    const day = chatDay(r.ts, nowMs);
+    const list = groups.get(day);
+    if (list) list.push(r);
+    else groups.set(day, [r]);
+  }
+  return CHAT_DAYS.flatMap((day) => {
+    const list = groups.get(day);
+    return list ? [{ day, rows: list }] : [];
+  });
 }

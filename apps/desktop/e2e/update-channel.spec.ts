@@ -1,10 +1,10 @@
-// Settings › General › Updates › Channel (items 141c and 111f): Stable only in a build without the alpha key; Stable and
+// Settings › Updates › Channel (items 141c and 111f; the page is item 326's): Stable only in a build without the alpha key; Stable and
 // Alpha (early builds) in one that holds it, where Alpha is the person's own opt-in behind one confirm. The page names a
 // channel to the shell and never an address or key (src/sidebar/updateChannel.ts), so what is checked here is the choice,
 // the confirm, that the choice is kept, the going-back line, and that the Mac App Store edition shows no such row (its own
 // spec, app-store.spec.ts, shows the store's line instead).
 import { expect, test, type Page } from "@playwright/test";
-import { chatOpen } from "./start";
+import { chatOpen, settingsFromMenu } from "./start";
 
 /** The dev stand-ins for a build made with the alpha key, and for an Alpha build itself (updateChannel.ts). */
 async function asBuild(page: Page, { alphaKey, alphaBuild = false }: { alphaKey: boolean; alphaBuild?: boolean }) {
@@ -19,7 +19,9 @@ async function asBuild(page: Page, { alphaKey, alphaBuild = false }: { alphaKey:
 async function openSettings(page: Page) {
   await page.goto("/");
   await chatOpen(page);
-  await page.getByTestId("nav-settings").click();
+  await settingsFromMenu(page);
+  // the channel is a row of the Updates page, in the App group (item 326); it was a row of General › System
+  await page.getByTestId("settings-nav-updates").click();
 }
 
 const kept = (page: Page) => page.evaluate(() => localStorage.getItem("manut.update.channel"));
@@ -29,7 +31,7 @@ test("a build without the alpha key offers Stable only and says where to downloa
   const seg = page.getByTestId("update-channel-seg");
   await expect(seg.getByRole("radio")).toHaveCount(1);
   await expect(seg.getByRole("radio", { name: "Stable" })).toBeChecked();
-  await expect(page.getByTestId("set-system")).toContainText("newest nightly-<date> release at github.com/mygogocash/manut-ai/releases");
+  await expect(page.getByTestId("updates-page")).toContainText("newest nightly-<date> release at github.com/mygogocash/manut-ai/releases");
 });
 
 test("a build without the alpha key reads a previously kept Alpha as Stable after reopening", async ({ page }) => {
@@ -39,14 +41,15 @@ test("a build without the alpha key reads a previously kept Alpha as Stable afte
   await expect(page.getByTestId("update-channel-seg").getByRole("radio")).toHaveCount(1);
   await page.reload();
   await chatOpen(page);
-  await page.getByTestId("nav-settings").click();
+  await settingsFromMenu(page);
+  await page.getByTestId("settings-nav-updates").click();
   await expect(page.getByTestId("update-channel-seg").getByRole("radio", { name: "Stable" })).toBeChecked();
 });
 
 test("a stable build holding the alpha key asks once before Alpha, keeps the choice, and goes back to Stable", async ({ page }) => {
   await asBuild(page, { alphaKey: true });
   await openSettings(page);
-  const system = page.getByTestId("set-system");
+  const system = page.getByTestId("updates-page");
   const seg = page.getByTestId("update-channel-seg");
   await expect(seg.getByRole("radio", { name: "Stable" })).toBeChecked();
   await expect(seg.getByRole("radio", { name: "Alpha (early builds)" })).toBeVisible();
@@ -81,7 +84,8 @@ test("a stable build holding the alpha key asks once before Alpha, keeps the cho
   // kept: a reload comes back on Alpha with no confirm
   await page.reload();
   await chatOpen(page);
-  await page.getByTestId("nav-settings").click();
+  await settingsFromMenu(page);
+  await page.getByTestId("settings-nav-updates").click();
   await expect(page.getByTestId("update-channel-seg").getByRole("radio", { name: "Alpha (early builds)" })).toBeChecked();
   await expect(page.getByTestId("alpha-ask")).toHaveCount(0);
 
@@ -95,7 +99,7 @@ test("on an Alpha build, going back to Stable says the next Stable release newer
   await asBuild(page, { alphaKey: true, alphaBuild: true });
   await page.addInitScript(() => localStorage.setItem("manut.update.channel", "nightly"));
   await openSettings(page);
-  const system = page.getByTestId("set-system");
+  const system = page.getByTestId("updates-page");
   await expect(system).not.toContainText("You will get the next Stable release");
   await page.getByTestId("update-channel-seg").getByRole("radio", { name: "Stable" }).click();
   await expect(system).toContainText("This is an Alpha build. You will get the next Stable release that is newer than this one, and stay on this build until then.");
@@ -106,6 +110,6 @@ test("the Mac App Store edition has no channel row", async ({ page }) => {
     (window as unknown as Record<string, unknown>).__manutAppStore = true;
   });
   await openSettings(page);
-  await expect(page.getByTestId("set-system")).toContainText("Mac App Store");
+  await expect(page.getByTestId("updates-page")).toContainText("Mac App Store");
   await expect(page.getByTestId("update-channel-seg")).toHaveCount(0);
 });

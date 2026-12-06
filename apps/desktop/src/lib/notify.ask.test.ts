@@ -137,7 +137,7 @@ describe("which asks a notification may approve", () => {
   it("names who asks and the exact action, as the card does", async () => {
     await opened({ approvals: [await ofKind("reply")], tasks: [] });
     await shown(1);
-    expect(h.sent[0]).toMatchObject({ title: "Buddy needs you", body: "Send on LINE: “about reply”" });
+    expect(h.sent[0]).toMatchObject({ title: "Manut needs you", body: "Send on LINE: “about reply”" });
   });
 
   it("offers no Approve for a request of a lane whose asks another window holds, and answers nothing when Approve is reported anyway", async () => {
@@ -165,7 +165,8 @@ describe("which asks a notification may approve", () => {
       ["Manut AI", "1 request needs you.", "manut:look_first"],
       ["Manut AI", "2 requests need you.", "manut:look_first"],
     ]);
-    expect(JSON.stringify(h.sent)).not.toMatch(/Buddy|about/);
+    // nothing names who asks (the assistant is Manut now: the app's own title, "Manut AI", is the only place the word is) or what for
+    expect(JSON.stringify(h.sent)).not.toMatch(/Manut(?! AI)|about/);
   });
 
   it("offers no Approve for a reply the card itself offers no answer to", async () => {
@@ -247,7 +248,7 @@ describe("Approve on a notification", () => {
     await press("approve", lastId());
     const { askNoteOf } = await import("../chat/cards/askNote");
     expect(api.to("POST", "/v1/approvals/req-reply/decision")).toHaveLength(1);
-    expect(askNoteOf("req-reply@1")).toBe("The shop has not agreed yet to let Manut AI send for it");
+    expect(askNoteOf("req-reply@1")).toBe("The workspace has not agreed yet to let Manut AI send for it");
     expect(h.front).toEqual(["unminimize", "show", "focus"]);
     expect(store.getState().ui.focusAsk).toMatchObject({ bot: "buddy", id: "approval-req-reply@1" });
     // the card is still waiting for the owner, and says why under its buttons

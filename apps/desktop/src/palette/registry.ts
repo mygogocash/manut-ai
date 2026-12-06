@@ -8,7 +8,7 @@ import { openQuickOpen } from "./state";
 import { LANG_NAMES, LANGS, t, type Key, type Lang } from "../i18n";
 import type { MenuPage } from "../state/store";
 import { APP_PAGES, LIST_ICON } from "../settings/pages";
-import { MENU_ROWS, rowPage, type MenuRow } from "../sidebar/menu";
+import { MENU_ROWS, moreEntries, rowPage, type MenuRow } from "../sidebar/menu";
 import type { Places } from "./places";
 import type { IconName } from "../ui/icons";
 import type { EditorInfo } from "../code/editor";
@@ -65,6 +65,15 @@ export interface PaletteCtx {
   workflows: { file: string; name: string }[];
   /** Settings › Workflows' Run now for workflow `file`, on its page */
   runWorkflow(file: string): void;
+  /** A member's main chat, as My team's list and the sidebar's Manut open it (item 323): Search finds the members by name. */
+  openMember?(bot: string): void;
+  /** More's Activity and Automations (item 323), which were reached from History and Customize: Go to lists them with the pages. */
+  openActivity?(): void;
+  openAutomations?(): void;
+  /** Home's box with these words in it, unsent, for the way forward when nothing matches (chat.md "Search everything": "Ask Manut
+   *  instead"); none while no member can take a new chat. The palette still sends nothing: the person sends from the box, and Home's
+   *  mode says where the words go (it opens on Chat, which asks the lead in its main chat). */
+  askManut?(words: string): void;
 }
 
 export interface Row {
@@ -92,8 +101,8 @@ export interface Row {
 
 /** Each page's icon, the drawing its row has in the side menu (sidebar/menuIcons.tsx). */
 const MENU_ICON: Record<MenuRow, IconName> = {
-  new: "plus",
-  needs: "bell",
+  new: "pencil",
+  needs: "inbox",
   team: "users",
   code: "code",
   artifacts: "panels",
@@ -101,24 +110,32 @@ const MENU_ICON: Record<MenuRow, IconName> = {
   history: "clock",
 };
 
+// New chat and My team as the sidebar names them since item 323, so Go to and the sidebar say one thing
 const MENU_WORDS: Record<MenuRow, Key> = {
-  new: "menu.new",
+  new: "menu.newChat",
   needs: "menu.needs",
-  team: "menu.team",
+  team: "menu.myTeam",
   code: "menu.code",
   artifacts: "menu.artifacts",
   customize: "menu.customize",
   history: "menu.history",
 };
 
-/** "Go to": every page of the side menu, then every Settings page, by the names the app already shows. */
+/** "Go to": every page of the side menu and of its More, then every Settings page, by the names the app already shows. History,
+ *  which the sidebar no longer lists (item 323), is one of them. */
 export function goRows(c: PaletteCtx): Row[] {
   const pages: Row[] = MENU_ROWS.map((row) => ({ id: `go:${row}`, label: t(MENU_WORDS[row]), icon: MENU_ICON[row], run: () => c.openPage(rowPage(row)) }));
+  // More's two pages that are not menu pages, named as More names them and found by their pages' own titles too
+  const more: Row[] = [
+    ...(c.openActivity ? [{ id: "go:activity", label: t("menu.activity"), keywords: [t("act.title")], icon: "clock" as const, run: () => c.openActivity!() }] : []),
+    ...(c.openAutomations ? [{ id: "go:automations", label: t("menu.automations"), keywords: [t("auto.title")], icon: "rotate-cw" as const, run: () => c.openAutomations!() }] : []),
+  ];
   const settings = t("set.title");
   // each Settings page by the icon its entry in Settings' list leads with (item 122); a member's page by Settings' own
   const own = (id: string, name: string, icon: IconName = "gear", keyAction?: KeyAction): Row => ({ id: `go:settings:${id}`, label: `${settings} › ${name}`, icon, ...(keyAction ? { keyAction } : {}), run: () => c.openSettings(id) });
   return [
     ...pages,
+    ...more,
     // ⌘, opens Settings, on General until the person has been to another page, so the key is this row's
     own("general", t("set.general"), "gear", "settings"),
     own("bots", t("set.allBots"), LIST_ICON.bots),
@@ -272,6 +289,26 @@ export const ACTIONS: ActionDef[] = [
 /** "Do": what the open screen and the app offer, in the registry's order. */
 export function doRows(c: PaletteCtx): Row[] {
   return ACTIONS.flatMap((a) => a.offer(c));
+}
+
+/** The team's members, each opening their main chat (item 323): found by name when something is typed. */
+export function memberRows(c: PaletteCtx): Row[] {
+  if (!c.openMember) return [];
+  // found by the name shown and the one the runtime knows them by; "Team member" is said beside them, not searched, or typing
+  // "team" would list the whole team
+  return c.bots.map((b) => ({ id: `member:${b.name}`, label: b.displayName, hint: t("pal.member"), keywords: [b.name], icon: "user", run: () => c.openMember!(b.name) }));
+}
+
+/** More's Activity and Automations as Search offers them: to the people More's menu lists them for, by the same rule
+ *  (`moreEntries`). A helper's More leaves both out, the owner's pages alone, so Search does not offer them either, rather
+ *  than open a page that only says it is the owner's (Automations after asking the runtime for the routines, as opening it
+ *  does). */
+export function moreRoutes(helper: boolean, open: { activity: () => void; automations: () => void }): Pick<PaletteCtx, "openActivity" | "openAutomations"> {
+  const entries = moreEntries(helper);
+  return {
+    ...(entries.includes("activity") ? { openActivity: open.activity } : {}),
+    ...(entries.includes("automations") ? { openAutomations: open.automations } : {}),
+  };
 }
 
 /** Opening uses the band's own press, including its unanswered card in view. */

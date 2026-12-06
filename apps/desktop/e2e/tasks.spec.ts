@@ -15,10 +15,11 @@
 import { expect, test, type Page } from "@playwright/test";
 import { mkdirSync } from "node:fs";
 import { join } from "node:path";
-import { chatOpen, openCode, openSettings, startDone } from "./start";
+import { chatOpen, openCode, openSettings, startDone, openHistory } from "./start";
 import { taskLaneCalls, taskLaneTitles, taskSends } from "./task-lanes";
+import { MOCK_PORT } from "./mockPort";
 
-const MOCK = Number(process.env.MANUT_MOCK_PORT || 5308);
+const MOCK = MOCK_PORT;
 const SHOTS = process.env.MANUT_SHOTS || "";
 const REPO = "rlaope/oh-my-hermes";
 const FOLDER = "/home/you/code/oh-my-hermes";
@@ -128,7 +129,7 @@ async function openOn(page: Page, src: "github" | "gitlab") {
  *  The thread trees under the bot rows left with the sidebar, so it is opened from History. A second `setup` in one
  *  test (the light page in the shots) seeds the thread again, so the first row is taken, as the tree's was. */
 async function openThreadFolder(page: Page) {
-  await page.getByTestId("menu-history").click();
+  await openHistory(page);
   await page.getByTestId("history-row").filter({ hasText: "Tasks port" }).first().click();
 }
 

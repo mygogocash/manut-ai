@@ -76,13 +76,31 @@ describe("Remove on a conversation's row menu", () => {
   const menu = (extra: ReturnType<typeof removeEntry> | undefined, keys?: string[]) =>
     renderToString(createElement(RowMenu, { rowKey: "thread:buddy:cht-1", kind: "chat", mark: undefined, name: "Which prices changed?", at: { x: 4, y: 4 }, onDismiss: () => undefined, extra, keys }));
 
-  it("is the last entry, set apart by a line, after Pin, Snooze, Done for now and Archive", () => {
+  it("is the last entry, Delete… in red, set apart by a line, after Pin, Snooze, Done for now and Archive", () => {
     setLang("en");
     const html = menu(removeEntry(PRICES));
     const at = (id: string) => html.indexOf(`data-testid="${id}"`);
     expect(at("row-pin")).toBeGreaterThan(-1);
     expect(at("row-remove")).toBeGreaterThan(at("row-archive"));
-    expect(html).toMatch(/role="separator"[^>]*><\/div><button[^>]*class="row-mi danger"[^>]*data-testid="row-remove"[^>]*>.*Remove conversation…<\/button>/);
+    expect(html).toMatch(/role="separator"[^>]*><\/div><button[^>]*class="row-mi danger"[^>]*data-testid="row-remove"[^>]*>.*Delete…<\/button>/);
+    // it says it opens a question (chat.md: "Delete announces “Delete, opens a confirmation”")
+    expect(html).toMatch(/<button type="button" role="menuitem" class="row-mi danger" aria-haspopup="dialog" data-testid="row-remove">/);
+  });
+
+  it("waits for the connection while the API cannot be reached, and says so", () => {
+    setLang("en");
+    const html = menu(removeEntry(PRICES, { offline: true }));
+    expect(html).toMatch(/class="row-mi danger" aria-haspopup="dialog" aria-disabled="true" title="Needs a connection" data-testid="row-remove">.*Delete…<span class="row-mi-why">Needs a connection<\/span><\/button>/);
+  });
+
+  it("is worded in every language", () => {
+    const words = { en: "Delete…", ko: "삭제…", ja: "削除…", zh: "删除…" } as const;
+    for (const lang of LANGS) {
+      setLang(lang);
+      expect(t("row.removeChat"), lang).toBe(words[lang]);
+      expect(t("row.needsConnection"), lang).not.toBe("row.needsConnection");
+    }
+    setLang("en");
   });
 
   it("is not on the menu of a row that is not a conversation, nor of several rows selected at once", () => {

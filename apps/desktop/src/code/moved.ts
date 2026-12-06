@@ -19,6 +19,9 @@ export interface GitView {
   fork: string;
   ours: string[];
   theirs: string[];
+  /** The paths in both lists whose content is the same on both sides now: the very same change, or deleted on both. Git
+   *  merges them by itself, so they are not counted as needing both changes. */
+  same: string[];
   both: SideText[];
 }
 
@@ -55,7 +58,8 @@ export function bothSides(ours: readonly string[], theirs: readonly string[]): s
 export function movedOf(view: GitView | null | undefined, branch?: string): Moved | null {
   if (!view || view.branch === view.base || view.tip === view.fork) return null;
   if (branch !== undefined && view.branch !== branch) return null;
-  const files = bothSides(view.ours, view.theirs);
+  const same = new Set(view.same);
+  const files = bothSides(view.ours, view.theirs).filter((p) => !same.has(p));
   return files.length ? { branch: view.branch, base: view.base, files } : null;
 }
 
@@ -78,7 +82,7 @@ export function readView(raw: unknown): GitView | null {
     const o = b as Record<string, unknown>;
     if (typeof o.path === "string" && o.path !== "") both.push({ path: o.path, theirs: text(o.theirs), ours: text(o.ours) });
   }
-  return { branch, base, tip, fork, ours: names(r.ours), theirs: names(r.theirs), both };
+  return { branch, base, tip, fork, ours: names(r.ours), theirs: names(r.theirs), same: names(r.same), both };
 }
 
 /** One side's change to a file, as the diff view draws it; `binary` when git could not show lines. */
@@ -132,7 +136,7 @@ export const MAX_SHOWN = 20;
 
 /** The part of the sessions host this reads (`SessionHost.mainMoved`), so a test can stand in for it. */
 export interface ReadsGit {
-  mainMoved(cwd: string, o?: { base?: string | null; show?: string[] }): Promise<GitView | null>;
+  mainMoved(cwd: string, o?: { base?: string | null; branch?: string | null; show?: string[] }): Promise<GitView | null>;
 }
 
 /** Both sides of one file: what the base changed, and what the lane changed. */
@@ -150,18 +154,19 @@ export interface MovedAsk {
   branch?: string;
 }
 
-/** The state folder `root` is in, as the shell reads it for `ask`: null while the base has not moved under the branch, or
- *  the folder is on another branch than the lane's. A read that fails rejects. */
+/** The state folder `root` is in, as the shell reads it for `ask`: null while the base has not moved under the branch. A
+ *  named branch the folder has left is read from its own commits (item 253). A read that fails rejects. */
 export async function readMoved(host: ReadsGit, root: string, ask: MovedAsk = {}): Promise<Moved | null> {
-  return movedOf(await host.mainMoved(root, { base: ask.base ?? null }), ask.branch);
+  // the lane's branch is named, so the shell reads it from its own commits when the folder has left it (Kit switched the folder)
+  return movedOf(await host.mainMoved(root, { base: ask.base ?? null, branch: ask.branch ?? null }), ask.branch);
 }
 
 /** Both sides of the first `MAX_SHOWN` of `files`, as the shell read them, in the order of `files`; null when the shell
  *  has nothing to say any more (the folder is not on that branch now). A file the shell gave no diffs for is left out. The
  *  lane's own `base` is the one read, as it was for the note. */
-export async function readSides(host: ReadsGit, root: string, files: readonly string[], base?: string): Promise<Side[] | null> {
+export async function readSides(host: ReadsGit, root: string, files: readonly string[], base?: string, branch?: string): Promise<Side[] | null> {
   const asked = files.slice(0, MAX_SHOWN);
-  const v = await host.mainMoved(root, { base: base ?? null, show: asked });
+  const v = await host.mainMoved(root, { base: base ?? null, branch: branch ?? null, show: asked });
   if (!v) return null;
   return asked.flatMap((path) => {
     const b = v.both.find((x) => x.path === path);

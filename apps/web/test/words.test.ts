@@ -364,7 +364,9 @@ describe("the memory page's words", () => {
       .toBe("From your cost sheet in Google Sheets");
     expect(factSourceText({ kind: "connection", name: "Google Sheets", detail: " " }, "Fon")).toBe("From Google Sheets");
     expect(factSourceText({ kind: "owner" }, "Fon")).toBe("Told to the team by Fon");
-    expect(factSourceText({ kind: "customer", chat: "line:Ufah" }, "Fon")).toBe("A customer said it, in chat line:Ufah");
+    // A customer's chat id names a person, so the console says only that a customer said it.
+    expect(factSourceText({ kind: "customer", chat: "line:Ufah" }, "Fon")).toBe("A customer said it");
+    expect(factSourceText({ kind: "customer", chat: "line:Ufah" }, "Fon")).not.toContain("Ufah");
   });
 
   it("never fails on a source it cannot read: a date that is not one is left out, and a kind it does not know is shown as it is", () => {
@@ -381,7 +383,7 @@ describe("the memory page's words", () => {
     expect(memoryWords.waitingLabel).toBe("Waiting for your OK: not used until you confirm");
     expect([memoryWords.confirm, memoryWords.correct, memoryWords.forget, memoryWords.remember, memoryWords.notConfirmed])
       .toEqual(["It's true", "Correct", "Forget", "Remember", "Not confirmed"]);
-    expect(memoryWords.tellTitle).toBe("Tell Buddy something to remember");
+    expect(memoryWords.tellTitle).toBe("Tell Manut something to remember");
     expect(memoryWords.tellHelp(0)).toBe("0 of 280 characters. The team uses it as soon as you save it.");
     expect(memoryWords.forgottenNote(1)).toBe(
       "1 text was forgotten. Only a fingerprint of it is kept, so the team does not learn it again.");
@@ -1359,8 +1361,8 @@ describe("the drafts page's words", () => {
   });
 
   it("says what sending a reply would take, which is never sending it here", () => {
-    expect(draftSendText({ answer: "ask", kind: "reply" }, "Fon")).toBe(
-      "To send it, propose it as a reply on the Messages tab. Fon approves it before anything is sent.");
+    // The console has no Messages tab and no way to propose a reply, so it only says who approves one.
+    expect(draftSendText({ answer: "ask", kind: "reply" }, "Fon")).toBe("Fon approves a reply before anything is sent.");
     expect(draftSendText({ answer: "draft_only", kind: "reply" }, "Fon")).toBe(
       "The shop's LINE connection is still in practice mode, so a reply can only be drafted for now.");
     expect(draftSendText(undefined, "Fon")).toBeNull();
@@ -1404,7 +1406,8 @@ describe("the shops overview's words", () => {
     expect(shopsWords.spendOf(0, 20000)).toBe("฿0 of ฿200");
     expect(shopsWords.spendOf(5, 20000)).toBe("฿0.05 of ฿200");
     expect(shopsWords.openLabel("Audit", "Baan Mali")).toBe("Audit for Baan Mali");
-    expect(Object.values(shopsWords.open)).toEqual(["Messages", "Drafts", "Audit", "Memory", "People", "Model spend", "Connections", "Routines"]);
+    // The first link opens the shop's own page; there is no page of messages to open (the owner, 5 Dec 2026).
+    expect(Object.values(shopsWords.open)).toEqual(["Shop page", "Drafts", "Audit", "Memory", "People", "Model spend", "Connections", "Routines"]);
   });
 
   it("says why nothing is shown for the trial, payment and activity when the gate could not be read", () => {
@@ -1445,6 +1448,8 @@ describe("the audit log's words for the owner's Connections", () => {
     expect(said({ actor: shopSession, action: "signin.members_changed", subject: { signInId: "s1" } }))
       .toBe("Fon (the shop's own session) changed who may use a site sign-in.");
     expect(said({ actor: owner, action: "signin.members_changed" })).not.toContain("signin.members_changed");
+    expect(said({ actor: owner, action: "signin.renamed", subject: { signInId: "s1" } }))
+      .toBe("Fon (linked account owner-1) renamed a site sign-in.");
   });
 });
 

@@ -6,7 +6,7 @@ import { expect, test, type Page } from "@playwright/test";
 import { mkdirSync } from "node:fs";
 import { join } from "node:path";
 import { usePlatform } from "./term-find-helpers";
-import { chatOpen } from "./start";
+import { chatOpen, settingsFromMenu } from "./start";
 
 const SHOTS = process.env.MANUT_SHOTS || "";
 
@@ -29,7 +29,7 @@ async function open(page: Page, o: { theme?: "dark" | "light"; hood?: "closed" |
 }
 
 async function settings(page: Page) {
-  await page.getByTestId("nav-settings").click();
+  await settingsFromMenu(page);
   await expect(page.getByTestId("settings-view")).toBeVisible();
 }
 
@@ -62,7 +62,7 @@ test("the field heads Settings' list, empty, with no count and no banner, and th
   expect(f!.y + f!.height).toBeLessThanOrEqual(g!.y);
   expect(f!.height).toBeGreaterThanOrEqual(40);
   const names = await page.locator(".st-nav button").allTextContents();
-  expect(names.slice(0, 3)).toEqual(["General", "Shortcuts", "Voice"]);
+  expect(names.slice(0, 5)).toEqual(["General", "Appearance", "Shortcuts", "Manut's AI", "Voice"]);
   expect(names.at(-1)).toBe("Under the hood");
   // no page has a count while nothing is typed, but the team's own
   expect((await listed(page)).filter(([, n]) => n).map(([id]) => id)).toEqual(["bots"]);
@@ -74,7 +74,8 @@ test("⌘F in Settings goes to the field with its words selected; in a chat it o
   await page.keyboard.press(`${mod}+f`);
   await expect(field(page)).toBeFocused();
   await field(page).fill("font");
-  await page.getByTestId("settings-view").click({ position: { x: 600, y: 700 } });
+  // a press on the page's name leaves the field (a press outside the window would close it: item 326)
+  await page.getByTestId("settings-title").click();
   await expect(field(page)).not.toBeFocused();
   await page.keyboard.press(`${mod}+f`);
   await expect(field(page)).toBeFocused();
@@ -167,7 +168,8 @@ test("the Shortcuts page is found by its name, with every key the person can set
   await settings(page);
   await field(page).fill("shortcuts");
   await expect(page.getByTestId("settings-page-shortcuts")).toBeVisible();
-  expect(await page.locator(".st-body .st-gh:visible").allTextContents()).toEqual(["Shortcuts", "Go to", "Chat", "Panels", "Terminals", "Help"]);
+  // the page's name is the window's title, so the band that only said it again is not drawn (item 326)
+  expect(await page.locator(".st-body .st-gh:visible").allTextContents()).toEqual(["Go to", "Chat", "Panels", "Terminals", "Help"]);
   expect(await rows(page).count()).toBeGreaterThan(30);
   await expect(page.getByTestId("keys-find")).toBeVisible();
   // a search shows rows; it changes no setting: the key is as it was and Change waits for keys

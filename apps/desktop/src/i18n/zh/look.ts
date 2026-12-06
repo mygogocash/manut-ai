@@ -75,4 +75,11 @@ export const look: Record<keyof typeof en, string> = {
   "look.widthHint": "对话栏的宽度。",
   "look.narrow": "窄",
   "look.wide": "宽",
+  "look.saidSystem": "跟随系统的主题",
+  "look.saidLight": "浅色主题",
+  "look.saidDark": "深色主题",
+  // Faces move (item 322): the switch on Appearance, off while the system asks for less motion
+  "look.faces": "头像动效",
+  "look.facesHint": "成员工作时头像会动，加入时会挥手。",
+  "look.facesReduced": "电脑已开启“减弱动态效果”，因此关闭。",
 };

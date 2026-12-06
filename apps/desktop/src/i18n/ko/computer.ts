@@ -22,7 +22,7 @@ export const computer: Record<keyof typeof en, string> = {
   "computer.open": "열기",
   "computer.openAria": "{what} 시스템 설정 열기",
   "computer.how": "열기를 누르면 시스템 설정 › 개인정보 보호 및 보안에서 Manut AI를 켜는 항목이 열립니다. 손쉬운 사용(macOS 27에서는 ‘기기 제어 및 데이터 접근’)과 ‘화면 및 시스템 오디오 녹음’입니다. 여기서는 아무것도 켜지지 않습니다. 돌아오면 이 페이지를 다시 읽습니다.",
-  "computer.newChats": "손쉬운 사용을 켠 뒤에 시작한, Claude Code로 하는 Buddy나 Kit과의 채팅에서 컴퓨터를 쓸 수 있습니다.",
+  "computer.newChats": "손쉬운 사용을 켠 뒤에 시작한, Claude Code로 하는 Manut나 Kit과의 채팅에서 컴퓨터를 쓸 수 있습니다.",
   "computer.bounds": "에이전트가 할 수 있는 일",
   "computer.looks": "보기: 허용한 앱만, 채팅마다. 앱을 처음 볼 때 카드로 묻고, 그 허락은 채팅이 끝날 때까지 유지됩니다. 다른 앱의 창 제목은 보여 주지 않습니다.",
   "computer.acts": "조작하기: 클릭, 입력, 키 누르기, 메뉴 선택마다 무엇을 어디서 하는지와 정확한 글자를 카드로 먼저 묻고, 한 번만 실행합니다. 한 번의 허락으로 여러 가지를 하지 않으며, 화면이 잠겨 있으면 아무것도 하지 않습니다.",

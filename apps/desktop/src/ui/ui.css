@@ -1,17 +1,6 @@
-/* Primitives: icon button, pill, spinner, popover. A member's face (.ui-av) is face.css's. */
-.ui-ib {
-  width: 26px;
-  height: 26px;
-  border-radius: var(--r-sm);
-  display: grid;
-  place-items: center;
-  color: var(--muted);
-  flex: none;
-}
-.ui-ib:hover {
-  background: var(--raise);
-  color: var(--ink);
-}
+/* Primitives: the pill and the live marks. A member's face (.ui-av) is face.css's. The icon button, the segmented
+   switch, the spinner and the popover moved with their components into the kit in item 321
+   (packages/ui-kit/controls.css, which ui/index.ts imports just before this sheet, so the cascade is as it was). */
 .ui-pill {
   height: 26px;
   border-radius: var(--r);
@@ -35,84 +24,6 @@ button.ui-pill:hover {
 .ui-pill .eff {
   color: var(--muted);
   font-weight: 500;
-}
-/* The one segmented switch (Modes.tsx, and Home's ask box): the canvas's .modes and .mode from packages/ui-kit/app.css,
-   a 28px pill per choice in a pill that holds them. The chosen one is lifted on the surface with a hairline, never a
-   colour. Settings marks it aria-checked (radios), Home aria-pressed (pressed buttons); the look is one. */
-.ui-modes {
-  display: inline-flex;
-  flex-wrap: wrap;
-  gap: 2px;
-  padding: 2px;
-  border-radius: var(--rad-pill);
-  border: 1px solid var(--line);
-  background: var(--soft);
-}
-.ui-mode {
-  position: relative;
-  min-height: 28px;
-  padding: 0 12px;
-  border-radius: var(--rad-pill);
-  font-size: var(--fs-13);
-  font-weight: 500;
-  color: var(--aui-muted);
-  white-space: nowrap;
-}
-.ui-mode:hover:not(:disabled) {
-  color: var(--ink);
-}
-.ui-mode[aria-pressed="true"],
-.ui-mode[aria-checked="true"] {
-  background: var(--aui-surface);
-  color: var(--ink);
-  box-shadow: 0 0 0 1px var(--line);
-}
-.ui-mode:disabled {
-  opacity: 0.45;
-  cursor: default;
-}
-/* the canvas's larger press area: each choice reaches 8px past its top and bottom, to 44px */
-.ui-mode::after {
-  content: "";
-  position: absolute;
-  inset: -8px 0;
-}
-.ui-spin {
-  display: inline-block;
-  flex: none;
-  border-radius: 50%;
-  border: 2px solid color-mix(in srgb, var(--spin) 25%, transparent);
-  border-top-color: var(--spin);
-  animation: var(--anim-spin);
-}
-.ui-pop {
-  position: absolute;
-  z-index: 20;
-  background: var(--pop);
-  border: 1px solid var(--line);
-  border-radius: 8px;
-  padding: 6px;
-  box-shadow: var(--pop-shadow);
-  /* arrives with a short Rise from its trigger's side, and leaves faster than it came (Popover.tsx, leave.ts) */
-  animation: var(--anim-arrive);
-}
-.ui-pop[data-leaving] {
-  animation: var(--anim-leave);
-  pointer-events: none;
-}
-.ui-pop-bottom {
-  top: calc(100% + 6px);
-  --rise-by: calc(var(--arrive-by) * -1);
-}
-.ui-pop-top {
-  bottom: calc(100% + 6px);
-  --rise-by: var(--arrive-by);
-}
-.ui-pop-right {
-  right: 0;
-}
-.ui-pop-left {
-  left: 0;
 }
 
 /* Answer in progress: the ring around a face or mark, typing dots, the one-line ticker (Live.tsx).
@@ -333,4 +244,21 @@ button.ui-pill:hover {
   font-size: var(--fs-12);
   font-weight: 400;
   color: var(--aui-muted);
+}
+/* The job progress bar (Progress.tsx): the same 4px track as the usage meter. The fill grows once on appearing and then
+   glides to its width; the reduced-motion rule in theme/motion.css makes both instant. */
+.ui-progress {
+  height: 4px;
+  border-radius: 2px;
+  background: var(--line);
+  overflow: hidden;
+}
+.ui-progress > i {
+  display: block;
+  height: 100%;
+  border-radius: 2px;
+  background: var(--muted);
+  transform-origin: left center;
+  animation: var(--anim-fill);
+  transition: width var(--move-fill) var(--ease-plain);
 }

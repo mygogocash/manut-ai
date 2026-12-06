@@ -1,19 +1,22 @@
-// The app's one screen (src/PhoneApp.tsx): the web app's Your Mac pages, the pairing screen with "Try without a Mac" when
-// no Mac is paired, Practice mode and back, a build with no API that is practice only, Face ID closed and asked again,
-// and the iPad's one column.
+// The app's one screen (src/PhoneApp.tsx): the chat-first frame (@manut/mobile-ui/frame) over the web app's Your Mac
+// pages, the pairing screen with "Try without a Mac" when no Mac is paired, Practice mode and back, a build with no API that
+// is practice only, Face ID closed and asked again, and the iPad's one column in the More page.
 import type { PhoneSocket } from "@manut/machine-client";
 import { act, fireEvent, render, screen, within } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import machinesCss from "../../web/src/app/mac/machines.css?raw";
 import { PRACTICE_DIGITS } from "../../web/src/app/mac/practice";
+import { cloudEn } from "@manut/mobile-ui";
+import { phoneApi, type PhoneApi } from "../src/api";
 import { memoryKeychain, type KeptDocument } from "../src/keychain";
-import phoneCss from "../src/phone.css?raw";
+import frameCss from "../../../packages/mobile-ui/src/frame/frame.css?raw";
 import { PhoneApp } from "../src/PhoneApp";
 import { phoneSetup, VaultWatch } from "../src/setup";
 import { phoneStrings, phoneWords as w } from "../src/strings";
 
 const s = phoneStrings();
 const m = s.mac;
+const f = w.frame;
 
 /** A socket that never opens: the live pages wait on it, and nothing leaves the test. */
 const dialled: string[] = [];
@@ -38,7 +41,7 @@ const ONE_MAC: KeptDocument = {
   spent: [],
 };
 
-function show(options: { apiOrigin?: string | undefined; keychain?: ReturnType<typeof memoryKeychain> } = {}) {
+function show(options: { apiOrigin?: string | undefined; keychain?: ReturnType<typeof memoryKeychain>; api?: PhoneApi } = {}) {
   const watch = new VaultWatch();
   const keychain = options.keychain ?? memoryKeychain();
   const setup = phoneSetup({
@@ -49,6 +52,7 @@ function show(options: { apiOrigin?: string | undefined; keychain?: ReturnType<t
     watch,
     keychain,
     connect: neverOpens,
+    ...(options.api ? { api: options.api } : {}),
   });
   const view = render(<PhoneApp s={s} words={w} setup={setup} watch={watch} />);
   return { keychain, view };
@@ -71,7 +75,11 @@ describe("the app's screen", () => {
     expect(await screen.findByText(m.noScanner)).toBeTruthy();
     const offer = await screen.findByTestId("phone-try");
     expect(within(offer).getByRole("heading", { name: w.tryWithoutMac })).toBeTruthy();
-    expect(view.container.querySelector("main.col.phone")).toBeTruthy();
+    // before a Mac is paired there is no chat to open: the bare frame holds the pairing screen, with no drawer to open
+    expect(view.container.querySelector("main.pf.pf-bare")).toBeTruthy();
+    expect(view.container.querySelector(".pf-title")?.textContent).toBe("Manut AI");
+    expect(screen.getByRole("heading", { level: 1 }).textContent).toBe(m.title);
+    expect(screen.queryByTestId("phone-menu")).toBeNull();
     expect(view.container.querySelector(".r[data-t]")).toBeTruthy();
     expect(dialled).toEqual([]);
   });
@@ -86,9 +94,17 @@ describe("the app's screen", () => {
     expect(await screen.findByRole("img", { name: m.digitsSpoken(PRACTICE_DIGITS) })).toBeTruthy();
     fireEvent.click(screen.getByRole("button", { name: m.practiceTypeDigits }));
     fireEvent.click(await screen.findByRole("button", { name: m.makePasskey }));
-    expect(await screen.findByRole("heading", { name: m.states.needs_you }, { timeout: 5_000 })).toBeTruthy();
+    // The pretend Mac has a chat that needs the person: the app opens on it, with its approval as a sheet.
+    const sheet = await screen.findByTestId("phone-sheet", {}, { timeout: 5_000 });
+    expect(screen.getByTestId("phone-title").textContent).toBe("October launch plan");
+    // Practice says so for as long as it lasts, at the top of every page, with the way out of it.
+    expect(screen.getByTestId("phone-practice-note").textContent).toContain(w.frame["phone.practiceNote"]);
     // Answer is all the app does, so Practice shows no Work control either.
     expect(screen.queryByRole("button", { name: m.newThread })).toBeNull();
+    expect(screen.queryByTestId("phone-new")).toBeNull();
+    // The sheet holds the page still until it is closed, which answers nothing.
+    fireEvent.click(within(sheet).getByTestId("phone-sheet-later"));
+    await vi.waitFor(() => expect(screen.queryByTestId("phone-sheet")).toBeNull());
     fireEvent.click(screen.getByTestId("phone-leave-practice"));
     expect(await screen.findByTestId("phone-try")).toBeTruthy();
     expect(screen.queryByText(m.practice)).toBeNull();
@@ -143,11 +159,91 @@ describe("the app's screen", () => {
   });
 });
 
+describe("signing in to Manut AI's cloud", () => {
+  const SECRET = "mat1.never-on-the-page";
+
+  /** A stand-in plugin: the API's answers by route, a jar the plugin keeps, and every command heard. */
+  function stand() {
+    const jar = { signedIn: false };
+    const heard: string[] = [];
+    const api = phoneApi(async (command, args) => {
+      heard.push(`${command} ${String(args?.path ?? "")}`.trim());
+      if (command.endsWith("signed_in")) return { signedIn: jar.signedIn };
+      if (command.endsWith("clear")) {
+        jar.signedIn = false;
+        return undefined;
+      }
+      switch (args?.path) {
+        case "/v1/auth/email/code":
+          return { status: 200, body: JSON.stringify({ sent: true, expiresIn: 600, resendIn: 60 }) };
+        case "/v1/web/sign-in":
+          jar.signedIn = true;
+          return { status: 200, body: JSON.stringify({ signedIn: true, accessToken: SECRET }) };
+        case "/v1/web/shops":
+          return { status: 200, body: JSON.stringify({ shops: [{ id: "t_1", name: "Baan Mali", ownerName: "Fon", role: "owner", you: "o", ready: true, token: SECRET }] }) };
+        case "/v1/web/sign-out":
+          return { status: 200, body: JSON.stringify({ signedOut: true, shopsEnded: 1 }) };
+        default:
+          return { error: "failed" };
+      }
+    });
+    return { api, jar, heard };
+  }
+
+  it("is offered on the pairing screen beside Try without a Mac, and signs in, lists the workspaces and signs out", async () => {
+    const { api, jar, heard } = stand();
+    const { view } = show({ api });
+    const card = await screen.findByTestId("cloud-account");
+    expect(await screen.findByTestId("phone-try")).toBeTruthy();
+    expect(screen.getByRole("heading", { name: m.scanTitle })).toBeTruthy();
+    fireEvent.click(within(card).getByRole("button", { name: cloudEn.start }));
+    fireEvent.change(within(card).getByLabelText(cloudEn.emailLabel), { target: { value: "fon@example.com" } });
+    fireEvent.click(within(card).getByRole("button", { name: cloudEn.sendCode }));
+    fireEvent.change(await within(card).findByLabelText(cloudEn.codeLabel), { target: { value: "123456" } });
+    // Signed in with a workspace and no Mac, the phone opens on the Manut tab (item 341e); this stand-in answers none of the
+    // workspace's reads, so the tab says it could not read it, with Try again, rather than showing nothing.
+    expect(await screen.findByTestId("cloud-manut")).toBeTruthy();
+    expect(await screen.findAllByTestId("cloud-read-error")).not.toHaveLength(0);
+    expect(jar.signedIn).toBe(true);
+    // The account card is on More, under Your Mac, with the workspace.
+    fireEvent.click(screen.getByTestId("shell-tab-more"));
+    fireEvent.click(await screen.findByRole("button", { name: f["phone.yourMac"] }));
+    const signedIn = await screen.findByTestId("cloud-account");
+    expect(await within(signedIn).findByText("Baan Mali")).toBeTruthy();
+    // Neither the token an answer carried, nor the used code, is anywhere on the page.
+    expect(view.container.innerHTML).not.toContain(SECRET);
+    expect(view.container.innerHTML).not.toContain("123456");
+    fireEvent.click(within(signedIn).getByRole("button", { name: cloudEn.signOut }));
+    // Signed out with no Mac, the pairing screen is back, with the card offering to sign in.
+    expect(await within(await screen.findByTestId("cloud-account")).findByRole("button", { name: cloudEn.start })).toBeTruthy();
+    expect(jar.signedIn).toBe(false);
+    expect(heard.slice(-2)).toEqual(["plugin:manut-api|request /v1/web/sign-out", "plugin:manut-api|clear"]);
+    // Pairing and practice are still there, as before.
+    expect(screen.getByTestId("phone-try")).toBeTruthy();
+    expect(dialled).toEqual([]);
+  });
+
+  it("is not offered in practice, nor in a build with no API", async () => {
+    const { api, heard } = stand();
+    const { view } = show({ api });
+    await screen.findByTestId("cloud-account");
+    fireEvent.click(within(await screen.findByTestId("phone-try")).getByRole("button", { name: w.tryWithoutMac }));
+    expect(await screen.findByText(m.practice)).toBeTruthy();
+    expect(screen.queryByTestId("cloud-account")).toBeNull();
+    view.unmount();
+    heard.length = 0;
+    show({ apiOrigin: undefined, api });
+    expect(await screen.findByTestId("phone-practice-only")).toBeTruthy();
+    expect(screen.queryByTestId("cloud-account")).toBeNull();
+    expect(heard).toEqual([]);
+  });
+});
+
 describe("the iPad", () => {
   it("keeps the phone's one column where the web app puts the Macs beside a Mac's page", () => {
     // The web app's two columns, from 800 pixels up, which an iPad is.
     expect(machinesCss).toMatch(/@media\(min-width:800px\)\{\.machines-layout\{display:grid/);
-    expect(phoneCss).toContain(".phone .machines-layout{display:flex;flex-direction:column");
-    expect(phoneCss).toContain(".phone .machines-list{position:static");
+    expect(frameCss).toMatch(/\.pf \.machines-layout \{\s*display: flex;\s*flex-direction: column;/);
+    expect(frameCss).toMatch(/\.pf \.machines-list \{\s*position: static;/);
   });
 });

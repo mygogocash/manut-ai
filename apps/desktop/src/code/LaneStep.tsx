@@ -15,6 +15,7 @@
 // button and the request's state into the header's slot through a portal, since the session view draws one header for every kind of
 // session. `LaneHeadTags` draws the branch and the state in the header itself, read as the Lanes band reads a row (Lanes.tsx).
 // `LaneStepView` and `LaneHeadTagsView` take everything as props, so a test can draw each state.
+import { Button } from "@manut/ui-kit";
 import { RequestStackChip } from "../tasks/StackChip";
 import "./lanestep.css";
 import { createPortal } from "react-dom";
@@ -30,9 +31,13 @@ import { changedFiles } from "./changes";
 import type { Say } from "./command";
 import { testState, type LaneStatus } from "./lane";
 import { HEAD_TAGGED, laneMarkOf, markWords } from "./laneMark";
-import { branchTitle, laneRowOf, type LaneBranchTag } from "./Lanes";
+import { BranchName, laneRowOf, type LaneBranchTag } from "./Lanes";
+import { LaneTag } from "./LaneTag";
 import { laneOf, useLanesVersion } from "./laneStore";
 import { flowProps, ReviewView, useReviewFlow, type ReviewFlow } from "./Review";
+import { OwnerStepView, OwnerWho, useOwnerClock, useOwnerRead } from "./ownerButton";
+import { ownerStep } from "./ownerStep";
+import { showsCode, type CodeView } from "./viewChoice";
 
 /** The two steps a lane's branch can be at, each one ask (item 75). */
 export type StepButton = "review" | "merge";
@@ -130,17 +135,18 @@ export function LaneStepView({ next, open = false, onPress, onPull }: LaneStepVi
         </span>
       )}
       {button && (
-        <button
-          type="button"
-          className="btn dark ss-step-btn"
+        // the lane's one action: the kit's primary, which never gives way in the header (lanestep.css `.ss-step-btn`)
+        <Button
+          kind="primary"
+          className="ss-step-btn"
           aria-expanded={open}
           onClick={() => onPress(button)}
           title={t(button === "merge" ? "review.merge.startTip" : "review.startTip")}
-          data-testid="lane-step-button"
+          testId="lane-step-button"
           data-step={button}
         >
           {t(button === "merge" ? "prs.merge" : "review.start")}
-        </button>
+        </Button>
       )}
     </>
   );
@@ -166,25 +172,45 @@ export interface LaneTopProps {
   title: string;
   /** The header's place for the button and the request's state; none until the header is drawn. */
   slot: Element | null;
+  /** The view the lane is drawn in (item 251d): the owner's draws `ownerStep`'s button in an owner's words; the developer's, as before. */
+  view?: CodeView;
 }
 
 /** The next step of one lane: its button and the request's state in the header, and the step's panel under it. */
-export function LaneTop({ root, worktree, branch, title, slot }: LaneTopProps) {
+export function LaneTop({ root, worktree, branch, title, slot, view = "developer" }: LaneTopProps) {
   // the same cache the lane's row on the Code page reads, so both say the same request
   const pulls = useLanePulls(root, [branch]);
   const pull = pulls.open.get(branch) ?? null;
-  // the developer's view gives no mark, so its Merge is asked by today's rule (the owner's view gives its own, item 251h)
+  const owner = !showsCode(view);
+  // the developer's view gives no mark, so its Merge is asked by today's rule; the owner's gives the mark of the read that offered it
+  // (items 251h and 251d), set below once that read is judged
   const flow = useReviewFlow(worktree, title, pull, root);
   const words = useTitleModel();
+  const next = nextStep({ own: true, can: flow.can, canMerge: flow.canMerge, pull, merged: pulls.merged.has(branch) });
+  // the owner's reads are of the open request only, and only in the owner's view
+  const reads = useOwnerRead(owner && next.button === "merge" ? pull : null);
+  const judged = (now: number) => ownerStep({ next, source: pull?.source ?? null, read: reads.read, failed: reads.failed, refused: flow.refusedRead, now });
+  const now = useOwnerClock(owner ? judged(Date.now()).until : null);
+  const os = judged(now);
+  if (owner) {
+    // read when Ask makes the merge's ask: with no Merge offered there is no mark, and the owner's flow then asks nothing
+    flow.mark = os.mark;
+    flow.owner = { markRead: os.mark ? os.readAt : null, noRebase: pull?.source === "gitlab" };
+  }
   if (!flow.can) return null;
   const step = flow.get();
-  const next = nextStep({ own: true, can: flow.can, canMerge: flow.canMerge, pull, merged: pulls.merged.has(branch) });
   const open = step.at !== "closed";
+  const press = (button: StepButton) => pressStep(flow, button);
   return (
     <>
-      {slot && createPortal(<LaneStepView next={next} open={open} onPress={(button) => pressStep(flow, button)} onPull={openPull} />, slot)}
+      {slot &&
+        createPortal(
+          owner ? <OwnerStepView next={next} step={os} open={open} onPress={press} onCheck={reads.check} told={reads.told} /> : <LaneStepView next={next} open={open} onPress={press} onPull={openPull} />,
+          slot,
+        )}
       {(open || !!step.done) && (
         <div className="ss-step-panel" data-testid="lane-step-panel">
+          {owner && step.at === "ask" && <OwnerWho ask={step.ask} />}
           <ReviewView {...flowProps(flow, !!flow.host.titleRun && titlesFor("claude", words))} pull={pull} links={false} />
         </div>
       )}
@@ -213,15 +239,11 @@ export function LaneHeadTagsView({ branch, status, passed, line }: LaneHeadTagsV
   const tag = laneMarkOf(status, false, null, passed);
   return (
     <span className="ss-head-lane" data-testid="lane-head">
-      {branch && (
-        <span className="tag mono" title={branchTitle(branch)} data-testid="lane-head-branch" data-kind={branch.kind}>
-          {branch.name}
-        </span>
-      )}
+      {branch && <BranchName branch={branch} testId="lane-head-branch" />}
       {tagged && (
-        <span className={`tag ${tag.tone}`.trim()} title={line ? t(line.key, line.vars) : undefined} data-testid="lane-head-state" data-status={status} data-tone={tag.tone || "plain"}>
+        <LaneTag tone={tag.tone} testId="lane-head-state" status={status} title={line ? t(line.key, line.vars) : undefined}>
           {markWords(tag)}
-        </span>
+        </LaneTag>
       )}
     </span>
   );

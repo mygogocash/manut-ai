@@ -2,7 +2,7 @@ import type { memory as en } from "../en/memory";
 
 export const memory: Record<keyof typeof en, string> = {
   // Customize: what the team knows (src/pages/memory.ts, CustomizePage.tsx)
-  "memory.src.owner": "你告诉过 Buddy",
+  "memory.src.owner": "你告诉过 Manut",
   "memory.src.document": "来自你的{name}，{date}",
   "memory.src.edits": "从你的 {n} 次修改中学到",
   "memory.src.edit1": "从你的一次修改中学到",
@@ -24,7 +24,7 @@ export const memory: Record<keyof typeof en, string> = {
   "memory.forget": "忘掉",
   "memory.itsTrue": "没错",
   "memory.remember": "记住",
-  "memory.rememberLabel": "告诉 Buddy 一件要记住的事",
+  "memory.rememberLabel": "告诉 Manut 一件要记住的事",
   "memory.notConfirmed": "未确认",
   "memory.correctLabel": "这条内容的新说法",
   "memory.save": "保存",
@@ -33,8 +33,8 @@ export const memory: Record<keyof typeof en, string> = {
   "memory.forgetYes": "忘掉它",
   "memory.keep": "保留",
   "memory.loading": "正在加载团队知道的事…",
-  "memory.err.ownerOnly": "只有店主才能查看和更改团队知道的事。",
-  "memory.err.noShop": "你的账户还没有关联任何店铺，所以这里没有团队知道的事可以显示。",
+  "memory.err.ownerOnly": "只有工作区的所有者才能查看和更改团队知道的事。",
+  "memory.err.noShop": "你的账户还没有关联任何工作区，所以这里没有团队知道的事可以显示。",
   "memory.err.unavailable": "没能加载团队知道的事。请再试一次。",
   "memory.err.unreadable": "收到的回应这个版本的应用读不懂，所以什么都不显示。",
 };

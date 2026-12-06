@@ -10,6 +10,7 @@
 // person to guess what Kit will remember.
 import "./kit.css";
 import "../sessions/rewind.css";
+import { Button } from "@manut/ui-kit";
 import { useEffect, useState } from "react";
 import { t } from "../i18n";
 import { backWhyText } from "../sessions/rewind";
@@ -83,12 +84,13 @@ export function BringBackView(p: BringBackProps) {
         </p>
       )}
       <div className="chips">
-        <button type="button" className="btn dark" disabled={p.busy || p.loading || !p.preview || nothing} onClick={p.onGo} data-testid="bring-back-go">
-          {p.busy ? t("bb.going") : t("bb.go")}
-        </button>
-        <button type="button" className="btn" disabled={p.busy} onClick={p.onClose} data-testid="bring-back-close">
+        {/* the press is held while the files go back, with the ongoing verb in the button's own width (the kit's busy state) */}
+        <Button kind="primary" disabled={p.loading || !p.preview || nothing} busy={p.busy} busyLabel={t("bb.going")} onClick={p.onGo} testId="bring-back-go">
+          {t("bb.go")}
+        </Button>
+        <Button disabled={p.busy} onClick={p.onClose} testId="bring-back-close">
           {t("bb.cancel")}
-        </button>
+        </Button>
       </div>
     </div>
   );

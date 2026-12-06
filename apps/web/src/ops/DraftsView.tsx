@@ -1,6 +1,7 @@
 import { useEffect, useRef, useState } from "react";
 import { useApi, type Shop, type WorkerJobEntry } from "../api";
-import { formatStamp, langOf } from "../format";
+import { formatStamp } from "../format";
+import { withoutDraftWords } from "./console/redact";
 import { useLoad } from "./useLoad";
 import {
   draftSendText,
@@ -17,14 +18,15 @@ import {
 } from "./words";
 
 /// The Drafts page: what Nam, Pim and Ton did for one shop, as the API lists it (`GET /v1/admin/workers/drafts`), newest
-/// first, a page at a time. Each job shows its member, what it was, when it started, how it ended and the draft in full,
-/// with what its model calls cost, and a job passed from one member to another says so. Every draft says it has not been
-/// sent, and the page has nothing that sends anything: a reply goes out only by being proposed on the Messages tab and
-/// approved by its owner, so this page only reads. The shop is chosen on the page, starting from the one chosen in the
-/// side menu. Older pages are added below the newest; a refresh or another shop starts from the newest page again, as the
-/// Audit page does.
+/// first, a page at a time. Each job shows its member, what it was, when it started, how it ended and whether it wrote a
+/// draft, with what its model calls cost, and a job passed from one member to another says so. The draft's words are not
+/// shown and are not even kept: the console shows counts, states and times, never message text, and a reply draft can name the
+/// customer it answers, so the loader drops the words as the page arrives (`withoutDraftWords`). Every draft says it has not been
+/// sent, and the page has nothing that sends anything, so it only reads. The shop is chosen on the page, starting from the one
+/// chosen in the side menu. Older pages are added below the newest; a refresh or another shop starts from the newest page again,
+/// as the Audit page does.
 
-/// Jobs each page asks for: the API's own default. Each job shows its draft in full, so a page is long enough already.
+/// Jobs each page asks for: the API's own default.
 const DRAFTS_PAGE_SIZE = 10;
 
 type Older = { tenant: string; jobs: WorkerJobEntry[]; next: string | null };
@@ -40,8 +42,10 @@ export function DraftsView({ shops, tenant: chosen, listError, onRetry, onForget
   const api = useApi();
   const [tenant, setTenant] = useState(() => chosen ?? shops?.[0]?.tenant ?? "");
   const shop = shops?.find((s) => s.tenant === tenant) ?? null;
-  const first = useLoad(shop ? () => api.listWorkerJobs(shop.tenant, { limit: DRAFTS_PAGE_SIZE }) : null,
-    `drafts:${shop?.tenant ?? ""}`);
+  const first = useLoad(
+    shop ? () => api.listWorkerJobs(shop.tenant, { limit: DRAFTS_PAGE_SIZE }).then(withoutDraftWords) : null,
+    `drafts:${shop?.tenant ?? ""}`,
+  );
   const [older, setOlder] = useState<Older | null>(null);
   const [olderBusy, setOlderBusy] = useState(false);
   const [olderError, setOlderError] = useState<unknown>(null);
@@ -72,7 +76,7 @@ export function DraftsView({ shops, tenant: chosen, listError, onRetry, onForget
     setOlderBusy(true);
     setOlderError(null);
     try {
-      const page = await api.listWorkerJobs(shop.tenant, { before: next, limit: DRAFTS_PAGE_SIZE });
+      const page = withoutDraftWords(await api.listWorkerJobs(shop.tenant, { before: next, limit: DRAFTS_PAGE_SIZE }));
       if (reading.current !== at) return;
       setOlder((current) => ({
         tenant: shop.tenant,
@@ -250,9 +254,6 @@ function JobRow({ job, ownerName, now }: { job: WorkerJobEntry; ownerName: strin
       ) : null}
       {job.draft ? (
         <div className="box" style={{ padding: 12, display: "flex", flexDirection: "column", gap: 8 }}>
-          <div style={{ whiteSpace: "pre-wrap", overflowWrap: "anywhere" }} lang={langOf(job.draft.text)}>
-            {job.draft.text}
-          </div>
           <div style={{ display: "flex", flexWrap: "wrap", alignItems: "center", gap: 8 }}>
             <span className="tag">{draftsWords.notSent}</span>
             <span className="mut" style={{ fontSize: 12.5 }}>

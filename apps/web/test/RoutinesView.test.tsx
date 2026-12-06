@@ -142,7 +142,7 @@ describe("the Routines page, reading a shop's routines", () => {
   it("says that nothing it does is sent, and offers the form that makes a routine after the team and the routines, and no longer sends an operator to the route", async () => {
     renderPage();
     await screen.findByRole("list", { name: LIST });
-    expect(screen.getByText("What Buddy's team does for this shop on its own schedule, with each routine's next run in Bangkok time. A routine only makes a draft for the owner to read: nothing it does is sent, posted or paid without the owner's yes."))
+    expect(screen.getByText("What Manut's team does for this shop on its own schedule, with each routine's next run in Bangkok time. A routine only makes a draft for the owner to read: nothing it does is sent, posted or paid without the owner's yes."))
       .toBeTruthy();
     expect(screen.queryByText(/POST \/v1\/admin\/routines/)).toBeNull();
     expect(screen.queryByText(/does not make routines yet/)).toBeNull();
@@ -876,12 +876,14 @@ describe("the Routines page in the console, over the practice world", () => {
 
   it("opens from the side menu beside Connections, for the shop chosen there, and going back to a shop leaves it", async () => {
     renderWithApi(<OpsConsole />, practice());
-    const nav = await screen.findByRole("button", { name: "Routines" });
-    const names = screen.getAllByRole("navigation", { name: "Console" })[0]!.querySelectorAll("button.nav");
+    // The console opens on the Shops table, which also names each shop, so the menu is told apart from it.
+    const menu = await screen.findByRole("navigation", { name: "Console" });
+    const nav = await within(menu).findByRole("button", { name: "Routines" });
+    const names = menu.querySelectorAll("button.nav");
     expect([...names].map((button) => button.textContent).slice(0, 9)).toEqual([
       "Shops", "Pilot gate", "Audit", "Memory", "Drafts", "People", "Model spend", "Connections", "Routines"]);
-    await screen.findByRole("button", { name: "Baan Mali" });
-    fireEvent.click(screen.getByRole("button", { name: "Sabai Tea" }));
+    await within(menu).findByRole("button", { name: "Baan Mali" });
+    fireEvent.click(within(menu).getByRole("button", { name: "Sabai Tea" }));
     fireEvent.click(nav);
     expect(await screen.findByRole("heading", { level: 1, name: "Routines" })).toBeTruthy();
     expect(nav.getAttribute("aria-current")).toBe("page");
@@ -890,7 +892,7 @@ describe("the Routines page in the console, over the practice world", () => {
     expect(await screen.findByText(/^No routines yet\./)).toBeTruthy();
     expect(screen.getByText("Nam, Pim and Ton are on.")).toBeTruthy();
 
-    fireEvent.click(screen.getByRole("button", { name: "Baan Mali" }));
+    fireEvent.click(within(menu).getByRole("button", { name: "Baan Mali" }));
     expect(await screen.findByRole("heading", { level: 1, name: "Baan Mali" })).toBeTruthy();
     expect(nav.getAttribute("aria-current")).toBeNull();
   });
@@ -962,9 +964,10 @@ describe("the Routines page in the console, over the practice world", () => {
     const api = practice();
     await api.createShop({ name: "Sabai Snacks", ownerName: "Dao", template: "food" });
     renderWithApi(<OpsConsole />, api);
-    await screen.findByRole("button", { name: "Baan Mali" });
-    fireEvent.click(await screen.findByRole("button", { name: "Sabai Snacks" }));
-    fireEvent.click(screen.getByRole("button", { name: "Routines" }));
+    const menu = await screen.findByRole("navigation", { name: "Console" });
+    await within(menu).findByRole("button", { name: "Baan Mali" });
+    fireEvent.click(await within(menu).findByRole("button", { name: "Sabai Snacks" }));
+    fireEvent.click(within(menu).getByRole("button", { name: "Routines" }));
     await screen.findByRole("list", { name: "Sabai Snacks's routines" });
     const rows = rowsOf("Sabai Snacks's routines");
     expect(rows).toHaveLength(4);

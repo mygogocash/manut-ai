@@ -3,21 +3,22 @@ import { beginMachineInput, clearMachineInputs, machineUpdateHeld } from "../rem
 // (item 125d), which keeps the app's one store and re-exports every name here.
 import { recordError } from "../report/errors";
 import { changes } from "../lib/changes";
+import { memberName } from "../lib/lead";
 import { errText } from "../lib/errText";
 import { bareText } from "../chat/box/carry";
 import { SESSIONS_ENTRY } from "../sessions/entry";
-import type { RuntimeAdapter } from "../runtime";
+import { teamKey, teamLasts, type RuntimeAdapter } from "../runtime";
 import type { MemoryFact } from "../runtime/memory";
 import type { ActivityEvent, Job, JobRow, OlderState, TeamState } from "../runtime/mission";
 import type { NewRoutine, RoutineRow } from "../runtime/routines";
-import { promptText } from "../chat/parts/attachFiles";
+import { heldFiles, promptText } from "../chat/parts/attachFiles";
 import { findTokens, toWire } from "../chat/parts/skillTokens";
 import { forBots, type ResumeSnap } from "../app/resume";
 import { getDraft } from "../app/drafts";
 import { followUp as savedFollowUp, type FollowUp } from "../chat/box/keys";
 import { moveInSidebar } from "./order";
 import { LANG_KEY, setLang, t as tr, type Lang } from "../i18n";
-import { flowReduce, ONBOARDED_KEY, startFlow, type FlowEvent } from "../onboarding/flow";
+import { flowReduce, ONBOARDED_KEY, problemsOf, startFlow, unanswered, type FlowEvent } from "../onboarding/flow";
 import { cleanShop, SHOP_KEY, type ShopProfile } from "../onboarding/shop";
 import type {
   LinkPlaces,
@@ -62,16 +63,19 @@ import {
   type Look,
   type MenuPage,
   type AppState,
+  type CanvasRef,
 } from "./types";
 import { PENDING_TURN_MS, STEER_REFUSED } from "./activity";
-import { savedLook, ROSTER_KEY, seedRoster, saveList, writeStored, initialState } from "./prefs";
+import { savedLook, ROSTER_KEY, seedRoster, saveList, writeStored, readStored, initialState, FACES_KEY } from "./prefs";
+import type { FacePick } from "@manut/faces";
 import { setChatRoute, chatRoute, folderKey, isSessionChat, chatTarget } from "./chatRoutes";
 import { editBack, queueReady, mustHold } from "./queue";
 import { selectSidebarBots, selectUnlisted } from "./selectors";
 import { reduce, type Action } from "./reducer";
+import { AddUnsure, settledAdd } from "./teamAdd";
 import { createNavigation } from "./navigation";
 import { askDisplay } from "../windows/askDisplay";
-import { bringChatForward, bringLaneForward, laneAway, returnBeforeScopeChange } from "../windows/holder";
+import { bringChatForward, bringSessionForward, returnBeforeScopeChange, sessionAwayAnywhere } from "../windows/holder";
 
 // ---- store ----------------------------------------------------------------------------------
 
@@ -97,7 +101,7 @@ export interface Actions {
   /** Put (or clear, with null) the composer's "Reply there" chip for a bot. Sends nothing. */
   setReplyTo(chip: ReplyChip | null, bot?: string): void;
   /** Attach each file in order (`chat.attach`), then send. Rejects, sending nothing, if any attach fails. */
-  sendWithFiles(text: string, files: OutFile[], how?: FollowUp): Promise<void>;
+  sendWithFiles(text: string, files: OutFile[], how?: FollowUp, bot?: string): Promise<void>;
   /** A message with files in `bot`'s thread `thread`, as `sendWithFiles` sends one in a main chat. */
   threadSendWithFiles(bot: string, thread: string, text: string, files: OutFile[], how?: FollowUp): Promise<void>;
   /** Stops the running turn of `bot`'s chat (the selected bot's by default), as the chat's Stop does. */
@@ -137,27 +141,43 @@ export interface Actions {
   openTasks(): void;
   /** Open one of the side menu's pages; `find` (the palette's "Search History for ...") also focuses History's search box, with `query` in it. */
   openPage(page: MenuPage, opts?: { find?: boolean; query?: string }): void;
-  /** Open one job's page (`jobs.list`'s id), and the shop's activity log. Each returns to where it was opened from. */
+  /** Open one job (`jobs.list`'s id) as the canvas beside the place shown (item 325), with its steps; `openDraft` opens the
+   *  same job leading with the draft it wrote; `closeCanvas` closes either. The shop's activity log is a page, and returns to
+   *  where it was opened from. */
   openJob(job: string): void;
+  openDraft(job: string): void;
+  openCanvas(canvas: CanvasRef | null): void;
+  closeCanvas(): void;
   openActivity(): void;
   /** Mission Control's reads and Pause everyone, straight from the runtime (never cached in the store: a page keeps its
    *  own copy). They reject with the runtime's own error, as the connected runtime's "not yet" for a team it is not told of
    *  (the signed-in tenant's) and "only the owner" for a shop the person helps at. */
   missionJobs(): Promise<{ jobs: JobRow[]; older?: OlderState }>;
   missionJob(job: string): Promise<Job>;
+  /** Stops one running job at its next safe point (`jobs.stop`). Rejects with the runtime's own error (`owner_only`, `offline`, `not_yet`). */
+  missionStop(job: string): Promise<{ job: string; already: boolean }>;
   /** Replay as a test (`jobs.replay`): the job done again as a new one that drafts and sends nothing, which it answers. */
   missionReplay(job: string): Promise<Job>;
   missionActivity(): Promise<{ events: ActivityEvent[]; keptMonths: number | null; older?: OlderState }>;
   /** Show older: the runtime reads the next page of the shop's older work, and the lists above, read again, hold it. Rejects with
    *  the runtime's own error: `offline` while it cannot be reached, `unavailable` for a page it could not read. */
   missionOlder(): Promise<{ older: OlderState }>;
+  /** Do it again with a note (`jobs.redo`): answers once the run ended. Rejects with the runtime's own error, in words. */
+  missionRedo(job: string, note: string): Promise<{ outcome: "drafted" } | { outcome: "failed"; reason: string }>;
   teamState(): Promise<TeamState>;
   /** Stops every member but the lead at the next safe point; unsends nothing. The members' rows learn of it through
    *  `bots.update`. */
   teamPause(): Promise<TeamState>;
   teamResume(): Promise<TeamState>;
+  /** Pauses one member (never the lead), or resumes it: Pause everyone's hold for that member alone, held as the team's writes are.
+   *  Its asks stay in Needs you, answerable. */
+  teamPauseMember(member: string): Promise<TeamState>;
+  teamResumeMember(member: string): Promise<TeamState>;
   /** Adds a member to the viewed shop's team from its template (item 237e), and answers the team as it now stands. */
   teamAdd(member: string): Promise<TeamState>;
+  /** Gives a member just added the name the owner chose (`bots.rename`), held as the team's writes are: refused while a switch of shops is on
+   *  its way, and waited for by one. */
+  teamRename(member: string, name: string): Promise<void>;
   /** Removing a member: the shared removal approval opened for exactly it, settled once, then consumed by the removal. */
   teamRemoval(member: string): Promise<OpMap["team.removal"]["result"]>;
   teamRemovalDecision(approval: OpMap["team.removal"]["result"], approve: boolean): Promise<Record<string, never>>;
@@ -177,12 +197,22 @@ export interface Actions {
   routineCreate(shop: string | null, params: NewRoutine): Promise<{ routine: RoutineRow }>;
   routinePause(shop: string | null, routine: string): Promise<{ routine: RoutineRow }>;
   routineResume(shop: string | null, routine: string): Promise<{ routine: RoutineRow }>;
+  routineRemoval(shop: string | null, routine: string, name: string): Promise<OpMap["routine.removal"]["result"]>;
+  routineRemovalDecision(shop: string | null, approval: OpMap["routine.removal"]["result"], approve: boolean): Promise<Record<string, never>>;
+  routineRemove(shop: string | null, routine: string, approval?: string): Promise<{ routine: string }>;
   routineAllowNightReplies(shop: string | null, routine: string): Promise<{ routine: RoutineRow }>;
   routineStopNightReplies(shop: string | null, routine: string): Promise<{ routine: RoutineRow }>;
-  routineRemove(shop: string | null, routine: string): Promise<{ routine: string }>;
   /** The Artifacts page (item 83): the shop's public links, and a publish or a removal of one by the id of the ask the person
    *  settled with a yes (src/runtime/artifactAsks.ts). Nothing else can publish or remove a link. */
   artifactsList(): Promise<OpMap["artifacts.list"]["result"]>;
+  /** Manut's update feed (item 333a): a page of the posts of the shop the switcher shows, newest first, older than `before`. */
+  updatesList(before?: string): Promise<OpMap["updates.list"]["result"]>;
+  /** Manut's daily summary switch (item 333b), the owner's alone: `summary` is null for a helper. */
+  updatesSummary(): Promise<OpMap["updates.summary"]["result"]>;
+  /** The owner turns the daily summary on or off, or moves its hour. */
+  updatesSetSummary(p: OpMap["updates.setSummary"]["params"]): Promise<OpMap["updates.setSummary"]["result"]>;
+  /** Opens Manut's updates (pages/UpdatesPage.tsx), which returns to where it was opened from. */
+  openUpdates(): void;
   artifactsPublish(ask: string): Promise<OpMap["artifacts.publish"]["result"]>;
   /** A bundle of skills (item 84), by the id of the ask the person settled with a yes after looking at every file. */
   artifactsPublishSkills(ask: string): Promise<OpMap["artifacts.publishSkills"]["result"]>;
@@ -199,7 +229,7 @@ export interface Actions {
   sendTo(bot: string, text: string, files?: OutFile[]): Promise<void>;
   /** The bot's own `cron.manage` through the bridge: pause, resume or remove one job, or add one. Rejects with
    *  the bridge's error (Hermes' own text when it refused). */
-  automationDo(bot: string, job: string, action: "pause" | "resume" | "remove"): Promise<void>;
+  automationDo(bot: string, job: string, action: "pause" | "resume" | "remove", approval?: string): Promise<void>;
   addAutomation(p: OpMap["automations.add"]["params"]): Promise<{ job: string; name: string }>;
   /** Plugins: reads and the bot's own `plugins.manage` (the page keeps its own copy). */
   pluginsList(bot: string): Promise<PluginRow[]>;
@@ -211,13 +241,19 @@ export interface Actions {
   pluginsRemove(bot: string, name: string): Promise<void>;
   /** Settings › General › Language: saved on this computer, applied at once (no restart). */
   setLanguage(lang: Lang): void;
-  /** First-run setup (src/onboarding/flow.ts): one move. A Next that leaves a step keeps what was typed so far on this
+  /** First-run setup (src/onboarding/flow.ts): one move. The name's Continue keeps what was typed so far on this
    *  computer, so quitting halfway loses nothing; Back and typing write nothing. */
   firstRunDo(e: FlowEvent): void;
-  /** Skip for now, and Open Manut AI on the last step: keeps what was typed, marks the setup done so it never opens on
-   *  its own again, and opens Home. */
+  /** Continue or Skip on the setup's last page: makes the workspace (keeps the profile and marks the setup done, so it
+   *  never opens on its own again) and opens Home with Manut's hello. If this computer cannot keep it, the page says so and
+   *  keeps what was typed. */
+  firstRunMake(): Promise<void>;
+  /** Ends the setup as it stands, with no hello: keeps what was typed, marks it done and opens Home. Nothing in the setup's
+   *  own pages calls it (Continue and Skip make the workspace); the app's specs use it to get past a first run. */
   firstRunEnd(): void;
-  /** Settings › General: open the setup again on Your shop, holding what was saved. */
+  /** The first chat's hello is over (a message went, or the person left Home). */
+  endHello(): void;
+  /** Settings › General: open the setup again on the name, holding what was saved. */
   openFirstRun(): void;
   loadModels(bot?: string): Promise<void>;
   /** Read the chat box's own choices of `bot`'s main chat, or of its thread `thread` (`agent.box`). */
@@ -239,12 +275,23 @@ export interface Actions {
   setPanelMax(open: boolean, tab?: PanelTabId): void;
   /** Put text in the selected bot's composer and focus it. Never sends. */
   prefill(text: string): void;
-  setTheme(theme: Theme): void;
-  setLook(look: Partial<Look>): void;
+  /** Change the app's theme (System, Light or Dark) and write it to this computer for the next start. The choice is in force for this run
+   *  whether or not the write went through, so this says whether it did (false: no storage, a full one, or one that refuses), for a
+   *  caller that tells the person it was saved (Settings > Appearance: CodeRabbit on #478). A caller that says nothing of the kind may
+   *  ignore it, as every caller did before. */
+  setTheme(theme: Theme): boolean;
+  /** Change part of the look (bubbles, text size, chat width, faces, colours) and write it to this computer; says whether it was written,
+   *  as `setTheme` does. */
+  setLook(look: Partial<Look>): boolean;
   openSettings(page?: string): void;
   closeSettings(): void;
   /** Sidebar row menu: pin to top (saved on this computer). */
   pinBot(bot: string, on: boolean): void;
+  /** A member's look from the look editor (item 322), or null for its own default look again: every face of the member
+   *  draws it at once. Kept for `team` (runtime/index.ts `teamKey`), since every team has a Nam: the team being viewed
+   *  unless the caller names one, as the editor names the team it opened on, so a shop switched in the meantime never
+   *  takes the look. Saved on this computer (`manut.faces`), but for a shop made in Practice, whose looks last the run. */
+  setFaceLook(bot: string, pick: FacePick | null, team?: string): void;
   /** Put a bot in the roster (the sidebar list) or take it out ("Remove from list"; the profile stays). The last
    *  listed bot is never taken out; taking out the open bot opens the first one left. Saved on this computer. */
   listBot(bot: string, on: boolean): void;
@@ -332,7 +379,7 @@ export interface Actions {
   openThread(bot: string, thread: string | null): Promise<void>;
   /** A thread's messages as the runtime keeps them, read and nothing more: no chat opens, nothing in the store changes (item 97,
    *  another chat's context brought into a box). */
-  readThread(bot: string, thread: string): Promise<{ role: "user" | "assistant"; text: string }[]>;
+  readThread(bot: string, thread: string): Promise<{ id?: string; role: "user" | "assistant"; text: string }[]>;
   /** Send in a thread; the first message names it. `how` as `send`'s. */
   threadSend(bot: string, thread: string, text: string, how?: FollowUp): Promise<void>;
   /** What one of Buddy's reach cards posts once the person pressed it (item 102l-3, src/jobs/buddyReach.ts): `wire` sent once to chat
@@ -413,6 +460,10 @@ export function newWatchRows(chat: Chat | undefined, msgs: readonly Msg[], seen:
   const have = new Set((chat?.items ?? []).map((i) => i.id));
   return msgs.filter((m) => m.role === "assistant" && m.watch && m.ts > seen && !have.has(m.id));
 }
+
+/** How long a switch of shops waits for the team writes on their way before it goes on without them: the second window's `SWITCH_HOLD_MS`
+ *  (windows/display.ts), the one wait a switch already has, which this file does not import, as it would bring the window shell with it. */
+export const TEAM_WRITE_WAIT_MS = 30_000;
 
 const WATCH_SEEN_KEY = "manut.watchSeen";
 const localWatchSeen = {
@@ -534,14 +585,16 @@ export function createStore(bridge: BridgeLike, opts: StoreOptions = {}): Store 
       const to = chatTarget(bot);
       try {
         let wire = p.wire;
+        let files: { files?: string[] } = {};
         if (p.files?.length) {
           const results: AttachResult[] = [];
           for (const f of p.files) results.push(await bridge.request("chat.attach", { bot: to.bot, kind: f.attach, name: f.name, data_base64: await f.read() }));
           wire = toWire(promptText(p.text, results), skillNames.get(bot) ?? []);
+          files = heldFiles(results);
         }
         // queued: when Hermes is still busy (its own next turn: a steer it took during the final answer, or one held
         // through a compression), this waits behind it in Hermes' FIFO instead of steering or interrupting it
-        await guardedSend(p.reply_to ? { ...to, text: wire, reply_to: p.reply_to, queued: true } : { ...to, text: wire, queued: true });
+        await guardedSend(p.reply_to ? { ...to, text: wire, reply_to: p.reply_to, queued: true, ...files } : { ...to, text: wire, queued: true, ...files });
         dispatch({ type: "send.ok", bot, id, now: now() });
         idleLater(bot, id);
       } catch (e) {
@@ -657,7 +710,7 @@ export function createStore(bridge: BridgeLike, opts: StoreOptions = {}): Store 
     const shown: SentFile[] = files.map(({ name, size, kind, url }) => ({ name, size, kind, url }));
     dispatch({ type: "local.user", bot, id, text: text.trim(), now: now(), files: shown, sent, skills: tokenNames(text.trim(), bot) });
     try {
-      await guardedSend({ bot, text: sent });
+      await guardedSend({ bot, text: sent, ...heldFiles(results) });
       dispatch({ type: "send.ok", bot, id, now: now() });
     } catch (e) {
       dispatch({ type: "send.failed", bot, id, error: errText(e) });
@@ -675,7 +728,7 @@ export function createStore(bridge: BridgeLike, opts: StoreOptions = {}): Store 
     const row = (state.threads[bot] ?? []).find((r) => r.thread === thread);
     if (row && !row.title) dispatch({ type: "thread.upsert", bot, row: { ...row, title: firstWords(bareText(t) || files[0].name), last: now() / 1000 } });
     try {
-      await guardedSend({ bot, session: thread, text: sent });
+      await guardedSend({ bot, session: thread, text: sent, ...heldFiles(results) });
       dispatch({ type: "send.ok", bot: key, id, now: now() });
     } catch (e) {
       dispatch({ type: "send.failed", bot: key, id, error: errText(e) });
@@ -870,10 +923,82 @@ export function createStore(bridge: BridgeLike, opts: StoreOptions = {}): Store 
     await Promise.allSettled([...loaded.map(loadChat), ...threaded.map(loadThreads), ...peekUnlisted(), loadElsewhere(), loadRoutines(), loadAutomations(), loadShops()]);
   };
 
+  /** A switch of shops whose end the app has not seen: from the press until a `shops.list` read after the runtime answered the switch says
+   *  which shop it shows. The runtime shows the new shop as soon as it takes `shops.switch`, and
+   *  the app only once `shops.list` has said so, and the team ops name no shop (they act on the one the runtime shows), so in that gap a team
+   *  write pressed in the shop still on the screen would act on the other one, and a team read would answer with the other one's team. Both are
+   *  refused meanwhile (`whileShown`), with the words for it. A list that fails leaves the end unseen, since the shop on the screen may not be
+   *  the runtime's: the hold stays, the next refused press asks for the list again, a reconnect reads it, and the switcher can be pressed for
+   *  the shop on the screen to put the runtime there (CodeRabbit, 5 Dec 2026).
+   *
+   *  Each switch holds a marker of its own, and only a list read after it was answered lets it go: an older switch that fails or ends cannot lift
+   *  the hold of a newer one. Nor can a list asked before the switch was answered, even one that names the switch's shop: it may be the answer
+   *  of a moment the runtime showed that shop before, from a list that was slow (CodeRabbit, 5 Dec 2026). The pages see the shop it is for (`shops.switching`) and
+   *  wait to read the team until the hold is gone. */
+  type Switch = { to: string; answered: boolean };
+  let switching: Switch | null = null;
+  const holdSwitch = (next: Switch | null): void => {
+    switching = next;
+    dispatch({ type: "shops.switching", to: next?.to ?? null });
+  };
+  /** `shopMoves` counts the times the shop in view moved or began to: a switch sent, and a shop shown that was not the one before. A team op
+   *  answered after a move was made in the shop that was shown when it went out, and the runtime answers for the one it shows by then, so its
+   *  answer is not taken for this one's (`whileShown`, `teamAdd`). A count, not a comparison of shops, so a switch to another shop and back
+   *  while the op was out is a move too. */
+  let shopMoves = 0;
+  /** The lists of shops asked for (`loadShops`), counted, and the count of the newest one whose shop was put on the screen: an older list
+   *  that answers after it is dropped. */
+  let listsAsked = 0;
+  let listShown = 0;
+  /** The members just added, each with the count of moves (`shopMoves`) its add was answered at: the custom name that follows goes out only
+   *  while the shop shown is still that one (`teamRename`). */
+  const addedAt = new Map<string, number>();
+  /** The team writes on their way. A switch waits for them before it sends `shops.switch` (`writesDone`), so each is answered for the shop it
+   *  was pressed in, which is the shop its caller keeps the answer for: a Resume pressed and then a switch is the banner's Resume of the shop it
+   *  was pressed in, whatever the runtime shows by the time it answers (CodeRabbit, 5 Dec 2026). */
+  const writes = new Set<Promise<unknown>>();
+  const writesDone = (): Promise<void> =>
+    writes.size === 0
+      ? Promise.resolve()
+      : new Promise((resolve) => {
+          // A write that never answers must not hold the switcher for ever: after `TEAM_WRITE_WAIT_MS` the switch goes on, and the write's late
+          // answer is refused by `whileShown`, since the shop has moved by then.
+          const timer = setTimeout(resolve, TEAM_WRITE_WAIT_MS);
+          void Promise.allSettled([...writes]).then(() => {
+            clearTimeout(timer);
+            resolve();
+          });
+        });
+  const teamRefusal = (words: "team.shopSwitching" | "team.shopMoved", code: "shop_switching" | "shop_moved") => Object.assign(new Error(tr(words)), { code });
+  /** A team op for the shop shown. It is refused while a switch's end is unseen, and its answer is refused too when the shop moved while it was
+   *  out, as the answer is then the team of the shop the runtime shows by now. A write (any op but a read) is counted while it is out, for a
+   *  switch to wait for. */
+  const whileShown = <T>(op: () => Promise<T>, write = true): Promise<T> => {
+    if (switching !== null) {
+      // The runtime answered the switch and the list that was to say where it is failed: it is asked for again, so a later press can go through.
+      if (switching.answered) void loadShops();
+      return Promise.reject(teamRefusal("team.shopSwitching", "shop_switching"));
+    }
+    const at = shopMoves;
+    const out = op().then((answer) => {
+      if (shopMoves !== at) throw teamRefusal("team.shopMoved", "shop_moved");
+      return answer;
+    });
+    if (write) {
+      writes.add(out);
+      const done = () => void writes.delete(out);
+      void out.then(done, done);
+    }
+    return out;
+  };
+
   /** The person's shops (`shops.list`), for the switcher in the account row. A runtime with no shops to show (or one
    *  that does not know the op) lists none. When the shop every page shows is not the one it was, every page is read
    *  again for it (`shop.switched`), whoever moved it: the switcher, or a runtime whose viewed shop left. */
   const loadShops = async (): Promise<void> => {
+    // The switch this list is read after, once the runtime has answered it: whatever shop the list names is then the one the runtime shows.
+    const asked = switching?.answered ? switching : null;
+    const seq = ++listsAsked;
     let r: OpMap["shops.list"]["result"];
     try {
       r = await bridge.request("shops.list", {});
@@ -885,15 +1010,31 @@ export function createStore(bridge: BridgeLike, opts: StoreOptions = {}): Store 
       }
       return;
     }
+    // A list asked before one that has already said where the runtime is says nothing newer: the runtime may have moved between the two (a
+    // switch away and back), and the older shop it names would go back on the screen while the team ops act on the one the runtime shows.
+    if (seq < listShown) return;
+    // While a switch's end is unseen, only a list read after its answer says which shop the runtime shows; one asked before that is taken for
+    // its shops and not for the shop it names, which keeps the one on the screen until the switch is over (CodeRabbit, 5 Dec 2026).
+    const sure = switching === null || switching === asked;
+    if (sure) listShown = seq;
     const before = state.shops;
-    dispatch({ type: "shops", list: Array.isArray(r.shops) ? r.shops : [], current: r.current ?? null, left: Array.isArray(r.left) ? r.left : [] });
+    dispatch({ type: "shops", list: Array.isArray(r.shops) ? r.shops : [], current: sure ? (r.current ?? null) : before.current, left: Array.isArray(r.left) ? r.left : [] });
+    // The app now shows the shop the runtime shows, if the list was read after the switch on its way was answered: that switch is over,
+    // whichever shop the list names (the runtime refused it, or kept to where it was). A list asked before then lifts nothing, whatever it names.
+    if (switching !== null && switching === asked) holdSwitch(null);
     if (before.loaded && before.current !== state.shops.current) await showShop();
   };
 
   /** Reads every page again for the shop now shown, as the start reads them: the team, the chat open with its asks, the
    *  other members' chats and threads, and the lists. */
   const showShop = async (): Promise<void> => {
+    shopMoves += 1;
     dispatch({ type: "shop.switched" });
+    // the lists went with the shop: the sidebar's quiet bars stand in for them until the reads below end, however they end
+    dispatch({ type: "threads.loading", on: true });
+    await readShop().finally(() => dispatch({ type: "threads.loading", on: false }));
+  };
+  const readShop = async (): Promise<void> => {
     try {
       const { bots } = await bridge.request("bots.list", {});
       dispatch({ type: "bots", bots });
@@ -906,7 +1047,7 @@ export function createStore(bridge: BridgeLike, opts: StoreOptions = {}): Store 
     if (first) await selectBot(first).catch(fail);
     await Promise.allSettled([
       ...selectSidebarBots(state).filter((b) => b.name !== first && online(b)).map((b) => loadChat(b.name)),
-      ...selectSidebarBots(state).filter((b) => b.name !== first && online(b)).map((b) => loadThreads(b.name)),
+      loadOtherThreads(first),
       ...peekUnlisted(),
       loadAutomations(),
     ]);
@@ -919,9 +1060,7 @@ export function createStore(bridge: BridgeLike, opts: StoreOptions = {}): Store 
     const key = threadKey(bot, thread);
     threadKeys.add(key);
     setChatRoute(key, {
-      label: `${(state.threads[bot] ?? []).find((r) => r.thread === thread)?.title || tr("thread.untitled")} · ${
-        state.bots.find((b) => b.name === bot)?.display_name ?? bot
-      }`,
+      label: `${(state.threads[bot] ?? []).find((r) => r.thread === thread)?.title || tr("thread.untitled")} · ${memberName(state.bots, bot)}`,
       open: () => void actions.openThread(bot, thread),
       send: (text) => actions.threadSend(bot, thread, text),
       interrupt: () => actions.threadInterrupt(bot, thread),
@@ -946,6 +1085,12 @@ export function createStore(bridge: BridgeLike, opts: StoreOptions = {}): Store 
       /* an offline bot, or a bridge without threads: the bot row shows none */
     }
   };
+  /** Reads the lists of the online members but `first`, and ends the sidebar's quiet bars (`threadsLoading`) with them, not with the
+   *  slower reads that go beside them (the members' chats, the profiles outside the list): the bars stand in for the lists alone. */
+  const loadOtherThreads = (first: string | undefined) =>
+    Promise.allSettled(selectSidebarBots(state).filter((b) => b.name !== first && online(b)).map((b) => loadThreads(b.name))).then(() =>
+      dispatch({ type: "threads.loading", on: false }),
+    );
   const loadThread = async (bot: string, thread: string) => {
     const key = threadRoute(bot, thread);
     const since = now();
@@ -1046,6 +1191,8 @@ export function createStore(bridge: BridgeLike, opts: StoreOptions = {}): Store 
         dispatch({ type: "hello", hello: await bridge.request("hello", {}) });
         const { bots } = await bridge.request("bots.list", {});
         dispatch({ type: "bots", bots });
+        // the members are known: until their lists are read the sidebar draws its quiet bars where the chats will be
+        dispatch({ type: "threads.loading", on: true });
         // pick up where the person left off: the bot, panel and Plans view saved before a restart (a bot that
         // is gone takes them with it)
         const saved = opts.resume?.();
@@ -1084,7 +1231,7 @@ export function createStore(bridge: BridgeLike, opts: StoreOptions = {}): Store 
         // prompts its existing Bot Chat holds, so an approval or question it is waiting on still reaches Needs you.
         await Promise.allSettled([
           ...selectSidebarBots(state).filter((b) => b.name !== first && online(b)).map((b) => loadChat(b.name)),
-          ...selectSidebarBots(state).filter((b) => b.name !== first && online(b)).map((b) => loadThreads(b.name)),
+          loadOtherThreads(first),
           // every bot outside the list, not only `online` ones: bots.list reads offline for any profile the bridge
           // has not attached yet, which is every one of these at start; chat.open attaches on demand, and one that
           // cannot start just fails and is skipped
@@ -1094,6 +1241,8 @@ export function createStore(bridge: BridgeLike, opts: StoreOptions = {}): Store 
       } catch (e) {
         fail(e);
       }
+      // a start that failed, or had no other member to read, ends the bars too
+      dispatch({ type: "threads.loading", on: false });
       markResumed();
       opts.onSettled?.();
     },
@@ -1114,8 +1263,10 @@ export function createStore(bridge: BridgeLike, opts: StoreOptions = {}): Store 
       const b = botArg(bot);
       if (b) dispatch({ type: "reply.set", bot: b, chip });
     },
-    async sendWithFiles(text, files, how) {
-      const bot = state.selectedBot;
+    async sendWithFiles(text, files, how, to) {
+      // A box names its own chat: its send checks the files first, and the person may pick another member meanwhile, so the selection
+      // read now would send this chat's words and files to the wrong one (CodeRabbit, 5 Dec 2026).
+      const bot = to ?? state.selectedBot;
       if (!bot) return;
       return sendFilesIn(bot, text, files, how);
     },
@@ -1217,17 +1368,32 @@ export function createStore(bridge: BridgeLike, opts: StoreOptions = {}): Store 
       }
     },
     async switchShop(shop) {
-      if (shop === state.shops.current) return;
+      // The shop on the screen is pressed again only while the end of a switch is unseen: the runtime may be at the other one, and a switch
+      // puts it here, which is the way back the person has when the list keeps failing.
+      if (shop === state.shops.current && switching === null) return;
       // A lane in the second window was moved under the shop shown now: it comes back to main first, with the words its window passed on,
       // and the switch goes on only once nothing the window asked for is still running, so nothing it started is carried across to
       // another shop (item 163m, docs/second-window.md "Runtime changes, sign-out or shop switch"). Every press waits for an operation a
       // return gave up while it runs, for at most `SWITCH_HOLD_MS` (display.ts, item 163n). With no second window it is true at once.
       if (!(await returnBeforeScopeChange())) return dispatch({ type: "error", message: tr("second.switchWait") });
+      // From here no team op goes out. The writes already on their way are waited for first, so each is answered for the shop it was pressed
+      // in; a newer press of the switcher made while this one waits takes its place.
+      const mine: Switch = { to: shop, answered: false };
+      holdSwitch(mine);
+      await writesDone();
+      if (switching !== mine) return;
+      shopMoves += 1;
+      // The shop moves here, so every write still out is one `whileShown` will refuse the answer of, and none is this shop's to wait for: a
+      // write that never answers would otherwise hold every later switch for `TEAM_WRITE_WAIT_MS` again (CodeRabbit, 5 Dec 2026).
+      writes.clear();
       try {
         await bridge.request("shops.switch", { shop });
       } catch (e) {
-        return fail(e);
+        fail(e);
       }
+      // Answered or refused, the runtime has had its say, and the list read now says where it is and lets the hold go (`loadShops`). A refusal
+      // does not lift it alone: a switch whose reply was lost may have moved the runtime all the same.
+      mine.answered = true;
       await loadShops();
     },
     dismissShopNotice(id) {
@@ -1269,26 +1435,76 @@ export function createStore(bridge: BridgeLike, opts: StoreOptions = {}): Store 
     },
     openTasks: () => dispatch({ type: "ui.tasks" }),
     openPage: (page, opts) => dispatch({ type: "ui.page", page, find: opts?.find, query: opts?.query }),
-    openJob: (job) => dispatch({ type: "ui.job", job }),
+    openJob: (job) => dispatch({ type: "ui.canvas", canvas: { kind: "job", job } }),
+    openDraft: (job) => dispatch({ type: "ui.canvas", canvas: { kind: "draft", job } }),
+    openCanvas: (canvas) => dispatch({ type: "ui.canvas", canvas }),
+    closeCanvas: () => dispatch({ type: "ui.canvas", canvas: null }),
     openActivity: () => dispatch({ type: "ui.activity" }),
     missionJobs: () => bridge.request("jobs.list", {}),
     missionJob: (job) => bridge.request("jobs.get", { job }),
+    missionStop: (job) => bridge.request("jobs.stop", { job }),
     missionReplay: (job) => bridge.request("jobs.replay", { job }),
     missionActivity: () => bridge.request("activity.list", {}),
     missionOlder: () => bridge.request("jobs.older", {}),
-    teamState: () => bridge.request("team.state", {}),
-    teamPause: () => bridge.request("team.pause", {}),
-    teamResume: () => bridge.request("team.resume", {}),
-    teamAdd: async (member) => {
-      const team = await bridge.request("team.add", { member });
-      // The sidebar and the Team page both read the roster the person lists, and the later `bots.update` only seeds an EMPTY one
-      // (`ensureRoster`), so a member the owner just added is listed here, not left to that event (CodeRabbit, 4 Dec 2026).
-      listBot(member, true);
-      return team;
+    missionRedo: (job, note) => bridge.request("jobs.redo", { job, note }),
+    // A read too is the shop's the runtime shows: in the gap of a switch it would be the other shop's team, kept under this one's name.
+    teamState: () => whileShown(() => bridge.request("team.state", {}), false),
+    teamPause: () => whileShown(() => bridge.request("team.pause", {})),
+    teamResume: () => whileShown(() => bridge.request("team.resume", {})),
+    teamPauseMember: (member) => whileShown(() => bridge.request("team.pauseMember", { member })),
+    teamResumeMember: (member) => whileShown(() => bridge.request("team.resumeMember", { member })),
+    teamAdd: (member) =>
+      whileShown(async () => {
+        // the shop the add is made in, to know it again when the add is answered or the team is read after it was not
+        const at = shopMoves;
+        let team: TeamState;
+        try {
+          team = await bridge.request("team.add", { member });
+        } catch (e) {
+          // A reply that did not come is not a member that was not made: the team is read again before the add is called refused, and a
+          // member it lists is one the add made, so the dialog goes on and the roster below lists it (teamAdd.ts) (CodeRabbit, 5 Dec 2026).
+          // The team read has to be the shop's the add was made in: the runtime answers for the shop it shows, so after a switch a member
+          // it lists may be another shop's, and the add is then not known to have gone through. Any failure of the read is `AddUnsure`
+          // (settledAdd), so a move before or during it says that, with the add's own words (CodeRabbit, 5 Dec 2026).
+          team = await settledAdd(member, e, async () => {
+            if (shopMoves !== at) throw new Error("shop moved", { cause: e });
+            const read = await bridge.request("team.state", {});
+            if (shopMoves !== at) throw new Error("shop moved", { cause: e });
+            return read;
+          });
+        }
+        // The sidebar and the Team page both read the roster the person lists, and the later `bots.update` only seeds an EMPTY one
+        // (`ensureRoster`), so a member the owner just added is listed here, not left to that event (CodeRabbit, 4 Dec 2026). Not when the
+        // shop moved meanwhile: the roster in the store is then another shop's, which has its own member list read for it (`readShop`), and
+        // a member made in the shop that was left is not listed in it. The sidebar shows only a member the bot list knows, so the list is
+        // read first, for a runtime that sends no `bots.update` for an add; a read that fails leaves that event to bring it, and the add
+        // stands (item 237e).
+        if (shopMoves === at) await reloadBots().catch(() => undefined);
+        if (shopMoves === at) {
+          listBot(member, true);
+          addedAt.set(member, at);
+        }
+        return team;
+      }).catch((e: unknown) => {
+        // An add answered after the shop moved (a switch gave up waiting for it) was made in the shop that was left, and may have made the
+        // member there: whether it did is not known for the shop shown, which is what `AddUnsure` says, with the add's own words.
+        throw (e as { code?: unknown } | null)?.code === "shop_moved" ? new AddUnsure(e) : e;
+      }),
+    // The name a member just added goes by. `bots.rename` names no shop either, so it goes through the same hold as the add: refused while a
+    // switch is on its way, and waited for by one, so a custom name never lands on the member of the same id in another shop. A refused rename
+    // leaves the member under its template's name (addMemberRules.ts `addTeamMember`) (CodeRabbit, 5 Dec 2026).
+    teamRename: async (member, name) => {
+      // And only in the shop it was added in. A press of the switcher is held for, but the runtime can show another shop by itself between the
+      // add's answer and the rename (the shop in view left, and `shops.update` said so), which no hold covers (CodeRabbit, 5 Dec 2026).
+      const at = addedAt.get(member);
+      addedAt.delete(member);
+      if (at !== undefined && at !== shopMoves) throw teamRefusal("team.shopMoved", "shop_moved");
+      const r = await whileShown(() => bridge.request("bots.rename", { bot: member, name }));
+      dispatch({ type: "bots", bots: state.bots.map((b) => (b.name === member ? { ...b, display_name: r.display_name } : b)) });
     },
-    teamRemoval: (member) => bridge.request("team.removal", { member }),
-    teamRemovalDecision: (approval, approve) => bridge.request("team.removalDecision", { approval, approve }),
-    teamRemove: (member, approval) => bridge.request("team.remove", { member, approval }),
+    teamRemoval: (member) => whileShown(() => bridge.request("team.removal", { member })),
+    teamRemovalDecision: (approval, approve) => whileShown(() => bridge.request("team.removalDecision", { approval, approve })),
+    teamRemove: (member, approval) => whileShown(() => bridge.request("team.remove", { member, approval })),
     memoryList: () => bridge.request("memory.list", {}),
     memoryRemember: (shop, text) => bridge.request("memory.remember", { shop, text }),
     memoryConfirm: (shop, fact) => bridge.request("memory.confirm", { shop, fact }),
@@ -1300,10 +1516,16 @@ export function createStore(bridge: BridgeLike, opts: StoreOptions = {}): Store 
     routineCreate: (shop, params) => bridge.request("routine.create", { shop, ...params }),
     routinePause: (shop, routine) => bridge.request("routine.pause", { shop, routine }),
     routineResume: (shop, routine) => bridge.request("routine.resume", { shop, routine }),
-    routineRemove: (shop, routine) => bridge.request("routine.remove", { shop, routine }),
+    routineRemoval: (shop, routine, name) => bridge.request("routine.removal", { shop, routine, name }),
+    routineRemovalDecision: (shop, approval, approve) => bridge.request("routine.removalDecision", { shop, approval, approve }),
+    routineRemove: (shop, routine, approval) => bridge.request("routine.remove", { shop, routine, approval }),
     routineAllowNightReplies: (shop, routine) => bridge.request("routine.allowNightReplies", { shop, routine }),
     routineStopNightReplies: (shop, routine) => bridge.request("routine.stopNightReplies", { shop, routine }),
     artifactsList: () => bridge.request("artifacts.list", {}),
+    updatesList: (before) => bridge.request("updates.list", before === undefined ? {} : { before }),
+    updatesSummary: () => bridge.request("updates.summary", {}),
+    updatesSetSummary: (p) => bridge.request("updates.setSummary", p),
+    openUpdates: () => dispatch({ type: "ui.updates" }),
     artifactsPublish: (ask) => bridge.request("artifacts.publish", { ask }),
     artifactsPublishSkills: (ask) => bridge.request("artifacts.publishSkills", { ask }),
     artifactsRemoval: (plan) => bridge.request("artifacts.removal", { plan }),
@@ -1350,8 +1572,8 @@ export function createStore(bridge: BridgeLike, opts: StoreOptions = {}): Store 
       // it loads, and the words were meant for this one (Home's Chat ask, a page's box, Run now).
       await (files?.length ? sendFilesIn(bot, text, files, undefined, attached) : sendIn(bot, text, undefined, false));
     },
-    async automationDo(bot, job, action) {
-      await bridge.request(`automations.${action}` as "automations.pause", { bot, job });
+    async automationDo(bot, job, action, approval) {
+      await bridge.request(`automations.${action}` as "automations.remove", approval ? { bot, job, approval } : { bot, job });
       await loadAutomations();
     },
     async addAutomation(p) {
@@ -1384,8 +1606,35 @@ export function createStore(bridge: BridgeLike, opts: StoreOptions = {}): Store 
       const next = flowReduce(cur, e);
       if (next === cur) return;
       dispatch({ type: "ui.firstRun", flow: next });
-      // Welcome holds nothing typed, so only a step's own Next keeps anything.
-      if (e.type === "next" && cur.screen !== "welcome" && next.screen !== cur.screen) keepShop(next.draft);
+      // Welcome holds nothing typed, so only the name's own Continue keeps anything: quitting after it resumes with the name kept.
+      if (e.type === "next" && cur.screen === "name" && next.screen === "about") keepShop(next.draft);
+    },
+    async firstRunMake() {
+      const cur = state.ui.firstRun;
+      if (!cur || cur.screen !== "about" || cur.making === "making" || problemsOf("name", cur.draft).length) return;
+      const first = readStored(ONBOARDED_KEY) !== "1";
+      dispatch({ type: "ui.firstRun", flow: { ...cur, making: "making" } });
+      // One turn of the event loop, so the ring on Continue is drawn before the work, which on this computer is a single write.
+      await new Promise((r) => setTimeout(r, 0));
+      const shop = cleanShop(cur.draft);
+      writeStored(SHOP_KEY, JSON.stringify(shop));
+      // The completion marker is written only after the profile reads back: a store that takes the small marker but drops the larger
+      // profile would otherwise skip the setup at the next start with no shop, and a retry would read `first` as false (CodeRabbit).
+      if (readStored(SHOP_KEY) === JSON.stringify(shop)) writeStored(ONBOARDED_KEY, "1");
+      // The workspace exists once this computer holds it. A computer that cannot keep it (no storage, or full) says so and keeps
+      // what was typed, rather than say it was made and ask again at the next start.
+      if (readStored(SHOP_KEY) !== JSON.stringify(shop) || readStored(ONBOARDED_KEY) !== "1") {
+        const now = state.ui.firstRun;
+        if (now) dispatch({ type: "ui.firstRun", flow: { ...now, making: "failed" } });
+        return;
+      }
+      dispatch({ type: "ui.shop", shop });
+      dispatch({ type: "ui.firstRun", flow: null });
+      // The first chat says hello once, after a first run only; Settings opening the setup again goes back to where it was.
+      dispatch({ type: "ui.hello", hello: first ? { asks: unanswered(shop) } : null });
+      // The setup ends on Home, the first chat, wherever the app was behind it.
+      navigation.clear();
+      dispatch({ type: "ui.page", page: "home" }, false);
     },
     firstRunEnd() {
       const cur = state.ui.firstRun;
@@ -1393,11 +1642,11 @@ export function createStore(bridge: BridgeLike, opts: StoreOptions = {}): Store 
       keepShop(cur.draft);
       writeStored(ONBOARDED_KEY, "1");
       dispatch({ type: "ui.firstRun", flow: null });
-      // The setup ends on Home, as the canvas's Open Manut AI does, wherever the app was behind it.
       navigation.clear();
       dispatch({ type: "ui.page", page: "home" }, false);
     },
-    openFirstRun: () => dispatch({ type: "ui.firstRun", flow: startFlow("shop", state.ui.shop) }),
+    endHello: () => dispatch({ type: "ui.hello", hello: null }),
+    openFirstRun: () => dispatch({ type: "ui.firstRun", flow: startFlow("name", state.ui.shop) }),
     async peek(sessionId, limit, bot) {
       const b =
         bot ?? Object.keys(state.elsewhere).find((n) => state.elsewhere[n].some((a) => a.id === sessionId)) ?? state.selectedBot;
@@ -1434,26 +1683,47 @@ export function createStore(bridge: BridgeLike, opts: StoreOptions = {}): Store 
       dispatch({ type: "ui.draft", bot, text });
     },
     setTheme(theme) {
+      let kept = false;
       try {
-        if (typeof localStorage !== "undefined") localStorage.setItem("manut.theme", theme);
+        if (typeof localStorage !== "undefined") {
+          localStorage.setItem("manut.theme", theme);
+          kept = true;
+        }
       } catch {
-        /* no storage */
+        /* no storage, or full: the choice holds for this run */
       }
       dispatch({ type: "ui.theme", theme });
+      return kept;
     },
     setLook(look) {
       dispatch({ type: "ui.look", look });
+      let kept = false;
       try {
-        if (typeof localStorage !== "undefined") localStorage.setItem("manut.look", savedLook(state.ui.look));
+        if (typeof localStorage !== "undefined") {
+          localStorage.setItem("manut.look", savedLook(state.ui.look));
+          kept = true;
+        }
       } catch {
-        /* no storage */
+        /* no storage, or full: the choice holds for this run */
       }
+      return kept;
     },
     openSettings: (page) => dispatch({ type: "ui.settings", page }),
     closeSettings: () => dispatch({ type: "ui.closeSettings" }),
     pinBot(bot, on) {
       dispatch({ type: "ui.pin", bot, on });
       saveList("manut.pinned", state.ui.pinned);
+    },
+    setFaceLook(bot, pick, team = teamKey(state.shops.current)) {
+      dispatch({ type: "ui.face", team, bot, pick });
+      try {
+        // Every team's looks but those of a team that lasts this run only (a shop made in Practice: runtime/index.ts
+        // `teamLasts`), which stay in memory and go with it.
+        const lasting = Object.fromEntries(Object.entries(state.ui.faces).filter(([t]) => teamLasts(t)));
+        if (typeof localStorage !== "undefined") localStorage.setItem(FACES_KEY, JSON.stringify(lasting));
+      } catch {
+        /* no storage: the look holds for this run */
+      }
     },
     listBot,
     moveBot(bot, to) {
@@ -1476,12 +1746,14 @@ export function createStore(bridge: BridgeLike, opts: StoreOptions = {}): Store 
       else if (state.selectedBot !== bot || state.ui.view !== "chat") await selectBot(bot);
     },
     openSession(id, options) {
-      // Opening a lane that is in the second window takes the person to that window, and main stays where it is; main goes to the lane
+      // Opening a lane or a terminal that is in the second window takes the person to that window, and main stays where it is; main goes to the lane
       // only when the window cannot come forward (item 163l, windows/holder.ts). Any other session opens as it always did, and so does
       // one main opens by itself (`automatic`): that is not a person asking for the lane, and brings no window forward.
-      if (id && !options?.automatic && laneAway(id)) {
-        void bringLaneForward(id).then((forward) => {
-          if (!forward) dispatch({ type: "ui.session", id });
+      if (id && !options?.automatic && sessionAwayAnywhere(id)) {
+        // the person may open something else while the window is asked, so a late refusal must not replace what they chose since
+        const { view: viewThen, session: sessionThen } = state.ui;
+        void bringSessionForward(id).then((forward) => {
+          if (!forward && state.ui.view === viewThen && state.ui.session === sessionThen) dispatch({ type: "ui.session", id });
         });
         return;
       }
@@ -1625,7 +1897,19 @@ export function createStore(bridge: BridgeLike, opts: StoreOptions = {}): Store 
     },
     async readThread(bot, thread) {
       const res = await threadReq("thread.open", { bot, thread });
-      return (res.messages ?? []).flatMap((m) => (m.role === "user" || m.role === "assistant" ? [{ role: m.role, text: m.text }] : []));
+      // thread.open gives only the newest page of a long thread: the older pages are read too, so a caller (History's search) never
+      // takes the newest fifty for the whole conversation. A cursor that repeats ends the walk, so a faulty runtime cannot loop it.
+      const pages = [res.messages ?? []];
+      let before = res.older;
+      const seen = new Set<string>();
+      while (before && !seen.has(before)) {
+        seen.add(before);
+        const page = await threadReq("thread.older", { bot, thread, before });
+        pages.push(page.messages ?? []);
+        before = page.older ?? undefined;
+      }
+      // each page read is older than the last, so the oldest goes first
+      return pages.reverse().flat().flatMap((m) => (m.role === "user" || m.role === "assistant" ? [{ id: m.id, role: m.role, text: m.text }] : []));
     },
     async openThread(bot, thread) {
       if (state.ui.roster && state.bots.some((b) => b.name === bot)) listBot(bot, true);

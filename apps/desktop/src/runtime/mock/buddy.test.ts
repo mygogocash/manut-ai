@@ -37,7 +37,7 @@ afterEach(() => {
   vi.useRealTimers();
 });
 
-describe("Buddy, with Claude Code installed and signed in", () => {
+describe("Manut, with Claude Code installed and signed in", () => {
   it("names the agent as what answers, from the first read of the team", async () => {
     const { rt } = await open();
     const buddy = (await rt.request("bots.list", {})).bots.find((b) => b.name === "buddy");
@@ -52,14 +52,14 @@ describe("Buddy, with Claude Code installed and signed in", () => {
     expect((await rt.request("chat.open", { bot: "nam" })).model).toBe("demo-standard");
   });
 
-  it("sends a message to the agent with Buddy's instructions, and streams its answer back as Buddy's", async () => {
+  it("sends a message to the agent with Manut's instructions, and streams its answer back as Manut's", async () => {
     const { rt, agent, events, said } = await open();
     await rt.request("chat.send", { bot: "buddy", text: "hi" });
     await vi.advanceTimersByTimeAsync(1_500);
     expect(agent.starts).toHaveLength(1);
     expect(agent.starts[0].agent).toBe("claude");
     const prompt = agent.starts[0].prompt;
-    expect(prompt).toContain("You are Buddy, the assistant in Manut AI");
+    expect(prompt).toContain("You are Manut, the assistant in Manut AI");
     expect(prompt).toMatch(/This is Practice mode: the sample shop is a sample shop/);
     expect(prompt).toContain("Nam (sales chat), Pim (content), Ton (books), Kit (engineer)");
     expect(prompt).toContain("Free shipping on orders over ฿800");
@@ -117,7 +117,7 @@ describe("Buddy, with Claude Code installed and signed in", () => {
     expect(agent.starts).toHaveLength(4);
     const first = agent.sent(4)[0];
     expect(first).toContain("Owner: hello a");
-    expect(first).toContain("Buddy: Answered: hello a");
+    expect(first).toContain("Manut: Answered: hello a");
     expect(first.endsWith("The owner's new message:\nand now?")).toBe(true);
   });
 
@@ -145,7 +145,7 @@ describe("Buddy, with Claude Code installed and signed in", () => {
     expect(agent.sent()).toEqual(["first"]);
   });
 
-  it("an agent's ask is Buddy's card: yes once or no, settled once through approval-core, and only then sent to the agent", async () => {
+  it("an agent's ask is Manut's card: yes once or no, settled once through approval-core, and only then sent to the agent", async () => {
     const { rt, agent, of, said } = await open();
     agent.answer = null;
     await rt.request("chat.send", { bot: "buddy", text: "list my Mobbin collections" });
@@ -237,7 +237,7 @@ describe("Buddy, with Claude Code installed and signed in", () => {
   });
 });
 
-describe("Buddy's chat box (item 80)", () => {
+describe("Manut's chat box (item 80)", () => {
   /** What Claude Code lists at its start, as the shell's Claude adapter sends it. */
   const listed = (agent: StandInBuddyHost, id?: number) => {
     agent.emit(id, { event: "session.models", options: [
@@ -394,7 +394,7 @@ describe("Buddy's chat box (item 80)", () => {
     listed(agent);
     await vi.advanceTimersByTimeAsync(0);
     expect(store.getState().agentBox.buddy?.models.map((m) => m.id)).toEqual(["default", "opus", "haiku"]);
-    expect(await store.actions.setAgentBox({ approval: "bypassPermissions" }, "buddy")).toMatch(/not an approval level Buddy offers/);
+    expect(await store.actions.setAgentBox({ approval: "bypassPermissions" }, "buddy")).toMatch(/not an approval level Manut offers/);
     expect(store.getState().agentBox.buddy?.approval).toBe("default");
     expect(await store.actions.setAgentBox({ model: "opus" }, "buddy")).toBeNull();
     expect(store.getState().agentBox.buddy?.model).toBe("opus");
@@ -443,7 +443,7 @@ describe("Buddy's chat box (item 80)", () => {
       await vi.advanceTimersByTimeAsync(10);
       expect(kinds(agent, 2)).toEqual(["send plan my sale"]);
       const items = store.getState().chats[`fold:buddy:${thread}`].items;
-      expect(items.some((i) => i.kind === "system" && /^Not changed: .*not an approval level Buddy offers/.test(i.text))).toBe(true);
+      expect(items.some((i) => i.kind === "system" && /^Not changed: .*not an approval level Manut offers/.test(i.text))).toBe(true);
     });
 
     it("asks the runtime to set nothing when nothing was picked, so no empty request can come back refused and be said in the thread", async () => {
@@ -465,6 +465,16 @@ describe("Buddy's chat box (item 80)", () => {
     const names = (await rt.request("commands.list", { bot: "buddy" })).commands.map((c) => c.name);
     expect(names).toEqual(["approve", "clarify", "interview", "delegate", "shops", "price-check"]);
     expect((await rt.request("commands.list", { bot: "nam" })).commands.map((c) => c.name)).not.toContain("price-check");
+  });
+
+  it("shows the demo's commands as plain rows: no \"Demo:\" lead and no [fail] hint (item 306)", async () => {
+    const { rt } = await open();
+    const rows = (await rt.request("commands.list", { bot: "buddy" })).commands;
+    expect(rows.length).toBeGreaterThan(0);
+    for (const c of rows) {
+      expect(c.description).not.toMatch(/^Demo:/);
+      expect(c.hint).not.toContain("[fail]");
+    }
   });
 
   // Buddy's choices past a restart (item 248). What the box chose for a chat is kept in this page's storage, and a Buddy made
@@ -533,7 +543,7 @@ describe("Buddy's chat box (item 80)", () => {
       expect(run.agent.inputs.filter((x) => x.input.kind === "model")).toEqual([]);
     });
 
-    it("never brings back an approval level Buddy does not offer, whatever the storage holds", async () => {
+    it("never brings back an approval level Manut does not offer, whatever the storage holds", async () => {
       for (const approval of ["acceptEdits", "bypassPermissions", "dontAsk", "auto", "--dangerously-skip-permissions"]) {
         const run = await start(pageStorage({ v: 1, picks: [["buddy", { approval, effort: "low" }]] }));
         expect((await box(run.rt)).approval).toBe("default");
@@ -656,7 +666,7 @@ describe("Buddy's chat box (item 80)", () => {
   });
 });
 
-describe("Buddy, when no agent can answer", () => {
+describe("Manut, when no agent can answer", () => {
   it("with no coding agent installed, says so and what to do, and never answers as if it could", async () => {
     const { rt, agent, of, said } = await open(new StandInBuddyHost([]));
     expect((await rt.request("bots.list", {})).bots.find((b) => b.name === "buddy")).toMatchObject({ model: "No coding agent", provider: "" });
@@ -669,7 +679,7 @@ describe("Buddy, when no agent can answer", () => {
     expect(said().join(" ")).not.toMatch(/sample answer|You said/i);
   });
 
-  it("with only Codex, says Codex is there but cannot answer as Buddy yet", async () => {
+  it("with only Codex, says Codex is there but cannot answer as Manut yet", async () => {
     const { rt, said } = await open(new StandInBuddyHost(["codex"]));
     await rt.request("chat.send", { bot: "buddy", text: "hi" });
     await vi.advanceTimersByTimeAsync(100);
@@ -687,13 +697,13 @@ describe("Buddy, when no agent can answer", () => {
     expect(of("turn.end")).toEqual([expect.objectContaining({ outcome: "error" })]);
   });
 
-  it("with a Claude Code too old for Buddy's start, says to update it", async () => {
+  it("with a Claude Code too old for Manut's start, says to update it", async () => {
     const { rt, agent, said } = await open();
     agent.answer = null;
     await rt.request("chat.send", { bot: "buddy", text: "hi" });
     await vi.advanceTimersByTimeAsync(10);
     agent.emit(1, { event: "exit", code: 1, error: "error: unknown option '--append-system-prompt-file'" });
-    expect(said()).toEqual(["Claude Code on this computer is too old to answer as Buddy. Update it with npm i -g @anthropic-ai/claude-code, then send your message again."]);
+    expect(said()).toEqual(["Claude Code on this computer is too old to answer as Manut. Update it with npm i -g @anthropic-ai/claude-code, then send your message again."]);
     // the next message starts a new agent
     agent.answer = (text) => `Answered: ${text}`;
     await rt.request("chat.send", { bot: "buddy", text: "again" });
@@ -708,7 +718,7 @@ describe("Buddy, when no agent can answer", () => {
     setLang("en");
     expect(whySaid("claude", "You've hit your limit · resets 5pm")).toBe("Claude Code could not answer this time. It said: You've hit your limit · resets 5pm\n\nSend your message again to try once more.");
     expect(whySaid("claude", "")).toBe("Claude Code stopped before it answered. Send your message again to try once more.");
-    expect(withBefore([{ role: "assistant", text: "Hi, I'm Buddy." }], "hi")).toBe("hi");
+    expect(withBefore([{ role: "assistant", text: "Hi, I'm Manut." }], "hi")).toBe("hi");
   });
 
   it("names Claude Code once it is installed, and tells the app to read the team again", async () => {
@@ -723,8 +733,8 @@ describe("Buddy, when no agent can answer", () => {
   });
 });
 
-describe("Buddy's welcome", () => {
-  it("is in the person's language and says how Buddy answers, with no sample answer on offer", () => {
+describe("Manut's welcome", () => {
+  it("is in the person's language and says how Manut answers, with no sample answer on offer", () => {
     setLang("ja");
     const host = new MockHost({ now: () => T0 });
     const welcome = (host.handle("chat.open", { bot: "buddy" }) as { messages: { text: string }[] }).messages[0].text;

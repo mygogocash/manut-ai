@@ -3,7 +3,7 @@
 // several shops says who may decide what the person may not, and who passed a request on with what note.
 import { beforeEach, describe, expect, it } from "vitest";
 import { setLang } from "../i18n";
-import { helpedShop, leftWords, onlyOwnerWords, ownersWords, shopAskLines } from "./shops";
+import { canStopJobs, helpedShop, leftWords, onlyOwnerWords, ownersWords, shopAskLines } from "./shops";
 
 const SUNDAY = Date.UTC(2026, 10, 22, 3, 0, 0) / 1000;
 const HELPED = { id: "pilot:b", name: "Ran Pa Noi", owner: "Noi", role: "helper" as const };
@@ -24,8 +24,8 @@ describe("a shop the person's place in ended", () => {
   it("says an unlinking with its date, and a shop that is gone from the list", () => {
     expect(leftWords({ name: "Baan Mali", owner: "Fon", why: "unlinked", at: SUNDAY })).toBe("You no longer have access to Baan Mali. Your account was unlinked from it on Sunday, November 22");
     expect(leftWords({ name: "Baan Mali", owner: "Fon", why: "unlinked", at: null })).toBe("You no longer have access to Baan Mali. Your account was unlinked from it");
-    expect(leftWords({ name: "Baan Mali", owner: "Fon", why: "gone", at: null })).toBe("Baan Mali is no longer one of your shops");
-    expect(leftWords({ name: "", owner: "", why: "gone", at: null })).toBe("a shop is no longer one of your shops");
+    expect(leftWords({ name: "Baan Mali", owner: "Fon", why: "gone", at: null })).toBe("Baan Mali is no longer one of your workspaces");
+    expect(leftWords({ name: "", owner: "", why: "gone", at: null })).toBe("a workspace is no longer one of your workspaces");
   });
 
   it("says each in every language", () => {
@@ -49,6 +49,13 @@ describe("a shop the person only helps at", () => {
     expect(helpedShop({ list: [OWNED], current: HELPED.id })).toBeNull();
   });
 
+  it("draws Stop where the person owns the shop, never at a helper's, and never for a connected person with no shop", () => {
+    expect(canStopJobs({ list: [OWNED, HELPED], current: OWNED.id }, true)).toBe(true);
+    expect(canStopJobs({ list: [OWNED, HELPED], current: HELPED.id }, true)).toBe(false);
+    expect(canStopJobs({ list: [], current: null }, true)).toBe(false);
+    expect(canStopJobs({ list: [], current: null }, false)).toBe(true);
+  });
+
   it("says whose each of the owner's pages is, in the owner's and the shop's names, and where what waits is", () => {
     expect(ownersWords("team", HELPED)).toEqual({
       title: "Only Noi sees this",
@@ -59,7 +66,7 @@ describe("a shop the person only helps at", () => {
     expect(ownersWords("automations", HELPED).text).toBe("You help at Ran Pa Noi. Its routines are Noi's to see and change. What waits for you there is in Needs you.");
     // a shop the API named no one for still says whose
     expect(ownersWords("team", { name: "", owner: "" }).title).toBe("Only the owner sees this");
-    expect(ownersWords("team", { name: "", owner: "" }).text).toContain("You help at a shop.");
+    expect(ownersWords("team", { name: "", owner: "" }).text).toContain("You help at a workspace.");
   });
 
   it("says each in every language, with both names and no slot left", () => {
@@ -81,7 +88,7 @@ describe("an ask card of one of several shops", () => {
     expect(onlyOwnerWords("money", "Noi")).toBe("Only Noi can approve money");
     expect(onlyOwnerWords("public_post", "Noi")).toBe("Only Noi can approve public posts");
     expect(onlyOwnerWords("payment_confirmation", "Noi")).toBe("Only Noi can confirm that a payment arrived");
-    expect(onlyOwnerWords("command", "Noi")).toBe("Only Noi can approve changes to the shop's own records");
+    expect(onlyOwnerWords("command", "Noi")).toBe("Only Noi can approve changes to the workspace's own records");
     expect(onlyOwnerWords("gift", "Noi")).toBe("Only Noi can decide this");
     expect(shopAskLines({ shop: HELPED, choices: [], approvalKind: "money" }).only).toBe("Only Noi can approve money");
     // an answer offered, or one this build cannot read, says nothing of the kind

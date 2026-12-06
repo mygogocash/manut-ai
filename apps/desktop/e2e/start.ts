@@ -17,12 +17,12 @@ export function chatResume(bot = "kami"): string {
   return JSON.stringify({ v: 1, at: Date.now(), bot, view: "chat", session: null, panelOpen: false, panelTab: "details", runsFull: false, runId: null, drafts: {}, sessions: [] });
 }
 
-/** `bot`'s main chat fills the main column. The menu marks Team only once the member list has answered and a member's
- *  main chat (not a thread) is open, and the chat's header names the member. Together they say what the bot row's
- *  aria-current="true" said before the menu replaced the rows. `name` is the member's name as the header shows it,
- *  for a spec that renamed it. */
+/** `bot`'s main chat fills the main column. The menu marks My team (Manut, for the lead's own chat, since item 323) only
+ *  once the member list has answered and a member's main chat (not a thread) is open, and the chat's header names the
+ *  member. Together they say what the bot row's aria-current="true" said before the menu replaced the rows. `name` is the
+ *  member's name as the header shows it, for a spec that renamed it. */
 export async function chatOpen(page: Page, bot = "kami", name = MEMBERS[bot] ?? bot): Promise<void> {
-  await expect(page.getByTestId("menu-team")).toHaveAttribute("aria-current", "page");
+  await expect(page.locator('[data-testid="menu-team"][aria-current="page"], [data-testid="menu-manut"][aria-current="page"]')).toHaveCount(1);
   await expect(page.getByTestId("who").locator(".head-title")).toHaveText(name);
 }
 
@@ -35,8 +35,18 @@ export async function startDone(page: Page): Promise<void> {
   });
 }
 
+/** Settings is one window over the app (item 326): while it is open a press on the side menu lands on its scrim, as a person's
+ *  would, so a helper that goes somewhere through the menu first closes the window the way a person does, with its ✕. With the window
+ *  closed it does nothing. */
+export async function leaveSettings(page: Page): Promise<void> {
+  if ((await page.getByTestId("settings-window").count()) === 0) return;
+  await page.getByTestId("settings-close").click();
+  await expect(page.getByTestId("settings-window")).toHaveCount(0);
+}
+
 /** Open `bot`'s main chat as a person does now: Team in the menu, then the member's row. */
 export async function openChat(page: Page, bot: string, name?: string): Promise<void> {
+  await leaveSettings(page);
   await page.getByTestId("menu-team").click();
   await page.getByTestId(`team-${bot}`).click();
   await chatOpen(page, bot, name);
@@ -55,15 +65,65 @@ export const homeSend = (page: Page) => page.getByTestId("home-box").getByTestId
 
 /** The Code page, where the terminal sessions of the old TERMINALS section and the Tasks row now live. */
 export async function openCode(page: Page): Promise<void> {
+  await leaveSettings(page);
   await page.getByTestId("menu-code").click();
   await expect(page.getByTestId("page-code")).toBeVisible();
 }
 
+/** A page of the sidebar's More (item 323): Artifacts and Customize were rows of their own before, and Activity and
+ *  Automations were reached through History and Customize. More's button opens its menu, and the entry its page. */
+export async function openMore(page: Page, entry: "artifacts" | "customize" | "activity" | "automations" | "machines"): Promise<void> {
+  // the Settings window stands over the sidebar, which a press cannot reach through its scrim (item 326)
+  await leaveSettings(page);
+  await page.getByTestId("menu-more").click();
+  await page.getByTestId(`menu-${entry}`).click();
+}
+
+/** A page the old side menu had a row for (`new`, `needs`, `team`, `code`, `artifacts`, `customize`, `history`), reached as
+ *  the sidebar reaches it since item 323: its own row, More's entry, or Search's Go to for History. */
+export async function openMenuPage(page: Page, row: string): Promise<void> {
+  if (row === "artifacts" || row === "customize") await openMore(page, row);
+  else if (row === "history") await openHistory(page);
+  else {
+    await leaveSettings(page);
+    await page.getByTestId(`menu-${row}`).click();
+  }
+}
+
 /** Automations or Plugins: entries of the Customize page now, where the sidebar's foot buttons went. They keep the
- *  buttons' test ids (`nav-automations`, `nav-plugins`). */
+ *  buttons' test ids (`nav-automations`, `nav-plugins`). Customize is in More since item 323. */
 export async function openCustomize(page: Page, entry: "automations" | "plugins"): Promise<void> {
-  await page.getByTestId("menu-customize").click();
+  await openMore(page, "customize");
   await page.getByTestId(`nav-${entry}`).click();
+}
+
+/** The History page, which left the sidebar in item 323: Search (⌘K, or the sidebar's Search row) lists it under Go to. */
+export async function openHistory(page: Page): Promise<void> {
+  await leaveSettings(page);
+  await page.getByTestId("menu-search").click();
+  await page.locator('[data-testid="palette-row"][data-row="go:history"]').click();
+  await expect(page.getByTestId("palette")).toHaveCount(0);
+}
+
+/** Settings as a person opens it from the sidebar since item 323: their name at its foot opens the account menu, whose
+ *  first item is Settings. The name keeps the test id of the row that opened Settings in one press before. */
+export async function settingsFromMenu(page: Page): Promise<void> {
+  await page.getByTestId("nav-settings").click();
+  await page.getByTestId("acct-settings").click();
+  await settingsArrived(page);
+}
+
+/** The Settings window has arrived. It and its veil rise into place over a quarter of a second (motion.css), and a box measured while
+ *  it rises is a few float32 steps off its size: a 40px field reads 39.99999 and 40.0000076 by turns as its top settles (a probe of
+ *  every frame showed it), so a spec that measured right after opening failed now and then, under load. This waits for the animations
+ *  that end; one that never ends (a spinner) is not waited for, and one that was cancelled meanwhile counts as ended. */
+export async function settingsArrived(page: Page): Promise<void> {
+  const win = page.getByTestId("settings-window");
+  await expect(win).toBeVisible();
+  await win.evaluate(async (el) => {
+    const arriving = (el.parentElement ?? el).getAnimations({ subtree: true }).filter((a) => a.effect?.getComputedTiming().iterations !== Infinity);
+    await Promise.all(arriving.map((a) => a.finished.catch(() => undefined)));
+  });
 }
 
 /** Settings' developer pages, which live under its "Under the hood" entry: read from src/settings/pages.ts's text
@@ -78,11 +138,12 @@ export async function openHood(page: Page): Promise<void> {
   await expect(page.getByTestId("settings-hood-list")).toBeVisible();
 }
 
-/** Open a page of Settings (`accounts`, `terminal`, `bot-kami`...): the menu's account row opens Settings, and
- *  Settings' own list picks the page, under "Under the hood" for a developer page. The old sidebar's "You" row opened
- *  Accounts in one press. */
+/** Open a page of Settings (`accounts`, `terminal`, `bot-kami`...): the account menu opens Settings, and Settings' own
+ *  list picks the page, under "Under the hood" for a developer page. The old sidebar's "You" row opened Accounts in one
+ *  press. */
 export async function openSettings(page: Page, id: string): Promise<void> {
-  await page.getByTestId("nav-settings").click();
+  // already open (a spec that goes from one page of it to another): its list is there, and the name behind its scrim cannot be pressed
+  if ((await page.getByTestId("settings-window").count()) === 0) await settingsFromMenu(page);
   if (HOOD_IDS.includes(id)) await openHood(page);
   await page.getByTestId(`settings-nav-${id}`).click();
   await expect(page.getByTestId(`settings-page-${id}`)).toBeVisible();
@@ -98,7 +159,7 @@ export async function shortcutsPage(page: Page): Promise<void> {
 /** Open a thread from the History page, which lists every thread of the team: the thread trees under the bot rows
  *  left with the sidebar. History's rows carry no thread id, so the thread is found by its title. */
 export async function openThread(page: Page, title: string | RegExp): Promise<void> {
-  await page.getByTestId("menu-history").click();
+  await openHistory(page);
   await page.getByTestId("history-row").filter({ hasText: title }).click();
 }
 
@@ -106,6 +167,7 @@ export async function openThread(page: Page, title: string | RegExp): Promise<vo
  *  opens the chat with the card scrolled into view and focused. The page lists the newest ask first, where the strip
  *  listed the oldest first, so `nth` counts from the newest. */
 export async function openNeed(page: Page, nth = 0): Promise<void> {
+  await leaveSettings(page);
   await page.getByTestId("menu-needs").click();
   await page.getByTestId("needs-row").nth(nth).click();
 }

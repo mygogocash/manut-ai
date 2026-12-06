@@ -21,6 +21,7 @@ import type { ApprovalAsk, AskNote, AskState, AskView, MacRemote, MessageView, O
 import "./machines.css";
 import { MachinePreviewPanel } from "./Preview";
 import { MachineDrafts, MachineFilesPanel } from "./Files";
+import { MachineEditorPanel } from "./Editor";
 import { dayTime } from "../app/time";
 import { answerOf, EMPTY, type Pick } from "../chat/cards/answers";
 import { type Key, t } from "../i18n";
@@ -56,6 +57,9 @@ const NOTE_WORDS: Record<AskNote, Key> = {
   no_lane: "machines.note.no_lane",
   path_refused: "machines.note.path_refused",
   unread: "machines.note.unread",
+  no_editor: "machines.note.no_editor",
+  no_project: "machines.note.no_project",
+  role: "machines.note.role",
   not_editable: "machines.note.not_editable",
   too_large: "machines.note.too_large",
   unwritten: "machines.note.unwritten",
@@ -91,6 +95,9 @@ const NOTE_TONE: Record<AskNote, "ok" | "info" | "warn"> = {
   no_lane: "info",
   path_refused: "warn",
   unread: "warn",
+  no_editor: "warn",
+  no_project: "warn",
+  role: "warn",
   not_editable: "warn",
   too_large: "warn",
   unwritten: "warn",
@@ -392,6 +399,7 @@ export function MachineChatView({ remote, machine, onClose, now = Date.now() }: 
         )}
         {chat && chat.chat.startsWith("agent:") && <MachinePreviewPanel key={`preview:${chat.chat}`} remote={remote} />}
         {chat && chat.chat.startsWith("agent:") && <MachineFilesPanel key={`files:${chat.chat}`} remote={remote} files={open?.files} chat={chat.chat} machine={machine || t("machines.aMachine")} note={(n) => <Note note={n} />} />}
+        {chat && chat.chat.startsWith("agent:") && <MachineEditorPanel key={`editor:${chat.chat}`} remote={remote} name={machine} chat={chat.chat} />}
         {/* The person's unsaved edits stay after the greyed view's clear, Back and another chat (item 278i). */}
         <MachineDrafts remote={remote} drafts={view.drafts ?? []} machine={machine || t("machines.aMachine")} shown={chat && open?.files?.file?.hash && remote.may("file_save") ? { chat: chat.chat, path: open.files.file.path } : null} />
         {chat && chat.chat.startsWith("agent:") && <SendBox key={chat.chat} remote={remote} />}

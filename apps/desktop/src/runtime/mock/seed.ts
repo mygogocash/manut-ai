@@ -22,7 +22,7 @@ const DEMO_PROVIDER = "demo";
 
 export const BOT_SEED: readonly BotSeed[] = [
   // Buddy's model is whatever answers it, the person's own coding agent (host.ts reads it from buddy.ts), never a demo one
-  { name: "buddy", display_name: "Buddy", is_default: true, description: "Your assistant", status: "online", model: "", provider: "", reasoning: "" },
+  { name: "buddy", display_name: "Manut", is_default: true, description: "Your assistant", status: "online", model: "", provider: "", reasoning: "" },
   { name: "nam", display_name: "Nam", is_default: false, description: "Sales chat", status: "online", model: "demo-standard", provider: DEMO_PROVIDER, reasoning: "low" },
   { name: "pim", display_name: "Pim", is_default: false, description: "Content", status: "online", model: "demo-standard", provider: DEMO_PROVIDER, reasoning: "medium" },
   { name: "ton", display_name: "Ton", is_default: false, description: "Books", status: "online", model: "demo-careful", provider: DEMO_PROVIDER, reasoning: "high" },
@@ -32,8 +32,10 @@ export const BOT_SEED: readonly BotSeed[] = [
 export const PROVIDERS: readonly ModelProvider[] = [{ slug: DEMO_PROVIDER, name: "Demo runtime", models: ["demo-standard", "demo-careful"] }];
 export const REASONING_LEVELS: readonly string[] = ["none", "low", "medium", "high"];
 
-/** [role, text, seconds ago]. Kept short: the point is that a chat opens with something in it. */
-export type HistorySeed = readonly ["user" | "assistant", string, number];
+/** [role, text, seconds ago], and for an answer about one of the team's jobs the job it is about (item 325): its card opens the
+ *  job's steps, or with `draft` the draft it wrote, in the canvas beside the chat. Kept short: the point is that a chat opens
+ *  with something in it. */
+export type HistorySeed = readonly ["user" | "assistant", string, number, { id: string; draft: boolean }?];
 
 export const HISTORY_SEED: Readonly<Record<string, readonly HistorySeed[]>> = {
   // Buddy's welcome is in the person's language and says how Buddy answers (`buddy.hello`, host.ts): Buddy answers
@@ -41,9 +43,11 @@ export const HISTORY_SEED: Readonly<Record<string, readonly HistorySeed[]>> = {
   buddy: [],
   nam: [
     ["user", "Did anyone ask about delivery today?", 2 * 3600],
-    ["assistant", "Three customers did. I drafted a reply for each and I am waiting for you before anything is sent.", 2 * 3600 - 30],
+    ["assistant", "Three customers did. I drafted a reply for each and I am waiting for you before anything is sent.", 2 * 3600 - 30, { id: "weekend-replies", draft: false }],
   ],
   pim: [
+    ["user", "Write a teaser for the 12.12 sale on Instagram.", 18 * 3600 + 60],
+    ["assistant", "I wrote the 12.12 teaser. Nothing is posted until you approve it in Needs you.", 18 * 3600, { id: "teaser-post", draft: true }],
     ["user", "Draft a post for the weekend sale.", 5 * 3600],
     ["assistant", "Here is a first draft:\n\n> New arrivals this weekend. Come by on Saturday for the first look.\n\nI will not post it until you say so.", 5 * 3600 - 40],
   ],
@@ -60,11 +64,13 @@ export const SKILL_SEED: readonly Skill[] = [
 
 /** The composer's `/` menu: the demo runtime's own scripted turns, so they can be found without reading this file. */
 export const COMMAND_SEED: readonly SlashCommand[] = [
-  { name: "approve", description: "Demo: the team asks before it sends something", hint: "", kind: "command", prefix: "/" },
-  { name: "clarify", description: "Demo: the team asks one question", hint: "", kind: "command", prefix: "/" },
-  { name: "interview", description: "Demo: the team asks several questions at once", hint: "", kind: "command", prefix: "/" },
-  { name: "delegate", description: "Demo: two helpers work side by side", hint: "[fail]", kind: "command", prefix: "/" },
-  { name: "shops", description: "Demo: requests from both of your shops wait in Needs you", hint: "", kind: "command", prefix: "/" },
+  // No "Demo:" lead and no "[fail]" hint (item 306): a person sees this menu in Practice, so each row reads as a plain command.
+  // `/delegate fail` still makes the second helper fail (host.ts); only the menu stopped advertising it.
+  { name: "approve", description: "The team asks before it sends something", hint: "", kind: "command", prefix: "/" },
+  { name: "clarify", description: "The team asks one question", hint: "", kind: "command", prefix: "/" },
+  { name: "interview", description: "The team asks several questions at once", hint: "", kind: "command", prefix: "/" },
+  { name: "delegate", description: "Two helpers work side by side", hint: "", kind: "command", prefix: "/" },
+  { name: "shops", description: "Requests from both of your workspaces wait in Needs you", hint: "", kind: "command", prefix: "/" },
 ];
 
 /** What the scripted approval asks for: an outward-facing action, named exactly, as every real one will be. */
@@ -85,7 +91,7 @@ export const INTERVIEW_SEED = {
   status: "Planning the weekend promotion…",
   questions: [
     { qid: "q1", question: "Who is the promotion for?", choices: ["New customers", "Returning customers", "Both"] },
-    { qid: "q2", question: "Where should it run?", choices: ["LINE", "Facebook", "Instagram", "In the shop"], multi_select: true },
+    { qid: "q2", question: "Where should it run?", choices: ["LINE", "Facebook", "Instagram", "In person"], multi_select: true },
     { qid: "q3", question: "Anything to leave out?" },
   ],
 } as const;
@@ -118,6 +124,8 @@ export interface JobSeed {
   costSatang: number;
   tookSeconds: number | null;
   trace: readonly TraceStep[];
+  /** the words the member wrote for the owner to read, when the job drafted something (`Job.draft`) */
+  draft?: string;
 }
 
 const step = (tool: string, found: string, ms: number, more: Partial<Omit<TraceStep, "tool" | "found" | "ms">> = {}): TraceStep => ({
@@ -231,6 +239,7 @@ export const JOB_SEED: readonly JobSeed[] = [
     costSatang: 28,
     tookSeconds: 11,
     trace: [step("draft_post", "demo-standard, 588 tokens", 11_000, { costSatang: 28, tokens: 588 })],
+    draft: "12.12 is almost here. Our New Year gift sets are back, and you can pre-order from today.",
   },
   {
     id: "order-status",
@@ -272,13 +281,13 @@ export const ACTIVITY_SEED: readonly ActivitySeed[] = [
   { id: "e3", ago: 53 * MIN, who: "nam", kind: "signin", title: "Nam used the Carrier portal sign-in", item: "Carrier portal", job: null, approval: "Allowed for Nam in the vault", status: "used", where: "Vault", undo: "Nothing to undo. Nam only read tracking details.", note: "The vault typed the password in. Nam never saw it. Used to track 3 late parcels.", text: null },
   { id: "e4", ago: 56 * MIN, who: "nam", kind: "signin", title: "Nam used the Shopee Seller Centre sign-in", item: "Shopee Seller Centre", job: null, approval: "Allowed for Nam in the vault", status: "used", where: "Vault", undo: "Nothing to undo. Nam only read orders.", note: "The vault typed the password in. Nam never saw it. Used to find orders more than 2 days late.", text: null },
   { id: "e5", ago: 3 * HOUR + 8 * MIN, who: "ton", kind: "msg", title: "Ton sent you the daily sales summary", item: "Daily sales summary", job: "daily-summary", approval: "You approved it", status: "sent", where: "This app", undo: "Not needed. It went only to you.", note: "14 orders and ฿8,420 yesterday.", text: null },
-  { id: "e6", ago: 3 * HOUR + 10 * MIN, who: "buddy", kind: "msg", title: "Buddy sent you the morning brief", item: "Morning brief", job: null, approval: "A routine, no approval needed", status: "sent", where: "This app", undo: "Not needed. It went only to you.", note: "14 orders and ฿8,420 yesterday. Five chats are waiting, and the jasmine candle is down to 4.", text: null },
+  { id: "e6", ago: 3 * HOUR + 10 * MIN, who: "buddy", kind: "msg", title: "Manut sent you the morning brief", item: "Morning brief", job: null, approval: "A routine, no approval needed", status: "sent", where: "This app", undo: "Not needed. It went only to you.", note: "14 orders and ฿8,420 yesterday. Five chats are waiting, and the jasmine candle is down to 4.", text: null },
   { id: "e7", ago: 18 * HOUR, who: "pim", kind: "post", title: "Pim asked to post the 12.12 teaser on Instagram", item: "12.12 teaser post", job: "teaser-post", approval: "Waiting for you", status: "needs_you", where: "Instagram", undo: "Nothing is posted until you approve.", note: "", text: { body: "12.12 นี้ เซ็ตของขวัญปีใหม่กลับมาแล้วค่ะ สั่งจองล่วงหน้าได้ตั้งแต่วันนี้", private: false } },
   { id: "e8", ago: 20 * HOUR, who: "nam", kind: "msg", title: "Nam replied to 5 customers about their orders", item: "Order-status replies", job: "order-status", approval: "Allowed alone under Small things alone", status: "sent", where: "Shopee chat", undo: "No. Sent messages can’t be taken back.", note: "Order-status questions only. Everything else waited for you.", text: { body: "ออเดอร์ของคุณลูกค้าส่งออกแล้วค่ะ ดูเลขพัสดุได้ในแชตนี้เลยนะคะ", private: true } },
   { id: "e9", ago: 21 * HOUR, who: OWNER, kind: "settings", title: "You set Nam to Small things alone", item: "Nam’s settings", job: null, approval: "Your own change", status: "changed", where: "Team, Nam", undo: "Yes. Pick another level on Nam’s page.", note: "Before: Asks every time.", text: null },
   { id: "e10", ago: 2 * DAY + 3 * HOUR, who: "pim", kind: "post", title: "Pim posted the jasmine candle photo on Facebook", item: "Jasmine candle post", job: null, approval: "You approved it", status: "posted", where: "Facebook", undo: "Yes. You can delete the post.", note: "", text: { body: "เทียนหอมกลิ่นมะลิพร้อมส่งแล้วค่ะ สั่งได้ทาง LINE และ Shopee", private: false } },
   { id: "e11", ago: 3 * DAY + 4 * HOUR, who: "ton", kind: "money", title: "Ton closed yesterday’s books", item: "Yesterday’s books", job: null, approval: "A routine, no approval needed", status: "checked", where: "Books", undo: "Yes. Reopen the day in Books.", note: "14 orders and ฿8,420. Nothing needs you.", text: null },
-  { id: "e12", ago: 6 * DAY + 5 * HOUR, who: "buddy", kind: "msg", title: "Buddy sent you the weekly report", item: "Weekly report", job: null, approval: "A routine, no approval needed", status: "sent", where: "This app and your LINE", undo: "Not needed. It went only to you.", note: "Sales ฿52,860, up 12% on the week before.", text: null },
+  { id: "e12", ago: 6 * DAY + 5 * HOUR, who: "buddy", kind: "msg", title: "Manut sent you the weekly report", item: "Weekly report", job: null, approval: "A routine, no approval needed", status: "sent", where: "This app and your LINE", undo: "Not needed. It went only to you.", note: "Sales ฿52,860, up 12% on the week before.", text: null },
   { id: "e13", ago: 11 * DAY + 6 * HOUR, who: OWNER, kind: "signin", title: "You added the Carrier portal sign-in to the vault", item: "Carrier portal", job: null, approval: "Your own change", status: "changed", where: "Vault", undo: "Yes. Remove it in Connections.", note: "Allowed for Nam only.", text: null },
   { id: "e14", ago: 19 * DAY + 7 * HOUR, who: OWNER, kind: "settings", title: "You set the AI budget limit to ฿300", item: "Budget and plan", job: null, approval: "Your own change", status: "changed", where: "Customize, budget and plan", undo: "Yes. Change the limit at any time.", note: "Before: ฿250.", text: null },
 ];

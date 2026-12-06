@@ -147,7 +147,15 @@ describe("what can be pressed", () => {
 
   it("holds both buttons while the files are being put back, once", () => {
     const p = props({ busy: true });
-    expect(byId(p, "bring-back-go")[0].props.disabled).toBe(true);
+    // the kit's busy state: Bring it back keeps its place in the tab order and refuses the press itself, and says it is working
+    const go = byId(p, "bring-back-go")[0];
+    expect(go.props["aria-busy"]).toBe(true);
+    expect(go.props["aria-disabled"]).toBe(true);
+    // a press of it does nothing, however it comes
+    const press = vi.fn();
+    (go.props.onClick as (e: { preventDefault(): void }) => void)({ preventDefault: press });
+    expect(press).toHaveBeenCalledTimes(1);
+    expect(p.onGo).not.toHaveBeenCalled();
     expect(byId(p, "bring-back-close")[0].props.disabled).toBe(true);
     expect(html(p)).toContain("Bringing it back…");
   });

@@ -3,9 +3,10 @@ import { expect, test, type Page } from "@playwright/test";
 import { mkdirSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
-import { chatOpen } from "./start";
+import { chatOpen, settingsFromMenu } from "./start";
+import { MOCK_PORT } from "./mockPort";
 
-const MOCK = Number(process.env.MANUT_MOCK_PORT || 5308);
+const MOCK = MOCK_PORT;
 const SHOTS = join(dirname(fileURLToPath(import.meta.url)), "__shots__");
 
 test.use({ colorScheme: "dark" });
@@ -123,16 +124,21 @@ test("settings opens and closes; theme Light sets data-theme; bot pages", async 
   await page.emulateMedia({ colorScheme: "dark" });
   await page.addInitScript(() => localStorage.removeItem("manut.theme"));
   await open(page);
-  await page.getByTestId("nav-settings").click();
+  await settingsFromMenu(page);
   const view = page.getByTestId("settings-view");
   await expect(view).toBeVisible();
-  await expect(page.getByTestId("composer")).toHaveCount(0);
+  // Settings is a window over the app (item 326): the chat stays drawn behind it, under the dimmed back, and is not the page
+  await expect(page.getByTestId("composer")).toHaveCount(1);
+  await expect(page.getByTestId("settings-window")).toBeVisible();
   // (no Providers: the fork removed it with Hermes' sign-in)
-  for (const label of ["Kami", "Friren", "Hermes", "General", "Computer"])
-    await expect(view.locator(".st-nav").getByRole("button", { name: label, exact: true })).toBeVisible();
+  // the list is a tab list: each entry is a tab
+  for (const label of ["Kami", "Friren", "Hermes", "General", "Appearance", "Computer"])
+    await expect(view.locator(".st-nav").getByRole("tab", { name: label, exact: true })).toBeVisible();
 
-  // General: theme
+  // General opens first; the theme is Appearance's page since item 326
   await expect(page.getByTestId("settings-nav-general")).toHaveAttribute("aria-current", "page");
+  await page.getByTestId("settings-nav-appearance").click();
+  await expect(page.getByTestId("settings-nav-appearance")).toHaveAttribute("aria-current", "page");
   const theme = page.getByTestId("theme-seg");
   await expect(theme.getByRole("radio", { name: "System" })).toHaveAttribute("aria-checked", "true");
   await theme.getByRole("radio", { name: "Light" }).click();
@@ -177,7 +183,7 @@ test("Settings › Computer reads both permissions, opens each pane by name, and
     w.__manutComputer = { status: { accessibility: true, screen: false, signed: false }, opened: [] };
   });
   await open(page);
-  await page.getByTestId("nav-settings").click();
+  await settingsFromMenu(page);
   await page.getByTestId("settings-nav-computer").click();
   const body = page.getByTestId("settings-page-computer");
   await expect(page.getByTestId("computer-status")).toHaveAttribute("data-ready", "false");
@@ -253,14 +259,14 @@ test("screenshots: settings in dark and light", async ({ page }) => {
   await page.emulateMedia({ colorScheme: "dark" });
   await page.addInitScript(() => localStorage.removeItem("manut.theme"));
   await open(page);
-  await page.getByTestId("nav-settings").click();
+  await settingsFromMenu(page);
   await page.getByTestId("settings-nav-bot-kami").click();
   await expect(page.getByTestId("settings-page-bot-kami")).toContainText("Opus 5.5");
   await expect(page.getByTestId("settings-page-bot-kami")).toContainText("2 routines");
   await page.mouse.move(700, 600);
   await page.screenshot({ path: join(SHOTS, "settings-dark.png") });
 
-  await page.getByTestId("settings-nav-general").click();
+  await page.getByTestId("settings-nav-appearance").click();
   await page.getByTestId("theme-seg").getByRole("radio", { name: "Light" }).click();
   await expect(page.locator("html")).toHaveAttribute("data-theme", "light");
   await page.getByTestId("settings-nav-bot-kami").click();

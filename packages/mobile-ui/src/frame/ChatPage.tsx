@@ -1,0 +1,421 @@
+// One chat on the phone (item 330; machines.md, "Chat on the phone"): what the Mac says of its link, the messages and
+// asks oldest to newest, and the box at the foot, above the keyboard. It is drawn from the chat's `MacRemote` alone, as
+// the Your Mac page's chat is (apps/web/src/app/mac/MacTab.tsx, `ChatScreen`), and answers only through it: an ask in the
+// thread is the Mac's own card, with its own buttons.
+//
+// The states, as the flow names them and as the code does each:
+// - Loading: a skeleton answer while the chat loads; "Still loading" if the Mac is slow.
+// - Offline, or the Mac away: a thin banner in the Mac's words, and what is shown greyed with the time it was current.
+//   Nothing waits to be sent: an answer needs the Mac's own fresh challenge, so the phone answers only while connected.
+// - Partial: a chat kept from before shows at once, says when it was current, and is brought up to date.
+// - No permission: the box says messages are sent from the Mac, with a lock, since the app watches and answers only.
+// - Error: an answer that did not go says why on its card. Success: the card settles.
+//
+// Item 338 (Gate G7) made it the mobile chat screen. The companion, the Manut tab's one conversation, draws Manut's answers
+// in bubbles; a task or code chat draws them full width with no bubble; the person's own words are in a bubble in both. A
+// message the person sends carries an honest receipt (chat/model.ts): Sending, Queued or Didn't send with Try again, and
+// never Seen. The page scrolls under the shell's floating title, behind its one blur (shell.css `.ps-blur`).
+import { FAMILY } from "@manut/faces";
+import { whenText } from "@manut/format";
+import type { AskView, MacRemote, MacView, MessageView } from "@manut/machine-client";
+import { Banner, BrokenLinkIcon, Button, CloudOffIcon, Notice, Pulse, Skeleton } from "@manut/ui-kit";
+import { useEffect, useLayoutEffect, useRef, useState, type ReactNode } from "react";
+import { ApprovalCard, NoteBanner, QuestionCard, SettledAsk } from "../asks/AskCards";
+import { Composer } from "../chat/Composer";
+import { answerStyle, finalRefusal, receiptOf, reconcile, stillOutgoing, withReceipt, type AnswerStyle, type Outgoing } from "../chat/model";
+import { Picture } from "../mac/MachineWork";
+import type { FrameWords, MobileStrings } from "../strings/frame";
+import type { MacStrings } from "../strings/mac";
+import { MemberFace } from "./Face";
+import { LockIcon, StopIcon } from "./icons";
+import { chatLive, folds, memberOf, type ChatPlace } from "./model";
+import "../chat/chat.css";
+
+type Paired = Extract<MacView, { phase: "paired" }>;
+
+/** A thread's item: a message, or an ask where it was asked. */
+type Item = { readonly ts: number; readonly message: MessageView } | { readonly ts: number; readonly ask: AskView };
+
+/** The messages and asks in the order they came, oldest first, a message before an ask of the same second. */
+export function threadOf(messages: readonly MessageView[], asks: readonly AskView[]): Item[] {
+  const items: Item[] = [...messages.map((message) => ({ ts: message.ts, message })), ...asks.map((ask) => ({ ts: ask.ts, ask }))];
+  return items.toSorted((a, b) => a.ts - b.ts || Number("ask" in a) - Number("ask" in b));
+}
+
+/** What the Mac says of the link, under the top bar: nothing while connected, a pulse while reaching it, and a thin banner
+ *  in the Mac's words while it is down, with when what is shown was current. */
+export function LinkBanner({ s, view, now }: { s: MobileStrings; view: Paired; now: number }) {
+  const m = s.mac;
+  if (view.link === "live" || view.forgotten) return null;
+  if (view.link === "connecting" && view.down === null) {
+    return (
+      <p className="pf-status" role="status">
+        <Pulse />
+        {m.reaching}
+      </p>
+    );
+  }
+  const asOf = view.open?.loaded ? (view.open.asOf ?? view.confirmedAt) : view.confirmedAt;
+  const shown = (view.open !== null || view.chats !== null) && !view.cleared;
+  const words = `${m.down(view.down ?? "lost", null)}${shown && asOf !== null ? ` ${m.greyed(whenText(s, new Date(asOf).toISOString(), now))}` : ""}`;
+  return (
+    <div className="pf-banner">
+      <Banner tone="warn" icon={<CloudOffIcon />} say={m.down(view.down ?? "lost", null)} testId="phone-down">
+        {words}
+      </Banner>
+    </div>
+  );
+}
+
+/** A message's words, folded past twelve lines with Show all, and its pictures. */
+function Words({ m, words, message, remote }: { m: MacStrings; words: FrameWords; message: Pick<MessageView, "id" | "text" | "pictures">; remote: MacRemote | null }) {
+  const [open, setOpen] = useState(false);
+  const long = folds(message.text);
+  return (
+    <>
+      <p className={`pf-text${long && !open ? " pf-fold" : ""}`}>{message.text}</p>
+      {long && (
+        <Button kind="quiet" className="pf-more-btn" aria-expanded={open} onClick={() => setOpen(!open)}>
+          {open ? words["phone.showLess"] : words["phone.showAll"]}
+        </Button>
+      )}
+      {remote && message.pictures?.map((p) => <Picture key={p.index} m={m} remote={remote} message={message.id} index={p.index} name={p.name} />)}
+    </>
+  );
+}
+
+/** A message: the person's on the right in a bubble. An answer in the companion is a bubble on the left, named for a screen
+ *  reader (the floating title already shows whose it is); in a task or code chat it is full width under the member's face
+ *  and name where the chat names them, else under the word Reply. */
+function Bubble({ m, words, message, member, remote, when, style }: { m: MacStrings; words: FrameWords; message: MessageView; member: string | null; remote: MacRemote; when: string; style: AnswerStyle }) {
+  const text = <Words m={m} words={words} message={message} remote={remote} />;
+  if (message.role === "user") {
+    return (
+      <article className="pf-you" aria-label={`${m.you}, ${when}`} data-message={message.id}>
+        {text}
+      </article>
+    );
+  }
+  const name = member === "manut" ? words["phone.manut"] : m.reply;
+  if (style === "bubble") {
+    return (
+      <article className="pf-reply pc-bubbled" aria-label={`${name}, ${when}`} data-message={message.id} data-style="bubble">
+        <div className="pc-bubble">{text}</div>
+      </article>
+    );
+  }
+  return (
+    <article className="pf-reply pc-flat" data-message={message.id} data-style="flat">
+      <div className="pc-who-row">
+        {member ? <MemberFace member={member} size={24} /> : <span className="pf-face-gap" aria-hidden="true" />}
+        <p className="pf-who">
+          {name}
+          <span className="pf-when">{`, ${when}`}</span>
+        </p>
+      </div>
+      <div className="pf-reply-body">{text}</div>
+    </article>
+  );
+}
+
+/** A message the person sent from this phone that the chat does not hold yet, with its receipt. Didn't send says why, in the
+ *  Mac's words where it gave them, and offers Try again unless the Mac's refusal is one sending again cannot change
+ *  (`finalRefusal`): then the one plain line is all. Nothing here ever says Seen. */
+function Sent({ m, words, out, why, final, confirm, again }: { m: MacStrings; words: FrameWords; out: Outgoing; why: string | null; final: boolean; confirm: (() => void) | null; again: () => void }) {
+  const receipt = out.receipt === "sending" ? words["phone.sending"] : out.receipt === "queued" ? words["phone.queued"] : words["phone.notSent"];
+  return (
+    <div className="pc-out" data-receipt={out.receipt} data-testid="chat-outgoing">
+      <article className="pf-you" aria-label={`${m.you}, ${receipt}`}>
+        <Words m={m} words={words} message={{ id: `out-${out.key}`, text: out.text }} remote={null} />
+      </article>
+      <p className="pc-receipt" role={out.receipt === "failed" ? "alert" : "status"} data-testid="chat-receipt">
+        {receipt}
+        {out.receipt === "failed" && why ? <span className="pc-why">{`. ${why}`}</span> : null}
+      </p>
+      {out.receipt === "sending" && confirm && (
+        // The passkey prompt was closed or did not open: it opens again only inside a tap, as iOS requires.
+        <Button kind="secondary" className="pc-again" onClick={confirm} testId="chat-confirm">
+          {m.confirm}
+        </Button>
+      )}
+      {out.receipt === "failed" && !final && (
+        <Button kind="secondary" className="pc-again" onClick={again} testId="chat-again">
+          {words["phone.tryAgain"]}
+        </Button>
+      )}
+    </div>
+  );
+}
+
+/** Why a send did not go, in the Mac's words, from the operation's note. */
+function whyNot(m: MacStrings, note: string | null): string | null {
+  if (note === null || note === "done") return null;
+  if (note === "no_answer") return m.actionUnknown;
+  return (m.notes as Record<string, string>)[note] ?? null;
+}
+
+export function ChatPage({ s, words, remote, place, now, companion = false }: {
+  s: MobileStrings;
+  words: FrameWords;
+  remote: MacRemote;
+  place: ChatPlace;
+  now: number;
+  /** The Manut tab's one conversation (Gate G7): Manut's answers in bubbles. A task or code chat's are full width. */
+  companion?: boolean;
+}) {
+  const m = s.mac;
+  const view = remote.view;
+  const style = answerStyle(companion);
+  const scroller = useRef<HTMLDivElement>(null);
+  const atEnd = useRef(true);
+  const seen = useRef<{ chat: string; ids: Set<string> } | null>(null);
+  const [said, setSaid] = useState("");
+  const [outgoing, setOutgoing] = useState<readonly Outgoing[]>([]);
+  const [why, setWhy] = useState<ReadonlyMap<number, { text: string | null; final: boolean }>>(() => new Map());
+  const nextKey = useRef(0);
+  const paired = view.phase === "paired" ? view : null;
+  const open = paired?.open?.view.chat === place.chat ? paired.open : null;
+  const member = memberOf(place.chat, FAMILY);
+  const items = open?.loaded ? threadOf(open.view.messages, open.view.asks) : [];
+  const heldMessages = open?.loaded ? open.view.messages : null;
+  // The ids of messages that have answered a send already dropped: pruning must not hand them to a twin send again.
+  const claimed = useRef<Set<string>>(new Set());
+  const pending = stillOutgoing(outgoing, heldMessages ?? [], claimed.current);
+  // A send whose message has arrived is dropped from what is kept, with its failure reason: the client holds only the newest
+  // messages, so one kept here would show its receipt again, and Try again for a delivered message, once it scrolled out.
+  useEffect(() => {
+    if (!heldMessages) return;
+    const gone = reconcile(outgoing, heldMessages, claimed.current);
+    if (gone.size === 0) return;
+    for (const id of gone.values()) claimed.current.add(id);
+    setOutgoing((was) => was.filter((o) => !gone.has(o.key)));
+    setWhy((was) => {
+      const next = new Map(was);
+      for (const k of gone.keys()) next.delete(k);
+      return next;
+    });
+  }, [outgoing, heldMessages]);
+  const last = items.at(-1);
+  const lastKey = `${last ? ("message" in last ? `m${last.message.id}` : `a${last.ask.id}${last.ask.open ? "" : "x"}`) : ""}/${pending.map((o) => `${o.key}${o.receipt}`).join(",")}`;
+
+  /** Sends `text` to the chat through its remote, the one road, and keeps its receipt honest: Sending until the Mac answers,
+   *  then Queued (until the chat holds it) or Didn't send. */
+  const send = (text: string, again?: Outgoing) => {
+    const ids = new Set((open?.loaded ? open.view.messages : []).map((msg) => msg.id));
+    const key = again?.key ?? nextKey.current++;
+    atEnd.current = true;
+    setOutgoing((was) => (again ? withReceipt(was, key, "sending") : [...was, { key, text, receipt: "sending", before: ids }]));
+    const was = remote.view.phase === "paired" ? remote.view.operation : null;
+    void remote.sendMessage(text).then((answer) => {
+      const after = remote.view;
+      // The operation's note belongs to the send that wrote it. A send that came back with no answer and left the operation
+      // as it found it never started one (another was busy, or the grant fell meanwhile), so the note there is an earlier
+      // send's: reading it would hand this send that one's final refusal and take its Try again away.
+      const own = after.phase === "paired" && (answer !== null || after.operation !== was);
+      const note = own && after.phase === "paired" ? after.operation.note : null;
+      const receipt = receiptOf(answer);
+      const failed = receipt === "failed";
+      setWhy((was) => new Map(was).set(key, { text: failed ? whyNot(m, note ?? "no_answer") : null, final: failed && finalRefusal(note) }));
+      setOutgoing((was) => withReceipt(was, key, receipt));
+    });
+  };
+
+  // The thread opens at its newest end, and follows what arrives while the person is there; one who scrolled back to read
+  // stays where they are. A chat just opened is at its end, wherever the last one was left, so that is settled first.
+  const shownChat = useRef<string | null>(null);
+  useLayoutEffect(() => {
+    if (shownChat.current !== place.chat) {
+      shownChat.current = place.chat;
+      atEnd.current = true;
+    }
+    const el = scroller.current;
+    if (el && atEnd.current) el.scrollTop = el.scrollHeight;
+  }, [place.chat, open?.loaded, lastKey]);
+
+  // A reply that arrives while the chat is on screen is said once, whole (the flow's last block): the Mac sends each
+  // message complete, so nothing is said word by word. What the chat held when it opened is not said again.
+  useLayoutEffect(() => {
+    if (!open?.loaded) return;
+    const ids = new Set(open.view.messages.map((msg) => msg.id));
+    const before = seen.current;
+    seen.current = { chat: place.chat, ids };
+    if (!before || before.chat !== place.chat) return;
+    const fresh = open.view.messages.filter((msg) => !before.ids.has(msg.id) && msg.role !== "user").at(-1);
+    if (fresh) setSaid(`${member === "manut" ? words["phone.manut"] : m.reply}: ${fresh.text}`);
+  }, [open, place.chat, member, words, m.reply]);
+
+  if (!paired) {
+    // A Mac the phone cannot reach because the relay is off says so, as the Home page's banner does; one still being
+    // checked shows nothing yet, so a chat opened early has its place held without a flash of warning.
+    if (view.phase === "unavailable") {
+      return (
+        <div className="pf-scroll">
+          <div className="pf-page">
+            <Notice icon={<CloudOffIcon />} title={m.unavailableTitle} body={m.unavailableBody} />
+          </div>
+        </div>
+      );
+    }
+    return <div className="pf-scroll" />;
+  }
+  if (paired.forgotten) {
+    // The Mac no longer knows this phone: More › Machines is where it is forgotten here, or paired again.
+    return (
+      <div className="pf-scroll">
+        <div className="pf-page">
+          <Notice icon={<BrokenLinkIcon />} title={m.forgottenTitle} body={m.forgottenBody} />
+        </div>
+      </div>
+    );
+  }
+  const live = paired.link === "live";
+  const answerable = chatLive(paired) && open !== null;
+  const greyed = !live && !paired.cleared;
+  const catchingUp = live && !!open && open.loaded && !open.current && open.asOf !== null;
+  const when = (seconds: number) => whenText(s, new Date(seconds * 1000).toISOString(), now);
+  const state = open?.view.state ?? null;
+
+  let body: ReactNode;
+  if (paired.cleared) {
+    body = <Notice icon={<CloudOffIcon />} title={m.clearedTitle} body={m.clearedBody} />;
+  } else if (!open) {
+    body = paired.chatGone ? (
+      <div className="pf-banner">
+        <Banner tone="warn" say={m.chatGone} testId="phone-chat-gone">
+          {m.chatGone}
+        </Banner>
+      </div>
+    ) : (
+      <ChatSkeleton label={m.chatLoading} />
+    );
+  } else {
+    body = (
+      <>
+        {catchingUp && (
+          <p className="pf-line" role="status" data-testid="phone-catching-up">
+            <Pulse />
+            {m.catchingUp(whenText(s, new Date(open.asOf!).toISOString(), now))}
+          </p>
+        )}
+        {!open.loaded && (live || paired.link === "connecting" ? <ChatSkeleton label={m.chatLoading} /> : <p className="pf-line" role="status">{m.chatNotLoaded}</p>)}
+        {open.slow && live && (
+          <p className="pf-line" role="status">
+            <Pulse />
+            {m.stillLoading}
+          </p>
+        )}
+        {items.map((item) =>
+          "message" in item ? (
+            <Bubble key={`m${item.message.id}`} m={m} words={words} message={item.message} member={member} remote={remote} when={when(item.message.ts)} style={style} />
+          ) : item.ask.open ? (
+            <div key={`a${item.ask.id}`} className="pf-ask">
+              {item.ask.kind === "approval" ? (
+                <ApprovalCard m={m} ask={item.ask} state={open.asks.get(item.ask.id) ?? null} live={answerable} waiting={catchingUp} remote={remote} />
+              ) : (
+                <QuestionCard m={m} ask={item.ask} state={open.asks.get(item.ask.id) ?? null} live={answerable} waiting={catchingUp} remote={remote} />
+              )}
+            </div>
+          ) : (
+            <ul key={`a${item.ask.id}`} className="pf-settled">
+              <SettledAsk m={m} ask={item.ask} note={open.asks.get(item.ask.id)?.note ?? null} />
+            </ul>
+          ),
+        )}
+        {pending.map((out) => (
+          <Sent
+            key={`o${out.key}`}
+            m={m}
+            words={words}
+            out={out}
+            why={why.get(out.key)?.text ?? null}
+            final={why.get(out.key)?.final ?? false}
+            confirm={paired.operation.confirm}
+            again={() => {
+              if (!paired.operation.busy) send(out.text, out);
+            }}
+          />
+        ))}
+        {open.loaded && open.view.messages.some((msg) => /https?:\/\//i.test(msg.text)) && <p className="hint pf-flat">{m.linksNote}</p>}
+      </>
+    );
+  }
+
+  const canSend = !!open && place.chat.startsWith("agent:") && remote.may("send");
+  const canStop = !!open && state !== null && state !== "done" && live && remote.may("stop");
+  return (
+    <>
+      <div
+        ref={scroller}
+        className="pf-scroll pc-scroll"
+        onScroll={(e) => {
+          const el = e.currentTarget;
+          atEnd.current = el.scrollTop + el.clientHeight >= el.scrollHeight - 80;
+        }}
+      >
+        {/* What the Mac says of its link stays in view under the floating title as the thread scrolls under it. */}
+        <div className="pc-link">
+          <LinkBanner s={s} view={paired} now={now} />
+        </div>
+        <div className="pf-thread" data-greyed={(greyed && !!open) || undefined} data-style={style} data-testid="phone-thread">
+          {body}
+        </div>
+      </div>
+      <footer className="pf-foot">
+        {open?.stopNote && <NoteBanner m={m} note={open.stopNote} />}
+        {state === "working" && (
+          <p className="pf-working" data-testid="phone-working">
+            {member && <MemberFace member={member} state="work" size={20} />}
+            <span className="pf-working-text">{open?.view.step ? m.stepNow(open.view.step) : m.states.working}</span>
+          </p>
+        )}
+        <div className="pf-box">
+          {canSend ? (
+            <div className="pf-send">
+              <Composer
+                key={place.chat}
+                label={m.messageLabel}
+                sendLabel={m.sendMessage}
+                // Until the chat is loaded there is no baseline of what it already holds, and an older message with the same words would be taken for this send arriving.
+                locked={paired.operation.busy || !!paired.operation.confirm || !open?.loaded}
+                send={(text) => send(text)}
+              />
+            </div>
+          ) : (
+            <p className="pf-pill" data-testid="phone-box-locked">
+              <LockIcon />
+              <span>{words["phone.boxLocked"]}</span>
+            </p>
+          )}
+          {canStop && (
+            <Button
+              kind="icon"
+              label={open?.stopping ? m.stopping : m.stop}
+              busy={open?.stopping}
+              className="pf-round"
+              onClick={() => void remote.stop()}
+              testId="phone-stop"
+            >
+              <StopIcon />
+            </Button>
+          )}
+        </div>
+        <p className="k-vh" aria-live="polite">
+          {said}
+        </p>
+      </footer>
+    </>
+  );
+}
+
+/** A skeleton answer while the chat loads, in the shape of one: the person's line, then the reply's. */
+function ChatSkeleton({ label }: { label: string }) {
+  return (
+    <div data-testid="phone-chat-loading">
+      <Skeleton label={label}>
+        <span className="k-skel pf-skel-you" />
+        <span className="k-skel" style={{ width: "78%" }} />
+        <span className="k-skel" style={{ width: "54%" }} />
+      </Skeleton>
+    </div>
+  );
+}

@@ -69,7 +69,7 @@ const turn = (events: BridgeEvent[]) => events.filter((e) => ["turn.start", "mes
 const chatRows = (threads: ThreadRow[]) => threads.filter((r) => r.kind === "chat");
 /** The `thread.removed` events: a thread event is not in the bridge's own union of events, so the comparison is made on the name as text. */
 const goneEvents = (events: BridgeEvent[]) => events.filter((e) => (e.event as string) === "thread.removed");
-const answerTo = (text: string) => `Buddy's answer to: ${text}`;
+const answerTo = (text: string) => `Manut's answer to: ${text}`;
 
 beforeEach(() => {
   vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout", "setInterval", "clearInterval", "Date"] });
@@ -83,8 +83,8 @@ afterEach(() => {
   vi.unstubAllGlobals();
 });
 
-describe("a message to Buddy", () => {
-  it("goes to POST /v1/chat/messages with exactly { text }, trimmed, and the owner session of the shop, and Buddy's answer shows as one turn", async () => {
+describe("a message to Manut", () => {
+  it("goes to POST /v1/chat/messages with exactly { text }, trimmed, and the owner session of the shop, and Manut's answer shows as one turn", async () => {
     const { api, req, events } = await opened();
     await req("chat.open", { bot: "buddy" });
     events.length = 0;
@@ -104,7 +104,7 @@ describe("a message to Buddy", () => {
     expect(turn(events).map((e) => e.event)).toEqual(["turn.start", "message", "turn.end"]);
   });
 
-  it("says its turn began when the message went, so the line counts the time Buddy took and not the moment the answer came", async () => {
+  it("says its turn began when the message went, so the line counts the time Manut took and not the moment the answer came", async () => {
     // the API takes six seconds over the answer
     const slow = (path: string) => (path === CHAT_MESSAGES_PATH ? new Promise<void>((done) => setTimeout(done, 6_000)) : null);
     const { req, events } = await opened({}, slow);
@@ -140,7 +140,7 @@ describe("a message to Buddy", () => {
     expect(api.to("GET", `/v1/chat/threads/${chatId(1)}`).map((c) => c.bearer)).toEqual([OWNER_A]);
   });
 
-  it("says an answer the provider refused with nothing said, and one cut at its length, so neither is taken for Buddy's whole word", async () => {
+  it("says an answer the provider refused with nothing said, and one cut at its length, so neither is taken for Manut's whole word", async () => {
     const { shops, req, events } = await opened();
     await req("chat.open", { bot: "buddy" });
     shops.chatAnswer = () => ({ text: "", stopReason: "refusal" });
@@ -292,9 +292,9 @@ describe("a refused message", () => {
   });
 
   it("says the words the brief names, in English", () => {
-    expect(t("rt.chat.disabled")).toBe("Buddy's chat is not on for this shop yet.");
-    expect(t("rt.chat.notConfigured")).toBe("Buddy cannot answer yet: the team's model is not set up.");
-    expect(t("rt.chat.rateLimited", { perHour: 60, time: "14:25" })).toBe("Buddy takes at most 60 messages an hour. Try again at 14:25.");
+    expect(t("rt.chat.disabled")).toBe("Manut's chat is not on for this workspace yet.");
+    expect(t("rt.chat.notConfigured")).toBe("Manut cannot answer yet: the team's model is not set up.");
+    expect(t("rt.chat.rateLimited", { perHour: 60, time: "14:25" })).toBe("Manut takes at most 60 messages an hour. Try again at 14:25.");
   });
 
   it("is refused here, with nothing sent, when it is blank or over 8,000 characters once trimmed, counted by character", async () => {
@@ -319,7 +319,7 @@ describe("a refused message", () => {
     expect(posts(api)).toHaveLength(1);
   });
 
-  it("is marked not sent with its reason under the app's own store, and an answered one shows Buddy's answer", async () => {
+  it("is marked not sent with its reason under the app's own store, and an answered one shows Manut's answer", async () => {
     const { shops, rt } = await opened();
     const store = createStore(rt, { firstRoster: "all", watchSeen: { get: () => null, set: () => {} } });
     await store.actions.init();
@@ -368,7 +368,7 @@ describe("while only a kept read of the shop is shown", () => {
 });
 
 describe("a shop the person helps at", () => {
-  it("posts nothing, makes no conversation, lists none and reads none: Buddy's chat is its owner's", async () => {
+  it("posts nothing, makes no conversation, lists none and reads none: Manut's chat is its owner's", async () => {
     const { api, req } = await opened();
     await req("shops.switch", { shop: SHOP_B.id });
     await req("chat.open", { bot: "buddy" });
@@ -401,7 +401,7 @@ describe("a task and a conversation", () => {
     expect(reads()).toBe(1);
   });
 
-  it("says nothing to a task, and removes none: it is the team's work, kept as Buddy's notes", async () => {
+  it("says nothing to a task, and removes none: it is the team's work, kept as Manut's notes", async () => {
     const { api, req } = await opened({ [SHOP_A.id]: { tasks: [workerTaskJson({ id: "worker-task-nam" })] } });
     expect(await refusal(req("chat.send", { bot: "buddy", session: "worker-task-nam", text: "Hello" }))).toEqual({ code: "task_thread", message: t("rt.chat.taskThread") });
     expect(await refusal(req("thread.remove", { bot: "buddy", thread: "worker-task-nam" }))).toEqual({ code: "not_yet", message: t("rt.notYet") });
@@ -414,7 +414,7 @@ describe("a task and a conversation", () => {
 });
 
 describe("the shop a chat is of", () => {
-  it("is the one Buddy's main chat was opened for, after the switcher moved; opened again, it is the shop shown", async () => {
+  it("is the one Manut's main chat was opened for, after the switcher moved; opened again, it is the shop shown", async () => {
     const { api, shops, req } = await opened();
     await req("chat.open", { bot: "buddy" });
     await req("shops.switch", { shop: SHOP_C.id });
@@ -794,7 +794,7 @@ describe("what is kept", () => {
     await vi.advanceTimersByTimeAsync(130_000);
     expect(disk.files.size).toBe(1);
     const kept = JSON.stringify(await keptPlain(disk));
-    for (const word of ["Somchai", "Buddy's answer", chatId(1)]) expect(kept, word).not.toContain(word);
+    for (const word of ["Somchai", "Manut's answer", chatId(1)]) expect(kept, word).not.toContain(word);
   });
 
   it("forgets every conversation when the person signs out", async () => {
@@ -813,7 +813,7 @@ describe("reading the API's answers", () => {
   const owner = { id: "m1", from: "owner", text: "Hi", at: "2026-11-27T01:00:00.000Z" };
   const buddy = { id: "m2", from: "buddy", text: "Hello!", at: "2026-11-27T01:00:05.000Z", stopReason: "end_turn" };
 
-  it("takes an exchange only whole, the owner's message then Buddy's", () => {
+  it("takes an exchange only whole, the owner's message then Manut's", () => {
     expect(decodeExchange({ thread, message: owner, answer: buddy, costSatang: 3 })).toEqual({
       thread: { id: chatId(1), title: "Hi", createdAt: Date.parse(thread.createdAt), updatedAt: Date.parse(thread.updatedAt), messageCount: 2 },
       message: { id: "m1", from: "owner", text: "Hi", at: Date.parse(owner.at) },
@@ -851,7 +851,13 @@ describe("reading the API's answers", () => {
     expect(decodeChatThreads({ nothing: [] })).toBeNull();
   });
 
-  it("says Buddy's words as they came, but for an answer refused with nothing said or one cut short", () => {
+  it("leaves companion segments out of the list of conversations, and keeps every task chat", () => {
+    const segment = { ...thread, id: chatId(2), companion: true, segment: 1 };
+    expect(decodeChatThreads({ threads: [segment, thread] })?.map((v) => v.id)).toEqual([chatId(1)]);
+    expect(decodeExchange({ thread: segment, message: owner, answer: buddy })).toBeNull();
+  });
+
+  it("says Manut's words as they came, but for an answer refused with nothing said or one cut short", () => {
     expect(answerText({ text: "Hello!", stopReason: "end_turn" })).toBe("Hello!");
     expect(answerText({ text: " ", stopReason: "refusal" })).toBe(t("rt.chat.answerRefused"));
     expect(answerText({ text: "I would rather not.", stopReason: "refusal" })).toBe("I would rather not.");
@@ -861,7 +867,7 @@ describe("reading the API's answers", () => {
 
 // Items 102l-3 and 102l-5: the reach cards' lines are fields of the message, never part of its words (docs/connected-chat.md, C;
 // src/jobs/reachMarks.ts). What the runtime posts, what it refuses first, and how it draws a conversation back from what the API kept.
-describe("Buddy's note and a message sent on (items 102l-3 and 102l-5)", () => {
+describe("Manut's note and a message sent on (items 102l-3 and 102l-5)", () => {
   const note = buddyNote([{ n: 1, title: "Price list for March" }], BUDDY_GRAMMAR);
   const asked = 'I will look.\n\n```manut-read\n{"chat":"1"}\n```';
 
@@ -877,6 +883,18 @@ describe("Buddy's note and a message sent on (items 102l-3 and 102l-5)", () => {
       expect(await refusal(req("chat.send", { bot: "buddy", text: "Hello", note: bad })), String(bad)).toMatchObject({ code: "invalid_request", message: t("rt.chat.refused") });
     }
     expect(posts(api)).toHaveLength(2);
+  });
+
+  it("has the fake API take a note with the head it had before item 320, as apps/api does, and refuse a note with any other head", async () => {
+    const { api } = await opened();
+    // posted straight to the fake: the runtime's own check refuses an older head first, and it is the fake's own answer that is held here
+    const post = (text: string, noted: string) =>
+      api.fetch(`${ORIGIN}${CHAT_MESSAGES_PATH}`, { method: "POST", headers: { authorization: `Bearer ${OWNER_A}`, "content-type": "application/json", accept: "application/json" }, body: JSON.stringify({ text, note: noted }) });
+    const older = note.replace("[Manut AI: a note to Manut]", "[Manut AI: a note to Buddy]");
+    expect(older).not.toBe(note);
+    expect((await post("Which prices changed?", note)).status).toBe(200);
+    expect((await post("Which prices changed?", older)).status).toBe(200);
+    expect((await post("Which prices changed?", note.replace("[Manut AI: a note to Manut]", "[Manut AI: a note to Someone]"))).status).toBe(400);
   });
 
   it("posts the title of the conversation the words were sent on from as a field of its own, trimmed, and nothing else with the words", async () => {
@@ -965,5 +983,116 @@ describe("Buddy's note and a message sent on (items 102l-3 and 102l-5)", () => {
     shops.chat[SHOP_A.id] = [made(chatId(7), "Which prices changed? [Manut AI: a note to Bud…"), made(chatId(8), "Price [draft] for March")];
     const { threads } = await req("thread.list", { bot: "buddy" });
     expect(chatRows(threads).map((r) => r.title).sort()).toEqual(["Price [draft] for March", "Which prices changed? [Manut AI: a note to Bud…"]);
+  });
+});
+
+// Item 238d (docs/connected-writes.md, 3): a text file held for Manut's next message and posted as its `file`, never inside its words.
+describe("a text file to Manut (item 238d)", () => {
+  const b64 = (text: string) => btoa(String.fromCharCode(...new TextEncoder().encode(text)));
+  const attach = (req: Req, name: string, text: string, kind = "file") => req("chat.attach", { bot: "buddy", kind, name, data_base64: b64(text) });
+
+  it("is held, answered with its id, and posted once as the next message's file, with the words alone in text", async () => {
+    const { api, req } = await opened();
+    await req("chat.open", { bot: "buddy" });
+    const held = await attach(req, "prices.csv", "rice,48\neggs,5");
+    expect(held).toEqual({ kind: "file", name: "prices.csv", text: "prices.csv", ref_text: "", id: expect.stringMatching(/^file-/) });
+    // attaching sends nothing
+    expect(posts(api)).toEqual([]);
+    await req("chat.send", { bot: "buddy", text: "What changed?", files: [held.id] });
+    expect(posts(api)).toEqual([[OWNER_A, { text: "What changed?", file: { name: "prices.csv", text: "rice,48\neggs,5" } }]]);
+    // posted once: the same id is not held any more
+    expect(await refusal(req("chat.send", { bot: "buddy", text: "Again", files: [held.id] }))).toEqual({ code: "file_gone", message: t("rt.chat.fileGone") });
+    expect(posts(api)).toHaveLength(1);
+  });
+
+  it("refuses a picture, a PDF, bytes that are not text, an empty file and one over 20,000 characters, holding nothing", async () => {
+    const { api, req } = await opened();
+    await req("chat.open", { bot: "buddy" });
+    expect(await refusal(attach(req, "shop.png", "x", "image"))).toEqual({ code: "not_text", message: t("rt.chat.fileNotText", { name: "shop.png" }) });
+    expect(await refusal(attach(req, "menu.pdf", "x", "file"))).toEqual({ code: "not_text", message: t("rt.chat.fileNotText", { name: "menu.pdf" }) });
+    expect(await refusal(req("chat.attach", { bot: "buddy", kind: "file", name: "a.bin", data_base64: btoa("\xff\xfe\xfd") }))).toMatchObject({ code: "not_text" });
+    expect(await refusal(attach(req, "nul.txt", "a\u0000b"))).toMatchObject({ code: "not_text" });
+    expect(await refusal(attach(req, "blank.txt", " \n "))).toEqual({ code: "invalid_file", message: t("rt.chat.fileEmpty", { name: "blank.txt" }) });
+    expect(await refusal(attach(req, "long.txt", "ก".repeat(20_001)))).toEqual({ code: "file_too_long", message: t("rt.chat.fileTooLong", { max: 20_000 }) });
+    // 20,000 Thai characters are taken, and a name is made one line with no double quote
+    const longest = await attach(req, ' my "list"\n.txt ', "ก".repeat(20_000));
+    expect(longest.name).toBe("my 'list' .txt");
+    await req("chat.send", { bot: "buddy", text: "Read this", files: [longest.id] });
+    expect(posts(api)[0]![1]).toEqual({ text: "Read this", file: { name: "my 'list' .txt", text: "ก".repeat(20_000) } });
+  });
+
+  it("goes one a message, drops what was held at the next send and at a shop switch, and never posts a file to another shop", async () => {
+    const { api, req } = await opened();
+    await req("chat.open", { bot: "buddy" });
+    const a = await attach(req, "a.txt", "one");
+    const b = await attach(req, "b.txt", "two");
+    expect(await refusal(req("chat.send", { bot: "buddy", text: "Both", files: [a.id, b.id] }))).toEqual({ code: "one_file", message: t("rt.chat.oneFile") });
+    // that send dropped both, so neither goes later
+    expect(await refusal(req("chat.send", { bot: "buddy", text: "Just a", files: [a.id] }))).toMatchObject({ code: "file_gone" });
+    const c = await attach(req, "c.txt", "three");
+    await req("shops.switch", { shop: SHOP_C.id });
+    expect(await refusal(req("chat.send", { bot: "buddy", text: "C", files: [c.id] }))).toMatchObject({ code: "file_gone" });
+    expect(posts(api)).toEqual([]);
+    // a send without files drops a held one too, and posts no file
+    const d = await attach(req, "d.txt", "four");
+    await req("chat.send", { bot: "buddy", text: "No file" });
+    expect(posts(api).map(([, body]) => body)).toEqual([{ text: "No file" }]);
+    expect(await refusal(req("chat.send", { bot: "buddy", text: "Late", files: [d.id] }))).toMatchObject({ code: "file_gone" });
+  });
+
+  it("drops a held file when the shop shown changes by making a shop or by the shown shop's place ending, and keeps it when making is refused", async () => {
+    const { api, shops, host, req } = await opened();
+    await req("chat.open", { bot: "buddy" });
+    const made = shopToken("pilot:made-1", "owner", 9);
+    let refuse = true;
+    api.on("POST", "/v1/shops/new", (call): FakeAnswer => {
+      if (refuse) return { status: 400, json: { error: "invalid_name" } };
+      const body = call.body as { name: string; ownerName: string; template: string | null };
+      shops.list.push({ id: "pilot:made-1", name: body.name, ownerName: body.ownerName, role: "owner" });
+      shops.tokens.set(made, { shop: "pilot:made-1", role: "owner" });
+      return { status: 201, json: { shop: { id: "pilot:made-1", name: body.name, ownerName: body.ownerName, template: body.template }, role: "owner", account: { id: "acc-9" }, session: { accessToken: made, expiresAt: new Date(NOW + 86_400_000).toISOString() } } };
+    });
+    const params = { name: "New shop", ownerName: "Dao", template: null };
+    const first = await attach(req, "a.txt", "one");
+    await refusal(req("shops.make", params));
+    // a refused creation changes nothing shown, so the file stays held
+    expect(await refusal(req("chat.send", { bot: "buddy", text: "Still", files: [first.id] }))).not.toMatchObject({ code: "file_gone" });
+    refuse = false;
+    const second = await attach(req, "b.txt", "two");
+    await req("shops.make", params);
+    expect(await refusal(req("chat.send", { bot: "buddy", text: "Made", files: [second.id] }))).toMatchObject({ code: "file_gone" });
+    // the shown shop's place ending shows another shop, which never gets the file either
+    await req("chat.open", { bot: "buddy" });
+    const third = await attach(req, "c.txt", "three");
+    (host as unknown as { depart(left: { shop: string; departure: { why: string; at: null } }[]): void }).depart([{ shop: "pilot:made-1", departure: { why: "removed", at: null } }]);
+    expect(await refusal(req("chat.send", { bot: "buddy", text: "Gone", files: [third.id] }))).toMatchObject({ code: "file_gone" });
+  });
+
+  it("says the API's refusals of a file in the person's words", async () => {
+    for (const [answer, code, words] of [
+      [{ status: 409, json: { error: "files_full", maxFiles: 10 } }, "files_full", () => t("rt.chat.filesFull", { max: 10 })],
+      [{ status: 400, json: { error: "file_too_long", maxChars: 20_000 } }, "file_too_long", () => t("rt.chat.fileTooLong", { max: 20_000 })],
+      [{ status: 400, json: { error: "invalid_file" } }, "invalid_file", () => t("rt.chat.fileRefused")],
+    ] as [FakeAnswer, string, () => string][]) {
+      const { shops, req } = await opened();
+      await req("chat.open", { bot: "buddy" });
+      const held = await attach(req, "a.txt", "x");
+      shops.chatRefusal = answer;
+      expect(await refusal(req("chat.send", { bot: "buddy", text: "Hi", files: [held.id] })), code).toEqual({ code, message: words() });
+    }
+    expect(t("rt.chat.filesFull", { max: 10 })).toBe("This conversation already has 10 files: start a new one.");
+  });
+
+  it("goes through the app's own store: the person's words in text, the file as the message's file, and its name under the message", async () => {
+    const { api, rt } = await opened();
+    const store = createStore(rt, { firstRoster: "all", watchSeen: { get: () => null, set: () => {} } });
+    await store.actions.init();
+    for (let i = 0; i < 12; i += 1) await vi.advanceTimersByTimeAsync(5);
+    const file = { name: "stock.txt", size: 9, kind: "file" as const, url: null, attach: "file" as const, read: async () => b64("rice: 12") };
+    await store.actions.sendWithFiles("How much rice is left?", [file]);
+    expect(posts(api)).toEqual([[OWNER_A, { text: "How much rice is left?", file: { name: "stock.txt", text: "rice: 12" } }]]);
+    const mine = store.getState().chats.buddy.items.find((i) => i.kind === "user") as { text: string; files?: { name: string }[] };
+    expect(mine.text).toBe("How much rice is left?");
+    expect(mine.files?.map((f) => f.name)).toEqual(["stock.txt"]);
   });
 });

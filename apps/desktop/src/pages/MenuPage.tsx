@@ -6,9 +6,9 @@ import { t } from "../i18n";
 import type { MenuPage } from "../state/store";
 import "./menuPages.css";
 
-/** The pages that use the frame: the menu's own, and the two places opened from them (a job's page and the activity log,
- *  which return to where they were opened from and so carry a back arrow in `lead`). */
-export type FramePage = MenuPage | "job" | "activity";
+/** The pages that use the frame: the menu's own, and the activity log opened from them (a job opens beside them as the canvas,
+ *  item 325), which returns to where it was opened from and so carries a back arrow in `lead`. */
+export type FramePage = MenuPage | "activity" | "updates";
 
 export function MenuPageFrame({
   page,
@@ -48,7 +48,7 @@ export function MenuPageFrame({
 }
 
 /** An empty page, or an empty part of one: its row's drawing, what will be here, and why there is nothing yet. */
-export function Empty({ icon, title, text, testId }: { icon: ReactNode; title: string; text: string; testId: string }) {
+export function Empty({ icon, title, text, testId, action }: { icon: ReactNode; title: string; text: string; testId: string; action?: ReactNode }) {
   return (
     <div className="empty" data-testid={testId}>
       <span className="ico" aria-hidden="true">
@@ -56,6 +56,7 @@ export function Empty({ icon, title, text, testId }: { icon: ReactNode; title: s
       </span>
       <h2>{title}</h2>
       <p>{text}</p>
+      {action}
     </div>
   );
 }

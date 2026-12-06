@@ -44,7 +44,7 @@ import {
 import type { OwnerAccount } from "./people-store";
 import { operatorIdentity, withdrawClaimedDeletion } from "./pilot";
 import type { PilotShopRecord } from "./pilot-store";
-import { newShopRoute, type SelfServeEnv } from "./self-serve";
+import { firstShopRoute, newShopRoute, type SelfServeEnv } from "./self-serve";
 import { sessionOpenRefusal } from "./session-limits";
 import { NOT_COUNTED_IN, waitsForOperator } from "./shop-waits";
 import {
@@ -97,6 +97,9 @@ export async function shopsRoute(request: Request, url: URL, env: PeopleEnv & Te
     // A shop the person makes themselves (self-serve.ts), off until the owner opens sign-ups.
     case "/v1/shops/new":
       return newShopRoute(request, env);
+    // The workspace signing in makes for a person who has none (self-serve.ts), under the same switch.
+    case "/v1/shops/first":
+      return firstShopRoute(request, env);
     case "/v1/shops/session/end":
       return endSessionRoute(request, env);
     case "/v1/consent/cloud":

@@ -189,3 +189,68 @@ export function formatDate(moment: Date, options: FormatTimeOptions = {}): strin
   const at = calendarOf(moment, options.timeZone ?? DEFAULT_TIME_ZONE);
   return `${at.weekdayLong} ${at.day} ${at.monthLong}`;
 }
+
+// The shop's clock and calendar for a time given as ISO 8601 text, as the owner's pages and the phone write it. These came
+// from apps/web/src/format.ts (item 335b) so the shared mobile views (@manut/mobile-ui) and the web's standalone link pages
+// read one copy without either importing the other.
+
+const clockFormats = new Map<string, Intl.DateTimeFormat>();
+const dayMonthFormats = new Map<string, Intl.DateTimeFormat>();
+const dayKeyFormat = new Intl.DateTimeFormat("en-CA", {
+  timeZone: DEFAULT_TIME_ZONE,
+  year: "numeric",
+  month: "2-digit",
+  day: "2-digit",
+});
+
+/// 14:05, in every language. The hour and the minute are read from the parts and joined here, so a language's own pattern
+/// never changes the canvas's 24-hour time: Thai's would write "14:05 น." (the abbreviation for o'clock) after it.
+export function formatClock(iso: string, locale = "en-GB"): string {
+  let format = clockFormats.get(locale);
+  if (!format) {
+    format = new Intl.DateTimeFormat(locale, {
+      timeZone: DEFAULT_TIME_ZONE,
+      hour: "2-digit",
+      minute: "2-digit",
+      hourCycle: "h23",
+    });
+    clockFormats.set(locale, format);
+  }
+  const parts = format.formatToParts(new Date(iso));
+  const part = (type: Intl.DateTimeFormatPartTypes) => parts.find((p) => p.type === type)?.value ?? "";
+  return `${part("hour")}:${part("minute")}`;
+}
+
+/// 24 November, in the locale's own words and order, on the shop's calendar. The web app calls it `formatDate`; it has
+/// its own name here because `formatDate` above writes the weekday too, from fixed English tables.
+export function formatDayMonth(iso: string, locale = "en-GB"): string {
+  let format = dayMonthFormats.get(locale);
+  if (!format) {
+    format = new Intl.DateTimeFormat(locale, { timeZone: DEFAULT_TIME_ZONE, day: "numeric", month: "long" });
+    dayMonthFormats.set(locale, format);
+  }
+  return format.format(new Date(iso));
+}
+
+/// Whole days from `now` to `iso` on the shop's calendar: 0 today, 1 tomorrow, -1 yesterday.
+export function dayOffset(iso: string, now: number): number {
+  const key = (ms: number) => Date.parse(`${dayKeyFormat.format(new Date(ms))}T00:00:00Z`);
+  return Math.round((key(Date.parse(iso)) - key(now)) / (24 * 60 * 60 * 1000));
+}
+
+/// The words `whenText` needs from a page's strings table.
+export type WhenWords = {
+  locale: string;
+  whenToday: (clock: string) => string;
+  whenTomorrow: (clock: string) => string;
+  whenOn: (clock: string, date: string) => string;
+};
+
+/// "14:05 today", "14:05 tomorrow", or "14:05 on 25 November", on the shop's calendar.
+export function whenText(words: WhenWords, iso: string, now: number = Date.now()): string {
+  const clock = formatClock(iso, words.locale);
+  const offset = dayOffset(iso, now);
+  if (offset === 0) return words.whenToday(clock);
+  if (offset === 1) return words.whenTomorrow(clock);
+  return words.whenOn(clock, formatDayMonth(iso, words.locale));
+}

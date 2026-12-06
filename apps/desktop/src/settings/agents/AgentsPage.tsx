@@ -281,7 +281,12 @@ export function AgentConfirmCard({
         aria-labelledby="ag-card-t"
         data-testid="agent-confirm"
         onClick={(e) => e.stopPropagation()}
-        onKeyDown={(e) => e.key === "Escape" && onCancel()}
+        onKeyDown={(e) => {
+          if (e.key !== "Escape") return;
+          // the card is closed by this Esc, and the Settings window around it stays (item 326)
+          e.preventDefault();
+          onCancel();
+        }}
       >
         <b id="ag-card-t">{t("ag.cardTitle", { name: card.entry.label })}</b>
         {card.by && (

@@ -3,7 +3,7 @@
 // that does not ask, or any program with the setting off, gets `\r` as before. A terminal parked and made again
 // keeps what its program asked for. Option+drag selects inside a program that reports the mouse (macOS).
 import { expect, test, type Page } from "@playwright/test";
-import { openCode } from "./start";
+import { openCode, settingsFromMenu } from "./start";
 import { feed, mock, newTerminal, openApp, platformIsMac, pointAt, settle, typed } from "./term-find-helpers";
 
 test.beforeEach(async () => {
@@ -69,7 +69,7 @@ test("Settings > Terminal: Modern key encoding (Kitty) is on by default, and off
   await openApp(page);
   await newTerminal(page);
   await feed(page, "\x1b[>1u");
-  await page.getByTestId("nav-settings").click();
+  await settingsFromMenu(page);
   await page.getByTestId("settings-nav-terminal").click();
   const row = page.getByTestId("term-kitty-row");
   await expect(row).toContainText("Modern key encoding (Kitty)");

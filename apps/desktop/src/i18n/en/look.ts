@@ -73,4 +73,12 @@ export const look = {
   "look.widthHint": "How wide the conversation runs",
   "look.narrow": "Narrow",
   "look.wide": "Wide",
+  // said to a screen reader once a theme is chosen (the flow: "The change is announced: 'Dark theme'")
+  "look.saidSystem": "System theme",
+  "look.saidLight": "Light theme",
+  "look.saidDark": "Dark theme",
+  // Faces move (item 322): the switch on Appearance, off while the system asks for less motion
+  "look.faces": "Faces move",
+  "look.facesHint": "A member's face moves while they work and waves when they join",
+  "look.facesReduced": "Off while your computer is set to reduce motion",
 };

@@ -6,7 +6,7 @@ import { answerOption, decisionChallenge, fromBase64Url, importSharedSecret, toB
 import { describe, expect, it } from "vitest";
 import type { PairResult } from "../src/pair";
 import { PasskeyCancelled } from "../src/passkeys";
-import { CLEAR_MS, MacRemote, SLOW_MS, type MacBackend, type MacView, noteFor } from "../src/remote";
+import { CLEAR_MS, LIST_MS, MacRemote, SLOW_MS, type MacBackend, type MacView, noteFor } from "../src/remote";
 import type { MacLink, Message, SessionEnd } from "../src/session";
 import { memoryVault, type PairedMac } from "../src/vault";
 import type { ChatView } from "../src/wire";
@@ -181,6 +181,66 @@ describe("answering from the phone", () => {
     expect(answer.challengeId).toBe(toBase64Url(nonce));
     expect(fromBase64Url(answer.signature!).length).toBeGreaterThan(60);
     expect(paired(remote.view).open!.asks.get("req-1")).toMatchObject({ busy: null, note: "allowed" });
+  });
+
+  // A passkey prompt can be open for as long as the person leaves it (Face ID). If the Mac settles the ask meanwhile, there is no
+  // decision left to send, so nothing is sent; and nothing may be left saying an answer is on its way, or the sheet that shows
+  // the ask (the phone's, over the whole screen) could not be closed by anyone.
+  it.each([["completes", undefined], ["is closed", new PasskeyCancelled()]] as const)(
+    "sends nothing and leaves nothing busy when the Mac settles the ask while the prompt is open and then the prompt %s",
+    async (_ending, failure) => {
+      const nonce = crypto.getRandomValues(new Uint8Array(32));
+      const { remote, passkeys, link } = await setup({
+        answer: macAnswers((m) => (m.t === "allow" && m.answer === undefined
+          ? { t: "challenge", chat: "buddy", ask: "req-1", revision: 2, option: "once", nonce: toBase64Url(nonce), expiresAt: 0 }
+          : m.t === "allow" ? { t: "done" } : null)),
+      });
+      await openBuddy(remote);
+      // The prompt stays open until the test lets it go.
+      let finish!: () => void;
+      const open = new Promise<void>((resolve, reject) => {
+        finish = () => (failure ? reject(failure) : resolve());
+      });
+      const sign = passkeys.get.bind(passkeys);
+      passkeys.get = async (request) => {
+        await open;
+        return sign(request);
+      };
+      await remote.allowOnce("req-1");
+      await settle();
+      expect(paired(remote.view).open!.asks.get("req-1")).toMatchObject({ busy: "allow" });
+      // The Mac settles it meanwhile, at the Mac: an event closes the ask on the chat on screen.
+      link().push("buddy", { k: "ask", ask: { ...BUDDY.asks[0]!, open: false, outcome: "allowed" } }, 1);
+      expect(paired(remote.view).open!.view.asks.find((a) => a.id === "req-1")).toMatchObject({ open: false });
+      finish();
+      await settle();
+      expect(link().sent.filter((m) => m.t === "allow")).toHaveLength(1);
+      expect(paired(remote.view).open!.asks.get("req-1")).toMatchObject({ busy: null, confirm: null });
+    },
+  );
+
+  // The same window earlier on: the Mac settles the ask after the phone set it busy and before the prompt can open (the challenge
+  // came, and the phone is still working out what it signs). No prompt opens, so nothing later can clear the busy state.
+  it("sends nothing, opens no prompt and leaves nothing busy when the Mac settles the ask before the prompt can open", async () => {
+    const nonce = crypto.getRandomValues(new Uint8Array(32));
+    let settleAtMac = (): void => undefined;
+    const { remote, passkeys, link } = await setup({
+      answer: macAnswers((m) => {
+        if (m.t !== "allow") return null;
+        if (m.answer !== undefined) return { t: "done" };
+        // the event that closes the ask reaches the phone just before the challenge does
+        settleAtMac();
+        return { t: "challenge", chat: "buddy", ask: "req-1", revision: 2, option: "once", nonce: toBase64Url(nonce), expiresAt: 0 };
+      }),
+    });
+    settleAtMac = () => link().push("buddy", { k: "ask", ask: { ...BUDDY.asks[0]!, open: false, outcome: "allowed" } }, 1);
+    await openBuddy(remote);
+    await remote.allowOnce("req-1");
+    await settle();
+    expect(paired(remote.view).open!.view.asks.find((a) => a.id === "req-1")).toMatchObject({ open: false });
+    expect(passkeys.signed).toEqual([]);
+    expect(link().sent.filter((m) => m.t === "allow")).toHaveLength(1);
+    expect(paired(remote.view).open!.asks.get("req-1")).toMatchObject({ busy: null, confirm: null });
   });
 
   it("opens no prompt for a challenge that names another ask, revision or choice", async () => {
@@ -403,6 +463,155 @@ describe("staying current", () => {
     clock.now += CLEAR_MS + 1;
     remote.setVisible(true);
     expect(paired(remote.view)).toMatchObject({ cleared: true, open: null, chats: null });
+  });
+
+  // `chats` is kept through a drop for the greyed view, and while the app is out of view nothing refreshes it, so a list can be
+  // on the page that the Mac has not confirmed on the link that is up. `listed` is the Mac's own word, on this link, in view
+  // (item 330: a page that says nothing needs the person must not say it from an old list).
+  describe("whether the list shown is the Mac's word on the link that is up", () => {
+    /** A Mac that holds back its answers to `list` while `holding`, and lets them go one at a time. */
+    function listHeld() {
+      const answers = macAnswers();
+      const held: ((answer: Message | null) => void)[] = [];
+      const state = { holding: false };
+      return {
+        held,
+        state,
+        answer: (message: Message): Message | null | Promise<Message | null> =>
+          state.holding && message.t === "list" ? new Promise((resolve) => held.push(resolve)) : answers(message),
+        list: answers({ t: "list" }),
+      };
+    }
+
+    it("is not so before the Mac has answered, and is once it has", async () => {
+      const mac = listHeld();
+      mac.state.holding = true;
+      const { remote } = await setup({ answer: mac.answer });
+      await remote.start();
+      await settle();
+      expect(paired(remote.view)).toMatchObject({ link: "live", listed: false, chats: null });
+      mac.held[0]!(mac.list);
+      await settle();
+      expect(paired(remote.view)).toMatchObject({ link: "live", listed: true, chats: [{ chat: "buddy" }, { chat: "kit" }] });
+    });
+
+    it("is not so on the list kept through a drop, which stays for the greyed view, until the new link's answer", async () => {
+      const mac = listHeld();
+      const { remote, clock, links } = await setup({ answer: mac.answer });
+      await remote.start();
+      await settle();
+      expect(paired(remote.view)).toMatchObject({ link: "live", listed: true });
+      links[0]!.drop("lost");
+      expect(paired(remote.view)).toMatchObject({ link: "down", listed: false, chats: [{ chat: "buddy" }, { chat: "kit" }] });
+      // The link is back, live, with the old list still on the page while the Mac has not answered the new request.
+      mac.state.holding = true;
+      clock.advance(1_000);
+      await settle();
+      expect(links.length).toBe(2);
+      expect(paired(remote.view)).toMatchObject({ link: "live", listed: false, chats: [{ chat: "buddy" }, { chat: "kit" }] });
+      mac.held[0]!(mac.list);
+      await settle();
+      expect(paired(remote.view)).toMatchObject({ link: "live", listed: true });
+    });
+
+    it("is not so after a request the Mac never answers: the old list stays unconfirmed until one is", async () => {
+      const mac = listHeld();
+      const { remote, clock, links } = await setup({ answer: mac.answer });
+      await remote.start();
+      await settle();
+      links[0]!.drop("lost");
+      mac.state.holding = true;
+      clock.advance(1_000);
+      await settle();
+      mac.held[0]!(null);
+      await settle();
+      expect(paired(remote.view)).toMatchObject({ link: "live", listed: false, chats: [{ chat: "buddy" }, { chat: "kit" }] });
+      // The list is asked for again on its timer, and the next answer confirms it.
+      mac.state.holding = false;
+      clock.advance(LIST_MS);
+      await settle();
+      expect(paired(remote.view)).toMatchObject({ listed: true });
+    });
+
+    it("is not so while the app is out of view, nor on an answer that came while it was, until the list is read again in view", async () => {
+      const mac = listHeld();
+      const { remote, clock } = await setup({ answer: mac.answer });
+      await remote.start();
+      await settle();
+      expect(paired(remote.view)).toMatchObject({ listed: true });
+      // The list's own timer asks again, and the app goes out of view before the Mac answers.
+      mac.state.holding = true;
+      clock.advance(LIST_MS);
+      await settle();
+      expect(mac.held).toHaveLength(1);
+      remote.setVisible(false);
+      expect(paired(remote.view)).toMatchObject({ link: "live", listed: false, chats: [{ chat: "buddy" }, { chat: "kit" }] });
+      // The answer that was on its way comes out of view: it is the list now, but nothing keeps it current from here.
+      mac.held[0]!(mac.list);
+      await settle();
+      expect(paired(remote.view)).toMatchObject({ listed: false });
+      // Back in view, the link is up and the list shown is the last one, until the Mac answers a new request.
+      remote.setVisible(true);
+      await settle();
+      expect(mac.held).toHaveLength(2);
+      expect(paired(remote.view)).toMatchObject({ link: "live", listed: false });
+      mac.held[1]!(mac.list);
+      await settle();
+      expect(paired(remote.view)).toMatchObject({ link: "live", listed: true });
+    });
+
+    /** The list's own timer has asked, the app goes out of view and comes back, and the return has asked again: two requests in
+     *  flight, the first sent before the app left. */
+    async function crossed() {
+      const mac = listHeld();
+      const { remote, clock } = await setup({ answer: mac.answer });
+      await remote.start();
+      await settle();
+      mac.state.holding = true;
+      clock.advance(LIST_MS);
+      await settle();
+      expect(mac.held).toHaveLength(1);
+      remote.setVisible(false);
+      remote.setVisible(true);
+      await settle();
+      expect(mac.held).toHaveLength(2);
+      return { mac, remote };
+    }
+
+    it("is not confirmed by the answer to a request sent before the app left view, though it comes after the app is back", async () => {
+      const { mac, remote } = await crossed();
+      // The old request is answered first, with a list from before the app was away: it says nothing of now.
+      mac.held[0]!({ t: "chats", chats: [] });
+      await settle();
+      expect(paired(remote.view)).toMatchObject({ link: "live", listed: false, chats: [{ chat: "buddy" }, { chat: "kit" }] });
+      // The read the return asked for is what confirms the list.
+      mac.held[1]!(mac.list);
+      await settle();
+      expect(paired(remote.view)).toMatchObject({ listed: true, chats: [{ chat: "buddy" }, { chat: "kit" }] });
+    });
+
+    it("does not let the older answer of two that crossed land over the newer one", async () => {
+      const { mac, remote } = await crossed();
+      mac.held[1]!(mac.list);
+      await settle();
+      expect(paired(remote.view)).toMatchObject({ listed: true, chats: [{ chat: "buddy" }, { chat: "kit" }] });
+      mac.held[0]!({ t: "chats", chats: [] });
+      await settle();
+      expect(paired(remote.view)).toMatchObject({ listed: true, chats: [{ chat: "buddy" }, { chat: "kit" }] });
+    });
+
+    it("does not follow a chat's own change, which is one row and not the Mac's word on the list", async () => {
+      const mac = listHeld();
+      const { remote, clock, links } = await setup({ answer: mac.answer });
+      await openBuddy(remote);
+      links[0]!.drop("lost");
+      mac.state.holding = true;
+      clock.advance(1_000);
+      await settle();
+      expect(paired(remote.view)).toMatchObject({ link: "live", listed: false });
+      links[1]!.push("buddy", { k: "state", state: "done", step: null, title: BUDDY.title }, 1);
+      expect(paired(remote.view)).toMatchObject({ listed: false });
+    });
   });
 
   it("says when the Mac no longer knows this phone, and keeps dialling only once a minute", async () => {

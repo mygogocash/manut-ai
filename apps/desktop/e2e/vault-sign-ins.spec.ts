@@ -6,6 +6,7 @@
 // saved only with the password typed again, and a removal asked first. Practice is the app's own runtime, so the page asks
 // for it (`__MANUT_IN_PROCESS__`, src/lib/bridge.ts): the suite's server is built for the mock bridge, which has no vault.
 import { expect, test, type Page } from "@playwright/test";
+import { openMore } from "./start";
 
 const PORT = Number(process.env.MANUT_PORT || 5307);
 // Made up for this file, and never a real password: a search for it finds only what this file typed.
@@ -37,7 +38,7 @@ test.beforeEach(async ({ page }) => {
 /** Opens Customize › Connections as a person does, and waits for the vault to be read. */
 async function openConnections(page: Page): Promise<void> {
   await page.goto("/");
-  await page.getByTestId("menu-customize").click();
+  await openMore(page, "customize");
   await page.getByTestId("customize-tab-connections").click();
   await expect(page.getByTestId("signin")).toHaveCount(2);
 }
@@ -142,9 +143,9 @@ test("at Ran Pa Noi, where the person helps, there is nothing to add or choose: 
   // Choosing a shop shows it on every page, which leaves Customize for the chat; Connections is opened again.
   await page.getByTestId("shop-switch").click();
   await page.getByTestId("shop-menu").getByRole("menuitemradio").nth(1).click();
-  await page.getByTestId("menu-customize").click();
+  await openMore(page, "customize");
   await page.getByTestId("customize-tab-connections").click();
-  await expect(page.getByTestId("vault-unavailable")).toHaveText("Only the shop's owner sees and changes its sign-ins and outposts.");
+  await expect(page.getByTestId("vault-unavailable")).toHaveText("Only the workspace's owner sees and changes its sign-ins and outposts.");
   await expect(page.getByTestId("signin-add")).toHaveCount(0);
   await expect(page.getByTestId("signin-who")).toHaveCount(0);
   await expect(page.getByTestId("signin-change")).toHaveCount(0);

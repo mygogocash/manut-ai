@@ -8,15 +8,16 @@ import { LANGS, setLang, t } from "../i18n";
 import type { LanePull } from "../tasks/pulls";
 import { resetPulls } from "../tasks/pulls";
 import type { LaneStatus } from "./lane";
-import { HEAD_TAGGED, laneMarkOf } from "./laneMark";
+import { HEAD_TAGGED, laneMarkOf, tagTone } from "./laneMark";
 import { LaneHeadTags, LaneHeadTagsView, LaneStepView, nextStep, pressStep, requestWords, type NextStep, type NextStepInput } from "./LaneStep";
 import { MockHost, type MockCall, type MockGlobals } from "../sessions/host";
 import { setProjectSource, setSourceSettings } from "../lib/sourceControl";
 import { ReviewFlow, useReviewFlow, type FlowHost } from "./Review";
 import { resetReviewAsks, reviewAskRecord } from "./reviewAsk";
 import type { MergeMark, ReviewAsk, ReviewDone } from "./source";
+import { withoutTags } from "../withoutTags";
 
-const words = (html: string) => html.replace(/<[^>]*>/g, " ").replace(/&#x27;/g, "'").replace(/&quot;/g, '"').replace(/&amp;/g, "&").replace(/\s+/g, " ").trim();
+const words = (html: string) => withoutTags(html).replace(/&#x27;/g, "'").replace(/&quot;/g, '"').replace(/&amp;/g, "&").replace(/\s+/g, " ").trim();
 const noop = () => {};
 const WT = "/home/you/.manut/lanes/shop/promptpay-qr";
 
@@ -89,9 +90,9 @@ describe("the one button names the step the branch is at", () => {
       const html = drawStep(next);
       const text = words(html);
       if (s.button) {
-        // one dark button, and only one
+        // one primary button (the kit's, item 328), and only one
         expect(html.match(/data-testid="lane-step-button"/g)).toHaveLength(1);
-        expect(html).toMatch(/class="btn dark ss-step-btn"/);
+        expect(html).toMatch(/class="k-btn k-primary ss-step-btn"/);
         expect(html).toContain(`data-step="${s.button}"`);
         expect(text).toContain(t(s.button === "merge" ? "prs.merge" : "review.start"));
       } else {
@@ -485,31 +486,46 @@ describe("a merge starts from its project's own source control choices (item 99)
 
 describe("the header's tags", () => {
   const own = { name: "kit/promptpay-qr", kind: "own" as const, base: "main" };
+  /** The attributes of the element with this test id, read back from the markup in whatever order they were written. */
+  const attrs = (html: string, id: string): Record<string, string> => {
+    const open = html.match(new RegExp(`<[a-z]+ [^>]*data-testid="${id}"[^>]*>`))?.[0] ?? "";
+    return Object.fromEntries([...open.matchAll(/([a-z-]+)="([^"]*)"/g)].map((m) => [m[1], m[2]]));
+  };
+  /** What the kit's tag holds after its dot (a mark's words), which a screen reader reads and the dot is not. */
+  const DOT = '<i aria-hidden="true"></i>';
 
-  it("draw the branch in mono, with where it was made, and the lane's state as the board's tag", () => {
+  it("draw the branch as quiet code text, with where it was made, and the lane's state as the kit's tag", () => {
     const html = renderToString(<LaneHeadTagsView branch={own} status="checked" passed={14} line={{ key: "lane.line.editedNRanN", vars: { files: 3, tests: 14 } }} />);
-    expect(html).toMatch(/class="tag mono"[^>]*title="Made from main\. Kit never pushes or merges from here\."[^>]*data-testid="lane-head-branch"[^>]*>kit\/promptpay-qr</);
-    // the canvas's one tag, with the count (item 250)
-    expect(html).toMatch(/class="tag ok"[^>]*data-testid="lane-head-state"[^>]*data-status="checked"[^>]*>Checked: 14 tests passed</);
+    // a branch is a name and not a state, so it is no tag and wears no dot
+    expect(attrs(html, "lane-head-branch")).toMatchObject({ class: "lane-branch", title: "Made from main. Kit never pushes or merges from here.", "data-kind": "own" });
+    expect(html).toMatch(/data-testid="lane-head-branch"[^>]*>kit\/promptpay-qr</);
+    // the lane's one tag, with the count (item 250): the mark's tone, and the tag's own that draws it
+    expect(attrs(html, "lane-head-state")).toMatchObject({ class: "k-tag", "data-status": "checked", "data-mark": "ok", "data-tone": "ok" });
+    expect(html).toContain(`${DOT}Checked: 14 tests passed<`);
     // what the state means, as the row's line says it, is the tag's tooltip
     expect(html).toContain(`title="${t("lane.line.editedNRanN", { files: 3, tests: 14 })}"`);
     expect(html).toContain('title="Edited 3 files and ran 14 tests."');
-    expect(renderToString(<LaneHeadTagsView branch={own} status="tests_failed" line={null} />)).toMatch(/class="tag err"[^>]*>Tests failed</);
+    const failed = renderToString(<LaneHeadTagsView branch={own} status="tests_failed" line={null} />);
+    expect(attrs(failed, "lane-head-state")).toMatchObject({ class: "k-tag", "data-mark": "err", "data-tone": "bad" });
+    expect(failed).toContain(`${DOT}Tests failed<`);
   });
 
   it("say only Checked when the run gave no count, and the count of one test in its own words", () => {
-    expect(renderToString(<LaneHeadTagsView branch={own} status="checked" passed={null} line={null} />)).toMatch(/data-status="checked"[^>]*>Checked</);
-    expect(renderToString(<LaneHeadTagsView branch={own} status="checked" line={null} />)).toMatch(/data-status="checked"[^>]*>Checked</);
-    expect(renderToString(<LaneHeadTagsView branch={own} status="checked" passed={1} line={null} />)).toMatch(/data-status="checked"[^>]*>Checked: 1 test passed</);
+    expect(renderToString(<LaneHeadTagsView branch={own} status="checked" passed={null} line={null} />)).toContain(`${DOT}Checked<`);
+    expect(renderToString(<LaneHeadTagsView branch={own} status="checked" line={null} />)).toContain(`${DOT}Checked<`);
+    expect(renderToString(<LaneHeadTagsView branch={own} status="checked" passed={1} line={null} />)).toContain(`${DOT}Checked: 1 test passed<`);
     // a state that is not Checked says no count, whatever it is handed
-    expect(renderToString(<LaneHeadTagsView branch={own} status="tests_failed" passed={14} line={null} />)).toMatch(/data-status="tests_failed"[^>]*>Tests failed</);
+    const failed = renderToString(<LaneHeadTagsView branch={own} status="tests_failed" passed={14} line={null} />);
+    expect(attrs(failed, "lane-head-state")["data-status"]).toBe("tests_failed");
+    expect(failed).toContain(`${DOT}Tests failed<`);
   });
 
   it("are the lane's one mark in the header (item 167b): the same tone and words as the band's tag and the menu's dot, for every state it says", () => {
     for (const status of HEAD_TAGGED) {
       const mark = laneMarkOf(status);
       const html = renderToString(<LaneHeadTagsView branch={own} status={status} line={null} />);
-      expect(html, status).toMatch(new RegExp(`class="tag${mark.tone ? ` ${mark.tone}` : ""}"[^>]*data-testid="lane-head-state"[^>]*data-status="${status}"[^>]*data-tone="${mark.tone || "plain"}"[^>]*>${t(mark.words)}<`));
+      expect(attrs(html, "lane-head-state"), status).toMatchObject({ class: "k-tag", "data-status": status, "data-mark": mark.tone || "plain", "data-tone": tagTone(mark.tone) });
+      expect(html, status).toContain(`${DOT}${t(mark.words)}<`);
     }
   });
 

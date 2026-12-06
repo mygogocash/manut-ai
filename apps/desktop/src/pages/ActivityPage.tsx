@@ -4,18 +4,19 @@
 // The rules (filters, days, the customer's hidden text, the file) are activity.ts and csv.ts; this file draws them.
 //
 // A customer's message text stays hidden until the owner shows it for that event, is never searched, and is left out of an
-// export unless that export ticks "Include customer message text". Saving a file needs the shell's save dialog, which the
-// desktop does not have yet (saveFile.ts), so Download CSV says "not yet" once it has made the file it would save.
+// export unless that export ticks "Include customer message text". Saving is the shell's own save dialog (saveFile.ts, item
+// 237b): the page sends a name and the text, never a path. A host with no save command says "not yet", a failed save says so.
 import { useEffect, useReducer, useRef, useState, type ReactNode } from "react";
 import "./mission.css";
 import { hhmm, monthDay } from "../app/time";
+import { memberName } from "../lib/lead";
 import { t, type Key } from "../i18n";
 import type { ShopRow } from "../lib/protocol";
 import { helpedShop } from "../lib/shops";
 import { OWNER, ACTIVITY_KINDS, type ActivityEvent, type ActivityKind, type OlderState } from "../runtime/mission";
 import { selectSidebarBots, getStore, useStore } from "../state/store";
 import { MenuIcon, SearchGlyph } from "../sidebar/menuIcons";
-import { Avatar } from "../ui";
+import { Avatar, PersonFace } from "../ui";
 import {
   ALL,
   EXPORT_START,
@@ -29,6 +30,7 @@ import {
   NO_FILTERS,
   parseDay,
   RANGES,
+  SAVE_FAILED,
   SAVE_NOT_YET,
   selectedEvent,
   textView,
@@ -267,6 +269,11 @@ function ExportDialog({ log, p }: { log: Log; p: ActivityViewProps }) {
           {t("act.exp.notYet")}
         </p>
       )}
+      {x.note === "failed" && (
+        <p className="hint" role="status" data-testid="act-export-failed">
+          {t("act.exp.failed")}
+        </p>
+      )}
       <div className="dfoot">
         <span className="mut count">{none ? t("act.exp.noKind") : rows === 1 ? t("act.exp.row1") : t("act.exp.rows", { n: rows })}</span>
         <span className="dbtns">
@@ -488,15 +495,17 @@ export function ActivityView(p: ActivityViewProps) {
               </Chip>
             ))}
           </div>
-          <span className="lab datel" id="act-date-l">
-            {t("act.date")}
-          </span>
-          <div role="group" aria-labelledby="act-date-l" className="fgroup">
+          <div className="datel-group">
+            <span className="lab datel" id="act-date-l">
+              {t("act.date")}
+            </span>
+            <div role="group" aria-labelledby="act-date-l" className="fgroup">
             {RANGES.map((r) => (
               <Chip key={r} on={f.range === r} onClick={() => p.onFilter({ type: "range", range: r })} id={`act-range-${r}`}>
                 {t(RANGE_KEY[r])}
               </Chip>
             ))}
+            </div>
           </div>
           {f.range === "custom" && (
             <div className="pair small">
@@ -623,7 +632,7 @@ export function ActivityPage() {
   }, [reads, helped?.id]);
 
   const listed = selectSidebarBots(s);
-  const nameOf = (who: string) => (who === OWNER ? t("act.you") : (s.bots.find((b) => b.name === who)?.display_name ?? who));
+  const nameOf = (who: string) => (who === OWNER ? t("act.you") : memberName(s.bots, who));
   const owner = [s.ui.shop.person, s.ui.shop.shop].filter(Boolean).join(", ");
   const people: Person[] = [...listed.map((b) => ({ id: b.name, label: b.display_name })), { id: OWNER, label: t("act.you") }];
 
@@ -634,7 +643,7 @@ export function ActivityPage() {
       filters={filters}
       onFilter={onFilter}
       people={people}
-      face={(who) => (who === OWNER ? <span className="own">{(s.ui.shop.person || t("act.you")).slice(0, 1).toUpperCase()}</span> : <Avatar bot={who} size={24} />)}
+      face={(who) => (who === OWNER ? <PersonFace id={null} size={24} /> : <Avatar bot={who} size={24} />)}
       person={(who) => (who === OWNER ? { name: t("act.you"), role: owner } : { name: nameOf(who), role: s.bots.find((b) => b.name === who)?.description ?? "" })}
       pickedId={picked}
       onPick={setPicked}
@@ -653,6 +662,7 @@ export function ActivityPage() {
         if (state.kind !== "ready") return;
         void downloadCsv(state.value.events, exporting, Date.now(), activityWords(nameOf)).then((r) => {
           if (r === "not_yet") onExport(SAVE_NOT_YET);
+          else if (r === "failed") onExport(SAVE_FAILED);
           else if (r === "saved") onExport({ type: "close" });
         });
       }}

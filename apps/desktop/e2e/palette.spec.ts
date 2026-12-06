@@ -3,8 +3,9 @@
 import { expect, test, type Page } from "@playwright/test";
 import { usePlatform } from "./term-find-helpers";
 import { chatOpen, shortcutsPage } from "./start";
+import { MOCK_PORT } from "./mockPort";
 
-const MOCK = Number(process.env.MANUT_MOCK_PORT || 5308);
+const MOCK = MOCK_PORT;
 
 async function mock(op: string, params: Record<string, unknown> = {}): Promise<any> {
   const ws = new WebSocket(`ws://127.0.0.1:${MOCK}/?token=e2e`);
@@ -33,6 +34,8 @@ const mod = (page: Page) => page.evaluate(() => (/Mac/.test(navigator.platform) 
 /** The caps a key is drawn with in a row or in the foot, one text for each cap: ⌘ and N, or Ctrl and N. */
 const capsOf = (where: ReturnType<Page["getByTestId"]>) => where.getByTestId("keycaps").first().locator("kbd").allTextContents();
 const caps = (page: Page, ...k: string[]) => page.evaluate((keys) => (/Mac/.test(navigator.platform) ? ["⌘", ...keys] : ["Ctrl", ...keys]), k);
+/** The same with Shift held, as keys.ts draws a chord: ⇧ ⌘ N on a Mac, Ctrl Shift N elsewhere (New session's, since item 301). */
+const capsShift = (page: Page, ...k: string[]) => page.evaluate((keys) => (/Mac/.test(navigator.platform) ? ["⇧", "⌘", ...keys] : ["Ctrl", "Shift", ...keys]), k);
 
 test.beforeEach(async () => {
   await mock("mock.reset");
@@ -106,7 +109,10 @@ test("an action whose place is not open is not listed: the microphone only with 
   await page.getByTestId("menu-code").click();
   await page.keyboard.press(`${key}+k`);
   await page.getByTestId("palette-input").fill("pause");
-  await expect(page.getByTestId("palette-row")).toHaveCount(1); // the History row alone
+  // nothing matches, so only the ways forward: Ask Manut instead (item 323), then the History row
+  await expect(page.getByTestId("palette-row")).toHaveCount(2);
+  await expect(page.locator('[data-testid="palette-row"][data-row="ask:manut"]')).toBeVisible();
+  await expect(page.locator('[data-testid="palette-row"][data-row="history:search"]')).toBeVisible();
   await page.keyboard.press("Escape");
   await page.getByTestId("menu-team").click();
   await page.keyboard.press(`${key}+k`);
@@ -131,8 +137,8 @@ test("a row shows the key of its action as the person set it, and the foot says 
   await expect(foot.locator("kbd").first()).toHaveText(await page.evaluate(() => (/Mac/.test(navigator.platform) ? "Return" : "Enter")));
   const row = (id: string) => page.locator(`[data-testid=palette-row][data-row="${id}"]`);
   // New chat or terminal: its key opens the same + menu; the side menu's and the key sheet's own rows carry theirs
-  expect(await capsOf(row("do:new-session"))).toEqual(await caps(page, "N"));
-  await expect(row("do:new-session")).toHaveAttribute("aria-keyshortcuts", /^(Meta|Control)\+N$/);
+  expect(await capsOf(row("do:new-session"))).toEqual(await capsShift(page, "N"));
+  await expect(row("do:new-session")).toHaveAttribute("aria-keyshortcuts", /^(Shift\+Meta|Control\+Shift)\+N$/);
   expect(await capsOf(row("do:key-sheet"))).toEqual(await caps(page, "/"));
   await expect(row("do:key-sheet")).toContainText("Show every shortcut");
   await expect(row("do:side-menu")).toContainText("Show or hide the side menu");

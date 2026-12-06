@@ -31,9 +31,9 @@ export const kit: Record<keyof typeof en, string> = {
   "kit.seeChange": "변경 보기",
   "kit.sample.title": "미리보기",
   "kit.sample.tag": "샘플",
-  "kit.sample.shop_id": "미리보기에 아직 가게 ID가 없어서 QR 코드는 샘플이에요.",
+  "kit.sample.shop_id": "미리보기에 아직 가맹점 ID가 없어서 QR 코드는 샘플이에요.",
   "kit.sample.key": "미리보기에 아직 {name} 값이 없어서 그 값이 필요한 부분은 샘플이에요.",
-  "kit.sample.add.shop_id": "가게 ID 추가",
+  "kit.sample.add.shop_id": "가맹점 ID 추가",
   "kit.sample.add.key": "값 추가",
   "kit.sample.vault": "프로젝트의 비밀 값을 보관하는 금고는 나중에 만들어져요. 그때까지 미리보기는 샘플을 계속 쓰기 때문에 테스트 결제가 내 계정에 닿을 일은 없어요.",
   "kit.moved.one": "Kit이 작업하는 동안 {base} 브랜치가 바뀌었어요. 파일 1개에 양쪽 변경이 모두 필요해요.",
@@ -91,6 +91,8 @@ export const kit: Record<keyof typeof en, string> = {
   "kit.say.script": "프로젝트의 {name} 스크립트를 실행해요. 미리 확인되지 않은 스크립트예요.",
   "kit.say.unknown": "{program}을(를) 실행해요. 미리 확인되지 않은 프로그램이에요.",
   "kit.say.opaque": "미리 읽을 수 없는 명령을 실행해요.",
+  "kit.say.gitRuns": "git 설정에 적힌 프로그램을 실행해요. 미리 확인되지 않은 프로그램이에요.",
+  "kit.say.gitKey": "git 설정에 저장된 키를 보여 줘요.",
   // item 251e: the owner's view draws the project's lanes as rows of work under this heading
   "kit.work": "Kit의 작업",
 };

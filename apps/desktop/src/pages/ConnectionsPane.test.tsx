@@ -22,6 +22,7 @@ import {
   memberName,
   membersReady,
   nameReady,
+  siteNameReady,
   outpostLine,
   passwordNeeded,
   passwordReady,
@@ -41,6 +42,7 @@ import { MEMORY_START } from "./memory";
 import { outpostRow } from "./outpost";
 import type { OutpostPaneProps } from "./OutpostPane";
 import { ROUTINES_START } from "./routines";
+import { withoutTags } from "../withoutTags";
 
 /** 24 November 2026, 10:00 on this computer's clock. */
 const NOW = new Date(2026, 10, 24, 10, 0).getTime();
@@ -81,8 +83,7 @@ const props = (over: Partial<ConnectionsProps> = {}): ConnectionsProps => ({
   ...over,
 });
 const words = (html: string) =>
-  html
-    .replace(/<[^>]+>/g, " ")
+  withoutTags(html)
     .replace(/&#x27;/g, "'")
     .replace(/&amp;/g, "&")
     .replace(/\s+/g, " ")
@@ -111,6 +112,7 @@ const noCalls: ConnectionsCalls = {
   password: () => Promise.reject(new Error("not this test's change")),
   members: () => Promise.reject(new Error("not this test's change")),
   change: () => Promise.reject(new Error("not this test's change")),
+  renameSignIn: () => Promise.reject(new Error("not this test's change")),
   removeSignIn: () => Promise.reject(new Error("not this test's change")),
   rename: () => Promise.reject(new Error("not this test's change")),
   remove: () => Promise.reject(new Error("not this test's change")),
@@ -148,8 +150,8 @@ describe("the Vault box", () => {
     const html = vault(props());
     expect(words(html)).toBe(
       "Vault Passwords are hidden from AI Sign-ins your team may use. The vault types the password in. The AI never sees it. " +
-        "Shopee Seller Centre Used by Nam and Ton, last today 09:02 Added 3 November Working Change Who uses it Remove " +
-        "Carrier portal The site refused the saved password today at 09:02. Added 3 November Needs a new password Change Who uses it Remove " +
+        "Shopee Seller Centre Used by Nam and Ton, last today 09:02 Added 3 November Working Change Who uses it Rename Remove " +
+        "Carrier portal The site refused the saved password today at 09:02. Added 3 November Needs a new password Change Who uses it Rename Remove " +
         "Add a sign-in",
     );
     expect(byTestId(VaultPane({ p: props() }), "signin-who").map((e) => [e.props.className, e.props["aria-label"]])).toEqual([
@@ -166,14 +168,15 @@ describe("the Vault box", () => {
     const [shopee, refused] = byTestId(VaultPane({ p: props() }), "signin-change");
     expect([shopee?.props.className, refused?.props.className]).toEqual(["lk", "btn"]);
     expect(byTestId(VaultPane({ p: props() }), "signin-tag").map((e) => e.props.className)).toEqual(["tag ok", "tag warn"]);
-    expect(html).toContain('class="tag run"');
+    // the Vault's own tag is green, and none on the box is the blue of work in progress (item 307)
+    expect(html).not.toContain('class="tag run"');
   });
 
   it("says it is reading, why it could not, or that the vault is empty", () => {
     expect(words(vault(props({ state: LOADING })))).toContain("Reading the vault…");
     // A refusal the tab knows is said in its own words, in the owner's language, whatever words the runtime used.
     expect(words(vault(props({ state: { kind: "unavailable", code: "owner_only", message: "Only Noi sees it." } })))).toContain(
-      "Only the shop's owner sees and changes its sign-ins and outposts.",
+      "Only the workspace's owner sees and changes its sign-ins and outposts.",
     );
     expect(words(vault(props({ state: { kind: "unavailable", code: "offline", message: "Offline: the Manut AI API cannot be reached." } })))).toContain(
       "Offline: the Manut AI API cannot be reached.",
@@ -218,7 +221,7 @@ describe("the Vault box", () => {
 describe("the shop's outposts", () => {
   it("lists every outpost by its name, online or asleep, each with Rename and Remove", () => {
     expect(words(outposts(props()))).toBe(
-      "Your shop's outposts Every machine your shop has, by the name it was given. Rename one so you can tell them apart. Removing one stops its work at once. " +
+      "Your workspace's outposts Every machine in your workspace, by the name it was given. Rename one so you can tell them apart. Removing one stops its work at once. " +
         "Front desk Mac A Mac with the app, added 3 November Online Rename Remove " +
         "Cloud outpost Wakes when work arrives. Costs nothing asleep. Asleep Rename Remove",
     );
@@ -299,6 +302,7 @@ describe("the typed password", () => {
       password: () => Promise.reject({ code, message }),
       members: () => Promise.reject({ code, message }),
       change: () => Promise.reject({ code, message }),
+      renameSignIn: () => Promise.reject({ code, message }),
       removeSignIn: () => Promise.reject({ code, message }),
       rename: () => Promise.reject({ code, message }),
       remove: () => Promise.reject({ code, message }),
@@ -309,7 +313,7 @@ describe("the typed password", () => {
     const tooLong = await connectionsDo(refusing("invalid_password"), DATA, { what: "password", signIn: "signin-carrier", password: PASSWORD });
     expect(tooLong.action).toEqual({ type: "failed", message: "A password is 1 to 1024 characters.", close: false });
     const helper = await connectionsDo(refusing("owner_only"), DATA, { what: "remove", outpost: "outpost-cloud" });
-    expect(helper.action).toEqual({ type: "failed", message: "Only the shop's owner sees and changes its sign-ins and outposts.", close: false });
+    expect(helper.action).toEqual({ type: "failed", message: "Only the workspace's owner sees and changes its sign-ins and outposts.", close: false });
     const removed = await connectionsDo(refusing("outpost_not_found"), DATA, { what: "rename", outpost: "outpost-cloud", name: "Night" });
     expect(removed.data.outposts.map((o) => o.id)).toEqual(["outpost-mac"]);
     // A refusal the tab has no words of its own for is said in the runtime's.
@@ -419,7 +423,7 @@ describe("this Mac, folded into its own row", () => {
     const html = draw(running("outpost-mac"), props());
     expect(part(html, "outposts")).toBe(
       "Outposts The machines your team works on. This Mac Running 2 steps Online Stop Named Front desk Mac Rename Remove " +
-        "While your team works here, its browser opens in a window of its own and goes only to your shop's own sites. The vault types passwords in. The AI never sees them.",
+        "While your team works here, its browser opens in a window of its own and goes only to your own sites. The vault types passwords in. The AI never sees them.",
     );
     expect(part(html, "shop-outposts")).not.toContain("Front desk Mac");
     expect(part(html, "shop-outposts")).toContain("Cloud outpost");
@@ -682,10 +686,83 @@ describe("Add a sign-in", () => {
     expect(await said("invalid_username")).toEqual(failed("The account's name is 1 to 256 characters."));
     expect(await said("invalid_password")).toEqual(failed("A password is 1 to 1024 characters."));
     expect(await said("invalid_members")).toEqual(failed("Choose who may use it: one or more of Nam, Pim, Ton and Kit."));
-    expect(await said("vault_not_configured")).toEqual(failed("The vault is not ready yet, so nothing was saved. Ask your operator to set it up."));
+    expect(await said("vault_not_configured")).toEqual(failed("The vault isn't ready yet, so nothing was saved. Try again in a few minutes. If it keeps happening, send a report from Settings › Report a problem."));
     expect(await said("not_saved")).toEqual(failed("runtime words"));
-    expect(await said("owner_only")).toEqual(failed("Only the shop's owner sees and changes its sign-ins and outposts."));
-    expect(await said("too_many_sign_ins")).toEqual(failed("Your shop already has 50 sign-ins, the most the vault keeps. Ask your operator to remove one.", true));
+    expect(await said("owner_only")).toEqual(failed("Only the workspace's owner sees and changes its sign-ins and outposts."));
+    expect(await said("too_many_sign_ins")).toEqual(failed("You already have 50 sign-ins, the most the vault keeps. Remove one you no longer use, then add this one.", true));
+  });
+});
+
+describe("Rename a sign-in's site", () => {
+  const box = (ui: ConnUi) => VaultPane({ p: props({ ui }) });
+
+  it("opens in the sign-in's row with its name in a field, and saves only a name the vault would keep that is new", () => {
+    const dispatch = vi.fn();
+    (byTestId(VaultPane({ p: props({ dispatch }) }), "signin-rename")[0]!.props.onClick as () => void)();
+    expect(dispatch).toHaveBeenCalledWith({ type: "renameSignIn", signIn: "signin-shopee", site: "Shopee Seller Centre" });
+    const open = reduce({ type: "renameSignIn", signIn: "signin-shopee", site: "Shopee Seller Centre" });
+    expect(open).toEqual({ ...CONN_START, ask: { kind: "renameSignIn", signIn: "signin-shopee", draft: "Shopee Seller Centre" }, at: "vault" });
+    expect(words(vault(props({ ui: open })))).toContain("New name for Shopee Seller Centre Save Cancel");
+    // Only this row's question is open: the links give way to it.
+    expect(byTestId(box(open), "rename-signin-form")).toHaveLength(1);
+    expect([...byTestId(box(open), "signin-rename"), ...byTestId(box(open), "signin-add")].map((e) => e.props.disabled)).toEqual([true, true]);
+    const saveOff = (ui: ConnUi) => byTestId(box(ui), "signin-site-save")[0]?.props.disabled;
+    // Unchanged, blank, or too long, it does not save, and a name too long is said under the field.
+    expect(saveOff(open)).toBe(true);
+    const typed = (text: string) => connReduce(open, { type: "draft", text });
+    expect(saveOff(typed("  "))).toBe(true);
+    expect(saveOff(typed("x".repeat(81)))).toBe(true);
+    expect(byTestId(box(typed("x".repeat(81))), "signin-site-problem")).toHaveLength(1);
+    expect(byTestId(box(typed("Shopee")), "signin-site-problem")).toHaveLength(0);
+    expect(saveOff(typed("Shopee"))).toBe(false);
+    expect(siteNameReady("  Shopee Seller Centre ", "Shopee Seller Centre")).toBe(false);
+    expect(siteNameReady("Shopee\n", "x")).toBe(true);
+    expect(siteNameReady("a\u0007b", "x")).toBe(false);
+  });
+
+  it("types through the page's own actions, saves only when ready, and cancels on Escape", () => {
+    const dispatch = vi.fn();
+    const onSave = vi.fn();
+    const ui = reduce({ type: "renameSignIn", signIn: "signin-shopee", site: "Shopee Seller Centre" }, { type: "draft", text: "Shopee" });
+    const form = () => byTestId(VaultPane({ p: props({ ui, dispatch, onSave }) }), "rename-signin-form")[0];
+    (byTestId(VaultPane({ p: props({ ui, dispatch }) }), "signin-site-input")[0]!.props.onChange as (e: unknown) => void)({ target: { value: "Shopee 2" } });
+    expect(dispatch).toHaveBeenLastCalledWith({ type: "draft", text: "Shopee 2" });
+    submit(form());
+    expect(onSave).toHaveBeenCalledTimes(1);
+    escape(form());
+    expect(dispatch).toHaveBeenLastCalledWith({ type: "cancel" });
+    const same = reduce({ type: "renameSignIn", signIn: "signin-shopee", site: "Shopee Seller Centre" });
+    submit(byTestId(VaultPane({ p: props({ ui: same, onSave }) }), "rename-signin-form")[0]);
+    expect(onSave).toHaveBeenCalledTimes(1);
+  });
+
+  it("sends the new name to the shop its row was read for, puts the answer in its place, and drops a row the shop no longer has", async () => {
+    const sent: unknown[][] = [];
+    const calls: ConnectionsCalls = {
+      ...noCalls,
+      renameSignIn: async (...args) => {
+        sent.push(args);
+        return { signIn: signIn({ site: "Shopee" }) };
+      },
+    };
+    const step = await connectionsDo(calls, DATA, { what: "renameSignIn", signIn: "signin-shopee", site: "Shopee" });
+    expect(sent).toEqual([["pilot:baan-mali", "signin-shopee", "Shopee"]]);
+    expect(step.data.signIns.map((s) => s.site)).toEqual(["Shopee", "Carrier portal"]);
+    expect(step.action).toEqual({ type: "done", notice: "Renamed to Shopee." });
+    const gone = await connectionsDo({ ...noCalls, renameSignIn: () => Promise.reject({ code: "sign_in_not_found", message: "x" }) }, DATA, { what: "renameSignIn", signIn: "signin-carrier", site: "Carrier" });
+    expect(gone.action).toEqual({ type: "failed", message: "That sign-in is no longer in the vault.", close: true });
+    expect(gone.data.signIns.map((s) => s.id)).toEqual(["signin-shopee"]);
+    const long = await connectionsDo({ ...noCalls, renameSignIn: () => Promise.reject({ code: "invalid_site", message: "x" }) }, DATA, { what: "renameSignIn", signIn: "signin-carrier", site: "Carrier" });
+    expect(long.action).toEqual({ type: "failed", message: "A site's name is 1 to 80 letters.", close: false });
+  });
+
+  it("begins busy, keeps the question open on a refusal, and ignores a second ask while sending", () => {
+    const open = reduce({ type: "renameSignIn", signIn: "signin-shopee", site: "Shopee" });
+    const sending = connReduce(open, { type: "begin" });
+    expect(sending.busy).toBe(true);
+    expect(connReduce(sending, { type: "renameSignIn", signIn: "signin-carrier", site: "x" })).toBe(sending);
+    expect(connReduce(sending, { type: "draft", text: "other" })).toBe(sending);
+    expect(connReduce(sending, { type: "failed", message: "no", close: false }).ask).toEqual(open.ask);
   });
 });
 
@@ -960,7 +1037,7 @@ describe("Removing a sign-in", () => {
     const gone = await connectionsDo(refusing("sign_in_not_found"), DATA, { what: "removeSignIn", signIn: "signin-carrier" });
     expect(gone).toEqual({ data: { ...DATA, signIns: [shopee] }, action: { type: "failed", message: "That sign-in is no longer in the vault.", close: true } });
     const helper = await connectionsDo(refusing("owner_only"), DATA, { what: "removeSignIn", signIn: "signin-carrier" });
-    expect(helper).toEqual({ data: DATA, action: { type: "failed", message: "Only the shop's owner sees and changes its sign-ins and outposts.", close: false } });
+    expect(helper).toEqual({ data: DATA, action: { type: "failed", message: "Only the workspace's owner sees and changes its sign-ins and outposts.", close: false } });
   });
 });
 
@@ -979,5 +1056,13 @@ describe("Change and Remove in every language", () => {
       expect(drawn(asks[1]!)).toContain(t("vault.removeAsk", { site: "Carrier portal", account: "baanmali" }));
       expect(drawn(asks[1]!)).toMatch(/Carrier portal.*baanmali|baanmali.*Carrier portal/);
     }
+  });
+});
+
+describe("the Vault's tag (item 307)", () => {
+  it("is the quiet green of protected, never the blue the app keeps for work in progress", () => {
+    const html = vault(props());
+    expect(html).toMatch(/<span class="tag ok" data-testid="vault-hidden">Passwords are hidden from AI<\/span>/);
+    expect(html).not.toContain('class="tag run"><span');
   });
 });

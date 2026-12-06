@@ -116,7 +116,33 @@ it as this section describes.
 
 **What building 78b added** (`apps/desktop/src/remote/`, built switched off):
 
-- **The pieces.** `link.ts` (the relay socket), `keys.ts` with `remote_keys.rs` (the keychain item), `pairing.ts` (one
+- **The webhook-only link (item 274).** Item 109 rode the phone switch, so a person with no phone turned on a switch
+named for phones, and let phones in to get webhooks. Now the card offers, while the relay link is down and neither
+switch is on, Webhooks only, which opens a sheet: the Mac keeps a link open to the server for webhook deliveries, and no
+phone can reach the Mac over it, none let in, paired or told anything. Turn on under it starts the same relay link
+(`RemoteMac.turnOn("hooks")`, `remote/host.ts`) with nothing of a phone's: no device is allowed, so at `ready` the relay's
+list of devices is revoked there (the phones stay paired on the Mac, and are let in again when the phone switch goes
+on); no push address or token is handed over; the Mac tells the relay `off`, which turns every phone away and still
+hands this socket every delivery; no server answers a phone, no pairing door is made, neither the Tailscale nor the
+local road opens, and a stream the relay opens anyway is closed at once. The choice is kept apart from the phone
+switch's (`manut.remote.hooksOnly`, with the version of the sheet accepted, `remote/mode.ts`): the phone switch wins
+while it is on, since its link carries webhooks too, and turning it off goes back to the webhook-only link for a person
+who turned that on. The card then says so, with Turn off, and so does Settings, Sharing and access (item 274b), whose
+Turn off is the same `turnHooksOnlyOff`. Nothing changed at the server: an address, its checks and its
+deliveries are the same whichever mode the link is in.
+
+**Late redelivery (item 274).** A delivery waits at the relay for a day. One the Mac never took in that time (held past
+the day, or the oldest past an address's ten) is let go at its address as well as at the relay (`letGoUntaken` in
+`relay-object.ts`, the address's `/unseen`): the address forgets the id that very hand-over wrote, matched by its time
+to the second, so a copy taken since keeps its own, and only for its own Mac's relay object. GitHub's Redeliver of that
+pull request is then taken once, inside the widened window, and meets the record again after. Best effort: an address
+that does not hear it keeps the id, and Redeliver is answered 200 and starts nothing, as before. Since only a delivery
+the Mac never said `taken` for is let go, and a Mac that started a run whose `taken` was lost finds the id in its own
+record (kept 4 days), the run is still started at most once. What remains: GitHub's three days of Redeliver are from
+its documentation as remembered, not checked in this item; a Redeliver later than the window is refused (401), which
+GitHub's delivery log shows.
+
+**The pieces.** `link.ts` (the relay socket), `keys.ts` with `remote_keys.rs` (the keychain item), `pairing.ts` (one
   pairing at a time), `serve.ts` (the six requests), `project.ts` (what a phone is shown), `journal.ts` (catch-up),
   `host.ts` (all of them together), `fromStore.ts` (the store's chats and actions), `fromShell.ts` (the keychain, the
   page's socket, the health probe), `state.ts` (the switch, the consent and the page's view), and Settings › Sharing and
@@ -161,12 +187,30 @@ it as this section describes.
   name: `stays_on_mac` for Always allow, the session, a folder, the dial, a mode, pairing, Unpair, the switch, the
   consent, a road, a sign-in, the vault and Settings (`STAYS_ON_MACHINE` in `levels.ts` since item 108b), and since item
   110 erasing a phone simulator (`sim_erase`, `docs/phone-simulators.md`);
-  `unknown_request` for the rest. Since item 108b each phone holds a level in its record: Watch may `list`, `open`,
-  `catchup`, say No, `stop` and send `notify`; Answer, which every phone paired before then holds and every new pairing
+  `unknown_request` for the rest. Since item 348b a phone may also send `search` (`q`, and `limit` from 1 to 50, 20 when
+  absent); the Mac answers `found` with `hits` and `partial` (see "Search" below). Since item 108b each phone holds a level in its record: Watch may `list`, `open`,
+  `catchup`, `search`, say No, `stop` and send `notify`; Answer, which every phone paired before then holds and every new pairing
   gets, may also `allow` and answer; Work (from item 108c on) may also start lanes, message coding chats, view a preview or a
   phone simulator and move a project, and with the Terminal or Manage permission open a terminal or look after the machine. A request the phone's level does not cover is refused whole as `level`, with no challenge and nothing settled (`docs/multi-machine.md`, part 11). The challenge binds the device, `["<chat>","<ask>"]` as JSON, the revision and the
   choice: `once` for an Allow, and for an answer `answer:` with a digest of the exact words (the package's
   `answerOption`), so the words sent, the words challenged and the words the passkey signed must all be the same.
+- **Search** (item 348b): `{"t":"search","id",q,limit?}` finds words in the Mac's chats as the asking phone may already
+  read them. It is a Watch request with no passkey, in `levels.ts`, the compiled `remote_gate_table.json` and the Rust
+  gate alike, and nothing in `STAYS_ON_MACHINE` is reachable through it. What it reads is exactly what `open` would show
+  that phone, built by the same functions (`searchTexts` in `src/remote/project.ts`): each chat's masked title, the
+  newest 100 messages its view carries, and the asks its view carries (every open one and the newest 20 settled) as their
+  cards show them, so a command the card keeps on the Mac is not searched. The query is 1 to 100 characters once
+  trimmed. Matching is the API's (item 348a): composed, each character folded (NFKC, lower case), found anywhere with no
+  word boundaries, for Thai. Each text is masked by the app's one masker before the match is looked for, and the snippet
+  (40 characters each side) is masked again once cut, so a search never confirms that a key is written somewhere. The
+  answer is `{"t":"found","id",hits,partial}`, each hit `{chat, kind: "title"|"message"|"ask", ref, ts, snippet,
+  waiting?}`: waiting asks first, newest first, then everything else newest first, merged across chats by time. One
+  search reads at most 2,000 texts, 400,000 characters of them (a text searched in its first 20,000) and 150 ms by the
+  Mac's clock; stopping at a bound with texts unread says `partial: true`, and filling `limit` does not
+  (`docs/decisions/348b-mac-search.md` has the arithmetic). The words are answered and forgotten: never logged, kept,
+  put in the journal, a push, a record or a revision. The client's `MacRemote.search(q, opts)` sends only a query the
+  Mac takes, and only to a Mac whose `status` lists `search`; Practice mode's pretend Mac answers it with its own chats.
+  Item 340's Search overlay does not use it yet: a later slice joins it with the API's search (item 348a).
 - **Answers need Face ID too** (third review, 26 Nov 2026). An answer to a question steers the agent as much as an
   Allow does, so it takes the same one-use challenge, for a typed answer and a picked choice alike. Only No to an
   approval and Stop go without one: they can only hold something back.
@@ -687,7 +731,17 @@ installed iPhone web app opens the socket, what Android Chrome asks, and how fas
 - **Each phone's level** (item 108b): Settings, Sharing and access sets each paired phone to Watch (it sees the chats, says
   No and stops a turn), Answer (also Allow once and answers, each with Face ID) or Work (item 108c: also starts lanes and messages coding chats). The Mac reads it from the phone's own
   record for every request, never from what the phone sends, and it applies to the phone's next request.
-- **A lost or stolen phone** can read the chats, say No and Stop. It cannot Allow, or answer an agent's question,
+- **The gate in the core** (item 206, first slice): the desktop's Rust shell decides each request beside the page
+  (`src-tauri/src/remote_gate.rs`, asked through `src/remote/coreGate.ts`). It holds the request table compiled in
+  (`remote_gate_table.json`, which `gateTable.test.ts` keeps equal to `levels.ts`), learns each phone's level from the
+  keychain record each time the shell reads or writes it, and keeps Work's 15 minutes for each channel on its own clock,
+  renewed when an act is done, ended with the channel, forgotten when the switch turns off or the page starts its server
+  again. A request goes on only when the page and the shell both say yes, and the stricter passkey of the two is asked;
+  a shell that cannot answer refuses. What it does not yet stop is a script in the page that never asks it: the
+  channel's keys and every act are still in the page, and moving them into the shell is the rest of item 206, after
+  which a paired phone's session also survives the page reloading.
+- **A lost or stolen phone** can read the chats, search them (item 348b: only what it could read by opening each, masked),
+  say No and Stop. It cannot Allow, or answer an agent's question,
   without Face ID or the passcode.
   Unpair on the Mac sends `revoke`: the relay closes that phone's door and the Mac deletes its K. A copied token opens
   only the relay's door, never the session.
@@ -721,15 +775,18 @@ away. The calls are in `docs/decisions/109-webhook-thread.md`.
 1. Writes a workflow (`docs/code-editor.md`, "Workflows") whose file names its webhook: `"webhook":
    "github.pull_request.opened"` or `"stripe.payment_intent.succeeded"`. The card shows "Starts when a pull request opens
    on GitHub" under Steps and project, so Allow allows the trigger with the steps.
-2. With Reach this Mac from your phone on, presses Make a webhook address on the allowed workflow's card, under a
-   sentence that says what the server keeps.
+2. With the relay link on, presses Make a webhook address on the allowed workflow's card, under a sentence that says
+   what the server keeps. The link is either Reach this Mac from your phone, or, since item 274, the link for webhooks
+   only, which the card offers while neither is on, under a sheet of its own (below, "The webhook-only link").
 3. GitHub: the card shows the address and a secret the app made, once, and where they go (the repository's Settings ›
    Webhooks, content type `application/json`, only Pull requests). Stripe: the card shows the address; the person adds it
    in Stripe as an endpoint for `payment_intent.succeeded` and pastes the signing secret Stripe shows into the card.
 4. From then on each such event starts the workflow's run: a lane of its own at Kit's lowest level, the agent in its Ask
    mode, every public, costly or irreversible step asking through `packages/approval-core`, as every workflow's run does.
    While the Mac is away (asleep, the app closed, offline), the delivery waits at the API for up to 24 hours and the run
-   starts when the relay link comes back. Stop this address means no delivery starts it again: one already being started
+   starts when the relay link comes back. A Mac away longer than that misses it, and GitHub's Redeliver, pressed on the
+   webhook's Recent Deliveries once the Mac is back, starts it, up to three days and an hour after the pull request
+   opened (item 274). Stop this address means no delivery starts it again: one already being started
    when the press lands starts no lane (it is asked again after each wait, the lane's own branch read and folder included),
    and a run whose agent has started goes on until it ends, Stop after this step is pressed, or its lane is closed.
 
@@ -745,7 +802,8 @@ away. The calls are in `docs/decisions/109-webhook-thread.md`.
   goes on, so a second copy is an empty 200 that starts nothing: Stripe's event id, which its retries keep, and for GitHub
   the SHA-256 of the signed body, which a redelivery keeps. GitHub signs no header, so its `X-GitHub-Delivery` is never
   read: a captured body sent again with a new one is the same delivery (found by CodeRabbit's review of this item). Freshness covers the time after: GitHub signs no time, but a pull request's `created_at`
-  is inside the signed body, and one more than 24 hours old is refused. Stripe's signed `t` must be within 5 minutes, but
+  is inside the signed body, and one more than three days and an hour old is refused (one day until item 274, which
+  widened it so GitHub's Redeliver after a Mac away longer than the relay's hold is taken). Stripe's signed `t` must be within 5 minutes, but
   Stripe signs each attempt afresh, its own resends included (from its Dashboard up to 15 days after the event), so the
   event's `created`, inside the signed body, must be at most three days and an hour old, since Stripe retries an event
   this side failed to take for up to three days (item 109a). Both windows, with five minutes of clock slack, are inside
@@ -754,8 +812,8 @@ away. The calls are in `docs/decisions/109-webhook-thread.md`.
   so it is the hour's allowance that refuses a burst, and only for the rest of that hour (item 109b). Past either, a
   new delivery is answered 429 and remembered nowhere, and no id is forgotten early to make room, so every copy of a
   delivery taken still meets its record, and the one refused started nothing. It is taken only if its sender tries
-  again while it is still fresh (Stripe by itself, for three days; GitHub when Redeliver is pressed, within a day of
-  the pull request) and the address has room again. A delivery the relay did not take uses none of the hour. The
+  again while it is still fresh (Stripe by itself, for three days; GitHub when Redeliver is pressed, within three days and an
+  hour of the pull request) and the address has room again. A delivery the relay did not take uses none of the hour. The
   relay keeps a held delivery under its address and id, and the Mac writes each id as seen
   before it starts anything (in storage, and in memory for the app's run, should storage refuse the write), so neither
   of them starts a run twice either.
@@ -885,7 +943,7 @@ address takes at most 100
 deliveries in a clock hour and remembers at most 10,000 ids: a burst is refused for the rest of its hour, and Stripe's
 own retries bring it in over the next hours, while GitHub's deliveries past 100 in an hour wait for Redeliver. A
 refused delivery is taken only if its sender tries again while it is still fresh (Stripe's own retries, for three
-days; GitHub's Redeliver, within a day), so one refused longer than that is lost. One host id, which needs no account,
+days; GitHub's Redeliver, within three days and an hour), so one refused longer than that is lost. One host id, which needs no account,
 holds at most 20 addresses and makes at most 30 a clock hour (its `hook` allowance), so what one can leave behind is
 bounded: 200,000 ids at most, each address gone within a day of its relay no longer keeping it while that relay
 answers its daily check, and a day later for each check it does not. What many host ids can
@@ -897,7 +955,7 @@ is started at most once per delivery, never twice: a delivery the Mac noted and
 then could not start (the app closed in that moment) is not made up later, and a copy that arrived while the first was
 still being passed to the relay was answered 200, so a sender that does not retry by itself (GitHub) does not send it
 again; GitHub's own log shows the first one's failure, and Redeliver sends it again. A redelivery more than
-24 hours after a pull request opened is refused. GitHub and Stripe send from addresses all their customers share, so the
+three days and an hour after a pull request opened is refused. GitHub and Stripe send from addresses all their customers share, so the
 per-source limit counts every address's deliveries from one of them together. One payment service, chosen for its
 documented signing, until the owner names the one the shops use.
 

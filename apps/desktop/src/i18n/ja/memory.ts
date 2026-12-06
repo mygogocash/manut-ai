@@ -2,7 +2,7 @@ import type { memory as en } from "../en/memory";
 
 export const memory: Record<keyof typeof en, string> = {
   // Customize: what the team knows (src/pages/memory.ts, CustomizePage.tsx)
-  "memory.src.owner": "あなたが Buddy に伝えました",
+  "memory.src.owner": "あなたが Manut に伝えました",
   "memory.src.document": "あなたの{name}より、{date}",
   "memory.src.edits": "あなたの編集 {n} 件から学びました",
   "memory.src.edit1": "あなたの編集から学びました",
@@ -24,7 +24,7 @@ export const memory: Record<keyof typeof en, string> = {
   "memory.forget": "忘れる",
   "memory.itsTrue": "本当です",
   "memory.remember": "覚える",
-  "memory.rememberLabel": "Buddy に覚えてほしいことを伝える",
+  "memory.rememberLabel": "Manut に覚えてほしいことを伝える",
   "memory.notConfirmed": "未確認",
   "memory.correctLabel": "この内容の新しい文",
   "memory.save": "保存",
@@ -33,8 +33,8 @@ export const memory: Record<keyof typeof en, string> = {
   "memory.forgetYes": "忘れさせる",
   "memory.keep": "残す",
   "memory.loading": "チームが知っていることを読み込んでいます…",
-  "memory.err.ownerOnly": "チームが知っていることを見たり変えたりできるのは、お店のオーナーだけです。",
-  "memory.err.noShop": "あなたのアカウントにはまだお店が結び付いていないため、ここに表示するチームが知っていることはありません。",
+  "memory.err.ownerOnly": "チームが知っていることを見たり変えたりできるのは、ワークスペースのオーナーだけです。",
+  "memory.err.noShop": "あなたのアカウントにはまだワークスペースが結び付いていないため、ここに表示するチームが知っていることはありません。",
   "memory.err.unavailable": "チームが知っていることを読み込めませんでした。もう一度試してください。",
   "memory.err.unreadable": "このバージョンのアプリでは読めない応答だったため、何も表示できません。",
 };

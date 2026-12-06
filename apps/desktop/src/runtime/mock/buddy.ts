@@ -243,7 +243,7 @@ export function withBefore(before: readonly BuddyLine[], text: string): string {
   const kept: string[] = [];
   let size = 0;
   for (const l of [...before].reverse()) {
-    const line = `${l.role === "user" ? "Owner" : "Buddy"}: ${l.text}`;
+    const line = `${l.role === "user" ? "Owner" : "Manut"}: ${l.text}`;
     if (size + line.length > BEFORE_CHARS) break;
     kept.unshift(line);
     size += line.length;
@@ -429,7 +429,7 @@ export class AgentBuddy implements BuddyMind {
   set(key: string, choice: BuddyChoice): AgentBox {
     const next: BuddyChoice = { ...this.picks.get(key) };
     if (choice.approval !== undefined) {
-      if (!BUDDY_MODES.includes(choice.approval)) throw new Error(`not an approval level Buddy offers: ${choice.approval}`);
+      if (!BUDDY_MODES.includes(choice.approval)) throw new Error(`not an approval level Manut offers: ${choice.approval}`);
       next.approval = choice.approval;
     }
     if (choice.effort !== undefined) {

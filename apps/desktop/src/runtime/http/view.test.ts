@@ -74,10 +74,10 @@ function snap(over: Partial<ShopSnapshot> = {}): ShopSnapshot {
 afterEach(() => setLang("en"));
 
 describe("the team", () => {
-  it("is Buddy alone, working while a task is", () => {
+  it("is Manut alone, working while a task is", () => {
     setLang("en");
     expect(team(snap())).toEqual([
-      { name: TEAM, display_name: "Buddy", is_default: true, description: "", status: "online", running: false, model: "", provider: "", avatar_rev: null },
+      { name: TEAM, display_name: "Manut", is_default: true, description: "", status: "online", running: false, model: "", provider: "", avatar_rev: null },
     ]);
     expect(team(snap({ tasks: [task({ state: "running" })] }))[0].running).toBe(true);
     expect(team(snap({ tasks: [task({ state: "verifying" })] }))[0].running).toBe(true);
@@ -85,7 +85,7 @@ describe("the team", () => {
   });
 });
 
-describe("tasks as Buddy's threads", () => {
+describe("tasks as Manut's threads", () => {
   it("lists every task, newest activity first, marking the ones that wait for the owner", () => {
     const older = task({ id: "task-0", title: "", objective: "", state: "completed", createdAt: T0 - 7200_000, updatedAt: T0 - 3600_000, actions: [] });
     expect(threadRows(snap({ tasks: [older, task()] }))).toEqual([
@@ -112,7 +112,7 @@ describe("tasks as Buddy's threads", () => {
     expect(threadRows(snap({ approvals: [approval({ kind: "refund_partial" })] }))[0].needs).toBe(true);
   });
 
-  it("opens a task as Buddy's notes: what it is for, what it asked, and where it stands", () => {
+  it("opens a task as Manut's notes: what it is for, what it asked, and where it stands", () => {
     const decided = action({ id: "action-0", state: "confirmed", proposedAt: T0 + 30_000, payload: { text: "Thanks!" } });
     const open = taskOpen(task({ actions: [action(), decided] }));
     expect(open).toMatchObject({ thread: "task-1", session_id: "task-1", title: "Reply to Khun Mali", cwd: "", running: false });
@@ -204,7 +204,7 @@ describe("what waits for the owner", () => {
     expect(actionText(action({ operationType: "shopee.price.set", targetResourceId: "item-9" }))).toBe("shopee.price.set on item-9");
   });
 
-  it("tells the attention items in Buddy's chat, oldest first, by what changed and where", () => {
+  it("tells the attention items in Manut's chat, oldest first, by what changed and where", () => {
     const rows = attentionRows(
       snap({
         attention: [
@@ -231,7 +231,7 @@ describe("schedules as automations", () => {
     expect(cronOf(schedule({ hour: null }))).toBe("");
   });
 
-  it("lists each one under Buddy, paused when it is off, its next run in seconds", () => {
+  it("lists each one under Manut, paused when it is off, its next run in seconds", () => {
     expect(automationRows(snap({ schedules: [schedule(), schedule({ id: "sched-2", enabled: false, nextFire: null, createdAt: null })] }))).toEqual([
       {
         id: "sched-1",

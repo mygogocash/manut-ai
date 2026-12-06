@@ -1,5 +1,5 @@
 /* The empty Code page's box (item 167g, NextStep.tsx): the page's own empty state (its drawing, a heading and a line) over the lane's
-   chat box, then the suggestions as quiet rows under it, as Paradev lists its sample prompts under its composer. The box and its
+   chat box, then the suggestions as the kit's chips under it (item 328; Paradev lists its sample prompts under its composer). The box and its
    chips are the chat box's own (chat/box/box.css, sessions/sessions.css); only the spacing is set here. */
 .mpage .next {
   display: flex;
@@ -18,33 +18,19 @@
   width: 100%;
   margin: 0;
 }
+/* each starter is the kit's chip, which brings its own pill, border, hover and focus ring: the list only lays them in a row that
+   wraps, with the chip's own 8px reach above and below kept clear of the next */
 .next-sugg {
   display: flex;
-  flex-direction: column;
-  align-items: flex-start;
-  gap: 2px;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
   margin: 0;
   padding: 0 2px;
   list-style: none;
 }
-.next-s {
-  display: inline-flex;
-  align-items: center;
-  gap: 8px;
-  min-height: 36px;
-  padding: 0 10px;
-  border-radius: var(--r);
-  color: var(--muted);
-  font-size: var(--fs-13);
-  text-align: left;
-}
-.next-s > svg {
+.next-sugg .k-chip > svg {
   flex: none;
-}
-.next-s:hover,
-.next-s:focus-visible {
-  background: var(--raise2);
-  color: var(--ink);
 }
 /* the line under the box keeps its chips on one row and lets the folder's name shorten first */
 .next-ctx {

@@ -1,6 +1,8 @@
 // Settings › Shortcuts (item 99), drawn from props with react-dom/server: every action's row with its keys and what each state shows
 // (changed, none, waiting for a key, refused, done), the fixed keys with why they are, and what a key pressed while a row waits comes
 // to (`recordPress`, which sets the key). The keys themselves are app/keys.test.ts's; the page in the app is e2e/keys.spec.ts's.
+import { readFileSync } from "node:fs";
+import { join } from "node:path";
 import { createElement } from "react";
 import { renderToString } from "react-dom/server";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
@@ -9,6 +11,7 @@ import { currentKeys, defaultKeys, forgetKeys, KEYS_KEY, resetKeys, setKeys, typ
 import { fixedKeys, listedKeyActions, sheetGroups } from "../app/keyList";
 import { EVERYDAY_PAGES } from "./pages";
 import { leavesToButton, recordPress, refusalWords, ShortcutsView, type Note, type Recording, type ShortcutsViewProps } from "./ShortcutsPage";
+import { withoutTags } from "../withoutTags";
 
 const storage = new Map<string, string>();
 beforeEach(() => {
@@ -36,12 +39,12 @@ const rowOf = (html: string, action: KeyAction) => {
   const end = html.indexOf('<div class="st-row"', at);
   return html.slice(start, end < 0 ? undefined : end);
 };
-const text = (html: string) => html.replace(/<[^>]*>/g, " ").replace(/&#x27;/g, "'").replace(/\s+/g, " ").trim();
+const text = (html: string) => withoutTags(html).replace(/&#x27;/g, "'").replace(/\s+/g, " ").trim();
 
 describe("the page", () => {
-  it("is one of Settings' everyday pages, right after General", () => {
-    expect(EVERYDAY_PAGES.map((p) => p.id).slice(0, 2)).toEqual(["general", "shortcuts"]);
-    expect(EVERYDAY_PAGES[1]).toMatchObject({ label: "set.shortcuts", icon: "keyboard" });
+  it("is one of Settings' everyday pages, in the You group right after General and Appearance", () => {
+    expect(EVERYDAY_PAGES.map((p) => p.id).slice(0, 3)).toEqual(["general", "appearance", "shortcuts"]);
+    expect(EVERYDAY_PAGES[2]).toMatchObject({ label: "set.shortcuts", icon: "keyboard", group: "you" });
   });
 
   it("lists every action the person can set, by group, and says where their keys are kept", () => {
@@ -53,11 +56,12 @@ describe("the page", () => {
     expect(text(html)).toContain("Press Change and then the keys you want. Your shortcuts are kept on this Mac only.");
     expect(html.indexOf("keys-group-go")).toBeLessThan(html.indexOf("keys-group-chat"));
     expect(rowOf(html, "search")).toContain("⌘K");
-    // ⌘N and ⌘T both begin as New chat, each its own key with a mark to remove it
-    const chat = rowOf(html, "new-session");
+    // ⌘N and ⌘⇧O both begin as New chat, each its own key with a mark to remove it; the new session is ⌘⇧N, on the Code page (item 301)
+    const chat = rowOf(html, "new-chat");
     expect(chat).toContain("⌘N");
-    expect(chat).toContain("⌘T");
+    expect(chat).toContain("⇧⌘O");
     expect(chat.match(/data-testid="keys-remove"/g)).toHaveLength(2);
+    expect(rowOf(html, "new-session")).toContain("⇧⌘N");
   });
 
   it("draws the team's nine, the scripts' nine and Stop as rows to set, a family with its note and no Add", () => {
@@ -404,5 +408,16 @@ describe("review findings on PR 129 (item 99)", () => {
   it("words a Reset that was refused with the key as the row writes it: a family's as its first and its last", () => {
     expect(refusalWords({ ok: false, why: "taken", by: "details", chord: c("KeyK", { meta: true }) }, c("KeyK", { meta: true }), true, "search")).toBe("⌘K is already used for Show or hide Details.");
     expect(refusalWords({ ok: false, why: "taken", by: "search" }, c("Digit1", { ctrl: true }), true, "script")).toBe("⌃1 … ⌃9 is already used for Command palette: go anywhere, do anything.");
+  });
+});
+
+describe("Change and Add a key (item 307)", () => {
+  it("carry the class that shows them on a row's hover and focus, and Set stays shown where there is no key yet", () => {
+    const html = draw({});
+    expect(html).toMatch(/class="st-btn keys-act"[^>]*data-testid="keys-add"/);
+    expect(html).toMatch(/class="st-btn keys-act"[^>]*data-testid="keys-change"/);
+    const css = readFileSync(join(__dirname, "settings.css"), "utf8");
+    expect(css).toMatch(/@media \(hover: hover\) \{\s*\.keys-act:not\(\[aria-pressed="true"\]\) \{\s*opacity: 0;/);
+    expect(css).toMatch(/\.st-row:focus-within \.keys-act/);
   });
 });

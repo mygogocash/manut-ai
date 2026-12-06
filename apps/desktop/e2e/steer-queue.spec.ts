@@ -8,9 +8,10 @@
 import { expect, test, type Page } from "@playwright/test";
 import { mkdirSync } from "node:fs";
 import { join } from "node:path";
-import { chatOpen } from "./start";
+import { chatOpen, settingsFromMenu } from "./start";
+import { MOCK_PORT } from "./mockPort";
 
-const MOCK = Number(process.env.MANUT_MOCK_PORT || 5308);
+const MOCK = MOCK_PORT;
 const SHOTS = process.env.MANUT_SHOTS || "";
 
 async function mock(op: string, params: Record<string, unknown> = {}): Promise<any> {
@@ -68,6 +69,8 @@ test("Add it now: typed mid-answer it is steered at once (no interrupt), a plain
   // no ↵ mark, no waiting / steering / sent line
   await expect(row.getByTestId("queue-acts")).toHaveCount(0);
   await expect(row.locator(".msg-wait")).toHaveCount(0);
+  // steered into the running answer, it does not wait: no Queued chip either
+  await expect(row.getByTestId("queued-chip")).toHaveCount(0);
   await expect(page.locator("[data-testid=bubble-user][data-held]")).toHaveCount(0);
   // only the last bubble carries Read, beside its bottom-left corner (outside the bubble, on its bottom edge)
   await expect(page.getByTestId("bubble-read")).toHaveCount(1);
@@ -85,12 +88,12 @@ test("Add it now: typed mid-answer it is steered at once (no interrupt), a plain
 
 test("the choice is Settings › General › Chat box › While an answer is running, here on Add it now", async ({ page }) => {
   await page.goto("/");
-  await page.getByTestId("nav-settings").click();
+  await settingsFromMenu(page);
   await expect(page.getByTestId("set-follow-up").getByRole("radio", { checked: true })).toHaveText("Add it now");
   await expect(page.getByTestId("busy-send-seg")).toHaveCount(0);
 });
 
-test("steer refused: it waits with the ↵ ↓ × buttons and no text line under it; nothing else goes to Hermes", async ({ page }) => {
+test("steer refused: it waits with the ↵ ↓ × buttons and the blue Queued chip under it; nothing else goes to Hermes", async ({ page }) => {
   await refuse();
   await running(page);
   await say(page, "and add a test for it");
@@ -98,7 +101,15 @@ test("steer refused: it waits with the ↵ ↓ × buttons and no text line under
   await expect(b).toBeVisible();
   await expect(b.getByTestId("queue-mark")).toBeVisible();
   await expect(b.getByTestId("queue-mark")).toHaveText("↵");
+  // the flow's blue Queued chip (item 324) names who it waits for; the old muted "waiting" line is not drawn
+  await expect(b.getByTestId("queued-chip")).toHaveText("Queued: sends when Kami finishes");
+  await expect(b.getByTestId("queued-chip")).toHaveCSS("border-radius", /^[1-9]\d*(\.\d+)?px$/);
   await expect(b.locator(".msg-wait")).toHaveCount(0);
+  // it sits under the bubble, on the person's side
+  const chip = (await b.getByTestId("queued-chip").boundingBox())!;
+  const words = (await b.locator(".b").boundingBox())!;
+  expect(chip.y).toBeGreaterThanOrEqual(words.y + words.height - 1);
+  expect(chip.x + chip.width).toBeLessThanOrEqual(words.x + words.width + 1);
   await expect(b.getByTestId("bubble-read")).toHaveCount(0);
   // the mark sits before the bubble, on its line
   const mark = (await b.getByTestId("queue-mark").boundingBox())!;

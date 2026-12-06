@@ -1,0 +1,878 @@
+/* The phone's frame (item 330; docs/design/redesign/flows/machines.md, "Chat on the phone" and "Approve on the phone"): the
+   top bar, the drawer, the thread and its box, the pages the drawer opens, and an approval's bottom sheet.
+
+   It draws with the kit's variables (packages/ui-kit/app.css, under `.r`, which index.html puts on <html>, including the
+   shared --fs-11 to --fs-17 type scale from @manut/ui-kit/type-scale.css) and with the moves of docs/motion.md
+   (@manut/ui-kit/motion.css, which main.tsx loads), never with a colour or a time of its own. What it adds is the
+   frame's layout and the safe areas: the page runs under the status bar and the Home indicator, and beside the camera
+   in landscape, so each edge keeps clear of its own. Every control that is touched is at least 44 by 44 points. */
+
+/* ---- the frame ------------------------------------------------------------------------------------------------------ */
+.pf {
+  /* the page's gutters: 16px, and wider where the camera or the rounded corner needs it (landscape) */
+  --pf-l: max(16px, env(safe-area-inset-left, 0px));
+  --pf-r: max(16px, env(safe-area-inset-right, 0px));
+  /* what is left of the Home indicator's strip once the keyboard covers it; --pf-kb is the keyboard's height (hooks.ts) */
+  --pf-safe-b: max(0px, env(safe-area-inset-bottom, 0px) - var(--pf-kb, 0px));
+  position: relative;
+  display: flex;
+  height: 100vh;
+  height: 100dvh;
+  overflow: hidden;
+  background: var(--main);
+  color: var(--ink);
+  font-size: var(--fs-14);
+  line-height: 1.5;
+  -webkit-text-size-adjust: 100%;
+  -webkit-tap-highlight-color: transparent;
+}
+/* The drawer's swipes are horizontal and the sheet's is down: the browser keeps the vertical scroll and the pinch, and
+   hands every other drag to the page, instead of cancelling it the moment it starts. */
+.pf,
+.pf-scroll,
+.pf-drawer {
+  touch-action: pan-y pinch-zoom;
+}
+.pf-bare {
+  flex-direction: column;
+}
+.pf-main {
+  flex: 1 1 auto;
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+  /* the keyboard is laid over iOS's page, not under it: the box and the pages end where it begins */
+  padding-bottom: var(--pf-kb, 0px);
+}
+.pf[data-wide] .pf-main {
+  --pf-l: 16px;
+}
+
+/* the kit's controls at the phone's size: a touch target is 44 points each way, not the board's 34 with a taller press area */
+.pf .k-btn,
+.pf .ui-ib.k-icon {
+  -webkit-tap-highlight-color: transparent;
+}
+.pf .k-btn {
+  min-height: 44px;
+}
+.pf .ui-ib.k-icon {
+  width: 44px;
+  height: 44px;
+}
+.pf .k-btn::after,
+.pf .ui-ib.k-icon::after {
+  inset: 0;
+}
+.pf .hint {
+  font-size: var(--fs-12-5);
+}
+.pf-flat {
+  margin: 0;
+}
+.pf-wrap {
+  overflow-wrap: anywhere;
+}
+.pf-face {
+  display: inline-flex;
+  flex: none;
+}
+
+/* ---- the top bar ---------------------------------------------------------------------------------------------------- */
+.pf-bar {
+  flex: none;
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  min-height: 52px;
+  padding: calc(env(safe-area-inset-top, 0px) + 4px) var(--pf-r) 4px var(--pf-l);
+}
+.pf-bare > .pf-bar {
+  gap: 10px;
+}
+.pf-title {
+  flex: 1 1 auto;
+  min-width: 0;
+  margin: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  font-size: var(--fs-17);
+  font-weight: 600;
+  line-height: 1.45;
+}
+/* the title takes the focus when a page opens, so a screen reader says where it is; no ring on a heading */
+.pf-title:focus {
+  outline: none;
+}
+/* What the app says under the bar, on every page, in the page's gutters. */
+.pf-main > .pf-notes,
+.pf-bare > .pf-notes {
+  padding: 0 var(--pf-r) 8px var(--pf-l);
+}
+.pf-main > .pf-status {
+  padding: 4px var(--pf-r) 4px var(--pf-l);
+}
+.pf-main > .pf-banner {
+  padding: 0 var(--pf-r) 8px var(--pf-l);
+}
+.pf-notes {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+.pf-banner {
+  min-width: 0;
+}
+.pf-line,
+.pf-status {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  margin: 0;
+  color: var(--mut);
+  font-size: var(--fs-13);
+}
+
+/* ---- a page --------------------------------------------------------------------------------------------------------- */
+.pf-scroll {
+  flex: 1 1 auto;
+  min-height: 0;
+  overflow-y: auto;
+  overscroll-behavior: contain;
+  -webkit-overflow-scrolling: touch;
+  padding: 0 var(--pf-r) 0 var(--pf-l);
+}
+.pf-page {
+  display: flex;
+  flex-direction: column;
+  gap: 16px;
+  width: 100%;
+  max-width: 640px;
+  margin: 0 auto;
+  padding: 8px 0 calc(24px + var(--pf-safe-b));
+}
+/* The Macs list stays above a Mac's page in the app's frame, as on the phone: the web app's own side-by-side layout is for
+   a wide window, and an iPad's column is not that (docs/ios-design.md, question 8). */
+.pf .machines-layout {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+}
+.pf .machines-list {
+  position: static;
+  max-height: none;
+  overflow: visible;
+}
+/* The More page is the Your Mac page, which names itself with a heading of its own; the frame's bar already says "More", and
+   a page has one first-level heading. */
+.pf-more > h1 {
+  display: none;
+}
+.pf-card-box {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  padding: 16px;
+  border: 1px solid var(--line);
+  border-radius: var(--rad-lg);
+  background: var(--bg);
+}
+.pf-card-box h2,
+.pf-card-box p {
+  margin: 0;
+}
+.pf-card-box h2 {
+  font-size: var(--fs-15);
+}
+
+/* The cloud account card (item 341c): its forms stack as the card does, and each workspace is a name over its role. */
+.pf-cloud-form {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+.pf-cloud-sub {
+  margin: 0;
+  font-size: var(--fs-13);
+  color: var(--mut);
+}
+.pf-cloud-list {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+.pf-cloud-list li {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+}
+.pf-cloud-name {
+  font-weight: 600;
+}
+
+/* Settings › Storage (item 345): the switch, the size and Clear, then the copy read-only, a list of words with no control
+   but Close. */
+.pf-offline-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+.pf-offline-copy {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+.pf-offline-list,
+.pf-offline-messages {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+.pf-offline-list > li,
+.pf-offline-messages > li {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+}
+.pf-offline-messages {
+  padding-left: 12px;
+  border-left: 2px solid var(--line);
+}
+
+/* Manut's page: the greeting, then what is waiting, then the latest chats. */
+.pf-hello {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 8px;
+  padding: 24px 0 8px;
+  text-align: center;
+}
+.pf-hello-title {
+  margin: 0;
+  font-size: 20px;
+  font-weight: 600;
+  line-height: 1.45;
+}
+.pf-hello-line {
+  margin: 0;
+  color: var(--mut);
+  font-size: var(--fs-15);
+}
+.pf-section {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+.pf-section > .pf-day {
+  padding: 0;
+}
+.pf-cards {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+/* A chat as a card: the whole of it is the button, and it fills while it is pressed (the flow: "it fills while pressed"). */
+.pf-card {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  width: 100%;
+  min-height: 44px;
+  padding: 12px 14px;
+  border: 1px solid var(--line);
+  border-radius: var(--rad-lg);
+  background: var(--bg);
+  text-align: left;
+  transition: background-color var(--tr-hover);
+}
+.pf-card:active {
+  background: var(--hov);
+}
+.pf-card-title {
+  overflow-wrap: anywhere;
+  font-size: var(--fs-15);
+  font-weight: 500;
+}
+.pf-card-sub {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 4px 8px;
+  color: var(--mut);
+  font-size: var(--fs-12-5);
+}
+.pf-card-when {
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+
+/* ---- the thread ----------------------------------------------------------------------------------------------------- */
+.pf-thread {
+  display: flex;
+  flex-direction: column;
+  gap: 16px;
+  width: 100%;
+  max-width: 720px;
+  margin: 0 auto;
+  padding: 8px 0 16px;
+}
+/* What is shown while the Mac is away is what was last true, so it looks it. */
+.pf-thread[data-greyed] {
+  opacity: 0.6;
+}
+.pf-you {
+  align-self: flex-end;
+  max-width: 85%;
+  padding: 8px 14px;
+  border-radius: var(--rad-xl);
+  background: var(--band);
+}
+.pf-reply {
+  display: flex;
+  align-items: flex-start;
+  gap: 10px;
+}
+.pf-face-gap {
+  flex: none;
+  width: 28px;
+}
+.pf-reply-body {
+  flex: 1 1 auto;
+  min-width: 0;
+}
+.pf-who {
+  margin: 0 0 2px;
+  font-size: var(--fs-13);
+  font-weight: 600;
+}
+.pf-when {
+  color: var(--mut);
+  font-weight: 400;
+}
+.pf-text {
+  margin: 0;
+  overflow-wrap: anywhere;
+  white-space: pre-wrap;
+  font-size: var(--fs-15);
+  line-height: 1.45;
+}
+/* A message of more than twelve lines starts folded to twelve (model.ts FOLD_LINES), with Show all under it. */
+.pf-fold {
+  display: -webkit-box;
+  overflow: hidden;
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 12;
+  line-clamp: 12;
+}
+.pf-more-btn {
+  margin-top: 2px;
+}
+.pf-ask {
+  min-width: 0;
+}
+.pf-settled {
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+.pf-skel-you {
+  align-self: flex-end;
+  width: 55%;
+}
+
+/* ---- the box, above the keyboard ------------------------------------------------------------------------------------- */
+.pf-foot {
+  flex: none;
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  padding: 8px var(--pf-r) calc(8px + var(--pf-safe-b)) var(--pf-l);
+}
+/* The live region a screen reader hears (`.k-vh`) keeps the kit's one-pixel box: stretched to the foot's width it pushed the
+   page 16px wider than the screen (item 338). */
+.pf-foot > :not(.k-vh) {
+  width: 100%;
+  max-width: 720px;
+  margin-right: auto;
+  margin-left: auto;
+}
+.pf-box {
+  display: flex;
+  align-items: flex-end;
+  gap: 8px;
+}
+.pf-send {
+  flex: 1 1 auto;
+  min-width: 0;
+}
+/* No permission: the box says where messages are sent from, with a lock, and takes no input (a pill, not a field, so it is
+   never taken for one). Its corner is not a full pill, so a longer line at a larger text size grows it and is not cut. */
+.pf-pill {
+  flex: 1 1 auto;
+  min-width: 0;
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  min-height: 48px;
+  margin: 0;
+  padding: 10px 16px;
+  border: 1px solid var(--line);
+  border-radius: 22px;
+  background: var(--soft);
+  color: var(--mut);
+  font-size: var(--fs-13-5);
+  line-height: 1.45;
+}
+.pf-pill > svg {
+  flex: none;
+}
+/* Stop is the box's round button while a member works, at 48px like the rest of the composer (item 335d). */
+.pf .ui-ib.k-icon.pf-round,
+.pf .ui-ib.k-icon.pf-round:hover {
+  flex: none;
+  width: 48px;
+  height: 48px;
+  border-radius: 50%;
+  background: var(--pri);
+  color: var(--onpri);
+}
+.pf-working {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  margin: 0;
+  color: var(--mut);
+  font-size: var(--fs-13);
+}
+.pf-working-text {
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+
+/* ---- the drawer ----------------------------------------------------------------------------------------------------- */
+.pf-drawer {
+  /* Translucent and blurred, as the shell's other floating surfaces are (item 339); solid again below, for a person who asked for
+     less transparency. */
+  background: var(--glass-bg);
+  color: var(--ink);
+  -webkit-backdrop-filter: blur(24px) saturate(1.4);
+  backdrop-filter: blur(24px) saturate(1.4);
+}
+/* On a tablet it stays open beside the page. */
+.pf-drawer.side {
+  flex: none;
+  width: 300px;
+  height: 100vh;
+  height: 100dvh;
+  overflow-y: auto;
+  overscroll-behavior: contain;
+  border-right: 1px solid var(--line);
+}
+/* On a phone it is always in the page and slides out of the way, on the stylesheet's one panel move (docs/motion.md), so
+   it is a slide with the motion on and simply there or not with reduced motion on (motion.css). Closed, it is inert. */
+.pf-drawer.modal {
+  position: fixed;
+  top: 0;
+  bottom: 0;
+  left: 0;
+  z-index: 40;
+  width: min(86vw, 340px);
+  overflow-y: auto;
+  overscroll-behavior: contain;
+  transform: translateX(-100%);
+  transition: transform var(--tr-slide);
+}
+.pf-drawer.modal[data-open="true"] {
+  transform: translateX(0);
+  box-shadow: var(--sh);
+}
+.pf-scrim {
+  position: fixed;
+  inset: 0;
+  z-index: 35;
+  background: var(--glass-scrim);
+  opacity: 0;
+  pointer-events: none;
+  transition: opacity var(--tr-slide);
+}
+.pf-scrim[data-open="true"] {
+  opacity: 1;
+  pointer-events: auto;
+}
+.pf-nav {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  min-height: 100%;
+  padding: max(8px, env(safe-area-inset-top, 0px)) 8px max(16px, env(safe-area-inset-bottom, 0px)) max(8px, env(safe-area-inset-left, 0px));
+}
+.pf-dhead {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  min-height: 52px;
+  padding-left: 12px;
+}
+.pf-dname {
+  flex: 1 1 auto;
+  min-width: 0;
+  font-size: var(--fs-15);
+  font-weight: 600;
+}
+.pf-rows {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+/* More is the last row, at the foot of the drawer, whatever the list above it comes to. */
+.pf-rows-end {
+  margin-top: auto;
+  padding-top: 8px;
+}
+.pf-day {
+  margin: 0;
+  padding: 12px 12px 4px;
+  color: var(--mut);
+  font-size: var(--fs-12);
+  font-weight: 500;
+}
+/* A row: 44px or taller, and it fills while it is pressed; the page it is on is filled and bold. */
+.pf-row {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  width: 100%;
+  min-height: 44px;
+  padding: 6px 12px;
+  border-radius: var(--rad);
+  color: var(--ink);
+  font-size: var(--fs-14);
+  text-align: left;
+  transition: background-color var(--tr-hover);
+}
+.pf-row:active,
+.pf-row[aria-current="page"] {
+  background: var(--hov);
+}
+.pf-row[aria-current="page"] {
+  font-weight: 500;
+}
+@media (hover: hover) {
+  .pf-row:hover {
+    background: var(--hov);
+  }
+}
+.pf-row:focus-visible,
+.pf-card:focus-visible {
+  outline: 2px solid var(--aui-focus);
+  outline-offset: -2px;
+}
+.pf-row-icon {
+  flex: none;
+  display: grid;
+  place-items: center;
+  width: 24px;
+  height: 24px;
+  color: var(--mut);
+}
+.pf-row[aria-current="page"] .pf-row-icon {
+  color: var(--ink);
+}
+.pf-ic {
+  flex: none;
+  fill: none;
+  stroke: currentColor;
+  stroke-width: 1.5;
+  stroke-linecap: round;
+  stroke-linejoin: round;
+}
+.pf-row-main {
+  flex: 1 1 auto;
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 1px;
+}
+/* A long title takes a second line, and no more, so a larger text size grows the row and a title is never cut mid-word. */
+.pf-row-title {
+  display: -webkit-box;
+  overflow: hidden;
+  overflow-wrap: anywhere;
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 2;
+  line-clamp: 2;
+}
+.pf-row-sub {
+  color: var(--mut);
+  font-size: var(--fs-12);
+}
+/* Needs you's count: the kit's amber, the pair its "needs you" tag draws (controls.css), still. */
+.pf-badge {
+  flex: none;
+  display: grid;
+  place-items: center;
+  min-width: 24px;
+  height: 24px;
+  padding: 0 8px;
+  border-radius: var(--rad-pill);
+  background: var(--warnbg);
+  color: var(--aui-warning);
+  font-size: var(--fs-12);
+  font-weight: 600;
+  line-height: 1.45;
+}
+.pf-dot {
+  flex: none;
+  width: 8px;
+  height: 8px;
+  border-radius: 50%;
+  background: var(--aui-warning);
+}
+/* Blue means Working and nothing else (Gate G1): a chat that is working, still, as a dot of its own state. */
+.pf-dot-work {
+  background: var(--bluei);
+}
+.pf-day-icon {
+  display: inline-flex;
+  margin-right: 6px;
+  vertical-align: middle;
+}
+.pf-day-sub {
+  padding-top: 8px;
+  font-size: var(--fs-11);
+}
+.pf-chats {
+  padding-top: 16px;
+}
+.pf-seeall {
+  color: var(--mut);
+}
+.pf-said {
+  margin: 0;
+  padding: 4px 12px;
+  color: var(--mut);
+  font-size: var(--fs-12);
+  line-height: 1.45;
+}
+
+/* A chat the drawer can swipe: its row slides left over what it offers (Pin), on the stylesheet's one panel move. Closed, what
+   it offers is inert, so no Tab or screen reader finds it. The ask sheet never moves (`.pf-sheet`); this is the drawer's own. */
+.pf-swipe {
+  position: relative;
+  overflow: hidden;
+  border-radius: var(--rad);
+}
+.pf-swipe-acts {
+  position: absolute;
+  top: 0;
+  right: 0;
+  bottom: 0;
+  display: flex;
+  width: 84px;
+}
+.pf-act {
+  flex: 1 1 auto;
+  min-height: 44px;
+  border-radius: var(--rad);
+  background: var(--hov);
+  color: var(--ink);
+  font-size: var(--fs-13);
+  font-weight: 500;
+  line-height: 1.45;
+}
+.pf-act:focus-visible,
+.pf-new:focus-visible,
+.pf-join-btn:focus-visible {
+  outline: 2px solid var(--aui-focus);
+  outline-offset: -2px;
+}
+.pf-swipe-row {
+  position: relative;
+  background: transparent;
+  transition: transform var(--tr-slide);
+}
+.pf-swipe[data-open] .pf-swipe-row {
+  background: var(--side);
+  transform: translateX(-84px);
+}
+.pf-act-sr {
+  position: absolute;
+  min-width: 44px;
+  min-height: 44px;
+}
+
+/* The foot: a New pill and a joined Search and Account pill, floating over the list at the bottom of the drawer. */
+.pf-dfoot {
+  position: sticky;
+  bottom: var(--pf-kb, 0px);
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  margin-top: auto;
+  padding: 8px 0 0;
+}
+.pf-new {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  min-height: 48px;
+  padding: 0 20px;
+  border-radius: var(--rad-pill);
+  background: var(--pri);
+  color: var(--onpri);
+  font-size: var(--fs-14);
+  font-weight: 600;
+  line-height: 1.45;
+  box-shadow: var(--sh);
+}
+.pf-join {
+  display: inline-flex;
+  margin-left: auto;
+  border: 1px solid var(--glass-border);
+  border-radius: var(--rad-pill);
+  background: var(--glass-bg);
+  box-shadow: var(--sh);
+  -webkit-backdrop-filter: blur(16px) saturate(1.4);
+  backdrop-filter: blur(16px) saturate(1.4);
+}
+.pf-join-btn {
+  display: grid;
+  place-items: center;
+  min-width: 48px;
+  min-height: 48px;
+  border-radius: var(--rad-pill);
+  color: var(--ink);
+}
+
+
+/* ---- an approval's sheet -------------------------------------------------------------------------------------------- */
+/* It arrives with the kit's fade in place (motion.css `.mo-fade`, set in the markup): approvals appear and stay still, and
+   its buttons are never moving under a thumb. */
+.pf-sheet-scrim {
+  z-index: 50;
+}
+.pf-sheet {
+  position: fixed;
+  right: 0;
+  bottom: var(--pf-kb, 0px);
+  left: 0;
+  z-index: 51;
+  display: flex;
+  flex-direction: column;
+  width: 100%;
+  max-width: 560px;
+  max-height: calc(100vh - 48px);
+  max-height: calc(100dvh - 48px);
+  margin: 0 auto;
+  padding-bottom: calc(16px + var(--pf-safe-b));
+  border-radius: 16px 16px 0 0;
+  background: var(--aui-overlay);
+  box-shadow:
+    var(--sh),
+    0 0 0 1px var(--line);
+  outline: none;
+}
+/* The grab bar is where a swipe down is heard; the page under it does not scroll with the finger. */
+.pf-sheet-grab {
+  flex: none;
+  display: grid;
+  place-items: center;
+  height: 28px;
+  touch-action: none;
+}
+.pf-sheet-grab::before {
+  content: "";
+  width: 36px;
+  height: 4px;
+  border-radius: 2px;
+  background: var(--aui-border-strong);
+}
+/* The ask is whole, however long: the body scrolls and the buttons stay where the thumb is. */
+.pf-sheet-body {
+  flex: 1 1 auto;
+  min-height: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+  padding: 0 16px 12px;
+  overflow-y: auto;
+  overscroll-behavior: contain;
+}
+.pf-sheet-ask {
+  padding: 12px 14px;
+  border: 1px solid var(--aui-amber);
+  border-radius: var(--rad-lg);
+  background: var(--bg);
+}
+.pf-sheet-title {
+  margin: 0;
+  overflow-wrap: anywhere;
+  color: var(--aui-warning);
+  font-size: var(--fs-13-5);
+  font-weight: 600;
+}
+.pf-sheet-detail {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  margin-top: 8px;
+}
+.pf-sheet-from {
+  margin: 0;
+  color: var(--mut);
+  font-size: var(--fs-13);
+}
+.pf-sheet-plan {
+  margin: 0;
+  overflow-wrap: anywhere;
+  white-space: pre-wrap;
+  font-size: var(--fs-15);
+}
+/* Full-width buttons, the action first, then Change or No, then Not now (the flow: the order the thumb and VoiceOver meet them). */
+.pf-sheet-buttons {
+  flex: none;
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+  padding: 4px 16px 0;
+}
+.pf-sheet-buttons .k-btn {
+  width: 100%;
+  min-height: 48px;
+  padding-top: 10px;
+  padding-bottom: 10px;
+  font-size: var(--fs-15);
+  line-height: 1.45;
+  white-space: normal;
+  text-align: center;
+}
+
+/* ---- what the person asked of their phone (item 339) ----------------------------------------------------------------- */
+/* Less transparency: the drawer and the joined pill are solid, and nothing blurs. */
+@media (prefers-reduced-transparency: reduce) {
+  .pf-drawer {
+    background: var(--side);
+    -webkit-backdrop-filter: none;
+    backdrop-filter: none;
+  }
+  .pf-join {
+    background: var(--aui-overlay);
+    -webkit-backdrop-filter: none;
+    backdrop-filter: none;
+  }
+}

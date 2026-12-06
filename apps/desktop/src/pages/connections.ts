@@ -108,6 +108,7 @@ type ConnAsk =
   | { kind: "change"; signIn: string; draft: ChangeDraft }
   | { kind: "members"; signIn: string; members: string[] }
   | { kind: "removeSignIn"; signIn: string }
+  | { kind: "renameSignIn"; signIn: string; draft: string }
   | { kind: "rename"; outpost: string; draft: string }
   | { kind: "remove"; outpost: string }
   | null;
@@ -138,6 +139,7 @@ export type ConnAction =
   | { type: "who"; signIn: string; members: string[] }
   | { type: "member"; member: string }
   | { type: "removeSignIn"; signIn: string }
+  | { type: "renameSignIn"; signIn: string; site: string }
   | { type: "rename"; outpost: string; name: string; at?: "this_mac" }
   | { type: "remove"; outpost: string; at?: "this_mac" }
   | { type: "draft"; text: string }
@@ -197,12 +199,14 @@ export function connReduce(s: ConnUi, a: ConnAction): ConnUi {
       return withDraft(s, (d) => ({ ...d, members: toggled(d.members, a.member) }));
     case "removeSignIn":
       return s.busy ? s : { ...s, ask: { kind: "removeSignIn", signIn: a.signIn }, at: "vault", error: null, notice: null };
+    case "renameSignIn":
+      return s.busy ? s : { ...s, ask: { kind: "renameSignIn", signIn: a.signIn, draft: a.site }, at: "vault", error: null, notice: null };
     case "rename":
       return s.busy ? s : { ...s, ask: { kind: "rename", outpost: a.outpost, draft: a.name }, at: a.at ?? "outposts", error: null, notice: null };
     case "remove":
       return s.busy ? s : { ...s, ask: { kind: "remove", outpost: a.outpost }, at: a.at ?? "outposts", error: null, notice: null };
     case "draft":
-      return !s.busy && s.ask?.kind === "rename" ? { ...s, ask: { ...s.ask, draft: a.text } } : s;
+      return !s.busy && (s.ask?.kind === "rename" || s.ask?.kind === "renameSignIn") ? { ...s, ask: { ...s.ask, draft: a.text } } : s;
     case "cancel":
       return s.busy ? s : { ...s, ask: null, error: null };
     // The password leaves the page's state here, as it is sent: whatever comes back, nothing keeps it to send again. The
@@ -340,6 +344,10 @@ export function nameReady(draft: string, current: string): boolean {
   return name !== "" && [...name].length <= MAX_OUTPOST_NAME && !/[\u0000-\u001f\u007f]/.test(name) && name !== current;
 }
 
+/** A new site name is ready once the vault would keep it (`siteOf`: 1 to 80 letters once trimmed, no control characters) and it
+ *  says something new. */
+export const siteNameReady = (draft: string, current: string): boolean => siteOf(draft) !== null && draft.trim() !== current;
+
 /** What the tab says to the runtime's refusals, by code, in the owner's language. Any other refusal is said in the runtime's
  *  own words. */
 const REFUSALS = new Map<string, () => string>([
@@ -352,8 +360,8 @@ const REFUSALS = new Map<string, () => string>([
   ["invalid_origins", () => t("conn.err.origins", { max: MAX_ORIGINS })],
   ["invalid_username", () => t("conn.err.username", { max: MAX_USERNAME })],
   ["invalid_members", () => t("conn.err.members")],
-  ["too_many_sign_ins", () => t("conn.err.tooMany", { max: MAX_SIGN_INS })],
-  ["vault_not_configured", () => t("conn.err.vaultKey")],
+  ["too_many_sign_ins", () => t("conn.err.tooManyOwn", { max: MAX_SIGN_INS })],
+  ["vault_not_configured", () => t("conn.err.vaultKeyOwn")],
   ["no_change", () => t("conn.err.noChange")],
   ["password_required", () => t("conn.err.passwordAgain")],
   ["no_shop", () => t("conn.err.noShop")],
@@ -363,12 +371,13 @@ export function refusalText(code: string, message: string): string {
   return REFUSALS.get(code)?.() ?? message;
 }
 
-/** The seven changes, which the tab sends through its own client of the runtime. */
+/** The eight changes, which the tab sends through its own client of the runtime. */
 export interface ConnectionsCalls {
   add(shop: string | null, fields: NewSignIn): Promise<{ signIn: VaultSignIn }>;
   password(shop: string | null, signIn: string, password: string): Promise<{ signIn: VaultSignIn }>;
   members(shop: string | null, signIn: string, members: string[]): Promise<{ signIn: VaultSignIn }>;
   change(shop: string | null, signIn: string, change: SignInChange): Promise<{ signIn: VaultSignIn }>;
+  renameSignIn(shop: string | null, signIn: string, site: string): Promise<{ signIn: VaultSignIn }>;
   removeSignIn(shop: string | null, signIn: string): Promise<{ signIn: string }>;
   rename(shop: string | null, outpost: string, name: string): Promise<{ outpost: ShopOutpost }>;
   remove(shop: string | null, outpost: string): Promise<{ outpost: string }>;
@@ -380,6 +389,7 @@ export type ConnDo =
   | { what: "members"; signIn: string; members: string[] }
   | { what: "change"; signIn: string; change: SignInChange }
   | { what: "removeSignIn"; signIn: string }
+  | { what: "renameSignIn"; signIn: string; site: string }
   | { what: "rename"; outpost: string; name: string }
   | { what: "remove"; outpost: string };
 
@@ -420,6 +430,10 @@ export async function connectionsDo(calls: ConnectionsCalls, data: ShopConnectio
         const notice = todo.change.password !== null ? t("vault.changeSaved", { site: signIn.site }) : t("vault.narrowSaved", { site: signIn.site });
         return { data: { ...data, signIns: data.signIns.map((s) => (s.id === signIn.id ? signIn : s)) }, action: { type: "done", notice } };
       }
+      case "renameSignIn": {
+        const { signIn } = await calls.renameSignIn(data.shop, todo.signIn, todo.site);
+        return { data: { ...data, signIns: data.signIns.map((s) => (s.id === signIn.id ? signIn : s)) }, action: { type: "done", notice: t("vault.renamed", { site: signIn.site }) } };
+      }
       case "removeSignIn": {
         const { signIn } = await calls.removeSignIn(data.shop, todo.signIn);
         const site = data.signIns.find((s) => s.id === signIn)?.site ?? "";
@@ -442,7 +456,7 @@ export async function connectionsDo(calls: ConnectionsCalls, data: ShopConnectio
     // Whatever a runtime says, the tab never shows the password it was sent.
     const password = passwordIn(todo);
     if (password !== null && message.includes(password)) message = t("conn.err.failed");
-    if (code === "sign_in_not_found" && (todo.what === "password" || todo.what === "members" || todo.what === "change" || todo.what === "removeSignIn")) {
+    if (code === "sign_in_not_found" && (todo.what === "password" || todo.what === "members" || todo.what === "change" || todo.what === "renameSignIn" || todo.what === "removeSignIn")) {
       return { data: { ...data, signIns: data.signIns.filter((s) => s.id !== todo.signIn) }, action: { type: "failed", message, close: true } };
     }
     if (code === "outpost_not_found" && (todo.what === "rename" || todo.what === "remove")) {

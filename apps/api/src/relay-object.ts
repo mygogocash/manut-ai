@@ -1204,6 +1204,7 @@ export class RelayObject extends DurableObject {
     if (others.size >= MAX_HELD_PER_HOOK) {
       const oldest = [...others].sort(([, a], [, b]) => a.at - b.at).slice(0, others.size - MAX_HELD_PER_HOOK + 1);
       await this.deleteKeys(oldest.map(([stale]) => stale));
+      this.letGoUntaken(oldest.map(([, stale]) => stale));
     }
     await this.ctx.storage.put(key, held);
     this.tellHost({ t: "delivery", v: 1, ...held });
@@ -1216,12 +1217,46 @@ export class RelayObject extends DurableObject {
     const listed = await this.ctx.storage.list<Held>({ prefix: "held:" });
     const stale: string[] = [];
     const fresh: Held[] = [];
+    const dropped: Held[] = [];
     for (const [key, held] of listed) {
-      if (held.at * 1000 <= now - RelayObject.holdMs) stale.push(key);
-      else fresh.push(held);
+      if (held.at * 1000 <= now - RelayObject.holdMs) {
+        stale.push(key);
+        dropped.push(held);
+      } else fresh.push(held);
     }
     await this.deleteKeys(stale);
+    this.letGoUntaken(dropped);
     return fresh.sort((a, b) => a.at - b.at);
+  }
+
+  /// Item 274: deliveries the Mac never took, let go here (held past `holdMs`, or the oldest past an address's
+  /// MAX_HELD_PER_HOOK), are let go at their addresses too, so each address forgets the id it wrote when it took the
+  /// delivery, and GitHub's Redeliver of that pull request, pressed once the Mac is back, is taken rather than answered
+  /// 200 as a copy of one that started nothing. The address forgets only the record that very hand-over wrote (its `at`),
+  /// so a copy taken since keeps its own. Only a delivery the Mac never said `taken` for is held this long, and a Mac
+  /// that started a run but whose `taken` was lost still finds the id in its own record (workflows/hooks.ts, kept 4 days)
+  /// and starts nothing again. Best effort, and not waited for: an address that does not hear it keeps the id, and a
+  /// redelivery is then answered as before.
+  private letGoUntaken(dropped: readonly Held[]): void {
+    if (dropped.length === 0 || this.relayEnv.HOOK === undefined) return;
+    const going = (async () => {
+      const host = await this.hostId();
+      if (host === null) return;
+      await Promise.all(dropped.map(async (held) => {
+        const stub = this.hookStub(held.hook);
+        if (stub === null) return;
+        try {
+          await this.askHook(stub, new Request("https://hook/unseen", {
+            method: "POST",
+            headers: { "content-type": "application/json" },
+            body: JSON.stringify({ host, id: held.id, at: held.at }),
+          }));
+        } catch {
+          // Left as it is: the id is forgotten at its own time.
+        }
+      }));
+    })().catch(() => undefined);
+    this.ctx.waitUntil(going);
   }
 
   private async deleteKeys(keys: readonly string[]): Promise<void> {

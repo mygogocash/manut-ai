@@ -11,13 +11,14 @@ import { expect, test, type Page } from "@playwright/test";
 import { mkdirSync } from "node:fs";
 import { join } from "node:path";
 import { chatOpen, openChat } from "./start";
+import { MOCK_PORT } from "./mockPort";
 
 /** Why the tests of a bot's row (its thread tree, its + and its row menu) are skipped: those left with the sidebar.
  *  BotRow.tsx and ThreadTree.tsx are no longer rendered. Threads are opened from the composer, listed on History and in
  *  the side menu's Recent list. */
 const NO_BOT_ROW = "a bot's row in the sidebar, with its thread tree, its + and its row menu, left with the sidebar (BotRow.tsx and ThreadTree.tsx are no longer rendered)";
 
-const MOCK = Number(process.env.MANUT_MOCK_PORT || 5308);
+const MOCK = MOCK_PORT;
 const SHOTS = process.env.MANUT_SHOTS || "";
 
 async function mock(op: string, params: Record<string, unknown> = {}): Promise<any> {
@@ -157,8 +158,8 @@ test("no New thread line under a bot: the tree holds only its threads; the row's
   expect(await page.evaluate(() => document.documentElement.scrollWidth - innerWidth)).toBe(0);
 });
 
-test("a member's menu on Team opens a new thread; an offline member has no New thread in it", async ({ page }) => {
-  // The row's + and its menu left with the sidebar; a member's ⋯ menu on the Team page has New thread now.
+test("a member's menu on Team opens a new thread; an offline member has no Message in it", async ({ page }) => {
+  // The row's + and its menu left with the sidebar; a member's ⋯ menu on the Team page has it now, as Message (item 327).
   await setup(page);
   await page.getByTestId("menu-team").click();
   await page.getByTestId("team-more-friren").click();

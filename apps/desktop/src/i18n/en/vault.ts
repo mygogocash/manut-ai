@@ -1,5 +1,5 @@
 export const vault = {
-  // Customize › Connections, for the shop's owner: the vault's sign-ins and the shop's outposts (src/pages/ConnectionsPane.tsx,
+  // Customize › Connections, for the workspace's owner: the vault's sign-ins and the workspace's outposts (src/pages/ConnectionsPane.tsx,
   // src/pages/connections.ts, src/runtime/http/connections.ts)
   "vault.title": "Vault",
   "vault.hidden": "Passwords are hidden from AI",
@@ -51,4 +51,5 @@ export const vault = {
   "vault.narrowSaved": "Saved. The vault no longer types the password for {site} at the addresses you took away.",
   "vault.removeAsk": "Remove the sign-in to {site} as {account}? Your team can no longer sign in there. This cannot be undone: to use it again, add it again with its password.",
   "vault.removedNotice": "Removed {site}. Your team can no longer sign in there.",
+  "vault.renamed": "Renamed to {site}.",
 };

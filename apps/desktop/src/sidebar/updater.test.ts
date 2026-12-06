@@ -1,6 +1,7 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { readFileSync } from "node:fs";
 import { fileURLToPath } from "node:url";
+import { CHANNEL_EVENT } from "./updateChannel";
 import { percent, retryDelay, shortError, tauriHost, UPDATER_ENABLED, updateHost, watchForUpdates, type PendingUpdate } from "./updater";
 
 describe("updater helpers", () => {
@@ -62,14 +63,15 @@ const MIN = 60_000;
 const HOUR = 60 * MIN;
 
 /** The injected host (`window.__manutUpdateHost`): each check takes the next answer, then keeps the last one. An answer is
- *  "fail", "none", "hold" or the version that was found. */
+ *  "fail", "none", "hold" (held until `release`, then finds 9.9.9), "holdfail" (held until `release`, then fails) or the version that
+ *  was found. */
 type Answer = string;
 let asked: number[] = [];
 let found: (string | null)[] = [];
 let release: () => void = () => {};
 let doc: EventTarget & { visibilityState: string };
 
-function open(answers: Answer[], paused: () => boolean = () => false) {
+function open(answers: Answer[], paused: () => boolean = () => false, hooks: { failed?: () => void; changed?: () => void } = {}) {
   const left = [...answers];
   const update = (version: string): PendingUpdate => ({ version, install: async () => {} });
   const win = Object.assign(new EventTarget(), {
@@ -83,6 +85,10 @@ function open(answers: Answer[], paused: () => boolean = () => false) {
           await new Promise<void>((r) => (release = r));
           return update("9.9.9");
         }
+        if (a === "holdfail") {
+          await new Promise<void>((r) => (release = r));
+          throw new Error("network down");
+        }
         return update(a);
       },
       relaunch: async () => {},
@@ -90,7 +96,7 @@ function open(answers: Answer[], paused: () => boolean = () => false) {
   });
   vi.stubGlobal("window", win);
   vi.stubGlobal("document", doc);
-  return watchForUpdates(updateHost()!, (u) => void found.push(u ? u.version : null), paused);
+  return watchForUpdates(updateHost()!, (u) => void found.push(u ? u.version : null), paused, hooks.failed, hooks.changed);
 }
 const pass = (ms: number) => vi.advanceTimersByTimeAsync(ms);
 const focus = () => window.dispatchEvent(new Event("focus"));
@@ -260,6 +266,88 @@ describe("an app left open keeps looking for a newer release", () => {
     vi.stubGlobal("__manutAppStore", true);
     expect(updateHost()).toBeNull();
     expect(sent).toEqual([]);
+  });
+
+  // A channel is a feed of its own: what was found, or what failed, was said of the old one (CodeRabbit on #478), so the reader of this
+  // watcher is told of the change before the new feed is asked, and hears nothing from a check that was still on its way for the old one.
+  describe("when the channel changes", () => {
+    const change = () => window.dispatchEvent(new Event(CHANNEL_EVENT));
+
+    it("tells its reader before the new channel is asked, once for each change, and for no other reason", async () => {
+      const told: number[] = [];
+      const stop = open(["none", "0.2.8"], () => false, { changed: () => void told.push(asked.length) });
+      await pass(0);
+      expect(found).toEqual([null]);
+      focus();
+      shown();
+      await pass(0);
+      expect(told).toEqual([]);
+      change();
+      // told first, with one check asked so far, then the new feed is asked
+      expect(told).toEqual([1]);
+      await pass(0);
+      expect(askedAt()).toEqual([0, 0]);
+      expect(found).toEqual([null, "0.2.8"]);
+      change();
+      expect(told).toEqual([1, 2]);
+      stop();
+    });
+
+    it("hears nothing from a check that was in flight for the old channel, a failure included, and hears the new channel's answer", async () => {
+      const failures: number[] = [];
+      const stop = open(["holdfail", "none"], () => false, { failed: () => void failures.push(1) });
+      await pass(0);
+      change();
+      // the old channel's check fails after the change: that is not the new channel's answer
+      release();
+      await pass(0);
+      expect(failures).toEqual([]);
+      expect(askedAt()).toEqual([0, 0]);
+      expect(found).toEqual([null]);
+      stop();
+    });
+
+    it("still hears the failure of a check for the channel that is now chosen", async () => {
+      const failures: number[] = [];
+      const stop = open(["fail", "none"], () => false, { failed: () => void failures.push(1) });
+      await pass(0);
+      expect(failures).toEqual([1]);
+      change();
+      await pass(0);
+      expect(found).toEqual([null]);
+      stop();
+    });
+  });
+
+  it("checks soon after an install that failed lets go, including for a channel chosen while it ran", async () => {
+    let installing = true;
+    const stop = open(["0.2.8"], () => installing);
+    await pass(0);
+    expect(askedAt()).toEqual([]);
+    window.dispatchEvent(new Event(CHANNEL_EVENT));
+    await pass(5 * MIN);
+    expect(askedAt()).toEqual([]);
+    installing = false;
+    await pass(MIN);
+    // one look a minute, not the six hours of a good check's wait
+    expect(askedAt()).toEqual([6]);
+    expect(found).toEqual(["0.2.8"]);
+    stop();
+  });
+
+  it("asks again soon when a check's answer lands during an install, and does not call it a good check", async () => {
+    let installing = false;
+    const stop = open(["hold", "0.2.8"], () => installing);
+    await pass(0);
+    installing = true;
+    release();
+    await pass(0);
+    expect(found).toEqual([]);
+    installing = false;
+    await pass(MIN);
+    expect(askedAt()).toEqual([0, 1]);
+    expect(found).toEqual(["0.2.8"]);
+    stop();
   });
 
   it("does not check while an install runs, and stops for good when the button is gone", async () => {

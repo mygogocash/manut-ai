@@ -28,6 +28,7 @@ import { ApnsTokenObject } from "./apns-token-object";
 import { HookIndexObject } from "./hook-index";
 import { HookObject } from "./hook-object";
 import { hooksResealRoute } from "./hooks-reseal";
+import { buddyHostedRoute, BUDDY_HOSTED_CHAT_PATH, BUDDY_HOSTED_PATH, buddyHostedSwitchedOn } from "./buddy-hosted";
 import { chatRoute, isChatPath } from "./chat";
 import { memoryRoute } from "./memory";
 import { modelAdminRoute } from "./model-gateway";
@@ -38,6 +39,8 @@ import { ownerCardOnProposal, ownerLineRoute, OWNER_LINE_WEBHOOK, pruneOwnerLine
 import { pilotRoute } from "./pilot";
 import { STRIPE_WEBHOOK, stripePaymentsRoute } from "./stripe-payments";
 import { routinesRoute } from "./routines";
+import { jobsStopRoute } from "./jobs-stop";
+import { jobsRedoRoute } from "./jobs-redo";
 import { relayEnabled, relayPath, relayRoute, relaySourceGroup } from "./relay";
 import { webPushKey } from "./web-push";
 import { apnsConfig } from "./apns";
@@ -45,6 +48,7 @@ import { RelayObject } from "./relay-object";
 import { ScheduleObject } from "./schedule-object";
 import { signUpsOpen } from "./self-serve";
 import { budgetRoute } from "./shop-budget";
+import { summaryRoute } from "./daily-summary";
 import { shopsRoute } from "./shops";
 import { listTasks } from "./task-list";
 import { TaskObject, type TaskRecordJSON } from "./task-object";
@@ -53,7 +57,8 @@ import { TenantObject } from "./tenant-object";
 import { testWorker } from "./test-origin";
 import { isValidCompanyId, isValidSharedItemId, isValidTenant, GRANTS } from "./companies";
 import { workersAdminRoute } from "./workers";
-import { webSessionRoute } from "./web-session";
+import { fromThisApp, isWebChatPath, WEB_ACCOUNT_DELETION_PATH, WEB_SEARCH_PATH, webSessionRoute } from "./web-session";
+import { SEARCH_PATH, searchRoute } from "./search";
 
 export { ApnsTokenObject, AuthObject, CompanyObject, CredObject, HookIndexObject, HookObject, RelayObject, ScheduleObject, TaskObject, TenantObject };
 
@@ -173,6 +178,12 @@ export interface Env {
   /// Buddy's chat on the owner's session (chat.ts; docs/connected-chat.md): the default of `buddyChat`, which no environment
   /// sets. Each message is a model call billed to the shop's cap, so the chat stays off until the owner says.
   BUDDY_CHAT?: string;
+  /// Buddy's hosted free allowance (buddy-hosted.ts; docs/pilot-api.md, "Buddy's hosted allowance (item 304)"). Built and off:
+  /// the routes say so and touch nothing until BUDDY_HOSTED is exactly "on" and the gateway has its provider key. No
+  /// environment sets it: the allowance's size and the prices are the owner's decisions. BUDDY_FREE_ALLOWANCE_SATANG, a
+  /// string of digits, sets the allowance per shop per month; 0 when unset.
+  BUDDY_HOSTED?: string;
+  BUDDY_FREE_ALLOWANCE_SATANG?: string;
   ARTIFACT_ORIGIN?: string;
   ARTIFACT_READ_LIMITER?: RateLimit;
   /// Making a shop of one's own (self-serve.ts; docs/pilot-api.md, "Making a shop of your own"). Built and off: the route
@@ -251,7 +262,9 @@ function jsonBodyRefusal(request: Request, pathname: string): Response | null {
   if (!BODY_METHODS.has(request.method) || pathname.startsWith("/v1/inbound/")) return null;
   if (request.body === null || request.headers.get("content-length") === "0") return null;
   const media = (request.headers.get("content-type") ?? "").split(";", 1)[0]!.trim().toLowerCase();
-  return media === "application/json" ? null : json({ error: "json_required" }, 415);
+  if (media === "application/json") return null;
+  return Response.json({ error: "json_required" },
+    { status: 415, headers: pathname.startsWith("/v1/web/") ? { "cache-control": "no-store" } : {} });
 }
 
 /// These unauthenticated routes must be limited before parsing or waking AUTH.
@@ -276,9 +289,10 @@ async function ingressRateGate(request: Request, pathname: string, env: Env, art
   else if ((request.method === "POST" && pathname === "/v1/auth/refresh") ||
            (request.method === "DELETE" && pathname === "/v1/auth/session")) binding = env.AUTH_SESSION_LIMITER;
   // The owner's web app (web-session.ts): signing in with a code counts in the exchange's bucket, and reading the
-  // person's shops and signing out, which may refresh and end the sign-in, in the refresh's.
+  // person's shops, minting an owner link code and signing out, which may refresh and end the sign-in, in the refresh's.
   else if (request.method === "POST" && pathname === "/v1/web/sign-in") binding = env.AUTH_EXCHANGE_LIMITER;
-  else if (request.method === "POST" && (pathname === "/v1/web/shops" || pathname === "/v1/web/sign-out")) {
+  else if (request.method === "POST" && (pathname === "/v1/web/shops" || pathname === "/v1/web/shops/owner-code" ||
+           pathname === "/v1/web/sign-out")) {
     binding = env.AUTH_SESSION_LIMITER;
   }
   else if (request.method === "POST" && pathname === "/v1/inbound/linear") binding = env.LINEAR_INBOUND_LIMITER;
@@ -293,14 +307,22 @@ async function ingressRateGate(request: Request, pathname: string, env: Env, art
   // Keep the retired deletion route in its existing ingress bucket, shared with account deletion below. The route
   // itself returns 410 without reading a session or touching tenant data.
   else if (request.method === "DELETE" && pathname === "/v1/tenant/data") binding = env.TENANT_DELETE_LIMITER;
-  // Deleting one's own account (account-deletion.ts) counts in the same bucket, any method, for the same reasons: it reads
-  // the session and then deletes the person's shops, places and sessions.
-  else if (pathname === ACCOUNT_DELETION_PATH) binding = env.TENANT_DELETE_LIMITER;
-  // Buddy's chat (chat.ts) checks the owner's session before anything else, which wakes the AuthObject or the shop's object for
-  // every call, so every try under /v1/chat/ counts, any method and any path, before the session is read: past the limit
-  // nothing is read, and the gateway is never asked. One bucket for the four routes, per source address. The model's money was
-  // never at stake here (the gateway is asked only after the session, the switch, the consent and the shop's own hour).
-  else if (isChatPath(pathname)) binding = env.CHAT_LIMITER;
+  // Deleting one's own account (account-deletion.ts, and its web proxy in web-session.ts) counts in the same bucket,
+  // any method, for the same reasons: it reads the session and then deletes the person's shops, places and sessions.
+  else if (pathname === ACCOUNT_DELETION_PATH || pathname === WEB_ACCOUNT_DELETION_PATH) binding = env.TENANT_DELETE_LIMITER;
+  // Buddy's chat (chat.ts, and its web proxy in web-session.ts) checks the owner's session before anything else, which
+  // wakes the AuthObject or the shop's object for every call, so every try under /v1/chat/ or /v1/web/chat/ counts, any
+  // method and any path, before the session is read: past the limit nothing is read, and the gateway is never asked.
+  else if (isChatPath(pathname) || isWebChatPath(pathname)) binding = env.CHAT_LIMITER;
+  // The shop's search (search.ts, and its web proxy) reads the session and then scans the chat, so every try counts, any
+  // method, before the session is read. It shares the chat's bucket rather than a new binding: it reads what the chat keeps,
+  // and the overlay asks once its typing pauses, far below 60 a minute (docs/decisions/348a-search-api.md).
+  else if (pathname === SEARCH_PATH || pathname === WEB_SEARCH_PATH) binding = env.CHAT_LIMITER;
+  // Manut's hosted allowance (buddy-hosted.ts) reads the owner's session, so while it is on every try counts in the chat's
+  // bucket; while it is off the routes touch nothing, so nothing is counted either.
+  else if ((pathname === BUDDY_HOSTED_PATH || pathname === BUDDY_HOSTED_CHAT_PATH) && buddyHostedSwitchedOn(env)) {
+    binding = env.CHAT_LIMITER;
+  }
   // Any method: the link is a bearer capability, so every probe counts. The
   // owner's two kinds of link share one limit, so probing both doubles nothing.
   else if (pathname.startsWith("/v1/pilot/approvals/") || pathname.startsWith("/v1/pilot/deletions/")) {
@@ -311,25 +333,37 @@ async function ingressRateGate(request: Request, pathname: string, env: Env, art
   // Google's redirect back to the owner's browser carries no session, only a state: every try counts, any method, before
   // the state is read.
   else if (pathname === "/v1/google/callback") binding = env.GOOGLE_CALLBACK_LIMITER;
-  // Making a shop of one's own wakes AUTH to read the session and then makes a shop, so every try counts, any method, before
-  // anything is read; but only while sign-ups are open: while they are closed the route answers sign_ups_closed and
-  // touches nothing at all (self-serve.ts).
-  else if (pathname === "/v1/shops/new" && signUpsOpen(env)) binding = env.SELF_SERVE_SHOP_LIMITER;
+  // Making a shop of one's own (self-serve.ts, and its web proxy in web-session.ts) wakes AUTH to read the session and
+  // then makes a shop, so every try counts, any method, before anything is read; but only while sign-ups are open: while
+  // they are closed every one of these routes answers sign_ups_closed and touches nothing at all.
+  // The first workspace signing in makes (self-serve.ts, `firstShopRoute`) is the same make, counted the same way.
+  else if (
+    (pathname === "/v1/shops/new" || pathname === "/v1/shops/first" || pathname === "/v1/web/shops/new") &&
+    signUpsOpen(env)
+  ) {
+    binding = env.SELF_SERVE_SHOP_LIMITER;
+  }
   // Relay upgrades count per source group like everything above, so rotating addresses inside one prefix gains nothing
   // (RT-1). Any method counts.
   else if (relay) binding = relay.role === "socket" ? env.RELAY_HOST_LIMITER : env.RELAY_PHONE_LIMITER;
   else return null;
 
-  if (!binding || !key) return json({ error: "rate_limit_unavailable" }, 503);
+  // The web contract: every answer under /v1/web/ is no-store, the limiter's own failures included.
+  const noStore = pathname.startsWith("/v1/web/") ? { "cache-control": "no-store" } : {};
+  if (!binding || !key) return Response.json({ error: "rate_limit_unavailable" }, { status: 503, headers: noStore });
   try {
     const { success } = await binding.limit({ key });
     if (success === true) return null;
-    if (success === false) return Response.json({ error: "rate_limited" },
-      { status: 429, headers: { "retry-after": "60" } });
+    if (success === false) {
+      return Response.json({ error: "rate_limited" }, {
+        status: 429,
+        headers: { "retry-after": "60", ...noStore },
+      });
+    }
   } catch {
     // No request data or error text is logged: failure denies work safely.
   }
-  return json({ error: "rate_limit_unavailable" }, 503);
+  return Response.json({ error: "rate_limit_unavailable" }, { status: 503, headers: noStore });
 }
 
 type RequestContext =
@@ -807,6 +841,12 @@ export default {
     // Before the limits, so a request another site makes a browser send never spends that visitor's bucket.
     const typeDenial = jsonBodyRefusal(request, url.pathname);
     if (typeDenial) return typeDenial;
+    // Likewise for the web app's browser checks: a cross-site request with no header must not fill a bucket that the
+    // person's own page shares (webSessionRoute runs the same check again, which is cheap and keeps it self-contained).
+    if (url.pathname.startsWith("/v1/web/")) {
+      const notThisApp = fromThisApp(request, url);
+      if (notThisApp) return notThisApp;
+    }
     const rateDenial = await ingressRateGate(request, url.pathname, env);
     if (rateDenial) return rateDenial;
     const adminDenial = adminGate(request, url.pathname, env, ctx);
@@ -966,6 +1006,13 @@ export default {
     // the owner's own session only, behind its own switch; and the owner's reads and deletion of what it kept.
     const chat = await chatRoute(request, url, env, () => featureFlags(env));
     if (chat) return chat;
+    // The shop's search (search.ts): what the session's role may read, bounded, masked, and never kept.
+    const found = await searchRoute(request, url, env);
+    if (found) return found;
+    // Buddy's hosted free allowance (buddy-hosted.ts): off until BUDDY_HOSTED is "on"; the owner's own session only, and
+    // every call goes through the gateway's hold.
+    const buddyHosted = await buddyHostedRoute(request, url, env);
+    if (buddyHosted) return buddyHosted;
 
     // Nam, Pim and Ton (workers.ts). The admin gate above already required both credentials and the exact method; the
     // runner reads the kill switches and the owner's consent before it creates anything.
@@ -989,6 +1036,9 @@ export default {
     // The shop's AI spend and budget this month (shop-budget.ts), for its owner and a helper the owner lets see it.
     const budget = await budgetRoute(request, url, env);
     if (budget) return budget;
+    // The owner's switch for Manut's daily summary (daily-summary.ts), which spends from that budget only while it is on.
+    const summary = await summaryRoute(request, url, env);
+    if (summary) return summary;
     // The vault's site sign-ins and the outposts (browser-control.ts). The admin gate above already required both
     // credentials and the exact method for the operator's routes; an outpost's own routes need its credential.
     // Sealing one shop's vault again under the current key after a rotation (vault-reseal.ts), under the gate above.
@@ -1018,6 +1068,14 @@ export default {
     // runs nothing; each run reads the switches and the owner's consent again.
     const routines = await routinesRoute(request, url, env, ctx);
     if (routines) return routines;
+    // The owner stopping a member's running job (jobs-stop.ts): the task's newest attempt ended by the owner, with no
+    // approval, since it ends work and sends nothing. Its requests close only by approval-core's own rule.
+    const stopped = await jobsStopRoute(request, url, env);
+    if (stopped) return stopped;
+    // The owner asking for a member's job again with a note (jobs-redo.ts): a new attempt on the same task, which only drafts, so
+    // no approval is asked; what would leave the app still asks through approval-core.
+    const redone = await jobsRedoRoute(request, url, env, { flags: () => featureFlags(env) });
+    if (redone) return redone;
 
     // Capability flags and kill switches. Operator only: sessions never
     // reach this, so a compromised device cannot re-enable cloud work.

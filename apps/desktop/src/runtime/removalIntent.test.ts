@@ -1,5 +1,5 @@
 import { describe, expect, it, vi } from "vitest";
-import { RemovalIntent, RemovalSlot, type RemovalApproval } from "./removalIntent";
+import { leftOpen, RemovalIntent, RemovalSlot, type RemovalApproval } from "./removalIntent";
 
 const approval = { id: "exact-removal", revision: 1 };
 
@@ -110,6 +110,24 @@ describe("a removal confirmation", () => {
     expect(open).toHaveBeenCalledOnce();
     expect(decide.mock.calls).toEqual([[approval, true], [approval, true]]);
   });
+
+  it("says an opening that failed needs a new intent, and a failure after the yes was sent does not", async () => {
+    const down = new RemovalIntent({ open: async () => { throw new Error("offline"); }, decide: async () => undefined });
+    expect(down.failedToOpen).toBe(false);
+    await expect(down.approve()).rejects.toThrow("offline");
+    expect(down.failedToOpen).toBe(true);
+    const lost = new RemovalIntent({ open: async () => approval, decide: async () => { throw new Error("no reply"); } });
+    await expect(lost.approve()).rejects.toThrow("no reply");
+    expect(lost.failedToOpen).toBe(false);
+  });
+
+  it("consumes nothing when the question was dropped while the yes was on its way", async () => {
+    let held = true;
+    const consume = vi.fn(async () => undefined);
+    const intent = new RemovalIntent({ open: async () => approval, decide: async () => { held = false; } });
+    expect(await intent.perform(() => held, consume)).toBe(false);
+    expect(consume).not.toHaveBeenCalled();
+  });
 });
 
 describe("the one removal a page has open", () => {
@@ -154,5 +172,32 @@ describe("the one removal a page has open", () => {
     const consume = vi.fn(async () => undefined);
     expect(await intent.perform(() => slot.isCurrent(intent), consume)).toBe(true);
     expect(consume).toHaveBeenCalledWith(approval);
+  });
+
+  it("closes only its own dialog once carried out: another member's, opened meanwhile, stays open and can still be carried out (CodeRabbit, 5 Dec 2026)", async () => {
+    const slot = new RemovalSlot();
+    const first = make();
+    const second = make();
+    slot.hold(first.intent);
+    let open: { name: string; intent: RemovalIntent } | null = { name: "pim", intent: first.intent };
+    // the owner opens the question for another member while the first removal is being carried out
+    const went = await first.intent.perform(() => slot.isCurrent(first.intent), async () => {
+      slot.hold(second.intent);
+      open = { name: "nam", intent: second.intent };
+    });
+    expect(went).toBe(false);
+    // what the page does once the first removal has answered
+    slot.clear(first.intent);
+    open = leftOpen(open, first.intent);
+    expect(open?.name).toBe("nam");
+    expect(slot.isCurrent(second.intent)).toBe(true);
+    // the second question was not settled no, and its own Remove still goes through
+    expect(second.decide).not.toHaveBeenCalledWith(approval, false);
+    const consume = vi.fn(async () => undefined);
+    expect(await second.intent.perform(() => slot.isCurrent(second.intent), consume)).toBe(true);
+    expect(consume).toHaveBeenCalledWith(approval);
+    slot.clear(second.intent);
+    expect(leftOpen(open, second.intent)).toBeNull();
+    expect(slot.isCurrent(second.intent)).toBe(false);
   });
 });

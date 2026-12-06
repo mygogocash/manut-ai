@@ -1,13 +1,19 @@
 import { MAX_TEXT } from "@manut/shop-memory";
 import { useEffect, useRef, useState, type FormEvent } from "react";
 import { ApiError, useApi, type Fact, type Memory, type Shop } from "../api";
+import { isCustomerFact, withoutCustomerWords } from "./console/redact";
 import { useLoad } from "./useLoad";
 import { errorText, factSourceText, isAuthError, memoryErrorText, memoryWords as W } from "./words";
 
 /// The Memory page: what Buddy's team knows about one shop, as the API keeps it (`GET /v1/admin/memory`), laid out as
 /// the design canvas's "Customize: memory and routines" board. "What your team knows" lists each fact with where it came
 /// from (said once, on the band) and Correct and Forget on it; "Waiting for your OK" lists what a customer said, tinted and
-/// tagged "Not confirmed", with "It's true" and Forget; "Tell Buddy something to remember" is a box for the owner's own words.
+/// tagged "Not confirmed"; "Tell Buddy something to remember" is a box for the owner's own words.
+///
+/// What a customer said is not shown: the console holds no message text and no customer's name. A fact from a customer's chat comes
+/// out of the loader with its words and its chat emptied (`withoutCustomerWords`), and its row says only that a customer said
+/// something and whether the owner has said it is true. It has no It's true, Correct or Forget, because an operator cannot relay the
+/// owner's say over words they cannot read.
 ///
 /// The owner has no account in the pilot, so the operator relays the owner's word, and the page says so. Forget asks once
 /// more in its row, because the words are gone for good once it is answered. One change runs at a time: every button
@@ -42,7 +48,7 @@ export function MemoryView({ shops, tenant: chosen, onForget }: {
   const api = useApi();
   const [tenant, setTenant] = useState(() => chosen ?? shops?.[0]?.tenant ?? "");
   const shop = shops?.find((s) => s.tenant === tenant) ?? null;
-  const memory = useLoad(shop ? () => api.getMemory(shop.tenant) : null, `memory:${shop?.tenant ?? ""}`);
+  const memory = useLoad(shop ? () => api.getMemory(shop.tenant).then(withoutCustomerWords) : null, `memory:${shop?.tenant ?? ""}`);
 
   // Keeps the chosen shop while the list still has it; one deleted meanwhile gives way to the first.
   useEffect(() => {
@@ -261,6 +267,21 @@ function FactRow({ fact, group, ownerName, busy, error, onConfirm, onCorrect, on
     return (
       <li className="rowl" style={frame}>
         <span className="mut">{W.forgotten}</span>
+      </li>
+    );
+  }
+  // What a customer said: no words, no chat and nothing to do with it (see the top of this file).
+  if (isCustomerFact(fact)) {
+    return (
+      <li className="rowl" style={frame}>
+        <div className="grow mut" style={{ minWidth: 0 }}>
+          {W.customerFact(group === "known", ownerName)}
+        </div>
+        {group === "waiting" && (
+          <span className="tag" style={{ background: "var(--bg)" }}>
+            {W.notConfirmed}
+          </span>
+        )}
       </li>
     );
   }

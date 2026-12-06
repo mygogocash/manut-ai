@@ -1,0 +1,115 @@
+from mk import *
+SUB="Some things happen outside the app: a link in an email or a LINE message that lets someone join, approve, pay or confirm a delete, in a browser, without installing anything. Each is one small page with one job. The operator console is the separate, staff-only page where Manut AI's own team looks after shops; its empty, loading, error and permission states are drawn here for the first time."
+def web(inner,u='manut.ai/a/…'): return brw(u,inner)
+def con(body,on='Shops',top=''):
+    nav=''.join(f'<div class="r{" on" if n==on else ""}">{n}</div>' for n in ['Shops','Runs','Approvals','Spend','Health'])
+    return brw('console.manut.ai',f'<div style="display:grid;grid-template-columns:74px minmax(0,1fr);height:100%;text-align:left;width:100%"><div class="wn" style="border-radius:0"><div class="g">Console</div>{nav}</div><div style="padding:8px;display:flex;flex-direction:column;gap:6px;font-size:11px">{top}{body}</div></div>',h=250)
+def row(*c,s=''): return f'<div class="li {st(s)}" style="display:grid;grid-template-columns:1.3fr .9fr .8fr 1.2fr;gap:6px;font-size:10.5px">'+''.join(f'<span class="el">{x}</span>' for x in c)+'</div>'
+HEADR='<div class="li" style="display:grid;grid-template-columns:1.3fr .9fr .8fr 1.2fr;gap:6px;font-size:9px;color:var(--muted);text-transform:uppercase;letter-spacing:.04em"><span>Shop</span><span>Plan</span><span>This month</span><span>State</span></div>'
+SHOPS=lst(HEADR,row('บ้านขนมแดง','Free allowance','฿412.50',tag('OK','ok')),row('ร้านกาแฟฝ้าย','Pilot','฿1,204.00',tag('1 failed','bad'),s='h'),row('Siam Craft','Pilot','฿88.00',tag('Paused','wait')))
+FEATURES=[
+dict(id="join-link",title="Join link",area="Web links",refs="#405 #411",screens="C15, C16",
+ why="A helper opens the invite on any phone or computer and is in the shop in under a minute.",
+ entry=["The link in the invite email or LINE message"],
+ done="The helper is signed in and inside the shop.",
+ steps=[
+  ("Open the link","Who invited you, to which shop, and exactly what you'll be able to do. One button.","Join.","—","Fronk ชวนคุณมาช่วยที่ บ้านขนมแดง · เข้าร่วม / Join",web(one('<h5>Fronk invited you to help at บ้านขนมแดง</h5><span class="mu">You may: chat with the team, answer sends and posts.</span>',btn('Join','p','h'),note('Not you? Just close this page.')),u='manut.ai/join/…')),
+  ("Sign in or sign up","The same link-by-email page as anyone, with the invited address filled in.","Send me a link.","—","",web(one('<h5>Create your sign-in</h5>',fld('Email','fai@example.com'),btn('Send me a link','p')),u='manut.ai/join/…')),
+  ("In","Open in the app if it's installed, or carry on in the browser.","Pick.","—","เปิดในแอป · ใช้ในเบราว์เซอร์ต่อ",web(one('<h5>You’re in</h5><span class="mu">Welcome to บ้านขนมแดง, ฝ้าย.</span>',btn('Open the app','p'),btn('Continue in the browser')),u='manut.ai/join/…')),
+ ],
+ states=dict(loading="A centred ring for under 1s while the link is checked; never a blank page.",error="“Couldn't check this link. Try again.” with a retry button.",offline="The browser's own offline page; on return the link still works.",denied="Signed in as someone else: “This invite is for fai@example.com. You're signed in as …” with Switch account.",partial="Joined, but outside your hours: you land in read-only with the reason.",success="You're in."),
+ shots=[("Expired","Says who to ask.",web(one('<h5>This invite expired</h5><span class="mu">Invites last 7 days. Ask Fronk for a new one.</span>'),u='manut.ai/join/…')),
+  ("Already used","Offers to open the shop.",web(one('<h5>You already joined</h5>',btn('Open บ้านขนมแดง','p')),u='manut.ai/join/…')),
+  ("Cancelled","Plain and final.",web(one('<h5>This invite was cancelled</h5><span class="mu">Ask Fronk if this is a mistake.</span>'),u='manut.ai/join/…')),
+  ("Wrong account","Names both, offers the switch.",web(one('<h5>This invite is for fai@example.com</h5><span class="mu">You’re signed in as fronk@baandang.co.</span>',btn('Switch account','p')),u='manut.ai/join/…')),
+  ("Checking","Never blank.",web('<span class="mu"><i class="spin"></i> Checking your link…</span>',u='manut.ai/join/…')),
+  ("Phone","The same page at phone width.",phone('<div style="margin-top:26px;display:flex;flex-direction:column;gap:7px"><div class="brd">'+face('manut',w=16)+'Manut AI</div><b style="font-size:13px">Fronk invited you to help at บ้านขนมแดง</b><span class="mu">You may: chat with the team.</span>'+btn('Join','p')+'</div>'))],
+ edges=["The link shows the shop's name only after it is verified, so a guessed link reveals nothing.","Opening the link in LINE's in-app browser works; the mail link then returns to the same browser.","The page is in the inviter's language until the visitor picks another."],
+ kb="One heading, one button; the button is focused on load. Each ending has its own page title so tabs are distinguishable.",
+ resp="One column at every width, 16px gutters, buttons 44px high on touch."),
+
+dict(id="approve-link",title="Approve from a link",area="Web links",refs="#409 #442",screens="C3",
+ why="When the owner is away from the app, an approval can be answered from an email or LINE message, with the same single settlement.",
+ entry=["The link in an “Arm needs you” email or LINE message"],
+ done="The ask is settled, and the app shows “Answered from a link”.",
+ steps=[
+  ("Open the link","The whole ask on one page: who asks, the exact words or amount, to whom. The same buttons as the card.","Read.","If you aren't signed in on this browser, it asks for a sign-in link first.","Arm ขอส่งข้อความเตือนชำระเงิน 3 คน",web(one(card('Send 3 payment reminders · from Arm','คุณฝน ฿850.00 · คุณเอก ฿1,200.00 · คุณมด ฿450.00',btn('Send them','p','h')+btn('Not now','g'),sub='<u>See each message</u>')))),
+  ("Answer","Sending… on the button.","Send them.","—","กำลังส่ง…",web(one(card('Send 3 payment reminders · from Arm','คุณฝน ฿850.00 · คุณเอก ฿1,200.00 · คุณมด ฿450.00',btn('Sending…','p',busy=True)+btn('Not now','g','x'))))),
+  ("Settled","What happened, when, and a way into the app.","Close the page.","—","ส่งแล้ว 3 ข้อความ · 14:02",web(one(card('Sent · 14:02','3 payment reminders',tone='done'),btn('Open the app','g')))),
+ ],
+ states=dict(loading="A card-shaped skeleton while the ask loads.",error="“Didn't send. Nothing went out.” with Try again; the ask stays open.",offline="Buttons disabled with “You're offline”.",denied="Not the owner: the ask shows read-only with “Only Fronk can approve this”.",partial="“2 of 3 sent” with each line's result.",success="Settled page."),
+ shots=[("Already answered","Shows the answer, never the buttons again.",web(one(card('Answered on your Mac · 13:58','3 payment reminders · Sent',tone='quiet')))),
+  ("Expired","Offers Ask again.",web(one(card('Expired at 18:00','3 payment reminders',btn('Ask again'),tone='quiet')))),
+  ("Needs a sign-in","Before showing anything about the ask.",web(one('<h5>Sign in to see this</h5><span class="mu">We’ll send a link to the owner’s email.</span>',btn('Send me a link','p')))),
+  ("Read only","For someone who can't approve.",web(one(card('Send 3 payment reminders · from Arm','For 3 customers',sub=ic('lock','xs')+' Only Fronk can approve this.')))),
+  ("Loading","The card's shape.",web(one('<div class="cd plain">'+sk(40,85,60,30)+'</div>')))],
+ edges=["The link carries no approval power by itself: you must be signed in as someone who can approve.","Spends from a link always ask for the sign-in link again if the last sign-in is over 15 minutes old.","The link's preview in LINE or mail shows “Something needs you”, never the amount or the customer.","Opening it twice at once on two devices: the second sees “Answered a moment ago”."],
+ kb="The ask is one region; the primary button is first in order. The result is announced.",
+ resp="One column; on a phone the buttons are full width, action first."),
+
+dict(id="delete-link",title="Confirm a delete from a link",area="Web links",refs="#395 #420",screens="C9",
+ why="Deleting an account or a workspace is confirmed from the owner's email, so a stolen session can't do it alone.",
+ entry=["Settings › General › Delete workspace… (sends the mail)","The link in that mail"],
+ done="Deleted, or kept, and the page says which.",
+ steps=[
+  ("Ask in the app","The removal ask says a confirmation link will be mailed.","Send the link.","—","เราจะส่งลิงก์ยืนยันไปที่อีเมลของคุณ",desk('',on='me',overlay=ask('<b>Delete บ้านขนมแดง?</b><span class="mu">Chats, team, memory and files are deleted for everyone. Live pages go offline. We’ll mail you a link to confirm.</span><div class="acts">'+btn('Mail me the link','d')+btn('Keep','','f')+'</div>'))),
+  ("Open the link","What will be deleted, counted. You type the shop's name to confirm.","Type the name. Delete enables only on an exact match.","—","พิมพ์ชื่อร้านเพื่อยืนยัน",web(one('<h5>Delete บ้านขนมแดง?</h5><span class="mu">214 chats, 5 members, 31 files, 2 live pages. This can’t be undone.</span>',fld('Type the shop’s name','บ้านขนม',s='f'),btn('Delete forever','d','x'),btn('Keep it','g')),u='manut.ai/delete/…')),
+  ("Gone","A plain ending and where your export is, if you asked for one.","—","Everyone in the shop is signed out of it.","ลบแล้ว",web(one('<h5>บ้านขนมแดง was deleted</h5><span class="mu">Your export was mailed to you.</span>'),u='manut.ai/delete/…')),
+ ],
+ states=dict(loading="Deleting… with a ring; the page stays until it's done.",error="“Couldn't delete. Nothing was removed.”",offline="Disabled offline.",denied="Not the owner: “Only the owner can delete this workspace.”",partial="Never partial: it either all goes or nothing does.",success="Deleted page."),
+ shots=[("Name matches","Delete turns on.",web(one(fld('Type the shop’s name','บ้านขนมแดง'),btn('Delete forever','d','h')),u='manut.ai/delete/…')),
+  ("Link expired","Links for deletes last 1 hour.",web(one('<h5>This link expired</h5><span class="mu">Nothing was deleted. Start again from Settings.</span>'),u='manut.ai/delete/…')),
+  ("Kept","Choosing Keep is also an ending.",web(one('<h5>Kept</h5><span class="mu">Nothing was deleted.</span>'),u='manut.ai/delete/…'))],
+ edges=["An export is offered before deleting, as a checkbox in the app's ask.","The typed name ignores spaces at the ends but nothing else.","A workspace with an unpaid purchase can't be deleted until it settles; the page says so."],
+ kb="Focus starts in the name field. The disabled button says why (“Type the shop's name to enable”).",
+ resp="One column."),
+
+dict(id="paid-link",title="A payment's receipt page",area="Web links",refs="#414 #435",screens="C8",
+ why="After a purchase you approved (a domain), the receipt is a page you can keep or forward to an accountant.",
+ entry=["“Receipt” on a settled spend card","The receipt email"],
+ done="You have the receipt.",
+ steps=[
+  ("Open","What was bought, the amount with two decimals, when, who approved, and Download PDF.","Download.","—","ใบเสร็จ · ดาวน์โหลด PDF",web(one('<h5>Receipt</h5>',lst(li('baandang.co · 1 year','฿349.00'),li('VAT 7% (included)','฿22.83'),li('<b>Total</b>','<b>฿349.00</b>')),'<span class="mu">Paid 4 Dec 2026 14:05 · approved by Fronk</span>',btn('Download PDF','','h')),u='manut.ai/r/…')),
+ ],
+ states=dict(loading="A skeleton of the three lines.",error="“Couldn't load this receipt.”",denied="Signed-out visitors see nothing but a sign-in; receipts aren't public.",partial="Payment still settling: “Pending” in place of Paid, no PDF yet.",success="Receipt."),
+ shots=[("Pending","No PDF until it's final.",web(one('<h5>Receipt</h5>',lst(li('baandang.co · 1 year','฿349.00')),tag('Pending','wait')),u='manut.ai/r/…')),
+  ("Refunded","Both lines stay.",web(one('<h5>Receipt</h5>',lst(li('baandang.co · 1 year','฿349.00'),li('Refunded 5 Dec','−฿349.00')),tag('Refunded')),u='manut.ai/r/…'))],
+ edges=["Amounts come from satang and always show two decimals.","The PDF is in Thai and English on one page.","What the app charges after the free allowance is still the owner's call; receipts already support it."],
+ kb="The lines are a table with a total row.",
+ resp="One column."),
+
+dict(id="webapp-link",title="Open in the web app",area="Web links",refs="#333 #427",screens="C27",
+ why="Any link to a chat or page opens in the desktop app if it's there, and in the browser if not.",
+ entry=["A link to a chat, artifact or page, clicked anywhere"],
+ done="The thing is open, in the app or the browser.",
+ steps=[
+  ("The hand-off page","For a second: “Opening Manut AI…” with Use the browser instead.","Wait, or pick the browser.","If the app doesn't answer in 2s, the page offers the browser and a download.","กำลังเปิด Manut AI… · ใช้ในเบราว์เซอร์แทน",web(one('<h5>Opening Manut AI…</h5>','<span class="mu"><i class="spin"></i> If nothing happens:</span>',btn('Use the browser instead'),btn('Get the app','g')),u='manut.ai/c/…')),
+ ],
+ states=dict(loading="This page is the loading state.",error="“This chat doesn't exist or you can't see it.” (one message for both, so nothing leaks.)",offline="The browser's offline page.",denied="Same message as not found.",success="Opened."),
+ shots=[("Can't see it","One message for missing and not allowed.",web(one('<h5>Can’t open this</h5><span class="mu">It doesn’t exist, or you don’t have access.</span>',btn('Go to my chats')),u='manut.ai/c/…'))],
+ edges=["The web app has every page except terminals and local files, which say “Open on your Mac”.","A link opened while signed out returns to the same place after sign-in."],
+ kb="The page title names what is opening.",
+ resp="On a phone the link opens the phone app, or the store page."),
+
+dict(id="console",title="The operator console",area="Console",refs="#437 #450",screens="P24, C27",
+ why="Staff-only. Manut AI's own team sees each shop's health, failed runs, stuck approvals and spend, and can pause a shop's team in an emergency. It never shows customer message contents.",
+ entry=["console.manut.ai, staff sign-in with a second factor"],
+ done="The operator found the shop, saw what's wrong, and acted or left a note.",
+ steps=[
+  ("Shops","A table: shop, plan, this month's spend, state in words. Search on top.","Type to filter; hover a row (fill); click.","—","",con(SHOPS,top=fld('','',ph='Search shops'))),
+  ("One shop","Its members' states, last failed runs with reasons, waiting approvals by age (not contents), spend. Two actions: Pause this shop's team, Add a note.","Read. Act only if needed.","Every action here is logged with the operator's name and shown to the owner in Activity.","",con('<b>ร้านกาแฟฝ้าย</b>'+lst(li('Monday sales summary','Failed 08:00 · Google Sheets needs a sign-in'),li('Approvals waiting','2 · oldest 5 h'),li('Spend','฿1,204.00 of ฿2,000.00'))+'<div class="acts">'+btn('Add a note')+btn('Pause this shop’s team…','d')+'</div>')),
+  ("Pause a shop","An ask that needs a reason. The owner is told at once, with the reason.","Type the reason, Pause.","The shop's banner reads “Paused by Manut AI support: …” and the owner can resume.","หยุดทีมของร้านนี้ · ต้องระบุเหตุผล",con('<div class="dlg"><b>Pause ร้านกาแฟฝ้าย’s team?</b>'+fld('Reason (the owner will see this)','Repeated failed sends to LINE since 07:00',s='f')+'<div class="acts">'+btn('Pause','d')+btn('Cancel','','f')+'</div></div>')),
+ ],
+ states=dict(empty="No shops match: “No shops match ‘xyz’.” with Clear. A brand-new console: “No shops yet.”",loading="Skeleton rows in the table's shape; numbers never show 0 while loading.",error="“Couldn't load shops.” with Try again and the time of the last good load.",offline="A banner; the table is frozen with “as of 14:02”; actions are disabled.",denied="Signed in but not staff: “This page is for Manut AI staff.” No data is rendered at all.",partial="Some shops' health unknown: their state reads “Checking…”, never OK.",success="Table with live states."),
+ shots=[("Empty search","Says what was searched.",con(empty('',None,'No shops match “xyz”','<u>Clear</u>'),top=fld('','xyz'))),
+  ("No shops yet","A new console.",con(empty('manut','idle','No shops yet','They appear here as they sign up.'))),
+  ("Loading","Skeleton rows.",con(lst(HEADR,*['<div class="li"><div class="lm">'+sk(w)+'</div></div>' for w in (80,65,75)]))),
+  ("Couldn't load","With the last good time.",con(bnr('bad','Couldn’t load shops. Last loaded 14:02.','Try again'))),
+  ("Not staff","Nothing else is drawn.",brw('console.manut.ai',one('<h5>This page is for Manut AI staff</h5><span class="mu">You’re signed in as fronk@baandang.co.</span>',btn('Go to my shop')),h=250)),
+  ("Health unknown","Never guessed as OK.",con(lst(HEADR,row('บ้านขนมแดง','Free allowance','฿412.50',tag('Checking…'))))),
+  ("Offline","Frozen, with its time.",con(SHOPS,top=bnr('warn','Offline. Showing shops as of 14:02. Actions are off.'))),
+  ("Session timed out","Staff sessions end after 30 minutes idle.",brw('console.manut.ai',one('<h5>Signed out after 30 minutes</h5>',btn('Sign in again','p')),h=250))],
+ edges=["The console never shows message text, customer names or files; only counts, states and reasons.","An operator can pause a shop but never approve, send or spend for it. There is no button for those.","Every console action appears in the shop's Activity as “Manut AI support” with the reason.","Tables over 500 shops page by 50 with the count shown.","Spend is in baht with two decimals, from satang."],
+ kb="The shops table is a real table with sortable column headers announced. Destructive actions need a typed reason; focus starts on Cancel.",
+ resp="Desktop first; at phone width the table becomes a list of cards with the same four facts."),
+]

@@ -222,7 +222,8 @@ Built in `apps/desktop` (`src/runtime/http/shops.ts`, `host.ts`, `session.ts`, `
   helper session (`mhs1.`) as an owned shop is with its owner session: asked for with the sign-in and exactly `{ shop }`,
   kept with the sign-in, opened again when it ends, and ended at sign-out. That session is sent what waits there
   (`GET /v1/approvals?state=open`, and `state=recent` when an ask left with no answer from here), the live feed's ticket, a
-  decision and a note passed on, and nothing else. While the switcher shows it, the account row marks it "Helper" and Home
+  decision and a note passed on, and nothing else. While the switcher shows it, the workspace's name at the top of the
+  sidebar marks it "Helper" and Home
   says "Helping Noi at Ran Pa Noi". The Team page lists Buddy, who holds what waits, and says the team and Pause everyone
   are Noi's, with no Pause offered; History, the activity log and Automations say its past work, its log and its routines
   are Noi's to see; Home says only Noi sees who is working; each with a way to Needs you. Customize and Settings › People
@@ -230,11 +231,13 @@ Built in `apps/desktop` (`src/runtime/http/shops.ts`, `host.ts`, `session.ts`, `
   decide route, and every refusal names the owner ("Only Noi can approve money", "Already decided by Noi at 19:42"). A
   removal closes the shop's asks in the API's words. Offline, its record in the kept read holds its asks and nothing of its
   work, sealed with the rest.
-- **One switcher, in the account row.** The account row still opens Settings, and names the person and the shop being
-  viewed. With two or more shops a small button at the row's end (two chevrons, "Switch shop") opens the list above it:
-  the shops the person owns first, each with "Owner" or "Helper" and a tick on the one shown. Choosing one switches every
-  page to that shop and reads them again. A person with one shop sees no button. The shop viewed is not remembered between
-  starts: the app opens on the first one listed.
+- **One switcher, the workspace's name (item 323).** The name of the shop being viewed sits at the top of the sidebar and
+  opens the switcher below it: the shops the person owns first, each with "Owner" or "Helper" and a tick on the one shown,
+  then New workspace…, which opens Make your shop in Settings › Developer. Choosing one switches every page to that shop
+  and reads them again. A person with one shop sees it ticked alone, before New workspace…. The person's name at the foot
+  opens the account menu (Settings, Language, Help and, while signed in, Sign out…). The shop viewed is not remembered
+  between starts: the app opens on the first one listed. Until item 323 the account row named the person and the shop,
+  opened Settings, and held a small "Switch shop" button at its end when there were two shops or more.
 - **One "Needs you" across the shops.** Each shop's `GET /v1/approvals?state=open` is read with that shop's own session,
   and every shop's asks are one list, newest first by when each was asked. Each card, row and notification names its shop
   ("Buddy at Ran Pa Noi needs your approval"). Each card offers only what the person's role there allows, as approval-core's

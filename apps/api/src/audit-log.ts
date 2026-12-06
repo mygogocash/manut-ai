@@ -74,6 +74,9 @@ export const AUDIT_ACTIONS = [
   // 237e). Each names the member by its roster id (`nam`, `pim`, `ton`), which no person wrote.
   "team.member_added",
   "team.member_removed",
+  // The owner pausing one member, or resuming it (the redesign's "Pause or remove one member"), by the member's roster id.
+  "team.member_paused",
+  "team.member_resumed",
   "template.applied",
   "question.answered",
   // The people around the shop (people-store.ts): the owner's changes from their own session or through the console, and
@@ -128,6 +131,8 @@ export const AUDIT_ACTIONS = [
   // The owner changing a sign-in's account or its addresses, from Customize › Connections: `changed` with its password typed
   // again in the same change, as anything that could send the password somewhere new must be; `narrowed` with addresses
   // only taken away and the password kept. The subject is the sign-in's id only: never the account or an address.
+  // The owner renaming a sign-in's site, from Customize › Connections. Its subject is the sign-in's id only: never the name.
+  "signin.renamed",
   "signin.changed",
   "signin.narrowed",
   // The shop's vault sealed again under the current key after a rotation (vault-reseal.ts). It names no id: it is the
@@ -166,9 +171,12 @@ export const AUDIT_ACTIONS = [
   "artifact.removed",
   // Buddy's chat with the owner (chat-store.ts, docs/connected-chat.md): an exchange kept, the owner's message and Buddy's
   // answer, and a thread the owner deleted. Each names the thread and the owner's message by their ids, never a word of
-  // either, a thread's title or what the model was sent.
+  // either, a thread's title or what the model was sent. A pin the owner set or cleared on a thread (item 343) names the
+  // thread by its id alone.
   "chat.message_sent",
   "chat.thread_deleted",
+  "chat.thread_pinned",
+  "chat.thread_unpinned",
   // Stripe payment links for the shop's subscription (stripe-payments.ts): an operator makes a link, which sends nothing;
   // a payment Stripe reports is written as `subscription_payment.recorded` by the system, and a signed report that cannot
   // count (a checkout the shop never made, another currency or amount) as refused, with why. Each names the checkout by

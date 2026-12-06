@@ -40,11 +40,11 @@ describe("making a shop from a template", () => {
     fireEvent.change(select, { target: { value: "food" } });
     const summary = within(form).getByRole("region", { name: "What Packaged food and drinks sets up" });
     expect(within(summary).getByText("Shops selling packaged food and drinks that keep for a limited time.")).toBeTruthy();
-    expect(within(summary).getByText("Turns on Nam and Ton. Buddy is always on.")).toBeTruthy();
+    expect(within(summary).getByText("Turns on Nam and Ton. Manut is always on.")).toBeTruthy();
     expect(within(summary).getByText("On the last day of the month at 18:00: Send the books to FlowAccount. Asks first."))
       .toBeTruthy();
     expect(within(summary).getByText(/Each starts paused/)).toBeTruthy();
-    expect(within(summary).getByText("4 questions for Buddy to ask Dao in the first week.")).toBeTruthy();
+    expect(within(summary).getByText("4 questions for Manut to ask Dao in the first week.")).toBeTruthy();
 
     fireEvent.click(within(form).getByRole("button", { name: "Create shop" }));
     await waitFor(() => expect(create).toHaveBeenCalledWith({ name: "Sabai Snacks", ownerName: "Dao", template: "food" }));
@@ -77,10 +77,11 @@ describe("making a shop from a template", () => {
     fireEvent.click(create);
     const shopButton = await screen.findByRole("button", { name: "Plain Shop" });
     await waitFor(() => expect(shopButton.getAttribute("aria-current")).toBe("page"));
-    expect(screen.getByRole("tab", { name: "Messages" }).getAttribute("aria-selected")).toBe("true");
+    // With no first week, a new shop opens on its LINE account, which is where it is set up.
+    expect(screen.getByRole("tab", { name: "LINE account" }).getAttribute("aria-selected")).toBe("true");
     expect(screen.queryByRole("tab", { name: "First week" })).toBeNull();
     // Baan Mali, from before templates, has none either.
-    fireEvent.click(screen.getByRole("button", { name: "Baan Mali" }));
+    fireEvent.click(within(screen.getByRole("navigation", { name: "Console" })).getByRole("button", { name: "Baan Mali" }));
     expect(screen.queryByRole("tab", { name: "First week" })).toBeNull();
   });
 
@@ -106,7 +107,9 @@ describe("a shop's first week", () => {
     const answer = vi.spyOn(api, "answerQuestion");
     renderWithApi(<OpsConsole />, api);
 
-    fireEvent.click(await screen.findByRole("button", { name: "Baan Mali Two" }));
+    // The console opens on the Shops table, so the shop's own page is opened from the side menu.
+    const nav = await screen.findByRole("navigation", { name: "Console" });
+    fireEvent.click(await within(nav).findByRole("button", { name: "Baan Mali Two" }));
     fireEvent.click(await screen.findByRole("tab", { name: "First week" }));
     const list = await screen.findByRole("list", { name: "First-week questions" });
     const first = within(list).getAllByRole("listitem")[0]!;

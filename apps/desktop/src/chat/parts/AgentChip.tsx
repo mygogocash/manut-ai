@@ -6,6 +6,7 @@
 import { useMemo, useState } from "react";
 import { createPortal } from "react-dom";
 import "../../settings/settings.css";
+import { memberName } from "../../lib/lead";
 import { AgentConfirmCard } from "../../settings/agents/AgentsPage";
 import { getHost } from "../../sessions/host";
 import { getSessions } from "../../sessions/sessions";
@@ -43,7 +44,7 @@ function AgentChip({ chatKey, block }: { chatKey: string; block: DraftBlock }) {
     try {
       const p = await getHost().customBotPreview(d.name, d.program, d.args, d.install);
       const bot = draftBot(chatKey);
-      setCard({ ...p, by: getStore().getState().bots.find((b) => b.name === bot)?.display_name || bot });
+      setCard({ ...p, by: memberName(getStore().getState().bots, bot) });
       setErr("");
     } catch (e) {
       setErr(whyText(e));

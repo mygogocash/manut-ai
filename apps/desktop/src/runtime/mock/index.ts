@@ -31,8 +31,8 @@ function refusal(e: unknown): BridgeError {
 }
 
 /** What the demo runtime can do beyond chat: none of the optional feature groups (it answers their reads empty), but it
- *  names models for its members, as a runtime on this computer does. */
-export const MOCK_CAPABILITIES: RuntimeCapabilities = { ...NO_CAPABILITIES, models: true };
+ *  names models for its members and renames them (host.ts `bots.rename`), as a runtime on this computer does. */
+export const MOCK_CAPABILITIES: RuntimeCapabilities = { ...NO_CAPABILITIES, models: true, rename: true };
 
 export class MockRuntime implements RuntimeAdapter {
   readonly kind = "mock" as const;

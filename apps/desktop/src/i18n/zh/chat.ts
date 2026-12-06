@@ -5,4 +5,5 @@ export const chat: Record<keyof typeof en, string> = {
   "chat.noBotsHint": "还没有可用的机器人。",
   "chat.pick": "选择一个机器人",
   "chat.connecting": "正在连接…",
+  "chat.stuck": "Manut AI 暂时无法连接到它的服务。请检查网络后重试。",
 };
