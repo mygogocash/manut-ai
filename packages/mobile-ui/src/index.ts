@@ -4,7 +4,7 @@
 export { MobileHostProvider, useMobileHost, type HostHaptics, type MobileHost, type ShellStart, type WorkspaceChat, type WorkspaceChats, type YourMacProps } from "./host";
 export type { PinnedTab } from "./shell/model";
 export { FRAME_WORD_KEYS, fill, shellWordsOf, type FrameWordKey, type FrameWords, type MobileStrings, type MobileWords } from "./strings/frame";
-export { fileWords, machineManagementWords, macEn, previewWords, simWords, type MacStrings } from "./strings/mac";
+export { attachEn, fileWords, machineManagementWords, macEn, previewWords, simWords, type MacStrings } from "./strings/mac";
 export { answerOf, ApprovalCard, CommandBox, NoteBanner, QuestionCard, SettledAsk } from "./asks/AskCards";
 export { MachineActions, NewThread, OperationNote, Picture, SendMessage } from "./mac/MachineWork";
 export { Notify } from "./mac/Notify";
@@ -12,6 +12,7 @@ export { useMachines } from "./mac/useMachines";
 export type { HostSettings, SettingsPrefs, TextSize, Theme } from "./settings/model";
 export { SEARCH_WORD_KEYS, SETTINGS_WORD_KEYS, settingsWordsOf, type SettingsWords } from "./settings/words";
 export type { ControlsWords } from "./controls/words";
+export type { DataWords, SitesWords } from "./controls/dataWords";
 export {
   cloudClient, webTransport, workspacesOf,
   type CloudAnswer, type CloudClient, type CloudMethod, type CloudRefusal, type CloudReply, type CloudRequest, type CloudResult,

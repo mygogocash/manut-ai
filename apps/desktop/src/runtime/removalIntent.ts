@@ -10,6 +10,7 @@ export class RemovalIntent {
   private approved = false;
   private cancelled = false;
   private busy = false;
+  private declined = false;
   private openFailed = false;
 
   /** True once opening the request failed. Nothing was asked and nothing is approved, so the owner's next press needs a new
@@ -31,7 +32,10 @@ export class RemovalIntent {
     this.busy = true;
     try {
       const opened = await this.opening;
-      if (opened.ok && !this.approved) await this.actions.decide(opened.approval, false);
+      if (opened.ok && !this.approved && !this.declined) {
+        await this.actions.decide(opened.approval, false);
+        this.declined = true;
+      }
     } catch (error) {
       // A terminal request or lost authority cannot settle later. A transport failure still needs a retry of Cancel.
       if (!isBridgeError(error) || !["approval_expired", "approval_not_found", "already_decided", "superseded", "approval_mismatch",
@@ -40,7 +44,20 @@ export class RemovalIntent {
   }
 
   async perform(current: () => boolean, consume: (approval: RemovalApproval) => Promise<unknown>): Promise<boolean> {
-    const approval = await this.approve();
+    let approval: RemovalApproval;
+    try {
+      approval = await this.approve();
+    } catch (error) {
+      // A press that was cancelled while opening settled no and is simply not carried out; any other failure is the caller's.
+      // If that no itself failed in transit, the page has already let go of this intent and nobody will press Cancel again, so
+      // settle it here: a repeat that succeeds ends the ask, and one that fails is thrown for the caller to report, never lost
+      // (CodeRabbit, 6 Dec 2026).
+      if (this.cancelled) {
+        await this.cancel();
+        return false;
+      }
+      throw error;
+    }
     if (this.cancelled || !current()) return false;
     await consume(approval);
     return current();
@@ -54,6 +71,15 @@ export class RemovalIntent {
       if (!opened.ok) {
         this.openFailed = true;
         throw opened.error;
+      }
+      // A Cancel that came while opening was still pending could not settle no, because this press held `busy`; it only marked
+      // `cancelled`. Settle no here, before any yes is sent, so the ask never ends yes after the owner left (CodeRabbit, 6 Dec 2026).
+      if (this.cancelled && !this.approved) {
+        if (!this.declined) {
+          await this.actions.decide(opened.approval, false);
+          this.declined = true;
+        }
+        throw new Error(t("rt.change.refused"));
       }
       if (!this.approved) {
         await this.actions.decide(opened.approval, true);
