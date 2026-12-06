@@ -1153,11 +1153,11 @@ function ownerChatRoutes(api: FakeApi, served: ServedShops, owned: Owned, now: (
     threadRoute(c.id);
   };
   // The model menu (apps/api chat.ts `chatModel`, item 238i): the three models the gateway prices, each in whole satang per million
-  // tokens at a rate of 36 satang to the dollar (so Haiku is 4 in and 18 out), and a choice that must be one of them, with exactly `{ model }`.
+  // tokens at a rate of 3,500 satang to the dollar, the API default (so Haiku is 350 in and 1,750 out), and a choice that must be one of them, with exactly `{ model }`.
   const MENU = [
-    { id: "claude-haiku-5-5", inputMicrosUsd: 100_000, outputMicrosUsd: 500_000, inputSatangPerMillion: 4, outputSatangPerMillion: 18 },
-    { id: "claude-sonnet-5-5", inputMicrosUsd: 2_000_000, outputMicrosUsd: 10_000_000, inputSatangPerMillion: 72, outputSatangPerMillion: 360 },
-    { id: "claude-opus-5-5", inputMicrosUsd: 4_000_000, outputMicrosUsd: 20_000_000, inputSatangPerMillion: 144, outputSatangPerMillion: 720 },
+    { id: "claude-haiku-5-5", inputMicrosUsd: 100_000, outputMicrosUsd: 500_000, inputSatangPerMillion: 350, outputSatangPerMillion: 1750 },
+    { id: "claude-sonnet-5-5", inputMicrosUsd: 2_000_000, outputMicrosUsd: 10_000_000, inputSatangPerMillion: 7000, outputSatangPerMillion: 35000 },
+    { id: "claude-opus-5-5", inputMicrosUsd: 4_000_000, outputMicrosUsd: 20_000_000, inputSatangPerMillion: 14000, outputSatangPerMillion: 70000 },
   ];
   api.on("GET", "/v1/chat/model", (req) =>
     owned(req, (shop) => served.chatModelRefusal ?? { status: 200, json: { model: served.chatModel[shop] ?? MENU[0].id, models: MENU } }),

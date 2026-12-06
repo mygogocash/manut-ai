@@ -134,7 +134,7 @@ async function stubShell(page: Page, long = 0) {
             c.updatedAt = at;
             return reply(200, { thread: view(c), message, answer, costSatang: 3 });
           }
-          if (key === "GET /v1/chat/model") return reply(200, { model: "claude-haiku-5-5", models: [{ id: "claude-haiku-5-5", inputMicrosUsd: 100_000, outputMicrosUsd: 500_000, inputSatangPerMillion: 4, outputSatangPerMillion: 18 }] });
+          if (key === "GET /v1/chat/model") return reply(200, { model: "claude-haiku-5-5", models: [{ id: "claude-haiku-5-5", inputMicrosUsd: 100_000, outputMicrosUsd: 500_000, inputSatangPerMillion: 350, outputSatangPerMillion: 1750 }] });
           if (key === "GET /v1/chat/threads") return reply(200, { threads: threads.map(view) });
           if (key === "POST /v1/chat/threads/removal") {
             if (!body || Object.keys(body).sort().join() !== "id,title") return reply(400, { error: "invalid_request" });

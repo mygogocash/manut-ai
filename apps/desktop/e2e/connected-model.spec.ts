@@ -43,7 +43,7 @@ async function shot(page: Page, name: string): Promise<void> {
   await page.screenshot({ path: join(SHOTS, `connected-model-${name}.png`) });
 }
 
-/** The desktop shell stood in the page, and an API that answers the model routes as apps/api does: the three models the gateway prices at 36
+/** The desktop shell stood in the page, and an API that answers the model routes as apps/api does: the three models the gateway prices at 3,500
  *  satang to the dollar, the choice (Haiku until one is made), and a choice that must be one of them with exactly `{ model }`. The test sets
  *  `window.__modelRefusal` to the answer to give a change instead. Every request is kept on `window.__calls`. */
 async function stubShell(page: Page) {
@@ -57,9 +57,9 @@ async function stubShell(page: Page) {
       const reply = (status: number, json: unknown) => ({ status, body: JSON.stringify(json) });
       const mali = { id: "pilot:shop-a", name: "Baan Mali", ownerName: "Fon" };
       const menu = [
-        { id: "claude-haiku-5-5", inputMicrosUsd: 100_000, outputMicrosUsd: 500_000, inputSatangPerMillion: 4, outputSatangPerMillion: 18 },
-        { id: "claude-sonnet-5-5", inputMicrosUsd: 2_000_000, outputMicrosUsd: 10_000_000, inputSatangPerMillion: 72, outputSatangPerMillion: 360 },
-        { id: "claude-opus-5-5", inputMicrosUsd: 4_000_000, outputMicrosUsd: 20_000_000, inputSatangPerMillion: 144, outputSatangPerMillion: 720 },
+        { id: "claude-haiku-5-5", inputMicrosUsd: 100_000, outputMicrosUsd: 500_000, inputSatangPerMillion: 350, outputSatangPerMillion: 1750 },
+        { id: "claude-sonnet-5-5", inputMicrosUsd: 2_000_000, outputMicrosUsd: 10_000_000, inputSatangPerMillion: 7000, outputSatangPerMillion: 35000 },
+        { id: "claude-opus-5-5", inputMicrosUsd: 4_000_000, outputMicrosUsd: 20_000_000, inputSatangPerMillion: 14000, outputSatangPerMillion: 70000 },
       ];
       let chosen = "claude-haiku-5-5";
       let n = 0;
@@ -119,9 +119,9 @@ test("the owner's chat box names the model the API holds, lists each model with 
   await expect(page.getByTestId("model-opt")).toHaveCount(3);
   // each price is whole satang written as baht, per million tokens, and nothing in the words says shop
   await expect(page.getByTestId("model-price")).toHaveText([
-    "฿0.04 in · ฿0.18 out per million tokens",
-    "฿0.72 in · ฿3.60 out per million tokens",
-    "฿1.44 in · ฿7.20 out per million tokens",
+    "฿3.50 in · ฿17.50 out per million tokens",
+    "฿70 in · ฿350 out per million tokens",
+    "฿140 in · ฿700 out per million tokens",
   ]);
   await expect(page.getByTestId("model-pop")).not.toContainText(/shop/i);
   // the choice is the whole team's: no reasoning control, and the footer says what a message costs against

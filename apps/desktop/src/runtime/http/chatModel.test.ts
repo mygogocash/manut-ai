@@ -82,8 +82,8 @@ describe("the team's menu, for its owner", () => {
     expect(modelCalls(api)).toEqual([["GET", OWNER_A, null]]);
     expect(opts.current).toEqual({ model: "claude-haiku-5-5", provider: "manut", reasoning: "" });
     expect(opts.providers).toEqual([{ slug: "manut", name: "Manut AI", models: ["claude-haiku-5-5", "claude-sonnet-5-5", "claude-opus-5-5"] }]);
-    expect(opts.prices["claude-haiku-5-5"]).toEqual({ inputSatangPerMillion: 4, outputSatangPerMillion: 18 });
-    expect(opts.prices["claude-opus-5-5"]).toEqual({ inputSatangPerMillion: 144, outputSatangPerMillion: 720 });
+    expect(opts.prices["claude-haiku-5-5"]).toEqual({ inputSatangPerMillion: 350, outputSatangPerMillion: 1750 });
+    expect(opts.prices["claude-opus-5-5"]).toEqual({ inputSatangPerMillion: 14000, outputSatangPerMillion: 70000 });
     expect(opts.reasoning_levels).toEqual([]);
   });
 
