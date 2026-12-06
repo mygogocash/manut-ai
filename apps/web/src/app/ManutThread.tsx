@@ -1,4 +1,4 @@
-import type { OptionEffect } from "@manut/approval-core";
+import { isUnknown, mayDecide, type OptionEffect } from "@manut/approval-core";
 import { AttachedChip, Composer, useAttach, type Attachment } from "@manut/mobile-ui/shell";
 import { useCallback, useEffect, useLayoutEffect, useRef, useState, type ReactNode } from "react";
 import type { PilotApi, WebShop } from "../api";
@@ -226,7 +226,8 @@ function Thread({ s, api, shops, needs, answered, busy, live, onAnswer, onPassed
 
   const send = (text: string, again?: Pending) => {
     const was = pagerNow.current;
-    if (!shopId || !was) return;
+    // A retry waits for the connection as the composer does, so Try again cannot send while the box is locked.
+    if (!shopId || !was || !live) return;
     const key = again?.key ?? nextKey.current++;
     // The file attached goes with this message, once: it leaves the box with the words, and Try again sends it again.
     const withFile = again ? again.file : file;
@@ -244,6 +245,10 @@ function Thread({ s, api, shops, needs, answered, busy, live, onAnswer, onPassed
       if (answer) setAnnounce(answer.text);
       setPager((current) => {
         if (!current) return read.value;
+        // A send that found a gap came back as the newest page read again; where that page does not reach what is held, it
+        // replaces the pager, so no hole is left that nothing would offer to fill.
+        const newest = current.messages.at(-1);
+        if (newest && !read.value.messages.some((one) => one.key === newest.key)) return read.value;
         const held = new Set(current.messages.map((one) => one.key));
         const added = read.value.messages.filter((one) => !held.has(one.key));
         return { ...current, messages: [...current.messages, ...added], live: read.value.live };
@@ -348,7 +353,7 @@ function Thread({ s, api, shops, needs, answered, busy, live, onAnswer, onPassed
                 {one.why ? <span className="pc-why">{`. ${w.why[one.why]}`}</span> : null}
               </p>
               {one.state === "failed" && one.why !== null && !finalCompanionRefusal(one.why) && (
-                <button type="button" className="btn pc-again" style={TOUCH} disabled={sending} onClick={() => send(one.text, one)} data-testid="companion-again">
+                <button type="button" className="btn pc-again" style={TOUCH} disabled={sending || !live} onClick={() => send(one.text, one)} data-testid="companion-again">
                   {w.tryAgain}
                 </button>
               )}
@@ -379,8 +384,11 @@ function Thread({ s, api, shops, needs, answered, busy, live, onAnswer, onPassed
 
 /// Whether the person may pass `ask` on: a helper, on a request approval-core keeps for the owner, still waiting and not
 /// passed on already.
-function passable(ask: Ask): boolean {
-  return ask.shop.role === "helper" && !mayAnswer(ask) && ask.approval.passedOn === null && ask.approval.standing.state === "open";
+export function passable(ask: Ask): boolean {
+  const kind = ask.approval.record.request.kind;
+  // Only a kind the route accepts from a helper: one a helper may decide (a message or a reply) is refused there with
+  // `decide_yourself`, whatever its options, so offering Pass on would be a button that can never work.
+  return ask.shop.role === "helper" && !mayAnswer(ask) && !isUnknown(kind) && !mayDecide("helper", kind) && ask.approval.passedOn === null && ask.approval.standing.state === "open";
 }
 
 /// The file that went with a message, by name and length: its words are the server's, and are not drawn here.

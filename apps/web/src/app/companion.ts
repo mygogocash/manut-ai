@@ -222,5 +222,23 @@ export async function sendToCompanion(api: PilotApi, shop: string, text: string,
   if (!thread) return { ok: false, why: "unavailable" };
   const written = [messageOf(thread.id, read.value.message), messageOf(thread.id, read.value.answer)].filter((one): one is CompanionMessage => one !== null);
   const held = new Set(pager.messages.map((one) => one.key));
-  return { ok: true, value: { ...pager, messages: [...pager.messages, ...written.filter((one) => !held.has(one.key))], live: thread.id } };
+  const appended: Read<Pager> = { ok: true, value: { ...pager, messages: [...pager.messages, ...written.filter((one) => !held.has(one.key))], live: thread.id } };
+  if (continues(pager.messages.at(-1) ?? null, written[0] ?? null)) return appended;
+  // Another tab wrote between the last message held and these, or the segment rolled over: appending would leave a hole
+  // the pager would never offer to fill, since it may say it is done. The newest page is read again, and the pager comes
+  // from that. If that read fails the sent words still show, which beats losing them.
+  const fresh = await openCompanion(api, shop, Math.max(COMPANION_PAGE, written.length + 2));
+  return fresh.ok ? fresh : appended;
+}
+
+/// Whether `next` follows `last` with nothing between: the same segment and the next number, or the first message of an
+/// empty conversation. A message whose id is not `m<number>` is never taken for contiguous, so it reads again.
+function continues(last: CompanionMessage | null, next: CompanionMessage | null): boolean {
+  if (!next) return true;
+  const number = (key: string) => /^(.*)\/m(\d+)$/.exec(key);
+  const to = number(next.key);
+  if (!to) return false;
+  if (!last) return to[2] === "1";
+  const from = number(last.key);
+  return !!from && from[1] === to[1] && Number(to[2]) === Number(from[2]) + 1;
 }

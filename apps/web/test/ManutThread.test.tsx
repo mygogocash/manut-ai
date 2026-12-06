@@ -8,7 +8,7 @@ import { describe, expect, it, vi } from "vitest";
 import type { PilotApi, WebAnswer } from "../src/api";
 import { PRACTICE_SHOPS, practiceOwner } from "../src/api/practiceOwner";
 import { askId } from "../src/app/asks";
-import { ManutThread, timelineOf } from "../src/app/ManutThread";
+import { ManutThread, passable, timelineOf } from "../src/app/ManutThread";
 import type { Tone } from "../src/app/AskCard";
 import { readNeeds, type Ask, type NeedsRead } from "../src/app/needs";
 import { en as s } from "../src/app/strings";
@@ -119,6 +119,42 @@ describe("the Manut tab's conversation", () => {
     expect(shown.onPassedOn).toHaveBeenCalledTimes(1);
     expect(shown.onAnswer).not.toHaveBeenCalled();
     expect(decide).not.toHaveBeenCalled();
+  });
+
+  it("offers Pass on only for a request the route accepts: never a helper's message or reply, whatever its options", async () => {
+    const { needs } = await world();
+    if (!needs.ok) throw new Error("needs");
+    const helperAsks = needs.asks.filter((one) => one.shop.role === "helper");
+    const books = helperAsks.find((one) => one.approval.record.request.id === "practice-ksn-books")!;
+    const reply = helperAsks.find((one) => one.approval.record.request.id === "practice-ksn-hours")!;
+    expect(passable(books)).toBe(true);
+    expect(passable(reply)).toBe(false);
+    // A reply with no approve or decline option cannot be answered, but the route still refuses it with decide_yourself.
+    const optionless = { ...reply, approval: { ...reply.approval, record: { ...reply.approval.record, request: { ...reply.approval.record.request, options: [] } } } } as Ask;
+    expect(passable(optionless)).toBe(false);
+  });
+
+  it("does not send a retry while the composer is locked offline, and sends it again once back online", async () => {
+    const calls: unknown[] = [];
+    const { api, needs } = await world({ webCompanionSend: async (input) => (calls.push(input), { status: 503, body: { error: "provider_error", retryable: true } }) });
+    const view = (live: boolean) => (
+      <ManutThread s={s} api={api} shops={PRACTICE_SHOPS} needs={needs} answered={new Map()} busy={null} live={live} onAnswer={vi.fn()} onPassedOn={vi.fn()} now={NOW} />
+    );
+    const rendered = render(view(true));
+    fireEvent.change(await screen.findByRole("textbox", { name: s.companion.messageLabel }), { target: { value: "hello" } });
+    await act(async () => {
+      fireEvent.click(screen.getByRole("button", { name: s.companion.send }));
+    });
+    const again = await screen.findByTestId("companion-again");
+    rendered.rerender(view(false));
+    expect((screen.getByTestId("companion-again") as HTMLButtonElement).disabled).toBe(true);
+    fireEvent.click(again);
+    expect(calls).toHaveLength(1);
+    rendered.rerender(view(true));
+    await act(async () => {
+      fireEvent.click(screen.getByTestId("companion-again"));
+    });
+    expect(calls).toHaveLength(2);
   });
 
   it("refuses an empty note before anything is sent", async () => {

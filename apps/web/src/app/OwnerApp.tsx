@@ -234,10 +234,8 @@ export function OwnerApp({ cloud: transport }: {
     };
   }, [shops, online]);
 
-  // Leaving Needs you clears what was answered here; its outcomes are in Answered lately by then.
-  useEffect(() => {
-    setAnswered(new Map());
-  }, [tab]);
+  // What was answered here is kept across tab changes, because the Manut thread stays mounted and a delivery warning
+  // ("do not send it again") must still be there on return. It is cleared when the sign-in ends (see sign out below).
 
   async function answer(ask: Ask, effect: OptionEffect): Promise<void> {
     if (inFlight.current || !online) return;

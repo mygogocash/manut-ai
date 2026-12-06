@@ -27,7 +27,7 @@ function world() {
       return companion.send(input.shop, input.text, input.file);
     },
   });
-  return { api, pages, sent };
+  return { api, pages, sent, companion };
 }
 
 const keys = (messages: { key: string }[]) => messages.map((one) => one.key);
@@ -108,6 +108,20 @@ describe("sending to the companion", () => {
     if (!after.ok) throw new Error(after.why);
     expect(sent).toEqual([{ shop: OWNED, text: "ทำโปรส่งฟรีเลย" }]);
     expect(after.value.messages.slice(-2).map((one) => [one.from, one.text])).toEqual([["owner", "ทำโปรส่งฟรีเลย"], ["buddy", PRACTICE_ANSWER]]);
+  });
+
+  it("reads the newest page again when another tab wrote between the last message held and the send's own", async () => {
+    const { api, companion } = world();
+    const open = await openCompanion(api, OWNED, 100);
+    if (!open.ok) throw new Error(open.why);
+    expect(open.value.done).toBe(true);
+    // Another tab sends first (m5 and m6), then this one, with a pager that still ends at m4.
+    companion.send(OWNED, "from another tab");
+    const after = await sendToCompanion(api, OWNED, "from this tab", open.value);
+    if (!after.ok) throw new Error(after.why);
+    expect(keys(after.value.messages).filter((key) => key.startsWith("cht-practice-2/"))).toEqual(
+      ["m1", "m2", "m3", "m4", "m5", "m6", "m7", "m8"].map((id) => `cht-practice-2/${id}`),
+    );
   });
 
   it("goes on in a new segment at a rollover, and the conversation read again is one list in order", async () => {
