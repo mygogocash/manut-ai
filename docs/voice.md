@@ -119,8 +119,28 @@ show the first time the microphone or voice mode is pressed, never at launch.
 
 Item 346a (Gate G6 in `docs/decisions/2026-12-05-mobile-redesign.md`: the platforms' own speech, free, behind an
 adapter a paid service could later sit behind with the owner's yes to its cost). The engines are built and tested; the
-screens that show a microphone, Home's voice mode and Call are items 337 and 338. Each app gives its engine to the shared
-views as `MobileHost.voice`, and none where the platform cannot listen, so no microphone shows there.
+screens that draw them are item 346b (below). Each app gives its engine to the shared views as `MobileHost.voice`, and
+none where the platform cannot listen, so no microphone shows there.
+
+**In the screens (item 346b, `packages/mobile-ui/src/voiceui/`).** The composer of the Manut chat (the phone's and `/app/`'s)
+has a microphone before Send, Home's pill has one beside it, Home's top right is Voice, and the Manut chat's is Call. Each
+shows only where the host has an engine and the person may send (`docs/decisions/346b-voice-wire.md`).
+- The microphone puts the words after what was typed, as they are heard; nothing is sent by itself; typing, Send or Escape
+  ends it (Escape and the button keep the words). On Home the words show in the pill and go to New chat's first message.
+- Voice (Home) and Call (the Manut chat) are one voice mode bound to the Manut conversation: listen, send on a 1.8 second
+  pause through the chat's own send, read the answer aloud without code or addresses, listen again. A line over the box says
+  what it does and where the audio goes, with a Stop.
+- The one question before audio leaves the device is a card over the box, asked before the first listen and kept once
+  answered yes.
+- **An ask is never answered by voice.** The screen feeds the chat's `asking` to voice mode and the microphone on every
+  render: an ask that opens stops listening and reading in that commit, says the one sentence, and nothing heard is sent. That
+  holds once listening has started. A native `listen` still waiting for its answer cannot be cancelled until it returns, so for
+  that short window the phone's microphone may keep capturing though the screen shows it off; whatever it hears is discarded and
+  never sent. Closing that window needs a Swift change that is not in this slice (`docs/decisions/346b-voice-wire.md`). Voice
+  cannot start while an ask waits (Call says why, in its line and aloud). Tests: `packages/mobile-ui/test/voiceWire.test.tsx`
+  (the microphone, Home's pill, voice mode at each phase, Call on a chat), `apps/phone/test/PhoneVoice.test.tsx`,
+  `apps/web/test/OwnerShellVoice.test.tsx` and `apps/web/e2e/voice.spec.ts` (the shell switch on, Web Speech stubbed).
+
 
 - **The iPhone** (`apps/phone/src-tauri/voice`, `apps/phone/src/voice.ts`): the `manut-voice` plugin listens with
   `SFSpeechRecognizer` fed from `AVAudioEngine`'s input tap, in memory, as the Mac's shell does, and reads aloud with

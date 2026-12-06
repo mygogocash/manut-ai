@@ -151,7 +151,7 @@ describe("the board, as the canvas draws it, on the demo runtime", () => {
     expect(side).toContain("Every Monday at 08:00 Weekly growth brief");
     expect(side).toContain("When stock drops under 5 Tell me when supplies run low and draft a reorder");
     expect(side).toContain("On the last day of the month at 18:00 Send the books to FlowAccount. Asks first.");
-    expect(side).toContain("Every night after 21:00 Answer project-status questions. Asks first.");
+    expect(side).toContain("Every night after 21:00 Answer order-status questions. Asks first.");
     expect(count(html, 'data-testid="routine"')).toBe(5);
     // only the two that send or reply say so
     expect(count(side, "Asks first.")).toBe(2);
@@ -162,7 +162,7 @@ describe("the board, as the canvas draws it, on the demo runtime", () => {
       pinComputerZone("Europe/London");
       const side = words(between(await drawDemo(), "routines"));
       expect(side).toContain("Every day at 08:00 (Bangkok time) Morning brief Next: Monday 08:00 (Bangkok time)");
-      expect(side).toContain("Every night after 21:00 (Bangkok time) Answer project-status questions. Asks first. Next: Today 21:00 (Bangkok time)");
+      expect(side).toContain("Every night after 21:00 (Bangkok time) Answer order-status questions. Asks first. Next: Today 21:00 (Bangkok time)");
       // an event has no clock time, and the zone is not said of it
       expect(side).toContain("When stock drops under 5 Tell me when supplies run low and draft a reorder");
       pinComputerZone("Asia/Bangkok");
@@ -177,7 +177,7 @@ describe("the board, as the canvas draws it, on the demo runtime", () => {
     expect(side).toContain("Morning brief Next: Monday 08:00");
     expect(side).toContain("Weekly growth brief Next: Monday 08:00");
     expect(side).toContain("Send the books to FlowAccount. Asks first. Next: 30 November 18:00");
-    expect(side).toContain("Answer project-status questions. Asks first. Next: Today 21:00");
+    expect(side).toContain("Answer order-status questions. Asks first. Next: Today 21:00");
     expect(side).not.toMatch(/draft a restock order Next:/);
     expect(count(side, "Next:")).toBe(4);
   });
@@ -188,7 +188,7 @@ describe("the board, as the canvas draws it, on the demo runtime", () => {
     expect(count(html, 'role="switch"')).toBe(6);
     expect(count(html, 'aria-checked="true"')).toBe(5);
     expect(html).toMatch(/<button[^>]*role="switch"[^>]*aria-label="Morning brief"/);
-    expect(html).toMatch(/aria-label="Answer project-status questions"/);
+    expect(html).toMatch(/aria-label="Answer order-status questions"/);
   });
 
   it("says a new routine in your own words needs a model, so it says not yet", async () => {
@@ -729,7 +729,7 @@ describe("the owner's journey, through the page's own steps on the demo runtime"
     ui = memoryReduce(ui, step.action);
     expect(ui).toEqual(MEMORY_START);
     const after = draw(memoryPane(ready(facts), {}, ui), routinesPane(ready([])));
-    expect(after).not.toContain("Jasmine");
+    expect(after).not.toContain(target.text);
     expect(after).not.toContain('data-testid="forget-question"');
     expect(JSON.stringify(await actions.memoryList())).not.toContain("Brand identity is the most asked for project");
   });
@@ -1026,7 +1026,7 @@ describe("night replies on a routine's card", () => {
     expect(one.props["aria-checked"]).toBe(false);
     const html = draw(memoryPane(ready([])), routinesPane(ready(rows)));
     expect(words(between(html, "routine-night"))).toContain("Night replies without asking");
-    expect(words(html)).toContain("Answer project-status questions. Asks first.");
+    expect(words(html)).toContain("Answer order-status questions. Asks first.");
     expect(html).not.toContain('data-testid="routine-night-confirm"');
   });
 

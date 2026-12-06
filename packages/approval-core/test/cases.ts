@@ -183,6 +183,7 @@ export function modelClass(world: World, op: Op, code: Step): string {
   ];
   switch (op.op) {
     case "tick":
+      return head.join("|");
     case "withdraw":
       return head.join("|");
     case "open": {
@@ -222,6 +223,7 @@ export function modelClass(world: World, op: Op, code: Step): string {
         `role:${op.decision.role}`,
         `named:${op.decision.requestId === request.id}`,
         `offered:${request.options.some((option) => option.id === op.decision.optionId)}`,
+        `effect:${request.options.find((option) => option.id === op.decision.optionId)?.effect ?? "none"}`,
         `seen:${Math.sign(op.decision.seenRevision - request.revision)}`,
         `turn:${pair(request.turnId, op.running.turnId)}`,
         `attempt:${pair(request.attemptId, op.running.attemptId)}`,

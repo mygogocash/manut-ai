@@ -20,6 +20,7 @@ import {
   type DeletionRequest,
   type DeletionState,
   type DeletionView,
+  type SharedChatView,
   type EmailCodeSent,
   type EmailSignIn,
   type Fact,
@@ -230,7 +231,7 @@ type FakeConnection = {
 /// nothing in practice that is not so (Qodo's review of 1 Dec 2026).
 function practiceFlags(): FeatureFlags {
   return { officeCloud: true, officeRoutines: false, officeExternalWrites: true, officeInbound: true,
-    officeSharing: false, shopFeed: false, artifactLinks: false, skillLinks: false, buddyChat: false, ownerLine: true,
+    officeSharing: false, shopFeed: false, artifactLinks: false, skillLinks: false, chatLinks: false, buddyChat: false, ownerLine: true,
     stripePayments: false };
 }
 type FakeMessage = InboundMessage & { tenant: string; webhookEventId?: string };
@@ -455,6 +456,31 @@ export const DEMO_DELETION_TOKENS = {
   offline: "demo-delete-offline",
 } as const;
 
+/// The practice's chat links (gap-share-chat): one that opens, one stopped, one past its seven days and one that cannot be
+/// read on a dead connection. Any other key is the one 404 every unknown link gets.
+export const DEMO_SHARED_TOKENS = {
+  live: "demo-shared",
+  stopped: "demo-shared-stopped",
+  expired: "demo-shared-expired",
+  offline: "demo-shared-offline",
+} as const;
+
+/// The chat the live practice link shows, as the API would send it: masked, details left out, a day into its seven.
+function demoSharedChat(nowMs: number): SharedChatView {
+  const created = nowMs - 86_400_000;
+  return {
+    title: "Christmas post",
+    createdAt: created,
+    expiresAt: created + 7 * 86_400_000,
+    cut: false,
+    messages: [
+      { from: "owner", text: "Can you write a Christmas post for us?", at: created - 600_000 },
+      { from: "buddy", text: "Here is a draft: \"Our Christmas cakes are back. Order by 20 December for •••.\"", at: created - 540_000 },
+      { from: "owner", text: "Good. Post it on Friday morning.", at: created - 480_000 },
+    ],
+  };
+}
+
 export function createFakeApi(options: FakeApiOptions = {}): PilotApi & { reset(): void } {
   const now = options.now ?? (() => Date.now());
   const operatorKey = options.operatorKey ?? (() => "practice-key");
@@ -478,6 +504,12 @@ export function createFakeApi(options: FakeApiOptions = {}): PilotApi & { reset(
   // The owner's web app's sign-in (src/app): the address and the practice world made for it, in this closure only, as the
   // real one is in cookies the page cannot read. A reload forgets it.
   let webSession: { address: string; world: PracticeOwner } | null = null;
+  // Practice mode's workspace notification toggles, by workspace (item 349).
+  const practiceNotifyOn = new Map<string, boolean>();
+  const practiceNotify = (shop: string) => ({ on: practiceNotifyOn.get(shop) ?? true, quietHours: { start: "22:00", end: "08:00" },
+    timeZone: "Asia/Bangkok", device: { web: false, apns: false }, available: { webPush: null, apns: "off" },
+    kinds: PRACTICE_SHOPS.find((one) => one.id === shop)?.role === "helper" ? ["approval"]
+      : ["approval", "question", "job_failed", "routine_stopped"] });
   // The operator's switches (`GET` and `PUT /v1/admin/flags`), in this closure only, as practice mode starts them
   // (`practiceFlags`); a reload starts them again. A LINE delivery, a reply proposed and an owner's decision read them, as on
   // the API.
@@ -1472,6 +1504,15 @@ export function createFakeApi(options: FakeApiOptions = {}): PilotApi & { reset(
 
     getDeletion: (token) => run(() => deletionViewOf(confirmationByToken(token))),
 
+    getSharedChat: (key) =>
+      quiet(() => {
+        if (key === DEMO_SHARED_TOKENS.offline) throw new ApiError(0, "network");
+        if (key === DEMO_SHARED_TOKENS.stopped) throw new ApiError(410, "switched_off");
+        if (key === DEMO_SHARED_TOKENS.expired) throw new ApiError(410, "expired");
+        if (key !== DEMO_SHARED_TOKENS.live) throw new ApiError(404, "not_found");
+        return demoSharedChat(now());
+      }),
+
     decideDeletion: (token, approve) =>
       run(() => {
         const confirmation = confirmationByToken(token);
@@ -2130,6 +2171,21 @@ export function createFakeApi(options: FakeApiOptions = {}): PilotApi & { reset(
       await quiet(() => {
         webSession = null;
       });
+    },
+    // Practice mode keeps the toggle in memory, and has no push key: nothing can reach a phone from a pretend workspace.
+    webNotify: async (shop) => {
+      await quiet(() => undefined);
+      return webSession ? { status: 200, body: practiceNotify(shop) } : { status: 401, body: { error: "session_ended", shop } };
+    },
+    webNotifyPrefs: async (shop, on) => {
+      await quiet(() => undefined);
+      if (!webSession) return { status: 401, body: { error: "session_ended", shop } };
+      practiceNotifyOn.set(shop, on);
+      return { status: 200, body: practiceNotify(shop) };
+    },
+    webNotifyDevice: async (shop) => {
+      await quiet(() => undefined);
+      return webSession ? { status: 200, body: practiceNotify(shop) } : { status: 401, body: { error: "session_ended", shop } };
     },
 
     getOwnerLine: () =>

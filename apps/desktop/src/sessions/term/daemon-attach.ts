@@ -9,6 +9,8 @@ export interface TerminalModesSnapshot {
   version: 1;
   decModes: number[];
   insert: boolean;
+  /** Insert mode where the retained history starts, which can be on after the `CSI 4 h` that set it left the ring. Absent from a record written before this field. */
+  replayInsert?: boolean;
   mouseMode: 0 | 9 | 1000 | 1002 | 1003;
   mouseEncoding: 0 | 1006 | 1016;
   alternate: boolean;
@@ -51,6 +53,15 @@ interface Attach {
   resize(size: Size): Promise<void>;
 }
 
+/** xterm 6's own flag for ANSI insert mode (`CSI 4 h`), set without writing an escape. False when insert mode must be on and this
+ *  xterm has no such flag; off needs no change, since the preamble left it off. */
+function putInsertMode(term: Terminal, on: boolean): boolean {
+  const modes = (term as unknown as { _core?: { coreService?: { modes?: { insertMode?: unknown } } } })._core?.coreService?.modes;
+  if (!modes || typeof modes.insertMode !== "boolean") return !on;
+  modes.insertMode = on;
+  return true;
+}
+
 const write = (term: Terminal, bytes: string | Uint8Array) => new Promise<void>((resolve) => term.write(bytes, resolve));
 
 /** Preamble, replay, carried input state, then a real resize signal. It sends no terminal input. */
@@ -60,8 +71,13 @@ export async function attachFromDaemon(a: Attach): Promise<void> {
   // to the program again, even when the caller already installed its input forwarder.
   a.term.options.disableStdin = true;
   try {
-    await write(a.term, modePreamble(a.modes));
+    // The history is parsed with the insert mode it started in (`replayInsert`, which the ring keeps after the `CSI 4 h` that set
+    // it was evicted), not the one it ended in: a program that enabled insert only at the end drew its overwrites as overwrites.
+    // The end-of-history state is put in directly afterwards, as the Kitty state is, since an escape written there could cut a
+    // control the history left unfinished.
+    await write(a.term, modePreamble({ ...a.modes, insert: a.modes.replayInsert ?? false }));
     for (const chunk of a.replay) await write(a.term, chunk);
+    if (!putInsertMode(a.term, a.modes.insert)) throw new Error("Unsupported xterm insert mode state");
     // Replaying pushes or buffer switches must not double the saved Kitty stacks. Direct state restoration also
     // leaves a trailing unfinished control intact, so the next live bytes can complete it.
     if (!putKitty(a.term, a.modes.keyboard)) throw new Error("Unsupported xterm Kitty state");

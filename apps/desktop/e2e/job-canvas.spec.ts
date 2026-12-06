@@ -118,7 +118,7 @@ test("the divider drags, and moves with the arrow keys, never leaving either sid
 });
 
 test("a working job shows its steps with Stop, and stopping it strikes the step it cut short", async ({ page }) => {
-  await openJob(page, "Replies about weekend orders");
+  await openJob(page, "Replies about project dates");
   await expect(page.getByTestId("canvas-tag")).toHaveText("Working");
   const steps = page.getByTestId("canvas-step");
   await expect(steps).toHaveCount(3);
@@ -147,7 +147,7 @@ test("a working job shows its steps with Stop, and stopping it strikes the step 
 });
 
 test("a finished job is Done, and Something was wrong opens its form in the canvas", async ({ page }) => {
-  await openJob(page, "Replies about late parcels");
+  await openJob(page, "Replies about overdue invoices");
   await expect(page.getByTestId("canvas-tag")).toHaveText("Done");
   await expect(page.getByTestId("canvas-step")).toHaveCount(6);
   await expect(page.getByTestId("job-stop")).toHaveCount(0);

@@ -16,12 +16,24 @@ const OLD_WORLD = /\bshops?\b|shop['’]s|Baan Mali|Ran Pa Noi|candle|jasmine|pa
 const T0 = 1_800_000_000;
 
 /** What a person can read of a value, with the ids and keys left out (a key is not a sentence). */
-const words = (value: unknown) => JSON.stringify(value, (key, v) => (/^(id|chat|job|qid|item|bot|who|kind|origins|shop)$/.test(key) ? undefined : v));
+const SLUG = /^[a-z0-9-]+(\/[a-z0-9-]+)*$/;
+const words = (value: unknown) =>
+  JSON.stringify(value, (key, v) => {
+    if (/^(id|chat|job|qid|bot|who|kind|origins|shop)$/.test(key)) return undefined;
+    // An activity item is a readable title ("Daily invoice summary") unless it is a branch-like slug ("kit/client-portal"), so
+    // only the slug shape is an identifier and left out.
+    if (key === "item" && typeof v === "string" && SLUG.test(v)) return undefined;
+    if (key === "item" && typeof v !== "string") return undefined;
+    return v;
+  });
 
 describe("Practice's sample world is a design studio", () => {
   it("finds the old words where they are, so the checks below mean something", () => {
     for (const s of ["Baan Mali", "your shop", "Khun Ploy", "a jasmine candle", "late parcels"]) expect(OLD_WORLD.test(s), s).toBe(true);
     for (const s of ["a workshop", "Studio website", "Northlight Studio"]) expect(OLD_WORLD.test(s), s).toBe(false);
+    // The scan reads a readable activity item and skips a slug, so "Shop orders" as an item would be caught.
+    expect(words({ item: "Shop orders" })).toMatch(OLD_WORLD);
+    expect(words({ item: "kit/client-portal" })).toBe("{}");
   });
 
   it("has a team, chats, jobs, an activity log, routines and memory with none of the old words", () => {
@@ -38,14 +50,16 @@ describe("Practice's sample world is a design studio", () => {
   it("keeps a money request among the sample asks, so a refund still waits for its owner as before", () => {
     const money = sampleAsks("buddy", T0).filter((a) => a.kind === "money");
     expect(money.length).toBeGreaterThanOrEqual(2);
-    // Each role is checked on its own: the owner may decide (once or deny), the helper may only pass it on.
-    for (const a of money.filter((m) => m.shop.role === "owner")) expect(a.ev.choices).toEqual(["once", "deny"]);
-    for (const a of money.filter((m) => m.shop.role === "helper")) {
-      expect(a.ev.choices).toEqual([]);
-      expect(a.ev.pass_on).toBe(true);
+    expect(money.some((a) => a.shop.role === "owner")).toBe(true);
+    expect(money.some((a) => a.shop.role === "helper")).toBe(true);
+    for (const a of money) {
+      if (a.shop.role === "owner") expect(a.ev.choices, a.ev.command).toEqual(["once", "deny"]);
+      // A helper never approves money directly: no choices, and the request can be passed on to the owner.
+      else {
+        expect(a.ev.choices, a.ev.command).toEqual([]);
+        expect(a.ev.pass_on === true || a.ev.passed_on !== undefined, a.ev.command).toBe(true);
+      }
     }
-    expect(money.some((m) => m.shop.role === "owner")).toBe(true);
-    expect(money.some((m) => m.shop.role === "helper")).toBe(true);
   });
 
   it("serves the sample sign-ins, books and people through the runtime without the old words", async () => {

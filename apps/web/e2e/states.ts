@@ -10,7 +10,7 @@ import type { Page } from "@playwright/test";
 //
 // This file imports nothing but a type, so a plain script can load it too (the screenshots in the report do).
 
-export type OwnerPage = "approval" | "deletion" | "join" | "paid" | "receipt" | "open" | "app";
+export type OwnerPage = "approval" | "deletion" | "join" | "paid" | "receipt" | "open" | "shared" | "app";
 
 export type PageState = {
   page: OwnerPage;
@@ -574,6 +574,43 @@ export const STATES: PageState[] = [
     shows: "Terminals and local files live on your Mac, so the browser cannot show them.",
     buttons: [],
     links: ["Go to my chats"],
+  },
+  // A chat shared by link (gap-share-chat): the read-only copy, with nothing to press, its two endings, the one card for a
+  // key that does not work, and Try again when the read got no answer.
+  {
+    page: "shared",
+    name: "a shared chat, read only",
+    path: "/shared/demo-shared",
+    shows: "A copy of this chat, shared to read. Nothing here can be changed or answered.",
+    buttons: [],
+  },
+  {
+    page: "shared",
+    name: "the link was switched off",
+    path: "/shared/demo-shared-stopped",
+    shows: "This link was switched off",
+    buttons: [],
+  },
+  {
+    page: "shared",
+    name: "the link expired",
+    path: "/shared/demo-shared-expired",
+    shows: "This link has expired",
+    buttons: [],
+  },
+  {
+    page: "shared",
+    name: "a link that does not work",
+    path: "/shared/not-a-real-link",
+    shows: "This link doesn't work. Check that it was copied whole.",
+    buttons: [],
+  },
+  {
+    page: "shared",
+    name: "no connection, the chat cannot be loaded",
+    path: "/shared/demo-shared-offline",
+    shows: "Check your connection and try again.",
+    buttons: ["Try again"],
   },
   // The owner's web app, which a person adds to their home screen: signing in, then Today, Needs you across a shop they
   // own and one they help at, the answers, Chat and their shops. Practice's person owns Northlight Studio and helps at Noi Photo

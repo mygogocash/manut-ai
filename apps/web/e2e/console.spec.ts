@@ -64,10 +64,10 @@ test.describe("the console's first page", () => {
   test("is Shops, as the spec says, before anything is pressed, and holds no customer's name", async ({ page }) => {
     await openConsole(page);
     // No press of Shops here: this is the page the console opens on, not one shop's page.
-    await page.getByRole("heading", { name: "Shops", exact: true }).waitFor();
-    await expect(page.getByRole("navigation", { name: "Console" }).getByRole("button", { name: "Shops", exact: true }))
+    await page.getByRole("heading", { name: "Workspaces", exact: true }).waitFor();
+    await expect(page.getByRole("navigation", { name: "Console" }).getByRole("button", { name: "Workspaces", exact: true }))
       .toHaveAttribute("aria-current", "page");
-    await expect(page.getByRole("list", { name: "Every shop" }).getByRole("listitem")).toHaveCount(2);
+    await expect(page.getByRole("list", { name: "Every workspace" }).getByRole("listitem")).toHaveCount(2);
     // A shop's own page has tabs and this one has none, and there is no page of customers' messages.
     await expect(page.getByRole("tab")).toHaveCount(0);
     await expect(page.getByRole("region", { name: "Customer messages" })).toHaveCount(0);
@@ -77,7 +77,7 @@ test.describe("the console's first page", () => {
 
   test("shows one shop's counts, states and reasons and no customer's name or words, and the shop's page has no Messages tab", async ({ page }) => {
     await openConsole(page);
-    await page.getByRole("list", { name: "Every shop" }).getByRole("button", { name: "Northlight Studio", exact: true }).tap();
+    await page.getByRole("list", { name: "Every workspace" }).getByRole("button", { name: "Northlight Studio", exact: true }).tap();
     await page.getByRole("heading", { name: "Northlight Studio", exact: true }).waitFor();
     await settled(page);
     // The approvals waiting are a count and an age, not what they would send.
@@ -143,7 +143,7 @@ test.describe("the Shops page at phone width", () => {
 
   test("lists one shop's approvals waiting a row each, with no customer's name, fitting the screen, and sends the owner's card again", async ({ page }) => {
     await openShops(page);
-    await page.getByRole("list", { name: "Every shop" }).getByRole("button", { name: "Northlight Studio", exact: true }).tap();
+    await page.getByRole("list", { name: "Every workspace" }).getByRole("button", { name: "Northlight Studio", exact: true }).tap();
     await page.getByRole("heading", { name: "Northlight Studio", exact: true }).waitFor();
     await settled(page);
     // The practice world's three replies waiting for Fon, the oldest first: two cards that may not have arrived, each offered again,

@@ -69,6 +69,10 @@ struct Inner {
     on_end: Mutex<Option<Vec<EndHook>>>,
     /// Whether a hook was given already: the lanes' reconnect is asked for once a connection, however many lanes share it.
     watched: AtomicBool,
+    /// What runs when the helper reports that a program ended, by the helper's id for it (the release of an MCP file the program
+    /// reads, item 214). Only the helper's own `exit` runs one: the synthetic ends a sink hears (the connection's, a page that
+    /// reloads and is told its terminal went on elsewhere) say nothing about the program, which keeps running then.
+    process_ends: Mutex<HashMap<String, EndHook>>,
 }
 type EndHook = Box<dyn FnOnce() + Send>;
 
@@ -117,6 +121,7 @@ impl Client {
             io: AtomicU64::new(0),
             on_end: Mutex::new(Some(Vec::new())),
             watched: AtomicBool::new(false),
+            process_ends: Mutex::new(HashMap::new()),
         });
         let weak = Arc::downgrade(&inner);
         std::thread::Builder::new()
@@ -267,6 +272,12 @@ impl Client {
         self.inner.lanes.lock().unwrap().remove(id);
         Ok(())
     }
+    /// Run `ended` once when the helper reports that the program of session `id` ended. A hang-up the helper answered runs it
+    /// too (the program was signalled). A lost connection or a page's detach does not: the program runs on.
+    pub fn on_process_end(&self, id: &str, ended: impl FnOnce() + Send + 'static) {
+        self.inner.process_ends.lock().unwrap().insert(id.into(), Box::new(ended));
+    }
+
     /// Hang up one session at a person's press (Stop everything, a degraded helper's Restart). When the helper answers
     /// `closed`, the page's terminal or lane for it hears that it ended, and its sink goes: the helper lets the app go of a
     /// session before it signals it, so no `exit` of its own would ever come, and the app's count of what runs would stay where
@@ -282,6 +293,10 @@ impl Client {
             Ok(Message::Closed { .. })
         );
         if closed {
+            let ended = self.inner.process_ends.lock().unwrap().remove(id);
+            if let Some(ended) = ended {
+                ended();
+            }
             let sink = self.inner.sinks.lock().unwrap().remove(id);
             if let Some(sink) = sink {
                 (sink.lock().unwrap())(crate::sessions::Output::Exit(None));
@@ -526,6 +541,10 @@ fn read_loop(mut stream: UnixStream, weak: Weak<Inner>) {
                         }
                     }
                     Message::Exit { id, code } => {
+                        let ended = inner.process_ends.lock().unwrap().remove(&id);
+                        if let Some(ended) = ended {
+                            ended();
+                        }
                         let lane = inner.lanes.lock().unwrap().remove(&id);
                         if let Some(sink) = lane {
                             (sink.lock().unwrap())(LaneOut::Exit(code));
@@ -674,12 +693,14 @@ impl Backend {
     /// One try at reaching again the helper whose connection `dead` was, for the lanes' reconnect (item 267). It never starts a
     /// helper and never hands one over: a helper that is not running any more took its lanes' history with it, and one started
     /// now would keep none of them, so only a helper already running, with the saved switch on, is connected to. A connection
-    /// another reconnect has made since is used as it is. None when this backend was reset meanwhile (Stop everything, a
-    /// degraded helper's Restart: the person ended what ran), when the switch is off, or when no helper answers this time.
+    /// another reconnect has made since is used as it is while it serves; one that has ended too is dialed past, as `dead` would
+    /// be (267b review: a second outage before the first one's lanes were all taken up left them waiting on it until the window
+    /// closed). None when this backend was reset meanwhile (Stop everything, a degraded helper's Restart: the person ended what
+    /// ran), when the switch is off, or when no helper answers this time.
     pub fn redial(&mut self, dead: &Arc<Client>) -> Option<Arc<Client>> {
         let current = self.client.clone()?;
-        if !Arc::ptr_eq(&current, dead) {
-            return current.alive().then_some(current);
+        if !Arc::ptr_eq(&current, dead) && current.alive() {
+            return Some(current);
         }
         #[cfg(test)]
         if let Some(dial) = self.dialer.as_mut() {
@@ -1283,6 +1304,39 @@ mod tests {
         assert!(backend.redial(&dead).is_none());
         assert!(backend.redial(&fresh).is_none());
         assert_eq!(dials.load(Ordering::SeqCst), 1, "nothing was reached after the reset");
+    }
+
+    /// 267b review: when the connection a first reconnect made ends too, a lane still waiting from the first end reaches the
+    /// helper again instead of being handed the dead one (or nothing) until its window closes.
+    #[test]
+    fn a_redial_dials_past_a_replacement_that_has_ended_too() {
+        let _turn = crate::term_daemon::serial();
+        let helper = Arc::new(super::super::terminals::TestHelper::new());
+        let first = helper.connect();
+        let dials = Arc::new(AtomicU64::new(0));
+        let (counted, dial) = (dials.clone(), helper.clone());
+        let mut backend = Backend::redialing(first.clone(), move || {
+            counted.fetch_add(1, Ordering::SeqCst);
+            Some(dial.connect())
+        });
+        let gone = |client: &Arc<Client>| {
+            let until = Instant::now() + Duration::from_secs(10);
+            while client.alive() {
+                assert!(Instant::now() < until);
+                std::thread::sleep(Duration::from_millis(5));
+            }
+        };
+        helper.cut();
+        gone(&first);
+        let second = backend.redial(&first).unwrap();
+        helper.cut();
+        gone(&second);
+        let third = backend.redial(&first).expect("a lane from the first end reaches the helper again");
+        assert!(third.alive() && !Arc::ptr_eq(&third, &second));
+        assert_eq!(dials.load(Ordering::SeqCst), 2);
+        assert!(third.list().is_ok());
+        backend.reset();
+        assert!(backend.redial(&first).is_none(), "still nothing after a reset");
     }
 
     #[test]

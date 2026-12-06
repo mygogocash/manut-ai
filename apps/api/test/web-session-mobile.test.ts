@@ -541,7 +541,7 @@ describe("chat and three-step thread deletion through approval-core", () => {
 
     // The companion (item 342a): none yet, made by the first message to it, then read; the query takes `shop` alone.
     const companionPath = `/v1/web/chat/companion?shop=${encodeURIComponent(owned.tenant)}`;
-    expect((await browser.send("GET", companionPath)).body).toEqual({ current: null, earlier: [] });
+    expect((await browser.send("GET", companionPath)).body).toEqual({ current: null, earlier: [], canSend: true });
     expect((await browser.send("GET", `${companionPath}&before=m1`)).status).toBe(400);
     const toCompanion = await browser.send("POST", "/v1/web/chat/messages",
       { shop: owned.tenant, thread: "companion", text: "Good morning" }, { env: standInEnv });
@@ -1320,5 +1320,35 @@ describe("self-serve shop creation, owner link code, consent, export and account
     // The helped shop itself still exists in the operator list.
     const shopStillThere = await admin<{ shops: { tenant: string }[] }>("GET", "/v1/admin/pilot/shops");
     expect(shopStillThere.body.shops.some((s) => s.tenant === otherShop.tenant)).toBe(true);
+  });
+});
+
+describe("workspace notifications from the web app (item 349)", () => {
+  it("registers this browser under the shop session the cookie holds, reads and sets the toggle, and forgets it at sign-out", async () => {
+    const { owned, helped, browser } = await ownerAndHelper();
+    const pair = (await crypto.subtle.generateKey({ name: "ECDH", namedCurve: "P-256" }, true, ["deriveBits"])) as CryptoKeyPair;
+    const raw = new Uint8Array((await crypto.subtle.exportKey("raw", pair.publicKey)) as ArrayBuffer);
+    const b64 = (bytes: Uint8Array) => btoa(String.fromCharCode(...bytes)).replaceAll("+", "-").replaceAll("/", "_").replace(/=+$/, "");
+    const web = { endpoint: "https://fcm.googleapis.com/fcm/send/web-session-349", p256dh: b64(raw),
+      auth: b64(crypto.getRandomValues(new Uint8Array(16))) };
+    const read = await browser.send("GET", `/v1/web/notify?shop=${encodeURIComponent(owned.tenant)}`);
+    expect(read.status).toBe(200);
+    expect(read.body).toMatchObject({ on: true, quietHours: { start: "22:00", end: "08:00" }, device: { web: false, apns: false } });
+    const made = await browser.send("POST", "/v1/web/notify/device", { shop: owned.tenant, web });
+    expect(made.status).toBe(200);
+    expect((made.body as { device: unknown }).device).toEqual({ web: true, apns: false });
+    // Only a browser subscription goes through the web app: a phone token is the phone's own route.
+    expect((await browser.send("POST", "/v1/web/notify/device", { shop: owned.tenant, apns: { token: "a".repeat(64), env: "sandbox" } }))
+      .status).toBe(400);
+    const off = await browser.send("PUT", "/v1/web/notify/prefs", { shop: owned.tenant, on: false });
+    expect((off.body as { on: boolean }).on).toBe(false);
+    // The helper's shop is theirs to set apart: a helper hears of approvals alone.
+    const theirs = await browser.send("GET", `/v1/web/notify?shop=${encodeURIComponent(helped.tenant)}`);
+    expect((theirs.body as { kinds: string[] }).kinds).toEqual(["approval"]);
+    const kept = () => runInDurableObject(bindings.TENANT.get(bindings.TENANT.idFromName(`t:${owned.tenant}`)),
+      async (_instance, state) => [...(await state.storage.list({ prefix: "wpush:dev:" })).keys()]);
+    expect(await kept()).toHaveLength(1);
+    expect((await browser.send("POST", "/v1/web/sign-out", {})).status).toBe(200);
+    expect(await kept()).toHaveLength(0);
   });
 });

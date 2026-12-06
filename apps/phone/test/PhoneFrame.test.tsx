@@ -138,15 +138,15 @@ describe("opening", () => {
   it("opens on the chat that needs the person, its messages oldest to newest, its approval up as a sheet", async () => {
     show();
     const sheet = await sheetOf();
-    expect(screen.getByTestId("phone-title").textContent).toBe("October launch plan");
+    expect(screen.getByTestId("phone-title").textContent).toBe("December client update");
     const ids = [...thread().querySelectorAll("[data-message]")].map((el) => el.getAttribute("data-message"));
     expect(ids).toEqual(["l1", "l2"]);
     // the asks come after the messages that led to them, each in its own card
     const asks = [...thread().querySelectorAll(".pf-ask")];
     expect(asks).toHaveLength(2);
     expect(thread().querySelector("[data-message=l2]")!.compareDocumentPosition(asks[0]!) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
-    expect(within(sheet).getByRole("heading", { name: "Send a LINE broadcast" })).toBeTruthy();
-    expect(within(sheet).getByTestId("phone-sheet-command").textContent).toContain("October sale: 20% off everything");
+    expect(within(sheet).getByRole("heading", { name: "Send an email to all clients" })).toBeTruthy();
+    expect(within(sheet).getByTestId("phone-sheet-command").textContent).toContain("The studio closes on 22 December");
   });
 
   it("says in the bar that this is practice, and offers no New chat where the Mac gives this phone Answer", async () => {
@@ -182,9 +182,9 @@ describe("the approval's sheet", () => {
     expect(sheet.getAttribute("aria-modal")).toBe("true");
     const title = document.getElementById(sheet.getAttribute("aria-labelledby") ?? "");
     const detail = document.getElementById(sheet.getAttribute("aria-describedby") ?? "");
-    expect(title?.textContent).toBe("Send a LINE broadcast");
-    expect(detail?.textContent).toContain("line broadcast --to all-customers");
-    expect(detail?.textContent).toContain(m.inCwd("/Users/fon/website"));
+    expect(title?.textContent).toBe("Send an email to all clients");
+    expect(detail?.textContent).toContain("mail send --to all-clients");
+    expect(detail?.textContent).toContain(m.inCwd("/Users/fon/studio"));
     const buttons = [m.allowOnce, m.no, f["phone.answerLater"]].map((name) => within(sheet).getByRole("button", { name }));
     expect(within(sheet).getAllByRole("button")).toEqual(buttons);
     // the ask comes first in the sheet, the buttons last
@@ -282,8 +282,8 @@ describe("the approval's sheet", () => {
   it("is only for an approval: a question stays a card in the chat, answered there", async () => {
     show();
     const sheet = await sheetOf();
-    expect(within(thread()).getAllByText("Which day should the sale start?").length).toBeGreaterThan(0);
-    expect(within(sheet).queryByText("Which day should the sale start?")).toBeNull();
+    expect(within(thread()).getAllByText("Which day should the update go out?").length).toBeGreaterThan(0);
+    expect(within(sheet).queryByText("Which day should the update go out?")).toBeNull();
   });
 });
 
@@ -366,22 +366,22 @@ describe("the drawer", () => {
     const { sent } = show();
     await dismissSheet();
     fireEvent.click(screen.getByTestId("phone-menu"));
-    fireEvent.click(within(drawer()).getByText("Price list for October").closest("button")!);
+    fireEvent.click(within(drawer()).getByText("Rates for next year").closest("button")!);
     expect(drawerOpen()).toBe(false);
-    await waitFor(() => expect(screen.getByTestId("phone-title").textContent).toBe("Price list for October"));
+    await waitFor(() => expect(screen.getByTestId("phone-title").textContent).toBe("Rates for next year"));
     await waitFor(() => expect(document.activeElement).toBe(screen.getByTestId("phone-title")));
     await waitFor(() => expect(sent.some((message) => message.t === "open" && message.chat === "prices")).toBe(true));
     // a chat that is working has no sheet, and says what it is doing above its box
     expect(screen.queryByTestId("phone-sheet")).toBeNull();
-    await waitFor(() => expect(screen.getByTestId("phone-working").textContent).toContain("Comparing the suppliers' prices"));
+    await waitFor(() => expect(screen.getByTestId("phone-working").textContent).toContain("Comparing last year's rates"));
   });
 
   it("answers nothing when another chat is chosen over a sheet that was closed", async () => {
     const { sent } = show();
     await dismissSheet();
     fireEvent.click(screen.getByTestId("phone-menu"));
-    fireEvent.click(within(drawer()).getByText("Tidy the website").closest("button")!);
-    await waitFor(() => expect(screen.getByTestId("phone-title").textContent).toBe("Tidy the website"));
+    fireEvent.click(within(drawer()).getByText("Tidy the studio's website").closest("button")!);
+    await waitFor(() => expect(screen.getByTestId("phone-title").textContent).toBe("Tidy the studio's website"));
     expect(answers(sent)).toEqual([]);
   });
 
@@ -423,7 +423,7 @@ describe("the swipe in from the edge", () => {
     const frame = screen.getByTestId("phone-frame");
     fireEvent.pointerDown(frame, { pointerId: 7, pointerType: "touch", clientX: 5, clientY: 300, button: 0 });
     // While the finger is down, the chat's approval is put up again from its card on Manut's page, a sheet over everything.
-    fireEvent.click(within(screen.getByRole("main")).getByText("October launch plan").closest("button")!);
+    fireEvent.click(within(screen.getByRole("main")).getByText("December client update").closest("button")!);
     await sheetOf();
     fireEvent.pointerUp(window, { pointerId: 7, pointerType: "touch", clientX: 120, clientY: 304 });
     expect(drawerOpen()).toBe(false);
@@ -481,7 +481,7 @@ describe("a sheet that waits behind the drawer", () => {
 
   it("is put up once the screen widens and the drawer is a sidebar beside the page, not a cover over it", async () => {
     const { sheet } = await widenedOverTheDrawer();
-    expect(within(sheet).getByRole("heading", { name: "Send a LINE broadcast" })).toBeTruthy();
+    expect(within(sheet).getByRole("heading", { name: "Send an email to all clients" })).toBeTruthy();
   });
 
   it("is not covered by the drawer again when the screen narrows with the sheet still up", async () => {
@@ -511,7 +511,7 @@ describe("the pages the drawer opens", () => {
     expect(screen.getByText(f["phone.waitingOne"])).toBeTruthy();
     const recent = screen.getByRole("heading", { name: f["phone.recent"] }).closest("section")!;
     const titles = [...recent.querySelectorAll(".pf-card-title")].map((el) => el.textContent);
-    expect(titles).toEqual(["October launch plan", "Price list for October", "Tidy the website"]);
+    expect(titles).toEqual(["December client update", "Rates for next year", "Tidy the studio's website"]);
     // a card says its state in the kit's own words, and when it last changed
     expect(within(recent).getByText(m.states.needs_you)).toBeTruthy();
     expect(within(recent).getAllByText(/^Updated /)).toHaveLength(3);
@@ -523,10 +523,10 @@ describe("the pages the drawer opens", () => {
     expect(screen.getByTestId("phone-title").textContent).toBe(f["phone.needsYou"]);
     const list = screen.getByTestId("phone-needs-list");
     expect(within(list).getAllByRole("button")).toHaveLength(1);
-    fireEvent.click(within(list).getByText("October launch plan").closest("button")!);
+    fireEvent.click(within(list).getByText("December client update").closest("button")!);
     const sheet = await sheetOf();
-    expect(within(sheet).getByRole("heading", { name: "Send a LINE broadcast" })).toBeTruthy();
-    expect(screen.getByTestId("phone-title").textContent).toBe("October launch plan");
+    expect(within(sheet).getByRole("heading", { name: "Send an email to all clients" })).toBeTruthy();
+    expect(screen.getByTestId("phone-title").textContent).toBe("December client update");
   });
 
   it("More is a grid of tiles, and its Your Mac tile opens the Your Mac page as it was, with no list of chats of its own", async () => {
@@ -542,7 +542,7 @@ describe("the pages the drawer opens", () => {
     expect(page.querySelector(":scope > h1")).toBeTruthy();
     expect(page.querySelector(".machines-layout")).toBeTruthy();
     expect(page.querySelector("[data-chat]")).toBeNull();
-    expect(page.textContent).not.toContain("October launch plan");
+    expect(page.textContent).not.toContain("December client update");
   });
 });
 
@@ -735,11 +735,11 @@ describe("haptics", () => {
     await dismissSheet();
     expect(played).toEqual([]);
     fireEvent.click(screen.getByTestId("phone-menu"));
-    fireEvent.click(within(drawer()).getByText("Price list for October").closest("button")!);
-    await waitFor(() => expect(screen.getByTestId("phone-title").textContent).toBe("Price list for October"));
+    fireEvent.click(within(drawer()).getByText("Rates for next year").closest("button")!);
+    await waitFor(() => expect(screen.getByTestId("phone-title").textContent).toBe("Rates for next year"));
     expect(played).toEqual(["selection"]);
     fireEvent.click(screen.getByTestId("phone-menu"));
-    fireEvent.click(within(drawer()).getByText("Price list for October").closest("button")!);
+    fireEvent.click(within(drawer()).getByText("Rates for next year").closest("button")!);
     expect(played).toEqual(["selection"]);
   });
 
@@ -750,8 +750,8 @@ describe("haptics", () => {
     await waitFor(() => expect(sent.some((message) => message.t === "reply")).toBe(true));
     await waitFor(() => expect(screen.queryByTestId("phone-sheet")).toBeNull());
     fireEvent.click(screen.getByTestId("phone-menu"));
-    fireEvent.click(within(drawer()).getByText("Price list for October").closest("button")!);
-    await waitFor(() => expect(screen.getByTestId("phone-title").textContent).toBe("Price list for October"));
+    fireEvent.click(within(drawer()).getByText("Rates for next year").closest("button")!);
+    await waitFor(() => expect(screen.getByTestId("phone-title").textContent).toBe("Rates for next year"));
     expect(played).toEqual([]);
   });
 

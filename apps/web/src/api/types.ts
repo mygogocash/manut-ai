@@ -38,6 +38,17 @@ export type DeletionState = "awaiting_owner" | "deleting" | "deleted" | "decline
 /// What a deletion takes from a shop.
 export type DeletionGoes = { messages: number; replies: number; payments: number; lineConnected: boolean };
 
+/// A chat shared by link (gap-share-chat; docs/pilot-api.md, "Chat links"): the frozen copy `GET /v1/public/chats/{key}`
+/// answers to anyone with the link. Times are milliseconds since the epoch. `cut` says the chat was longer than the copy,
+/// which keeps its newest messages only. A message's `file` is a file's name, and only when the owner shared details.
+export type SharedChatView = {
+  title: string;
+  createdAt: number;
+  expiresAt: number;
+  cut: boolean;
+  messages: { from: "owner" | "buddy"; text: string; at: number; file?: string }[];
+};
+
 /// The owner's deletion page. `goes` is counted afresh while the shop's data is there and, once it is gone, is what
 /// the shop held when the operator asked.
 export type DeletionView = {
@@ -288,6 +299,8 @@ export type FeatureFlags = {
   shopFeed: boolean;
   artifactLinks: boolean;
   skillLinks: boolean;
+  /// Chat links (docs/pilot-api.md, "Chat links"): read-only copies of a chat shared as links for seven days.
+  chatLinks: boolean;
   buddyChat: boolean;
   /// Owner messages on LINE (docs/pilot-api.md, "Owner messages on LINE"): Manut AI's cards and morning brief to linked owners.
   ownerLine: boolean;
@@ -547,6 +560,9 @@ export type WebCompanionSend = { shop: string; text: string; file?: { name: stri
 /// (src/app/asks.ts), since every answer of the decision route's table is one to show.
 export type WebAnswer = { status: number; body: unknown };
 
+/// A browser's push subscription as the workspace's notifications take it (item 349): its address on a push service and
+/// the two keys a push is sealed with, as `PushSubscription.toJSON()` gives them.
+export type WebPushSubscription = { endpoint: string; p256dh: string; auth: string };
 /// The shop routes `webShop` may call (items 344a and 344b): the ones the Scheduled, Customize, Budget, Sites and Data controls
 /// use, each exactly as docs/pilot-api.md's `/v1/web/*` table has it. A path outside this list cannot be written, so a control
 /// cannot reach a route it was not built for (the team's, the chat's messages, consent).
@@ -954,6 +970,10 @@ export interface PilotApi {
 
   /// The owner's deletion link: `GET /v1/pilot/deletions/{token}` and its decision.
   getDeletion(token: string): Promise<DeletionView>;
+
+  /// A chat shared by link: its read-only copy. Rejects with 410 `switched_off` or `expired` for a link that ended, and one
+  /// 404 for every other key, so a key is never confirmed.
+  getSharedChat(key: string): Promise<SharedChatView>;
   decideDeletion(token: string, approve: boolean): Promise<DeletionView>;
 
   /// The shop's own payments to Manut AI. Rejects with 409 `slip_already_recorded`, recording nothing, for a slip
@@ -1134,6 +1154,13 @@ export interface PilotApi {
   webChatPin(input: { shop: string; id: string; pinned: boolean }): Promise<WebAnswer>;
   /// `POST /v1/web/sign-out` with `{}`: ends every session the browser holds and clears its cookies.
   webSignOut(): Promise<void>;
+  /// Workspace notifications (item 349; docs/pilot-api.md, "Workspace notifications"), each resolving as `webApprovals`
+  /// does: `GET /v1/web/notify?shop=`, the person's settings and this browser's registration; `PUT /v1/web/notify/prefs`
+  /// with exactly `{ shop, on }`; and `POST /v1/web/notify/device` with exactly `{ shop, web }`, this browser's
+  /// subscription (its address and keys) or null to remove it.
+  webNotify(shop: string): Promise<WebAnswer>;
+  webNotifyPrefs(shop: string, on: boolean): Promise<WebAnswer>;
+  webNotifyDevice(shop: string, web: WebPushSubscription | null): Promise<WebAnswer>;
   /// One of `WebShopRoute` for one shop (item 344a): a read as `GET ...?shop=`, a change as a `POST` of `{ shop, ...fields }`. As
   /// `webApprovals`, every answer with a JSON body resolves as it is, since a refusal (`owner_only`, `session_ended`, an approval
   /// refused) is an answer to show; only no answer, or one with no JSON, rejects.

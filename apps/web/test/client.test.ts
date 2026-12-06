@@ -410,7 +410,7 @@ describe("the API client", () => {
 
   it("reads the switches, turns one by naming it alone, then reads them again, on routes the admin gate has", async () => {
     const flags = { officeCloud: false, officeRoutines: false, officeExternalWrites: false, officeInbound: true,
-      officeSharing: false, shopFeed: false, artifactLinks: false, skillLinks: false, buddyChat: false };
+      officeSharing: false, shopFeed: false, artifactLinks: false, skillLinks: false, chatLinks: false, buddyChat: false };
     // The write answers the operator's own record only, which is not what every switch reads, so the client reads again.
     const { api, calls } = harness("op-key-123", () => json(flags));
     expect(await api.getFlags()).toEqual(flags);

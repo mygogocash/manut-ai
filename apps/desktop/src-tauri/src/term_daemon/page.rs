@@ -19,7 +19,7 @@ use serde::Serialize;
 
 use super::records::{SessionRecord, SessionState};
 use super::settings::{self, Quit, Status};
-#[cfg(target_os = "macos")]
+// Not macOS-only: `adopt_local` takes it on every platform.
 use crate::sessions::Sessions;
 
 /// What the page may know of a program the helper keeps. Nothing of the helper itself: no pid, path, key or descriptor.
@@ -169,6 +169,10 @@ pub struct Adopted {
     /// screen and sends it no size.
     pub running: bool,
     pub modes: super::modes::TerminalModesSnapshot,
+    /// The CLI in the foreground of a terminal this app keeps itself, when one is: the foreground watcher tells a page only when it
+    /// changes, and a page that takes the terminal up after a load has heard nothing yet.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub fg: Option<&'static str>,
 }
 
 /// The adopt answer's layout: the length of the JSON as four big-endian bytes, the JSON ([`Adopted`]), then the replay's
@@ -185,6 +189,8 @@ fn adopted_bytes(id: u32, a: &super::client::Attached) -> Result<Vec<u8>, String
         dropped: a.dropped,
         running: matches!(a.record.status, SessionState::Running {}),
         modes: a.modes.clone(),
+        // the helper's terminals have their own foreground watch, which the page hears from the start
+        fg: None,
     })
     .map_err(|e| e.to_string())?;
     let replay: usize = a.replay.iter().map(Vec::len).sum();
@@ -195,6 +201,39 @@ fn adopted_bytes(id: u32, a: &super::client::Attached) -> Result<Vec<u8>, String
         out.extend_from_slice(chunk);
     }
     Ok(out)
+}
+
+/// The same answer for a terminal this app keeps itself across a page load (`sessions/keep.rs`, item 214), on every platform:
+/// the page takes both up through `daemon_adopt` and reads one layout. Only output after the replay reaches `sink`.
+pub fn adopt_local<F>(sessions: &Sessions, name: &str, began: u64, sink: F) -> Result<(u32, Vec<u8>), String>
+where
+    F: FnMut(crate::sessions::Output) + Send + 'static,
+{
+    let (id, taken) = sessions.adopt_local(name, began, sink)?;
+    let meta = serde_json::to_vec(&Adopted {
+        id,
+        // the page draws nothing from the label or the folder of an adoption; they are what the helper's answer says too
+        label: "terminal".into(),
+        folder: taken.folder,
+        cols: taken.cols,
+        rows: taken.rows,
+        started_at_ms: taken.started_at_ms,
+        dropped: taken.dropped,
+        running: taken.running,
+        modes: taken.modes,
+        fg: sessions.foreground_agent(id),
+    })
+    .map_err(|e| e.to_string())?;
+    let mut out = Vec::with_capacity(4 + meta.len() + taken.replay.len());
+    out.extend_from_slice(&(meta.len() as u32).to_be_bytes());
+    out.extend_from_slice(&meta);
+    out.extend_from_slice(&taken.replay);
+    Ok((id, out))
+}
+
+/// Whether `id` is a name of this app's own keeping (`sessions/keep.rs`) rather than one of the helper's.
+pub fn is_local_name(id: &str) -> bool {
+    id.starts_with(crate::sessions::NAME_PREFIX)
 }
 
 /// Take up the kept terminal the helper names `daemon_id` for a new page: the answer's bytes (see [`adopted_bytes`]) and
@@ -870,6 +909,7 @@ mod tests {
             dropped: 0,
             running: true,
             modes: crate::term_daemon::modes::TerminalModesSnapshot::default(),
+            fg: None,
         };
         let adopted_json = serde_json::to_value(&adopted).unwrap();
         let mut names: Vec<_> = adopted_json.as_object().unwrap().keys().cloned().collect();

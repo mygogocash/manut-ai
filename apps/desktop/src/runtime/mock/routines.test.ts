@@ -42,7 +42,7 @@ describe("the staged routines", () => {
       ["Every Monday at 08:00", "Weekly growth brief"],
       ["When stock drops under 5", "Tell me when supplies run low and draft a reorder"],
       ["On the last day of the month at 18:00", "Send the books to FlowAccount"],
-      ["Every night after 21:00", "Answer project-status questions"],
+      ["Every night after 21:00", "Answer order-status questions"],
     ]);
     expect(ROUTINE_SEED).toHaveLength(5);
   });
@@ -54,7 +54,7 @@ describe("the staged routines", () => {
       ["Weekly growth brief", "brief", false],
       ["Tell me when supplies run low and draft a reorder", "draft", false],
       ["Send the books to FlowAccount", "send", true],
-      ["Answer project-status questions", "reply", true],
+      ["Answer order-status questions", "reply", true],
     ]);
   });
 
