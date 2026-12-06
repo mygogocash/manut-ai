@@ -48,6 +48,7 @@ import { googleRoute, type GoogleRouteEnv } from "./google-connect";
 import { memoryRoute } from "./memory";
 import { hasExactly } from "./people";
 import { routinesRoute, type RoutineEnv } from "./routines";
+import { SEARCH_PATH, searchRoute } from "./search";
 import { signUpsOpen, type SelfServeEnv } from "./self-serve";
 import { budgetRoute, type BudgetEnv } from "./shop-budget";
 import { shopsRoute } from "./shops";
@@ -76,6 +77,8 @@ export const SIGN_IN_COOKIE = "__Host-manut-sign-in";
 export const ACCESS_COOKIE = "__Host-manut-access";
 export const SHOP_COOKIE_PREFIX = "__Host-manut-shop-";
 export const WEB_ACCOUNT_DELETION_PATH = "/v1/web/account/deletion";
+/// The web app's search (item 348a). The Worker's ingress gate counts it in `CHAT_LIMITER` with `POST /v1/search`.
+export const WEB_SEARCH_PATH = "/v1/web/search";
 
 /// Whether a path is the web app's chat proxy: `/v1/web/chat` and everything under `/v1/web/chat/`. The Worker's ingress
 /// gate counts every call to one of these against `CHAT_LIMITER`, matching `isChatPath`, so the web proxy can never bypass
@@ -176,6 +179,8 @@ const callGoogle = (env: WebSessionEnv, _ctx: ExecutionContext, flags: WebSessio
   (request, url) => googleRoute(request, url, env, { flags });
 const callShops = (env: WebSessionEnv, ctx: ExecutionContext, _flags: WebSessionFlags): InnerCall =>
   (request, url) => shopsRoute(request, url, env, ctx);
+const callSearch = (env: WebSessionEnv, _ctx: ExecutionContext, _flags: WebSessionFlags): InnerCall =>
+  (request, url) => searchRoute(request, url, env);
 
 /// Every static shop-scoped proxy route under `/v1/web/*`. Each checks `stillSignedIn` before using the shop's cookie,
 /// validates the query or body keys before forwarding, and passes the inner route's answer back through `passOn`.
@@ -242,8 +247,21 @@ const SHOP_ROUTES: ReadonlyMap<string, ShopRouteEntry> = new Map([
   ["/v1/web/routines/resume", {
     POST: { method: "POST", innerPath: "/v1/routines/resume", keys: { exact: ["routineId"] }, target: callRoutines },
   }],
+  // A routine's removal is the same three-step ask as a team member's: the exact routine and the name the owner saw, the
+  // owner's one press, then the removal that consumes that yes (routines.ts, removal-approval.ts).
+  ["/v1/web/routines/removal", {
+    POST: { method: "POST", innerPath: "/v1/routines/removal", keys: { exact: ["routineId", "name"] }, target: callRoutines },
+  }],
+  ["/v1/web/routines/removal/decision", {
+    POST: {
+      method: "POST",
+      innerPath: "/v1/routines/removal/decision",
+      keys: { exact: ["approval", "seenRevision", "approve"] },
+      target: callRoutines,
+    },
+  }],
   ["/v1/web/routines/remove", {
-    POST: { method: "POST", innerPath: "/v1/routines/remove", keys: { exact: ["routineId"] }, target: callRoutines },
+    POST: { method: "POST", innerPath: "/v1/routines/remove", keys: { exact: ["routineId", "approval"] }, target: callRoutines },
   }],
   ["/v1/web/routines/allowance", {
     POST: {
@@ -322,6 +340,17 @@ const SHOP_ROUTES: ReadonlyMap<string, ShopRouteEntry> = new Map([
 
   // Budget & limits
   ["/v1/web/budget", { GET: { innerPath: "/v1/budget", query: [], target: callBudget } }],
+
+  // Search (item 348a): the words, the scope and the limit, and nothing else.
+  // The words travel in the body, never the URL: Cloudflare's request logs keep each URL. A GET is refused (405).
+  [WEB_SEARCH_PATH, {
+    POST: {
+      method: "POST",
+      innerPath: SEARCH_PATH,
+      keys: { allowed: ["q", "scope", "limit"], required: ["q"] },
+      target: callSearch,
+    },
+  }],
 
   // Vault sign-ins and outposts (owner Connections)
   ["/v1/web/vault/sign-ins", {

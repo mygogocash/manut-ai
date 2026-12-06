@@ -703,6 +703,10 @@ pub struct Registry {
     /// A page of main has asked who it is (item 163m). The first page of the app claims the owner epoch the registry began with; every
     /// page of main after it is a new owner (`owner_start`).
     started: bool,
+    /// The channel the second window's page gave `windows_hear` (item 266): the shell's hints for that window go down it, as words
+    /// (`HINT_CHANGED`, `HINT_MENU`), and never as an app event, so the window needs no grant to listen to events at all. A new window, or
+    /// a page of it loaded again, replaces it; a revoked window has none.
+    hear: Option<tauri::ipc::Channel<String>>,
 }
 impl Default for Registry {
     fn default() -> Self {
@@ -720,6 +724,7 @@ impl Default for Registry {
             display_generation: 1,
             focus: focus::Focus::default(),
             started: false,
+            hear: None,
         }
     }
 }
@@ -743,6 +748,17 @@ impl Registry {
             return Err(Refusal::NotAvailable);
         }
         self.secondary.as_ref().ok_or(Refusal::NotAvailable)
+    }
+    /// The registered secondary's page gives the channel its hints go down. Main's call, or any other label's, is refused: main hears the
+    /// hint as an event, which it may.
+    fn set_hear(&mut self, caller: &str, channel: tauri::ipc::Channel<String>) -> Result<()> {
+        self.child(caller)?;
+        self.hear = Some(channel);
+        Ok(())
+    }
+    /// The channel the second window hears its hints on, cloned so that no lock is held while a hint goes (the page may call back at once).
+    pub(super) fn hearing(&self) -> Option<tauri::ipc::Channel<String>> {
+        self.hear.clone()
     }
     fn bootstrap(&self, caller: &str) -> Result<Registration> {
         if caller == crate::MAIN {
@@ -955,6 +971,7 @@ impl Registry {
     fn revoke_with(&mut self, reason: Refusal) {
         // a window that is going has neither the keyboard nor a request waiting for it (item 163l)
         self.focus.forget_secondary();
+        self.hear = None;
         if let Some(s) = &mut self.secondary {
             s.registration.lifecycle = Lifecycle::Revoked;
             s.snapshot = None;
@@ -1226,6 +1243,8 @@ pub const BRIDGE_COMMANDS: &[&str] = &[
     "windows_receipt",
     "windows_focus",
     "windows_hint",
+    // the page's channel for the shell's hints (item 266), in place of listening for events
+    "windows_hear",
     "windows_publish",
     "windows_drain",
     "windows_complete",
@@ -1371,9 +1390,34 @@ pub fn windows_hint<R: Runtime>(
     if to != other {
         return Err(Refusal::WrongTarget);
     }
+    if other == SECONDARY {
+        // by the channel the window gave `windows_hear`: a window that gave none (not yet, or never) hears nothing, and reads on its timer
+        let channel = state.lock()?.hearing();
+        return channel
+            .map_or(Ok(()), |c| c.send(HINT_CHANGED.to_string()))
+            .map_err(|_| Refusal::NotAvailable);
+    }
     use tauri::Emitter;
     app.emit_to(other, "windows-changed", ())
         .map_err(|_| Refusal::NotAvailable)
+}
+
+/// What the second window's hint channel carries: the other window's hint to read again, and the menu's hint that a request waits. Only
+/// these two words ever go down it, with no data, as the events did.
+pub const HINT_CHANGED: &str = "changed";
+pub const HINT_MENU: &str = "menu";
+
+/// The second window's page gives the shell the channel its hints go down (item 266). Before this the page listened for two app events,
+/// which Tauri lets any listener with target `Any` hear whoever aimed them, so its capability had to grant `listen`; a channel is the
+/// page's own and nothing else writes to it, so the grant is gone (`capabilities/secondary.json`). Only the registered secondary may
+/// give one; main's call is refused and main goes on hearing the event.
+#[tauri::command]
+pub fn windows_hear<R: Runtime>(
+    webview: Webview<R>,
+    state: State<'_, Windows>,
+    on_hint: tauri::ipc::Channel<String>,
+) -> Result<()> {
+    state.lock()?.set_hear(webview.label(), on_hint)
 }
 
 /// Whether `label` is one of the app's own two windows, which the navigation guard (lib.rs `app_window_guard`) holds to the app's
@@ -2902,6 +2946,27 @@ mod tests {
     // ---- item 163o: a window's hint to the other goes by command, so the secondary needs no event emit ----
 
     #[test]
+    fn a_window_that_is_revoked_or_made_again_hears_on_no_channel_of_an_earlier_one() {
+        let (app, _) = app_with_the_command();
+        let _main = tauri::WebviewWindowBuilder::new(&app, crate::MAIN, Default::default())
+            .build()
+            .unwrap();
+        let windows = app.state::<Windows>();
+        open_secondary(app.handle(), &windows, crate::MAIN, target()).unwrap();
+        let channel = tauri::ipc::Channel::<String>::new(|_| Ok(()));
+        windows.lock().unwrap().set_hear(SECONDARY, channel).unwrap();
+        assert!(windows.lock().unwrap().hearing().is_some());
+        // a window the shell has let go has no channel, so a hint is sent to nobody and the next window starts with none (item 266)
+        windows.lock().unwrap().revoke_secondary();
+        assert!(windows.lock().unwrap().hearing().is_none());
+        assert!(windows
+            .lock()
+            .unwrap()
+            .set_hear(SECONDARY, tauri::ipc::Channel::<String>::new(|_| Ok(())))
+            .is_err());
+    }
+
+    #[test]
     fn a_window_hints_the_other_by_command_and_the_shell_names_the_event_and_the_recipient() {
         use std::sync::atomic::{AtomicUsize, Ordering};
         use tauri::Listener;
@@ -2922,7 +2987,20 @@ mod tests {
             });
             heard
         };
-        let (main_heard, secondary_heard) = (heard_by(&main), heard_by(&secondary));
+        // the second window hears on the channel it gave `windows_hear` and listens for no event (item 266): the words that come down it are
+        // all it is ever told, as JSON strings
+        let secondary_heard = std::sync::Arc::new(AtomicUsize::new(0));
+        let counted = secondary_heard.clone();
+        let channel = tauri::ipc::Channel::<String>::new(move |body| {
+            assert!(matches!(&body, tauri::ipc::InvokeResponseBody::Json(json) if json == "\"changed\""));
+            counted.fetch_add(1, Ordering::SeqCst);
+            Ok(())
+        });
+        // main's call is refused it, as is every label but the registered secondary's
+        assert!(windows.lock().unwrap().set_hear(crate::MAIN, channel.clone()).is_err());
+        assert!(windows.lock().unwrap().set_hear("outpost", channel.clone()).is_err());
+        windows.lock().unwrap().set_hear(SECONDARY, channel).unwrap();
+        let main_heard = heard_by(&main);
         let heard = || {
             (
                 main_heard.load(Ordering::SeqCst),

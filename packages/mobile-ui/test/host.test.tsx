@@ -27,7 +27,7 @@ function standIn(): { host: MobileHost; seen: YourMacProps[] } {
     seen.push(props);
     return <p data-testid="stand-in-your-mac">{props.chats === false ? "without chats" : "with chats"}</p>;
   }
-  return { host: { YourMac }, seen };
+  return { host: { YourMac, cloud: null }, seen };
 }
 
 describe("MobileHost", () => {
@@ -62,5 +62,35 @@ describe("MobileHost", () => {
     const quiet = vi.spyOn(console, "error").mockImplementation(() => undefined);
     expect(() => render(<Reader />)).toThrow(/outside MobileHostProvider/);
     quiet.mockRestore();
+  });
+});
+
+describe("MobileHost's cloud", () => {
+  it("puts the account card under the pairing screen, beside the way into practice, and none without a cloud", async () => {
+    const { host } = standIn();
+    const cloud = { send: vi.fn(async () => ({ error: "failed" as const })), forget: async () => true, mayHaveSession: async () => false };
+    const { unmount } = render(
+      <MobileHostProvider host={{ ...host, cloud }}>
+        <PhoneFrame s={phoneStrings()} words={phoneWords} backend={nobody()} practice={false} unpaired={<p>try</p>} />
+      </MobileHostProvider>,
+    );
+    const card = await screen.findByTestId("cloud-account");
+    expect(screen.getByTestId("stand-in-your-mac")).toBeTruthy();
+    expect(screen.getByText("try")).toBeTruthy();
+    // The card sits between the pairing screen and the way into practice: beside them, not in place of either.
+    const page = screen.getByTestId("phone-frame");
+    const order = [screen.getByTestId("stand-in-your-mac"), card, screen.getByText("try")].map((el) => [...page.querySelectorAll("*")].indexOf(el));
+    expect(order).toEqual([...order].sort((a, b) => a - b));
+    // A jar with no sign-in asks the API nothing.
+    expect(cloud.send).not.toHaveBeenCalled();
+    unmount();
+
+    render(
+      <MobileHostProvider host={host}>
+        <PhoneFrame s={phoneStrings()} words={phoneWords} backend={nobody()} practice={false} />
+      </MobileHostProvider>,
+    );
+    await screen.findByTestId("stand-in-your-mac");
+    expect(screen.queryByTestId("cloud-account")).toBeNull();
   });
 });
