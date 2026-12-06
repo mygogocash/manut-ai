@@ -180,6 +180,6 @@ export const rt = {
   "rt.name.oneLine": "Use a name on one line.",
   "rt.face.invalid": "Use a PNG, JPEG or WebP picture.",
   "rt.face.tooLarge": "That picture is too large.",
-  "rt.face.memberOff": "That member is not on this shop's team.",
+  "rt.face.memberOff": "That member is not on this team.",
   "rt.face.buddyKeeps": "Manut keeps its own name and picture.",
 };
