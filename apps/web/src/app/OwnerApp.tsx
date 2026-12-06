@@ -1,6 +1,7 @@
 import type { OptionEffect } from "@manut/approval-core";
 import { cloudClient, type CloudClient, type CloudTransport } from "@manut/mobile-ui";
 import { lazy, Suspense, useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from "react";
+import { useBriefFeed } from "./brief";
 import { useApiSetup, type WebShop } from "../api";
 import { SHOP_TIME_ZONE } from "../format";
 import { joinStrings } from "../join/strings";
@@ -178,6 +179,8 @@ export function OwnerApp({ cloud: transport }: {
   }, [online, start]);
 
   const shops = phase.name === "in" ? phase.shops : null;
+  // The owned workspace's update feed, for the morning brief on Home and in the Manut tab (item 350a, brief.ts).
+  const briefFeed = useBriefFeed(api, shops, online);
 
   async function read(): Promise<void> {
     if (!shops) return;
@@ -391,6 +394,7 @@ export function OwnerApp({ cloud: transport }: {
               onPassedOn: () => void read(),
             } : null}
             mode={mode}
+            feed={briefFeed}
           />
         </Suspense>
       </div>

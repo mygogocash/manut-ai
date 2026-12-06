@@ -1083,6 +1083,10 @@ export interface PilotApi {
   /// `POST /v1/web/chat/messages` with exactly `{ shop, text, thread: "companion" }`. Resolves as `webApprovals` does,
   /// since every refusal of the chat's table is an answer to show.
   webCompanionSend(input: WebCompanionSend): Promise<WebAnswer>;
+  /// `GET /v1/web/feed?shop=`: Manut's updates for the shop, newest first (item 333a), a helper's as the owner's switches
+  /// allow; the daily summary (item 333b) is the owner's alone. Resolves as `webApprovals` does. Read for the morning brief
+  /// (item 350a).
+  webFeed(shop: string): Promise<WebAnswer>;
   /// `POST /v1/web/sign-out` with `{}`: ends every session the browser holds and clears its cookies.
   webSignOut(): Promise<void>;
 

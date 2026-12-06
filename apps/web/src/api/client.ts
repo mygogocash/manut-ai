@@ -575,6 +575,7 @@ export function createHttpApi(options: HttpApiOptions): PilotApi {
       })),
     webCompanionSend: (input) =>
       answerOf(send({ method: "POST", path: "/v1/web/chat/messages", body: { shop: input.shop, text: input.text, thread: "companion" }, web: true })),
+    webFeed: (shop) => answerOf(send({ method: "GET", path: "/v1/web/feed", query: { shop }, web: true })),
     webSignOut: async () => {
       await request<unknown>({ method: "POST", path: "/v1/web/sign-out", body: {}, web: true });
     },

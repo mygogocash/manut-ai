@@ -2109,6 +2109,10 @@ export function createFakeApi(options: FakeApiOptions = {}): PilotApi & { reset(
       await quiet(() => undefined);
       return webSession ? webSession.world.companion.send(input.shop, input.text) : { status: 401, body: { error: "session_ended", shop: input.shop } };
     },
+    webFeed: async (shop) => {
+      await quiet(() => undefined);
+      return webSession ? webSession.world.feed(shop) : { status: 401, body: { error: "session_ended", shop } };
+    },
     webSignOut: async () => {
       await quiet(() => {
         webSession = null;

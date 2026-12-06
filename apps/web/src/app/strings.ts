@@ -64,6 +64,10 @@ export type AppStrings = {
     deck: string;
     allClear: string;
     needsYouCount: string;
+    /// The morning brief (item 350a): Home's first card, its dismiss button, and its mark in the Manut thread.
+    brief: string;
+    briefDismiss: string;
+    briefMark: string;
   };
   greeting:(part: "morning" | "afternoon" | "evening", name: string | null) => string;
 
@@ -286,6 +290,9 @@ export const en: AppStrings = {
     deck: "Right now",
     allClear: "Nothing needs you",
     needsYouCount: "Needs you, {count} waiting",
+    brief: "Morning brief",
+    briefDismiss: "Dismiss the morning brief",
+    briefMark: "Daily summary",
   },
   greeting:(part, name) => `Good ${part}${name ? `, ${name}` : ""}`,
 

@@ -1,5 +1,6 @@
 import type { OptionEffect } from "@manut/approval-core";
-import { Composer } from "@manut/mobile-ui/shell";
+import { Composer, threadWithBriefs, type Brief } from "@manut/mobile-ui/shell";
+import { Tag } from "@manut/ui-kit";
 import { useCallback, useEffect, useLayoutEffect, useRef, useState, type ReactNode } from "react";
 import type { PilotApi, WebShop } from "../api";
 import { langOf } from "../format";
@@ -54,11 +55,15 @@ export type ManutThreadProps = {
   /// cannot be scrolled, so the scroll to the newest message waits for this to turn true. Absent means showing.
   visible?: boolean;
   now?: number;
+  /// Manut's daily summaries (item 350a), from the workspace's update feed: each drawn once at its time, as a message from
+  /// Manut marked as the daily summary, with nothing to answer.
+  briefs?: readonly Brief[];
 };
 
 /// One entry of the timeline.
 type Item =
   | { at: number; key: string; message: CompanionMessage }
+  | { at: number; key: string; brief: Brief }
   | { at: number; key: string; ask: Ask; settled: boolean };
 
 /// A message on its way, or one that did not go.
@@ -67,8 +72,13 @@ type Pending = { key: number; text: string; state: "sending" | "failed"; why: Co
 /// The messages and requests in time order, oldest first, a message before a request of the same moment. A waiting request
 /// is always shown, even one older than every message read so far; a settled one only within what has been read, so an old
 /// one never sits above messages not yet read.
-export function timelineOf(messages: readonly CompanionMessage[], needs: NeedsRead | null, answered: ReadonlyMap<string, Answered & { ask: Ask }>, done: boolean): Item[] {
+export function timelineOf(messages: readonly CompanionMessage[], needs: NeedsRead | null, answered: ReadonlyMap<string, Answered & { ask: Ask }>, done: boolean, briefs: readonly Brief[] = []): Item[] {
   const items: Item[] = messages.map((message) => ({ at: message.at, key: `m:${message.key}`, message }));
+  // A daily summary (item 350a) sits at its time, each once; one older than every message read so far waits until the
+  // person reads back to it, so it never sits above messages not read yet (mobile-ui's `threadWithBriefs`, the phone's rule).
+  for (const entry of threadWithBriefs(messages, briefs, done)) {
+    if (entry.kind === "brief") items.push({ at: entry.brief.at, key: `b:${entry.brief.id}`, brief: entry.brief });
+  }
   const seen = new Set<string>();
   const add = (ask: Ask, settled: boolean) => {
     const id = `${ask.shop.id}/${ask.approval.record.request.id}`;
@@ -93,7 +103,9 @@ export function timelineOf(messages: readonly CompanionMessage[], needs: NeedsRe
     // Answered here since the last read: still a card, with what the answer came to.
     for (const one of answered.values()) add(one.ask, false);
   }
-  return items.toSorted((a, b) => a.at - b.at || Number("ask" in a) - Number("ask" in b));
+  // At the same moment: a summary first (it was there before anything said then), then a message, then a request.
+  const rank = (item: Item) => ("brief" in item ? -1 : "ask" in item ? 1 : 0);
+  return items.toSorted((a, b) => a.at - b.at || rank(a) - rank(b));
 }
 
 /// The owned workspace whose companion this is: the first one the person owns that is open now.
@@ -106,7 +118,7 @@ export function ManutThread(props: ManutThreadProps) {
   return <Thread key={companionShopOf(props.shops)?.id ?? ""} {...props} />;
 }
 
-function Thread({ s, api, shops, needs, answered, busy, live, onAnswer, onPassedOn, visible = true, now = Date.now() }: ManutThreadProps) {
+function Thread({ s, api, shops, needs, answered, busy, live, onAnswer, onPassedOn, visible = true, now = Date.now(), briefs = [] }: ManutThreadProps) {
   const w = s.companion;
   const shop = companionShopOf(shops);
   const [pager, setPager] = useState<Pager | null>(null);
@@ -227,7 +239,8 @@ function Thread({ s, api, shops, needs, answered, busy, live, onAnswer, onPassed
     });
   };
 
-  const items = timelineOf(pager?.messages ?? [], needs, answered, pager?.done ?? false);
+  // A summary is the owned workspace's, and drawn only within its conversation once that has been read.
+  const items = timelineOf(pager?.messages ?? [], needs, answered, pager?.done ?? false, shop && pager ? briefs : []);
   const lastKey = `${items.at(-1)?.key ?? ""}/${pending.map((one) => `${one.key}${one.state}`).join(",")}`;
 
   // Earlier messages keep the reader where they were; anything new at the end follows them if they were at the end.
@@ -283,7 +296,9 @@ function Thread({ s, api, shops, needs, answered, busy, live, onAnswer, onPassed
           {needs?.ok && <NeedsNotices s={s} needs={needs} />}
           {pager && pager.messages.length === 0 && pending.length === 0 && <p className="hint pf-flat">{w.empty}</p>}
           {items.map((item) =>
-            "message" in item ? (
+            "brief" in item ? (
+              <BriefBubble key={item.key} s={s} brief={item.brief} when={when(item.at)} />
+            ) : "message" in item ? (
               <Bubble key={item.key} s={s} message={item.message} when={when(item.at)} />
             ) : item.settled ? (
               <Settled key={item.key} s={s} ask={item.ask} outcome={answered.get(askId(item.ask.approval)) ?? null} now={now} />
@@ -356,6 +371,19 @@ function Bubble({ s, message, when }: { s: AppStrings; message: CompanionMessage
   return (
     <article className="pf-reply pc-bubbled" aria-label={`${s.shell.manut}, ${when}`} data-message={message.key} data-style="bubble">
       <div className="pc-bubble">{text}</div>
+    </article>
+  );
+}
+
+/// Manut's daily summary in the conversation (item 350a): Manut's bubble, marked, read-only. Its words are the API's, already
+/// masked and capped.
+function BriefBubble({ s, brief, when }: { s: AppStrings; brief: Brief; when: string }) {
+  return (
+    <article className="pf-reply pc-bubbled pc-brief" aria-label={`${s.shell.briefMark}, ${s.shell.manut}, ${when}`} data-brief={brief.id} data-style="bubble" data-testid="companion-brief">
+      <div className="pc-bubble">
+        <Tag tone="idle">{s.shell.briefMark}</Tag>
+        <p className="pf-text" lang={langOf(brief.text)}>{brief.text}</p>
+      </div>
     </article>
   );
 }

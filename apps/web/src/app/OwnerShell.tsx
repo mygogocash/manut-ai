@@ -25,11 +25,19 @@ import {
   useKeyboardInset,
   usePrefs,
   useWide,
+  briefCard,
+  briefCardOf,
+  briefsOf,
+  dismissBrief,
+  dismissedBriefs,
+  type BriefSource,
+  type BriefStorage,
   type DrawerRow,
   type HomeCard,
   type MoreTile,
   type TabId,
 } from "@manut/mobile-ui/shell";
+import { whenText } from "../ui/owner";
 import { useEffect, useId, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import { ManutThread, type ManutThreadProps } from "./ManutThread";
 import type { ApiMode } from "../api";
@@ -97,6 +105,11 @@ export interface OwnerShellProps {
   /// The Manut tab's conversation and the requests in it (item 342), for a signed-in person; null otherwise, when the
   /// Chat view shows the app's Chat view as before.
   thread?: Omit<ManutThreadProps, "s"> | null;
+  /// The owned workspace's update feed (item 350a, brief.ts), for the morning brief: Home's first card is today's daily
+  /// summary, and the Manut tab draws each summary at its time. Empty or absent, neither shows anything of it.
+  feed?: readonly BriefSource[];
+  /// Where this device keeps the briefs it dismissed, for a test; else the browser's storage.
+  briefStorage?: BriefStorage | null;
   /// Practice mode keeps what a person pins in memory only and writes nothing; the real app keeps it on this device.
   mode?: ApiMode;
   /// A store to keep the pins in, for a test; else this app's own (src/app/prefs.ts).
@@ -124,7 +137,7 @@ export function OwnerShell(props: OwnerShellProps) {
   );
 }
 
-function Shell({ s, view, signedIn, waiting, practice, notes, body, home, thread = null }: OwnerShellProps) {
+function Shell({ s, view, signedIn, waiting, practice, notes, body, home, thread = null, feed = [], briefStorage }: OwnerShellProps) {
   const w = s.shell;
   const wide = useWide();
   const keyboard = useKeyboardInset();
@@ -132,6 +145,7 @@ function Shell({ s, view, signedIn, waiting, practice, notes, body, home, thread
   const [menu, setMenu] = useState(false);
   const title = useRef<HTMLHeadingElement>(null);
   const { prefs } = usePrefs();
+  const [dismissed, setDismissed] = useState<ReadonlySet<string>>(() => dismissedBriefs(briefStorage));
   // Where a view was opened from, where that is not its usual parent: Needs you from More's tile goes Back to More.
   const [via, setVia] = useState<{ view: ShellView; from: ShellView } | null>(null);
   const pinnedViews = new Set(prefs.pinnedTabs.filter((id) => Object.hasOwn(PINNABLE, id) && (signedIn || id === "machines")));
@@ -267,7 +281,13 @@ function Shell({ s, view, signedIn, waiting, practice, notes, body, home, thread
   // Home: the greeting, the one Needs you card (which opens the Needs you view, where each request has its own buttons) and the
   // deck. The morning brief is item 333's, so its card says it is not on yet, as Today did. The cloud has no pill yet: a chat
   // is started from the Manut tab (item 338).
-  const deck: HomeCard[] = [{ id: "brief", source: "brief", title: s.briefTitle, line: s.briefWaits, go: null }];
+  // The morning brief is item 350a's: today's daily summary is the deck's first card while there is one (brief.ts in
+  // mobile-ui chooses it), and with none the deck is empty. It opens the Manut tab, where the summary sits at its time in
+  // the conversation, since `/app/` has no page of updates. Dismissing it hides it on this device and tells no one.
+  const brief = signedIn ? briefCardOf(feed, Date.now(), dismissed) : null;
+  const deck: HomeCard[] = brief
+    ? [briefCard(brief, { title: w.brief, dismiss: w.briefDismiss }, whenText(s, new Date(brief.at).toISOString()), () => setDismissed(dismissBrief(brief.id, briefStorage)), { kind: "feed" })]
+    : [];
   const homeWords = { "phone.greetNamed": w.greetNamed, "phone.homeAsk": w.homeAsk, "phone.deck": w.deck, "phone.allClear": w.allClear, "phone.needsYouCount": w.needsYouCount };
   const homeView =
     view === "today" && signedIn && home ? (
@@ -278,7 +298,9 @@ function Shell({ s, view, signedIn, waiting, practice, notes, body, home, thread
         needs={home.waiting > 0 && home.oldest !== null ? { count: home.waiting, title: home.oldest } : null}
         clear={home.read && home.waiting === 0}
         deck={deck}
-        open={() => undefined}
+        open={(to) => {
+          if (to.kind === "feed") go("chat");
+        }}
         openNeeds={() => go("needs")}
       />
     ) : null;
@@ -319,7 +341,7 @@ function Shell({ s, view, signedIn, waiting, practice, notes, body, home, thread
           // would otherwise be lost with the thread, and its failure would land on an instance nobody sees. Sign-out and a
           // changed workspace still clear it (`thread` goes null; ManutThread is keyed by workspace).
           <div style={{ display: view === "chat" ? "contents" : "none" }} data-testid="companion-slot">
-            <ManutThread s={s} {...thread} visible={view === "chat"} />
+            <ManutThread s={s} {...thread} briefs={signedIn ? briefsOf(feed) : []} visible={view === "chat"} />
           </div>
         )}
         {homeView ??
