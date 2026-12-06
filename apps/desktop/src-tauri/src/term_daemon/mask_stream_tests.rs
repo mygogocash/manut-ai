@@ -294,3 +294,15 @@ fn wide_characters_and_cut_sequences() {
     let out = String::from_utf8(masked(&[&bytes[..at], &bytes[at..]])).unwrap();
     assert_eq!(out, format!("k {}{SGR} z\r\n", "•".repeat(key.len())));
 }
+
+/// A character cut by a flush is not handed on in pieces: its end may complete a secret's value, so it is read with the
+/// line when it ends.
+#[test]
+fn a_flush_does_not_send_half_a_character() {
+    let (mut m, now) = (StreamMasker::new(), Instant::now());
+    let mut out = m.feed(b"password=\xe5", now);
+    out.extend(m.flush());
+    out.extend(m.feed(b"\xaf\x86 \r\n", now));
+    out.extend(m.flush());
+    assert_eq!(String::from_utf8(out).unwrap(), "password=•• \r\n");
+}

@@ -212,7 +212,7 @@ fn a_resize_draws_the_page_whole_at_the_new_size() {
     let (mut m, mut out) = on_alt(start);
     out.extend(m.feed(format!("{}left", cup(0, 0)).as_bytes(), start));
     out.extend(m.flush());
-    m.resize(Size { rows: 10, cols: 40 });
+    m.resize(Size { rows: 10, cols: 40 }, start);
     let after = m.feed(format!("{}right", cup(9, 30)).as_bytes(), start);
     assert!(after.is_empty());
     let after = m.flush();
@@ -283,4 +283,34 @@ fn a_full_screen_of_new_text_is_read_in_good_time() {
     eprintln!("a new screen of {} rows read and drawn in {took:?}", size.rows);
     assert!(!out.is_empty());
     assert!(took < Duration::from_secs(2), "{took:?}");
+}
+
+#[test]
+fn a_resize_of_a_quiet_program_is_rendered_at_the_deadline() {
+    let start = Instant::now();
+    let (mut m, _) = on_alt(start);
+    m.flush();
+    assert!(m.deadline().is_none());
+    m.resize(Size { rows: 10, cols: 40 }, start);
+    // without a deadline the daemon would wait for output that a quiet program never sends
+    let due = m.deadline().expect("a resize starts the hold");
+    let out = m.poll(due);
+    assert!(String::from_utf8_lossy(&out).contains("\x1b[H\x1b[J"));
+}
+
+#[test]
+fn a_control_without_an_end_is_not_kept_whole() {
+    let start = Instant::now();
+    let (mut m, _) = on_alt(start);
+    m.feed(b"\x1b]0;", start);
+    let chunk = vec![b'x'; 16 * 1024];
+    for _ in 0..16 {
+        m.feed(&chunk, start);
+    }
+    assert!(m.run.len() <= RUN_MAX && m.run.is_empty(), "the unfinished control is dropped, not kept");
+    m.feed(b"\x07", start);
+    // the terminator ends the skipped sequence, and drawing goes on as before
+    m.feed(format!("{}hello", cup(0, 0)).as_bytes(), start);
+    let out = m.flush();
+    assert!(page(&out).screen().contents().contains("hello"));
 }

@@ -287,10 +287,8 @@ impl StreamMasker {
             out.append(&mut self.run);
             self.run_sent = true;
         }
-        if !self.ch.is_empty() {
-            out.append(&mut self.ch);
-            self.ch_sent = true;
-        }
+        // A half-read character stays held, not handed on: its end may complete a secret's value, and bytes sent now
+        // could not be masked later. It passes when it ends (masked with its line) or is cut short (as a control).
         self.since = None;
     }
 

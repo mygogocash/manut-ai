@@ -596,7 +596,7 @@ impl Terminals {
                 if t.pty.as_ref().is_some_and(|pty| pty.resize(size).is_ok()) {
                     t.record.size = size;
                     if let Some(masker) = &mut t.masker {
-                        masker.resize(size);
+                        masker.resize(size, std::time::Instant::now());
                     }
                 }
             }

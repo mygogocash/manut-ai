@@ -31,6 +31,10 @@ const CONTROLS_MAX: usize = 64 * 1024;
 
 /// The most rows' masks kept by their text. A screen that scrolls shows again rows it showed a moment ago, so each is read
 /// by the patterns once.
+/// The most bytes of one unfinished control sequence kept. An OSC with no end must not grow the daemon's memory, so past
+/// this the rest is skipped up to its terminator and the sequence is dropped.
+const RUN_MAX: usize = 64 * 1024;
+
 const ROWS_KEPT: usize = 2048;
 
 /// Private modes the page is not handed while on the alternate screen, because the shadow draws their effect itself:
@@ -42,6 +46,8 @@ pub struct ScreenMasker {
     /// Reads the bytes for where each control sequence ends, so a switch of screens is found at its byte.
     scanner: ControlSequenceScanner,
     run: Vec<u8>,
+    /// Whether the sequence being read passed [`RUN_MAX`] and is being skipped to its end.
+    overflow: bool,
     events: Vec<ControlSequence>,
     /// A UTF-8 character begun in text and not yet ended.
     ch: Vec<u8>,
@@ -71,6 +77,7 @@ impl ScreenMasker {
             stream: StreamMasker::new(),
             scanner: ControlSequenceScanner::default(),
             run: Vec::new(),
+            overflow: false,
             events: Vec::new(),
             ch: Vec::new(),
             shadow: vt100::Parser::new(rows, cols, 0),
@@ -106,12 +113,17 @@ impl ScreenMasker {
     }
 
     /// The terminal was given a new size: the shadow takes it, and the next render draws the page whole.
-    pub fn resize(&mut self, size: Size) {
+    /// A program that does not redraw after it must still get the page its new size, so on the alternate screen the
+    /// resize starts the hold like a read does, and [`Self::deadline`] reports the render.
+    pub fn resize(&mut self, size: Size, now: Instant) {
         let (rows, cols) = dims(size);
         self.process();
         self.shadow.set_size(rows, cols);
         self.sent = None;
         self.dirty |= self.alt;
+        if self.alt {
+            self.since.get_or_insert(now);
+        }
     }
 
     /// One batch of output, read at `now`: what may be handed on now. On the normal screen it is the stream masker's; on
@@ -125,8 +137,21 @@ impl ScreenMasker {
             let events = &mut self.events;
             self.scanner.feed(&[b], |e| events.push(e));
             let ground = self.scanner.state() == State::Ground;
+            if self.overflow {
+                if ground && !self.scanner.in_char() {
+                    self.overflow = false;
+                    self.events.clear();
+                }
+                continue;
+            }
             if !self.run.is_empty() {
                 self.run.push(b);
+                if self.run.len() > RUN_MAX {
+                    self.run.clear();
+                    self.events.clear();
+                    self.overflow = true;
+                    continue;
+                }
                 if ground && !self.scanner.in_char() {
                     if self.sequence_end(&bytes[seg..=i], now, &mut out) {
                         seg = i + 1;
