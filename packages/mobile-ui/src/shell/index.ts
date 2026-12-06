@@ -15,3 +15,4 @@ export { MacIcon, WorkspaceIcon } from "../frame/icons";
 export { HomeComposer, HomeScreen, composerState, greetName, partOfDay, type HomeCard, type HomeScreenProps } from "../screens/home";
 // The chat's floating title (item 338), which the web's `/app/` puts over its own chat with Manut, the companion.
 export { ChatTitle } from "../chat/ChatTitle";
+export { Composer, MESSAGE_MAX } from "../chat/Composer";

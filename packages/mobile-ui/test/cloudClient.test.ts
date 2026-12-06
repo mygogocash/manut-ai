@@ -1,0 +1,225 @@
+// The shared cloud client (src/cloud/client.ts, item 341c) over a stand-in transport in both shapes: the web's (its fetch,
+// with headers, cookies left to the browser) and the phone's (the plugin's status and body, a jar it can empty and ask
+// about). Each call sends exactly the contract's body, reads answers field by field, and types answers and refusals the
+// same on both; nothing an answer carries beyond the contract, a token above all, comes back to the caller.
+import { describe, expect, it, vi } from "vitest";
+import { cloudClient, webTransport, type CloudReply, type CloudRequest, type CloudTransport } from "../src";
+
+const ORIGIN = "https://dev.manut.xyz";
+
+type Answer = { status: number; body: unknown; retryAfter?: number } | { error: "offline" | "failed" };
+
+/** The web's shape: the real `webTransport` over a stand-in fetch, which records what the browser would send. */
+function webShape(answer: (request: CloudRequest) => Answer) {
+  const sent: { url: string; init: RequestInit }[] = [];
+  const fetch = vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
+    const url = String(input);
+    sent.push({ url, init: init ?? {} });
+    const parsed = new URL(url);
+    const query = Object.fromEntries(parsed.searchParams);
+    const request: CloudRequest = {
+      method: (init?.method ?? "GET") as CloudRequest["method"],
+      path: parsed.pathname,
+      ...(Object.keys(query).length ? { query } : {}),
+      ...(init?.body ? { body: JSON.parse(String(init.body)) as unknown } : {}),
+    };
+    const reply = answer(request);
+    if ("error" in reply) {
+      if (reply.error === "offline") throw new TypeError("Failed to fetch");
+      return new Response("<html>bad gateway</html>", { status: 502 });
+    }
+    const headers: Record<string, string> = { "content-type": "application/json" };
+    if (reply.retryAfter !== undefined) headers["retry-after"] = String(reply.retryAfter);
+    return new Response(JSON.stringify(reply.body), { status: reply.status, headers });
+  });
+  return { transport: webTransport({ origin: `${ORIGIN}/`, fetch }), sent, forgotten: () => 0 };
+}
+
+/** The phone's shape: what `phoneTransport` gives over the plugin, with no headers and a jar it can empty and ask about. */
+function phoneShape(answer: (request: CloudRequest) => Answer, jar = { signedIn: true }) {
+  let forgotten = 0;
+  const sent: CloudRequest[] = [];
+  const transport: CloudTransport = {
+    send: async (request): Promise<CloudReply> => {
+      sent.push(request);
+      const reply = answer(request);
+      if ("error" in reply) return reply;
+      // The plugin hands the page no headers, so no `retry-after` reaches it.
+      return { status: reply.status, body: reply.body };
+    },
+    forget: async () => {
+      forgotten += 1;
+      jar.signedIn = false;
+      return true;
+    },
+    mayHaveSession: async () => jar.signedIn,
+  };
+  return { transport, sent, forgotten: () => forgotten };
+}
+
+const shapes = [
+  ["the web", webShape],
+  ["the phone", phoneShape],
+] as const;
+
+describe.each(shapes)("the cloud client over %s's transport", (_name, shape) => {
+  it("asks for a code with exactly the address, and reads how long it works", async () => {
+    const { transport } = shape(() => ({ status: 200, body: { sent: true, expiresIn: 600, resendIn: 60, extra: "x" } }));
+    expect(await cloudClient(transport).requestCode("fon@example.com")).toEqual({ ok: true, value: { expiresIn: 600, resendIn: 60 } });
+  });
+
+  it("types a refusal of a code the same way, with its tries left", async () => {
+    const wrong = shape(() => ({ status: 401, body: { error: "wrong_code", triesLeft: 2, accessToken: "mat1.secret" } }));
+    expect(await cloudClient(wrong.transport).signIn("fon@example.com", "000000")).toEqual({
+      ok: false,
+      refusal: { kind: "refused", status: 401, code: "wrong_code", triesLeft: 2 },
+    });
+    const ended = shape(() => ({ status: 401, body: { error: "code_ended" } }));
+    expect(await cloudClient(ended.transport).signIn("fon@example.com", "123456")).toEqual({
+      ok: false,
+      refusal: { kind: "refused", status: 401, code: "code_ended" },
+    });
+    const off = shape(() => ({ status: 400, body: { error: "email_not_configured" } }));
+    expect(await cloudClient(off.transport).requestCode("fon@example.com")).toEqual({
+      ok: false,
+      refusal: { kind: "refused", status: 400, code: "email_not_configured" },
+    });
+    // A wait in the body is read on both; a refusal with no code is named by its status.
+    const many = shape(() => ({ status: 429, body: { error: "too_many_codes", retryAfter: 120 } }));
+    expect(await cloudClient(many.transport).requestCode("fon@example.com")).toMatchObject({ refusal: { code: "too_many_codes", retryAfter: 120 } });
+    const bare = shape(() => ({ status: 503, body: {} }));
+    expect(await cloudClient(bare.transport).signIn("a@b.c", "123456")).toMatchObject({ refusal: { code: "http_503" } });
+  });
+
+  it("signs in with exactly the address and the code", async () => {
+    const seen: CloudRequest[] = [];
+    const { transport } = shape((request) => {
+      seen.push(request);
+      return { status: 200, body: { signedIn: true } };
+    });
+    expect(await cloudClient(transport).signIn("fon@example.com", "123456")).toEqual({ ok: true, value: true });
+    expect(seen).toEqual([{ method: "POST", path: "/v1/web/sign-in", body: { email: "fon@example.com", code: "123456" } }]);
+  });
+
+  it("reads the workspaces field by field, and signed out as a state", async () => {
+    const shops = [
+      { id: "t_1", name: "Baan Mali", ownerName: "Fon", role: "owner", you: "owner-1", ready: true, token: "mos1.secret" },
+      { id: "t_2", name: "Khao Soi", ownerName: "Lek", role: "helper", you: "", ready: false },
+      { id: "t_3", name: "Odd", ownerName: "Dao", role: "manager", you: "x", ready: true },
+      { id: "t_1", name: "Twice", ownerName: "Fon", role: "owner", you: "owner-1", ready: true },
+    ];
+    const listed = shape(() => ({ status: 200, body: { shops, session: { accessToken: "mat1.secret" } } }));
+    const read = await cloudClient(listed.transport).workspaces();
+    expect(read).toEqual({
+      ok: true,
+      value: {
+        signedIn: true,
+        workspaces: [
+          { id: "t_1", name: "Baan Mali", ownerName: "Fon", role: "owner", you: "owner-1", ready: true },
+          { id: "t_2", name: "Khao Soi", ownerName: "Lek", role: "helper", you: null, ready: false },
+        ],
+      },
+    });
+    expect(JSON.stringify(read)).not.toContain("secret");
+    const out = shape(() => ({ status: 401, body: { error: "signed_out", emailSignIn: false } }));
+    expect(await cloudClient(out.transport).workspaces()).toEqual({ ok: true, value: { signedIn: false, emailSignIn: false } });
+    const down = shape(() => ({ status: 503, body: { error: "shops_unavailable" } }));
+    expect(await cloudClient(down.transport).workspaces()).toMatchObject({ ok: false, refusal: { kind: "refused", code: "shops_unavailable" } });
+    const odd = shape(() => ({ status: 200, body: { nothing: true } }));
+    expect(await cloudClient(odd.transport).workspaces()).toEqual({ ok: false, refusal: { kind: "failed" } });
+  });
+
+  it("says offline and failed alike on both", async () => {
+    expect(await cloudClient(shape(() => ({ error: "offline" })).transport).signIn("a@b.c", "123456")).toEqual({ ok: false, refusal: { kind: "offline" } });
+    expect(await cloudClient(shape(() => ({ error: "failed" })).transport).workspaces()).toEqual({ ok: false, refusal: { kind: "failed" } });
+  });
+
+  it("signs out on the server first, then forgets the device's session", async () => {
+    const seen: CloudRequest[] = [];
+    const s = shape((request) => {
+      seen.push(request);
+      return { status: 200, body: { signedOut: true, shopsEnded: 1 } };
+    });
+    expect(await cloudClient(s.transport).signOut()).toEqual({ ok: true, value: true });
+    expect(seen).toEqual([{ method: "POST", path: "/v1/web/sign-out", body: {} }]);
+  });
+
+  it("passes the approvals' answers on as they came, with the workspace as the contract's `shop`", async () => {
+    const seen: CloudRequest[] = [];
+    const s = shape((request) => {
+      seen.push(request);
+      return { status: 409, body: { error: "already_decided" } };
+    });
+    const client = cloudClient(s.transport);
+    expect(await client.approvals("t_1", "open")).toEqual({ ok: true, value: { status: 409, body: { error: "already_decided" } } });
+    await client.decide({ workspace: "t_1", requestId: "a/1", optionId: "approve", seenRevision: 3 });
+    expect(seen).toEqual([
+      { method: "GET", path: "/v1/web/approvals", query: { shop: "t_1", state: "open" } },
+      { method: "POST", path: "/v1/web/approvals/a%2F1/decision", body: { shop: "t_1", optionId: "approve", seenRevision: 3 } },
+    ]);
+  });
+});
+
+describe("the web's transport", () => {
+  it("sends a web route with this origin's cookies and the app's header, and the open route with neither", async () => {
+    const { transport, sent } = webShape(() => ({ status: 200, body: { sent: true, expiresIn: 600, resendIn: 60 } }));
+    const client = cloudClient(transport);
+    await client.requestCode("fon@example.com");
+    await client.signIn("fon@example.com", "123456");
+    await client.approvals("t_1", "recent");
+    const [code, signIn, approvals] = sent;
+    expect(code!.url).toBe(`${ORIGIN}/v1/auth/email/code`);
+    expect(code!.init.credentials).toBe("omit");
+    expect(code!.init.headers).not.toHaveProperty("x-manut-web");
+    expect(signIn!.url).toBe(`${ORIGIN}/v1/web/sign-in`);
+    expect(signIn!.init.credentials).toBe("same-origin");
+    expect(signIn!.init.headers).toMatchObject({ "x-manut-web": "1", "content-type": "application/json" });
+    expect(approvals!.url).toBe(`${ORIGIN}/v1/web/approvals?shop=t_1&state=recent`);
+    expect(approvals!.init.body).toBeUndefined();
+    for (const { init } of sent) {
+      expect(Object.keys(init.headers as Record<string, string>).map((h) => h.toLowerCase())).not.toContain("authorization");
+    }
+  });
+
+  it("reads the retry-after header's wait when the body names none", async () => {
+    const { transport } = webShape(() => ({ status: 429, body: { error: "rate_limited" }, retryAfter: 30 }));
+    expect(await cloudClient(transport).requestCode("a@b.c")).toMatchObject({ refusal: { code: "rate_limited", retryAfter: 30 } });
+  });
+
+  it("forgets nothing of its own: the server's sign-out answer clears the cookies", async () => {
+    expect(await webTransport({ origin: ORIGIN, fetch: vi.fn() }).forget()).toBe(true);
+  });
+});
+
+describe("the phone's transport", () => {
+  it("sends nothing while the jar holds no sign-in", async () => {
+    const s = phoneShape(() => ({ status: 200, body: { shops: [] } }), { signedIn: false });
+    expect(await cloudClient(s.transport).workspaces()).toEqual({ ok: true, value: { signedIn: false, emailSignIn: true } });
+    expect(s.sent).toEqual([]);
+  });
+
+  it("empties the jar after the server's sign-out, and after an answer that the server holds no session either", async () => {
+    const s = phoneShape(() => ({ status: 200, body: { signedOut: true } }));
+    await cloudClient(s.transport).signOut();
+    expect(s.forgotten()).toBe(1);
+    const gone = phoneShape(() => ({ status: 401, body: { error: "signed_out" } }));
+    expect(await cloudClient(gone.transport).signOut()).toEqual({ ok: true, value: true });
+    expect(gone.forgotten()).toBe(1);
+  });
+
+  it("keeps the jar when the server could not be reached or refused, so the person can try again", async () => {
+    for (const reply of [{ error: "offline" }, { error: "failed" }, { status: 503, body: { error: "auth_unavailable" } }] as const) {
+      const s = phoneShape(() => reply);
+      const result = await cloudClient(s.transport).signOut();
+      expect(result.ok).toBe(false);
+      expect(s.forgotten()).toBe(0);
+    }
+  });
+
+  it("says failed when the jar could not be emptied, or a transport throws", async () => {
+    const stuck: CloudTransport = { send: async () => ({ status: 200, body: {} }), forget: async () => false };
+    expect(await cloudClient(stuck).signOut()).toEqual({ ok: false, refusal: { kind: "failed" } });
+    const thrown: CloudTransport = { send: () => Promise.reject(new Error("boom at https://x")), forget: () => Promise.reject(new Error("x")) };
+    expect(await cloudClient(thrown).workspaces()).toEqual({ ok: false, refusal: { kind: "failed" } });
+  });
+});

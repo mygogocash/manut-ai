@@ -1,11 +1,14 @@
 // What the app runs on (item 240): the live backend for a real Mac, and Practice mode's pretend Mac. Both are the shared
 // client the web app's Your Mac pages use (`@manut/machine-client`), with the app's own parts in place of the
 // browser's: the Keychain vault (keychain.ts), the passkey seam until item 243 (passkeys.ts), Apple's notifications and
-// the Live Activity from the push plugin (nativePush.ts, items 241 and 242), and the Watch and Answer floor under every
-// session (answerOnly.ts).
+// the Live Activity from the push plugin (nativePush.ts, items 241 and 242), and the app's floor under every
+// session (grantFloor.ts): Work at most, never Terminal or Manage.
 import { browserConnect, healthOf, liveBackend, phoneName, type MacBackend, type NativePush, type PhoneConnect } from "@manut/machine-client";
+import type { CloudTransport, OfflineStore } from "@manut/mobile-ui";
 import { practiceBackend, type PracticeBackend } from "../../web/src/app/mac/practice";
-import { answerOnly } from "./answerOnly";
+import { phoneApi, phoneTransport, type PhoneApi } from "./api";
+import { PHONE_MOST, grantFloor } from "./grantFloor";
+import { phoneOffline } from "./offline";
 import { keychainVault, nativeKeychain, type KeychainItem, type VaultRefusal } from "./keychain";
 import { nativePush } from "./nativePush";
 import { noPasskeysYet } from "./passkeys";
@@ -67,6 +70,12 @@ export class VaultWatch {
 export interface PhoneSetup {
   /** The real Mac's backend, or null when the app was built with no API to reach. */
   readonly live: MacBackend | null;
+  /** The way to Manut AI's cloud through the API plugin (item 341c), or null when the app was built with no API. Practice
+   *  never uses it. */
+  readonly cloud: CloudTransport | null;
+  /** The sealed offline copy through the offline plugin (item 345), off until the person turns it on; null with no API,
+   *  since a copy is kept only of what the cloud gave a signed-in person. Practice never uses it. */
+  readonly offline: OfflineStore | null;
   /** A new pretend Mac, forgotten when practice ends. */
   practice(): { backend: MacBackend; practice: PracticeBackend };
 }
@@ -83,18 +92,24 @@ export function phoneSetup(options: {
   keychain?: KeychainItem;
   connect?: PhoneConnect;
   push?: NativePush;
+  /** The API plugin, except in tests. */
+  api?: PhoneApi;
+  /** The offline plugin, except in tests. */
+  offline?: OfflineStore;
 }): PhoneSetup {
   const origin = apiOriginOf(options.apiOrigin);
   const watch = options.watch;
   const practice = () => {
-    const pretend = practiceBackend({ relay: "on" });
+    // The pretend Mac gives this phone the most the app does (Work, without Terminal or Manage), so practice shows the full
+    // composer: starting a chat and sending to one (item 342). A real Mac gives what its owner chose.
+    const pretend = practiceBackend({ relay: "on", grant: PHONE_MOST });
     // Practice shows what the app does, with a pretend Mac that no push can reach: its switch for the browser's
     // notifications, which the app's web view does not have, is left out, and the app's own (`nativePush`) belongs to a
     // real Mac only.
     const { push: _push, pushKey: _pushKey, ...asTheAppIs } = pretend;
-    return { backend: answerOnly(asTheAppIs), practice: pretend };
+    return { backend: grantFloor(asTheAppIs), practice: pretend };
   };
-  if (!origin) return { live: null, practice };
+  if (!origin) return { live: null, cloud: null, offline: null, practice };
   const vault = keychainVault(options.keychain ?? nativeKeychain(), {
     reason: options.reason,
     onRefused: (refusal) => watch.refused(refusal),
@@ -116,5 +131,5 @@ export function phoneSetup(options: {
     name: appName(options.userAgent),
     label: options.label,
   });
-  return { live: answerOnly(live), practice };
+  return { live: grantFloor(live), cloud: phoneTransport(options.api ?? phoneApi()), offline: options.offline ?? phoneOffline(), practice };
 }

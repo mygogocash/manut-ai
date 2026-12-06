@@ -2,7 +2,8 @@
 // JSON text, every status read as an answer, and the plugin's two refusals, a malformed answer or a missing plugin read
 // as `failed`. The rules themselves are the Swift side's (src-tauri/api/core, `swift test`).
 import { describe, expect, it } from "vitest";
-import { answered, phoneApi, type PluginCall } from "../src/api";
+import { cloudClient } from "@manut/mobile-ui";
+import { answered, phoneApi, phoneTransport, type PluginCall } from "../src/api";
 
 function plugin(answer: (command: string, args?: Record<string, unknown>) => unknown) {
   const calls: { command: string; args: Record<string, unknown> | undefined }[] = [];
@@ -99,6 +100,82 @@ describe("the phone's pipe to the API", () => {
       expect(heard).toEqual(["plugin:manut-api|signed_in"]);
     } finally {
       delete internals.__TAURI_INTERNALS__;
+    }
+  });
+});
+
+describe("the phone's cloud transport", () => {
+  it("puts a read's query on its path, sends a body only where there is one, and reads the answer as JSON", async () => {
+    const { calls, api } = plugin(() => ({ status: 200, body: "{\"state\":\"open\",\"approvals\":[]}" }));
+    const transport = phoneTransport(api);
+    expect(await transport.send({ method: "GET", path: "/v1/web/approvals", query: { shop: "t_1", state: "open" } }))
+      .toEqual({ status: 200, body: { state: "open", approvals: [] } });
+    // A query on anything but a read is not sent: the plugin would refuse it.
+    await transport.send({ method: "POST", path: "/v1/web/shops", query: { shop: "t_1" }, body: {} });
+    expect(calls.map((c) => c.args)).toEqual([
+      { method: "GET", path: "/v1/web/approvals?shop=t_1&state=open" },
+      { method: "POST", path: "/v1/web/shops", body: "{}" },
+    ]);
+  });
+
+  it("reads an answer that is not JSON as failed, and passes on the plugin's refusals", async () => {
+    expect(await phoneTransport(plugin(() => ({ status: 502, body: "<html>" })).api).send({ method: "POST", path: "/v1/web/shops" }))
+      .toEqual({ error: "failed" });
+    expect(await phoneTransport(plugin(() => ({ error: "offline" })).api).send({ method: "POST", path: "/v1/web/shops" }))
+      .toEqual({ error: "offline" });
+  });
+
+  it("forgets the session by emptying the jar, and asks the jar whether it may hold one", async () => {
+    const { calls, api } = plugin((command) => (command.endsWith("signed_in") ? { signedIn: false } : undefined));
+    const transport = phoneTransport(api);
+    expect(await transport.mayHaveSession?.()).toBe(false);
+    expect(await transport.forget()).toBe(true);
+    expect(calls.map((c) => c.command)).toEqual(["plugin:manut-api|signed_in", "plugin:manut-api|clear"]);
+  });
+
+  it("signs in and out through the shared client with no cookie or token in any call, and empties the jar last", async () => {
+    let signedIn = false;
+    const { calls, api } = plugin((command, args) => {
+      if (command.endsWith("signed_in")) return { signedIn };
+      if (command.endsWith("clear")) {
+        signedIn = false;
+        return undefined;
+      }
+      // The plugin keeps the cookies, so what comes back is a status and a body only.
+      switch (args?.path) {
+        case "/v1/auth/email/code":
+          return { status: 200, body: "{\"sent\":true,\"expiresIn\":600,\"resendIn\":60}" };
+        case "/v1/web/sign-in":
+          signedIn = true;
+          return { status: 200, body: "{\"signedIn\":true}" };
+        case "/v1/web/shops":
+          return { status: 200, body: "{\"shops\":[{\"id\":\"t_1\",\"name\":\"Baan Mali\",\"ownerName\":\"Fon\",\"role\":\"owner\",\"you\":\"o\",\"ready\":true}]}" };
+        case "/v1/web/sign-out":
+          return { status: 200, body: "{\"signedOut\":true,\"shopsEnded\":1}" };
+        default:
+          return { error: "failed" };
+      }
+    });
+    const client = cloudClient(phoneTransport(api));
+    expect(await client.workspaces()).toEqual({ ok: true, value: { signedIn: false, emailSignIn: true } });
+    expect(await client.requestCode("fon@example.com")).toMatchObject({ ok: true });
+    expect(await client.signIn("fon@example.com", "123456")).toEqual({ ok: true, value: true });
+    expect(await client.workspaces()).toMatchObject({ ok: true, value: { signedIn: true, workspaces: [{ id: "t_1" }] } });
+    expect(await client.signOut()).toEqual({ ok: true, value: true });
+    expect(signedIn).toBe(false);
+    expect(calls.map((c) => `${c.command} ${String(c.args?.path ?? "")}`.trim())).toEqual([
+      "plugin:manut-api|signed_in",
+      "plugin:manut-api|request /v1/auth/email/code",
+      "plugin:manut-api|request /v1/web/sign-in",
+      "plugin:manut-api|signed_in",
+      "plugin:manut-api|request /v1/web/shops",
+      "plugin:manut-api|request /v1/web/sign-out",
+      "plugin:manut-api|clear",
+    ]);
+    // The page names a method, a path and a body; never a header, a host, a cookie or a token.
+    for (const { args } of calls) {
+      for (const key of Object.keys(args ?? {})) expect(["method", "path", "body"]).toContain(key);
+      expect(JSON.stringify(args ?? {})).not.toMatch(/cookie|token|__Host|https?:/i);
     }
   });
 });

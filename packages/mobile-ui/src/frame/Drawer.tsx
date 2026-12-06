@@ -13,7 +13,7 @@
 //
 // The design's Search and My team rows are left out: the phone has neither page, and a page a person cannot use is left
 // out of their menu, not greyed (the design system's No permission pattern). New chat shows only where a Mac lets this
-// phone start one, which the app's Answer level never does (answerOnly.ts).
+// phone start one: Work, which the app allows since item 342 (apps/phone/src/grantFloor.ts) when the Mac gives it.
 import { BrandMark, Button } from "@manut/ui-kit";
 import { useEffect, useId, useRef, useState, type KeyboardEvent, type ReactNode } from "react";
 import { useMobileHost } from "../host";
@@ -27,7 +27,11 @@ import { useSwipe } from "./hooks";
 import { AccountIcon, CloseIcon, HomeIcon, MoreIcon, NeedsIcon, NewChatIcon, PinIcon, SearchIcon } from "./icons";
 import { byDay, samePlace, type ChatPlace, type PhoneChat } from "./model";
 
-export type Page = { readonly kind: "chat"; readonly place: ChatPlace } | { readonly kind: "home" | "manut" | "needs" | "more" | "mac" | "new" };
+/** Where the person is. `cloud` is a chat kept in the workspace's cloud (item 341e), by its id. */
+export type Page =
+  | { readonly kind: "chat"; readonly place: ChatPlace }
+  | { readonly kind: "cloud"; readonly thread: string }
+  | { readonly kind: "home" | "manut" | "needs" | "more" | "mac" | "new" };
 
 export const placeOf = (chat: PhoneChat): ChatPlace => ({ host: chat.host, chat: chat.row.chat });
 
@@ -157,10 +161,18 @@ function ChatItem({ chat, words, m, multi, here, pinned, canPin, open, setOpen, 
   );
 }
 
-export function Drawer({ m, words, chats, page, now, canStart, multi, go, modal, open, close, id, inert = false }: {
+/** The chats a signed-in phone's workspace keeps in the cloud (item 341e), listed after the Macs' with where they live. */
+export interface CloudChats {
+  /** "In the cloud", the line under each, as a Mac's chat says which Mac it is on. */
+  where: string;
+  chats: readonly { readonly id: string; readonly title: string }[];
+}
+
+export function Drawer({ m, words, chats, cloud = null, page, now, canStart, multi, go, modal, open, close, id, inert = false }: {
   m: MacStrings;
   words: FrameWords;
   chats: readonly PhoneChat[];
+  cloud?: CloudChats | null;
   page: Page | null;
   now: number;
   canStart: boolean;
@@ -283,7 +295,7 @@ export function Drawer({ m, words, chats, page, now, canStart, multi, go, modal,
           {said}
         </p>
       )}
-      {others.length > 0 && <h2 className="pf-day pf-chats">{words["phone.chats"]}</h2>}
+      {(others.length > 0 || (cloud?.chats.length ?? 0) > 0) && <h2 className="pf-day pf-chats">{words["phone.chats"]}</h2>}
       {byDay(others, now).map(({ day, chats: rows }) => (
         <section key={day} aria-labelledby={`${base}-${day}`}>
           <h3 id={`${base}-${day}`} className="pf-day pf-day-sub">
@@ -292,6 +304,31 @@ export function Drawer({ m, words, chats, page, now, canStart, multi, go, modal,
           <ul className="pf-rows">{rows.map(item)}</ul>
         </section>
       ))}
+      {cloud && cloud.chats.length > 0 && (
+        <section aria-labelledby={`${base}-cloud`} data-testid="phone-cloud-chats">
+          <h3 id={`${base}-cloud`} className="pf-day pf-day-sub">
+            {cloud.where}
+          </h3>
+          <ul className="pf-rows">
+            {cloud.chats.map((chat) => (
+              <li key={chat.id} data-testid="phone-cloud-chat">
+                <button
+                  type="button"
+                  className="pf-row pf-chat"
+                  aria-current={page?.kind === "cloud" && page.thread === chat.id ? "page" : undefined}
+                  data-cloud={chat.id}
+                  onClick={() => go({ kind: "cloud", thread: chat.id })}
+                >
+                  <span className="pf-row-main">
+                    <span className="pf-row-title">{chat.title}</span>
+                    <span className="pf-row-sub">{cloud.where}</span>
+                  </span>
+                </button>
+              </li>
+            ))}
+          </ul>
+        </section>
+      )}
       {(canStart || onSearch || onSettings) && (
         <div className="pf-dfoot">
           {canStart ? (
