@@ -169,7 +169,7 @@ export const ACTIONS: ActionDef[] = [
     offer: (c) => c.places.laneFiles ? [{ id: "do:quick-open", label: t("files.quickOpen"), keyAction: "quick-open", icon: "code", run: () => openQuickOpen() }] : [],
   },
   {
-    // the Team page's member menu, "New thread with ..."; the chat box offers it too
+    // the Team page's member menu, "New chat with ..."; the chat box offers it too
     id: "new-chat",
     elsewhere: "s.newThread(b.name)",
     offer: (c) => (c.buddy ? [{ id: "do:new-chat", label: t("thread.newWith", { name: c.buddy.displayName }), icon: "message-plus", run: () => c.newThread(c.buddy!.name) }] : []),
