@@ -182,6 +182,9 @@ describe("Seen and a file on a message (item 343)", () => {
     expect(refusalOf({ status: 400, body: { error: "invalid_file" } })).toBe("bad_file");
     expect(refusalOf({ status: 400, body: { error: "file_too_long", maxChars: 20_000 } })).toBe("bad_file");
     expect(finalCompanionRefusal("bad_file")).toBe(true);
+  });
+});
+
 describe("opening the companion after the workspace session ended", () => {
   it("opens the session again once by reading the person's workspaces, and reads the conversation again", async () => {
     const { api } = world();
