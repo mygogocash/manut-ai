@@ -1348,7 +1348,7 @@ export function createStore(bridge: BridgeLike, opts: StoreOptions = {}): Store 
         if (route) await (askGen !== undefined ? route.approve(requestId, choice, by, askGen) : by ? route.approve(requestId, choice, by) : route.approve(requestId, choice));
         else if (isSessionChat(b)) throw new Error(tr("ask.sessionEnded"));
         else await bridge.request("approval.respond", { bot: b, request_id: requestId, choice });
-        dispatch({ type: "approval.resolved", bot: b, request_id: requestId, choice, ...(by ? { by } : {}) });
+        dispatch({ type: "approval.resolved", bot: b, request_id: requestId, choice, ...(by ? { by } : {}), ...(askGen !== undefined ? { ask_gen: askGen } : {}) });
         return { ok: true };
       } catch (e) {
         fail(e);
@@ -1412,13 +1412,13 @@ export function createStore(bridge: BridgeLike, opts: StoreOptions = {}): Store 
               : bridge.request("clarify.respond", typeof x === "string" ? { bot: b, request_id: requestId, answer: x } : { bot: b, request_id: requestId, answers: x });
         await say(answer);
         if (typeof answer === "string") {
-          dispatch({ type: "clarify.resolved", bot: b, request_id: requestId, answer });
+          dispatch({ type: "clarify.resolved", bot: b, request_id: requestId, answer, ...(askGen !== undefined ? { ask_gen: askGen } : {}) });
           return;
         }
         const given = Object.values(answer).filter((v) => v !== null).length;
         const total = Object.keys(answer).length;
         const summary = `${given} of ${total}`;
-        dispatch({ type: "clarify.resolved", bot: b, request_id: requestId, answer: summary, answers: answer });
+        dispatch({ type: "clarify.resolved", bot: b, request_id: requestId, answer: summary, answers: answer, ...(askGen !== undefined ? { ask_gen: askGen } : {}) });
       } catch (e) {
         fail(e);
       }

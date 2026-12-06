@@ -214,3 +214,21 @@ test("a Resume waits for the journal recovery, so the recovered exchange is neve
   await resumed;
   expect(t.texts("s1").slice(0, 4)).toEqual(["old question", "old answer", "asked after the snapshot", "answered after the snapshot"]);
 });
+
+// CodeRabbit on #428: the page's ids start over each run, so a journal can hold `local-s1` above the chat's anchor and again below it.
+test("a recovered prompt that reuses an id the journal drew above the chat gets an id of its own, and both stay", async () => {
+  const events: Entry["event"][] = [
+    { event: "user.message", id: "local-s1", text: "first run, first question" },
+    { event: "message", id: "m1", text: "first run, answer" },
+    { event: "user.message", id: "local-s2", text: "anchor question" },
+    { event: "message", id: "m2", text: "anchor answer" },
+    { event: "user.message", id: "local-s1", text: "second run, first question" },
+    { event: "message", id: "m3", text: "second run, answer" },
+  ];
+  const read = async (session: string): Promise<JournalRead> => ({ entries: events.map((event, i) => ({ cursor: i + 1, session, seq: i + 1, at: T0 + i * 1000, event })), more: false });
+  const held = [{ id: "local-s2", role: "user" as const, text: "anchor question", ts: 1 }, { id: "m2", role: "assistant" as const, text: "anchor answer", ts: 1 }];
+  const t = await rig([row({ running: true, agentSession: "11111111-2222-4333-8444-555555555555", messages: held })], { held: [], read });
+  await vi.waitFor(() => expect(t.texts("s1")).toContain("second run, first question"));
+  expect(t.texts("s1")).toEqual(["first run, first question", "first run, answer", "anchor question", "anchor answer", "second run, first question", "second run, answer"]);
+  expect(new Set(t.ids("s1")).size).toBe(6);
+});

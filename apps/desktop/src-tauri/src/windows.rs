@@ -11,6 +11,9 @@ pub mod focus;
 pub const SECONDARY: &str = "secondary";
 const VERSION: u64 = 1;
 const SAFE_INTEGER: u64 = 9_007_199_254_740_991;
+/// How many carries a finished operation's receipt record outlives (`Registry::carry_secondary`). The records are small and the
+/// shell's `retainedReceipts` cap still bounds them, so this covers the window's pending receipt poll across several reloads.
+const RECEIPT_CARRIES: u8 = 8;
 
 // A source parity test below checks every value against item 163b's types.ts.
 const LIMITS: &[(&str, usize)] = &[
@@ -654,9 +657,9 @@ struct Entry {
     body: Vec<u8>,
     reserved: usize,
     finished: bool,
-    /// The receipt has already outlived one carry (`Registry::carry_secondary`): a second carry lets it go, so a window that is
-    /// carried again and again keeps only the receipts of the last page's operations and never fills the shell's caps.
-    outlived_carry: bool,
+    /// How many carries (`Registry::carry_secondary`) this finished receipt has outlived: it goes at the `RECEIPT_CARRIES`th, so a window that is
+    /// carried again and again keeps only the receipts of the last few pages and never fills the shell's caps, while a page that reloads twice before the window's next poll still reads its receipt.
+    carries: u8,
 }
 /// What main may read of the secondary it made (item 163g): which target the shell gave it, whether the shell still holds it as a
 /// ready window, and whether its page has been given a snapshot yet. Main alone can ask. It is a fact about the window and nothing
@@ -848,15 +851,13 @@ impl Registry {
             if !e.finished {
                 return true;
             }
-            if e.outlived_carry {
-                freed += e.reserved;
-                return false;
-            }
             freed += e.reserved;
             e.reserved = 0;
             e.body = Vec::new();
-            e.outlived_carry = true;
-            true
+            e.carries += 1;
+            // The payload and the reservation always go at the first carry; only the small receipt record stays, for a bounded number
+            // of reloads, so a page that reloads twice before the window's next poll still reads what became of its Send.
+            e.carries < RECEIPT_CARRIES
         });
         s.retained_bytes -= freed;
         s.snapshot = None;
@@ -1095,7 +1096,7 @@ impl Registry {
                 body,
                 reserved,
                 finished: false,
-                outlived_carry: false,
+                carries: 0,
             },
         );
         Ok(receipt)
@@ -3342,8 +3343,25 @@ mod tests {
             r.owner_start(crate::MAIN).unwrap();
             let s = r.secondary.as_ref().unwrap();
             assert_eq!(s.retained_bytes, 0);
-            assert!(s.entries.len() <= 2, "a receipt lives for one carry only");
+            assert!(s.entries.len() <= RECEIPT_CARRIES as usize + 4, "a receipt lives for a bounded number of carries (the four of the first round included)");
         }
+    }
+
+    /// Thread (CodeRabbit, PR 428): main accepts a Send and reloads twice before the window's next receipt poll. The second carry must
+    /// not delete the accepted receipt, or the composer would call a sent message unconfirmed; the payload and reservation still go
+    /// at the first carry, and the receipt goes only after a bounded number of reloads.
+    #[test]
+    fn a_receipt_survives_two_reloads_before_the_windows_poll_and_goes_after_a_bounded_number() {
+        let (mut r, old) = carried_after(1, "hi");
+        r.owner_start(crate::MAIN).unwrap();
+        assert!(r.secondary.as_ref().unwrap().entries[&1].body.is_empty());
+        r.owner_start(crate::MAIN).unwrap();
+        let done = r.receipt(SECONDARY, &old, 1).unwrap();
+        assert_eq!((done.state.as_str(), done.reason.as_str()), ("accepted", "completed"));
+        for _ in 0..RECEIPT_CARRIES {
+            r.owner_start(crate::MAIN).unwrap();
+        }
+        assert!(!r.secondary.as_ref().unwrap().entries.contains_key(&1));
     }
 
     /// Thread: the window's page polls with the identity it sent under. After a carry it still reads the final receipt of that exact

@@ -658,7 +658,9 @@ export function createSessions(host: SessionHost, store: () => Store = getStore,
     const got = askContext(id, ev);
     if (!got) return null;
     const { key, ask, ctx } = got;
-    const card = { id: `approval-${ask.request_id}`, request_id: ask.request_id };
+    // The verdict is stamped with the generation of the ask it evaluated: the core refuses a press as superseded only when the press
+    // carries a stamp, so a replacement ask under the same request id is never settled by a verdict made about the one before it.
+    const card = { id: `approval-${ask.request_id}`, request_id: ask.request_id, ...(typeof ev.ask_gen === "number" ? { ask_gen: ev.ask_gen } : {}) };
     // the ask was added quietly, as Kit means to answer it: one Kit leaves, or whose answer the runtime did not take, is the
     // person's again, and they are told of it as of any ask, so the agent never waits on a card nobody heard of
     const tellIfOpen = () => {
@@ -1148,7 +1150,9 @@ export function createSessions(host: SessionHost, store: () => Store = getStore,
       if (attempt < OUTBOX_RETRIES && !outboxRetry.has(id)) {
         outboxRetry.set(id, setTimeout(() => {
           outboxRetry.delete(id);
-          if (procs.has(id)) void workOutbox(id, late, attempt + 1, true);
+          // The row decides, not the process: an agent that exited before the timer ran has no process, but its row and its outbox
+          // effects remain, and the final title and branch reads still wait on them. A closed chat has no row (CodeRabbit, PR 428).
+          if (rec(id)) void workOutbox(id, late, attempt + 1, true);
         }, OUTBOX_RETRY_MS * 2 ** attempt));
       }
       return;
@@ -1311,8 +1315,19 @@ export function createSessions(host: SessionHost, store: () => Store = getStore,
     // Only where no live chat will bring the rest: what the agent kept after the snapshot was saved goes at the end, or the row
     // stays paused with an incomplete conversation.
     if (tail) {
-      const newer = newerThan(folded, held);
-      if (newer.length) store().dispatch({ type: "chat.newer", bot: key, messages: newer.map((m) => ({ ...m, id: `r-${m.id}` })), known: heldItemIds });
+      // the newest message the chat holds is the boundary: a journal whose appends failed holds only what is older than it
+      const heldUntil = chat.messages.reduce((latest, m) => Math.max(latest, m.ts || 0), 0);
+      const newer = newerThan(folded, held, heldUntil || undefined);
+      // The page's own ids (`local-s1`) start over with each run, so the journal can hold one id twice, once above the chat's anchor and
+      // once below it. Both are kept; a later one gets the time its entry was journalled as a suffix, which never changes, so a
+      // quote's jump to it finds that row and not the older one (CodeRabbit, PR 428). `journalHeldIds` strips the suffix again.
+      const taken = new Set(older.map((m) => `r-${m.id}`));
+      const rows = newer.map((m) => {
+        const id = taken.has(`r-${m.id}`) ? `r-${m.id}~${m.ts}` : `r-${m.id}`;
+        taken.add(id);
+        return { ...m, id };
+      });
+      if (rows.length) store().dispatch({ type: "chat.newer", bot: key, messages: rows, known: heldItemIds });
     }
   };
 

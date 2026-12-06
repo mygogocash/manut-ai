@@ -16,6 +16,7 @@ import { setForwarder } from "./holder";
 import type { LaneAccess } from "./laneOwner";
 import { bindOwnerLane, ownerLaneAccess } from "./owner";
 import { sameTarget, type LaneTarget } from "./protocol";
+import { secondWindowOn } from "./secondWindowSetting";
 
 /** How long a window has to be given its view before main takes the lane back, with the window closed: the secondary's own screens
  *  wait this long for main (`PATIENCE_MS`), so the two agree on when a window has not come up. */
@@ -65,6 +66,9 @@ interface DisplayDeps {
   /** A clock in milliseconds that never goes back (`performance.now` by default): the waits here are timed on it, so the system clock
    *  set back or forward (a time zone, a network time correction) neither lengthens nor shortens them (the lead's review of 163n). */
   now?(): number;
+  /** Whether the person has the second window on (Settings, Developer). A kept window is taken up only while it is: with the setting off
+   *  a reload closed the window before item 221, and it still does. On by default, so a stand-in need not say. */
+  enabled?(): boolean;
 }
 
 /** The scope (runtime and shop, `LaneAccess.scope`) the lane in the window was moved under, kept for the next page of main. */
@@ -174,9 +178,13 @@ export function createDisplay(deps: DisplayDeps, store: DisplayStore = displaySt
   /** Reads the display while the lane is in the window, and takes the lane back when the window is gone, was replaced, did not come up
    *  in time, or the lane or the shop it was moved under is no more. A window that has been given its view is the one that holds the
    *  lane: that is when main's pane gives way for good. A read that fails says nothing, and the next one is made. */
-  function watch(made: Registration, target: LaneTarget, scope: string) {
-    const since = now();
+  function watch(made: Registration, target: LaneTarget, scope: string, since: number = now()) {
     let stopped = false;
+    // The deadline does not depend on the shell answering: a read that keeps failing never reaches the check below, and one that never
+    // settles keeps its `checking` flag up, so a timer of its own gives the display back when no view was confirmed in time.
+    const deadline = setTimeout(() => {
+      if (!stopped && store.get().phase === "opening") void giveBack("not_ready");
+    }, Math.max(0, READY_MS - (now() - since)));
     let checking = false;
     let timer: ReturnType<typeof setTimeout> | undefined;
     let unlisten: (() => void) | undefined;
@@ -214,9 +222,28 @@ export function createDisplay(deps: DisplayDeps, store: DisplayStore = displaySt
     stopWatching = () => {
       stopped = true;
       clearTimeout(timer);
+      clearTimeout(deadline);
       unlisten?.();
       stopWatching = null;
     };
+  }
+
+  /** Binds the owner to the window, for at most until `until` on the display's clock. A bind that has not settled by then is given up:
+   *  `late` is returned, and a binding it makes afterwards is let go at once, so it never marks the lane away or holds its ask buttons
+   *  for a window that has been given back. A bind that fails throws, as `deps.bind` does. */
+  async function bindBy(made: Registration, until: number): Promise<DisplayBinding | "late"> {
+    const pending = deps.bind(made, { requestReturn: () => void giveBack(null, { focusMain: true }) });
+    let timer: ReturnType<typeof setTimeout> | undefined;
+    const late = new Promise<"late">((resolve) => {
+      timer = setTimeout(() => resolve("late"), Math.max(0, until - now()));
+    });
+    try {
+      const got = await Promise.race([pending, late]);
+      if (got === "late") void pending.then((b) => b.stop(), () => {});
+      return got;
+    } finally {
+      clearTimeout(timer);
+    }
   }
 
   async function begin(laneId: string): Promise<OpenResult> {
@@ -238,9 +265,22 @@ export function createDisplay(deps: DisplayDeps, store: DisplayStore = displaySt
       settle("open_failed", laneId);
       return { ok: false, reason: "not_available" };
     }
+    // The scope it was moved under, for a page of main that loads again while the lane is in the window (item 221, `adopt`). It is kept
+    // before the bind starts, since a bind publishes the first snapshot and the window may read it, and main may load again, before the
+    // bind returns: the page after it must then find the scope and keep the window. A failed bind clears it again (`settle`).
+    memo.set(scope);
+    const since = now();
     try {
       // Takes the lane's ask buttons from main and publishes the first snapshot, in that order (laneOwner.ts).
-      binding = await deps.bind(made, { requestReturn: () => void giveBack(null, { focusMain: true }) });
+      const bound = await bindBy(made, since + READY_MS);
+      if (bound === "late") {
+        // the window did not come up in time and the bind has not settled: the window is closed and the lane never left
+        binding = null;
+        await deps.shell.close().catch(() => {});
+        settle("not_ready", laneId);
+        return { ok: false, reason: "not_available" };
+      }
+      binding = bound;
     } catch {
       // the window exists and nothing holds the lane for it: it is closed again, and the lane never left
       binding = null;
@@ -248,11 +288,9 @@ export function createDisplay(deps: DisplayDeps, store: DisplayStore = displaySt
       settle("open_failed", laneId);
       return { ok: false, reason: "not_available" };
     }
-    // the scope it was moved under, for a page of main that loads again while the lane is in the window (item 221, `adopt`)
-    memo.set(scope);
     // main's pane gives way now: a window that never comes up is taken back by `watch`, which restores it
     store.set({ away: true });
-    watch(made, target, scope);
+    watch(made, target, scope, since);
     return { ok: true };
   }
 
@@ -312,8 +350,16 @@ export function createDisplay(deps: DisplayDeps, store: DisplayStore = displaySt
       settle(kept === null ? null : "scope", laneId);
       return { ok: false, reason: "not_available" };
     }
+    const since = now();
     try {
-      binding = await deps.bind(made, { requestReturn: () => void giveBack(null, { focusMain: true }) });
+      const bound = await bindBy(made, since + READY_MS);
+      if (bound === "late") {
+        binding = null;
+        await close();
+        settle("not_ready", laneId);
+        return { ok: false, reason: "not_available" };
+      }
+      binding = bound;
     } catch {
       binding = null;
       await close();
@@ -322,30 +368,41 @@ export function createDisplay(deps: DisplayDeps, store: DisplayStore = displaySt
     }
     // As after an open: main's pane gives way, and the watch takes the lane back when the window's page is not given its view in time.
     store.set({ away: true });
-    watch(made, target, scope);
+    watch(made, target, scope, since);
     return { ok: true };
   }
 
   async function adopt(): Promise<AdoptResult> {
     if (store.get().phase !== "main" || opening || returning) return "none";
-    let made: Registration | null = null;
-    try {
-      made = (await deps.shell.takeCarried?.()) ?? null;
-    } catch {
-      made = null;
-    }
-    if (!made) return "none";
-    const target = made.target;
-    if (made.role !== "secondary" || target?.kind !== "lane" || store.get().phase !== "main" || opening) {
-      // not a lane's window, which the shell never keeps, or the person opened another lane meanwhile: it is given back
-      await close();
-      return "given_back";
-    }
-    const run: Promise<OpenResult> = takeUp(made, target).finally(() => {
+    let outcome: AdoptResult = "none";
+    // The claim is in flight from the first call to the shell, not from when it answers: until then `opening` is what an open and a
+    // switch of shop read. An open in the gap is refused as busy and cannot clear the scope this window needs, and a switch waits for
+    // the claim and then gives the window back, whether or not it returned one (CodeRabbit, PR 428).
+    const run: Promise<OpenResult> = (async (): Promise<OpenResult> => {
+      let made: Registration | null = null;
+      try {
+        made = (await deps.shell.takeCarried?.()) ?? null;
+      } catch {
+        made = null;
+      }
+      if (!made) return { ok: false, reason: "not_available" };
+      const target = made.target;
+      if (made.role !== "secondary" || target?.kind !== "lane" || store.get().phase !== "main" || !(deps.enabled?.() ?? true)) {
+        // not a lane's window, which the shell never keeps, or the second window is switched off since (a reload closed it then, and
+        // still does): it is given back
+        await close();
+        outcome = "given_back";
+        return { ok: false, reason: "not_available" };
+      }
+      const result = await takeUp(made, target);
+      outcome = result.ok ? "taken" : "given_back";
+      return result;
+    })().finally(() => {
       if (opening === run) opening = null;
     });
     opening = run;
-    return (await run).ok ? "taken" : "given_back";
+    await run;
+    return outcome;
   }
 
   async function close() {
@@ -455,6 +512,7 @@ export function getDisplay(): Display {
     access: { scope: () => lane().scope(), scopeKnown: () => lane().scopeKnown?.() ?? true, read: (target) => lane().read(target) },
     bind: (made, hooks) => bindOwnerLane(made, hooks, stand ? { bridge: stand.bridge } : {}),
     listen: (wake) => (stand?.bridge ?? shellBridge).listen(wake),
+    enabled: secondWindowOn,
   });
   return shared;
 }

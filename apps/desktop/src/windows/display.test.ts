@@ -10,7 +10,7 @@ const target = { kind: "lane", laneId: "lane-1" } as const;
 const made: Registration = { label: "secondary", role: "secondary", target, lifecycle: "ready", ownerEpoch: 1, scopeGeneration: 1, displayGeneration: 2 };
 const ready = (over: Partial<DisplayView> = {}): DisplayView => ({ target, lifecycle: "ready", displayGeneration: 2, viewed: true, focused: false, ...over });
 
-function rig(over: { open?: () => Promise<Registration>; close?: () => Promise<void>; read?: () => Promise<DisplayView | null>; bind?: () => Promise<DisplayBinding>; quiesce?: () => Promise<void>; lingering?: () => Promise<void> | null; lanes?: string[]; carried?: Registration | null; memo?: string | null; shopKnown?: boolean } = {}) {
+function rig(over: { open?: () => Promise<Registration>; close?: () => Promise<void>; read?: () => Promise<DisplayView | null>; bind?: () => Promise<DisplayBinding>; quiesce?: () => Promise<void>; lingering?: () => Promise<void> | null; lanes?: string[]; carried?: Registration | null; memo?: string | null; shopKnown?: boolean; enabled?: boolean; claim?: () => Promise<void> } = {}) {
   const log: string[] = [];
   const store = createDisplayState();
   // what the pane in main shows, at each step: so "the old display loses its buttons before the new one has them" is read off the log
@@ -53,6 +53,7 @@ function rig(over: { open?: () => Promise<Registration>; close?: () => Promise<v
       ? {
           takeCarried: async () => {
             seen("take");
+            await over.claim?.();
             const kept = carried;
             carried = null;
             if (kept) shown = ready({ viewed: false });
@@ -86,6 +87,7 @@ function rig(over: { open?: () => Promise<Registration>; close?: () => Promise<v
         return () => void hints.delete(wake);
       },
       memo,
+      ...(over.enabled === undefined ? {} : { enabled: () => over.enabled! }),
     },
     store,
   );
@@ -660,5 +662,88 @@ describe("a window kept through a load of main's page", () => {
     await flush(FAST_MS);
     expect(await taking).toBe("taken");
     expect(busy.log.filter((l) => l.startsWith("open"))).toEqual([]);
+  });
+});
+
+// CodeRabbit on #428: the claim of a kept window, the scope's memo, the readiness deadline and the setting.
+describe("a window kept through a load of main's page, the review's cases", () => {
+  const scope = "mock|shop-a";
+  const stub = (log: string[]): DisplayBinding => ({ quiesce: async () => {}, abandon: async () => {}, stop: () => void log.push("late stop") });
+
+  it("keeps the scope before the owner is bound, so a reload while the bind publishes finds it", async () => {
+    let at: string | null | undefined;
+    const r: ReturnType<typeof rig> = rig({ bind: async () => ((at = r.memo.get()), stub([])) });
+    await r.display.open("lane-1");
+    expect(at).toBe(scope);
+  });
+
+  it("gives a kept window back, with the lane main's, when the second window is switched off", async () => {
+    const r = rig({ carried: made, memo: scope, enabled: false });
+    expect(await r.display.adopt()).toBe("given_back");
+    expect(r.log).toEqual(["take [main]", "close [main]"]);
+    expect(r.store.get()).toMatchObject({ phase: "main", away: false });
+  });
+
+  it("is in flight while the shell is still being asked: an open is busy, and a switch of shop waits and then gives the window back", async () => {
+    let release: () => void = () => {};
+    const gate = new Promise<void>((resolve) => (release = resolve));
+    const r = rig({ carried: made, memo: scope, claim: () => gate });
+    const adopting = r.display.adopt();
+    await flush(0);
+    expect(await r.display.open("lane-1")).toEqual({ ok: false, reason: "busy" });
+    let switched: boolean | null = null;
+    void r.display.beforeScopeChange().then((ok) => (switched = ok));
+    await flush(0);
+    expect(switched).toBeNull();
+    release();
+    await flush(FAST_MS);
+    expect(await adopting).toBe("taken");
+    await flush(FAST_MS);
+    expect(switched).toBe(true);
+    expect(r.store.get()).toMatchObject({ phase: "main", away: false });
+    expect(r.log.filter((l) => l.startsWith("close"))).toHaveLength(1);
+  });
+
+  it("a switch of shop during a claim that returns no window changes nothing", async () => {
+    let release: () => void = () => {};
+    const gate = new Promise<void>((resolve) => (release = resolve));
+    const r = rig({ carried: null, memo: scope, claim: () => gate });
+    const adopting = r.display.adopt();
+    await flush(0);
+    const switching = r.display.beforeScopeChange();
+    release();
+    await flush(0);
+    expect(await adopting).toBe("none");
+    expect(await switching).toBe(true);
+    expect(r.log).toEqual(["take [main]"]);
+  });
+});
+
+describe("the readiness deadline does not wait for the shell", () => {
+  it("gives the display back when every read fails, and when a read never settles", async () => {
+    const failing = rig({ read: () => Promise.reject(new Error("no answer")) });
+    await failing.display.open("lane-1");
+    await flush(READY_MS + 1);
+    expect(failing.store.get()).toMatchObject({ phase: "main", away: false, note: "not_ready" });
+
+    const hanging = rig({ read: () => new Promise<DisplayView | null>(() => {}) });
+    await hanging.display.open("lane-1");
+    await flush(READY_MS + 1);
+    expect(hanging.store.get()).toMatchObject({ phase: "main", away: false, note: "not_ready" });
+  });
+
+  it("gives the window back when the bind does not settle in time, and lets a late binding go without marking the lane away", async () => {
+    const log: string[] = [];
+    let finish: (b: DisplayBinding) => void = () => {};
+    const r = rig({ bind: () => new Promise<DisplayBinding>((resolve) => (finish = resolve)) });
+    const opening = r.display.open("lane-1");
+    await flush(READY_MS + 1);
+    expect(await opening).toEqual({ ok: false, reason: "not_available" });
+    expect(r.store.get()).toMatchObject({ phase: "main", away: false, note: "not_ready" });
+    expect(r.log.filter((l) => l.startsWith("close"))).toHaveLength(1);
+    finish({ quiesce: async () => {}, abandon: async () => {}, stop: () => void log.push("late stop") });
+    await flush(0);
+    expect(log).toEqual(["late stop"]);
+    expect(r.store.get()).toMatchObject({ phase: "main", away: false });
   });
 });

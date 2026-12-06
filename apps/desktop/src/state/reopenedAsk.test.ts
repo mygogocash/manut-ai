@@ -44,3 +44,41 @@ it("a tail message keeps its place when only the same fill's older half holds an
   s = reduce(s, { type: "chat.newer", bot: BOT, messages: [{ id: "r-kept", role: "user", text: "held", ts: 3 }], known });
   expect(s.chats[BOT]!.items.filter((i) => i.id === "r-kept")).toHaveLength(1);
 });
+
+// CodeRabbit on #428: a completion carries the generation of the ask it answered, so a late one never closes the card of a reopened ask.
+it("a late completion of the old ask leaves the reopened approval and question open, and one of the same generation closes it", () => {
+  const ask = (gen: number) => ({ event: "approval.request", request_id: "r1", title: "Allow?", command: "", choices: ["deny", "once"], ask_gen: gen });
+  let s = event(event(opened(), ask(1)), ask(2));
+  s = reduce(s, { type: "approval.resolved", bot: BOT, request_id: "r1", choice: "once", ask_gen: 1 });
+  expect(approvals(s)[0]).not.toHaveProperty("resolved");
+  s = reduce(s, { type: "approval.resolved", bot: BOT, request_id: "r1", choice: "once", ask_gen: 2 });
+  expect(approvals(s)[0]).toMatchObject({ resolved: "once" });
+
+  const q = (gen: number) => ({ event: "clarify.request", request_id: "q1", question: "Which?", ask_gen: gen });
+  let t = event(event(opened(), q(5)), q(6));
+  t = reduce(t, { type: "clarify.resolved", bot: BOT, request_id: "q1", answer: "a", ask_gen: 5 });
+  expect(clarifies(t)[0]).not.toHaveProperty("answer");
+  t = reduce(t, { type: "clarify.resolved", bot: BOT, request_id: "q1", answer: "b", ask_gen: 6 });
+  expect(clarifies(t)[0]).toMatchObject({ answer: "b" });
+});
+
+it("an unstamped completion still closes an unstamped card", () => {
+  let s = event(opened(), { event: "approval.request", request_id: "r2", title: "Allow?", command: "", choices: ["deny", "once"] });
+  s = reduce(s, { type: "approval.resolved", bot: BOT, request_id: "r2", choice: "deny" });
+  expect(approvals(s)[0]).toMatchObject({ resolved: "deny" });
+});
+
+it("a question reopened with new context shows the new words, in place of the old context", () => {
+  const writes = (text: string) => [
+    { event: "turn.start" },
+    { event: "delta", text },
+    { event: "tool.start", tool_id: "t", name: "clarify", detail: "" },
+  ];
+  const ask = (gen: number) => ({ event: "clarify.request", request_id: "q1", question: "Which?", ask_gen: gen });
+  let s = opened();
+  for (const ev of [...writes("Old context."), ask(1), ...writes("New context."), ask(2)]) s = event(s, ev);
+  const notes = s.chats[BOT]!.items.filter((i) => i.id === "clarify-note-q1");
+  expect(notes).toHaveLength(1);
+  expect(notes[0]).toMatchObject({ text: "New context." });
+  expect(clarifies(s)).toHaveLength(1);
+});

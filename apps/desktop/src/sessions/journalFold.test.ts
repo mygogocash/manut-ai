@@ -172,4 +172,20 @@ describe("compaction and the suffix of a renamed answer", () => {
     expect(newerThan(folded, ["gone-1", "gone-2"]).map((m) => m.id)).toEqual(["x", "y"]);
     expect(olderThan(folded, ["gone-1", "gone-2"])).toEqual([]);
   });
+
+  it("draws nothing below a chat from a journal older than it, and what was kept after the chat's newest message", () => {
+    // journal appends failed while snapshot saves went on: the journal holds only messages older than the snapshot's
+    const folded = foldJournal(entries([{ event: "user.message", id: "x", text: "1" }, { event: "message", id: "y", text: "2" }]));
+    expect(newerThan(folded, ["s-1", "s-2"], T0 / 1000 + 10)).toEqual([]);
+    // a journal that was compacted past the snapshot holds newer messages only, and all of them go below
+    expect(newerThan(folded, ["s-1", "s-2"], T0 / 1000).map((m) => m.id)).toEqual(["x", "y"]);
+    // an anchor found settles it, whatever the boundary says
+    expect(newerThan(folded, ["x"], T0 / 1000 + 10).map((m) => m.id)).toEqual(["y"]);
+  });
+});
+
+describe("journalHeldIds and a recovered prompt's suffix", () => {
+  it("strips the time suffix a recovered prompt's repeated id carries, so the next restore still finds its anchor", () => {
+    expect(journalHeldIds(["r-local-s1~1800000001000", "r-m3"])).toEqual(["local-s1", "m3"]);
+  });
 });

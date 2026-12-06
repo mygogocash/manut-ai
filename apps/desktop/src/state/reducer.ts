@@ -143,13 +143,13 @@ export type Action =
   /** chat.send went through: the bot has the message (its "Read" mark). */
   | { type: "send.ok"; bot: string; id: string; now: number }
   | { type: "event"; ev: BridgeEvent; now: number }
-  | { type: "approval.resolved"; bot: string; request_id: string; choice: ApprovalChoice; by?: string }
+  | { type: "approval.resolved"; bot: string; request_id: string; choice: ApprovalChoice; by?: string; ask_gen?: number }
   | { type: "approval.passed"; bot: string; request_id: string; passed: PassedOnNote }
   | { type: "shops"; list: ShopRow[]; current: string | null; left: ShopLeft[] }
   | { type: "shops.dismiss"; id: string }
   | { type: "shops.switching"; to: string | null }
   | { type: "shop.switched" }
-  | { type: "clarify.resolved"; bot: string; request_id: string; answer: string; answers?: ClarifyAnswers }
+  | { type: "clarify.resolved"; bot: string; request_id: string; answer: string; answers?: ClarifyAnswers; ask_gen?: number }
   | { type: "elsewhere"; bot: string; sessions: Away[] }
   | { type: "peek.loading"; id: string }
   | { type: "peek.loaded"; id: string; messages: PeekMsg[]; total: number }
@@ -489,7 +489,15 @@ function reduceEvent(state: AppState, ev: BridgeEvent, now: number): AppState {
           ...(c.turn || !bot.startsWith("agent:") ? {} : { outside: true }),
         };
         const noted: MessageItem = { kind: "assistant", id: `clarify-note-${ev.request_id}`, ts: now / 1000, text: note };
-        const withNote = note && !reopened ? withItems(asked, [...asked.items, noted]) : asked;
+        // A reopened question keeps the context it is asked with now: its earlier context row takes the new words, or, with none, the
+        // row goes in just before the card, so the replacement never sits beside the old question's context (CodeRabbit, PR 428).
+        const withNote = !note
+          ? asked
+          : !reopened
+            ? withItems(asked, [...asked.items, noted])
+            : asked.items.some((i) => i.id === noted.id)
+              ? withItems(asked, asked.items.map((i) => (i.id === noted.id ? { ...i, text: note } : i)))
+              : withItems(asked, asked.items.flatMap((i) => (i === known ? [noted, i] : [i])));
         const base = withItems(withNote, reopened ? withNote.items.map((i) => (i === known ? item : i)) : [...withNote.items, item]);
         // the note now lives in its own row: it is not the answer still being written
         return note ? patchTurn(base, (t) => ({ ...t, streaming: "", cut: undefined, askNote: undefined })) : base;
@@ -873,7 +881,7 @@ export function reduce(state: AppState, a: Action): AppState {
           withItems(
             c,
             c.items.map((i) =>
-              i.kind === "approval" && i.request_id === a.request_id ? { ...i, resolved: a.choice, ...(a.by ? { decidedBy: a.by } : {}) } : i,
+              i.kind === "approval" && i.request_id === a.request_id && i.ask_gen === a.ask_gen ? { ...i, resolved: a.choice, ...(a.by ? { decidedBy: a.by } : {}) } : i,
             ),
           ),
         ),
@@ -884,7 +892,7 @@ export function reduce(state: AppState, a: Action): AppState {
           withItems(
             c,
             c.items.map((i) =>
-              i.kind === "clarify" && i.request_id === a.request_id
+              i.kind === "clarify" && i.request_id === a.request_id && i.ask_gen === a.ask_gen
                 ? { ...i, answer: a.answer, ...(a.answers ? { answers: a.answers } : {}) }
                 : i,
             ),

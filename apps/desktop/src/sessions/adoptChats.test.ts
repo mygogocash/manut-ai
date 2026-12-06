@@ -424,3 +424,21 @@ test("the finished mark of a turn is not set after a newer turn has started whil
   await vi.waitFor(() => expect(t.done).toEqual(ids(work(3))));
   expect(t.sessions.getState().unseen["s1"]).toBeUndefined();
 });
+
+// CodeRabbit on #428: the retry of a failed take follows the session's row, so an agent that exits before the timer runs still has its
+// final title and branch reads recovered.
+test("a failed outbox take is tried again after the agent exited, since its row and its work remain", async () => {
+  const t = await rig();
+  const calls: [string, boolean | undefined][] = [];
+  t.host.outboxTake = async (session: string, again?: boolean) => {
+    calls.push([session, again]);
+    if (calls.length === 1) throw new Error("reply lost");
+    return work(3);
+  };
+  await t.sessions.send("s1", "hello");
+  const sink = t.sinks.get(7)!;
+  sink({ event: "turn.start" });
+  sink({ event: "turn.end", outcome: "done", chat_seq: 3, outbox: ids(work(3)) });
+  sink({ event: "exit", code: 0 });
+  await vi.waitFor(() => expect(calls).toEqual([["s1", false], ["s1", true]]), { timeout: 3000 });
+});
