@@ -17,7 +17,7 @@ owner=${repo%%/*}; name=${repo#*/}
 data=$(gh api graphql -F owner="$owner" -F name="$name" -F pr="$pr" -f query='
 query($owner:String!,$name:String!,$pr:Int!){repository(owner:$owner,name:$name){pullRequest(number:$pr){
   headRefOid
-  commits(last:100){nodes{commit{oid committedDate parents{totalCount}}}}
+  commits(last:100){totalCount nodes{commit{oid committedDate parents{totalCount}}}}
   reviews(last:50){nodes{author{login} commit{oid} body}}
   comments(last:30){nodes{author{login} body createdAt updatedAt}}
   first: comments(first:50){nodes{author{login} body createdAt}}
@@ -83,8 +83,14 @@ reviewed=$(jq --arg bot "$bot" --arg settled "$settled" '
          + [$said[] | .body | scan("Last reviewed commit: `?([0-9a-f]{7,40})") | .[0]]
          + [$said[] | .body | scan("\"coveredCommitId\":\"([0-9a-f]{7,40})\"") | .[0]]) as $oids
       # A history of merges only counts as reviewed only once CodeRabbit has reviewed something, since a merge can carry
-      # an edit of its own (CodeRabbit on #605).
-      | if $real == null then (if ($oids | length) + ($quiet | length) > 0 then 1 else 0 end)
+      # an edit of its own (CodeRabbit on #605). When the page holds merges only and older commits lie beyond it, the
+      # newest real commit is not in view, so only a review of the head itself counts (CodeRabbit on #605).
+      | ($p.commits.totalCount // ($cs | length)) as $total
+      | if $real == null and $total > ($cs | length) then
+          ($cs | last) as $h
+          | (if any($oids[]; . as $r | $h.oid | startswith($r)) or any($quiet[]; (.createdAt // "") >= $h.committedDate)
+             then 1 else 0 end)
+        elif $real == null then (if ($oids | length) + ($quiet | length) > 0 then 1 else 0 end)
         else
           ([$cs | to_entries[] | .value.oid as $o | select(any($oids[]; . as $r | $o | startswith($r))) | .key] | max // -1) as $seen
           | if $seen >= $real then 1

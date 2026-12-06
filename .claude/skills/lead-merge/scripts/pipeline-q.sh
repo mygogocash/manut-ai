@@ -319,7 +319,9 @@ merged_as() {
   log "#$ready_pr merged; alpha now ${sha:0:8}"
 }
 
-# 0 when CodeRabbit's review of the ready entry is clean, read with cr-state.sh beside this script. requeue.sh puts held
+# 0 when CodeRabbit's review of the ready entry is clean, read with cr-state.sh beside this script. Both ways of merging
+# are then given the head this pass picked (EXPECT_HEAD) and refuse any other, so a push after the check never merges
+# unreviewed (CodeRabbit on #605). requeue.sh puts held
 # entries back without asking it, and CodeRabbit posts new findings on the heads the queue makes by taking alpha in, so
 # an entry can reach the front with findings open (item 299e). Findings open: it goes back to cr-wait.txt, where
 # cr-sweep.sh hands it on when they are settled. Anything else (still reviewing, not reviewed, GitHub not readable): it
@@ -345,7 +347,7 @@ merge_checked() {
   cr_clear || return 0
   msg=$(msg_for "$ready_pr" "$ready_item" "$ready_title" checked)
   log "merging #$ready_pr ($ready_item): green on the current alpha"
-  if ! (cd "$lw" && LEAD_WORKTREE="$lw" bash "$scripts/finish-item.sh" --ci "$ready_d" "$msg" > "$qd/finish-$ready_pr.log" 2>&1); then
+  if ! (cd "$lw" && LEAD_WORKTREE="$lw" EXPECT_HEAD="$ready_head" bash "$scripts/finish-item.sh" --ci "$ready_d" "$msg" > "$qd/finish-$ready_pr.log" 2>&1); then
     [ "$(git -C "$lw" rev-parse HEAD)" = "$(git -C "$lw" rev-parse origin/alpha)" ] || { log "the merge worktree moved off alpha after #$ready_pr was refused: stop"; return 2; }
     hold "$ready" "not merged: $(tail -3 "$qd/finish-$ready_pr.log" | tr '\n' ' ')"; return 0
   fi
@@ -358,7 +360,7 @@ merge_checked() {
 merge_disjoint() {
   local msg out first
   msg=$(msg_for "$ready_pr" "$ready_item" "$ready_title" disjoint)
-  if ! out=$(cd "$lw" && LEAD_WORKTREE="$lw" MERGE_QUEUE_DIR="$qd" bash "$scripts/merge-disjoint.sh" "$ready_br" "$ready_pr" "$msg" 2>&1); then
+  if ! out=$(cd "$lw" && LEAD_WORKTREE="$lw" MERGE_QUEUE_DIR="$qd" EXPECT_HEAD="$ready_head" bash "$scripts/merge-disjoint.sh" "$ready_br" "$ready_pr" "$msg" 2>&1); then
     [ "$(git -C "$lw" rev-parse HEAD)" = "$(git -C "$lw" rev-parse origin/alpha)" ] && [ -z "$(git -C "$lw" status --porcelain)" ] \
       || { log "the merge worktree is not clean on alpha after #$ready_pr was not merged: stop"; return 2; }
     first=$(printf '%s\n' "$out" | tr '\n' ' ' | tr -s ' ' | cut -c1-300)

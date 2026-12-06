@@ -21,7 +21,9 @@
 //                                              or fails when there is none (the merge queue, 299e)
 //   api graphql ... -F pr=<N> ...              cr-state.sh's read of CodeRabbit on N: answers cr-<N>.json (setReview),
 //                                              else one review of the head and no thread (clean); fails when cr-<N>.fail
-//                                              exists (the merge queue, 299e)
+//                                              exists (the merge queue, 299e). It first runs on-cr-<N> once when that
+//                                              exists: a test's own commands for what happens while CodeRabbit is read,
+//                                              such as a push to the branch
 //   pr comment <N> --repo <repo> --body ...    cr-state.sh --ask's "@coderabbitai review"; fails when comment.fail
 //                                              exists
 //   auth token                                 fails, so the scripts keep the made-up GH_TOKEN the tests give
@@ -57,6 +59,7 @@ case "$1 $2" in
     answer "$d/pr-viewed.json" ;;
   "api graphql")
     num=$(printf '%s\n' "$@" | sed -n 's/^pr=//p')
+    [ -f "$d/on-cr-$num" ] && { bash "$d/on-cr-$num"; rm -f "$d/on-cr-$num"; }
     [ -f "$d/cr-$num.fail" ] && { echo "gh: Something went wrong (HTTP 502)" >&2; exit 1; }
     f="$d/cr-$num.json"
     [ -f "$f" ] || { f="$d/cr-clean.json"; printf '%s' '{"data":{"repository":{"pullRequest":{"headRefOid":"h","reviews":{"nodes":[{"author":{"login":"coderabbitai"},"commit":{"oid":"h"},"body":"## Actionable comments"}]},"comments":{"nodes":[]},"first":{"nodes":[]},"reviewThreads":{"nodes":[]}}}}}' > "$f"; }
@@ -146,15 +149,16 @@ export const setPull = (dir, number, pr, read) =>
 /** What cr-state.sh reads of CodeRabbit on pull request `number`: reviewed with `open` threads of its still open, or,
  *  with `pending`, still reviewing a head it has not reviewed. `commits` (oldest first, each { oid, merge, at }), `reviews`
  *  (each { oid, body }, a thread reply having an empty body) and `comments` (each { body, at }) describe the head's history
- *  for the rule that a review must cover the newest commit that is not a merge; without them the head "h" is reviewed. */
-export const setReview = (dir, number, { open = 0, pending = false, commits, reviews, comments } = {}) => {
+ *  for the rule that a review must cover the newest commit that is not a merge; without them the head "h" is reviewed.
+ *  `total` is how many commits the pull request has, when more than the page of `commits` shows. */
+export const setReview = (dir, number, { open = 0, pending = false, commits, reviews, comments, total } = {}) => {
   const bot = { login: "coderabbitai" };
   const said = (comments ?? []).map((c) => ({ author: bot, body: c.body, createdAt: c.at ?? "2026-12-06T00:00:00Z", updatedAt: c.at ?? "2026-12-06T00:00:00Z" }));
   // A "still reviewing" comment counts only while it is recent, so the stand-in's is written now, to the second.
   const justNow = new Date().toISOString().replace(/\.\d+Z$/, "Z");
   const pr = {
     headRefOid: commits ? commits[commits.length - 1].oid : "h",
-    commits: { nodes: (commits ?? []).map((c) => ({ commit: { oid: c.oid, committedDate: c.at ?? "2026-12-06T00:00:00Z", parents: { totalCount: c.merge ? 2 : 1 } } })) },
+    commits: { totalCount: total ?? (commits ?? []).length, nodes: (commits ?? []).map((c) => ({ commit: { oid: c.oid, committedDate: c.at ?? "2026-12-06T00:00:00Z", parents: { totalCount: c.merge ? 2 : 1 } } })) },
     reviews: { nodes: reviews ? reviews.map((r) => ({ author: bot, commit: { oid: r.oid }, body: r.body ?? "" }))
       : pending ? [] : [{ author: bot, commit: { oid: "h" }, body: "## Actionable comments" }] },
     comments: { nodes: [...said, ...(pending ? [{ author: bot, body: "Currently processing new changes in this PR.", createdAt: justNow, updatedAt: justNow }] : [])] },

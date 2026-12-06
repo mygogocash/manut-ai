@@ -7,8 +7,12 @@
 # Usage: cr-sweep.sh [rounds]     (run it detached; it logs to /tmp/lead-cc/cr-sweep.log)
 here=$(cd "$(dirname "$0")" && pwd)
 qd=${MERGE_QUEUE_DIR:-/tmp/lead-cc}
-T="$HOME/.t3/worktrees/manut-ai"; W=$qd/cr-wait.txt; lock=$qd/merge-queue.lock; touch "$W"
-mkdir -p "$qd/merge-msgs" "$qd/briefs" && chmod 700 "$qd/merge-msgs" "$qd/briefs"
+T="$HOME/.t3/worktrees/manut-ai"; W=$qd/cr-wait.txt; lock=$qd/merge-queue.lock
+# The folders are made private here, as claude-run.sh makes /tmp/lead-cc, and checked before the first round. A link is
+# refused first, since chmod would change the mode of whatever it points at.
+for d in "$qd" "$qd/briefs" "$qd/merge-msgs"; do [ ! -L "$d" ] || { echo "$d is a link: not starting" >&2; exit 1; }; done
+mkdir -p "$qd/merge-msgs" "$qd/briefs" && chmod 700 "$qd" "$qd/merge-msgs" "$qd/briefs"
+touch "$W"
 read -r -a accounts <<< "${CR_ACCOUNTS:-$HOME/.claude-sub2 $HOME/.claude-sub0}"
 turn=0
 # Takes an entry out of the wait file under the merge queue's own lock (the one pipeline-q.sh's `locked` and q-add.sh
@@ -46,8 +50,19 @@ log() { echo "$(date -u +%H:%M:%S)Z $*"; }
 # A helper already in the worktree (claude-run.sh execs claude there, so its working folder names it) is left to finish.
 fixing() { local p; for p in $(pgrep -f "claude -p"); do
   lsof -a -p "$p" -d cwd -Fn 2>/dev/null | grep -qxF "n$T/$1" && return 0; done; return 1; }
+# A brief is a helper's instructions, run with Bash, and a merge message goes into alpha, so the queue folder and both
+# folders under it must be this user's own, not links, and mode 700, as claude-run.sh requires of /tmp/lead-cc. A custom
+# MERGE_QUEUE_DIR is held to the same (CodeRabbit on #605). find's exact -perm reads the mode the same way on macOS and
+# Linux, where stat's flags differ.
+private() { [ -O "$1" ] && [ ! -L "$1" ] && [ -n "$(find "$1" -maxdepth 0 -perm 700 2>/dev/null)" ]; }
+# Writes stdin to a file beside <path> and moves it into place, so a link planted at that name is replaced, never
+# written through.
+write_into() { local tmp; tmp=$(mktemp "$(dirname "$1")/.cr-XXXXXX") && cat > "$tmp" && mv -f "$tmp" "$1"; }
 # The test sources this file for unwait alone.
 [ -n "$CR_SWEEP_SOURCED" ] && return 0
+for d in "$qd" "$qd/briefs" "$qd/merge-msgs"; do
+  private "$d" || { log "$d is not this user's own, not a link, mode 700: not starting"; exit 1; }
+done
 for _ in $(seq 1 "${1:-400}"); do
   while IFS=: read -r wt pr item title; do
     [ -n "$pr" ] || continue
@@ -56,21 +71,22 @@ for _ in $(seq 1 "${1:-400}"); do
     case "$state" in
       clean)
         msg="$qd/merge-msgs/$pr.txt"
-        [ -s "$msg" ] || printf 'Merge #%s (item %s): %s\n\nReviewed by CodeRabbit, its threads answered; CI green on the merged head.\n\nCo-Authored-By: Claude Sonnet 5.5 <noreply@anthropic.com>\nCo-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>\n' "$pr" "$item" "$title" > "$msg"
+        [ -s "$msg" ] || printf 'Merge #%s (item %s): %s\n\nReviewed by CodeRabbit, its threads answered; CI green on the merged head.\n\nCo-Authored-By: Claude Sonnet 5.5 <noreply@anthropic.com>\nCo-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>\n' "$pr" "$item" "$title" | write_into "$msg"
         MERGE_QUEUE_DIR="$qd" bash "$here/q-add.sh" "$wt:$pr:$item:$title" > /dev/null && unwait "$wt:$pr:$item:$title"
         log "#$pr ($item): CodeRabbit clean, queued" ;;
       open*)
         head=$(git -C "$T/$wt" rev-parse HEAD 2>/dev/null) || continue
-        mark="/tmp/lead-cc/cr-fixed-$pr-$head"
+        mark="$qd/cr-fixed-$pr-$head"
         if [ -e "$mark" ]; then continue; fi
-        touch "$mark"
+        touch "$mark" || continue
         brief="$qd/briefs/cr-$pr.md"
-        sed "s/@PR@/$pr/g; s/@ITEM@/$item/g" "$here/cr-fix-brief.md" > "$brief"
+        sed "s/@PR@/$pr/g; s/@ITEM@/$item/g" "$here/cr-fix-brief.md" | write_into "$brief" || continue
         acct=${accounts[$((turn % ${#accounts[@]}))]}; turn=$((turn + 1))
-        perl -MPOSIX=setsid -e 'fork and exit; setsid; open STDIN,"<","/dev/null"; open STDOUT,">>","/tmp/lead-cc/launch-cr.log"; open STDERR,">>&STDOUT"; exec @ARGV' \
-          bash "$here/claude-run.sh" "$T/$wt" "$brief" "cr-$pr-${head:0:8}" "$acct" sonnet
+        # CR_SWEEP_RUNNER stands in for claude-run.sh in the tests.
+        LAUNCH_LOG="$qd/launch-cr.log" perl -MPOSIX=setsid -e 'fork and exit; setsid; open STDIN,"<","/dev/null"; open STDOUT,">>",$ENV{LAUNCH_LOG}; open STDERR,">>&STDOUT"; exec @ARGV' \
+          bash "${CR_SWEEP_RUNNER:-$here/claude-run.sh}" "$T/$wt" "$brief" "cr-$pr-${head:0:8}" "$acct" sonnet
         log "#$pr ($item): CodeRabbit ${state}, helper started on $(basename "$acct")" ;;
     esac
   done < "$W"
-  sleep 180
+  sleep "${CR_SWEEP_PAUSE:-180}"
 done

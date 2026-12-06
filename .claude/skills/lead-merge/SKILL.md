@@ -191,7 +191,12 @@ to it; the tests are `scripts/merge-queue.test.mjs`.
   entries back without asking it and CodeRabbit posts new findings on the heads the queue makes by taking alpha in. The
   queue merges only on `clean`. On `open N` the entry moves from `merge-queue.txt` to `cr-wait.txt` in the queue's folder
   ("#N has N open CodeRabbit findings: back to cr-wait"), for `cr-sweep.sh` to hand on. On anything else (`pending`,
-  `none`, GitHub not readable) it stays queued and nothing merges that pass.
+  `none`, GitHub not readable) it stays queued and nothing merges that pass. Both ways of merging are given the head the
+  pass checked (`EXPECT_HEAD`), and `merge-disjoint.sh` and `finish-item.sh` refuse any other, so a push after the check
+  waits for its own review.
+- **`cr-sweep.sh` keeps its state in the queue's folder** (`MERGE_QUEUE_DIR`): the wait file, the merge messages, the
+  briefs, the fixer markers and the launch log. It starts only when that folder and its `briefs` and `merge-msgs` are
+  this user's own, not links, and mode 700, and it writes each file beside its place and moves it in.
 
 ## 3. Merge, mark, push, clean up
 
