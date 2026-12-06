@@ -66,6 +66,19 @@ describe("a session's sent files", () => {
     expect(old).toEqual([]);
   });
 
+  it("takes back only its own entry when two files are kept in the same millisecond (CodeRabbit, PR 537)", async () => {
+    const { files } = make();
+    const a = await files.prepare("s1", "one", [out("a.txt", "file")]);
+    const b = await files.prepare("s1", "two", [out("b.txt", "file")]);
+    const first = files.keep("s1", "one", a.saved, 7_000);
+    const second = files.keep("s1", "two", b.saved, 7_000);
+    expect(second).not.toBe(first);
+    // The first file is refused, so its entry goes; the second one's stays.
+    files.drop("s1", first);
+    const left = JSON.parse(storage.get(SENT_FILES_KEY)!).s1 as Record<string, { text: string }>;
+    expect(Object.values(left).map((e) => e.text)).toEqual(["two"]);
+  });
+
   it("forgets a closed session's book and lets go of its previews only; a restore keeps only the sessions still there", async () => {
     const { files } = make();
     const a = await files.prepare("s1", "", [out("a.png", "image")]);

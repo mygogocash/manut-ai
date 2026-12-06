@@ -10,7 +10,7 @@ const INLINE_EXTS = new Set(["png", "jpg", "jpeg", "gif", "webp"]);
 export const INLINE_MAX = 5 * 1024 * 1024;
 
 /** Whether this file goes to the agent as a picture (else it is named by its saved path). */
-export const inlinePicture = (name: string, size: number) => INLINE_EXTS.has(extOf(name)) && size <= INLINE_MAX;
+export const inlinePicture = (name: string, size: number, kind?: string) => kind !== "file" && INLINE_EXTS.has(extOf(name)) && size <= INLINE_MAX;
 
 /** What the agent reads: the text as typed, then one line per file it should open with its own tools. */
 export function wireText(typed: string, paths: string[]): string {

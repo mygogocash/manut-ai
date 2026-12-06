@@ -156,8 +156,9 @@ Has: the diff (`DiffView`, which the pane beside a lane draws again), the termin
 markdown), and (this branch) the lane row and its mono branch tag, and the pane's Tests box, which draws the command, the
 result that was read, the lines in which the runner said what was wrong and the end of the run's output, as the board's Tests box
 draws a run. The test results are the canvas's: one tag ("Checked: 14 tests passed", beside "Tests failed", "Not run yet" and
-"Running tests" in the working tag) and one line ("Edited 3 files and ran 14 tests", item 250). Lacks: the trace with tokens and
-baht per call.
+"Running tests" in the working tag) and one line ("Edited 3 files and ran 14 tests", item 250). Part (item 247): each turn's
+activity line ends with the tokens its agent reported (Claude Code), and its cost in baht when one was reported; one row per turn,
+not per model call, and Codex and Pi report none yet. Lacks: the trace with tokens and baht per call.
 
 ## Needs the owner
 

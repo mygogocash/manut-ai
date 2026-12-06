@@ -22,7 +22,7 @@ import type { MachineProject, MachineWork, PictureChunk, ProjectIdentity } from 
 export const MAX_PICTURE_BYTES = 4 * 1024 * 1024;
 export const PICTURE_CHUNK_BYTES = 32 * 1024;
 export interface MachineDeps {
-  sessions: Pick<SessionsStore, "getState" | "loadAgents" | "openLane" | "route" | "byKey" | "machineLoad">;
+  sessions: Pick<SessionsStore, "getState" | "loadAgents" | "openLane" | "route" | "routeFile" | "byKey" | "machineLoad">;
   store: Pick<Store, "getState" | "actions">;
   host: Pick<SessionHost, "machineMemory" | "diskWatch" | "laneProjects">;
   identity(cwd: string): Promise<ProjectIdentity | null>;
@@ -166,6 +166,16 @@ export function fromMachine(d: MachineDeps, image = raster): MachineWork {
       const denied = may();
       if (denied) return denied;
       return await d.sessions.route(session.id, message) ? null : "not_taken";
+    },
+    sendFile: async (chat, message, file, may) => {
+      const session = d.sessions.byKey(chat);
+      if (!session || session.view !== "chat" || sessionMode(d.sessions.getState().agents, session) !== "chat") return "no_chat";
+      const denied = may();
+      if (denied) return denied;
+      // Masked here as well as by the shell's gate, so the agent never sees a key the person pasted even where no shell checked
+      // it (masking text already masked changes nothing). The words go nowhere but the session's own folder and the agent.
+      const masked = { name: maskSecrets(file.name), text: maskSecrets(file.text) };
+      return await d.sessions.routeFile(session.id, message, masked, may);
     },
     picture: async (p): Promise<PictureChunk | null> => {
       const item = d.store.getState().chats[p.chat]?.items.find((i) => (i.kind === "user" || i.kind === "assistant") && i.id === p.message);
