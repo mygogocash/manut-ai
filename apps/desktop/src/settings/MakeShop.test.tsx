@@ -42,15 +42,15 @@ afterEach(() => setLang("en"));
 describe("the form", () => {
   it("asks for the shop's name, the person's own and the kind of shop, the three templates by name and None of these", () => {
     const html = draw();
-    expect(words(html)).toContain("You're signed in and not in a shop yet. Make yours here: you're its owner from the start.");
-    expect(words(html)).toContain("Shop name Customers see this name in replies.");
-    expect(words(html)).toContain("Your name The name your shop knows you by.");
+    expect(words(html)).toContain("You're signed in and not in a workspace yet. Make yours here: you're its owner from the start.");
+    expect(words(html)).toContain("Workspace name Customers see this name in replies.");
+    expect(words(html)).toContain("Your name The name your workspace knows you by.");
     for (const name of ["Handmade and gifts", "Clothes and accessories", "Packaged food and drinks", "None of these"]) {
       expect(words(html)).toContain(name);
     }
     expect(words(html)).toContain("Candles, soap, crafts and gift sets.");
     expect(tag(html, "make-submit")).not.toContain("disabled");
-    expect(words(html)).toContain("Make my shop");
+    expect(words(html)).toContain("Make my workspace");
     // Nothing is said before anything was tried.
     expect(html).not.toContain('data-testid="make-notice"');
     // Each box takes no more than the API keeps.
@@ -59,7 +59,7 @@ describe("the form", () => {
   });
 
   it("says in Practice that the shop stays on this computer and nothing is sent", () => {
-    expect(words(draw({}, { practice: true }))).toContain("Practice: the shop is made on this computer only. Nothing is sent, and it goes when the app closes.");
+    expect(words(draw({}, { practice: true }))).toContain("Practice: the workspace is made on this computer only. Nothing is sent, and it goes when the app closes.");
   });
 
   it("hands each field's typing and each pick to the flow, and a submit to Make my shop", () => {
@@ -85,7 +85,7 @@ describe("the form", () => {
     for (const id of ["make-name", "make-owner", "make-submit", ...SHOP_KINDS.map((kind) => `make-kind-${kind}`)]) {
       expect(byId(p, id).props.disabled, id).toBe(true);
     }
-    expect(words(draw({ busy: true }))).toContain("Making your shop…");
+    expect(words(draw({ busy: true }))).toContain("Making your workspace…");
   });
 
   it("says what is missing next to the field it is about", () => {
@@ -100,15 +100,15 @@ describe("the form", () => {
   it("says that the shop is made and is the person's, in place of the form", () => {
     const shop = { id: "pilot:made", name: "Khao Hom", owner: "Dao", role: "owner" as const };
     const html = draw({ made: shop });
-    expect(words(html)).toBe("Khao Hom is made, and it's yours It's in your shops now. Its routines wait for you to switch them on.");
+    expect(words(html)).toBe("Khao Hom is made, and it's yours It's in your workspaces now. Its routines wait for you to switch them on.");
     expect(html).not.toContain("make-submit");
-    expect(words(draw({ made: shop }, { practice: true }))).toContain("Practice: it's in your shops until the app closes. Nothing was sent.");
+    expect(words(draw({ made: shop }, { practice: true }))).toContain("Practice: it's in your workspaces until the app closes. Nothing was sent.");
   });
 
   it("says plainly that the made shop's team waits for Manut AI, and why, when the API says so", () => {
     const shop = { id: "pilot:made", name: "Khao Hom", owner: "Dao", role: "owner" as const };
-    expect(words(draw({ made: shop, waits: true }))).toBe("Khao Hom is made, and it's yours It's in your shops now. Your team starts " +
-      "work once someone at Manut AI has checked your new shop: until then nothing runs and no AI is used.");
+    expect(words(draw({ made: shop, waits: true }))).toBe("Khao Hom is made, and it's yours It's in your workspaces now. Your team starts " +
+      "work once someone at Manut AI has checked your new workspace: until then nothing runs and no AI is used.");
   });
 });
 
@@ -116,20 +116,20 @@ describe("what each answer says", () => {
   it("says every refusal in plain words, sign-ups not open above all", () => {
     setLang("en");
     const said = (code: string, message = "") => makeNoticeWords({ kind: "refused", code, message });
-    expect(said("sign_ups_closed")).toBe("Making your own shop isn't open yet. For now, Manut AI sets each shop up with its owner.");
-    expect(said("invalid_name")).toBe("A shop's name is 1 to 80 characters.");
+    expect(said("sign_ups_closed")).toBe("Making your own workspace isn't open yet. For now, Manut AI sets each workspace up with its owner.");
+    expect(said("invalid_name")).toBe("A workspace's name is 1 to 80 characters.");
     expect(said("invalid_owner_name")).toBe("Your name is 1 to 80 characters.");
-    expect(said("unknown_template")).toBe("Manut AI doesn't have that kind of shop. Pick another, or None of these.");
-    expect(said("too_many_shops")).toBe("You've made 3 shops, which is as many as one account can make.");
-    expect(said("sign_ups_full")).toBe("Manut AI has opened as many new shops today as it can. Try again tomorrow.");
+    expect(said("unknown_template")).toBe("Manut AI doesn't have that kind of business. Pick another, or None of these.");
+    expect(said("too_many_shops")).toBe("You've made 3 workspaces, which is as many as one account can make.");
+    expect(said("sign_ups_full")).toBe("Manut AI has opened as many new workspaces today as it can. Try again tomorrow.");
     expect(said("rate_limited")).toBe("Too many tries from this computer. Wait a minute, then try again.");
-    expect(said("unavailable")).toBe("Your shop wasn't made just now. Try again in a minute.");
+    expect(said("unavailable")).toBe("Your workspace wasn't made just now. Try again in a minute.");
     expect(said("signed_out")).toBe(t("rt.signedOut"));
     expect(said("offline")).toBe(t("rt.offline"));
     // A code the page has no words for is said in the runtime's own, and one with none in the page's.
     expect(said("not_yet", "Not in this runtime yet.")).toBe("Not in this runtime yet.");
     expect(said("internal")).toBe("That didn't work. Try again.");
-    expect(makeNoticeWords({ kind: "missing", field: "kind" })).toBe("Pick the kind of shop, or None of these.");
+    expect(makeNoticeWords({ kind: "missing", field: "kind" })).toBe("Pick the kind of business, or None of these.");
   });
 
   it("has every word in each language", () => {

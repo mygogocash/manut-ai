@@ -292,7 +292,7 @@ test.describe("See the team", () => {
     await openAlone(page);
     await expect(tiles(page).filter({ has: page.getByTestId("team-default") })).toHaveCount(1);
     const suggest = page.getByTestId("team-suggest");
-    await expect(suggest).toContainText("Most shops start with:");
+    await expect(suggest).toContainText("Most teams start with:");
     for (const m of ["nam", "pim", "ton"]) await expect(page.getByTestId(`team-suggest-${m}`)).toBeVisible();
     // the top bar's Add is there too: where the team is the lead alone is where Add is wanted most
     await expect(page.getByTestId("team-add-open")).toBeVisible();
@@ -1092,7 +1092,7 @@ test.describe("two shops of one owner", () => {
     // the person moves to their other shop before the 8 seconds are up, and the toast is still there, as a toast outlives its page
     await switchTo(page, DOK.name);
     await removed.getByRole("button", { name: "Undo" }).click();
-    const elsewhere = toasts(page).filter({ hasText: "Friren was removed from another shop. Switch back to that shop to bring Friren back." });
+    const elsewhere = toasts(page).filter({ hasText: "Friren was removed from another workspace. Switch back to that workspace to bring Friren back." });
     await expect(elsewhere).toHaveCount(1);
     expect(await calls("team.add")).toHaveLength(0);
     expect(await calls("team.remove")).toHaveLength(1);
@@ -1125,7 +1125,7 @@ test.describe("two shops of one owner", () => {
     // the person moves to their other shop before the 8 seconds are up: a bot is named by its id alone, so the same id there is another member
     await switchTo(page, DOK.name);
     await joined.getByRole("button", { name: "Give a first job" }).click();
-    await expect(toasts(page).filter({ hasText: "Pim joined your team in another shop. Switch back to that shop to give Pim a first job." })).toHaveCount(1);
+    await expect(toasts(page).filter({ hasText: "Pim joined your team in another workspace. Switch back to that workspace to give Pim a first job." })).toHaveCount(1);
     // and no member was opened: the one chosen in the store is still the one that was
     const chosen = await page.evaluate(async () => {
       const store = (await import(/* @vite-ignore */ "/src/state/store.ts" as string)) as { getStore(): { getState(): { selectedBot: string | null } } };
