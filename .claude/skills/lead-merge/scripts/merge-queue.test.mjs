@@ -239,9 +239,9 @@ function lane(name, { lookahead = 3 } = {}) {
     writeFileSync(join(home, "q", "merge-queue.txt"), ks.map((k) => `cc-item-${k}:${40 + k}:299z:Item ${k}\n`).join(""));
   };
   const runs = (list) => writeFileSync(join(bin, "runs.json"), JSON.stringify(list));
-  /** One pass of the queue: its return code and what it logged. */
-  const pass = () => {
-    const out = spawnSync("bash", ["-c", '. "$0"; pass; echo "rc=$?"', queue], { env, encoding: "utf8" });
+  /** One pass of the queue, with `extra` added to its environment: its return code and what it logged. */
+  const pass = (extra = {}) => {
+    const out = spawnSync("bash", ["-c", '. "$0"; pass; echo "rc=$?"', queue], { env: { ...env, ...extra }, encoding: "utf8" });
     assert.equal(out.status, 0, out.stderr);
     return { rc: Number(/rc=(\d+)\s*$/.exec(out.stdout)[1]), log: out.stdout, err: out.stderr };
   };
@@ -705,6 +705,20 @@ describe("CodeRabbit's review before a merge (item 299e)", () => {
     setReview(l.bin, 41, { open: 0 });
     assert.match(l.pass().log, /merging #41/);
   });
+  it("merges on green CI alone with CR_GATE=off, without reading CodeRabbit, and gates by default", () => {
+    // The owner, 6 Dec 2026: "for pending pr if ci pass merge it". Findings are fixed afterwards, in follow-ups.
+    const { l, head } = greenFront("cr-gate-off");
+    setReview(l.bin, 41, { open: 2 });
+    const p = l.pass({ CR_GATE: "off" });
+    assert.equal(p.rc, 0, p.err);
+    assert.match(p.log, /merging #41 \(299z\)/);
+    assert.equal(l.remote("alpha^2"), head);
+    assert.equal(crReads(l), 0, "CodeRabbit is not read");
+    const on = greenFront("cr-gate-default");
+    setReview(on.l.bin, 41, { open: 2 });
+    assert.match(on.l.pass().log, /#41 has 2 open CodeRabbit findings: back to cr-wait/);
+  });
+
   it("merges only the head it checked: a green push while CodeRabbit is read is not merged without a review", () => {
     const { l, head, before } = greenFront("cr-moved");
     setReview(l.bin, 41, { open: 0 });
