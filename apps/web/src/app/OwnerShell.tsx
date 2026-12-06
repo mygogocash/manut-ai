@@ -35,6 +35,7 @@ import { ManutThread, type ManutThreadProps } from "./ManutThread";
 import type { ApiMode } from "../api";
 import { MacTab } from "./mac/MacTab";
 import { createWebPrefsStore } from "./prefs";
+import { isAppChatPath } from "../open/chatLink";
 import type { PracticeBackend } from "./mac/practice";
 import type { AppStrings } from "./strings";
 
@@ -75,7 +76,16 @@ export function tabOfView(view: ShellView, pinned: ReadonlySet<string> = new Set
   return view === "today" || view === "needs" ? "home" : view === "chat" ? "manut" : "more";
 }
 
-const go = (view: ShellView) => {
+/// Opens a view. From a chat's own address (`/app/chat/...`) the path has to change too: the hash alone leaves the chat path
+/// matching, so the chat would stay on screen. A pushed path is announced as `popstate` (what `usePathname` listens to) and
+/// `hashchange` (what the shell's hash reader listens to), since `pushState` fires neither.
+export const go = (view: ShellView) => {
+  if (isAppChatPath(window.location.pathname)) {
+    window.history.pushState(null, "", `/app/#${view}`);
+    window.dispatchEvent(new PopStateEvent("popstate"));
+    window.dispatchEvent(new HashChangeEvent("hashchange"));
+    return;
+  }
   window.location.hash = view;
 };
 

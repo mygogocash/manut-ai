@@ -275,6 +275,7 @@ export function OwnerApp({ cloud: transport }: {
         setSignOutError(ended.refusal.kind === "offline" ? s.signOutOffline : s.signOutFailed);
         return;
       }
+      readSeq.current += 1;
       setNeeds(null);
       setReadAt(null);
       setAnswered(new Map());
@@ -318,6 +319,8 @@ export function OwnerApp({ cloud: transport }: {
     case "in":
       body = chatPath ? (
         <OneChat key={pathname} api={api} chat={chatRef} s={s} onSignedOut={() => {
+          // A read begun before this sign-out must not set the signed-in view again when it ends.
+          readSeq.current += 1;
           flow.reset(s.signedOutBody);
           setPhase({ name: "signIn" });
         }} />

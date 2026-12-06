@@ -595,8 +595,9 @@ export class BuddyChat {
     this.link.emit({ event: "message", ...at, id: `${exchange.thread.id}/${exchange.answer.id}`, text: answerText(exchange.answer) });
     this.link.emit({ event: "turn.end", ...at, outcome: "done" });
     // The main chat's first message made a conversation: it is listed with the others from now on. A prepared conversation's first
-    // message gives it its id on the API, so it is announced too: the list re-reads and the row gets its link (Copy link).
-    if (api === null) this.link.emit({ event: "thread.added", bot: TEAM, thread: conv.id, title: conv.title });
+    // message gives it its id on the API, so it is announced too: the list re-reads and the row gets its link (Copy link). Its announcement carries the
+    // conversation's `session`, because an unscoped one is read as the main chat's own and would make this conversation the main one.
+    if (api === null) this.link.emit({ event: "thread.added", ...at, thread: conv.id, title: conv.title });
     return { input_id: `${exchange.thread.id}/${exchange.message.id}` };
   }
 

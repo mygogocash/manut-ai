@@ -21,7 +21,7 @@ const row = (workspace: string, chat = CHAT): ThreadRow => ({ thread: `chat-new-
   running: false, needs: false, message_count: 2, kind: "chat", link: { workspace, chat } });
 
 /** An app with `list` and `current`, whose threads for each workspace are `threads`; it records every call. */
-function app(list: ShopRow[], current: string | null, threads: Record<string, ThreadRow[]> = {}, opts: { switchRefused?: boolean; origin?: string | null } = {}) {
+function app(list: ShopRow[], current: string | null, threads: Record<string, ThreadRow[]> = {}, opts: { switchRefused?: boolean; threadGone?: boolean; origin?: string | null } = {}) {
   const calls: string[] = [];
   const said: { text: string; action?: string; run?: () => void }[] = [];
   const opened: string[] = [];
@@ -34,7 +34,10 @@ function app(list: ShopRow[], current: string | null, threads: Record<string, Th
       if (!opts.switchRefused) shown = shop;
     },
     loadThreads: async (bot) => void calls.push(`load ${bot}`),
-    openThread: async (bot, thread) => void calls.push(`open ${bot} ${thread}`),
+    openThread: async (bot, thread) => {
+      calls.push(`open ${bot} ${thread}`);
+      return !opts.threadGone;
+    },
     origin: () => (opts.origin === undefined ? "https://dev.manut.xyz" : opts.origin),
     openUrl: async (url) => void opened.push(url),
     say: (text, extra) => {
@@ -76,6 +79,12 @@ describe("following a chat link", () => {
     expect(await followChatLink({ workspace: HELPED.id, chat: CHAT }, a.deps)).toBe(false);
     expect(a.calls).toEqual([]);
     expect(a.said[0]?.text).toBe(t("clink.notHere"));
+  });
+
+  it("offers the browser when the chat was deleted between the list and the open", async () => {
+    const gone = app([OWNED], OWNED.id, { [OWNED.id]: [row(OWNED.id)] }, { threadGone: true });
+    expect(await followChatLink({ workspace: OWNED.id, chat: CHAT }, gone.deps)).toBe(false);
+    expect(gone.said[0]?.text).toBe(t("clink.notHere"));
   });
 
   it("says the same for a chat the workspace does not hold, and for a switch that was refused", async () => {

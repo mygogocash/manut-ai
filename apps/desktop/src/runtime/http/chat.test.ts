@@ -180,7 +180,7 @@ describe("a conversation made with New thread", () => {
       { event: "turn.start", bot: "buddy", session: row.thread, since: expect.any(Number) },
       { event: "message", bot: "buddy", session: row.thread, id: `${chatId(1)}/m2`, text: answerTo("Plan next week's posts") },
       { event: "turn.end", bot: "buddy", session: row.thread, outcome: "done" },
-      { event: "thread.added", bot: "buddy", thread: row.thread, title: expect.any(String) },
+      { event: "thread.added", bot: "buddy", session: row.thread, thread: row.thread, title: expect.any(String) },
     ]);
     expect((await req("thread.list", { bot: "buddy" })).threads.find((r: { thread: string }) => r.thread === row.thread).link)
       .toEqual({ workspace: expect.any(String), chat: chatId(1) });

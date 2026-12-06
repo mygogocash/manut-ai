@@ -9,7 +9,7 @@ import { readNeeds } from "../src/app/needs";
 import { stubApi } from "./helpers";
 import { practiceBackend } from "../src/app/mac/practice";
 import { shellViewOf, tabOf } from "../src/app/OwnerApp";
-import { OwnerShell, tabOfView, type ShellView } from "../src/app/OwnerShell";
+import { go, OwnerShell, tabOfView, type ShellView } from "../src/app/OwnerShell";
 import { MOBILE_SHELL } from "../src/app/shellSwitch";
 import { en as s } from "../src/app/strings";
 
@@ -78,6 +78,25 @@ describe("the shell's places", () => {
     expect(window.location.hash).toBe("#chat");
     fireEvent.click(screen.getByTestId("shell-tab-more"));
     expect(window.location.hash).toBe("#more");
+  });
+
+  it("leaves a chat's own path when a tab is chosen there, and tells both the path and the hash readers", () => {
+    window.history.pushState(null, "", "/app/chat/a-chat");
+    const heard: string[] = [];
+    const onPop = () => heard.push("popstate");
+    const onHash = () => heard.push("hashchange");
+    window.addEventListener("popstate", onPop);
+    window.addEventListener("hashchange", onHash);
+    try {
+      go("more");
+      expect(window.location.pathname).toBe("/app/");
+      expect(window.location.hash).toBe("#more");
+      expect(heard).toEqual(["popstate", "hashchange"]);
+    } finally {
+      window.removeEventListener("popstate", onPop);
+      window.removeEventListener("hashchange", onHash);
+      window.history.pushState(null, "", "/");
+    }
   });
 
   it("gives Needs you a Back to Home, and Your machines a Back to More", () => {

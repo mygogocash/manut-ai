@@ -63,7 +63,7 @@ export interface ThreadOps {
 }
 
 export type ThreadEvent =
-  | { event: "thread.added"; bot: string; thread: string; title: string }
+  | { event: "thread.added"; bot: string; thread: string; title: string; /** Set on a prepared conversation's announcement, so the main chat does not take it for its own. */ session?: string }
   | { event: "thread.removed"; bot: string; thread: string }
   /** The bot's main-chat answer (`message`) held an ```manut-thread``` block: the bridge opened `thread` for it and
    *  sent the block's task there. The main chat shows one link line under that answer. */

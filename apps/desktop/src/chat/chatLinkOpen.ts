@@ -28,7 +28,9 @@ export interface ChatLinkDeps {
   threads(bot: string): readonly ThreadRow[];
   switchShop(shop: string): Promise<void>;
   loadThreads(bot: string): Promise<void>;
-  openThread(bot: string, thread: string): Promise<void>;
+  /** False when the chat is gone (deleted since the list was read); a transient read failure still counts as opened, as the
+   *  chat itself shows that error. */
+  openThread(bot: string, thread: string): Promise<boolean>;
   /** The web app's origin, where "Open in the browser" goes, or null where there is none to name. */
   origin(): string | null;
   openUrl(url: string): Promise<void>;
@@ -67,8 +69,11 @@ export async function followChatLink(ref: ChatLinkRef, deps: ChatLinkDeps = appD
       }
       const row = deps.threads(MANUT).find((r) => r.link?.workspace === ref.workspace && r.link.chat === ref.chat);
       if (row) {
-        await deps.openThread(MANUT, row.thread);
-        return true;
+        // A chat deleted after the list was read refuses the open; the store shows that in the chat, but the link still owes the
+        // person the browser fallback, so it is reported as not opened.
+        if (await deps.openThread(MANUT, row.thread)) return true;
+        notHere(ref, deps);
+        return false;
       }
     }
   }

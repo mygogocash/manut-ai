@@ -368,7 +368,7 @@ export interface Actions {
    *  box, where they were picked before the thread existed); one the agent no longer offers is said in the thread. */
   newThreadWith(bot: string, first: string, away?: boolean, extra?: { files?: OutFile[]; choice?: BoxChange }): Promise<string | null>;
   /** Show thread `thread` of `bot` (reads its messages the first time); null = the bot's main chat. */
-  openThread(bot: string, thread: string | null): Promise<void>;
+  openThread(bot: string, thread: string | null): Promise<boolean>;
   /** A thread's messages as the runtime keeps them, read and nothing more: no chat opens, nothing in the store changes (item 97,
    *  another chat's context brought into a box). */
   readThread(bot: string, thread: string): Promise<{ id?: string; role: "user" | "assistant"; text: string }[]>;
@@ -1083,7 +1083,8 @@ export function createStore(bridge: BridgeLike, opts: StoreOptions = {}): Store 
     Promise.allSettled(selectSidebarBots(state).filter((b) => b.name !== first && online(b)).map((b) => loadThreads(b.name))).then(() =>
       dispatch({ type: "threads.loading", on: false }),
     );
-  const loadThread = async (bot: string, thread: string) => {
+  /** False only when the runtime says the thread is gone; any other failure is shown in the chat and still returns true. */
+  const loadThread = async (bot: string, thread: string): Promise<boolean> => {
     const key = threadRoute(bot, thread);
     const since = now();
     try {
@@ -1094,7 +1095,9 @@ export function createStore(bridge: BridgeLike, opts: StoreOptions = {}): Store 
       if (row && res.cwd && res.cwd !== row.cwd) dispatch({ type: "thread.upsert", bot, row: { ...row, cwd: res.cwd } });
     } catch (e) {
       dispatch({ type: "chat.failed", bot: key, message: errText(e) });
+      return (e as { code?: unknown }).code !== "thread_not_found";
     }
+    return true;
   };
   /** The thread a `session`-tagged event belongs to, when it is one of the bot's threads. */
   const threadOf = (ev: BridgeEvent) => (ev.session ? (state.threads[ev.bot] ?? []).find((r) => r.thread === ev.session) : undefined);
@@ -1902,9 +1905,12 @@ export function createStore(bridge: BridgeLike, opts: StoreOptions = {}): Store 
     },
     async openThread(bot, thread) {
       if (state.ui.roster && state.bots.some((b) => b.name === bot)) listBot(bot, true);
-      if (!thread) return selectBot(bot);
+      if (!thread) {
+        await selectBot(bot);
+        return true;
+      }
       dispatch({ type: "ui.thread", bot, thread });
-      if (!state.chats[threadKey(bot, thread)]?.loaded) await loadThread(bot, thread);
+      return state.chats[threadKey(bot, thread)]?.loaded ? true : await loadThread(bot, thread);
     },
     async threadSend(bot, thread, text, how) {
       const key = threadRoute(bot, thread);
