@@ -223,6 +223,15 @@ const SHOP_ROUTES: ReadonlyMap<string, ShopRouteEntry> = new Map([
       target: callChat,
     },
   }],
+  // The owner's pin on a task thread (item 343), kept with the thread so it follows them to every device.
+  ["/v1/web/chat/threads/pin", {
+    POST: {
+      method: "POST",
+      innerPath: "/v1/chat/threads/pin",
+      keys: { exact: ["id", "pinned"] },
+      target: callChat,
+    },
+  }],
   ["/v1/web/chat/threads/remove", {
     POST: {
       method: "POST",

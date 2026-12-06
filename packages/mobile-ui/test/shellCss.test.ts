@@ -330,8 +330,8 @@ const modalSheetSlidesByTrSlide: Check = (sheet) =>
 const modalSheetUsed = sheets.some((s) => s.rules.some((r) => r.selector.includes(".pf-modal-sheet")));
 
 /** The classes that are a button or a link in the markup, so a rule for them is a touch target as much as `button` is. */
-const TOUCH_CLASSES = new Set([".k-btn", ".ui-ib", ".pf-row", ".pf-card", ".pf-pill", ".pf-round", ".ps-tab", ".ps-practice-exit", ".pc-composer", ".pc-input", ".pc-send", ".pc-again", ".mh-tile", ".mh-open", ".mh-more", ".mh-item", ".mh-choice", ".mh-search", ".pf-act", ".pf-act-sr", ".pf-new", ".pf-join-btn"]);
-const COMPOSER_CLASSES = [".pf-pill", ".pf-round", ".pf-send", ".pf-box", ".pc-composer", ".pc-input", ".pc-send"];
+const TOUCH_CLASSES = new Set([".k-btn", ".ui-ib", ".pf-row", ".pf-card", ".pf-pill", ".pf-round", ".ps-tab", ".ps-practice-exit", ".pc-composer", ".pc-input", ".pc-send", ".pc-again", ".pc-plus", ".pc-attach-btn", ".pc-field", ".pc-chip-x", ".mh-tile", ".mh-open", ".mh-more", ".mh-item", ".mh-choice", ".mh-search", ".pf-act", ".pf-act-sr", ".pf-new", ".pf-join-btn"]);
+const COMPOSER_CLASSES = [".pf-pill", ".pf-round", ".pf-send", ".pf-box", ".pc-composer", ".pc-input", ".pc-send", ".pc-plus"];
 const TOUCH_TOKEN = /^var\(--touch(?:-[\w-]+)?\)$/;
 
 /** The last compound of a selector, split on whitespace and combinators outside brackets and parentheses. */
