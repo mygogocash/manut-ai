@@ -66,8 +66,8 @@ A key can arrive split across reads. The daemon reads up to `COALESCE_BYTES` (64
 macOS hands a terminal's output over about 1 KiB a read, so a key a program writes at once nearly always lands in one
 batch. The masker holds back only the end of a batch's current line, and only while it could still be part of a key:
 
-- the line is unended and its last run is token-shaped (letters, digits, `_`, `-`, `+`, `/`, `=`) or follows a secret's
-  name and `=` or `:`;
+- the line is unended and its last run is token-shaped (letters, digits, `_`, `-`, `+`, `/`, `=`, and since 205b `.`
+  and `:`) or follows a secret's name and `=` or `:`;
 - the held text is at most 512 bytes and is held at most 8 ms past the batch that brought it, then flushed.
 
 A flush masks what is held as it stands, and in addition masks a trailing run that starts with a known prefix
@@ -116,9 +116,15 @@ From item 205: the core's masker masks about 150 MiB/s at opt-level 3, 0.40 to 0
 
 - **205b. The stream masker, alone.** `term_daemon/mask_stream.rs`: the text view over the scanner, `mask_spans` in
   `mask.rs` with its equality test, the cell-width mask, the holdback and flush, the streaming key block; the tests
-  above that need no daemon. Opus.
+  above that need no daemon. Opus. Built (6 Dec 2026, `docs/decisions/205b-stream-masker.md`): `StreamMasker` with
+  `feed(bytes, now)`, `poll(now)`, `deadline()` and `flush()`, not yet called by the daemon. Where it differs from the
+  text above: the held run also takes `.` and `:` (a JSON web token's dots, a Telegram token's colon); what is held and
+  what a flush masks are found by reading the line again with made-up continuations rather than from a list of
+  prefixes and names, so every pattern the table has is covered; a breaking control flushes the text before it as a
+  time out does; a sequence or a character cut by a read's end is held with the text before it. Its mutants are in
+  `check-mask-mutations.py`.
 - **205c. Into the daemon.** `Terminal::output` and the stderr reader mask through it; the ring, replay, ack and
-  handover tests; the page's note that the alternate screen is not masked yet. Sonnet, after 205b.
+  handover tests; the page's note that the alternate screen is not masked yet. Sonnet, after 205b. Built (6 Dec 2026, `docs/decisions/205c-masker-in-daemon.md`): only a terminal session is masked in the daemon, a pipe lane's stderr has a masker of its own and its stdout none; held text is released by `tick`, before an exit and by `Terminals::flush_held` before a handover; the page shows `termpanel.altNotMasked` while a terminal is on the alternate screen.
 - **205d. The alternate screen by cell.** A shadow emulator (a registry check first), cells masked after each batch.
   Opus, after 205c.
 - **205e. Showing keys on purpose.** Only if the owner wants it: an approval that shows one terminal's keys for a time.

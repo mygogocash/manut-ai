@@ -263,3 +263,24 @@
 .termpanel-away-return:hover {
   color: var(--ink);
 }
+
+/* The note that a full-screen program's screen is not masked yet (item 205c, Panel.tsx `termpanel-altnote`): a line over the pane's
+   top edge, on the terminal's own background, so the program's first row stays readable below it and it is never cut at 12 px. */
+.termpanel .term-wrap {
+  position: relative;
+}
+.termpanel-altnote {
+  position: absolute;
+  top: 0;
+  left: 0;
+  right: 0;
+  margin: 0;
+  padding: 2px 12px;
+  font-size: var(--fs-12);
+  line-height: 1.4;
+  color: var(--muted);
+  background: var(--term-bg, var(--bg));
+  border-bottom: 1px solid var(--line, transparent);
+  z-index: 2;
+  pointer-events: none;
+}

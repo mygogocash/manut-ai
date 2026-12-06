@@ -18,4 +18,5 @@ export const termpanel: Record<keyof typeof en, string> = {
   "termpanel.splitRightAction": "Split right",
   "termpanel.splitDownAction": "Split down",
   "termpanel.shellReturn": "Press {key} to start a new shell.",
+  "termpanel.altNotMasked": "Manut 目前还不会隐藏全屏程序画面上的密钥。终端中的其他位置会隐藏密钥。",
 };
