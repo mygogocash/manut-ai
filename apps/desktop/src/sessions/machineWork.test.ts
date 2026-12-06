@@ -277,3 +277,28 @@ it("holds back a file when a turn began during the rewind snapshot, and forgets 
   expect(stored.some((v) => v.includes("/files/notes.txt"))).toBe(true);
   expect(last.includes("/files/notes.txt")).toBe(false);
 });
+
+it("holds back a file when a linked Continue with chat began a turn during the rewind snapshot (item 343b, CodeRabbit PR 537)", async () => {
+  const s = await setup();
+  const a = await s.open();
+  const b = await s.open();
+  if (!a.ok || !b.ok) throw new Error("not queued");
+  await vi.waitFor(() => expect(s.chatStart).toHaveBeenCalledTimes(2));
+  // Chat b continues chat a, and both work in one folder, so only one of them may work at a time.
+  const list = s.sessions.getState().list;
+  const ra = list.find((r) => r.id === a.id)!, rb = list.find((r) => r.id === b.id)!;
+  ra.linkId = "link-a"; rb.continuedFrom = "link-a";
+  const dir = ra.lane?.worktree ?? ra.cwd;
+  if (rb.lane) rb.lane = { ...rb.lane, worktree: dir }; else rb.cwd = dir;
+  s.sinks.get(a.id)!({ event: "turn.start" });
+  s.sinks.get(a.id)!({ event: "turn.end", reason: "done" } as unknown as ChatEvent);
+  s.chatInput.mockClear();
+  // The first look passes; the linked chat's turn starts before the second, as it would while this file waited on the snapshot.
+  let looks = 0;
+  const may = () => {
+    if (++looks === 2) s.sinks.get(b.id)!({ event: "turn.start" });
+    return null;
+  };
+  expect(await s.sessions.routeFile(a.id, "Read this", { name: "notes.txt", text: "words" }, may)).toBe("not_taken");
+  expect(s.chatInput).not.toHaveBeenCalled();
+});

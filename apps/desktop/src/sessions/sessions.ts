@@ -1694,7 +1694,7 @@ export function createSessions(host: SessionHost, store: () => Store = getStore,
       // The rewind snapshot inside `input` awaits too, so a second file that passed the checks above beside the first can find the lane
       // busy by now: a turn running, or an ask waiting, would let this message join it, which a file never does (CodeRabbit, PR 537).
       await input(id, { ...p.input, id: lid }, LOCAL_OWNER, () => {
-        const refused = may() ?? (rec(id)?.view === "terminal" || mustHoldHere(id, key) || asksIn(store().getState(), key).length > 0 ? "not_taken" : null);
+        const refused = may() ?? (rec(id)?.view === "terminal" || waitsFor(id) || mustHoldHere(id, key) || asksIn(store().getState(), key).length > 0 ? "not_taken" : null);
         // Nothing is awaited between this look and the hand-over, so a turn that starts from here on starts with this message.
         if (!refused) store().dispatch({ type: "local.handoff", bot: key, id: lid });
         return refused;
