@@ -454,6 +454,22 @@ describe("a conflict in docs/backlog.md alone (item 299d)", () => {
   });
 });
 
+describe("a failed backlog rebuild leaves the plan alone (CodeRabbit on #595)", () => {
+  it("keeps an unstaged edit to docs/plan.md that the merge did not touch", () => {
+    const l = lane("backlog-fails-plan-edit");
+    const head = l.item(1, { "docs/backlog.md": "backlog of: item\n", "item-1.txt": "1\n" });
+    l.alpha({ "docs/backlog.md": "backlog of: alpha\n", "a.txt": TEN_LINES.replace("line 10\n", "line ten\n") });
+    l.queue(1);
+    l.runs([ghRun({ id: 21, branch: "feat/1", sha: head })]);
+    writeFileSync(join(l.bin, "backlog.fail"), "");
+    writeFileSync(join(l.wt(1), "docs", "plan.md"), "plan\nunsaved edit\n");
+    const p = l.pass();
+    assert.equal(p.rc, 0, p.err);
+    assert.match(l.file("merge-held.txt"), /conflict taking alpha in: docs\/backlog\.md/);
+    assert.equal(readFileSync(join(l.wt(1), "docs", "plan.md"), "utf8"), "plan\nunsaved edit\n");
+  });
+});
+
 describe("a conflict in docs/plan.md, settled by rows (item 299e)", () => {
   const row = (status, id, work) => `| ${status} | ${id}. ${work} | | Opus |`;
   const planOf = (rows) => ["# Plan", "", "| Order | Work | Waits on | Model |", "| --- | --- | --- | --- |", ...rows, "", "The end.", ""].join("\n");

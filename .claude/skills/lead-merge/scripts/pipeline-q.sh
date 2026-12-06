@@ -276,11 +276,11 @@ refresh() {
   esac
   # A step that failed after writing a file leaves it unlike the index, and the abort would then refuse: put the index's
   # copy back first (a no-op when nothing was written, and refused harmlessly for a path still unmerged), and say so if the
-  # merge is still going (CodeRabbit on #568). Each path on its own, since one checkout refuses all when one is unmerged.
+  # merge is still going (CodeRabbit on #568). Only the backlog is restored: plan_merged's plan is either still unmerged (git
+  # refuses) or staged (a no-op), and restoring it would destroy an unstaged plan edit in the worktree (CodeRabbit on #595).
   case "$files" in
     *docs/backlog.md*|*docs/plan.md*)
-      git -C "$d" checkout -q -- docs/backlog.md 2>/dev/null
-      git -C "$d" checkout -q -- docs/plan.md 2>/dev/null ;;
+      git -C "$d" checkout -q -- docs/backlog.md 2>/dev/null ;;
   esac
   REASON="conflict taking alpha in: ${files:-the merge would not start (local changes?)}"
   git -C "$d" merge --abort 2>/dev/null || {
