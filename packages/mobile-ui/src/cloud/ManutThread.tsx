@@ -287,9 +287,20 @@ function Thread({
   // One road for every refusal that ends the session: stop saving at once, then ask the account to check. Only a check that
   // confirms the person is still signed in lifts the latch (a fresh persistence generation): messages refused before it stay
   // out of `msgErasure`, so only what is read or sent afterwards is kept (CodeRabbit on #759).
+  // The account check is unconfirmed (it failed or answered "not sure"): sending stays locked and Try again offers the check once
+  // more on this same mount (CodeRabbit on #759: recovery after an unsuccessful check).
+  const [checkFailed, setCheckFailed] = useState(false);
+  const checkAgain = useRef<(() => void) | null>(null);
   const endSession = useCallback((why: SessionEndWhy = "session_ended") => {
     sessionEndedNow.current = true;
+    // Focus moves to the composer box before the lock disables Send or a receipt's Try again, so a keyboard user whose focus was
+    // on one of them is not left on a disabled control (the screens rule: move focus first, then change the state).
+    const active = document.activeElement;
+    if (active instanceof HTMLElement && active !== composerInput.current && active.closest(".pf-box, .pc-out")) {
+      composerInput.current?.focus();
+    }
     setSessionOver(true);
+    setCheckFailed(false);
     pendingSave.current = null;
     // Sending stops being offered at once, on every road that ends the session (a poll, a send, an earlier page): the
     // capability is restored only by a later successful switch read, and a read begun before this refusal is dropped
@@ -298,14 +309,29 @@ function Thread({
     setSwitch(false);
     const ending = ++endings.current;
     const seq = openSeq.current;
-    const check = onSessionEndedRef.current?.(why);
-    if (!check || typeof check.then !== "function") return;
-    void check.then((signedIn) => {
-      if (signedIn && mounted.current && seq === openSeq.current && ending === endings.current) {
-        sessionEndedNow.current = false;
-        setSessionOver(false);
-      }
-    });
+    const run = () => {
+      const check = onSessionEndedRef.current?.(why);
+      if (!check || typeof check.then !== "function") return;
+      const current = () => mounted.current && seq === openSeq.current && ending === endings.current;
+      void check.then(
+        (signedIn) => {
+          if (!current()) return;
+          if (signedIn) {
+            sessionEndedNow.current = false;
+            setSessionOver(false);
+            setCheckFailed(false);
+            checkAgain.current = null;
+          } else {
+            setCheckFailed(true);
+          }
+        },
+        () => {
+          if (current()) setCheckFailed(true);
+        },
+      );
+    };
+    checkAgain.current = run;
+    run();
   }, []);
   // A refusal for a helper on an owner-only route says nothing about the session, so it latches nothing; but the role may have
   // changed, so the account is checked, and sending is offered no more until a later read says otherwise (CodeRabbit on
@@ -355,6 +381,8 @@ function Thread({
     pendingSave.current = null;
     sessionEndedNow.current = false;
     setSessionOver(false);
+    setCheckFailed(false);
+    checkAgain.current = null;
     msgErasure.current = new Map();
     parked.current = null;
     anchor.current = null;
@@ -810,6 +838,22 @@ function Thread({
               sheet squeezed the composer into a sliver beside it (seen in the browser spec's screenshot). */}
           {sheet}
           {file && <AttachedChip words={w.attach} file={file} onRemove={() => setFile(null)} />}
+          {sessionOver && checkFailed && (
+            <button
+              type="button"
+              className="btn pc-again"
+              style={TOUCH}
+              data-testid="companion-recheck"
+              onClick={() => {
+                // This button is about to leave the page, so focus goes to the box first.
+                composerInput.current?.focus();
+                setCheckFailed(false);
+                checkAgain.current?.();
+              }}
+            >
+              {w.tryAgain}
+            </button>
+          )}
           <div className="pf-box">
             <div className="pf-send">
               <Composer

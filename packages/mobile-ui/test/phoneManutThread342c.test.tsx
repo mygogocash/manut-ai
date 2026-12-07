@@ -800,4 +800,64 @@ describe("shared ManutThread pass-on bounds, offline lock and keyboard focus", (
     // The committed send stays visible on screen, while its ended-session reread writes nothing new to the offline store.
     expect(puts.length).toBe(1);
   });
+
+  it("moves focus off Send before an ended session locks it, and offers Try again after an unconfirmed account check until one confirms", async () => {
+    let sentOnce = false;
+    const { client } = makeClient(async (r) => {
+      if (r.path === "/v1/web/chat/companion") return { status: 200, body: { current: { id: "cmp-1", segment: 1 }, earlier: [] } };
+      if (r.path === "/v1/web/chat/threads/cmp-1") {
+        if (sentOnce) return { status: 401, body: { error: "signed_out" } };
+        return { status: 200, body: { messages: [{ id: "m1", from: "owner", text: "Initial", at: iso(T0 - 60_000) }], next: null } };
+      }
+      if (r.path === "/v1/web/chat/messages") {
+        sentOnce = true;
+        // The person tabs onto Send while the request is in flight, so the session ends with focus on it.
+        screen.getByRole("button", { name: appEn.companion.send }).focus();
+        return {
+          status: 200,
+          body: {
+            thread: { id: "cmp-1", segment: 1 },
+            message: { id: "m4", from: "owner", text: "After gap", at: iso(T0) },
+            answer: { id: "m5", from: "buddy", text: "Reply", at: iso(T0 + 1000) },
+          },
+        };
+      }
+      return { status: 200, body: {} };
+    });
+    // The first check fails (the account could not be read), the second confirms the person is still signed in.
+    const ended = vi.fn().mockResolvedValueOnce(false).mockResolvedValueOnce(true);
+    render(
+      <PhoneManutThread
+        s={appEn}
+        client={client}
+        workspaces={[WS_A]}
+        needsState={{ needs: { ok: true, asks: [], recent: [], settledIds: [], recentRead: [], problems: [], unreadable: 0, shops: null }, answered: new Map(), busy: null, retry: async () => undefined, answer: async () => undefined }}
+        live
+        visible
+        now={T0}
+        briefs={[]}
+        offline={null}
+        keepWords={{ you: "You", manut: "Manut" }}
+        reason="r"
+        ended={ended}
+      />,
+    );
+    await screen.findByText("Initial");
+    const box = screen.getByLabelText(appEn.companion.messageLabel) as HTMLTextAreaElement;
+    fireEvent.change(box, { target: { value: "After gap" } });
+    const send = screen.getByRole("button", { name: appEn.companion.send });
+    await act(async () => {
+      fireEvent.click(send);
+    });
+    // Focus left Send for the box before the lock disabled it, and the failed check offers a retry on this same mount.
+    const again = await screen.findByTestId("companion-recheck");
+    expect(document.activeElement).toBe(box);
+    expect(ended).toHaveBeenCalledTimes(1);
+    await act(async () => {
+      fireEvent.click(again);
+    });
+    expect(ended).toHaveBeenCalledTimes(2);
+    await waitFor(() => expect(screen.queryByTestId("companion-recheck")).toBeNull());
+    expect(document.activeElement).toBe(box);
+  });
 });
