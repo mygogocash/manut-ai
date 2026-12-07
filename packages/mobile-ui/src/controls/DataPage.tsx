@@ -10,8 +10,9 @@
 //
 // Nothing here sends anything but from a button the person pressed.
 import { Button, Field } from "@manut/ui-kit";
-import { useCallback, useEffect, useState } from "react";
+import { useCallback, useState } from "react";
 import { fill } from "../strings/frame";
+import { useEscape } from "../useEscape";
 import type { DataWords } from "./dataWords";
 import { namesMatch, type ChatItem, type DataApi, type Done, type OwnedConfirmation, type RemovalAsk } from "./model";
 import { useList } from "./ScheduledPage";
@@ -119,14 +120,7 @@ function Chats({ w, api }: { w: DataWords; api: DataApi }) {
   const [asking, setAsking] = useState<{ chat: ChatItem; ask: RemovalAsk } | null>(null);
 
   // Escape closes the question without answering it: nothing is sent.
-  useEffect(() => {
-    if (!asking) return;
-    const key = (e: KeyboardEvent) => {
-      if (e.key === "Escape") setAsking(null);
-    };
-    document.addEventListener("keydown", key);
-    return () => document.removeEventListener("keydown", key);
-  }, [asking]);
+  useEscape(asking !== null, () => setAsking(null));
 
   async function run<T>(id: string, work: () => Promise<Done<T>>): Promise<Done<T>> {
     setBusy(id);
