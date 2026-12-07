@@ -127,6 +127,15 @@ export class MacTabBoundary extends Component<
     if (this.state.failed) LazyMacTab = makeLazyMacTab();
   }
 
+  override componentDidUpdate(
+    _prevProps: unknown,
+    prevState: { readonly failed: boolean; readonly chunkFailed: boolean },
+  ): void {
+    if (this.state.failed && !prevState.failed && document.activeElement === document.body) {
+      this.props.focusTarget?.()?.focus();
+    }
+  }
+
   private readonly retry = () => {
     // A failed chunk fetch is cached by the browser for this document, so a fresh `lazy()` would reject again without a new
     // request. Only a reload makes the browser ask for the asset once it is back. The sign-in is a cookie and survives it.

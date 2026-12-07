@@ -207,4 +207,39 @@ describe("Perf #10: web chunking and ops/words split invariants", () => {
       spy.mockRestore();
     }
   });
+
+  it("restores focus to focusTarget when a later render failure unmounts the focused child", () => {
+    const spy = vi.spyOn(console, "error").mockImplementation(() => {});
+    let shouldThrow = false;
+    function FragileTab() {
+      if (shouldThrow) throw new Error("later render failed");
+      return createElement("button", { type: "button", "data-testid": "inner-control" }, "Inside tab");
+    }
+    const tree = (step: number) =>
+      createElement(
+        "div",
+        null,
+        createElement("a", { href: "#mac", "data-testid": "mac-link" }, "Your Mac"),
+        createElement(MacTabBoundary, {
+          key: "boundary",
+          title: "Could not open",
+          body: "Try again.",
+          retryLabel: "Retry",
+          focusTarget: () => screen.getByTestId("mac-link"),
+          children: createElement(FragileTab, { key: step }),
+        }),
+      );
+    try {
+      const { rerender } = render(tree(1));
+      const inner = screen.getByTestId("inner-control");
+      inner.focus();
+      expect(document.activeElement).toBe(inner);
+      shouldThrow = true;
+      rerender(tree(2));
+      expect(screen.getByRole("button", { name: "Retry" })).toBeTruthy();
+      expect(document.activeElement).toBe(screen.getByTestId("mac-link"));
+    } finally {
+      spy.mockRestore();
+    }
+  });
 });
