@@ -6,7 +6,7 @@ An item's row in the plan and the design document it names are its spec; `docs/b
 an item in flight. Each item is also a GitHub issue titled `[id]`, labelled `backlog: ...` and `area: ...`, on the
 project [Manut AI backlog](https://github.com/orgs/mygogocash/projects/20), kept in step by `github-backlog.py`.
 
-In flight 3, ready to build 35, waiting on another item 4, waiting on the owner 24, later 30, parked 4.
+In flight 3, ready to build 34, waiting on another item 4, waiting on the owner 24, later 30, parked 4.
 
 ## In flight (3)
 
@@ -18,7 +18,7 @@ Started on a branch and not merged; the lead reviews each before it merges.
 | 300d | `feat/samples-leftovers` | The last of the old sample world (the owner, 4 Dec; what 300c left): every on-screen or sample use of Baan Mali moves to Northlight Studio (the desktop's code-room spec ... | Sonnet |
 | 310c | `fix/import-parse-shop` | `writesCode` in `importPast/offer.ts` reads `manut.shop` through `parseShop` (#463), now that 300 is on alpha (`docs/decisions/310c-import-parse-shop.md`). Size S | Haiku |
 
-## Ready to build (35)
+## Ready to build (34)
 
 Everything each depends on is done, and nothing waits on the owner.
 
@@ -26,7 +26,7 @@ Everything each depends on is done, and nothing waits on the owner.
 | --- | --- | --- |
 | 205f | What 205c (#585) and 205d (#590) left (`docs/decisions/205f-leftovers.md`): on the alternate screen a run drawn straight after masked cells, and a row ending in them ... | Opus |
 | 206b-f | The passkey review's fixes (the lead's security review of #643): the docs say plainly that only Work's grace is out of the page's reach, and that Allow and answers still ... | Opus |
-| 206c | The channel and simulator acts in the desktop's Rust core (after 206b, #643): the handshake, K, frames and roads, the API origin the passkey check binds to, and the ... | Opus |
+| 206d | The phone's roads, the API origin and the simulator acts in the desktop's Rust core (after 206c): the relay's socket (its hello signed by the relay key the shell already ... | Opus |
 | 237l | A team member's own page, and Add a member from ⌘K (237d; the canvas's Member and Search boards, `docs/design/redesign/flows/team.md:16`): a tile on the Team page opens ... | Sonnet |
 | 237m | A member's power set to Never, and back to Asks first (237d; the canvas's Member board, `docs/design/redesign/flows/team.md:61`): the other answers are drawn and cannot ... | Opus |
 | 237n | The approval card's Change and Ask again (237d; the canvas's StatesApproval, `docs/design/redesign/flows/approvals.md:61`, `:145`): Change edits the words of a waiting ... | Opus |
@@ -48,17 +48,16 @@ Everything each depends on is done, and nothing waits on the owner.
 | 304b | Buddy's hosted road in the desktop (#441): `pick()` never takes hosted yet (`runtime/ownKey.ts`), so ask `GET /v1/buddy/hosted` in Connected, send Buddy's messages ... | Opus |
 | 308d | One vocabulary, the outposts page (after 308c): the `outposts.*` page still says outposts beside 308c's "Work computers" box, and `vault.*` says vault; rename both in ... | Haiku |
 | 309c | The Mac tab's plain approval titles (left by 309): the phone receives the ask over the relay (`remote/project.ts`) and draws the Mac's raw title with its own words ... | Opus |
-| 311b | Bring over from ChatGPT, the rest (#467): search inside every message of an imported chat (302's index covers runtime threads only) and remove imported chats through a ... | Sonnet |
-| 311c | The first-launch ChatGPT import step (row 311's "Left"; 310 merged as #463 and 310b as #623): `importPast/offer.ts` offers Bring over on a first launch only for someone ... | Sonnet |
+| 311c | An imported chat opens at the message a search found (311b's History row shows the matching line, but the read-only reader opens at the top): scroll the reader to that ... | Sonnet |
+| 311d | The first-launch ChatGPT import step (row 311's "Left"; 310 merged as #463 and 310b as #623): `importPast/offer.ts` offers Bring over on a first launch for someone who ... | Sonnet |
 | 324b | The chat column's states the flows draw and the code lacks (#479): the "1 / 2" flip between a regenerated answer and the one before it (the store keeps no earlier ... | Sonnet |
-| 331c | Web link pages, the rest (#474, #570): real routes for a payment's receipt and the hand-off (`apps/api/scripts/one-origin-contract.mjs` extended with them), and the ... | Sonnet |
 | 331d | Share a chat as a read-only link, the rest (#550): the phone's share sheet, and a helper sharing a chat they made (Buddy's chats are all the owner's, so a helper is ... | Sonnet |
-| 341g | The phone reads the workspace, the rest (#571): replying to a task chat from the phone, what a feed post opens and older pages of the feed. Size M | Sonnet |
+| 331f | A live receipt read (what 331c left): an API route that reads a payment back for the receipt page, and the page drawn for `mode === "live"` instead of sample data only ... | Sonnet |
 | 342c | The order of the phone's Manut tab against `/app/`'s. The phone already shows the lifelong conversation with earlier-message paging and the open requests, answered ... | Opus |
 | 344d | The phone's own More and Settings controls (left by 344a and 344b, which wired them on `/app/` only): the phone host passes no workspace switcher, no budget settings and ... | Opus |
 | 346c | Close the pending-listen window (left by 346b, `docs/voice.md`): when an ask opens while the native `listen` is still starting, the phone's microphone may keep capturing ... | Sonnet |
 | 348c | The Search overlay's results (row 348b's "Left"; Screen 6, `packages/mobile-ui/src/settings/SearchOverlay.tsx`): debounced results and scope chips from `POST ... | Opus |
-| 686b | The limit-plus-one boundary check for `hideDetails` (left by 686): a test at the input's limit and one past it, beside the growth checks in ... | Sonnet |
+| 686b | The limit-plus-one boundary check for the link snapshot's use of `hideDetails` (left by 686; `hideDetails` has no limit of its own, the thread store does ... | Sonnet |
 
 ## Waiting on another item (4)
 
@@ -67,7 +66,7 @@ Everything each depends on is done, and nothing waits on the owner.
 | 218b | What 218 and 219 left (`docs/decisions/218b-leftovers.md`): a pull request's link in the outbox, built (the recorder keeps a turn's `gh pr create` and `glab mr create` ... | 218, 219 | Opus |
 | 264 | Grok, OpenCode and pi beside the others (rows 101d, 106b): use outside Manut AI read for each (Grok's fields once real files show whether they are per turn or running ... | 184 | Sonnet |
 | 279 | Manut AI's MCP server past threads (`docs/paradev-parity.md:200`, row 103): tools for terminals, tasks and hosts, each held to the same asks as the app's own buttons. ... | 285 | Opus |
-| 350 | Mobile roadmap convergence (mobile redesign Phase 3): wire proactive Morning Brief (333) into Home Card Deck and `Manut`; load approved Thai dictionary (334) and ... | 334, 243, 206c, 244 | Opus |
+| 350 | Mobile roadmap convergence (mobile redesign Phase 3): wire proactive Morning Brief (333) into Home Card Deck and `Manut`; load approved Thai dictionary (334) and ... | 334, 243, 244 | Opus |
 
 ## Waiting on the owner (24)
 
@@ -142,7 +141,7 @@ Everything each depends on is done, and nothing waits on the owner.
 | 188 | LINE: the owner cards and the morning brief on `feat/owner-line-cards` (not reviewed or merged), and the dry run on dev with a test LINE Official Account ... |
 | 189 | Payments: the owner's billing page and anything new about payments, slips or refunds. Parked by the owner, 23 Nov |
 
-## Checks left on merged items (21)
+## Checks left on merged items (23)
 
 What a merged row says was not verified or is left, usually a real device, account or signed build.
 
@@ -157,6 +156,7 @@ What a merged row says was not verified or is left, usually a real device, accou
 | 110 | another machine's simulators on the desktop, and iPhone taps |
 | 163e | a question's answer from a window, Look first focusing it |
 | 203 | a comment in `secrets.test.ts` and two sentences of its decisions file lost their escape text |
+| 206c | the roads, the API origin and the simulator acts (row 206d) |
 | 211 | `no-unnecessary-type-assertion` (968 casts) |
 | 233 | Kimi Code, Copilot CLI, Cline and Antigravity project files, Grok's project allow rules, DeepSeek Harness and a person's own agent, one slice each, and each tried with a real sign-in (item 184, the ... |
 | 258 | OpenCode, Grok and Gemini still start a fresh terminal view when switching (`docs/decisions/258-start-sessions.md`) |
@@ -169,3 +169,4 @@ What a merged row says was not verified or is left, usually a real device, accou
 | 299c | the lead restarts the queue so it runs the merged `pipeline-q.sh` |
 | 300b | the web's own sample data (Baan Mali, Thai candle messages) and the Code page's sample project (`docs/decisions/300b-general-words-rest.md`) |
 | 300c | the shop templates' catalog (`packages/shop-templates`), the Rust fixtures, the helper-access labels ("See sales") (`docs/decisions/300c-general-samples.md`) |
+| 311b | opening a found chat does not scroll to the message that matched (311c) |

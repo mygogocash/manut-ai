@@ -48,7 +48,7 @@ const TEMPLATES: readonly ShopTemplate[] = [
   {
     id: "handmade",
     name: "Handmade and gifts",
-    fits: "Candles, soap, crafts and gift sets.",
+    fits: "Candles, soap, crafts and gift sets, like a small maker.",
     team: ["nam", "pim", "ton"],
     routines: [
       morningBrief,
@@ -66,7 +66,7 @@ const TEMPLATES: readonly ShopTemplate[] = [
   {
     id: "fashion",
     name: "Clothes and accessories",
-    fits: "Shops selling clothes, bags and accessories in sizes.",
+    fits: "Businesses selling clothes, bags and accessories in sizes.",
     team: ["nam", "pim", "ton"],
     routines: [
       morningBrief,
@@ -84,7 +84,7 @@ const TEMPLATES: readonly ShopTemplate[] = [
   {
     id: "food",
     name: "Packaged food and drinks",
-    fits: "Shops selling packaged food and drinks that keep for a limited time.",
+    fits: "Businesses selling packaged food and drinks that keep for a limited time.",
     team: ["nam", "ton"],
     routines: [
       morningBrief,
@@ -118,7 +118,7 @@ export function checkTemplate(template: ShopTemplate): string[] {
 
   if (blank(template.name)) problems.push("The name is empty.");
   else if (template.name.length > 40) problems.push("The name is longer than 40 characters.");
-  if (blank(template.fits)) problems.push("The line saying which shops it fits is empty.");
+  if (blank(template.fits)) problems.push("The line saying which businesses it fits is empty.");
 
   const seen = new Set<string>();
   for (const member of template.team as readonly string[]) {

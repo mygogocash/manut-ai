@@ -100,7 +100,7 @@ describe("a visitor with no right to a receipt", () => {
     const card = await screen.findByRole("article", { name: "Sign in to see this receipt" });
     const shown = card.textContent;
     expect(within(card).getByText("Receipts are not public.")).toBeTruthy();
-    expect(screen.getByRole("link", { name: "Sign in" }).getAttribute("href")).toBe("/app/");
+    expect(screen.getByRole("link", { name: "Sign in" }).getAttribute("href")).toBe("/app/?next=%2Freceipt%2Fdemo-receipt-signed-out");
     expect(screen.queryByRole("table")).toBeNull();
     expect(card.textContent).not.toMatch(/baandang|฿/);
     // The title is set in a passive effect, which can run just after the card is in the page.
