@@ -7,9 +7,7 @@ import type { MacLink, Message } from "@manut/machine-client";
 import { REQUEST_TABLE, STAYS_ON_MACHINE, covers, ruleFor, type Grant } from "@manut/remote-channel";
 import { render, screen } from "@testing-library/react";
 import { describe, expect, it } from "vitest";
-import { MacTab } from "../../web/src/app/mac/MacTab";
-import { practiceBackend } from "../../web/src/app/mac/practice";
-import { en as s } from "../../web/src/app/strings";
+import { MacTab, practiceBackend, appEn as s } from "@manut/mobile-ui";
 import { PHONE_MOST, capGrant, grantFloor, grantFloorLink, phoneMay } from "../src/grantFloor";
 
 const ME = "0F8FAD5B-D9CB-469F-A165-70867728950E";

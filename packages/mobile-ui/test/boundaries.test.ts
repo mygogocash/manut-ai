@@ -95,8 +95,10 @@ describe("@manut/mobile-ui's own code", () => {
       }
     }
     expect(outside).toEqual([]);
-    // Only React and the house's own packages are declared, so nothing else could pass above.
-    for (const name of declared) expect(name === "react" || name === "react-dom" || name.startsWith("@manut/"), name).toBe(true);
+    // Only React, the house's own packages and the terminal's two (xterm and its fit addon, which the Your Mac terminal page
+    // drew from the web app's folder before item rfd2 moved it here) are declared, so nothing else could pass above.
+    const TERMINAL = ["@xterm/xterm", "@xterm/addon-fit"];
+    for (const name of declared) expect(name === "react" || name === "react-dom" || name.startsWith("@manut/") || TERMINAL.includes(name), name).toBe(true);
     expect(declared.has("@manut/mobile-ui")).toBe(false);
   });
 
@@ -173,31 +175,43 @@ describe("the desktop app", () => {
 });
 
 describe("the iPhone app", () => {
-  it("reaches into the web and desktop apps only where the decisions file says why", () => {
-    // docs/decisions/335b-mobile-ui.md lists each, with its reason. A new one is a decision first.
+  it("reaches into the desktop app only where the decisions file says why, and never into the web app", () => {
+    // docs/decisions/335b-mobile-ui.md lists each, with its reason. A new one is a decision first. The web app is not on
+    // the list at all: what the phone drew from it moved here (docs/decisions/rfd2-phone-off-web.md).
     const allowed = [
-      "src/PhoneApp.tsx: ../../web/src/app/strings",
-      "src/PhoneApp.tsx: ../../web/src/ui/marks",
-      "src/host.tsx: ../../web/src/app/mac/MacTab",
-      "src/host.tsx: ../../web/src/app/mac/practice",
-      "src/host.tsx: ../../web/src/app/strings",
       "src/main.tsx: ../../desktop/src/theme/fonts.css",
-      "src/main.tsx: ../../web/src/app.css",
-      "src/setup.ts: ../../web/src/app/mac/practice",
       "src/strings.ts: ../../desktop/src/i18n/en/mfeed",
       "src/strings.ts: ../../desktop/src/i18n/en/phone",
-      "src/strings.ts: ../../web/src/app/strings",
-      "src/tour.ts: ../../web/src/app/strings",
     ];
     const phone = join(ROOT, "apps/phone");
     const reach: string[] = [];
+    for (const file of [...filesUnder(join(phone, "src")), ...filesUnder(join(phone, "test"))]) {
+      for (const spec of importsOf(readFileSync(file, "utf8"))) {
+        if (!spec.startsWith(".")) continue;
+        const to = resolve(dirname(file), spec);
+        if (to.startsWith(join(ROOT, "apps/web") + sep)) reach.push(`${relative(phone, file)}: ${spec}`);
+      }
+    }
+    expect(reach).toEqual([]);
+    const outside: string[] = [];
     for (const file of filesUnder(join(phone, "src"))) {
       for (const spec of importsOf(readFileSync(file, "utf8"))) {
         if (!spec.startsWith(".")) continue;
         const to = resolve(dirname(file), spec);
-        if (!to.startsWith(phone + sep)) reach.push(`${relative(phone, file)}: ${spec}`);
+        if (!to.startsWith(phone + sep)) outside.push(`${relative(phone, file)}: ${spec}`);
       }
     }
-    expect(reach.sort()).toEqual(allowed);
+    expect(outside.sort()).toEqual(allowed);
+  });
+
+  it("imports no app, by a path", () => {
+    const apps = join(ROOT, "apps") + sep;
+    const reach: string[] = [];
+    for (const file of filesUnder(join(PACKAGE, "src"))) {
+      for (const spec of importsOf(readFileSync(file, "utf8"))) {
+        if (spec.startsWith(".") && resolve(dirname(file), spec).startsWith(apps)) reach.push(`${relative(PACKAGE, file)}: ${spec}`);
+      }
+    }
+    expect(reach).toEqual([]);
   });
 });

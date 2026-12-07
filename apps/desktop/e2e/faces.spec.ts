@@ -411,13 +411,13 @@ test.describe("on the mock bridge, with Kami at work", () => {
 });
 
 test.describe("on the mock bridge, in a shop of their own and one they help at", () => {
-  const OWNED = { id: "pilot:a", name: "Baan Mali", owner: "Fon", role: "owner" };
+  const OWNED = { id: "pilot:a", name: "Northlight Studio", owner: "Fon", role: "owner" };
   const HELPED = { id: "pilot:b", name: "Ran Pa Noi", owner: "Noi", role: "helper" };
   test.beforeEach(async () => {
     await mock("mock.reset");
     await mock("mock.shops", { shops: [OWNED, HELPED], current: OWNED.id });
   });
-  // A worker's bridge outlives this file. A spec that starts with no shops (quiet-sweep, whose person owns Baan Mali) would
+  // A worker's bridge outlives this file. A spec that starts with no shops (quiet-sweep, whose person owns Northlight Studio) would
   // find the person a helper at it, as the tests here leave them, and its Team page would not show Pause everyone.
   test.afterAll(async () => {
     await mock("mock.reset");

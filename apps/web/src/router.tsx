@@ -52,7 +52,7 @@ export function matchRoute(pathname: string): Route {
 export function returnPathOf(search: string): string | null {
   const values = new URLSearchParams(search).getAll("next");
   const next = values.length === 1 ? values[0] : undefined;
-  if (!next || next.length > 512 || !/^\/[A-Za-z0-9._~%:\-/]*$/.test(next) || next.startsWith("//")) return null;
+  if (!next || next.length > 512 || !/^\/[A-Za-z0-9._~%:!'()*\-/]*$/.test(next) || next.startsWith("//")) return null;
   const route = matchRoute(next);
   const ok = route.name === "receipt" || (route.name === "openChat" && route.ref !== null);
   return ok ? next : null;

@@ -689,7 +689,7 @@ export const STATES: PageState[] = [
     path: "/app/",
     reach: async (page) => {
       await appTab(page, "Needs you");
-      await approveIn(page, "practice-bm-late", "Approved and sent.");
+      await approveIn(page, "practice-bm-late", "Approved. Practice sends nothing.");
       await approveIn(page, "practice-bm-free", "You approved, but LINE did not accept the reply. Nothing was sent.");
       await approveIn(page, "practice-ksn-taken", /^Lek already approved this from the LINE link at /);
     },

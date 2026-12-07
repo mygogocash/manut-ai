@@ -60,7 +60,7 @@ export interface WorkspaceChats {
 
 export interface MobileHost {
   /** The Your Mac page: pairing with a Mac, the Macs paired, and each one's controls. It is the web app's own tab
-   *  (apps/web/src/app/mac/MacTab.tsx), which the host draws with its own words, backend and Practice mode, since its
+   *  (packages/mobile-ui/src/mac/MacTab.tsx), which the host draws with its own words, backend and Practice mode, since its
    *  pairing, passkeys, camera and terminal are each the platform's. The frame shows it before any Mac is paired and on
    *  its More page. */
   YourMac: ComponentType<YourMacProps>;

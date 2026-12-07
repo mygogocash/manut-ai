@@ -37,12 +37,12 @@ export function linkLocale(): LinkLocale {
 }
 
 /// The language a join link's `?lang=` names, or null when it names none of the five (an absent, empty, repeated or unknown
-/// value). The tag is matched whole: `th-TH` and `zh-CN` are accepted as the browser's tags are, `thai` is not.
+/// value). The tag is matched whole: `th-TH`, `zh-CN` and `zh-Hans-CN` are accepted as the browser's tags are, `thai` is not.
 export function inviterLocale(search: string): LinkLocale | null {
   const values = new URLSearchParams(search).getAll("lang");
   if (values.length !== 1) return null;
   const tag = (values[0] ?? "").toLowerCase();
-  if (!/^[a-z]{2}([-_][a-z0-9]{2,8})?$/.test(tag)) return null;
+  if (!/^[a-z]{2}([-_][a-z0-9]{2,8}){0,3}$/.test(tag)) return null;
   const hit = pickLinkLocale([tag]);
   // pickLinkLocale answers English for what it does not know, so English is only the inviter's when they said so.
   return hit === "en" && tag.split(/[-_]/)[0] !== "en" ? null : hit;

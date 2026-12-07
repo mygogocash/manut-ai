@@ -244,6 +244,7 @@ export function applyOpened(chat: Chat, res: ChatOpenResult, now: number, bot: s
     ts: m.ts,
     text: m.text,
     ...(m.reply_to ? { reply: replyOf(m.reply_to) } : {}),
+    ...(m.role === "user" && m.files?.length ? { kept: m.files } : {}),
     ...(m.watch ? { watch: m.watch } : {}),
     ...(m.job && m.role === "assistant" ? { job: { id: m.job.id, draft: m.job.draft, ...(m.job.who ? { who: m.job.who } : {}) } } : {}),
     ...(m.steered && m.role === "user" ? { steered: true, ...(m.steer_reply ? { steerReply: m.steer_reply } : {}) } : {}),

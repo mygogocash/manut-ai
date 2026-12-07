@@ -1,8 +1,8 @@
 // Remote bytes only reach an in-memory emulator. No local history, clipboard or link addon is loaded here.
 import { useEffect, useId, useRef, useState } from "react";
 import { type MachineTerminal, type MacRemote, NO_LINKS, TERMINAL_LINES, TYPED_BACKLOG, refuseTerminalClipboard, typedSlices } from "@manut/machine-client";
-import { OWNER_CARD, OWNER_TAP } from "../../ui/owner";
-import type { MacStrings } from "../strings";
+import { OWNER_CARD, OWNER_TAP } from "@manut/ui-kit";
+import type { MacStrings } from "../strings/mac";
 import "@xterm/xterm/css/xterm.css";
 
 export function TerminalScreen({ terminal, m }: { terminal: MachineTerminal; m: MacStrings }) {

@@ -48,7 +48,7 @@ const TEMPLATES: readonly ShopTemplate[] = [
   {
     id: "handmade",
     name: "Handmade and gifts",
-    fits: "Candles, soap, crafts and gift sets, like Baan Mali.",
+    fits: "Candles, soap, crafts and gift sets.",
     team: ["nam", "pim", "ton"],
     routines: [
       morningBrief,

@@ -8,7 +8,7 @@
 // In a plain browser (dev, e2e) with `window.__manutVoiceMock` set, a stand-in pair records every call in
 // `window.__manutVoice` and lets a test say words and finish speaking; without it the box offers no voice there.
 import { speechSynthesisMouth, type Ears, type HearCallbacks, type HearStatus, type Mouth, type Route } from "@manut/voice";
-import { isMacPlatform } from "../lib/power";
+import { isMacPlatform } from "../lib/platform";
 import { inTauri } from "../lib/tauri";
 
 // The two interfaces are @manut/voice's since item 346a, so the iPhone's and the web's engines fill the same ones.

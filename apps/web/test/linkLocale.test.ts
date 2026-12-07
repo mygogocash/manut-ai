@@ -54,6 +54,7 @@ describe("the inviter's language on a join link", () => {
     expect(inviterLocale("?lang=th")).toBe("th");
     expect(inviterLocale("?lang=en")).toBe("en");
     expect(inviterLocale("?lang=zh-CN")).toBe("zh");
+    expect(inviterLocale("?lang=zh-Hans-CN")).toBe("zh");
     expect(inviterLocale("?x=1&lang=KO")).toBe("ko");
     expect(inviterLocale("?lang=ja_JP")).toBe("ja");
   });

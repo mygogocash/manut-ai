@@ -11,6 +11,13 @@ describe("where a sign-in sends the person back to (item 331c)", () => {
     expect(returnPathOf(ok.slice(ok.indexOf("?")))).toBe("/receipt/abc");
   });
 
+  it("keeps a receipt token holding the characters encodeURIComponent leaves as they are", () => {
+    for (const token of ["a!", "it's", "(x)", "a*b"]) {
+      const written = signInThenReturn("/app/", `/receipt/${encodeURIComponent(token)}`);
+      expect(returnPathOf(written.slice(written.indexOf("?"))), token).toBe(`/receipt/${encodeURIComponent(token)}`);
+    }
+  });
+
   it("refuses everything that is not one of those pages: other sites, tricks, other pages, repeats, too long", () => {
     const bad = [
       "", "?next=", "?next=https://evil.example/receipt/x", "?next=//evil.example/receipt/x", "?next=%5C%5Cevil.example",

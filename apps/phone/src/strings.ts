@@ -1,5 +1,5 @@
 // The app's words (item 240), English first, as every page's are (docs/ios-design.md, question 11). The pages' own words
-// are the web app's (apps/web/src/app/strings.ts, whose Mac words live in @manut/mobile-ui since item 335b), as they are,
+// are the web app's (packages/mobile-ui/src/strings/app.ts, whose Mac words live in @manut/mobile-ui since item 335b), as they are,
 // except the few that speak of a browser, a tab or a page that reloads, which the app is not: those say the same thing for
 // the app.
 //
@@ -8,10 +8,9 @@
 // (test/liveWords.test.ts): written once, in English, Japanese, Korean and Chinese. The app shows the English today. The
 // frame in @manut/mobile-ui names the keys it reads (`FrameWords`) and may not import the desktop, so this app hands the
 // words over; a dictionary that lost a key fails the type check on `frame` below.
-import { fill, settingsWordsOf, type FeedWords, type FrameWords } from "@manut/mobile-ui";
+import { fill, settingsWordsOf, type FeedWords, type FrameWords, appEn as en, type AppStrings } from "@manut/mobile-ui";
 import { mfeed as feedEn } from "../../desktop/src/i18n/en/mfeed";
 import { phone as frameEn } from "../../desktop/src/i18n/en/phone";
-import { en, type AppStrings } from "../../web/src/app/strings";
 
 export { fill, type FrameWords };
 
