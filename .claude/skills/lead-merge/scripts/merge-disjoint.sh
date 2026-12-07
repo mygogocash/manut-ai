@@ -55,9 +55,12 @@ if ! git merge --no-ff --no-commit "$head" > /dev/null 2>&1; then
 fi
 if { git diff --name-only "$mb" origin/alpha; git diff --name-only "$mb" "$head"; } | grep -qE "$book"; then
   if ! python3 .claude/skills/lead-merge/scripts/backlog.py > "$logs/merge-disjoint-backlog.log" 2>&1 || ! git add docs/backlog.md; then
-    # The abort keeps a file written after it was staged as a local change; the worktree was clean when this started, so
-    # the backlog goes back to alpha's copy too.
-    git merge --abort; git checkout -q HEAD -- docs/backlog.md; echo "the backlog could not be written from the merged plan ($logs/merge-disjoint-backlog.log): nothing merged"; exit 1
+    # A backlog written after the merge staged the item's copy differs from the index, and `git merge --abort` refuses such
+    # a file ("not uptodate"), leaving the whole merge staged (CodeRabbit on #618). So the file goes back to the index's
+    # copy first, and the abort then restores alpha's; the checkout from HEAD after it covers a backlog the merge did not
+    # stage, which the abort would keep as a local change. The worktree was clean when this started, so it ends clean.
+    git checkout -q -- docs/backlog.md; git merge --abort; git checkout -q HEAD -- docs/backlog.md
+    echo "the backlog could not be written from the merged plan ($logs/merge-disjoint-backlog.log): nothing merged"; exit 1
   fi
 fi
 # A merge that changes the workspace's packages (a new app, a dependency, the lockfile) needs them installed before the

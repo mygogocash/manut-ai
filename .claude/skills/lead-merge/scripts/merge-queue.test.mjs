@@ -438,6 +438,23 @@ describe("the merge queue's lookahead and disjoint merges (item 299c)", () => {
     assert.equal(spawnSync("git", ["-C", l.lead, "rev-parse", "-q", "--verify", "MERGE_HEAD"]).status, 1, "no merge left going");
   });
 
+  // CodeRabbit on #618: in a clean merge the item's backlog is staged, so a backlog written and then failed leaves the
+  // file different from the index, and `git merge --abort` refuses ("not uptodate") unless the file goes back first.
+  it("aborts a clean merge and leaves the worktree clean when the backlog write fails after the item changed it", () => {
+    const l = lane("disjoint-backlog-fails-clean");
+    l.alpha({ "docs/plan.md": PLAN, "docs/backlog.md": `backlog of: ${PLAN}` });
+    const head = l.item(1, { "item-1.txt": "1\n", "docs/plan.md": planWith(1, "done"), "docs/backlog.md": `backlog of: ${planWith(1, "done")}` });
+    const before = l.alpha({ "c.txt": "c\n" });
+    writeFileSync(join(l.bin, "backlog.fail-after"), "");
+    l.queue(1);
+    l.runs([ghRun({ id: 19, branch: "feat/1", sha: head })]);
+    l.pass();
+    assert.equal(l.remote("alpha"), before, "nothing merged");
+    assert.equal(l.git("rev-parse", "HEAD"), before);
+    assert.equal(l.git("status", "--porcelain"), "", "the abort succeeded, so no staged or written backlog is left");
+    assert.equal(spawnSync("git", ["-C", l.lead, "rev-parse", "-q", "--verify", "MERGE_HEAD"]).status, 1, "no merge left going");
+  });
+
   it("takes alpha in, as before, when the plan's changes conflict", () => {
     const l = lane("disjoint-plan-conflict");
     l.alpha({ "docs/plan.md": PLAN });
