@@ -344,16 +344,94 @@ describe("the first run in the store", () => {
     expect(helpedRes).toMatchObject({ ok: true, remembered: false });
     expect(rememberSpy).toHaveBeenCalledTimes(1);
 
-    // Dismissing marks done permanently so restarts never ask again.
+    // Dismissing refuses to clear the UI when storage drops "done", and succeeds once storage accepts it.
     saved.set(FIRST_RUN_ASK_KEY, "pending");
     saved.set("manut.shop", JSON.stringify({ ...EMPTY_SHOP, shop: "Northlight Studio" }));
+    const real = localStorage;
+    vi.stubGlobal("localStorage", {
+      getItem: (k: string) => real.getItem(k),
+      setItem: (k: string, v: string) => (k === FIRST_RUN_ASK_KEY ? undefined : real.setItem(k, v)),
+      removeItem: (k: string) => real.removeItem(k),
+    });
     const dismissStore = await demoStore();
     expect(dismissStore.getState().ui.firstRunAsk).toBe("pending");
-    dismissStore.actions.dismissFirstRunAsk();
+    expect(dismissStore.actions.dismissFirstRunAsk()).toBe(false);
+    expect(saved.get(FIRST_RUN_ASK_KEY)).toBe("pending");
+    expect(dismissStore.getState().ui.firstRunAsk).toBe("pending");
+
+    vi.stubGlobal("localStorage", real);
+    expect(dismissStore.actions.dismissFirstRunAsk()).toBe(true);
     expect(saved.get(FIRST_RUN_ASK_KEY)).toBe("done");
     expect(dismissStore.getState().ui.firstRunAsk).toBeNull();
     const afterDismiss = await demoStore();
     expect(afterDismiss.getState().ui.firstRunAsk).toBeNull();
+  });
+
+  it("keeps firstRunMake retryable if the skipped-question pending marker cannot persist", async () => {
+    const map = memoryStorage();
+    const real = localStorage;
+    vi.stubGlobal("localStorage", {
+      getItem: (k: string) => real.getItem(k),
+      setItem: (k: string, v: string) => (k === FIRST_RUN_ASK_KEY ? undefined : real.setItem(k, v)),
+      removeItem: (k: string) => real.removeItem(k),
+    });
+    const store = await demoStore();
+    toChips(store, "Northlight Studio");
+    store.actions.firstRunDo({ type: "skip" });
+    await store.actions.firstRunMake();
+    expect(store.getState().ui.firstRun).toMatchObject({ screen: "about", making: "failed" });
+    expect(map.has("manut.onboarded")).toBe(false);
+    expect(map.has(FIRST_RUN_RESUME_KEY)).toBe(true);
+
+    // Restoring storage lets the retry persist all three keys and clear resume.
+    vi.stubGlobal("localStorage", real);
+    await store.actions.firstRunMake();
+    expect(store.getState().ui.firstRun).toBeNull();
+    expect(map.get("manut.onboarded")).toBe("1");
+    expect(map.get(FIRST_RUN_ASK_KEY)).toBe("pending");
+    expect(map.has(FIRST_RUN_RESUME_KEY)).toBe(false);
+  });
+
+  it("keeps a save scoped to its original workspace when switching workspaces while memory.remember is in flight", async () => {
+    memoryStorage({
+      "manut.onboarded": "1",
+      "manut.shop": JSON.stringify({ ...EMPTY_SHOP, shop: "Northlight Studio" }),
+      [FIRST_RUN_ASK_KEY]: "pending",
+    });
+    const host = new MockHost();
+    const rt = new MockRuntime(host);
+    let releaseRemember!: () => void;
+    const origRequest = rt.request.bind(rt);
+    const rememberCalls: Array<{ shop: string | null; text: string }> = [];
+    rt.request = ((op: string, params: unknown) => {
+      if (op === "memory.remember") {
+        rememberCalls.push(params as { shop: string | null; text: string });
+        return new Promise((resolve) => {
+          releaseRemember = () => resolve(origRequest("memory.remember", params as { shop: string | null; text: string }));
+        });
+      }
+      return origRequest(op as never, params as never);
+    }) as typeof rt.request;
+    const store = createStore(rt, { firstRoster: "all", hiddenBots: () => [], resume: () => null });
+    await store.actions.init();
+    expect(store.getState().shops.current).toBe(OWN_SHOP);
+
+    // Start saving in workspace 1, switch to workspace 2 before memory.remember settles, then finish.
+    const pendingSave = store.actions.answerFirstRunAsk({ does: ["coding"], places: ["line"] });
+    await store.actions.switchShop(HELPED_SHOP);
+    expect(store.getState().shops.current).toBe(HELPED_SHOP);
+
+    releaseRemember();
+    const res = await pendingSave;
+    expect(res).toMatchObject({ ok: true, remembered: true });
+    // The write kept workspace 1's id and did not alter workspace 2's active selection.
+    expect(rememberCalls).toEqual([{ shop: OWN_SHOP, text: "Work: Write code. People write on LINE." }]);
+    expect(store.getState().shops.current).toBe(HELPED_SHOP);
+
+    // Switching back to workspace 1 confirms the fact landed in workspace 1's memory.
+    await store.actions.switchShop(OWN_SHOP);
+    const { facts } = await store.actions.memoryList();
+    expect(facts.some((f) => f.text === "Work: Write code. People write on LINE.")).toBe(true);
   });
 
   it("clears a pending follow-up when the person answers chips via Settings setup again", async () => {

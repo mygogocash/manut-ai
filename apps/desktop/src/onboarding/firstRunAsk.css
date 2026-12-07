@@ -18,6 +18,10 @@
   text-align: left;
 }
 
+.fra-card:focus {
+  outline: none;
+}
+
 .fra-card.fra-home {
   max-width: 696px;
 }

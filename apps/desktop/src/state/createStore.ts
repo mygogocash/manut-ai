@@ -268,8 +268,9 @@ export interface Actions {
   /** Answers Manut's one-time in-chat follow-up for skipped first-run questions (item 329b): saves the picks on this
    *  computer, marks the follow-up done, and asks the active owned workspace to remember them (`memory.remember`). */
   answerFirstRunAsk(answer: { does: readonly Does[]; places: readonly Channel[] }): Promise<FirstRunAskResult>;
-  /** Dismisses Manut's one-time in-chat follow-up without answering, so it is not asked again on later starts. */
-  dismissFirstRunAsk(): void;
+  /** Dismisses Manut's one-time in-chat follow-up without answering, so it is not asked again on later starts. Returns
+   *  true only once `"done"` reads back from storage; false leaves the ask pending so the caller can show a retryable error. */
+  dismissFirstRunAsk(): boolean;
   /** Settings › General: open the setup again on the name, holding what was saved. */
   openFirstRun(): void;
   /** `quiet`: a failed read leaves no error banner (the chat box reads the team's menu as it shows, before anyone asked for it). */
@@ -1696,13 +1697,27 @@ export function createStore(bridge: BridgeLike, opts: StoreOptions = {}): Store 
       await new Promise((r) => setTimeout(r, 0));
       const shop = cleanShop(cur.draft);
       const shopJson = JSON.stringify(shop);
+      const askPending = unanswered(shop);
+      const prevShopRaw = readStored(SHOP_KEY);
+      const prevAskRaw = readStored(FIRST_RUN_ASK_KEY);
+      const restoreRaw = (key: string, prev: string | null) => {
+        if (prev === null) removeStored(key);
+        else writeStored(key, prev);
+      };
       writeStored(SHOP_KEY, shopJson);
-      // The completion marker is written only after the profile reads back: a store that takes the small marker but drops the larger
-      // profile would otherwise skip the setup at the next start with no shop, and a retry would read `first` as false (CodeRabbit).
-      if (readStored(SHOP_KEY) === shopJson) writeStored(ONBOARDED_KEY, "1");
-      // The workspace exists once this computer holds it. A computer that cannot keep it (no storage, or full) says so and keeps
-      // what was typed, rather than say it was made and ask again at the next start.
-      if (readStored(SHOP_KEY) !== shopJson || readStored(ONBOARDED_KEY) !== "1") {
+      // Verify every required key before writing ONBOARDED_KEY: a store that takes the small marker but drops the larger
+      // profile or the skipped-question pending flag would otherwise skip setup or permanently drop Manut's follow-up.
+      let ready = readStored(SHOP_KEY) === shopJson;
+      if (ready && first && askPending) {
+        writeStored(FIRST_RUN_ASK_KEY, "pending");
+        ready = readStored(FIRST_RUN_ASK_KEY) === "pending";
+      }
+      if (ready) writeStored(ONBOARDED_KEY, "1");
+      // The workspace exists once this computer holds every required key. A computer that cannot keep it (no storage, or
+      // full) restores partial writes, says so, and keeps what was typed, rather than claiming it was made.
+      if (!ready || readStored(SHOP_KEY) !== shopJson || readStored(ONBOARDED_KEY) !== "1") {
+        restoreRaw(SHOP_KEY, prevShopRaw);
+        if (first && askPending) restoreRaw(FIRST_RUN_ASK_KEY, prevAskRaw);
         const now = state.ui.firstRun;
         if (now) dispatch({ type: "ui.firstRun", flow: { ...now, making: "failed" } });
         return;
@@ -1710,10 +1725,8 @@ export function createStore(bridge: BridgeLike, opts: StoreOptions = {}): Store 
       removeStored(FIRST_RUN_RESUME_KEY);
       dispatch({ type: "ui.shop", shop });
       dispatch({ type: "ui.firstRun", flow: null });
-      const askPending = unanswered(shop);
       if (first) {
-        if (askPending) writeStored(FIRST_RUN_ASK_KEY, "pending");
-        else removeStored(FIRST_RUN_ASK_KEY);
+        if (!askPending) removeStored(FIRST_RUN_ASK_KEY);
         dispatch({ type: "ui.firstRunAsk", ask: askPending ? "pending" : null });
       } else if (!askPending) {
         // Re-running setup from Settings and answering the chips clears any pending in-chat follow-up.
@@ -1784,8 +1797,10 @@ export function createStore(bridge: BridgeLike, opts: StoreOptions = {}): Store 
     },
     dismissFirstRunAsk() {
       writeStored(FIRST_RUN_ASK_KEY, "done");
+      if (readStored(FIRST_RUN_ASK_KEY) !== "done") return false;
       dispatch({ type: "ui.firstRunAsk", ask: null });
       if (state.ui.hello?.asks) dispatch({ type: "ui.hello", hello: { asks: false } });
+      return true;
     },
     openFirstRun: () => dispatch({ type: "ui.firstRun", flow: startFlow("name", state.ui.shop) }),
     async peek(sessionId, limit, bot) {

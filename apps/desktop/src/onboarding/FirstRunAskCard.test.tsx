@@ -341,4 +341,101 @@ describe("FirstRunAskCard on the desktop store", () => {
     expect(settled?.textContent).toBe("Saved on this computer.");
     expect(document.activeElement).toBe(settled);
   });
+
+  it("uses an enabled fallback when the composer is disabled on Skip and keeps the card retryable if storage blocks Skip", () => {
+    const store = getStore();
+    act(() => {
+      root.render(
+        <div>
+          <h1 id="page-home-title" tabIndex={-1}>
+            Home
+          </h1>
+          <FirstRunAskCard where="chat" />
+          <textarea data-testid="composer" disabled />
+        </div>,
+      );
+    });
+    const heading = host.querySelector<HTMLElement>("#page-home-title")!;
+    const skip = host.querySelector<HTMLButtonElement>('[data-testid="first-run-ask-skip"]')!;
+
+    // When storage refuses writing "done", Skip stays mounted with a retryable error and keeps focus on Skip.
+    const setSpy = vi.spyOn(Storage.prototype, "setItem").mockImplementation(() => {
+      throw new Error("QuotaExceededError");
+    });
+    act(() => {
+      skip.focus();
+      skip.click();
+    });
+    expect(host.querySelector('[data-testid="first-run-ask"]')).not.toBeNull();
+    expect(host.querySelector('[data-testid="first-run-ask-err"]')?.textContent).toBe("Couldn't save your answers. Try again.");
+    expect(store.getState().ui.firstRunAsk).toBe("pending");
+    expect(document.activeElement).toBe(skip);
+
+    // Once storage works, Skip ignores the disabled composer and moves focus to the enabled heading before unmounting.
+    setSpy.mockRestore();
+    act(() => {
+      skip.click();
+    });
+    expect(host.querySelector('[data-testid="first-run-ask"]')).toBeNull();
+    expect(localStorage.getItem(FIRST_RUN_ASK_KEY)).toBe("done");
+    expect(document.activeElement).toBe(heading);
+  });
+
+  it("drops a stale save completion after switching workspaces without showing settled confirmation or moving focus", async () => {
+    const store = getStore();
+    let finishSave!: (res: { ok: true; shop: typeof EMPTY_SHOP; remembered: boolean }) => void;
+    const spy = vi.spyOn(store.actions, "answerFirstRunAsk").mockImplementation(
+      () =>
+        new Promise((resolve) => {
+          finishSave = resolve;
+        }),
+    );
+
+    act(() => {
+      root.render(
+        <div>
+          <button type="button" data-testid="outside-btn">
+            Other control
+          </button>
+          <FirstRunAskCard where="chat" />
+        </div>,
+      );
+    });
+    act(() => {
+      host.querySelector<HTMLButtonElement>('[data-testid="fra-does-coding"]')!.click();
+    });
+    act(() => {
+      host.querySelector<HTMLButtonElement>('[data-testid="first-run-ask-save"]')!.click();
+    });
+    expect(host.querySelector('[data-testid="first-run-ask-save"]')?.getAttribute("aria-busy")).toBe("true");
+
+    // Switch to a second owned workspace while the save from workspace 1 is still in flight.
+    const outside = host.querySelector<HTMLButtonElement>('[data-testid="outside-btn"]')!;
+    const prevShops = store.getState().shops;
+    act(() => {
+      store.dispatch({
+        type: "shops",
+        list: [...prevShops.list, { ...prevShops.list[0]!, id: "practice:second-own", name: "Second Studio" }],
+        current: "practice:second-own",
+        left: prevShops.left,
+      });
+      outside.focus();
+    });
+    expect(document.activeElement).toBe(outside);
+
+    // Resolve the stale save from workspace 1: workspace 2 must show no settled banner and keep focus on outside.
+    act(() => {
+      finishSave({ ok: true, shop: { ...EMPTY_SHOP, shop: "Northlight Studio", does: ["coding"], places: [] }, remembered: true });
+    });
+    await flush();
+    spy.mockRestore();
+
+    expect(host.querySelector('[data-testid="first-run-ask-settled"]')).toBeNull();
+    expect(document.activeElement).toBe(outside);
+
+    // Restore original shops list for subsequent tests.
+    act(() => {
+      store.dispatch({ type: "shops", list: prevShops.list, current: OWN_SHOP, left: prevShops.left });
+    });
+  });
 });

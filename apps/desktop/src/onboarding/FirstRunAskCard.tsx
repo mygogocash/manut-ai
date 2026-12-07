@@ -32,8 +32,10 @@ export interface FirstRunAskCardViewProps {
   onSave: () => void;
   onSkip: () => void;
   onPickStarter?: (words: string) => void;
+  cardRef?: RefObject<HTMLElement | null>;
   settledRef?: RefObject<HTMLParagraphElement | null>;
   saveRef?: RefObject<HTMLButtonElement | null>;
+  skipRef?: RefObject<HTMLButtonElement | null>;
 }
 
 /** Pure view of the skipped-question card, rendered directly in SSR and unit tests. */
@@ -50,8 +52,10 @@ export function FirstRunAskCardView({
   onSave,
   onSkip,
   onPickStarter,
+  cardRef,
   settledRef,
   saveRef,
+  skipRef,
 }: FirstRunAskCardViewProps) {
   const doesId = useId();
   const whereId = useId();
@@ -60,7 +64,7 @@ export function FirstRunAskCardView({
   if (settled) {
     const starters = where === "chat" && onPickStarter ? helloStarters(settled.shop) : null;
     return (
-      <section className={`fra-card fra-${where}`} aria-label={t("onb.chatAsk.label")} data-testid="first-run-ask" data-where={where}>
+      <section ref={cardRef} tabIndex={-1} className={`fra-card fra-${where}`} aria-label={t("onb.chatAsk.label")} data-testid="first-run-ask" data-where={where}>
         <p ref={settledRef} tabIndex={-1} role="status" className="fra-settled" data-testid="first-run-ask-settled">
           {t(settled.remembered ? "onb.chatAsk.saved" : "onb.chatAsk.savedLocal")}
         </p>
@@ -81,7 +85,7 @@ export function FirstRunAskCardView({
   }
 
   return (
-    <section className={`fra-card fra-${where}`} aria-label={t("onb.chatAsk.label")} data-testid="first-run-ask" data-where={where}>
+    <section ref={cardRef} tabIndex={-1} className={`fra-card fra-${where}`} aria-label={t("onb.chatAsk.label")} data-testid="first-run-ask" data-where={where}>
       {showLead && (
         <p className="fra-lead" data-testid="first-run-ask-lead">
           {t("onb.chatAsk.lead")}
@@ -135,7 +139,7 @@ export function FirstRunAskCardView({
         </p>
       )}
       <div className="fra-foot">
-        <button type="button" className="fra-skip" disabled={busy} onClick={onSkip} data-testid="first-run-ask-skip">
+        <button ref={skipRef} type="button" className="fra-skip" disabled={busy} onClick={onSkip} data-testid="first-run-ask-skip">
           {t("onb.skip")}
         </button>
         <button
@@ -183,8 +187,10 @@ export function FirstRunAskCard({
   const [settled, setSettled] = useState<(FirstRunAskSettled & { scope: string | null }) | null>(null);
   const mountedRef = useRef(true);
   const genRef = useRef(0);
+  const cardRef = useRef<HTMLElement | null>(null);
   const settledRef = useRef<HTMLParagraphElement | null>(null);
   const saveRef = useRef<HTMLButtonElement | null>(null);
+  const skipRef = useRef<HTMLButtonElement | null>(null);
 
   useEffect(() => {
     mountedRef.current = true;
@@ -238,6 +244,10 @@ export function FirstRunAskCard({
         if (!mountedRef.current || genRef.current !== gen) return;
         setBusyScope(null);
         if (res.ok) {
+          // Move focus onto the persistent card container before replacing the focused Save button with the settled view.
+          if (typeof document !== "undefined" && cardRef.current?.contains(document.activeElement)) {
+            cardRef.current.focus();
+          }
           setSettled({ shop: res.shop, remembered: res.remembered, scope });
           return;
         }
@@ -254,18 +264,38 @@ export function FirstRunAskCard({
       });
   };
 
+  const moveFocusOutsideCard = () => {
+    if (typeof document === "undefined") return;
+    const outside = (el: HTMLElement | null): el is HTMLElement => !!el && !cardRef.current?.contains(el);
+    // Prefer an enabled composer; when disconnected the composer is disabled and cannot take focus.
+    const composer = document.querySelector<HTMLTextAreaElement>('[data-testid="composer"]:not(:disabled)');
+    if (outside(composer)) {
+      composer.focus();
+      return;
+    }
+    const heading = document.getElementById("page-home-title") ?? document.querySelector<HTMLElement>('h1[tabindex="-1"]');
+    if (outside(heading)) {
+      if (!heading.hasAttribute("tabindex")) heading.tabIndex = -1;
+      heading.focus();
+      return;
+    }
+    const fallback = [
+      ...document.querySelectorAll<HTMLElement>(
+        'button:not(:disabled), [href], input:not(:disabled), textarea:not(:disabled), select:not(:disabled), [tabindex]:not([tabindex="-1"])',
+      ),
+    ].find((el) => outside(el));
+    fallback?.focus();
+  };
+
   const onSkip = () => {
     if (busy) return;
     genRef.current += 1;
-    // Move focus to the composer (or page heading fallback) before unmounting the card so keyboard focus stays in a valid target.
-    if (typeof document !== "undefined") {
-      const target =
-        document.querySelector<HTMLElement>('[data-testid="composer"]') ??
-        document.getElementById("page-home-title") ??
-        document.querySelector<HTMLElement>("h1, [tabindex='-1']");
-      target?.focus();
+    // Move focus to an enabled target outside the card before dismissing so the focused Skip button is never removed first.
+    moveFocusOutsideCard();
+    if (!getStore().actions.dismissFirstRunAsk()) {
+      setError(t("onb.chatAsk.saveErr"));
+      skipRef.current?.focus();
     }
-    getStore().actions.dismissFirstRunAsk();
   };
 
   const card = (
@@ -282,8 +312,10 @@ export function FirstRunAskCard({
       onSave={onSave}
       onSkip={onSkip}
       onPickStarter={onPickStarter}
+      cardRef={cardRef}
       settledRef={settledRef}
       saveRef={saveRef}
+      skipRef={skipRef}
     />
   );
 
