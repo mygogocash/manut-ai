@@ -211,6 +211,7 @@ describe("TerminalPreviewPaneView", () => {
     let kept: string[] = [];
     const vault = (): VaultState => ({
       ready: true,
+      checked: true,
       kept,
       failed: null,
       save: async (name) => {
@@ -270,7 +271,7 @@ describe("TerminalPreviewPaneView", () => {
     document.body.appendChild(other);
     const root = createRoot(host);
     const need = { name: "PROMPTPAY_ID", kind: "shop_id" as const };
-    const vault = (kept: string[]): VaultState => ({ ready: true, kept, failed: null, save: async () => true, remove: async () => undefined });
+    const vault = (kept: string[]): VaultState => ({ ready: true, checked: true, kept, failed: null, save: async () => true, remove: async () => undefined });
     const draw = (kept: string[]) => act(() => root.render(createElement(PreviewSampleFor, { vault: vault(kept), all: [need], bare: true })));
     try {
       draw([]);

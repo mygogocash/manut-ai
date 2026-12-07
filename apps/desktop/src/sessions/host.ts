@@ -223,7 +223,10 @@ export interface SessionHost extends HistoryHost {
    *  in order. Never waited for; a session that is gone takes none. */
   ack(id: number, bytes: number): void;
   resize(id: number, cols: number, rows: number): Promise<void>;
-  close(id: number): Promise<void>;
+  /** Stop session `id`'s program (a hang-up, then a hard kill after its grace) and forget it. Resolves true only when the program is
+   *  known to have exited (item crfj); false when that could not be confirmed in time, for an id the shell does not hold, and for a
+   *  terminal the macOS helper keeps, whose end never reaches the app. False is "not confirmed", never "still running". */
+  close(id: number): Promise<boolean>;
   /** Start `agent` in its chat mode in `cwd` (`resume`: a Claude Code or OmO session id or a Codex thread id to continue;
    *  `account`: as for `start`; `session`: the SESSIONS id, whose attachment folder a Claude Code chat reads without a card;
    *  `mode`: the permission mode the person picked, one of `modesOf(agent)`, which the agent starts in. None: the shell starts

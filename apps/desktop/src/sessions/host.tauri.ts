@@ -713,7 +713,8 @@ export class TauriHost implements SessionHost, BuddyHost, OwnKeyHost {
   }
   async close(id: number) {
     const { invoke } = await this.core();
-    await invoke("session_close", { id });
+    // Only the shell's exact true is an exit (item crfj); anything else, an older shell's null included, is not confirmed.
+    return (await invoke<unknown>("session_close", { id })) === true;
   }
 }
 
