@@ -62,7 +62,7 @@ describe("pageSessions", () => {
     const secret = await importSharedSecret(K);
     const sessions = pageSessions(() => HOST, (id) => (id === DEVICE ? secret : undefined));
     const { hello, phone } = await startSession({ hostId: HOST, deviceId: DEVICE, secret: K });
-    const { welcome, session } = await sessions.hello(hello);
+    const { welcome, session } = await sessions.hello(hello, DEVICE);
     const { finish, channel } = await phone.receiveWelcome(welcome);
     expect(await session.finish(finish)).toBe(DEVICE);
     const [frame] = await channel.seal(new TextEncoder().encode("hi"));
@@ -76,15 +76,37 @@ describe("pageSessions", () => {
   it("refuses a device it holds no K for, and has no session without a host", async () => {
     const sessions = pageSessions(() => HOST, () => undefined);
     const { hello } = await startSession({ hostId: HOST, deviceId: DEVICE, secret: K });
-    await expect(sessions.hello(hello)).rejects.toMatchObject({ problem: "unknown_device" });
-    await expect(pageSessions(() => null, () => undefined).hello(hello)).rejects.toMatchObject({ problem: "closed" });
+    await expect(sessions.hello(hello, DEVICE)).rejects.toMatchObject({ problem: "unknown_device" });
+    await expect(pageSessions(() => null, () => undefined).hello(hello, DEVICE)).rejects.toMatchObject({ problem: "closed" });
+  });
+
+  it("refuses a hello naming another device than the stream's, in any spelling, before any key is used", async () => {
+    let asked = 0;
+    const secret = await importSharedSecret(K);
+    const sessions = pageSessions(() => HOST, () => { asked += 1; return secret; });
+    const { hello } = await startSession({ hostId: HOST, deviceId: DEVICE, secret: K });
+    for (const claimed of ["0A0B0C0D-0E0F-4A1B-8C2D-3E4F5A6B7C8D", DEVICE.toLowerCase(), ""]) {
+      await expect(sessions.hello(hello, claimed)).rejects.toMatchObject({ problem: "unauthenticated" });
+    }
+    expect(asked).toBe(0);
+    // Too short to name a device: refused by its shape, as the package does.
+    await expect(sessions.hello(hello.subarray(0, 10), DEVICE)).rejects.toMatchObject({ problem: "malformed" });
+    expect((await sessions.hello(hello, DEVICE)).welcome.length).toBe(99);
+  });
+
+  it("answers no hello once reset", async () => {
+    const secret = await importSharedSecret(K);
+    const sessions = pageSessions(() => HOST, () => secret);
+    const { hello } = await startSession({ hostId: HOST, deviceId: DEVICE, secret: K });
+    sessions.reset();
+    await expect(sessions.hello(hello, DEVICE)).rejects.toMatchObject({ problem: "closed" });
   });
 
   it("closed while its finish is checked, keeps no channel", async () => {
     const secret = await importSharedSecret(K);
     const sessions = pageSessions(() => HOST, () => secret);
     const { hello, phone } = await startSession({ hostId: HOST, deviceId: DEVICE, secret: K });
-    const { welcome, session } = await sessions.hello(hello);
+    const { welcome, session } = await sessions.hello(hello, DEVICE);
     const { finish } = await phone.receiveWelcome(welcome);
     const finishing = session.finish(finish);
     session.close();
@@ -114,7 +136,7 @@ describe("shellSessions", () => {
       return undefined;
     });
     const sessions = shellSessions(invoke);
-    const { welcome, session } = await sessions.hello(Uint8Array.of(0x20, 0x01));
+    const { welcome, session } = await sessions.hello(Uint8Array.of(0x20, 0x01), DEVICE);
     expect([...welcome]).toEqual([1, 2, 3]);
     expect(await session.finish(Uint8Array.of(0x22))).toBe(DEVICE);
     expect(new TextDecoder().decode((await session.open(Uint8Array.of(0x30)))!)).toBe("hi");
@@ -124,7 +146,7 @@ describe("shellSessions", () => {
     await Promise.resolve();
     expect(said).toEqual([
       ["remote_channel_reset", undefined],
-      ["remote_channel_hello", { hello: "IAE=" }],
+      ["remote_channel_hello", { hello: "IAE=", device: DEVICE }],
       ["remote_channel_finish", { id: 4, finish: "Ig==" }],
       ["remote_channel_open", { id: 4, frame: "MA==" }],
       ["remote_channel_seal", { id: 4, message: "eA==" }],
@@ -140,14 +162,14 @@ describe("shellSessions", () => {
       return undefined;
     });
     const sessions = shellSessions(invoke);
-    const { session } = await sessions.hello(new Uint8Array(1));
+    const { session } = await sessions.hello(new Uint8Array(1), DEVICE);
     await expect(session.finish(new Uint8Array(1))).rejects.toMatchObject({ problem: "unauthenticated" });
     expect(said.filter(([c]) => c === "remote_channel_close")).toEqual([["remote_channel_close", { id: 1 }]]);
     // Ended: nothing more reaches the shell for it.
     await expect(session.open(new Uint8Array(1))).rejects.toMatchObject({ problem: "closed" });
     expect(said.filter(([c]) => c === "remote_channel_open")).toEqual([]);
     fail = "the keychain at /Users/someone said no";
-    const again = (await sessions.hello(new Uint8Array(1))).session;
+    const again = (await sessions.hello(new Uint8Array(1), DEVICE)).session;
     const error = await again.finish(new Uint8Array(1)).catch((e: unknown) => e);
     expect(error).toMatchObject({ problem: "malformed" });
     expect(String((error as Error).message)).not.toContain("someone");
@@ -155,22 +177,32 @@ describe("shellSessions", () => {
 
   it("refuses a hello the shell refused or answered oddly, and a shell that could not begin answers nothing", async () => {
     const off = shellSessions(fakeShell((cmd) => { if (cmd === "remote_channel_hello") throw "off"; }).invoke);
-    await expect(off.hello(new Uint8Array(1))).rejects.toMatchObject({ problem: "closed" });
+    await expect(off.hello(new Uint8Array(1), DEVICE)).rejects.toMatchObject({ problem: "closed" });
     const busy = shellSessions(fakeShell((cmd) => { if (cmd === "remote_channel_hello") throw "busy"; }).invoke);
-    await expect(busy.hello(new Uint8Array(1))).rejects.toMatchObject({ problem: "busy" });
+    await expect(busy.hello(new Uint8Array(1), DEVICE)).rejects.toMatchObject({ problem: "busy" });
     for (const odd of [null, { id: "1", welcome: "" }, { id: 1.5, welcome: "" }, { id: 1 }, { id: 1, welcome: "%%%%" }]) {
       const s = shellSessions(fakeShell((cmd) => (cmd === "remote_channel_hello" ? odd : undefined)).invoke);
-      await expect(s.hello(new Uint8Array(1))).rejects.toMatchObject({ problem: "malformed" });
+      await expect(s.hello(new Uint8Array(1), DEVICE)).rejects.toMatchObject({ problem: "malformed" });
     }
     const unbegun = fakeShell((cmd) => { if (cmd === "remote_channel_reset") throw "gone"; return { id: 1, welcome: "" }; });
-    await expect(shellSessions(unbegun.invoke).hello(new Uint8Array(1))).rejects.toMatchObject({ problem: "closed" });
+    await expect(shellSessions(unbegun.invoke).hello(new Uint8Array(1), DEVICE)).rejects.toMatchObject({ problem: "closed" });
     expect(unbegun.said.map(([c]) => c)).toEqual(["remote_channel_reset"]);
+  });
+
+  it("tells the shell to end every session at a reset, once, and asks it nothing after", async () => {
+    const shell = fakeShell((cmd) => (cmd === "remote_channel_hello" ? { id: 3, welcome: "" } : undefined));
+    const sessions = shellSessions(shell.invoke);
+    await sessions.hello(new Uint8Array(1), DEVICE);
+    sessions.reset();
+    sessions.reset();
+    await expect(sessions.hello(new Uint8Array(1), DEVICE)).rejects.toMatchObject({ problem: "closed" });
+    expect(shell.said.map(([c]) => c)).toEqual(["remote_channel_reset", "remote_channel_hello", "remote_channel_reset"]);
   });
 
   it("ends a session whose answer is not the shape it should be", async () => {
     for (const [cmd, odd] of [["remote_channel_finish", 5], ["remote_channel_open", 5], ["remote_channel_seal", [1]], ["remote_channel_seal", "x"]] as const) {
       const shell = fakeShell((c) => (c === "remote_channel_hello" ? { id: 2, welcome: "" } : c === cmd ? odd : undefined));
-      const { session } = await shellSessions(shell.invoke).hello(new Uint8Array(1));
+      const { session } = await shellSessions(shell.invoke).hello(new Uint8Array(1), DEVICE);
       const step = cmd === "remote_channel_finish" ? session.finish(new Uint8Array(1)) : cmd === "remote_channel_open" ? session.open(new Uint8Array(1)) : session.seal(new Uint8Array(1));
       await expect(step).rejects.toMatchObject({ problem: "malformed" });
       expect(shell.said.at(-1)).toEqual(["remote_channel_close", { id: 2 }]);
@@ -204,11 +236,14 @@ describe("host.ts with the shell's sessions (item 206c)", () => {
       sessions() {
         made += 1;
         return {
-          async hello(bytes) {
-            calls.push("hello");
+          reset() {
+            calls.push("reset");
+          },
+          async hello(bytes, claimed) {
+            calls.push(`hello ${claimed}`);
             const record = h().keyring.doc()?.devices.find((d) => d.k !== undefined);
             const secret = record ? await importSharedSecret(fromHex(record.k)) : undefined;
-            const { welcome, session } = await pageSessions(() => h().remote.hostId, () => secret).hello(bytes);
+            const { welcome, session } = await pageSessions(() => h().remote.hostId, () => secret).hello(bytes, claimed);
             return {
               welcome,
               session: {
@@ -235,9 +270,12 @@ describe("host.ts with the shell's sessions (item 206c)", () => {
     const { phone } = await pairPhone(h);
     const session = await phone.connect();
     expect(await session.request({ t: "list" })).toMatchObject({ t: "chats" });
-    expect(shell.calls).toEqual(["hello", "finish"]);
+    // The stream's device reaches the shell with the hello, which the shell compares with the device the hello names.
+    expect(shell.calls).toEqual([`hello ${h.keyring.doc()?.devices[0]?.id}`, "finish"]);
     h.remote.turnOff();
     await waitFor(() => shell.calls.includes("close"));
+    // Turning off resets the shell's table itself, not only the next server's beginning (item 206e).
+    expect(shell.calls.filter((c) => c === "reset")).toEqual(["reset"]);
     await turnOn(h);
     expect(shell.made()).toBe(2);
   });

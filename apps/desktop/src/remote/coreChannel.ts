@@ -9,6 +9,7 @@ import {
   acceptSession,
   fromBase64Url,
   toBase64Url,
+  uuidFromBytes,
 } from "@manut/remote-channel";
 
 /** One session after its hello: its finish, then its records. `close` says nothing back. */
@@ -23,8 +24,11 @@ export interface Session {
 }
 
 export interface Sessions {
-  /** Answers a phone's hello: the welcome to send back and the session that waits for its finish. */
-  hello(bytes: Uint8Array): Promise<{ readonly welcome: Uint8Array; readonly session: Session }>;
+  /** Answers a phone's hello on a stream the road opened for `claimed`: the welcome to send back and the session that
+   *  waits for its finish. A hello naming another device than the stream's is refused (item 206e). */
+  hello(bytes: Uint8Array, claimed: string): Promise<{ readonly welcome: Uint8Array; readonly session: Session }>;
+  /** Ends every session these hold, as the switch going off does; a hello after it is refused. */
+  reset(): void;
 }
 
 /** The words the shell refuses with (`remote_channel.rs`, `word`). Anything else is `malformed`, naming nothing that
@@ -42,10 +46,18 @@ type Invoke = <T>(cmd: string, args?: Record<string, unknown>) => Promise<T>;
 
 /** The page's own sessions, from the host id and each device's K it holds (`RemoteVault.secretFor`). */
 export function pageSessions(hostId: () => string | null, secretFor: (id: string) => CryptoKey | undefined): Sessions {
+  // The page's sessions end with their streams (host.ts `#endStream`), so a reset only refuses what comes after it.
+  let ended = false;
   return {
-    async hello(bytes) {
+    reset() {
+      ended = true;
+    },
+    async hello(bytes, claimed) {
       const id = hostId();
-      if (id === null) throw new RemoteChannelError("closed");
+      if (id === null || ended) throw new RemoteChannelError("closed");
+      // As the shell does (`remote_channel.rs`, `hello_with`): a hello too short to name a device is the package's to
+      // refuse by its shape, and one naming another device than the stream's is refused before any key is used.
+      if (bytes.length >= 18 && uuidFromBytes(bytes.subarray(2, 18)) !== claimed) throw new RemoteChannelError("unauthenticated");
       const { welcome, mac } = await acceptSession(bytes, { hostId: id, secretFor });
       let channel: Channel | null = null;
       let closed = false;
@@ -82,12 +94,18 @@ export function pageSessions(hostId: () => string | null, secretFor: (id: string
  *  so none outlives the page that began it. */
 export function shellSessions(invoke: Invoke): Sessions {
   const begun = invoke("remote_channel_reset").then(() => true, () => false);
+  let ended = false;
   return {
-    async hello(bytes) {
-      if (!(await begun)) throw new RemoteChannelError("closed");
+    reset() {
+      if (ended) return;
+      ended = true;
+      void invoke("remote_channel_reset").catch(() => undefined);
+    },
+    async hello(bytes, claimed) {
+      if (!(await begun) || ended) throw new RemoteChannelError("closed");
       let got: { id?: unknown; welcome?: unknown } | null;
       try {
-        got = await invoke("remote_channel_hello", { hello: toBase64(bytes) });
+        got = await invoke("remote_channel_hello", { hello: toBase64(bytes), device: claimed });
       } catch (error) {
         throw refused(error);
       }
