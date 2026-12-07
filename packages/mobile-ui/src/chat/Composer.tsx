@@ -18,7 +18,7 @@ import "./chat.css";
 /** The most a message to a coding chat may hold, as the Mac's message form allows (mac/MachineWork.tsx `SendMessage`). */
 export const MESSAGE_MAX = 32000;
 
-export function Composer({ label, sendLabel, locked, send, mic, max = MESSAGE_MAX, attach = null }: {
+export function Composer({ label, sendLabel, locked, send, mic, max = MESSAGE_MAX, attach = null, hasFile = false }: {
   /** The box's name for a screen reader, and its placeholder. */
   label: string;
   sendLabel: string;
@@ -40,13 +40,16 @@ export function Composer({ label, sendLabel, locked, send, mic, max = MESSAGE_MA
   max?: number;
   /** What goes before the box: the + of a chat that takes a file (item 343, Attach.tsx), or nothing. */
   attach?: ReactNode;
+  /** A file is attached and the page sends it with this message (item 343c): Send is ready with no words, since the file
+   *  says something. A page whose wire does not take a file with no words never sets it. */
+  hasFile?: boolean;
 }) {
   const [text, setText] = useState("");
   // Counts edits, so a send that went clears the box only when nothing was typed since it began, even when the person
   // typed and then restored the very words that were sent (CodeRabbit on #571).
   const edits = useRef(0);
   const id = useId();
-  const ready = text.trim() !== "" && !locked;
+  const ready = (text.trim() !== "" || hasFile) && !locked;
   const hosted = useVoiceHost() !== null;
   const voice = useMic({
     enabled: mic !== undefined && !mic.unsure,

@@ -424,6 +424,36 @@ describe("a text file with a message to a coding chat (item 343b)", () => {
     expect(document.body.textContent).not.toContain("Prices for May");
   });
 
+  it("sends a file with no words (item 343c): Send waits for the file, then goes with empty words and no empty bubble", async () => {
+    const shown = show(viewOf(openChat("agent:7")), "agent:7", false, ["send", "send_file", "stop"]);
+    const send = screen.getByTestId("chat-send") as HTMLButtonElement;
+    expect(send.disabled).toBe(true);
+    attachPasted("Prices for May", "prices.txt");
+    expect(send.disabled).toBe(false);
+    fireEvent.click(send);
+    expect(shown.spies.sendMessage).toHaveBeenCalledTimes(1);
+    expect(shown.spies.sendMessage).toHaveBeenCalledWith("", { name: "prices.txt", text: "Prices for May" });
+    // The file's name and length are the message: no bubble of an empty line.
+    expect(screen.getByTestId("chat-outgoing-file").textContent).toBe(`prices.txt, ${m.attach.chars(14)}`);
+    expect(screen.getByTestId("chat-outgoing").querySelector(".pf-you")).toBeNull();
+    expect(send.disabled).toBe(true);
+    await act(async () => shown.answer({ t: "done" }));
+    // The Mac holds a message with no words that names the file: it answers the send, and shows no empty bubble either.
+    shown.change(viewOf(openChat("agent:7", [{ ...message("u1", "user", ""), files: [{ name: "prices.txt" }], queued: true }])));
+    expect(screen.queryByTestId("chat-outgoing")).toBeNull();
+    expect(screen.getByTestId("chat-file").textContent).toBe("prices.txt");
+    expect(document.querySelector('[data-message="u1"]')).toBeNull();
+  });
+
+  it("takes the file away again and Send waits for words once more", () => {
+    const shown = show(viewOf(openChat("agent:7")), "agent:7", false, ["send", "send_file", "stop"]);
+    attachPasted("Prices", "prices.txt");
+    fireEvent.click(within(screen.getByTestId("chat-attached")).getByRole("button"));
+    expect((screen.getByTestId("chat-send") as HTMLButtonElement).disabled).toBe(true);
+    fireEvent.click(screen.getByTestId("chat-send"));
+    expect(shown.spies.sendMessage).not.toHaveBeenCalled();
+  });
+
   it("refuses in the sheet a file the Mac would not take, and sends nothing", () => {
     const shown = show(viewOf(openChat("agent:7")), "agent:7", false, ["send", "send_file", "stop"]);
     attachPasted("x".repeat(20_001));
