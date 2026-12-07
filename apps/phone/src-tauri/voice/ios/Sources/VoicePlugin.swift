@@ -145,8 +145,9 @@ class VoicePlugin: Plugin, AVSpeechSynthesizerDelegate {
   @objc public func stop(_ invoke: Invoke) {
     guard let args = try? invoke.parseArgs(StopArgs.self) else { return invoke.resolve() }
     // Signal cancel before hopping to the main queue so a blocking AVAudioSession or AVAudioEngine call in progress sees
-    // the cancellation at its very next checkpoint.
-    if !args.keep { aborts.mark(args.token) }
+    // the cancellation at its very next checkpoint. Only token-targeted cancels (id == nil) write to `aborts` so a
+    // mismatched id-targeted stop cannot mark a token in the mailbox.
+    if !args.keep && args.id == nil { aborts.mark(args.token) }
     DispatchQueue.main.async {
       self.coordinator.stop(id: args.id, token: args.token, keep: args.keep)
       invoke.resolve()

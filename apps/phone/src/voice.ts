@@ -102,7 +102,15 @@ export function phoneEars(): Ears {
             settled = true;
             id = started.id;
             const buffered = early.splice(0);
-            for (const s of buffered) take(s);
+            try {
+              for (const s of buffered) take(s);
+            } catch (e) {
+              // If a replayed listener callback throws, tear down capture immediately so listen never hangs with a live mic.
+              finish();
+              void call("stop", { id, keep: false }).catch(() => undefined);
+              reject(e);
+              return;
+            }
             resolve({
               route: started.route,
               stop() {

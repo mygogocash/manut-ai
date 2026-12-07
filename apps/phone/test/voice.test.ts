@@ -402,8 +402,26 @@ describe("pending native listen cancellation (item 346c)", () => {
   it("opening an ask while capture already started in Swift but Started has not crossed IPC stops capture immediately", async () => {
     native.state.holdReply = true;
     const sent: string[] = [];
+    const ears = phoneEars();
+    let seenHeard = 0;
+    const wrappedEars: typeof ears = {
+      ...ears,
+      listen: (lang, apple, on, signal) =>
+        ears.listen(
+          lang,
+          apple,
+          {
+            heard: (text, final) => {
+              seenHeard += 1;
+              on.heard(text, final);
+            },
+            ended: on.ended,
+          },
+          signal,
+        ),
+    };
     const mode = createVoiceMode({
-      ears: phoneEars(),
+      ears: wrappedEars,
       mouth: phoneMouth(),
       lang: () => "en-US",
       apple: () => false,
@@ -421,8 +439,9 @@ describe("pending native listen cancellation (item 346c)", () => {
     // Native AVAudioEngine is already capturing, yet the JS page still has no Hearing or id.
     expect(native.state.mic).toBe(true);
     expect(native.state.pendingReply).not.toBeNull();
-    // Simulate an early word buffered on the channel before Started returns.
+    // Deliver an early word across the channel microtask so it sits in `early` before the ask opens.
     channel.send({ kind: "heard", id: 1, text: "approve", final: false });
+    await settle();
 
     // Opening an ask must stop native capture immediately in the same turn via the start token.
     mode.chat(true, true);
@@ -430,17 +449,38 @@ describe("pending native listen cancellation (item 346c)", () => {
     expect(native.state.mic).toBe(false);
     expect(mode.state.phase).toBe("paused");
 
-    // The late IPC reply arrives afterwards: nothing restarts and no words are sent.
+    // The late IPC reply arrives afterwards: buffered and late words are discarded, nothing restarts, and nothing sends.
     native.releaseReply();
     channel.send({ kind: "heard", id: 1, text: "yes", final: true });
     await settle();
     expect(native.state.mic).toBe(false);
+    expect(seenHeard).toBe(0);
     expect(sent).toEqual([]);
     // Belt-and-suspenders stop by id ran harmlessly when the late reply arrived.
     expect(native.state.stopCalls).toEqual([
       { token, keep: false },
       { id: 1, keep: false },
     ]);
+  });
+
+  it("stops native capture and rejects listen if a replayed early callback throws when Started arrives", async () => {
+    native.state.holdReply = true;
+    const ears = phoneEars();
+    const boom = new Error("listener exploded");
+    const listening = ears.listen("en-US", false, {
+      heard: () => {
+        throw boom;
+      },
+      ended: () => {},
+    });
+    const channel = native.state.live!.channel;
+    channel.send({ kind: "heard", id: 1, text: "hello", final: false });
+    await settle();
+
+    native.releaseReply();
+    await expect(listening).rejects.toThrow("listener exploded");
+    expect(native.state.stopCalls).toEqual([{ id: 1, keep: false }]);
+    expect(native.state.mic).toBe(false);
   });
 
   it("cancelling createMic while native listen is pending calls stop immediately and reports no refusal", async () => {

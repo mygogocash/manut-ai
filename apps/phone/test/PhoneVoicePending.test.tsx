@@ -5,7 +5,7 @@
 import { MobileHostProvider, type MobileHost } from "@manut/mobile-ui";
 import { ASSENT, PREF_KEYS, voiceWords as consentWords } from "@manut/voice";
 import { act, fireEvent, render, screen } from "@testing-library/react";
-import { useState } from "react";
+import { useLayoutEffect, useState } from "react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { Composer } from "../../../packages/mobile-ui/src/chat/Composer";
 import { useVoiceMode, type VoiceChat } from "../../../packages/mobile-ui/src/voiceui";
@@ -150,12 +150,17 @@ describe("opening an approval ask while native phone listen is still starting (i
     const sent: string[] = [];
     const settled = vi.fn();
     let setAsking: (asking: boolean) => void = () => undefined;
+    let stopCallsAtLayout: Array<{ id?: number; token?: string; keep: boolean }> = [];
 
     function VoiceRig() {
       const [asking, updateAsking] = useState(false);
       setAsking = updateAsking;
       const chat: VoiceChat = { running: false, asking, answers: [], send: (text) => void sent.push(text) };
       const voice = useVoiceMode(chat);
+      // Runs right after useVoiceMode's own layout effect, before any passive useEffect fires.
+      useLayoutEffect(() => {
+        if (asking) stopCallsAtLayout = [...native.state.stopCalls];
+      }, [asking]);
       return (
         <div>
           <button type="button" data-testid="start-call" onClick={() => void voice.start()} />
@@ -185,7 +190,8 @@ describe("opening an approval ask while native phone listen is still starting (i
     // An approval ask opens right now while listen is still pending.
     act(() => setAsking(true));
 
-    // Native stop was sent synchronously in the commit that rendered the ask, stopping capture immediately.
+    // Native stop was sent synchronously during the layout phase of the commit that rendered the ask, before passive effects.
+    expect(stopCallsAtLayout).toEqual([{ token, keep: false }]);
     expect(native.state.stopCalls).toEqual([{ token, keep: false }]);
     expect(native.state.capturing).toBe(false);
     expect(screen.getByTestId("voice-mode-line").textContent).toContain("There is something to approve");
@@ -204,9 +210,20 @@ describe("opening an approval ask while native phone listen is still starting (i
   it("composer microphone calls native stop in the same commit when an ask opens during pending listen and prevents capture", async () => {
     const send = vi.fn();
     const stableHost = host();
+    let stopCallsAtLayout: Array<{ id?: number; token?: string; keep: boolean }> = [];
+
+    function LayoutProbe({ asking }: { asking: boolean }) {
+      // Mounted after Composer so this layout effect runs right after Composer's mic layout effect, before passive effects.
+      useLayoutEffect(() => {
+        if (asking) stopCallsAtLayout = [...native.state.stopCalls];
+      }, [asking]);
+      return null;
+    }
+
     const ui = (asking: boolean) => (
       <MobileHostProvider host={stableHost}>
         <Composer label="Message" sendLabel="Send" locked={false} send={send} mic={{ asking }} />
+        <LayoutProbe asking={asking} />
       </MobileHostProvider>
     );
     const view = render(ui(false));
@@ -220,8 +237,9 @@ describe("opening an approval ask while native phone listen is still starting (i
     expect(native.state.pending).not.toBeNull();
     expect(native.state.captureStarts).toBe(0);
 
-    // Opening an ask while listen is awaiting native startup aborts it in the same commit.
+    // Opening an ask while listen is awaiting native startup aborts it during the layout commit before passive effects.
     view.rerender(ui(true));
+    expect(stopCallsAtLayout).toEqual([{ token, keep: false }]);
     expect(native.state.stopCalls).toEqual([{ token, keep: false }]);
     expect(native.state.pending).toBeNull();
     expect(native.state.capturing).toBe(false);

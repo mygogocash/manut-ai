@@ -137,12 +137,14 @@ shows only where the host has an engine and the person may send (`docs/decisions
   On the iPhone (`manut-voice`, closed in item 346c, `docs/decisions/346c-voice-pending-listen.md`) and on the web
   (`webSpeech.ts`), that also covers a `listen` still starting: `phoneEars` sends a caller start token with `listen` and
   invokes `stop` with that token synchronously on abort, and `VoicePlugin.swift` (`ListenCoordinator` and `AbortMailbox`
-  in `VoiceCore`) aborts the pending start before audio capture begins or tears down a newly started engine before the
-  IPC reply returns, bounded by a 64-token early-cancel cap (the remaining physical floor is an `AVAudioSession` or
-  `AVAudioEngine` call already blocking on the main queue, which aborts at the immediate next checkpoint before creating
-  a recognition task or publishing live capture). Voice cannot start while an ask waits (Call says why, in its line and
-  aloud). Tests: `packages/mobile-ui/test/voiceWire.test.tsx` (the microphone, Home's pill, voice mode at each phase,
-  Call on a chat), `apps/phone/test/voice.test.ts`, `apps/phone/test/PhoneVoicePending.test.tsx`,
+  in `VoiceCore`) aborts the pending start before audio capture begins or tears down a live engine, bounded by a 64-token
+  early-cancel cap. When `stop` marks the token before capture is published, a start currently blocking in `AVAudioSession`
+  or `AVAudioEngine` on the main queue aborts at the immediate next checkpoint before creating a recognition task or
+  publishing live capture; when a start has already published capture and its `Started` reply left the main queue before
+  `stop` arrives, native teardown runs as soon as the queued `stop` hits the main queue, and `phoneEars` also sends a
+  belt-and-suspenders `stop({ id, keep: false })` on the late `Started` reply. Voice cannot start while an ask waits (Call
+  says why, in its line and aloud). Tests: `packages/mobile-ui/test/voiceWire.test.tsx` (the microphone, Home's pill,
+  voice mode at each phase, Call on a chat), `apps/phone/test/voice.test.ts`, `apps/phone/test/PhoneVoicePending.test.tsx`,
   `apps/phone/test/PhoneVoice.test.tsx`, `apps/web/test/OwnerShellVoice.test.tsx` and `apps/web/e2e/voice.spec.ts` (the
   shell switch on, Web Speech stubbed).
 
