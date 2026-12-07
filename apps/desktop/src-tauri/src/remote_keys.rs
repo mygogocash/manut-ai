@@ -504,6 +504,21 @@ pub fn with_touch(mut doc: Doc, id: &str, last_seen: u64, sign_count: u32) -> Re
     Ok(doc)
 }
 
+/// Notes a passkey answer the shell checked (item 206b-f): its counter must move on from the one the record holds now,
+/// by the same rule the check uses (`verify_assertion`: a counter of 0 answered with 0 is not compared, as a synced
+/// passkey sends 0 every time). `with_touch` takes an equal counter, which would let two answers checked against the
+/// same stored count both be stored; this refuses the second, because it reads the count inside the keychain's one
+/// read-and-write (`mac::change`), after the first has written its own.
+pub fn with_answer_count(mut doc: Doc, id: &str, last_seen: u64, sign_count: u32) -> Result<Doc, &'static str> {
+    let device = doc.devices.iter_mut().find(|d| d.id == id).ok_or("not_found")?;
+    if (sign_count != 0 || device.sign_count != 0) && sign_count <= device.sign_count {
+        return Err("counter");
+    }
+    device.last_seen = Some(last_seen);
+    device.sign_count = sign_count;
+    Ok(doc)
+}
+
 /// Sets what a phone may do from afar. Refused for a phone not kept, and for Terminal or Manage without Work.
 pub fn with_level(mut doc: Doc, id: &str, level: Level, terminal: bool, manage: bool) -> Result<Doc, &'static str> {
     if !valid_grant(level, terminal, manage) {
@@ -571,6 +586,13 @@ pub fn add_device(device: Device) -> Result<(), String> {
 pub fn touch_device(id: &str, last_seen: u64, sign_count: u32) -> Result<(), String> {
     gate().require_on()?;
     change(|doc| with_touch(doc, id, last_seen, sign_count))
+}
+
+/// Stores the counter of a passkey answer the shell checked, refused unless it moves on ([`with_answer_count`]). Only
+/// `remote_gate::remote_passkey_verify` calls it; the page's own `touch_device` keeps its rule.
+pub fn store_answer_count(id: &str, last_seen: u64, sign_count: u32) -> Result<(), String> {
+    gate().require_on()?;
+    change(|doc| with_answer_count(doc, id, last_seen, sign_count))
 }
 
 /// Sets what a phone may do from afar, switch on or off, as Unpair is: a level is only what the person at this Mac gave,
@@ -971,6 +993,25 @@ mod tests {
         assert!(with_touch(seen.clone(), &id, 1_800_000_002_000, 6).is_ok());
         assert_eq!(with_touch(seen.clone(), &id, 1_800_000_002_000, 4), Err("counter"));
         assert_eq!(with_touch(seen, &device(2).id, 1, 1), Err("not_found"));
+    }
+
+    /// A checked answer's counter is stored only when it moves on: the same counter twice is refused the second time,
+    /// as is a lower one, while a passkey that never counts (0 on both sides) is noted each time (item 206b-f).
+    #[test]
+    fn an_answers_counter_is_stored_only_when_it_moves_on() {
+        let doc = with_device(Doc::default(), device_with(1, |d| { d.sign_count = 5; })).unwrap();
+        let id = device(1).id.clone();
+        let first = with_answer_count(doc.clone(), &id, 1_800_000_001_000, 6).unwrap();
+        assert_eq!((first.devices[0].last_seen, first.devices[0].sign_count), (Some(1_800_000_001_000), 6));
+        assert_eq!(with_answer_count(first.clone(), &id, 1_800_000_002_000, 6), Err("counter"));
+        assert_eq!(with_answer_count(first.clone(), &id, 1_800_000_002_000, 4), Err("counter"));
+        assert_eq!(with_answer_count(first.clone(), &id, 1_800_000_002_000, 0), Err("counter"));
+        assert!(with_answer_count(first, &id, 1_800_000_002_000, 7).is_ok());
+        let synced = with_device(Doc::default(), device(1)).unwrap();
+        let seen = with_answer_count(synced, &id, 1_800_000_003_000, 0).unwrap();
+        assert_eq!((seen.devices[0].last_seen, seen.devices[0].sign_count), (Some(1_800_000_003_000), 0));
+        assert!(with_answer_count(seen, &id, 1_800_000_004_000, 0).is_ok());
+        assert_eq!(with_answer_count(Doc::default(), &id, 1, 1), Err("not_found"));
     }
 
     #[test]
