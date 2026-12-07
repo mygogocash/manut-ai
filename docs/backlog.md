@@ -6,7 +6,7 @@ An item's row in the plan and the design document it names are its spec; `docs/b
 an item in flight. Each item is also a GitHub issue titled `[id]`, labelled `backlog: ...` and `area: ...`, on the
 project [Manut AI backlog](https://github.com/orgs/mygogocash/projects/20), kept in step by `github-backlog.py`.
 
-In flight 18, ready to build 44, waiting on another item 9, waiting on the owner 24, later 32, parked 4.
+In flight 18, ready to build 40, waiting on another item 8, waiting on the owner 24, later 32, parked 4.
 
 ## In flight (18)
 
@@ -33,14 +33,13 @@ Started on a branch and not merged; the lead reviews each before it merges.
 | 348 | `feat/search-api` | Full-text global search API (mobile redesign Phase 3): `POST /v1/search` and `POST /v1/web/search` (the words in a body, never a URL; rate-limited, tenant and role ... | Opus |
 | 349 | `feat/cloud-push` | Cloud shop push notifications and notification prefs (mobile redesign Phase 3): extend APNs and Web Push from `RelayObject` (Macs) to `TenantObject` shop events ... | Opus |
 
-## Ready to build (44)
+## Ready to build (40)
 
 Everything each depends on is done, and nothing waits on the owner.
 
 | Item | What | Model |
 | --- | --- | --- |
 | 99 | The person's own keys, and settings for one project (`docs/t3code-parity.md`, the owner's list of 26 Nov): a page to set every shortcut, kept on this Mac; more of ... | Sonnet |
-| 199 | A person's review of every change to `.github/` before it reaches `main` (CodeRabbit's last point on #145, 2 Dec): a pull request that edits CI can shape the very check ... | Sonnet |
 | 206b | The rest of the phone session host in the desktop's Rust core (after 206's first slice, #429): move the passkey check, the channel, device control and simulator acts ... | Opus |
 | 237c | The canvas brought to what the app does on purpose (standing permission 3; the lead, or a helper given the canvas, each board backed up first as row 168 did): Main ... | Sonnet |
 | 237d | The rest of row 237: the boards no document quotes, read with the canvas open. Row 237 could not open the canvas (the Artifact tool is refused in a helper's session, and ... | Opus |
@@ -51,18 +50,15 @@ Everything each depends on is done, and nothing waits on the owner.
 | 238d2 | A conversation read back shows a kept file's name under its message (#394): the API already answers `file: { name, chars }`, drawing it needs a `files` field on ... | Sonnet |
 | 238g2 | Redo for a reply job that failed before any draft (#400): `jobs-redo.ts` answers `not_redoable` because the job's inputs are not kept, so store them on its task. Size S | Sonnet |
 | 238h | A member's name and face (6): `POST /v1/team/name` (64 characters, one line, masked), `POST /v1/team/face` (PNG, JPEG or WebP by their first bytes, never SVG, 320 KiB) ... | Sonnet |
-| 238ib | Connected's `models` capability for Buddy at a team the person owns, and the menu with each model's price (`GET /v1/chat/model` answers `inputSatangPerMillion` and ... | Sonnet |
+| 238ic | The `/v1/web/chat/model` proxy for the phone and `/app/`, so the model menu with prices (238ib) reaches them (#626). Size S | Sonnet |
 | 238j2 | The gateway and the Anthropic provider carry one file (`docs/buddy-files.md`): `attachment` `{ measure, mediaType, data }` on the newest user message only, `sendable` ... | Sonnet |
 | 247 | What each runtime reports, drawn where the canvas puts it: the chat header's Answer, Used and Steps tabs and its cost line (row 85f, "Not built"), a lane's trace with ... | Opus |
 | 251p | GitLab's `detailed_merge_status` words in `code/ownerStep.ts` were mapped without reading GitLab's documentation (#404): read it and fix the mapping. Only `mergeable` ... | Sonnet |
 | 251q | The owner's view of a lane, the rest (#396): the lane's own window still draws 251b's snapshot with no activity line, and `e2e/lane-owner.spec.ts` gains a turn case and ... | Sonnet |
-| 268b | The approved MCP servers of a kept ACP lane (left by #389, `docs/decisions/268-kept-lanes-acp.md`): they stay out of the seed, so the lane's first `session/new` carries ... | Opus |
 | 271c | The workflow form, the rest (#408, #405): delete a workflow from the page, rename a workflow's file, and write ask, wait, if and level steps in the form (it writes ... | Sonnet |
 | 273b | A waiting ask step of a workflow listed in Needs you (#405): it shows on the card and in the lane's chat only. Size S | Sonnet |
-| 278g | Changing a role from afar (part 14, question 10): `set_role` with Work and Manage and a passkey each time naming the new role, added to `REQUEST_TABLE` with its ... | Opus |
 | 278j | The browser page's editor (part 15, question 11): CodeMirror 6 in `apps/web`, pinned as 165's is, for 278i's saves, with the same banner and words. The owner said yes to ... | Sonnet |
 | 278o | Open on that machine, the rest (#379): the browser page offers the control (a small card on the shared client's `openInEditor`), and R3's frame scan in ... | Sonnet |
-| 287 | The asking questions the security reviews left for the owner, answered on 6 Dec (`docs/decisions/2026-12-06-owner-answers.md`). To build, each in the asking table with ... | Opus |
 | 293 | Product calls the documents leave to the owner with no row (`docs/code-editor.md:72`, `:124`, `:142`, `:166`, `:510`, `:3325`, `:3385`), answered on 6 Dec ... | Opus |
 | 298d | Program servers, the rest (#398): the bottom-panel login shell (`shell_start`) still starts at home when no thread folder is open and may note the home folder, and a ... | Sonnet |
 | 299g | `.coderabbit.yaml` (#605): set `reviews.auto_review.auto_incremental_review: false` and add `!docs/backlog.md` to `path_filters` (neither is in the file on alpha). Size S | Haiku |
@@ -84,11 +80,10 @@ Everything each depends on is done, and nothing waits on the owner.
 | 343c | Attachments, the rest (#537): the phone's composer sends a file with no words (the wire allows it; the composer still needs words). Size S | Sonnet |
 | 344c | Keep the active workspace across a reload on `/app/` (#519): no pref for it in 335c's store yet. Size S | Sonnet |
 
-## Waiting on another item (9)
+## Waiting on another item (8)
 
 | Item | What | Waits for | Model |
 | --- | --- | --- | --- |
-| 238ic | The `/v1/web/chat/model` proxy for the phone and `/app/`, so the model menu with prices (238ib) reaches them (#626). Size S | 238ib | Sonnet |
 | 238j3 | `POST /v1/chat/messages` takes a picture or a PDF (`docs/buddy-files.md`): `file` as exactly `{ name, mediaType, data }`, each 400 refusal before anything is counted ... | 238j2 | Opus |
 | 238j4 | The desktop sends a picture or a PDF on Connected (`docs/buddy-files.md`): `chat.attach` takes PNG, JPEG, WebP and PDF by their first bytes and refuses the rest in words ... | 238j3 | Sonnet |
 | 264 | Grok, OpenCode and pi beside the others (rows 101d, 106b): use outside Manut AI read for each (Grok's fields once real files show whether they are per turn or running ... | 184 | Sonnet |
@@ -173,7 +168,7 @@ Everything each depends on is done, and nothing waits on the owner.
 | 188 | LINE: the owner cards and the morning brief on `feat/owner-line-cards` (not reviewed or merged), and the dry run on dev with a test LINE Official Account ... |
 | 189 | Payments: the owner's billing page and anything new about payments, slips or refunds. Parked by the owner, 23 Nov |
 
-## Checks left on merged items (22)
+## Checks left on merged items (23)
 
 What a merged row says was not verified or is left, usually a real device, account or signed build.
 
@@ -198,6 +193,7 @@ What a merged row says was not verified or is left, usually a real device, accou
 | 271 | a browser spec (the rest merged as 271b) |
 | 272b | telling a harmless ask from a risky one by Kit's verdict |
 | 281 | the picture-and-measure pass in a real window, in light and dark (the type floor, the switch and the progress bar are done in 281b) |
+| 287 | lists for grep, rg, ag, sort, jq and yq and for the commands that go alone only at the higher levels; tree and fd, not installed here, take no option; Claude Code's "ultracode" keyword in a typed ... |
 | 299c | the lead restarts the queue so it runs the merged `pipeline-q.sh` |
 | 310b | the first-launch ChatGPT step of row 311 |
 | 311 | the first-launch ChatGPT import step waits for 310 |
