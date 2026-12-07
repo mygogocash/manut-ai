@@ -18,6 +18,7 @@ import { LoadFailed } from "../pages/MenuPage";
 import { maskSecrets } from "../lib/secrets";
 import { watchFirstPaint } from "../measures/start";
 import { codeView } from "../code/codeView";
+import { inTauri } from "../lib/tauri";
 
 let started = false;
 
@@ -68,6 +69,9 @@ function afterResume(): void {
   void import("../remote/state").then((m) => m.resumeRemote());
   // the machines this desktop paired with (item 108e): the client is built, and dials, only when the keychain holds one
   void import("../machines/client").then((m) => m.resumeMachines());
+  // A lane window the page before this one left open when it loaded again (item 221) is shown from this page now, once the lane is back
+  // in the list read above. Only the desktop app keeps such a window; elsewhere there is none to ask about.
+  if (inTauri()) void import("./display").then((m) => m.adoptCarriedWindow());
   // pages that name their moves (rows arriving once, rows sliding to a new place) are looked after in one place
   startMotionDriver();
   // a hidden window holds its loops still (item 136)

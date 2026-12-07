@@ -92,13 +92,17 @@ export interface FakeApi {
   on(method: string, path: string, ...answers: (FakeAnswer | ((req: Recorded) => FakeAnswer))[]): FakeApi;
   /** The requests made to `method path`. */
   to(method: string, path: string): Recorded[];
+  /** The text the API answered `req` with, for a test that checks what was sent back and not only what was asked. */
+  replyTo(req: Recorded): string | undefined;
 }
 
 export function fakeApi(): FakeApi {
   const calls: Recorded[] = [];
+  const replies = new WeakMap<Recorded, string>();
   const routes = new Map<string, (FakeAnswer | ((req: Recorded) => FakeAnswer))[]>();
   const api: FakeApi = {
     calls,
+    replyTo: (req) => replies.get(req),
     on(method, path, ...answers) {
       routes.set(`${method} ${path}`, answers);
       return api;
@@ -121,6 +125,7 @@ export function fakeApi(): FakeApi {
       const answer = typeof next === "function" ? next(req) : next;
       if (answer === "offline" || answer === "failed") throw new LinkDown(answer);
       const body = answer.text ?? JSON.stringify(answer.json ?? {});
+      replies.set(req, body);
       return { status: answer.status, text: async () => body };
     },
   };
@@ -700,7 +705,7 @@ export interface ShopWorkJson {
   tasks: unknown[];
   schedules: unknown[];
   attention: unknown[];
-  team: { paused: boolean; since: string | null; members: string[]; jobs?: "safe_point"; pausedMembers?: Record<string, string> };
+  team: { paused: boolean; since: string | null; members: string[]; names?: Record<string, string>; faceRevs?: Record<string, number>; jobs?: "safe_point"; pausedMembers?: Record<string, string> };
   routines: Record<string, unknown>[];
   questions: QuestionJson[];
 }

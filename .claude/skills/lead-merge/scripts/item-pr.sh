@@ -77,6 +77,21 @@ pr_open_for() {
     --jq ".[] | select(.head.ref == \"$1\" and .head.repo.full_name == \"$pr_repo\") | [.number, .base.ref, .head.sha, .draft, .html_url] | @tsv"
 }
 
+# Prints the number of each open pull request in this repository whose base is <branch>, one a line: the pull requests
+# stacked on it (item 299f, 6 Dec 2026). Every page is read: a child past the first hundred would keep the deleted base and
+# be closed unmerged (CodeRabbit on #606; its rule 6, every limit is named). Status 1 when GitHub cannot be read, so a
+# caller about to delete <branch> keeps it.
+pr_based_on() {
+  gh api --paginate "repos/$pr_repo/pulls?base=$1&state=open&per_page=100" --jq ".[] | select(.base.ref == \"$1\") | .number"
+}
+
+# Changes the base of pull request <n> to the working branch, through REST (never gh pr edit, which is GraphQL). A stacked
+# pull request is based on its parent's branch until the parent merges; then its base becomes alpha, where it merges, and
+# its parent's branch can go. Deleting a branch that is still some open pull request's base closes that pull request.
+pr_retarget() {
+  gh api -X PATCH "repos/$pr_repo/pulls/$1" -f base="$pr_base" --silent
+}
+
 # Requires what finish-item.sh merges through: exactly one open pull request whose head is <branch>, into $pr_base, with
 # its head at <commit>, the commit that merges. Two open for one branch are refused whatever their bases, since one
 # ticket merges through one. Sets pr_number, pr_draft (true or false) and pr_url and returns 0, or prints why not and
@@ -100,6 +115,12 @@ pr_require() {
     fi
     IFS=$'\t' read -r pr_number base sha pr_draft pr_url <<< "$list"
     if [ "$base" != "$pr_base" ]; then
+      # A stacked pull request (item 299f) is based on its parent's branch, an item's own, and merges only once the
+      # parent has merged and its base is alpha: merged before, it would carry the parent's unmerged commits into alpha.
+      if pr_item_branch "$base"; then
+        echo "#$pr_number ($pr_url) is stacked on $base, not into $pr_base: it merges after $base's pull request does and its base is $pr_base (the merge queue changes it; by hand, delete-merged.sh <parent's number> does)"
+        return 1
+      fi
       echo "#$pr_number ($pr_url) goes into $base, not $pr_base: change its base on GitHub (Edit, beside its title), or close it and open one with open-pr.sh"
       return 1
     fi

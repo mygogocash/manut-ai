@@ -348,3 +348,33 @@ describe("no second way round", () => {
     expect(holding(/\banswerInCore\(/).sort()).toEqual(["sessions/coreAnswer.ts", "sessions/sessions.ts"]);
   });
 });
+
+// CodeRabbit, PR 428 (coderabbit-standard, "key by every part of an identity"): a reopened ask has a new generation, so a press on it
+// never waits on the reservation of the generation it replaced.
+describe("a reopened ask's generations", () => {
+  it("sends the new generation's choice while the old generation's answer is still pending", async () => {
+    const { store, state, calls, edit, item, answer } = standIn({ ask_gen: 1 });
+    const one = settleApprovalOutcome(store, "buddy", item, "once");
+    edit({ ask_gen: 2 });
+    const two = settleApprovalOutcome(store, "buddy", { ...item, ask_gen: 2 }, "deny");
+    await flush();
+    expect(calls.map((c) => [c[1], c[4]])).toEqual([["once", 1], ["deny", 2]]);
+    // the old generation's answer is the runtime's to refuse, and the new one still settles on its own
+    answer({ ok: false, code: "stale_gen" });
+    answer({ ok: true });
+    expect((await one).kind).not.toBe("accepted");
+    expect(await two).toEqual({ kind: "accepted", choice: "deny" });
+    expect((state.chats.buddy.items[0] as ApprovalItem).resolved).toBe("deny");
+  });
+
+  it("still shares one reservation between presses on the same generation", async () => {
+    const { store, calls, item, answer } = standIn({ ask_gen: 2 });
+    const a = settleApprovalOutcome(store, "buddy", item, "once");
+    const b = settleApprovalOutcome(store, "buddy", item, "deny");
+    await flush();
+    expect(calls).toHaveLength(1);
+    answer({ ok: true });
+    expect(await a).toEqual({ kind: "accepted", choice: "once" });
+    expect(await b).toMatchObject({ kind: "elsewhere", how: "decided" });
+  });
+});
