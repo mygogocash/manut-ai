@@ -4,9 +4,13 @@
 // Rules this module keeps:
 // - While Settings › Artifacts › Allow sharing chats by link is off, nothing here is sent, a read included: every op is refused
 //   `switched_off` first.
-// - A link is made only from an ask the person settled with a yes (src/runtime/artifactAsks.ts, `askToShareChat`), taken once, and
-//   sent as exactly `{ thread, includeDetails }` with the API's id of the conversation the ask named, with the session of the shop
-//   it is of. The API makes the copy from what it keeps, so no text of the desktop's is ever sent.
+// - A link is made only from an ask the person settled with a yes (src/runtime/artifactAsks.ts, `askToShareChat`), taken once. That
+//   one yes then goes through the API's own ask (item 331f, docs/decisions/331f-share-ask.md), the only way the API makes a link:
+//   `POST /v1/chat-links/ask` with exactly `{ thread, includeDetails }`, the API's id of the conversation the ask named, then
+//   `POST /v1/chat-links/ask/decision` with the person's answer, with the session of the shop it is of. The API's ask must name
+//   what the person said yes to here (that conversation, that details choice); one that names anything else is answered no, so
+//   a yes here never settles a different ask there. The API makes the copy from what it keeps, so no text of the desktop's is
+//   ever sent.
 // - Only the owner shares Buddy's conversations: a helper made none of them (the API refuses a helper any chat), so a shop the person
 //   helps at is refused `not_yours` with nothing sent. The list and a stop go with the session of the shop they name.
 // - A conversation the API does not keep (any chat but Buddy's conversations, one this run no longer knows, one whose first message
@@ -24,6 +28,8 @@ import type { ShopAnswer } from "./shops";
 
 const LINKS_PATH = "/v1/chat-links";
 const STOP_PATH = "/v1/chat-links/stop";
+const ASK_PATH = "/v1/chat-links/ask";
+const DECISION_PATH = "/v1/chat-links/ask/decision";
 const PUBLISHING: readonly ChatPublishing[] = ["on", "feature_disabled", "web_origin_not_configured"];
 const num = (v: unknown): number | null => (typeof v === "number" && Number.isFinite(v) && v >= 0 ? v : null);
 
@@ -114,7 +120,20 @@ export function chatLinkHandlers(link: OwnerLink, target: Target, allowed: () =>
       const found = conversation(plan.bot, plan.thread);
       // The ask named this conversation of this shop; a conversation that moved shops since is not the one the person said yes to.
       if (found.shop !== plan.shop) throw chatLinkRefusal("not_settled");
-      const json = ok(await link.write(found.shop, LINKS_PATH, { thread: found.api, includeDetails: plan.includeDetails }), found.shop, true);
+      const opened = ok(await link.write(found.shop, ASK_PATH, { thread: found.api, includeDetails: plan.includeDetails }), found.shop, true);
+      const request = isObj(opened) && isObj(opened.request) ? opened.request : null;
+      const detail = request && isObj(request.detail) ? request.detail : null;
+      if (!request || typeof request.id !== "string" || !Number.isSafeInteger(request.revision) || !detail) {
+        throw new OpError("unavailable", t("shr.err.create"));
+      }
+      const same = detail.action === "chat.link.create" && detail.threadId === found.api && detail.includeDetails === plan.includeDetails;
+      // The owner may have switched sharing off while the ask was on its way: that no is the owner's, so the ask is declined.
+      // The API holds no copy of the switch, so a change after this line and before it settles cannot be caught here.
+      const stillOn = allowed();
+      const json = ok(await link.write(found.shop, DECISION_PATH, { approval: request.id, seenRevision: request.revision, approve: same && stillOn }),
+        found.shop, true);
+      if (!stillOn) throw chatLinkRefusal("switched_off");
+      if (!same) throw chatLinkRefusal("not_settled");
       const made = isObj(json) && isObj(json.link) ? decodeChatLink(json.link) : null;
       const url = isObj(json) && isObj(json.link) && typeof json.link.url === "string" && /^https?:\/\//.test(json.link.url) ? json.link.url : null;
       if (!made || !url) throw new OpError("unavailable", t("shr.err.create"));
