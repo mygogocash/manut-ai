@@ -6,6 +6,7 @@ import { act, fireEvent, render, screen, waitFor } from "@testing-library/react"
 import { describe, expect, it } from "vitest";
 import { cloudClient, feedOf, type CloudReply, type CloudRequest, type CloudWorkspace, type FeedWords } from "../src";
 import { CloudChatPage, FeedCard } from "../src/cloud/CloudPages";
+import { offlineErasing, type OfflineStore } from "../src/offline/model";
 import { destinationOf, replyToTask } from "../src/cloud/reads";
 import { cloudReadsEn } from "../src/strings/cloudReads";
 import { phoneStrings } from "./words";
@@ -250,5 +251,53 @@ describe("showing more of the posts held", () => {
     fireEvent.click(screen.getByTestId("feed-more"));
     expect(screen.getAllByRole("listitem")).toHaveLength(7);
     expect(screen.queryByTestId("feed-more")).toBeNull();
+  });
+});
+
+describe("focus when the posts are revealed (CodeRabbit on #705)", () => {
+  const feedCard = (n: number) => {
+    const posts = feedOf({ posts: Array.from({ length: n }, (_, i) => post(i + 1)), next: null })!.posts;
+    render(<FeedCard feed={{ state: "ok", value: posts }} words={WORDS} w={cloudReadsEn} s={phoneStrings()} now={Date.UTC(2026, 11, 5, 4)} retry={() => undefined} />);
+  };
+
+  it("moves focus to the feed's heading when the last reveal removes the button", () => {
+    feedCard(7);
+    const more = screen.getByTestId("feed-more");
+    more.focus();
+    fireEvent.click(more);
+    expect(screen.queryByTestId("feed-more")).toBeNull();
+    expect(document.activeElement).toBe(document.getElementById("pf-feed-title"));
+  });
+
+  it("leaves focus on the button while more is still held", () => {
+    feedCard(12);
+    const more = screen.getByTestId("feed-more");
+    more.focus();
+    fireEvent.click(more);
+    expect(screen.getByTestId("feed-more")).toBe(more);
+    expect(document.activeElement).toBe(more);
+  });
+});
+
+describe("a reply that lands while the copy is being erased (CodeRabbit on #705)", () => {
+  it("is kept nowhere, since the erase began after the request did", async () => {
+    const puts: unknown[] = [];
+    const store: OfflineStore = {
+      status: async () => ({ ok: true, value: { on: true, bytes: 0 } }),
+      turnOn: async () => ({ ok: false, why: "off" }),
+      turnOff: async () => ({ ok: false, why: "off" }),
+      clear: async () => ({ ok: false, why: "off" }),
+      put: async (...args: unknown[]) => (puts.push(args), { ok: true, value: { on: true, bytes: 1 } }),
+      read: async () => ({ ok: true, value: null }),
+    } as unknown as OfflineStore;
+    let release: (r: CloudReply) => void = () => undefined;
+    const { client } = stand((r) => (r.method === "GET" ? GOOD_THREAD(r) : new Promise<CloudReply>((resolve) => (release = resolve))));
+    render(<CloudChatPage client={client} workspace={OWNER} thread="cht-1" title="Orders" w={cloudReadsEn} s={phoneStrings()} manut="Manut" now={Date.UTC(2026, 11, 5, 4)} offline={store} keepWords={{ you: "You", manut: "Manut" }} reason="r" ended={() => undefined} />);
+    await type("Second");
+    await waitFor(() => expect(puts).toHaveLength(1));
+    offlineErasing(store);
+    await act(async () => release(GOOD_THREAD({ method: "POST", path: "/v1/web/chat/messages" } as CloudRequest)));
+    await waitFor(() => expect(screen.getByText("Reply")).toBeTruthy());
+    expect(puts).toHaveLength(1);
   });
 });
