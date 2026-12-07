@@ -37,18 +37,18 @@ import { shareLine } from "../sidebar/ShareChat";
 import { useShowingCache } from "../runtime/link";
 import type { ConversationRef } from "../threads/removeAsk";
 import { canRemove } from "../threads/types";
-import type { PastChat } from "../sessions/host";
+import { getHost, type PastChat } from "../sessions/host";
 import { AgentMark } from "../sessions/AgentMark";
 import { folderName } from "../sessions/agents";
 import { getSessions } from "../sessions/sessions";
 import { PROVIDER_NAME } from "../sidebar/usageFormat";
-import { HISTORY_PER_AGENT, useBroughtOver } from "../importPast/broughtOver";
+import { HISTORY_PER_AGENT, useBroughtOver, usePastForSearch } from "../importPast/broughtOver";
 import { canImport } from "../importPast/ImportPast";
 import { openImport } from "../importPast/offer";
 import { jumpTo } from "../chat/parts/jump";
 import { threadKey } from "../threads/types";
 import { MessageIndex, type MessageHit } from "./messageIndex";
-import { fillIndex, indexKey } from "./historySearch";
+import { fillIndex, indexKey, jobKey, jobSources, pastKey, pastSources } from "./historySearch";
 
 /** One thread as its row shows it. */
 export interface HistoryRowView {
@@ -198,7 +198,7 @@ export function historyDays(
     if (hit && !jobHits.has(e.row.thread)) jobHits.set(e.row.thread, hit);
   }
   const work = jobs
-    .filter((j) => jobHits.has(j.id) || matchWords({ title: j.title, who: nameOf(j.bot) }, query, untitled))
+    .filter((j) => jobHits.has(j.id) || hits.has(jobKey(j.id)) || matchWords({ title: j.title, who: nameOf(j.bot) }, query, untitled))
     .map((j) => ({
       ts: j.at,
       row: {
@@ -212,13 +212,13 @@ export function historyDays(
         lane: jobLane(j.bot, who),
         kind: "job" as const,
         tag: stageTag(j.stage),
-        ...(jobHits.has(j.id) ? { line: jobHits.get(j.id)?.line } : {}),
+        ...(jobHits.has(j.id) || hits.has(jobKey(j.id)) ? { line: (jobHits.get(j.id) ?? hits.get(jobKey(j.id)))?.line } : {}),
       } satisfies HistoryRowView,
     }))
     .filter((x) => lane === "all" || x.row.lane === lane);
   // a past conversation is code work; it is found by its title, its agent and its folder's name
   const brought = past
-    .filter((c) => matchWords({ title: c.title, who: `${agentName(c.agent)} ${folderName(c.cwd)}` }, query, untitled))
+    .filter((c) => hits.has(pastKey(c)) || matchWords({ title: c.title, who: `${agentName(c.agent)} ${folderName(c.cwd)}` }, query, untitled))
     .map((c) => ({
       ts: c.at,
       row: {
@@ -233,6 +233,7 @@ export function historyDays(
         kind: "past" as const,
         agent: c.agent,
         folder: folderName(c.cwd),
+        ...(hits.has(pastKey(c)) ? { line: hits.get(pastKey(c))?.line } : {}),
       } satisfies HistoryRowView,
     }))
     .filter((x) => lane === "all" || x.row.lane === lane);
@@ -572,7 +573,7 @@ const messageIndex = new MessageIndex();
 
 /** What the typed words find in the messages of every chat, and whether older chats are still being read. Nothing is read until the
  *  person types: an empty box costs nothing. */
-function useMessageHits(s: AppState & Actions, query: string): { hits: ReadonlyMap<string, MessageHit>; reading: boolean } {
+function useMessageHits(s: AppState & Actions, query: string, jobs: readonly JobRow[], past: readonly PastChat[]): { hits: ReadonlyMap<string, MessageHit>; reading: boolean } {
   const [, setRev] = useState(0);
   const [reading, setReading] = useState(false);
   const typed = query.trim() !== "";
@@ -580,21 +581,25 @@ function useMessageHits(s: AppState & Actions, query: string): { hits: ReadonlyM
   const entries = historyEntries(s.threads, members);
   // the rows change as threads come, go or see activity; their stamps say which chats must be read again
   const sig = entries.map((e) => `${e.bot}:${e.row.thread}:${e.row.last ?? e.row.started_at}:${e.row.message_count}`).join("|");
-  const latest = useRef({ s, entries });
-  latest.current = { s, entries };
+  // past conversations and jobs are read too (item 302b); what each looked like says when it is read again
+  const sources = `${past.map((c) => `${pastKey(c)}@${c.at}`).join("|")}#${jobs.map((j) => `${j.id}@${j.at}:${j.stage}`).join("|")}`;
+  const latest = useRef({ s, entries, past, jobs });
+  latest.current = { s, entries, past, jobs };
   useEffect(() => {
     if (!typed) return;
     let stopped = false;
     setReading(true);
-    const { s: store, entries: rows } = latest.current;
-    void fillIndex(messageIndex, rows, store.chats, (b, th) => store.readThread(b, th), () => !stopped && setRev((n) => n + 1), () => stopped).finally(() => {
+    const { s: store, entries: rows, past: pastNow, jobs: jobsNow } = latest.current;
+    const extra = [...pastSources(pastNow, (c) => getHost().pastMessages(c.agent, c.id, c.cwd)), ...jobSources(jobsNow, (id) => store.missionJob(id))];
+    void fillIndex(messageIndex, rows, store.chats, (b, th) => store.readThread(b, th), () => !stopped && setRev((n) => n + 1), () => stopped, extra).finally(() => {
       if (!stopped) setReading(false);
     });
     return () => {
       stopped = true;
     };
-  }, [typed, sig]);
-  const hits = typed ? messageIndex.search(query, entries.map((e) => indexKey(e.bot, e.row.thread))) : NO_HITS;
+  }, [typed, sig, sources]);
+  const keys = [...entries.map((e) => indexKey(e.bot, e.row.thread)), ...past.map(pastKey), ...jobs.map((j) => jobKey(j.id))];
+  const hits = typed ? messageIndex.search(query, keys) : NO_HITS;
   return { hits, reading: reading && typed };
 }
 
@@ -626,8 +631,12 @@ export function HistoryPage() {
   const marks = useRowMarks();
   const lanes = historyLanes(s, jobs, past.chats);
   const lane = picked !== "all" && !lanes.includes(picked) ? "all" : picked;
-  const { hits, reading } = useMessageHits(s, query);
-  const days = historyDays(s, query, Date.now(), jobs, lane, marks, past.chats, undefined, hits);
+  // with words typed, the search lists more past conversations than the page shows (item 302b), and shows the ones it finds
+  const typed = query.trim() !== "";
+  const pastFound = usePastForSearch(typed);
+  const searched = typed && pastFound.length > 0 ? pastFound : past.chats;
+  const { hits, reading } = useMessageHits(s, query, jobs, searched);
+  const days = historyDays(s, query, Date.now(), jobs, lane, marks, searched, undefined, hits);
   // the chats of the days, in the order drawn, are one list to select several in (item 94); a job has no marks
   const select = useRowSelect("history", days.flatMap((d) => d.rows.flatMap((r) => (r.rowKey ? [r.rowKey] : []))));
   useSelectionEscape();
@@ -650,7 +659,7 @@ export function HistoryPage() {
       helped={helpedShop(s.shops)}
       onNeeds={() => s.openPage("needs")}
       onImport={canImport() ? () => openImport() : undefined}
-      pastMore={past.more}
+      pastMore={past.more && searched === past.chats}
       reading={reading}
     />
   );

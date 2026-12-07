@@ -10,6 +10,11 @@ import { historyFolders, useImportRecord } from "./offer";
 /** Conversations History lists of each agent at most. */
 export const HISTORY_PER_AGENT = 30;
 
+/** Conversations of each agent History's search reads the messages of (item 302b), newest first. The shell's own cap is 3,000 and the
+ *  first read of that many took about a second on this Mac (docs/decisions/302b-history-deep-search.md); 500 keeps a first search
+ *  short, and an older conversation is still found by its title. */
+export const PAST_SEARCH_PER_AGENT = 500;
+
 const AGENTS = ["claude", "codex"] as const;
 
 export interface BroughtOver {
@@ -24,11 +29,11 @@ let kept: { key: string; got: BroughtOver } | null = null;
 
 /** The shell's answers for each agent, one more than listed asked so `more` is known: History's rows. A failed read leaves that
  *  agent's rows out. */
-export async function readBroughtOver(host: Pick<SessionHost, "pastRecent">, folders: readonly string[]): Promise<BroughtOver> {
+export async function readBroughtOver(host: Pick<SessionHost, "pastRecent">, folders: readonly string[], per = HISTORY_PER_AGENT): Promise<BroughtOver> {
   if (!folders.length || !host.pastRecent) return NONE;
-  const lists = await Promise.all(AGENTS.map((a) => host.pastRecent!(a, [...folders], HISTORY_PER_AGENT + 1).catch(() => [] as PastChat[])));
-  const chats = lists.flatMap((l) => l.slice(0, HISTORY_PER_AGENT)).sort((a, b) => b.at - a.at);
-  return { chats, more: lists.some((l) => l.length > HISTORY_PER_AGENT) };
+  const lists = await Promise.all(AGENTS.map((a) => host.pastRecent!(a, [...folders], per + 1).catch(() => [] as PastChat[])));
+  const chats = lists.flatMap((l) => l.slice(0, per)).sort((a, b) => b.at - a.at);
+  return { chats, more: lists.some((l) => l.length > per) };
 }
 
 export function useBroughtOver(host: Pick<SessionHost, "pastRecent"> = getHost()): BroughtOver {
@@ -52,4 +57,30 @@ export function useBroughtOver(host: Pick<SessionHost, "pastRecent"> = getHost()
     };
   }, [key, host]);
   return key ? got : NONE;
+}
+
+const NO_PAST: PastChat[] = [];
+let keptSearch: { key: string; got: PastChat[] } | null = null;
+
+/** The conversations the search reads the messages of: up to PAST_SEARCH_PER_AGENT of each agent, listed only once words are typed
+ *  (`active`), so an empty box reads nothing. Kept for this run of the app per folder set, and a late answer for folders that
+ *  changed meanwhile is dropped. */
+export function usePastForSearch(active: boolean, host: Pick<SessionHost, "pastRecent"> = getHost()): PastChat[] {
+  const rec = useImportRecord();
+  const prefs = useFolderPrefs();
+  const key = historyFolders(rec, prefs).join("\n");
+  const [got, setGot] = useState<{ key: string; chats: PastChat[] } | null>(() => (keptSearch ? { key: keptSearch.key, chats: keptSearch.got } : null));
+  useEffect(() => {
+    if (!active || !key) return;
+    let live = true;
+    void readBroughtOver(host, key.split("\n"), PAST_SEARCH_PER_AGENT).then((g) => {
+      keptSearch = { key, got: g.chats };
+      if (live) setGot({ key, chats: g.chats });
+    });
+    return () => {
+      live = false;
+    };
+  }, [active, key, host]);
+  // a list read for other folders is never shown for these
+  return active && key && got?.key === key ? got.chats : NO_PAST;
 }

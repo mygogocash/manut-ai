@@ -590,17 +590,19 @@ pub fn list(root: &Path, agent: &str, cwds: &[String]) -> Result<Vec<PastChat>, 
 
 /// Folders History lists conversations of at once (item 101e: the projects brought over).
 pub const RECENT_FOLDERS_MAX: usize = 200;
-/// Conversations History lists per agent.
-pub const RECENT_MAX: usize = 60;
+/// The most conversations of one agent `recent` returns: History lists 30 with nothing typed, and its search asks for more when
+/// words are typed (item 302b), so it can read their messages.
+/// Measured in `reading_three_thousand_conversations_is_timed` (the files read stay bounded by twice this, a head and a tail each).
+pub const RECENT_SEARCH_MAX: usize = 3000;
 
-/// The newest `max` (at most [`RECENT_MAX`]) conversations of `agent` across all of `cwds` (at most
+/// The newest `max` (at most [`RECENT_SEARCH_MAX`]) conversations of `agent` across all of `cwds` (at most
 /// [`RECENT_FOLDERS_MAX`]), for History (item 101e). Unlike [`list`], which takes the newest of each of a few folders,
 /// this takes the newest of all of them together, so the files read are bounded by `max` whatever the number of
 /// folders: about twice `max` Claude Code transcripts (a head and a tail each, as a listing reads), and the newest
 /// Codex rollouts a listing looks at.
 pub fn recent(root: &Path, agent: &str, cwds: &[String], max: usize) -> Result<Vec<PastChat>, String> {
     let cwds: Vec<String> = cwds.iter().filter(|c| absolute(c)).take(RECENT_FOLDERS_MAX).cloned().collect();
-    let max = max.clamp(1, RECENT_MAX);
+    let max = max.clamp(1, RECENT_SEARCH_MAX);
     match agent {
         "claude" => {
             let projects = root.join("projects");
@@ -866,6 +868,43 @@ mod tests {
             serde_json::json!({"type": "assistant", "isSidechain": true, "cwd": cwd, "message": {"id": "s1", "role": "assistant", "content": [{"type": "text", "text": "subagent says"}]}}),
             serde_json::json!({"type": "ai-title", "aiTitle": "Remember a word", "sessionId": id}),
         ]
+    }
+
+    /// Item 302b: the time a real read of 3,000 Claude Code transcripts takes, listing then reading every one's messages, as
+    /// History's search does on its first search. The files are real, in a temporary folder; the time is printed (run with
+    /// `--nocapture`) and recorded in docs/decisions/302b-history-deep-search.md. The bound is for a slow CI machine.
+    #[test]
+    fn reading_three_thousand_conversations_is_timed() {
+        let root = tmp("three-thousand");
+        let cwd = "/Users/you/code/web-app";
+        let dir = root.join("projects").join(claude_slug(cwd));
+        const N: usize = 3000;
+        for n in 0..N {
+            let id = format!("{n:08x}-2222-4333-8444-555555555555");
+            let mut lines = Vec::new();
+            for m in 0..10 {
+                lines.push(serde_json::json!({"type": "user", "cwd": cwd, "message": {"role": "user", "content": format!("Question {m} of chat {n}: where is order {}?", n * 7 + m)}, "timestamp": "2026-11-12T10:00:02.000Z"}));
+                lines.push(serde_json::json!({"type": "assistant", "cwd": cwd, "message": {"id": format!("a{m}"), "role": "assistant", "content": [{"type": "text", "text": format!("Order {} left the depot on Monday and is on its way.", n * 7 + m)}]}, "timestamp": "2026-11-12T10:00:04.000Z"}));
+            }
+            write(&dir.join(format!("{id}.jsonl")), &lines);
+        }
+        let t0 = std::time::Instant::now();
+        let rows = recent(&root, "claude", &[cwd.to_string()], RECENT_SEARCH_MAX).unwrap();
+        let listed = t0.elapsed();
+        assert_eq!(rows.len(), N);
+        let t1 = std::time::Instant::now();
+        let mut words = 0usize;
+        for r in &rows {
+            let msgs = messages(&root, "claude", &r.id, cwd).unwrap();
+            assert_eq!(msgs.len(), 20);
+            words += msgs.iter().map(|m| m.text.len()).sum::<usize>();
+        }
+        let read = t1.elapsed();
+        eprintln!("302b: listed {N} conversations in {listed:?}; read their {words} bytes of messages in {read:?}");
+        assert!(listed.as_secs() < 60 && read.as_secs() < 120, "listed in {listed:?}, read in {read:?}");
+        // one more than the cap is not returned
+        assert_eq!(recent(&root, "claude", &[cwd.to_string()], RECENT_SEARCH_MAX + 1).unwrap().len(), N);
+        let _ = std::fs::remove_dir_all(&root);
     }
 
     #[test]

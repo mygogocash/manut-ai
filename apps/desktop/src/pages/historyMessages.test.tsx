@@ -7,6 +7,7 @@ import { createStore } from "../state/store";
 import { clearJump, takeJump } from "../chat/parts/jump";
 import { HistoryView, historyDays, type HistoryRowView } from "./HistoryPage";
 import { MessageIndex } from "./messageIndex";
+import { jobKey, pastKey } from "./historySearch";
 
 async function storeWithChats() {
   const store = createStore(new MockRuntime(new MockHost()), { firstRoster: "all", hiddenBots: () => [], resume: () => null });
@@ -55,6 +56,27 @@ describe("a chat found by a message in it", () => {
     const found = rows(historyDays(store.getSnapshot(), "zx-42", Date.now(), [job], "all", {}, [], undefined, hits)).filter((r) => r.key === "job:c1");
     expect(found.map((r) => r.title)).toEqual(["Inventory"]);
     expect(found[0].line).toBe("Item ZX-42 is out of stock.");
+  });
+
+  it("finds a past Claude Code conversation by a message in it, and shows the line", async () => {
+    const store = await storeWithChats();
+    const chat = { agent: "claude" as const, id: "c1", cwd: "/w/app", title: "Untitled work", named: false, at: Date.now() / 1000 };
+    const other = { ...chat, id: "c2", title: "Another" };
+    const index = new MessageIndex();
+    index.set(pastKey(chat), "s", [{ id: "p-0", text: "Why does the login test flake?" }, { id: "p-1", text: "A race in the cookie jar." }]);
+    const hits = index.search("cookie jar", [pastKey(chat), pastKey(other)]);
+    const found = rows(historyDays(store.getSnapshot(), "cookie jar", Date.now(), [], "all", {}, [chat, other], () => {}, hits)).filter((r) => r.kind === "past");
+    expect(found.map((r) => [r.title, r.line])).toEqual([["Untitled work", "A race in the cookie jar."]]);
+  });
+
+  it("finds a job by what its own page says, with no thread behind it", async () => {
+    const store = await storeWithChats();
+    const j = { id: "j9", title: "Weekly summary", bot: "buddy", stage: "sent" as const, at: Date.now() / 1000 };
+    const index = new MessageIndex();
+    index.set(jobKey(j.id), "s", [{ id: "draft", text: "Dear Somchai, your parcel is late." }]);
+    const hits = index.search("somchai", [jobKey(j.id)]);
+    const found = rows(historyDays(store.getSnapshot(), "somchai", Date.now(), [j], "all", {}, [], undefined, hits)).filter((r) => r.kind === "job");
+    expect(found.map((r) => [r.title, r.line])).toEqual([["Weekly summary", "Dear Somchai, your parcel is late."]]);
   });
 
   it("opens the chat at that message: the thread is shown and its timeline is asked for the message", async () => {

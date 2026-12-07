@@ -4,7 +4,9 @@ import type { MemberThread } from "../sidebar/menu";
 import type { Chat } from "../state/types";
 import type { ThreadRow } from "../threads/types";
 import { MessageIndex } from "./messageIndex";
-import { READ_AT_ONCE, fillIndex, indexKey } from "./historySearch";
+import type { JobRow } from "../runtime/mission";
+import type { PastChat } from "../sessions/host";
+import { JOBS_READ_MAX, READ_AT_ONCE, fillIndex, indexKey, jobKey, jobSources, pastKey, pastSources } from "./historySearch";
 
 const row = (thread: string, last = 100): ThreadRow => ({ thread, title: thread, cwd: "", started_at: 1, running: false, needs: false, message_count: 2, last });
 const entry = (thread: string, last = 100, bot = "buddy"): MemberThread => ({ bot, row: row(thread, last), ts: last });
@@ -125,5 +127,111 @@ describe("fillIndex", () => {
     await fillIndex(index, [entry("a")], { "fold:buddy:a": partial }, async () => (reads++, [{ id: "m1", text: "first message" }]), () => {});
     expect(reads).toBe(1);
     expect(index.search("first message", ["buddy:a"]).size).toBe(1);
+  });
+});
+
+const past = (id: string, at = 100, agent: "claude" | "codex" = "claude"): PastChat => ({ agent, id, cwd: "/w/app", title: id, named: false, at });
+const job = (id: string, at = 100): JobRow => ({ id, title: id, bot: "buddy", stage: "sent", at });
+
+describe("fillIndex with past conversations and jobs (item 302b)", () => {
+  it("finds the words of a past Claude Code and Codex conversation, each under its own key", async () => {
+    const index = new MessageIndex();
+    const rows = [past("c1"), past("x1", 90, "codex")];
+    const text = async (c: PastChat) => [{ text: c.agent === "claude" ? "fix the flaky login test" : "rename the config file" }];
+    await fillIndex(index, [], {}, async () => [], () => {}, () => false, pastSources(rows, text));
+    const keys = rows.map(pastKey);
+    expect([...index.search("flaky login", keys).keys()]).toEqual(["past:claude:c1"]);
+    expect([...index.search("config file", keys).keys()]).toEqual(["past:codex:x1"]);
+  });
+
+  it("keeps them when the threads are filled again, and forgets one that left the list", async () => {
+    const index = new MessageIndex();
+    const src = (rows: PastChat[]) => pastSources(rows, async () => [{ text: "same words" }]);
+    await fillIndex(index, [entry("a")], {}, async () => [{ text: "same words" }], () => {}, () => false, src([past("c1"), past("c2")]));
+    await fillIndex(index, [entry("a")], {}, async () => [{ text: "same words" }], () => {}, () => false, src([past("c1")]));
+    expect([...index.search("same", ["buddy:a", "past:claude:c1", "past:claude:c2"]).keys()].sort()).toEqual(["buddy:a", "past:claude:c1"]);
+  });
+
+  it("reads a conversation again only when it changed", async () => {
+    const index = new MessageIndex();
+    let reads = 0;
+    const read = async () => (reads++, [{ text: "x" }]);
+    for (const at of [100, 100, 200]) await fillIndex(index, [], {}, async () => [], () => {}, () => false, pastSources([past("c1", at)], read));
+    expect(reads).toBe(2);
+  });
+
+  it("skips a conversation that cannot be read, and the others are still found", async () => {
+    const index = new MessageIndex();
+    const read = async (c: PastChat) => {
+      if (c.id === "gone") throw new Error("no such conversation");
+      return [{ text: "needle" }];
+    };
+    await fillIndex(index, [], {}, async () => [], () => {}, () => false, pastSources([past("gone"), past("ok")], read));
+    expect([...index.search("needle", ["past:claude:gone", "past:claude:ok"]).keys()]).toEqual(["past:claude:ok"]);
+  });
+
+  it("reads threads, conversations and jobs through one pool of READ_AT_ONCE", async () => {
+    let live = 0;
+    let peak = 0;
+    const gates: (() => void)[] = [];
+    const slow = () =>
+      new Promise<{ text: string }[]>((res) => {
+        live++;
+        peak = Math.max(peak, live);
+        gates.push(() => (live--, res([{ text: "x" }])));
+      });
+    const done = fillIndex(new MessageIndex(), [entry("a"), entry("b"), entry("c")], {}, slow, () => {}, () => false, [
+      ...pastSources([past("c1"), past("c2"), past("c3")], slow),
+      ...jobSources([job("j1"), job("j2"), job("j3")], async () => (await slow(), { goal: "g", summary: "s" })),
+    ]);
+    for (let n = 0; n < 9; n++) {
+      await settle();
+      gates.shift()?.();
+    }
+    await done;
+    expect(peak).toBe(READ_AT_ONCE);
+  });
+
+  it("finds a job by what was asked, what happened and its draft, naming the part", async () => {
+    const index = new MessageIndex();
+    const read = async (id: string) => ({ goal: `Reply to the ${id} customer`, summary: "Two replies went out.", draft: "Dear Somchai, your parcel is late." });
+    await fillIndex(index, [], {}, async () => [], () => {}, () => false, jobSources([job("late")], read));
+    const keys = [jobKey("late")];
+    expect(index.search("somchai", keys).get(keys[0])?.id).toBe("draft");
+    expect(index.search("replies went", keys).get(keys[0])?.id).toBe("summary");
+    expect(index.search("late customer", keys).get(keys[0])?.id).toBe("goal");
+  });
+
+  it("reads a job again when it moved to another stage", async () => {
+    const index = new MessageIndex();
+    let reads = 0;
+    const read = async () => (reads++, { goal: "g", summary: "s" });
+    await fillIndex(index, [], {}, async () => [], () => {}, () => false, jobSources([job("j")], read));
+    await fillIndex(index, [], {}, async () => [], () => {}, () => false, jobSources([{ ...job("j"), stage: "needs_you" as JobRow["stage"] }], read));
+    expect(reads).toBe(2);
+  });
+
+  it("reads the newest JOBS_READ_MAX jobs and leaves the one past the limit to its title", () => {
+    const jobs = Array.from({ length: JOBS_READ_MAX + 1 }, (_, i) => job(`j${i}`, 1000 - i));
+    const keys = jobSources(jobs, async () => ({ goal: "", summary: "" })).map((x) => x.key);
+    expect(keys).toHaveLength(JOBS_READ_MAX);
+    expect(keys).not.toContain(jobKey(`j${JOBS_READ_MAX}`));
+    expect(keys[0]).toBe(jobKey("j0"));
+  });
+
+  it("never lets a job's key meet a thread's", () => {
+    expect(jobKey("buddy:x")).not.toBe(indexKey("job", "x"));
+  });
+
+  it("drops a conversation read that finishes after its fill was stopped", async () => {
+    const index = new MessageIndex();
+    let release!: () => void;
+    let stopped = false;
+    const slow = fillIndex(index, [], {}, async () => [], () => {}, () => stopped, pastSources([past("c1")], () => new Promise((res) => (release = () => res([{ text: "late words" }])))));
+    await settle();
+    stopped = true;
+    release();
+    await slow;
+    expect(index.search("late words", ["past:claude:c1"]).size).toBe(0);
   });
 });

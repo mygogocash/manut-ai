@@ -3,7 +3,7 @@
 // no read at all without a folder.
 import { describe, expect, it, vi } from "vitest";
 import type { PastChat } from "../sessions/host";
-import { HISTORY_PER_AGENT, readBroughtOver } from "./broughtOver";
+import { HISTORY_PER_AGENT, PAST_SEARCH_PER_AGENT, readBroughtOver } from "./broughtOver";
 
 const chat = (agent: PastChat["agent"], n: number, at: number): PastChat => ({ agent, id: `${agent}-${n}`, cwd: "/home/you/code/web-app", title: `${agent} ${n}`, named: false, at });
 
@@ -33,5 +33,14 @@ describe("readBroughtOver", () => {
     expect(await readBroughtOver({ pastRecent }, [])).toEqual({ chats: [], more: false });
     expect(pastRecent).not.toHaveBeenCalled();
     expect(await readBroughtOver({}, ["/w"])).toEqual({ chats: [], more: false });
+  });
+
+  it("asks for the search's larger share when words are typed, and lists that many", async () => {
+    const many = Array.from({ length: PAST_SEARCH_PER_AGENT + 1 }, (_, i) => chat("codex", i, 9_000 - i));
+    const pastRecent = vi.fn(async (a: PastChat["agent"]) => (a === "codex" ? many : []));
+    const got = await readBroughtOver({ pastRecent }, ["/w"], PAST_SEARCH_PER_AGENT);
+    expect(pastRecent).toHaveBeenCalledWith("codex", ["/w"], PAST_SEARCH_PER_AGENT + 1);
+    expect(got.chats).toHaveLength(PAST_SEARCH_PER_AGENT);
+    expect(got.more).toBe(true);
   });
 });
