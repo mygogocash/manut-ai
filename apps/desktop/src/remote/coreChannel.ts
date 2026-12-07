@@ -46,11 +46,14 @@ type Invoke = <T>(cmd: string, args?: Record<string, unknown>) => Promise<T>;
 
 /** The page's own sessions, from the host id and each device's K it holds (`RemoteVault.secretFor`). */
 export function pageSessions(hostId: () => string | null, secretFor: (id: string) => CryptoKey | undefined): Sessions {
-  // The page's sessions end with their streams (host.ts `#endStream`), so a reset only refuses what comes after it.
+  // A reset closes every session still held, as the shell's does, so no handle outlives it whatever the caller did
+  // first; a closed session drops itself from the set (finding on #725).
   let ended = false;
+  const held = new Set<Session>();
   return {
     reset() {
       ended = true;
+      for (const session of [...held]) session.close();
     },
     async hello(bytes, claimed) {
       const id = hostId();
@@ -59,47 +62,57 @@ export function pageSessions(hostId: () => string | null, secretFor: (id: string
       // refuse by its shape, and one naming another device than the stream's is refused before any key is used.
       if (bytes.length >= 18 && uuidFromBytes(bytes.subarray(2, 18)) !== claimed) throw new RemoteChannelError("unauthenticated");
       const { welcome, mac } = await acceptSession(bytes, { hostId: id, secretFor });
+      // A reset that came while the hello was checked ends it too, so no session is made after one.
+      if (ended) throw new RemoteChannelError("closed");
       let channel: Channel | null = null;
       let closed = false;
-      return {
-        welcome,
-        session: {
-          async finish(finish) {
-            if (closed) throw new RemoteChannelError("closed");
-            channel = await mac.receiveFinish(finish);
-            // Closed while the finish was checked: the channel it made is closed too.
-            if (closed) channel.close();
-            if (channel.deviceId === null || closed) throw new RemoteChannelError("closed");
-            return channel.deviceId;
-          },
-          async open(frame) {
-            if (!channel) throw new RemoteChannelError("closed");
-            return channel.open(frame);
-          },
-          async seal(message) {
-            if (!channel) throw new RemoteChannelError("closed");
-            return channel.seal(message);
-          },
-          close() {
-            closed = true;
-            channel?.close();
-          },
+      const session: Session = {
+        async finish(finish) {
+          if (closed) throw new RemoteChannelError("closed");
+          channel = await mac.receiveFinish(finish);
+          // Closed while the finish was checked: the channel it made is closed too.
+          if (closed) channel.close();
+          if (channel.deviceId === null || closed) throw new RemoteChannelError("closed");
+          return channel.deviceId;
+        },
+        async open(frame) {
+          if (closed || !channel) throw new RemoteChannelError("closed");
+          return channel.open(frame);
+        },
+        async seal(message) {
+          if (closed || !channel) throw new RemoteChannelError("closed");
+          return channel.seal(message);
+        },
+        close() {
+          closed = true;
+          held.delete(session);
+          channel?.close();
         },
       };
+      held.add(session);
+      return { welcome, session };
     },
   };
 }
 
+/** The last reset each `invoke` was sent, so the next server's waits for it. */
+const lastReset = new WeakMap<Invoke, Promise<unknown>>();
+
 /** The shell's sessions over Tauri's `invoke`. Made once for each server: every session the last server held ends first,
  *  so none outlives the page that began it. */
 export function shellSessions(invoke: Invoke): Sessions {
-  const begun = invoke("remote_channel_reset").then(() => true, () => false);
+  // The shell's table is one for the process, and a reset clears all of it. So a new server's own reset waits for the
+  // last server's, or a late one could clear the new server's sessions (finding on #725).
+  const before = lastReset.get(invoke) ?? Promise.resolve();
+  const begun = before.then(() => invoke("remote_channel_reset")).then(() => true, () => false);
+  lastReset.set(invoke, begun);
   let ended = false;
   return {
     reset() {
       if (ended) return;
       ended = true;
-      void invoke("remote_channel_reset").catch(() => undefined);
+      const done = begun.then(() => invoke("remote_channel_reset")).then(() => undefined, () => undefined);
+      lastReset.set(invoke, done);
     },
     async hello(bytes, claimed) {
       if (!(await begun) || ended) throw new RemoteChannelError("closed");

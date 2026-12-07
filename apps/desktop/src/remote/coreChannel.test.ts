@@ -1,6 +1,6 @@
 import { readFileSync, writeFileSync } from "node:fs";
 import { fileURLToPath } from "node:url";
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, vi } from "vitest";
 import { RemoteChannelError, fromHex, importSharedSecret, startSession, toBase64Url, toHex } from "@manut/remote-channel";
 import { acceptSessionWith, startSessionWith } from "../../../../packages/remote-channel/src/testing";
 import { fromBase64, pageSessions, shellSessions, toBase64 } from "./coreChannel";
@@ -102,6 +102,19 @@ describe("pageSessions", () => {
     await expect(sessions.hello(hello, DEVICE)).rejects.toMatchObject({ problem: "closed" });
   });
 
+  it("ends a session it holds at a reset, so its handle opens and seals nothing", async () => {
+    const secret = await importSharedSecret(K);
+    const sessions = pageSessions(() => HOST, () => secret);
+    const { hello, phone } = await startSession({ hostId: HOST, deviceId: DEVICE, secret: K });
+    const { welcome, session } = await sessions.hello(hello, DEVICE);
+    const { finish, channel } = await phone.receiveWelcome(welcome);
+    await session.finish(finish);
+    const [frame] = await channel.seal(new TextEncoder().encode("hi"));
+    sessions.reset();
+    await expect(session.open(frame!)).rejects.toMatchObject({ problem: "closed" });
+    await expect(session.seal(new Uint8Array(1))).rejects.toMatchObject({ problem: "closed" });
+  });
+
   it("closed while its finish is checked, keeps no channel", async () => {
     const secret = await importSharedSecret(K);
     const sessions = pageSessions(() => HOST, () => secret);
@@ -197,6 +210,31 @@ describe("shellSessions", () => {
     sessions.reset();
     await expect(sessions.hello(new Uint8Array(1), DEVICE)).rejects.toMatchObject({ problem: "closed" });
     expect(shell.said.map(([c]) => c)).toEqual(["remote_channel_reset", "remote_channel_hello", "remote_channel_reset"]);
+  });
+
+  it("sends a new server's first command only after the last server's reset has been answered", async () => {
+    const said: string[] = [];
+    const release: Array<() => void> = [];
+    const invoke = (async (cmd: string) => {
+      said.push(cmd);
+      if (cmd === "remote_channel_reset") await new Promise<void>((resolve) => release.push(resolve));
+      return { id: 1, welcome: "" };
+    }) as unknown as Parameters<typeof shellSessions>[0];
+    const first = shellSessions(invoke);
+    await vi.waitFor(() => expect(release.length).toBe(1));
+    release.shift()!(); // the first server's begin
+    await first.hello(new Uint8Array(1), DEVICE);
+    first.reset(); // the old server's reset, held by the shell
+    const second = shellSessions(invoke);
+    const hello = second.hello(new Uint8Array(1), DEVICE);
+    await vi.waitFor(() => expect(release.length).toBe(1));
+    // Only the old reset has been sent: the new server's begin and hello wait behind it.
+    expect(said).toEqual(["remote_channel_reset", "remote_channel_hello", "remote_channel_reset"]);
+    release.shift()!();
+    await vi.waitFor(() => expect(release.length).toBe(1));
+    release.shift()!();
+    await hello;
+    expect(said).toEqual(["remote_channel_reset", "remote_channel_hello", "remote_channel_reset", "remote_channel_reset", "remote_channel_hello"]);
   });
 
   it("ends a session whose answer is not the shape it should be", async () => {
