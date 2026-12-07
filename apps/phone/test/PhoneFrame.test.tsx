@@ -19,8 +19,12 @@ import { openDrawer } from "../src/tour";
 
 const s = phoneStrings();
 // The pretend Mac's own waits (a connect 300 ms, a request 200 ms, its journal 150 ms) made immediate. They are its pace, not what
-// this file proves, and each is still a macrotask, so the order of what happens does not change.
+// this file proves. Only the Mac gets them: the phone keeps its own delays (an open request is slow after 3 s, the list is read every
+// 5 s), so the phone is in the same states it is on a device. A macrotask does not keep its order against what a test does next, so
+// a test that depends on that order waits for what it needs.
 const quick = { set: (run: () => void) => setTimeout(run, 0), clear: (h: unknown) => clearTimeout(h as ReturnType<typeof setTimeout>) };
+// What the phone's link reads as its clocks: the real ones, whatever the pretend Mac was given.
+const normal = { set: (run: () => void, ms: number) => setTimeout(run, ms), clear: (h: unknown) => clearTimeout(h as ReturnType<typeof setTimeout>) };
 const m = s.mac;
 const f = phoneWords.frame;
 
@@ -82,7 +86,7 @@ function show(options: { machines?: number; relay?: "on" | "off"; unreachable?: 
   const reached = recording(refusing(grantFloor(pretend), options.refuse), sent, options.hold);
   // A phone that is online while its Mac does not answer: the connect itself ends "lost".
   const backend: MacBackend = options.unreachable ? { ...reached, connect: async () => ({ ok: false, end: { why: "lost" } }) } : reached;
-  const view = render(<PhoneFrame s={s} words={phoneWords} backend={backend} practice={pretend} {...(options.device ? { device: options.device } : {})} />);
+  const view = render(<PhoneFrame s={s} words={phoneWords} backend={{ ...backend, timers: normal }} practice={pretend} {...(options.device ? { device: options.device } : {})} />);
   return { sent, pretend, view };
 }
 
@@ -439,8 +443,8 @@ describe("the swipe in from the edge", () => {
     fireEvent.click(screen.getByTestId("shell-tab-home"));
     fireEvent.click(await screen.findByTestId("phone-home-needs"));
     const back = await screen.findByTestId("shell-back");
-    // Opening the card puts its approval up again, as it does on a device. Once the Mac answers at once, that sheet is up before the
-    // swipe, so the person closes it first, and the focus then goes where it was before the drawer.
+    // Opening the card puts its approval up again, as it does on a device. With the Mac answering at once, that sheet can be up before the
+    // swipe and holds the focus, so the test closes it first, and the focus then goes where it was before the drawer.
     await dismissSheet();
     expect(screen.queryByTestId("phone-menu")).toBeNull();
     swipe(screen.getByTestId("phone-frame"), [5, 300], [120, 304]);
