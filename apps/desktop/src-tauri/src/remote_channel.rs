@@ -2,7 +2,9 @@
 //! the page held each phone's K as a Web Crypto key, answered every hello, and sealed and opened every record, so a
 //! script injected into the window held what opens every phone's session. Now the shell learns each K from the phone's own
 //! keychain record (`learn`, beside `remote_gate::learn`), answers the hello, checks the finish and keeps the open
-//! channel, and the page never holds K: it hands the shell each frame that arrives and is handed each whole message, and
+//! channel, and no keychain read hands the page K. The one exception is pairing, which still makes a new phone's K in the
+//! page (`RemoteVault.add`), where it stays in memory until the phone is removed or the page reloads (row 206d moves
+//! that into the shell). The page hands the shell each frame that arrives and is handed each whole message, and
 //! the other way round.
 //!
 //! This is `packages/remote-channel`'s `session.ts` (the Mac's side), `keys.ts` and `channel.ts`, ported step for step onto

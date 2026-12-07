@@ -135,6 +135,9 @@ export function shellSessions(invoke: Invoke, phones: boolean): Sessions {
           },
           async seal(message) {
             const frames = await call<unknown>("remote_channel_seal", { message: toBase64(message) });
+            // Closed while the shell sealed: its frames belong to a stream that may since have given its number away, so
+            // they are dropped, as the package's channel drops a message sealed after its close.
+            if (closed) throw new RemoteChannelError("closed");
             if (!Array.isArray(frames) || !frames.every((f): f is string => typeof f === "string")) {
               close();
               throw new RemoteChannelError("malformed");

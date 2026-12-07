@@ -133,6 +133,22 @@ describe("shellSessions", () => {
     ]);
   });
 
+  it("drops the frames the shell sealed after the session closed, so a stream that took the number never gets them", async () => {
+    let release: (frames: string[]) => void = () => undefined;
+    const { invoke } = fakeShell((cmd) => {
+      if (cmd === "remote_channel_hello") return { id: 4, welcome: toBase64(Uint8Array.of(1)) };
+      if (cmd === "remote_channel_seal") return new Promise<string[]>((resolve) => (release = resolve));
+      return undefined;
+    });
+    const { session } = await shellSessions(invoke, true).hello(Uint8Array.of(0x20));
+    const sealing = session.seal(new TextEncoder().encode("x"));
+    // Close first, then let the shell's late reply arrive.
+    await Promise.resolve();
+    session.close();
+    release([toBase64(Uint8Array.of(9))]);
+    await expect(sealing).rejects.toMatchObject({ problem: "closed" });
+  });
+
   it("passes the shell's refusal words through, turns any other into malformed, and ends the session at a failure", async () => {
     let fail: unknown = "unauthenticated";
     const { said, invoke } = fakeShell((cmd) => {

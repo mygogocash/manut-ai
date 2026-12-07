@@ -1281,9 +1281,15 @@ export class RemoteMac {
         // Checked again at the moment of sending: a phone unpaired since this was queued is sent nothing more, and its
         // stream ends.
         if (s.state.kind !== "open" || !this.#vault?.has(deviceId)) throw new Error("unpaired");
-        for (const frame of await channel.seal(encoder.encode(JSON.stringify(message)))) this.#link?.sendFrame(stream, frame);
+        const frames = await channel.seal(encoder.encode(JSON.stringify(message)));
+        // A road hands a stream's number to the next stream once it closes, so frames sealed for this one are sent, and
+        // its failure ends a stream, only while the number still names it.
+        if (this.#streams.get(stream) !== s) return;
+        for (const frame of frames) this.#link?.sendFrame(stream, frame);
       })
-      .catch(() => this.#endStream(stream));
+      .catch(() => {
+        if (this.#streams.get(stream) === s) this.#endStream(stream);
+      });
     return s.sending;
   }
 
