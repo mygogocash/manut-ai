@@ -3,8 +3,41 @@
 // summary of the person's first real message made here on this computer, and last the folder. No model is
 // asked for a title: the summary is plain text work.
 
+import { stripMarkdownLinks, trimEndWhitespaceAndChars } from "../lib/linearText";
+
 /** Longest summary, in characters as a person counts them (an emoji or a Hangul syllable is one). */
 export const TITLE_MAX = 40;
+
+const CLIP_TRAILING_PUNCT = ",;:\u3001\uff0c\u2014\u2013-";
+const FIRST_TRAILING_PUNCT = ",;:\u3001\uff0c";
+
+/** Linear-time match of the first sentence or clause boundary (replaces back-tracking /^(.+?)(?:([.!?]+)(?=\s|$)|...)/u). */
+function firstSentenceBoundary(line: string): { head: string; punct: string } | null {
+  const n = line.length;
+  if (n === 0) return null;
+  const firstStep = (line.codePointAt(0) ?? 0) > 0xffff ? 2 : 1;
+  for (let i = firstStep; i < n; ) {
+    const ch = line[i];
+    if (ch === "." || ch === "!" || ch === "?") {
+      let end = i + 1;
+      while (end < n && (line[end] === "." || line[end] === "!" || line[end] === "?")) end += 1;
+      if (end === n || /\s/.test(line[end])) return { head: line.slice(0, i), punct: line.slice(i, end) };
+      i = end;
+      continue;
+    }
+    if (ch === "\u3002" || ch === "\uff01" || ch === "\uff1f") {
+      let end = i + 1;
+      while (end < n && (line[end] === "\u3002" || line[end] === "\uff01" || line[end] === "\uff1f")) end += 1;
+      return { head: line.slice(0, i), punct: line.slice(i, end) };
+    }
+    if (ch === ";" || ch === "\uff1b") return { head: line.slice(0, i), punct: "" };
+    if (/\s/.test(ch) && i + 2 < n && (line[i + 1] === "\u2014" || line[i + 1] === "\u2013" || line[i + 1] === "-") && /\s/.test(line[i + 2])) {
+      return { head: line.slice(0, i), punct: "" };
+    }
+    i += (line.codePointAt(i) ?? 0) > 0xffff ? 2 : 1;
+  }
+  return null;
+}
 
 const graphemer =
   typeof Intl !== "undefined" && "Segmenter" in Intl ? new Intl.Segmenter(undefined, { granularity: "grapheme" }) : null;
@@ -22,7 +55,7 @@ export function clipTitle(s: string, max = TITLE_MAX): string {
   // the head already ends at a word when the next character is a space
   const space = g[max - 1] === " " ? head.length : head.lastIndexOf(" ");
   const kept = (space >= Math.floor((max - 1) / 2) ? head.slice(0, space) : head).join("");
-  return `${kept.replace(/[\s,;:、，—–-]+$/u, "")}…`;
+  return `${trimEndWhitespaceAndChars(kept, CLIP_TRAILING_PUNCT)}…`;
 }
 
 /**
@@ -33,7 +66,7 @@ export function clipTitle(s: string, max = TITLE_MAX): string {
 export function promptTitle(raw: string, max = TITLE_MAX): string {
   let t = String(raw ?? "").replace(/\r\n?/g, "\n");
   t = t.replace(/(```|~~~)[\s\S]*?(\1|$)/g, "\n"); // fenced code, an unclosed fence to the end
-  t = t.replace(/!?\[([^\]]*)\]\([^)]*\)/g, "$1"); // [text](url) -> text
+  t = stripMarkdownLinks(t, true); // [text](url) -> text
   t = t.replace(/<?\b(?:https?|ftp|file):\/\/[^\s>]+>?/gi, " ").replace(/\bwww\.\S+/gi, " ");
   t = t.replace(/(^|\s)@\S+/g, "$1"); // @src/app.ts, @file:notes.md
   t = t.replace(/(^|\n)[ \t]*\/[A-Za-z][\w:.-]*/g, "$1"); // /review, /compact at a line's start
@@ -49,11 +82,11 @@ export function promptTitle(raw: string, max = TITLE_MAX): string {
     )
     .find(wordy);
   if (!line) return "";
-  // the first sentence or clause: up to . ! ? before a space or the end, a CJK 。！？ anywhere, or ; / a spaced dash
-  const m = /^(.+?)(?:([.!?]+)(?=\s|$)|([。！？]+)|[;；]\s?|\s[—–-]\s)/u.exec(line);
-  const stop = (m?.[2] ?? m?.[3] ?? "").match(/[!?！？]/u)?.[0] ?? "";
-  let first = m ? m[1] + stop : line;
-  first = first.replace(/[\s,;:、，]+$/u, "").trim();
+  // the first sentence or clause: up to . ! ? before a space or the end, a CJK full-stop/bang/query anywhere, or ; / a spaced dash
+  const m = firstSentenceBoundary(line);
+  const stop = (m?.punct ?? "").match(/[!?！？]/u)?.[0] ?? "";
+  let first = m ? m.head + stop : line;
+  first = trimEndWhitespaceAndChars(first, FIRST_TRAILING_PUNCT).trim();
   if (!wordy(first)) first = line;
   return clipTitle(first, max);
 }

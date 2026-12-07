@@ -12,6 +12,8 @@
 // reply and starts their heads; here one block that cannot be read, or that names a key outside its five, refuses the whole
 // request, because a card that shows fewer helper lanes than were asked for would not show what the agent asked.
 
+import { parseFenceLine } from "../lib/linearText";
+
 /** The words that open a helper block: the design's `manut-helpers`, and the plain `helpers` an agent may shorten it to. */
 const HELPER_FENCES = ["manut-helpers", "helpers"] as const;
 
@@ -75,8 +77,8 @@ export type HelperOutcome =
 // ---------------------------------------------------------------------------------------------------------------------------
 
 // The fork's patterns (`src/threads/types.ts`): an opening fence of three or more backticks or tildes with up to three spaces in
-// front, its info word, and the rest of its line; a closing fence of the same character, at least as long, with nothing after it.
-const FENCE = /^( {0,3})(`{3,}|~{3,})[ \t]*([^\s`]*)[ \t]*(.*?)\s*$/;
+// front, its info word, and the rest of its line (parsed in O(n) via `parseFenceLine`); a closing fence of the same character,
+// at least as long, with nothing after it.
 const CLOSE = /^ {0,3}(`{3,}|~{3,})[ \t]*$/;
 /** A whole block on one line: ```` ```manut-helpers {...}``` ````, as the fork reads its own blocks. One pattern for each set of
  *  words that open a block, made once: the helper blocks' and item 102k's reach blocks (`reachBlocks.ts`) share this walk. */
@@ -121,8 +123,8 @@ function blockEnd(lines: readonly string[], open: number, fence: string): number
       if (depth > 0) depth -= 1;
       continue;
     }
-    const m = FENCE.exec(line);
-    if (m && m[2][0] === fence[0] && m[3]) depth += 1;
+    const m = parseFenceLine(line);
+    if (m && m.fence[0] === fence[0] && m.info) depth += 1;
   }
   return lines.length;
 }
@@ -146,12 +148,12 @@ export function fencedBlocks(text: string, words: readonly string[]): { lines: s
       i += 1;
       continue;
     }
-    const m = FENCE.exec(line);
+    const m = parseFenceLine(line);
     if (!m || line.trimStart().startsWith(">")) {
       i += 1;
       continue;
     }
-    const [, , fence, info, rest] = m;
+    const { fence, info, rest } = m;
     // a block's fence with nothing after its word, or with the JSON starting there (whose strings may hold backticks)
     const helper = isWord(info) && (!rest || /^[{[]/.test(rest));
     if (!helper && fence[0] === "`" && rest.includes("`")) {
