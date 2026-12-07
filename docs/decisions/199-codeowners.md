@@ -1,0 +1,7 @@
+# 199: A person reviews every change to `.github/`
+
+| Date | Decision | Why | By | Undo by |
+| --- | --- | --- | --- | --- |
+| 6 Dec 2026 | `.github/CODEOWNERS` has one line, `/.github/** @KunanonJ`. The login is the repository's only admin collaborator (`gh api repos/mygogocash/manut-ai/collaborators`); no document or commit names the owner's login, so this is the one source. The file is itself under `.github/`, so a change to it needs the same review. | The owner's "yes to all" of 6 Dec (`docs/decisions/2026-12-06-owner-answers.md`). A pull request that edits CI can shape the check that lets it merge. | Claude | Delete the line |
+| 6 Dec 2026 | No test. Nothing in the repository reads or checks `CODEOWNERS` (`git grep -i codeowners` finds only `docs/plan.md`), and GitHub is what applies the file; a test that re-read the one line would only repeat it. | A test must be able to fail for a reason. The real gate is the ruleset, which the owner sets in GitHub. | Claude | n/a |
+| 6 Dec 2026 | "Require review from code owners" on `Protect main` stays the owner's click (`docs/owner-setup.md`, step 9). The step says its cost: GitHub does not count an author's own approval, so a release pull request that touches `.github/` waits for the owner, and auto-promotion (item 200) stops on it. | Changing a ruleset is a GitHub setting and is the owner's alone (`CLAUDE.md`). | Claude | Untick the rule in Settings, Rules, Protect main |

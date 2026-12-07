@@ -14,6 +14,7 @@ goes straight from the password manager into the command or page named here.
 | 6 | Done 3 Dec: the CodeQL dismissal requests, approved on your "ok to all" | none | nothing: the alerts are dismissed |
 | 7 | Done 3 Dec: release #270 merged into `main` (89bcc2f5, as a squash; the lead merged `main` back into alpha) | none | watches CodeQL close the fixed alerts; later releases merge by themselves |
 | 8 | Later: APNs key; the Mac app's Apple signing; the nightly key pair | 15 min | finishes 241, 242 and 181 |
+| 9 | Review of `.github/` changes (item 199): tick "Require review from code owners" on the `Protect main` ruleset | 1 min | nothing: `.github/CODEOWNERS` is already merged |
 
 ## 1. Two new Claude seats
 
@@ -141,3 +142,17 @@ rules), 99 (fonts), 185 (Notion), 187 (the cloud outpost's cost), and the checks
 consent to cloud work on the desktop (for the 7 Dec pilot); 209 measured Bun and recommends staying on pnpm (say if you
 want otherwise); item 220's audit of every desktop feature (`docs/desktop-coverage.md`) added owner rows 283 to 294,
 among them 294, a Windows machine or runner, which costs money.
+
+## 9. A person reviews every change to `.github/` (item 199)
+
+`.github/CODEOWNERS` names `@KunanonJ` for `.github/**`, the repository's one admin. The file alone only requests the
+review; this click makes it required, so a pull request that edits CI cannot shape the check that lets it merge.
+
+1. github.com/mygogocash/manut-ai, Settings, Rules, Rulesets, `Protect main`.
+2. Under "Branch rules" tick **Require a pull request before merging**, then inside it tick **Require review from Code
+   Owners**. Save changes.
+3. Know the cost: a release pull request into `main` that touches `.github/` now waits for your approval, and GitHub
+   does not count an author's own approval. Auto-promotion of alpha (item 200) stops on such a release until you
+   approve it. Releases that leave `.github/` alone are unaffected.
+
+To undo: untick the rule, and delete the line in `.github/CODEOWNERS`.

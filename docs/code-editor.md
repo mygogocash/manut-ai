@@ -24,7 +24,7 @@ state that needs the owner: a real GitHub account, money, a real sign-in or real
 | Open pull request | Has (item 75): Put up for review under a lane's row and (item 167e) as the one dark button in the lane's top bar pushes the lane's branch and opens its pull request through `gh` or `glab`, after one ask that names the repository, branch, base, title and body exactly as sent, settled once; an open one then offers Merge, asked with its method and exact message. A lane whose branch has an open pull request shows "Pull request #12 (Open)" quietly under its title, and pressing it opens Tasks on that repository with the request selected (item 76, [Pinned, snoozed, settled and archived](#pinned-snoozed-settled-and-archived)). The top bar holds the lane's branch and its state as the board's tags, and says the request's checks, as a count ("2 failing", "1 running", "Checks passed", "No checks"), and its review beside Merge (see [The lane's top bar](#the-lanes-top-bar)). See [Source control](#source-control) | `code/LaneStep.tsx`, `code/Review.tsx`, `code/reviewAsk.ts`, `src-tauri/src/review.rs`, `tasks/pulls.ts`, `code/Lanes.tsx` |
 | The request, "Edited 3 files and ran 14 tests", Kit's note, the changed files with their counts | Has: the session's timeline shows each step and a file edit's diff, and (this branch) the pane beside a lane lists the changed files with their counts. A Checked lane's line says "Edited 3 files and ran 14 tests." (item 250: the files are those the lane's chat changed, `changedFiles`; "Ran 14 tests." when it changed none; "Edited 3 files and ran the tests." when the runner gave no count) | `chat/activity/Work.tsx` (`DiffView`), `code/LanePane.tsx`, `code/lane.ts` (`editedLine`) |
 | Tell Kit what to change, add a file, the Code chip | Has: the session's composer (item 80, the same box as Buddy's), in two rows as the canvas draws it: the text, then a + for Add context (Files; Folder, named in the message by its path and never copied; Actions and skills, the agent's `/` menu, also over text already typed), the agent, the model with its effort, the approval level, the microphone and voice mode (item 81, the Mac app: speak the message, or talk with Kit and hear the answer, the asks still on their cards; `docs/voice.md`) and Send. No Mention: a coding agent knows no team | `sessions/SessionView.tsx`, `chat/box/`, `chat/parts/Attach.tsx`, `chat/parts/Composer.tsx`, `voice/` |
-| "Your Claude Code plan" in the composer | Part: a session runs on the developer's own sign-in; the box names the model (moved there from the header) and its effort, not the plan. Since item 132 (GoSpark's flow) the model chip opens the effort card: the level large by GoSpark's words (High, Extra High, Max), the model under it, which opens the agent's model list as the card's second view (Back, or a pick, returns), Reset to the default level, and a slider with one stop for each level the agent reported, moved by a drag (which sends only the level it lets go on), a click or the arrow, Home and End keys, each stop crossed ticking with item 131's effort sound. At the top level the title and the track take the provider's colour from its mark (Claude Code's terracotta; Codex in the ink). A Claude Code chat's card adds "Ultrathink this message", which puts a visible `Ultrathink:` line at the top of the draft and takes it out again; a word typed by hand or a slash command locks it. Nothing new reaches the agent: a level goes by the same effort input as before. No fast mode (no agent reports one) and no Ultracode | `sessions/SessionView.tsx` (`SessionModel`), `chat/box/ModelMenu.tsx`, `chat/box/EffortCard.tsx`, `chat/box/effort.ts`, `chat/box/ultrathink.ts`, `docs/decisions/132-effort-card.md` |
+| "Your Claude Code plan" in the composer | Part: a session runs on the developer's own sign-in; the box names the model (moved there from the header) and its effort, not the plan. Since item 132 (GoSpark's flow) the model chip opens the effort card: the level large by GoSpark's words (High, Extra High, Max), the model under it, which opens the agent's model list as the card's second view (Back, or a pick, returns), Reset to the default level, and a slider with one stop for each level the agent reported, moved by a drag (which sends only the level it lets go on), a click or the arrow, Home and End keys, each stop crossed ticking with item 131's effort sound. At the top level the title and the track take the provider's colour from its mark (Claude Code's terracotta; Codex in the ink). A Claude Code chat's card adds "Ultrathink this message", which puts a visible `Ultrathink:` line at the top of the draft and takes it out again; a word typed by hand or a slash command locks it. Nothing new reaches the agent: a level goes by the same effort input as before. No fast mode (no agent reports one) and no Ultracode switch. Since item 287 (the owner, 6 Dec 2026: Ultracode is off by default) each Claude Code chat starts with it off for its process (`apply_flag_settings` with `ultracode: false`, never the settings file); the person can turn it on with Claude Code's own `/effort` command. Claude Code's keyword trigger (`workflowKeywordTriggerEnabled`, on unless the person turned it off) still opts one turn in when a message holds the word "ultracode" | `sessions/SessionView.tsx` (`SessionModel`), `chat/box/ModelMenu.tsx`, `chat/box/EffortCard.tsx`, `chat/box/effort.ts`, `chat/box/ultrathink.ts`, `docs/decisions/132-effort-card.md` |
 | Diff, Preview and Tests beside the lane | Part (this branch): the chat of a lane has a pane beside it, "What to look at", with the chips Diff, Preview and Tests, Diff first; it goes under the chat when the column is too narrow for both. Diff: each file that really differs in the lane's own folder from where the lane started, read from git (so it holds after a restart and shows a subagent's edits), with the added and removed counts, drawn as the timeline draws a change, and (item 146) a review: unified or side by side, the list or one file at a time, and the lane's commits and uncommitted work as sections; from the chat's own events where the shell cannot read, each file once as the total of its changes; read from git too for a session in the developer's own folder, from when the session began (item 249); a line's number opens the file in the editor at that line (item 249); and the chips can be opened from the lane's row and the command palette (item 249). Tests: the last finished run's result as the lane read it, when it finished, the command that ran it, whether a file changed since, and any run in progress; under each failing test's name the lines in which the runner said what was wrong, and under a fold the end of what the run printed, as the lane kept it (item 250: masked and bounded, in memory only). Preview (this branch): the lane's project run with its own dev server in the lane's own folder: the command named first (`$ pnpm run dev`) with Start, then Running at its address with Open in browser and Stop, Stopped, Ended with its exit code and its last lines, or Could not start with why; the Sample rows under it. While it runs at an address of this computer, its page is drawn in a frame that fills the view, as the board draws the page in a box, with Reload and Open in browser above it (this branch). See [The pane beside a lane](#the-pane-beside-a-lane), [The preview of a lane](#the-preview-of-a-lane) and [The page in the pane](#the-page-in-the-pane) | `code/LanePane.tsx`, `code/PaneDiff.tsx`, `code/paneReview.ts`, `code/LanePreview.tsx`, `code/previewFrame.ts`, `code/previewStore.ts`, `src-tauri/src/preview.rs`, `code/changes.ts`, `code/laneFolder.ts`, `src-tauri/src/lane_diff.rs`, `code/lanepane.css`, `sessions/SessionView.tsx` (`LaneSplit`) |
 | The owner sees only the note; a developer gets the diff, the preview and the tests | Lacks: the Code page is the developer's view only. Designed in item 251, to be built by rows 251a to 251h: see [The owner's view of Kit's work](#the-owners-view-of-kits-work-item-251) | |
 
@@ -332,8 +332,11 @@ what Allow once did.
 
 #### What a read or a check never is (item 88)
 
-A read or a check goes alone at every level, so `src/code/command.ts` calls nothing one that writes a file, runs another
-program or reaches the network. What it does not understand is `unknown`, and asks:
+A read goes alone at every level, and a check at every level but Edits alone, so `src/code/command.ts` calls nothing one
+that writes a file, runs another program or reaches the network. At Edits alone a check asks, with no "Always allow": an
+agent there edits any file, a test or what a test imports, without an ask, so a test run after it would run code nobody
+saw (item 287, the owner's answer of 6 Dec 2026 to item 88's question; `CHECK_ASKS` in `packages/member-grants/src/kit.ts`).
+What it does not understand is `unknown`, and asks:
 
 - **Every form of an option.** An option is recognised as its program reads it: alone, with `=value`, with its value
   joined (`-ofile`), bundled after other short options (`-fsSLo`), or as any start of a long option's name (git and GNU
@@ -493,9 +496,10 @@ program is known to take harmlessly (`KNOWN` in `src/code/command.ts`), and any 
   it as an option only asks more. As a backstop, `--inspect`, `--inspect-brk`, `--inspect-port`, `--inspect-wait`,
   `--debug-port` and `--debug-brk` make any check ask, in any runner and in what a script is handed.
 
-None of the 221 everyday commands changed. Not yet on a list: the reads that item 112 checked against their manuals
-(head, diff and the like; cat and ls have lists since item 234, below), the words `cargo test` hands its test binary
-after `--`, and jq and yq; their deny-lists and the option-value check above still apply.
+None of the 221 everyday commands changed. Not yet on a list: the words `cargo test` hands its test binary after `--`,
+grep, rg and ag, sort, sed's and awk's own reading aside, and jq and yq; their deny-lists and the option-value check above
+still apply. The reads that item 112 checked against their manuals (head, diff and the like) have lists since item 287,
+below.
 
 #### The everyday reads, on lists of their own (item 234)
 
@@ -531,6 +535,24 @@ which options were left out, and why).
 `command.reads.test.ts` holds a table per program, each command with the verdict Kit's dial must give it at Asks every
 time: each of its 84 ask rows went alone on the deny-lists, and the plain rows beside them read as they did. Each
 mutant of the lists fails it: an option dropped, a list that takes any option, a program read by its last word.
+
+#### Every other everyday read, on lists of their own (item 287)
+
+The owner answered item 112's question on 6 Dec 2026: only listed options go without an ask. So every program the reader
+calls a plain read (`READS` in `command/programs.ts`: head, tail, wc, diff, cmp, comm, cut, tr, nl, fold, rev, uniq, xxd,
+less and more, basename, dirname, realpath, readlink, stat, which, type, uname, pwd, whoami, sleep, id, hostname,
+sw_vers, uptime, date, test, du, df, column, od, hexdump, strings, file, the checksums, ps and lsof) is now read from a
+list of the options its own manual on this Mac gives it (`MORE_READ_OPTIONS` in `command/reads.ts`), and any other
+option asks. A read with no list (tree, fd and tac, which are not installed there to read) takes no option at all:
+`tree src` still reads, `tree -L 2 src` and `fd -e ts` now ask. Left off the lists: `--libxo`, whose arguments can name
+a file; hexdump's and file's options that read a file named only as their value; the checksums' `-c`, which reads the
+files a list names; xxd's `-s`, whose form `-ps` would hide the file after it; and less's key file, log and tags. A GNU
+system has none of these lists, so there every option of theirs asks. GNU's long forms (`head --lines=5`) ask on a Mac
+too. `command.reads.test.ts` holds, for each program, a row that goes alone with listed options and one that asks.
+
+Still not on a list, and still read from deny-lists: grep, rg and ag, sort, jq and yq (see above); and every command that
+goes alone only at a higher level (a change at Edits and safe commands; an install, a delete or a push at Everything in
+this project). Those are item 287's "Left".
 
 #### The folder a session's commands run in (item 116)
 
@@ -2491,7 +2513,11 @@ address (`lfs.url`, `lfs.pushurl`, `lfs.<url>.access`, `remote.<name>.lfsurl` an
 - Every git the app starts by itself runs with `GIT_LFS_SKIP_SMUDGE=1`, so the person's LFS filter downloads nothing for a
   checkout the app makes: it writes the pointer file as it is. One consequence a person can see: after an automatic pull that
   brought a changed LFS file, that file is a pointer until they run `git lfs pull` (git counts the folder as clean, so nothing
-  is lost). A lane the person starts, and anything after a press, downloads as in a terminal.
+  is lost). A lane the person starts, and anything after a press, downloads as in a terminal. The owner settled this on 6
+  Dec 2026 (item 287): a changed large file stays a pointer after an automatic pull, and the app downloads it only on the
+  person's own press or command. The automatic pull runs every git through `Git::automatic` (`git_pull.rs`), and
+  `the_app_s_own_git_tells_git_lfs_to_download_nothing_and_starts_no_housekeeping` (`lane.rs`) checks the variable reaches
+  every program such a git starts, a filter's smudge among them.
 
 The rest of the class, read in `git help config` (git 2.54) for a section whose keys a commonly installed helper or git itself
 reads, that a repository's config can aim, and whether any automatic run of the app reaches it:

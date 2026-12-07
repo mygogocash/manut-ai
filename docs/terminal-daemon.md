@@ -818,7 +818,12 @@ through the live and the replayed adapter. What each start does before its proce
 overlay, OpenCode's rule probe, Grok's settings check, the MCP approval) is the app's, done once and never replayed; what
 the adapter is made from goes in the seed: for an ACP or custom agent the names its start said of its MCP servers (never
 a server's command, variable or header), and for a custom agent its name and program as they were at the start, so an
-entry edited or removed since cannot change how its process is read. oh-my-pi's reads on the side (its usage after a
+entry edited or removed since cannot change how its process is read. The servers themselves never go in the seed (item
+268b, the owner's choice of 6 Dec 2026): the start hands the ones it read to the lane's adapter in memory, so the agent's
+first `session/new` carries them, and a running lane that is reopened has them asked again, read exactly as a new start
+reads them, and handed after the replay to the adapter it rebuilt, so a conversation the agent opens from then on carries
+what is approved now and never a server whose approval was taken back. A reconnect within the same run keeps what it was
+handed. oh-my-pi's reads on the side (its usage after a
 turn, its thinking levels and commands) wait on nothing, as Claude Code's context read does; every ACP automatic write
 answers the agent or opens its conversation, so one unsent at a detach leaves the lane without history, never re-sent.
 oh-my-pi and the ACP agents name their own idle (`safe_idle`) for the Resume fallback. pi and OmO stay refused by the

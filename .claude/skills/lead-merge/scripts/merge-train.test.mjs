@@ -33,6 +33,8 @@ if [ "$1 $2" = "workflow run" ]; then
   ref=""; prev=""; for a in "$@"; do [ "$prev" = --ref ] && ref=$a; prev=$a; done
   case "$ref" in
     train/*)
+      r=$(cat "${bin}/refuse-dispatch" 2>/dev/null || echo 0)
+      if [ "$r" -gt 0 ]; then echo $((r - 1)) > "${bin}/refuse-dispatch"; echo "HTTP 422: No ref found for: $ref" >&2; exit 1; fi
       [ -f "${bin}/on-dispatch" ] && { bash "${bin}/on-dispatch"; rm -f "${bin}/on-dispatch"; }
       sha=$(git --git-dir "${origin}" rev-parse "refs/heads/$ref")
       prs=$(git --git-dir "${origin}" log --first-parent --format=%s "refs/heads/alpha..$sha" | sed -n 's/^Merge #\\([0-9]*\\).*/\\1/p')
@@ -65,7 +67,7 @@ function lane(name) {
   const base = gitEnvOf(home);
   const env = {
     ...base, PATH: `${wrap}:${bin}:${process.env.PATH}`, MERGE_QUEUE_DIR: join(home, "q"), CR_ASKED_DIR: join(home, "q"),
-    LEAD_WORKTREE: lead, TRAIN_POLL: "0", TMPDIR: home,
+    LEAD_WORKTREE: lead, TRAIN_POLL: "0", TRAIN_DISPATCH_WAIT: "0", TMPDIR: home,
   };
   git(base, home, "init", "-q", "--bare", origin);
   const seed = join(home, "seed");
@@ -152,6 +154,19 @@ describe("the merge train (item mtrain)", () => {
     assert.ok(!existsSync(join(l.home, "q", "merge-msgs", "42.txt")), "a train's own message is not kept");
   });
 
+  it("tries the dispatch again while GitHub has not yet seen the train branch, then runs the train", () => {
+    const l = lane("refused");
+    [1, 2, 3].map((k) => l.item(k));
+    l.queue(1, 2, 3);
+    // GitHub answered the first train of 7 Dec 2026 with 422 "No ref found": the branch was pushed a moment before.
+    writeFileSync(join(l.bin, "refuse-dispatch"), "2");
+    const r = l.run();
+    assert.equal(r.status, 0, r.log + r.err);
+    assert.doesNotMatch(r.log, /would not start a run/);
+    assert.match(r.log, /3 merged on one run/);
+    assert.equal(l.file("merge-queue.txt"), "");
+  });
+
   it("bisects a red train, merges the good half, and holds nobody", () => {
     const l = lane("red-tail");
     const before = l.remote("alpha");
@@ -219,6 +234,26 @@ describe("the merge train (item mtrain)", () => {
     assert.equal(l.remote("alpha~2^2"), h1);
     assert.equal(l.remote("alpha~3"), before);
     assert.equal(l.file("merge-queue.txt"), "cc-item-3:43:299z:Item 3\n");
+    assert.equal(l.file("merge-held.txt"), "");
+  });
+
+  it("takes two entries that meet only in docs/plan.md, settling the plan row by row", () => {
+    const l = lane("plan-rows");
+    const plan = (rows) => `# Plan\n\n| Status | Item |\n| --- | --- |\n${rows.join("\n")}\n`;
+    mkdirSync(join(l.lead, "docs"), { recursive: true });
+    writeFileSync(join(l.lead, "docs", "plan.md"), plan(["| next | 1. one |", "| next | 2. two |"]));
+    l.git("add", "docs/plan.md");
+    l.git("commit", "-q", "-m", "plan");
+    l.git("push", "-q", "origin", "HEAD:alpha");
+    l.item(1, { "docs/plan.md": plan(["| next | 1. one |", "| done | 2. two |", "| next | 3. three |"]) });
+    l.item(2, { "docs/plan.md": plan(["| next | 1. one |", "| next | 2. two |", "| next | 4. four |"]) });
+    l.queue(1, 2);
+    const r = l.run();
+    assert.equal(r.status, 0, r.log + r.err);
+    assert.match(r.log, /: #41 #42 on alpha/);
+    l.git("fetch", "-q", "origin");
+    assert.equal(l.git("show", "origin/alpha:docs/plan.md") + "\n",
+      plan(["| next | 1. one |", "| done | 2. two |", "| next | 3. three |", "| next | 4. four |"]));
     assert.equal(l.file("merge-held.txt"), "");
   });
 
