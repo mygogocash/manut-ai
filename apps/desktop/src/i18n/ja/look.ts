@@ -82,4 +82,10 @@ export const look: Record<keyof typeof en, string> = {
   "look.faces": "顔を動かす",
   "look.facesHint": "メンバーが作業中は顔が動き、加わったときに手を振ります",
   "look.facesReduced": "パソコンで視差効果を減らす設定がオンのため、オフです",
+  // the interface font (item 99e); the two names stay as the fonts are called
+  "look.font": "フォント",
+  "look.fontHint": "お使いのコンピューターのもの、またはアプリに付属のもの",
+  "look.fontSystem": "システム",
+  "look.fontGeist": "Geist",
+  "look.fontSerif": "Source Serif",
 };

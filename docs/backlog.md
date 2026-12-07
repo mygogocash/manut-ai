@@ -6,9 +6,9 @@ An item's row in the plan and the design document it names are its spec; `docs/b
 an item in flight. Each item is also a GitHub issue titled `[id]`, labelled `backlog: ...` and `area: ...`, on the
 project [Manut AI backlog](https://github.com/orgs/mygogocash/projects/20), kept in step by `github-backlog.py`.
 
-In flight 18, ready to build 34, waiting on another item 7, waiting on the owner 24, later 32, parked 4.
+In flight 19, ready to build 31, waiting on another item 6, waiting on the owner 24, later 32, parked 4.
 
-## In flight (18)
+## In flight (19)
 
 Started on a branch and not merged; the lead reviews each before it merges.
 
@@ -32,8 +32,9 @@ Started on a branch and not merged; the lead reviews each before it merges.
 | 347 | `` | Native iOS haptics and camera QR scanner (mobile redesign Phase 3): Swift `manut-haptics` (`UIImpactFeedbackGenerator`, respecting `prefers-reduced-motion`, zero haptics ... | Sonnet |
 | 348 | `feat/search-api` | Full-text global search API (mobile redesign Phase 3): `POST /v1/search` and `POST /v1/web/search` (the words in a body, never a URL; rate-limited, tenant and role ... | Opus |
 | 349 | `feat/cloud-push` | Cloud shop push notifications and notification prefs (mobile redesign Phase 3): extend APNs and Web Push from `RelayObject` (Macs) to `TenantObject` shop events ... | Opus |
+| 350 | `` | Mobile roadmap convergence (mobile redesign Phase 3): wire proactive Morning Brief (333) into Home Card Deck and `Manut`; load approved Thai dictionary (334) and ... | Opus |
 
-## Ready to build (34)
+## Ready to build (31)
 
 Everything each depends on is done, and nothing waits on the owner.
 
@@ -58,7 +59,6 @@ Everything each depends on is done, and nothing waits on the owner.
 | 278j | The browser page's editor (part 15, question 11): CodeMirror 6 in `apps/web`, pinned as 165's is, for 278i's saves, with the same banner and words. The owner said yes to ... | Sonnet |
 | 278o | Open on that machine, the rest (#379): the browser page offers the control (a small card on the shared client's `openInEditor`), and R3's frame scan in ... | Sonnet |
 | 298d | Program servers, the rest (#398): the bottom-panel login shell (`shell_start`) still starts at home when no thread folder is open and may note the home folder, and a ... | Sonnet |
-| 299g | `.coderabbit.yaml` (#605): set `reviews.auto_review.auto_incremental_review: false` and add `!docs/backlog.md` to `path_filters` (neither is in the file on alpha). Size S | Haiku |
 | 300d | Server messages of `apps/api` that the desktop shows as they come (refusal texts) may still say "shop" (#439); text that goes only to the AI (`jobs/reachMarks.ts` ... | Sonnet |
 | 302b | History search over past Claude Code and Codex conversations and jobs, which are searched by title only (#437), and the time to read 3,000 chats from a real runtime ... | Sonnet |
 | 304b | Buddy's hosted road in the desktop (#441): `pick()` never takes hosted yet (`runtime/ownKey.ts`), so ask `GET /v1/buddy/hosted` in Connected, send Buddy's messages ... | Opus |
@@ -70,11 +70,9 @@ Everything each depends on is done, and nothing waits on the owner.
 | 331c | Web link pages, the rest (#474, #570): real routes for a payment's receipt and the hand-off (`apps/api/scripts/one-origin-contract.mjs` extended with them), and the ... | Sonnet |
 | 331d | Share a chat as a read-only link, the rest (#550): the phone's share sheet, and a helper sharing a chat they made (Buddy's chats are all the owner's, so a helper is ... | Sonnet |
 | 333c | Manut's daily summary, the rest (#535): the desktop sends the owner's language (`runtime/http/updates.ts:118` sends it only when a caller passes one; the API keeps `en` ... | Sonnet |
-| 335e | The Mac message form's send button in the phone's box has an inline `minHeight: 44` (`OWNER_TAP`, `packages/ui-kit/src/owner.tsx:12`), which CSS cannot raise to 48 ... | Haiku |
 | 341g | The phone reads the workspace, the rest (#571): replying to a task chat from the phone, what a feed post opens and older pages of the feed. Size M | Sonnet |
-| 343c | Attachments, the rest (#537): the phone's composer sends a file with no words (the wire allows it; the composer still needs words). Size S | Sonnet |
 
-## Waiting on another item (7)
+## Waiting on another item (6)
 
 | Item | What | Waits for | Model |
 | --- | --- | --- | --- |
@@ -84,7 +82,6 @@ Everything each depends on is done, and nothing waits on the owner.
 | 279 | Manut AI's MCP server past threads (`docs/paradev-parity.md:200`, row 103): tools for terminals, tasks and hosts, each held to the same asks as the app's own buttons. ... | 285 | Opus |
 | 308b | The rename of `./thread` to `./chat` (the owner, 6 Dec, `docs/decisions/2026-12-06-owner-answers.md`, a question raised inside row 308): the everyday word is chat, so ... | 308 | Sonnet |
 | 310b | The old-profile import (the owner, 6 Dec, `docs/decisions/2026-12-06-owner-answers.md`, a question raised inside row 310): offered once, and data comes over only on the ... | 310 | Sonnet |
-| 350 | Mobile roadmap convergence (mobile redesign Phase 3): wire proactive Morning Brief (333) into Home Card Deck and `Manut`; load approved Thai dictionary (334) and ... | 333, 334, 243, 244, 346, 347, 348, 349 | Opus |
 
 ## Waiting on the owner (24)
 
@@ -161,7 +158,7 @@ Everything each depends on is done, and nothing waits on the owner.
 | 188 | LINE: the owner cards and the morning brief on `feat/owner-line-cards` (not reviewed or merged), and the dry run on dev with a test LINE Official Account ... |
 | 189 | Payments: the owner's billing page and anything new about payments, slips or refunds. Parked by the owner, 23 Nov |
 
-## Checks left on merged items (24)
+## Checks left on merged items (26)
 
 What a merged row says was not verified or is left, usually a real device, account or signed build.
 
@@ -181,6 +178,7 @@ What a merged row says was not verified or is left, usually a real device, accou
 | 203 | a comment in `secrets.test.ts` and two sentences of its decisions file lost their escape text |
 | 206 | the passkey check, channel, device control and simulator acts move into the shell (row 206b) |
 | 211 | `no-unnecessary-type-assertion` (968 casts) |
+| 233 | Kimi Code, Copilot CLI, Cline and Antigravity project files, Grok's project allow rules, DeepSeek Harness and a person's own agent, one slice each, and each tried with a real sign-in (item 184, the ... |
 | 258 | OpenCode, Grok and Gemini still start a fresh terminal view when switching (`docs/decisions/258-start-sessions.md`) |
 | 265 | multi-pick questions and multi-question interviews (the window shows them as words; main's card answers them) |
 | 271 | a browser spec (the rest merged as 271b) |
@@ -191,3 +189,4 @@ What a merged row says was not verified or is left, usually a real device, accou
 | 299c | the lead restarts the queue so it runs the merged `pipeline-q.sh` |
 | 310b | the first-launch ChatGPT step of row 311 |
 | 311 | the first-launch ChatGPT import step waits for 310 |
+| 348b | wiring debounced results and scope chips into the Search overlay (Screen 6) is not done here and stays with 340 (`docs/decisions/348b-mac-search.md`). |

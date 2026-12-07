@@ -150,6 +150,8 @@ describe("the canvas pane", () => {
     act(() => {
       window.dispatchEvent(new Event("resize"));
     });
+    // its range is in the canvas's own pixels: the widest leaves the chat its 320 (CodeRabbit on #527)
+    expect([divider.getAttribute("aria-valuemin"), divider.getAttribute("aria-valuenow"), divider.getAttribute("aria-valuemax")]).toEqual(["320", "400", "680"]);
     press("ArrowLeft", divider);
     expect(readCanvasWidth()).toBe(416);
     q("canvas").getBoundingClientRect = () => ({ width: 670 }) as DOMRect;

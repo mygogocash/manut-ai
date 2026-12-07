@@ -92,6 +92,9 @@ export interface FakeApi {
   on(method: string, path: string, ...answers: (FakeAnswer | ((req: Recorded) => FakeAnswer))[]): FakeApi;
   /** The requests made to `method path`. */
   to(method: string, path: string): Recorded[];
+  /** Holds back the answer of the next request to `method path` that `when` accepts (any, without it): the API handles it on arrival, as
+   *  it would, and only its answer waits until `release` is called. For a test about answers that arrive out of order. */
+  hold(method: string, path: string, when?: (req: Recorded) => boolean): { release(): void };
   /** The text the API answered `req` with, for a test that checks what was sent back and not only what was asked. */
   replyTo(req: Recorded): string | undefined;
 }
@@ -100,8 +103,15 @@ export function fakeApi(): FakeApi {
   const calls: Recorded[] = [];
   const replies = new WeakMap<Recorded, string>();
   const routes = new Map<string, (FakeAnswer | ((req: Recorded) => FakeAnswer))[]>();
+  const holds: { key: string; when: (req: Recorded) => boolean; gate: Promise<void> }[] = [];
   const api: FakeApi = {
     calls,
+    hold(method, path, when = () => true) {
+      let release = () => {};
+      const gate = new Promise<void>((resolve) => (release = resolve));
+      holds.push({ key: `${method} ${path}`, when, gate });
+      return { release };
+    },
     replyTo: (req) => replies.get(req),
     on(method, path, ...answers) {
       routes.set(`${method} ${path}`, answers);
@@ -125,6 +135,8 @@ export function fakeApi(): FakeApi {
       const answer = typeof next === "function" ? next(req) : next;
       if (answer === "offline" || answer === "failed") throw new LinkDown(answer);
       const body = answer.text ?? JSON.stringify(answer.json ?? {});
+      const held = holds.findIndex((h) => h.key === `${req.method} ${req.path}` && h.when(req));
+      if (held >= 0) await holds.splice(held, 1)[0]!.gate;
       replies.set(req, body);
       return { status: answer.status, text: async () => body };
     },

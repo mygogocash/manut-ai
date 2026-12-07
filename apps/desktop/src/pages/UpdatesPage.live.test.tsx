@@ -108,6 +108,32 @@ describe("the Updates page, mounted", () => {
     expect(q("upd-older")).not.toBeNull();
   });
 
+  it("does not let an older page that failed after the shop changed put an error on the newer request's feed", async () => {
+    const now = Date.now();
+    const page: Feed = { shop: "pilot:a", next: "c1",
+      posts: Array.from({ length: UPDATES_SHOWN }, (_, i) => post(`p${i}`, now - i * 60_000)) };
+    const olderCalls: { fail: () => void; finish: (f: Feed) => void }[] = [];
+    let firsts = 0;
+    h.updatesList = (cursor) => {
+      if (cursor) return new Promise((done, fail) => olderCalls.push({ finish: done as (f: Feed) => void, fail: () => fail(new Error("down")) }));
+      firsts += 1;
+      // Only the first page read answers; the ones after a shop switch stay pending, so the feed on screen is still the first.
+      return firsts === 1 ? Promise.resolve({ ...page, shop: h.st.shops.current }) : new Promise(() => {});
+    };
+    await open();
+    await click(q("upd-older"));
+    await act(async () => setShop("pilot:b"));
+    await act(async () => setShop("pilot:a"));
+    await click(q("upd-older"));
+    expect(olderCalls).toHaveLength(2);
+    // The first request fails while the second is still on its way: the banner is the second's to raise, not the first's.
+    await act(async () => olderCalls[0]!.fail());
+    expect(q("upd-older-failed")).toBeNull();
+    expect(q("upd-older")?.getAttribute("aria-busy")).toBe("true");
+    await act(async () => olderCalls[1]!.finish({ shop: "pilot:a", posts: [post("more", now - 9_000_000)], next: null }));
+    expect(q("upd-older-failed")).toBeNull();
+  });
+
   it("keeps the owner's saved switch when a read sent before the save answers after it", async () => {
     h.updatesList = (_cursor) => Promise.resolve({ shop: h.st.shops.current, posts: [], next: null });
     const sw = (on: boolean) => ({ on, hour: 8, minute: 0, timeZone: "Asia/Bangkok", language: "en", maxDailySatang: 2 });
@@ -198,6 +224,43 @@ describe("the Updates page, mounted", () => {
     await click(q("upd-summary-switch"));
     expect(summaryReads).toBe(2);
     expect(q("upd-summary-failed")).not.toBeNull();
+  });
+
+  it("keeps the card and its alert when a failed save's own re-read fails too", async () => {
+    h.updatesList = (_cursor) => Promise.resolve({ shop: h.st.shops.current, posts: [], next: null });
+    const sw = { on: false, hour: 8, minute: 0, timeZone: "Asia/Bangkok", language: "en", maxDailySatang: 2 };
+    let reads = 0;
+    h.updatesSummary = () => (++reads === 1 ? Promise.resolve({ shop: h.st.shops.current, summary: sw }) : Promise.reject(new Error("down")));
+    h.updatesSetSummary = () => Promise.reject(new Error("down"));
+    await open();
+    await click(q("upd-summary-switch"));
+    expect(reads).toBe(2);
+    // the card stays with its failure, so the owner can press the switch again
+    expect(q("upd-summary-switch")).not.toBeNull();
+    expect(q("upd-summary-failed")).not.toBeNull();
+  });
+
+  it("says the switch could not be read, with its own Try again, when the feed is fine; and says nothing for a helper", async () => {
+    h.updatesList = (_cursor) => Promise.resolve({ shop: h.st.shops.current, posts: [], next: null });
+    const sw = { on: false, hour: 8, minute: 0, timeZone: "Asia/Bangkok", language: "en", maxDailySatang: 2 };
+    let reads = 0;
+    h.updatesSummary = () => (++reads === 1 ? Promise.reject(new Error("down")) : Promise.resolve({ shop: h.st.shops.current, summary: sw }));
+    await open();
+    expect(q("upd-failed")).toBeNull();
+    expect(q("upd-summary-switch")).toBeNull();
+    expect(q("upd-summary-unread")).not.toBeNull();
+    await click(q("upd-summary-retry"));
+    expect(reads).toBe(2);
+    expect(q("upd-summary-switch")).not.toBeNull();
+    expect(q("upd-summary-unread")).toBeNull();
+
+    // A helper's answer is a switch that is not theirs (summary null): no card, and no banner.
+    act(() => root.unmount());
+    root = createRoot(host);
+    h.updatesSummary = () => Promise.resolve({ shop: h.st.shops.current, summary: null });
+    await open();
+    expect(q("upd-summary-switch")).toBeNull();
+    expect(q("upd-summary-unread")).toBeNull();
   });
 
   it("keeps the loading state of the current shop's older page when another shop's older page answers late", async () => {
