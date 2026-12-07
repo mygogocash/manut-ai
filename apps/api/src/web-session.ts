@@ -238,6 +238,18 @@ const SHOP_ROUTES: ReadonlyMap<string, ShopRouteEntry> = new Map([
       target: callChat,
     },
   }],
+  // The workspace's model menu with each model's price (items 238i and 238ic): the same read and the same pick as the
+  // desktop's, with the owner's session. A pick carries exactly `model` besides `shop`, so no other field reaches the
+  // chat route, and choosing asks nothing there because every message is still held against the monthly cap.
+  ["/v1/web/chat/model", {
+    GET: { innerPath: "/v1/chat/model", query: [], target: callChat },
+    POST: {
+      method: "POST",
+      innerPath: "/v1/chat/model",
+      keys: { exact: ["model"] },
+      target: callChat,
+    },
+  }],
   ["/v1/web/chat/threads/remove", {
     POST: {
       method: "POST",
