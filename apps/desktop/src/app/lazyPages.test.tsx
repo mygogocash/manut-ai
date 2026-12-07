@@ -1,10 +1,11 @@
 // @vitest-environment jsdom
 // Guards Perf Plan #9 (route-level lazy pages for the desktop): verifies that secondary pages and Settings stay
 // dynamically imported with no accidental static imports from startup callers, that extracted pure metadata stays in
-// sync with its source tables, and that Suspense fallbacks and SettingsWindow focus handoff work cleanly on first open.
+// sync with its source tables, that RoutineFormView imports its own stylesheet, that LazyBoundary isolates chunk load
+// failures with fresh retryable lazy() imports, and that real Settings.slot lazy mount hands off focus safely.
 import { readFileSync } from "node:fs";
 import { join } from "node:path";
-import { act, lazy, Suspense, useEffect, type ComponentType } from "react";
+import { act, lazy, Suspense, type ComponentType } from "react";
 import { createRoot, type Root } from "react-dom/client";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { setLang, t } from "../i18n";
@@ -15,7 +16,8 @@ import { consentOffered, peopleOffered, securityOffered } from "../pages/shopOff
 import * as pageList from "../settings/pageList";
 import * as settingsPages from "../settings/pages";
 import { SettingsWindow } from "../settings/window/SettingsWindow";
-import { PageFallback } from "./PageFallback";
+import { getStore } from "../state/store";
+import { LazyBoundary, PageFallback, retryableLazy } from "./PageFallback";
 
 (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
 
@@ -23,7 +25,7 @@ const SRC = join(__dirname, "..");
 const readSrc = (rel: string) => readFileSync(join(SRC, rel), "utf8");
 
 describe("route-level lazy desktop pages (Perf Plan #9)", () => {
-  it("keeps secondary pages and CanvasHost behind lazy() in App.tsx with no static imports", () => {
+  it("keeps secondary pages and CanvasHost behind retryableLazy() in App.tsx with no static imports", () => {
     const app = readSrc("app/App.tsx");
     const lazyPaths = [
       "../pages/NeedsPage",
@@ -42,7 +44,7 @@ describe("route-level lazy desktop pages (Perf Plan #9)", () => {
     for (const path of lazyPaths) {
       const escaped = path.replace(/[./]/g, "\\$&");
       expect(app, `static import of ${path}`).not.toMatch(new RegExp(`^import\\s+[^\\n]*from\\s+["']${escaped}["']`, "m"));
-      expect(app, `lazy import of ${path}`).toMatch(new RegExp(`lazy\\(\\(\\)\\s*=>\\s*import\\(["']${escaped}["']\\)`));
+      expect(app, `lazy import of ${path}`).toMatch(new RegExp(`retryableLazy(?:<[^>]+>)?\\(\\(\\)\\s*=>\\s*import\\(["']${escaped}["']\\)`));
     }
   });
 
@@ -50,16 +52,17 @@ describe("route-level lazy desktop pages (Perf Plan #9)", () => {
     const features = readSrc("features.ts");
     const settingsView = readSrc("app/SettingsView.tsx");
     expect(features).toContain("!./settings/Settings.slot.tsx");
-    expect(settingsView).toMatch(/lazy\(\(\)\s*=>\s*import\(["']\.\.\/settings\/Settings\.slot["']\)\)/);
+    expect(settingsView).toMatch(/retryableLazy\(\(\)\s*=>\s*import\(["']\.\.\/settings\/Settings\.slot["']\)\)/);
     expect(settingsView).not.toMatch(/^import\s+[^\n]*from\s+["']\.\.\/settings\/Settings\.slot["']/m);
   });
 
-  it("keeps startup callers from statically importing lazy page modules", () => {
+  it("keeps startup callers from statically importing lazy page modules and keeps RoutineFormView self-styled", () => {
     expect(readSrc("palette/Palette.tsx")).not.toMatch(/from\s+["']\.\.\/pages\/(PeoplePane|ConsentPane)["']/);
     expect(readSrc("palette/registry.ts")).not.toMatch(/from\s+["']\.\.\/settings\/pages["']/);
     expect(readSrc("pages/ChatCards.tsx")).not.toMatch(/from\s+["']\.\/(Automations|Plugins)["']/);
     expect(readSrc("chat/box/Bring.tsx")).not.toMatch(/from\s+["']\.\.\/\.\.\/pages\/HistoryPage["']/);
     expect(readSrc("palette/chats.ts")).not.toMatch(/from\s+["']\.\.\/pages\/HistoryPage["']/);
+    expect(readSrc("pages/RoutineFormView.tsx")).toMatch(/import\s+["']\.\/customize\.css["']/);
   });
 
   it("keeps settings/pageList.ts metadata identical to settings/pages.ts", () => {
@@ -88,12 +91,13 @@ describe("route-level lazy desktop pages (Perf Plan #9)", () => {
     }
   });
 
-  describe("Suspense fallback and lazy focus handoff", () => {
+  describe("Suspense fallback, retryable ErrorBoundary, and real Settings.slot focus handoff", () => {
     let host: HTMLElement;
     let root: Root;
 
-    beforeEach(() => {
+    beforeEach(async () => {
       setLang("en");
+      await getStore().actions.init();
       host = document.createElement("div");
       document.body.append(host);
       root = createRoot(host);
@@ -107,7 +111,7 @@ describe("route-level lazy desktop pages (Perf Plan #9)", () => {
 
     const settle = () =>
       act(async () => {
-        for (let i = 0; i < 6; i++) await Promise.resolve();
+        for (let i = 0; i < 8; i++) await Promise.resolve();
       });
 
     it("renders an accessible polite status fallback while a lazy page is pending, then swaps to the page", async () => {
@@ -135,16 +139,89 @@ describe("route-level lazy desktop pages (Perf Plan #9)", () => {
       expect(host.querySelector('[data-testid="demo-page"]')?.textContent).toBe("Ready");
     });
 
-    it("keeps SettingsWindow Escape working while loading and moves focus to the selected tab once lazy Settings mounts", async () => {
-      let resolveSettings!: (mod: { default: ComponentType }) => void;
-      const LazyBody = lazy(() => new Promise<{ default: ComponentType }>((r) => (resolveSettings = r)));
+    it("isolates a failed lazy chunk load inside LazyBoundary and retries with a fresh lazy() promise", async () => {
+      vi.spyOn(console, "error").mockImplementation(() => {});
+      let calls = 0;
+      const entry = retryableLazy(async () => {
+        calls += 1;
+        if (calls === 1) throw new Error("chunk fetch failed");
+        return { default: () => <div data-testid="recovered-page">Recovered</div> };
+      });
+
+      act(() => {
+        root.render(
+          <div>
+            <nav data-testid="sibling-nav">Still here</nav>
+            <LazyBoundary entry={entry} props={{}} routeKey="team" fallback={<PageFallback />} />
+          </div>,
+        );
+      });
+      await settle();
+
+      // Sibling navigation stays mounted and Retry triggers a brand-new dynamic import that succeeds.
+      expect(host.querySelector('[data-testid="sibling-nav"]')).not.toBeNull();
+      expect(host.querySelector('[data-testid="page-failed"]')).not.toBeNull();
+      expect(calls).toBe(1);
+
+      act(() => {
+        host.querySelector<HTMLButtonElement>('[data-testid="page-failed-retry"]')!.click();
+      });
+      await settle();
+
+      expect(calls).toBe(2);
+      expect(host.querySelector('[data-testid="page-failed"]')).toBeNull();
+      expect(host.querySelector('[data-testid="recovered-page"]')?.textContent).toBe("Recovered");
+
+      // A subsequent parent re-render must keep the recovered lazy wrapper without triggering another dynamic import.
+      act(() => {
+        root.render(
+          <div data-tick="2">
+            <nav data-testid="sibling-nav">Still here</nav>
+            <LazyBoundary entry={entry} props={{}} routeKey="team" fallback={<PageFallback />} />
+          </div>,
+        );
+      });
+      await settle();
+      expect(calls).toBe(2);
+      expect(host.querySelector('[data-testid="recovered-page"]')?.textContent).toBe("Recovered");
+
+      // Navigating away after a chunk failure resets the entry so returning later automatically retries the import.
+      let leaveCalls = 0;
+      const leaveEntry = retryableLazy(async () => {
+        leaveCalls += 1;
+        if (leaveCalls === 1) throw new Error("offline");
+        return { default: () => <div data-testid="reopened-page">Reopened</div> };
+      });
+      act(() => {
+        root.render(<LazyBoundary entry={leaveEntry} props={{}} routeKey="plugins" fallback={<PageFallback />} />);
+      });
+      await settle();
+      expect(leaveCalls).toBe(1);
+      expect(host.querySelector('[data-testid="page-failed"]')).not.toBeNull();
+
+      act(() => {
+        root.render(<div data-testid="other-page">Chat</div>);
+      });
+      act(() => {
+        root.render(<LazyBoundary entry={leaveEntry} props={{}} routeKey="plugins" fallback={<PageFallback />} />);
+      });
+      await settle();
+      expect(leaveCalls).toBe(2);
+      expect(host.querySelector('[data-testid="reopened-page"]')?.textContent).toBe("Reopened");
+    });
+
+    it("loads real Settings.slot lazily inside SettingsWindow, moves focus to the selected tab, and never steals focus if already moved", async () => {
+      const realMod = await import("../settings/Settings.slot");
       const onClose = vi.fn();
 
+      // Scenario 1: focus stays on settings-window while loading -> real Settings.slot moves focus to selected tab on mount.
+      let resolveFirst!: (mod: typeof realMod) => void;
+      const LazyFirst = lazy(() => new Promise<typeof realMod>((r) => (resolveFirst = r)));
       act(() => {
         root.render(
           <SettingsWindow onClose={onClose}>
             <Suspense fallback={<PageFallback testId="settings-loading" />}>
-              <LazyBody />
+              <LazyFirst page="general" onClose={onClose} />
             </Suspense>
           </SettingsWindow>,
         );
@@ -154,27 +231,11 @@ describe("route-level lazy desktop pages (Perf Plan #9)", () => {
       expect(host.querySelector('[data-testid="settings-loading"]')?.getAttribute("role")).toBe("status");
       expect(document.activeElement).toBe(win);
 
-      // Mount a lazy Settings body using the same post-lazy-mount selected-tab focus handoff as Settings.slot.tsx.
-      function FakeSettings() {
-        useEffect(() => {
-          const dialog = document.querySelector<HTMLElement>('[data-testid="settings-window"]');
-          if (dialog && document.activeElement === dialog) {
-            dialog.querySelector<HTMLElement>('[role="tab"][aria-selected="true"]')?.focus();
-          }
-        }, []);
-        return (
-          <div role="tablist">
-            <button type="button" role="tab" aria-selected="true" data-testid="settings-nav-general">
-              General
-            </button>
-          </div>
-        );
-      }
-
-      resolveSettings({ default: FakeSettings });
+      resolveFirst(realMod);
       await settle();
 
       const tab = host.querySelector<HTMLElement>('[data-testid="settings-nav-general"]')!;
+      expect(tab).not.toBeNull();
       expect(document.activeElement).toBe(tab);
 
       // Escape still closes SettingsWindow cleanly.
@@ -182,6 +243,30 @@ describe("route-level lazy desktop pages (Perf Plan #9)", () => {
         tab.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape", bubbles: true, cancelable: true }));
       });
       expect(onClose).toHaveBeenCalledTimes(1);
+
+      // Scenario 2: user moves focus to settings-close while real Settings.slot is still loading -> mount does not steal focus.
+      act(() => root.render(null));
+      let resolveSecond!: (mod: typeof realMod) => void;
+      const LazySecond = lazy(() => new Promise<typeof realMod>((r) => (resolveSecond = r)));
+      act(() => {
+        root.render(
+          <SettingsWindow onClose={onClose}>
+            <Suspense fallback={<PageFallback testId="settings-loading" />}>
+              <LazySecond page="general" onClose={onClose} />
+            </Suspense>
+          </SettingsWindow>,
+        );
+      });
+
+      const closeBtn = host.querySelector<HTMLButtonElement>('[data-testid="settings-close"]')!;
+      closeBtn.focus();
+      expect(document.activeElement).toBe(closeBtn);
+
+      resolveSecond(realMod);
+      await settle();
+
+      expect(host.querySelector('[data-testid="settings-nav-general"]')).not.toBeNull();
+      expect(document.activeElement).toBe(closeBtn);
     });
   });
 });

@@ -1,7 +1,7 @@
 // Pure metadata for Settings' App pages (ids, labels, icons, groups, and hood placement), with zero page component
 // imports. Kept apart from pages.ts so startup callers like the command palette (palette/registry.ts) can list every
 // Settings page without pulling WorkflowsPage and the other 18 Settings views into the initial bundle (Perf Plan #9).
-// pages.test.ts verifies that this list stays identical to pages.ts field-for-field.
+// src/app/lazyPages.test.tsx verifies that this list stays identical to pages.ts field-for-field.
 import type { Key } from "../i18n";
 import type { IconName } from "../ui/icons";
 

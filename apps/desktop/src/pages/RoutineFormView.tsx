@@ -1,5 +1,7 @@
 // The New routine form shared by Customize, Automations and the job canvas. Split out of CustomizePage.tsx so callers
 // like Automations can render the form without pulling CustomizePage and ConnectionsPane into their chunk (Perf Plan #9).
+// Imports customize.css directly so Automations -> New routine is styled even when Customize has not loaded yet.
+import "./customize.css";
 import { weekdayName } from "../app/time";
 import { t } from "../i18n";
 import { formKeys } from "./formKeys";
