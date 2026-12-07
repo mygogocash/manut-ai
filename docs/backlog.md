@@ -6,7 +6,7 @@ An item's row in the plan and the design document it names are its spec; `docs/b
 an item in flight. Each item is also a GitHub issue titled `[id]`, labelled `backlog: ...` and `area: ...`, on the
 project [Manut AI backlog](https://github.com/orgs/mygogocash/projects/20), kept in step by `github-backlog.py`.
 
-In flight 18, ready to build 44, waiting on another item 9, waiting on the owner 24, later 32, parked 4.
+In flight 18, ready to build 43, waiting on another item 9, waiting on the owner 24, later 32, parked 4.
 
 ## In flight (18)
 
@@ -33,7 +33,7 @@ Started on a branch and not merged; the lead reviews each before it merges.
 | 348 | `feat/search-api` | Full-text global search API (mobile redesign Phase 3): `POST /v1/search` and `POST /v1/web/search` (the words in a body, never a URL; rate-limited, tenant and role ... | Opus |
 | 349 | `feat/cloud-push` | Cloud shop push notifications and notification prefs (mobile redesign Phase 3): extend APNs and Web Push from `RelayObject` (Macs) to `TenantObject` shop events ... | Opus |
 
-## Ready to build (44)
+## Ready to build (43)
 
 Everything each depends on is done, and nothing waits on the owner.
 
@@ -49,7 +49,6 @@ Everything each depends on is done, and nothing waits on the owner.
 | 238b | Removing a routine takes the shared removal approval (2): `POST /v1/routines/removal` with `{ routineId, name }`, `/removal/decision` with `{ approval, seenRevision ... | Opus |
 | 238c2 | The Automations page's "Watch a channel" form on Connected (#402): it still sends `automations.add`, which Connected refuses, so hide it there or say plainly that it is ... | Sonnet |
 | 238d2 | A conversation read back shows a kept file's name under its message (#394): the API already answers `file: { name, chars }`, drawing it needs a `files` field on ... | Sonnet |
-| 238g2 | Redo for a reply job that failed before any draft (#400): `jobs-redo.ts` answers `not_redoable` because the job's inputs are not kept, so store them on its task. Size S | Sonnet |
 | 238h | A member's name and face (6): `POST /v1/team/name` (64 characters, one line, masked), `POST /v1/team/face` (PNG, JPEG or WebP by their first bytes, never SVG, 320 KiB) ... | Sonnet |
 | 238ib | Connected's `models` capability for Buddy at a team the person owns, and the menu with each model's price (`GET /v1/chat/model` answers `inputSatangPerMillion` and ... | Sonnet |
 | 238j2 | The gateway and the Anthropic provider carry one file (`docs/buddy-files.md`): `attachment` `{ measure, mediaType, data }` on the newest user message only, `sendable` ... | Sonnet |
