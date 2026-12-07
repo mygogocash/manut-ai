@@ -8,7 +8,7 @@ export const kit: Record<keyof typeof en, string> = {
   "kit.level.edits_and_safe_commands": "編集と安全なコマンドはひとりで",
   "kit.level.everything_in_project": "このプロジェクト内はすべて",
   "kit.line.asks_every_time": "Kit はファイルを変える前や、プロジェクトを変えるコマンドを実行する前に確認します。ファイルの読み取りとテストの実行は確認しません。",
-  "kit.line.edits_alone": "Kit はファイルの編集をひとりで行います。プロジェクトを変えるコマンドはすべて先に確認します。",
+  "kit.line.edits_alone": "Kit はファイルの編集をひとりで行います。テストの実行と、プロジェクトを変えるコマンドはすべて先に確認します。",
   "kit.line.edits_and_safe_commands": "Kit はファイルの編集とテストの実行をひとりで行います。インストール、削除、プッシュは先に確認します。",
   "kit.line.everything_in_project": "Kit はこのプロジェクトの中で、編集、インストール、削除、自分のブランチのプッシュをひとりで行います。プロジェクトの外のことは止められます。",
   "kit.live": "公開は、どの段階でも必ず確認します。",
