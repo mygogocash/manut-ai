@@ -16,7 +16,6 @@
 ///   on every request); this client only stops offering what would be refused.
 /// - When this Mac is one end, the person's press of Move at its window is that end's approval, as for every ask on the Mac that
 ///   does the work, and no passkey is made for it; the other end still asks for its own.
-import type { MacRemote } from "./remote";
 import type { Message } from "./session";
 
 export const MOVE_REQUESTS = ["move_list", "move_out", "move_in"] as const;
@@ -292,29 +291,46 @@ export async function runMove(job: MoveJob): Promise<Out<{ name: string }>> {
 
 // ---- a machine as an end ---------------------------------------------------------------------------------------------------
 
+/** The view fields a project move reads from a machine client, declared structurally here so `move.ts` does not import `remote.ts`
+ *  (`MacView` satisfies this shape, including if new unpaired phases are added later). */
+export interface MoveRemoteView {
+  readonly phase: string;
+  readonly road?: "relay" | "tailnet" | "local" | null | undefined;
+  readonly operation?: { readonly note: string | null } | undefined;
+}
+
+/** The slice of a paired machine client that a project move calls (`MacRemote` satisfies this structurally), keeping the module
+ *  dependency between `remote.ts` and `move.ts` strictly one-way (`remote.ts -> move.ts`). */
+export interface MoveRemote {
+  readonly view: MoveRemoteView;
+  may(name: "move_out" | "move_in"): boolean;
+  moveOpen(name: "move_out" | "move_in", payload: Message): Promise<Message | null>;
+  moveAsk(message: Message, ms?: number): Promise<Message | null>;
+}
+
 /** The road a machine's session came by, as the move names it: the tailnet's door and the local network's door (item 108j)
  *  both carry what a move declares, up to `MOVE_LIMIT`, where the relay is held to its smaller one. A session whose road is not
  *  known counts as the relay: the smaller limit is the safe one. (The move's own "local" is this Mac as an end, not a road.) */
-export function moveRoadOf(remote: MacRemote): MoveRoad {
+export function moveRoadOf(remote: MoveRemote): MoveRoad {
   const view = remote.view;
   return view.phase === "paired" && (view.road === "tailnet" || view.road === "local") ? "door" : "relay";
 }
 
 /** Whether this connection may move a project out of, and into, this machine now: Work, the machine serves both, and it is live. */
-export const mayMove = (remote: MacRemote): { out: boolean; in: boolean } => ({ out: remote.may("move_out"), in: remote.may("move_in") });
+export const mayMove = (remote: MoveRemote): { out: boolean; in: boolean } => ({ out: remote.may("move_out"), in: remote.may("move_in") });
 
-function reasonOf(answer: Message | null, remote: MacRemote): string {
+function reasonOf(answer: Message | null, remote: MoveRemote): string {
   if (answer?.t === "refused") return typeof answer.reason === "string" && /^[a-z_]{1,32}$/.test(answer.reason) ? answer.reason : "not_taken";
-  const note = remote.view.phase === "paired" ? remote.view.operation.note : null;
+  const note = remote.view.phase === "paired" ? remote.view.operation?.note ?? null : null;
   return typeof note === "string" && note !== "done" && note !== "confirm" ? note : "no_answer";
 }
 
-async function step(remote: MacRemote, message: Message, ms?: number): Promise<Message | null> {
+async function step(remote: MoveRemote, message: Message, ms?: number): Promise<Message | null> {
   return remote.moveAsk(message, ms);
 }
 
 /** A paired machine in the source's part. `open` is the one request that asks for a passkey; the rest name the move it made. */
-export function remoteSource(remote: MacRemote): MoveSource {
+export function remoteSource(remote: MoveRemote): MoveSource {
   return {
     get road() { return moveRoadOf(remote); },
     async list(project, branches) {
@@ -337,7 +353,7 @@ export function remoteSource(remote: MacRemote): MoveSource {
 }
 
 /** A paired machine in the target's part. */
-export function remoteTarget(remote: MacRemote): MoveTarget {
+export function remoteTarget(remote: MoveRemote): MoveTarget {
   const done = (answer: Message | null): Out<object> => (answer?.t === "done" ? { ok: true } : refuse(reasonOf(answer, remote)));
   return {
     get road() { return moveRoadOf(remote); },
