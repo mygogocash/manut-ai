@@ -15,10 +15,24 @@ const READY_TEMPLATES: readonly ReadyTemplate[] = ["nam", "pim", "ton"];
 
 /** Negations and human-helper invite requests that must never suggest adding an AI team member. */
 const NEGATED =
-  /\b(?:don['\u2019]?t|do\s+not|never|no\s+need\s+to|not\s+going\s+to|stop)\s+(?:(?:ever|really|actually|just|even|yet|now|again|please|try\s+to)\s+)*(?:add|create|hire|set\s+up|setup|get|bring\s+on|need|want)\b|(?:ไม่|อย่า)[^.,!?\n]{0,16}(?:เพิ่ม|สร้าง)|追加し(?:ない|なくて|ません|たくない)|追加せず|不要|추가하지|추가\s*안|필요\s*없|不要(?:添加|新增|增加)|不用(?:添加|新增|增加|创建)|不要(?:添加|新增|增加|创建)|(?:(?<!分)|(?<=(?:部|成|身|充|十|水|养)分))别(?:添加|新增|增加|创建)/i;
-// The last alternative skips 别 after 分 because "分别创建" means "create separately", yet 分 that ends a word
-// such as 部分 ("part") still lets 别 be a refusal: "这部分别创建成员" is "do not create members for this part". 区分 is left
-// out of that list because "各区分别创建" ("for each district, separately") is far likelier than a refusal after 区.
+  /\b(?:don['\u2019]?t|do\s+not|never|no\s+need\s+to|not\s+going\s+to|stop)\s+(?:(?:ever|really|actually|just|even|yet|now|again|please|try\s+to)\s+)*(?:add|create|hire|set\s+up|setup|get|bring\s+on|need|want)\b|(?:ไม่|อย่า)[^.,!?\n]{0,16}(?:เพิ่ม|สร้าง)|追加し(?:ない|なくて|ません|たくない)|追加せず|不要|추가하지|추가\s*안|필요\s*없|不要(?:添加|新增|增加)|不用(?:添加|新增|增加|创建)|不要(?:添加|新增|增加|创建)/i;
+
+// Lookbehind-free Chinese 别 refusal check (macOS 11 Safari forbids regex lookbehinds in built bundles).
+// Skips 别 after 分 because "分别创建" means "create separately", yet 分 that ends a word such as 部分 ("part")
+// still lets 别 be a refusal ("这部分别创建成员"). 区分 is left out because "各区分别创建" is far likelier.
+const ZH_BIE_NEGATION = /别(?:添加|新增|增加|创建)/g;
+const ZH_FEN_WORD_PREFIX = /[部成身充十水养]/;
+
+function hasZhBieNegation(text: string): boolean {
+  ZH_BIE_NEGATION.lastIndex = 0;
+  let m: RegExpExecArray | null;
+  while ((m = ZH_BIE_NEGATION.exec(text)) !== null) {
+    const idx = m.index;
+    if (idx === 0 || text[idx - 1] !== "分") return true;
+    if (idx >= 2 && ZH_FEN_WORD_PREFIX.test(text[idx - 2]!)) return true;
+  }
+  return false;
+}
 
 const HUMAN_INVITE = /\binvite\s+(?:a\s+|my\s+)?(?:helper|person|staff|someone|teammate)\b|เชิญผู้ช่วย|ヘルパーを招待|도우미.*초대|邀请助手/i;
 
@@ -50,7 +64,7 @@ const ROLE_HINTS: readonly { template: ReadyTemplate; pattern: RegExp }[] = [
 export function matchAddFromChat(text: string): AddFromChatMatch | null {
   const clean = text.trim();
   if (!clean || clean.length > MAX_MATCH_CHARS) return null;
-  if (NEGATED.test(clean) || HUMAN_INVITE.test(clean)) return null;
+  if (NEGATED.test(clean) || hasZhBieNegation(clean) || HUMAN_INVITE.test(clean)) return null;
   if (!ADD_INTENT.test(clean)) return null;
   const matched = ROLE_HINTS.filter((r) => r.pattern.test(clean)).map((r) => r.template);
   // Only pre-fill a specific role when exactly one ready role matches unambiguously; otherwise open on the role picker.

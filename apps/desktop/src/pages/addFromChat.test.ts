@@ -49,6 +49,8 @@ describe("matchAddFromChat", () => {
     expect(matchAddFromChat("请给各区分别创建成员")).toEqual({ template: null });
     // 分 that ends a word (部分, "part") leaves 别 as a refusal.
     expect(matchAddFromChat("这部分别创建成员")).toBeNull();
+    // Mixed positive 分别 followed by a real 别 refusal still blocks.
+    expect(matchAddFromChat("请分别创建客服成员，不过别增加机器人")).toBeNull();
     expect(matchAddFromChat("创建成员")).toEqual({ template: null });
     expect(matchAddFromChat("メンバーを追加して")).toEqual({ template: null });
     expect(matchAddFromChat("Invite a helper to approve messages")).toBeNull();
