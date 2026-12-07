@@ -385,16 +385,17 @@ function dayWhen(atSec: number, nowMs: number): "today" | "yesterday" | "earlier
 }
 
 export function ActivityView(p: ActivityViewProps) {
+  const exportOpen = Boolean(p.exporting?.open);
   const exportTriggerRef = useRef<HTMLButtonElement>(null);
-  const wasExportOpen = useRef(p.exporting.open);
+  const wasExportOpen = useRef(exportOpen);
   useEffect(() => {
-    if (wasExportOpen.current && !p.exporting.open && typeof document !== "undefined") {
+    if (wasExportOpen.current && !exportOpen && typeof document !== "undefined") {
       if (!document.activeElement || document.activeElement === document.body) {
         exportTriggerRef.current?.focus();
       }
     }
-    wasExportOpen.current = p.exporting.open;
-  }, [p.exporting.open]);
+    wasExportOpen.current = exportOpen;
+  }, [exportOpen]);
   const closeExport = () => {
     // Move focus back to the trigger button before unmounting the dialog so keyboard focus never drops to document.body.
     exportTriggerRef.current?.focus();

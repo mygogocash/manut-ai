@@ -16,12 +16,13 @@ import { isMacPlatform } from "../lib/platform";
 import {
   declineNotifyPrompt,
   notifySettingsMode,
+  onNotifyEnabledChange,
   requestNotifyPermission,
   showHomeNotifyPrompt,
   useNotifyPermission,
   type NotifyPermissionState,
 } from "../lib/notifyPermission";
-import { notifyEnabled, onNotifyEnabledChange } from "../state/store";
+import { notifyEnabled } from "../state/store";
 
 function useNotifyEnabled(): boolean {
   return useSyncExternalStore(onNotifyEnabledChange, notifyEnabled, notifyEnabled);
@@ -140,12 +141,16 @@ export function NotifyStatus() {
 
   const onAllow = () => {
     void requestNotifyPermission().then((result) => {
-      if (result !== "granted" || typeof document === "undefined") return;
-      // Only return focus to "Notify me" if focus was still inside this prompt or dropped to body when it unmounted.
+      if (typeof document === "undefined") return;
+      if (result !== "granted" && result !== "denied" && result !== "unsupported") return;
+      // Only move focus if it was still inside this prompt or dropped to document.body when the button unmounted.
       const wrap = document.querySelector<HTMLElement>('[data-testid="notify-status"]');
       const active = document.activeElement;
-      if (!active || active === document.body || wrap?.contains(active)) {
+      if (active && active !== document.body && !wrap?.contains(active)) return;
+      if (result === "granted") {
         document.querySelector<HTMLElement>('[data-testid="notify-seg"]')?.focus();
+      } else {
+        wrap?.querySelector<HTMLElement>('[role="status"]')?.focus();
       }
     });
   };

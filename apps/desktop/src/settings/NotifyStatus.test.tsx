@@ -6,8 +6,8 @@ import { createRoot } from "react-dom/client";
 import { renderToString } from "react-dom/server";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { DICT, LANGS, setLang } from "../i18n";
-import { type NotifyPermissionState } from "../lib/notifyPermission";
-import { HomeNotifyPromptView, NotifyStatusView } from "./NotifyStatus";
+import { resetNotifyPermissionForTest, type NotifyPermissionState } from "../lib/notifyPermission";
+import { HomeNotifyPromptView, NotifyStatus, NotifyStatusView } from "./NotifyStatus";
 import { withoutTags } from "../withoutTags";
 
 const words = (html: string) => withoutTags(html).replace(/\s+/g, " ").trim();
@@ -119,5 +119,61 @@ describe("HomeNotifyPromptView", () => {
     expect(html).toContain('data-testid="home-notify-allow"');
     expect(html).toContain('data-testid="home-notify-not-now"');
     expect(words(html)).toContain("Allow notifications when your team needs you?");
+  });
+});
+
+describe("NotifyStatus live focus recovery", () => {
+  afterEach(() => {
+    vi.unstubAllGlobals();
+    resetNotifyPermissionForTest();
+  });
+
+  it("returns focus to the status line when Allow notifications is denied and to notify-seg when granted", async () => {
+    let answer: "granted" | "denied" = "denied";
+    const FakeNotification = {
+      permission: "default" as "default" | "granted" | "denied",
+      requestPermission: async () => {
+        FakeNotification.permission = answer;
+        return answer;
+      },
+    };
+    vi.stubGlobal("Notification", FakeNotification);
+    localStorage.clear();
+    resetNotifyPermissionForTest();
+
+    const host = document.createElement("div");
+    document.body.appendChild(host);
+    const seg = document.createElement("button");
+    seg.dataset.testid = "notify-seg";
+    host.appendChild(seg);
+    const mount = document.createElement("div");
+    host.appendChild(mount);
+    const root = createRoot(mount);
+
+    await act(async () => {
+      root.render(<NotifyStatus />);
+    });
+    const allowDenied = mount.querySelector<HTMLButtonElement>('[data-testid="notify-allow"]')!;
+    allowDenied.focus();
+    await act(async () => {
+      allowDenied.click();
+    });
+    expect(document.activeElement).toBe(mount.querySelector('[data-testid="notify-status-denied"]'));
+
+    // Reset to prompt and verify granting returns focus to the adjacent Notify me toggle.
+    answer = "granted";
+    FakeNotification.permission = "default";
+    localStorage.clear();
+    await act(async () => {
+      resetNotifyPermissionForTest();
+    });
+    const allowGrant = mount.querySelector<HTMLButtonElement>('[data-testid="notify-allow"]')!;
+    allowGrant.focus();
+    await act(async () => {
+      allowGrant.click();
+    });
+    expect(document.activeElement).toBe(seg);
+
+    act(() => root.unmount());
   });
 });

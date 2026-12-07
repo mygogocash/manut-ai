@@ -78,9 +78,21 @@ function initialState(): NotifyPermissionState {
 
 let state: NotifyPermissionState = initialState();
 const listeners = new Set<() => void>();
+const enabledListeners = new Set<() => void>();
 let checkGen = 0;
 let inFlightCheck: Promise<SystemPermission> | null = null;
 let inFlightRequest: Promise<SystemPermission> | null = null;
+
+/** Subscribes to changes of the app's "Notify me" toggle without adding a new export to `state/store.ts`. */
+export function onNotifyEnabledChange(fn: () => void): () => void {
+  enabledListeners.add(fn);
+  return () => enabledListeners.delete(fn);
+}
+
+/** Called by `setNotifyEnabled` in `state/store.ts` so Settings and Home update their notification status live. */
+export function notifyEnabledChanged(): void {
+  for (const fn of [...enabledListeners]) fn();
+}
 
 function emit(next: NotifyPermissionState): void {
   if (
