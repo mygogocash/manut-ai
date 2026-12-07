@@ -25,7 +25,8 @@ import { callerOf, readShop, type PeopleEnv } from "./people";
 import { tenantCall, type TenantDataEnv } from "./tenant-data";
 
 export const ANSWER_STYLE_PATH = "/v1/answers/style";
-const MAX_BODY_BYTES = 4 * 1024;
+// Sized for the largest permitted encoding: 500 supplementary characters escaped as \uXXXX\uXXXX take 12 bytes each.
+const MAX_BODY_BYTES = 8 * 1024;
 
 export type AnswerStyleEnv = PeopleEnv & Pick<TenantDataEnv, "TENANT">;
 

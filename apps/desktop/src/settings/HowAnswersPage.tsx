@@ -115,6 +115,14 @@ function InstructionsField({
       });
       return;
     }
+    // The text already submitted and still pending is not a new change: it is what Escape restores, and a second send of
+    // it would only queue a duplicate behind itself.
+    if (submittedRef.current !== null && checked.instructions === submittedRef.current) {
+      setRejected(false);
+      if (draft !== submittedRef.current) setDraft(submittedRef.current);
+      run(() => NO_CHANGE);
+      return;
+    }
     // A value equal to the confirmed text is a no-op only while no submission is pending: a pending write will change
     // the stored text, so submitting the old text again is a real change that must queue behind it.
     if (checked.instructions === saved && submittedRef.current === null) {
@@ -161,10 +169,12 @@ function InstructionsField({
             commit();
             return;
           }
-          // Pressing Escape with unsaved edits restores the saved text and keeps the Settings window open.
-          if (e.key === "Escape" && (draft !== saved || rejected)) {
+          // Pressing Escape with unsaved edits restores the latest submitted text (the saved text when nothing is pending, so
+          // the blur that follows does not queue a reversal of a save still in flight) and keeps the Settings window open.
+          const restore = submittedRef.current ?? saved;
+          if (e.key === "Escape" && (draft !== restore || rejected)) {
             e.preventDefault();
-            setDraft(saved);
+            setDraft(restore);
             setRejected(false);
           }
         }}
@@ -411,6 +421,15 @@ export function HowAnswersPage({ client: injectedClient }: { client?: RuntimeAda
         await ensureOpen(own);
         const res = await own.request("answers.read", {});
         if (!live || gen !== genRef.current) return false;
+        if (currentShop !== null && res.shop !== currentShop) {
+          // The runtime answered for a workspace the store has not confirmed yet: show nothing of it and keep edits off, and
+          // the reload that follows the store's confirmation reads again.
+          loadFailedRef.current = true;
+          editableRef.current = false;
+          setEditable(false);
+          setLoadError(t("ans.err.unavailable"));
+          return false;
+        }
         const next: AnswerStyle = { tone: res.tone, length: res.length, instructions: res.instructions };
         committedRef.current = next;
         targetShopRef.current = res.shop;
@@ -496,6 +515,12 @@ export function HowAnswersPage({ client: injectedClient }: { client?: RuntimeAda
             if (code === "offline") {
               loadFailedRef.current = true;
               enterOffline();
+              // The runtime may have reported `open` while this write was pending, and that event found no failure to
+              // recover from. Reload the stored settings once (never the PUT, which may already have committed).
+              if (own.status === "open" && !autoReloadedRef.current) {
+                autoReloadedRef.current = true;
+                setReloadTick((n) => n + 1);
+              }
             }
           }
           throw error;
@@ -535,6 +560,8 @@ export function HowAnswersPage({ client: injectedClient }: { client?: RuntimeAda
   const fresh = stateShop === currentShop;
   return (
     <HowAnswersView
+      // Remounted per workspace, so a row's "Saved" mark from a write that finishes after a switch never shows on the new one.
+      key={currentShop ?? "none"}
       shop={currentShop ?? loadedShop}
       style={fresh ? style : initialStyleFor(currentShop)}
       editable={fresh ? editable : role !== "helper"}

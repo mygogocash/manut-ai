@@ -202,4 +202,68 @@ describe("Practice per-workspace answer style (item 237x)", () => {
     expect(prompts[0]).toContain("Greet by first name.");
     expect(prompts[0]).not.toContain(secret);
   });
+
+  it("refuses a patch when the stored style cannot be read, and keeps what was saved", () => {
+    const real = memoryStorage();
+    // One read fails and the next works, as a transient storage fault does: the save's own read-back must not hide it.
+    let failReads = false;
+    const flaky = {
+      removeItem: (k: string) => real.removeItem(k),
+      clear: () => real.clear(),
+      key: () => null,
+      length: 0,
+      getItem: (k: string) => {
+        if (failReads) {
+          failReads = false;
+          throw new Error("storage unavailable");
+        }
+        return real.getItem(k);
+      },
+      setItem: (k: string, v: string) => real.setItem(k, v),
+    } as Storage;
+    const style = new PracticeAnswerStyle(OWN_SHOP, HELPED_SHOP, T0, flaky);
+    style.set(OWN_SHOP, { tone: "formal", length: "short", instructions: "Use bullets." }, T0);
+    failReads = true;
+    expect(() => style.set(OWN_SHOP, { length: "detailed" }, T0 + 1)).toThrow(expect.objectContaining({ code: "storage_refused" }));
+    expect(style.read(OWN_SHOP, true)).toMatchObject({ tone: "formal", length: "short", instructions: "Use bullets." });
+    // A confirmed missing record still merges onto the defaults.
+    const fresh = new PracticeAnswerStyle(OWN_SHOP, HELPED_SHOP, T0, memoryStorage());
+    expect(fresh.set(OWN_SHOP, { length: "detailed" }, T0)).toMatchObject({ tone: "friendly", length: "detailed" });
+  });
+
+  it("answers a message held behind a running turn by the style of the workspace it was sent in", async () => {
+    const prompts: string[] = [];
+    const emptyBox = new AgentBuddy(() => NO_AGENTS).box("buddy");
+    let firstEnd: (() => void) | null = null;
+    const fakeMind: BuddyMind = {
+      who: () => ({ model: "claude", provider: "anthropic", reasoning: "" }),
+      onWho: () => () => {},
+      ready: () => Promise.resolve(),
+      send: (turn, out) => {
+        prompts.push(turn.prompt);
+        if (prompts.length === 1) firstEnd = () => out.end("done");
+        else out.end("done");
+      },
+      interrupt: () => {},
+      approve: () => {},
+      answer: () => {},
+      close: () => {},
+      closeAll: () => {},
+      box: () => emptyBox,
+      set: () => emptyBox,
+      onBox: () => () => {},
+      commands: () => [],
+      saveFile: async (name) => `/tmp/${name}`,
+    };
+    const rt = new MockRuntime(new MockHost({ now: () => T0, buddy: fakeMind }));
+    await rt.connect();
+    await rt.request("answers.set", { shop: OWN_SHOP, tone: "formal", length: "short", instructions: "Owner text." });
+    await rt.request("chat.send", { bot: "buddy", text: "first" });
+    await rt.request("chat.send", { bot: "buddy", text: "second" });
+    await rt.request("shops.switch", { shop: HELPED_SHOP });
+    firstEnd!();
+    await vi.waitFor(() => expect(prompts).toHaveLength(2));
+    expect(prompts[1]).toContain("Owner text.");
+    expect(prompts[1]).toContain("Answer tone: formal");
+  });
 });

@@ -468,6 +468,8 @@ describe("Settings › How Manut answers (item 237x)", () => {
       if (op === "answers.read") {
         reads += 1;
         if (reads === 1) return Promise.reject({ code: "unavailable", message: "Temporary hiccup" });
+        // The one reload a failed save starts (the runtime is open) finds the API still unreachable, so the rows stay Offline.
+        if (reads >= 3) return Promise.reject({ code: "offline", message: t("rt.offline") });
         return Promise.resolve({ shop: OWN_SHOP, tone: "friendly", length: "normal", instructions: "", editable: true, at: null } as never);
       }
       if (op === "answers.set") {
@@ -623,29 +625,38 @@ describe("Settings › How Manut answers (item 237x)", () => {
     const rt = createRuntime();
     await rt.connect();
     let reads = 0;
+    let releaseHelped!: () => void;
     const spy = vi.spyOn(rt, "request").mockImplementation((op) => {
       if (op !== "answers.read") return Promise.resolve({} as never);
       reads += 1;
-      return Promise.resolve(
-        (reads === 1
-          ? { shop: OWN_SHOP, tone: "formal", length: "short", instructions: "Owner text.", editable: true, at: 1 }
-          : { shop: HELPED_SHOP, tone: "plain", length: "detailed", instructions: "Helped text.", editable: false, at: 2 }) as never,
-      );
+      if (reads === 1) {
+        return Promise.resolve({ shop: OWN_SHOP, tone: "formal", length: "short", instructions: "Owner text.", editable: true, at: 1 } as never);
+      }
+      return new Promise((resolve) => {
+        releaseHelped = () => resolve({ shop: HELPED_SHOP, tone: "plain", length: "detailed", instructions: "Helped text.", editable: false, at: 2 } as never);
+      }) as never;
     });
-    const frames: Array<string | undefined> = [];
-    const observer = new MutationObserver(() => {
-      frames.push(host.querySelector<HTMLTextAreaElement>('[data-testid="ans-instructions"]')?.value);
-    });
+    // Both the editable field and the read-only display, so a regression that hands the owner's text to the helper's view fails too.
+    const shownText = () =>
+      host.querySelector<HTMLTextAreaElement>('[data-testid="ans-instructions"]')?.value ??
+      host.querySelector('[data-testid="ans-instructions-readonly"]')?.textContent;
+    const frames: Array<string | null | undefined> = [];
+    const observer = new MutationObserver(() => frames.push(shownText()));
     try {
       act(() => root.render(<HowAnswersPage client={rt} />));
       await flush();
-      expect(host.querySelector<HTMLTextAreaElement>('[data-testid="ans-instructions"]')?.value).toBe("Owner text.");
+      expect(shownText()).toBe("Owner text.");
       observer.observe(host, { childList: true, subtree: true, characterData: true, attributes: true });
       await act(async () => {
         await getStore().actions.switchShop(HELPED_SHOP);
       });
       await flush();
-      // No committed frame between the switch and the helped workspace's load held the owner's text.
+      // The first committed view of the second workspace, taken before its read is released, holds none of the first's text.
+      expect(host.textContent).not.toContain("Owner text.");
+      expect(shownText()).not.toBe("Owner text.");
+      await act(async () => releaseHelped());
+      await flush();
+      expect(shownText()).toBe("Helped text.");
       expect(frames).not.toContain("Owner text.");
     } finally {
       observer.disconnect();
@@ -741,5 +752,223 @@ describe("Settings › How Manut answers (item 237x)", () => {
       spy.mockRestore();
       rt.close();
     }
+  });
+
+  it("sends nothing for a save still waiting to connect when the workspace is switched", async () => {
+    const { createRuntime } = await import("../runtime");
+    const rt = createRuntime();
+    await rt.connect();
+    let status: "open" | "closed" = "closed";
+    const statusSpy = vi.spyOn(rt, "status", "get").mockImplementation(() => status);
+    let connects = 0;
+    // The new workspace's own load opens the connection too, so every held connect is kept and all are released at the end.
+    const releases: Array<() => void> = [];
+    const connectSpy = vi.spyOn(rt, "connect").mockImplementation(() => {
+      connects += 1;
+      if (connects === 1) {
+        status = "open";
+        return Promise.resolve();
+      }
+      return new Promise<void>((resolve) => {
+        releases.push(() => {
+          status = "open";
+          resolve();
+        });
+      });
+    });
+    const sets: Array<Record<string, unknown>> = [];
+    let reads = 0;
+    const reqSpy = vi.spyOn(rt, "request").mockImplementation((op, params) => {
+      if (op === "answers.read") {
+        reads += 1;
+        return Promise.resolve(
+          (reads === 1
+            ? { shop: OWN_SHOP, tone: "friendly", length: "normal", instructions: "", editable: true, at: null }
+            : { shop: HELPED_SHOP, tone: "plain", length: "detailed", instructions: "Helped text.", editable: false, at: 5 }) as never,
+        );
+      }
+      if (op === "answers.set") sets.push(params as Record<string, unknown>);
+      return Promise.resolve({} as never);
+    });
+    try {
+      act(() => root.render(<HowAnswersPage client={rt} />));
+      await flush();
+      expect(connects).toBe(1);
+      // The connection dropped after the read: the save has to open it again, and that is held.
+      status = "closed";
+      const formalBtn = [...host.querySelectorAll<HTMLButtonElement>('[data-testid="ans-tone"] button')].find(
+        (b) => b.textContent === t("ans.tone.formal"),
+      )!;
+      await act(async () => {
+        formalBtn.click();
+      });
+      await flush();
+      expect(connects).toBe(2);
+      await act(async () => {
+        await getStore().actions.switchShop(HELPED_SHOP);
+      });
+      await flush();
+      await act(async () => releases.forEach((release) => release()));
+      await flush();
+      expect(sets).toEqual([]);
+    } finally {
+      reqSpy.mockRestore();
+      connectSpy.mockRestore();
+      statusSpy.mockRestore();
+      rt.close();
+    }
+  });
+
+  it("does not show Saved on the new workspace for a save that settles after a switch", async () => {
+    const { createRuntime } = await import("../runtime");
+    const rt = createRuntime();
+    await rt.connect();
+    let releaseSet!: (v: unknown) => void;
+    let reads = 0;
+    const spy = vi.spyOn(rt, "request").mockImplementation((op) => {
+      if (op === "answers.read") {
+        reads += 1;
+        return Promise.resolve(
+          (reads === 1
+            ? { shop: OWN_SHOP, tone: "friendly", length: "normal", instructions: "", editable: true, at: null }
+            : { shop: HELPED_SHOP, tone: "plain", length: "detailed", instructions: "Helped text.", editable: false, at: 5 }) as never,
+        );
+      }
+      if (op === "answers.set") {
+        return new Promise((resolve) => {
+          releaseSet = resolve;
+        }) as never;
+      }
+      return Promise.resolve({} as never);
+    });
+    try {
+      act(() => root.render(<HowAnswersPage client={rt} />));
+      await flush();
+      const formalBtn = [...host.querySelectorAll<HTMLButtonElement>('[data-testid="ans-tone"] button')].find(
+        (b) => b.textContent === t("ans.tone.formal"),
+      )!;
+      await act(async () => {
+        formalBtn.click();
+      });
+      await flush();
+      await act(async () => {
+        await getStore().actions.switchShop(HELPED_SHOP);
+      });
+      await flush();
+      await act(async () => {
+        releaseSet({ shop: OWN_SHOP, tone: "formal", length: "normal", instructions: "", editable: true, at: 9 });
+      });
+      await flush();
+      const phases = [...host.querySelectorAll('[data-testid="row-save"]')].map((el) => el.getAttribute("data-phase"));
+      expect(phases).not.toContain("saved");
+    } finally {
+      spy.mockRestore();
+      rt.close();
+    }
+  });
+
+  it("shows nothing and keeps edits off when the runtime answers for a workspace the store has not confirmed", async () => {
+    const { createRuntime } = await import("../runtime");
+    const rt = createRuntime();
+    await rt.connect();
+    const spy = vi.spyOn(rt, "request").mockImplementation((op) =>
+      Promise.resolve(
+        (op === "answers.read"
+          ? { shop: HELPED_SHOP, tone: "plain", length: "detailed", instructions: "Other workspace text.", editable: true, at: 2 }
+          : {}) as never,
+      ),
+    );
+    try {
+      act(() => root.render(<HowAnswersPage client={rt} />));
+      await flush();
+      expect(host.textContent).not.toContain("Other workspace text.");
+      expect(host.querySelector('[data-testid="ans-load-error"]')).not.toBeNull();
+      expect(host.querySelector('[data-testid="ans-instructions"]')).toBeNull();
+      expect(host.querySelector('[data-testid="ans-tone"]')).toBeNull();
+    } finally {
+      spy.mockRestore();
+      rt.close();
+    }
+  });
+
+  it("reloads the stored settings, without sending the save again, when a save fails offline after the runtime reported open", async () => {
+    const { createRuntime } = await import("../runtime");
+    const rt = createRuntime();
+    await rt.connect();
+    let reads = 0;
+    let sets = 0;
+    let rejectSet!: (e: unknown) => void;
+    const spy = vi.spyOn(rt, "request").mockImplementation((op) => {
+      if (op === "answers.read") {
+        reads += 1;
+        return Promise.resolve({ shop: OWN_SHOP, tone: "friendly", length: "normal", instructions: "", editable: true, at: null } as never);
+      }
+      if (op === "answers.set") {
+        sets += 1;
+        return new Promise((_resolve, reject) => {
+          rejectSet = reject;
+        }) as never;
+      }
+      return Promise.resolve({} as never);
+    });
+    try {
+      act(() => root.render(<HowAnswersPage client={rt} />));
+      await flush();
+      const formalBtn = [...host.querySelectorAll<HTMLButtonElement>('[data-testid="ans-tone"] button')].find(
+        (b) => b.textContent === t("ans.tone.formal"),
+      )!;
+      await act(async () => {
+        formalBtn.click();
+      });
+      await flush();
+      expect(sets).toBe(1);
+      expect(reads).toBe(1);
+      await act(async () => {
+        rejectSet({ code: "offline", message: t("rt.offline") });
+      });
+      await flush();
+      await flush();
+      expect(reads).toBe(2);
+      expect(sets).toBe(1);
+      expect(host.querySelectorAll('[data-testid="row-offline"]')).toHaveLength(0);
+    } finally {
+      spy.mockRestore();
+      rt.close();
+    }
+  });
+
+  it("does not let Escape queue a reversal of a save still pending, but a typed return to the old text still does", async () => {
+    const saves: string[] = [];
+    const onSave = vi.fn((text: string) => {
+      saves.push(text);
+      return new Promise<void>(() => {});
+    });
+    act(() =>
+      root.render(
+        <HowAnswersView
+          shop="pilot:shop-a"
+          style={{ tone: "friendly", length: "normal", instructions: "Use bullets." }}
+          editable
+          offline={false}
+          loadError={null}
+          onTone={() => {}}
+          onLength={() => {}}
+          onInstructions={onSave}
+        />,
+      ),
+    );
+    const ta = host.querySelector<HTMLTextAreaElement>('[data-testid="ans-instructions"]')!;
+    act(() => ta.focus());
+    act(() => setNativeValue(ta, "Use paragraphs."));
+    act(() => {
+      ta.dispatchEvent(new KeyboardEvent("keydown", { key: "Enter", metaKey: true, bubbles: true, cancelable: true }));
+    });
+    act(() => setNativeValue(ta, "Use paragraphs. And more."));
+    act(() => {
+      ta.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape", bubbles: true, cancelable: true }));
+    });
+    expect(ta.value).toBe("Use paragraphs.");
+    act(() => ta.blur());
+    expect(saves).toEqual(["Use paragraphs."]);
   });
 });

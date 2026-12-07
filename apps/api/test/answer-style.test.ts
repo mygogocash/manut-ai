@@ -6,7 +6,7 @@ import { standInProvider, type ChatRequest, type ModelProvider } from "../src/mo
 import { tenantCall } from "../src/tenant-data";
 import { runWorker } from "../src/workers";
 import { tenantSession } from "./authenticated-fixtures";
-import { admin, asSession, bindings, joinHelper, setFlags, setupShop, stubLine, type Shop } from "./people-fixtures";
+import { admin, asSession, call, bindings, joinHelper, setFlags, setupShop, stubLine, type Shop } from "./people-fixtures";
 
 // Item 237x (Settings › How Manut answers) in real workerd: per-workspace tone, length and bounded instructions kept in
 // TenantObject, readable by both owner and helper (owner-only writes), strictly refusing approval-weakening instructions
@@ -95,6 +95,17 @@ describe("GET and PUT /v1/answers/style (item 237x)", () => {
     expect(helperAfterSecret.status).toBe(200);
     expect(helperAfterSecret.body.instructions).toBe(withSecret.body.instructions);
     expect(helperAfterSecret.body.instructions).not.toContain(KEY);
+  });
+
+  it("takes 500 supplementary characters written as \\u escapes, which are 6,000 bytes on the wire", async () => {
+    const { owner } = await ownedShop();
+    // JSON.stringify writes them literally, so the escaped form is built by hand, as a serializer that escapes non-ASCII does.
+    const escaped = "\\ud83d\\ude00".repeat(MAX_ANSWER_INSTRUCTIONS_CHARS);
+    const raw = `{"instructions":"${escaped}"}`;
+    expect(raw.length).toBeGreaterThan(4 * 1024);
+    const res = await call("/v1/answers/style", { method: "PUT", headers: { ...owner, "content-type": "application/json" }, body: raw });
+    expect(res.status).toBe(200);
+    expect(((await res.json()) as AnswerStyleView).instructions).toBe("\u{1F600}".repeat(MAX_ANSWER_INSTRUCTIONS_CHARS));
   });
 
   it("merges a patch of one field into the stored record so two writers never undo each other", async () => {

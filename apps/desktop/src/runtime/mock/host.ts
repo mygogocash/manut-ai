@@ -212,7 +212,8 @@ export class MockHost {
   private models: Record<string, ModelCurrent> = {};
   private avatars: Record<string, { rev: number; data: string }> = {};
   private turns: Record<string, Turn> = {};
-  private queues: Record<string, string[]> = {};
+  /** A held message keeps the workspace it was sent in, so its turn answers by that workspace's style after a switch. */
+  private queues: Record<string, { text: string; shop: string }[]> = {};
   private pending = new Map<string, Wait>();
   /** Every ask sent, by request id: `chat.open` sends the ones still waiting again, as a real runtime replays them. */
   private asked = new Map<string, MockEvent>();
@@ -784,7 +785,7 @@ export class MockHost {
     ];
   }
 
-  private startTurn(key: string, text: string): void {
+  private startTurn(key: string, text: string, shop: string = this.shop): void {
     const [bot, session] = splitKey(key);
     this.turns[key] = { id: this.nextId("turn"), timers: [], text };
     if (session === undefined) this.bots[bot].running = true;
@@ -796,7 +797,7 @@ export class MockHost {
     if (demo === "/interview") return this.scriptInterview(key);
     if (demo === "/delegate") return this.scriptDelegate(key);
     if (demo === "/shops") return this.scriptShops(key);
-    if (bot === "buddy") return this.answerThroughAgent(key, text);
+    if (bot === "buddy") return this.answerThroughAgent(key, text, shop);
     if (session !== undefined) return this.scriptThread(key, text);
     this.scriptNormal(key);
   }
@@ -814,8 +815,8 @@ export class MockHost {
   }
 
   /** Buddy's instructions for the shop the person views: the sample shop, what its team knows, its answer style and its members. */
-  private buddyInstructions(): string {
-    const answerStyle = this.answerStyle.forPrompt(this.shop);
+  private buddyInstructions(shop: string): string {
+    const answerStyle = this.answerStyle.forPrompt(shop);
     return buddyPrompt({
       shop: { name: "the sample workspace", sells: "brand and web design for small businesses" },
       memory: this.memory,
@@ -827,7 +828,7 @@ export class MockHost {
 
   /** Buddy's message `text` in chat `key` goes to the agent, and what the agent does comes back as this turn's. Anything
    *  that arrives after the turn ended (Stop, a reset) is dropped. */
-  private answerThroughAgent(key: string, text: string): void {
+  private answerThroughAgent(key: string, text: string, shop: string): void {
     const turn = this.turns[key];
     turn.agent = true;
     const live = () => this.turns[key] === turn;
@@ -863,7 +864,7 @@ export class MockHost {
         if (!this.turns[key]) this.ev(key, "turn.usage", { usage });
       },
     };
-    this.mind.send({ key, text, before: this.before(key, text), prompt: this.buddyInstructions() }, out);
+    this.mind.send({ key, text, before: this.before(key, text), prompt: this.buddyInstructions(shop) }, out);
   }
 
   /** An ask of Buddy's agent that will not be answered here: taken back in approval-core, and gone from the card. */
@@ -931,7 +932,7 @@ export class MockHost {
       // busy, leaves the queue as it was and in order for the next resume.
       if (this.turns[key] || this.stoppedByPause(splitKey(key)[0])) return;
       const next = this.queues[key]?.shift();
-      if (next !== undefined) this.startTurn(key, next);
+      if (next !== undefined) this.startTurn(key, next.text, next.shop);
     });
   }
 
@@ -1087,12 +1088,12 @@ export class MockHost {
           }
         }
         // a message the app held back waits behind a turn that is still running
-        if (this.turns[key]) (this.queues[key] ??= []).push(text);
+        if (this.turns[key]) (this.queues[key] ??= []).push({ text, shop: this.shop });
         else this.startTurn(key, text);
         return { input_id };
       }
       this.history[b.name].push({ id: this.nextId("u"), role: "user", text, ts: this.now() });
-      if (this.turns[b.name]) (this.queues[b.name] ??= []).push(text);
+      if (this.turns[b.name]) (this.queues[b.name] ??= []).push({ text, shop: this.shop });
       else this.startTurn(b.name, text);
       return { input_id };
     },
