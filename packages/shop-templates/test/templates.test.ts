@@ -93,7 +93,7 @@ describe("checkTemplate problems", () => {
     expect(checkTemplate(broken({ name: "x".repeat(40) }))).toEqual([]);
   });
   it("flags an empty fits line", () => {
-    expect(checkTemplate(broken({ fits: "" }))).toContain("The line saying which shops it fits is empty.");
+    expect(checkTemplate(broken({ fits: "" }))).toContain("The line saying which businesses it fits is empty.");
   });
   it("flags an empty trigger and description", () => {
     const t = broken({ routines: [{ trigger: "", does: " ", kind: "brief", asksFirst: false }] });

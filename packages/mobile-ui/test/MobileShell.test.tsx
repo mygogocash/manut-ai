@@ -138,6 +138,14 @@ describe("Practice", () => {
     expect(document.querySelector(".k-banner, .banner")).toBeNull();
   });
 
+  it("drops the empty end slot so the title keeps its width, and keeps it when the page has a button", () => {
+    const { unmount } = draw({ practice: { note: "Practice only." } });
+    expect(document.querySelector(".ps-slot-end")?.hasAttribute("data-empty")).toBe(true);
+    unmount();
+    draw({ practice: { note: "Practice only." }, action: <button type="button">Voice</button> });
+    expect(document.querySelector(".ps-slot-end")?.hasAttribute("data-empty")).toBe(false);
+  });
+
   it("has no Exit where there is no way out", () => {
     draw({ practice: { note: "Practice only.", testId: "phone-practice-only" } });
     expect(within(screen.getByTestId("phone-practice-only")).queryByRole("button")).toBeNull();
@@ -184,11 +192,12 @@ describe("the tablet", () => {
     expect(screen.queryByTestId("shell-tab-home")).toBeNull();
   });
 
-  it("keeps the tab bar and the Practice pill's own row at a narrow width, whatever the sidebar prop", () => {
+  it("keeps the tab bar, and the Practice pill in the title's row, at a narrow width, whatever the sidebar prop", () => {
     draw({ practice: { note: "Practice only." }, sidebar: <nav data-testid="unused-side" /> });
     expect(screen.getByTestId("shell-tabs")).toBeTruthy();
     expect(screen.queryByTestId("unused-side")).toBeNull();
-    expect(screen.getByTestId("phone-title").closest(".ps-row")?.contains(screen.getByTestId("phone-practice-note"))).toBe(false);
+    expect(screen.getByTestId("phone-title").closest(".ps-row")?.contains(screen.getByTestId("phone-practice-note"))).toBe(true);
+    expect(document.querySelector(".ps-top > .ps-practice")).toBeNull();
   });
 
   it("brings the tab bar back when a wide shell has no sidebar to show", () => {
@@ -253,6 +262,21 @@ describe("the tablet", () => {
     screen.getByTestId("shell-tab-manut").focus();
     rerender(crossing(true));
     expect(screen.queryByTestId("shell-tabs")).toBeNull();
+    expect(document.activeElement).toBe(screen.getByTestId("phone-title"));
+  });
+
+  it("hands the focus to the page's own heading, not the hidden title, when the page has one (crfh, CodeRabbit on #616)", () => {
+    const page = <h1 data-testid="own-heading">Needs you</h1>;
+    const { rerender } = render(crossing(false, { titleHidden: true }, page));
+    screen.getByTestId("shell-tab-manut").focus();
+    rerender(crossing(true, { titleHidden: true }, page));
+    expect(document.activeElement).toBe(screen.getByTestId("own-heading"));
+  });
+
+  it("falls back to the title when the page has no heading of its own, hidden title or not", () => {
+    const { rerender } = render(crossing(false, { titleHidden: true }));
+    screen.getByTestId("shell-tab-manut").focus();
+    rerender(crossing(true, { titleHidden: true }));
     expect(document.activeElement).toBe(screen.getByTestId("phone-title"));
   });
 
