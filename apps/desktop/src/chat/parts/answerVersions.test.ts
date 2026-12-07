@@ -30,6 +30,21 @@ describe("versionsOf", () => {
     expect(v.hidden.has("clarify-note-r1")).toBe(false);
   });
 
+  it("puts the flip on the final answer of a turn that said commentary first, and keeps the commentary drawn", () => {
+    const marks = [{ from: "a1", text: "hi" }];
+    const items = [user("u1", "hi"), bot("a1"), user("u2", "hi"), bot("commentary")];
+    expect(versionsOf(items, marks).byAnswer.get("commentary")).toEqual(["a1", "commentary"]);
+    const v = versionsOf([...items, bot("a2")], marks);
+    expect(v.byAnswer.get("a2")).toEqual(["a1", "a2"]);
+    expect(v.byAnswer.has("commentary")).toBe(false);
+    expect(v.hidden.has("commentary")).toBe(false);
+  });
+
+  it("does not reach past the next message the person sent for the answer", () => {
+    const items = [user("u1", "hi"), bot("a1"), user("u2", "hi"), user("u3", "other"), bot("a3")];
+    expect(versionsOf(items, [{ from: "a1", text: "hi" }]).hidden.size).toBe(0);
+  });
+
   it("gathers every version of an answer regenerated twice under the newest", () => {
     const items = [user("u1", "hi"), bot("a1"), user("u2", "hi"), bot("a2"), user("u3", "hi"), bot("a3")];
     const v = versionsOf(items, [{ from: "a1", text: "hi" }, { from: "a2", text: "hi" }]);

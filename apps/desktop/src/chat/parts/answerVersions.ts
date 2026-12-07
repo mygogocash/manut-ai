@@ -49,8 +49,16 @@ export function versionsOf(items: readonly TimelineItem[], marks: readonly Regen
     const sent = items.findIndex((i, n) => n > at && i.kind === "user" && !i.error && i.text.trim() === mark.text.trim() && !hidden.has(i.id));
     if (sent < 0) continue;
     // A question the regenerated turn asks first leaves its context as an assistant row (`clarify-note-*`, state/reducer.ts): it stays
-    // in the column and is not the answer, so the answer is the first assistant row that is not one.
-    const to = items.findIndex((i, n) => n > sent && i.kind === "assistant" && !i.id.startsWith(CLARIFY_NOTE));
+    // in the column and is not the answer. A turn can also say ordinary commentary before its final answer (agent_chat/claude.rs emits
+    // each text block as its own message), so the answer is the last such row before the next message the person sent, never the first.
+    let to = -1;
+    for (let n = sent + 1; n < items.length; n++) {
+      const row = items[n]!;
+      // A message of other words ends the turn. So does any message once an answer is found (it starts the next turn, which a later
+      // mark owns); the same words again before any answer is a second press of Regenerate, which the answer still serves.
+      if (row.kind === "user" && (to >= 0 || row.text.trim() !== mark.text.trim())) break;
+      if (row.kind === "assistant" && !row.id.startsWith(CLARIFY_NOTE)) to = n;
+    }
     if (to < 0) continue;
     const chain = byAnswer.get(mark.from) ?? [mark.from];
     byAnswer.delete(mark.from);
