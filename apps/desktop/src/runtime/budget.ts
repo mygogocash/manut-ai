@@ -4,7 +4,8 @@
 // compile.
 //
 // The rules are the API's (apps/api/src/shop-budget.ts): the owner reads it, and a helper only when the owner lets them see
-// sales, the AI budget and the plan; anyone else is refused `owner_only`. Every figure is whole satang, read strictly, so the
+// sales, the AI budget and the plan; anyone else is refused `owner_only`. This build reads it only at a shop the person owns,
+// since it is not told a helper's grants (runtime/http/budget.ts). Every figure is whole satang, read strictly, so the
 // pill shows the API's numbers or nothing, never a guess. Practice spends nothing and has no budget to show.
 
 /** A workspace's AI spend and cap this Bangkok month, all integer satang. */
@@ -18,7 +19,7 @@ export interface ShopBudget {
 }
 
 export interface BudgetOps {
-  /** The budget of the workspace the switcher shows. Refused `no_shop` while the person is in none and `no_budget` where the
-   *  runtime keeps none (Practice), each with nothing sent; `owner_only` is the API's own refusal. */
+  /** The budget of the workspace the switcher shows. Refused `no_shop` while the person is in none, `owner_only` at a shop they
+   *  help at, and `no_budget` where the runtime keeps none (Practice), each with nothing sent. */
   "budget.read": { params: Record<string, never>; result: ShopBudget };
 }

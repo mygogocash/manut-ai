@@ -74,11 +74,13 @@ describe("reading the month's budget", () => {
     expect(api.to("GET", BUDGET_PATH).map((c) => [c.bearer, c.url])).toEqual([[OWNER_A, `${ORIGIN}${BUDGET_PATH}`]]);
   });
 
-  it("sends a helper's own session and passes on the API's refusal, and refuses a person in no shops with nothing sent", async () => {
+  it("refuses a shop the person helps at and a person in no shops, each with nothing sent, and passes on the API's own refusal", async () => {
     const { api, ask } = await setup({ shops: true });
     await ask("shops.switch", { shop: SHOP_B.id });
     expect(await code(ask("budget.read", {}))).toBe("owner_only");
-    expect(api.to("GET", BUDGET_PATH).map((c) => c.bearer)).toEqual([shopToken(SHOP_B.id, "helper")]);
+    expect(api.to("GET", BUDGET_PATH)).toEqual([]);
+    const stale = await setup({ shops: true, over: () => ({ status: 403, json: { error: "owner_only" } }) });
+    expect(await code(stale.ask("budget.read", {}))).toBe("owner_only");
     const none = await setup({ shops: false });
     expect(await code(none.ask("budget.read", {}))).toBe("no_shop");
     expect(none.api.to("GET", BUDGET_PATH)).toEqual([]);
