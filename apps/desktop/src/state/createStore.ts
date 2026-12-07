@@ -17,7 +17,7 @@ import { forBots, type ResumeSnap } from "../app/resume";
 import { getDraft } from "../app/drafts";
 import { followUp as savedFollowUp, type FollowUp } from "../chat/box/keys";
 import { moveInSidebar } from "./order";
-import { LANG_KEY, setLang, t as tr, type Lang } from "../i18n";
+import { LANG_KEY, switchLang, t as tr, type Lang } from "../i18n";
 import { flowReduce, ONBOARDED_KEY, problemsOf, startFlow, unanswered, type FlowEvent } from "../onboarding/flow";
 import { cleanShop, SHOP_KEY, type ShopProfile } from "../onboarding/shop";
 import type {
@@ -245,7 +245,9 @@ export interface Actions {
   pluginsUpdate(bot: string, name: string): Promise<OpMap["plugins.update"]["result"]>;
   pluginsRemove(bot: string, name: string): Promise<void>;
   /** Settings › General › Language: saved on this computer, applied at once (no restart). */
-  setLanguage(lang: Lang): void;
+  /** Loads the language's dictionary, then switches and saves the choice. A dictionary that cannot be read keeps the
+   *  current language and saves nothing; a newer pick that lands first wins. Resolves true when it switched. */
+  setLanguage(lang: Lang): Promise<boolean>;
   /** First-run setup (src/onboarding/flow.ts): one move. The name's Continue keeps what was typed so far on this
    *  computer, so quitting halfway loses nothing; Back and typing write nothing. */
   firstRunDo(e: FlowEvent): void;
@@ -1648,14 +1650,15 @@ export function createStore(bridge: BridgeLike, opts: StoreOptions = {}): Store 
     async pluginsRemove(bot, name) {
       await bridge.request("plugins.remove", { bot, name });
     },
-    setLanguage(lang) {
+    async setLanguage(lang) {
+      if (!(await switchLang(lang))) return false;
       try {
         if (typeof localStorage !== "undefined") localStorage.setItem(LANG_KEY, lang);
       } catch {
         /* no storage */
       }
-      setLang(lang);
       dispatch({ type: "ui.lang", lang });
+      return true;
     },
     firstRunDo(e) {
       const cur = state.ui.firstRun;

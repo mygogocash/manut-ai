@@ -245,7 +245,7 @@ function OpenPalette({ leaving, mode }: { leaving: boolean; mode: "commands" | "
       openHistory: (q) => s.openPage("history", { find: true, query: q }),
       openSettings: (page) => s.openSettings(page),
       newThread: (bot) => void s.newThread(bot),
-      setLanguage: (lang) => s.setLanguage(lang),
+      setLanguage: (lang) => void s.setLanguage(lang),
       // the + menu lives on the Code page: away from it that page opens first, as ⌘N does
       openNewSessionMenu: () => {
         if (getStore().getState().ui.view !== "code") s.openPage("code");

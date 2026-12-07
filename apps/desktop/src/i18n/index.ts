@@ -5,14 +5,14 @@
 // setLanguage, so the app re-renders without a restart. literals.test.ts fails on new hard-coded English.
 import { Fragment, createElement, type ReactNode } from "react";
 import { en } from "./en";
-import { ja } from "./ja";
-import { ko } from "./ko";
-import { zh } from "./zh";
+import { loaders, startDictionaries } from "./dictionaries";
 
 export type Lang = "en" | "ko" | "ja" | "zh";
 export type Key = keyof typeof en;
 export const LANGS: readonly Lang[] = ["en", "ko", "ja", "zh"];
-export const DICT: Record<Lang, Record<Key, string>> = { en, ko, ja, zh };
+/** The dictionaries in place. English always is; another language is added by `loadLang` and is absent until then (the
+ *  unit tests alias `dictionaries.ts` to a build with all four in place, so they read any language at once). */
+export const DICT = startDictionaries() as Record<Lang, Record<Key, string>>;
 export const LANG_KEY = "manut.lang";
 /** Each language in its own words, for the picker. */
 export const LANG_NAMES: Record<Lang, string> = { en: "English", ko: "한국어", ja: "日本語", zh: "中文" };
@@ -58,6 +58,25 @@ function bootLang(): Lang {
   return l;
 }
 
+const loading = new Map<Lang, Promise<boolean>>();
+/** Fetch `l`'s dictionary unless it is in place. True when it is in place afterwards, false when it could not be read
+ *  (a failed fetch is forgotten, so the next call tries again). Concurrent calls for one language share one fetch. */
+export function loadLang(l: Lang): Promise<boolean> {
+  if (DICT[l]) return Promise.resolve(true);
+  let p = loading.get(l);
+  if (!p) {
+    p = loaders[l]().then(
+      (words) => {
+        DICT[l] = words;
+        return true;
+      },
+      () => false,
+    ).finally(() => loading.delete(l));
+    loading.set(l, p);
+  }
+  return p;
+}
+
 let current: Lang = "en";
 export const lang = (): Lang => current;
 /** The current language as a locale tag, for `toLocaleDateString` and friends. */
@@ -65,21 +84,47 @@ export const locale = (): string => LANG_TAG[current];
 /** Switch the language for strings read from now on and tell the page (`<html lang>` picks the CJK glyphs). The
  *  store's `setLanguage` calls it and then re-renders. */
 export const setLang = (l: Lang) => {
+  // A language whose dictionary is not in place yet is not switched to: `t` would answer in English for every key.
+  if (!DICT[l]) return;
   current = l;
   if (typeof document !== "undefined") document.documentElement.lang = LANG_TAG[l];
 };
-setLang(bootLang());
+
+let switchGen = 0;
+/** Load `l`, then switch to it. False, with the current language kept, when the dictionary could not be read or a later
+ *  call to this function (a newer pick) has taken over while this one waited. */
+export async function switchLang(l: Lang): Promise<boolean> {
+  const gen = ++switchGen;
+  const ok = await loadLang(l);
+  if (!ok || gen !== switchGen) return false;
+  setLang(l);
+  return true;
+}
+
+/** Settles when the language the person chose is in place. A window waits for it before its first render, so `t()`,
+ *  which stays synchronous, never answers in English first and then switches. When the dictionary cannot be read the
+ *  window starts in English, the language every key has, and the saved choice is left as it is for the next start. */
+export const ready: Promise<void> = (() => {
+  const l = bootLang();
+  if (DICT[l]) {
+    setLang(l);
+    return Promise.resolve();
+  }
+  return loadLang(l).then((ok) => {
+    if (ok && switchGen === 0) setLang(l);
+  });
+})();
 
 /** `t("plans.of", { bot: "Kami" })`: the string for `key` in the current language, its `{slots}` filled. */
 export function t(key: Key, vars?: Record<string, string | number>, l: Lang = current): string {
-  const s = DICT[l][key] ?? en[key];
+  const s = DICT[l]?.[key] ?? en[key];
   return vars ? s.replace(/\{(\w+)\}/g, (m, k: string) => (k in vars ? String(vars[k]) : m)) : s;
 }
 
 /** `t` for a sentence that holds markup: each `{slot}` takes text or an element (`<code>`, a link), so the
  *  translation keeps its own word order. */
 export function tx(key: Key, vars: Record<string, ReactNode>, l: Lang = current): ReactNode {
-  const parts = (DICT[l][key] ?? en[key]).split(/\{(\w+)\}/g);
+  const parts = (DICT[l]?.[key] ?? en[key]).split(/\{(\w+)\}/g);
   return createElement(
     Fragment,
     null,

@@ -9,6 +9,11 @@ Each language is a folder of area files, one per key prefix: `lane.title` is in 
 and `zh/lane.ts`. `en.ts`, `ja.ts`, `ko.ts` and `zh.ts` only put their folder's areas together, so `en` is still one
 object, `Key` is still every key, and nothing that imports `t`, `Key` or `DICT` changed.
 
+At run time only English is in the bundle's start path. The chosen language is loaded before a window's first render
+(`ready`, awaited by `windows/bootstrap.ts`), and a change of language loads first and then switches (`switchLang`;
+`dictionaries.ts`). A unit test sees all four at once, through `dictionaries.eager.ts`; `lazy.test.ts` tests the loading.
+A script outside the app that reads `DICT.ko` calls `loadLang("ko")` first (item rfb1).
+
 Until item 128 (26 Nov 2026) each language was one object, and every feature added its keys at its end, so two items
 built side by side conflicted there in all four files. Now an item adds to its own area's files.
 
