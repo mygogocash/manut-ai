@@ -26,8 +26,9 @@ const PAGE_HEADERS: Record<string, string> = {
 
 /// The page an approval or deletion link opens names exactly one thing the owner may decide, and the page an invite link
 /// opens carries the invite's token in its path, and so does the page a chat link opens (`/shared/`), so no browser or proxy
-/// keeps any of them.
-const NEVER_STORED = /^\/(approve|delete|join|shared)\//;
+/// keeps any of them. A payment's receipt (`/receipt/<token>`) is private to whoever may read it, and the hand-off to the app
+/// (`/open/...`, a chat link's two ids or a token) names a workspace and a chat, so neither is kept either (item 331c).
+const NEVER_STORED = /^\/(approve|delete|join|shared|receipt|open)\//;
 
 const APP_PAGES = /^\/app(\/|$)/;
 const JOIN_PAGES = /^\/join\//;
