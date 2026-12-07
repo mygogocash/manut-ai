@@ -44,7 +44,7 @@ async function stubShell(page: Page) {
     w.__saveAnswer = "saved";
     const now = Date.now();
     const iso = (ms: number) => new Date(ms).toISOString();
-    const shop = { id: "pilot:shop-a", name: "Baan Mali", ownerName: "Fon" };
+    const shop = { id: "pilot:shop-a", name: "Northlight Studio", ownerName: "Fon" };
     const reply = (status: number, json: unknown) => ({ status, body: JSON.stringify(json) });
     const cache = new Map<string, string>();
     const listed = (n: number) => {

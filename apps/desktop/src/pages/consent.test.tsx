@@ -31,7 +31,7 @@ const props = (over: Partial<ConsentProps> = {}): ConsentProps => ({
   state: { kind: "ready", value: given },
   ui: CONSENT_START,
   nowMs: NOW,
-  shop: "Baan Mali",
+  shop: "Northlight Studio",
   dispatch: () => {},
   onSwitch: () => {},
   onTakeBack: () => {},
@@ -63,11 +63,11 @@ afterEach(() => setLang("en"));
 describe("the approval link's words", () => {
   it("are the link's own, word for word, in every language until the owner has them translated", () => {
     // apps/web/src/approve/strings.ts, as the owner decided on 3 Dec 2026
-    expect(t("consent.title", { shop: "Baan Mali" })).toBe("Allow Manut AI to send messages for Baan Mali on LINE");
-    expect(t("consent.intro", { member: REPLY_WRITER, shop: "Baan Mali" })).toBe(
-      "Nam writes replies to Baan Mali's customers. Before the first one goes out, Manut AI needs your permission to send messages from your LINE account.",
+    expect(t("consent.title", { shop: "Northlight Studio" })).toBe("Allow Manut AI to send messages for Northlight Studio on LINE");
+    expect(t("consent.intro", { member: REPLY_WRITER, shop: "Northlight Studio" })).toBe(
+      "Nam writes replies to Northlight Studio's customers. Before the first one goes out, Manut AI needs your permission to send messages from your LINE account.",
     );
-    expect(t("consent.pointApproved", { shop: "Baan Mali" })).toBe("Only replies you approve are sent, from Baan Mali's LINE account.");
+    expect(t("consent.pointApproved", { shop: "Northlight Studio" })).toBe("Only replies you approve are sent, from Northlight Studio's LINE account.");
     expect(t("consent.pointOnce")).toBe("You give this permission once.");
     expect(t("consent.allowing")).toBe("Allowing");
     expect(t("consent.notNow")).toBe("Not now");
@@ -83,8 +83,8 @@ describe("the approval link's words", () => {
   });
 
   it("has one sentence the link does not have, for taking it back, which says what stops and what still arrives", () => {
-    expect(t("consent.takeBackEffect", { shop: "Baan Mali" })).toBe(
-      "If you take it back, Manut AI stops working for Baan Mali in the cloud: nothing new starts, work already under way stops at its next step, replies waiting for you cannot be sent until you allow it again, and a reply already being sent still arrives.",
+    expect(t("consent.takeBackEffect", { shop: "Northlight Studio" })).toBe(
+      "If you take it back, Manut AI stops working for Northlight Studio in the cloud: nothing new starts, work already under way stops at its next step, replies waiting for you cannot be sent until you allow it again, and a reply already being sent still arrives.",
     );
   });
 });
@@ -133,12 +133,12 @@ describe("the page, drawn", () => {
   it("shows the switch on with when it was given, the link's title as its name, and the link's words", () => {
     const html = view(props());
     expect(words(html)).toContain(t("consent.nav"));
-    expect(words(html)).toContain("Allow Manut AI to send messages for Baan Mali on LINE");
-    expect(words(html)).toContain("Nam writes replies to Baan Mali's customers.");
-    expect(words(html)).toContain("Only replies you approve are sent, from Baan Mali's LINE account.");
+    expect(words(html)).toContain("Allow Manut AI to send messages for Northlight Studio on LINE");
+    expect(words(html)).toContain("Nam writes replies to Northlight Studio's customers.");
+    expect(words(html)).toContain("Only replies you approve are sent, from Northlight Studio's LINE account.");
     expect(words(html)).toContain("Allowed on 24 November.");
     const [sw] = byTestId(props(), "consent-switch");
-    expect(sw?.props).toMatchObject({ role: "switch", "aria-checked": true, "aria-label": "Allow Manut AI to send messages for Baan Mali on LINE" });
+    expect(sw?.props).toMatchObject({ role: "switch", "aria-checked": true, "aria-label": "Allow Manut AI to send messages for Northlight Studio on LINE" });
     expect(byTestId(props(), "consent-question")).toEqual([]);
   });
 
@@ -164,7 +164,7 @@ describe("the page, drawn", () => {
   it("asks before taking it back in the one sentence, with Take it back and Not now, the focus on Not now, and the switch held", () => {
     const p = props({ ui: ui({ type: "ask" }) });
     const html = view(p);
-    expect(words(html)).toContain(t("consent.takeBackEffect", { shop: "Baan Mali" }));
+    expect(words(html)).toContain(t("consent.takeBackEffect", { shop: "Northlight Studio" }));
     const [yes] = byTestId(p, "consent-take-back");
     const [keep] = byTestId(p, "consent-keep");
     expect(words(renderToString(yes!))).toBe("Take it back");

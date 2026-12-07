@@ -53,9 +53,12 @@ One kind of call: a chat completion.
 type ChatRequest = {
   model: string;                 // a model in the price table
   system?: string;               // instructions for the whole conversation
-  messages: { role: "user" | "assistant"; content: string }[];  // starts with "user"
+  messages: { role: "user" | "assistant"; content: string; attachment?: ChatAttachment }[];  // starts with "user"
   maxOutputTokens: number;       // 1 to 16,000; a model's thinking counts against it
 };
+// One picture or PDF, on the newest message only (item 238j2, docs/buddy-files.md): measured again from its bytes
+// before the hold, held at its measure, and sent as the material line, an image or document block, then the words.
+type ChatAttachment = { measure: AttachmentMeasure; mediaType: "image/png" | "image/jpeg" | "image/webp" | "application/pdf"; data: string };
 type ChatResult = { text: string; stopReason: string; usage: { inputTokens: number; outputTokens: number } };
 interface ModelProvider {
   readonly id: string;
@@ -127,6 +130,8 @@ shop more room than it has.
   allowance, at the model's price. The input estimate is one token per UTF-8 byte of the system prompt and
   messages, plus 512 tokens for the request and 16 per message. A token always covers at least one byte, so the
   provider's own count stays below the estimate. Thai, three bytes a character, is where the margin is smallest.
+  An attached picture or PDF adds the bytes of the line sent before it and its measure's bound (`docs/buddy-files.md`,
+  "The worst cost"), so the 402's `neededSatang` includes the file.
 - **Refuse past the cap.** The reservation is refused with 402 `budget_exceeded` when the month's spend, the
   reservations still open in it and this worst case together would pass the cap. Reaching the cap exactly is
   allowed. A refused call never reaches the provider and is counted in the month's `refused`.

@@ -676,7 +676,7 @@ test("a reply lost after the change is for the add only: any other op is refused
 });
 
 test("the team ops act on the shop the runtime shows: each shop has the pause it was given, and a switch shows the other's", async () => {
-  const a = { id: "pilot:a", name: "Baan Mali", owner: "Fon", role: "owner" };
+  const a = { id: "pilot:a", name: "Northlight Studio", owner: "Fon", role: "owner" };
   const b = { id: "pilot:b", name: "Ran Dok", owner: "Fon", role: "owner" };
   await c.ok("mock.shops", { shops: [a, b], current: a.id });
   await c.ok("mock.team", { on: true, shops: { [a.id]: { paused: true }, [b.id]: { paused: false } } });
@@ -697,7 +697,7 @@ test("the team ops act on the shop the runtime shows: each shop has the pause it
 });
 
 test("a pause that holds routines alone says so and flags no member; a shop with no pause of its own shares the team's", async () => {
-  const a = { id: "pilot:a", name: "Baan Mali", owner: "Fon", role: "owner" };
+  const a = { id: "pilot:a", name: "Northlight Studio", owner: "Fon", role: "owner" };
   const b = { id: "pilot:b", name: "Ran Dok", owner: "Fon", role: "owner" };
   await c.ok("mock.shops", { shops: [a, b], current: a.id });
   await c.ok("mock.team", { on: true, paused: true, holds: "routines" });

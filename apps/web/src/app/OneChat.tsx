@@ -4,7 +4,7 @@ import { openPath, type ChatRef } from "../open/chatLink";
 import { Link } from "../router";
 import { ChatIcon, CloudOffIcon } from "../ui/marks";
 import { Loading, Notice, OWNER_CARD as CARD, whenText } from "../ui/owner";
-import type { AppStrings } from "./strings";
+import type { AppStrings } from "@manut/mobile-ui";
 
 /// One chat in the owner's web app, the page a chat link opens in the browser (item 331b, `/app/chat/<workspace>/<chat>`,
 /// docs/decisions/331b-chat-link.md). It reads the chat through `GET /v1/web/chat/link`, which checks, as reading any chat

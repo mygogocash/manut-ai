@@ -26,6 +26,8 @@ FLUSH = "term_daemon::mask_stream::tests::a_flush_never_lets_a_held_part_of_a_ke
 SCREEN = ROOT / "src/term_daemon/mask_screen.rs"
 ONE_READ = "term_daemon::mask_screen::tests::a_key_drawn_in_one_read_never_reaches_the_page_and_the_rest_is_drawn"
 ORDER = "term_daemon::mask_screen::tests::a_key_drawn_out_of_order_by_cursor_moves_is_never_shown"
+AFTER_HANDOVER = "term_daemon::mask_screen::tests::a_tail_drawn_after_a_handover_beside_its_masked_head_is_masked"
+CUT_SWITCH = "term_daemon::mask_screen::tests::a_switch_cut_at_a_handover_still_switches_the_successor"
 B = "\\"
 # The last four characters of a capture group, as a mutant that keeps the key's end shows them.
 END = "[{g}.char_indices().rev().nth(3).map_or(0, |(i, _)| i)..]"
@@ -68,6 +70,11 @@ MUTANTS = [
     ("screen-cells-not-masked", SCREEN, "let cells = self.masked_cells();", "let cells: Vec<(u16, u16)> = Vec::new();", 1, ONE_READ),
     ("screen-heads-not-probed", SCREEN, "mask_stream::probed(&text[from..end])", "Vec::<Range<usize>>::new()", 1, ORDER),
     ("screen-holds-nothing-back", SCREEN, "if self.since.is_some_and(|t| t + HOLD_TIME <= now) {", "if self.since.is_some() {", 1, ORDER),
+    # Item 205f: a tail drawn after a handover beside its masked head, on the same row and on the next, and a control
+    # sequence cut at a handover read by the successor as its rest.
+    ("screen-tail-after-cells-shown", SCREEN, "if text[..start].ends_with(mark) {", "if false {", 1, AFTER_HANDOVER),
+    ("screen-cells-at-the-edge-join-nothing", SCREEN, "let end_edge = |r: u16| edge(r, cols - 1) || first(r, cols - 1) == Some(mark);", "let end_edge = |r: u16| edge(r, cols - 1);", 1, AFTER_HANDOVER),
+    ("screen-scanner-place-ignored", SCREEN, "if !records::valid_scanning(&s) {", "if true {", 1, CUT_SWITCH),
 ]
 
 

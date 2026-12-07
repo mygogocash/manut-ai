@@ -61,7 +61,7 @@ const PW_FAIL = text(
   '    > 5 |     expect("59.00").toBe(process.env.WANT ?? "59.00");',
   "        |                     ^",
   "      6 |   });",
-  '      7 |   test("shows the shop name", async () => { expect("Baan Mali").toContain("Mali"); });',
+  '      7 |   test("shows the shop name", async () => { expect("Northlight Studio").toContain("Mali"); });',
   '      8 |   test("reads the shop ID", async () => { expect(process.env.SHOP ?? "0000000000").toHaveLength(10); });',
   "        at /Users/fon/northlight-portal/tests/promptpay.spec.ts:5:21",
   "",

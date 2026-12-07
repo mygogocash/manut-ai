@@ -1,8 +1,8 @@
 import react from "@vitejs/plugin-react";
 import { defineConfig } from "vitest/config";
 
-/// The iPhone and iPad app's page (item 240). It hosts the web app's Your Mac pages as they are (apps/web/src/app/mac/),
-/// imported from their own folder rather than copied, so the pages, the phone channel and their tests stay one. The
+/// The iPhone and iPad app's page (item 240). It hosts the Your Mac pages as they are (packages/mobile-ui/src/mac/, which
+/// the web app draws too; they lived in apps/web until item rfd2), so the pages, the phone channel and their tests stay one. The
 /// workspace packages resolve from their source, as the web app's do (apps/web/vite.config.ts says why each is aliased).
 function workspace(path: string): string {
   return decodeURIComponent(new URL(path, import.meta.url).pathname);
@@ -16,6 +16,8 @@ export default defineConfig({
     dedupe: ["react", "react-dom"],
     alias: {
       "@manut/approval-core": workspace("../../packages/approval-core/src/index.ts"),
+      // The Files page loads the code editor on its first file (packages/mobile-ui/src/mac/Files.tsx), as the web app does.
+      "@manut/code-editor": workspace("../../packages/code-editor/src/index.tsx"),
       // The team's faces (item 322), for the phone's own screens to come (item 330). Its stylesheet is named before the
       // package, since a name is matched as the start of an import and the package's would take the stylesheet's too.
       "@manut/faces/faces.css": workspace("../../packages/faces/src/faces.css"),

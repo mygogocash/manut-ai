@@ -1847,7 +1847,7 @@ const OPS = {
     if (summarySwitch === null) throw new OpError("owner_only", "Only the owner can change this.");
     // `on` is optional in the contract: a change of hour alone leaves the switch as it was.
     summarySwitch = { ...summarySwitch, ...(typeof p.on === "boolean" ? { on: p.on } : {}), ...(Number.isInteger(p.hour) ? { hour: p.hour } : {}),
-      ...(Number.isInteger(p.minute) ? { minute: p.minute } : {}) };
+      ...(Number.isInteger(p.minute) ? { minute: p.minute } : {}), ...(typeof p.language === "string" ? { language: p.language } : {}) };
     return { shop: shops.current ?? "", summary: summarySwitch };
   },
   "automations.add": (p) => {
