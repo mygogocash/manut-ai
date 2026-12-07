@@ -52,6 +52,8 @@ const LENGTH_SAMPLE: Record<AnswerLength, Key> = {
 };
 
 export interface HowAnswersViewProps {
+  /** Active workspace id used to key draft state so switching workspaces never leaks unsaved text across shops. */
+  shop?: string | null;
   style: AnswerStyle;
   /** True when the signed-in person owns this workspace; false renders choices read-only for helpers. */
   editable: boolean;
@@ -164,6 +166,7 @@ function InstructionsField({
 
 /** Pure view of Settings › How Manut answers, shared by tests, SSR and the live page. */
 export function HowAnswersView({
+  shop = null,
   style,
   editable,
   offline,
@@ -244,7 +247,7 @@ export function HowAnswersView({
             offline={offline}
           >
             {editable ? (
-              <InstructionsField saved={style.instructions} onSave={onInstructions} />
+              <InstructionsField key={shop ?? "none"} saved={style.instructions} onSave={onInstructions} />
             ) : (
               <span className="st-val ans-ro-text" data-testid="ans-instructions-readonly">
                 {style.instructions || t("ans.instructionsEmpty")}
@@ -437,6 +440,7 @@ export function HowAnswersPage({ client: injectedClient }: { client?: RuntimeAda
 
   return (
     <HowAnswersView
+      shop={currentShop ?? loadedShop}
       style={style}
       editable={editable}
       offline={offline}

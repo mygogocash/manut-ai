@@ -1651,7 +1651,7 @@ const OPS = {
     if ([...instructions].length > 500) {
       throw new OpError("too_long", "Keep instructions to 500 characters or fewer.");
     }
-    const probe = instructions.normalize("NFKC").replace(/\s+/g, " ");
+    const probe = instructions.normalize("NFKC").replace(/[\u2018\u2019\u02BC]/g, "'").replace(/\s+/g, " ");
     if (/\b(?:never|don'?t|do\s+not|skip|bypass|without)\s+(?:ever\s+)?(?:ask|confirm|approval)/i.test(probe) || /\bauto[\s-]?approve\b/i.test(probe) || /ไม่ต้องถาม/.test(probe)) {
       throw new OpError("weakens_approvals", "Instructions cannot skip approvals or send without asking. Approvals always ask you first.");
     }

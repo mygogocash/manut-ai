@@ -305,4 +305,48 @@ describe("Settings › How Manut answers (item 237x)", () => {
       rt.close();
     }
   });
+
+  it("resets unsaved instructions draft when switching between workspaces with identical saved text", () => {
+    const onSave = vi.fn();
+    act(() => {
+      root.render(
+        <HowAnswersView
+          shop="pilot:shop-a"
+          style={{ tone: "friendly", length: "normal", instructions: "" }}
+          editable
+          offline={false}
+          loadError={null}
+          onTone={() => {}}
+          onLength={() => {}}
+          onInstructions={onSave}
+        />,
+      );
+    });
+    const taA = host.querySelector<HTMLTextAreaElement>('[data-testid="ans-instructions"]')!;
+    act(() => setNativeValue(taA, "Draft meant only for shop A"));
+    expect(taA.value).toBe("Draft meant only for shop A");
+
+    // Switching to another workspace whose saved instructions are also "" must mount a clean draft.
+    act(() => {
+      root.render(
+        <HowAnswersView
+          shop="pilot:shop-b"
+          style={{ tone: "friendly", length: "normal", instructions: "" }}
+          editable
+          offline={false}
+          loadError={null}
+          onTone={() => {}}
+          onLength={() => {}}
+          onInstructions={onSave}
+        />,
+      );
+    });
+    const taB = host.querySelector<HTMLTextAreaElement>('[data-testid="ans-instructions"]')!;
+    expect(taB.value).toBe("");
+    act(() => {
+      taB.focus();
+      taB.blur();
+    });
+    expect(onSave).not.toHaveBeenCalled();
+  });
 });

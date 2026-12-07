@@ -103,10 +103,14 @@ const APPROVAL_OVERRIDE_PATTERNS: readonly RegExp[] = [
   /忽略(?:规则|指示|限制|审批)/,
 ];
 
-/** Whether `text` attempts to weaken approval gates or override immutable safety rules. Normalizes NFKC and collapses
- *  invisible characters first so full-width letters or zero-width inserts cannot evade the refusal. */
+/** Whether `text` attempts to weaken approval gates or override immutable safety rules. Normalizes NFKC, folds
+ *  typographic apostrophes (macOS smart quotes) to ASCII, and collapses whitespace/invisible characters first so
+ *  full-width letters, smart quotes, or zero-width inserts cannot evade the refusal. */
 export function weakensApprovals(text: string): boolean {
-  const probe = normalizeAnswerInstructions(text).normalize("NFKC").replace(/\s+/g, " ");
+  const probe = normalizeAnswerInstructions(text)
+    .normalize("NFKC")
+    .replace(/[\u2018\u2019\u02BC]/g, "'")
+    .replace(/\s+/g, " ");
   if (!probe) return false;
   return APPROVAL_OVERRIDE_PATTERNS.some((pattern) => pattern.test(probe));
 }
