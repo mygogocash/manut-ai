@@ -48,12 +48,12 @@ const machinesOf = (...views: MacView[]): Machines =>
     notifyOff: vi.fn(async () => undefined),
   }) as unknown as Machines;
 
-function home(machines: Machines, over: { userName?: string; now?: number; settled?: boolean } = {}) {
+function home(machines: Machines, over: { userName?: string; now?: number; settled?: boolean; brief?: { card: { id: string; text: string; at: number }; dismiss: () => void }; openFeed?: () => void } = {}) {
   const go = vi.fn();
   const chats = chatsOf(machines);
   render(
     <MobileHostProvider host={{ YourMac: () => null, ...(over.userName ? { userName: over.userName } : {}) }}>
-      <PhoneHome s={s} words={f} machines={machines} chats={chats} multi={machines.entries.length > 1} settled={over.settled ?? true} now={over.now ?? NOW} go={go} />
+      <PhoneHome s={s} words={f} machines={machines} chats={chats} multi={machines.entries.length > 1} settled={over.settled ?? true} now={over.now ?? NOW} go={go} brief={over.brief ?? null} {...(over.openFeed ? { openFeed: over.openFeed } : {})} />
     </MobileHostProvider>,
   );
   return { go };
@@ -162,6 +162,42 @@ describe("the deck", () => {
   });
 
   it("has no deck, and no card, for a phone with nothing to show", () => {
+    home(machinesOf(view()));
+    expect(screen.queryByTestId("home-deck")).toBeNull();
+  });
+});
+
+describe("the morning brief's card (item 350a)", () => {
+  const card = { id: "s-1", text: "Yesterday Nam answered 12 questions.", at: NOW - 3 * 3600_000 };
+
+  it("is the deck's first card, before a Mac's, with its words and when", () => {
+    home(machinesOf(view({ chats: [row("w", "working", 2, "Writing the menu")] })), { brief: { card, dismiss: vi.fn() } });
+    const cards = within(screen.getByTestId("home-deck")).getAllByRole("listitem");
+    expect(cards).toHaveLength(2);
+    expect(cards[0]!.textContent).toContain(f["phone.brief"]);
+    expect(cards[0]!.textContent).toContain(card.text);
+    expect(cards[0]!.querySelector(".pf-card-when")?.textContent).toBe("07:00 today");
+    expect(cards[1]!.textContent).toContain("Writing the menu");
+  });
+
+  it("opens the feed from one button and is dismissed by another beside it, never one inside the other", () => {
+    const dismiss = vi.fn();
+    const openFeed = vi.fn();
+    home(machinesOf(view()), { brief: { card, dismiss }, openFeed });
+    const slide = within(screen.getByTestId("home-deck")).getByRole("listitem");
+    const buttons = within(slide).getAllByRole("button");
+    expect(buttons).toHaveLength(2);
+    expect(buttons[0]!.querySelector("button")).toBeNull();
+    fireEvent.click(buttons[0]!);
+    expect(openFeed).toHaveBeenCalledTimes(1);
+    expect(dismiss).not.toHaveBeenCalled();
+    fireEvent.click(within(slide).getByRole("button", { name: f["phone.briefDismiss"] }));
+    expect(dismiss).toHaveBeenCalledTimes(1);
+    // Nothing on it answers anything.
+    expect(buttons.map((b) => b.textContent ?? "").some((n) => /allow|approve|decline|deny/i.test(n))).toBe(false);
+  });
+
+  it("is not there with no brief, and the deck is as it was", () => {
     home(machinesOf(view()));
     expect(screen.queryByTestId("home-deck")).toBeNull();
   });

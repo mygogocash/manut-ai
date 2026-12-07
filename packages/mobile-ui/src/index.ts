@@ -32,10 +32,14 @@ export {
   type CloudMessage, type CloudThread, type FeedKind, type FeedPost, type FeedWords, type ReadOf, type ThreadPage,
 } from "./cloud/reads";
 export {
-  COMPANION_THREAD, askKey, decideInCloud, mayAnswerHere, offlineReadOf, useWorkspaceReads, workspaceOf,
+  COMPANION_THREAD, FEED_MAX_PAGES, askKey, decideInCloud, mayAnswerHere, offlineReadOf, useWorkspaceReads, workspaceOf,
   type KeepWords, type Part, type WorkspaceReads, type WorkspaceReadsInput,
 } from "./cloud/useWorkspaceReads";
 export { CloudChatPage, CloudManutPage, FeedCard, ReadError } from "./cloud/CloudPages";
+export {
+  BRIEF_FRESH_MS, briefCardOf, briefsOf, dismissBrief, dismissedBriefs, threadWithBriefs,
+  type Brief, type BriefSource, type BriefStorage, type ThreadEntry,
+} from "./cloud/brief";
 export { cloudReadsEn, type CloudReadsWords } from "./strings/cloudReads";
 export { cloudEn, type CloudWords } from "./strings/cloud";
 export {

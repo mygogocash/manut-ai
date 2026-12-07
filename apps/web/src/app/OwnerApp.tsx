@@ -1,6 +1,7 @@
 import type { OptionEffect } from "@manut/approval-core";
 import { cloudClient, type CloudClient, type CloudTransport } from "@manut/mobile-ui";
 import { lazy, Suspense, useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from "react";
+import { useBriefFeed } from "./brief";
 import { useApiSetup, type PilotApi, type WebShop } from "../api";
 import { SHOP_TIME_ZONE } from "../format";
 import { joinStrings } from "../join/strings";
@@ -221,6 +222,10 @@ export function OwnerApp({ cloud: transport }: {
   }, [online, start]);
 
   const shops = phase.name === "in" ? phase.shops : null;
+  // The owned workspace's update feed, for the morning brief on Home and in the Manut tab (item 350a, brief.ts).
+  // The brief reads again with each refresh of the app's own below, so a summary published after the app opened arrives.
+  const [briefTick, setBriefTick] = useState(0);
+  const briefFeed = useBriefFeed(api, shops, online, briefTick);
 
   async function read(): Promise<void> {
     if (!shops) return;
@@ -268,10 +273,16 @@ export function OwnerApp({ cloud: transport }: {
     if (!shops || !online) return;
     void readNow.current();
     const timer = setInterval(() => {
-      if (document.visibilityState !== "hidden") void readNow.current();
+      if (document.visibilityState !== "hidden") {
+        void readNow.current();
+        setBriefTick((n) => n + 1);
+      }
     }, REFRESH_MS);
     const visible = () => {
-      if (document.visibilityState === "visible") void readNow.current();
+      if (document.visibilityState === "visible") {
+        void readNow.current();
+        setBriefTick((n) => n + 1);
+      }
     };
     document.addEventListener("visibilitychange", visible);
     return () => {
@@ -488,6 +499,7 @@ export function OwnerApp({ cloud: transport }: {
             } : null}
             linkedChat={chatPath}
             mode={mode}
+            feed={briefFeed}
           />
         </Suspense>
       </div>
