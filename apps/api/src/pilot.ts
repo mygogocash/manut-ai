@@ -205,11 +205,11 @@ export async function readAction(env: PilotEnv, tenant: string, taskId: string, 
     new Request(`https://task/actions/${encodeURIComponent(actionId)}`, { headers: { "x-tenant": tenant } }),
   );
   if (response.status === 404) {
-    await response.body?.cancel();
+    await response.body?.cancel().catch(() => undefined);
     return null;
   }
   if (!response.ok) {
-    await response.body?.cancel();
+    await response.body?.cancel().catch(() => undefined);
     throw new Error(`action_read_${response.status}`);
   }
   return (await response.json()) as ActionProposalJSON;
@@ -261,7 +261,7 @@ async function helperName(env: PilotEnv, tenant: string, helperId: string): Prom
 async function shopConsent(env: PilotEnv, tenant: string): Promise<boolean> {
   const response = await tenantCall(env, tenant, `/consent?tenant=${encodeURIComponent(tenant)}`);
   if (!response.ok) {
-    await response.body?.cancel();
+    await response.body?.cancel().catch(() => undefined);
     return false;
   }
   const record = (await response.json().catch(() => null)) as { cloudWork?: unknown } | null;
@@ -375,7 +375,7 @@ async function receiveLineWebhook(
   if (events.length === 0) return empty(200);
   const stored = await pilotWrite(env, tenant, "/pilot/messages", { connectionId, events });
   if (!stored.ok) {
-    await stored.body?.cancel();
+    await stored.body?.cancel().catch(() => undefined);
     return empty(503);
   }
   const result = (await stored.json().catch(() => null)) as { created?: { lineUserId: string; named: boolean }[] } | null;
@@ -394,7 +394,7 @@ async function fillDisplayNames(env: PilotEnv, tenant: string, channelAccessToke
     const displayName = await fetchLineDisplayName(fetch, channelAccessToken, lineUserId);
     if (displayName) {
       const response = await pilotWrite(env, tenant, "/pilot/names", { lineUserId, displayName });
-      await response.body?.cancel();
+      await response.body?.cancel().catch(() => undefined);
     }
   }
 }
@@ -528,7 +528,7 @@ async function recordOwnerConsent(request: Request, env: PilotEnv, claim: Approv
     headers: { "content-type": "application/json" },
     body: JSON.stringify({ tenant: claim.tenant, cloudWork: true }),
   });
-  await recorded.body?.cancel();
+  await recorded.body?.cancel().catch(() => undefined);
   if (!recorded.ok) return json({ error: "consent_unavailable" }, 503);
   const loaded = await loadView(env, claim);
   return loaded ? json(loaded.view) : json({ error: "link_invalid" }, 404);
@@ -581,15 +581,15 @@ async function decideByLink(
     }),
   );
   if (decided.status === 404) {
-    await decided.body?.cancel();
+    await decided.body?.cancel().catch(() => undefined);
     return json({ error: "link_invalid" }, 404);
   }
   if (decided.status === 409) {
-    await decided.body?.cancel();
+    await decided.body?.cancel().catch(() => undefined);
     return raced(env, claim);
   }
   if (!decided.ok) {
-    await decided.body?.cancel();
+    await decided.body?.cancel().catch(() => undefined);
     return json({ error: "decision_unavailable" }, 503);
   }
   const settled = (await decided.json()) as { result: DecideResult; action: ActionProposalJSON };
@@ -608,7 +608,7 @@ async function decideByLink(
     decidedAt: action.approval?.at ?? new Date().toISOString(),
     approve,
   }).catch(() => null);
-  await recorded?.body?.cancel();
+  await recorded?.body?.cancel().catch(() => undefined);
   if (!recorded?.ok) await countAuditMiss(env, claim.tenant, "reply.decided");
 
   if (approve) await startSend(env, ctx, claim, action);
@@ -1509,14 +1509,14 @@ async function connectLine(env: PilotEnv, shop: PilotShopRecord, body: Record<st
     headers: { "content-type": "application/json", "x-admin": "1" },
     body: JSON.stringify({ provider: "line", accountId: connectionId, tenant, connectionId }),
   }).catch(() => null);
-  await indexed?.body?.cancel();
+  await indexed?.body?.cancel().catch(() => undefined);
   if (!indexed?.ok) {
     await revoke(connectionId);
     return json({ error: "inbound_route_unavailable" }, 503);
   }
   const pointed = await pilotWrite(env, tenant, "/pilot/shop-connection", { lineConnectionId: connectionId, actor });
   if (!pointed.ok) {
-    await pointed.body?.cancel();
+    await pointed.body?.cancel().catch(() => undefined);
     await revoke(connectionId);
     return json({ error: "shop_unavailable" }, 503);
   }
@@ -1535,11 +1535,11 @@ async function ensureShopTask(env: PilotEnv, shop: PilotShopRecord): Promise<boo
     headers: { "content-type": "application/json" },
     body: JSON.stringify({ tenant: shop.tenant, taskId: shop.taskId }),
   });
-  await indexed.body?.cancel();
+  await indexed.body?.cancel().catch(() => undefined);
   if (!indexed.ok) return false;
   const stub = env.TASK.get(env.TASK.idFromName(shop.taskId));
   const existing = await stub.fetch(new Request("https://task/", { headers: { "x-tenant": shop.tenant } }));
-  await existing.body?.cancel();
+  await existing.body?.cancel().catch(() => undefined);
   if (existing.ok) return true;
   const created = await stub.fetch(
     new Request("https://task/", {
@@ -1564,7 +1564,7 @@ async function ensureShopTask(env: PilotEnv, shop: PilotShopRecord): Promise<boo
       }),
     }),
   );
-  await created.body?.cancel();
+  await created.body?.cancel().catch(() => undefined);
   return created.ok || created.status === 409;
 }
 
@@ -1596,11 +1596,11 @@ async function proposeReply(env: PilotEnv, shop: PilotShopRecord, body: Record<s
     `/pilot/message?tenant=${encodeURIComponent(tenant)}&id=${encodeURIComponent(messageId)}`,
   );
   if (messageResponse.status === 404) {
-    await messageResponse.body?.cancel();
+    await messageResponse.body?.cancel().catch(() => undefined);
     return json({ error: "message_not_found" }, 404);
   }
   if (!messageResponse.ok) {
-    await messageResponse.body?.cancel();
+    await messageResponse.body?.cancel().catch(() => undefined);
     return json({ error: "message_unavailable" }, 503);
   }
   const { message } = (await messageResponse.json()) as { message: InboundMessage };
@@ -1883,7 +1883,7 @@ async function readConfirmedDeletions(env: PilotEnv): Promise<ConfirmedDeletion[
 async function gateInput(env: PilotEnv, tenant: string): Promise<GateShopInput | null> {
   const response = await tenantCall(env, tenant, `/pilot/gate?tenant=${encodeURIComponent(tenant)}`);
   if (!response.ok) {
-    await response.body?.cancel();
+    await response.body?.cancel().catch(() => undefined);
     throw new Error(`gate_read_${response.status}`);
   }
   const records = (await response.json()) as { shop: PilotShopRecord | null; decisions: string[];
@@ -1911,7 +1911,7 @@ async function firstLineConnection(env: PilotEnv, tenant: string): Promise<strin
     { headers: { "x-tenant": tenant } },
   ));
   if (!response.ok) {
-    await response.body?.cancel();
+    await response.body?.cancel().catch(() => undefined);
     throw new Error(`first_connection_${response.status}`);
   }
   const { createdAt } = (await response.json()) as { createdAt: unknown };

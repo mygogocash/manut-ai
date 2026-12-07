@@ -549,7 +549,7 @@ export class ScheduleObject extends DurableObject {
         }),
       }),
     );
-    await created.body?.cancel();
+    await created.body?.cancel().catch(() => undefined);
     // A failed mint claims nothing: the next alarm retries the same id. A
     // 404 is the one failure that retrying can never clear: the
     // deterministic task id is held by another tenant (a squat), and the
@@ -582,7 +582,7 @@ export class ScheduleObject extends DurableObject {
         body: JSON.stringify({ tenant: schedule.tenant, taskId }),
       }),
     );
-    await indexed.body?.cancel();
+    await indexed.body?.cancel().catch(() => undefined);
     if (!indexed.ok) return;
     // The mint and index above await other objects: a concurrent save or
     // delete may have landed meanwhile. Re-read and only touch the schedule

@@ -1,4 +1,4 @@
-import { env } from "cloudflare:test";
+import { env, runInDurableObject } from "cloudflare:test";
 import { describe, expect, it } from "vitest";
 import {
   checkApprovalToken,
@@ -9,12 +9,19 @@ import {
 } from "../src/approval-link";
 import { sha256Hex, verifyAppleToken } from "../src/auth";
 import { readLinear } from "../src/connectors/linear";
+import { ConnectorError } from "../src/connectors/types";
 import { keyTag, openSecret, sealSecret } from "../src/cred-crypto";
 import { testOutbox } from "../src/email-sender";
 import { verifyLinearSignature } from "../src/inbound";
 import type { Env } from "../src/index";
 import { linkCodeAttempt } from "../src/owner-line-rules";
-import { nextFire } from "../src/schedule-object";
+import {
+  deterministicTaskId,
+  latestDueInstant,
+  nextFire,
+  occurrenceID,
+  type ScheduleJSON,
+} from "../src/schedule-object";
 import { encryptPayload, pushKeysOk } from "../src/web-push-payload";
 import { sendWebPush, webPushConfig } from "../src/web-push";
 import { adminFetch } from "./authenticated-fixtures";
@@ -35,7 +42,11 @@ function base64url(bytes: ArrayBuffer | Uint8Array): string {
   return btoa(binary).replace(/\+/g, "-").replace(/\//g, "_").replace(/=+$/, "");
 }
 
-function trackedErrorResponse(status: number, body = "error"): { response: Response; cancelled: () => boolean } {
+function trackedErrorResponse(
+  status: number,
+  body = "error",
+  rejectCancel = false,
+): { response: Response; cancelled: () => boolean } {
   let didCancel = false;
   const stream = new ReadableStream<Uint8Array>({
     start(controller) {
@@ -43,6 +54,7 @@ function trackedErrorResponse(status: number, body = "error"): { response: Respo
     },
     cancel() {
       didCancel = true;
+      if (rejectCancel) return Promise.reject(new Error("stream_cancel_failed"));
     },
   });
   return {
@@ -334,18 +346,165 @@ describe("constant-time comparisons and error body cancellation", () => {
       globalThis.fetch = originalFetch;
     }
 
-    for (const status of [401, 429, 502]) {
-      const tracked = trackedErrorResponse(status, "provider error body");
-      await expect(
-        readLinear(
-          async () => tracked.response,
-          { connectionId: "conn-1", accountId: "org-1", resourceIds: ["proj-1"], allowsActions: false },
-          "token-1",
-          { accountId: "org-1", projectIds: ["proj-1"], updatedSince: "2026-01-01T00:00:00Z", first: 5 },
-        ),
-      ).rejects.toThrow();
-      expect(tracked.cancelled()).toBe(true);
+    for (const [status, expectedCode] of [
+      [401, "auth"],
+      [429, "rate_limited"],
+      [502, "network"],
+    ] as const) {
+      for (const rejectCancel of [false, true]) {
+        const tracked = trackedErrorResponse(status, "provider error body", rejectCancel);
+        let caught: unknown;
+        try {
+          await readLinear(
+            async () => tracked.response,
+            { connectionId: "conn-1", accountId: "org-1", resourceIds: ["proj-1"], allowsActions: false },
+            "token-1",
+            { accountId: "org-1", projectIds: ["proj-1"], updatedSince: "2026-01-01T00:00:00Z", first: 5 },
+          );
+        } catch (error) {
+          caught = error;
+        }
+        expect(tracked.cancelled()).toBe(true);
+        expect(caught).toBeInstanceOf(ConnectorError);
+        expect((caught as ConnectorError).code).toBe(expectedCode);
+      }
     }
+
+    // A rejecting cancel() on Apple's JWKS error response must still surface jwks_unavailable rather than the stream error.
+    const jwksRejectCancel = trackedErrorResponse(503, "unavailable", true);
+    globalThis.fetch = (async () => jwksRejectCancel.response) as typeof fetch;
+    try {
+      const token = await appleIdentity({ sub: `jwks-cancel-${crypto.randomUUID()}` });
+      const parts = token.split(".");
+      const rsHeader = base64url(new TextEncoder().encode(JSON.stringify({ alg: "RS256", kid: "missing-kid" })));
+      await expect(
+        verifyAppleToken(`${rsHeader}.${parts[1]}.${parts[2]}`, "people-nonce", {
+          clientId: "test-client",
+          jwksUrl: `https://appleid.test/keys-${crypto.randomUUID()}`,
+        }),
+      ).rejects.toThrow("jwks_unavailable");
+      expect(jwksRejectCancel.cancelled()).toBe(true);
+    } finally {
+      globalThis.fetch = originalFetch;
+    }
+  });
+
+  it("cancels ScheduleObject task mint and tenant index response bodies while preserving occurrence outcomes", async () => {
+    const now = Date.now();
+    // Anchor the schedule at the current UTC hour and latest 15-minute slot so it is due inside the grace window.
+    const slotMs = Math.floor(now / (15 * 60_000)) * 15 * 60_000;
+    const slotDate = new Date(slotMs);
+    const hour = slotDate.getUTCHours();
+    const minute = slotDate.getUTCMinutes();
+    const createdAtMs = slotMs - 60_000;
+
+    const runCase = async (
+      label: string,
+      taskStatus: number,
+      indexStatus: number,
+      rejectCancel: boolean,
+    ) => {
+      const tenant = `sched-cancel-${label}-${crypto.randomUUID()}`;
+      const scheduleId = `sched-${label}`;
+      const schedule: ScheduleJSON = {
+        id: scheduleId,
+        tenant,
+        roleId: "role-1",
+        name: "Daily check",
+        prompt: "Check status.",
+        hour,
+        minute,
+        weekdays: [1, 2, 3, 4, 5, 6, 7],
+        timeZone: "UTC",
+        funding: "cloudBYOK",
+        enabled: true,
+        hasSchedulingConsent: true,
+        revision: 1,
+        nextFire: slotMs,
+        createdAt: new Date(createdAtMs).toISOString(),
+      };
+      const due = latestDueInstant(hour, minute, schedule.weekdays, "UTC", now, createdAtMs);
+      expect(due).not.toBeNull();
+      const occId = occurrenceID(scheduleId, due!, 1);
+      const expectedTaskId = await deterministicTaskId(occId);
+
+      const stub = bindings.SCHEDULES.get(bindings.SCHEDULES.idFromName(`t:${tenant}`));
+      const result = await runInDurableObject(stub, async (instance, state) => {
+        // Construct tracked streams inside the DO's own I/O context so workerd can cancel them cleanly.
+        const createdResp = trackedErrorResponse(taskStatus, JSON.stringify({ id: expectedTaskId }), rejectCancel);
+        const indexedResp = trackedErrorResponse(indexStatus, JSON.stringify({ ok: indexStatus < 300 }), rejectCancel);
+        let indexCalled = false;
+
+        await state.storage.put(`sched:${scheduleId}`, schedule);
+        const stubEnv = {
+          AUTH: {
+            idFromName: (name: string) => name,
+            get: () => ({
+              fetch: async () => Response.json({ officeCloud: true, officeRoutines: true }),
+            }),
+          },
+          TASK: {
+            idFromName: (name: string) => name,
+            get: () => ({
+              fetch: async () => createdResp.response,
+            }),
+          },
+          TENANT: {
+            idFromName: (name: string) => name,
+            get: () => ({
+              fetch: async (request: Request) => {
+                if (new URL(request.url).pathname === "/consent") {
+                  return Response.json({ cloudWork: true });
+                }
+                indexCalled = true;
+                return indexedResp.response;
+              },
+            }),
+          },
+          OFFICE_CLOUD: "1",
+          OFFICE_ROUTINES: "1",
+        };
+        Object.defineProperty(instance, "scheduleEnv", { value: stubEnv, configurable: true });
+        try {
+          await instance.alarm?.();
+        } finally {
+          delete (instance as unknown as Record<string, unknown>).scheduleEnv;
+        }
+        const occurrence = await state.storage.get<{ status: string; taskId?: string }>(`occ:${occId}`);
+        return {
+          occurrence,
+          createdCancelled: createdResp.cancelled(),
+          indexedCancelled: indexedResp.cancelled(),
+          indexCalled,
+        };
+      });
+
+      return {
+        ...result,
+        expectedTaskId,
+      };
+    };
+
+    const okRun = await runCase("ok", 200, 200, false);
+    expect(okRun.createdCancelled).toBe(true);
+    expect(okRun.indexCalled).toBe(true);
+    expect(okRun.indexedCancelled).toBe(true);
+    expect(okRun.occurrence?.status).toBe("created");
+    expect(okRun.occurrence?.taskId).toBe(okRun.expectedTaskId);
+
+    // A foreign 404 mint must cancel the body even if cancel() rejects, skip indexing, and record blocked.
+    const blockedRun = await runCase("blocked", 404, 200, true);
+    expect(blockedRun.createdCancelled).toBe(true);
+    expect(blockedRun.indexCalled).toBe(false);
+    expect(blockedRun.occurrence?.status).toBe("blocked");
+    expect(blockedRun.occurrence?.taskId).toBe(blockedRun.expectedTaskId);
+
+    // A failed index must cancel both bodies even if cancel() rejects and leave the occurrence unclaimed for retry.
+    const indexFailRun = await runCase("index-fail", 200, 503, true);
+    expect(indexFailRun.createdCancelled).toBe(true);
+    expect(indexFailRun.indexCalled).toBe(true);
+    expect(indexFailRun.indexedCancelled).toBe(true);
+    expect(indexFailRun.occurrence).toBeUndefined();
   });
 
   it("checks Apple token nonce hashes and Google sheet claim tokens without leaking mismatches", async () => {

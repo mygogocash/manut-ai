@@ -88,11 +88,11 @@ async function createLinearIssue(
     throw new ProviderFault("provider_unreachable", false);
   }
   if (response.status === 401 || response.status === 403 || response.status === 422) {
-    await response.body?.cancel();
+    await response.body?.cancel().catch(() => undefined);
     throw new ProviderFault(`provider_${response.status}`, true);
   }
   if (!response.ok) {
-    await response.body?.cancel();
+    await response.body?.cancel().catch(() => undefined);
     throw new ProviderFault(`provider_${response.status}`, false);
   }
   let payload: unknown;
@@ -179,7 +179,7 @@ export async function beginDispatchAction(
       };
     }
   } else {
-    await current.body?.cancel();
+    await current.body?.cancel().catch(() => undefined);
   }
   const taskStubBegin = await taskStub.fetch(
     new Request(`https://task/actions/${actionId}/begin`, {
@@ -198,7 +198,7 @@ export async function beginDispatchAction(
       | ActionProposalJSON
       | null;
     if (settled?.state === "confirmed") {
-      await taskStubBegin.body?.cancel();
+      await taskStubBegin.body?.cancel().catch(() => undefined);
       return {
         ok: false,
         response: new Response(JSON.stringify(settled), {

@@ -128,7 +128,7 @@ async function loadJwks(config: AppleConfig): Promise<Jwks> {
   const response = await fetch(url);
   if (!response.ok) {
     // Release the unread error body before returning stale keys or throwing so workerd does not hold an open stream.
-    await response.body?.cancel();
+    await response.body?.cancel().catch(() => undefined);
     // Serve stale keys on a transient fetch failure rather than failing
     // every sign-in; a rotation during the outage retries at next TTL.
     if (cached) return cached.keys;

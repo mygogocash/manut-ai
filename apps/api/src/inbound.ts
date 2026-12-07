@@ -138,7 +138,7 @@ async function resolveConnection(
     `/inbound-routes?provider=linear&account=${encodeURIComponent(organizationId)}`,
   );
   if (!indexed.ok) {
-    await indexed.body?.cancel();
+    await indexed.body?.cancel().catch(() => undefined);
     return empty(503);
   }
   const listed = (await indexed.json().catch(() => null)) as {
@@ -152,11 +152,11 @@ async function resolveConnection(
       new Request(`https://cred/connections/${encodeURIComponent(route.connectionId)}`, { headers }),
     );
     if (read.status === 404) {
-      await read.body?.cancel();
+      await read.body?.cancel().catch(() => undefined);
       continue;
     }
     if (!read.ok) {
-      await read.body?.cancel();
+      await read.body?.cancel().catch(() => undefined);
       return empty(503);
     }
     const meta = (await read.json().catch(() => null)) as ConnectionMeta | null;
@@ -230,6 +230,6 @@ export async function receiveLinearWebhook(request: Request, env: InboundEnv, no
   });
   // A failed write answers 503 so Linear retries; the delivery-id record
   // makes that retry safe. Cancel the ignored response body before returning.
-  await recorded.body?.cancel();
+  await recorded.body?.cancel().catch(() => undefined);
   return empty(recorded.ok ? 200 : 503);
 }

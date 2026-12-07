@@ -86,7 +86,7 @@ export async function hooksResealRoute(request: Request, url: URL, env: HooksRes
   const page = await index.fetch(new Request(`https://hook-index/addresses${after === undefined ? "" : `?after=${after}`}`))
     .then(async (answer) => {
       if (!answer.ok) {
-        await answer.body?.cancel();
+        await answer.body?.cancel().catch(() => undefined);
         return null;
       }
       return (await answer.json()) as { ids: string[]; next: string | null };
@@ -101,7 +101,7 @@ export async function hooksResealRoute(request: Request, url: URL, env: HooksRes
         body: JSON.stringify({ id }),
       }));
       if (!answer.ok) {
-        await answer.body?.cancel();
+        await answer.body?.cancel().catch(() => undefined);
         return null;
       }
       return answerOf(await answer.json());
