@@ -1196,6 +1196,54 @@ describe("Settings › How Manut answers (item 237x)", () => {
     }
   });
 
+  it("keeps the page read-only when an owner's save answers after the same workspace became read-only", async () => {
+    const { createRuntime } = await import("../runtime");
+    const rt = createRuntime();
+    await rt.connect();
+    let releaseSet: () => void = () => {};
+    let ownerRead = true;
+    const spy = vi.spyOn(rt, "request").mockImplementation(((op: string) => {
+      if (op === "answers.read") {
+        return Promise.resolve({ shop: OWN_SHOP, tone: "friendly", length: "normal", instructions: "", editable: ownerRead, at: null });
+      }
+      if (op === "answers.set") {
+        const done = { shop: OWN_SHOP, tone: "formal", length: "normal", instructions: "", editable: true, at: 1 };
+        return new Promise((resolve) => (releaseSet = () => resolve(done)));
+      }
+      return Promise.resolve({});
+    }) as never);
+    try {
+      act(() => root.render(<HowAnswersPage client={rt} />));
+      await flush();
+      const tone = [...host.querySelectorAll<HTMLButtonElement>('[data-testid="ans-tone"] button')].find(
+        (b) => b.textContent === t("ans.tone.formal"),
+      )!;
+      await act(async () => tone.click());
+      await flush();
+      // The member's role in the same workspace drops to helper while the write is in flight; the re-read says read-only.
+      ownerRead = false;
+      const st = getStore().getState();
+      await act(async () => {
+        getStore().dispatch({
+          type: "shops",
+          list: st.shops.list.map((r) => (r.id === OWN_SHOP ? { ...r, role: "helper" } : r)),
+          current: st.shops.current,
+          left: st.shops.left,
+        });
+      });
+      await flush();
+      expect(host.querySelector('[data-testid="ans-instructions"]')).toBeNull();
+      // The late owner answer still says editable: it describes the old role and must not bring the controls back.
+      await act(async () => releaseSet());
+      await flush();
+      expect(host.querySelector('[data-testid="ans-instructions"]')).toBeNull();
+      expect(host.querySelector('[data-testid="ans-instructions-readonly"]')).not.toBeNull();
+    } finally {
+      spy.mockRestore();
+      rt.close();
+    }
+  });
+
   it("does not let Escape queue a reversal of a save still pending, but a typed return to the old text still does", async () => {
     const saves: string[] = [];
     const onSave = vi.fn((text: string) => {

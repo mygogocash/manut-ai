@@ -372,6 +372,10 @@ export function HowAnswersPage({ client: injectedClient }: { client?: RuntimeAda
   // was made in, not to one read of it, so a same-workspace recovery read never drops or hides a queued write.
   const wsGenRef = useRef(0);
   const lastShopRef = useRef<string | null>(currentShop);
+  // Permission generation: bumped when the member's role in this workspace changes. A write answer from the old role must not
+  // restore `editable`, but queued writes themselves still survive (they are checked against the new role before they send).
+  const roleGenRef = useRef(0);
+  const lastRoleRef = useRef<string | null>(role);
   const queueRef = useRef<Promise<void>>(Promise.resolve());
 
   // Move keyboard focus onto the page container before swapping focused controls to static Offline labels.
@@ -436,6 +440,10 @@ export function HowAnswersPage({ client: injectedClient }: { client?: RuntimeAda
     const gen = ++genRef.current;
     const switched = lastShopRef.current !== currentShop;
     lastShopRef.current = currentShop;
+    if (lastRoleRef.current !== role) {
+      lastRoleRef.current = role;
+      roleGenRef.current += 1;
+    }
     if (switched) {
       wsGenRef.current += 1;
       // Only a workspace switch drops queued edits; a recovery read of the same workspace keeps them.
@@ -517,6 +525,7 @@ export function HowAnswersPage({ client: injectedClient }: { client?: RuntimeAda
 
   const saveField = (patch: Partial<AnswerStyle>): Promise<void> => {
     const gen = wsGenRef.current;
+    const roleGen = roleGenRef.current;
     const id = ++writeIdRef.current;
     pendingWritesRef.current.set(id, patch);
     const runWrite = async () => {
@@ -548,14 +557,21 @@ export function HowAnswersPage({ client: injectedClient }: { client?: RuntimeAda
           await ensureOpen(own);
           // The owner left this workspace while the connection opened: send nothing for it.
           if (gen !== wsGenRef.current) return;
+          // The role is read again after the wait: a member who became a helper meanwhile sends nothing.
+          if (roleGen !== roleGenRef.current && !editableRef.current) {
+            throw new Error(t("ans.err.ownerOnly"));
+          }
           // Only the changed field goes; the server merges it into the stored record, so another client's newer value
           // for a field this page did not touch is never written back from an older copy.
           const res = await own.request("answers.set", { shop, ...patch });
           if (gen !== wsGenRef.current) return;
           const next: AnswerStyle = { tone: res.tone, length: res.length, instructions: res.instructions };
           committedRef.current = next;
-          editableRef.current = res.editable;
-          setEditable(res.editable);
+          // A response from before a role change describes the old permission: the newer read owns `editable`.
+          if (roleGen === roleGenRef.current) {
+            editableRef.current = res.editable;
+            setEditable(res.editable);
+          }
           setOffline(false);
         } catch (error: unknown) {
           if (gen === wsGenRef.current) {
