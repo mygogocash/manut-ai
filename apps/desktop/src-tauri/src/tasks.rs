@@ -770,6 +770,12 @@ pub(crate) fn run_capped(exe: &Path, argv: &[String], limit: Duration, cap: u64)
     run_until(exe, argv, true, &[], &[], &[], limit, cap)
 }
 
+/// `run_capped` that also strips `unset` variables and adds `env` for the child (repo_clone.rs `gh repo list` drops
+/// inherited token and debug variables and caps JSON output at 512 KiB).
+pub(crate) fn run_env_capped(exe: &Path, argv: &[String], env: &[(&str, &str)], unset: &[&str], limit: Duration, cap: u64) -> Result<Ran, String> {
+    run_until(exe, argv, true, &[], env, unset, limit, cap)
+}
+
 /// What a program answered, as bytes (`run_capped_bytes`).
 pub(crate) struct RanBytes {
     pub code: Option<i32>,

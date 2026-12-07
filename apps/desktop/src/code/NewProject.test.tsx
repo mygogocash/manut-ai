@@ -62,6 +62,76 @@ describe("the steps", () => {
     expect(draw({ ...step, busy: false })).not.toMatch(/<input[^>]*disabled=""[^>]*data-testid="np-clone-url"/);
   });
 
+  it("renders git's streamed percentage progress bar instead of elapsed seconds once progress arrives (item 258b)", () => {
+    const step: NewStep = {
+      at: "clone",
+      url: "a/shop-site",
+      path: "~/shop-site",
+      own: false,
+      busy: true,
+      progress: { stage: "receiving", percent: 67 },
+      why: null,
+    };
+    const html = draw(step);
+    expect(words(html)).toContain(t("proj.cloningStage", { name: "shop-site", stage: t("proj.stage.receiving"), percent: 67 }));
+    expect(html).toContain('role="progressbar"');
+    expect(html).toContain('aria-valuenow="67"');
+    expect(html).toContain('data-stage="receiving"');
+    expect(html).toContain("width:67%");
+  });
+
+  it("draws the GitHub repository picker in ready, filtered, empty, signed-out, missing-gh, and failed states (item 258b)", () => {
+    const base: NewStep = { at: "clone", url: "fon/web-store", path: "~/web-store", own: false, busy: false, why: null };
+    const ready = draw(base, {
+      repoPicker: {
+        kind: "loaded",
+        list: {
+          state: "ready",
+          repos: [
+            { fullName: "fon/web-store", owner: "fon", name: "web-store", description: "Storefront", private: true, updatedAt: "" },
+            { fullName: "fon/api", owner: "fon", name: "api", description: "Backend", private: false, updatedAt: "" },
+          ],
+          error: "",
+        },
+      },
+    });
+    expect(ready).toContain('data-testid="np-repos-filter"');
+    expect(ready).toContain('data-repo="fon/web-store"');
+    expect(ready).toContain('aria-pressed="true"');
+    expect(ready).toContain('data-repo="fon/api"');
+    expect(words(ready)).toContain(t("proj.reposPrivate"));
+    expect(words(ready)).toContain(t("proj.reposPublic"));
+
+    const noMatch = draw(base, {
+      repoFilter: "does-not-exist",
+      repoPicker: {
+        kind: "loaded",
+        list: {
+          state: "ready",
+          repos: [{ fullName: "fon/web-store", owner: "fon", name: "web-store", description: "", private: true, updatedAt: "" }],
+          error: "",
+        },
+      },
+    });
+    expect(noMatch).toContain('data-testid="np-repos-nomatch"');
+
+    const signedOut = draw(base, { repoPicker: { kind: "loaded", list: { state: "not_signed_in", repos: [], error: "" } } });
+    expect(words(signedOut)).toContain(t("proj.reposNotSignedIn"));
+
+    const missing = draw(base, { repoPicker: { kind: "loaded", list: { state: "not_installed", repos: [], error: "" } } });
+    expect(words(missing)).toContain(t("proj.reposNotInstalled"));
+
+    const failed = draw(base, {
+      repoPicker: {
+        kind: "loaded",
+        list: { state: "failed", repos: [], error: "HTTP 502 ghp_abcdefghijklmnopqrstuvwxyz0123456789" },
+      },
+      onRetryRepos: noop,
+    });
+    expect(failed).toContain('data-testid="np-repos-retry"');
+    expect(failed).not.toContain("ghp_abcdefghijklmnopqrstuvwxyz0123456789");
+  });
+
   it("a clone's refusal is said in words, and git's own line is masked", () => {
     expect(projectWhy("not_github")).toBe(t("proj.why.not_github"));
     expect(projectWhy("clone_failed:fatal: repository not found")).toBe(t("proj.why.clone_failed", { error: "fatal: repository not found" }));

@@ -16,6 +16,7 @@ import { readGitSettings } from "../code/command";
 import { readCleaned, readKept, readMade, readReleased, readRemoved, type LaneLanded, type LaneRemoveAsk } from "../code/laneBranch";
 import { readAgentConfig } from "../settings/mcp/agentConfig";
 import { readInstallAsk, readInstallDone, readLinkRead, readSkillReads } from "../runtime/skillBundle";
+import { readCloneProgress, readGithubRepoList, type CloneProgress } from "../code/cloneFrom";
 import { readAsk, readDone, readDraft, readMadeProject, readPulled, readRepoAsk, readTools, type MergeMark, type MergeMethod } from "../code/source";
 import { type ProviderPatch, type ProviderView, type SignIn } from "../settings/providers/model";
 import { readFound } from "../importPast/offer";
@@ -374,11 +375,23 @@ export class TauriHost implements SessionHost, BuddyHost, OwnKeyHost {
     if (!made) throw new Error("unread");
     return made;
   }
-  async projectClone(url: string, path: string) {
-    const { invoke } = await this.core();
-    const made = readMadeProject(await invoke<unknown>("project_clone", { url, path }));
+  async projectClone(url: string, path: string, onProgress?: (progress: CloneProgress) => void) {
+    const { invoke, Channel } = await this.core();
+    const ch = new Channel<unknown>();
+    ch.onmessage = (raw) => {
+      if (!onProgress) return;
+      const p = readCloneProgress(raw);
+      if (p) onProgress(p);
+    };
+    const made = readMadeProject(await invoke<unknown>("project_clone", { url, path, onProgress: ch }));
     if (!made) throw new Error("unread");
     return made;
+  }
+  async projectGithubRepos() {
+    const { invoke } = await this.core();
+    const list = readGithubRepoList(await invoke<unknown>("project_github_repos"));
+    if (!list) throw new Error("unread");
+    return list;
   }
   async repoAsk(folder: string, name: string, isPublic: boolean) {
     const { invoke } = await this.core();
