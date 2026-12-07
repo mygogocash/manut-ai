@@ -36,17 +36,25 @@ export function MachineEditorPanel({ m, remote, name, chat }: { m: MacStrings; r
   // ends) and the card goes, focus moves to an enabled control beside it and not to the page's top.
   const home = useRef<HTMLElement | null>(null);
   const hadFocus = useRef(false);
+  const droppedOpening = useRef(false);
   // Switching machines without remounting drops the prior machine's project and editor choices.
   useEffect(() => {
     setProject("");
     setEditor("");
   }, [remote]);
   // Unmounting or switching to another machine or chat invalidates any opening still waiting for a passkey or answer.
-  useEffect(() => {
+  // A layout effect, so the recovery flag is set before the focus effect below reads it in this same commit. When an opening
+  // is dropped but the card stays (the new machine lists the same project and editor), its Open button was disabled under
+  // the person's focus and A's answer will now be ignored, so recovery is scheduled here; the focus effect still acts only
+  // if focus is on the card or lost.
+  useLayoutEffect(() => {
     setOpened(null);
+    returnFocus.current = droppedOpening.current && shown;
+    droppedOpening.current = false;
     inFlight.current = null;
-    returnFocus.current = false;
     return () => {
+      // The cleanup runs before the next body, so it is where an opening still pending is seen.
+      droppedOpening.current = inFlight.current !== null;
       turn.current += 1;
       inFlight.current = null;
     };

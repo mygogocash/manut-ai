@@ -304,6 +304,24 @@ it("falls back to the first remaining project or editor when the picked one disa
   expect(document.activeElement).toBe(screen.getByTestId("beside"));
 });
 
+it("returns focus to Open when a machine switch drops a pending opening and the card stays", async () => {
+  const first = stand(["vscode", "zed"], { projects: PROJECTS });
+  const second = stand(["vscode", "zed"], { projects: PROJECTS });
+  const { rerender } = render(<MachineEditorPanel m={m} remote={first.remote as unknown as MacRemote} name="First Mac" />);
+  const button = screen.getByTestId("machine-editor-open") as HTMLButtonElement;
+  button.focus();
+  fireEvent.submit(button.closest("form")!);
+  expect(document.activeElement).toBe(screen.getByTestId("machine-editor"));
+  first.state.busy = true;
+  rerender(<MachineEditorPanel m={m} remote={first.remote as unknown as MacRemote} name="First Mac" />);
+  // The second machine lists the same project and editor ids, so the card stays; the first machine's answer is now ignored.
+  rerender(<MachineEditorPanel m={m} remote={second.remote as unknown as MacRemote} name="Second Mac" />);
+  expect(document.activeElement).toBe(screen.getByTestId("machine-editor-open"));
+  await act(async () => first.pending[0]!.resolve({ t: "done" }));
+  expect(screen.queryByTestId("machine-editor-opened")).toBeNull();
+  expect(document.activeElement).toBe(screen.getByTestId("machine-editor-open"));
+});
+
 it("drops a late answer when switching machines without remounting or unmounting, and resets picks to the new machine", async () => {
   const first = stand(["vscode", "zed"], { projects: PROJECTS });
   const second = stand(["cursor"], { projects: [{ id: "p-other", name: "Other project", identity: null }] });
