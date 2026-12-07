@@ -1,0 +1,7 @@
+# Item rfc6b: OpsConsole and OneShop in smaller parts
+
+| Date | Decision | Why | By | Undo by |
+| --- | --- | --- | --- | --- |
+| 7 Dec 2026 | `OpsConsole` keeps all its state and effects. Its side menu, the shop header with its tabs, the shop body and the shop page are plain function components in `ops/OpsConsoleParts.tsx`, and the "back online, read again" effect is a hook beside them, called at the same place. | A move with no change of behaviour: same props, same markup, same class names, ids and words. The parts take callbacks, so no state shape is shared or changed. | Claude | revert the commit |
+| 7 Dec 2026 | `OneShop` keeps the pause's state (asking, busy, error, done, checking, unsure) and its effects. Its header, facts list, page links and pause section are plain function components in `ops/console/OneShopParts.tsx`; its three reads, the live flag, the focus effects and the team derivation are in `ops/console/oneShopState.ts`. | The pause is the one action here, so its state and the order of its effects were left whole. Hooks for the reads, the live flag and the focus effects are declared in the order the effects had. | Claude | revert the commit |
+| 7 Dec 2026 | The layout effect that puts the ask away lists `askBox` and `focusOpener` in its dependencies. | They now come from a custom hook, so the lint rule cannot see they are refs. They never change, so the effect runs exactly when `teamIsPaused` changes, as before. | Claude | none needed |
