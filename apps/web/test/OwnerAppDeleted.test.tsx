@@ -91,7 +91,7 @@ describe("a read still out when the account is deleted", () => {
     fireEvent.click(await screen.findByTestId("shell-tab-more"));
     fireEvent.click(await screen.findByTestId("more-settings"));
     fireEvent.click(await screen.findByTestId("settings-data"));
-    fireEvent.change(await screen.findByLabelText("Type Baan Mali"), { target: { value: "Baan Mali" } });
+    fireEvent.change(await screen.findByLabelText("Type Northlight Studio"), { target: { value: "Northlight Studio" } });
     fireEvent.click(screen.getByTestId("account-delete"));
     expect(await screen.findByLabelText("Email", {}, { timeout: 5000 })).toBeTruthy();
     // The late answer says it may or may not have gone, which is the card's warning text.
