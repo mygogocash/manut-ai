@@ -16,6 +16,8 @@ import { dirname, join } from "node:path";
 import { after, describe, it } from "node:test";
 import { fileURLToPath } from "node:url";
 import { ghCalls, pullState, setBased, setPull, setReview, standInGh } from "./stand-in-gh.mjs";
+// The merge train's own tests, imported so that .github/scripts/lead-merge.test.mjs, which imports this file, runs them too.
+import "./merge-train.test.mjs";
 
 const queue = join(dirname(fileURLToPath(import.meta.url)), "pipeline-q.sh");
 const scratch = mkdtempSync(join(tmpdir(), "merge-queue-"));
@@ -199,7 +201,8 @@ function lane(name, { lookahead = 3 } = {}) {
   const env = {
     ...base, PATH: `${bin}:${process.env.PATH}`, MERGE_QUEUE_DIR: join(home, "q"), MERGE_QUEUE_SOURCED: "1",
     CR_ASKED_DIR: join(home, "q"),
-    LEAD_WORKTREE: lead, CI_WAIT_REMOTE: origin, CI_WAIT_TRIES: "1", CI_WAIT_POLL: "0", LOOKAHEAD: String(lookahead),
+    // TRAIN=1: the tests above the merge train's own keep the queue's one-at-a-time path; merge-train.test.mjs tests trains.
+    LEAD_WORKTREE: lead, CI_WAIT_REMOTE: origin, CI_WAIT_TRIES: "1", CI_WAIT_POLL: "0", LOOKAHEAD: String(lookahead), TRAIN: "1",
     BACKLOG_FAIL: join(bin, "backlog.fail"), BACKLOG_FAIL_AFTER: join(bin, "backlog.fail-after"),
   };
   git(base, home, "init", "-q", "--bare", origin);
@@ -1262,5 +1265,54 @@ describe("stacked pull requests (item 299f)", () => {
     assert.equal(p.rc, 0, p.err);
     assert.match(p.log, /could not read which pull requests are stacked on feat\/1: change their base to alpha by hand/);
     assert.deepEqual(patched(l), []);
+  });
+});
+
+describe("the merge train in the queue's pass (item mtrain)", () => {
+  /** Items 1 and 2 green on their own heads, and a gh in front of the stand-in that answers a run started on a train/
+   *  branch with a green finished run of its commit, as CI would. */
+  const twoGreen = (name) => {
+    const l = lane(name);
+    const heads = [1, 2].map((k) => l.item(k));
+    l.queue(1, 2);
+    l.runs(heads.map((sha, i) => ghRun({ id: 70 + i, branch: `feat/${i + 1}`, sha })));
+    const wrap = join(l.home, "wrap");
+    mkdirSync(wrap, { recursive: true });
+    writeFileSync(join(wrap, "gh"), `#!/bin/bash
+if [ "$1 $2" = "workflow run" ]; then
+  ref=""; prev=""; for a in "$@"; do [ "$prev" = --ref ] && ref=$a; prev=$a; done
+  case "$ref" in train/*)
+    sha=$(git --git-dir "${join(l.home, "origin.git")}" rev-parse "refs/heads/$ref")
+    jq --arg b "$ref" --arg s "$sha" '[{databaseId: 9001, attempt: 1, event: "workflow_dispatch", status: "completed", conclusion: "success", headBranch: $b, headSha: $s}] + .' \\
+      "${l.bin}/runs.json" > "${l.bin}/runs.tmp" && mv "${l.bin}/runs.tmp" "${l.bin}/runs.json" ;;
+  esac
+fi
+exec "${l.bin}/gh" "$@"
+`);
+    chmodSync(join(wrap, "gh"), 0o755);
+    return { l, heads, extra: { TRAIN: "3", TRAIN_POLL: "0", PATH: `${wrap}:${l.bin}:${process.env.PATH}` } };
+  };
+
+  it("merges the front entries by one train run when TRAIN is above 1", () => {
+    const { l, heads, extra } = twoGreen("train-pass");
+    const before = l.remote("alpha");
+    const p = l.pass(extra);
+    assert.equal(p.rc, 0, p.err);
+    assert.match(p.log, /train train\/[0-9a-f]{8}-2: #41 #42 on alpha/);
+    assert.deepEqual(l.dispatchedRefs(), [`train/${before.slice(0, 8)}-2`]);
+    assert.equal(l.remote("alpha^2"), heads[1]);
+    assert.equal(l.remote("alpha~1^2"), heads[0]);
+    assert.equal(l.file("merge-queue.txt"), "");
+  });
+
+  it("goes on one entry at a time, as before, when no train could start", () => {
+    const { l, extra } = twoGreen("train-refused");
+    writeFileSync(join(l.bin, "dispatch.fail"), "");
+    const p = l.pass(extra);
+    assert.equal(p.rc, 0, p.err);
+    assert.match(p.log, /train\/[0-9a-f]{8}-2: GitHub would not start a run/);
+    // the front, green on a head that holds alpha, goes to the queue's own path (finish-item.sh) in the same pass
+    assert.match(p.log, /merging #41 \(299z\): green on the current alpha/);
+    assert.doesNotMatch(git(gitEnvOf(l.home), l.home, "--git-dir", join(l.home, "origin.git"), "for-each-ref", "--format=%(refname)"), /refs\/heads\/train\//, "the train branch is deleted");
   });
 });
