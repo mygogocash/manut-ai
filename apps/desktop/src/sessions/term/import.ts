@@ -2,7 +2,7 @@
 // app's prefs file once, when the person presses the button, and hands back only names, `#rrggbb` colours and a font
 // (term_import.rs). Here a profile becomes the custom theme manut keeps; manut never writes back to the other app and
 // never reads it again by itself.
-import { trimEndChars } from "../../lib/linearText";
+import { endsWithAsciiCI, trimEndChars } from "../../lib/linearText";
 import { TERM_FONT_SIZE, cleanTermFont, type TermCustomTheme, type TermSettings } from "./settings";
 import { ANSI_BRIGHT, ANSI_NORMAL } from "./themes";
 
@@ -57,13 +57,12 @@ const STYLE_WORDS = [
 
 /** Strips trailing PostScript style suffixes (`[-_ ]?(Regular|...|Plain)+$`) in O(n) without regex backtracking. */
 function stripFontStyles(s: string): string {
-  const lower = s.toLowerCase();
   let end = s.length;
   let matched = false;
   while (end > 0) {
     let cut = 0;
     for (const w of STYLE_WORDS) {
-      if (end >= w.length && lower.startsWith(w, end - w.length)) {
+      if (endsWithAsciiCI(s, end, w)) {
         cut = w.length;
         break;
       }
@@ -90,7 +89,7 @@ export function fontFamilies(postscript: string): string[] {
   const words = base
     .replace(/-/g, " ")
     .replace(/([a-z])([A-Z])/g, "$1 $2")
-    .replace(/(?<![A-Z])([A-Z]+)([A-Z][a-z])/g, "$1 $2")
+    .replace(/([A-Z]+)([a-z])?/g, (all, caps: string, low: string | undefined) => (low && caps.length > 1 ? `${caps.slice(0, -1)} ${caps.slice(-1)}${low}` : all))
     .split(/\s+/)
     .filter(Boolean);
   const gaps = Math.min(words.length - 1, 4);

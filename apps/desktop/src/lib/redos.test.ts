@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { parseFenceLine, stripMarkdownLinks, trimChars, trimEndChars, trimEndWhitespaceAndChars } from "./linearText";
+import { endsWithAsciiCI, parseFenceLine, stripMarkdownLinks, trimChars, trimEndChars, trimEndWhitespaceAndChars } from "./linearText";
 import { cutQuote } from "../chat/box/quote";
 import { parseChoice } from "../chat/cards/choices";
 import { riskOf } from "../chat/cards/risk";
@@ -57,6 +57,9 @@ describe("linearText helpers", () => {
     expect(stripMarkdownLinks("[unclosed(x)", true)).toBe("[unclosed(x)");
     expect(parseFenceLine("  ```manut-helpers {\"a\":1}  ")).toEqual({ fence: "```", info: "manut-helpers", rest: "{\"a\":1}" });
     expect(parseFenceLine(`${"`".repeat(N)}\nx`)).toBeNull();
+    expect(endsWithAsciiCI("\u0130-Bold", "\u0130-Bold".length, "bold")).toBe(true);
+    expect(fontFamilies("\u0130-Bold")).toContain("\u0130");
+    expect(parseChoice("\u0130 (Recommended)")).toEqual({ title: "\u0130", desc: "", recommended: true });
   });
 });
 

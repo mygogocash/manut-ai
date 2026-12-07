@@ -74,3 +74,16 @@ export function parseFenceLine(line: string): { fence: string; info: string; res
   while (i < n && (trimmed.charCodeAt(i) === 32 || trimmed.charCodeAt(i) === 9)) i += 1;
   return { fence, info, rest: trimmed.slice(i) };
 }
+
+/** Case-insensitive ASCII suffix check ending at `end` in `s`, without `.toLowerCase()` allocation or Unicode length shifts. */
+export function endsWithAsciiCI(s: string, end: number, lowerAscii: string): boolean {
+  const len = lowerAscii.length;
+  if (end < len) return false;
+  const start = end - len;
+  for (let i = 0; i < len; i += 1) {
+    let c = s.charCodeAt(start + i);
+    if (c >= 65 && c <= 90) c += 32;
+    if (c !== lowerAscii.charCodeAt(i)) return false;
+  }
+  return true;
+}

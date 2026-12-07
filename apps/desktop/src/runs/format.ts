@@ -1,4 +1,5 @@
 // Small display helpers shared by the Runs panel and the full view.
+import { endsWithAsciiCI } from "../lib/linearText";
 import type { RunNode } from "../lib/runs";
 import type { Key } from "../i18n";
 
@@ -20,12 +21,11 @@ function stripTrailingTag(s: string): string {
 
 /** Strips repeated trailing speed tiers (`-flash`, `-ultrafast`, `-turbo`, `-fast`) in O(n). */
 function stripSpeedTiers(s: string): string {
-  const lower = s.toLowerCase();
   let end = s.length;
   while (end > 0) {
     let cut = 0;
     for (const tier of SPEED_TIERS) {
-      if (end >= tier.length && lower.startsWith(tier, end - tier.length)) {
+      if (endsWithAsciiCI(s, end, tier)) {
         cut = tier.length;
         break;
       }

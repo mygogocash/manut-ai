@@ -63,7 +63,9 @@ const num = (s: string): number => Number.parseInt(s, 10);
 /** `3 passed | 1 skipped` or `1 failed, 12 passed, 14 total` as `{ passed: 3, skipped: 1 }`. */
 function counts(list: string): Record<string, number> {
   const out: Record<string, number> = {};
-  for (const m of list.matchAll(/(?<!\d)(\d+) ([a-z]+)/g)) out[m[2]] = (out[m[2]] ?? 0) + num(m[1]);
+  for (const m of list.matchAll(/(\d+)(?: ([a-z]+))?/g)) {
+    if (m[2]) out[m[2]] = (out[m[2]] ?? 0) + num(m[1]);
+  }
   return out;
 }
 
