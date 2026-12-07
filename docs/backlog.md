@@ -125,7 +125,7 @@ Everything each depends on is done, and nothing waits on the owner.
 | 327b | My team, the rest (#483), each drawn but not built: the invite's approval card, a plan limit on Add, Add pre-filled from chat, a persistent "Needs LINE" line on a tile ... |
 | 329b | First run, the rest (#506): Manut asking the skipped questions in chat and keeping the answers (a runtime feature; the hello shows one line today), and a window closed ... |
 | 334 | The Thai dictionary for the app, from `docs/design/redesign/flows/words.html` after the owner's read as a Thai speaker (redesign). |
-| 339b | Remove on a chat in More and the drawer (#513): no removal path exists (Mac chats have none, `/app/` lists no chats yet); it goes through the shared removal approval. ... |
+| 339b | The chat row menu, and Remove on a chat in More and the drawer (#513): the phone has no chat row menu today, so this row builds it with Remove as its first entry and ... |
 
 ## Parked by the owner (4)
 
