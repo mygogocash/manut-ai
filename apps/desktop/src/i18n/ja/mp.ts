@@ -15,4 +15,7 @@ export const mp: Record<keyof typeof en, string> = {
   "mp.inHermes": "まだここでは変更できません",
   "mp.appliesChat": "このチャットに適用 · {link}",
   "mp.botSettings": "メンバーの設定",
+  "mp.price": "100万トークンあたり 入力 {input} · 出力 {output}",
+  "mp.teamWide": "このチームの Manut とのチャットすべてがこのモデルを使います。メッセージごとに月の上限に数えられます。",
+  "mp.teamUnknown": "Manut はそのモデルを提供していないため、何も変わっていません。",
 };

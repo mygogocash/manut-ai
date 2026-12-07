@@ -148,7 +148,7 @@ describe("a request opened in the app", () => {
 });
 
 describe("another host's requests (item 100b)", () => {
-  const other = { host: "azure" as const, name: "Azure DevOps", repo: "Shop Site/site", folder: "/code/az", pull: pull(31, { review: "approved", title: "PromptPay QR at checkout", url: "https://dev.azure.com/baanmali/Shop%20Site/_git/site/pullrequest/31" }) };
+  const other = { host: "azure" as const, name: "Azure DevOps", repo: "Shop Site/site", folder: "/code/az", pull: pull(31, { review: "approved", title: "PromptPay QR at checkout", url: "https://dev.azure.com/northlight/Shop%20Site/_git/site/pullrequest/31" }) };
 
   it("are listed read only in the same bands, with their host and Open on <host>, and open nothing in the app", () => {
     const opened: string[] = [];

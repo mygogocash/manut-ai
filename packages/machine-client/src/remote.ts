@@ -37,12 +37,12 @@ import { MachinePreview, PREVIEW_ID } from "./preview";
 import { SIM_ACTIONS, SIM_ID, SIM_LIST_MS, SIM_POWER_MS, readSimListing, type SimAction, type SimListing } from "./simulators";
 import { answerOption, apnsTargetOf, apnsTargetOk, decisionChallenge, fromBase64Url, pushAddressOk, mayGive, isGrant, DEVICE_ID, type ApnsTarget, type Grant, type Preference, type RemoteEditorId } from "@manut/remote-channel";
 import { type SignedDecision, allowDecision, answerDecision, proofOf } from "./decision";
-import { mayRequest, readMachine, readProjects, startPayload, type MachineInfo, type MachineProject, type WorkStart } from "./work";
+import { ROLE_PROJECTS_MAX, mayRequest, readMachine, readProjects, startPayload, type MachineInfo, type MachineProject, type MachineRoleStatus, type WorkStart } from "./work";
 import { MOVE_REQUESTS, MOVE_SLOW_MS } from "./move";
 import { FILES_MS, readFileList, readFileView, readSaved, saveFits, textHash, type RemoteFile, type RemoteFiles } from "./files";
 import type { NativePush, PhonePush } from "./notify";
 import type { PairFailure, PairResult, PairStep } from "./pair";
-import { PasskeyCancelled, type Passkeys } from "./passkeys";
+import { PasskeyCancelled, type PasskeyGet, type PasskeyRole, type Passkeys } from "./passkeys";
 import type { Timers } from "./relay";
 import { SEARCH_MS, readFound, readLimit, readQuery, type SearchFound } from "./search";
 import { REQUEST_MS } from "./session";
@@ -1521,6 +1521,33 @@ export class MacRemote {
     if (answer?.t === "done") await this.#readMachine();
     return answer;
   }
+  /// Changes what this machine is kept for (item 278g; docs/multi-machine.md, part 14, question 10), through the one path every request that asks
+  /// for a passkey takes. The machine asks for the passkey every time and binds its challenge to this exact role, so the sheet is handed the role
+  /// in the names this client was shown for its projects. Only projects this machine listed to this connection can be named, at most twenty, none
+  /// twice; anything else is not sent. Null when it was not sent or not answered.
+  async setRole(role: MachineRoleStatus): Promise<Message | null> {
+    const view = this.#view;
+    if (view.phase !== "paired" || !view.machine) return null;
+    let wanted: MachineRoleStatus;
+    let words: PasskeyRole;
+    if (role.kind === "projects") {
+      const names: string[] = [];
+      for (const id of role.projects) {
+        const listed = view.projects.find((p) => p.id === id);
+        if (!listed) return null;
+        names.push(listed.name);
+      }
+      if (role.projects.length > ROLE_PROJECTS_MAX || new Set(role.projects).size !== role.projects.length) return null;
+      wanted = { kind: "projects", projects: [...role.projects] };
+      words = { kind: "projects", names };
+    } else if (role.kind === "any" || role.kind === "named") {
+      wanted = { kind: role.kind };
+      words = { kind: role.kind };
+    } else return null;
+    const answer = await this.#operate("set_role", { role: wanted }, false, undefined, undefined, null, undefined, { role: words });
+    if (answer?.t === "done") await this.#readMachine();
+    return answer;
+  }
   /// Moving a project (item 108i, move.ts). `moveOpen` is the request that asks for a passkey, so it goes through the one path every
   /// such request takes; `moveAsk` carries the rest, which name a move this machine made after one and need none. Neither sends a
   /// name but the three of the request table, and neither while this connection may not (Work, and the machine serves it).
@@ -1744,7 +1771,8 @@ export class MacRemote {
   /** `sent`, for a save (item 278i), says whether a request that may write has gone without an answer this call used: set as
    *  each request that could act goes, and cleared when the first is answered with a challenge, which acted on nothing. A
    *  null result with it set is a save whose fate is not known. */
-  async #operate(name: string, payload: Message, own = false, ms?: number, firstMs?: number, read: number | null = null, sent?: { maybe: boolean }): Promise<Message | null> {
+  /** `words`, for a role (item 278g), is handed to the passkey sheet beside its purpose, so a sheet that shows its own words names what it binds. */
+  async #operate(name: string, payload: Message, own = false, ms?: number, firstMs?: number, read: number | null = null, sent?: { maybe: boolean }, words?: Pick<PasskeyGet, "role">): Promise<Message | null> {
     const view = this.#view, mac = this.#mac, link = this.#link;
     if (!mac || !link || view.phase !== "paired" || view.operation.busy || view.operation.confirm || !this.may(name, payload, own)) return null;
     const info = view.machine;
@@ -1782,7 +1810,7 @@ export class MacRemote {
       if (!current() || this.#backend.now() >= (first.expiresAt as number)) return finish(null);
       state({ busy: true, note: null, confirm: null });
       try {
-        const passkey = await this.#backend.passkeys.get({ rpId: mac.rpId, challenge: signed, credentialId: mac.credentialId, ...(name === "send_file" ? { purpose: "send" as const } : ["start", "send", "view_open", "view_input", "term_open", "move_out", "move_in", "revoke", "update", "pair_code", "pair_allow", "set_level", "file_read", "file_save", "editor_open"].includes(name) ? { purpose: name as import("./passkeys").PasskeyPurpose } : {}) });
+        const passkey = await this.#backend.passkeys.get({ rpId: mac.rpId, challenge: signed, credentialId: mac.credentialId, ...(name === "send_file" ? { purpose: "send" as const } : ["start", "send", "view_open", "view_input", "term_open", "move_out", "move_in", "revoke", "update", "pair_code", "pair_allow", "set_level", "set_role", "file_read", "file_save", "editor_open"].includes(name) ? { purpose: name as import("./passkeys").PasskeyPurpose } : {}), ...words });
         if (!current()) return finish(null);
         if (sent) sent.maybe = true;
         return finish(await this.#ask({ ...request, passkey: proofOf(first.nonce as string, passkey) }, ms ?? (name === "revoke" ? REQUEST_MS : undefined)));

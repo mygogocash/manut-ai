@@ -42,6 +42,9 @@ skill of anything repetitive). Read the one that fits before doing the work by h
   redesign), each reporting to a file and fixing only clear bugs no open pull request owns (`launch-qa.sh`).
 - `codex-review`: read-only reviews by Codex on the ChatGPT sign-in: the wording review and applying it, and audits of the
   spec or the plan, whose findings are checked in the code before anyone builds on them (`codex-review.sh`).
+- `coderabbit-standard`: how CodeRabbit reviews here, and the rules in `.claude/rules/coderabbit-*.md` that answer what
+  it flags most. Refresh them from its findings (`cr-pull.py`, `cr-stats.py`), and track the review rounds a pull
+  request takes, which was a median of 3 on 6 Dec 2026.
 
 Which model does what (the owner, 25 Nov): think with the strongest model, execute with a lighter one. The lead and
 any item with unsettled design or a safety rule use Opus or Fable; carrying out a clear plan uses Sonnet;

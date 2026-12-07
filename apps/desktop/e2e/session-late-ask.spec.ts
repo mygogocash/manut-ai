@@ -75,7 +75,7 @@ for (const theme of SHOTS ? (["dark", "light"] as const) : (["dark"] as const)) 
     await expect(page.getByTestId("send")).toBeVisible();
     await expect(card.getByTestId("card-subagent")).toHaveText("Subagent Write gamma to c.txt asks");
     await expect(card.locator(".card-cmd")).toHaveText("echo gamma > c.txt");
-    await expect(card.locator(".card-btn")).toHaveText(["Deny", "Allow once", "Allow for session"]);
+    await expect(card.locator(".card-btn")).toHaveText(["Not now", "Approve", "Allow for the rest of this chat"]);
     await expect(page.getByTestId("session-status")).toHaveText("Needs you");
     await expect(row).toHaveAttribute("data-needs-you", "true");
     await expect(row.getByTestId("needs")).toBeVisible();
@@ -84,12 +84,12 @@ for (const theme of SHOTS ? (["dark", "light"] as const) : (["dark"] as const)) 
     await page.getByTestId("bot-friren").click();
     await expect(page.getByTestId("needs-strip")).toContainText("1 needs you");
     await row.click();
-    await page.getByTestId("card-approval").locator(".card-btn", { hasText: "Allow once" }).click();
+    await page.getByTestId("card-approval").locator(".card-btn", { hasText: "Approve" }).click();
     // the answer went to the agent with no turn running
     const approve = (await calls(page)).filter((c) => c.input?.kind === "approve");
     expect(approve.map((c) => c.input?.choice)).toEqual(["once"]);
     // the card settles; the subagent runs on and hands back; the session is Ready again
-    await expect(page.getByTestId("card-line").filter({ hasText: "echo gamma > c.txt" })).toContainText("Allowed once");
+    await expect(page.getByTestId("card-line").filter({ hasText: "echo gamma > c.txt" })).toContainText("Approved");
     await expect(page.getByTestId("subagent-row")).toHaveAttribute("data-state", "done");
     await expect(page.getByTestId("subagent-row").getByTestId("subagent-line")).toHaveText("WROTE");
     await expect(page.getByTestId("session-background")).toHaveCount(0);

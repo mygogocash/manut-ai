@@ -104,7 +104,7 @@ describe("routing", () => {
     render(<App setup={{ api: createFakeApi(), mode: "fake" }} />);
     fireEvent.click(screen.getByRole("link", { name: "Delete a workspace's data: waiting for you" }));
     expect(window.location.pathname).toBe("/delete/demo-delete");
-    expect(await screen.findByRole("article", { name: "Delete everything Manut AI stores for Khao Soi Nimman?" }))
+    expect(await screen.findByRole("article", { name: "Delete everything Manut AI stores for Noi Photography?" }))
       .toBeTruthy();
     expect(screen.getByText("Practice mode. This page uses sample data and deletes nothing real.")).toBeTruthy();
   });
@@ -149,8 +149,8 @@ describe("routing", () => {
     const { unmount } = render(<App setup={{ api: createFakeApi(), mode: "fake" }} />);
     const list = screen.getByRole("list", { name: "Link codes for a workspace's People page" });
     expect(within(list).getAllByRole("listitem").map((item) => item.textContent)).toEqual([
-      `${PRACTICE_OWNER_CODES.dao}: Dao's account. It links Sabai Tea.`,
-      `${PRACTICE_OWNER_CODES.fon}: Fon's account, which Baan Mali already has. Nothing changes.`,
+      `${PRACTICE_OWNER_CODES.dao}: Dao's account. It links Willow Tutoring.`,
+      `${PRACTICE_OWNER_CODES.fon}: Fon's account, which Northlight Studio already has. Nothing changes.`,
       `${PRACTICE_OWNER_CODES.guest}: another account. It links a workspace with no account, and is refused for one that has one.`,
       `${PRACTICE_OWNER_CODES.ranOut}: a code that has run out.`,
     ]);
@@ -182,7 +182,7 @@ describe("routing", () => {
 
     fireEvent.click(screen.getByRole("link", { name: "Waiting for you, with the one-time permission step" }));
     expect(window.location.pathname).toBe("/approve/demo");
-    expect(await screen.findByText("Sends a reply to Khun Ploy on LINE. It can't be unsent.")).toBeTruthy();
+    expect(await screen.findByText("Sends a reply to Ploy on LINE. It can't be unsent.")).toBeTruthy();
     expect(screen.getByText("Practice mode. This page uses sample data and sends nothing.")).toBeTruthy();
 
     act(() => {

@@ -42,7 +42,7 @@ function lane(id: string, title: string, over: Partial<LaneRowInput> & { cwd?: s
 const rows = () => ({
   shop: [
     lane("s1", "PromptPay QR at checkout", { lane: PASS.reduce((l, ev, i) => noteLane(l, ev, 1_000 + i), emptyLane()) }),
-    lane("s2", "Fix stock sync with Shopee", { turn: { status: "Running the tests", startedAt: 1 } }),
+    lane("s2", "Fix invoice sync with Xero", { turn: { status: "Running the tests", startedAt: 1 } }),
     lane("s3", "Thai date format", { asks: ["Which year should customers see: 2026 or 2569?"] }),
     lane("s4", "Old receipt layout", { rec: { id: "s4", agent: "claude", cwd: "/w/shop", status: "failed", error: "Claude Code stopped." } }),
     lane("s5", "Part 1", { helperOf: { lead: "s1", index: 0 } }),

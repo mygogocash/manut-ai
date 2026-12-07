@@ -56,7 +56,9 @@ import { customizeApi, readBudget, scheduledApi } from "./controls";
 import { accountOnlyDataApi, dataApi, hasHeldDeletion, sitesApi } from "./sites";
 import { MacTab } from "./mac/MacTab";
 import type { Ask } from "./needs";
+import { createActiveWorkspaceStore, type ActiveWorkspaceStore } from "./activeWorkspace";
 import { createWebPrefsStore } from "./prefs";
+import { isAppChatPath } from "../open/chatLink";
 import type { PracticeBackend } from "./mac/practice";
 import { isUnknown } from "@manut/approval-core";
 import type { AppStrings } from "./strings";
@@ -108,7 +110,16 @@ export function tabOfView(view: ShellView, pinned: ReadonlySet<string> = new Set
   return view === "today" || view === "needs" ? "home" : view === "chat" ? "manut" : "more";
 }
 
-const go = (view: ShellView) => {
+/// Opens a view. From a chat's own address (`/app/chat/...`) the path has to change too: the hash alone leaves the chat path
+/// matching, so the chat would stay on screen. A pushed path is announced as `popstate` (what `usePathname` listens to) and
+/// `hashchange` (what the shell's hash reader listens to), since `pushState` fires neither.
+export const go = (view: ShellView) => {
+  if (isAppChatPath(window.location.pathname)) {
+    window.history.pushState(null, "", `/app/#${view}`);
+    window.dispatchEvent(new PopStateEvent("popstate"));
+    window.dispatchEvent(new HashChangeEvent("hashchange"));
+    return;
+  }
   window.location.hash = view;
 };
 
@@ -130,10 +141,15 @@ export interface OwnerShellProps {
   /// The Manut tab's conversation and the requests in it (item 342), for a signed-in person; null otherwise, when the
   /// Chat view shows the app's Chat view as before.
   thread?: Omit<ManutThreadProps, "s"> | null;
+  /// The address is one chat's own (`/app/chat/...`): the Chat view then draws `body`, that chat, and keeps the companion
+  /// mounted but hidden, so a message still on its way is not lost. Without it the Chat view is the companion.
+  linkedChat?: boolean;
   /// Practice mode keeps what a person pins in memory only and writes nothing; the real app keeps it on this device.
   mode?: ApiMode;
   /// A store to keep the pins in, for a test; else this app's own (src/app/prefs.ts).
   prefs?: MobilePrefsStore;
+  /// A store to keep the chosen workspace in, for a test; else this app's own (src/app/activeWorkspace.ts, item 344c).
+  workspaceStore?: ActiveWorkspaceStore;
   /// The requests that wait, for Search to look through (Search reads what is loaded and asks for nothing).
   asks?: readonly Ask[];
   /// What Settings shows of the person: their name and workspace, and signing out. Nothing while signed out.
@@ -202,6 +218,8 @@ export function OwnerShell(props: OwnerShellProps) {
   // One store for as long as the mode stays the same, so the pins are read once and Practice's stay in memory.
   const { mac, mode, prefs: given } = props;
   const prefs = useMemo(() => given ?? createWebPrefsStore({ mode: mode ?? "live" }), [given, mode]);
+  const { workspaceStore: givenWorkspace } = props;
+  const workspaceStore = useMemo(() => givenWorkspace ?? createActiveWorkspaceStore({ mode: mode ?? "live" }), [givenWorkspace, mode]);
   // Settings or Search, over the page: either is modal, and closing it only closes it.
   const [top, setTop] = useState<"settings" | "search" | null>(null);
   const voice = useMemo(() => webSpeechVoice(), []);
@@ -211,16 +229,31 @@ export function OwnerShell(props: OwnerShellProps) {
   );
   return (
     <MobileHostProvider host={host}>
-      <Shell {...props} top={top} setTop={setTop} />
+      <Shell {...props} workspaceStore={workspaceStore} top={top} setTop={setTop} />
     </MobileHostProvider>
   );
 }
 
-function Shell({ s, view, signedIn, waiting, practice, notes, body, home, mac, asks = [], account, workspaces, onAccountDeleted, thread = null, top, setTop }: OwnerShellProps & { top: "settings" | "search" | null; setTop: (top: "settings" | "search" | null) => void }) {
+function Shell({ s, view, signedIn, waiting, practice, notes, body, home, mac, asks = [], account, workspaces, onAccountDeleted, thread = null, linkedChat = false, workspaceStore, top, setTop }: OwnerShellProps & { workspaceStore: ActiveWorkspaceStore; top: "settings" | "search" | null; setTop: (top: "settings" | "search" | null) => void }) {
   const w = s.shell;
   // The workspace Scheduled, Customize and Budget work on (item 344a): the one the person chose in Settings, else the first they own.
   // It is this page's own state and sends nothing; a workspace the person is no longer in falls back to the default.
-  const [chosen, setChosen] = useState<string | null>(null);
+  // It starts as the one kept across a reload (item 344c). A kept id the person is not in, or that has not loaded yet, only falls back
+  // to the default below and is not erased, so a slow or failed read of the list cannot lose the choice.
+  const [chosen, setChosenState] = useState<string | null>(() => workspaceStore.get());
+  const setChosen = useCallback((id: string) => {
+    setChosenState(id);
+    workspaceStore.set(id);
+  }, [workspaceStore]);
+  // Signing out forgets it, once, when the session ends (a page that opens signed out has nothing to forget).
+  const wasSignedIn = useRef(signedIn);
+  useEffect(() => {
+    if (wasSignedIn.current && !signedIn) {
+      workspaceStore.set(null);
+      setChosenState(null);
+    }
+    wasSignedIn.current = signedIn;
+  }, [signedIn, workspaceStore]);
   // One empty list for a page with no workspaces, so what follows the list does not change at every drawing.
   const shops = workspaces?.shops ?? NO_SHOPS;
   const active = shops.find((one) => one.id === chosen) ?? defaultWorkspace(shops);
@@ -327,16 +360,26 @@ function Shell({ s, view, signedIn, waiting, practice, notes, body, home, mac, a
 
   // A view opened takes the focus on its title, so a screen reader says where it is, and the drawer closes behind it.
   const first = useRef(true);
+  const menuNow = useRef(menu);
+  menuNow.current = menu;
+  // A view that changed under an open drawer (browser Back, a hash change) cannot take the focus yet: the page is inert while the
+  // drawer is open, and a focus call on it does nothing. The focus waits for the drawer to close (CodeRabbit, 6 Dec 2026, on #505).
+  const titleWaits = useRef(false);
+  const focusTitle = () => {
+    // The page's own heading takes it when there is one (it is only focusable by script once given a tabindex).
+    const own = page.current?.querySelector<HTMLElement>("h1");
+    if (own) own.tabIndex = -1;
+    (own ?? title.current)?.focus();
+  };
   useEffect(() => {
+    const drawerWasOpen = menuNow.current;
     setMenu(false);
     if (first.current) {
       first.current = false;
       return;
     }
-    // The page's own heading takes it when there is one (it is only focusable by script once given a tabindex).
-    const own = page.current?.querySelector<HTMLElement>("h1");
-    if (own) own.tabIndex = -1;
-    (own ?? title.current)?.focus();
+    if (drawerWasOpen) titleWaits.current = true;
+    else focusTitle();
   }, [view]);
   useEffect(() => {
     if (wide) setMenu(false);
@@ -352,6 +395,12 @@ function Shell({ s, view, signedIn, waiting, practice, notes, body, home, mac, a
     if (menu || !backToMenu.current) return;
     backToMenu.current = false;
     document.querySelector<HTMLElement>("[data-menu]")?.focus();
+  }, [menu]);
+  // After the effect above, so a title that waited for the drawer is the last to take the focus.
+  useEffect(() => {
+    if (menu || !titleWaits.current) return;
+    titleWaits.current = false;
+    focusTitle();
   }, [menu]);
 
   // Search opened from the drawer: the row it came from is inert once the drawer shuts, and the overlay's own handback to "where
@@ -396,6 +445,12 @@ function Shell({ s, view, signedIn, waiting, practice, notes, body, home, mac, a
       : { id, label: id === "shops" ? w.workspaces : id === "scheduled" ? s.controls.scheduled : id === "customize" ? s.controls.customize : s.tabs.mac },
   );
   const open = (to: ShellView) => () => {
+    // The row for the page already on screen goes nowhere, so no view change will give the focus a place: the drawer closes as for any
+    // close that goes nowhere, and the focus returns to the menu button (CodeRabbit, 6 Dec 2026, on #505).
+    if (to === view) {
+      closeMenu();
+      return;
+    }
     setMenu(false);
     go(to);
   };
@@ -544,8 +599,8 @@ function Shell({ s, view, signedIn, waiting, practice, notes, body, home, mac, a
           // would otherwise be lost with the thread, and its failure would land on an instance nobody sees. Sign-out and a
           // changed workspace still clear it (`thread` goes null; ManutThread is keyed by workspace). A Call request made on Home
           // waits in `callFor` and reaches the thread only once Chat shows, so the microphone never opens on a hidden view.
-          <div style={{ display: view === "chat" ? "contents" : "none" }} data-testid="companion-slot">
-            <ManutThread s={s} {...thread} visible={view === "chat"} call={{ on: calling && view === "chat", set: setCalling }} onCanSend={onCanSend} />
+          <div style={{ display: view === "chat" && !linkedChat ? "contents" : "none" }} data-testid="companion-slot">
+            <ManutThread s={s} {...thread} visible={view === "chat" && !linkedChat} call={{ on: calling && view === "chat" && !linkedChat, set: setCalling }} onCanSend={onCanSend} />
           </div>
         )}
         {homeView ??
@@ -575,7 +630,7 @@ function Shell({ s, view, signedIn, waiting, practice, notes, body, home, mac, a
                 <CustomizePage key={activeId} words={s.controls} api={customize} />
               </div>
             </div>
-          ) : view === "chat" && thread ? null : (
+          ) : view === "chat" && thread && !linkedChat ? null : (
           <div className="pf-scroll">
             {/* As the owner's other pages (OWNER_MAIN): a word with nowhere to break breaks at its card's edge. */}
             <div ref={page} className="pf-page" aria-live="polite" style={{ overflowWrap: "anywhere" }}>

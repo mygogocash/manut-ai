@@ -59,6 +59,7 @@
 /// Only the Worker reaches these paths, and writes also need its `x-chat` header, the same defence in depth as
 /// `x-memory` and `x-model`.
 
+import { priceOf } from "./model-price";
 import { OWNER_SESSION } from "./people";
 import { shopSessionWorks } from "./people-store";
 import { chatRemoval } from "./removal-approval";
@@ -66,6 +67,9 @@ import { actorOr, auditPutSync, type AuditActor } from "./audit-log";
 import { readJsonBody } from "./body";
 import { isValidTenant } from "./companies";
 import { keyPages, sortableId } from "./pilot-store";
+// The two stores call each other's functions only when a request runs, never as they load, so the cycle is safe: a chat link
+// copies a conversation (`threadSnapshot`), and deleting a conversation ends its links (`endThreadLinks`).
+import { endThreadLinks } from "./chat-link-store";
 import { foldQuery, MAX_QUERY_CHARS, snippetOf } from "./search-match";
 
 /// The most threads a shop keeps, and messages a thread keeps, the owner's and Buddy's both counted. Companion segments are
@@ -169,6 +173,8 @@ const keys = {
   messages: (tenant: string) => `chat-msg:${enc(tenant)}:`,
   /// One thread's messages. The colon after the id keeps one thread's prefix from matching another's.
   thread: (tenant: string, id: string) => `chat-msg:${enc(tenant)}:${id}:`,
+  /// The shop's choice of the model Buddy answers with (item 238i): one short string, kept beside the threads.
+  model: (tenant: string) => `chat-model:${enc(tenant)}`,
   message: (tenant: string, id: string, n: number) => `chat-msg:${enc(tenant)}:${id}:${String(n).padStart(6, "0")}`,
 };
 
@@ -321,6 +327,7 @@ export function companionOf(kv: SyncKvStorage, tenant: string): { current: Threa
 /// - `GET /chat/thread?tenant=&id=&before=&limit=`: one thread and a page of its messages, oldest first, the newest page
 ///   unless `before` names the message the page ends before, with the id to ask the next page before (`next`);
 /// - `GET /chat/export?tenant=`: every thread with every message, for the tenant export;
+/// - `GET /chat/model?tenant=` and `POST /chat/model` with `{ model }`: the shop's choice of Buddy's model (item 238i);
 /// - `POST /chat/pin` with `{ thread, pinned }`: the owner's pin on a task thread (item 343);
 /// - `POST /chat/admit`, `POST /chat/commit` and the removal steps `/chat/removal`, `/chat/removal/decision`, `/chat/delete`,
 ///   the Worker's writes with its `x-chat` header. The last consumes an exact settled approval; there is no direct delete.
@@ -332,6 +339,7 @@ export async function chatTenantRoute(storage: DurableObjectStorage, request: Re
     if (url.pathname === "/chat/thread") return readThread(storage.kv, tenant, url);
     if (url.pathname === "/chat/companion") return json(companionOf(storage.kv, tenant));
     if (url.pathname === "/chat/export") return json(exportChat(storage.kv, tenant));
+    if (url.pathname === "/chat/model") return json({ model: storage.kv.get<string>(keys.model(tenant)) ?? null });
     return json({ error: "not_found" }, 404);
   }
   if (request.headers.get("x-chat") !== "1") return json({ error: "forbidden" }, 403);
@@ -392,6 +400,25 @@ export async function chatTenantRoute(storage: DurableObjectStorage, request: Re
       const actor = actorOr(body.actor, { kind: "owner" });
       const pinned = body.pinned;
       answer = storage.transactionSync(() => pin(storage.kv, tenant, thread, pinned, actor));
+      break;
+    }
+    case "/chat/model": {
+      // Exactly the tenant, the model and who asked. The Worker has checked the model against the gateway's price table; the
+      // object checks it again, so a model the gateway cannot price (and so cannot cap) is never kept, whoever writes.
+      if (typeof body.model !== "string" || priceOf(body.model) === null ||
+          !Object.keys(body).every((key) => ["tenant", "model", "actor"].includes(key))) {
+        return json({ error: "invalid_request" }, 400);
+      }
+      const actor = actorOr(body.actor, { kind: "owner" });
+      const model = body.model;
+      answer = storage.transactionSync(() => {
+        // Choosing the model already chosen changes nothing and writes no audit entry, as a pin that is set does not.
+        if ((storage.kv.get<string>(keys.model(tenant)) ?? null) === model) return { status: 200, body: { model } };
+        storage.kv.put(keys.model(tenant), model);
+        auditPutSync(storage.kv, tenant, actor ? { actor, action: "chat.model_changed", subject: { model }, outcome: "ok" } : null,
+          "chat.model_changed");
+        return { status: 200, body: { model } };
+      });
       break;
     }
     case "/chat/removal": {
@@ -543,6 +570,9 @@ function remove(kv: SyncKvStorage, tenant: string, id: string, owner: string, ap
   const title = threads.find(one => one.id === id)!.title;
   if (permission.detail.title !== title) return { status: 409, body: { error: "thread_changed" } };
   kv.put(chatRemoval.key(tenant, approval), chatRemoval.consumed(permission.stored, now));
+  // Deleting a conversation switches its chat links off in the same transaction, so no copy of it opens afterwards
+  // (chat-link-store.ts).
+  endThreadLinks(kv, tenant, id, now);
   const doomed = [...kv.list({ prefix: keys.thread(tenant, id) })].map(([key]) => key);
   for (const key of doomed) kv.delete(key);
   const rest = threads.filter((one) => one.id !== id);
@@ -575,10 +605,23 @@ function readThread(kv: SyncKvStorage, tenant: string, url: URL): Response {
   return json({ thread: threadView(thread), messages: shown.map(messageView), next: more ? shown[0]!.id : null });
 }
 
+/// One conversation's title, how many messages it holds, and its newest `limit` messages, oldest first, for a chat link's
+/// copy (chat-link-store.ts), or null when the shop has no such conversation. A file is named, never given: a copy never
+/// holds a file's words. Read inside the caller's transaction, so the copy is the conversation at one moment.
+export function threadSnapshot(kv: SyncKvStorage, tenant: string, id: string, limit: number):
+  { title: string; count: number; messages: { from: "owner" | "buddy"; text: string; at: number; file?: string }[] } | null {
+  const thread = readThreads(kv, tenant).find((one) => one.id === id);
+  if (!thread) return null;
+  return { title: thread.title, count: thread.count, messages: lastMessages(kv, tenant, id, limit).map((message) => ({
+    from: message.from, text: message.text, at: message.at, ...(message.file ? { file: message.file.name } : {}) })) };
+}
+
 /// Every thread, newest first, each with every message, oldest first: what the tenant export carries as `chat`. A message's
 /// file goes with it, name and words, since the export promises everything the owner gave the chat.
-function exportChat(kv: SyncKvStorage, tenant: string): { threads: (ThreadView & { messages: ExportedMessage[] })[] } {
+function exportChat(kv: SyncKvStorage, tenant: string):
+  { model: string | null; threads: (ThreadView & { messages: ExportedMessage[] })[] } {
   return {
+    model: kv.get<string>(keys.model(tenant)) ?? null,
     threads: readThreads(kv, tenant).map((thread) => ({
       ...threadView(thread),
       messages: [...kv.list<MessageRecord>({ prefix: keys.thread(tenant, thread.id) })].map(([, message]) =>
@@ -687,7 +730,7 @@ export function searchChat(kv: SyncKvStorage, tenant: string, needle: string, li
 
 /// Part of the TenantObject's tenant wipe: every thread, message, removal approval and the hour's count, a page at a time.
 export async function wipeChatTenant(storage: DurableObjectStorage, tenant: string): Promise<void> {
-  const doomed = [keys.threads(tenant), keys.hour(tenant)];
+  const doomed = [keys.threads(tenant), keys.hour(tenant), keys.model(tenant)];
   for await (const page of keyPages(storage, keys.messages(tenant))) doomed.push(...page);
   for await (const page of keyPages(storage, `chat-removal:${enc(tenant)}:`)) doomed.push(...page);
   for (let i = 0; i < doomed.length; i += STORAGE_BATCH) await storage.delete(doomed.slice(i, i + STORAGE_BATCH));

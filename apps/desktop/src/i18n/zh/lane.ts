@@ -330,4 +330,5 @@ export const lane: Record<keyof typeof en, string> = {
   "lane.fixTip": "给 Kit 发消息，让它看看失败的检查。之后它推送的任何内容都会先问你。",
   "lane.fixAsk": "拉取请求 #{n} 的检查失败了。请看看哪里失败了，修好它，然后告诉我你改了什么。",
   "lane.free": "不占用 AI 预算。",
+  "lane.atLimit": "已在套餐上限处停止。不使用 AI 预算。",
 };

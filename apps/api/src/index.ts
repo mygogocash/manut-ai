@@ -8,6 +8,7 @@ import {
   publicFromJson,
   publicNotFound,
 } from "./artifacts";
+import { chatLinksRoute, isPublicChatPath, PUBLIC_CHAT_HEADERS } from "./chat-links";
 import { feedRoute } from "./feed";
 import { AuthObject } from "./auth-object";
 import { hasAppleTokenShape } from "./auth";
@@ -176,6 +177,10 @@ export interface Env {
   /// Skill links (item 84): the default of `skillLinks`, which no environment sets either. A bundle of skills is published and
   /// read only while both switches are on.
   SKILL_LINKS?: string;
+  /// Chat links (chat-links.ts; docs/pilot-api.md, "Chat links"): the default of `chatLinks`, which no environment sets. A
+  /// read-only copy of a conversation is made and read only while it is on; its public read counts against
+  /// ARTIFACT_READ_LIMITER, the artifact page's own limit.
+  CHAT_LINKS?: string;
   /// Buddy's chat on the owner's session (chat.ts; docs/connected-chat.md): the default of `buddyChat`, which no environment
   /// sets. Each message is a model call billed to the shop's cap, so the chat stays off until the owner says.
   BUDDY_CHAT?: string;
@@ -283,6 +288,9 @@ async function ingressRateGate(request: Request, pathname: string, env: Env, art
   // The artifact origin's host serves other people's pages to anyone with a link, so every request there counts, any
   // method and any path, before a switch or an object is read (artifacts.ts).
   if (artifactHost) binding = env.ARTIFACT_READ_LIMITER;
+  // A chat link's public read (chat-links.ts) is read by anyone with a link, as an artifact page is, so it counts against the
+  // same limit, any method, before the switch or an object is read.
+  else if (isPublicChatPath(pathname)) binding = env.ARTIFACT_READ_LIMITER;
   else if (request.method === "POST" && pathname === "/v1/auth/exchange") binding = env.AUTH_EXCHANGE_LIMITER;
   // Asking for a sign-in code sends an email, so it counts in a bucket of its own, keyed by the source group as the
   // exchange's is. The limits per email address and per source are the auth object's (email-code.ts).
@@ -351,9 +359,9 @@ async function ingressRateGate(request: Request, pathname: string, env: Env, art
 
   // The web contract: every answer under /v1/web/ is no-store, the limiter's own failures included. So are the search's and
   // the chat's, whose routes answer no-store: a refusal here comes before the route runs, so it must say the same
-  // (CodeRabbit on #518).
-  const noStore = pathname.startsWith("/v1/web/") || pathname === SEARCH_PATH || isChatPath(pathname)
-    ? { "cache-control": "no-store" } : {};
+  // (CodeRabbit on #518). A chat link's public answers carry the public headers whatever stops them here.
+  const noStore: Record<string, string> = pathname.startsWith("/v1/web/") || pathname === SEARCH_PATH || isChatPath(pathname)
+    ? { "cache-control": "no-store" } : isPublicChatPath(pathname) ? { ...PUBLIC_CHAT_HEADERS } : {};
   if (!binding || !key) return Response.json({ error: "rate_limit_unavailable" }, { status: 503, headers: noStore });
   try {
     const { success } = await binding.limit({ key });
@@ -458,9 +466,12 @@ const ADMIN_METHODS = new Set([
   // in the body (run) or the query (drafts).
   "POST /v1/admin/workers/run", "GET /v1/admin/workers/drafts",
   // The people around a shop (people.ts), on the owner's word: read them, invite a helper (a link to copy; nothing is
-  // sent), revoke an invite, remove a helper, and set or clear cover. The tenant travels in the query or the body.
+  // sent), revoke an invite, remove a helper, set or clear cover, turn a helper's grant on or off and sign one of a helper's
+  // devices out (item 237k). The tenant travels in the query or the body.
   "GET /v1/admin/people", "POST /v1/admin/people/invites", "POST /v1/admin/people/invites/revoke",
   "POST /v1/admin/people/remove", "POST /v1/admin/people/away", "POST /v1/admin/people/away/clear",
+  // A helper's grants and the sign-out of one of their devices are the owner's own (item 237k, the lead's ruling on #425, as
+  // item 237i's access): they have no operator route here, and people.ts marks them owner-only as well.
   // Several shops (shops.ts): link the account a code names to a shop as its owner, and unlink it. The tenant and the
   // code travel in the body.
   "POST /v1/admin/shops/owner", "POST /v1/admin/shops/owner/unlink",
@@ -531,6 +542,9 @@ export type FeatureFlags = {
   /// Skill links (artifacts.ts, docs/pilot-api.md "Skill links"): a bundle of skills is refused 403 `feature_disabled` and its
   /// link answers 404 until this is on as well as `artifactLinks`, so pages can be allowed and skills not.
   skillLinks: boolean;
+  /// Chat links (chat-links.ts, docs/pilot-api.md "Chat links"): `POST /v1/chat-links` answers 403 `feature_disabled` and every
+  /// link answers 404 until it is on.
+  chatLinks: boolean;
   /// Buddy's chat on the owner's session (chat.ts, docs/pilot-api.md "Chat"): `POST /v1/chat/messages` answers 403
   /// `feature_disabled` until it is on, so no message makes a model call. Reading and deleting what was kept stay open.
   buddyChat: boolean;
@@ -555,6 +569,7 @@ async function featureFlags(env: Env): Promise<FeatureFlags> {
     shopFeed: env.SHOP_FEED === "1",
     artifactLinks: env.ARTIFACT_LINKS === "1",
     skillLinks: env.SKILL_LINKS === "1",
+    chatLinks: env.CHAT_LINKS === "1",
     buddyChat: env.BUDDY_CHAT === "1",
     ownerLine: env.OWNER_LINE === "1",
     stripePayments: env.STRIPE_PAYMENTS === "1",
@@ -578,6 +593,7 @@ async function featureFlags(env: Env): Promise<FeatureFlags> {
       shopFeed: typeof dynamic.shopFeed === "boolean" ? dynamic.shopFeed : defaults.shopFeed,
       artifactLinks: typeof dynamic.artifactLinks === "boolean" ? dynamic.artifactLinks : defaults.artifactLinks,
       skillLinks: typeof dynamic.skillLinks === "boolean" ? dynamic.skillLinks : defaults.skillLinks,
+      chatLinks: typeof dynamic.chatLinks === "boolean" ? dynamic.chatLinks : defaults.chatLinks,
       buddyChat: typeof dynamic.buddyChat === "boolean" ? dynamic.buddyChat : defaults.buddyChat,
       ownerLine: typeof dynamic.ownerLine === "boolean" ? dynamic.ownerLine : defaults.ownerLine,
       stripePayments: typeof dynamic.stripePayments === "boolean" ? dynamic.stripePayments : defaults.stripePayments,
@@ -1434,6 +1450,11 @@ export default {
     // session. Publishing is off until `artifactLinks` is on and ARTIFACT_ORIGIN is set.
     const artifacts = await artifactsRoute(request, url, env, () => featureFlags(env));
     if (artifacts) return artifacts;
+
+    // Chat links (chat-links.ts): the owner's list, a new link after the desktop's ask and a stop, with the shop's session, and
+    // the public read of a link, with none. Making one is off until `chatLinks` is on.
+    const chatLinks = await chatLinksRoute(request, url, env, () => featureFlags(env));
+    if (chatLinks) return chatLinks;
 
     // Exact-action approvals. Proposals and decisions pass through to the
     // task's ledger; dispatch runs the broker, which re-verifies everything

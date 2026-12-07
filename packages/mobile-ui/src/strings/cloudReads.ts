@@ -35,6 +35,12 @@ export const cloudReadsEn = {
   checkAgain: "Check again",
   /** What a request without a sentence would do, by its operation and where it goes, as the web app's card says it. */
   otherAction: (operation: string, target: string): string => `${operation} on ${target}`,
+  /** What Approve does when the request carries its own words: the action and who it goes to, beside the exact text. */
+  actionTo: (operation: string, recipient: string | undefined): string => {
+    const what = operation === "line.message.push" ? "Sends this LINE message" : `Does ${operation}`;
+    return recipient ? `${what} to ${recipient}` : what;
+  },
+  signedOutChat: "You're signed out of your workspace, so this chat can't be shown.",
   notAllowed: "You can't answer this one.",
   update: "Update Manut AI to answer this request.",
   sendFailed: (why: CompanionRefusal): string => SEND_FAILED[why],

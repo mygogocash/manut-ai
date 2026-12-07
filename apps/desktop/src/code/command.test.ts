@@ -1,10 +1,10 @@
 // Reading a command Kit asks to run: what kind of step it is (member-grants' KitAction), which paths it names outside
 // the project, the rule "Always allow in this project" would keep, and what it does in words. The project is the
-// canvas's baanmali-preorder in Fon's home folder.
+// canvas's northlight-portal in Fon's home folder.
 import { describe, expect, it } from "vitest";
 import { insideProject, readCommand, ruleMatches, ruleText, scriptRun, type Rule, type Where } from "./command";
 
-const root = "/Users/fon/baanmali-preorder";
+const root = "/Users/fon/northlight-portal";
 const at: Where = { cwd: root, root, home: "/Users/fon", branch: "kit/promptpay-qr" };
 const read = (line: string, where: Partial<Where> = {}) => readCommand(line, { ...at, ...where });
 const action = (line: string, where: Partial<Where> = {}) => read(line, where).action;
@@ -112,7 +112,7 @@ describe("what a step does", () => {
     ])
       expect([line, action(line)]).toEqual([line, "unknown"]);
     // the plain forms still read
-    for (const line of ["sed -n '1,20p' src/a.ts", "sed -n '/export/p' src/a.ts", "sed 's/foo/bar/g' src/a.ts", "sed -e 's|a|b|' -e '3d' src/a.ts", "awk '$3 > 100 { print $1 }' data.txt", "fd -e ts src", "rg -n checkout src"])
+    for (const line of ["sed -n '1,20p' src/a.ts", "sed -n '/export/p' src/a.ts", "sed 's/foo/bar/g' src/a.ts", "sed -e 's|a|b|' -e '3d' src/a.ts", "awk '$3 > 100 { print $1 }' data.txt", "fd ts src", "rg -n checkout src"])
       expect([line, action(line)]).toEqual([line, "read"]);
     expect(action("sed -i '' 's/foo/bar/g' src/a.ts")).toBe("change");
     expect(action("sed -i 's/a/b/w x' src/a.ts")).toBe("unknown");
@@ -272,13 +272,13 @@ describe("outside the project", () => {
   });
 
   it("follows cd within the command", () => {
-    expect(read("cd .. && rm -rf baanmali-preorder").outside).toEqual([".."]);
+    expect(read("cd .. && rm -rf northlight-portal").outside).toEqual([".."]);
     expect(read("cd src && rm -rf build").outside).toEqual([]);
     expect(read("cd").outside).toEqual(["~"]);
   });
 
   it("keeps the project's own paths, null devices, words and links inside", () => {
-    for (const line of ["cat ./src/../package.json", "pnpm test 2>/dev/null", "pnpm add @types/node", "git commit -m 'Read /etc/hosts less often'", "curl https://example.com/a/b", "rg -n '/api/qr' src", "sed -n '1,20p' src/a.ts", "echo /tmp", "git clone git@github.com:baanmali/storefront.git vendor/storefront"])
+    for (const line of ["cat ./src/../package.json", "pnpm test 2>/dev/null", "pnpm add @types/node", "git commit -m 'Read /etc/hosts less often'", "curl https://example.com/a/b", "rg -n '/api/qr' src", "sed -n '1,20p' src/a.ts", "echo /tmp", "git clone git@github.com:northlight/storefront.git vendor/storefront"])
       expect([line, read(line).outside]).toEqual([line, []]);
   });
 
@@ -301,10 +301,10 @@ describe("outside the project", () => {
   });
 
   it("decides inside and outside by whole folder names", () => {
-    expect(insideProject("/Users/fon/baanmali-preorder/src/a.ts", root, [])).toBe(true);
+    expect(insideProject("/Users/fon/northlight-portal/src/a.ts", root, [])).toBe(true);
     expect(insideProject(root, root, [])).toBe(true);
     expect(insideProject(`${root}-old/a.ts`, root, [])).toBe(false);
-    expect(insideProject("/Users/fon/baanmali-preorder/../x", root, [])).toBe(false);
+    expect(insideProject("/Users/fon/northlight-portal/../x", root, [])).toBe(false);
     expect(insideProject("C:\\shop\\src\\a.ts", "C:\\shop", [])).toBe(true);
     expect(insideProject("c:/shop/src/a.ts", "C:\\shop", [])).toBe(true);
     expect(insideProject("C:\\Windows\\win.ini", "C:\\shop", [])).toBe(false);

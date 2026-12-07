@@ -14,7 +14,7 @@ import { HomeScreen } from "./HomeScreen";
 import { deckOf, greetName, needsCardOf, needsTarget, partOfDay, type CardGo } from "./model";
 import { macSources, type MacExtra } from "./sources";
 
-export function PhoneHome({ s, words, machines, chats, multi, settled, now, go, feed, cloudNeeds }: {
+export function PhoneHome({ s, words, machines, chats, multi, settled, now, go, feed, cloudNeeds, cloudUnread = false }: {
   s: MobileStrings;
   words: FrameWords;
   machines: Machines;
@@ -30,12 +30,14 @@ export function PhoneHome({ s, words, machines, chats, multi, settled, now, go, 
    *  Manut tab, where each is answered). They count in the Needs you card, and Home never says nothing needs the person
    *  while one waits. */
   cloudNeeds?: { count: number; title: string; open: () => void } | null;
+  /** The workspace's requests have not been read (failed, or still being read): Home does not say all is clear for them. */
+  cloudUnread?: boolean;
 }) {
   const { userName } = useMobileHost();
   const m = s.mac;
   const needs = needsCardOf(chats);
   const cloud = cloudNeeds && cloudNeeds.count > 0 ? cloudNeeds : null;
-  const clear = allClear(machines, chats) && cloud === null;
+  const clear = allClear(machines, chats) && cloud === null && !cloudUnread;
   const deck = deckOf<MacExtra>(macSources(s, words), { chats, now, multi, extra: { machines } });
   const byId = new Map(chats.map((c) => [`${c.host}\n${c.row.chat}`, c]));
   // A card opens its chat on top of Home with its approval as a sheet again, even one closed before (Back returns here); a

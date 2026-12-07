@@ -61,7 +61,7 @@ describe("Manut, with Claude Code installed and signed in", () => {
     const prompt = agent.starts[0].prompt;
     expect(prompt).toContain("You are Manut, the assistant in Manut AI");
     expect(prompt).toMatch(/This is Practice mode: the sample workspace is only a sample/);
-    expect(prompt).toContain("Nam (sales chat), Pim (content), Ton (invoices), Kit (engineer)");
+    expect(prompt).toContain("Nam (customer messages), Pim (content), Ton (invoices), Kit (engineer)");
     expect(prompt).toContain("Rush work costs 25% more");
     // a customer's fact the owner has not confirmed is not handed to the agent
     expect(prompt).not.toContain("Closed on Mondays");

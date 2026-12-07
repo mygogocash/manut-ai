@@ -9,6 +9,7 @@ import {
   type CreatedShop,
   type DeletedShop,
   type DeletionView,
+  type SharedChatView,
   type EmailCodeSent,
   type EmailSignIn,
   type Fact,
@@ -294,6 +295,9 @@ export function createHttpApi(options: HttpApiOptions): PilotApi {
       }),
 
     getDeletion: (token) => request<DeletionView>({ method: "GET", path: deletion(token) }),
+    // Never kept by the browser: a link that was stopped must not go on showing from a cache.
+    getSharedChat: (key) =>
+      request<SharedChatView>({ method: "GET", path: `/v1/public/chats/${encodeURIComponent(key)}`, noStore: true }),
     decideDeletion: (token, approve) =>
       request<DeletionView>({ method: "POST", path: `${deletion(token)}/decision`, body: { approve } }),
 
@@ -620,6 +624,8 @@ export function createHttpApi(options: HttpApiOptions): PilotApi {
     webSignOut: async () => {
       await request<unknown>({ method: "POST", path: "/v1/web/sign-out", body: {}, web: true });
     },
+    webChatByLink: (shop, thread, before) =>
+      answerOf(send({ method: "GET", path: "/v1/web/chat/link", query: before === undefined ? { shop, thread } : { shop, thread, before }, web: true })),
     webNotify: (shop) => answerOf(send({ method: "GET", path: "/v1/web/notify", query: { shop }, web: true })),
     webNotifyPrefs: (shop, on) => answerOf(send({ method: "PUT", path: "/v1/web/notify/prefs", body: { shop, on }, web: true })),
     webNotifyDevice: (shop, web) =>

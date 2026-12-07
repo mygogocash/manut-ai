@@ -61,6 +61,19 @@ const settle = () => new Promise((resolve) => setTimeout(resolve, 0));
 const kept = () => JSON.parse(values.get(RESUME_KEY) ?? "null") as Record<string, unknown> | null;
 
 describe("the boot reads the list from the core", () => {
+  it("orders each save past the core's own, so a clock that moved backward cannot make the core keep an older list", async () => {
+    // the core's list was saved at a time far ahead of this machine's clock now
+    const ahead = Date.now() + 10_000_000;
+    f.list = [{ id: "s1", agent: "claude", cwd: "/w/till", startedAt: 1, view: "chat", status: "running", agentSession: "a" }];
+    const c = core([row("s1")], ahead);
+    const boot = await import("./resumeBoot");
+    await boot.bootResume(c.port);
+    f.list = [...f.list, { id: "s2", agent: "codex", cwd: "/w/till", startedAt: 2, view: "chat", status: "running", agentSession: "b" }];
+    boot.saveResumeNow();
+    await settle();
+    expect(c.saves.at(-1)!.at).toBeGreaterThan(ahead);
+  });
+
   it("restores the core's list beside the view the page kept, and the page shown is still the session's", async () => {
     // the snapshot's own list is stripped to its view, which still names the session the page showed
     stored([row("s1")], 5, true);

@@ -2,7 +2,7 @@
 import { expect, test, type Page } from "@playwright/test";
 import { openCode } from "./start";
 
-const ROOT = "/home/you/code/baanmali-preorder";
+const ROOT = "/home/you/code/northlight-portal";
 
 /** The same Chat with Kit setup as menu-lanes.spec.ts and kit-lanes.spec.ts. */
 async function startIn(page: Page, first: string): Promise<string> {
@@ -71,7 +71,7 @@ test("asking first; release opens its card in view and leaves it unanswered", as
   await expect(page.getByTestId("lane-switcher")).toHaveCount(0);
   await expect.poll(() => current(page)).toBe(asking);
   await expect(page.getByTestId("card-approval")).toBeInViewport();
-  await expect(page.getByTestId("card-approval").locator("button")).toHaveText(["No", "Allow once", "Always allow in this project"]);
+  await expect(page.getByTestId("card-approval").locator("button")).toHaveText(["Not now", "Approve", "Always allow in this project"]);
   await expect(page.getByTestId(`menu-lane-${asking}`)).toHaveAttribute("data-status", "needs_you");
   expect(await writes(page)).toEqual(before);
 });

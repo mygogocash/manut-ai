@@ -114,8 +114,8 @@ const ask = (over: Record<string, unknown> = {}): Row => ({
   title: "Run the tests",
   exactAction: "pnpm test --filter @manut/desktop",
   options: [
-    { id: "deny", label: "Deny" },
-    { id: "once", label: "Allow once" },
+    { id: "deny", label: "Not now" },
+    { id: "once", label: "Approve" },
   ],
   state: "open",
   ...over,
@@ -147,10 +147,10 @@ test("shows the lane as one transcript, in order, with one card for its ask, who
   await expect(page.getByTestId("second-transcript").locator("> li").nth(1)).toHaveAttribute("data-testid", "second-ask");
   await expect(page.getByTestId("second-transcript").locator("> li").nth(2)).toHaveText("last words");
   await expect(page.getByTestId("second-ask")).toHaveCount(1);
-  // the card says what it asks for, whole and as text, with Deny before Allow once
+  // the card says what it asks for, whole and as text, with Deny before Approve
   await expect(page.getByTestId("second-ask").getByRole("heading")).toHaveText("Run the tests");
   await expect(page.getByTestId("second-ask-action")).toHaveText(long);
-  await expect(page.getByTestId("second-ask").getByRole("button")).toHaveText(["Deny", "Allow once"]);
+  await expect(page.getByTestId("second-ask").getByRole("button")).toHaveText(["Not now", "Approve"]);
   // a newer view with more in it is still one transcript and one card
   await publish(page, lane([text("a1", "first words"), ask({ exactAction: long }), text("a2", "last words"), text("a3", "a new row")]));
   await expect(page.getByTestId("second-transcript").locator("> li")).toHaveCount(4);
@@ -213,7 +213,7 @@ test("gives a screen reader a heading, a labelled conversation and box, named bu
   await open(page, lane([text("a1", "first words"), ask(), text("a2", "last words")], { title: "Add a PromptPay QR" }));
   await expect(page.getByRole("heading", { level: 1, name: "Add a PromptPay QR" })).toBeVisible();
   await expect(page.getByRole("list", { name: "Conversation" }).getByRole("listitem")).toHaveCount(3);
-  await expect(page.getByRole("group", { name: "Your answer" }).getByRole("button")).toHaveText(["Deny", "Allow once"]);
+  await expect(page.getByRole("group", { name: "Your answer" }).getByRole("button")).toHaveText(["Not now", "Approve"]);
   await expect(page.getByRole("textbox", { name: "Message to this lane's agent" })).toBeVisible();
   for (const name of ["Send", "Stop", "Return to the main window"]) await expect(page.getByRole("button", { name })).toBeVisible();
   // the note under the box is a status, so what it says is read out when it changes, and nothing takes the keyboard
@@ -370,8 +370,8 @@ test("answers an ask once, with the receipt and version it was shown, whatever i
   await publish(page, lane([text("a1", "hello"), ask({ renderReceipt: "receipt-xyz", presentationVersion: 3, state: "pending" })]));
   await expect(page.getByTestId("second-ask-pending")).toHaveText("Sending your answer");
   await expect(page.getByTestId("second-ask").getByRole("button")).toHaveCount(0);
-  await publish(page, lane([text("a1", "hello"), ask({ renderReceipt: "settled", presentationVersion: 3, state: "settled", options: [{ id: "once", label: "Allowed once" }] })]));
-  await expect(page.getByTestId("second-ask-settled")).toHaveText("Answered: Allowed once");
+  await publish(page, lane([text("a1", "hello"), ask({ renderReceipt: "settled", presentationVersion: 3, state: "settled", options: [{ id: "once", label: "Approved" }] })]));
+  await expect(page.getByTestId("second-ask-settled")).toHaveText("Answered: Approved");
   await expect(page.getByTestId("second-ask")).toHaveCount(1);
   await expect(page.getByTestId("second-ask").getByRole("button")).toHaveCount(0);
 });
@@ -442,7 +442,7 @@ test("reads in the language the person chose in the main window", async ({ page 
   await expect(page.getByTestId("second-send")).toHaveText("送信");
   await expect(page.getByTestId("second-stop")).toHaveText("停止");
   await expect(page.getByTestId("second-return")).toHaveText("メインウインドウに戻す");
-  await expect(page.getByTestId("second-ask-once")).toHaveText("Allow once");
+  await expect(page.getByTestId("second-ask-once")).toHaveText("Approve");
   await expect(input(page)).toHaveAttribute("placeholder", "このレーンにメッセージを送る");
 });
 
@@ -476,7 +476,7 @@ for (const [theme, lang] of [["dark", "en"], ["light", "en"], ["dark", "ja"]] as
           text("a2", "I will add the QR component, then wire it to the total.\n\nFirst I need to read the checkout page and its tests."),
           ask({ exactAction: long }),
           text("a3", "Waiting on your answer before I run the tests."),
-          ask({ itemId: "approval-r2", requestId: "r2", title: "Edit src/checkout.tsx", exactAction: "", state: "settled", options: [{ id: "once", label: "Allowed once" }] }),
+          ask({ itemId: "approval-r2", requestId: "r2", title: "Edit src/checkout.tsx", exactAction: "", state: "settled", options: [{ id: "once", label: "Approved" }] }),
         ],
         { title: "Add a PromptPay QR", draft: "Use the shop's existing colours for the QR frame.", offset: 12 },
       ),

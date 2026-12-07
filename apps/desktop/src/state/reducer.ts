@@ -150,13 +150,13 @@ export type Action =
   /** chat.send went through: the bot has the message (its "Read" mark). */
   | { type: "send.ok"; bot: string; id: string; now: number }
   | { type: "event"; ev: BridgeEvent; now: number }
-  | { type: "approval.resolved"; bot: string; request_id: string; choice: ApprovalChoice; by?: string }
+  | { type: "approval.resolved"; bot: string; request_id: string; choice: ApprovalChoice; by?: string; ask_gen?: number }
   | { type: "approval.passed"; bot: string; request_id: string; passed: PassedOnNote }
   | { type: "shops"; list: ShopRow[]; current: string | null; left: ShopLeft[] }
   | { type: "shops.dismiss"; id: string }
   | { type: "shops.switching"; to: string | null }
   | { type: "shop.switched" }
-  | { type: "clarify.resolved"; bot: string; request_id: string; answer: string; answers?: ClarifyAnswers }
+  | { type: "clarify.resolved"; bot: string; request_id: string; answer: string; answers?: ClarifyAnswers; ask_gen?: number }
   | { type: "elsewhere"; bot: string; sessions: Away[] }
   | { type: "peek.loading"; id: string }
   | { type: "peek.loaded"; id: string; messages: PeekMsg[]; total: number }
@@ -213,7 +213,14 @@ export type Action =
    *  ones it already holds skipped, and `older` is the cursor of the page before them (null: these reach the first message). */
   | { type: "chat.older"; bot: string; messages: { id: string; role: "user" | "assistant"; text: string; ts: number }[]; older: string | null }
   /** Messages the journal kept after the last one a chat shows, put at its end (only where the chat could not be taken up live). */
-  | { type: "chat.newer"; bot: string; messages: { id: string; role: "user" | "assistant"; text: string; ts: number }[] }
+  | {
+      type: "chat.newer";
+      bot: string;
+      messages: { id: string; role: "user" | "assistant"; text: string; ts: number }[];
+      /** The ids the chat showed before this fill began. A tail message is dropped only when one of these has its id, and not because
+       *  the same fill's `chat.older` put a message with that id above (page ids such as `local-s1` start over with each run). */
+      known?: readonly string[];
+    }
   /** A bot's threads as `thread.list` read them (rows the app already holds keep their live title and time). */
   | { type: "threads"; bot: string; threads: ThreadRow[] }
   /** The start or a switch of shop begins (`on`) or has ended reading the members' lists (`State.threadsLoading`). */
@@ -425,7 +432,11 @@ function reduceEvent(state: AppState, ev: BridgeEvent, now: number): AppState {
         // chat.open replays asks that are still waiting; the card is already there. An ask of one of several shops that
         // comes again says how it shows now (a note passed on since, a role that moved), which its open card takes.
         const known = c.items.find((i): i is ApprovalItem => i.kind === "approval" && i.request_id === ev.request_id);
-        if (known) return ev.shop && !known.resolved && !known.expired ? withItems(c, c.items.map((i) => (i === known ? shopAskFields(known, ev) : i))) : c;
+        // An ask the core opened again under a request id this page already shows, with another stamp, is a new ask: its card takes the
+        // new content and the new stamp together, in place, so a press on it is never sent with the old ask's stamp (and the core
+        // refuses it as superseded). The same stamp, or none, is the replay of the card already there.
+        const reopened = known && typeof ev.ask_gen === "number" && ev.ask_gen !== known.ask_gen;
+        if (known && !reopened) return ev.shop && !known.resolved && !known.expired ? withItems(c, c.items.map((i) => (i === known ? shopAskFields(known, ev) : i))) : c;
         // A shop's request is no turn's: it does not make a running turn wait, and no turn's end closes it.
         const base = ev.shop ? c : patchTurn(c, (t) => ({ ...t, status: tr("live.waitApproval") }));
         const asked = typeof ev.asked_at === "number" && Number.isFinite(ev.asked_at) && ev.asked_at > 0 ? ev.asked_at : null;
@@ -450,7 +461,7 @@ function reduceEvent(state: AppState, ev: BridgeEvent, now: number): AppState {
           },
           ev,
         );
-        return withItems(base, [...base.items, item]);
+        return withItems(base, reopened ? base.items.map((i) => (i === known ? item : i)) : [...base.items, item]);
       });
     case "clarify.request":
       return touchChat(state, bot, (c) => {
@@ -459,7 +470,9 @@ function reduceEvent(state: AppState, ev: BridgeEvent, now: number): AppState {
         // one) is read by its open card as it says now, so a card never names a shop the others do not. A card already answered or
         // over keeps what it said when it was, and an interview keeps its questions.
         const known = c.items.find((i): i is ClarifyItem => i.kind === "clarify" && i.request_id === ev.request_id);
-        if (known) {
+        // As for an approval: another stamp is a new ask, and its card is replaced whole so content and stamp never disagree.
+        const reopened = known && typeof ev.ask_gen === "number" && ev.ask_gen !== known.ask_gen;
+        if (known && !reopened) {
           const reworded = ev.question.trim() !== "" && ev.question !== known.question && known.answer === undefined && !known.expired && !known.questions;
           return reworded ? withItems(c, c.items.map((i) => (i === known ? { ...known, question: ev.question } : i))) : c;
         }
@@ -483,22 +496,35 @@ function reduceEvent(state: AppState, ev: BridgeEvent, now: number): AppState {
           ...(c.turn || !bot.startsWith("agent:") ? {} : { outside: true }),
         };
         const noted: MessageItem = { kind: "assistant", id: `clarify-note-${ev.request_id}`, ts: now / 1000, text: note };
-        const withNote = note ? withItems(asked, [...asked.items, noted]) : asked;
-        const base = withItems(withNote, [...withNote.items, item]);
+        // A reopened question keeps the context it is asked with now: its earlier context row takes the new words, or, with none, the
+        // row goes in just before the card, so the replacement never sits beside the old question's context (CodeRabbit, PR 428).
+        const withNote = !note
+          ? reopened ? withItems(asked, asked.items.filter((i) => i.id !== noted.id)) : asked
+          : !reopened
+            ? withItems(asked, [...asked.items, noted])
+            : asked.items.some((i) => i.id === noted.id)
+              ? withItems(asked, asked.items.map((i) => (i.id === noted.id ? { ...i, text: note } : i)))
+              : withItems(asked, asked.items.flatMap((i) => (i === known ? [noted, i] : [i])));
+        const base = withItems(withNote, reopened ? withNote.items.map((i) => (i === known ? item : i)) : [...withNote.items, item]);
         // the note now lives in its own row: it is not the answer still being written
         return note ? patchTurn(base, (t) => ({ ...t, streaming: "", cut: undefined, askNote: undefined })) : base;
       });
-    case "prompt.expired":
+    case "prompt.expired": {
+      // An undelivered expiry names the generation of the press that failed: an adapter may have opened a new ask under the same
+      // request id since, and that one stays open (CodeRabbit, PR 428). An expiry with no generation closes by id, as before.
+      const gen = typeof ev.ask_gen === "number" ? ev.ask_gen : undefined;
+      const mine = (i: { ask_gen?: number }) => gen === undefined || i.ask_gen === gen;
       return touchChat(state, bot, (c) =>
         withItems(
           c,
           c.items.map((i) => {
-            if (i.kind === "approval" && i.request_id === ev.request_id && !i.resolved) return { ...i, expired: ev.reason, ...(ev.note ? { expiredNote: ev.note } : {}) };
-            if (i.kind === "clarify" && i.request_id === ev.request_id && i.answer === undefined) return { ...i, expired: ev.reason };
+            if (i.kind === "approval" && i.request_id === ev.request_id && !i.resolved && mine(i)) return { ...i, expired: ev.reason, ...(ev.note ? { expiredNote: ev.note } : {}) };
+            if (i.kind === "clarify" && i.request_id === ev.request_id && i.answer === undefined && mine(i)) return { ...i, expired: ev.reason };
             return i;
           }),
         ),
       );
+    }
     case "turn.end":
       return touchChat(state, bot, (c) => {
         let base = c;
@@ -768,8 +794,19 @@ export function reduce(state: AppState, a: Action): AppState {
       // the same rules as `chat.older`, at the other end: messages the journal kept after the snapshot was saved
       if (!state.chats[a.bot]) return state;
       return touchChat(state, a.bot, (c) => {
-        const have = new Set(c.items.map((i) => i.id));
-        const rows: MessageItem[] = a.messages.filter((m) => !have.has(m.id)).map((m) => ({ kind: m.role, id: m.id, ts: m.ts, text: m.text }));
+        const have = new Set(a.known ?? c.items.map((i) => i.id));
+        // A message the chat did not show before the fill but whose id a row now holds (the fill's older half put one there) is a
+        // different message that the page numbered the same way. Both stay, and the later one takes its time as a suffix, as the
+        // page's own fill does, so no two rows share a React key or a `data-row` (CodeRabbit, PR 428).
+        const taken = new Set(c.items.map((i) => i.id));
+        const rows: MessageItem[] = [];
+        for (const m of a.messages) {
+          if (have.has(m.id)) continue;
+          let id = taken.has(m.id) ? `${m.id}~${m.ts}` : m.id;
+          while (taken.has(id)) id = `${id}~`;
+          taken.add(id);
+          rows.push({ kind: m.role, id, ts: m.ts, text: m.text });
+        }
         return withItems(c, [...c.items, ...rows]);
       });
     case "thread.gone": {
@@ -877,7 +914,7 @@ export function reduce(state: AppState, a: Action): AppState {
           withItems(
             c,
             c.items.map((i) =>
-              i.kind === "approval" && i.request_id === a.request_id ? { ...i, resolved: a.choice, ...(a.by ? { decidedBy: a.by } : {}) } : i,
+              i.kind === "approval" && i.request_id === a.request_id && i.ask_gen === a.ask_gen ? { ...i, resolved: a.choice, ...(a.by ? { decidedBy: a.by } : {}) } : i,
             ),
           ),
         ),
@@ -888,7 +925,7 @@ export function reduce(state: AppState, a: Action): AppState {
           withItems(
             c,
             c.items.map((i) =>
-              i.kind === "clarify" && i.request_id === a.request_id
+              i.kind === "clarify" && i.request_id === a.request_id && i.ask_gen === a.ask_gen
                 ? { ...i, answer: a.answer, ...(a.answers ? { answers: a.answers } : {}) }
                 : i,
             ),

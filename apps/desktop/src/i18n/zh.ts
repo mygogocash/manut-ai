@@ -26,6 +26,7 @@ import { canvas } from "./zh/canvas";
 import { card } from "./zh/card";
 import { carry } from "./zh/carry";
 import { chat } from "./zh/chat";
+import { clink } from "./zh/clink";
 import { cmp } from "./zh/cmp";
 import { cn } from "./zh/cn";
 import { codevisit } from "./zh/codevisit";
@@ -148,6 +149,7 @@ import { set } from "./zh/set";
 import { setfind } from "./zh/setfind";
 import { several } from "./zh/several";
 import { shops } from "./zh/shops";
+import { shr } from "./zh/shr";
 import { side } from "./zh/side";
 import { signin } from "./zh/signin";
 import { signup } from "./zh/signup";
@@ -224,6 +226,7 @@ export const zh: Record<Key, string> = {
   ...card,
   ...carry,
   ...chat,
+  ...clink,
   ...cmp,
   ...cn,
   ...codevisit,
@@ -346,6 +349,7 @@ export const zh: Record<Key, string> = {
   ...setfind,
   ...several,
   ...shops,
+  ...shr,
   ...side,
   ...signin,
   ...signup,
