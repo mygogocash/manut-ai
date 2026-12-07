@@ -25,7 +25,7 @@ what ChatGPT remembers about them. Code: `apps/desktop/src/chatgpt/`.
 
 - **Search.** With words typed, History reads the imported chats from the store, newest first and four at a time, into an index of
   their own (`searchIndex.ts`, item 302's `MessageIndex`; the runtime's fill forgets every key that is not a runtime thread, so it
-  could not share one). A chat is found by any message in it, and its row shows the matching line. A chat is read again when its
+  could not share one). Within the per-chat (200,000 characters) and total (30,000,000 characters) indexing budgets, a chat is found by the text of its messages, and its row shows the matching line; text past either budget is found only through the title and last message, and History says so. A chat is read again when its
   stamp (updated time and message count) changes. Nothing is read until the person types. The budget: a chat adds at most 200,000
   characters and the index holds at most 30 million (`GPT_CHAT_CHARS`, `GPT_INDEX_CHARS`); chats after that are found by title and
   last message only, and a line under the list says so.

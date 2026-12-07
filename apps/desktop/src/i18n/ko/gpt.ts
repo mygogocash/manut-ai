@@ -78,5 +78,5 @@ export const gpt: Record<keyof typeof en, string> = {
   "gpt.removeYes": "삭제",
   "gpt.removing": "삭제하는 중…",
   "gpt.removeFailed": "채팅이 삭제되지 않았습니다. 아직 기록에 있습니다. 다시 시도해 주세요.",
-  "gpt.searchCapped": "가져온 채팅이 너무 많아 모든 메시지를 검색할 수 없습니다. 오래된 채팅은 제목과 마지막 메시지로 찾습니다.",
+  "gpt.searchCapped": "가져온 메시지를 모두 검색하는 것은 아닙니다. 채팅이 많거나 하나가 매우 긴 경우, 나머지는 제목과 마지막 메시지로만 찾습니다.",
 };

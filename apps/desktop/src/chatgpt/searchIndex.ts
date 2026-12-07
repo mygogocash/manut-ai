@@ -21,23 +21,34 @@ export const GPT_INDEX_CHARS = 30_000_000;
 export const gptKey = (id: string): string => `chatgpt:${id}`;
 
 /** What a chat looked like when it was read: a second import that changed it changes the stamp, and it is read again. */
-export const gptStamp = (h: Pick<ChatHead, "updated" | "count">): string => `${h.updated}:${h.count}`;
+export const gptStamp = (h: Pick<ChatHead, "updated" | "count" | "sig">): string => `${h.updated}:${h.count}:${h.sig ?? ""}`;
 
-/** The messages of `chat` that fit GPT_CHAT_CHARS, in order. A message that would cross the limit is cut at it. */
-export function indexable(chat: ImportedChat): { id: string; text: string }[] {
-  const out: { id: string; text: string }[] = [];
+/** The messages of `chat` that fit `limit` characters (GPT_CHAT_CHARS unless the index has less room), in order. A message that would
+ *  cross the limit is cut at it. `cut` is true when any text was left out. */
+export function indexable(chat: ImportedChat, limit: number = GPT_CHAT_CHARS): { msgs: { id: string; text: string }[]; cut: boolean } {
+  const cap = Math.min(limit, GPT_CHAT_CHARS);
+  const msgs: { id: string; text: string }[] = [];
   let used = 0;
+  let cut = false;
   chat.messages.forEach((m, i) => {
-    if (used >= GPT_CHAT_CHARS || !m.text) return;
-    const text = m.text.length > GPT_CHAT_CHARS - used ? m.text.slice(0, GPT_CHAT_CHARS - used) : m.text;
+    if (!m.text) return;
+    if (used >= cap) {
+      cut = true;
+      return;
+    }
+    const text = m.text.length > cap - used ? m.text.slice(0, cap - used) : m.text;
+    if (text.length < m.text.length) cut = true;
     used += text.length;
-    out.push({ id: `#${i}`, text });
+    msgs.push({ id: `#${i}`, text });
   });
-  return out;
+  return { msgs, cut };
 }
 
-/** Brings `index` up to date with `heads` (newest first) and forgets every chat not among them. Resolves with whether the budget
- *  left some chats unread. `onRead` is told after each chat so the page can search what is there; `stop()` true ends it early. A chat
+/** The chats each index holds only in part, so a later fill (which skips fresh chats) still says some text is not searched. */
+const cutKeys = new WeakMap<MessageIndex, Set<string>>();
+
+/** Brings `index` up to date with `heads` (newest first) and forgets every chat not among them. Resolves with whether a budget
+ *  left some text unsearched (a chat unread, or a chat cut short). `onRead` is told after each chat so the page can search what is there; `stop()` true ends it early. A chat
  *  that cannot be read is skipped and tried again the next time. */
 export async function fillGptIndex(
   index: MessageIndex,
@@ -47,9 +58,15 @@ export async function fillGptIndex(
   stop: () => boolean = () => false,
 ): Promise<{ capped: boolean }> {
   index.retain(new Set(heads.map((h) => gptKey(h.id))));
+  const cuts = cutKeys.get(index) ?? new Set<string>();
+  cutKeys.set(index, cuts);
+  for (const k of cuts) if (!index.has(k)) cuts.delete(k);
   const todo = heads.filter((h) => !index.fresh(gptKey(h.id), gptStamp(h)));
+  // A chat that changed keeps no old text while its new text waits (or never gets read, the index being full).
+  for (const h of todo) index.forget(gptKey(h.id));
+  for (const k of cuts) if (!index.has(k)) cuts.delete(k);
   let next = 0;
-  let capped = false;
+  let capped = cuts.size > 0;
   const worker = async () => {
     while (next < todo.length && !stop()) {
       if (index.chars >= GPT_INDEX_CHARS) {
@@ -61,7 +78,13 @@ export async function fillGptIndex(
         const chat = await get(h.id);
         // a fill replaced while this read ran must not write: the page's words changed, or the chat was removed meanwhile
         if (stop() || !chat) continue;
-        index.set(gptKey(h.id), gptStamp(h), indexable(chat));
+        // The room is measured now, not before the read: four reads can finish together, and the total must stay within the budget.
+        const { msgs, cut } = indexable(chat, GPT_INDEX_CHARS - index.chars);
+        if (cut) {
+          capped = true;
+          cuts.add(gptKey(h.id));
+        } else cuts.delete(gptKey(h.id));
+        index.set(gptKey(h.id), gptStamp(h), msgs);
         onRead();
       } catch {
         /* a store that could not be read: left out of the search until the next time */

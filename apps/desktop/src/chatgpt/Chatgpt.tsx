@@ -76,12 +76,17 @@ function GptDialog({ title, testId, step, wide, onClose, children, foot }: { tit
         first.focus();
       }
     };
+    // What is behind the veil is inert while the dialog is open, as it is under Settings; only what was not inert already is restored.
+    const veil = box.current?.parentElement;
+    const behind = [...document.body.children].filter((el): el is HTMLElement => el instanceof HTMLElement && el !== veil && !el.inert && el.tagName !== "SCRIPT");
+    for (const el of behind) el.inert = true;
     document.addEventListener("focusin", onFocus);
     // capture: ahead of the app's own Esc and any popover under the veil
     document.addEventListener("keydown", onKey, true);
     return () => {
       document.removeEventListener("focusin", onFocus);
       document.removeEventListener("keydown", onKey, true);
+      for (const el of behind) el.inert = false;
       // The opener can be gone (a removed chat's row): the focus then goes to History's search box, the next control on that page.
       if (before?.isConnected) before.focus();
       else document.querySelector<HTMLElement>('[data-testid="history-find"]')?.focus();
@@ -621,11 +626,14 @@ export function RemoveView({ name, busy, failed, onCancel, onConfirm }: RemoveVi
       <p className="imp-note" data-testid="gpt-remove-body">
         {t("gpt.removeBody")}
       </p>
-      {failed && (
-        <p className="gpt-err" role="alert" data-testid="gpt-remove-error">
-          {t("gpt.removeFailed")}
-        </p>
-      )}
+      {/* always mounted: an error that appears inside an existing polite region is announced once, without interrupting */}
+      <div role="status" data-testid="gpt-remove-status">
+        {failed && (
+          <p className="gpt-err" data-testid="gpt-remove-error">
+            {t("gpt.removeFailed")}
+          </p>
+        )}
+      </div>
     </GptDialog>
   );
 }

@@ -4,7 +4,7 @@ import { afterEach, describe, expect, it } from "vitest";
 import { MessageIndex } from "../pages/messageIndex";
 import { toChat, type ImportedChat } from "./conversation";
 import { chatgptRows } from "./history";
-import { fillGptIndex, GPT_CHAT_CHARS, GPT_INDEX_CHARS, gptKey, indexable } from "./searchIndex";
+import { fillGptIndex, GPT_CHAT_CHARS, GPT_INDEX_CHARS, gptKey, gptStamp, indexable } from "./searchIndex";
 import { chatgptHeadsNow, headOf, memoryChatStore, reloadHeads, removeChats, setChatStoreForTests, type ChatStore } from "./store";
 import { branched, numbered, withTools } from "./testExport";
 
@@ -36,11 +36,14 @@ describe("the search of every imported message", () => {
 
   it("holds only up to the per-chat budget, and says where it stopped (the limit plus one)", () => {
     const at = chat("big", "Big", ["x".repeat(GPT_CHAT_CHARS - 1), "yz", "never"]);
-    const kept = indexable(at);
+    const { msgs: kept, cut } = indexable(at);
+    expect(cut).toBe(true);
     expect(kept.map((m) => m.text.length)).toEqual([GPT_CHAT_CHARS - 1, 1]);
     expect(kept.reduce((n, m) => n + m.text.length, 0)).toBe(GPT_CHAT_CHARS);
     const exact = indexable(chat("e", "E", ["x".repeat(GPT_CHAT_CHARS)]));
-    expect(exact[0].text).toHaveLength(GPT_CHAT_CHARS);
+    expect(exact.msgs[0].text).toHaveLength(GPT_CHAT_CHARS);
+    expect(exact.cut).toBe(false);
+    expect(indexable(chat("e", "E", ["x".repeat(GPT_CHAT_CHARS), "y"])).cut).toBe(true);
   });
 
   it("stops reading chats at the index budget and reports it, leaving the rest to the title search", async () => {
@@ -50,11 +53,45 @@ describe("the search of every imported message", () => {
     const index = new MessageIndex();
     const out = await fillGptIndex(index, chats.map(headOf), read(chats), () => {});
     expect(out.capped).toBe(true);
-    expect(index.chars).toBeGreaterThanOrEqual(GPT_INDEX_CHARS);
+    expect(index.chars).toBeLessThanOrEqual(GPT_INDEX_CHARS);
+    expect(index.chars).toBeGreaterThan(GPT_INDEX_CHARS - GPT_CHAT_CHARS);
     expect(index.size).toBeLessThan(n);
     // newest first: the oldest chat is the one left out
-    expect(index.fresh(gptKey("c0"), "5000:1")).toBe(true);
-    expect(index.fresh(gptKey(`c${n - 1}`), `${5000 - (n - 1)}:1`)).toBe(false);
+    expect(index.fresh(gptKey("c0"), gptStamp(headOf(chats[0])))).toBe(true);
+    expect(index.fresh(gptKey(`c${n - 1}`), gptStamp(headOf(chats[n - 1])))).toBe(false);
+  });
+
+  it("says so when one long chat is cut short, also on a later fill that skips it", async () => {
+    const long = chat("l", "L", ["x".repeat(GPT_CHAT_CHARS), "hidden needle"]);
+    const index = new MessageIndex();
+    expect((await fillGptIndex(index, [headOf(long)], read([long]), () => {})).capped).toBe(true);
+    expect(index.search("needle", [gptKey("l")]).size).toBe(0);
+    expect((await fillGptIndex(index, [headOf(long)], read([long]), () => {})).capped).toBe(true);
+    expect((await fillGptIndex(index, [], read([]), () => {})).capped).toBe(false);
+  });
+
+  it("reads a chat again when a re-import picked another branch with the same times and count", async () => {
+    const a = chat("a", "A", ["one", "old branch words"]);
+    const b = chat("a", "A", ["one", "new branch words"]);
+    expect(gptStamp(headOf(a))).not.toBe(gptStamp(headOf(b)));
+    const index = new MessageIndex();
+    await fillGptIndex(index, [headOf(a)], read([a]), () => {});
+    await fillGptIndex(index, [headOf(b)], read([b]), () => {});
+    expect(index.search("old branch", [gptKey("a")]).size).toBe(0);
+    expect(index.search("new branch", [gptKey("a")]).size).toBe(1);
+  });
+
+  it("drops a changed chat's old text even when the full index never reads it again", async () => {
+    const per = GPT_CHAT_CHARS;
+    const n = Math.ceil(GPT_INDEX_CHARS / per) + 2;
+    const chats = Array.from({ length: n }, (_, i) => chat(`c${i}`, `C${i}`, [i === 0 ? "oldtext " + "w".repeat(per - 8) : "w".repeat(per)], 5000 - i));
+    const index = new MessageIndex();
+    await fillGptIndex(index, chats.map(headOf), read(chats), () => {});
+    expect(index.search("oldtext", [gptKey("c0")]).size).toBe(1);
+    const changed = [{ ...chats[0], messages: [{ role: "user" as const, text: "newtext", at: null }] }, ...chats.slice(1)];
+    // every other chat stays fresh, the index has room again only after c0's old text is forgotten
+    await fillGptIndex(index, changed.map(headOf), read(changed), () => {});
+    expect(index.search("oldtext", [gptKey("c0")]).size).toBe(0);
   });
 
   it("forgets a removed chat and reads a changed one again", async () => {
@@ -132,6 +169,18 @@ describe("removing imported chats", () => {
     expect(await removeChats(["conv-1"])).toBe(true);
     expect(await removeChats(["conv-1"])).toBe(true);
     expect(chatgptHeadsNow()).toEqual([]);
+  });
+
+  it("shows the list without the removed chats even when the read after the removal fails", async () => {
+    const inner = memoryChatStore();
+    let failReads = false;
+    const store: ChatStore = { ...inner, heads: async () => (failReads ? Promise.reject(new Error("read")) : inner.heads()) };
+    setChatStoreForTests(store);
+    await store.put([toChat(numbered(1))!, toChat(numbered(2))!]);
+    await reloadHeads();
+    failReads = true;
+    expect(await removeChats(["conv-1"])).toBe(true);
+    expect(chatgptHeadsNow().map((h) => h.id)).toEqual(["conv-2"]);
   });
 
   it("keeps the newest read when an older one finishes last", async () => {

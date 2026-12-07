@@ -214,7 +214,9 @@ describe("removing an imported chat asks first (item 311b)", () => {
     expect(busy).toContain('aria-busy="true"');
     expect(words(busy)).toContain("Removing…");
     const failed = renderToString(<RemoveView name="x" busy={false} failed onCancel={noop} onConfirm={noop} />);
-    expect(failed).toMatch(/role="alert"[^>]*data-testid="gpt-remove-error"/);
+    expect(failed).not.toContain('role="alert"');
+    expect(failed).toMatch(/role="status"[^>]*data-testid="gpt-remove-status"><p[^>]*data-testid="gpt-remove-error"/);
+    expect(renderToString(<RemoveView name="x" busy={false} failed={false} onCancel={noop} onConfirm={noop} />)).toMatch(/role="status"[^>]*data-testid="gpt-remove-status"><\/div>/);
     expect(words(failed)).toContain("It is still in History.");
   });
 });

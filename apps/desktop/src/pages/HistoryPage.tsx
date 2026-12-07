@@ -577,11 +577,14 @@ export function HistoryView({
             {t("gpt.moreFound", { n: GPT_FOUND })}
           </p>
         )}
-        {gptCapped && (
-          <p className="none" data-testid="history-gpt-capped">
-            {t("gpt.searchCapped")}
-          </p>
-        )}
+        {/* always mounted, so the note's arrival is announced once, politely */}
+        <div role="status" data-testid="history-gpt-status">
+          {gptCapped && (
+            <p className="none" data-testid="history-gpt-capped">
+              {t("gpt.searchCapped")}
+            </p>
+          )}
+        </div>
         {archive && archive.length > 0 && <HistoryArchive rows={archive} />}
         {older && <ShowOlder view={older} />}
       </div>

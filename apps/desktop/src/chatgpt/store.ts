@@ -19,6 +19,9 @@ export interface ChatHead {
   preview: string;
   /** how many messages it has */
   count: number;
+  /** a fingerprint of the kept messages, so a re-import that picked another branch of a chat (same times, same count) still reads as changed;
+   *  absent on a head written before 311b */
+  sig?: string;
 }
 
 export interface ChatStore {
@@ -30,7 +33,21 @@ export interface ChatStore {
   remove(ids: readonly string[]): Promise<void>;
 }
 
-export const headOf = (c: ImportedChat): ChatHead => ({ id: c.id, title: c.title, created: c.created, updated: c.updated, preview: previewOf(c), count: c.messages.length });
+/** FNV-1a over every kept message's role and text: cheap, and only run when a chat is written. */
+export function sigOf(c: ImportedChat): string {
+  let h = 0x811c9dc5;
+  const mix = (str: string) => {
+    for (let i = 0; i < str.length; i++) h = Math.imul(h ^ str.charCodeAt(i), 0x01000193);
+    h = Math.imul(h ^ 0xff, 0x01000193);
+  };
+  for (const m of c.messages) {
+    mix(m.role);
+    mix(m.text);
+  }
+  return (h >>> 0).toString(36);
+}
+
+export const headOf = (c: ImportedChat): ChatHead => ({ id: c.id, title: c.title, created: c.created, updated: c.updated, preview: previewOf(c), count: c.messages.length, sig: sigOf(c) });
 
 /** A store held in memory: the tests', and the page's where IndexedDB is not there. */
 export function memoryChatStore(): ChatStore {
@@ -146,6 +163,12 @@ export async function removeChats(ids: readonly string[]): Promise<boolean> {
     await reloadHeads();
     return false;
   }
+  // The removal is committed, so History must not show these chats even when the read below fails: older reads are invalidated and the
+  // cached list is published without them first.
+  readGen++;
+  const gone = new Set(ids);
+  heads = heads.filter((h) => !gone.has(h.id));
+  for (const fn of listeners) fn();
   await reloadHeads();
   return true;
 }

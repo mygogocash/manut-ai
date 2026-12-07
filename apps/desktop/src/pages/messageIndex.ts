@@ -80,6 +80,19 @@ export class MessageIndex {
     return this.docs.get(key)?.stamp === stamp;
   }
 
+  /** Whether chat `key` is held at any stamp. */
+  has(key: string): boolean {
+    return this.docs.has(key);
+  }
+
+  /** Forgets chat `key` alone (its stamp changed and the new text is not read yet, so the old text must not be found). */
+  forget(key: string): void {
+    const d = this.docs.get(key);
+    if (!d) return;
+    this.total -= d.chars;
+    this.docs.delete(key);
+  }
+
   /** Forgets every chat not in `keep` (a removed chat's words must not be found). */
   retain(keep: ReadonlySet<string>): void {
     for (const [k, d] of this.docs) {

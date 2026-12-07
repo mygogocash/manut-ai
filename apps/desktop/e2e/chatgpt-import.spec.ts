@@ -108,6 +108,20 @@ test("an imported chat is removed only after the question, and Cancel keeps it",
   await expect(page.getByTestId("gpt-remove-yes")).toBeFocused();
   await page.keyboard.press("Tab");
   await expect(page.getByTestId("gpt-remove-cancel")).toBeFocused();
+  await page.keyboard.press("Shift+Tab");
+  await expect(page.getByTestId("gpt-remove-yes")).toBeFocused();
+  await page.keyboard.press("Tab");
+  await expect(page.getByTestId("gpt-remove-cancel")).toBeFocused();
+  // what is behind the dialog cannot be reached while it is open
+  await expect(page.locator("#root")).toHaveJSProperty("inert", true);
+  // Enter on Cancel cancels: nothing is removed
+  await page.keyboard.press("Enter");
+  await expect(ask).toHaveCount(0);
+  await expect(rows).toHaveCount(3);
+  await expect(page.locator("#root")).toHaveJSProperty("inert", false);
+  await mine.hover();
+  await mine.getByTestId("history-gpt-remove").click();
+  await expect(page.getByTestId("gpt-remove-cancel")).toBeFocused();
   await page.keyboard.press("Escape");
   await expect(ask).toHaveCount(0);
   await expect(rows).toHaveCount(3);
