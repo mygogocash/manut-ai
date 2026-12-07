@@ -9,6 +9,8 @@ import {
   decideAsk,
   decodeApprovals,
   keepRead,
+  ManutThread,
+  manutThreadApi,
   PhoneManutThread,
   readNeeds,
   useCloudNeeds,
@@ -111,6 +113,7 @@ describe("approvals read and decision (rules 2, 4)", () => {
   it("does not send the decision again when the phone goes offline while the session is opened again", async () => {
     let release: (reply: CloudReply) => void = () => undefined;
     let decisions = 0;
+    let reopening = false;
     const { client } = makeClient(async (r) => {
       if (r.path === "/v1/web/approvals") {
         return { status: 200, body: { state: r.query?.state, approvals: r.query?.state === "open" ? [approval("req-1")] : [] } };
@@ -119,7 +122,10 @@ describe("approvals read and decision (rules 2, 4)", () => {
         decisions += 1;
         return { status: 401, body: { error: "session_ended" } };
       }
-      if (r.path === "/v1/web/shops") return await new Promise<CloudReply>((resolve) => (release = resolve));
+      if (r.path === "/v1/web/shops") {
+        reopening = true;
+        return await new Promise<CloudReply>((resolve) => (release = resolve));
+      }
       return { status: 200, body: {} };
     });
     const hook = renderHook(({ live }: { live: boolean }) => useCloudNeeds(needsArgs(client, [WS_A], { live })), { initialProps: { live: true } });
@@ -130,6 +136,9 @@ describe("approvals read and decision (rules 2, 4)", () => {
       pending = hook.result.current.answer(ask!, "approve");
     });
     await waitFor(() => expect(decisions).toBe(1));
+    // The workspace reopen must be waiting on its answer before the phone goes offline, so the release below is the very
+    // same-account answer that would otherwise let the decision go out a second time.
+    await waitFor(() => expect(reopening).toBe(true));
     hook.rerender({ live: false });
     await act(async () => {
       release({ status: 200, body: { signedIn: true, shops: [{ id: "t_a", name: "Baan Mali", ownerName: "Fon", role: "owner", you: "o-a", ready: true }] } });
@@ -294,6 +303,62 @@ describe("the offline copy after a session ends (rules 3, 4)", () => {
     await waitFor(() => expect(puts).toHaveLength(2));
     expect(puts[1]!.some((e) => e.body.includes("After recovery"))).toBe(true);
   });
+  it("drops a save that waited on the store when a refusal landed, even after the account check confirmed the session", async () => {
+    const puts: OfflineEntry[][] = [];
+    let openStatus: () => void = () => undefined;
+    const status = { ok: true as const, value: { on: true, bytes: 0 } };
+    const store: OfflineStore = {
+      status: () => new Promise((resolve) => (openStatus = () => resolve(status))),
+      turnOn: async () => status,
+      turnOff: async () => status,
+      clear: async () => status,
+      put: async (_scope, entries) => (puts.push([...entries]), status),
+      read: async () => ({ ok: true, value: null }),
+    };
+    let olderCalls = 0;
+    const { client } = makeClient(async (r) => {
+      if (r.path === "/v1/web/chat/companion") return { status: 200, body: { current: { id: "cmp-2", segment: 2 }, earlier: [{ id: "cmp-1", segment: 1 }] } };
+      if (r.path === "/v1/web/chat/threads/cmp-2") {
+        const page = Array.from({ length: 30 }, (_, i) => ({ id: `fill-${i + 1}`, from: "buddy" as const, text: `History ${i + 1}`, at: iso(T0 - (300 - i) * 1000) }));
+        return { status: 200, body: { messages: page, next: null } };
+      }
+      if (r.path === "/v1/web/chat/threads/cmp-1") {
+        olderCalls += 1;
+        return { status: 401, body: { error: "session_ended" } };
+      }
+      return { status: 200, body: {} };
+    });
+    render(
+      <PhoneManutThread
+        s={appEn}
+        client={client}
+        workspaces={[WS_A]}
+        needsState={{ needs: { ok: true, asks: [], recent: [], problems: [], unreadable: 0, shops: null }, answered: new Map(), busy: null, retry: async () => undefined, answer: async () => undefined }}
+        live
+        visible
+        now={T0}
+        briefs={[]}
+        offline={store}
+        keepWords={WORDS}
+        reason="r"
+        ended={async () => true}
+      />,
+    );
+    await screen.findByText("History 30");
+    fireEvent.click(await screen.findByTestId("companion-earlier"));
+    await waitFor(() => expect(olderCalls).toBeGreaterThan(0));
+    // The check has confirmed (the latch is lifted again) by the time the store answers: the save still must not write.
+    await act(async () => {
+      await Promise.resolve();
+      await Promise.resolve();
+    });
+    await act(async () => {
+      openStatus();
+      await Promise.resolve();
+      await Promise.resolve();
+    });
+    expect(puts).toEqual([]);
+  });
 });
 
 describe("Manut's retry for a partly failed approvals read", () => {
@@ -310,7 +375,7 @@ describe("Manut's retry for a partly failed approvals read", () => {
         client={client}
         workspaces={[WS_A]}
         needsState={{
-          needs: { ok: true, asks: [], recent: [], problems: [why === "left" ? { shop: WS_A, why, left: { why: "removed", at: T0 } } : { shop: WS_A, why }], unreadable: 0, shops: null },
+          needs: { ok: true, asks: [askOf(WS_A, "req-kept")], recent: [], problems: [why === "left" ? { shop: WS_A, why, left: { why: "removed", at: T0 } } : { shop: WS_A, why }], unreadable: 0, shops: null },
           answered: new Map(),
           busy: null,
           retry,
@@ -329,7 +394,85 @@ describe("Manut's retry for a partly failed approvals read", () => {
     const shown = render(view("left"));
     await screen.findByTestId("companion-thread");
     expect(screen.queryByTestId("companion-needs-partial-retry")).toBeNull();
+    // The approval that did load stays shown in both variants.
+    expect(screen.getAllByTestId("companion-ask")).toHaveLength(1);
     shown.rerender(view("unavailable"));
+    expect(screen.getAllByTestId("companion-ask")).toHaveLength(1);
+    fireEvent.click(await screen.findByTestId("companion-needs-partial-retry"));
+    expect(retry).toHaveBeenCalledTimes(1);
+  });
+});
+
+describe("what CodeRabbit's second round asked Manut to show and retry", () => {
+  it("shows who a reply goes to beside its words, so two identical replies to different people differ", async () => {
+    const { client } = makeClient(async (r) => {
+      if (r.path === "/v1/web/chat/companion") return { status: 200, body: { current: { id: "cmp-1", segment: 1 }, earlier: [] } };
+      if (r.path === "/v1/web/chat/threads/cmp-1") return { status: 200, body: { messages: [], next: null } };
+      return { status: 200, body: {} };
+    });
+    render(
+      <ManutThread
+        s={appEn}
+        api={manutThreadApi(client)}
+        shops={[WS_A]}
+        needs={{ ok: true, asks: [askOf(WS_A, "req-to")], recent: [], problems: [], unreadable: 0, shops: null }}
+        answered={new Map()}
+        busy={null}
+        live
+        onAnswer={vi.fn()}
+        onPassedOn={vi.fn()}
+        now={T0}
+      />,
+    );
+    expect((await screen.findByTestId("ask-recipient")).textContent).toBe("To: U-1");
+    expect(screen.getByTestId("ask-words").textContent).toBe("Ship order.");
+  });
+
+  it("checks the account before reading again when a workspace's session did not open, and only reads when all are ready", async () => {
+    const ended = vi.fn(async () => true);
+    const { client, sent } = makeClient(async (r) =>
+      r.path === "/v1/web/approvals" ? { status: 200, body: { state: r.query?.state, approvals: [] } } : { status: 200, body: {} },
+    );
+    const unready = { ...WS_B, ready: false };
+    const hook = renderHook(() => useCloudNeeds(needsArgs(client, [WS_A, unready], { ended })));
+    await waitFor(() => expect(hook.result.current.needs?.ok && hook.result.current.needs.problems.length).toBe(1));
+    await act(async () => {
+      await hook.result.current.retry();
+    });
+    expect(ended).toHaveBeenCalledTimes(1);
+    const ready = renderHook(() => useCloudNeeds(needsArgs(client, [WS_A], { ended })));
+    await waitFor(() => expect(ready.result.current.needs?.ok).toBe(true));
+    sent.length = 0;
+    await act(async () => {
+      await ready.result.current.retry();
+    });
+    expect(ended).toHaveBeenCalledTimes(1);
+    expect(sent.some((r) => r.path === "/v1/web/approvals")).toBe(true);
+  });
+
+  it("offers Try again in Manut when an approval could not be decoded", async () => {
+    const { client } = makeClient(async (r) => {
+      if (r.path === "/v1/web/chat/companion") return { status: 200, body: { current: { id: "cmp-1", segment: 1 }, earlier: [] } };
+      if (r.path === "/v1/web/chat/threads/cmp-1") return { status: 200, body: { messages: [], next: null } };
+      return { status: 200, body: {} };
+    });
+    const retry = vi.fn(async () => undefined);
+    render(
+      <PhoneManutThread
+        s={appEn}
+        client={client}
+        workspaces={[WS_A]}
+        needsState={{ needs: { ok: true, asks: [], recent: [], problems: [], unreadable: 1, shops: null }, answered: new Map(), busy: null, retry, answer: async () => undefined }}
+        live
+        visible
+        now={T0}
+        briefs={[]}
+        offline={null}
+        keepWords={WORDS}
+        reason="r"
+        ended={() => undefined}
+      />,
+    );
     fireEvent.click(await screen.findByTestId("companion-needs-partial-retry"));
     expect(retry).toHaveBeenCalledTimes(1);
   });

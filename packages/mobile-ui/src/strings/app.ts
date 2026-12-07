@@ -163,6 +163,8 @@ export type AppStrings = {
   consequence: (kind: string, operation: string | undefined) => string;
   replyLabel: string;
   sentenceLabel: string;
+  /// Who a request's own words go to, shown beside them so two identical replies to different people never look alike.
+  recipientLine: (recipient: string) => string;
   otherAction: (operation: string, target: string) => string;
   askedIn: (shop: string, when: string) => string;
   expiresHint: (when: string) => string;
@@ -690,6 +692,7 @@ export const en: AppStrings = {
     (operation && CONSEQUENCES[operation]) ?? CONSEQUENCES[kind] ?? "Does something for the workspace.",
   replyLabel: "The reply, exactly as it will be sent",
   sentenceLabel: "Exactly what will be done",
+  recipientLine: (recipient) => `To: ${recipient}`,
   otherAction: (operation, target) => `${operation} on ${target}`,
   askedIn: (shop, when) => `${shop}, asked ${when}`,
   expiresHint: (when) => `If nobody answers by ${when}, nothing is done.`,

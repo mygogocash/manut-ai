@@ -27,17 +27,18 @@ function CheckIcon() {
 }
 
 /** The words a request shows: its tag, what approving it does, and its exact words with what they are. */
-export function askParts(s: AppStrings, ask: Ask): { tag: string; consequence: string; label: string | null; words: string } {
+export function askParts(s: AppStrings, ask: Ask): { tag: string; consequence: string; label: string | null; words: string; recipient: string | null } {
   const request = ask.approval.record.request;
   const kind = isUnknown(request.kind) ? request.kind.raw : request.kind;
   const detail = detailOf(request);
   const operation = detail.operationType;
   const tag = s.kindTag(kind, operation);
   const consequence = s.consequence(kind, operation);
-  if (operation === "line.message.push" && detail.text !== undefined) return { tag, consequence, label: s.replyLabel, words: detail.text };
-  if (detail.text !== undefined && detail.text.trim() !== "") return { tag, consequence, label: s.sentenceLabel, words: detail.text };
-  if (operation && detail.targetResourceId) return { tag, consequence, label: null, words: s.otherAction(operation, detail.targetResourceId) };
-  return { tag, consequence, label: null, words: operation || kind };
+  const to = detail.recipient || detail.targetResourceId || null;
+  if (operation === "line.message.push" && detail.text !== undefined) return { tag, consequence, label: s.replyLabel, words: detail.text, recipient: to };
+  if (detail.text !== undefined && detail.text.trim() !== "") return { tag, consequence, label: s.sentenceLabel, words: detail.text, recipient: to };
+  if (operation && detail.targetResourceId) return { tag, consequence, label: null, words: s.otherAction(operation, detail.targetResourceId), recipient: null };
+  return { tag, consequence, label: null, words: operation || kind, recipient: null };
 }
 
 /** What an outcome says, and how it looks. In Practice (`practice`) an approved send is never "sent": the practice backend
@@ -148,6 +149,11 @@ export function AskCard({
         {parts.consequence}
       </p>
       <div style={{ padding: "12px 14px", borderRadius: "var(--rad)", background: "var(--soft)" }}>
+        {parts.recipient && (
+          <div className="mut" style={{ fontSize: 12.5, fontWeight: 500, overflowWrap: "anywhere" }} data-testid="ask-recipient">
+            {s.recipientLine(parts.recipient)}
+          </div>
+        )}
         {parts.label && (
           <div className="mut" style={{ fontSize: 12.5, fontWeight: 500 }}>
             {parts.label}

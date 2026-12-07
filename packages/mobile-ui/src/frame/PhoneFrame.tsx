@@ -153,7 +153,11 @@ function useKnownWorkspaces(): readonly CloudWorkspace[] | null {
     if (phase === null || phase.name === "out" || phase.name === "off" || phase.name === "email" || phase.name === "code") setKnown(null);
     else if (phase.name === "in") setKnown(phase.workspaces);
   }, [phase]);
-  return phase?.name === "in" ? phase.workspaces : known;
+  if (phase?.name === "in") return phase.workspaces;
+  // A signed-out phase shows no workspace on its first render: the effect above clears `known` only after that render commits,
+  // and the thread must not render the last person's private content for even that one render.
+  if (phase === null || phase.name === "out" || phase.name === "off" || phase.name === "email" || phase.name === "code") return null;
+  return known;
 }
 
 /** The frame, with the one cloud session its screens share where the host has a cloud (item 341e). */
@@ -636,7 +640,7 @@ function FrameBody({ s, words, backend, practice, practiceNote, clock = Date.now
     // promises all clear only after a read that came back empty (CodeRabbit on #571).
     const asksUnread = cloudOn && !readInFull(cloudNeedsState.needs);
     const asksFailed =
-      cloudOn && cloudNeedsState.needs !== null && (!cloudNeedsState.needs.ok || cloudNeedsState.needs.problems.length > 0)
+      cloudOn && cloudNeedsState.needs !== null && (!cloudNeedsState.needs.ok || cloudNeedsState.needs.problems.length > 0 || cloudNeedsState.needs.unreadable > 0)
         ? { offline: !cloudNeedsState.needs.ok && cloudNeedsState.needs.why === "offline" }
         : null;
     const unread = asksFailed ? (

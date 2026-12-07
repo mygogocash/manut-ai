@@ -73,4 +73,25 @@ describe("an answer still out when the person signs out", () => {
     expect(document.body.textContent).not.toContain("Private companion note");
     expect(document.body.textContent).not.toContain(REPLY);
   });
+
+  it("keeps the signed-in view when one workspace's session is refused but the account is still signed in", async () => {
+    const api = stubApi({
+      webShops: async () => ({ signedIn: true, shops: [OWNED] }),
+      webApprovals: async (_shop, state): Promise<WebAnswer> => listing(state === "recent" ? "recent" : "open"),
+      webCompanion: async () => ({ status: 200, body: { current: { id: "cmp-1", segment: 1 }, earlier: [] } }),
+      webChatThread: async () => ({
+        status: 200,
+        body: { messages: [{ id: "m1", from: "owner", text: "Private companion note", at: new Date(T0).toISOString() }], next: null },
+      }),
+      webCompanionSend: async () => ({ status: 401, body: { error: "session_ended" } }),
+    });
+    renderWithApi(<OwnerApp />, api);
+    await screen.findByText("Private companion note");
+    fireEvent.change(screen.getByLabelText("Message Manut"), { target: { value: "Trigger session_ended" } });
+    fireEvent.click(screen.getByTestId("chat-send"));
+    await act(async () => void (await new Promise((r) => setTimeout(r, 100))));
+    // The account check found the person signed in, so the thread and the other workspaces stay.
+    expect(screen.queryByLabelText("Email")).toBeNull();
+    expect(document.body.textContent).toContain("Private companion note");
+  });
 });

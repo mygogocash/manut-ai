@@ -457,18 +457,24 @@ describe("shared ManutThread pass-on bounds, offline lock and keyboard focus", (
     );
     const form = await screen.findByTestId("companion-pass-on");
     const box = within(form).getByLabelText(appEn.companion.passOnNote("Lek"));
-    // Limit + 1 (501 characters) is refused locally with zero network requests.
-    fireEvent.change(box, { target: { value: "a".repeat(PASS_ON_MAX_CHARS + 1) } });
-    await act(async () => {
-      fireEvent.click(within(form).getByRole("button", { name: appEn.companion.passOn("Lek") }));
-    });
+    const press = async () => {
+      await act(async () => {
+        fireEvent.click(within(form).getByRole("button", { name: appEn.companion.passOn("Lek") }));
+      });
+    };
+    // The service's limit is 500 Unicode code points (packages/people-rules MAX_NOTE_LENGTH), asserted here as a literal so a
+    // changed UI constant fails this test. 500 ASCII plus one more is refused locally with zero network requests.
+    expect(PASS_ON_MAX_CHARS).toBe(500);
+    fireEvent.change(box, { target: { value: "a".repeat(501) } });
+    await press();
     expect(within(form).getByRole("alert").textContent).toBe(appEn.companion.passOnBadNote);
     expect(sent).toEqual([]);
-    // Exactly PASS_ON_MAX_CHARS (500 characters) succeeds.
-    fireEvent.change(box, { target: { value: "a".repeat(PASS_ON_MAX_CHARS) } });
-    await act(async () => {
-      fireEvent.click(within(form).getByRole("button", { name: appEn.companion.passOn("Lek") }));
-    });
+    // 499 ASCII plus one emoji is 500 code points and 501 UTF-16 units: it must post. 500 code points plus one is refused.
+    fireEvent.change(box, { target: { value: `${"a".repeat(500)}\u{1F600}` } });
+    await press();
+    expect(sent).toEqual([]);
+    fireEvent.change(box, { target: { value: `${"a".repeat(499)}\u{1F600}` } });
+    await press();
     expect(await screen.findByTestId("companion-passed")).toBeTruthy();
     expect(sent).toHaveLength(1);
     expect(onPassedOn).toHaveBeenCalledTimes(1);
@@ -632,13 +638,15 @@ describe("shared ManutThread pass-on bounds, offline lock and keyboard focus", (
   it("never persists pre-Clear earlier pages on a later post-Clear send and shows approval-read failures with retry in Manut", async () => {
     let finishOlder: (reply: CloudReply) => void = () => undefined;
     const puts: OfflineEntry[][] = [];
+    // The device's stored copy, so Clear is seen to remove it and not only to advance the erasure generation.
+    let copy: OfflineEntry[] = [];
     const status = { ok: true as const, value: { on: true, bytes: 0 } };
     const store: OfflineStore = {
       status: async () => status,
       turnOn: async () => status,
       turnOff: async () => status,
-      clear: async () => status,
-      put: async (_scope, entries) => (puts.push([...entries]), status),
+      clear: async () => ((copy = []), status),
+      put: async (_scope, entries) => (puts.push([...entries]), (copy = [...entries]), status),
       read: async () => ({ ok: true, value: null }),
     };
     const { client } = makeClient(async (r) => {
@@ -703,6 +711,8 @@ describe("shared ManutThread pass-on bounds, offline lock and keyboard focus", (
       fireEvent.click(screen.getByTestId("offline-clear"));
       await Promise.resolve();
     });
+    expect(puts.length).toBeGreaterThan(0);
+    await waitFor(() => expect(copy).toEqual([]));
     await act(async () => {
       finishOlder({ status: 200, body: { messages: [{ id: "m1", from: "owner", text: "Pre-clear older", at: iso(T0 - 120_000) }], next: null } });
       await Promise.resolve();
@@ -781,6 +791,9 @@ describe("shared ManutThread pass-on bounds, offline lock and keyboard focus", (
       fireEvent.click(screen.getByRole("button", { name: appEn.companion.send }));
     });
     await screen.findByText("After gap");
+    // The committed exchange left the outbox: the server's reply is in the thread and no failed receipt remains.
+    await within(screen.getByTestId("companion-thread")).findByText("Reply");
+    expect(screen.queryByTestId("companion-outgoing")).toBeNull();
     expect(ended).toHaveBeenCalledTimes(1);
     // The committed send stays visible on screen, while its ended-session reread writes nothing new to the offline store.
     expect(puts.length).toBe(1);

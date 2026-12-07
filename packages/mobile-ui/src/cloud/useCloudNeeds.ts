@@ -246,7 +246,20 @@ export function useCloudNeeds({ client, workspaces, live, s, ended, offline, kee
     [client, read],
   );
 
-  return { needs, answered, busy, retry: read, answer };
+  // Try again. A workspace whose session could not be opened is skipped by a plain read, so with one in the result the
+  // account check runs first: it reopens workspace readiness (a changed list re-reads by itself) and then this reads
+  // again. A listings-only read stays the answer for a transient failure in a ready workspace (CodeRabbit on #759).
+  const retry = useCallback(async (): Promise<void> => {
+    const held = needsNow.current;
+    const unready = held?.ok === true && held.problems.some((one) => one.why === "unavailable" && !one.shop.ready);
+    if (unready) {
+      const session = sessionSeq.current;
+      await endedRef.current();
+      if (!mounted.current || session !== sessionSeq.current) return;
+    }
+    await readRef.current();
+  }, []);
+  return { needs, answered, busy, retry, answer };
 }
 
 export type CloudNeedsState = ReturnType<typeof useCloudNeeds>;

@@ -160,7 +160,9 @@ export function OwnerApp({ cloud: transport }: {
   const [busy, setBusy] = useState<{ ask: string; effect: OptionEffect } | null>(null);
   const [signingOut, setSigningOut] = useState(false);
   const [signOutError, setSignOutError] = useState<string | null>(null);
-  const inFlight = useRef(false);
+  // The decision that holds the one-at-a-time lock: a token, so an answer from an ended session never releases a lock a newer
+  // decision holds (CodeRabbit on #759).
+  const inFlight = useRef<symbol | null>(null);
   const readSeq = useRef(0);
   // Counts the sign-ins this page has ended (sign-out, a deleted account, a linked chat's 401). An answer that was out when one
   // ended must not write its request into `answered` afterwards, or the next person to sign in on this tab would see it held.
@@ -239,9 +241,26 @@ export function OwnerApp({ cloud: transport }: {
     setNeeds(null);
     setReadAt(null);
     setAnswered(new Map());
+    inFlight.current = null;
     setBusy(null);
     flow.reset(s.signedOutBody);
     setPhase({ name: "signIn" });
+  }
+
+  /// A refusal of one workspace's session is not a sign-out: read the account before clearing the whole signed-in view, so
+  /// the person's other workspaces stay. True means still signed in; anything unknown leaves the view as it is.
+  async function confirmSession(why?: "signed_out" | "session_ended"): Promise<boolean> {
+    if (why === "signed_out") {
+      sessionEnded();
+      return false;
+    }
+    const session = sessionSeq.current;
+    const check = await cloud.workspaces();
+    if (session !== sessionSeq.current) return false;
+    if (!check.ok) return false;
+    if (check.value.signedIn) return true;
+    sessionEnded();
+    return false;
   }
 
   async function read(): Promise<void> {
@@ -308,7 +327,8 @@ export function OwnerApp({ cloud: transport }: {
 
   async function answer(ask: Ask, effect: OptionEffect): Promise<void> {
     if (inFlight.current || !online) return;
-    inFlight.current = true;
+    const lock = Symbol("decision");
+    inFlight.current = lock;
     const id = askId(ask.approval);
     const session = sessionSeq.current;
     setBusy({ ask: id, effect });
@@ -320,8 +340,10 @@ export function OwnerApp({ cloud: transport }: {
       const words = outcomeWords(s, outcome, ask, Date.now(), mode === "fake");
       setAnswered((current) => new Map(current).set(id, { ask, outcome, ...words }));
     } finally {
-      inFlight.current = false;
-      setBusy(null);
+      if (inFlight.current === lock) {
+        inFlight.current = null;
+        setBusy(null);
+      }
     }
     // The other requests can be answered again as soon as this one has its answer; reading the shops again does not
     // hold them.
@@ -508,7 +530,7 @@ export function OwnerApp({ cloud: transport }: {
               live: online && !offline,
               onAnswer: (ask, effect) => void answer(ask, effect),
               onPassedOn: () => void read(),
-              onSessionEnded: sessionEnded,
+              onSessionEnded: confirmSession,
             } : null}
             linkedChat={chatPath}
             mode={mode}

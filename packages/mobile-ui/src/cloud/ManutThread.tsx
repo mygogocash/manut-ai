@@ -40,6 +40,10 @@ import "./manut.css";
 import { mayAnswer, readInFull, type Ask, type NeedsRead } from "./needs";
 import { companionApi, endsSession } from "./reads";
 
+/** Why a session ended: the account is signed out for certain, or only one workspace's session was refused. A host that
+ *  can still tell the two apart clears everything for the first and checks the account for the second. */
+export type SessionEndWhy = "signed_out" | "session_ended";
+
 export type Answered = { outcome: Outcome; tone: Tone; text: string };
 
 /** The companion and pass-on calls `ManutThread` makes, implemented by `/app/`'s `PilotApi` and the phone's `CloudClient`. */
@@ -93,7 +97,7 @@ export type ManutThreadProps = {
   /** Called whenever companion messages are loaded, paged earlier, or committed by a send whose session stayed standing. */
   onMessages?: (shop: string, messages: readonly CompanionMessage[], since?: number, stillWanted?: () => boolean) => void;
   /** Called when a read, send, or pass-on learns the session ended (`signed_out`, `session_ended`, or non-`owner_only` 403). */
-  onSessionEnded?: () => void | Promise<boolean>;
+  onSessionEnded?: (why?: SessionEndWhy) => void | Promise<boolean>;
   /** Optional retry action shown right inside the thread when the approvals read itself failed (for example offline). */
   onRetryNeeds?: () => void;
 };
@@ -276,12 +280,12 @@ function Thread({
   // One road for every refusal that ends the session: stop saving at once, then ask the account to check. Only a check that
   // confirms the person is still signed in lifts the latch (a fresh persistence generation): messages refused before it stay
   // out of `msgErasure`, so only what is read or sent afterwards is kept (CodeRabbit on #759).
-  const endSession = useCallback(() => {
+  const endSession = useCallback((why: SessionEndWhy = "session_ended") => {
     sessionEndedNow.current = true;
     pendingSave.current = null;
     const ending = ++endings.current;
     const seq = openSeq.current;
-    const check = onSessionEndedRef.current?.();
+    const check = onSessionEndedRef.current?.(why);
     if (!check || typeof check.then !== "function") return;
     void check.then((signedIn) => {
       if (signedIn && mounted.current && seq === openSeq.current && ending === endings.current) sessionEndedNow.current = false;
@@ -349,7 +353,7 @@ function Thread({
       } else {
         setProblem(read.why);
         if (read.why === "signed_out" || read.why === "session_ended") {
-          endSession();
+          endSession(read.why);
         }
       }
     });
@@ -365,6 +369,7 @@ function Thread({
     const { shop: target, since } = pendingSave.current;
     pendingSave.current = null;
     if (sessionEndedNow.current) return;
+    const ending = endings.current;
     const floor = since === undefined ? erasureFloor.current : Math.max(since, erasureFloor.current);
     // Persist only messages confirmed at or after the active erasure floor; never include pre-Clear or session-refused rows.
     const eligible = pager.messages.filter((m) => {
@@ -372,7 +377,9 @@ function Thread({
       return gen !== undefined && gen >= floor;
     });
     if (pager.messages.length > 0 && eligible.length === 0) return;
-    onMessagesRef.current?.(target, eligible, since, () => !sessionEndedNow.current);
+    // A refusal that lands while the host's save waits on its store ends this save for good, even when the account
+    // check then confirms the session: what was read before the refusal is never kept.
+    onMessagesRef.current?.(target, eligible, since, () => !sessionEndedNow.current && endings.current === ending);
   }, [pager]);
 
   // The chat switch is read again on its own, apart from the messages: the operator may turn it off (or back on) while the
@@ -433,7 +440,9 @@ function Thread({
     const gen = since ?? 0;
     if (!sessionEndedNow.current) {
       for (const one of page.messages) {
-        if (!msgErasure.current.has(one.key)) msgErasure.current.set(one.key, gen);
+        // Only rows this earlier-page read fetched get provenance: a held send receipt that the pager returned again was
+        // deliberately left out of `msgErasure` and stays out.
+        if (!held.has(one.key) && !msgErasure.current.has(one.key)) msgErasure.current.set(one.key, gen);
       }
       if (shopId) queueSave(shopId, since);
     }
@@ -459,7 +468,7 @@ function Thread({
         setLoadingOlder(false);
         setOlderWhy(read.why);
         if (read.why === "signed_out" || read.why === "session_ended") {
-          endSession();
+          endSession(read.why);
         }
         return;
       }
@@ -519,7 +528,7 @@ function Thread({
             setSwitch(false);
           }
           if (read.why === "signed_out" || read.why === "session_ended") {
-            endSession();
+            endSession(read.why);
           }
           return;
         }
@@ -678,7 +687,7 @@ function Thread({
           )}
           {lead}
           {needs?.ok && <NeedsNotices s={s} needs={needs} />}
-          {needs?.ok && onRetryNeeds && needs.problems.some((one) => one.why === "unavailable") && (
+          {needs?.ok && onRetryNeeds && (needs.problems.some((one) => one.why === "unavailable") || needs.unreadable > 0) && (
             // A listing that failed with the rest read is a failure the person can try again from here, kept beside the
             // approvals that did load; a workspace that was left is not retried, its notice above says so.
             <div className="banner warn" role="status" data-testid="companion-needs-partial">
@@ -723,7 +732,7 @@ function Thread({
                         ask={item.ask}
                         live={live}
                         onPassedOn={onPassedOn}
-                        onSessionEnded={() => onSessionEndedRef.current?.()}
+                        onSessionEnded={endSession}
                       />
                     ) : null
                   }
@@ -877,7 +886,7 @@ function PassOn({
   ask: Ask;
   live: boolean;
   onPassedOn: () => void;
-  onSessionEnded?: () => void;
+  onSessionEnded?: (why: SessionEndWhy) => void;
 }) {
   const w = s.companion;
   const [note, setNote] = useState("");
@@ -922,7 +931,9 @@ function PassOn({
         onPassedOn();
         return;
       }
-      if (endsSession(answer)) onSessionEnded?.();
+      if (endsSession(answer)) {
+        onSessionEnded?.((answer.body as { error?: unknown } | null)?.error === "signed_out" ? "signed_out" : "session_ended");
+      }
       const err = (answer.body as { error?: unknown } | null)?.error;
       // Another device already passed this request on: refresh the approval list so the card shows the server's recorded note.
       if (answer.status === 409 && err === "already_passed") {
