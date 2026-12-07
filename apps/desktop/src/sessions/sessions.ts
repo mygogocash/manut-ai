@@ -750,14 +750,19 @@ export function createSessions(host: SessionHost, store: () => Store = getStore,
     runs.event(id, ev);
     for (const w of [...chatWatchers]) w(id, ev);
   };
+  /** Whether a reconnect's replay is running, read from the events that mark it: one rule for the live path and the refused-close drain,
+   *  since a reconnect can begin while a close waits (CodeRabbit on #726). */
+  const trackReconnect = (proc: ChatProc, ev: ChatEvent) => {
+    if (ev.event === "session.kept") proc.reconnectReplay = ev.reconnecting === true || (proc.reconnectReplay === true && ev.history_missing !== true);
+    if (ev.event === "session.live") proc.reconnectReplay = false;
+  };
   const onAgentEvent = (id: string, proc: ChatProc) => {
     const handle = handleAgentEvent(id, proc, new Map());
     return (ev: ChatEvent) => {
       const current = procs.get(id) === proc;
       // A reconnect (item 267) begins with `session.kept` saying `reconnecting`, its replay's own `session.kept` keeps it, and it ends at
       // `session.live` or at a `session.kept` that says the reconnect failed.
-      if (current && ev.event === "session.kept") proc.reconnectReplay = ev.reconnecting === true || (proc.reconnectReplay === true && ev.history_missing !== true);
-      if (current && ev.event === "session.live") proc.reconnectReplay = false;
+      if (current) trackReconnect(proc, ev);
       let unseen = false;
       if (current && typeof ev.daemon_event === "string") {
         const split = ev.daemon_event.lastIndexOf(":");
@@ -2853,6 +2858,7 @@ export function createSessions(host: SessionHost, store: () => Store = getStore,
           if (ordinal.n <= (daemonEventHigh.get(ordinal.process) ?? 0)) continue;
           daemonEventHigh.set(ordinal.process, ordinal.n);
         }
+        trackReconnect(p, ev);
         handle(ev);
         // Recording the ordinal makes a later replay of this event skip as seen, so this drain is the only chance the consumers (a
         // helper run, a workflow step) have of it: a turn end that came during the refused close must still end the step. A replayed

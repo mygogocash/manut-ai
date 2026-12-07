@@ -212,3 +212,19 @@ test("a reconnect's replayed turn end that came while the close waited is delive
   expect(ends[0].held_answer).toBe("first answer");
   expect(typeof ends[0].held_drain).toBe("number");
 });
+
+test("a reconnect that begins while the close waits still holds its replayed turn end for session.live (CodeRabbit on #726)", async () => {
+  const s = await setup("codex");
+  const heard: ChatEvent[] = [];
+  s.ss.onChatEvent((_id, ev) => heard.push(ev));
+  await refusedWith(s, (sink) => {
+    // the reconnect starts inside the close, so only the drain sees its markers
+    sink({ event: "session.kept", reconnecting: true } as ChatEvent);
+    sink({ event: "message", role: "assistant", text: "the answer", replay: true, daemon_event: "chat-9:7" } as unknown as ChatEvent);
+    sink({ event: "turn.end", replay: true, daemon_event: "chat-9:8" } as ChatEvent);
+    sink({ event: "session.live" } as ChatEvent);
+  });
+  const ends = heard.filter((e) => e.event === "turn.end");
+  expect(ends).toHaveLength(1);
+  expect(ends[0].held_answer).toBe("the answer");
+});
