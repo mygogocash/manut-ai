@@ -135,20 +135,36 @@ alpha_health() {
   alpha_red="alpha red after $pr (run $id): gh run view $id --repo $repo --log-failed"
 }
 
-# "<state> <base>" of pull request <pr>: state "merged" or "closed" when GitHub shows it so, else "open" (open, or GitHub
-# could not be read, when the entry is worked on as before), and the branch it is based on ("-" when not read). The lead
-# sometimes merges an entry by hand, or one is contained in another and closed, while it is still queued; the queue then
-# took alpha into a branch that was already done with, or held it on a conflict (item 299e). The base is read in the same
-# call, so a stacked entry costs no more reads (item 299f).
+# "<state> <base>" of pull request <pr>: state "merged" or "closed" when GitHub shows it so, "open" when it does, and
+# "unknown" (base "-") when GitHub could not be read. The lead sometimes merges an entry by hand, or one is contained in
+# another and closed, while it is still queued; the queue then took alpha into a branch that was already done with, or
+# held it on a conflict (item 299e). The base is read in the same call, so a stacked entry costs no more reads (item
+# 299f). An unread entry is left queued and looked at again next pass: guessed "open" with no base, a stacked child would
+# be taken for an ordinary entry, refused by finish-item.sh and moved to merge-held.txt (CodeRabbit on #606).
 pr_state() {
   local st base
   read -r st base <<<"$(gh pr view "$1" --repo "$repo" --json state,baseRefName --jq '"\(.state) \(.baseRefName)"' 2>/dev/null)"
   case "${st:-}" in
     MERGED) st=merged ;;
     CLOSED) st=closed ;;
-    *) st=open ;;
+    OPEN) st=open ;;
+    *) st=unknown; base=- ;;
   esac
   echo "$st ${base:--}"
+}
+
+# 0 when entry <e>, pull request <pr>, is not to be worked on this pass: it is merged or closed on GitHub (dropped from
+# the queue), its state could not be read (left queued), or it is stacked on another item's branch (it waits, saying so
+# once). 1 when it is an ordinary open entry. Called before anything that can hold an entry, CI handling included, so a
+# stacked child is never held for a red run on a base that is about to change (CodeRabbit on #606).
+entry_skipped() {
+  local e=$1 pr=$2 st base_of
+  read -r st base_of <<<"$(pr_state "$pr")"
+  case "$st" in
+    merged|closed) locked drop "$e"; log "#$pr is already $st on GitHub: dropped"; return 0 ;;
+    unknown) note "#$pr waits: GitHub cannot say what state it is in or what it is based on"; return 0 ;;
+  esac
+  stacked_wait "$pr" "$base_of"
 }
 
 # 0 when <base>, the branch entry #<pr> is based on, is another item's (a stacked pull request, item 299f): the entry waits
@@ -458,9 +474,7 @@ pass() {
     # it go first (item 299f).
     asked=0
     if [ $((n+1)) -le "$LOOKAHEAD" ]; then
-      read -r done_as base_of <<<"$(pr_state "$pr")"; asked=1
-      if [ "$done_as" != open ]; then locked drop "$e"; log "#$pr is already $done_as on GitHub: dropped"; continue; fi
-      stacked_wait "$pr" "$base_of" && continue
+      asked=1; entry_skipped "$e" "$pr" && continue
     fi
     d="$T/$wt"; br=$(git -C "$d" branch --show-current 2>/dev/null)
     [ -n "$br" ] || { hold "$e" "no worktree or branch at $d"; continue; }
@@ -475,13 +489,11 @@ pass() {
     # Behind the lookahead and not on alpha: nothing to do until it moves up.
     [ "$onalpha" = 1 ] || [ "$window" = 1 ] || continue
     want_refresh=0
+    # One behind the lookahead is read here, before entry_ci, which can hold it on a red run: a stacked head holds alpha
+    # whenever its parent does, and would merge green too. Read only when it is on alpha, so a long queue still costs
+    # the lookahead's reads a pass.
+    if [ "$asked" = 0 ]; then entry_skipped "$e" "$pr" && continue; fi
     entry_ci "$e" "$pr" "$br" "$head" "$window" "$onalpha" "$front"
-    # One behind the lookahead that holds alpha and is green would merge now, so its base is read before that: a stacked
-    # head holds alpha whenever its parent does. Read only then, so a long queue still costs the lookahead's reads a pass.
-    if [ -n "$ready" ] && [ "$asked" = 0 ]; then
-      read -r done_as base_of <<<"$(pr_state "$pr")"
-      if stacked_wait "$pr" "$base_of"; then ready=""; ready_how=""; continue; fi
-    fi
     if [ "$want_refresh" = 1 ]; then refresh_e+=("$e"); refresh_d+=("$d"); refresh_br+=("$br"); refresh_pr+=("$pr"); refresh_item+=("$item"); fi
     if [ -n "$ready" ]; then
       ready_d="$d"; ready_pr="$pr"; ready_item="$item"; ready_title="$title"; ready_br="$br"; ready_head="$head"; break

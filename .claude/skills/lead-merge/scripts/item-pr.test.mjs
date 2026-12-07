@@ -642,7 +642,8 @@ describe("delete-merged.sh", () => {
     assert.match(out, /deleted feat\/x, #41's branch, on GitHub; #41 shows merged/);
     assert.equal(w.onGitHub(), "");
     // Who the scripts act as, read once, then #41 until it shows merged, then the pull requests stacked on its branch.
-    assert.deepEqual(w.calls().map((c) => c[1]), ["user", `repos/${REPO}/pulls/41`, `repos/${REPO}/pulls/41`, `repos/${REPO}/pulls?base=feat/x&state=open&per_page=100`]);
+    assert.deepEqual(w.calls().map((c) => c.filter((a, i) => a !== "--jq" && c[i - 1] !== "--jq").slice(1).join(" ")),
+      ["user", `repos/${REPO}/pulls/41`, `repos/${REPO}/pulls/41`, `--paginate repos/${REPO}/pulls?base=feat/x&state=open&per_page=100`]);
   });
 
   it("bases the pull requests stacked on the merged branch on alpha before deleting it, and keeps it when it cannot (item 299f)", () => {
@@ -831,5 +832,48 @@ describe("item-pr.test.mjs's own git", () => {
     writeFileSync(join(home, "xdg", "git", "config"), "[commit]\n\tgpgSign = true\n");
     const read = spawnSync("git", ["config", "--get", "commit.gpgSign"], { env: { ...gitEnv(home), XDG_CONFIG_HOME: join(home, "xdg") }, encoding: "utf8" });
     assert.equal(read.status, 1, read.stdout);
+  });
+});
+
+describe("start-item.sh for a stacked item (item 299f)", () => {
+  /** HOME holds the clone the script works in (Developer/manut-ai) of an origin with alpha and feat/parent, fetched. */
+  function world(name) {
+    const home = join(scratch, name);
+    const env = gitEnv(home);
+    const origin = join(home, "origin.git");
+    mkdirSync(join(home, "Developer"), { recursive: true });
+    git(env, home, "init", "-q", "--bare", origin);
+    const repo = join(home, "Developer", "manut-ai");
+    git(env, home, "clone", "-q", origin, repo);
+    commit(env, repo, "base.txt", "base\n");
+    git(env, repo, "push", "-q", "origin", "HEAD:refs/heads/alpha");
+    git(env, repo, "checkout", "-q", "-b", "feat/parent");
+    commit(env, repo, "parent.txt", "parent\n");
+    git(env, repo, "push", "-q", "-u", "origin", "feat/parent");
+    git(env, repo, "checkout", "-q", "alpha");
+    const gh = standInGh(join(home, "gh"));
+    const bin = join(home, "bin");
+    mkdirSync(bin);
+    writeFileSync(join(bin, "pnpm"), "#!/bin/bash\nexit 0\n");
+    chmodSync(join(bin, "pnpm"), 0o755);
+    const start = (...args) => run(join(scripts, "start-item.sh"), args, { cwd: home, env: { ...env, PATH: `${bin}:${gh}:${process.env.PATH}` } });
+    return { env, home, origin, repo, start };
+  }
+
+  it("starts from the parent that is on GitHub", () => {
+    const w = world("start-parent");
+    const { status, out } = w.start("72", "b", "feat/b", "feat/parent");
+    assert.equal(status, 0, out);
+    assert.ok(existsSync(join(w.home, ".t3", "worktrees", "manut-ai", "cc-item72-b", "parent.txt")), "the worktree has the parent's work");
+  });
+
+  it("refuses a parent GitHub deleted, though a fetch that does not prune still holds its tracking ref", () => {
+    const w = world("start-stale");
+    assert.ok(git(w.env, w.repo, "rev-parse", "--verify", "refs/remotes/origin/feat/parent"), "the clone has the tracking ref");
+    git(w.env, w.origin, "update-ref", "-d", "refs/heads/feat/parent");
+    const { status, out } = w.start("72", "b", "feat/b", "feat/parent");
+    assert.equal(status, 1, out);
+    assert.match(out, /feat\/parent is not on GitHub \(origin\/feat\/parent\): no worktree made/);
+    assert.ok(!existsSync(join(w.home, ".t3", "worktrees", "manut-ai", "cc-item72-b")), "no worktree");
   });
 });

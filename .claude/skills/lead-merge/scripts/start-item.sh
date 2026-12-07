@@ -37,8 +37,13 @@ repo="$HOME/Developer/manut-ai"
 wt="$HOME/.t3/worktrees/manut-ai/cc-item$item-$name"
 cd "$repo"
 git fetch -q origin
-# The parent must be on GitHub, as its pull request is, so the stacked pull request has a base to name.
-git rev-parse -q --verify "refs/remotes/origin/$parent" > /dev/null || { echo "$parent is not on GitHub (origin/$parent): no worktree made"; exit 1; }
+# The parent must be on GitHub now, as its pull request is, so the stacked pull request has a base to name. The live
+# remote is asked, not origin/<parent>: a fetch that does not prune keeps the tracking ref of a branch GitHub deleted when
+# its pull request merged, and the worktree would start from that stale commit (CodeRabbit on #606).
+if [ "$parent" != "$pr_base" ]; then
+  on_remote=$(pr_remote_head "$repo" origin "$parent") || { echo "GitHub cannot be read: no worktree made"; exit 1; }
+  [ -n "$on_remote" ] || { echo "$parent is not on GitHub (origin/$parent): no worktree made"; exit 1; }
+fi
 git worktree add -q "$wt" -b "$branch" "origin/$parent"
 ( cd "$wt" && pnpm install --frozen-lockfile --prefer-offline > /dev/null 2>&1 )
 # The same setup a Paradev workspace gets (.paradev/config.toml): the main checkout's ignored env files, so `wrangler

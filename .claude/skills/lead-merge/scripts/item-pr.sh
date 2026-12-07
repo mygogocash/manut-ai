@@ -78,9 +78,11 @@ pr_open_for() {
 }
 
 # Prints the number of each open pull request in this repository whose base is <branch>, one a line: the pull requests
-# stacked on it (item 299f, 6 Dec 2026). Status 1 when GitHub cannot be read, so a caller about to delete <branch> keeps it.
+# stacked on it (item 299f, 6 Dec 2026). Every page is read: a child past the first hundred would keep the deleted base and
+# be closed unmerged (CodeRabbit on #606; its rule 6, every limit is named). Status 1 when GitHub cannot be read, so a
+# caller about to delete <branch> keeps it.
 pr_based_on() {
-  gh api "repos/$pr_repo/pulls?base=$1&state=open&per_page=100" --jq ".[] | select(.base.ref == \"$1\") | .number"
+  gh api --paginate "repos/$pr_repo/pulls?base=$1&state=open&per_page=100" --jq ".[] | select(.base.ref == \"$1\") | .number"
 }
 
 # Changes the base of pull request <n> to the working branch, through REST (never gh pr edit, which is GraphQL). A stacked

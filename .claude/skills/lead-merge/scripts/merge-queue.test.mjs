@@ -608,11 +608,12 @@ describe("entries already merged or closed on GitHub (item 299e)", () => {
     assert.deepEqual(l.dispatchedRefs(), ["feat/3", "feat/4"]);
     const viewed = () => l.calls().filter((c) => c[0] === "pr" && c[1] === "view").map((c) => c[2]);
     assert.deepEqual(viewed(), ["41", "42", "43", "44"]);
-    // once each pass, and only within the lookahead: a fifth entry behind it is not asked about
+    // once each pass within the lookahead; one behind it is asked about only when it already holds alpha, before its CI
+    // can hold it (CodeRabbit on #606): the fifth entry was made from this alpha, so it is read too
     l.item(5);
     l.queue(3, 4, 5);
     l.pass();
-    assert.deepEqual(viewed().slice(4), ["43", "44"]);
+    assert.deepEqual(viewed().slice(4), ["43", "44", "45"]);
   });
 });
 
@@ -752,6 +753,34 @@ describe("stacked pull requests (item 299f)", () => {
     assert.equal(l.file("merge-queue.txt"), "cc-item-3:43:299z:Item 3\ncc-item-2:42:299z:Item 2\n");
   });
 
+  it("never holds a stacked entry behind the lookahead for a red run: its base is read before the CI handling (CodeRabbit on #606)", () => {
+    const l = lane("stacked-red", { lookahead: 1 });
+    l.item(1);
+    const child = stacked(l, 2, 1);
+    l.item(3);
+    l.queue(3, 2);
+    l.runs([ghRun({ id: 34, branch: "feat/2", sha: child, conclusion: "failure", attempt: 2 })]);
+    const p = l.pass();
+    assert.equal(p.rc, 0, p.err);
+    assert.match(p.log, /#42 waits: stacked on feat\/1/);
+    assert.equal(l.file("merge-held.txt"), "", "a red run on a base that is about to change holds nothing");
+    assert.equal(l.file("merge-queue.txt"), "cc-item-3:43:299z:Item 3\ncc-item-2:42:299z:Item 2\n");
+  });
+
+  it("leaves an entry queued, taking it for nothing, when GitHub cannot say what it is based on", () => {
+    const l = lane("stacked-unknown");
+    l.item(1);
+    rmSync(join(l.bin, "pr-41.json"));
+    l.queue(1);
+    const p = l.pass();
+    assert.equal(p.rc, 0, p.err);
+    assert.match(p.log, /#41 waits: GitHub cannot say what state it is in or what it is based on/);
+    assert.doesNotMatch(p.log, /dropped|merging/);
+    assert.deepEqual(l.dispatchedRefs(), [], "no run is started for an entry that may be stacked");
+    assert.equal(l.file("merge-queue.txt"), "cc-item-1:41:299z:Item 1\n");
+    assert.equal(l.file("merge-held.txt"), "");
+  });
+
   it("changes the base of every pull request stacked on a branch it merged to alpha, right after the push, and logs one it could not", () => {
     const l = lane("stacked-retarget");
     const parent = l.item(1);
@@ -767,7 +796,8 @@ describe("stacked pull requests (item 299f)", () => {
     assert.equal(l.remote("alpha^2"), parent, "the parent merged");
     assert.deepEqual(patched(l), [["repos/mygogocash/manut-ai/pulls/42", "-f base=alpha --silent"], ["repos/mygogocash/manut-ai/pulls/43", "-f base=alpha --silent"]]);
     assert.match(p.log, /#41 merged; alpha now [0-9a-f]{8}\n.*#42 was stacked on feat\/1: its base is now alpha; it takes alpha in and runs CI as any entry\n.*#43 is stacked on feat\/1, and GitHub would not change its base to alpha: change it by hand/);
-    assert.ok(l.calls().some((c) => c[0] === "api" && c[1] === "repos/mygogocash/manut-ai/pulls?base=feat/1&state=open&per_page=100"));
+    assert.ok(l.calls().some((c) => c[0] === "api" && c[1] === "--paginate" && c[2] === "repos/mygogocash/manut-ai/pulls?base=feat/1&state=open&per_page=100"),
+      "every page of the children is read, not the first hundred");
     assert.equal(l.file("merge-queue.txt"), "cc-item-2:42:299z:Item 2\ncc-item-3:43:299z:Item 3\n");
   });
 

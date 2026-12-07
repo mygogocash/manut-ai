@@ -51,6 +51,9 @@ for a in "$@"; do [ "$prev" = "--jq" ] && q=$a; prev=$a; done
 answer() { if [ -n "$q" ]; then jq -r "$q" < "$1"; else cat "$1"; fi; }
 count_read() { local n; n=$(cat "$d/$1" 2>/dev/null || echo 0); n=$((n + 1)); echo "$n" > "$d/$1"; echo "$n"; }
 repo=mygogocash/manut-ai
+# --paginate only asks for every page; the stand-in has one page, and the call is recorded above with the flag, so a test
+# can require it.
+if [ "$1" = api ] && [ "$2" = --paginate ]; then shift 2; set -- api "$@"; fi
 case "$1 $2" in
   "auth token") exit 1 ;;
   "pr view")
