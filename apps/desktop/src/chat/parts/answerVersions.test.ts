@@ -33,7 +33,9 @@ describe("versionsOf", () => {
   it("puts the flip on the final answer of a turn that said commentary first, and keeps the commentary drawn", () => {
     const marks = [{ from: "a1", text: "hi" }];
     const items = [user("u1", "hi"), bot("a1"), user("u2", "hi"), bot("commentary")];
-    expect(versionsOf(items, marks).byAnswer.get("commentary")).toEqual(["a1", "commentary"]);
+    // while the turn runs nothing folds, so no flip exists on the commentary to lose focus when the final answer comes
+    expect(versionsOf(items, marks, true).byAnswer.size).toBe(0);
+    expect(versionsOf(items, marks, true).hidden.size).toBe(0);
     const v = versionsOf([...items, bot("a2")], marks);
     expect(v.byAnswer.get("a2")).toEqual(["a1", "a2"]);
     expect(v.byAnswer.has("commentary")).toBe(false);
@@ -141,5 +143,21 @@ describe("review fixes (item 324b, #710)", () => {
     expect(handoverTo(v, "u2")).toBe("a3");
     expect(handoverTo(v, "u3")).toBe("a3");
     expect(handoverTo(v, "a1")).toBe("a3");
+  });
+
+  it("hides every message sent again by a double press, and hands each to the answer", () => {
+    const items = [user("u1", "hi"), bot("a1"), user("u2", "hi"), user("u3", "hi"), bot("a2")];
+    const v = versionsOf(items, [{ from: "a1", text: "hi" }]);
+    expect(v.hidden.has("u2")).toBe(true);
+    expect(v.hidden.has("u3")).toBe(true);
+    expect(handoverTo(v, "u3")).toBe("a2");
+  });
+
+  it("keeps the group on the regenerated answer when an automation answer follows it", () => {
+    const watch = { ...bot("w1"), watch: { name: "daily", ts: 1 } } as unknown as TimelineItem;
+    const items = [user("u1", "hi"), bot("a1"), user("u2", "hi"), bot("a2"), watch];
+    const v = versionsOf(items, [{ from: "a1", text: "hi" }]);
+    expect(v.byAnswer.get("a2")).toEqual(["a1", "a2"]);
+    expect(v.hidden.has("a1")).toBe(true);
   });
 });

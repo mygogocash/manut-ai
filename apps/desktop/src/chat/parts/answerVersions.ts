@@ -37,8 +37,10 @@ export interface Versions {
 /** Applies `marks` to the rows. A mark applies once its new answer is there: the first answer after the first message of the same words
  *  that follows the replaced one. Until then nothing is hidden, so the column never loses an answer to one that has not come. A mark
  *  whose answer is gone from the rows, or whose words were changed, applies to nothing. Marks apply in order, so a regenerated answer
- *  that was itself regenerated gathers all its versions under the newest. */
-export function versionsOf(items: readonly TimelineItem[], marks: readonly Regen[]): Versions {
+ *  that was itself regenerated gathers all its versions under the newest. While `live` (a turn is running), the turn still being
+ *  written is not folded yet: its first text may be commentary, and a flip drawn on it would move to the final answer under a focused
+ *  button. It folds when the turn ends. */
+export function versionsOf(items: readonly TimelineItem[], marks: readonly Regen[], live = false): Versions {
   const hidden = new Set<string>();
   const byAnswer = new Map<string, readonly string[]>();
   const standsIn = new Map<string, string>();
@@ -52,21 +54,31 @@ export function versionsOf(items: readonly TimelineItem[], marks: readonly Regen
     // in the column and is not the answer. A turn can also say ordinary commentary before its final answer (agent_chat/claude.rs emits
     // each text block as its own message), so the answer is the last such row before the next message the person sent, never the first.
     let to = -1;
+    let ended = false;
+    // every message of the same words before the answer: a double press of Regenerate sends two, and none may stay drawn
+    const repeats = [items[sent]!.id];
     for (let n = sent + 1; n < items.length; n++) {
       const row = items[n]!;
       // A message of other words ends the turn. So does any message once an answer is found (it starts the next turn, which a later
       // mark owns); the same words again before any answer is a second press of Regenerate, which the answer still serves.
-      if (row.kind === "user" && (to >= 0 || row.text.trim() !== mark.text.trim())) break;
-      if (row.kind === "assistant" && !row.id.startsWith(CLARIFY_NOTE)) to = n;
+      if (row.kind === "user" && (to >= 0 || row.text.trim() !== mark.text.trim())) {
+        ended = true;
+        break;
+      }
+      if (row.kind === "user" && !row.error && !hidden.has(row.id)) repeats.push(row.id);
+      // an automation's answer is drawn by its own branch, which has no flip, so it is never the answer a version group lands on
+      if (row.kind === "assistant" && !row.id.startsWith(CLARIFY_NOTE) && !row.watch) to = n;
     }
-    if (to < 0) continue;
+    if (to < 0 || (live && !ended)) continue;
     const chain = byAnswer.get(mark.from) ?? [mark.from];
     byAnswer.delete(mark.from);
     byAnswer.set(items[to]!.id, [...chain, items[to]!.id]);
     hidden.add(mark.from);
-    hidden.add(items[sent]!.id);
-    // the repeated message is in no chain (a chain holds answers), so its focus goes to the answer that replaced it too
-    standsIn.set(items[sent]!.id, items[to]!.id);
+    for (const id of repeats) {
+      hidden.add(id);
+      // a repeated message is in no chain (a chain holds answers), so its focus goes to the answer that replaced it too
+      standsIn.set(id, items[to]!.id);
+    }
   }
   return { hidden, byAnswer, standsIn };
 }

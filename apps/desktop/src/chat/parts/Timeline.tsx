@@ -137,7 +137,7 @@ export function Timeline({
   const [regens, setRegens] = useState<{ chat: string; marks: Regen[] }>({ chat: bot.name, marks: [] });
   const [picks, setPicks] = useState<{ chat: string; at: Record<string, number> }>({ chat: bot.name, at: {} });
   const flips = picks.chat === bot.name ? picks.at : {};
-  const versions = useMemo(() => versionsOf(items, regens.chat === bot.name ? regens.marks : []), [items, regens, bot.name]);
+  const versions = useMemo(() => versionsOf(items, regens.chat === bot.name ? regens.marks : [], !!chat?.turn), [items, regens, bot.name, chat?.turn]);
   // The row the focus is in, kept so that a row the column stops drawing (a replaced answer) hands its focus on instead of dropping it to
   // the page: React cannot move focus before a derived removal, so the handover happens right after it, while the page still holds none.
   const focusRow = useRef<string | null>(null);
