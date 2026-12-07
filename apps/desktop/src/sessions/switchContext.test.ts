@@ -20,7 +20,7 @@ async function setup(agent: AgentId) {
   const chatStart = vi.fn(async (...[_a, _cwd, on]: Parameters<SessionHost["chatStart"]>) => { sinks.push(on); return sinks.length; });
   const chatClose = vi.fn(async () => {});
   const host = { kind: "mock", reset: async () => {}, agents: async () => [{ id: agent, label: agent, mode: "chat", path: "/stand-in" }], home: async () => "/w", branch: async () => "main", chatStart, chatClose,
-    chatInput: async () => {}, pastMessages: async () => [] } as unknown as SessionHost;
+    chatInput: async () => {}, pastMessages: async () => [], removeFiles: async () => {} } as unknown as SessionHost;
   const store = createStore(bridge);
   const ss = createSessions(host, () => store);
   await ss.loadAgents();
@@ -28,7 +28,7 @@ async function setup(agent: AgentId) {
   await ss.start(id, "hello");
   sinks[0]({ event: "session.info", agent_session: UUID });
   const row = () => ss.getState().list.find((r) => r.id === id)!;
-  return { ss, id, row, chatStart, chatClose };
+  return { ss, id, row, chatStart, chatClose, sinks };
 }
 
 test("Codex's chat stops for its terminal, which resumes its thread, and coming back restarts the chat on that thread", async () => {
@@ -91,4 +91,45 @@ test("the toggle's words say which agents keep the conversation and which cannot
   // a Codex chat with no thread yet has nothing to continue
   expect(terminalNote("codex", false)).toMatch(/starts codex fresh|starts Codex fresh/i);
   expect(terminalNote("grok")).toMatch(/fresh/);
+});
+
+// CodeRabbit on #526: while a close waits the process is out of `procs`, and its events were dropped.
+test("what a chat says while its close is pending is replayed when the close is refused, so its missing history shows", async () => {
+  const s = await setup("codex");
+  let refuse: (e: Error) => void = () => {};
+  s.chatClose.mockImplementationOnce(() => new Promise<void>((_, reject) => { refuse = reject; }));
+  const switching = s.ss.setView(s.id, "terminal");
+  // the helper's connection fails during the close: the lane says its history is gone
+  s.sinks[0]({ event: "session.kept", history_missing: true, adopted: true });
+  expect(s.row().historyMissing).toBeUndefined();
+  refuse(new Error("close refused"));
+  await switching;
+  expect(s.row().view).toBe("chat");
+  expect(s.row().historyMissing).toBe(true);
+});
+
+test("an event heard while a close that then succeeds is pending is dropped, as before", async () => {
+  const s = await setup("codex");
+  let release: () => void = () => {};
+  s.chatClose.mockImplementationOnce(() => new Promise<void>((resolve) => { release = resolve; }));
+  const switching = s.ss.setView(s.id, "terminal");
+  s.sinks[0]({ event: "session.kept", history_missing: true, adopted: true });
+  release();
+  await switching;
+  expect(s.row().view).toBe("terminal");
+  expect(s.row().historyMissing).toBeUndefined();
+});
+
+test("closing the row while a refused close is pending closes the process again and puts nothing back", async () => {
+  const s = await setup("codex");
+  let refuse: (e: Error) => void = () => {};
+  s.chatClose.mockImplementationOnce(() => new Promise<void>((_, reject) => { refuse = reject; }));
+  const switching = s.ss.setView(s.id, "terminal");
+  s.ss.close(s.id);
+  expect(s.ss.getState().list.find((r) => r.id === s.id)).toBeUndefined();
+  refuse(new Error("close refused"));
+  await switching;
+  // the first close was refused and a second one was made for the process that no row owns
+  expect(s.chatClose).toHaveBeenCalledTimes(2);
+  expect(s.ss.getState().list.find((r) => r.id === s.id)).toBeUndefined();
 });

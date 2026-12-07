@@ -4,10 +4,7 @@
 import { act, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { Machines } from "@manut/machine-client";
 import { afterEach, describe, expect, it, vi } from "vitest";
-import { answerOf, MacTab } from "../src/app/mac/MacTab";
-import { PRACTICE_DIGITS, practiceBackend } from "../src/app/mac/practice";
-import type { Scanner } from "../src/app/mac/scan";
-import { en as s } from "../src/app/strings";
+import { answerOf, MacTab, PRACTICE_DIGITS, practiceBackend, type Scanner, appEn as s } from "@manut/mobile-ui";
 import { whenText } from "../src/ui/owner";
 
 const m = s.mac;
@@ -173,6 +170,8 @@ describe("the Your Mac tab", () => {
     await waitFor(() => expect(document.querySelector('[data-ask="broadcast"]')?.textContent).toContain(m.outcomes.allowed));
 
     const question = document.querySelector('[data-ask="day"]') as HTMLElement;
+    // The card's own action is as wide as the bottom sheet's (qafix3).
+    expect((within(question).getByRole("button", { name: m.sendAnswer }) as HTMLElement).style.width).toBe("100%");
     fireEvent.click(within(question).getByRole("button", { name: m.sendAnswer }));
     expect(await within(question).findByText(m.answerFirst)).toBeTruthy();
     fireEvent.click(within(question).getByRole("button", { name: "Friday" }));

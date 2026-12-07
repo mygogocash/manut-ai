@@ -304,7 +304,9 @@ describe("a declared refactor", () => {
 
   it("is review for a dictionary, a web string file and a snapshot of the words", () => {
     for (const path of ["apps/desktop/src/i18n/en/lane.ts", "apps/desktop/src/i18n/en.ts", "apps/desktop/src/i18n/snapshot/en.json",
-      "apps/web/src/app/strings.ts", "apps/web/src/join/strings.ts"]) {
+      "apps/web/src/app/strings.ts", "apps/web/src/join/strings.ts",
+      // The app's table moved here from apps/web/src/app/strings.ts (item rfd2), with the Mac words beside it.
+      "packages/mobile-ui/src/strings/app.ts", "packages/mobile-ui/src/strings/mac.ts"]) {
       assert.equal(risk([{ path, old: "a", new: "b" }], REFACTOR), "review", path);
     }
   });

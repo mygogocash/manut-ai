@@ -7,6 +7,7 @@
 import { useEffect, useRef, useState, type CSSProperties } from "react";
 import type { ApprovalAsk, AskNote, AskState, AskView, MacRemote, QuestionAsk } from "@manut/machine-client";
 import { CheckIcon, OWNER_CARD as CARD, OWNER_TAP as TAP, OWNER_TOUCH as TOUCH, Pulse } from "@manut/ui-kit";
+import "./command.css";
 import type { MacStrings } from "../strings/mac";
 
 const SOFT: CSSProperties = { margin: 0, padding: "12px 14px", borderRadius: "var(--rad)", background: "var(--soft)", whiteSpace: "pre-wrap", overflowWrap: "anywhere" };
@@ -14,7 +15,7 @@ const SOFT: CSSProperties = { margin: 0, padding: "12px 14px", borderRadius: "va
 /// it is taller than half the screen, so the answer buttons stay near and nothing of it is cut (item 117).
 const COMMAND: CSSProperties = { ...SOFT, fontFamily: "var(--aui-font-mono)", fontSize: 13, maxHeight: "50vh", overflowY: "auto", overscrollBehavior: "contain" };
 
-/// A command in its mono block, whole. While more of it is below the fold, its lower edge fades (app.css `.mac-cmd.more`),
+/// A command in its mono block, whole. While more of it is below the fold, its lower edge fades (command.css `.mac-cmd.more`),
 /// as the Mac's card does, so the box reads as one that scrolls; the fade is gone once it is scrolled to its end.
 export function CommandBox({ text, testId }: { text: string; testId?: string }) {
   const ref = useRef<HTMLPreElement>(null);
@@ -310,7 +311,7 @@ export function QuestionCard({ m, ask, state, live: connected, waiting, remote }
             </p>
           )}
           <div>
-            <button type="submit" className="btn dark" style={TAP} disabled={busy} aria-busy={busy || undefined}>
+            <button type="submit" className="btn dark" style={{ ...TAP, width: "100%" }} disabled={busy} aria-busy={busy || undefined}>
               {busy ? (
                 <>
                   <Pulse />

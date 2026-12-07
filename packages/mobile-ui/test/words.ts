@@ -55,7 +55,7 @@ export const controlsWords: ControlsWords = {
   nightNotNight: "Night replies are only for a window crossing midnight.",
   remove: "Remove",
   removeNamed: "Remove {name}",
-  removeAsk: "Remove this routine? This cannot be undone.",
+  removeAsk: "Remove “{name}”? This cannot be undone.",
   removeYes: "Remove it",
   keepRoutine: "Keep it",
   notFound: "That is gone already.",

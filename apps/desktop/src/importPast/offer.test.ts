@@ -191,12 +191,12 @@ describe("whether the person said they write code (item 310)", () => {
 
   it("is reachable: a profile the setup writes after the Write code chip is picked says yes (the first review's finding)", () => {
     const picked = toggleIn(DOES, [], "coding");
-    expect(writesCode(JSON.stringify(cleanShop({ shop: "Baan Mali", does: picked })))).toBe(true);
-    expect(writesCode(JSON.stringify(cleanShop({ shop: "Baan Mali", does: ["products"] })))).toBe(false);
+    expect(writesCode(JSON.stringify(cleanShop({ shop: "Northlight Studio", does: picked })))).toBe(true);
+    expect(writesCode(JSON.stringify(cleanShop({ shop: "Northlight Studio", does: ["products"] })))).toBe(false);
   });
 
   it("is no for a copy an earlier version kept, a missing one and storage that is not JSON", () => {
-    expect(writesCode(JSON.stringify({ shop: "Baan Mali", sells: "Candles", places: ["line"] }))).toBe(false);
+    expect(writesCode(JSON.stringify({ shop: "Northlight Studio", sells: "Candles", places: ["line"] }))).toBe(false);
     for (const raw of [null, "", "not json", "[]", "7", JSON.stringify({ does: "coding" })]) expect(writesCode(raw)).toBe(false);
   });
 

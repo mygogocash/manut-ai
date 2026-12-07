@@ -100,11 +100,12 @@ function ShopPauseBanner({ shop }: { shop: string | null }) {
   const resume = async () => {
     setBusy(true);
     setError(null);
+    const order = sharedPause.issue(shop);
     const step = await pauseStep(() => s.teamResume(), true);
     // Kept for the shop the button was pressed in, which is the one drawn. A switch pressed while the Resume was out waits for it, so the
     // runtime answered for this shop; and an answer that came after the shop moved all the same (the switch gave up waiting) is refused by the
     // store, so no other shop's team is kept under this one (state/createStore.ts `whileShown`, CodeRabbit, 5 Dec 2026).
-    if (step.state) sharedPause.settle(step.state, shop);
+    if (step.state) sharedPause.settle(step.state, shop, order);
     if (step.action.type === "failed") setError(step.action.message);
     // The banner goes as the team resumes, so something has to say why: a toast, which stays when the page is another one's.
     // My team's own Resume says it under its title instead (pages/TeamPage.tsx, `pause-back`).

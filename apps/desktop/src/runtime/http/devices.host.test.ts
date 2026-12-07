@@ -97,7 +97,7 @@ describe("a helper's new device", () => {
     // Beam signs in on a new device; the next read says so, and the ones after it do not say it again.
     w.devices[SHOP_A.id] = [signIn("hs-2", 20, "Beam"), signIn("hs-1", 5)];
     await poll();
-    expect(w.told()).toEqual([{ event: "device.new", bot: TEAM, id: "hs-2", helper: "Beam", shop: { id: SHOP_A.id, name: "Baan Mali" }, at: (T0 + 20 * 60_000) / 1000 }]);
+    expect(w.told()).toEqual([{ event: "device.new", bot: TEAM, id: "hs-2", helper: "Beam", shop: { id: SHOP_A.id, name: "Northlight Studio" }, at: (T0 + 20 * 60_000) / 1000 }]);
     await poll(3);
     expect(w.told()).toHaveLength(1);
 
@@ -122,7 +122,7 @@ describe("a helper's new device", () => {
     w.devices[SHOP_C.id] = [signIn("hs-c2", 2, "Nok"), signIn("hs-c1", 1)];
     await poll();
     // the owned shops say theirs; the shop they help at says nothing, whatever it would list
-    expect(w.told().map((e) => [e.shop.name, e.helper]).sort()).toEqual([["Baan Mali", "Beam"], ["Khao Hom", "Nok"]]);
+    expect(w.told().map((e) => [e.shop.name, e.helper]).sort()).toEqual([["Khao Hom", "Nok"], ["Northlight Studio", "Beam"]]);
     for (const call of w.api.to("GET", DEVICES_PATH)) expect([OWNER_A, OWNER_C]).toContain(call.bearer);
     expect(w.api.calls.some((c) => c.path === DEVICES_PATH && c.bearer === shopToken(SHOP_B.id, "helper"))).toBe(false);
     expect(w.api.calls.some((c) => c.path === DEVICES_PATH && c.bearer === "access-1")).toBe(false);
@@ -215,7 +215,7 @@ describe("a helper's new device", () => {
     await w.open(seen);
     expect(Object.keys(kept(seen)).sort()).toEqual([SHOP_A.id, SHOP_C.id]);
 
-    // the operator unlinked the person's account from Baan Mali
+    // the operator unlinked the person's account from Northlight Studio
     w.shops.list = [SHOP_B, SHOP_C];
     w.shops.ended[SHOP_A.id] = { error: "unlinked", at: "2026-11-22T03:00:00.000Z" };
     await poll();

@@ -109,7 +109,7 @@ describe("deleting a workspace", () => {
     const last = within(form).getByRole("button", { name: "Ask Fon to confirm" }) as HTMLButtonElement;
     expect(last.className).toBe("btn danger solid");
     expect(last.disabled).toBe(true);
-    for (const nearly of ["Baan Mal", "baan mali", "BAAN MALI", "Northlight Studio ", " Northlight Studio", "Baan  Mali"]) {
+    for (const nearly of ["Northlight Studi", "northlight studio", "NORTHLIGHT STUDIO", "Northlight Studio ", " Northlight Studio", "Northlight  Studio"]) {
       fireEvent.change(name, { target: { value: nearly } });
       expect(last.disabled, nearly).toBe(true);
     }

@@ -50,8 +50,7 @@ describe("request", () => {
     for (const kind of APPROVAL_KINDS) {
       const full = decodeRequest(viaJson(encodeRequest({ ...request, kind })));
       expect(full).toEqual({ ...request, kind });
-      const { turnId, attemptId, expiresAt, detail, ...bare } = request;
-      void turnId; void attemptId; void expiresAt; void detail;
+      const { turnId: _turnId, attemptId: _attemptId, expiresAt: _expiresAt, detail: _detail, ...bare } = request;
       const minimal = decodeRequest(viaJson(encodeRequest({ ...bare, kind })));
       expect(minimal).toEqual({ ...bare, kind });
       expect(decodeRequest(viaJson(encodeRequest(minimal)))).toEqual(minimal);

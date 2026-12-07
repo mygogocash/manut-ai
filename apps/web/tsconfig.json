@@ -15,6 +15,7 @@
     "types": ["vite/client"],
     "paths": {
       "@manut/approval-core": ["../../packages/approval-core/src/index.ts"],
+      "@manut/code-editor": ["../../packages/code-editor/src/index.tsx"],
       "@manut/format": ["../../packages/format/src/index.ts"],
       "@manut/mask-secrets": ["../../packages/mask-secrets/src/index.ts"],
       "@manut/machine-client": ["../../packages/machine-client/src/index.ts"],

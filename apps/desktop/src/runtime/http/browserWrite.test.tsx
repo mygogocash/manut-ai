@@ -88,7 +88,7 @@ describe("a browser write's ask", () => {
 
   it("is the same sentence in an ask from one of several shops", () => {
     const approvals = decodeApprovals({ approvals: [write()] }, []);
-    const [ask] = pendingAsks(snap({ tasks: [], approvals: [], shops: [{ shop: { id: "pilot:a", name: "Baan Mali", owner: "Fon", role: "helper" }, approvals }] }));
+    const [ask] = pendingAsks(snap({ tasks: [], approvals: [], shops: [{ shop: { id: "pilot:a", name: "Northlight Studio", owner: "Fon", role: "helper" }, approvals }] }));
     // a helper may decide a reply, so the card offers yes once and no
     expect(ask).toMatchObject({ command: TEXT, whole: true, kind: "reply", choices: ["once", "deny"] });
   });
@@ -133,7 +133,7 @@ async function opened(approvals: unknown[]) {
   vi.stubGlobal("window", { __TAURI_INTERNALS__: {}, addEventListener: () => {} });
   vi.stubGlobal("navigator", { platform: "MacIntel" });
   const data: Record<string, string> = {};
-  vi.stubGlobal("localStorage", { getItem: (k: string) => (k in data ? data[k] : null), setItem: (k: string, v: string) => void (data[k] = v), removeItem: (k: string) => void delete data[k] });
+  vi.stubGlobal("localStorage", { getItem: (k: string) => (k in data ? data[k] : null), setItem: (k: string, v: string) => { data[k] = v; }, removeItem: (k: string) => { delete data[k]; } });
   const kit = await import("./testkit");
   const { createStore, notifySessionEvent, selectAsks } = await import("../../state/store");
   const { HttpHost } = await import("./host");

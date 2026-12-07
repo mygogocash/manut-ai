@@ -114,5 +114,6 @@ export function kitDoneText(chat: string, requestId: string): string | null {
   if (a.by === "reads") return t("kit.done.reads");
   if (a.by === "rule") return t("kit.done.rule");
   if (a.by === "blocked") return t("kit.done.blocked", { project: a.project });
+  if (a.by === "keyFile") return t("kit.done.keyFile");
   return t("kit.done.dial", { level: t(`kit.level.${a.level}`) });
 }
