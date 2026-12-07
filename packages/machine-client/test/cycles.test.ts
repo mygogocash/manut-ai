@@ -268,11 +268,27 @@ function extractModuleSpecifiers(source: string): string[] {
       if (next.kind === "punct" && (next.value === "." || next.value === ":")) continue;
       // Dynamic `import("./x")`, `import(\`./x\`)`, or TypeScript `import("./x").Foo` type query.
       if (next.kind === "punct" && next.value === "(") {
-        const arg = tokens[i + 2];
-        const after = tokens[i + 3];
+        // `import(("./x"))` names the same module as `import("./x")`, so unwrap parentheses around the literal and
+        // require the same number of closing ones. An arbitrary expression is still not a module specifier.
+        let argAt = i + 2;
+        let wrappers = 0;
+        while (tokens[argAt]?.kind === "punct" && tokens[argAt]?.value === "(") {
+          argAt++;
+          wrappers++;
+        }
+        const arg = tokens[argAt];
+        let closeAt = argAt + 1;
+        for (let w = 0; w < wrappers; w++, closeAt++) {
+          const close = tokens[closeAt];
+          if (close?.kind !== "punct" || close.value !== ")") {
+            closeAt = -1;
+            break;
+          }
+        }
+        const after = closeAt === -1 ? undefined : tokens[closeAt];
         if ((arg?.kind === "string" || arg?.kind === "template") && after?.kind === "punct" && (after.value === ")" || after.value === ",")) {
           specifiers.push(arg.value);
-          i += 3;
+          i = closeAt;
         }
         continue;
       }
@@ -348,8 +364,13 @@ function resolveRelative(from: string, spec: string, known: ReadonlySet<string>)
   // At the source root `base` is empty, so the directory index is `index.ts`, not `/index.ts`.
   const indexCandidate = stripped === "" ? "index.ts" : `${stripped}/index.ts`;
   const indexDeclCandidate = stripped === "" ? "index.d.ts" : `${stripped}/index.d.ts`;
+  // A trailing separator names a directory, so only its index files may match (`./dir/` never picks `dir.ts`).
+  const directoryOnly = spec.endsWith("/");
   // Compiler order: a `.ts` file wins over a `.d.ts` beside it, and a file wins over a directory index.
-  for (const candidate of [base, `${stripped}.ts`, `${stripped}.d.ts`, indexCandidate, indexDeclCandidate]) {
+  const candidates = directoryOnly
+    ? [indexCandidate, indexDeclCandidate]
+    : [base, `${stripped}.ts`, `${stripped}.d.ts`, indexCandidate, indexDeclCandidate];
+  for (const candidate of candidates) {
     if (known.has(candidate)) return candidate;
   }
   return null;
@@ -411,12 +432,11 @@ function reachableFrom(graph: ReadonlyMap<string, readonly string[]>, start: str
 
 const RAW_SOURCES = import.meta.glob("../src/**/*.ts", { query: "?raw", import: "default", eager: true });
 
-function loadSourceGraph(): { graph: Map<string, string[]>; unresolved: string[] } {
-  const sources = new Map<string, string>();
-  for (const [key, content] of Object.entries(RAW_SOURCES)) {
-    const rel = key.replace(/^\.\.\/src\//, "");
-    sources.set(rel, content);
-  }
+/** The package's own name resolves through its `exports` entry (`"."` is `./src/index.ts`) under Bundler resolution. */
+const SELF_PACKAGE = "@manut/machine-client";
+const SELF_ENTRY = "index.ts";
+
+function buildGraph(sources: ReadonlyMap<string, string>): { graph: Map<string, string[]>; unresolved: string[] } {
   const known = new Set(sources.keys());
   const graph = new Map<string, string[]>();
   const unresolved: string[] = [];
@@ -424,6 +444,12 @@ function loadSourceGraph(): { graph: Map<string, string[]>; unresolved: string[]
   for (const [file, content] of sources) {
     const edges = new Set<string>();
     for (const spec of extractModuleSpecifiers(content)) {
+      // A self-import is a real edge to the entry file, which re-exports the rest; other bare specifiers are not ours.
+      if (spec === SELF_PACKAGE) {
+        if (known.has(SELF_ENTRY)) edges.add(SELF_ENTRY);
+        else unresolved.push(`${file}: ${spec}`);
+        continue;
+      }
       if (!spec.startsWith(".")) continue;
       const target = resolveRelative(file, spec, known);
       if (!target) unresolved.push(`${file}: ${spec}`);
@@ -434,7 +460,45 @@ function loadSourceGraph(): { graph: Map<string, string[]>; unresolved: string[]
   return { graph, unresolved };
 }
 
+function loadSourceGraph(): { graph: Map<string, string[]>; unresolved: string[] } {
+  const sources = new Map<string, string>();
+  for (const [key, content] of Object.entries(RAW_SOURCES)) {
+    sources.set(key.replace(/^\.\.\/src\//, ""), content);
+  }
+  return buildGraph(sources);
+}
+
 describe("import extractor and cycle detector", () => {
+  it("unwraps parentheses around a literal dynamic import but not around an expression", () => {
+    expect(extractModuleSpecifiers('import(("./a"));')).toEqual(["./a"]);
+    expect(extractModuleSpecifiers('import((("./b")));')).toEqual(["./b"]);
+    expect(extractModuleSpecifiers('import(("./c"), { with: {} });')).toEqual(["./c"]);
+    expect(extractModuleSpecifiers('import(("./d") + suffix);')).toEqual([]);
+    expect(extractModuleSpecifiers('import(("./e");')).toEqual([]);
+  });
+
+  it("limits a trailing-slash specifier to the directory index and keeps file candidates for the bare spelling", () => {
+    const both = new Set(["a.ts", "dir.ts", "dir/index.ts"]);
+    expect(resolveRelative("a.ts", "./dir/", both)).toBe("dir/index.ts");
+    expect(resolveRelative("a.ts", "./dir", both)).toBe("dir.ts");
+    expect(resolveRelative("a.ts", "./dir/", new Set(["a.ts", "dir.ts"]))).toBeNull();
+  });
+
+  it("treats an import of the package's own name as an edge to its entry file", () => {
+    const { graph, unresolved } = buildGraph(
+      new Map([
+        ["index.ts", 'export * from "./move";'],
+        ["move.ts", 'import type { MacRemote } from "@manut/machine-client"; import x from "@other/pkg";'],
+      ]),
+    );
+    expect(unresolved).toEqual([]);
+    expect(graph.get("move.ts")).toEqual(["index.ts"]);
+    expect(findCycles(graph)).toEqual([["index.ts", "move.ts"]]);
+    expect(buildGraph(new Map([["move.ts", 'import "@manut/machine-client";']])).unresolved).toEqual([
+      "move.ts: @manut/machine-client",
+    ]);
+  });
+
   it("extracts static, type-only, re-export, and dynamic specifiers while ignoring comments, strings, templates, and regexes", () => {
     const sample = [
       'import a from "./a";',
