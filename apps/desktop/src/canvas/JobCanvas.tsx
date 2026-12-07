@@ -689,6 +689,19 @@ export function JobView(p: JobViewProps) {
       </IconButton>
     </header>
   );
+  // The polite region stays mounted, empty, before any failure, and the error is put inside it when it comes: a live region that arrives already holding its text is not announced by some screen readers, and the person would not learn the job is still running.
+  const stopErrorStatus = (
+    <div role="status" data-testid="job-stop-status">
+      {p.stop?.error && !p.stop?.retrying && (
+        <div className="cv-banner err" data-testid="job-stop-error">
+          <span>{t("canvas.stopFailed", { error: p.stop.error })}</span>
+          <Button kind="secondary" onClick={p.onPauseAll} testId="canvas-pause-all">
+            {t("canvas.pauseAll")}
+          </Button>
+        </div>
+      )}
+    </div>
+  );
   const frame = (body: React.ReactNode) => (
     <div className="mpage jobv cv" data-kind={p.kind} data-testid="page-job" onKeyDown={p.onFrameKeyDown}>
       {head}
@@ -710,14 +723,7 @@ export function JobView(p: JobViewProps) {
           <p>{p.load.message}</p>
         </div>
         {/* A Stop sent with no job loaded can fail and the read after it fail too; the person still needs to see that Stop did not go through, and Pause everyone. It is a polite status, not a second alert beside the unavailable message, so the two are not announced over each other. */}
-        {p.stop?.error && !p.stop?.retrying && (
-          <div className="cv-banner err" role="status" data-testid="job-stop-error">
-            <span>{t("canvas.stopFailed", { error: p.stop.error })}</span>
-            <Button kind="secondary" onClick={p.onPauseAll} testId="canvas-pause-all">
-              {t("canvas.pauseAll")}
-            </Button>
-          </div>
-        )}
+        {stopErrorStatus}
       </div>,
     );
 
@@ -767,14 +773,7 @@ export function JobView(p: JobViewProps) {
             {t(p.stop.note === "stopped" ? "job.stopped" : "job.stopAlready")}
           </p>
         )}
-        {p.stop?.error && !p.stop?.retrying && (
-          <div className="cv-banner err" role="status" data-testid="job-stop-error">
-            <span>{t("canvas.stopFailed", { error: p.stop.error })}</span>
-            <Button kind="secondary" onClick={p.onPauseAll} testId="canvas-pause-all">
-              {t("canvas.pauseAll")}
-            </Button>
-          </div>
-        )}
+        {stopErrorStatus}
         {j.redo && p.redo && <RedoBox redo={p.redo} who={p.who || j.bot} onRedo={p.onRedo} onRedoNote={p.onRedoNote} />}
         {p.panel === "wrong" && <WrongPanel p={p} who={p.who} />}
         {p.replay.made && (
