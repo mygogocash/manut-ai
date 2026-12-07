@@ -908,11 +908,13 @@ async fn session_resize(shell: State<'_, Shell>, id: u32, cols: u16, rows: u16) 
     shell.sessions.resize(id, cols, rows)
 }
 
-/// Stop the session's program and forget the session.
+/// Stop the session's program and forget the session, and answer whether the program is known to have exited (item crfj): true
+/// only once its wait returned, within [`sessions::CLOSE_EXIT_LIMIT`]. False is "not confirmed", never "still running": the stop
+/// carries on in the background. The wait runs off the async runtime, as `session_close_all`'s does.
 #[tauri::command]
-async fn session_close(shell: State<'_, Shell>, id: u32) -> Result<(), String> {
-    shell.sessions.close(id);
-    Ok(())
+async fn session_close(shell: State<'_, Shell>, id: u32) -> Result<bool, String> {
+    let sessions = shell.sessions.clone();
+    tauri::async_runtime::spawn_blocking(move || sessions.close_waiting(id, crate::sessions::CLOSE_EXIT_LIMIT)).await.map_err(|e| e.to_string())
 }
 
 /// Stop every session the helper does not keep. The page calls this once per page load, before any UI renders, so a
