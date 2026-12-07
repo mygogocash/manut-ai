@@ -141,9 +141,14 @@ async function readFeed(client: CloudClient, shop: string): Promise<ReadOf<{ pos
   return { ok: true, value: { posts, partial: false } };
 }
 
+const EMPTY_OUTCOMES: ReadonlyMap<string, Outcome> = new Map();
+
 export function useWorkspaceReads({ client, workspace, ended, offline, keepWords, feedWords, reason, clock = Date.now }: WorkspaceReadsInput) {
   const owner = workspace?.role === "owner";
   const [threads, setThreads] = useState<Part<CloudThread[]>>({ state: "none" });
+  // The workspace the parts below were last loaded for. On the render where the active workspace has just changed, the
+  // stored parts are still the previous workspace's, so they are hidden until `load` has begun for the new one.
+  const [loadedFor, setLoadedFor] = useState<string | null>(workspace?.id ?? null);
   const [companion, setCompanion] = useState<Part<Pager>>({ state: "none" });
   const [feed, setFeed] = useState<Part<FeedPost[]>>({ state: "none" });
   // True when a later page of the feed failed: the posts read stay, and the card offers Retry beside them.
@@ -172,8 +177,18 @@ export function useWorkspaceReads({ client, workspace, ended, offline, keepWords
   // The erasure count when a read begins, handed to `keep` when it ends, so an erase (sign-out) that came while it was on its
   // way, even one that came before `keep` was called, stops the write (CodeRabbit, #575; coderabbit-standard, stale async result).
   const erasedNow = useCallback(() => (offline ? offlineErasures(offline) : 0), [offline]);
+  // The workspace the offline copy was last kept for (the store holds one scope's copy), so a deletion that finishes late
+  // wipes the copy only when it is the copy of the workspace the deletion was in.
+  const keptFor = useRef<string | null>(null);
   const keep = useCallback(
-    (read: Parameters<typeof offlineReadOf>[1], since: number) => void keepRead(offline, scope, offlineReadOf(keepWords, read), clock(), reason, since).catch(() => false),
+    (read: Parameters<typeof offlineReadOf>[1], since: number) => {
+      const forShop = scope?.workspace ?? null;
+      void keepRead(offline, scope, offlineReadOf(keepWords, read), clock(), reason, since)
+        .then((kept) => {
+          if (kept) keptFor.current = forShop;
+        })
+        .catch(() => false);
+    },
     // The scope is two strings of the workspace; the rest are the host's and stay as they are.
     // oxlint-disable-next-line react/exhaustive-deps
     [offline, workspace?.id, workspace?.you, keepWords, reason, clock],
@@ -252,6 +267,7 @@ export function useWorkspaceReads({ client, workspace, ended, offline, keepWords
       return kept.size === was.size ? was : kept;
     });
     const still = () => live.current && mine === generation.current;
+    setLoadedFor(workspace?.id ?? null);
     if (!workspace) {
       // No workspace (signed out): nothing read under the last one stays on screen.
       setThreads({ state: "none" });
@@ -376,7 +392,23 @@ export function useWorkspaceReads({ client, workspace, ended, offline, keepWords
     if (outcome.kind === "left" || outcome.kind === "session_ended") over();
   }, [client, workspace, deciding, outcomes, over]);
 
-  return { owner, threads, companion, feed, feedPartial, asks, older, sending, sendError, outcomes, deciding, retry: load, retryThreads, retryAsks, readEarlier, send, decide };
+  const fresh = loadedFor === (workspace?.id ?? null);
+  const hidden = <T,>(part: Part<T>): Part<T> => (fresh ? part : { state: "none" });
+  return {
+    owner,
+    threads: hidden(threads),
+    companion: hidden(companion),
+    feed: hidden(feed),
+    feedPartial: fresh && feedPartial,
+    asks: hidden(asks),
+    older,
+    sending,
+    sendError,
+    outcomes: fresh ? outcomes : (EMPTY_OUTCOMES as ReadonlyMap<string, Outcome>),
+    deciding,
+    keptFor,
+    retry: load, retryThreads, retryAsks, readEarlier, send, decide,
+  };
 }
 
 export type WorkspaceReads = ReturnType<typeof useWorkspaceReads>;

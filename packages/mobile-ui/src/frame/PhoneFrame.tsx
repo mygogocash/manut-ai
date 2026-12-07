@@ -268,14 +268,18 @@ function FrameBody({ s, words, backend, practice, practiceNote, clock = Date.now
   // After Data controls deletes a chat on the server (or fails ambiguously post-dispatch), wipe the sealed offline copy first
   // so deleted messages never stay on disk (surfacing an honest warning if native erase fails), then refresh the drawer's cloud
   // thread list only if the same workspace is still active so a concurrent A -> B switch never loads A's threads over B.
-  const onChatRemoved = useCallback(() => {
-    const forWorkspace = activeWorkspaceRef.current;
+  const keptForRef = reads.keptFor;
+  const onChatRemoved = useCallback((_chatId: string, forWorkspace: string) => {
+    // The deletion's own workspace, not the one active when its answer arrives. A copy kept since for another workspace
+    // holds none of this chat, so wiping it would cost that workspace its offline data for nothing.
+    const kept = keptForRef.current;
+    const copyIsOurs = kept === null || kept === forWorkspace;
     const refreshIfSame = () => {
       if (forWorkspace !== null && activeWorkspaceRef.current === forWorkspace) {
         void retryThreadsRef.current();
       }
     };
-    if (copy) {
+    if (copy && copyIsOurs) {
       offlineErasing(copy);
       void copy
         .clear()
@@ -295,7 +299,7 @@ function FrameBody({ s, words, backend, practice, practiceNote, clock = Date.now
       return;
     }
     refreshIfSame();
-  }, [copy, sayToast, haptics]);
+  }, [copy, sayToast, haptics, keptForRef]);
   const controls = usePhoneControls({
     factory: host.controls,
     session,
@@ -495,7 +499,9 @@ function FrameBody({ s, words, backend, practice, practiceNote, clock = Date.now
   }, [activeWsId]);
   /** A drawer row and a page's link open a root; a card (`again`) opens its chat on top of the page it is on, with Back, and
    *  puts the chat's waiting approval up again even if it was closed before. */
-  const go = (next: Page, again = false) => {
+  const go = (opened: Page, again = false) => {
+    // A thread opens under the workspace that is active now and keeps that tag for as long as it is on a stack.
+    const next: Page = opened.kind === "cloud" && opened.workspace === undefined && activeWsId !== null ? { ...opened, workspace: activeWsId } : opened;
     moveTo(again && stack ? pushOnto(stack, next) : rootOf(next));
     // After moveTo, which remembers a sheet that was up: the card's chat puts its approval up again all the same.
     if (again && next.kind === "chat") setShown((was) => forgetSheets(was, next.place));
@@ -625,7 +631,7 @@ function FrameBody({ s, words, backend, practice, practiceNote, clock = Date.now
     );
   } else if (page.kind === "cloud") {
     content =
-      cloudOn && session && workspace ? (
+      cloudOn && session && workspace && (page.workspace === undefined || page.workspace === workspace.id) ? (
         <CloudChatPage
           key={`${workspace.id}\n${page.thread}`}
           client={session.client}

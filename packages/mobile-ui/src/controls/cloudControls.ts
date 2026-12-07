@@ -631,41 +631,52 @@ export function cloudExportName(shop: string, at: number): string {
 }
 
 type HeldCloudDeletion = {
-  readonly person: string | null;
+  /** Every membership id (`you`) of this person the adapter saw. A workspace's `you` is the person's membership in that
+   *  one workspace, so a deletion that removed the first workspace leaves the others with ids already in this set. */
+  readonly people: ReadonlySet<string>;
+  /** The signed-in session the record was made under, which alone identifies a person who now has no workspace to show. */
+  readonly epoch: number | null;
   readonly owned: OwnedConfirmation;
 };
 
 /** Exact confirmation held in memory for this session after an incomplete or unconfirmed account deletion so the retry
- *  resubmits it unchanged (docs/decisions/344b-sites-data.md). Scoped by the signed-in person id (`you`), cleared on
+ *  resubmits it unchanged (docs/decisions/344b-sites-data.md). Bound to the person's membership ids and session, cleared on
  *  explicit sign-out, and never persisted to storage. */
 let heldCloudDeletion: HeldCloudDeletion | null = null;
+// Counts every write to the record. A deletion remembers the count it began under and writes only while it is unchanged,
+// so an older deletion's late answer never clears or replaces a record that another person's or session's made.
+let heldVersion = 0;
 const heldDeletionListeners = new Set<() => void>();
 
 function setHeldCloudDeletion(next: HeldCloudDeletion | null): void {
   heldCloudDeletion = next;
+  heldVersion += 1;
   for (const listener of heldDeletionListeners) listener();
 }
 
-function personOfWorkspaces(workspaces: readonly CloudWorkspace[]): string | null {
+function peopleOf(workspaces: readonly CloudWorkspace[]): Set<string> {
+  const out = new Set<string>();
   for (const one of workspaces) {
-    if (typeof one.you === "string" && one.you.length > 0) return one.you;
+    if (typeof one.you === "string" && one.you.length > 0) out.add(one.you);
   }
-  return null;
+  return out;
 }
 
-function heldDeletionFor(workspaces?: readonly CloudWorkspace[]): OwnedConfirmation | null {
-  if (heldCloudDeletion === null) return null;
-  if (!workspaces || workspaces.length === 0 || heldCloudDeletion.person === null) {
-    return heldCloudDeletion.owned;
-  }
-  const person = personOfWorkspaces(workspaces);
-  if (person !== null && person !== heldCloudDeletion.person) return null;
-  return heldCloudDeletion.owned;
+function heldDeletionFor(workspaces?: readonly CloudWorkspace[], epoch: number | null = null): OwnedConfirmation | null {
+  const held = heldCloudDeletion;
+  if (held === null) return null;
+  // No workspace list asked about: the caller holds no identity to check (a unit's direct read).
+  if (!workspaces) return held.owned;
+  const mine = peopleOf(workspaces);
+  // With ids to compare, only the person who recorded the deletion matches. With none (no workspace is left, or the
+  // server named no `you`), only the same signed-in session does, so another person who signs in never inherits it.
+  if (mine.size > 0 && held.people.size > 0) return [...mine].some((id) => held.people.has(id)) ? held.owned : null;
+  return held.epoch === epoch ? held.owned : null;
 }
 
 /** Whether a stopped account deletion is waiting to be finished for the active session's person. */
-export function hasHeldCloudDeletion(workspaces?: readonly CloudWorkspace[]): boolean {
-  return heldDeletionFor(workspaces) !== null;
+export function hasHeldCloudDeletion(workspaces?: readonly CloudWorkspace[], epoch: number | null = null): boolean {
+  return heldDeletionFor(workspaces, epoch) !== null;
 }
 
 /** Subscribes to changes in held account deletion state so the frame updates reactively. */
@@ -674,6 +685,13 @@ export function subscribeHeldCloudDeletion(listener: () => void): () => void {
   return () => {
     heldDeletionListeners.delete(listener);
   };
+}
+
+let preparedExport: { readonly slot: string; readonly name: string; readonly body: string } | null = null;
+
+/** Drops an export that was read but not yet handed over, when the session it belongs to ends. */
+export function forgetPreparedExport(): void {
+  preparedExport = null;
 }
 
 /** Clears held deletion state (on explicit sign-out and in tests). */
@@ -692,7 +710,9 @@ export interface CloudDataOptions extends CloudControlOptions {
   /** Called after `onDeleted` when this device's session jar could not be cleared, so the card can say what is left to do. */
   readonly onJarCleanupFailed?: () => void;
   /** Called when `POST /v1/web/chat/threads/remove` succeeds or fails ambiguously post-dispatch so the host wipes offline copies. */
-  readonly onChatRemoved?: (chatId: string) => void;
+  readonly onChatRemoved?: (chatId: string, workspace: string) => void;
+  /** The signed-in session this adapter belongs to, kept with a held account deletion to tell who it belongs to. */
+  readonly epoch?: number;
   /** Optional check verified immediately before saving an export so a workspace switch mid-export skips delivering the old file. */
   readonly isStillActive?: () => boolean;
   readonly save?: (name: string, body: string) => void | Promise<void>;
@@ -710,24 +730,29 @@ export function cloudDataApi(
   const online = options.isOnline ?? isNavigatorOnline;
   const held = new Map<string, HeldAsk>();
   let deleting = false;
-  const person = personOfWorkspaces(workspaces);
+  const epoch = options.epoch ?? null;
   const owned: OwnedConfirmation = workspaces.filter((one) => one.role === "owner").map((one) => ({ shop: one.id, name: one.name }));
-  // The export read and serialised but not yet handed over, kept only for the second tap. It is this workspace's own (the
-  // adapter is rebuilt per workspace) and holds one export, so it is bounded by the 16 MiB reply cap.
-  let prepared: { readonly name: string; readonly body: string } | null = null;
+  // The export read and serialised but not yet handed over, kept only for the second tap. It lives outside the adapter,
+  // under this session and workspace, so a rebuild for an unrelated workspace's new name does not lose it; one export is
+  // held at most, so it is bounded by the 16 MiB reply cap.
+  const slot = `${epoch ?? ""}/${shop}`;
+  const getPrepared = () => (preparedExport?.slot === slot ? preparedExport : null);
+  const setPrepared = (next: { readonly name: string; readonly body: string } | null) => {
+    preparedExport = next ? { slot, ...next } : null;
+  };
   const failedDelivery = (error: unknown): Done<string> => {
     if (needsTap(error)) return { ok: false, code: "export_ready" };
-    prepared = null;
+    setPrepared(null);
     return { ok: false, code: "save_failed" };
   };
 
   return {
     owned,
     finishExport() {
-      const ready = prepared;
+      const ready = getPrepared();
       if (!ready) return Promise.resolve({ ok: false, code: "save_failed" });
       if (options.isStillActive && !options.isStillActive()) {
-        prepared = null;
+        setPrepared(null);
         return Promise.resolve({ ok: false, code: "workspace_changed" });
       }
       // Nothing is awaited before `save`: the share call must still run inside the tap that called this.
@@ -739,7 +764,7 @@ export function cloudDataApi(
       }
       return handedOver.then(
         (): Done<string> => {
-          prepared = null;
+          setPrepared(null);
           return { ok: true, value: ready.name };
         },
         (error: unknown) => failedDelivery(error),
@@ -751,11 +776,11 @@ export function cloudDataApi(
       if (options.isStillActive && !options.isStillActive()) return { ok: false, code: "workspace_changed" };
       const name = cloudExportName(shop, now());
       const body = JSON.stringify(got.value, null, 2);
-      prepared = null;
+      setPrepared(null);
       try {
         await Promise.resolve(save(name, body));
       } catch (error) {
-        if (needsTap(error)) prepared = { name, body };
+        if (needsTap(error)) setPrepared({ name, body });
         return failedDelivery(error);
       }
       return { ok: true, value: name };
@@ -859,51 +884,60 @@ export function cloudDataApi(
           if (!retryableUnspent) {
             mine.spent = true;
             held.delete(ask.id);
-            options.onChatRemoved?.(chat.id);
+            options.onChatRemoved?.(chat.id, shop);
           }
           return done;
         }
         mine.spent = true;
         held.delete(ask.id);
-        options.onChatRemoved?.(chat.id);
+        options.onChatRemoved?.(chat.id, shop);
         return { ok: true, value: null };
       } finally {
         mine.spending = false;
       }
     },
 
-    pending: () => heldDeletionFor(workspaces),
+    pending: () => heldDeletionFor(workspaces, epoch),
 
     async deleteAccount(confirmation) {
       // Offline before sending: the request never left the device, so keep prior held state unchanged.
       if (!online()) return { ok: false, code: "network" };
       if (deleting) return { ok: false, code: "deletion_running" };
       deleting = true;
-      const ownerPerson = person ?? heldCloudDeletion?.person ?? null;
+      // What the record holds only while no other write has come since this deletion began (a sign-out, another person's).
+      const began = heldVersion;
+      const mayWrite = () => heldVersion === began;
+      const people = new Set([...peopleOf(workspaces), ...(heldCloudDeletion?.people ?? [])]);
+      const hold = () => {
+        if (mayWrite()) setHeldCloudDeletion({ people, epoch, owned: confirmation });
+      };
+      const release = () => {
+        if (mayWrite()) setHeldCloudDeletion(null);
+      };
       try {
         let confirmed = false;
         const result = await client.accountDeletion(confirmation, () => {
           confirmed = true;
-          setHeldCloudDeletion(null);
+          release();
           options.onDeleted();
         });
         if (!result.ok) {
           // The request left the device and its outcome is unknown, so hold the confirmation for Finish deleting.
-          setHeldCloudDeletion({ person: ownerPerson, owned: confirmation });
+          hold();
           return { ok: false, code: "network" };
         }
         const answer = result.value;
         const code = isRecord(answer.body) ? text(answer.body.error) : null;
         if (answer.status === 200 && isRecord(answer.body) && answer.body.deleted === true) {
           if (!confirmed) {
-            setHeldCloudDeletion(null);
+            release();
             options.onDeleted();
           }
           if (answer.jarCleanupFailed) options.onJarCleanupFailed?.();
           return { ok: true, value: null };
         }
         if (answer.status === 500 && code === "deletion_incomplete") {
-          setHeldCloudDeletion({ person: ownerPerson, owned: confirmation });
+          hold();
           return { ok: false, code };
         }
         if (code === "signed_out" || code === "deletion_running" || answer.status === 401) {
@@ -913,7 +947,7 @@ export function cloudDataApi(
         if (answer.status === 503 || answer.status === 429 || code === "account_unavailable" || code === "rate_limited") {
           return { ok: false, code: code ?? (answer.status === 429 ? "rate_limited" : "account_unavailable") };
         }
-        setHeldCloudDeletion(null);
+        release();
         return { ok: false, code: code ?? "bad_response" };
       } finally {
         deleting = false;
@@ -947,7 +981,8 @@ export interface CloudControlsInput {
   readonly onEnded: () => void;
   readonly onDeleted: () => void;
   readonly onJarCleanupFailed?: () => void;
-  readonly onChatRemoved?: (chatId: string) => void;
+  readonly onChatRemoved?: (chatId: string, workspace: string) => void;
+  readonly epoch?: number;
   readonly isStillActive?: () => boolean;
 }
 
@@ -972,19 +1007,20 @@ export interface CloudControlsFactoryOptions {
 /** Builds a `CloudControlsFactory` enforcing owner vs helper scoping identically to `/app/` (344a, 344b, 344d). */
 export function createCloudControlsFactory(factoryOptions: CloudControlsFactoryOptions = {}): CloudControlsFactory {
   return (input) => {
-    const { client, workspace, workspaces, words, now, onEnded, onDeleted, onJarCleanupFailed, onChatRemoved, isStillActive } = input;
+    const { client, workspace, workspaces, words, now, onEnded, onDeleted, onJarCleanupFailed, onChatRemoved, isStillActive, epoch } = input;
     const base: CloudControlOptions = {
       now,
       onEnded,
       ...(factoryOptions.isOnline ? { isOnline: factoryOptions.isOnline } : {}),
     };
     const owns = workspace !== null && workspace.role === "owner";
-    const pending = hasHeldCloudDeletion(workspaces);
+    const pending = hasHeldCloudDeletion(workspaces, input.epoch ?? null);
     const dataOptions: CloudDataOptions = {
       ...base,
       onDeleted,
       ...(onJarCleanupFailed ? { onJarCleanupFailed } : {}),
       ...(onChatRemoved ? { onChatRemoved } : {}),
+      ...(epoch !== undefined ? { epoch } : {}),
       ...(isStillActive ? { isStillActive } : {}),
       ...(factoryOptions.save ? { save: factoryOptions.save } : {}),
     };

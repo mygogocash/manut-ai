@@ -7,6 +7,7 @@ import type { CloudWorkspace } from "../cloud/client";
 import { workspaceOf } from "../cloud/useWorkspaceReads";
 import {
   forgetHeldCloudDeletion,
+  forgetPreparedExport,
   hasHeldCloudDeletion,
   subscribeHeldCloudDeletion,
   type CloudControlsBundle,
@@ -52,7 +53,7 @@ export interface UsePhoneControlsInput {
   readonly openData: () => void;
   readonly onEnded: () => void;
   readonly onAccountDeleted: () => void;
-  readonly onChatRemoved?: (chatId: string) => void;
+  readonly onChatRemoved?: (chatId: string, workspace: string) => void;
   readonly clock: () => number;
 }
 
@@ -139,6 +140,8 @@ export function usePhoneControls(input: UsePhoneControlsInput): PhoneControlsSta
   const signOutError = session?.account.signOutError ?? null;
   useEffect(() => {
     if (hadSession.current && !signedIn) {
+      // A prepared export is the person's private file, and no other session may hand it over.
+      forgetPreparedExport();
       if (activePrefRef.current !== null) updatePrefsRef.current({ activeWorkspace: null });
       if (explicitSignOut.current) {
         explicitSignOut.current = false;
@@ -163,12 +166,16 @@ export function usePhoneControls(input: UsePhoneControlsInput): PhoneControlsSta
   const handleEnded = useCallback(() => {
     endedRef.current();
   }, []);
-  const handleChatRemoved = useCallback((chatId: string) => {
-    chatRemovedRef.current?.(chatId);
+  const handleChatRemoved = useCallback((chatId: string, forWorkspace: string) => {
+    chatRemovedRef.current?.(chatId, forWorkspace);
   }, []);
   const stableNow = useCallback(() => clockRef.current(), []);
 
+  // The epoch of the session an account deletion ended, so its own jar failure (which lands after the sign-out it caused)
+  // is still told, while a later sign-in's is not.
+  const deletedEpoch = useRef<number | null>(null);
   const handleDeleted = useCallback(() => {
+    deletedEpoch.current = sessionEpoch.current;
     updatePrefsRef.current({ activeWorkspace: null });
     deletedRef.current();
     void accountRef.current?.accountDeleted();
@@ -183,7 +190,7 @@ export function usePhoneControls(input: UsePhoneControlsInput): PhoneControlsSta
   // Subscribe to held account deletion changes so `hasPendingDeletion` and account-only recovery update reactively.
   const pendingDeletion = useSyncExternalStore(
     subscribeHeldCloudDeletion,
-    () => (signedIn ? hasHeldCloudDeletion(workspaces) : false),
+    () => (signedIn ? hasHeldCloudDeletion(workspaces, sessionEpoch.current) : false),
     () => false,
   );
   const needsAccountOnly = !(workspace !== null && workspace.role === "owner") && pendingDeletion;
@@ -197,6 +204,7 @@ export function usePhoneControls(input: UsePhoneControlsInput): PhoneControlsSta
       client,
       workspace,
       workspaces,
+      epoch: forEpoch,
       words: { sourceOwner, sourceLearned },
       now: stableNow,
       onEnded: handleEnded,
@@ -205,7 +213,10 @@ export function usePhoneControls(input: UsePhoneControlsInput): PhoneControlsSta
         if (sameSession()) handleDeleted();
       },
       onJarCleanupFailed: () => {
-        if (sameSession()) handleJarCleanupFailed();
+        // The deletion signs the account out first, which advances the epoch once; only a newer sign-in replaces the session.
+        const endedByDeletion =
+          deletedEpoch.current === forEpoch && sessionEpoch.current === forEpoch + 1 && !activeSessionRef.current.signedIn;
+        if (sameSession() || endedByDeletion) handleJarCleanupFailed();
       },
       onChatRemoved: handleChatRemoved,
       isStillActive: () => activeSessionRef.current.signedIn && activeSessionRef.current.workspaceId === forWorkspaceId,

@@ -75,6 +75,23 @@ describe("usePhoneControls", () => {
   });
 });
 
+describe("a deletion's own jar failure (CodeRabbit on #766)", () => {
+  it("is still told after the deletion's sign-out advanced the epoch, but not after a later sign-in replaced the session", () => {
+    const t = setup();
+    const hook = renderHook((p: UsePhoneControlsInput) => usePhoneControls(p), { initialProps: t.props({ session: t.session, known: [OWNER] }) });
+    const first = t.inputs[0]!;
+    first.onDeleted();
+    // The deletion signs the account out before the slow clear fails (the card stays mounted, with no workspaces known).
+    hook.rerender(t.props({ session: t.session, known: null }));
+    first.onJarCleanupFailed?.();
+    expect(t.account.deletionCleanupFailed).toHaveBeenCalledTimes(1);
+    // Signed in again: the failure of the old clear is not the new session's to show.
+    hook.rerender(t.props({ session: t.session, known: [{ ...OWNER, id: "t_b" }] }));
+    first.onJarCleanupFailed?.();
+    expect(t.account.deletionCleanupFailed).toHaveBeenCalledTimes(1);
+  });
+});
+
 describe("rememberWorkspace", () => {
   it("says a thread must go when another workspace follows a signed-out gap, and not when the same one returns", () => {
     expect(rememberWorkspace(null, "a")).toEqual({ last: "a", changed: false });

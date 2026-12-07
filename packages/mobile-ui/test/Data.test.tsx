@@ -72,6 +72,20 @@ describe("export", () => {
 });
 
 describe("export that needs a second tap (CodeRabbit on #766)", () => {
+  it("moves focus to Save a copy before Share the file goes, on a keyboard activation (CodeRabbit on #766)", async () => {
+    const { api } = host();
+    const finishExport = vi.fn(async (): Promise<Done<string>> => ok("manut-ai-export-a-2026-12-05.json"));
+    api.exportData.mockResolvedValueOnce(no("export_ready"));
+    await draw({ ...api, finishExport });
+    fireEvent.click(screen.getByTestId("export"));
+    const share = await screen.findByTestId("export-share");
+    share.focus();
+    expect(document.activeElement).toBe(share);
+    fireEvent.click(share);
+    await waitFor(() => expect(screen.queryByTestId("export-share")).toBeNull());
+    expect(document.activeElement).toBe(screen.getByTestId("export"));
+  });
+
   it("shows Share the file after export_ready, and the second tap hands the prepared file over once", async () => {
     const { api } = host();
     const finishExport = vi.fn(async (): Promise<Done<string>> => ok("manut-ai-export-a-2026-12-05.json"));

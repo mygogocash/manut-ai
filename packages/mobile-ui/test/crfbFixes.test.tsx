@@ -59,6 +59,28 @@ function reads(client: ReturnType<typeof cloudClient>, ended: () => void) {
   return renderHook(() => useWorkspaceReads({ client, workspace: OWNER, ended, offline: null, keepWords: { you: "You", manut: "Manut" }, feedWords: null, reason: "r" }));
 }
 
+describe("the previous workspace's reads on the switch render (CodeRabbit on #766)", () => {
+  it("shows nothing of workspace A on the first render under B", async () => {
+    const { client } = routes((r) =>
+      r.path === "/v1/web/chat/threads" ? { status: 200, body: { threads: [{ id: "th-a", title: "A's secret order", kind: "task", updatedAt: "2026-12-07T01:00:00Z" }] } } : undefined,
+    );
+    const other: CloudWorkspace = { ...OWNER, id: "t_2", name: "Noi Studio" };
+    const seen: string[] = [];
+    const hook = renderHook(
+      ({ workspace }: { workspace: CloudWorkspace }) => {
+        const got = useWorkspaceReads({ client, workspace, ended: () => {}, offline: null, keepWords: { you: "You", manut: "Manut" }, feedWords: null, reason: "r" });
+        if (workspace.id === "t_2" && got.threads.state === "ok") seen.push(workspace.id);
+        return got;
+      },
+      { initialProps: { workspace: OWNER } },
+    );
+    await waitFor(() => expect(hook.result.current.threads.state).toBe("ok"));
+    // The render where the workspace has changed but its load has not begun: A's list must not be on offer.
+    hook.rerender({ workspace: other });
+    expect(seen).toEqual([]);
+  });
+});
+
 describe("the account check after a refusal (#571)", () => {
   it("is asked after an approvals 403 that is not owner_only, and not after owner_only", async () => {
     const a = routes((r) => (r.path === "/v1/web/approvals" ? { status: 403, body: { error: "forbidden" } } : undefined));

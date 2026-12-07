@@ -795,7 +795,11 @@ describe("signed-in owner live controls on the phone host (item 344d)", () => {
     fireEvent.click(await screen.findByTestId("settings-data"));
     await screen.findByTestId("data-controls");
     fireEvent.change(screen.getByTestId("account-name"), { target: { value: "Baan Mali" } });
-    fireEvent.click(screen.getByTestId("account-delete"));
+    // The delete button holds the focus when it is pressed, so the heading below can only have it by deletion's own move.
+    const deleteButton = screen.getByTestId("account-delete");
+    deleteButton.focus();
+    expect(document.activeElement).toBe(deleteButton);
+    fireEvent.click(deleteButton);
     await screen.findByTestId("more-grid");
     await waitFor(() => expect(document.activeElement?.tagName).toBe("H1"));
     expect(paired.state.apiCleared).toBe(1);
@@ -825,11 +829,21 @@ describe("signed-in helper scoping, offline blocking, and Practice/signed-out re
     granted.view.unmount();
 
     // Helper WITHOUT sales grant gets owner_only on budget and sees no Budget group.
-    makePhoneHarness({ workspaces: [HELPER_WS], helperBudget: null });
+    const refused = makePhoneHarness({ workspaces: [HELPER_WS], helperBudget: null });
     await screen.findByText(cloudReadsEn.helperNote);
     await openMore();
+    // The 403 owner_only answer is held back until after the sheet has drawn, then released: Budget must stay absent.
+    const release = deferred<void>();
+    refused.state.budgetGate = { shop: HELPER_WS.id, gate: release.promise };
     fireEvent.click(screen.getByTestId("more-settings"));
     await screen.findByTestId("settings-sheet");
+    expect(screen.queryByTestId("settings-budget-used")).toBeNull();
+    const budgetAsks = () => refused.requests.filter((r) => r.path.startsWith("/v1/web/budget")).length;
+    await waitFor(() => expect(budgetAsks()).toBe(1));
+    await act(async () => {
+      release.resolve();
+      await new Promise((done) => setTimeout(done, 0));
+    });
     expect(screen.queryByTestId("settings-budget-used")).toBeNull();
     expect(screen.queryByTestId("settings-data")).toBeNull();
   });

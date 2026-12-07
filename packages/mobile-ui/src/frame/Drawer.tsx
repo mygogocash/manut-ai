@@ -34,7 +34,8 @@ import { daysOf, samePlace, type ChatPlace, type PhoneChat } from "./model";
  *  `customize`, `sites` and `data` are the signed-in owner's live control views (item 344d). */
 export type Page =
   | { readonly kind: "chat"; readonly place: ChatPlace }
-  | { readonly kind: "cloud"; readonly thread: string }
+  // `workspace` is the one that opened the thread: its id means nothing under another, so it is never mounted under one.
+  | { readonly kind: "cloud"; readonly thread: string; readonly workspace?: string }
   | { readonly kind: "home" | "manut" | "needs" | "more" | "mac" | "scheduled" | "customize" | "sites" | "data" }
   /** New chat, with the words Home's microphone heard in its first message, where it heard any (item 346b). */
   | { readonly kind: "new"; readonly message?: string };

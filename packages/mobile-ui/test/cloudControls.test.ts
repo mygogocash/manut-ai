@@ -15,6 +15,7 @@ import {
   cloudSitesApi,
   createCloudControlsFactory,
   forgetHeldCloudDeletion,
+  forgetPreparedExport,
   hasHeldCloudDeletion,
   readCloudBudget,
   subscribeHeldCloudDeletion,
@@ -206,6 +207,32 @@ describe("CloudClient.webShop and accountDeletion transport rules", () => {
     // Delivered once: a third tap has nothing left to hand over.
     expect(await data.finishExport!()).toEqual({ ok: false, code: "save_failed" });
     expect(delivered).toHaveLength(1);
+  });
+
+  it("holds a sign-in until the deletion's own cookie clear has settled, so the clear cannot undo it (CodeRabbit on #766)", async () => {
+    const clear = deferred<boolean>();
+    const order: string[] = [];
+    const transport: CloudTransport = {
+      send: async (request) => {
+        order.push(request.path);
+        return request.path === "/v1/web/account/deletion" ? { status: 200, body: { deleted: true } } : { status: 200, body: { signedIn: true } };
+      },
+      forget: () => {
+        order.push("forget");
+        return clear.promise;
+      },
+    };
+    const client = cloudClient(transport);
+    const deleting = client.accountDeletion([{ shop: SHOP, name: "Baan Mali" }], () => order.push("signed-out"));
+    await vi.waitFor(() => expect(order).toContain("forget"));
+    const signing = client.signIn("a@b.co", "123456");
+    await Promise.resolve();
+    await Promise.resolve();
+    expect(order).not.toContain("/v1/web/sign-in");
+    clear.resolve(true);
+    await deleting;
+    expect((await signing).ok).toBe(true);
+    expect(order).toEqual(["/v1/web/account/deletion", "signed-out", "forget", "/v1/web/sign-in"]);
   });
 
   it("does not spend a sign-in code while a pending jar clear still fails, and signs in once it clears (CodeRabbit on #766)", async () => {
@@ -860,7 +887,8 @@ describe("cloudSitesApi and cloudDataApi security and offline rules", () => {
       return posts < 3 ? { status: 401, body: { error: "session_ended" } } : { status: 200, body: { id: "ch-1" } };
     });
     const removedOffline: string[] = [];
-    const data = cloudDataApi(client, SHOP, [], { now: () => NOW, onDeleted: () => {}, onChatRemoved: (id) => removedOffline.push(id) });
+    const removedIn: string[] = [];
+    const data = cloudDataApi(client, SHOP, [], { now: () => NOW, onDeleted: () => {}, onChatRemoved: (id, workspace) => (removedOffline.push(id), removedIn.push(workspace)) });
     const chat = { id: "ch-1", title: "Order", messageCount: 2 };
     const ask = await data.openChatRemoval(chat);
     if (!ask.ok) throw new Error("expected ask");
@@ -873,6 +901,8 @@ describe("cloudSitesApi and cloudDataApi security and offline rules", () => {
     reopenWorks = true;
     expect(await data.removeChat(chat, ask.value)).toEqual({ ok: true, value: null });
     expect(removedOffline).toEqual(["ch-1"]);
+    // The callback is told the workspace the removal was sent from (CodeRabbit on #766).
+    expect(removedIn).toEqual([SHOP]);
   });
 
   it("handles too_large exports, skips save when workspace switches mid-export, and retries only forget() after failed Keychain cleanup", async () => {
@@ -934,5 +964,92 @@ describe("cloudSitesApi and cloudDataApi security and offline rules", () => {
     expect(await jarClient.workspaces()).toEqual({ ok: true, value: { signedIn: false, emailSignIn: true } });
     expect(forgetAttempts).toBe(3);
     expect(deletionRequests.map((r) => r.path)).toEqual(["/v1/web/account/deletion"]);
+  });
+});
+
+describe("a held account deletion belongs to the person and the deletion that made it (CodeRabbit on #766)", () => {
+  const ws = (id: string, you: string | null, role: "owner" | "helper" = "owner"): CloudWorkspace => ({ id, name: id, ownerName: "Fon", role, you, ready: true });
+  const X = ws("ws_x", "m-x");
+  const Y = ws("ws_y", "m-y");
+  const conf = [
+    { shop: "ws_x", name: "X" },
+    { shop: "ws_y", name: "Y" },
+  ];
+
+  it("keeps Finish deleting when the first workspace is gone, and offers it to nobody else", async () => {
+    const { client } = makeTransport(() => ({ status: 500, body: { error: "deletion_incomplete" } }));
+    const api = cloudDataApi(client, "ws_x", [X, Y], { onDeleted: () => {}, epoch: 1 });
+    expect(await api.deleteAccount(conf)).toEqual({ ok: false, code: "deletion_incomplete" });
+    // X was removed: Y is first now, with its own membership id, and the same person has more to finish.
+    expect(hasHeldCloudDeletion([Y], 1)).toBe(true);
+    expect(cloudDataApi(client, "ws_y", [Y], { onDeleted: () => {}, epoch: 1 }).pending()).toEqual(conf);
+    // Another person, with other membership ids, is not offered it.
+    expect(hasHeldCloudDeletion([ws("ws_z", "m-z")], 2)).toBe(false);
+  });
+
+  it("matches a person with no workspace only in the session that recorded it", async () => {
+    const { client } = makeTransport(() => ({ status: 500, body: { error: "deletion_incomplete" } }));
+    const api = cloudDataApi(client, "ws_x", [X], { onDeleted: () => {}, epoch: 4 });
+    await api.deleteAccount(conf);
+    expect(hasHeldCloudDeletion([], 4)).toBe(true);
+    expect(hasHeldCloudDeletion([], 5)).toBe(false);
+    expect(cloudAccountOnlyDataApi(client, { onDeleted: () => {}, epoch: 5 }).pending()).toBeNull();
+    expect(cloudAccountOnlyDataApi(client, { onDeleted: () => {}, epoch: 4 }).pending()).toEqual(conf);
+  });
+
+  it("does not let an older deletion's late 200 clear a record another session made", async () => {
+    const late = deferred<CloudReply>();
+    const first = makeTransport(() => late.promise);
+    const second = makeTransport(() => ({ status: 500, body: { error: "deletion_incomplete" } }));
+    let deleted = 0;
+    const a = cloudDataApi(first.client, "ws_x", [X], { onDeleted: () => (deleted += 1), epoch: 1 });
+    const running = a.deleteAccount(conf);
+    // Signed out, and another person's deletion stops part way, before A's answer arrives.
+    forgetHeldCloudDeletion();
+    const other = ws("ws_b", "m-b");
+    await cloudDataApi(second.client, "ws_b", [other], { onDeleted: () => {}, epoch: 2 }).deleteAccount([{ shop: "ws_b", name: "B" }]);
+    expect(hasHeldCloudDeletion([other], 2)).toBe(true);
+    late.resolve({ status: 200, body: { deleted: true } });
+    expect(await running).toEqual({ ok: true, value: null });
+    // The host is still told, and it guards by session; the other person's record is untouched.
+    expect(deleted).toBe(1);
+    expect(hasHeldCloudDeletion([other], 2)).toBe(true);
+  });
+
+  it("keeps a prepared export across a rebuild for an unrelated workspace's new name, and drops it when the workspace changes", async () => {
+    const { client } = makeTransport(() => ({ status: 200, body: { tenant: "ws_x" } }));
+    let needTap = true;
+    const delivered: string[] = [];
+    const save = (name: string) => {
+      if (needTap) throw new Error("share_needs_tap");
+      delivered.push(name);
+    };
+    const first = cloudDataApi(client, "ws_x", [X, Y], { onDeleted: () => {}, epoch: 1, save, now: () => NOW });
+    expect(await first.exportData()).toEqual({ ok: false, code: "export_ready" });
+    needTap = false;
+    // Y was renamed: the adapter is rebuilt, and the second tap still finds the file.
+    const rebuilt = cloudDataApi(client, "ws_x", [X, { ...Y, name: "Renamed" }], { onDeleted: () => {}, epoch: 1, save, now: () => NOW });
+    expect((await rebuilt.finishExport!()).ok).toBe(true);
+    expect(delivered).toHaveLength(1);
+    // A file prepared for one workspace is never handed over under another.
+    needTap = true;
+    await first.exportData();
+    needTap = false;
+    const other = cloudDataApi(client, "ws_y", [X, Y], { onDeleted: () => {}, epoch: 1, save, now: () => NOW });
+    expect(await other.finishExport!()).toEqual({ ok: false, code: "save_failed" });
+    forgetPreparedExport();
+  });
+
+  it("forgets the held confirmation on name_mismatch, so the person types a new name", async () => {
+    const replies: CloudReply[] = [
+      { status: 500, body: { error: "deletion_incomplete" } },
+      { status: 400, body: { error: "name_mismatch" } },
+    ];
+    const { client } = makeTransport(() => replies.shift()!);
+    const api = cloudDataApi(client, "ws_x", [X], { onDeleted: () => {}, epoch: 1 });
+    await api.deleteAccount(conf);
+    expect(api.pending()).toEqual(conf);
+    expect(await api.deleteAccount(conf)).toEqual({ ok: false, code: "name_mismatch" });
+    expect(api.pending()).toBeNull();
   });
 });

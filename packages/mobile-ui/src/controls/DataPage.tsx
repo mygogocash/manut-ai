@@ -10,7 +10,7 @@
 //
 // Nothing here sends anything but from a button the person pressed.
 import { Button, Field } from "@manut/ui-kit";
-import { useCallback, useState } from "react";
+import { useCallback, useRef, useState } from "react";
 import { fill } from "../strings/frame";
 import { useEscape } from "../useEscape";
 import type { DataWords } from "./dataWords";
@@ -50,6 +50,7 @@ function Export({ w, api }: { w: DataWords; api: DataApi }) {
   const [note, setNote] = useState<string | null>(null);
   // Whether a prepared file waits for a second tap, because the system would not share it after the first one went stale.
   const [ready, setReady] = useState(false);
+  const actions = useRef<HTMLDivElement>(null);
   async function run() {
     if (busy) return;
     setBusy(true);
@@ -67,14 +68,22 @@ function Export({ w, api }: { w: DataWords; api: DataApi }) {
   // Nothing is awaited before `finishExport`, so the share call still runs inside this tap's activation.
   function share() {
     if (busy || !api.finishExport) return;
+    // Taken now: a busy button may lose its focus before the answer comes, and this one is about to leave the page.
+    const hadFocus = actions.current?.querySelector('[data-testid="export-share"]') === document.activeElement;
+    const toSave = () => {
+      if (hadFocus) actions.current?.querySelector<HTMLElement>('[data-testid="export"]')?.focus();
+    };
     setBusy(true);
     setNote(null);
     void attempt(() => api.finishExport!()).then((got) => {
       setBusy(false);
       if (got.ok) {
+        // Focus moves before the button that has it is taken away.
+        toSave();
         setReady(false);
         setSaid(fill(w.exported, { name: got.value }));
       } else {
+        if (got.code !== "export_ready") toSave();
         setReady(got.code === "export_ready");
         setNote(say(w, got.code));
       }
@@ -86,7 +95,7 @@ function Export({ w, api }: { w: DataWords; api: DataApi }) {
         {w.exportTitle}
       </h2>
       <p className="pc-hint">{w.exportHint}</p>
-      <div className="pc-actions">
+      <div className="pc-actions" ref={actions}>
         <Button kind="secondary" busy={busy} busyLabel="…" onClick={() => void run()} testId="export">
           {w.exportButton}
         </Button>

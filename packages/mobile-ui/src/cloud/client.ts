@@ -278,6 +278,9 @@ export function cloudClient(transport: CloudTransport): CloudClient {
   // Tracks a failed Keychain jar clear after a confirmed 200 account deletion so the next check retries only `forget()`
   // without repeating the deletion POST or reusing dead cookies.
   let pendingJarForget = false;
+  // The clear a confirmed account deletion is running now. A sign-in waits for it: the native jar refuses (or wipes) the
+  // answer of a request that began before a clear, which would spend the single-use code and leave the phone signed out.
+  let deletionClear: Promise<void> | null = null;
 
   async function retryPendingJarForget(): Promise<boolean> {
     if (!pendingJarForget) return true;
@@ -331,6 +334,7 @@ export function cloudClient(transport: CloudTransport): CloudClient {
       // A new sign-in is a new session: retry any pending dead-jar clear first, then establish the fresh session.
       // The code is single-use, so it is not spent while the dead jar still holds old cookies: the new session's cookies
       // would be cleared by the next pending clear and the person would be told they are signed out after signing in.
+      if (deletionClear) await deletionClear;
       if (!(await retryPendingJarForget())) return no({ kind: "failed" });
       warm = false;
       // Whatever an earlier sign-out left unforgotten is replaced by this session, so it is never forgotten later.
@@ -469,17 +473,20 @@ export function cloudClient(transport: CloudTransport): CloudClient {
         onConfirmed?.();
         // A sign-in that began while the deletion was on its way owns the jar now, so forgetting would end that session.
         if (mine !== session) return result;
-        let forgotten = false;
-        try {
-          forgotten = await transport.forget();
-        } catch {
-          forgotten = false;
-        }
-        if (!forgotten) {
-          pendingJarForget = true;
-          return ok({ ...result.value, jarCleanupFailed: true });
-        }
-        pendingJarForget = false;
+        const clearing = (async (): Promise<boolean> => {
+          let forgotten = false;
+          try {
+            forgotten = await transport.forget();
+          } catch {
+            forgotten = false;
+          }
+          pendingJarForget = !forgotten;
+          return forgotten;
+        })();
+        deletionClear = clearing.then(() => undefined);
+        const cleared = await clearing;
+        deletionClear = null;
+        if (!cleared) return ok({ ...result.value, jarCleanupFailed: true });
       }
       return result;
     },
