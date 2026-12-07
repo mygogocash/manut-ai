@@ -553,7 +553,7 @@ function ShopTeam({ shop }: { shop: string | null }) {
   const askRemove = (name: string, displayName: string) => {
     const intent = new RemovalIntent({
       open: () => s.teamRemoval(name),
-      decide: async (approval, approve) => void (await s.teamRemovalDecision(approval, approve)),
+      decide: async (approval, approve) => { await s.teamRemovalDecision(approval, approve); },
     });
     slot.hold(intent);
     setRemoving({ name, displayName, intent });

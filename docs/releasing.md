@@ -152,8 +152,18 @@ a log. The workflows print names only.
 | `NIGHTLY_SIGNING_PRIVATE_KEY` | `nightly` | The nightly's own updater signing key, which only nightly builds trust | Below, step 4 | Not added |
 | `NIGHTLY_SIGNING_PRIVATE_KEY_PASSWORD` | `nightly` | That key's password | Same step | Not added |
 | `NIGHTLY_UPDATER_PUBKEY` | a repository variable | The nightly key's public half (`nightly.key.pub`), public by nature | Same step | Not added |
-| `MANUT_API_ORIGIN` | a repository variable | The API address a release build carries (item 305), such as `https://api.example`; unset, a build carries none and opens on Practice as before | Settings, Secrets and variables, Actions, Variables | Not added |
-| `MANUT_NIGHTLY_API_ORIGIN` | a repository variable | The API address a nightly build carries (item 305), the dev API's while the owner wants nightlies on dev | Same place | Not added |
+| `MANUT_API_ORIGIN` | a repository variable | The API address a release build carries (item 305), production's by the owner's decision of 6 Dec 2026, such as `https://api.example`; unset, a build carries none and opens on Practice as before | Settings, Secrets and variables, Actions, Variables, once production has a public address | Not added |
+| `MANUT_NIGHTLY_API_ORIGIN` | a repository variable | The API address a nightly build carries (item 305), the dev API's (`https://dev.manut.xyz`) by the same decision | Same place | Not added |
+
+### The API address a build carries
+
+Every job that builds runs `.github/scripts/api-origin.mjs` first (item 305b), so a wrong address fails the run before
+any build minute is spent. Both channels take an unset variable as no address, and refuse anything that is not a bare
+`https://` origin (a path, a query, a user name, a loopback host). A release refuses more: the dev API's host (the dev
+Worker's route in `apps/api/wrangler.jsonc`, which a test keeps in step), any host with a development, staging or
+preview label, any `workers.dev` host, and the nightly's own address. Each release job checks again, because each job
+reads the variables when it starts. The failure names the reason as a workflow error; the address is public, never a
+secret.
 
 The five `APPLE_` names are the ones Tauri's macOS signing guide uses (https://v2.tauri.app/distribute/sign/macos/). With
 any of the five missing the build still runs, unsigned, and the summary names which are missing.

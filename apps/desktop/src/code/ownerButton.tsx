@@ -120,7 +120,6 @@ export function useOwnerClock(until: number | null): number {
   useEffect(() => armOwnerTimer(until, Date.now(), () => setNow(Date.now())), [until, now]);
   // `now` is only the trigger for a redraw. The time the rule is read against is the wall clock of this very draw, the same clock
   // `LaneTop`'s first judgment used, so the two judgments agree even if the wall clock moved back and the timer is never left unset.
-  void now;
   return Date.now();
 }
 

@@ -35,7 +35,7 @@ export function CopyButton({
 }) {
   const [state, setState] = useState<"idle" | "done" | "failed">("idle");
   const timer = useRef<ReturnType<typeof setTimeout> | null>(null);
-  useEffect(() => () => void (timer.current && clearTimeout(timer.current)), []);
+  useEffect(() => () => { if (timer.current) clearTimeout(timer.current); }, []);
   const show = (next: "done" | "failed") => {
     setState(next);
     if (timer.current) clearTimeout(timer.current);
