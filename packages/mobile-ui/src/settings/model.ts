@@ -45,8 +45,10 @@ export interface HostSettings {
   prefs?: SettingsPrefs;
   /** The language the app is shown in, as the app names it. Read-only: no language is switchable yet. */
   language?: string;
-  /** What the workspace has used and may use this month, in integer satang (money is never a float). */
-  budget?: { spentSatang: number; capSatang: number };
+  /** What the workspace has used and may use this month, in integer satang (money is never a float). `freeCap` when the API
+   *  says the workspace is spending within the free allowance a new workspace has until Manut AI counts it in (item 305c), so
+   *  the limit is named as that. */
+  budget?: { spentSatang: number; capSatang: number; freeCap?: true };
   /** The phone guards the keys to its paired Macs with Face ID. */
   faceId?: boolean;
   /** Signing out, where there is a sign-in. Practice mode shows its own way out instead. */

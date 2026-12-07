@@ -49,6 +49,7 @@ import { laneOf, useLanesVersion } from "./laneStore";
 import { LanePreviewView, type LanePreviewProps } from "./LanePreview";
 import { PreviewSampleFor, PreviewSampleView } from "./PreviewSample";
 import { usePreviewVault } from "./previewVault";
+import { useMovedVersion, withMoved } from "./secretMove";
 import { needsOfChat, onSample, usePreviewVersion, type Need } from "./preview";
 import { frameHere, framePlan } from "./previewFrame";
 import { useDesignPreview } from "./useDesignPreview";
@@ -338,7 +339,9 @@ export function LanePane({ chatKey, chat, laneDir = null, worktree = null, own =
   useEffect(() => {
     if (view === "preview" && laneDir && !live) void readPreview(chatKey, laneDir);
   }, [view, laneDir, chatKey, live]);
-  const all = needsOfChat(chatKey);
+  // the moved-out names are part of the needs: the moved code reads them by name
+  useMovedVersion();
+  const all = laneDir ? withMoved(laneDir, needsOfChat(chatKey)) : needsOfChat(chatKey);
   // the names a preview runs with, from Kit's changes and the folder's `.env.example`: which of them the project keeps in the keychain
   const vault = usePreviewVault(laneDir, previewSecrets(all, record.project?.envExample ?? null).map(([name]) => name));
   // The page starts the preview with every secret on its sample; the shell puts a value the project keeps in this Mac's keychain over

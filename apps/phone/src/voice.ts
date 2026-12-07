@@ -8,7 +8,8 @@
 // microphone in the same turn as the ask that caused it (@manut/voice's ask rule, test/voice.test.ts). That holds once the
 // recognition has started: a `listen` still waiting for its first answer cannot be cancelled until the plugin returns it (an open
 // Swift change, docs/decisions/346b-voice-wire.md), so in that window the microphone may capture while the screen shows it off,
-// and what it hears is discarded and never sent.
+// and the session guard ignores the text it produces. On the Apple-server route the plugin may still feed that audio to
+// the speech request before it returns, so this page does not claim the audio is discarded.
 import { chunks, type Ears, type HearStatus, type MacVoice, type Mouth, type Route, type VoiceEngines } from "@manut/voice";
 import { Channel, invoke } from "@tauri-apps/api/core";
 

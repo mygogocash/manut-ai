@@ -69,6 +69,7 @@ export const phone: Record<keyof typeof en, string> = {
   "phone.set.budget": "予算",
   "phone.set.budgetUsed": "今月の使用額",
   "phone.set.budgetLimit": "月の上限",
+  "phone.set.budgetFreeLimit": "今月の無料枠",
   "phone.set.notifications": "通知",
   "phone.set.on": "オン",
   "phone.set.off": "オフ",

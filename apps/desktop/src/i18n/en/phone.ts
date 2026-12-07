@@ -72,6 +72,7 @@ export const phone = {
   "phone.set.budget": "Budget",
   "phone.set.budgetUsed": "Used this month",
   "phone.set.budgetLimit": "Monthly limit",
+  "phone.set.budgetFreeLimit": "Free allowance this month",
   "phone.set.notifications": "Notifications",
   "phone.set.on": "On",
   "phone.set.off": "Off",
