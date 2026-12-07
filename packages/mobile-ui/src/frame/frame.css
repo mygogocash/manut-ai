@@ -684,6 +684,11 @@
   display: flex;
   width: 84px;
 }
+/* Closed, the row above is transparent, so without this the Pin button showed through behind every unfocused chat of the
+   drawer (found in the iOS Simulator, 7 Dec 2026). Hidden, it is also out of the screen reader's tree, as `inert` asks. */
+.pf-swipe:not([data-open]) .pf-swipe-acts {
+  visibility: hidden;
+}
 .pf-act {
   flex: 1 1 auto;
   min-height: 44px;

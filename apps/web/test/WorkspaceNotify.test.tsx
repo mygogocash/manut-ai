@@ -5,7 +5,7 @@
 import { cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import type { PilotApi, WebAnswer, WebPushSubscription } from "../src/api";
-import { en as s } from "../src/app/strings";
+import { appEn as s } from "@manut/mobile-ui";
 import { type Subscriber, WorkspaceNotify } from "../src/app/WorkspaceNotify";
 
 afterEach(() => cleanup());

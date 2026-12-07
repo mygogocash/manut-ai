@@ -10,7 +10,7 @@ import { outcomeWords } from "../src/app/AskCard";
 import { decodeApprovals, type Outcome } from "../src/app/asks";
 import type { Ask } from "../src/app/needs";
 import { OwnerApp, tabOf } from "../src/app/OwnerApp";
-import { en as s } from "../src/app/strings";
+import { appEn as s } from "@manut/mobile-ui";
 import { approvalJson, decided, HELPED, listing, OWNED, T0 } from "./appKit";
 import { renderWithApi, stubApi } from "./helpers";
 
@@ -224,6 +224,97 @@ describe("what waits across the workspaces", () => {
     expect(await within(card("bm-reply")).findByRole("button", { name: "Approve" })).toBeTruthy();
   });
 
+  it("retires a finished card once reads no longer list it, so Needs can say nothing waits", async () => {
+    let gone = false;
+    const base = twoShops();
+    const { api } = twoShops({
+      webApprovals: async (shop, state) => (gone && state === "open" ? listing("open") : base.api.webApprovals(shop, state)),
+    });
+    renderWithApi(<OwnerApp />, api);
+    await openNeeds();
+    fireEvent.click(within(card("bm-reply")).getByRole("button", { name: "Approve" }));
+    expect(await screen.findByText(s.sent)).toBeTruthy();
+    gone = true;
+    const read = async () => {
+      await act(async () => {
+        document.dispatchEvent(new Event("visibilitychange"));
+      });
+    };
+    await read();
+    await waitFor(() => expect(screen.queryByText(s.nothingWaitsTitle)).toBeNull());
+    await read();
+    expect(await screen.findByText(s.nothingWaitsTitle)).toBeTruthy();
+    expect(screen.queryByText(s.sent)).toBeNull();
+  });
+
+  it("keeps a card still sending after reads no longer list it, since delivery is not settled", async () => {
+    let gone = false;
+    const base = twoShops();
+    const { api } = twoShops({
+      webDecide: async () => ({ status: 200, body: { result: { ok: true }, action: "approved" } }),
+      webApprovals: async (shop, state) => (gone && state === "open" ? listing("open") : base.api.webApprovals(shop, state)),
+    });
+    renderWithApi(<OwnerApp />, api);
+    await openNeeds();
+    fireEvent.click(within(card("bm-reply")).getByRole("button", { name: "Approve" }));
+    expect(await screen.findByText(s.sending)).toBeTruthy();
+    gone = true;
+    for (let i = 0; i < 3; i += 1) {
+      await act(async () => {
+        document.dispatchEvent(new Event("visibilitychange"));
+      });
+    }
+    expect(screen.getByText(s.sending)).toBeTruthy();
+  });
+
+  it("does not retire a finished card on reads where a shop could not be listed", async () => {
+    let gone = false;
+    const base = twoShops();
+    const { api } = twoShops({
+      webApprovals: async (shop, state) => {
+        if (!gone) return base.api.webApprovals(shop, state);
+        if (state === "open" && shop === OWNED.id) throw new Error("down");
+        return state === "open" ? listing("open") : base.api.webApprovals(shop, state);
+      },
+    });
+    renderWithApi(<OwnerApp />, api);
+    await openNeeds();
+    fireEvent.click(within(card("bm-reply")).getByRole("button", { name: "Approve" }));
+    expect(await screen.findByText(s.sent)).toBeTruthy();
+    gone = true;
+    for (let i = 0; i < 3; i += 1) {
+      await act(async () => {
+        document.dispatchEvent(new Event("visibilitychange"));
+      });
+    }
+    expect(screen.getByText(s.sent)).toBeTruthy();
+  });
+
+  it("keeps no answer from a sign-in that has ended, even one still in flight", async () => {
+    let release: (answer: WebAnswer) => void = () => undefined;
+    const webDecide = vi.fn(() => new Promise<WebAnswer>((resolve) => {
+      release = resolve;
+    }));
+    let signedIn = true;
+    renderWithApi(<OwnerApp />, twoShops({
+      webDecide,
+      webShops: async () => (signedIn ? { signedIn: true, shops: [OWNED, HELPED] } : { signedIn: false, emailSignIn: true }),
+      webSignIn: async () => { signedIn = true; },
+      webSignOut: async () => { signedIn = false; },
+      requestEmailCode: async () => ({ sent: true as const, expiresIn: 600, resendIn: 60 }),
+    }).api);
+    await openNeeds();
+    fireEvent.click(within(card("bm-reply")).getByRole("button", { name: "Approve" }));
+    fireEvent.click(await screen.findByRole("link", { name: "Workspaces" }));
+    fireEvent.click(await screen.findByRole("button", { name: "Sign out" }));
+    fireEvent.change(await screen.findByLabelText("Email"), { target: { value: "next@baanmali.example" } });
+    await act(async () => release({ status: 200, body: { result: { ok: true }, action: "unknown" } }));
+    fireEvent.click(screen.getByRole("button", { name: "Send code" }));
+    fireEvent.change(await screen.findByLabelText("6-digit code"), { target: { value: "482915" } });
+    await openNeeds();
+    expect(screen.queryByText(s.sendUnknown)).toBeNull();
+  });
+
   it("goes back to signing in when the sign-in has ended", async () => {
     renderWithApi(<OwnerApp />, twoShops({
       webApprovals: async (shop) => ({ status: 401, body: { error: "session_ended", shop } }),
@@ -259,7 +350,7 @@ describe("the other tabs", () => {
       requestEmailCode: async () => ({ sent: true as const, expiresIn: 600, resendIn: 60 }),
     });
     renderWithApi(<OwnerApp />, api);
-    fireEvent.change(await screen.findByLabelText("Email"), { target: { value: "fon@baanmali.example" } });
+    fireEvent.change(await screen.findByLabelText("Email"), { target: { value: "fon@northlight.example" } });
     fireEvent.click(screen.getByRole("button", { name: "Send code" }));
     fireEvent.change(await screen.findByLabelText("6-digit code"), { target: { value: "482915" } });
     expect(await screen.findByRole("heading", { name: GREETING })).toBeTruthy();
@@ -295,6 +386,8 @@ describe("every answer, in words", () => {
 
   it("says what became of the send, and of a no", () => {
     expect(words({ kind: "decided", approved: true, action: "confirmed" })).toBe("Approved and sent.");
+    // Practice sends nothing, so it never says it did.
+    expect(outcomeWords(s, { kind: "decided", approved: true, action: "confirmed" }, line, T0, true).text).toBe("Approved. Practice sends nothing.");
     expect(words({ kind: "decided", approved: true, action: "dispatching" })).toBe("Approved. It's being sent now, once.");
     expect(words({ kind: "decided", approved: true, action: "approved" })).toBe("Approved. It's being sent now, once.");
     expect(words({ kind: "decided", approved: true, action: "failed" })).toBe("You approved, but LINE did not accept the reply. Nothing was sent.");
@@ -342,7 +435,7 @@ describe("what the app keeps", () => {
     expect(await screen.findByRole("heading", { name: GREETING })).toBeTruthy();
     await openNeeds();
     fireEvent.click(within(card("practice-bm-late")).getByRole("button", { name: "Approve" }));
-    expect(await screen.findByText(s.sent)).toBeTruthy();
+    expect(await screen.findByText(s.practiceSent)).toBeTruthy();
     expect(localStorage.length).toBe(0);
     expect(sessionStorage.length).toBe(0);
     expect(document.cookie).toBe("");

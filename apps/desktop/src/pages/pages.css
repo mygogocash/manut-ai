@@ -330,8 +330,10 @@
   background: var(--quiet);
   transition: var(--tr-switch-thumb);
 }
+/* On is the primary's ink in both themes, as Customize's own switches draw it (customize.css `.brain .sw`): light had a grey track
+   here, which read as off beside them (QA of 7 Dec, "Faces move"). */
 .pg-tog[aria-checked="true"] {
-  background: var(--body);
+  background: var(--aui-primary);
   box-shadow: none;
 }
 .pg-tog[aria-checked="true"] > span {
@@ -339,8 +341,8 @@
   background: #fff;
   box-shadow: 0 0 0 1px rgba(0, 0, 0, 0.18), 0 1px 2px rgba(0, 0, 0, 0.3);
 }
-[data-theme="light"] .pg-tog[aria-checked="true"] {
-  background: var(--muted);
+:root:not([data-theme="light"]) .pg-tog[aria-checked="true"] > span {
+  background: #111110;
 }
 .pg-tog:disabled {
   opacity: 0.5;

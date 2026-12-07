@@ -47,9 +47,9 @@ describe("Manut, with Claude Code installed and signed in", () => {
     const opts = await rt.request("models.options", { bot: "buddy" });
     expect(opts.providers).toEqual([{ slug: "claude", name: "Claude Code", models: ["Claude Code"] }]);
     expect(opts.reasoning_levels).toEqual([]);
-    await expect(rt.request("chat.set_model", { bot: "buddy", model: "demo-standard", provider: "demo" })).rejects.toMatchObject({ code: "bad_request" });
+    await expect(rt.request("chat.set_model", { bot: "buddy", model: "claude-sonnet-5-5", provider: "anthropic" })).rejects.toMatchObject({ code: "bad_request" });
     // the members are still the demo team
-    expect((await rt.request("chat.open", { bot: "nam" })).model).toBe("demo-standard");
+    expect((await rt.request("chat.open", { bot: "nam" })).model).toBe("claude-sonnet-5-5");
   });
 
   it("sends a message to the agent with Manut's instructions, and streams its answer back as Manut's", async () => {

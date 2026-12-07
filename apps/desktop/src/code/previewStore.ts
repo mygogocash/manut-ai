@@ -135,7 +135,8 @@ export async function startPreview(key: string, dir: string, needs: readonly Nee
       if (current(key, token)) setRun(key, waitedRun(runOf(key), clock.now(), wait));
     }, wait),
   );
-  // The owner can add no secret yet (there is no vault): every secret runs on its sample.
+  // Every secret goes on its sample from here: a value the project keeps in this Mac's keychain is put over its sample by the shell
+  // as the process starts (item 293, preview_secrets.rs), so no real one passes through the page.
   const env = previewSecrets(needs, project.envExample, {});
   const readHint = createPortHintReader(() => portHints.emit());
   const onEvent = (ev: PreviewEvent) => {

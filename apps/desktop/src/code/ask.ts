@@ -12,7 +12,7 @@
 // not cover whole (a plan, a tool that is not a file tool, a path the shell cut short, a change that names no file)
 // is left as it is.
 import { kitDecide, type Connection, type KitAction, type KitDecision } from "@manut/member-grants";
-import { IN_GIT_DIR, folderOf, gitConfigFile, guardedPath, insideProject, readCommand, ruleCovers, type ReadCommand, type Rule, type Say, type Where } from "./command";
+import { IN_GIT_DIR, folderOf, gitConfigFile, guardedPath, insideProject, keyFile, namesKeyFile, readCommand, ruleCovers, type ReadCommand, type Rule, type Say, type Where } from "./command";
 import type { KitProject } from "./project";
 import type { AskTool } from "../lib/protocol";
 
@@ -58,6 +58,25 @@ export interface AskRead {
   tags?: string[];
   /** For a command: it defines what a later command of the same shell runs (item 120). */
   defines?: boolean;
+  /** A read, or a command that only reads or checks, of a file that looks like it holds keys: refused at every level
+   *  (item 309b, `keyFile` in ./command). */
+  keyFile?: boolean;
+}
+
+/** The reading of a read of a key file: refused by the dial, and its card's words say why. */
+const KEY_SAY: Say = { key: "kit.say.keyFile" };
+
+/** `read` marked as reading a key file when it reads, checks or cannot be read, and names one among its `paths` or in its
+ *  `line`. A command nobody can read (`cat .env*`, a script given the file) may print the file, and asking would let a
+ *  person allow what the owner said is refused, so it is refused too. A step the dial reads as a change is left as it
+ *  already reads it: the owner's rule is about what an agent reads, and every change still asks where it did. So does a
+ *  line that saves or sends (`cp .env n.txt && git commit ... && git push`): it asks, with the key named on its card,
+ *  as it did before (item 120), since a send keeps its own ask. */
+function withKeys(read: AskRead, paths: readonly string[], at: Where, line?: string): AskRead {
+  if (read.action !== "read" && read.action !== "check" && read.action !== "unknown") return read;
+  if (read.saves || read.sends) return read;
+  if (!paths.some((p) => keyFile(p, at)) && !(line !== undefined && namesKeyFile(line, at))) return read;
+  return { ...read, keyFile: true, rule: null, say: KEY_SAY };
 }
 
 const RUN = "Run this command?";
@@ -164,11 +183,14 @@ function readTool(tool: unknown, where: Where): AskRead | null {
     const reads = c.action === "read" || c.action === "check";
     const outside = [...c.outside];
     for (const p of outsideOf(paths ?? [], at, reads ? allowed : [])) if (!outside.includes(p)) outside.push(p);
-    return { what: "command", action: c.action, outside, folder: folder(outside), saves: c.saves, rule: outside.length ? null : c.rule, line, say: c.say, ...folders(c) };
+    return withKeys({ what: "command", action: c.action, outside, folder: folder(outside), saves: c.saves, rule: outside.length ? null : c.rule, line, say: c.say, ...folders(c) }, paths ?? [], at, line);
   }
   if (!paths) return null;
   if (t.kind === "read") {
     const outside = outsideOf(paths, at, allowed);
+    // a key file is refused before anything else is weighed, the folders Kit may read included (item 309b); the shell
+    // names a link's target beside the link (`ask_tool.rs`), so a link named like an everyday file is read by where it goes
+    if (paths.some((p) => keyFile(p, at))) return { what: "read", action: "read", outside, folder: folder(outside), saves: false, rule: null, say: KEY_SAY, keyFile: true };
     // git's own settings file can hold a key in a remote's address, which `git remote -v` asks before printing (item 234b)
     if (paths.some((p) => gitConfigFile(p, at))) return { what: "read", action: "unknown", outside, folder: folder(outside), saves: false, rule: null, say: { key: "kit.say.gitKey" } };
     return { what: "read", action: "read", outside, folder: folder(outside), saves: false, rule: null, say: { key: "kit.say.readFile", vars: { path: listed(paths, at) } } };
@@ -212,13 +234,14 @@ function readWords(ask: AskWords, where: Where): AskRead | null {
     const path = ask.command.trim();
     if (!path || cut(path)) return null;
     const outside = outsideOf([path], at, where.allowed ?? []);
+    if (keyFile(path, at)) return { what: "read", action: "read", outside, folder: outside.length ? folderOf(path, at) : null, saves: false, rule: null, say: KEY_SAY, keyFile: true };
     if (gitConfigFile(path, at)) return { what: "read", action: "unknown", outside, folder: outside.length ? folderOf(path, at) : null, saves: false, rule: null, say: { key: "kit.say.gitKey" } };
     return { what: "read", action: "read", outside, folder: outside.length ? folderOf(path, at) : null, saves: false, rule: null, say: { key: "kit.say.readFile", vars: { path } } };
   }
   const isCommand = ask.title === RUN || (ask.command.trim() !== "" && !/^Allow .+\?$/s.test(ask.title));
   if (!isCommand || cut(ask.command)) return null;
   const c = readCommand(ask.command, at);
-  return { what: "command", action: c.action, outside: c.outside, folder: c.outside.length ? folderOf(c.outside[0], at) : null, saves: c.saves, rule: c.rule, line: ask.command, say: c.say, ...folders(c) };
+  return withKeys({ what: "command", action: c.action, outside: c.outside, folder: c.outside.length ? folderOf(c.outside[0], at) : null, saves: c.saves, rule: c.rule, line: ask.command, say: c.say, ...folders(c) }, [], at, ask.command);
 }
 
 /** What Kit's dial does with the step `read`, in `project`, while `keys` (files with a key typed in) are in the
@@ -227,5 +250,5 @@ export function decideAsk(read: AskRead, project: KitProject, keys: readonly str
   const line = read.what === "command" ? read.line : undefined;
   // a rule covers only the step it was kept for, never a harsher one with the same first words
   const alwaysAllowed = line !== undefined && project.rules.some((r) => ruleCovers(r, line, read.action));
-  return kitDecide({ action: read.action, outside: read.outside.length > 0, holdsSecret: read.saves && keys.length > 0, alwaysAllowed }, project.level, ON_THIS_MAC, now);
+  return kitDecide({ action: read.action, outside: read.outside.length > 0, holdsSecret: read.saves && keys.length > 0, alwaysAllowed, keyFile: read.keyFile === true }, project.level, ON_THIS_MAC, now);
 }

@@ -16,6 +16,9 @@ export function deployer(name: string, words: string[]): Verdict | null {
   const sub = words[1] ?? "";
   const run = () => v("change", say("kit.say.run"), 2);
   const look = () => v("read", say("kit.say.read"));
+  // A step that runs the project's own code and may reach the network with the person's sign-ins (item 293). `unknown`,
+  // since no level may let it go alone and no kept rule may cover it, with words that say why it asks.
+  const runsProject = () => v("unknown", say("kit.say.runsProject", { program: name }));
   // a read whose every option is on its list (item 234, `reads.ts`), for the programs read from one: any other asks
   const listed = (key: string) => (readOptions(key, words.slice(2)) ? look() : unknownProgram(name));
   switch (name) {
@@ -56,20 +59,24 @@ export function deployer(name: string, words: string[]): Verdict | null {
       return ["apply", "create", "delete", "replace", "patch", "rollout", "scale", "set", "edit", "run"].includes(sub) ? live() : unknownProgram(name);
     case "terraform":
     case "tofu":
-      // a plan saved to a file, and configuration it writes for what it imports, are files it writes
-      if (sub === "plan" && hasNamed(words, "out", "generate-config-out", "state-out")) return v("change", say("kit.say.change"), "exact");
       // its outputs, sensitive ones among them, are printed in plain text with `-json` or `-raw`, and `show -json` prints
       // every sensitive value of the state or the plan (item 120)
       if (sub === "output" || (sub === "show" && hasNamed(words, "json"))) return thisMac();
+      // A plan is not a read (the owner, 6 Dec 2026, item 293): it runs the project's own configuration, which an agent
+      // may have edited at Edits alone, and its providers and data sources reach the network with what the person is
+      // signed in to. So it asks at every level, as a command nobody can read in advance does, and a saved plan (`-out`)
+      // asks the same way rather than as a change that Edits and safe commands would let go.
+      if (sub === "plan") return runsProject();
       // each by its own list: terraform's from its help, OpenTofu's from its source (item 234b)
-      if (["plan", "validate", "show"].includes(sub)) return listed(`${name} ${sub}`);
+      if (["validate", "show"].includes(sub)) return listed(`${name} ${sub}`);
       if (["apply", "destroy", "import"].includes(sub)) return live();
       return sub === "init" ? v("install", say("kit.say.update"), 2) : sub === "fmt" ? v("change", say("kit.say.format"), 2) : unknownProgram(name);
     case "pulumi":
-      if (sub === "preview" && hasNamed(words, "save-plan")) return v("change", say("kit.say.change"), "exact");
       // `--show-secrets` prints the stack's secrets in plain text (item 120)
       if (hasNamed(words, "show-secrets")) return thisMac();
-      return sub === "preview" ? look() : ["up", "destroy", "refresh"].includes(sub) ? live() : unknownProgram(name);
+      // A preview runs the project's own program and asks the cloud what it would change, with the person's sign-ins:
+      // not a read (the owner, 6 Dec 2026, item 293), so it asks at every level, a saved plan too.
+      return sub === "preview" ? runsProject() : ["up", "destroy", "refresh"].includes(sub) ? live() : unknownProgram(name);
     case "helm":
       if (hasNamed(words, "kube-apiserver")) return sends();
       if (hasNamed(words, "kubeconfig")) return unknownProgram(name);

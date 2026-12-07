@@ -30,7 +30,7 @@ function find(node: ReactNode, id: string): El | null {
 const tree = (over?: Partial<FindBarViewProps>) => FindBarView(base(over));
 const key = (k: string, over: Record<string, unknown> = {}) => {
   const calls = { prevented: 0, stopped: 0, selected: 0 };
-  const e = { key: k, code: undefined, altKey: false, ctrlKey: false, metaKey: false, shiftKey: false, nativeEvent: {}, preventDefault: () => void calls.prevented++, stopPropagation: () => void calls.stopped++, currentTarget: { select: () => void calls.selected++ }, ...over };
+  const e = { key: k, code: undefined, altKey: false, ctrlKey: false, metaKey: false, shiftKey: false, nativeEvent: {}, preventDefault: () => { calls.prevented++; }, stopPropagation: () => { calls.stopped++; }, currentTarget: { select: () => { calls.selected++; } }, ...over };
   return { e, calls };
 };
 

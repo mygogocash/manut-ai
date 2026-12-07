@@ -7,7 +7,7 @@ import { kitDecide } from "@manut/member-grants";
 import { readCommand, type Where } from "./command";
 import { ON_THIS_MAC } from "./ask";
 
-const root = "/Users/fon/baanmali-preorder";
+const root = "/Users/fon/northlight-portal";
 const at: Where = { cwd: root, root, home: "/Users/fon", branch: "kit/promptpay-qr" };
 
 type Want = "alone" | "ask";
@@ -62,7 +62,7 @@ describe("an address a project file names, fetched by a read (part 11)", () => {
         ["helm template web oci://registry.example/charts/web", "ask"],
         ["helm template web ./charts/web -f values.yaml", "alone"],
         ["helm template web ./chart --set image.tag=1.2", "alone"],
-        ["helm template web /Users/fon/baanmali-preorder/chart", "alone"],
+        ["helm template web /Users/fon/northlight-portal/chart", "alone"],
         ["helm template web chart", "alone"],
         ["helm template ./chart --generate-name", "alone"],
         ["helm template web ./chart -n shop --kube-context dev", "alone"],
@@ -112,12 +112,7 @@ describe("podman's and OpenTofu's options (part 13)", () => {
         ["podman logs --since 10m --names --color web", "alone"],
         ["podman version -f '{{.Client.Version}}'", "alone"],
         ["podman info --format '{{.Host.Arch}}'", "alone"],
-        // OpenTofu 1.13.11 (`internal/command/arguments` at 6658f545)
-        ["tofu plan -no-color -input=false", "alone"],
-        ["tofu plan -var-file=prod.tfvars -concise", "alone"],
-        ["tofu plan -target=module.web -exclude=module.db -refresh=false", "alone"],
-        ["tofu plan -detailed-exitcode -lock-timeout=60s -consolidate-warnings=false", "alone"],
-        ["tofu plan --var 'region=ap-southeast-1'", "alone"],
+        // OpenTofu 1.13.11 (`internal/command/arguments` at 6658f545); its plan is not a read since item 293
         ["tofu validate -json -lint=all", "alone"],
         ["tofu validate -no-tests -test-directory=tests", "alone"],
         ["tofu show -no-color", "alone"],
@@ -149,7 +144,13 @@ describe("podman's and OpenTofu's options (part 13)", () => {
         ["tofu plan -backup=old.tfstate", "ask"],
         ["tofu validate -json-into=v.json", "ask"],
         ["tofu plan -frobnicate", "ask"],
-        // and as before: a saved plan is a change, and show's JSON prints every sensitive value
+        // a plan with the options that went alone until item 293 (the owner, 6 Dec 2026): it runs the project's own
+        // configuration and reaches the network, so it asks
+        ["tofu plan -no-color -input=false", "ask"],
+        ["tofu plan -var-file=prod.tfvars -concise", "ask"],
+        ["tofu plan -target=module.web -exclude=module.db -refresh=false", "ask"],
+        ["tofu plan --var 'region=ap-southeast-1'", "ask"],
+        // and as before: a saved plan asks, and show's JSON prints every sensitive value
         ["tofu plan -out=plan.out", "ask"],
         ["tofu show -json", "ask"],
       ]),

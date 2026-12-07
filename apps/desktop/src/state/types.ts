@@ -187,6 +187,9 @@ export type MessageItem = {
   reply?: { source: string; label: string };
   /** user rows only: files sent with it, shown from the local copies (never read back). */
   files?: SentFile[];
+  /** user rows only: the text files a conversation read back says went with it (item 238d2), by name and length in characters. Drawn
+   *  only where `files` (the local copies) is absent, as the words themselves are never read back. */
+  kept?: { name: string; chars: number }[];
   /** user rows only: the prompt text actually sent when it differs from `text` (files add `@file:` refs). */
   sent?: string;
   /** user rows only: the skills its `$name` tokens called, drawn as pills in the bubble. */
@@ -462,12 +465,17 @@ export const CHAT_WIDTHS: ChatWidth[] = ["narrow", "medium", "wide"];
  *  done or joins play its once-only move; "still" stands every face on its state's still drawing, as the system's reduced
  *  motion does. */
 export type FaceMoves = "move" | "still";
+/** The interface font (item 99e, the owner's choice of 6 Dec 2026): the computer's own ("system", the default), Geist, or
+ *  Source Serif 4. Geist and Source Serif are bundled (src/theme/fonts.css), so the choice works offline. */
+export type FontChoice = "system" | "geist" | "serif";
+export const FONT_CHOICES: FontChoice[] = ["system", "geist", "serif"];
 export interface Look {
   palette: Palette;
   bubbles: BubbleStyle;
   text: TextSize;
   width: ChatWidth;
   faces: FaceMoves;
+  font: FontChoice;
 }
 /** The looks the app itself has: the brand's. The person's own themes are kept beside it on this Mac (src/theme/library.ts). */
 export const PALETTES: Palette[] = ["manut"];
@@ -505,6 +513,10 @@ export interface Ui {
   view: "chat" | "settings" | "session" | "automations" | "plugins" | "tasks" | "activity" | "updates" | MenuPage;
   /** Where a page's back arrow (and Settings' ×) returns: the chat, the session or the menu page it was opened from. */
   back: "chat" | "session" | MenuPage;
+  /** The page Settings was opened over while that page is no menu page, chat or session (Updates, Automations, Plugins, Tasks,
+   *  Activity): it stays mounted behind the window, and the window's own close returns to it, with its loaded pages and
+   *  scroll. `back` stays where the page itself returns. Read only while `view` is "settings". */
+  under?: "automations" | "plugins" | "tasks" | "activity" | "updates";
   /** Bumped by the command palette's "Search History for ..." row: the History page's search box takes the focus on each new value. */
   findSeq: number;
   /** The words the last such press carried; History puts them in its box when it takes the focus. */

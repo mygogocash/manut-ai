@@ -298,6 +298,27 @@ describe("a second round of review of pull request #571", () => {
     expect(kept).toContain("Done");
   });
 
+  it("checks the account when the history reread after a committed send finds the session over, and keeps the sent messages", async () => {
+    let sentOnce = false;
+    const api = gated((r) => {
+      if (r.path === "/v1/web/chat/messages") {
+        sentOnce = true;
+        // Another device wrote m3 and m4 first, so this send's m5 and m6 leave a hole and the missing tail is read again.
+        return { status: 200, body: { thread: { id: "cmp-2", segment: 2 }, message: { id: "m5", from: "owner", text: "Hello", at: iso(5) }, answer: { id: "m6", from: "buddy", text: "Done", at: iso(6) } } };
+      }
+      if (sentOnce && r.path.startsWith("/v1/web/chat/threads/")) return { status: 401, body: { error: "signed_out" } };
+      return companionRoutes(r);
+    });
+    let asked = 0;
+    const { result } = reads(api.client, OWNER, () => void (asked += 1));
+    await waitFor(() => expect(result.current.companion.state).toBe("ok"));
+    const before = asked;
+    await act(async () => { await result.current.send("Hello"); });
+    expect(asked).toBe(before + 1);
+    const shown = result.current.companion;
+    expect(shown.state === "ok" && shown.value.messages.some((one) => one.text === "Hello")).toBe(true);
+  });
+
   it("lets each Show earlier attempt check the account again after a refusal", async () => {
     let refuse = false;
     const api = gated((r) => (refuse && r.path === "/v1/web/chat/threads/cmp-1" ? { status: 401, body: { error: "signed_out" } } : companionRoutes(r)));

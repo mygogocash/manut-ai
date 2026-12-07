@@ -49,7 +49,7 @@ const WHO: Record<string, { name: string; role: string }> = {
   pim: { name: "Pim", role: "Content" },
   ton: { name: "Ton", role: "Books" },
   kit: { name: "Kit", role: "Engineer" },
-  [OWNER]: { name: "You", role: "Fon, Baan Mali" },
+  [OWNER]: { name: "You", role: "Fon, Northlight Studio" },
 };
 
 type Ready = Load<{ events: ActivityEvent[]; keptMonths: number | null }>;
