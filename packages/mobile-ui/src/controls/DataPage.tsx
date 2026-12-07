@@ -47,15 +47,37 @@ function Export({ w, api }: { w: DataWords; api: DataApi }) {
   const [busy, setBusy] = useState(false);
   const [said, setSaid] = useState<string | null>(null);
   const [note, setNote] = useState<string | null>(null);
+  // Whether a prepared file waits for a second tap, because the system would not share it after the first one went stale.
+  const [ready, setReady] = useState(false);
   async function run() {
     if (busy) return;
     setBusy(true);
     setSaid(null);
     setNote(null);
+    setReady(false);
     const got = await attempt(() => api.exportData());
     setBusy(false);
     if (got.ok) setSaid(fill(w.exported, { name: got.value }));
-    else setNote(say(w, got.code));
+    else {
+      setReady(got.code === "export_ready" && api.finishExport !== undefined);
+      setNote(say(w, got.code));
+    }
+  }
+  // Nothing is awaited before `finishExport`, so the share call still runs inside this tap's activation.
+  function share() {
+    if (busy || !api.finishExport) return;
+    setBusy(true);
+    setNote(null);
+    void attempt(() => api.finishExport!()).then((got) => {
+      setBusy(false);
+      if (got.ok) {
+        setReady(false);
+        setSaid(fill(w.exported, { name: got.value }));
+      } else {
+        setReady(got.code === "export_ready");
+        setNote(say(w, got.code));
+      }
+    });
   }
   return (
     <section className="pc-section" aria-labelledby="data-export" data-testid="data-export">
@@ -67,6 +89,11 @@ function Export({ w, api }: { w: DataWords; api: DataApi }) {
         <Button kind="secondary" busy={busy} busyLabel="…" onClick={() => void run()} testId="export">
           {w.exportButton}
         </Button>
+        {ready && (
+          <Button kind="secondary" busy={busy} busyLabel="…" onClick={share} testId="export-share">
+            {w.shareExportButton}
+          </Button>
+        )}
       </div>
       {said && (
         <p className="pc-say" role="status" data-testid="export-said">

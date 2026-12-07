@@ -187,6 +187,10 @@ export type OwnedConfirmation = readonly { readonly shop: string; readonly name:
 export interface DataApi {
   /** Saves everything kept for the workspace as a file the person keeps; answers the file's name. */
   exportData(): Promise<Done<string>>;
+  /** Delivers an export that `exportData` prepared but could not hand over because the system wanted a fresh tap (iOS
+   *  Web Share needs the page's user activation, and a slow export outlives it). Call it straight from a tap handler,
+   *  with nothing awaited first. Answers `save_failed` when nothing is prepared. */
+  finishExport?(): Promise<Done<string>>;
   chats(): Promise<Done<readonly ChatItem[]>>;
   /** Step 1: opens the ask naming this chat and its exact title. Opening deletes nothing. */
   openChatRemoval(chat: ChatItem): Promise<Done<RemovalAsk>>;

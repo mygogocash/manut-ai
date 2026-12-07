@@ -5,7 +5,7 @@
 //
 // Practice mode and unpaired/signed-out Mac-only sessions never receive this factory (host.tsx passes `null`). Mac-local
 // vault keys stay strictly on the Mac (`STAYS_ON_MACHINE`) and are never reachable here.
-import { createCloudControlsFactory, type CloudControlsFactory, type CloudControlsFactoryOptions } from "@manut/mobile-ui";
+import { createCloudControlsFactory, EXPORT_NEEDS_TAP, type CloudControlsFactory, type CloudControlsFactoryOptions } from "@manut/mobile-ui";
 
 export type PhoneControlsOptions = CloudControlsFactoryOptions;
 
@@ -20,7 +20,15 @@ export async function saveExportOnPhone(name: string, body: string): Promise<voi
   if (!navigator.canShare({ files: [file] })) {
     throw new Error("share_unavailable");
   }
-  await navigator.share({ files: [file], title: name });
+  // A slow export outlives the tap's transient activation (WebKit allows about five seconds), after which share() rejects
+  // with NotAllowedError. When the page says it has no activation, ask for a second tap instead of failing the file.
+  if (navigator.userActivation && !navigator.userActivation.isActive) throw new Error(EXPORT_NEEDS_TAP);
+  try {
+    await navigator.share({ files: [file], title: name });
+  } catch (error) {
+    if (typeof error === "object" && error !== null && "name" in error && error.name === "NotAllowedError") throw new Error(EXPORT_NEEDS_TAP, { cause: error });
+    throw error;
+  }
 }
 
 /** Creates the phone's cloud controls factory. Defaults to `saveExportOnPhone` for production file delivery while still

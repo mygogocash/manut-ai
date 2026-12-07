@@ -29,6 +29,14 @@ export function pickActiveWorkspace(
   return workspaceOf(workspaces);
 }
 
+/** Tracks the last workspace that was active through a signed-out gap (`active` null), and says whether the workspace that is
+ *  active now is a different one from it. An open thread belongs to the workspace that opened it, so signing out and then
+ *  into another account must leave it rather than mount its ID under the new workspace (CodeRabbit on #766). */
+export function rememberWorkspace(last: string | null, active: string | null): { last: string | null; changed: boolean } {
+  if (active === null) return { last, changed: false };
+  return { last: active, changed: last !== null && last !== active };
+}
+
 export interface UsePhoneControlsInput {
   readonly factory: CloudControlsFactory | null | undefined;
   readonly session: CloudSessionValue | null;
@@ -61,12 +69,20 @@ export interface PhoneControlsState {
 
 const NO_WORKSPACES: readonly CloudWorkspace[] = [];
 
+/** Keeps the previous value while a new one is equal by content, so a revalidation that returns the same workspaces does not
+ *  rebuild what is keyed on them (and with it the held approvals of the Scheduled and Customize adapters). */
+function useStableByContent<T>(value: T): T {
+  const kept = useRef(value);
+  if (kept.current !== value && JSON.stringify(kept.current) !== JSON.stringify(value)) kept.current = value;
+  return kept.current;
+}
+
 export function usePhoneControls(input: UsePhoneControlsInput): PhoneControlsState {
   const {
     factory,
     session,
-    knownWorkspaces,
-    workspace,
+    knownWorkspaces: knownIn,
+    workspace: workspaceIn,
     prefs,
     updatePrefs,
     baseSettings,
@@ -81,6 +97,8 @@ export function usePhoneControls(input: UsePhoneControlsInput): PhoneControlsSta
     clock,
   } = input;
 
+  const knownWorkspaces = useStableByContent(knownIn);
+  const workspace = useStableByContent(workspaceIn);
   const signedIn = session !== null && knownWorkspaces !== null;
   const workspaces = knownWorkspaces ?? NO_WORKSPACES;
   const readyWorkspaces = useMemo(() => workspaces.filter((one) => one.ready), [workspaces]);
@@ -107,9 +125,18 @@ export function usePhoneControls(input: UsePhoneControlsInput): PhoneControlsSta
 
   // Clear persisted activeWorkspace strictly when a signed-in session ends (not on initial signed-out launch or offline checks),
   // and clear held account deletion state when an explicit Sign out ends the session so another account cannot inherit it.
+  // Counts the signed-in sessions this frame has seen: a completion that began in an earlier one must not act on the
+  // account that is signed in now (an account deletion's answer can arrive after a sign-out and another sign-in).
+  const sessionEpoch = useRef(0);
+  const lastSignedIn = useRef(signedIn);
+  if (lastSignedIn.current !== signedIn) {
+    lastSignedIn.current = signedIn;
+    sessionEpoch.current += 1;
+  }
   const hadSession = useRef(signedIn);
   const explicitSignOut = useRef(false);
   const signOutBusy = session?.account.busy === "signOut";
+  const signOutError = session?.account.signOutError ?? null;
   useEffect(() => {
     if (hadSession.current && !signedIn) {
       if (activePrefRef.current !== null) updatePrefsRef.current({ activeWorkspace: null });
@@ -119,12 +146,14 @@ export function usePhoneControls(input: UsePhoneControlsInput): PhoneControlsSta
       }
     } else if (signOutBusy) {
       explicitSignOut.current = true;
-    } else if (signedIn && explicitSignOut.current) {
-      // Explicit sign-out finished without ending the session (e.g. offline), so keep prior held deletion state intact.
+    } else if (signedIn && explicitSignOut.current && signOutError !== null) {
+      // Explicit sign-out refused without ending the session (e.g. offline), so keep prior held deletion state intact.
+      // Only a said failure resets it: the busy flag can drop a render before the signed-out phase lands, and resetting
+      // then left a held deletion for the next account to inherit.
       explicitSignOut.current = false;
     }
     hadSession.current = signedIn;
-  }, [signedIn, signOutBusy]);
+  }, [signedIn, signOutBusy, signOutError]);
 
   const chooseWorkspace = useCallback((id: string) => {
     updatePrefsRef.current({ activeWorkspace: id });
@@ -139,10 +168,13 @@ export function usePhoneControls(input: UsePhoneControlsInput): PhoneControlsSta
   }, []);
   const stableNow = useCallback(() => clockRef.current(), []);
 
-  const handleDeleted = useCallback((detail?: { readonly jarCleanupFailed?: boolean }) => {
+  const handleDeleted = useCallback(() => {
     updatePrefsRef.current({ activeWorkspace: null });
     deletedRef.current();
-    void accountRef.current?.accountDeleted(detail);
+    void accountRef.current?.accountDeleted();
+  }, []);
+  const handleJarCleanupFailed = useCallback(() => {
+    accountRef.current?.deletionCleanupFailed();
   }, []);
 
   const client = session?.client ?? null;
@@ -159,6 +191,8 @@ export function usePhoneControls(input: UsePhoneControlsInput): PhoneControlsSta
   const bundle = useMemo<CloudControlsBundle | null>(() => {
     if (!factory || !client || !signedIn) return null;
     const forWorkspaceId = workspace?.id ?? null;
+    const forEpoch = sessionEpoch.current;
+    const sameSession = () => sessionEpoch.current === forEpoch;
     return factory({
       client,
       workspace,
@@ -166,13 +200,19 @@ export function usePhoneControls(input: UsePhoneControlsInput): PhoneControlsSta
       words: { sourceOwner, sourceLearned },
       now: stableNow,
       onEnded: handleEnded,
-      onDeleted: handleDeleted,
+      // A deletion that began under an earlier session ends nothing of the account signed in now.
+      onDeleted: () => {
+        if (sameSession()) handleDeleted();
+      },
+      onJarCleanupFailed: () => {
+        if (sameSession()) handleJarCleanupFailed();
+      },
       onChatRemoved: handleChatRemoved,
       isStillActive: () => activeSessionRef.current.signedIn && activeSessionRef.current.workspaceId === forWorkspaceId,
     });
     // `needsAccountOnly` rebuilds the bundle when a stopped deletion enters or leaves account-only recovery.
     // oxlint-disable-next-line react/exhaustive-deps
-  }, [factory, client, signedIn, workspace, workspaces, sourceOwner, sourceLearned, stableNow, handleEnded, handleDeleted, handleChatRemoved, needsAccountOnly]);
+  }, [factory, client, signedIn, workspace, workspaces, sourceOwner, sourceLearned, stableNow, handleEnded, handleDeleted, handleJarCleanupFailed, handleChatRemoved, needsAccountOnly]);
 
   // Read budget when Settings opens or the active workspace changes while open; tag each read with its workspace id so a
   // workspace switch never flashes the previous workspace's spend for even one render frame.

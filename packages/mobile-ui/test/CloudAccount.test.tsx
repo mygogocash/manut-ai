@@ -329,7 +329,8 @@ describe("CodeRabbit's findings on #529 and #571", () => {
     expect(screen.queryByText(w.signOutFailed)).toBeNull();
     expect(screen.getByText(w.signOutEnded)).toBeTruthy();
   });
-  it("accountDeleted leaves signed-in phase before awaiting offline wipe, reports jar cleanup failure, and never clobbers a newer sign-in", async () => {
+
+  it("accountDeleted leaves signed-in phase before awaiting offline wipe, reports a jar cleanup failure, and never clobbers a newer sign-in", async () => {
     let finishWipe!: () => void;
     const slowWipe = new Promise<void>((resolve) => {
       finishWipe = resolve;
@@ -353,9 +354,11 @@ describe("CodeRabbit's findings on #529 and #571", () => {
     // Start accountDeleted while slowWipe is still pending: phase must switch to "out" immediately and surface signOutEnded.
     let pendingDelete!: Promise<void>;
     act(() => {
-      pendingDelete = latest.accountDeleted({ jarCleanupFailed: true });
+      pendingDelete = latest.accountDeleted();
     });
     expect(latest.phase).toEqual({ name: "out" });
+    expect(latest.signOutError).toBeNull();
+    act(() => latest.deletionCleanupFailed());
     expect(latest.signOutError).toBe(w.signOutEnded);
 
     // Another sign-in / check starts and reaches "in" while slowWipe is still pending; resolving slowWipe must not overwrite it.

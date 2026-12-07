@@ -10,12 +10,13 @@ import {
   cloudEn,
   cloudReadsEn,
   forgetHeldCloudDeletion,
+  hasHeldCloudDeletion,
   offlineEn,
   practiceBackend,
   type CloudWorkspace,
   type OfflineStore,
 } from "@manut/mobile-ui";
-import { cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
+import { act, cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { phoneApi, phoneTransport, type PluginCall } from "../src/api";
 import { phoneControls, saveExportOnPhone } from "../src/controls";
@@ -229,6 +230,8 @@ function makePhoneHarness(options: {
         return json(200, { decision: makeDecision(String(body?.approval), body?.approve === true, Number(body?.seenRevision)) });
       }
       if (method === "POST" && path === "/v1/web/routines/remove") {
+        // The production endpoint refuses a removal that does not carry the ask the owner approved.
+        if (body?.approval !== "ask-rt") return json(409, { error: "approval_required" });
         const id = String(body?.routineId);
         state.routines = state.routines.filter((x) => x.id !== id);
         return json(200, { removed: id });
@@ -262,6 +265,7 @@ function makePhoneHarness(options: {
         return json(200, { decision: makeDecision(String(body?.approval), body?.approve === true, Number(body?.seenRevision)) });
       }
       if (method === "POST" && path === "/v1/web/memory/forget") {
+        if (body?.approval !== "ask-fact") return json(409, { error: "approval_required" });
         const id = String(body?.id);
         state.facts = state.facts.filter((x) => x.id !== id);
         return json(200, { id });
@@ -272,6 +276,8 @@ function makePhoneHarness(options: {
       if (shop !== OWNER_WS.id) return json(403, { error: "owner_only" });
       if (method === "GET" && path === "/v1/web/vault/sign-ins") return json(200, { signIns: state.signIns });
       if (method === "POST" && path === "/v1/web/vault/sign-ins") {
+        // The real endpoint requires the password; it is checked here and never logged or echoed.
+        if (body?.password !== SECRET) return json(400, { error: "invalid_request" });
         const created = {
           id: "si-2",
           site: String(body?.site),
@@ -315,6 +321,7 @@ function makePhoneHarness(options: {
       return json(200, { decision: makeDecision(String(body?.approval), body?.approve === true, Number(body?.seenRevision)) });
     }
     if (method === "POST" && path === "/v1/web/chat/threads/remove") {
+      if (body?.approval !== "ask-chat") return json(409, { error: "approval_required" });
       const id = String(body?.id);
       state.threads = state.threads.filter((t) => t.id !== id);
       return json(200, { id });
@@ -411,7 +418,8 @@ async function openMore() {
 
 describe("signed-in owner live controls on the phone host (item 344d)", () => {
   it("switches workspaces via manut-prefs without localStorage, drops late budget reads, and clears on sign-out", async () => {
-    const h = makePhoneHarness();
+    // The helper has its own, different budget, so a late owner answer that overwrote it would show.
+    const h = makePhoneHarness({ helperBudget: { spentSatang: 4_200, capSatang: 9_000 } });
     await screen.findByTestId("cloud-manut");
     await openMore();
 
@@ -436,11 +444,14 @@ describe("signed-in owner live controls on the phone host (item 344d)", () => {
     // Helper workspace never labels the person with the owner's name and hides Data controls.
     expect(screen.queryByTestId("settings-person")).toBeNull();
     expect(screen.queryByTestId("settings-data")).toBeNull();
-    // Now resolve the slow owner budget read: it must be dropped and never leak under the helper workspace.
-    slowOwnerBudget.resolve();
-    await Promise.resolve();
-    await Promise.resolve();
-    expect(screen.queryByTestId("settings-budget-used")).toBeNull();
+    // The helper's own budget renders first; then the slow owner read is released and must be dropped, leaving the helper's.
+    await waitFor(() => expect(screen.getByTestId("settings-budget-used").textContent).toContain(formatMoney(4_200)));
+    await act(async () => {
+      slowOwnerBudget.resolve();
+      await new Promise((done) => setTimeout(done, 0));
+    });
+    expect(screen.getByTestId("settings-budget-used").textContent).toContain(formatMoney(4_200));
+    expect(screen.getByTestId("settings-budget-used").textContent).not.toContain(formatMoney(18_725));
 
     // Choice persisted cleanly to manut-prefs (`activeWorkspace`), NEVER WebView localStorage.
     await waitFor(() => expect(h.state.prefsWrites.length).toBeGreaterThan(0));
@@ -626,6 +637,11 @@ describe("signed-in owner live controls on the phone host (item 344d)", () => {
     fireEvent.change(screen.getByTestId("account-name"), { target: { value: "Baan Mali" } });
     fireEvent.click(screen.getByTestId("account-delete"));
     expect(await screen.findByTestId("account-finish")).toBeTruthy();
+    // The first, interrupted attempt's confirmation: Finish deleting must send exactly this, not one rebuilt from the
+    // (now empty) workspace list, which the production endpoint refuses with 409 owned_changed.
+    const firstDeletion = h.requests.filter((r) => r.path === "/v1/web/account/deletion");
+    expect(firstDeletion).toHaveLength(1);
+    expect(firstDeletion[0]!.body).toEqual({ owned: [{ shop: OWNER_WS.id, name: "Baan Mali" }] });
     h.view.unmount();
 
     // After re-sign-in with zero workspaces left, Data controls stays reachable in account-only mode to finish deleting.
@@ -637,6 +653,7 @@ describe("signed-in owner live controls on the phone host (item 344d)", () => {
     expect(screen.queryByTestId("data-chats")).toBeNull();
     fireEvent.click(await screen.findByTestId("account-finish"));
     await waitFor(() => expect(retry.state.apiCleared).toBe(1));
+    expect(retry.requests.filter((r) => r.path === "/v1/web/account/deletion").map((r) => r.body)).toEqual([firstDeletion[0]!.body]);
     await waitFor(() => expect(retry.state.offlineCleared).toBe(1));
     retry.view.unmount();
 
@@ -656,10 +673,19 @@ describe("signed-in owner live controls on the phone host (item 344d)", () => {
     fireEvent.click(screen.getByTestId("more-settings"));
     fireEvent.click(await screen.findByTestId("settings-out"));
     await waitFor(() => expect(second.state.apiCleared).toBe(1));
+    // The frame has reached the signed-out phase, which is what clears the held confirmation, before it goes away.
+    await waitFor(() => expect(screen.queryByTestId("more-grid")).toBeNull());
+    await screen.findByText(cloudEn.start);
     second.view.unmount();
 
-    // Next sign-in with zero workspaces sees no inherited account-only Data controls.
-    makePhoneHarness({ workspaces: [] });
+    // Next sign-in with zero workspaces sees no inherited account-only Data controls. The empty-account startup also has
+    // no More grid, so wait until the next account's workspaces were read and answered before asserting it.
+    const next = makePhoneHarness({ workspaces: [] });
+    await waitFor(() => expect(next.requests.some((r) => r.path === "/v1/web/shops")).toBe(true));
+    await act(async () => {
+      await new Promise((done) => setTimeout(done, 0));
+    });
+    expect(hasHeldCloudDeletion([])).toBe(false);
     expect(screen.queryByTestId("more-grid")).toBeNull();
   });
 
@@ -698,9 +724,25 @@ describe("signed-in owner live controls on the phone host (item 344d)", () => {
       // Unavailable file sharing rejects cleanly so `exportData` returns `save_failed`.
       Object.defineProperty(navigator, "canShare", { configurable: true, value: () => false });
       await expect(saveExportOnPhone("export.json", "{}")).rejects.toThrow("share_unavailable");
+
+      // A slow export outlives the tap's activation: the saver asks for a second tap and never calls share() without one,
+      // and a NotAllowedError from share() is the same ask rather than a lost file.
+      Object.defineProperty(navigator, "canShare", { configurable: true, value: () => true });
+      Object.defineProperty(navigator, "userActivation", { configurable: true, value: { isActive: false, hasBeenActive: true } });
+      await expect(saveExportOnPhone("export.json", "{}")).rejects.toThrow("share_needs_tap");
+      expect(shared).toHaveLength(1);
+      Object.defineProperty(navigator, "userActivation", { configurable: true, value: { isActive: true, hasBeenActive: true } });
+      Object.defineProperty(navigator, "share", {
+        configurable: true,
+        value: async () => {
+          throw new DOMException("no activation", "NotAllowedError");
+        },
+      });
+      await expect(saveExportOnPhone("export.json", "{}")).rejects.toThrow("share_needs_tap");
     } finally {
       Object.defineProperty(navigator, "share", { configurable: true, value: origShare });
       Object.defineProperty(navigator, "canShare", { configurable: true, value: origCanShare });
+      Reflect.deleteProperty(navigator, "userActivation");
     }
 
     // 2. Exports above the 16 MiB native cap surface `too_large` directing the owner to `/app/`.
@@ -732,11 +774,16 @@ describe("signed-in owner live controls on the phone host (item 344d)", () => {
     fireEvent.click(within(group).getByText("Legacy Shop"));
     await waitFor(() => expect(JSON.parse(h.state.prefsDoc!).activeWorkspace).toBe("legacy.one"));
 
-    const threadsForOwnerBefore = h.requests.filter((r) => r.path === "/v1/web/chat/threads?shop=t_owner").length;
-    clearGate.resolve();
-    await Promise.resolve();
-    await Promise.resolve();
-    expect(h.requests.filter((r) => r.path === "/v1/web/chat/threads?shop=t_owner").length).toBe(threadsForOwnerBefore);
+    // The new workspace's own thread read comes first; after that, finishing A's erase must cause no further thread read
+    // for either workspace (a lost guard would call the latest retry, which asks for `legacy.one`, not `t_owner`).
+    const threadReads = () => h.requests.filter((r) => r.path.startsWith("/v1/web/chat/threads?")).map((r) => r.path);
+    await waitFor(() => expect(threadReads()).toContain("/v1/web/chat/threads?shop=legacy.one"));
+    const readsBefore = threadReads();
+    await act(async () => {
+      clearGate.resolve();
+      await new Promise((done) => setTimeout(done, 0));
+    });
+    expect(threadReads()).toEqual(readsBefore);
     h.view.unmount();
 
     // 4. Account deletion with a paired Mac keeps the shell open and moves focus to More's page title.

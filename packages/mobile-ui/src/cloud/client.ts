@@ -178,8 +178,13 @@ export interface CloudClient {
    *  on POST (never replaced by `fields.shop`). GET retries once on 401 through the refresh gate; POST never retries. */
   webShop(input: { workspace: string; route: CloudShopRoute; fields?: Readonly<Record<string, unknown>> }): Promise<CloudResult<CloudAnswer>>;
   /** `POST /v1/web/account/deletion` with exactly `{ owned: [{ shop, name }] }` (items 344b, 344d): never retries on 401.
-   *  On 200 `{ deleted: true }`, resets the refresh gate and forgets this device's Keychain session jar immediately. */
-  accountDeletion(owned: readonly { readonly shop: string; readonly name: string }[]): Promise<CloudResult<CloudAnswer>>;
+   *  On 200 `{ deleted: true }`, resets the refresh gate, calls `onConfirmed` at once (so the host can leave the signed-in
+   *  screens before any slow cleanup), then forgets this device's Keychain session jar, unless a new sign-in has replaced
+   *  the session in the meantime: that jar is then the new session's and is not ours to clear. */
+  accountDeletion(
+    owned: readonly { readonly shop: string; readonly name: string }[],
+    onConfirmed?: () => void,
+  ): Promise<CloudResult<CloudAnswer>>;
 }
 
 function isRecord(value: unknown): value is Record<string, unknown> {
@@ -324,7 +329,9 @@ export function cloudClient(transport: CloudTransport): CloudClient {
 
     signIn: async (email, code) => {
       // A new sign-in is a new session: retry any pending dead-jar clear first, then establish the fresh session.
-      await retryPendingJarForget();
+      // The code is single-use, so it is not spent while the dead jar still holds old cookies: the new session's cookies
+      // would be cleared by the next pending clear and the person would be told they are signed out after signing in.
+      if (!(await retryPendingJarForget())) return no({ kind: "failed" });
       warm = false;
       // Whatever an earlier sign-out left unforgotten is replaced by this session, so it is never forgotten later.
       unforgotten = false;
@@ -446,7 +453,8 @@ export function cloudClient(transport: CloudTransport): CloudClient {
       );
     },
 
-    accountDeletion: async (owned) => {
+    accountDeletion: async (owned, onConfirmed) => {
+      const mine = session;
       // Exactly `{ owned: [{ shop, name }] }`: nothing else is copied in, and POST never retries on 401.
       const result = await answer({
         method: "POST",
@@ -457,6 +465,10 @@ export function cloudClient(transport: CloudTransport): CloudClient {
         // The server cleared every session cookie on 200; reset the refresh gate and attempt to wipe this device's Keychain jar.
         // If `forget()` fails, keep the confirmed 200 outcome (never repeat the deletion POST) and track retryable jar cleanup.
         warm = false;
+        // The signed-out screen comes first: private lists must not stay drawn while the Keychain erase is awaited.
+        onConfirmed?.();
+        // A sign-in that began while the deletion was on its way owns the jar now, so forgetting would end that session.
+        if (mine !== session) return result;
         let forgotten = false;
         try {
           forgotten = await transport.forget();

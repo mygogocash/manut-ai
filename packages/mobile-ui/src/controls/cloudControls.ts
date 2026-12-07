@@ -119,12 +119,15 @@ async function callShopDetailed<T>(
       return { done: { ok: false, code: "signed_out" }, retryableUnspent: false };
     }
     if (!reopened.ok) {
-      return { done: { ok: false, code: reopened.refusal.kind === "offline" ? "network" : "session_ended" }, retryableUnspent: false };
+      // The proxy answered 401 session_ended before it called the removal target, so the write never ran: it stays
+      // retryable by hand with the same approval, and nothing offline is erased for it.
+      return { done: { ok: false, code: reopened.refusal.kind === "offline" ? "network" : "session_ended" }, retryableUnspent: true };
     }
     if (isGet) {
       return interpret(await client.webShop({ workspace, route }));
     }
-    return { done: { ok: false, code: "session_ended" }, retryableUnspent: false };
+    // The 401 came before dispatch (see above), so the POST was never sent and the same approval may be spent again.
+    return { done: { ok: false, code: "session_ended" }, retryableUnspent: true };
   }
   return interpret(first);
 }
@@ -679,9 +682,15 @@ export function forgetHeldCloudDeletion(): void {
   setHeldCloudDeletion(null);
 }
 
+/** What a `save` seam throws when the system needs a fresh tap to hand the file over (iOS Web Share without activation). */
+export const EXPORT_NEEDS_TAP = "share_needs_tap";
+const needsTap = (error: unknown): boolean => error instanceof Error && error.message === EXPORT_NEEDS_TAP;
+
 export interface CloudDataOptions extends CloudControlOptions {
-  /** Called once `POST /v1/web/account/deletion` returns 200 `{ deleted: true }`. */
-  readonly onDeleted: (detail?: { readonly jarCleanupFailed?: boolean }) => void;
+  /** Called once, as soon as `POST /v1/web/account/deletion` returns 200 `{ deleted: true }` and before any local cleanup. */
+  readonly onDeleted: () => void;
+  /** Called after `onDeleted` when this device's session jar could not be cleared, so the card can say what is left to do. */
+  readonly onJarCleanupFailed?: () => void;
   /** Called when `POST /v1/web/chat/threads/remove` succeeds or fails ambiguously post-dispatch so the host wipes offline copies. */
   readonly onChatRemoved?: (chatId: string) => void;
   /** Optional check verified immediately before saving an export so a workspace switch mid-export skips delivering the old file. */
@@ -703,18 +712,51 @@ export function cloudDataApi(
   let deleting = false;
   const person = personOfWorkspaces(workspaces);
   const owned: OwnedConfirmation = workspaces.filter((one) => one.role === "owner").map((one) => ({ shop: one.id, name: one.name }));
+  // The export read and serialised but not yet handed over, kept only for the second tap. It is this workspace's own (the
+  // adapter is rebuilt per workspace) and holds one export, so it is bounded by the 16 MiB reply cap.
+  let prepared: { readonly name: string; readonly body: string } | null = null;
+  const failedDelivery = (error: unknown): Done<string> => {
+    if (needsTap(error)) return { ok: false, code: "export_ready" };
+    prepared = null;
+    return { ok: false, code: "save_failed" };
+  };
 
   return {
     owned,
+    finishExport() {
+      const ready = prepared;
+      if (!ready) return Promise.resolve({ ok: false, code: "save_failed" });
+      if (options.isStillActive && !options.isStillActive()) {
+        prepared = null;
+        return Promise.resolve({ ok: false, code: "workspace_changed" });
+      }
+      // Nothing is awaited before `save`: the share call must still run inside the tap that called this.
+      let handedOver: Promise<void>;
+      try {
+        handedOver = Promise.resolve(save(ready.name, ready.body));
+      } catch (error) {
+        handedOver = Promise.reject(error);
+      }
+      return handedOver.then(
+        (): Done<string> => {
+          prepared = null;
+          return { ok: true, value: ready.name };
+        },
+        (error: unknown) => failedDelivery(error),
+      );
+    },
     async exportData() {
       const got = await callShop(client, shop, "GET /v1/web/tenant/export", undefined, (body) => (isRecord(body) && body.tenant === shop ? body : null), options);
       if (!got.ok) return got;
       if (options.isStillActive && !options.isStillActive()) return { ok: false, code: "workspace_changed" };
       const name = cloudExportName(shop, now());
+      const body = JSON.stringify(got.value, null, 2);
+      prepared = null;
       try {
-        await Promise.resolve(save(name, JSON.stringify(got.value, null, 2)));
-      } catch {
-        return { ok: false, code: "save_failed" };
+        await Promise.resolve(save(name, body));
+      } catch (error) {
+        if (needsTap(error)) prepared = { name, body };
+        return failedDelivery(error);
       }
       return { ok: true, value: name };
     },
@@ -839,7 +881,12 @@ export function cloudDataApi(
       deleting = true;
       const ownerPerson = person ?? heldCloudDeletion?.person ?? null;
       try {
-        const result = await client.accountDeletion(confirmation);
+        let confirmed = false;
+        const result = await client.accountDeletion(confirmation, () => {
+          confirmed = true;
+          setHeldCloudDeletion(null);
+          options.onDeleted();
+        });
         if (!result.ok) {
           // The request left the device and its outcome is unknown, so hold the confirmation for Finish deleting.
           setHeldCloudDeletion({ person: ownerPerson, owned: confirmation });
@@ -848,8 +895,11 @@ export function cloudDataApi(
         const answer = result.value;
         const code = isRecord(answer.body) ? text(answer.body.error) : null;
         if (answer.status === 200 && isRecord(answer.body) && answer.body.deleted === true) {
-          setHeldCloudDeletion(null);
-          options.onDeleted(answer.jarCleanupFailed ? { jarCleanupFailed: true } : undefined);
+          if (!confirmed) {
+            setHeldCloudDeletion(null);
+            options.onDeleted();
+          }
+          if (answer.jarCleanupFailed) options.onJarCleanupFailed?.();
           return { ok: true, value: null };
         }
         if (answer.status === 500 && code === "deletion_incomplete") {
@@ -895,7 +945,8 @@ export interface CloudControlsInput {
   readonly words: Pick<ControlsWords, "sourceOwner" | "sourceLearned">;
   readonly now: () => number;
   readonly onEnded: () => void;
-  readonly onDeleted: (detail?: { readonly jarCleanupFailed?: boolean }) => void;
+  readonly onDeleted: () => void;
+  readonly onJarCleanupFailed?: () => void;
   readonly onChatRemoved?: (chatId: string) => void;
   readonly isStillActive?: () => boolean;
 }
@@ -921,7 +972,7 @@ export interface CloudControlsFactoryOptions {
 /** Builds a `CloudControlsFactory` enforcing owner vs helper scoping identically to `/app/` (344a, 344b, 344d). */
 export function createCloudControlsFactory(factoryOptions: CloudControlsFactoryOptions = {}): CloudControlsFactory {
   return (input) => {
-    const { client, workspace, workspaces, words, now, onEnded, onDeleted, onChatRemoved, isStillActive } = input;
+    const { client, workspace, workspaces, words, now, onEnded, onDeleted, onJarCleanupFailed, onChatRemoved, isStillActive } = input;
     const base: CloudControlOptions = {
       now,
       onEnded,
@@ -932,6 +983,7 @@ export function createCloudControlsFactory(factoryOptions: CloudControlsFactoryO
     const dataOptions: CloudDataOptions = {
       ...base,
       onDeleted,
+      ...(onJarCleanupFailed ? { onJarCleanupFailed } : {}),
       ...(onChatRemoved ? { onChatRemoved } : {}),
       ...(isStillActive ? { isStillActive } : {}),
       ...(factoryOptions.save ? { save: factoryOptions.save } : {}),

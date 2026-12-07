@@ -142,6 +142,92 @@ describe("CloudClient.webShop and accountDeletion transport rules", () => {
     ]);
     expect(forgotten()).toBe(1);
   });
+
+  it("leaves the signed-in screens before the jar clear is awaited, and never clears a jar a newer sign-in owns (CodeRabbit on #766)", async () => {
+    const order: string[] = [];
+    let releaseForget!: () => void;
+    let forgets = 0;
+    const transport: CloudTransport = {
+      send: async (request) => (request.path === "/v1/web/account/deletion" ? { status: 200, body: { deleted: true } } : { status: 200, body: { signedIn: true } }),
+      forget: () => {
+        forgets += 1;
+        order.push("forget");
+        return new Promise<boolean>((resolve) => {
+          releaseForget = () => resolve(true);
+        });
+      },
+    };
+    const client = cloudClient(transport);
+    const pending = client.accountDeletion([{ shop: SHOP, name: "Baan Mali" }], () => order.push("confirmed"));
+    await vi.waitFor(() => expect(forgets).toBe(1));
+    expect(order).toEqual(["confirmed", "forget"]);
+    releaseForget();
+    await pending;
+
+    // A second deletion whose answer arrives after another sign-in began does not touch the jar.
+    const gate = deferred<CloudReply>();
+    let slow = true;
+    const transport2: CloudTransport = {
+      send: async (request) => (request.path === "/v1/web/account/deletion" && slow ? gate.promise : { status: 200, body: { signedIn: true } }),
+      forget: async () => (forgets += 1, true),
+    };
+    const client2 = cloudClient(transport2);
+    const late = client2.accountDeletion([{ shop: SHOP, name: "Baan Mali" }]);
+    slow = false;
+    await client2.signIn("b@b.co", "123456");
+    const before = forgets;
+    gate.resolve({ status: 200, body: { deleted: true } });
+    expect((await late).ok).toBe(true);
+    expect(forgets).toBe(before);
+  });
+
+  it("keeps a prepared export for a second tap when the share seam needs one, and hands it over from finishExport (CodeRabbit on #766)", async () => {
+    const { client } = makeTransport(() => ({ status: 200, body: { tenant: SHOP, chats: [] } }));
+    const delivered: Array<[string, string]> = [];
+    let needTap = true;
+    const data = cloudDataApi(client, SHOP, [], {
+      now: () => NOW,
+      onDeleted: () => {},
+      save: (name, body) => {
+        if (needTap) throw new Error("share_needs_tap");
+        delivered.push([name, body]);
+      },
+    });
+    expect(await data.finishExport!()).toEqual({ ok: false, code: "save_failed" });
+    expect(await data.exportData()).toEqual({ ok: false, code: "export_ready" });
+    expect(delivered).toEqual([]);
+    // Still no tap: it stays prepared and says so again.
+    expect(await data.finishExport!()).toEqual({ ok: false, code: "export_ready" });
+    needTap = false;
+    const done = await data.finishExport!();
+    expect(done.ok).toBe(true);
+    expect(delivered).toHaveLength(1);
+    expect(JSON.parse(delivered[0]![1])).toEqual({ tenant: SHOP, chats: [] });
+    // Delivered once: a third tap has nothing left to hand over.
+    expect(await data.finishExport!()).toEqual({ ok: false, code: "save_failed" });
+    expect(delivered).toHaveLength(1);
+  });
+
+  it("does not spend a sign-in code while a pending jar clear still fails, and signs in once it clears (CodeRabbit on #766)", async () => {
+    const sent: CloudRequest[] = [];
+    let jarWorks = false;
+    const transport: CloudTransport = {
+      send: async (request) => {
+        sent.push(request);
+        return request.path === "/v1/web/account/deletion" ? { status: 200, body: { deleted: true } } : { status: 200, body: { signedIn: true } };
+      },
+      forget: async () => jarWorks,
+    };
+    const client = cloudClient(transport);
+    const deleted = await client.accountDeletion([{ shop: SHOP, name: "Baan Mali" }]);
+    expect(deleted).toEqual({ ok: true, value: { status: 200, body: { deleted: true }, jarCleanupFailed: true } });
+    const blocked = await client.signIn("a@b.co", "123456");
+    expect(blocked.ok).toBe(false);
+    expect(sent.filter((r) => r.path === "/v1/web/sign-in")).toHaveLength(0);
+    jarWorks = true;
+    expect((await client.signIn("a@b.co", "123456")).ok).toBe(true);
+    expect(sent.filter((r) => r.path === "/v1/web/sign-in")).toHaveLength(1);
+  });
 });
 
 describe("cloudScheduledApi approval-core rules", () => {
@@ -754,6 +840,41 @@ describe("cloudSitesApi and cloudDataApi security and offline rules", () => {
     expect(await data.removeChat(chat, chatAsk.value)).toEqual({ ok: false, code: "approval_required" });
   });
 
+  it("keeps the offline copy and the approval when the proxy refused the chat removal before dispatch (CodeRabbit on #766)", async () => {
+    let posts = 0;
+    let reopenWorks = true;
+    const { client } = makeTransport((req) => {
+      if (req.path === "/v1/web/chat/threads/removal") {
+        return { status: 200, body: { request: makeCommandRequest("ask-chat", { action: "chat.thread.remove", threadId: "ch-1", title: "Order", tenant: SHOP }) } };
+      }
+      if (req.path.endsWith("/decision")) {
+        const body = req.body as { approval: string; seenRevision: number };
+        return { status: 200, body: { decision: makeOwnerDecision(body.approval, "remove", body.seenRevision) } };
+      }
+      if (req.path === "/v1/web/shops") {
+        return reopenWorks
+          ? { status: 200, body: { shops: [{ id: SHOP, name: "Shop A", ownerName: "Fon", role: "owner", you: "o-1", ready: true }] } }
+          : { error: "offline" };
+      }
+      posts += 1;
+      return posts < 3 ? { status: 401, body: { error: "session_ended" } } : { status: 200, body: { id: "ch-1" } };
+    });
+    const removedOffline: string[] = [];
+    const data = cloudDataApi(client, SHOP, [], { now: () => NOW, onDeleted: () => {}, onChatRemoved: (id) => removedOffline.push(id) });
+    const chat = { id: "ch-1", title: "Order", messageCount: 2 };
+    const ask = await data.openChatRemoval(chat);
+    if (!ask.ok) throw new Error("expected ask");
+    expect(await data.decideChatRemoval(ask.value, true)).toEqual({ ok: true, value: null });
+    expect(await data.removeChat(chat, ask.value)).toEqual({ ok: false, code: "session_ended" });
+    reopenWorks = false;
+    expect(await data.removeChat(chat, ask.value)).toEqual({ ok: false, code: "network" });
+    expect(removedOffline).toEqual([]);
+    // The same approval still works once the write can go through.
+    reopenWorks = true;
+    expect(await data.removeChat(chat, ask.value)).toEqual({ ok: true, value: null });
+    expect(removedOffline).toEqual(["ch-1"]);
+  });
+
   it("handles too_large exports, skips save when workspace switches mid-export, and retries only forget() after failed Keychain cleanup", async () => {
     const saved: string[] = [];
     const tooLargeClient = makeTransport(() => ({ error: "too_large" })).client;
@@ -794,13 +915,14 @@ describe("cloudSitesApi and cloudDataApi security and offline rules", () => {
       mayHaveSession: async () => !forgetSucceeds,
     };
     const jarClient = cloudClient(jarTransport);
-    const deletedDetails: Array<{ readonly jarCleanupFailed?: boolean } | undefined> = [];
+    const events: string[] = [];
     const jarData = cloudDataApi(jarClient, SHOP, [], {
       now: () => NOW,
-      onDeleted: (detail) => deletedDetails.push(detail),
+      onDeleted: () => events.push("deleted"),
+      onJarCleanupFailed: () => events.push("jar"),
     });
     expect(await jarData.deleteAccount([{ shop: SHOP, name: "Shop A" }])).toEqual({ ok: true, value: null });
-    expect(deletedDetails).toEqual([{ jarCleanupFailed: true }]);
+    expect(events).toEqual(["deleted", "jar"]);
     expect(forgetAttempts).toBe(1);
 
     // Next workspaces() check retries ONLY forget(), reports jarCleanupFailed while failing, then clears once forget() succeeds.

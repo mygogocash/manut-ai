@@ -61,7 +61,7 @@ import { ManutPage, MorePage, NeedsPage, NewPage } from "./Pages";
 import { searchSourcesOf } from "./searchSources";
 import { HomeComposer, composerState } from "../screens/home";
 import { PhoneHome } from "../screens/home/PhoneHome";
-import { pickActiveWorkspace, usePhoneControls } from "./usePhoneControls";
+import { pickActiveWorkspace, rememberWorkspace, usePhoneControls } from "./usePhoneControls";
 import "./frame.css";
 
 /** How long the app waits for every Mac's chats before it opens on what it has: a Mac that is slow to answer does not keep a
@@ -477,11 +477,13 @@ function FrameBody({ s, words, backend, practice, practiceNote, clock = Date.now
     setStack(rootOf<Page>({ kind: "more" }));
   }, [controlUnavailable]);
   const activeWsId = workspace?.id ?? null;
+  // The last workspace that was active, kept through a signed-out gap: an open thread belongs to it, so signing out and
+  // then into another account must not mount that thread ID under the new workspace (CodeRabbit on #766).
   const prevWsId = useRef<string | null>(activeWsId);
   useEffect(() => {
-    const previous = prevWsId.current;
-    prevWsId.current = activeWsId;
-    if (previous !== null && activeWsId !== null && previous !== activeWsId) {
+    const { last, changed } = rememberWorkspace(prevWsId.current, activeWsId);
+    prevWsId.current = last;
+    if (changed) {
       setStack((was) => {
         if (was && topOf(was).kind === "cloud") {
           refocus.current = "title";
