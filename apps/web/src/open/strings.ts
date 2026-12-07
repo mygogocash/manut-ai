@@ -11,8 +11,9 @@ import { zh } from "./strings.zh";
 
 export type OpenStrings = {
   practiceMode: string;
-  /// The tab's title while the app is being opened: it names what is opening, as the flow asks.
-  tabOpening: (what: string) => string;
+  /// The tab's title while the app is being opened: it names what is opening (a chat), as the flow asks, and never the chat's
+  /// title, since the visitor may not be allowed to see it (item 331b).
+  tabOpeningChat: string;
   tabMissing: string;
   tabMac: string;
   openingTitle: string;
@@ -27,7 +28,7 @@ export type OpenStrings = {
 
 const en: OpenStrings = {
   practiceMode: "Practice mode. This page uses sample data and opens nothing.",
-  tabOpening: (what) => `Opening ${what}`,
+  tabOpeningChat: "Opening a chat in Manut AI",
   tabMissing: "Can't open this",
   tabMac: "Open on your Mac",
   openingTitle: "Opening Manut AI…",

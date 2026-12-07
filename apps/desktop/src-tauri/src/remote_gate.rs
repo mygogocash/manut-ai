@@ -401,6 +401,9 @@ mod tests {
         assert_eq!(r("term_open"), Rule { level: Level::Work, permission: Some(Permission::Terminal), passkey: Passkey::Each });
         assert_eq!(r("file_save"), Rule { level: Level::Work, permission: Some(Permission::Terminal), passkey: Passkey::Session });
         assert_eq!(r("update"), Rule { level: Level::Work, permission: Some(Permission::Manage), passkey: Passkey::Each });
+        // Item 278g: a machine's role from afar, with Manage and a passkey each time, and no narrower form of its own.
+        assert_eq!(r("set_role"), Rule { level: Level::Work, permission: Some(Permission::Manage), passkey: Passkey::Each });
+        assert_eq!(rule_for("set_role", Form::Own).unwrap(), r("set_role"));
         assert_eq!(rule_for("reply", Form::No).unwrap(), Rule { level: Level::Watch, permission: None, passkey: Passkey::None });
         assert_eq!(rule_for("revoke", Form::Own).unwrap().passkey, Passkey::None);
         // A form a row does not have is read as the full request, never as a narrower one.

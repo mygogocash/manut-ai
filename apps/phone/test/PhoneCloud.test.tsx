@@ -62,6 +62,7 @@ function cloud(role: "owner" | "helper" = "owner") {
     feedExtra: [] as Record<string, unknown>[],
     // When set, the feed's answer waits for it, so a test can have the conversation read first.
     feedGate: null as Promise<void> | null,
+    chatStatus: 200,
     decided: 0,
   };
   const route = (r: CloudRequest): CloudReply => {
@@ -89,6 +90,11 @@ function cloud(role: "owner" | "helper" = "owner") {
       case "GET /v1/web/chat/threads/cmp-1":
         return { status: 200, body: { thread: { id: "cmp-1" }, ...pageOf(state.earlier, q) } };
       case "GET /v1/web/chat/threads/cht-1":
+        // A 401 here is the API having ended the person's sign-in, as the feed's below.
+        if (state.chatStatus === 401) {
+          state.signedIn = false;
+          return { status: 401, body: { error: "session_ended" } };
+        }
         return { status: 200, body: { thread: { id: "cht-1" }, ...pageOf(messages(2, T0 - 1900_000, "Rice"), q) } };
       case "POST /v1/web/chat/messages": {
         const text = String((r.body as { text: string }).text);
@@ -476,5 +482,19 @@ describe("the morning brief in the Manut thread (item 350a)", () => {
     await screen.findByText(w.helperNote);
     await screen.findByTestId("cloud-ask");
     expect(screen.queryByTestId("cloud-brief")).toBeNull();
+  });
+});
+
+describe("CodeRabbit's findings on #571 (item crfb)", () => {
+  it("says the person is signed out where a cloud chat was, when its read ended the session on a phone with a Mac", async () => {
+    const { api } = show({ paired: true });
+    api.state.chatStatus = 401;
+    fireEvent.click(await screen.findByTestId("phone-menu"));
+    const drawer = await screen.findByRole("dialog", { name: f["phone.menu"] });
+    const cloudRow = await within(drawer).findByTestId("phone-cloud-chat");
+    fireEvent.click(within(cloudRow).getByRole("button"));
+    // The chat's read answered 401 and the account check found the phone signed out: the page says so and is not blank.
+    expect(await screen.findByTestId("cloud-signed-out")).toBeTruthy();
+    expect(screen.getByText(w.signedOutChat)).toBeTruthy();
   });
 });

@@ -11,6 +11,7 @@ import "./threads.css";
 import { useEffect, useRef, useState } from "react";
 import { t } from "../i18n";
 import { OLDER_IDLE, olderPress, type OlderUi } from "../pages/older";
+import { wantedJump } from "../chat/parts/jump";
 import { getStore, useStore } from "../state/store";
 import { threadKey } from "./types";
 
@@ -37,11 +38,31 @@ function useOlderMessages(bot: string, thread: string): { ui: OlderUi; show: () 
   return { ui, show: () => void press.current?.() };
 }
 
+/** The most pages read for one History hit: 40 pages of 50 messages, 2,000 messages above the newest. Past it the chat stays where it
+ *  is, with Show older to go on by hand, so a hit never starts an unbounded read. */
+export const HIT_PAGES_MAX = 40;
+
 /** The button, drawn while the conversation has older messages than it shows. */
 export function ShowOlderMessages({ bot, thread }: { bot: string; thread: string }) {
   const s = useStore();
   const { ui, show } = useOlderMessages(bot, thread);
-  if (!s.chats[threadKey(bot, thread)]?.older) return null;
+  const key = threadKey(bot, thread);
+  const chat = s.chats[key];
+  const pages = useRef({ id: "", n: 0 });
+  // History opened this chat at a message that is on an older page (item 302c): read the pages before the newest, one at a time, until
+  // the message is drawn, the pages run out, a page cannot be read (the button then says why and offers Try again), or the cap is met.
+  // The chat is keyed by its conversation, so a switch to another one unmounts this and its pending read is dropped (`alive`).
+  useEffect(() => {
+    const id = wantedJump(key);
+    if (!id || !chat?.loaded || !chat.older || ui.step !== "idle") return;
+    if (chat.items.some((it) => it.id === id)) return;
+    if (pages.current.id !== id) pages.current = { id, n: 0 };
+    if (pages.current.n >= HIT_PAGES_MAX) return;
+    pages.current.n += 1;
+    show();
+    // oxlint-disable-next-line react-hooks/exhaustive-deps -- `show` is a new closure each render over one stable press; listing it would run this on every render
+  }, [key, chat?.loaded, chat?.older, chat?.items, ui.step]);
+  if (!chat?.older) return null;
   const words = olderMessageWords(ui);
   const reading = ui.step === "reading";
   return (

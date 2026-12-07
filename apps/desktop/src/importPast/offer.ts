@@ -176,10 +176,60 @@ export function parseRecord(raw: string | null): ImportRecord {
   }
 }
 
-/** Whether a launch looks for work to offer: the host can look, the first-run setup is not filling the window, and the offer was
- *  not made on this computer yet. */
-export function shouldLook(rec: ImportRecord, o: { can: boolean; firstRun: boolean }): boolean {
-  return o.can && !o.firstRun && !rec.offered;
+/** Where the first-run setup keeps what the person said about themselves (onboarding/shop.ts `SHOP_KEY`). It is named here
+ *  rather than imported so that this file, which the Code page and History also use, does not depend on the setup. */
+const PROFILE_KEY = "manut.shop";
+
+/** Whether the person picked "Write code" on the first-run setup's "What you do" chips (item 310: the owner, 4 Dec 2026,
+ *  wants Bring over to open on its own only for someone who writes code, not for everyone who uses ChatGPT for work). The
+ *  stored copy is read as plain JSON and only its `does` list is looked at, so a copy of any version, or none, reads as no. */
+export function writesCode(raw: string | null): boolean {
+  try {
+    const v = JSON.parse(raw ?? "null") as { does?: unknown } | null;
+    return !!v && typeof v === "object" && Array.isArray(v.does) && v.does.includes("coding");
+  } catch {
+    return false;
+  }
+}
+
+/** `writesCode` of what this computer keeps; storage that cannot be read says no. */
+export function storedWritesCode(): boolean {
+  try {
+    return writesCode(localStorage.getItem(PROFILE_KEY));
+  } catch {
+    return false;
+  }
+}
+
+/** Whether the stored profile was saved by the setup before item 329's, the old profile (item 310b: the owner, 6 Dec 2026).
+ *  That setup never wrote a `does` list and the new one always does (`cleanShop` supplies `does: []` even for a skipped
+ *  row), so a profile that is an object with no `does` list is the old one. A missing copy, one that cannot be read, or one
+ *  that is not an object is not: someone who never finished a setup is not an old profile, they are a new person. */
+export function isOldProfile(raw: string | null): boolean {
+  try {
+    const v = JSON.parse(raw ?? "null") as { does?: unknown } | null;
+    return !!v && typeof v === "object" && !Array.isArray(v) && !Array.isArray(v.does);
+  } catch {
+    return false;
+  }
+}
+
+/** `isOldProfile` of what this computer keeps; storage that cannot be read says no. */
+export function storedOldProfile(): boolean {
+  try {
+    return isOldProfile(localStorage.getItem(PROFILE_KEY));
+  } catch {
+    return false;
+  }
+}
+
+/** Whether a launch looks for work to offer: the host can look, the first-run setup is not filling the window, the person
+ *  said they write code (`codes`) or is an old profile that never was asked (`old`), and the offer was not made on this
+ *  computer yet. The look only reads; nothing comes over until the person picks and confirms in the offer, and any close
+ *  counts as the offer made, so an old profile is offered once and a no copies nothing. Someone who did not say they write
+ *  code and is not an old profile is not interrupted: Bring over stays on the Code page, in Settings › Code and in History. */
+export function shouldLook(rec: ImportRecord, o: { can: boolean; firstRun: boolean; codes: boolean; old?: boolean }): boolean {
+  return o.can && !o.firstRun && (o.codes || o.old === true) && !rec.offered;
 }
 
 /** Bring `picked` over: each becomes an added folder on the Code page's list (`addFolder`, which adds a folder that is added

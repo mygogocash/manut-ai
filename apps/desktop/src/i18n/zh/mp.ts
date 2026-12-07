@@ -15,4 +15,7 @@ export const mp: Record<keyof typeof en, string> = {
   "mp.inHermes": "目前还不能在这里更改",
   "mp.appliesChat": "仅对此聊天生效 · {link}",
   "mp.botSettings": "团队成员设置",
+  "mp.price": "每百万 token：输入 {input} · 输出 {output}",
+  "mp.teamWide": "这个团队里与 Manut 的所有聊天都使用此模型。每条消息都计入你的每月上限。",
+  "mp.teamUnknown": "Manut 不提供该模型，所以什么都没有变。",
 };

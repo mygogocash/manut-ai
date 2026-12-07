@@ -53,6 +53,8 @@ export const ss: Record<keyof typeof en, string> = {
   "ss.couldNotStartWhy": "{agent}를 시작하지 못했어요 · {error}",
   "ss.noRules": "직접 설정한 OpenCode 권한 규칙이 그대로 지켜지는지 Manut AI가 확인하지 못해서 OpenCode를 시작하지 않았어요.",
   "ss.signedOut": "{agent} 로그인이 안 되어 있어요. 터미널에서 {cmd}를 실행해 로그인하세요.",
+  "ss.planLimit": "플랜이 한도에 도달해서 이 작업이 멈췄어요. AI 예산은 쓰지 않아요. 플랜이 초기화되면 다시 보내세요.",
+  "ss.planLimitUntil": "플랜이 {time}까지 한도에 도달해서 이 작업이 멈췄어요. AI 예산은 쓰지 않아요. 그때 다시 보내세요.",
   "ss.moreAgents": "다른 에이전트",
   "ss.way.chat": "Kit과 채팅",
   "ss.way.terminal": "터미널에서",

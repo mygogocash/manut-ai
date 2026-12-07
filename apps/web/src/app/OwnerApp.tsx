@@ -19,6 +19,9 @@ import { macSetup, takeOpenedLink, type OpenedLink } from "./mac/setup";
 import { decideAsk, isOver, readInFull, readNeeds, searchableAsks, type Ask, type NeedsRead } from "./needs";
 import type { ShellView } from "./OwnerShell";
 import { MOBILE_SHELL } from "./shellSwitch";
+import { OneChat } from "./OneChat";
+import { appRefOf, isAppChatPath } from "../open/chatLink";
+import { usePathname } from "../router";
 import { appStrings, type AppStrings } from "./strings";
 
 /// The owner's web app (`/app/`, docs/web-app.md): what a shop owner, or one of their helpers, adds to their phone's home
@@ -65,6 +68,12 @@ export function shellViewOf(hash: string, signedIn = true): ShellView {
   const name = hash.replace(/^#/, "");
   const view = name === "more" || name === "scheduled" || name === "customize" || name === "sites" || name === "data" ? name : tabOf(hash);
   return !signedIn && (view === "needs" || view === "shops" || view === "scheduled" || view === "customize" || view === "sites" || view === "data") ? "today" : view;
+}
+
+/// The shell's view for an address: a chat's own address (`/app/chat/...`) shows that chat whatever the hash names, because the
+/// shell draws the supplied body only for some views and a link with no hash would otherwise land on Home.
+export function shellViewFor(hash: string, chatPath: boolean, signedIn = true): ShellView {
+  return chatPath ? "chat" : shellViewOf(hash, signedIn);
 }
 
 /// The address's part after `#`, followed as it changes.
@@ -120,6 +129,11 @@ export function OwnerApp({ cloud: transport }: {
   const online = useOnline();
   const hash = useHash();
   const tab = tabOf(hash);
+  // A chat link opened in the browser (item 331b): `/app/chat/<workspace>/<chat>` draws that one chat in place of the tabs.
+  // The address is never changed by signing in, so a link opened while signed out comes back to the same chat after it.
+  const pathname = usePathname();
+  const chatPath = isAppChatPath(pathname);
+  const chatRef = useMemo(() => appRefOf(pathname), [pathname]);
   const [phase, setPhase] = useState<Phase>({ name: "starting" });
   const [needs, setNeeds] = useState<NeedsRead | null>(null);
   const [readAt, setReadAt] = useState<number | null>(null);
@@ -133,6 +147,9 @@ export function OwnerApp({ cloud: transport }: {
   const [signOutError, setSignOutError] = useState<string | null>(null);
   const inFlight = useRef(false);
   const readSeq = useRef(0);
+  // Counts the sign-ins this page has ended (sign-out, a deleted account, a linked chat's 401). An answer that was out when one
+  // ended must not write its request into `answered` afterwards, or the next person to sign in on this tab would see it held.
+  const sessionSeq = useRef(0);
   // The Your Mac tab's backend, made once: practice mode's pretend Mac, or the relay on this origin.
   const [mac] = useState(() => macSetup(mode, s.mac.passkeyName));
   // The browser's push subscription for the workspace notifications row (item 349), made once.
@@ -258,18 +275,21 @@ export function OwnerApp({ cloud: transport }: {
     if (inFlight.current || !online) return;
     inFlight.current = true;
     const id = askId(ask.approval);
+    const session = sessionSeq.current;
     setBusy({ ask: id, effect });
     let outcome: Outcome;
     try {
       outcome = await decideAsk(api, ask, effect);
       const words = outcomeWords(s, outcome, ask);
-      setAnswered((current) => new Map(current).set(id, { ask, outcome, ...words }));
+      if (session === sessionSeq.current) setAnswered((current) => new Map(current).set(id, { ask, outcome, ...words }));
     } finally {
       inFlight.current = false;
       setBusy(null);
     }
     // The other requests can be answered again as soon as this one has its answer; reading the shops again does not
     // hold them.
+    // A sign-in that ended while the answer was out has no shops to read, and a read begun now would load them for no one.
+    if (session !== sessionSeq.current) return;
     if (isOver(outcome) || outcome.kind === "unclear" || outcome.kind === "session_ended") await read();
   }
 
@@ -279,6 +299,7 @@ export function OwnerApp({ cloud: transport }: {
     // A read still out belongs to the account that is gone: moving the count on makes its late answer fail the guard in `read`, so
     // it cannot set the requests again or reopen the signed-in session.
     readSeq.current += 1;
+    sessionSeq.current += 1;
     setReading(false);
     setNeeds(null);
     setReadAt(null);
@@ -298,6 +319,8 @@ export function OwnerApp({ cloud: transport }: {
         setSignOutError(ended.refusal.kind === "offline" ? s.signOutOffline : s.signOutFailed);
         return;
       }
+      readSeq.current += 1;
+      sessionSeq.current += 1;
       setNeeds(null);
       setReadAt(null);
       setAnswered(new Map());
@@ -312,7 +335,7 @@ export function OwnerApp({ cloud: transport }: {
   }
 
   let body: ReactNode;
-  if (tab === "mac" && phase.name !== "starting") {
+  if (tab === "mac" && phase.name !== "starting" && !chatPath) {
     body = <MacTab s={s} backend={mac.backend} practice={mac.practice} opened={opened} />;
   } else switch (phase.name) {
     case "starting":
@@ -339,7 +362,20 @@ export function OwnerApp({ cloud: transport }: {
       );
       break;
     case "in":
-      body = (
+      body = chatPath ? (
+        <OneChat key={pathname} api={api} chat={chatRef} s={s} onSignedOut={() => {
+          // A read begun before this sign-out must not set the signed-in view again when it ends.
+          readSeq.current += 1;
+          sessionSeq.current += 1;
+          // What the last person loaded must not wait in memory for the next one to sign in on this tab (as signOut() clears it);
+          // the chat's pathname stays, so signing in again returns to the linked chat.
+          setNeeds(null);
+          setReadAt(null);
+          setAnswered(new Map());
+          flow.reset(s.signedOutBody);
+          setPhase({ name: "signIn" });
+        }} />
+      ) : (
         <SignedIn
           s={s}
           tab={tab}
@@ -374,9 +410,11 @@ export function OwnerApp({ cloud: transport }: {
   if (OwnerShell) {
     // The mobile shell (item 336), behind its switch: the same views, in its places. Its Workspaces view is the Shops view
     // with the words that name a workspace.
-    const view = shellViewOf(hash, phase.name === "in");
+    const view = shellViewFor(hash, chatPath, phase.name === "in");
     const shellBody =
-      phase.name === "in" && view === "shops" ? (
+      phase.name === "in" && chatPath ? (
+        body
+      ) : phase.name === "in" && view === "shops" ? (
         <SignedIn
           s={{ ...s, shopsTitle: s.shell.workspacesTitle, youOwn: s.shell.youOwnWorkspace, shopNotReady: s.shell.workspaceNotReady }}
           tab="shops"
@@ -434,6 +472,7 @@ export function OwnerApp({ cloud: transport }: {
               onAnswer: (ask, effect) => void answer(ask, effect),
               onPassedOn: () => void read(),
             } : null}
+            linkedChat={chatPath}
             mode={mode}
             feed={briefFeed}
           />
@@ -480,7 +519,7 @@ export function OwnerApp({ cloud: transport }: {
           {body}
         </main>
       </div>
-      {phase.name !== "starting" && <Tabs s={s} tab={tab} tabs={phase.name === "in" ? TABS : SIGNED_OUT_TABS} />}
+      {phase.name !== "starting" && !chatPath && <Tabs s={s} tab={tab} tabs={phase.name === "in" ? TABS : SIGNED_OUT_TABS} />}
     </div>
   );
 }

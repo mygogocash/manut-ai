@@ -8,7 +8,7 @@
 // registry; nothing of their code is used (CREDITS.md).
 import { useSyncExternalStore } from "react";
 import { t } from "../i18n";
-import { chordAria, chordCaps, chordText, currentKeys, isMacHere, onKeysChange, type KeyAction, type Keys } from "./keys";
+import { chordAria, chordCaps, chordText, currentKeys, givesWay, isMacHere, onKeysChange, type KeyAction, type Keys } from "./keys";
 
 /** One action's key as it is shown: a cap for each key (a row's tail, the canvas's Search board), the text for a tooltip, and the
  *  chord as `aria-keyshortcuts` writes it. */
@@ -21,7 +21,8 @@ export interface KeyShown {
 /** The key shown for `action`: the first of its keys, which is its main one (the person's own when they set one, else this system's
  *  first default: ⌘N before ⌘⇧O), or null when it has none. Settings › Shortcuts and the key sheet show them all. */
 export function keyShown(keys: Keys, action: KeyAction, mac: boolean): KeyShown | null {
-  const c = keys[action][0];
+  // the first key that acts: a default that gives way to a key the person saved for another action is not offered (item 301b)
+  const c = keys[action].find((k) => !givesWay(keys, action, k, mac));
   return c ? { caps: chordCaps(c, mac), text: chordText(c, mac), aria: chordAria(c) } : null;
 }
 

@@ -105,7 +105,7 @@ function outcomeText(w: CloudReadsWords, outcome: Outcome): string {
 }
 
 /** One request in the conversation: its words, and its answers where this person may give them. */
-function CloudAsk({ w, approval, role, outcome, busy, decide, refresh }: {
+export function CloudAsk({ w, approval, role, outcome, busy, decide, refresh }: {
   w: CloudReadsWords;
   approval: ShopApproval;
   role: CloudWorkspace["role"];
@@ -127,6 +127,13 @@ function CloudAsk({ w, approval, role, outcome, busy, decide, refresh }: {
     <article className="box pf-ask" aria-label={w.waiting} data-ask={request.id} data-testid="cloud-ask">
       <Tag tone="wait">{w.waiting}</Tag>
       {text && <p className="pf-ask-text">{text}</p>}
+      {/* The sentence alone does not say what Approve does or to whom: two replies with the same words to two people must not
+          look alike (CodeRabbit on #571). A request without a sentence already shows its operation and target above. */}
+      {detail.text && detail.operationType && (
+        <p className="hint" data-testid="cloud-ask-action">
+          {w.actionTo(detail.operationType, detail.recipient ?? detail.targetResourceId)}
+        </p>
+      )}
       {outcome ? (
         <>
           <p role="status" data-testid="cloud-ask-outcome">

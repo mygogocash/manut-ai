@@ -10,7 +10,7 @@ import { readNeeds } from "../src/app/needs";
 import { stubApi } from "./helpers";
 import { practiceBackend } from "../src/app/mac/practice";
 import { shellViewOf, tabOf } from "../src/app/OwnerApp";
-import { OwnerShell, tabOfView, type ShellView } from "../src/app/OwnerShell";
+import { go, OwnerShell, tabOfView, type ShellView } from "../src/app/OwnerShell";
 import { MOBILE_SHELL } from "../src/app/shellSwitch";
 import { forgetHeldDeletion, dataApi } from "../src/app/sites";
 import { en as s } from "../src/app/strings";
@@ -96,6 +96,25 @@ describe("the shell's places", () => {
     expect(window.location.hash).toBe("#chat");
     fireEvent.click(screen.getByTestId("shell-tab-more"));
     expect(window.location.hash).toBe("#more");
+  });
+
+  it("leaves a chat's own path when a tab is chosen there, and tells both the path and the hash readers", () => {
+    window.history.pushState(null, "", "/app/chat/a-chat");
+    const heard: string[] = [];
+    const onPop = () => heard.push("popstate");
+    const onHash = () => heard.push("hashchange");
+    window.addEventListener("popstate", onPop);
+    window.addEventListener("hashchange", onHash);
+    try {
+      go("more");
+      expect(window.location.pathname).toBe("/app/");
+      expect(window.location.hash).toBe("#more");
+      expect(heard).toEqual(["popstate", "hashchange"]);
+    } finally {
+      window.removeEventListener("popstate", onPop);
+      window.removeEventListener("hashchange", onHash);
+      window.history.pushState(null, "", "/");
+    }
   });
 
   it("gives Needs you a Back to Home, and Your machines a Back to More", () => {
@@ -260,8 +279,8 @@ describe("Settings and Search in the shell (item 340)", () => {
   });
 });
 
-// The live More and Settings controls (item 344a), in the shell, on the practice world's two workspaces: Fon owns Baan Mali and
-// Noi helps at Khao Soi Nimman. The owner's workspace has Scheduled and Customize tiles and a Budget; the helper's has none of them,
+// The live More and Settings controls (item 344a), in the shell, on the practice world's two workspaces: Fon owns Northlight Studio and
+// Noi helps at Noi Photography. The owner's workspace has Scheduled and Customize tiles and a Budget; the helper's has none of them,
 // and they are left out, never greyed.
 describe("the live controls (item 344a)", () => {
   async function drawIn(view: ShellView, who: "owner" | "helper" = "owner") {
@@ -322,9 +341,9 @@ describe("the live controls (item 344a)", () => {
     expect(screen.getByTestId("settings-budget-limit").textContent).toContain("฿500");
     expect(within(screen.getByTestId("settings-workspaces")).getAllByRole("radio")).toHaveLength(2);
     // Choosing the helper's workspace: its budget is not the person's to see, so the group goes, and so do the owner's tiles.
-    fireEvent.click(within(screen.getByTestId("settings-workspaces")).getByText("Khao Soi Nimman"));
+    fireEvent.click(within(screen.getByTestId("settings-workspaces")).getByText("Noi Photography"));
     await waitFor(() => expect(screen.queryByTestId("settings-budget-used")).toBeNull());
-    expect(within(screen.getByTestId("settings-workspace")).getByText("Khao Soi Nimman")).toBeTruthy();
+    expect(within(screen.getByTestId("settings-workspace")).getByText("Noi Photography")).toBeTruthy();
     fireEvent.keyDown(document, { key: "Escape" });
     await waitFor(() => expect(screen.queryByTestId("settings-sheet")).toBeNull());
     expect(titles()).toEqual([s.tabs.needs, s.shell.workspaces, s.tabs.mac]);
@@ -650,5 +669,28 @@ describe("the morning brief on /app/'s mobile shell (item 350a)", () => {
     expect(within(brief).queryByRole("button")).toBeNull();
     const order = [...screen.getByTestId("companion-thread").querySelectorAll("[data-message], [data-brief]")].map((el) => el.getAttribute("data-brief") ?? el.textContent);
     expect(order).toEqual(["Morning", "s-1", "Hello"]);
+  });
+});
+
+describe("a chat's own address in the shell", () => {
+  it("draws the linked chat's body and hides the retained companion, which a plain Chat view keeps", async () => {
+    const pretend = practiceBackend();
+    const mac = { backend: pretend, practice: pretend };
+    const api = stubApi({
+      webApprovals: async () => ({ status: 200, body: { asks: [] } }),
+      webCompanion: async () => ({ status: 200, body: { current: { id: "cht-1", segment: 1 }, earlier: [] } }),
+      webChatThread: async () => ({ status: 200, body: { messages: [], next: null } }),
+    });
+    const needs = await readNeeds(api, PRACTICE_SHOPS);
+    const thread = { api, shops: PRACTICE_SHOPS, needs, answered: new Map(), busy: null, live: true, onAnswer: () => undefined, onPassedOn: () => undefined };
+    const at = (linkedChat: boolean) => (
+      <OwnerShell s={s} view="chat" signedIn waiting={0} practice={null} body={<p data-testid="linked-body">the linked chat</p>} mac={mac} thread={thread} linkedChat={linkedChat} />
+    );
+    const { rerender } = render(at(false));
+    expect(screen.queryByTestId("linked-body")).toBeNull();
+    expect(screen.getByTestId("companion-slot").style.display).toBe("contents");
+    rerender(at(true));
+    expect(screen.getByTestId("linked-body")).toBeTruthy();
+    expect(screen.getByTestId("companion-slot").style.display).toBe("none");
   });
 });

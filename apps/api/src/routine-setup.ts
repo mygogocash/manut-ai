@@ -70,6 +70,22 @@ export type RoutineView = {
   allowable: boolean;
 };
 
+export type TeamView = {
+  paused: boolean;
+  since: string | null;
+  members: WorkerMember[];
+  /// The display names the owner gave (item 238h), and when each face last changed: a face is read again only when its
+  /// revision moved (`GET /v1/team/face`).
+  names: Partial<Record<WorkerMember, string>>;
+  faceRevs: Partial<Record<WorkerMember, number>>;
+  /// `jobs` says what Pause everyone does to a job already running (item 239): it stops at its next safe point, unless a
+  /// request it asked still waits for the owner (job-flow.ts `pausedStop`). The desktop reads it to choose the words its
+  /// page says, so an API without it is read as one whose pause holds only the routines, and the page promises nothing more.
+  jobs: "safe_point";
+  /// Each member the owner paused alone, with when it began, left out while nobody is, so a team read is what it was before
+  /// a member could be paused alone.
+  pausedMembers?: Partial<Record<WorkerMember, string>>;
+};
 export type AllowanceView = { id: string; scope: "order_status_reply"; from: string; to: string; timeZone: string;
   grantedAt: string };
 
@@ -80,13 +96,6 @@ export function allowable(routine: Pick<StoredRoutine, "action" | "trigger">): b
   return routine.action === "reply" && trigger.kind === "window" && trigger.from > trigger.to;
 }
 
-/// `jobs` says what Pause everyone does to a job already running (item 239): it stops at its next safe point, unless a
-/// request it asked still waits for the owner (job-flow.ts `pausedStop`). The desktop reads it to choose the words its page
-/// says, so an API without it is read as one whose pause holds only the routines, and the page promises nothing more.
-/// `pausedMembers` is each member the owner paused alone, with when it began, and is left out while nobody is, so a team
-/// read is what it was before a member could be paused alone.
-export type TeamView = { paused: boolean; since: string | null; members: WorkerMember[]; jobs: "safe_point";
-  pausedMembers?: Partial<Record<WorkerMember, string>> };
 export type RoutinesView = { tenant: string; team: TeamView; routines: RoutineView[] };
 
 /// What a request may say about a new routine. Everything is checked; nothing is trusted.
@@ -145,7 +154,7 @@ function rulesOf(routine: StoredRoutine): Routine {
 
 export function teamView(team: Team): TeamView {
   return { paused: team.paused, since: team.since, members: team.members ? [...team.members] : [...WORKERS],
-    jobs: "safe_point",
+    names: { ...team.names }, faceRevs: { ...team.faceRevs }, jobs: "safe_point",
     ...(team.pausedMembers && Object.keys(team.pausedMembers).length > 0 ? { pausedMembers: { ...team.pausedMembers } } : {}) };
 }
 

@@ -68,6 +68,10 @@ const CELLS: [string, Form, string, Passkey][] = [
   ["pair_allow", {}, "000011", "each"],
   ["set_level", {}, "000011", "each"],
   ["set_level", { own: true }, "111111", "none"],
+  // item 278g: a machine's role from afar, with Manage and a passkey each time; it has no form of its own, so a request
+  // that claims one is read as the whole request
+  ["set_role", {}, "000011", "each"],
+  ["set_role", { own: true }, "000011", "each"],
   ["revoke", {}, "111111", "each"],
   ["revoke", { own: true }, "111111", "none"],
 ];

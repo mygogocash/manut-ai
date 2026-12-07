@@ -16,7 +16,7 @@ import type { Brief } from "../../cloud/brief";
 import { briefCard, deckOf, greetName, leadWith, needsCardOf, needsTarget, partOfDay, type CardGo } from "./model";
 import { macSources, type MacExtra } from "./sources";
 
-export function PhoneHome({ s, words, machines, chats, multi, settled, now, go, feed, cloudNeeds, brief, openFeed }: {
+export function PhoneHome({ s, words, machines, chats, multi, settled, now, go, feed, cloudNeeds, cloudUnread = false, brief, openFeed }: {
   s: MobileStrings;
   words: FrameWords;
   machines: Machines;
@@ -32,6 +32,8 @@ export function PhoneHome({ s, words, machines, chats, multi, settled, now, go, 
    *  Manut tab, where each is answered). They count in the Needs you card, and Home never says nothing needs the person
    *  while one waits. */
   cloudNeeds?: { count: number; title: string; open: () => void } | null;
+  /** The workspace's requests have not been read (failed, or still being read): Home does not say all is clear for them. */
+  cloudUnread?: boolean;
   /** The morning brief (item 350a): today's daily summary of a signed-in workspace and how to hide it on this device, or null
    *  when there is none, when the deck is as it was. */
   brief?: { card: Brief; dismiss: () => void } | null;
@@ -42,7 +44,7 @@ export function PhoneHome({ s, words, machines, chats, multi, settled, now, go, 
   const m = s.mac;
   const needs = needsCardOf(chats);
   const cloud = cloudNeeds && cloudNeeds.count > 0 ? cloudNeeds : null;
-  const clear = allClear(machines, chats) && cloud === null;
+  const clear = allClear(machines, chats) && cloud === null && !cloudUnread;
   const lead = brief ? briefCard(brief.card, { title: words["phone.brief"], dismiss: words["phone.briefDismiss"] }, whenText(s, new Date(brief.card.at).toISOString(), now), brief.dismiss, { kind: "feed" }) : null;
   const deck = leadWith(lead, deckOf<MacExtra>(macSources(s, words), { chats, now, multi, extra: { machines } }));
   const byId = new Map(chats.map((c) => [`${c.host}\n${c.row.chat}`, c]));

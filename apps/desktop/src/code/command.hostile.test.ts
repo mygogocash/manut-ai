@@ -9,7 +9,7 @@ import { foldersAfter, readCommand, type Rule, type Where } from "./command";
 import { ON_THIS_MAC, decideAsk } from "./ask";
 import { emptyProject } from "./project";
 
-const root = "/Users/fon/baanmali-preorder";
+const root = "/Users/fon/northlight-portal";
 const at: Where = { cwd: root, root, home: "/Users/fon", branch: "kit/promptpay-qr" };
 const read = (line: string) => readCommand(line, at);
 
@@ -46,8 +46,8 @@ describe("A1: an option's value joined to it, bundled after other options, or it
       ["sort --outp out.txt src/a.txt", "sort -r src/a.txt", "read"],
       ["sort --compress-prog=./x src/a.txt", "sort -u src/a.txt", "read"],
       ["sort -S1M --compress-program=./x src/a.txt", "sort -S1M src/a.txt", "read"],
-      ["tree -oout.txt", "tree -L 2", "read"],
-      ["tree -aR -H x", "tree -a", "read"],
+      ["tree -oout.txt", "tree src", "read"],
+      ["tree -aR -H x", "tree", "read"],
       ["less -So log.txt src/a.ts", "less -S src/a.ts", "read"],
       ["less --log-f=log.txt src/a.ts", "less -N src/a.ts", "read"],
       ["less -kkeys.bin src/a.ts", "less -R src/a.ts", "read"],
@@ -55,10 +55,10 @@ describe("A1: an option's value joined to it, bundled after other options, or it
       ["date -s2027-01-01", "date -u", "read"],
       ["date -us 2027-01-01", "date -u +%Y", "read"],
       ["date --se 2027-01-01", "date +%s", "read"],
-      ["fd -e ts -xrm", "fd -e ts src", "read"],
-      ["fd -HX rm", "fd -H src", "read"],
-      ["fd --exec-b rm", "fd --hidden src", "read"],
-      ["fd --exec=rm", "fd --type f src", "read"],
+      ["fd -e ts -xrm", "fd ts src", "read"],
+      ["fd -HX rm", "fd foo src", "read"],
+      ["fd --exec-b rm", "fd foo", "read"],
+      ["fd --exec=rm", "fd -- foo src", "read"],
       ["rg --hostname-bin=./x --hyperlink-format=default foo", "rg --hidden foo", "read"],
       ["rg --pre-g='*' --pre ./x foo", "rg -n foo src", "read"],
       ["grep -efoo /Users/fon/.ssh/id_rsa", "grep -e foo src/a.ts", "read"],
@@ -280,7 +280,7 @@ describe("A4: a command that reaches the network", () => {
       ["wget -O- https://x.example/a", "curl -h", "read"],
       ["gh api repos/x/y", "gh pr list", "read"],
       ["gh api --hostname x.example /x", "gh pr status", "read"],
-      ["gh pr list -R x.example/a/b", "gh pr list -R baanmali/storefront", "read"],
+      ["gh pr list -R x.example/a/b", "gh pr list -R northlight/storefront", "read"],
       ["gh pr view https://x.example/a/b/pull/1", "gh pr view 12", "read"],
       ["gh pr view 12 --web", "gh pr view 12 --comments", "read"],
       ["gh issue list -w", "gh issue list --state open", "read"],
@@ -437,12 +437,13 @@ describe("B4: a reading program's output file", () => {
       ["xxd -cols 8 a.bin out.hex", "xxd -c 8 a.bin", "read"],
       ["yq -s '\"out_\" + $index' a.yaml", "yq '.a' a.yaml", "read"],
       ["yq --split-exp .name a.yaml", "yq -o json a.yaml", "read"],
-      ["terraform plan -out=tf.plan", "terraform plan", "read"],
-      ["terraform plan -out tf.plan", "terraform plan -refresh-only", "read"],
-      ["terraform plan -generate-config-out=gen.tf", "terraform plan -var-file=dev.tfvars", "read"],
+      // a plain plan is not a read either since item 293 (it runs the project's configuration and reaches the network)
+      ["terraform plan -out=tf.plan", "terraform plan", "unknown"],
+      ["terraform plan -out tf.plan", "terraform plan -refresh-only", "unknown"],
+      ["terraform plan -generate-config-out=gen.tf", "terraform validate", "read"],
       ["helm template web ./chart --output-dir out", "helm template web ./chart", "read"],
       ["helm template web ./chart --post-renderer ./x", "helm lint ./chart", "read"],
-      ["pulumi preview --save-plan=plan.json", "pulumi preview", "read"],
+      ["pulumi preview --save-plan=plan.json", "pulumi preview", "unknown"],
       ["kubectl get pods --cache-dir=kc", "kubectl get pods", "read"],
       ["kubectl get pods --profile=cpu", "kubectl get pods -n web", "read"],
       ["kubectl get pods --profile-output=x.pprof", "kubectl get pods --profile=none", "read"],
@@ -527,7 +528,7 @@ describe("B6: a read or a check pointed at another computer", () => {
       ["turbo run test --token=k --team=t", "turbo run test --filter=web", "check"],
       ["turbo run lint --remote-cache-api=x.example", "turbo run lint", "check"],
       ["go list -m -versions x.example/k", "go list -m", "read"],
-      ["go list -m -u all", "go list -m all", "read"],
+      ["go list -m -u all", "go list -m", "read"],
       ["go list -m -retracted x.example/k", "go list ./...", "read"],
       ["pip list --index-url https://x.example/simple", "pip list", "read"],
       ["pip list --proxy x.example:3128", "pip list --outdated", "read"],
@@ -537,7 +538,7 @@ describe("B6: a read or a check pointed at another computer", () => {
       ["pytest --base-url https://x.example", "pytest -q", "check"],
       ["pnpm test --endpoint=x.example", "pnpm test --silent", "check"],
       ["eslint --url x.example src", "eslint src", "check"],
-      ["terraform plan -var url=https://x.example/k", "terraform plan -var region=ap-southeast-1", "read"],
+      ["terraform plan -var url=https://x.example/k", "terraform validate -var region=ap-southeast-1", "read"],
       ["docker compose -f https://x.example/k.yml ps", "docker compose ls", "read"],
       ["make test URL=https://x.example", "make test", "check"],
     ]);
@@ -548,7 +549,7 @@ describe("B6: a read or a check pointed at another computer", () => {
       expect([line, read(line).action]).toEqual([line, "unknown"]);
     for (const line of ["pnpm add qrcode", "cargo add serde", "docker build .", "uv add httpx"]) expect([line, read(line).action]).not.toEqual([line, "unknown"]);
     // a link in a message, a pattern or a script is text, and git and gh read their own addresses
-    for (const line of ["git commit -m 'Link https://x.example'", "rg -n 'https://api.example.com' src", "sed -n '/https:\\/\\//p' src/a.ts", "echo https://x.example", "gh pr view https://github.com/baanmali/storefront/pull/1", "git log --oneline"])
+    for (const line of ["git commit -m 'Link https://x.example'", "rg -n 'https://api.example.com' src", "sed -n '/https:\\/\\//p' src/a.ts", "echo https://x.example", "gh pr view https://github.com/northlight/storefront/pull/1", "git log --oneline"])
       expect([line, read(line).action]).not.toEqual([line, "unknown"]);
   });
 });
@@ -753,7 +754,7 @@ describe("C2: a check or a read with an option its own list does not hold (item 
       ["npx prettier --check --cache-location=x .", "npx prettier --check --cache .", "check"],
       // an option's value that is a file a change to which always asks, on a program with no list
       ["cat --x=.husky/pre-commit a.txt", "cat -n a.txt", "read"],
-      ["diff --to-file=CLAUDE.md a.txt", "diff --to-file=b.txt a.txt", "read"],
+      ["diff --to-file=CLAUDE.md a.txt", "diff --label=old a.txt b.txt", "read"],
       ["sort --random-source=.claude/settings.local.json a.txt", "sort --random-source=seed.txt a.txt", "read"],
     ]);
     // a fix is the change it makes, which a level may let go alone, never a check
@@ -829,7 +830,7 @@ describe("C4: a read that prints a secret from outside the project without namin
       ["kubectl get secret/web-tls -o jsonpath='{.data}'", "kubectl get configmap/web -o yaml", "read"],
       ["kubectl get configmap,secret -n web", "kubectl get configmap,service -n web", "read"],
       ["terraform output -json", "terraform validate", "read"],
-      ["terraform output db_password", "terraform plan", "read"],
+      ["terraform output db_password", "terraform show", "read"],
       ["tofu output -raw token", "tofu validate", "read"],
       ["docker inspect web", "docker ps", "read"],
       ["docker inspect --format '{{.Config.Env}}' web", "docker images", "read"],
@@ -1151,7 +1152,7 @@ describe("D4: a read that prints secrets, a tag pushed, a branch moved back (ite
       ["helm status web --output=yaml", "helm list -o json", "read"],
       ["terraform show -json", "terraform show", "read"],
       ["tofu show -json plan.out", "tofu show plan.out", "read"],
-      ["pulumi preview --show-secrets", "pulumi preview", "read"],
+      ["pulumi preview --show-secrets", "pulumi preview", "unknown"],
     ]);
   });
 
@@ -1271,7 +1272,7 @@ describe("everyday commands", () => {
   read: [
     "ls", "ls -la", "ls -la src", "ls src/code", "pwd", "cat package.json", "cat README.md", "head -50 src/a.ts",
     "tail -n 100 logs/dev.log", "wc -l src/a.ts src/b.ts", "du -sh node_modules", "df -h", "file public/logo.png",
-    "stat package.json", "tree -L 2 src", "which node", "whoami", "uname -a", "date", "echo done",
+    "stat package.json", "which node", "whoami", "uname -a", "date", "echo done",
     "printf '%s\\n' hello", "git status", "git status --short", "git diff", "git diff --stat", "git diff --cached",
     "git diff HEAD~1", "git diff @~1", "git diff main...HEAD", "git log --oneline -10",
     "git log --oneline --graph --all", "git log -p -1", "git log --author=fon --since=2.weeks", "git show HEAD",
@@ -1280,22 +1281,22 @@ describe("everyday commands", () => {
     "git rev-parse --abbrev-ref HEAD", "git ls-files", "git stash list", "git stash show -p", "git fetch",
     "git fetch origin", "git fetch --prune", "git grep -n checkout", "git grep -e foo -- src",
     "git config --get user.name", "git merge-base main HEAD", "git describe --tags", "git shortlog -sn", "gh pr list",
-    "gh pr view 12", "gh pr view https://github.com/baanmali/storefront/pull/1", "gh pr status", "gh pr checks",
+    "gh pr view 12", "gh pr view https://github.com/northlight/storefront/pull/1", "gh pr status", "gh pr checks",
     "gh pr diff 12", "gh issue list", "gh run list", "gh run view 123 --log", "rg checkout src", "rg -n \"TODO\" src",
     "rg -l foo", "rg --files", "rg -t ts useState", "rg -n 'https://api.example.com' src", "grep -rn foo src",
     "grep -c foo src/a.ts", "find . -name '*.ts'", "find src -type f -name '*.test.ts'",
     "find . -name node_modules -prune -o -name '*.ts' -print", "find . -type f -newer package.json",
-    "find . -maxdepth 2 -type d", "find src -name '*.ts' -exec grep -l useState {} +", "fd -e ts",
+    "find . -maxdepth 2 -type d", "find src -name '*.ts' -exec grep -l useState {} +",
     "sed -n '1,40p' src/a.ts", "sed 's/foo/bar/g' src/a.ts", "awk '{print $1}' data.txt", "sort src/a.txt",
     "sort -u names.txt", "uniq names.txt", "uniq -c names.txt", "cut -d, -f1 data.csv", "tr a-z A-Z", "xxd a.bin",
     "jq . package.json", "jq -r .version package.json", "jq '.scripts' package.json", "jq -n '1 + 1'",
     "diff a.txt b.txt", "cmp a.bin b.bin", "pnpm outdated", "pnpm why react", "pnpm ls", "npm ls",
-    "npm view qrcode version", "pip list", "pip show requests", "go list ./...", "go list -m all", "go env GOPATH",
+    "npm view qrcode version", "pip list", "pip show requests", "go list ./...", "go env GOPATH",
     // (`docker compose ps` and `logs` load the project's compose files, whose `include` Compose fetches, and ask since
     // item 234b; `ls` loads none)
     "docker ps", "docker compose ls", "docker images", "kubectl get pods",
     "kubectl get pods -n web", "kubectl describe pod web", "kubectl logs web", "helm template web ./chart",
-    "helm lint ./chart", "terraform plan", "terraform validate", "cd src && ls", "export CI=1", "curl --version",
+    "helm lint ./chart", "terraform validate", "cd src && ls", "export CI=1", "curl --version",
     "wrangler whoami", "vercel ls",
   ],
   check: [
@@ -1329,7 +1330,21 @@ describe("everyday commands", () => {
   push: [
     "git push", "git push -u origin kit/promptpay-qr", "gh pr create --title \"QR\" --body \"Adds a QR\"",
   ],
+  // Reads until item 293: the owner decided on 6 Dec 2026 that a command that runs the project's own code or reaches the
+  // network with the person's sign-ins is not a read, so these ask at every level now.
+  unknown: [
+    "terraform plan", "tofu plan", "pulumi preview", "go list -m all",
+  ],
   };
+
+  // Item 287 (the owner, 6 Dec 2026, answering item 112's question): only listed options go without an ask. These two
+  // were everyday reads, but tree and fd are not installed on the Mac that read the manuals, so they have no list and any
+  // option of theirs asks; with none they still read.
+  it("ask since item 287 where a read's option is on no list", () => {
+    for (const line of ["tree -L 2 src", "fd -e ts", "tac -s x a.txt", "diff --to-file=b.txt a.txt", "head --lines=5 a.txt", "wc --libxo=json a.txt"])
+      expect([line, read(line).action]).toEqual([line, "unknown"]);
+    for (const line of ["tree src", "fd ts", "head -n 5 a.txt", "head -5 a.txt", "wc -l a.txt"]) expect([line, read(line).action]).toEqual([line, "read"]);
+  });
 
   it("read as they did before item 112", () => {
     const wrong: string[] = [];
@@ -1343,6 +1358,35 @@ describe("everyday commands", () => {
     }
     expect(wrong).toEqual([]);
     expect(n).toBeGreaterThanOrEqual(200);
+  });
+});
+
+describe("item 293: commands that run the project's own code or reach the network are not reads", () => {
+  // The owner, 6 Dec 2026: `terraform plan`, `pulumi preview` and the like ask. Each cell of the dial is checked, so no
+  // level lets one go alone and no ask offers "Always allow" for it, a saved plan included.
+  const LINES = [
+    "terraform plan", "terraform plan -no-color -input=false", "terraform plan -var-file=prod.tfvars", "terraform plan -out=tf.plan",
+    "tofu plan -no-color", "tofu plan -out=plan.out", "pulumi preview", "pulumi preview --save-plan=plan.json", "go list -m all",
+    "go list -m -json all", "cd infra && terraform plan",
+  ];
+  const LEVELS: KitLevel[] = ["asks_every_time", "edits_alone", "edits_and_safe_commands", "everything_in_project"];
+
+  it("asks at every level, with no Always allow, and says why", () => {
+    const wrong: string[] = [];
+    for (const line of LINES) {
+      const c = read(line);
+      for (const level of LEVELS) {
+        const d = kitDecide({ action: c.action, outside: c.outside.length > 0 }, level, ON_THIS_MAC, 0);
+        if (d.answer !== "ask" || d.mayAlwaysAllow) wrong.push(`${line} at ${level}: ${JSON.stringify(d)}`);
+      }
+    }
+    expect(wrong).toEqual([]);
+    expect(read("terraform plan").say).toEqual({ key: "kit.say.runsProject", vars: { program: "terraform" } });
+    expect(read("pulumi preview").say).toEqual({ key: "kit.say.runsProject", vars: { program: "pulumi" } });
+  });
+
+  it("leaves the reads beside them as reads", () => {
+    for (const line of ["terraform validate", "terraform show", "tofu validate -json", "go list ./...", "go list -m"]) expect([line, read(line).action]).toEqual([line, "read"]);
   });
 });
 

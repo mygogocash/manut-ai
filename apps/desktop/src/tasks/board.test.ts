@@ -256,7 +256,7 @@ describe("the list of every project's requests", () => {
 
 describe("other hosts, read only (item 100b)", () => {
   const azure = { host: "azure" as const, name: "Azure DevOps", repo: "Shop Site/site" };
-  const gitea = { host: "gitea" as const, name: "gitea.example.com", repo: "baanmali/app" };
+  const gitea = { host: "gitea" as const, name: "gitea.example.com", repo: "northlight/app" };
 
   it("asks the other hosts' reader only for a folder not on GitHub or GitLab, and lists what it answers in the same order", async () => {
     const { host, board } = fakeHost({ "github:shop/site": [pull(41)] }, { "/a/site": { source: "github", repo: "shop/site" } });
@@ -270,7 +270,7 @@ describe("other hosts, read only (item 100b)", () => {
     // a GitHub project's folder is never asked of the other hosts' reader
     expect(otherRemote.mock.calls.map((c) => c[0])).toEqual(["/b/az", "/c/gt", "/d/none"]);
     const s = w.get();
-    expect(s.otherRepos.map((r) => `${r.host}:${r.repo}:${r.folder}`)).toEqual(["azure:Shop Site/site:/b/az", "gitea:baanmali/app:/c/gt"]);
+    expect(s.otherRepos.map((r) => `${r.host}:${r.repo}:${r.folder}`)).toEqual(["azure:Shop Site/site:/b/az", "gitea:northlight/app:/c/gt"]);
     expect(s.others.map((r) => `${r.host}:${r.pull.number}`)).toEqual(["azure:32", "azure:31", "gitea:7"]);
     expect(s.rows.map((r) => r.pull.number)).toEqual([41]);
     expect(board).toHaveBeenCalledTimes(1);

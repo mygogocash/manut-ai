@@ -26,7 +26,12 @@ test.use({
   },
 });
 
+/** 24 November 2026, 17:30 in Bangkok. A fixed clock keeps "Last seen today" on the day it was seeded: the phone was last seen 12 minutes
+ *  before the page starts, and a run just after local midnight would put that on yesterday. No timezone has its midnight at 10:30 UTC. */
+const NOW = new Date("2026-11-24T10:30:00Z");
+
 test.beforeEach(async ({ page }) => {
+  await page.clock.setFixedTime(NOW);
   await page.addInitScript(() => {
     (window as unknown as { __MANUT_IN_PROCESS__: boolean }).__MANUT_IN_PROCESS__ = true;
   });
@@ -52,13 +57,16 @@ test("lists the canvas's sample: the owner marked you, Mint with when they joine
   await expect(mint).toContainText("Mint");
   await expect(mint.getByTestId("people-helper-since")).toHaveText(/^Helper since \d{1,2} \w+/);
   await expect(mint.getByTestId("people-helper-account")).toHaveText("mint@example.com. Signed in on 2 devices.");
+  // the hours Mint wrote, as words, under the owner's switch that let her (item 237k)
+  await expect(mint.getByTestId("people-helper-hours")).toHaveText("Usually online 18:00 to 22:00");
+  await expect(mint.getByTestId("people-hours-switch")).toHaveAttribute("aria-checked", "true");
   const beam = rows(page, "people-invite-row");
   await expect(beam).toHaveCount(1);
   await expect(beam).toContainText("Beam");
   await expect(beam.getByTestId("people-invite-tag")).toHaveText("Invited");
   await expect(beam).toContainText("Nobody can open a LINE invite yet");
   // what the canvas says that is not true of the app as built is not on the page
-  await expect(page.getByTestId("people")).not.toContainText(/Usually online|Undo|We send the invite|Use Code|\(example\)/);
+  await expect(page.getByTestId("people")).not.toContainText(/Undo|We send the invite|Use Code|\(example\)/);
   await expect(page.getByTestId("people-limit")).toHaveText("Helpers are free, up to 3. An invite that waits counts as one.");
 });
 
@@ -310,13 +318,66 @@ test("People sits in the Workspace group of the Settings list, after the team an
   expect(headings.map((h) => h.trim())).toEqual(["You", "Workspace", "App"]);
   const shop = await page.getByTestId("settings-group-shop").locator("[data-testid^=settings-nav-]").evaluateAll((els) => els.map((e) => e.getAttribute("data-testid")));
   expect(shop[0]).toBe("settings-nav-bots");
-  // the workspace's live links come last, after its team, people and permission (gap-share-chat)
-  expect(shop.slice(-3)).toEqual(["settings-nav-people", "settings-nav-consent", "settings-nav-sharing"]);
+  // the workspace's live links come last, after its team, people, permission and security (gap-share-chat, item 237k)
+  expect(shop.slice(-4)).toEqual(["settings-nav-people", "settings-nav-consent", "settings-nav-security", "settings-nav-sharing"]);
   // the workspace's Permission follows its People (item 232), and the developer pages' one entry comes after the groups (item 85h)
   const order = await page.locator(".st-nav").evaluate((nav) => [...nav.querySelectorAll("[data-testid]")].map((e) => e.getAttribute("data-testid")));
   expect(order.indexOf("settings-nav-consent")).toBe(order.indexOf("settings-nav-people") + 1);
+  // then Security, the helpers' devices (item 237k); the developer pages' one entry comes after every group (item 85h)
+  expect(order.indexOf("settings-nav-security")).toBe(order.indexOf("settings-nav-consent") + 1);
   expect(order.indexOf("settings-hood")).toBeGreaterThan(order.indexOf("settings-group-app"));
   await expect(page.getByTestId("settings-nav-people")).toHaveText("People");
   await page.getByTestId("settings-nav-people").click();
   await expect(page.getByTestId("settings-nav-people")).toHaveAttribute("aria-current", "page");
+});
+
+test("the owner turns Mint's usual hours off, and her hours go with it (item 237k)", async ({ page }) => {
+  await openPeople(page);
+  const mint = rows(page, "people-helper");
+  await mint.getByTestId("people-hours-switch").click();
+  await expect(page.getByTestId("people-who-notice")).toHaveText("Mint can no longer set their usual hours, and the hours they set are gone.");
+  await expect(mint.getByTestId("people-hours-switch")).toHaveAttribute("aria-checked", "false");
+  await expect(mint.getByTestId("people-helper-hours")).toHaveCount(0);
+});
+
+test("Security lists Mint's devices and signs one out after asking, leaving the other signed in (item 237k)", async ({ page }) => {
+  await page.goto("/");
+  await settingsFromMenu(page);
+  await page.getByTestId("settings-nav-security").click();
+  await expect(page.getByTestId("security")).toBeVisible();
+  const devices = page.getByTestId("security-device");
+  await expect(devices).toHaveCount(2);
+  await expect(devices.nth(0)).toContainText("iPhone");
+  await expect(devices.nth(0)).toContainText(/Last seen today at \d{2}:\d{2}/);
+  await expect(devices.nth(1)).toContainText("Manut AI app");
+  await devices.nth(0).getByTestId("security-sign-out").click();
+  await expect(page.getByTestId("security-question")).toContainText("Sign Mint out on this device (iPhone)?");
+  // the safe answer holds the focus, and keeping changes nothing
+  await expect(page.getByTestId("security-keep")).toBeFocused();
+  await page.getByTestId("security-keep").click();
+  await expect(devices).toHaveCount(2);
+  await devices.nth(0).getByTestId("security-sign-out").click();
+  await page.getByTestId("security-yes").click();
+  await expect(page.getByTestId("security-notice")).toHaveText("Mint was signed out on that device (iPhone).");
+  await expect(devices).toHaveCount(1);
+  await expect(devices.nth(0)).toContainText("Manut AI app");
+});
+
+test("at a shop the person helps at, they set their own usual hours, and Security is not listed (item 237k)", async ({ page }) => {
+  await page.goto("/");
+  await page.getByTestId("shop-switch").click();
+  await page.getByTestId("shop-menu").getByRole("menuitemradio").nth(1).click();
+  await settingsFromMenu(page);
+  await expect(page.getByTestId("settings-nav-security")).toHaveCount(0);
+  await page.getByTestId("settings-nav-people").click();
+  const mine = page.getByTestId("people-mine");
+  await expect(mine).toContainText("Your usual hours");
+  await expect(page.getByTestId("people-mine-now")).toHaveText("You have not set usual hours.");
+  await page.getByTestId("people-mine-from").fill("18:00");
+  await page.getByTestId("people-mine-to").fill("22:00");
+  await page.getByTestId("people-mine-save").click();
+  await expect(page.getByTestId("people-mine-notice")).toHaveText("Saved. Noi sees: Usually online 18:00 to 22:00.");
+  await expect(page.getByTestId("people-mine-now")).toHaveText("Usually online 18:00 to 22:00");
+  await page.getByTestId("people-mine-clear").click();
+  await expect(page.getByTestId("people-mine-notice")).toHaveText("Your usual hours are cleared.");
 });
