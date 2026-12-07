@@ -246,7 +246,7 @@ impl Sessions {
                 }
             }
         }
-        let handles: Vec<_> = ending.into_iter().map(|(id, s)| super::named(format!("manut-pty-{id}-close"), move || super::stop(s, std::time::Duration::from_millis(400)))).collect();
+        let handles: Vec<_> = ending.into_iter().map(|(id, s)| super::named(format!("manut-pty-{id}-close"), move || { super::stop(s, std::time::Duration::from_millis(400)); })).collect();
         for h in handles {
             let _ = h.join();
         }

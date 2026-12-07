@@ -13,6 +13,7 @@
 // says it could not be read, and what a person paired stays as it was.
 import { MAX_SPENT, type PairedMac, type PhoneVault, type Road } from "@manut/machine-client";
 import { fromBase64Url, fromHex, importSharedSecret, toBase64Url, toHex } from "@manut/remote-channel";
+import { invoke } from "@tauri-apps/api/core";
 
 /** One Mac as the item keeps it: the desktop's `KeptMachine`. */
 export interface KeptMachine {
@@ -59,7 +60,6 @@ function refusalOf(error: unknown): VaultRefusal {
 export function nativeKeychain(): KeychainItem {
   const call = async <T>(command: string, args?: Record<string, unknown>): Promise<T> => {
     if (typeof window === "undefined" || !("__TAURI_INTERNALS__" in window)) throw new VaultRefused("failed");
-    const { invoke } = await import("@tauri-apps/api/core");
     try {
       return await invoke<T>(`plugin:manut-vault|${command}`, args);
     } catch (error) {

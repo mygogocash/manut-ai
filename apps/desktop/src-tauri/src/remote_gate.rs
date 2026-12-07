@@ -39,6 +39,10 @@ pub const WORK_IDLE: Duration = Duration::from_secs(15 * 60);
 /// roads at most; past this the one renewed longest ago is let go, which only ever asks for a passkey again.
 pub const GRACES_MAX: usize = 64;
 
+/// The most in-flight passkey verifications tracked while their counter store runs outside the gate's lock. Past this
+/// bound the oldest ticket is dropped, which only refuses that late answer instead of letting the map grow unbounded.
+pub const PENDING_MAX: usize = GRACES_MAX;
+
 /// When a request needs the person's passkey (rule R6 of docs/multi-machine.md, part 11).
 #[derive(Serialize, Deserialize, Clone, Copy, PartialEq, Eq, Debug)]
 #[serde(rename_all = "lowercase")]
@@ -191,6 +195,11 @@ pub struct Gate {
     /// A Work act's passkey answer this shell checked, by device and the request id its challenge was bound to, with the
     /// count it was checked under: the one thing that may begin a channel's grace (`renew`). Spent by that renewal.
     proofs: HashMap<(String, String), (u64, Instant)>,
+    /// Answers checked under the gate's lock whose counter write is currently running on a blocking worker, keyed by a
+    /// monotonic ticket. Any close, revoke, narrowing, reset or new server clears the matching entries so a late finish
+    /// fails closed and records no proof.
+    pending: HashMap<u64, (String, String)>,
+    next_ticket: u64,
 }
 
 impl Gate {
@@ -210,6 +219,7 @@ impl Gate {
                 if grants.get(device).is_none_or(|now| narrower(*held, *now)) {
                     self.challenges.revoke(device);
                     self.proofs.retain(|(d, _), _| d != device);
+                    self.pending.retain(|_, (d, _)| d != device);
                 }
             }
         }
@@ -231,6 +241,7 @@ impl Gate {
         self.passkeys.clear();
         self.challenges.clear();
         self.proofs.clear();
+        self.pending.clear();
         self.epoch += 1;
     }
 
@@ -240,6 +251,7 @@ impl Gate {
         self.rp = Some(rp);
         self.challenges.clear();
         self.proofs.clear();
+        self.pending.clear();
     }
 
     /// A challenge for one decision, refused for a phone the shell does not keep.
@@ -256,7 +268,22 @@ impl Gate {
 
     pub fn revoke(&mut self, device: &str) -> usize {
         self.proofs.retain(|(d, _), _| d != device);
+        self.pending.retain(|_, (d, _)| d != device);
         self.challenges.revoke(device)
+    }
+
+    /// Tracks an answer that passed `verify` while its counter write runs outside this lock, bounding the map so a flood
+    /// of stalled writes only drops the oldest ticket and fails it closed.
+    fn begin_pending(&mut self, binding: &Binding) -> u64 {
+        if self.pending.len() >= PENDING_MAX {
+            if let Some(oldest) = self.pending.keys().min().copied() {
+                self.pending.remove(&oldest);
+            }
+        }
+        let ticket = self.next_ticket;
+        self.next_ticket = self.next_ticket.wrapping_add(1);
+        self.pending.insert(ticket, (binding.device_id.clone(), binding.request_id.clone()));
+        ticket
     }
 
     /// Checks one answer against the phone's own passkey and this server's relying party, spending its challenge: what
@@ -325,7 +352,11 @@ impl Gate {
             || !self.grants.as_ref().and_then(|g| g.get(device)).is_some_and(|g| g.level == Level::Work) {
             return false;
         }
-        if !self.in_grace(device, session, now) && !self.take_proof(device, session, now) {
+        let active = self.in_grace(device, session, now);
+        // Always consume any pending Work proof on an authorized renewal, even when grace is already active, so a proof
+        // from a Work act during active grace cannot survive grace eviction and start grace again later.
+        let proved = self.take_proof(device, session, now);
+        if !active && !proved {
             return false;
         }
         let key = (device.to_owned(), session.to_owned());
@@ -338,10 +369,14 @@ impl Gate {
         true
     }
 
-    /// A channel's grace never outlives it.
+    /// A channel's grace, proofs, in-flight verifications and open Work challenges never outlive it: closing the channel
+    /// drops every one bound to `(device, session)` without touching other channels or chat asks.
     pub fn end(&mut self, device: &str, session: &str) {
+        let request_id = work_binding(device, session);
         self.graces.remove(&(device.to_owned(), session.to_owned()));
-        self.proofs.remove(&(device.to_owned(), work_binding(device, session)));
+        self.proofs.remove(&(device.to_owned(), request_id.clone()));
+        self.challenges.revoke_request(device, &request_id);
+        self.pending.retain(|_, (d, r)| d != device || r != &request_id);
     }
 
     /// Forgets every channel's grace, every open challenge and every proof: the switch went off, or the page built its
@@ -350,6 +385,7 @@ impl Gate {
         self.graces.clear();
         self.challenges.clear();
         self.proofs.clear();
+        self.pending.clear();
         self.epoch += 1;
     }
 }
@@ -495,37 +531,85 @@ pub struct Verified {
 
 /// Checks a phone's passkey answer against its own record's passkey, spending its challenge, and stores a counter that
 /// moved on in the keychain before saying yes; otherwise the page's word for why not (`DecisionChallenges.verify`'s, and
-/// `counter` for one the keychain would not take). Nothing of the answer is logged.
+/// `counter` for one the keychain would not take). Runs on a blocking worker so keychain access never blocks Tauri's
+/// main thread. Nothing of the answer is logged.
 #[tauri::command]
-pub fn remote_passkey_verify(device: String, answer: Answer) -> Result<Verified, String> {
-    let checked = check_answer(&GATE, &device, &answer)?;
-    finish_answer(&GATE, checked, |count| crate::remote_keys::store_answer_count(&device, wall_ms(), count))
-        .map_err(String::from)
+pub async fn remote_passkey_verify(device: String, answer: Answer) -> Result<Verified, String> {
+    verify_on_worker(&GATE, device, answer, |device, count| {
+        crate::remote_keys::store_answer_count(device, wall_ms(), count)
+    })
+    .await
+    .map_err(String::from)
 }
 
-/// What a checked answer was bound to, its counter, and the count of grants it was checked under.
-type Checked = (Binding, u32, u64);
+/// Runs verification and its blocking counter store on Tauri's blocking worker pool so a slow or prompted keychain write
+/// never blocks the UI thread, mapping a worker failure to the fixed refusal word `unknown`.
+async fn verify_on_worker<L, S>(lock: L, device: String, answer: Answer, store: S) -> Result<Verified, &'static str>
+where
+    L: std::ops::Deref<Target = Mutex<Option<Gate>>> + Send + 'static,
+    S: FnOnce(&str, u32) -> Result<(), String> + Send + 'static,
+{
+    tauri::async_runtime::spawn_blocking(move || {
+        let checked = check_answer(&lock, &device, &answer)?;
+        finish_answer(&lock, checked, |count| store(&device, count))
+    })
+    .await
+    .map_err(|_| "unknown")?
+}
 
-/// The first half of `remote_passkey_verify`: the answer checked against the passkey the gate learned, under its lock.
+/// What a checked answer was bound to, its counter, the count of grants it was checked under, and its in-flight ticket.
+type Checked = (Binding, u32, u64, u64);
+
+/// Removes an in-flight ticket if `finish_answer` exits early or panics while the counter store runs outside the lock.
+struct PendingGuard<'a> {
+    lock: &'a Mutex<Option<Gate>>,
+    ticket: Option<u64>,
+}
+
+impl Drop for PendingGuard<'_> {
+    fn drop(&mut self) {
+        if let Some(ticket) = self.ticket.take() {
+            let mut held = self.lock.lock().unwrap_or_else(|e| e.into_inner());
+            if let Some(gate) = held.as_mut() {
+                gate.pending.remove(&ticket);
+            }
+        }
+    }
+}
+
+/// The first half of `remote_passkey_verify`: the answer checked against the passkey the gate learned, under its lock,
+/// and recorded in `pending` so any invalidation before the counter store finishes cancels it.
 fn check_answer(lock: &Mutex<Option<Gate>>, device: &str, answer: &Answer) -> Result<Checked, &'static str> {
     let mut held = lock.lock().unwrap_or_else(|e| e.into_inner());
-    held.get_or_insert_with(Gate::new).verify(answer, device, Instant::now())
+    let gate = held.get_or_insert_with(Gate::new);
+    let (binding, sign_count, epoch) = gate.verify(answer, device, Instant::now())?;
+    let ticket = gate.begin_pending(&binding);
+    Ok((binding, sign_count, epoch, ticket))
 }
 
-/// The second half: the counter stored, then the answer noted as proved. The store runs outside the gate's lock, since
-/// the write learns the record again (`remote_keys::change`) and that takes it, so the check above and this store are
-/// not one step. Two answers from one phone checked against the same stored count could both reach here (item 206b-f).
-/// What makes it atomic is the store: it reads the count again inside the keychain's one read-and-write and refuses a
-/// counter that does not move on (`with_answer_count`), so the second is refused. It is called for every answer, a
-/// passkey that never counts (0 each time) included, so no answer is let through on a cached count alone.
+/// The second half: the counter stored, then the answer noted as proved if nothing invalidated it while the store ran.
+/// The store runs outside the gate's lock, since the write learns the record again (`remote_keys::change`) and that
+/// takes it, so the check above and this store are not one step. Two answers from one phone checked against the same
+/// stored count could both reach here (item 206b-f). What makes it atomic is the store: it reads the count again inside
+/// the keychain's one read-and-write and refuses a nonzero counter that does not move on (`with_answer_count`), so the
+/// second is refused. It is called for every answer, a passkey that never counts (0 each time) included, so no answer
+/// is let through on a cached count alone. If the channel closed, the device was revoked or narrowed, or the server
+/// reset while the store ran, the ticket is gone and the answer is refused with no proof recorded.
 fn finish_answer(
     lock: &Mutex<Option<Gate>>,
-    (binding, sign_count, epoch): Checked,
+    (binding, sign_count, epoch, ticket): Checked,
     store: impl FnOnce(u32) -> Result<(), String>,
 ) -> Result<Verified, &'static str> {
+    let mut guard = PendingGuard { lock, ticket: Some(ticket) };
     store(sign_count).map_err(|_| "counter")?;
+    // Disarm before acquiring the gate lock so Drop never attempts to re-enter the same mutex.
+    let ticket = guard.ticket.take();
     let mut held = lock.lock().unwrap_or_else(|e| e.into_inner());
-    held.get_or_insert_with(Gate::new).prove(&binding, epoch, Instant::now());
+    let gate = held.get_or_insert_with(Gate::new);
+    if !ticket.is_some_and(|t| gate.pending.remove(&t).is_some()) {
+        return Err("unknown");
+    }
+    gate.prove(&binding, epoch, Instant::now());
     Ok(Verified { binding, sign_count })
 }
 
@@ -721,7 +805,230 @@ mod tests {
             assert_eq!(a.map(|v| v.sign_count), Ok(6));
             assert_eq!(b.map(|v| v.sign_count), Err("counter"), "the same counter is not taken twice");
             assert_eq!(record.borrow().devices[0].sign_count, 6);
+            assert!(lock.lock().unwrap().as_ref().unwrap().pending.is_empty());
         }
+    }
+
+    /// `verify_on_worker` runs the blocking counter store off the caller's thread so keychain I/O never blocks Tauri's
+    /// main thread, serialises two concurrent calls carrying the same nonzero counter so only one succeeds, and maps a
+    /// worker panic to `unknown` while cleaning up the in-flight ticket.
+    #[test]
+    fn verify_on_worker_runs_off_the_callers_thread_and_handles_concurrent_same_counter() {
+        use crate::remote_passkey::decision_challenge;
+        use crate::remote_passkey::testing::{assertion, authenticator, rp, Shape};
+        use std::sync::{Arc, Barrier};
+        let phone = authenticator(0xc1, 5);
+        let record = Arc::new(Mutex::new(doc(vec![keyed(A, Level::Work, &phone)])));
+        let lock = Arc::new(Mutex::new(Some(gate_with(record.lock().unwrap().devices.clone()))));
+        lock.lock().unwrap().as_mut().unwrap().begin(rp());
+
+        // Single call: prove the blocking store runs on a worker thread rather than the caller's thread.
+        let caller = std::thread::current().id();
+        let binding = Binding { device_id: A.into(), request_id: r#"["chat-1","ask-off-main"]"#.into(), revision: 1, option_id: "once".into() };
+        let issued = lock.lock().unwrap().as_mut().unwrap().issue(binding.clone(), [11; 32], Instant::now(), 0).unwrap();
+        let answer = assertion(&phone, &decision_challenge(&[11; 32], &binding).unwrap(), &Shape { sign_count: Some(6), ..Shape::default() })
+            .answer(&issued.id, &binding);
+        let worker_thread = Arc::new(Mutex::new(None));
+        let got = {
+            let record = Arc::clone(&record);
+            let lock_for_store = Arc::clone(&lock);
+            let worker_thread = Arc::clone(&worker_thread);
+            tauri::async_runtime::block_on(verify_on_worker(Arc::clone(&lock), A.into(), answer, move |dev, count| {
+                *worker_thread.lock().unwrap() = Some(std::thread::current().id());
+                let mut rec = record.lock().unwrap();
+                let next = crate::remote_keys::with_answer_count(rec.clone(), dev, 1, count)?;
+                lock_for_store.lock().unwrap().as_mut().unwrap().learn(&next);
+                *rec = next;
+                Ok(())
+            }))
+        };
+        assert_eq!(got.map(|v| v.sign_count), Ok(6));
+        assert_ne!(*worker_thread.lock().unwrap(), Some(caller), "store must run off the caller's thread");
+        assert!(lock.lock().unwrap().as_ref().unwrap().pending.is_empty());
+
+        // Two concurrent calls carrying the same nonzero counter (7 against stored 6): synchronize both inside `store`
+        // after both pass `check_answer`, so the atomic store check must admit exactly one and refuse the other.
+        let answers: Vec<Answer> = [12u8, 13]
+            .into_iter()
+            .map(|nonce| {
+                let b = Binding { device_id: A.into(), request_id: format!(r#"["chat-1","ask-race-{nonce}"]"#), revision: 1, option_id: "once".into() };
+                let issued = lock.lock().unwrap().as_mut().unwrap().issue(b.clone(), [nonce; 32], Instant::now(), 0).unwrap();
+                assertion(&phone, &decision_challenge(&[nonce; 32], &b).unwrap(), &Shape { sign_count: Some(7), ..Shape::default() })
+                    .answer(&issued.id, &b)
+            })
+            .collect();
+        let barrier = Arc::new(Barrier::new(2));
+        let (r1, r2) = tauri::async_runtime::block_on(async {
+            let spawn_one = |answer: Answer| {
+                let lock = Arc::clone(&lock);
+                let lock_for_store = Arc::clone(&lock);
+                let record = Arc::clone(&record);
+                let barrier = Arc::clone(&barrier);
+                tauri::async_runtime::spawn(verify_on_worker(lock, A.into(), answer, move |dev, count| {
+                    barrier.wait();
+                    let mut rec = record.lock().unwrap();
+                    let next = crate::remote_keys::with_answer_count(rec.clone(), dev, 2, count)?;
+                    lock_for_store.lock().unwrap().as_mut().unwrap().learn(&next);
+                    *rec = next;
+                    Ok(())
+                }))
+            };
+            let h1 = spawn_one(answers[0].clone());
+            let h2 = spawn_one(answers[1].clone());
+            (h1.await.unwrap(), h2.await.unwrap())
+        });
+        let outcomes = [r1.map(|v| v.sign_count), r2.map(|v| v.sign_count)];
+        assert_eq!(outcomes.iter().filter(|r| **r == Ok(7)).count(), 1);
+        assert_eq!(outcomes.iter().filter(|r| **r == Err("counter")).count(), 1);
+        assert_eq!(record.lock().unwrap().devices[0].sign_count, 7);
+        assert!(lock.lock().unwrap().as_ref().unwrap().pending.is_empty());
+
+        // A worker panic never leaks its message and still drops the in-flight ticket via `PendingGuard`.
+        let panic_binding = Binding { device_id: A.into(), request_id: r#"["chat-1","ask-panic"]"#.into(), revision: 1, option_id: "once".into() };
+        let issued = lock.lock().unwrap().as_mut().unwrap().issue(panic_binding.clone(), [14; 32], Instant::now(), 0).unwrap();
+        let answer = assertion(&phone, &decision_challenge(&[14; 32], &panic_binding).unwrap(), &Shape { sign_count: Some(8), ..Shape::default() })
+            .answer(&issued.id, &panic_binding);
+        let panicked = tauri::async_runtime::block_on(verify_on_worker(Arc::clone(&lock), A.into(), answer, |_, _| {
+            panic!("simulated keychain panic");
+        }));
+        assert_eq!(panicked.map(|v| v.sign_count), Err("unknown"));
+        assert!(lock.lock().unwrap().as_ref().unwrap().pending.is_empty());
+    }
+
+    /// Closing a channel, revoking or narrowing a device, resetting or starting a new server while the counter store runs
+    /// off-thread cancels the in-flight verification so it returns `unknown` and records no Work proof. Closing another
+    /// channel leaves it intact, and the in-flight map never grows past `PENDING_MAX`.
+    #[test]
+    fn in_flight_work_verify_cannot_prove_after_channel_end_or_invalidation() {
+        use crate::remote_passkey::decision_challenge;
+        use crate::remote_passkey::testing::{assertion, authenticator, rp, Shape};
+        use std::sync::{mpsc, Arc};
+
+        let run_interleaved = |invalidate: fn(&mut Gate), expect_ok: bool| {
+            let phone = authenticator(0xc1, 1);
+            let lock = Arc::new(Mutex::new(Some(gate_with(vec![keyed(A, Level::Work, &phone)]))));
+            lock.lock().unwrap().as_mut().unwrap().begin(rp());
+            let binding = Binding { device_id: A.into(), request_id: work_binding(A, "1"), revision: 1, option_id: "answer:x".into() };
+            let issued = lock.lock().unwrap().as_mut().unwrap().issue(binding.clone(), [21; 32], Instant::now(), 0).unwrap();
+            let answer = assertion(&phone, &decision_challenge(&[21; 32], &binding).unwrap(), &Shape { sign_count: Some(2), ..Shape::default() })
+                .answer(&issued.id, &binding);
+            let (entered_tx, entered_rx) = mpsc::channel();
+            let (release_tx, release_rx) = mpsc::channel();
+            let result = tauri::async_runtime::block_on(async {
+                let handle = tauri::async_runtime::spawn(verify_on_worker(Arc::clone(&lock), A.into(), answer, move |_, _| {
+                    entered_tx.send(()).unwrap();
+                    release_rx.recv().unwrap();
+                    Ok(())
+                }));
+                entered_rx.recv().unwrap();
+                {
+                    let mut held = lock.lock().unwrap();
+                    invalidate(held.as_mut().unwrap());
+                }
+                release_tx.send(()).unwrap();
+                handle.await.unwrap()
+            });
+            let mut held = lock.lock().unwrap();
+            let gate = held.as_mut().unwrap();
+            assert!(gate.pending.is_empty());
+            if expect_ok {
+                assert_eq!(result.map(|v| v.sign_count), Ok(2));
+                assert!(gate.renew(A, "1", gate.epoch(), Instant::now()));
+            } else {
+                assert_eq!(result.map(|v| v.sign_count), Err("unknown"));
+                assert!(gate.proofs.is_empty());
+                assert!(!gate.renew(A, "1", gate.epoch(), Instant::now()));
+            }
+        };
+
+        // Ending the same channel, revoking the device, resetting, starting a new server or narrowing mid-store all cancel.
+        run_interleaved(|g| g.end(A, "1"), false);
+        run_interleaved(|g| { g.revoke(A); }, false);
+        run_interleaved(|g| g.reset(), false);
+        run_interleaved(|g| g.begin(rp()), false);
+        run_interleaved(|g| g.learn(&doc(vec![device(A, Level::Answer, false, false)])), false);
+        // Ending another channel on the same phone does not cancel channel "1"'s verification.
+        run_interleaved(|g| g.end(A, "2"), true);
+
+        // `PENDING_MAX` + 1: overflowing the in-flight bound drops the oldest ticket and fails it closed.
+        let phone = authenticator(0xc2, 0);
+        let lock: Mutex<Option<Gate>> = Mutex::new(Some(gate_with(vec![keyed(A, Level::Work, &phone)])));
+        let binding = Binding { device_id: A.into(), request_id: work_binding(A, "overflow"), revision: 1, option_id: "o".into() };
+        let (first_ticket, epoch) = {
+            let mut held = lock.lock().unwrap();
+            let g = held.as_mut().unwrap();
+            let first = g.begin_pending(&binding);
+            for _ in 0..PENDING_MAX {
+                g.begin_pending(&binding);
+            }
+            assert_eq!(g.pending.len(), PENDING_MAX);
+            (first, g.epoch())
+        };
+        let evicted = finish_answer(&lock, (binding, 0, epoch, first_ticket), |_| Ok(()));
+        assert_eq!(evicted.map(|v| v.sign_count), Err("unknown"));
+        assert!(lock.lock().unwrap().as_ref().unwrap().proofs.is_empty());
+    }
+
+    /// A renewal during active grace consumes any pending Work proof instead of leaving it behind, so evicting the
+    /// grace entry afterwards cannot restart grace from that already-used proof, while active grace still renews without
+    /// a proof.
+    #[test]
+    fn renew_spends_a_pending_work_proof_even_while_grace_is_active() {
+        let mut g = gate_with(vec![device(A, Level::Work, false, false)]);
+        let t0 = Instant::now();
+        assert!(start(&mut g, A, "1", t0));
+        // A Work act requiring a passkey during active grace records a proof; the renewal after it must spend it.
+        let t1 = t0 + Duration::from_secs(60);
+        prove(&mut g, A, "1", t1);
+        assert!(g.in_grace(A, "1", t1));
+        assert!(g.renew(A, "1", g.epoch(), t1));
+        assert!(g.proofs.is_empty(), "pending Work proof must be spent on renewal during active grace");
+        // Active grace still renews normally when no proof is waiting.
+        assert!(g.renew(A, "1", g.epoch(), t1 + Duration::from_secs(30)));
+        // Evict channel "1" from the bounded grace map before `t1 + WORK_IDLE` expires.
+        for n in 2..=(GRACES_MAX + 1) {
+            assert!(start(&mut g, A, &n.to_string(), t1 + Duration::from_secs(40) + Duration::from_millis(n as u64)));
+        }
+        let t2 = t1 + Duration::from_secs(120);
+        assert!(!g.in_grace(A, "1", t2));
+        assert!(!g.renew(A, "1", g.epoch(), t2), "an already-used proof cannot restart grace after eviction");
+    }
+
+    /// Closing a channel revokes its open Work challenges so an outstanding answer cannot create a proof for the closed
+    /// channel, while leaving other channels' Work challenges and chat ask challenges untouched.
+    #[test]
+    fn ending_a_channel_revokes_its_pending_work_challenges_and_nothing_else() {
+        use crate::remote_passkey::decision_challenge;
+        use crate::remote_passkey::testing::{assertion, authenticator, rp, Shape};
+        let phone_a = authenticator(0xc1, 0);
+        let phone_b = authenticator(0xc2, 0);
+        let mut g = gate_with(vec![keyed(A, Level::Work, &phone_a), keyed(B, Level::Work, &phone_b)]);
+        let t0 = Instant::now();
+        g.begin(rp());
+        let issue_signed = |g: &mut Gate, phone: &crate::remote_passkey::testing::Authenticator, binding: &Binding, nonce: u8| {
+            let issued = g.issue(binding.clone(), [nonce; 32], t0, 0).unwrap();
+            assertion(phone, &decision_challenge(&[nonce; 32], binding).unwrap(), &Shape::default()).answer(&issued.id, binding)
+        };
+        let closed_b = Binding { device_id: A.into(), request_id: work_binding(A, "1"), revision: 1, option_id: "answer:x".into() };
+        let other_chan_b = Binding { device_id: A.into(), request_id: work_binding(A, "2"), revision: 1, option_id: "answer:x".into() };
+        let allow_b = Binding { device_id: A.into(), request_id: r#"["chat-1","ask-1"]"#.into(), revision: 1, option_id: "once".into() };
+        let other_dev_b = Binding { device_id: B.into(), request_id: work_binding(B, "1"), revision: 1, option_id: "answer:x".into() };
+        let closed_1 = issue_signed(&mut g, &phone_a, &closed_b, 31);
+        let closed_2 = issue_signed(&mut g, &phone_a, &closed_b, 32);
+        let other_chan = issue_signed(&mut g, &phone_a, &other_chan_b, 33);
+        let allow_ans = issue_signed(&mut g, &phone_a, &allow_b, 34);
+        let other_dev = issue_signed(&mut g, &phone_b, &other_dev_b, 35);
+
+        g.end(A, "1");
+        assert_eq!(g.verify(&closed_1, A, t0).map(|v| v.1), Err("unknown"));
+        assert_eq!(g.verify(&closed_2, A, t0).map(|v| v.1), Err("unknown"));
+        assert!(g.proofs.is_empty());
+        assert!(!g.renew(A, "1", g.epoch(), t0));
+
+        // Other channels on A, chat asks on A and channel "1" on B still verify cleanly.
+        assert!(g.verify(&other_chan, A, t0).is_ok());
+        assert!(g.verify(&allow_ans, A, t0).is_ok());
+        assert!(g.verify(&other_dev, B, t0).is_ok());
     }
 
     /// A phone narrowed loses its open challenges and what it proved; one widened, or learned again unchanged, keeps

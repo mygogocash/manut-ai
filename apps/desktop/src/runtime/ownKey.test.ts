@@ -4,7 +4,7 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 import { setLang } from "../i18n";
 import type { BuddyMind, BuddyOut, BuddyTurn } from "./mock/buddy";
 import { MockHost } from "../sessions/host";
-import { ChoosingBuddy, decodeHosted, failureSaid, KeyBuddy, linesFor, parseChoice, readChoice, writeChoice, type AiChoice, type KeyEvent, type OwnKeyHost } from "./ownKey";
+import { ChoosingBuddy, decodeHosted, decodeHostedStatus, failureSaid, KeyBuddy, linesFor, parseChoice, readChoice, writeChoice, type AiChoice, type KeyEvent, type OwnKeyHost } from "./ownKey";
 
 afterEach(() => setLang("en"));
 
@@ -240,6 +240,83 @@ describe("the choosing Buddy", () => {
     hosted.send(turn(), r2.out);
     await r2.ended;
     expect(r2.seen.said[0]).toContain("free allowance is not open yet");
+  });
+
+  // Item 304b: the hosted road, taken only with a hosted Buddy and the backend saying it is on.
+  const hostedRoads = (choice: AiChoice, on: () => Promise<boolean>, kept = { openai: true, anthropic: false }) => ({ choice: () => choice, keys: async () => kept, hosted: on });
+
+  it("on automatic takes the allowance first when it is on, before a kept key", async () => {
+    const hostedMind = agentMind(true);
+    hostedMind.who = () => ({ model: "Manut AI's free allowance", provider: "manut" });
+    const keyHost = shell([{ event: "delta", text: "k" }, { event: "done" }]);
+    const buddy = new ChoosingBuddy(agentMind(true), new KeyBuddy(() => keyHost), hostedRoads({ runtime: "auto", provider: "openai" }, async () => true), hostedMind);
+    const r = recorder();
+    buddy.send(turn(), r.out);
+    await r.ended;
+    expect(hostedMind.sent).toBe(1);
+    expect(keyHost.chats).toHaveLength(0);
+    expect(buddy.who().provider).toBe("manut");
+  });
+
+  it("on automatic goes on to a kept key when the allowance is off, or its read fails", async () => {
+    for (const on of [async () => false, () => Promise.reject(new Error("offline"))]) {
+      const hostedMind = agentMind(true);
+      const keyHost = shell([{ event: "delta", text: "k" }, { event: "done" }]);
+      const buddy = new ChoosingBuddy(agentMind(true), new KeyBuddy(() => keyHost), hostedRoads({ runtime: "auto", provider: "openai" }, on), hostedMind);
+      const r = recorder();
+      buddy.send(turn(), r.out);
+      await r.ended;
+      expect(r.seen.said).toEqual(["k"]);
+      expect(hostedMind.sent).toBe(0);
+    }
+  });
+
+  it("a choice of the allowance answers there when it is on, says it is coming when it is off, and never reads the keychain", async () => {
+    const keys = vi.fn(async () => ({ openai: true, anthropic: false }));
+    for (const [on, sent] of [[true, 1], [false, 0]] as const) {
+      const hostedMind = agentMind(true);
+      const buddy = new ChoosingBuddy(agentMind(true), new KeyBuddy(() => shell([])), { choice: () => ({ runtime: "hosted", provider: "openai" }), keys, hosted: async () => on }, hostedMind);
+      const r = recorder();
+      buddy.send(turn(), r.out);
+      await r.ended;
+      expect(hostedMind.sent).toBe(sent);
+      if (!on) expect(r.seen.said[0]).toContain("free allowance is not open yet");
+    }
+    expect(keys).not.toHaveBeenCalled();
+  });
+
+  it("an explicit key or agent never asks whether the allowance is on", async () => {
+    const hosted = vi.fn(async () => true);
+    const hostedMind = agentMind(true);
+    const agent = agentMind(true);
+    const buddy = new ChoosingBuddy(agent, new KeyBuddy(() => shell([])), { choice: () => ({ runtime: "agent", provider: "openai" }), keys: async () => ({ openai: false, anthropic: false }), hosted }, hostedMind);
+    const r = recorder();
+    buddy.send(turn(), r.out);
+    await r.ended;
+    expect(agent.sent).toBe(1);
+    expect(hostedMind.sent).toBe(0);
+    expect(hosted).not.toHaveBeenCalled();
+  });
+
+  it("closing a conversation, or all of them, closes it on the allowance's road too", () => {
+    const hostedMind = agentMind(true);
+    const close = vi.spyOn(hostedMind, "close");
+    const closeAll = vi.spyOn(hostedMind, "closeAll");
+    const buddy = new ChoosingBuddy(agentMind(true), new KeyBuddy(() => shell([])), hostedRoads({ runtime: "auto", provider: "openai" }, async () => true), hostedMind);
+    buddy.close("buddy");
+    buddy.closeAll();
+    expect(close).toHaveBeenCalledWith("buddy");
+    expect(closeAll).toHaveBeenCalledTimes(1);
+  });
+});
+
+describe("the allowance's state", () => {
+  it("is on only with both amounts in whole, non-negative satang", () => {
+    expect(decodeHostedStatus({ on: false, allowanceSatang: null, spentSatang: null })).toEqual({ on: false });
+    expect(decodeHostedStatus({ on: true, allowanceSatang: 5000, spentSatang: 120 })).toEqual({ on: true, allowanceSatang: 5000, spentSatang: 120 });
+    for (const v of [{ on: true, allowanceSatang: 1.5, spentSatang: 0 }, { on: true, allowanceSatang: -1, spentSatang: 0 }, { on: true, allowanceSatang: 10 }, { on: "true" }, null, [], "on"]) {
+      expect(decodeHostedStatus(v)).toBeNull();
+    }
   });
 });
 
