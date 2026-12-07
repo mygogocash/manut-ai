@@ -6,34 +6,26 @@ An item's row in the plan and the design document it names are its spec; `docs/b
 an item in flight. Each item is also a GitHub issue titled `[id]`, labelled `backlog: ...` and `area: ...`, on the
 project [Manut AI backlog](https://github.com/orgs/mygogocash/projects/20), kept in step by `github-backlog.py`.
 
-In flight 18, ready to build 29, waiting on another item 5, waiting on the owner 24, later 32, parked 4.
+In flight 10, ready to build 30, waiting on another item 4, waiting on the owner 23, later 31, parked 4.
 
-## In flight (18)
+## In flight (10)
 
 Started on a branch and not merged; the lead reviews each before it merges.
 
 | Item | Branch | What | Model |
 | --- | --- | --- | --- |
-| 260b | `feat/agent-signin-rest` | Sign-in marks, meters and versions for every agent, slice 2 (row 260, #362's "Left"): one-press sign-in for Claude Code and Codex when a session needs one (a Rust ... | Opus |
 | 298b | `feat/mcp-servers-b` | Manut AI's own MCP servers, slice b: the list handed to every agent when a chat starts (Claude Code through `--mcp-config`, Codex through `-c`, ACP agents through ... | Opus |
 | 299f | `chore/stacked-prs` | Stacked pull requests (the owner, 6 Dec 2026: "please maximize github stack pr if it help us to speedup development and not have code conflict"): `start-item.sh` takes a ... | Opus |
-| 300b | `feat/general-words-rest` | No "shop" left anywhere a person looks (the owner, 4 Dec; the rest of item 300): the web app's owner pages, invite and deletion pages, phone web app and operator console ... | Sonnet |
-| 300c | `feat/general-samples` | The last shop stories (the owner, 4 Dec; the rest of item 300b): the web app's own sample data (`api/fake.ts`, `practiceOwner.ts`: Northlight Studio and Noi Photography ... | Sonnet |
-| 308 | `feat/one-vocabulary` | One vocabulary and plain errors (the lead's UX cross-check, 4 Dec 2026): the everyday words are chat, team member, job and Manut, never bot, thread, teammate or agent ... | Sonnet |
 | 309 | `feat/plain-approvals` | Approval cards in one plain sentence (the lead's UX cross-check, 4 Dec 2026, for anyone who already uses ChatGPT for work): a coding agent's ask says the business action ... | Opus |
-| 310 | `feat/less-too-early` | Less offered too early (the lead's UX cross-check of 4 Dec 2026 for anyone who works with ChatGPT): Settings › Sharing and access and Machines move under Under the hood ... | Sonnet |
 | 331b | `` | "Open in the web app" made real, a link to one chat (`docs/design/redesign/flows/weblinks.md`, `#webapp-link`; decisions `docs/decisions/331b-chat-link.md`): a chat link ... | Opus |
 | 333 | `` | Manut's update feed on the Manut page (redesign; needs proactive updates in the runtime, and a decision on where its items come from). |  |
 | 341 | `` | Dual Cloud Shop Bridge (mobile redesign Phase 2): Swift `URLSession` `manut-api` plugin (`apps/phone/src-tauri/api/`) mirroring `api_link.rs` allowlist, zero-redirect ... | Opus |
 | 342 | `feat/companion-ui` | Lift `answerOnly.ts`, companion rollover and unified timeline (mobile redesign Phase 2, Gate G4): replace watch-and-answer cap with grant-aware composer in ... | Opus |
-| 343 | `` | Attachments (`+` sheet), server `pinned` metadata and honest `Seen` receipts (mobile redesign Phase 2): wire Cloud text attachments (up to 20k chars, masked via ... | Opus |
 | 344 | `feat/live-controls` | Live `More` and `Settings` controls (mobile redesign Phase 2): wire Workspace switcher, `Scheduled` routines (including night `order_status_reply` allowance via ... | Sonnet |
 | 346 | `feat/mobile-voice` | Mobile voice dictation, Voice Mode and Call UI (mobile redesign Phase 3, Gate G6, `docs/voice.md`): Swift `manut-voice` (`SFSpeechRecognizer` and `AVSpeechSynthesizer` ... | Opus |
-| 347 | `` | Native iOS haptics and camera QR scanner (mobile redesign Phase 3): Swift `manut-haptics` (`UIImpactFeedbackGenerator`, respecting `prefers-reduced-motion`, zero haptics ... | Sonnet |
 | 348 | `feat/search-api` | Full-text global search API (mobile redesign Phase 3): `POST /v1/search` and `POST /v1/web/search` (the words in a body, never a URL; rate-limited, tenant and role ... | Opus |
-| 349 | `feat/cloud-push` | Cloud shop push notifications and notification prefs (mobile redesign Phase 3): extend APNs and Web Push from `RelayObject` (Macs) to `TenantObject` shop events ... | Opus |
 
-## Ready to build (29)
+## Ready to build (30)
 
 Everything each depends on is done, and nothing waits on the owner.
 
@@ -61,6 +53,7 @@ Everything each depends on is done, and nothing waits on the owner.
 | 304b | Buddy's hosted road in the desktop (#441): `pick()` never takes hosted yet (`runtime/ownKey.ts`), so ask `GET /v1/buddy/hosted` in Connected, send Buddy's messages ... | Opus |
 | 305b | Self-serve sign-up, the owner's calls (`docs/decisions/305-self-serve-signup.md`), answered on 6 Dec (`docs/decisions/2026-12-06-owner-answers.md`): a release build ... | Opus |
 | 308c | One vocabulary, the rest (#464): add `conn`, `outpost`, `rt` and `reach` to `EVERYDAY` in `i18n/vocabulary.test.ts` and sweep the keys other branches held back ... | Haiku |
+| 310b | The old-profile import (the owner, 6 Dec, `docs/decisions/2026-12-06-owner-answers.md`, a question raised inside row 310): offered once, and data comes over only on the ... | Sonnet |
 | 310c | `writesCode` in `importPast/offer.ts` reads `manut.shop` as JSON (#463): use `parseShop` now that 300 is on alpha. Size S | Haiku |
 | 311b | Bring over from ChatGPT, the rest (#467): search inside every message of an imported chat (302's index covers runtime threads only) and remove imported chats through a ... | Sonnet |
 | 324b | The chat column's states the flows draw and the code lacks (#479): the "1 / 2" flip between a regenerated answer and the one before it (the store keeps no earlier ... | Sonnet |
@@ -69,17 +62,16 @@ Everything each depends on is done, and nothing waits on the owner.
 | 333c | Manut's daily summary, the rest (#535): the desktop sends the owner's language (`runtime/http/updates.ts:118` sends it only when a caller passes one; the API keeps `en` ... | Sonnet |
 | 341g | The phone reads the workspace, the rest (#571): replying to a task chat from the phone, what a feed post opens and older pages of the feed. Size M | Sonnet |
 
-## Waiting on another item (5)
+## Waiting on another item (4)
 
 | Item | What | Waits for | Model |
 | --- | --- | --- | --- |
 | 238j4 | The desktop sends a picture or a PDF on Connected (`docs/buddy-files.md`): `chat.attach` takes PNG, JPEG, WebP and PDF by their first bytes and refuses the rest in words ... | 238j3 | Sonnet |
 | 264 | Grok, OpenCode and pi beside the others (rows 101d, 106b): use outside Manut AI read for each (Grok's fields once real files show whether they are per turn or running ... | 184 | Sonnet |
 | 279 | Manut AI's MCP server past threads (`docs/paradev-parity.md:200`, row 103): tools for terminals, tasks and hosts, each held to the same asks as the app's own buttons. ... | 285 | Opus |
-| 310b | The old-profile import (the owner, 6 Dec, `docs/decisions/2026-12-06-owner-answers.md`, a question raised inside row 310): offered once, and data comes over only on the ... | 310 | Sonnet |
-| 350 | Mobile roadmap convergence (mobile redesign Phase 3): wire proactive Morning Brief (333) into Home Card Deck and `Manut`; load approved Thai dictionary (334) and ... | 333, 334, 243, 244, 346, 347, 348, 349 | Opus |
+| 350 | Mobile roadmap convergence (mobile redesign Phase 3): wire proactive Morning Brief (333) into Home Card Deck and `Manut`; load approved Thai dictionary (334) and ... | 333, 334, 243, 244, 346, 348 | Opus |
 
-## Waiting on the owner (24)
+## Waiting on the owner (23)
 
 | Item | What | Waits for |
 | --- | --- | --- |
@@ -95,7 +87,6 @@ Everything each depends on is done, and nothing waits on the owner.
 | 247b | A workspace-session route for the month's AI spend and cap, owner only (for example `GET /v1/model/month`; today only the operator route `GET /v1/admin/model/usage` has ... | the owner |
 | 260c | The Codex usage meter on Settings › Accounts (row 260's last piece, `docs/decisions/260b-agent-signin-rest.md`): read Codex's limits in the shell once their shape is ... | 184 to see the shape |
 | 263 | The ACP agents, the rest (row 101c, `docs/t3code-parity.md:47`, `docs/code-editor.md:953`): registry entries that need environment variables offered with a card for ... | 293 for the variables |
-| 267 | The terminal daemon reconnecting in the same run (`docs/terminal-daemon.md:831`): after its connection to the helper dies, the app reconnects and replays instead of ... | 153j to turn it on |
 | 283 | The real checks of Manut AI on more than one machine (items 108a to 108n, all switched off): an hour of the app hidden with the relay steady ... | the owner |
 | 284 | Computer use on a real Mac: the owner's hands-on steps 1 to 18 (`docs/computer-use.md:355-408`), the suggested keys, and which agents get it beyond Claude Code chats ... | the owner |
 | 285 | Manut AI's threads MCP server with a real MCP program (items 103a to 103d, off): the switch on, one program listed, a read and a message card answered. | the owner |
@@ -108,7 +99,7 @@ Everything each depends on is done, and nothing waits on the owner.
 | 331e | Chat links need the owner (#550, #570): turn on `chatLinks` (`PUT /v1/admin/flags`) and set `WEB_ORIGIN` per environment, settle the words of use for sharing a chat and ... | the owner |
 | 332b | The operator console and what the API still sends (#485): four reads the console makes still answer with customers' names and words (`GET /v1/admin/pilot/actions` ... | the owner |
 
-## Later (32)
+## Later (31)
 
 | Item | What |
 | --- | --- |
@@ -125,7 +116,6 @@ Everything each depends on is done, and nothing waits on the owner.
 | 219 | A turn's end in the core (item 207): the steer queue (held messages sent one per turn), the trigger of a turn's Rewind point (`turn_files.rs` is Rust already) and the ... |
 | 221 | The second window reads the core (item 207): a window subscribes to the core for the sessions it shows and sends their commands to it; main's drain and publish stay for ... |
 | 222 | The phone's host reads the core (items 206 and 207): list, open and catch-up from the core's summaries and journal (the cursor is the journal's), Allow and answers ... |
-| 223 | Kit's dial, its cases shared (item 207): the dial's decisions from `code/kitAsks.ts` and the command reader's tests (`code/command/`) exported as one case file, so a ... |
 | 234c | Checking 234b's holes on a Mac that has the tools: podman, nerdctl, OpenTofu, git-annex, OpenCode 2.3.0 and `help.format=html` were not installed where 234b was built ... |
 | 237g | Customize's third tab, Budget and plan (the canvas's Brain.dc.html and Connections.dc.html top bar; `src/pages/CustomizePage.tsx:530-531`): the shop's plan and its AI ... |
 | 237h | The People board's LINE and sending pieces (`docs/people.md:283-289`): an invite sent for the owner by LINE or email (today the owner sends the link), an invite made for ... |
@@ -154,7 +144,7 @@ Everything each depends on is done, and nothing waits on the owner.
 | 188 | LINE: the owner cards and the morning brief on `feat/owner-line-cards` (not reviewed or merged), and the dry run on dev with a test LINE Official Account ... |
 | 189 | Payments: the owner's billing page and anything new about payments, slips or refunds. Parked by the owner, 23 Nov |
 
-## Checks left on merged items (27)
+## Checks left on merged items (29)
 
 What a merged row says was not verified or is left, usually a real device, account or signed build.
 
@@ -184,6 +174,8 @@ What a merged row says was not verified or is left, usually a real device, accou
 | 287 | lists for grep, rg, ag, sort, jq and yq and for the commands that go alone only at the higher levels; tree and fd, not installed here, take no option; Claude Code's "ultracode" keyword in a typed ... |
 | 293 | Kit asking for a secret mid-turn and "Move it out" for a key found in the code (each its own design: a new block and card, a value that reaches a command but not Kit's context); bringing the chat ... |
 | 299c | the lead restarts the queue so it runs the merged `pipeline-q.sh` |
+| 300b | the web's own sample data (Baan Mali, Thai candle messages) and the Code page's sample project (`docs/decisions/300b-general-words-rest.md`) |
+| 300c | the shop templates' catalog (`packages/shop-templates`), the Rust fixtures, the helper-access labels ("See sales") (`docs/decisions/300c-general-samples.md`) |
 | 310b | the first-launch ChatGPT step of row 311 |
 | 311 | the first-launch ChatGPT import step waits for 310 |
 | 348b | wiring debounced results and scope chips into the Search overlay (Screen 6) is not done here and stays with 340 (`docs/decisions/348b-mac-search.md`). |
