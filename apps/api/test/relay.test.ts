@@ -8,6 +8,7 @@ import { relayRoute, verifyHostHello } from "../src/relay";
 import { RelayObject } from "../src/relay-object";
 import vectors from "./fixtures/relay-v1-vectors.json";
 import { sourceWorker } from "./source-worker";
+import { waitUntil } from "./wait";
 
 /// Relay protocol v1 (docs/relay-protocol-v1.md), the Worker's half for the Mac: the routes, the
 /// kill switch, the upgrade gates and the host socket (A4b). Phone sockets arrive in A4c.
@@ -180,7 +181,7 @@ async function hostWithDevices(host: HostKey, devices: Device[] = [VECTOR_DEVICE
   const mac = await openHost(host.hostID);
   await authenticate(mac, host);
   for (const { device, tokenHash } of devices) mac.send({ t: "device", v: 1, id: device, tokenHash });
-  await vi.waitFor(async () =>
+  await waitUntil(async () =>
     expect(Object.keys((await stored(host.hostID)).devices ?? {})).toEqual(devices.map(({ device }) => device)));
   return mac;
 }
@@ -516,10 +517,11 @@ describe("relay host socket", () => {
     let authed: Socket;
     try {
       // This socket authenticates in time, then outlives its own deadline while alarms run.
-      RelayObject.authTimeoutMs = 300;
+      RelayObject.authTimeoutMs = 150;
       authed = await openHost(host.hostID);
+      const openedAt = Date.now();
       expect(await authenticate(authed, host)).toEqual({ t: "ready", v: 1, devices: [], hooks: [] });
-      await pause(400);
+      await pause(Math.max(0, openedAt + 170 - Date.now()));
       await runDurableObjectAlarm(stub);
       RelayObject.authTimeoutMs = 20;
       const pending = await openHost(host.hostID);
@@ -533,7 +535,7 @@ describe("relay host socket", () => {
     }
     // A socket that authenticated in time is never timed out.
     authed.send({ t: "status", v: 1, state: "available", at: 1 });
-    await vi.waitFor(async () => expect((await stored(host.hostID)).status).toEqual({ state: "available", at: 1 }));
+    await waitUntil(async () => expect((await stored(host.hostID)).status).toEqual({ state: "available", at: 1 }));
     expect(authed.ws.readyState).toBe(WebSocket.OPEN);
   });
 
@@ -547,7 +549,7 @@ describe("relay host socket", () => {
     try {
       late = await openHost(host.hostID);
       await challengeOf(late);
-      RelayObject.authTimeoutMs = 300;
+      RelayObject.authTimeoutMs = 200;
       early = await openHost(host.hostID);
       await challengeOf(early);
       RelayObject.authTimeoutMs = original;
@@ -562,7 +564,7 @@ describe("relay host socket", () => {
     expect(await alarmTime()).toBe(deadlines[0]);
     expect((await early.closed).code).toBe(CLOSE.unauthenticated);
     // With that socket gone, the alarm waits for the next deadline instead of none.
-    await vi.waitFor(async () => expect(await alarmTime()).toBe(deadlines[1]));
+    await waitUntil(async () => expect(await alarmTime()).toBe(deadlines[1]));
     expect(late.ws.readyState).toBe(WebSocket.OPEN);
   });
 
@@ -574,7 +576,7 @@ describe("relay host socket", () => {
     await challengeOf(pending);
     await runDurableObjectAlarm(stub);
     pending.ws.close(1000);
-    await vi.waitFor(async () =>
+    await waitUntil(async () =>
       expect(await runInDurableObject(stub, (_instance, state) => state.getWebSockets().length)).toBe(0));
     await new Promise((resolve) => setTimeout(resolve, 50));
     expect((await stored(host.hostID)).lastHostSeen).toBeUndefined();
@@ -588,12 +590,12 @@ describe("relay host socket", () => {
     const nonce = await challengeOf(second);
     // A socket that has not authenticated replaces nothing.
     first.send({ t: "status", v: 1, state: "available", at: 1 });
-    await vi.waitFor(async () => expect((await stored(host.hostID)).status).toEqual({ state: "available", at: 1 }));
+    await waitUntil(async () => expect((await stored(host.hostID)).status).toEqual({ state: "available", at: 1 }));
     second.send(await hello(host, nonce));
     expect(await second.next()).toEqual({ t: "ready", v: 1, devices: [], hooks: [] });
     expect((await first.closed).code).toBe(CLOSE.replaced);
     second.send({ t: "status", v: 1, state: "paused", at: 2 });
-    await vi.waitFor(async () => expect((await stored(host.hostID)).status).toEqual({ state: "paused", at: 2 }));
+    await waitUntil(async () => expect((await stored(host.hostID)).status).toEqual({ state: "paused", at: 2 }));
   });
 
   it("caps registered devices at 8 with error device_limit", async () => {
@@ -611,7 +613,7 @@ describe("relay host socket", () => {
     socket.send({ t: "revoke", v: 1, id: ids[1] });
     socket.send({ t: "device", v: 1, id: ids[8], tokenHash });
     const registered = [ids[0]!, ...ids.slice(2, 9)];
-    await vi.waitFor(async () => expect(Object.keys((await stored(host.hostID)).devices ?? {})).toEqual(registered));
+    await waitUntil(async () => expect(Object.keys((await stored(host.hostID)).devices ?? {})).toEqual(registered));
     expect((await stored(host.hostID)).devices?.[ids[0]!]).toEqual({ tokenHash: replacement });
     // The next hello is told the registered ids, never their hashes.
     expect(await authenticate(await openHost(host.hostID), host)).toEqual({ t: "ready", v: 1, devices: registered, hooks: [] });
@@ -625,12 +627,12 @@ describe("relay host socket", () => {
     const replacement = base64url(await crypto.subtle.digest("SHA-256", encoder.encode("another test-only token")));
     const devices = async () => (await stored(host.hostID)).devices;
     socket.send(vectors.messages.hostOutbound[1]!);
-    await vi.waitFor(async () => expect(await devices()).toEqual({ [device]: { tokenHash } }));
+    await waitUntil(async () => expect(await devices()).toEqual({ [device]: { tokenHash } }));
     socket.send({ t: "device", v: 1, id: device, tokenHash: replacement });
-    await vi.waitFor(async () => expect(await devices()).toEqual({ [device]: { tokenHash: replacement } }));
+    await waitUntil(async () => expect(await devices()).toEqual({ [device]: { tokenHash: replacement } }));
     socket.send({ t: "revoke", v: 1, id: deviceID(0) });
     socket.send(vectors.messages.hostOutbound[2]!);
-    await vi.waitFor(async () => expect(await devices()).toEqual({}));
+    await waitUntil(async () => expect(await devices()).toEqual({}));
     expect(socket.ws.readyState).toBe(WebSocket.OPEN);
   });
 
@@ -645,7 +647,7 @@ describe("relay host socket", () => {
     expect(seen.lastHostSeen).toBeGreaterThanOrEqual(before);
     expect(seen.lastHostSeen).toBeLessThanOrEqual(Math.floor(Date.now() / 1000));
     socket.send(vectors.messages.hostOutbound[3]!);
-    await vi.waitFor(async () =>
+    await waitUntil(async () =>
       expect((await stored(host.hostID)).status).toEqual({ state: "paused", at: 1789000000 }));
     // The relay last saw the Mac at its hello, at each alarm while its socket is open, and when it closed.
     const forget = () => runInDurableObject(stub, (_instance, state) => state.storage.put("lastHostSeen", 1));
@@ -656,7 +658,7 @@ describe("relay host socket", () => {
     expect((await stored(host.hostID)).lastHostSeen).toBeGreaterThanOrEqual(before);
     await forget();
     socket.ws.close(1000);
-    await vi.waitFor(async () => expect((await stored(host.hostID)).lastHostSeen).toBeGreaterThanOrEqual(before));
+    await waitUntil(async () => expect((await stored(host.hostID)).lastHostSeen).toBeGreaterThanOrEqual(before));
   });
 
   it("a fifth unauthenticated socket from one source group is refused; an object holds at most sixteen", async () => {
@@ -727,7 +729,7 @@ describe("relay host socket", () => {
     ];
     for (const message of ignored) socket.send(message);
     socket.send({ t: "status", v: 1, state: "sleeping", at: 5 });
-    await vi.waitFor(async () => expect((await stored(host.hostID)).status).toEqual({ state: "sleeping", at: 5 }));
+    await waitUntil(async () => expect((await stored(host.hostID)).status).toEqual({ state: "sleeping", at: 5 }));
     expect(socket.ws.readyState).toBe(WebSocket.OPEN);
 
     const { device, tokenHash } = vectors.deviceToken;
@@ -797,7 +799,7 @@ describe("relay host socket", () => {
     expect(await socket.next()).toEqual({ t: "ready", v: 1, devices: [], hooks: [] });
     await evictDurableObject(stub);
     socket.send({ t: "status", v: 1, state: "available", at: 3 });
-    await vi.waitFor(async () => expect((await stored(host.hostID)).status).toEqual({ state: "available", at: 3 }));
+    await waitUntil(async () => expect((await stored(host.hostID)).status).toEqual({ state: "available", at: 3 }));
   });
 });
 
@@ -875,7 +877,7 @@ describe("relay phone socket", () => {
     const host = await freshHost();
     const mac = await hostWithDevices(host);
     mac.ws.close(1000);
-    await vi.waitFor(async () => expect(await socketCount(host.hostID)).toBe(0));
+    await waitUntil(async () => expect(await socketCount(host.hostID)).toBe(0));
     const phone = await openPhone(host.hostID);
     phone.send(vectors.messages.phoneOutbound[0]!);
     const told = (await phone.next()) as Message;
@@ -887,11 +889,11 @@ describe("relay phone socket", () => {
     const host = await freshHost();
     const mac = await hostWithDevices(host);
     mac.send(vectors.messages.hostOutbound[3]!);
-    await vi.waitFor(async () => expect((await stored(host.hostID)).status?.state).toBe("paused"));
+    await waitUntil(async () => expect((await stored(host.hostID)).status?.state).toBe("paused"));
     for (const macOpen of [true, false]) {
       if (!macOpen) {
         mac.ws.close(1000);
-        await vi.waitFor(async () => expect(await socketCount(host.hostID)).toBe(0));
+        await waitUntil(async () => expect(await socketCount(host.hostID)).toBe(0));
       }
       // Paused explains itself whether or not the Mac's socket is still open.
       const phone = await openPhone(host.hostID);
@@ -972,7 +974,7 @@ describe("relay phone socket", () => {
       expect(await mac.next()).toEqual({ t: "close", v: 1, stream, reason: "over_budget" });
       // The Mac's socket stays open, but no phone gets in for the rest of the UTC day.
       mac.send({ t: "status", v: 1, state: "available", at: 4 });
-      await vi.waitFor(async () => expect((await stored(host.hostID)).status).toEqual({ state: "available", at: 4 }));
+      await waitUntil(async () => expect((await stored(host.hostID)).status).toEqual({ state: "available", at: 4 }));
       const refused = await openPhone(host.hostID);
       refused.send(vectors.messages.phoneOutbound[0]!);
       expect((await refused.closed).code).toBe(CLOSE.overBudget);
@@ -1027,7 +1029,7 @@ describe("relay phone socket", () => {
     const stub = relayStub(host.hostID);
     const mac = await hostWithDevices(host);
     mac.send({ t: "status", v: 1, state: "available", at: 1 });
-    await vi.waitFor(async () => expect((await stored(host.hostID)).status).toEqual({ state: "available", at: 1 }));
+    await waitUntil(async () => expect((await stored(host.hostID)).status).toEqual({ state: "available", at: 1 }));
     const forget = () => runInDurableObject(stub, (_instance, state) =>
       state.storage.put("lastHostSeen", Math.floor(Date.now() / 1000) - 120));
     const original = RelayObject.idleRetentionMs;
@@ -1037,10 +1039,11 @@ describe("relay phone socket", () => {
       await forget();
       await runDurableObjectAlarm(stub);
       expect((await stored(host.hostID)).devices).toEqual({ [VECTOR_DEVICE.device]: { tokenHash: VECTOR_DEVICE.tokenHash } });
-      // Its socket closing counts as being seen, so the alarm right after keeps everything too.
+      // Its socket closing counts as being seen, so wait until webSocketClose records lastHostSeen before the alarm runs.
+      const closedAt = Math.floor(Date.now() / 1000);
       mac.ws.close(1000);
-      await vi.waitFor(async () => expect(await socketCount(host.hostID)).toBe(0));
-      await pause(50);
+      await waitUntil(async () => expect(await socketCount(host.hostID)).toBe(0));
+      await waitUntil(async () => expect((await stored(host.hostID)).lastHostSeen).toBeGreaterThanOrEqual(closedAt));
       await runDurableObjectAlarm(stub);
       expect((await stored(host.hostID)).devices).toBeDefined();
       // No socket, and last seen longer ago than the window: the object forgets the Mac.
@@ -1081,7 +1084,7 @@ describe("relay phone socket", () => {
       mac.send(signed);
       await mac.next();
       mac.send({ t: "device", v: 1, id: VECTOR_DEVICE.device, tokenHash: VECTOR_DEVICE.tokenHash });
-      await vi.waitFor(async () => expect((await stored(host.hostID)).devices).toBeDefined());
+      await waitUntil(async () => expect((await stored(host.hostID)).devices).toBeDefined());
       const { phone, stream } = await connectPhone(mac, host.hostID);
       const secret = encoder.encode("frame-bytes-that-never-reach-a-log");
       phone.send(secret);
@@ -1092,7 +1095,7 @@ describe("relay phone socket", () => {
       await mac.next();
       mac.send(vectors.messages.hostOutbound[2]!);
       mac.ws.close(1000);
-      await vi.waitFor(async () => expect(await socketCount(host.hostID)).toBe(0));
+      await waitUntil(async () => expect(await socketCount(host.hostID)).toBe(0));
       const calls = spies.flatMap((spy) => spy.mock.calls);
       const logged = calls.map((args) => args.map((arg) => String(arg)).join(" ")).join("\n");
       for (const value of [host.key, signed.sig as string, nonce, VECTOR_DEVICE.token, VECTOR_DEVICE.tokenHash,

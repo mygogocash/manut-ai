@@ -592,7 +592,8 @@ describe("event wait long-poll", () => {
     expect((await createTask(owner, taskId, id)).status).toBe(200);
     const tip = ((await (await call(owner, "GET", `/v1/tasks/${taskId}/events`)).json()) as { tip: number }).tip;
     const waiting = call(owner, "GET", `/v1/tasks/${taskId}/events/wait?after=${tip}&timeoutMs=8000`);
-    await delay(300);
+    // Wait briefly so the long-poll enters its sleep before the command lands, then wake on the first 250ms poll cycle.
+    await delay(60);
     const queued = await call(owner, "POST", `/v1/tasks/${taskId}/commands`, { type: "queue" }, { "idempotency-key": freshKey() });
     expect(queued.status).toBe(200);
     const delivered = (await (await waiting).json()) as { events: { seq: number }[]; tip: number };
@@ -606,12 +607,13 @@ describe("event wait long-poll", () => {
     expect((await createTask(owner, taskId, id)).status).toBe(200);
     const tip = ((await (await call(owner, "GET", `/v1/tasks/${taskId}/events`)).json()) as { tip: number }).tip;
     const started = Date.now();
-    const wait = await call(owner, "GET", `/v1/tasks/${taskId}/events/wait?after=${tip}&timeoutMs=600`);
+    // 200ms sits above the route's 100ms floor so the wait completes after one 250ms poll cycle instead of three.
+    const wait = await call(owner, "GET", `/v1/tasks/${taskId}/events/wait?after=${tip}&timeoutMs=200`);
     expect(wait.status).toBe(200);
     const body = (await wait.json()) as { events: unknown[]; tip: number; waitedMs: number };
     expect(body.events).toEqual([]);
     expect(body.tip).toBe(tip);
-    expect(Date.now() - started).toBeGreaterThanOrEqual(400);
+    expect(Date.now() - started).toBeGreaterThanOrEqual(150);
   });
 
   it("non-members cannot wait on company tasks and cursors validate", async () => {

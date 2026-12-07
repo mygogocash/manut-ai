@@ -5,6 +5,7 @@ import worker, { type Env } from "../src/index";
 import { RelayObject } from "../src/relay-object";
 import { WEB_PUSH_HOSTS, webPushAddress } from "../src/web-push";
 import { sourceWorker } from "./source-worker";
+import { waitUntil } from "./wait";
 
 /// Push (item 78d, docs/remote-access.md, "Push"; docs/relay-protocol-v1.md, `webpush` and `push`): the Mac gives one
 /// of its own devices a push address on a known push service, and the relay wakes it with a Web Push that carries
@@ -124,7 +125,7 @@ async function macWith(devices: Device[], key?: PushKey) {
   mac.send({ t: "hello", v: 1, key: host.key, sig: await host.sign(`gospark-relay-v1|host|${host.hostID}|${challenge.nonce as string}`) });
   expect(await mac.next()).toMatchObject({ t: "ready" });
   for (const { device, tokenHash } of devices) mac.send({ t: "device", v: 1, id: device, tokenHash });
-  await vi.waitFor(async () => expect(Object.keys((await stored(host.hostID)).devices ?? {})).toEqual(devices.map((d) => d.device)));
+  await waitUntil(async () => expect(Object.keys((await stored(host.hostID)).devices ?? {})).toEqual(devices.map((d) => d.device)));
   if (key) await setEnv(host.hostID, { WEB_PUSH_PUBLIC_KEY: key.publicKey, WEB_PUSH_PRIVATE_KEY: key.privateKey });
   return { host, mac };
 }
@@ -132,7 +133,7 @@ async function macWith(devices: Device[], key?: PushKey) {
 /// Gives `device` its push address and waits until the relay holds it.
 async function givePush(mac: Socket, hostID: string, device: string, endpoint: string): Promise<void> {
   mac.send({ t: "webpush", v: 1, id: device, endpoint });
-  await vi.waitFor(async () => expect((await stored(hostID)).devices?.[device]?.webPush).toBe(endpoint));
+  await waitUntil(async () => expect((await stored(hostID)).devices?.[device]?.webPush).toBe(endpoint));
 }
 
 type Sent = { url: string; method: string; headers: Headers; body: Uint8Array };
@@ -203,10 +204,10 @@ describe("webpush", () => {
     await givePush(mac, host.hostID, phone.device, APPLE);
     expect((await stored(host.hostID)).devices).toEqual({ [phone.device]: { tokenHash: phone.tokenHash, webPush: APPLE } });
     mac.send({ t: "webpush", v: 1, id: phone.device, endpoint: null });
-    await vi.waitFor(async () => expect((await stored(host.hostID)).devices).toEqual({ [phone.device]: { tokenHash: phone.tokenHash } }));
+    await waitUntil(async () => expect((await stored(host.hostID)).devices).toEqual({ [phone.device]: { tokenHash: phone.tokenHash } }));
     await givePush(mac, host.hostID, phone.device, GOOGLE);
     mac.send({ t: "revoke", v: 1, id: phone.device });
-    await vi.waitFor(async () => expect((await stored(host.hostID)).devices).toEqual({}));
+    await waitUntil(async () => expect((await stored(host.hostID)).devices).toEqual({}));
   });
 
   it("is refused from a phone, as its hello or after it", async () => {
@@ -265,7 +266,7 @@ describe("push", () => {
     const sent = pushServices();
     // The third device has no address, and the second is not named.
     mac.send({ t: "push", v: 1, kind: "decision", devices: [one!.device, three!.device] });
-    await vi.waitFor(() => expect(sent).toHaveLength(1));
+    await waitUntil(() => expect(sent).toHaveLength(1));
     const [request] = sent;
     expect(request!.url).toBe(APPLE);
     expect(request!.method).toBe("POST");
@@ -277,7 +278,7 @@ describe("push", () => {
     await checkVapid(request!.headers.get("authorization"), key, APPLE);
     // Named by no one, every device with an address is woken.
     mac.send({ t: "push", v: 1, kind: "decision" });
-    await vi.waitFor(() => expect(sent).toHaveLength(3));
+    await waitUntil(() => expect(sent).toHaveLength(3));
     expect(sent.slice(1).map((s) => s.url).sort()).toEqual([APPLE, MOZILLA].sort());
     await checkVapid(sent.find((s) => s.url === MOZILLA)!.headers.get("authorization"), key, MOZILLA);
   });
@@ -316,7 +317,7 @@ describe("push", () => {
       const sent = pushServices();
       mac.send({ t: "push", v: 1, kind: "decision" });
       mac.send({ t: "push", v: 1, kind: "decision" });
-      await vi.waitFor(() => expect(sent).toHaveLength(2));
+      await waitUntil(() => expect(sent).toHaveLength(2));
       mac.send({ t: "push", v: 1, kind: "decision" });
       expect(await mac.next()).toEqual({ t: "error", v: 1, code: "push_limit" });
       expect(sent).toHaveLength(2);
@@ -324,7 +325,7 @@ describe("push", () => {
       // The next hour starts afresh.
       await runInDurableObject(relayStub(host.hostID), (_instance, state) => state.storage.put("pushes", { hour: 1, count: 2 }));
       mac.send({ t: "push", v: 1, kind: "decision" });
-      await vi.waitFor(() => expect(sent).toHaveLength(3));
+      await waitUntil(() => expect(sent).toHaveLength(3));
     } finally {
       RelayObject.pushesPerHour = original;
     }
