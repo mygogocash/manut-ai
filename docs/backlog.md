@@ -6,7 +6,7 @@ An item's row in the plan and the design document it names are its spec; `docs/b
 an item in flight. Each item is also a GitHub issue titled `[id]`, labelled `backlog: ...` and `area: ...`, on the
 project [Manut AI backlog](https://github.com/orgs/mygogocash/projects/20), kept in step by `github-backlog.py`.
 
-In flight 18, ready to build 44, waiting on another item 9, waiting on the owner 24, later 32, parked 4.
+In flight 18, ready to build 43, waiting on another item 9, waiting on the owner 24, later 32, parked 4.
 
 ## In flight (18)
 
@@ -33,7 +33,7 @@ Started on a branch and not merged; the lead reviews each before it merges.
 | 348 | `feat/search-api` | Full-text global search API (mobile redesign Phase 3): `POST /v1/search` and `POST /v1/web/search` (the words in a body, never a URL; rate-limited, tenant and role ... | Opus |
 | 349 | `feat/cloud-push` | Cloud shop push notifications and notification prefs (mobile redesign Phase 3): extend APNs and Web Push from `RelayObject` (Macs) to `TenantObject` shop events ... | Opus |
 
-## Ready to build (44)
+## Ready to build (43)
 
 Everything each depends on is done, and nothing waits on the owner.
 
@@ -82,7 +82,6 @@ Everything each depends on is done, and nothing waits on the owner.
 | 335e | The Mac message form's send button in the phone's box has an inline `minHeight: 44` (`OWNER_TAP`, `packages/ui-kit/src/owner.tsx:12`), which CSS cannot raise to 48 ... | Haiku |
 | 341g | The phone reads the workspace, the rest (#571): replying to a task chat from the phone, what a feed post opens and older pages of the feed. Size M | Sonnet |
 | 343c | Attachments, the rest (#537): the phone's composer sends a file with no words (the wire allows it; the composer still needs words). Size S | Sonnet |
-| 344c | Keep the active workspace across a reload on `/app/` (#519): no pref for it in 335c's store yet. Size S | Sonnet |
 
 ## Waiting on another item (9)
 
