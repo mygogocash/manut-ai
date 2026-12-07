@@ -77,6 +77,7 @@ mod remote_door;
 mod local_door;
 mod local_socket;
 mod remote_keys;
+mod remote_channel;
 mod remote_gate;
 mod remote_passkey;
 #[cfg(all(test, unix))]
@@ -775,6 +776,8 @@ fn remote_switch(on: bool) {
     // Work's grace never outlives the switch (item 206, remote_gate.rs): turned on again, every channel asks anew.
     if !on {
         remote_gate::reset();
+        // Nor does any session (item 206c): turned on again, every phone says its hello anew.
+        remote_channel::reset();
     }
 }
 
@@ -3391,6 +3394,12 @@ fn commands(invoke: tauri::ipc::Invoke) -> bool {
         remote_gate::remote_passkey_verify,
         remote_gate::remote_passkey_spend,
         remote_gate::remote_passkey_revoke,
+        remote_channel::remote_channel_hello,
+        remote_channel::remote_channel_finish,
+        remote_channel::remote_channel_open,
+        remote_channel::remote_channel_seal,
+        remote_channel::remote_channel_close,
+        remote_channel::remote_channel_reset,
         remote_pairing,
         remote_host_make,
         remote_host_sign,

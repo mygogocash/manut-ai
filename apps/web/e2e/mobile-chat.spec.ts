@@ -165,3 +165,31 @@ test("on a Mac that does not list send_file, the composer has no +", async ({ pa
   await expect(page.getByTestId("chat-composer")).toBeVisible();
   await expect(page.getByRole("button", { name: "Attach a text file" })).toHaveCount(0);
 });
+
+// qaios2 (7 Dec 2026): in Practice the pill sits in the title's row, so the header is one row of round buttons and the title,
+// not two stacked (about 150 px on a phone before), and nothing in the row overlaps or runs off the screen.
+for (const chat of ["companion", "task"] as const) test(`Practice shares the ${chat} title's row at this width, and the header is one row tall`, async ({ page }) => {
+  await open(page, `chat=${chat}&practice=1`);
+  const screen = page.viewportSize()?.width ?? 0;
+  const pill = (await page.getByTestId("phone-practice-note").boundingBox())!;
+  const title = (await page.getByTestId("phone-title").boundingBox())!;
+  const menu = (await page.getByTestId("phone-practice-tag").boundingBox())!;
+  const top = (await page.locator(".ps-top").boundingBox())!;
+  expect(menu.width).toBeGreaterThan(0);
+  // the same row: the pill's middle is inside the title's vertical span, and it is beside the title, not under it
+  expect(pill.y + pill.height / 2).toBeGreaterThan(title.y);
+  expect(pill.y + pill.height / 2).toBeLessThan(title.y + title.height);
+  expect(pill.x).toBeGreaterThanOrEqual(title.x + title.width - 1);
+  expect(pill.x + pill.width).toBeLessThanOrEqual(screen);
+  expect(top.height).toBeLessThan(80);
+  expect(await page.evaluate(() => document.documentElement.scrollWidth - innerWidth)).toBeLessThanOrEqual(0);
+  // Exit is still a 44-point press
+  expect((await page.getByTestId("phone-leave-practice").boundingBox())!.height).toBeGreaterThanOrEqual(44);
+});
+
+test("Stop is drawn for a running chat only, not for one that waits for the person", async ({ page }) => {
+  await open(page, "chat=task");
+  await expect(page.getByTestId("phone-stop")).toBeVisible();
+  await open(page, "chat=companion");
+  await expect(page.getByTestId("phone-stop")).toHaveCount(0);
+});

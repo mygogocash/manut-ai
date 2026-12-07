@@ -757,3 +757,15 @@ describe("the drawer's swipe actions", () => {
     expect(rule(frame, ".pf-swipe:not([data-open]) .pf-swipe-acts")["visibility"]).toBe("hidden");
   });
 });
+
+describe("the phone-only shell rules of qaios2", () => {
+  const shell = readFileSync(join(PACKAGE, "src/shell/shell.css"), "utf8");
+  const selectors = parseCss(strip(shell)).map((r) => r.selector);
+
+  it("clamps the Practice row's title and drops the empty end slot on a phone only, so the iPad's layout does not move", () => {
+    expect(selectors).toContain(".pf-shell:not([data-wide]) .ps-row:has(.ps-slot-practice) .pc-head-pill");
+    expect(selectors).toContain(".pf-shell:not([data-wide]) .ps-slot-end[data-empty]");
+    expect(selectors).not.toContain(".ps-row:has(.ps-slot-practice) .pc-head-pill");
+    expect(selectors).not.toContain(".ps-slot-end[data-empty]");
+  });
+});
