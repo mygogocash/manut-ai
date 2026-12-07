@@ -414,6 +414,8 @@ export function ChatPage({ s, words, remote, place, now, companion = false, call
       <div
         ref={scroller}
         className="pf-scroll pc-scroll"
+        // Focusable by script only, so the focus has somewhere to land when Stop leaves on a chat with no composer.
+        tabIndex={-1}
         onScroll={(e) => {
           const el = e.currentTarget;
           atEnd.current = el.scrollTop + el.clientHeight >= el.scrollHeight - 80;
@@ -464,16 +466,19 @@ export function ChatPage({ s, words, remote, place, now, companion = false, call
             </p>
           )}
           {canStop && (
-            <Button
-              kind="icon"
-              label={open?.stopping ? m.stopping : m.stop}
-              busy={open?.stopping}
-              className="pf-round"
-              onClick={() => void remote.stop()}
-              testId="phone-stop"
-            >
-              <StopIcon />
-            </Button>
+            <>
+              <StopFocusKeeper />
+              <Button
+                kind="icon"
+                label={open?.stopping ? m.stopping : m.stop}
+                busy={open?.stopping}
+                className="pf-round"
+                onClick={() => void remote.stop()}
+                testId="phone-stop"
+              >
+                <StopIcon />
+              </Button>
+            </>
           )}
         </div>
         <p className="k-vh" aria-live="polite">
@@ -482,6 +487,24 @@ export function ChatPage({ s, words, remote, place, now, companion = false, call
       </footer>
     </>
   );
+}
+
+/**
+ * Renders nothing. It sits just before Stop, so that when Stop leaves (the chat starts waiting for the person) while it holds the
+ * focus, the focus moves to the composer first and a keyboard or screen-reader user is not dropped at the top of the page. Its
+ * cleanup runs before Stop is taken out of the page, so the focus is still on Stop when it looks.
+ */
+function StopFocusKeeper() {
+  useLayoutEffect(
+    () => () => {
+      const here = document.activeElement;
+      if (here?.getAttribute("data-testid") !== "phone-stop") return;
+      // A phone that only watches has no composer: the thread itself takes the focus then, so it is never dropped on the body.
+      (document.querySelector<HTMLElement>(".pf-send textarea:not([disabled])") ?? document.querySelector<HTMLElement>(".pc-scroll"))?.focus();
+    },
+    [],
+  );
+  return null;
 }
 
 /** A skeleton answer while the chat loads, in the shape of one: the person's line, then the reply's. */

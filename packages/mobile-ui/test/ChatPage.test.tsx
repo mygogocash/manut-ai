@@ -434,6 +434,29 @@ describe("Stop", () => {
     expect(screen.queryByTestId("phone-stop")).toBeNull();
   });
 
+  it("hands the focus to the composer when the chat starts waiting while Stop holds it", () => {
+    const opts = { chat: "agent:7", allowed: ["allow", "reply", "stop", "send"] };
+    const { again } = show(viewOf({ chat: "agent:7", open: openChat({ chat: "agent:7", state: "working" }) }), opts);
+    screen.getByTestId("phone-stop").focus();
+    expect(document.activeElement).toBe(screen.getByTestId("phone-stop"));
+    again(viewOf({ chat: "agent:7", open: openChat({ chat: "agent:7", state: "needs_you" }) }), "agent:7");
+    expect(screen.queryByTestId("phone-stop")).toBeNull();
+    expect(document.activeElement?.tagName).toBe("TEXTAREA");
+  });
+
+  it("hands the focus to the thread when there is no composer to take it", () => {
+    const { again } = show(viewOf({ open: openChat({ state: "working" }) }));
+    screen.getByTestId("phone-stop").focus();
+    again(viewOf({ open: openChat({ state: "needs_you" }) }));
+    expect(document.activeElement?.className).toContain("pc-scroll");
+  });
+
+  it("does not move the focus when Stop leaves while it is elsewhere", () => {
+    const { again } = show(viewOf({ open: openChat({ state: "working" }) }));
+    again(viewOf({ open: openChat({ state: "needs_you" }) }));
+    expect(document.activeElement).toBe(document.body);
+  });
+
   it("says it is stopping, and is busy, while the stop is on its way", () => {
     show(viewOf({ open: openChat({ state: "working", stopping: true }) }));
     const button = screen.getByRole("button", { name: m.stopping });

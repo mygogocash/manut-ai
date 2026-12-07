@@ -92,8 +92,9 @@
   overflow-wrap: anywhere;
 }
 /* A task chat's long title shares the row with the pill, so it is held to two lines with an ellipsis rather than growing the
-   header to four (the full title stays in the heading for a screen reader, and in the drawer). */
-.ps-row:has(.ps-slot-practice) .pc-head-pill {
+   header to four (the full title stays in the heading for a screen reader, and in the drawer). Phone only: beside the iPad's
+   sidebar the row is wide and the title keeps wrapping whole, as it did before. */
+.pf-shell:not([data-wide]) .ps-row:has(.ps-slot-practice) .pc-head-pill {
   display: -webkit-box;
   -webkit-box-orient: vertical;
   -webkit-line-clamp: 2;
@@ -101,8 +102,9 @@
   white-space: normal;
   overflow: hidden;
 }
-/* No page button and Practice showing: the end slot is only a spacer, so it is dropped and the title keeps its width. */
-.ps-slot-end[data-empty] {
+/* No page button and Practice showing: the end slot is only a spacer, so it is dropped and the title keeps its width. Phone
+   only: the iPad's layout keeps the slot, so its centred title does not move. */
+.pf-shell:not([data-wide]) .ps-slot-end[data-empty] {
   display: none;
 }
 
