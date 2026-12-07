@@ -248,21 +248,23 @@ const TABLE: Record<string, Row[]> = {
   ],
   // terraform 1.15.5: each read's `-help`
   terraform: [
-    ["terraform plan -no-color -input=false", "alone"],
-    ["terraform plan -var-file=prod.tfvars", "alone"],
-    ["terraform plan -target=module.web -refresh=false", "alone"],
-    ["terraform plan -var 'region=ap-southeast-1'", "alone"],
-    ["terraform plan -detailed-exitcode -lock-timeout=60s", "alone"],
     ["terraform validate -json", "alone"],
     ["terraform validate -no-color", "alone"],
     ["terraform show -no-color", "alone"],
-    // the legacy local state file, and options nobody read
+    // A plan runs the project's own configuration and reaches the network with the person's sign-ins, so it is not a
+    // read and asks with any option (the owner, 6 Dec 2026, item 293); it went alone with these until then
+    ["terraform plan", "ask"],
+    ["terraform plan -no-color -input=false", "ask"],
+    ["terraform plan -var-file=prod.tfvars", "ask"],
+    ["terraform plan -target=module.web -refresh=false", "ask"],
+    ["terraform plan -var 'region=ap-southeast-1'", "ask"],
+    ["terraform plan -detailed-exitcode -lock-timeout=60s", "ask"],
     ["terraform plan -state=old.tfstate", "ask"],
     ["terraform plan -frobnicate", "ask"],
+    // options nobody read
     ["terraform validate -frobnicate", "ask"],
     ["terraform show -no-color -frobnicate", "ask"],
-    // OpenTofu's own list since item 234b (`command.reads2.test.ts`)
-    ["tofu plan -no-color", "alone"],
+    ["tofu plan -no-color", "ask"],
   ],
   // helm 4 (main at 54a8b35) and helm 3.22 (d6c1a0e): their flag definitions, read in the source, since helm is not
   // installed here
@@ -301,6 +303,66 @@ describe("item 234: the everyday reads, from per-program option allow-lists", ()
 
   it("has, for every program, a read that goes alone and one that asks", () => {
     for (const [program, rows] of Object.entries(TABLE)) {
+      expect([program, rows.some(([, w]) => w === "alone"), rows.some(([, w]) => w === "ask")]).toEqual([program, true, true]);
+    }
+  });
+});
+
+// Item 287: the owner answered on 6 Dec 2026 that only listed options go without an ask, so every other everyday read is
+// held to a list from its own manual on this Mac (`MORE_READ_OPTIONS` in `command/reads.ts`). Each program has a row that
+// goes alone with options of its list, and one that asks with an option its list does not hold; the `ask` rows all went
+// alone before item 287.
+const MORE: Record<string, Row[]> = {
+  head: [["head -n 20 a.txt", "alone"], ["head -20 a.txt", "alone"], ["head --lines=20 a.txt", "ask"]],
+  tail: [["tail -n 100 -f logs/dev.log", "alone"], ["tail -r a.txt", "alone"], ["tail --pid=1 a.txt", "ask"]],
+  wc: [["wc -lw a.txt", "alone"], ["wc --libxo=json,warn a.txt", "ask"]],
+  diff: [["diff -u a.txt b.txt", "alone"], ["diff -ru --exclude=node_modules a b", "alone"], ["diff --to-file=b.txt a.txt", "ask"]],
+  cmp: [["cmp -s a.bin b.bin", "alone"], ["cmp --bytes=10 a.bin b.bin", "alone"], ["cmp -i 4 a.bin b.bin", "ask"]],
+  comm: [["comm -12 a.txt b.txt", "alone"], ["comm --check-order a.txt b.txt", "ask"]],
+  cut: [["cut -d, -f1 data.csv", "alone"], ["cut --output-delimiter=x -f1 a.txt", "ask"]],
+  tr: [["tr -d x", "alone"], ["tr --delete x", "ask"]],
+  nl: [["nl -ba a.txt", "alone"], ["nl --number-format=ln a.txt", "ask"]],
+  fold: [["fold -w 80 a.txt", "alone"], ["fold --width=80 a.txt", "ask"]],
+  rev: [["rev a.txt", "alone"], ["rev -x a.txt", "ask"]],
+  uniq: [["uniq -c names.txt", "alone"], ["uniq --count names.txt", "alone"], ["uniq -z names.txt", "ask"]],
+  xxd: [["xxd -c 8 a.bin", "alone"], ["xxd -ps a.bin", "ask"]],
+  less: [["less -SR a.txt", "alone"], ["less --lesskey-src=k a.txt", "ask"]],
+  basename: [["basename -s .ts src/a.ts", "alone"], ["basename --suffix=.ts src/a.ts", "ask"]],
+  dirname: [["dirname src/a.ts", "alone"], ["dirname -z src/a.ts", "ask"]],
+  realpath: [["realpath -q src", "alone"], ["realpath -e src", "ask"]],
+  readlink: [["readlink -f src", "alone"], ["readlink --canonicalize src", "ask"]],
+  stat: [["stat -f %z package.json", "alone"], ["stat --printf=%s package.json", "ask"]],
+  which: [["which -a node", "alone"], ["which --skip-alias node", "ask"]],
+  uname: [["uname -a", "alone"], ["uname --all", "ask"]],
+  pwd: [["pwd -P", "alone"], ["pwd --physical", "ask"]],
+  sleep: [["sleep 1", "alone"], ["sleep --help", "ask"]],
+  id: [["id -un", "alone"], ["id --user", "ask"]],
+  date: [["date -u +%s", "alone"], ["date -v+1d", "alone"], ["date --iso-8601", "ask"]],
+  test: [["test -f package.json", "alone"], ["test -d src -a -f a.txt", "alone"], ["test -n x -o -z y", "alone"], ["test --frobnicate a", "ask"]],
+  du: [["du -sh node_modules", "alone"], ["du -d 1 src", "alone"], ["du --libxo=json src", "ask"]],
+  df: [["df -h", "alone"], ["df --libxo=json", "ask"]],
+  column: [["column -t -s, data.csv", "alone"], ["column --table data.csv", "ask"]],
+  od: [["od -c a.bin", "alone"], ["od --format=x1 a.bin", "ask"]],
+  hexdump: [["hexdump -C a.bin", "alone"], ["hexdump -f fmt.txt a.bin", "ask"]],
+  strings: [["strings -n 8 a.bin", "alone"], ["strings --radix=x a.bin", "ask"]],
+  file: [["file -b --mime-type public/logo.png", "alone"], ["file -m magic.mgc a.bin", "ask"], ["file -f list.txt", "ask"]],
+  md5: [["md5 -q a.bin", "alone"], ["md5sum --tag a.bin", "alone"], ["md5sum -c sums.txt", "ask"], ["shasum -a 256 a.bin", "alone"], ["shasum --check sums.txt", "ask"]],
+  ps: [["ps -ax", "alone"], ["ps -o pid,command -p 1", "alone"], ["ps --forest", "ask"]],
+  lsof: [["lsof -nP -i :3000", "alone"], ["lsof -t -i:5173", "alone"], ["lsof -K a", "ask"]],
+  // not installed on the Mac that read the manuals: no list, so any option asks
+  tree: [["tree src", "alone"], ["tree -L 2 src", "ask"]],
+  fd: [["fd checkout src", "alone"], ["fd -e ts", "ask"]],
+};
+
+describe("item 287: every other everyday read, from per-program option allow-lists", () => {
+  for (const [program, rows] of Object.entries(MORE)) {
+    it(`${program}: each command gets its verdict`, () => {
+      expect(wrong(rows)).toEqual([]);
+    });
+  }
+
+  it("has, for every program, a read that goes alone and one that asks", () => {
+    for (const [program, rows] of Object.entries(MORE)) {
       expect([program, rows.some(([, w]) => w === "alone"), rows.some(([, w]) => w === "ask")]).toEqual([program, true, true]);
     }
   });

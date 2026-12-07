@@ -92,6 +92,9 @@ export interface FakeApi {
   on(method: string, path: string, ...answers: (FakeAnswer | ((req: Recorded) => FakeAnswer))[]): FakeApi;
   /** The requests made to `method path`. */
   to(method: string, path: string): Recorded[];
+  /** Holds back the answer of the next request to `method path` that `when` accepts (any, without it): the API handles it on arrival, as
+   *  it would, and only its answer waits until `release` is called. For a test about answers that arrive out of order. */
+  hold(method: string, path: string, when?: (req: Recorded) => boolean): { release(): void };
   /** The text the API answered `req` with, for a test that checks what was sent back and not only what was asked. */
   replyTo(req: Recorded): string | undefined;
 }
@@ -100,8 +103,15 @@ export function fakeApi(): FakeApi {
   const calls: Recorded[] = [];
   const replies = new WeakMap<Recorded, string>();
   const routes = new Map<string, (FakeAnswer | ((req: Recorded) => FakeAnswer))[]>();
+  const holds: { key: string; when: (req: Recorded) => boolean; gate: Promise<void> }[] = [];
   const api: FakeApi = {
     calls,
+    hold(method, path, when = () => true) {
+      let release = () => {};
+      const gate = new Promise<void>((resolve) => (release = resolve));
+      holds.push({ key: `${method} ${path}`, when, gate });
+      return { release };
+    },
     replyTo: (req) => replies.get(req),
     on(method, path, ...answers) {
       routes.set(`${method} ${path}`, answers);
@@ -125,6 +135,8 @@ export function fakeApi(): FakeApi {
       const answer = typeof next === "function" ? next(req) : next;
       if (answer === "offline" || answer === "failed") throw new LinkDown(answer);
       const body = answer.text ?? JSON.stringify(answer.json ?? {});
+      const held = holds.findIndex((h) => h.key === `${req.method} ${req.path}` && h.when(req));
+      if (held >= 0) await holds.splice(held, 1)[0]!.gate;
       replies.set(req, body);
       return { status: answer.status, text: async () => body };
     },
@@ -635,7 +647,7 @@ export interface ShopJson {
 }
 
 /** Two sample shops: one the signed-in person owns, one they help at. */
-export const SHOP_A: ShopJson = { id: "pilot:shop-a", name: "Baan Mali", ownerName: "Fon", role: "owner" };
+export const SHOP_A: ShopJson = { id: "pilot:shop-a", name: "Northlight Studio", ownerName: "Fon", role: "owner" };
 export const SHOP_B: ShopJson = { id: "pilot:shop-b", name: "Ran Pa Noi", ownerName: "Noi", role: "helper" };
 
 /** A plainly fake shop session token. A real one is `mos1.` (an owner's) or `mhs1.` (a helper's), the shop in base64url,
@@ -672,6 +684,10 @@ export interface ServedShops {
   chatRefusal: FakeAnswer | null;
   /** what every removal of a conversation is answered with instead of deleting it (item 102l-6), as apps/api refuses one; null to delete */
   chatRemoval: FakeAnswer | null;
+  /** The model each shop chose for Buddy (`POST /v1/chat/model`, item 238i), by shop id; a shop with none is on the cheap one. */
+  chatModel: Record<string, string>;
+  /** What `GET /v1/chat/model` and `POST /v1/chat/model` answer instead of the menu and the choice, as apps/api refuses one; null to answer. */
+  chatModelRefusal: FakeAnswer | null;
   /** Puts a conversation the API already held into `shop`, as if earlier messages had made it: it is read like any other. */
   seedChat(shop: string, thread: FakeChatThread): void;
   /** Buddy's answer to a message, as the stand-in provider gives it: the owner's words, and what else came with them (`note`: Manut AI's
@@ -686,7 +702,7 @@ export interface FakeChatThread {
   createdAt: string;
   updatedAt: string;
   messages: { id: string; from: "owner" | "buddy"; text: string; at: string; stopReason?: string; sentOnFrom?: string; noted?: true;
-    file?: { name: string; chars: number } }[];
+    file?: { name: string; chars: number } | { name: string; kind: "picture" | "pdf"; bytes: number } }[];
 }
 
 /** What a shop's team has learned: each text with where it came from, in the order given, as the package's `propose` keeps them
@@ -824,6 +840,8 @@ export function serveShops(api: FakeApi, list: ShopJson[], approvals: Record<str
     chat: {},
     chatRefusal: null,
     chatRemoval: null,
+    chatModel: {},
+    chatModelRefusal: null,
     seedChat: () => undefined,
     chatAnswer: (text) => ({ text: `Manut's answer to: ${text}`, stopReason: "end_turn" }),
   };
@@ -1154,6 +1172,26 @@ function ownerChatRoutes(api: FakeApi, served: ServedShops, owned: Owned, now: (
     (served.chat[shop] ??= []).push(c);
     threadRoute(c.id);
   };
+  // The model menu (apps/api chat.ts `chatModel`, item 238i): the three models the gateway prices, each in whole satang per million
+  // tokens at a rate of 3,500 satang to the dollar, the API default (so Haiku is 350 in and 1,750 out), and a choice that must be one of them, with exactly `{ model }`.
+  const MENU = [
+    { id: "claude-haiku-5-5", inputMicrosUsd: 100_000, outputMicrosUsd: 500_000, inputSatangPerMillion: 350, outputSatangPerMillion: 1750 },
+    { id: "claude-sonnet-5-5", inputMicrosUsd: 2_000_000, outputMicrosUsd: 10_000_000, inputSatangPerMillion: 7000, outputSatangPerMillion: 35000 },
+    { id: "claude-opus-5-5", inputMicrosUsd: 4_000_000, outputMicrosUsd: 20_000_000, inputSatangPerMillion: 14000, outputSatangPerMillion: 70000 },
+  ];
+  api.on("GET", "/v1/chat/model", (req) =>
+    owned(req, (shop) => served.chatModelRefusal ?? { status: 200, json: { model: served.chatModel[shop] ?? MENU[0].id, models: MENU } }),
+  );
+  api.on("POST", "/v1/chat/model", (req) =>
+    owned(req, (shop) => {
+      const body = req.body as { model?: unknown } | null;
+      if (!body || typeof body !== "object" || Array.isArray(body) || Object.keys(body).length !== 1 || !("model" in body)) return { status: 400, json: { error: "invalid_request" } };
+      if (served.chatModelRefusal) return served.chatModelRefusal;
+      if (typeof body.model !== "string" || !MENU.some((m) => m.id === body.model)) return { status: 400, json: { error: "unknown_model" } };
+      served.chatModel[shop] = body.model;
+      return { status: 200, json: { model: body.model } };
+    }),
+  );
   api.on("POST", "/v1/chat/messages", (req) =>
     owned(req, (shop) => {
       const KEYS = ["thread", "text", "note", "sentOnFrom", "file"];
@@ -1165,11 +1203,18 @@ function ownerChatRoutes(api: FakeApi, served: ServedShops, owned: Owned, now: (
       if (body.sentOnFrom !== undefined && !keptTitle(body.sentOnFrom)) return { status: 400, json: { error: "invalid_request" } };
       if (typeof body.text !== "string" || !body.text.trim()) return { status: 400, json: { error: "invalid_text" } };
       if ([...body.text.trim()].length > 8_000) return { status: 400, json: { error: "text_too_long", maxChars: 8_000 } };
-      // a text file (item 238d): exactly { name, text }, its words at most 20,000 characters, ten a conversation
-      const file = body.file as { name?: unknown; text?: unknown } | undefined;
-      if (file !== undefined && (!file || typeof file !== "object" || Object.keys(file).length !== 2 || typeof file.name !== "string" ||
-          !keptTitle(file.name) || typeof file.text !== "string" || !file.text.trim())) return { status: 400, json: { error: "invalid_file" } };
-      if (file && [...(file.text as string)].length > 20_000) return { status: 400, json: { error: "file_too_long", maxChars: 20_000 } };
+      // a text file (item 238d): exactly { name, text }, its words at most 20,000 characters, ten a conversation; or a picture or a PDF
+      // (item 238j3): exactly { name, mediaType, data } with one of the four types and standard base64, which is kept as its name and size
+      // and never its bytes (the API measures the pixels and the pages, which this stand-in does not)
+      const file = body.file as { name?: unknown; text?: unknown; mediaType?: unknown; data?: unknown } | undefined;
+      const media = !!file && typeof file === "object" && ("mediaType" in file || "data" in file);
+      if (file !== undefined && (!file || typeof file !== "object" || typeof file.name !== "string" || !keptTitle(file.name))) return { status: 400, json: { error: "invalid_file" } };
+      if (file && media) {
+        if (Object.keys(file).sort().join() !== "data,mediaType,name" || typeof file.data !== "string" || !/^[A-Za-z0-9+/]*={0,2}$/.test(file.data)) return { status: 400, json: { error: "invalid_file" } };
+        if (!["image/png", "image/jpeg", "image/webp", "application/pdf"].includes(file.mediaType as string)) return { status: 400, json: { error: "unsupported_file" } };
+        if (Math.floor((file.data.length * 3) / 4) > 3 * 1024 * 1024) return { status: 400, json: { error: "file_too_big", maxBytes: 3 * 1024 * 1024 } };
+      } else if (file !== undefined && (Object.keys(file).length !== 2 || typeof file.text !== "string" || !file.text.trim())) return { status: 400, json: { error: "invalid_file" } };
+      if (file && !media && [...(file.text as string)].length > 20_000) return { status: 400, json: { error: "file_too_long", maxChars: 20_000 } };
       if (served.chatRefusal) return served.chatRefusal;
       const threads = (served.chat[shop] ??= []);
       const at = iso(now());
@@ -1187,7 +1232,7 @@ function ownerChatRoutes(api: FakeApi, served: ServedShops, owned: Owned, now: (
       const sent = { ...(body.note !== undefined ? { note: body.note } : {}), ...(body.sentOnFrom !== undefined ? { sentOnFrom: body.sentOnFrom.trim() } : {}) };
       const answered = served.chatAnswer(text, sent);
       const message = { id: `m${c.messages.length + 1}`, from: "owner" as const, text, at, ...(sent.sentOnFrom !== undefined ? { sentOnFrom: sent.sentOnFrom } : {}), ...(sent.note !== undefined ? { noted: true as const } : {}),
-        ...(file ? { file: { name: file.name as string, chars: [...(file.text as string)].length } } : {}) };
+        ...(file ? { file: media ? { name: file.name as string, kind: (file.mediaType === "application/pdf" ? "pdf" : "picture") as "pdf" | "picture", bytes: Math.floor((String(file.data).length * 3) / 4) } : { name: file.name as string, chars: [...(file.text as string)].length } } : {}) };
       const answer = { id: `m${c.messages.length + 2}`, from: "buddy" as const, text: answered.text, at, ...(answered.stopReason ? { stopReason: answered.stopReason } : {}) };
       c.messages.push(message, answer);
       c.updatedAt = at;

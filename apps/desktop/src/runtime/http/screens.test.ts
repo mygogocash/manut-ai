@@ -74,7 +74,7 @@ function handedOver(tenant: string) {
   };
 }
 
-/** Baan Mali's work, as its export carried it: Nam's reply drafted, Pim's post being written now, Ton's summary that
+/** Northlight Studio's work, as its export carried it: Nam's reply drafted, Pim's post being written now, Ton's summary that
  *  failed on the budget, a job Nam passed to Pim, a LINE reply waiting for the owner, one that went out and an issue on its
  *  way; the routines' clocks and a schedule of the shop's own; one attention item; the team and its routines. */
 function bannMali() {

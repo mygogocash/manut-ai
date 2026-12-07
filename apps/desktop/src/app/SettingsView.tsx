@@ -9,9 +9,9 @@ export function SettingsView() {
   const s = useStore();
   const Settings = slots.settings;
   return (
-    <SettingsWindow onClose={() => s.closeSettings()}>
+    <SettingsWindow onClose={() => s.closeSettings(true)}>
       {Settings ? (
-        <Settings page={s.ui.settingsPage} onClose={() => s.closeSettings()} />
+        <Settings page={s.ui.settingsPage} onClose={() => s.closeSettings(true)} />
       ) : (
         <p className="plain-note">{t("set.unavailable")}</p>
       )}

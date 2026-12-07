@@ -34,7 +34,7 @@ const PAST = [
   { agent: "claude", id: "cccccccc-1111-4222-8333-444444444444", cwd: OTHER, title: "Not brought over", named: true },
 ];
 
-async function setup(page: Page, theme: "dark" | "light" = "light", codes = true) {
+async function setup(page: Page, theme: "dark" | "light" = "light", codes: boolean | "old" = true) {
   await page.addInitScript(
     ([theme, found, past, site, codes]) => {
       const w = window as unknown as Record<string, unknown>;
@@ -50,7 +50,9 @@ async function setup(page: Page, theme: "dark" | "light" = "light", codes = true
       localStorage.setItem("manut.theme", theme as string);
       localStorage.removeItem("manut.importPast");
       // item 310: the launch looks only for someone who said in the setup that they write code
-      if (codes) localStorage.setItem("manut.shop", JSON.stringify({ person: "", shop: "", does: ["coding"], role: "", members: [] }));
+      if (codes === true) localStorage.setItem("manut.shop", JSON.stringify({ person: "", shop: "", does: ["coding"], role: "", members: [] }));
+      // item 310b: a profile the setup before 329 saved has no "what you do" list
+      if (codes === "old") localStorage.setItem("manut.shop", JSON.stringify({ person: "Fon", shop: "Baan Mali", sells: "Candles", places: ["line"], main: "line" }));
       localStorage.removeItem("manut.resume");
       // one project the person added before: found again, it is marked as one already
       localStorage.setItem("manut.term.folders", JSON.stringify({ collapsed: [], order: [site], added: [site] }));
@@ -214,4 +216,20 @@ test("a launch does not look or open the offer for someone who did not say they 
   await expect(dialog(page)).toHaveCount(0);
   expect(await looks(page)).toBe(0);
   expect(await record(page)).toBeNull();
+});
+
+test("an old profile is offered once, and a no copies nothing and is not asked again (item 310b)", async ({ page }) => {
+  await setup(page, "light", "old");
+  await expect(dialog(page)).toHaveAttribute("data-step", "pick");
+  // the look only reads: nothing is added or recorded while the offer is open
+  expect((await folders(page)).added).toEqual([SITE]);
+  expect(await record(page)).toBeNull();
+  await page.getByTestId("imp-not-now").click();
+  await expect(dialog(page)).toHaveCount(0);
+  expect((await folders(page)).added).toEqual([SITE]);
+  expect(await record(page)).toEqual({ offered: true, folders: [] });
+  await page.reload();
+  await expect(page.getByTestId("window")).toBeVisible();
+  await page.waitForTimeout(300);
+  await expect(dialog(page)).toHaveCount(0);
 });

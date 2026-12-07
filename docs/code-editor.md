@@ -24,7 +24,7 @@ state that needs the owner: a real GitHub account, money, a real sign-in or real
 | Open pull request | Has (item 75): Put up for review under a lane's row and (item 167e) as the one dark button in the lane's top bar pushes the lane's branch and opens its pull request through `gh` or `glab`, after one ask that names the repository, branch, base, title and body exactly as sent, settled once; an open one then offers Merge, asked with its method and exact message. A lane whose branch has an open pull request shows "Pull request #12 (Open)" quietly under its title, and pressing it opens Tasks on that repository with the request selected (item 76, [Pinned, snoozed, settled and archived](#pinned-snoozed-settled-and-archived)). The top bar holds the lane's branch and its state as the board's tags, and says the request's checks, as a count ("2 failing", "1 running", "Checks passed", "No checks"), and its review beside Merge (see [The lane's top bar](#the-lanes-top-bar)). See [Source control](#source-control) | `code/LaneStep.tsx`, `code/Review.tsx`, `code/reviewAsk.ts`, `src-tauri/src/review.rs`, `tasks/pulls.ts`, `code/Lanes.tsx` |
 | The request, "Edited 3 files and ran 14 tests", Kit's note, the changed files with their counts | Has: the session's timeline shows each step and a file edit's diff, and (this branch) the pane beside a lane lists the changed files with their counts. A Checked lane's line says "Edited 3 files and ran 14 tests." (item 250: the files are those the lane's chat changed, `changedFiles`; "Ran 14 tests." when it changed none; "Edited 3 files and ran the tests." when the runner gave no count) | `chat/activity/Work.tsx` (`DiffView`), `code/LanePane.tsx`, `code/lane.ts` (`editedLine`) |
 | Tell Kit what to change, add a file, the Code chip | Has: the session's composer (item 80, the same box as Buddy's), in two rows as the canvas draws it: the text, then a + for Add context (Files; Folder, named in the message by its path and never copied; Actions and skills, the agent's `/` menu, also over text already typed), the agent, the model with its effort, the approval level, the microphone and voice mode (item 81, the Mac app: speak the message, or talk with Kit and hear the answer, the asks still on their cards; `docs/voice.md`) and Send. No Mention: a coding agent knows no team | `sessions/SessionView.tsx`, `chat/box/`, `chat/parts/Attach.tsx`, `chat/parts/Composer.tsx`, `voice/` |
-| "Your Claude Code plan" in the composer | Part: a session runs on the developer's own sign-in; the box names the model (moved there from the header) and its effort, not the plan. Since item 132 (GoSpark's flow) the model chip opens the effort card: the level large by GoSpark's words (High, Extra High, Max), the model under it, which opens the agent's model list as the card's second view (Back, or a pick, returns), Reset to the default level, and a slider with one stop for each level the agent reported, moved by a drag (which sends only the level it lets go on), a click or the arrow, Home and End keys, each stop crossed ticking with item 131's effort sound. At the top level the title and the track take the provider's colour from its mark (Claude Code's terracotta; Codex in the ink). A Claude Code chat's card adds "Ultrathink this message", which puts a visible `Ultrathink:` line at the top of the draft and takes it out again; a word typed by hand or a slash command locks it. Nothing new reaches the agent: a level goes by the same effort input as before. No fast mode (no agent reports one) and no Ultracode | `sessions/SessionView.tsx` (`SessionModel`), `chat/box/ModelMenu.tsx`, `chat/box/EffortCard.tsx`, `chat/box/effort.ts`, `chat/box/ultrathink.ts`, `docs/decisions/132-effort-card.md` |
+| "Your Claude Code plan" in the composer | Part: a session runs on the developer's own sign-in; the box names the model (moved there from the header) and its effort, not the plan. Since item 132 (GoSpark's flow) the model chip opens the effort card: the level large by GoSpark's words (High, Extra High, Max), the model under it, which opens the agent's model list as the card's second view (Back, or a pick, returns), Reset to the default level, and a slider with one stop for each level the agent reported, moved by a drag (which sends only the level it lets go on), a click or the arrow, Home and End keys, each stop crossed ticking with item 131's effort sound. At the top level the title and the track take the provider's colour from its mark (Claude Code's terracotta; Codex in the ink). A Claude Code chat's card adds "Ultrathink this message", which puts a visible `Ultrathink:` line at the top of the draft and takes it out again; a word typed by hand or a slash command locks it. Nothing new reaches the agent: a level goes by the same effort input as before. No fast mode (no agent reports one) and no Ultracode switch. Since item 287 (the owner, 6 Dec 2026: Ultracode is off by default) each Claude Code chat starts with it off for its process (`apply_flag_settings` with `ultracode: false`, never the settings file); the person can turn it on with Claude Code's own `/effort` command. Claude Code's keyword trigger (`workflowKeywordTriggerEnabled`, on unless the person turned it off) still opts one turn in when a message holds the word "ultracode" | `sessions/SessionView.tsx` (`SessionModel`), `chat/box/ModelMenu.tsx`, `chat/box/EffortCard.tsx`, `chat/box/effort.ts`, `chat/box/ultrathink.ts`, `docs/decisions/132-effort-card.md` |
 | Diff, Preview and Tests beside the lane | Part (this branch): the chat of a lane has a pane beside it, "What to look at", with the chips Diff, Preview and Tests, Diff first; it goes under the chat when the column is too narrow for both. Diff: each file that really differs in the lane's own folder from where the lane started, read from git (so it holds after a restart and shows a subagent's edits), with the added and removed counts, drawn as the timeline draws a change, and (item 146) a review: unified or side by side, the list or one file at a time, and the lane's commits and uncommitted work as sections; from the chat's own events where the shell cannot read, each file once as the total of its changes; read from git too for a session in the developer's own folder, from when the session began (item 249); a line's number opens the file in the editor at that line (item 249); and the chips can be opened from the lane's row and the command palette (item 249). Tests: the last finished run's result as the lane read it, when it finished, the command that ran it, whether a file changed since, and any run in progress; under each failing test's name the lines in which the runner said what was wrong, and under a fold the end of what the run printed, as the lane kept it (item 250: masked and bounded, in memory only). Preview (this branch): the lane's project run with its own dev server in the lane's own folder: the command named first (`$ pnpm run dev`) with Start, then Running at its address with Open in browser and Stop, Stopped, Ended with its exit code and its last lines, or Could not start with why; the Sample rows under it. While it runs at an address of this computer, its page is drawn in a frame that fills the view, as the board draws the page in a box, with Reload and Open in browser above it (this branch). See [The pane beside a lane](#the-pane-beside-a-lane), [The preview of a lane](#the-preview-of-a-lane) and [The page in the pane](#the-page-in-the-pane) | `code/LanePane.tsx`, `code/PaneDiff.tsx`, `code/paneReview.ts`, `code/LanePreview.tsx`, `code/previewFrame.ts`, `code/previewStore.ts`, `src-tauri/src/preview.rs`, `code/changes.ts`, `code/laneFolder.ts`, `src-tauri/src/lane_diff.rs`, `code/lanepane.css`, `sessions/SessionView.tsx` (`LaneSplit`) |
 | The owner sees only the note; a developer gets the diff, the preview and the tests | Lacks: the Code page is the developer's view only. Designed in item 251, to be built by rows 251a to 251h: see [The owner's view of Kit's work](#the-owners-view-of-kits-work-item-251) | |
 
@@ -116,14 +116,15 @@ reload and skipping through the cards. Browser execution and visual verification
 | Kit asks to run a command: Allow once, Always allow in this project, No; "Adds 1 package to the project." | Has (this branch): a coding session's ask says what the step does, and offers No, Allow once and Always allow in this project, which keeps a rule for the project. The shell names each ask's tool, command line, paths and folder from the agent's own message, and the dial reads those | `src-tauri/src/ask_tool.rs`, `code/command.ts`, `code/ask.ts`, `code/KitCardParts.tsx`, `chat/cards/Cards.slot.tsx` |
 | How much Kit does alone: Asks every time, Edits alone, Edits and safe commands, Everything in this project. "Going live always asks, at every level." | Has (this branch): the dial on the Code page, per project, and the asks it settles by itself. The chat box's approval menu (item 80) offers the same dial for the session's project under the agent's own presets (Ask, Plan, Accept edits for Claude Code), one setting in two places; an agent with no presets shows the dial's level on the button | `packages/member-grants/src/kit.ts`, `code/KitPanel.tsx`, `code/kitAsks.ts`, `sessions/SessionView.tsx` (`SessionApproval`) |
 | Outside the project: blocked and shown, with Allow this folder | Has (this branch): denied as it is asked, listed on the Code page, and Allow this folder lets Kit read there | `code/kitAsks.ts`, `code/KitPanel.tsx`, `code/project.ts` |
+| What Kit may read without asking (item 309b, the owner, 6 Dec 2026): inside the project, alone; outside it, stopped as above; a file that looks like it holds keys, refused | Has (this branch): a read inside the project goes alone at every level; a read outside it is stopped and shown. A read of a key file (`.env` and its kin but the samples, `.dev.vars`, private keys, the registries' and clouds' sign-ins, anything under `.ssh` or `.gnupg`) is denied by itself at every level, inside the project too and in a folder Kit may read, settled as "Refused: the file may hold keys", and offers no folder to allow. A command that reads, checks or cannot be read and names one is refused the same way; a line that saves or sends keeps its own ask. The shell names where a read really goes on the disk beside the path as written, so a link out of the project reads as outside and a link to a key file is refused as that file (`real_paths`). Edits through a link are still read by their letters | `packages/member-grants/src/kit.ts`, `code/command/keyFiles.ts`, `code/ask.ts`, `code/kitAsks.ts`, `src-tauri/src/ask_tool.rs`, `code/ask.reads309b.test.ts` |
 
 ### Secrets
 
 | State | Desktop | Where |
 | --- | --- | --- |
-| Kit needs a secret: typed once into the vault, Kit uses it without seeing it | Lacks on the desktop. The API's vault keeps the shop's sign-ins; the desktop keeps only its own session in the keychain (Owner: real secrets) | `apps/api/src/sign-in-vault.ts`, `src-tauri/src/api_link.rs` |
-| A secret found in the code: moved out, never committed | Part (this branch): a key in Kit's changes is found and named, a commit or push then asks at every level, and no diff shows it. Since item 117 a commit or a push the dial would let go alone first reads what it saves (the lane's own diff), so a key a command wrote makes it ask too, as does a diff that could not be read. Moving it to a vault lacks | `code/secrets.ts`, `code/kitAsks.ts`, `chat/activity/Work.tsx` |
-| No secret in the preview: a sample until the owner adds one | Part (this branch): the state and its words. A secret Kit's changed code reads by name (`process.env.PROMPTPAY_SHOP_ID`) shows as Sample, "The preview has no shop ID yet, so the QR code is a sample", with Add the shop ID, which says the vault comes later. The rule for what a preview runs with (a sample unless the owner added that secret) is `previewEnv`, and the preview of a lane runs with it (this branch), with a sample too for each secret the lane folder's `.env.example` names. Nothing adds a secret: the owner has not said where a developer's secrets live (Owner: real secrets) | `code/preview.ts`, `code/previewRun.ts` (`previewSecrets`), `code/PreviewSample.tsx` |
+| Kit needs a secret: typed once into the vault, Kit uses it without seeing it | Part (item 293). The owner decided on 6 Dec 2026 that a developer's secrets live in the macOS keychain or the credential vault, never a file. A preview's secret is typed once into this Mac's keychain and only the preview gets it (the row below). Kit asking for one mid-turn lacks: no agent we run has a message for "this step needs a secret", so it would be a block Kit writes and a card the app draws, and the value would have to reach Kit's command without reaching the chat or Kit's context. Left for later, with why | `src-tauri/src/preview_secrets.rs`, `code/previewVault.ts` |
+| A secret found in the code: moved out, never committed | Part (this branch): a key in Kit's changes is found and named, a commit or push then asks at every level, and no diff shows it. Since item 117 a commit or a push the dial would let go alone first reads what it saves (the lane's own diff), so a key a command wrote makes it ask too, as does a diff that could not be read. Moving it to the keychain lacks (item 293 decided where it goes, the keychain, never a file): it means changing the code to read the name from the environment, which is Kit's own edit and asks as one, and keeping the value, which the Sample row's field already does. Wiring the two into one "Move it out" is left for later | `code/secrets.ts`, `code/kitAsks.ts`, `chat/activity/Work.tsx` |
+| No secret in the preview: a sample until the owner adds one | Part (this branch): the state and its words. A secret Kit's changed code reads by name (`process.env.PROMPTPAY_SHOP_ID`) shows as Sample, "The preview has no shop ID yet, so the QR code is a sample", with Add the shop ID. The rule for what a preview runs with (a sample unless the owner added that secret) is `previewEnv`, and the preview of a lane runs with it, with a sample too for each secret the lane folder's `.env.example` names. Since item 293 Add opens a password field (not filled in, not remembered) whose value goes once to the shell and into this Mac's keychain (service `xyz.manut.desktop.preview`, one item per project and name, the project hashed), never a file; the field is emptied as it is sent. The row then reads Keychain, "The preview runs with your value for PROMPTPAY_SHOP_ID, kept in this Mac's keychain.", with Remove. The page still starts every preview on samples, and the shell puts each kept value over its sample just before the process starts (`for_start`), finding the project from the lane's own record, so no real value passes through the page and the preview's line of samples leaves it out. No command reads a value back. The keychain calls themselves are tested only in CI; the browser stand-in keeps names only | `code/preview.ts`, `code/previewRun.ts` (`previewSecrets`), `code/PreviewSample.tsx`, `code/previewVault.ts`, `src-tauri/src/preview_secrets.rs` |
 
 ### The project and its history
 
@@ -139,7 +140,7 @@ reload and skipping through the cards. Browser execution and visual verification
 | State | Desktop | Where |
 | --- | --- | --- |
 | Working on your plan: "Costs nothing from the AI budget." | Part (item 252): a working lane says it under its row; the model menu names "Your Claude Code plan" | `code/Lanes.tsx`, `sessions/SessionView.tsx` |
-| Your plan is at its limit: Wait, or use the AI budget for this job | Lacks (Owner: money, and a real plan to see the limit) | |
+| Your plan is at its limit: Wait, or use the AI budget for this job | Has (item 293), as the owner decided on 6 Dec 2026: the job stops and waits, and there is no "use the AI budget". A turn whose failure words say the person's plan is at its limit (the spent-plan words the helper rules already read, `jobs/rules.ts`) ends with "Your plan is at its limit, so this job stopped. It uses nothing from the AI budget. Send it again when your plan resets.", or "until 15:00" when the agent gave the time, and the lane's row says "Stopped at your plan's limit. Nothing comes from the AI budget." until its next turn. Nothing resends it by itself. Seen only with made-up failure words: a real plan at its limit was not tried | `sessions/planLimit.ts`, `sessions/sessions.ts`, `code/lane.ts` (`endedAtLimit`), `code/Lanes.tsx` |
 | Your plan needs a sign-in | Part: a session that is not signed in says so and points to Settings › Providers, where Accounts now is; a Claude Code or Codex session offers Sign in, which starts the CLI's own login with fixed arguments and hears back only yes or no (item 260b); oh-my-pi, OpenCode, DeepSeek Harness and the ACP agents are marked from what their last chat said, else "sign-in unknown" (Owner: a real sign-in to try it) | `sessions/sessions.ts` (`signedOutSaid`); Cursor and Antigravity too since item 260, from `sessions/providerSignins.ts`; `sessions/OnePressSignIn.tsx`, `src-tauri/src/agent_signin.rs` |
 | Your own MCP servers and skills, wherever the agent runs | Part (items 72 and 261): see [MCP servers and skills](#mcp-servers-and-skills); built, except that an added Grok account does not get Grok's MCP servers (row 264), and the Settings page lists Claude Code's, Codex's, Gemini CLI's and Grok's only (OpenCode, Cursor and oh-my-pi wait for a format this Mac can confirm). The app's own list of servers, added once for every agent (`docs/mcp-servers.md`), is kept and shown (slice a) and handed to Claude Code, Codex and the generic ACP agents as each session starts (slice b); Grok, OpenCode, oh-my-pi and Codex in a terminal are not handed it | `src-tauri/src/lane_config.rs`, `accounts.rs` (`share`, `session_mcp`), `mcp_file.rs`, `acp_mcp.rs`, `settings/mcp/McpSkillsPage.tsx`, `src-tauri/src/mcp_servers.rs`, `settings/mcp/AppServers.tsx` |
 
@@ -163,9 +164,11 @@ not per model call, and Codex and Pi report none yet. Lacks: the trace with toke
 ## Needs the owner
 
 - Adding a project from GitHub, and a check that fails after a pull request: a real GitHub account.
-- Your plan at its limit, and using the AI budget for a job: money, and a real plan.
+- Your plan at its limit: decided on 6 Dec 2026 (the job stops, never the AI budget) and built in item 293; seeing it with a
+  real plan at its limit is a hands-on check.
 - Signing in to Claude Code again: a real sign-in.
-- Kit's secrets in a vault: real secrets, and where they live (the shop's vault in the API, or this Mac's keychain).
+- Kit's secrets: decided on 6 Dec 2026 (this Mac's keychain or the credential vault, never a file); a preview's secret in the
+  keychain is built in item 293. Trying it with a real secret on a real Mac is a hands-on check.
 - An artifact going live: it reaches customers.
 
 ## What this branch builds
@@ -331,8 +334,11 @@ what Allow once did.
 
 #### What a read or a check never is (item 88)
 
-A read or a check goes alone at every level, so `src/code/command.ts` calls nothing one that writes a file, runs another
-program or reaches the network. What it does not understand is `unknown`, and asks:
+A read goes alone at every level, and a check at every level but Edits alone, so `src/code/command.ts` calls nothing one
+that writes a file, runs another program or reaches the network. At Edits alone a check asks, with no "Always allow": an
+agent there edits any file, a test or what a test imports, without an ask, so a test run after it would run code nobody
+saw (item 287, the owner's answer of 6 Dec 2026 to item 88's question; `CHECK_ASKS` in `packages/member-grants/src/kit.ts`).
+What it does not understand is `unknown`, and asks:
 
 - **Every form of an option.** An option is recognised as its program reads it: alone, with `=value`, with its value
   joined (`-ofile`), bundled after other short options (`-fsSLo`), or as any start of a long option's name (git and GNU
@@ -380,9 +386,9 @@ program or reaches the network. What it does not understand is `unknown`, and as
   (`printf -v PATH …` sets a variable, PATH among them, for every later word) asks; any other builtin that sets one
   (`read`, `declare`, `typeset`, `print -v`) already did, as did an assignment to anything but a harmless variable.
 - **A reading program's own output file.** uniq and xxd each have their own options that take a value, so a second file
-  (the one they write) is always seen; yq's `--split-exp`, terraform's `plan -out` and `-generate-config-out`, helm's
-  `--output-dir`, pulumi's `preview --save-plan`, kubectl's `--cache-dir` and `--profile`, lsof's device cache and
-  `docker compose config -o` are changes, and helm's `--post-renderer` asks. `cdk synth` and `cdk diff` run the project's
+  (the one they write) is always seen; yq's `--split-exp`, helm's `--output-dir`, kubectl's `--cache-dir` and
+  `--profile`, lsof's device cache and `docker compose config -o` are changes (terraform's `plan -out` and pulumi's
+  `preview --save-plan` were too, until item 293 made every plan and preview ask: see "Not reads"), and helm's `--post-renderer` asks. `cdk synth` and `cdk diff` run the project's
   app and write `cdk.out`, so they are a build, not a read. Each program the reader calls a read was checked against its
   own manual for an option or a file it writes; diff, cmp, comm, cut, tr, nl, od, hexdump, strings, column, fold, rev, wc,
   stat, du, df, ls, file (but `-C`), head, tail and cat have none.
@@ -411,7 +417,7 @@ Some reads print a key kept outside the project without naming a path. They are 
 `--worktree`, `--file`), `git var -l`, `ps` with `-E` or BSD's `e` (`ps eww`, `ps aeux`; `-e` alone is every process),
 yq's `load` and its kinds and its `env` read after `eval` or `eval-all` too, and a package manager's `config` but a
 `get` of a setting whose name says nothing of a key (a listing, a `get` of a token, any option after `config`). Each
-plain twin (`kubectl get pods`, `terraform plan`, `docker ps`, `git config --get user.name`, `ps aux`) stays a read.
+plain twin (`kubectl get pods`, `terraform validate`, `docker ps`, `git config --get user.name`, `ps aux`) stays a read.
 `pnpm config list` and a bare `yarn config` now ask.
 
 Since item 120 these ask too: git's own `git config get` with `--regexp` or `--url` (a listing; its other options are read
@@ -492,9 +498,10 @@ program is known to take harmlessly (`KNOWN` in `src/code/command.ts`), and any 
   it as an option only asks more. As a backstop, `--inspect`, `--inspect-brk`, `--inspect-port`, `--inspect-wait`,
   `--debug-port` and `--debug-brk` make any check ask, in any runner and in what a script is handed.
 
-None of the 221 everyday commands changed. Not yet on a list: the reads that item 112 checked against their manuals
-(head, diff and the like; cat and ls have lists since item 234, below), the words `cargo test` hands its test binary
-after `--`, and jq and yq; their deny-lists and the option-value check above still apply.
+None of the 221 everyday commands changed. Not yet on a list: the words `cargo test` hands its test binary after `--`,
+grep, rg and ag, sort, sed's and awk's own reading aside, and jq and yq; their deny-lists and the option-value check above
+still apply. The reads that item 112 checked against their manuals (head, diff and the like) have lists since item 287,
+below.
 
 #### The everyday reads, on lists of their own (item 234)
 
@@ -530,6 +537,24 @@ which options were left out, and why).
 `command.reads.test.ts` holds a table per program, each command with the verdict Kit's dial must give it at Asks every
 time: each of its 84 ask rows went alone on the deny-lists, and the plain rows beside them read as they did. Each
 mutant of the lists fails it: an option dropped, a list that takes any option, a program read by its last word.
+
+#### Every other everyday read, on lists of their own (item 287)
+
+The owner answered item 112's question on 6 Dec 2026: only listed options go without an ask. So every program the reader
+calls a plain read (`READS` in `command/programs.ts`: head, tail, wc, diff, cmp, comm, cut, tr, nl, fold, rev, uniq, xxd,
+less and more, basename, dirname, realpath, readlink, stat, which, type, uname, pwd, whoami, sleep, id, hostname,
+sw_vers, uptime, date, test, du, df, column, od, hexdump, strings, file, the checksums, ps and lsof) is now read from a
+list of the options its own manual on this Mac gives it (`MORE_READ_OPTIONS` in `command/reads.ts`), and any other
+option asks. A read with no list (tree, fd and tac, which are not installed there to read) takes no option at all:
+`tree src` still reads, `tree -L 2 src` and `fd -e ts` now ask. Left off the lists: `--libxo`, whose arguments can name
+a file; hexdump's and file's options that read a file named only as their value; the checksums' `-c`, which reads the
+files a list names; xxd's `-s`, whose form `-ps` would hide the file after it; and less's key file, log and tags. A GNU
+system has none of these lists, so there every option of theirs asks. GNU's long forms (`head --lines=5`) ask on a Mac
+too. `command.reads.test.ts` holds, for each program, a row that goes alone with listed options and one that asks.
+
+Still not on a list, and still read from deny-lists: grep, rg and ag, sort, jq and yq (see above); and every command that
+goes alone only at a higher level (a change at Edits and safe commands; an install, a delete or a push at Everything in
+this project). Those are item 287's "Left".
 
 #### The folder a session's commands run in (item 116)
 
@@ -567,9 +592,18 @@ below), but the dial does not rely on any agent:
 `command.hostile.test.ts` holds over 300 such lines, each beside the plain line it imitates, which reads as it did, and
 221 everyday commands, each pinned to what it read as before item 112 (only `cdk synth` moved, to a build).
 
-Still read as reads or checks, for the owner to decide (a design question, not a reading): a check, `terraform plan` and
-`pulumi preview` run the project's own code, which an agent may have edited at Edits alone, and `terraform plan`,
-`go list -m all` and a check that fetches what it needs reach the network with what the person is signed in to.
+**Not reads (item 293).** The owner decided on 6 Dec 2026 that a command that runs the project's own code or reaches the
+network with what the person is signed in to is not a read, so it asks. `terraform plan`, `tofu plan` and `pulumi preview`,
+with any option and a saved plan too, run the project's own configuration or program (which an agent may have edited at
+Edits alone) and ask the cloud what would change: each is now `unknown` with its own words, "Runs the project's own code
+with terraform, which can reach the internet with your sign-ins." (`kit.say.runsProject`), so it asks at every level and
+no ask offers Always allow. `go list -m all` fetches each module's go.mod through the proxy when the cache lacks it, and
+asks as a send. `terraform validate` and `show`, `go list ./...` and `go list -m` stay reads.
+`command.hostile.test.ts` ("item 293") checks each of them in every cell of the dial. Left as they were, each for a
+reason: the checks (tests, type checks) run the project's code too, but "reading and checks never ask" is the asking
+table's own rule and item 287 settles when an edited test asks; and reads that reach a service the person is signed in to
+but run no code of the project's (`gh pr list`, `kubectl get pods`, `helm list`, `npm view`) were not in the question.
+Both are in Left for later.
 A jq or yq filter that prints the environment (`env`, `$ENV`, yq's `env(NAME)` and `strenv`) asks, as `printenv` does;
 a field or key called env is only a name. jq's `--arg`, `--argjson`, `--slurpfile` and `--rawfile` are read with their
 two values, so the word after them is not taken for the filter.
@@ -1173,7 +1207,7 @@ start, so a file changed by hand never starts what the page would refuse.
     with `asks_in` is (its `mode` option, else `session/set_mode`), the running turn stops, its cards expire, and nothing
     is sent until it confirms; one that will not go back gets nothing more. One that opens in a mode named as skipping
     asks (`acp_chat::SKIPS_ASKS`: `acceptEdits`, `auto`, `bypassPermissions`, `dontAsk`, `always-approve`,
-    `auto-review`, `yolo`, `danger-full-access`, in any case and spelling) is sent nothing, with the same sentence. An
+    `auto-review`, `yolo`, `danger-full-access`, `auto_edit`, in any case and spelling) is sent nothing, with the same sentence. An
     agent that earns more after a real run still becomes a generic ACP row with its own `asks_in`, and the registry then
     lists it as already there.
   - Not done: entries that need an environment variable stay not offered until the owner decides where such secrets live
@@ -2490,7 +2524,11 @@ address (`lfs.url`, `lfs.pushurl`, `lfs.<url>.access`, `remote.<name>.lfsurl` an
 - Every git the app starts by itself runs with `GIT_LFS_SKIP_SMUDGE=1`, so the person's LFS filter downloads nothing for a
   checkout the app makes: it writes the pointer file as it is. One consequence a person can see: after an automatic pull that
   brought a changed LFS file, that file is a pointer until they run `git lfs pull` (git counts the folder as clean, so nothing
-  is lost). A lane the person starts, and anything after a press, downloads as in a terminal.
+  is lost). A lane the person starts, and anything after a press, downloads as in a terminal. The owner settled this on 6
+  Dec 2026 (item 287): a changed large file stays a pointer after an automatic pull, and the app downloads it only on the
+  person's own press or command. The automatic pull runs every git through `Git::automatic` (`git_pull.rs`), and
+  `the_app_s_own_git_tells_git_lfs_to_download_nothing_and_starts_no_housekeeping` (`lane.rs`) checks the variable reaches
+  every program such a git starts, a filter's smudge among them.
 
 The rest of the class, read in `git help config` (git 2.54) for a section whose keys a commonly installed helper or git itself
 reads, that a repository's config can aim, and whether any automatic run of the app reaches it:
@@ -4100,9 +4138,10 @@ and a closed lane's conversation in the + menu (Left for later).
 - The dial for a session in its own terminal: the shell starting the agent with the permission mode and allowed
   commands the dial gives (Claude Code's `--permission-mode` and `--allowedTools`). That is Rust, and it widens the
   shell's fixed list of arguments, so it wants its own review.
-- Bringing the chat back with the files, after a rewind. Neither Claude Code nor Codex has a message for it (see Bring it back).
-  Two routes that are not messages were not tried, since each starts something new in the developer's own agent history and so
-  wants a decision: Claude Code's CLI has `--resume` with `--fork-session` (whether a resume brings back messages a rewind cut
+- Bringing the chat back with the files, after a rewind. The owner said yes on 6 Dec 2026 (item 293), so the decision a new
+  thread in the developer's own agent history wanted is made; it is still not built, since neither Claude Code nor Codex has a
+  message for it (see Bring it back) and the two routes below need a real agent to try, which spends the owner's plan. The
+  routes: Claude Code's CLI has `--resume` with `--fork-session` (whether a resume brings back messages a rewind cut
   was not checked), and Codex has `thread/fork`, which could keep a copy of the thread before each rewind and move the session
   to it, at the cost of a thread more in the developer's own Codex history for every rewind.
 - Rewinding a turn sent before the app restarted, or before the agent started again: Claude Code and Codex take back only

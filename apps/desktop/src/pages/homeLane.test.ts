@@ -14,7 +14,7 @@ import { createSessions } from "../sessions/sessions";
 import { createStore, type BridgeLike } from "../state/store";
 import { askRoute, sendAsk, type MacKit, type StartLane } from "./home";
 
-const PROJECT = "/w/baanmali-preorder";
+const PROJECT = "/w/northlight-portal";
 const AGENTS: AgentInfo[] = [
   { id: "claude", label: "Claude Code", mode: "chat", path: "/bin/claude" },
   { id: "codex", label: "Codex", mode: "chat", path: "/bin/codex" },
@@ -50,7 +50,7 @@ async function home() {
     branch: async (cwd: string) => folders[cwd] ?? "",
     laneWorktree: async (cwd: string, names: string[]) => {
       made.push(cwd);
-      const dir = `/w/.manut/lanes/baanmali-preorder/${names[0].slice(4)}`;
+      const dir = `/w/.manut/lanes/northlight-portal/${names[0].slice(4)}`;
       folders[dir] = names[0];
       return { branch: names[0], base: folders[cwd], dir, worktree: dir, left: 0, from: "", local: "", config: 0, stayed: 0 } satisfies LaneMade;
     },
@@ -93,7 +93,7 @@ describe("a Make sent from Home on Connected, with this Mac's project and agent"
     await vi.waitFor(() => expect(x.sent).toEqual([words]));
     expect(x.made).toEqual([PROJECT]);
     // (the lane's folder name is the store's own naming of the words, which lanes.test.ts pins; here it is only the project's lane folder)
-    expect(x.starts).toEqual([{ agent: "claude", cwd: expect.stringMatching(/^\/w\/\.manut\/lanes\/baanmali-preorder\/[a-z0-9-]+$/), mode: "default" }]);
+    expect(x.starts).toEqual([{ agent: "claude", cwd: expect.stringMatching(/^\/w\/\.manut\/lanes\/northlight-portal\/[a-z0-9-]+$/), mode: "default" }]);
     const lanes = x.ss.getState().list.filter((r) => r.lane);
     expect(lanes).toHaveLength(1);
     expect(lanes[0]).toMatchObject({ id, agent: "claude", cwd: PROJECT, mode: "default" });

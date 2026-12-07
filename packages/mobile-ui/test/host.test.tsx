@@ -94,3 +94,40 @@ describe("MobileHost's cloud", () => {
     expect(screen.queryByTestId("cloud-account")).toBeNull();
   });
 });
+
+// Item crfd (CodeRabbit on #513): with no `prefs` the host's in-memory fallback is one store for every view under the provider,
+// so a pin made on More is the pin the frame reads. A store made per hook call would have split them.
+describe("the fallback preferences store", () => {
+  it("is one store for every view under a provider that gave none, and the supplied one when there is one", async () => {
+    const { act } = await import("@testing-library/react");
+    const { usePrefs } = await import("../src/more/usePrefs");
+    const { createMemoryPrefsStore } = await import("../src/prefsSchema");
+    const seen: ReturnType<typeof usePrefs>[] = [];
+    function Probe() {
+      seen.push(usePrefs());
+      return null;
+    }
+    const { host } = standIn();
+    const view = render(
+      <MobileHostProvider host={host}>
+        <Probe />
+        <Probe />
+      </MobileHostProvider>,
+    );
+    const [a, b] = [seen[0]!, seen[1]!];
+    expect(a.store).toBe(b.store);
+    await act(async () => {
+      a.update({ pinnedTabs: ["machines"] });
+    });
+    expect(seen.at(-1)!.prefs.pinnedTabs).toEqual(["machines"]);
+    view.unmount();
+    const given = createMemoryPrefsStore();
+    seen.length = 0;
+    render(
+      <MobileHostProvider host={{ ...host, prefs: given }}>
+        <Probe />
+      </MobileHostProvider>,
+    );
+    expect(seen[0]!.store).toBe(given);
+  });
+});

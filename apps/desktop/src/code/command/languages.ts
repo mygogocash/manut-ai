@@ -17,6 +17,9 @@ export function lang(name: string, words: string[]): Verdict {
     // a module at a version, its versions, its updates or its retractions are looked up through the module proxy, which
     // fetches them from the host the module's name begins with
     if (sub === "list" && (words.slice(2).some((w) => !w.startsWith("-") && w.includes("@")) || hasNamed(words.slice(2), "versions", "u", "retracted"))) return sends();
+    // Every module of the build (`-m all`) needs each one's go.mod, which go fetches through the module proxy when it is not
+    // in the cache yet: a step that reaches the network is not a read (the owner, 6 Dec 2026, item 293), so it asks.
+    if (sub === "list" && hasNamed(words.slice(2), "m") && words.slice(2).includes("all")) return sends();
     if (["build", "generate"].includes(sub)) return v("change", say("kit.say.build"), 2);
     if (sub === "fmt") return v("change", say("kit.say.format"), 2);
     if (sub === "get" || (sub === "mod" && ["tidy", "download", "vendor"].includes(third))) return v("install", say("kit.say.update"), sub === "mod" ? 3 : 2);

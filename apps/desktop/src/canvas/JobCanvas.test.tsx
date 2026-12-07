@@ -118,7 +118,7 @@ describe("a job that is done: the owner's side", () => {
     const text = words(html);
     expect(text).toContain("Nam found 3 clients whose invoices were more than 2 weeks overdue");
     expect(text).toContain("All three were delivered and two have been read.");
-    expect(text).toMatch(/Sent to 3 customers/);
+    expect(text).toMatch(/Sent to 3 people/);
     expect(text).toMatch(/P Ploy Read M Mint Read T Tee Delivered/);
     expect(html).toMatch(/<span class="tag ok">Read<\/span>/);
     expect(html).toMatch(/<span class="tag">Delivered<\/span>/);
@@ -291,7 +291,7 @@ describe("a job that is still going, and ones that sent nothing", () => {
     const html = draw({ load: { kind: "ready", value: await demoJob("weekend-replies") } });
     const text = words(html);
     expect(html).toMatch(/<span class="tag run">Working<\/span>/);
-    expect(text).toContain("Going to 3 customers");
+    expect(text).toContain("Going to 3 people");
     expect(html).toMatch(/<span class="tag">Waiting<\/span>/);
     expect(text).not.toContain("Took");
     expect(text).toMatch(/Cost ฿0\.45/);

@@ -5,7 +5,7 @@
 // A thin rail from the bot's avatar with a short rounded elbow into each card keeps the hierarchy (owner, 2026-11-15).
 // Two levels only: bot > thread. Hover shows x, which asks first (ConfirmRemove), then stops and archives the thread.
 // No "+ New thread" line under the cards (owner, 2026-11-19: a line that is always there under the bot is too much;
-// it reversed 2026-11-18). A new thread opens from the bot row's + on hover, its right-click menu, or ./thread.
+// it reversed 2026-11-18). A new thread opens from the bot row's + on hover, its right-click menu, or ./chat.
 
 import { asksIn, type AppState } from "../state/store";
 

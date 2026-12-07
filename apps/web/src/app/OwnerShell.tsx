@@ -41,6 +41,13 @@ import {
   usePrefs,
   useSettingsPrefs,
   useWide,
+  briefCard,
+  briefCardOf,
+  briefsOf,
+  dismissBrief,
+  dismissedBriefs,
+  type BriefSource,
+  type BriefStorage,
   voiceWords,
   type DrawerRow,
   type HomeCard,
@@ -48,6 +55,8 @@ import {
   type SearchSources,
   type TabId,
 } from "@manut/mobile-ui/shell";
+import { whenText } from "../ui/owner";
+import { useBriefClock } from "./brief";
 import { useCallback, useEffect, useId, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import { companionShopOf, ManutThread, type ManutThreadProps } from "./ManutThread";
 import type { ApiMode, PilotApi, WebShop } from "../api";
@@ -56,6 +65,7 @@ import { customizeApi, readBudget, scheduledApi } from "./controls";
 import { accountOnlyDataApi, dataApi, hasHeldDeletion, sitesApi } from "./sites";
 import { MacTab } from "./mac/MacTab";
 import type { Ask } from "./needs";
+import { createActiveWorkspaceStore, type ActiveWorkspaceStore } from "./activeWorkspace";
 import { createWebPrefsStore } from "./prefs";
 import { isAppChatPath } from "../open/chatLink";
 import type { PracticeBackend } from "./mac/practice";
@@ -103,10 +113,12 @@ export function defaultWorkspace(shops: readonly WebShop[]): WebShop | undefined
 }
 
 /// The tab a view belongs to: a view the person pinned is its own tab on the bar.
-export function tabOfView(view: ShellView, pinned: ReadonlySet<string> = new Set()): TabId {
+export function tabOfView(view: ShellView, pinned: ReadonlySet<string> = new Set()): TabId | null {
   const pin = PIN_OF[view];
   if (pin && pinned.has(pin)) return pinTab(pin);
-  return view === "today" || view === "needs" ? "home" : view === "chat" ? "manut" : "more";
+  // Needs you, not pinned, is not one of the tabs, so no tab is highlighted (qafix3).
+  if (view === "needs") return null;
+  return view === "today" ? "home" : view === "chat" ? "manut" : "more";
 }
 
 /// Opens a view. From a chat's own address (`/app/chat/...`) the path has to change too: the hash alone leaves the chat path
@@ -140,6 +152,11 @@ export interface OwnerShellProps {
   /// The Manut tab's conversation and the requests in it (item 342), for a signed-in person; null otherwise, when the
   /// Chat view shows the app's Chat view as before.
   thread?: Omit<ManutThreadProps, "s"> | null;
+  /// The owned workspace's update feed (item 350a, brief.ts), for the morning brief: Home's first card is today's daily
+  /// summary, and the Manut tab draws each summary at its time. Empty or absent, neither shows anything of it.
+  feed?: readonly BriefSource[];
+  /// Where this device keeps the briefs it dismissed, for a test; else the browser's storage.
+  briefStorage?: BriefStorage | null;
   /// The address is one chat's own (`/app/chat/...`): the Chat view then draws `body`, that chat, and keeps the companion
   /// mounted but hidden, so a message still on its way is not lost. Without it the Chat view is the companion.
   linkedChat?: boolean;
@@ -147,6 +164,8 @@ export interface OwnerShellProps {
   mode?: ApiMode;
   /// A store to keep the pins in, for a test; else this app's own (src/app/prefs.ts).
   prefs?: MobilePrefsStore;
+  /// A store to keep the chosen workspace in, for a test; else this app's own (src/app/activeWorkspace.ts, item 344c).
+  workspaceStore?: ActiveWorkspaceStore;
   /// The requests that wait, for Search to look through (Search reads what is loaded and asks for nothing).
   asks?: readonly Ask[];
   /// What Settings shows of the person: their name and workspace, and signing out. Nothing while signed out.
@@ -215,6 +234,8 @@ export function OwnerShell(props: OwnerShellProps) {
   // One store for as long as the mode stays the same, so the pins are read once and Practice's stay in memory.
   const { mac, mode, prefs: given } = props;
   const prefs = useMemo(() => given ?? createWebPrefsStore({ mode: mode ?? "live" }), [given, mode]);
+  const { workspaceStore: givenWorkspace } = props;
+  const workspaceStore = useMemo(() => givenWorkspace ?? createActiveWorkspaceStore({ mode: mode ?? "live" }), [givenWorkspace, mode]);
   // Settings or Search, over the page: either is modal, and closing it only closes it.
   const [top, setTop] = useState<"settings" | "search" | null>(null);
   const voice = useMemo(() => webSpeechVoice(), []);
@@ -224,16 +245,31 @@ export function OwnerShell(props: OwnerShellProps) {
   );
   return (
     <MobileHostProvider host={host}>
-      <Shell {...props} top={top} setTop={setTop} />
+      <Shell {...props} workspaceStore={workspaceStore} top={top} setTop={setTop} />
     </MobileHostProvider>
   );
 }
 
-function Shell({ s, view, signedIn, waiting, practice, notes, body, home, mac, asks = [], account, workspaces, onAccountDeleted, thread = null, linkedChat = false, top, setTop }: OwnerShellProps & { top: "settings" | "search" | null; setTop: (top: "settings" | "search" | null) => void }) {
+function Shell({ s, view, signedIn, waiting, practice, notes, body, home, mac, asks = [], account, workspaces, onAccountDeleted, thread = null, linkedChat = false, feed = [], briefStorage, workspaceStore, top, setTop }: OwnerShellProps & { workspaceStore: ActiveWorkspaceStore; top: "settings" | "search" | null; setTop: (top: "settings" | "search" | null) => void }) {
   const w = s.shell;
   // The workspace Scheduled, Customize and Budget work on (item 344a): the one the person chose in Settings, else the first they own.
   // It is this page's own state and sends nothing; a workspace the person is no longer in falls back to the default.
-  const [chosen, setChosen] = useState<string | null>(null);
+  // It starts as the one kept across a reload (item 344c). A kept id the person is not in, or that has not loaded yet, only falls back
+  // to the default below and is not erased, so a slow or failed read of the list cannot lose the choice.
+  const [chosen, setChosenState] = useState<string | null>(() => workspaceStore.get());
+  const setChosen = useCallback((id: string) => {
+    setChosenState(id);
+    workspaceStore.set(id);
+  }, [workspaceStore]);
+  // Signing out forgets it, once, when the session ends (a page that opens signed out has nothing to forget).
+  const wasSignedIn = useRef(signedIn);
+  useEffect(() => {
+    if (wasSignedIn.current && !signedIn) {
+      workspaceStore.set(null);
+      setChosenState(null);
+    }
+    wasSignedIn.current = signedIn;
+  }, [signedIn, workspaceStore]);
   // One empty list for a page with no workspaces, so what follows the list does not change at every drawing.
   const shops = workspaces?.shops ?? NO_SHOPS;
   const active = shops.find((one) => one.id === chosen) ?? defaultWorkspace(shops);
@@ -271,8 +307,19 @@ function Shell({ s, view, signedIn, waiting, practice, notes, body, home, mac, a
   const [menu, setMenu] = useState(false);
   const title = useRef<HTMLHeadingElement>(null);
   const { prefs } = usePrefs();
+  const [dismissed, setDismissed] = useState<ReadonlySet<string>>(() => dismissedBriefs(briefStorage));
+  const briefNow = useBriefClock();
   // Where a view was opened from, where that is not its usual parent: Needs you from More's tile goes Back to More.
   const [via, setVia] = useState<{ view: ShellView; from: ShellView } | null>(null);
+  // The origin holds only while its destination is on screen: leaving that view by any way (the drawer, a tab, Back, Home's own card)
+  // forgets it, so the next time the view is opened from somewhere else it goes Back to its usual parent. It cannot be cleared when
+  // it is set, since the view is still the old one until the address changes, so the view just left is what is compared.
+  const lastView = useRef(view);
+  useEffect(() => {
+    const left = lastView.current;
+    lastView.current = view;
+    if (left !== view) setVia((now) => (now && now.view === left ? null : now));
+  }, [view]);
   const pinnedViews = new Set(prefs.pinnedTabs.filter((id) => Object.hasOwn(PINNABLE, id) && (signedIn || id === "machines") && (owns || !OWNER_VIEWS.has(PINNABLE[id] ?? ""))));
   const page = useRef<HTMLDivElement>(null);
   // Whether the page on screen draws its own level-one heading (Needs you, Workspaces, Your machines). If so that is the
@@ -414,7 +461,7 @@ function Shell({ s, view, signedIn, waiting, practice, notes, body, home, mac, a
   };
   const tab = tabOfView(view, pinnedViews);
   // A pinned view is a root of its own: no Back.
-  const parent = tab.startsWith("pin:") ? undefined : via?.view === view ? via.from : PARENT[view];
+  const parent = tab?.startsWith("pin:") ? undefined : via?.view === view ? via.from : PARENT[view];
   const onTab = (to: TabId) => {
     setVia(null);
     go(to === "home" ? "today" : to === "manut" ? "chat" : to === "more" ? "more" : (PINNABLE[to.slice(4)] ?? "more"));
@@ -503,7 +550,13 @@ function Shell({ s, view, signedIn, waiting, practice, notes, body, home, mac, a
   // Home: the greeting, the one Needs you card (which opens the Needs you view, where each request has its own buttons) and the
   // deck. The morning brief is item 333's, so its card says it is not on yet, as Today did. The cloud has no pill yet: a chat
   // is started from the Manut tab (item 338).
-  const deck: HomeCard[] = [{ id: "brief", source: "brief", title: s.briefTitle, line: s.briefWaits, go: null }];
+  // The morning brief is item 350a's: today's daily summary is the deck's first card while there is one (brief.ts in
+  // mobile-ui chooses it), and with none the deck is empty. It opens the Manut tab, where the summary sits at its time in
+  // the conversation, since `/app/` has no page of updates. Dismissing it hides it on this device and tells no one.
+  const brief = signedIn ? briefCardOf(feed, briefNow, dismissed) : null;
+  const deck: HomeCard[] = brief
+    ? [briefCard(brief, { title: w.brief, dismiss: w.briefDismiss }, whenText(s, new Date(brief.at).toISOString()), () => setDismissed(dismissBrief(brief.id, briefStorage, dismissed)), { kind: "feed" })]
+    : [];
   const homeWords = { "phone.greetNamed": w.greetNamed, "phone.homeAsk": w.homeAsk, "phone.deck": w.deck, "phone.allClear": w.allClear, "phone.needsYouCount": w.needsYouCount };
   const homeView =
     view === "today" && signedIn && home ? (
@@ -514,7 +567,9 @@ function Shell({ s, view, signedIn, waiting, practice, notes, body, home, mac, a
         needs={home.waiting > 0 && home.oldest !== null ? { count: home.waiting, title: home.oldest } : null}
         clear={home.read && home.waiting === 0}
         deck={deck}
-        open={() => undefined}
+        open={(to) => {
+          if (to.kind === "feed") go("chat");
+        }}
         openNeeds={() => go("needs")}
       />
     ) : null;
@@ -580,7 +635,7 @@ function Shell({ s, view, signedIn, waiting, practice, notes, body, home, mac, a
           // changed workspace still clear it (`thread` goes null; ManutThread is keyed by workspace). A Call request made on Home
           // waits in `callFor` and reaches the thread only once Chat shows, so the microphone never opens on a hidden view.
           <div style={{ display: view === "chat" && !linkedChat ? "contents" : "none" }} data-testid="companion-slot">
-            <ManutThread s={s} {...thread} visible={view === "chat" && !linkedChat} call={{ on: calling && view === "chat" && !linkedChat, set: setCalling }} onCanSend={onCanSend} />
+            <ManutThread s={s} {...thread} briefs={signedIn ? briefsOf(feed) : []} visible={view === "chat" && !linkedChat} call={{ on: calling && view === "chat" && !linkedChat, set: setCalling }} onCanSend={onCanSend} />
           </div>
         )}
         {homeView ??

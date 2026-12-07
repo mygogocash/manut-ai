@@ -8,8 +8,8 @@ afterEach(() => setLang("en"));
 
 describe("a folder's name where the room shows no path", () => {
   it("is the folder's own name while no other folder there has it", () => {
-    const labels = folderLabels(["/home/you/code/baanmali-preorder", "/home/you/code/storefront"]);
-    expect(labels.get("/home/you/code/baanmali-preorder")).toBe("baanmali-preorder");
+    const labels = folderLabels(["/home/you/code/northlight-portal", "/home/you/code/storefront"]);
+    expect(labels.get("/home/you/code/northlight-portal")).toBe("northlight-portal");
     expect(labels.get("/home/you/code/storefront")).toBe("storefront");
   });
 

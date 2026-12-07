@@ -1,6 +1,6 @@
 // A shop the person helps at, on the connected runtime, end to end under the app's own store over a fake API that answers a helper's
 // session as apps/api does (docs/runtime-adapter.md, "A shop the person helps at"; docs/people.md, "The helper's session"). The person
-// owns Baan Mali and helps Noi at Ran Pa Noi. Pinned here in one place:
+// owns Northlight Studio and helps Noi at Ran Pa Noi. Pinned here in one place:
 // - what a helper's session is sent: what waits (`GET /v1/approvals?state=open`), how an ask that left was settled (`state=recent`),
 //   the live feed's ticket, a decision, a note passed on, and the end of the session at sign-out; nothing else, ever;
 // - every page that is the owner's refused `owner_only` in the owner's name with nothing sent, or listing nothing, as the API would
@@ -120,11 +120,11 @@ describe("the shop in the switcher", () => {
   it("is listed after the one the person owns, marked Helper, and opens with a helper session the sign-in asked for", async () => {
     const { api, store, rt } = await opened();
     expect(store.getState().shops.list).toEqual([
-      { id: SHOP_A.id, name: "Baan Mali", owner: "Fon", role: "owner" },
+      { id: SHOP_A.id, name: "Northlight Studio", owner: "Fon", role: "owner" },
       { id: SHOP_B.id, name: "Ran Pa Noi", owner: "Noi", role: "helper" },
     ]);
     expect(shopItems(store.getState().shops.list, store.getState().shops.current).map((i) => [i.name, i.role])).toEqual([
-      ["Baan Mali", "Owner"],
+      ["Northlight Studio", "Owner"],
       ["Ran Pa Noi", "Helper"],
     ]);
     // the sign-in opens it as it opens the owned one, with exactly { shop }; the API's record of the person says the role

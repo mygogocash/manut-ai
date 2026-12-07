@@ -100,6 +100,11 @@ function backOf(ui: Ui): Ui["back"] {
   return ui.view === "chat" || ui.view === "session" || isMenuPage(ui.view) ? ui.view : ui.back;
 }
 
+/** The page Settings covers when it opens over `view`, if that is one of the pages with a back arrow of their own. */
+function underOf(view: Ui["view"]): Ui["under"] {
+  return view === "automations" || view === "plugins" || view === "tasks" || view === "activity" || view === "updates" ? view : undefined;
+}
+
 /** Hermes' run states that mean a routine failed (the bridge's FAILED_RUN). */
 const FAILED_ROUTINE = new Set(["error", "failed", "failure", "delivery_failed", "blocked_config"]);
 
@@ -187,7 +192,7 @@ export type Action =
   | { type: "ui.theme"; theme: Theme }
   | { type: "ui.look"; look: Partial<Look> }
   | { type: "ui.settings"; page?: string }
-  | { type: "ui.closeSettings" }
+  | { type: "ui.closeSettings"; keep?: boolean }
   | { type: "system.note"; bot: string; text: string; now: number; detail?: { label: string; text: string } }
   | { type: "ui.pin"; bot: string; on: boolean }
   /** A member's look as the look editor saved it (item 322), or null to draw the member in its own default look again. */
@@ -1024,8 +1029,16 @@ export function reduce(state: AppState, a: Action): AppState {
     case "ui.look":
       return { ...state, ui: { ...state.ui, look: { ...state.ui.look, ...a.look } } };
     case "ui.settings":
-      return { ...state, ui: { ...state.ui, view: "settings", back: backOf(state.ui), settingsPage: a.page ?? state.ui.settingsPage } };
+      // Opened over a page that has a way back of its own, the page is kept under the window (`under`), not replaced by where it
+      // returns to: the window's close lands on the page, and the page stays mounted with the pages it had loaded.
+      return { ...state, ui: { ...state.ui, view: "settings", back: backOf(state.ui),
+        under: state.ui.view === "settings" ? state.ui.under : underOf(state.ui.view), settingsPage: a.page ?? state.ui.settingsPage } };
     case "ui.closeSettings":
+      // The Settings window's own close (`keep`) returns to the page it covered. Every other caller (the shortcuts that leave a
+      // page for the chat, a page's back arrow) goes back as before.
+      if (a.keep && state.ui.view === "settings" && state.ui.under) {
+        return { ...state, ui: { ...state.ui, view: state.ui.under, under: undefined } };
+      }
       // Back to the menu page or the session the page was opened from (a session only while it is still open),
       // otherwise to the chat.
       return { ...state, ui: { ...state.ui, view: state.ui.back === "session" && !state.ui.session ? "chat" : state.ui.back, back: "chat" } };

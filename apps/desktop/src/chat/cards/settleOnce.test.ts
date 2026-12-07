@@ -176,7 +176,7 @@ describe("what is judged before anything is sent", () => {
   it("refuses a choice the ask does not offer, saying who may decide it when its card says that, and an ask this build cannot answer", async () => {
     const t = standIn({ choices: ["once", "deny"] });
     expect(await settleApprovalOutcome(t.store, "buddy", t.item, "session")).toMatchObject({ kind: "refused", why: "not_offered", words: "That answer is not offered here" });
-    const owner = standIn({ choices: [], approvalKind: "money", shop: { id: "shop-a", name: "Baan Mali", owner: "Noi", role: "helper" } });
+    const owner = standIn({ choices: [], approvalKind: "money", shop: { id: "shop-a", name: "Northlight Studio", owner: "Noi", role: "helper" } });
     expect(await settleApprovalOutcome(owner.store, "buddy", owner.item, "once")).toMatchObject({ kind: "refused", why: "not_offered", words: "Only Noi can approve money" });
     const old = standIn({ choices: [], outdated: true });
     expect(await settleApprovalOutcome(old.store, "buddy", old.item, "once")).toMatchObject({ kind: "refused", why: "outdated", words: "Update the app to answer this" });

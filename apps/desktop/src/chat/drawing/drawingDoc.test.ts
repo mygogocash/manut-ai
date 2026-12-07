@@ -55,7 +55,9 @@ describe("the policy and the sandbox", () => {
     for (const d of ["connect-src", "worker-src", "child-src", "object-src", "media-src", "manifest-src", "prefetch-src"]) expect(dirs[d], d).toBeUndefined();
     expect(DRAWING_CSP).not.toMatch(/unsafe-eval|https?:|\*|blob:|'self'/);
   });
-  it("has no allow token at all", () => {
+  // Item 287: the owner answered on 6 Dec 2026 that scripts in an agent's drawing never run, so no token, scripts
+  // above all, may ever be added here, and nothing in the module offers one.
+  it("has no allow token at all, so a drawing's scripts never run (item 287)", () => {
     expect(DRAWING_SANDBOX).toBe("");
   });
 });

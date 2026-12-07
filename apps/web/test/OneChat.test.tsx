@@ -170,7 +170,7 @@ describe("a link opened while signed out", () => {
   it("returns to the same chat after signing in (practice)", async () => {
     const api = createFakeApi({ pagePath: () => "/app/", pageSearch: () => "" });
     openAt(appPath(PRACTICE_CHAT), api, "fake");
-    fireEvent.change(await screen.findByLabelText("Email"), { target: { value: "fon@baanmali.example" } });
+    fireEvent.change(await screen.findByLabelText("Email"), { target: { value: "fon@northlight.example" } });
     fireEvent.click(screen.getByRole("button", { name: "Send code" }));
     await screen.findByText(`Practice mode: no email was sent. Your code is ${PRACTICE_SIGN_IN_CODE}.`);
     fireEvent.change(screen.getByLabelText("6-digit code"), { target: { value: PRACTICE_SIGN_IN_CODE } });
@@ -181,7 +181,7 @@ describe("a link opened while signed out", () => {
   it("refuses the practice chat in the workspace the person only helps at, as one that is not there", async () => {
     const api = createFakeApi({ pagePath: () => "/app/", pageSearch: () => "" });
     openAt(appPath(PRACTICE_HELPED_CHAT), api, "fake");
-    fireEvent.change(await screen.findByLabelText("Email"), { target: { value: "fon@baanmali.example" } });
+    fireEvent.change(await screen.findByLabelText("Email"), { target: { value: "fon@northlight.example" } });
     fireEvent.click(screen.getByRole("button", { name: "Send code" }));
     await screen.findByText(`Practice mode: no email was sent. Your code is ${PRACTICE_SIGN_IN_CODE}.`);
     fireEvent.change(screen.getByLabelText("6-digit code"), { target: { value: PRACTICE_SIGN_IN_CODE } });
@@ -286,7 +286,7 @@ describe("a linked chat that ends the sign-in", () => {
       },
     });
     openAt(appPath(CHAT), api);
-    fireEvent.change(await screen.findByLabelText("Email"), { target: { value: "ton@baanmali.example" } });
+    fireEvent.change(await screen.findByLabelText("Email"), { target: { value: "ton@northlight.example" } });
     fireEvent.click(screen.getByRole("button", { name: "Send code" }));
     await screen.findByRole("heading", { name: "Check your email" });
     fireEvent.change(screen.getByLabelText("6-digit code"), { target: { value: "482915" } });

@@ -111,6 +111,8 @@ const VALUES = [
   "BUBBLE_STYLES",
   // the chat column's widths (item 99b)
   "CHAT_WIDTHS",
+  // the interface font's choices (item 99e)
+  "FONT_CHOICES",
   "chatRoute",
   "chatTarget",
   "createStore",

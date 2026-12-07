@@ -11,10 +11,12 @@ import { placeOf } from "../../frame/Drawer";
 import { allClear, type PhoneChat } from "../../frame/model";
 import type { FrameWords, MobileStrings } from "../../strings/frame";
 import { HomeScreen } from "./HomeScreen";
-import { deckOf, greetName, needsCardOf, needsTarget, partOfDay, type CardGo } from "./model";
+import { whenText } from "@manut/format";
+import type { Brief } from "../../cloud/brief";
+import { briefCard, deckOf, greetName, leadWith, needsCardOf, needsTarget, partOfDay, type CardGo } from "./model";
 import { macSources, type MacExtra } from "./sources";
 
-export function PhoneHome({ s, words, machines, chats, multi, settled, now, go, feed, cloudNeeds }: {
+export function PhoneHome({ s, words, machines, chats, multi, settled, now, go, feed, cloudNeeds, cloudUnread = false, brief, openFeed }: {
   s: MobileStrings;
   words: FrameWords;
   machines: Machines;
@@ -30,18 +32,27 @@ export function PhoneHome({ s, words, machines, chats, multi, settled, now, go, 
    *  Manut tab, where each is answered). They count in the Needs you card, and Home never says nothing needs the person
    *  while one waits. */
   cloudNeeds?: { count: number; title: string; open: () => void } | null;
+  /** The workspace's requests have not been read (failed, or still being read): Home does not say all is clear for them. */
+  cloudUnread?: boolean;
+  /** The morning brief (item 350a): today's daily summary of a signed-in workspace and how to hide it on this device, or null
+   *  when there is none, when the deck is as it was. */
+  brief?: { card: Brief; dismiss: () => void } | null;
+  /** Where the brief's card goes: Manut's updates, under the deck. */
+  openFeed?: () => void;
 }) {
   const { userName } = useMobileHost();
   const m = s.mac;
   const needs = needsCardOf(chats);
   const cloud = cloudNeeds && cloudNeeds.count > 0 ? cloudNeeds : null;
-  const clear = allClear(machines, chats) && cloud === null;
-  const deck = deckOf<MacExtra>(macSources(s, words), { chats, now, multi, extra: { machines } });
+  const clear = allClear(machines, chats) && cloud === null && !cloudUnread;
+  const lead = brief ? briefCard(brief.card, { title: words["phone.brief"], dismiss: words["phone.briefDismiss"] }, whenText(s, new Date(brief.card.at).toISOString(), now), brief.dismiss, { kind: "feed" }) : null;
+  const deck = leadWith(lead, deckOf<MacExtra>(macSources(s, words), { chats, now, multi, extra: { machines } }));
   const byId = new Map(chats.map((c) => [`${c.host}\n${c.row.chat}`, c]));
   // A card opens its chat on top of Home with its approval as a sheet again, even one closed before (Back returns here); a
   // chat that has gone from the list since the card was drawn opens nothing.
   const open = (to: NonNullable<CardGo>) => {
     if (to.kind === "more") return go({ kind: "more" });
+    if (to.kind === "feed") return openFeed?.();
     const chat = byId.get(`${to.place.host}\n${to.place.chat}`);
     if (chat) go({ kind: "chat", place: placeOf(chat) }, true);
   };
