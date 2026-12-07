@@ -8,8 +8,8 @@
 // edit, no resend. Polls every 3 s while the session runs.
 import { useEffect, useRef, useState } from "react";
 import { Bubble } from "../chat/parts/Bubble";
-import { StepRow } from "../chat/activity/Activity.slot";
-import { SubagentLine } from "../chat/activity/Subagents";
+import { StepRow } from "../chat/activity/StepRow";
+import { SubagentLine } from "../chat/activity/SubagentLine";
 import { Avatar, ChevronRight, Spinner } from "../ui";
 import { t } from "../i18n";
 import { modelName } from "../runs/format";
