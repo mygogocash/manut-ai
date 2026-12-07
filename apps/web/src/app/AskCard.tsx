@@ -29,7 +29,9 @@ export function askParts(s: AppStrings, ask: Ask): { tag: string; consequence: s
 }
 
 /// What an outcome says, and how it looks.
-export function outcomeWords(s: AppStrings, outcome: Outcome, ask: Ask, now: number = Date.now()): { text: string; tone: Tone } {
+///
+/// In Practice (`practice`) an approved send is never "sent": the practice backend sends nothing, and the page must not say it did.
+export function outcomeWords(s: AppStrings, outcome: Outcome, ask: Ask, now: number = Date.now(), practice = false): { text: string; tone: Tone } {
   const request = ask.approval.record.request;
   const kind = isUnknown(request.kind) ? request.kind.raw : request.kind;
   const line = detailOf(request).operationType === "line.message.push";
@@ -37,7 +39,7 @@ export function outcomeWords(s: AppStrings, outcome: Outcome, ask: Ask, now: num
   switch (outcome.kind) {
     case "decided":
       if (!outcome.approved) return { text: s.declined, tone: "info" };
-      if (outcome.action === "confirmed") return { text: s.sent, tone: "ok" };
+      if (outcome.action === "confirmed") return { text: practice ? s.practiceSent : s.sent, tone: "ok" };
       if (outcome.action === "failed") return { text: s.sendFailed(line), tone: "err" };
       if (outcome.action === "unknown") return { text: s.sendUnknown, tone: "warn" };
       return { text: s.sending, tone: "info" };

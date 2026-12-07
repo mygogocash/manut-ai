@@ -386,6 +386,8 @@ describe("every answer, in words", () => {
 
   it("says what became of the send, and of a no", () => {
     expect(words({ kind: "decided", approved: true, action: "confirmed" })).toBe("Approved and sent.");
+    // Practice sends nothing, so it never says it did.
+    expect(outcomeWords(s, { kind: "decided", approved: true, action: "confirmed" }, line, T0, true).text).toBe("Approved. Practice sends nothing.");
     expect(words({ kind: "decided", approved: true, action: "dispatching" })).toBe("Approved. It's being sent now, once.");
     expect(words({ kind: "decided", approved: true, action: "approved" })).toBe("Approved. It's being sent now, once.");
     expect(words({ kind: "decided", approved: true, action: "failed" })).toBe("You approved, but LINE did not accept the reply. Nothing was sent.");
@@ -433,7 +435,7 @@ describe("what the app keeps", () => {
     expect(await screen.findByRole("heading", { name: GREETING })).toBeTruthy();
     await openNeeds();
     fireEvent.click(within(card("practice-bm-late")).getByRole("button", { name: "Approve" }));
-    expect(await screen.findByText(s.sent)).toBeTruthy();
+    expect(await screen.findByText(s.practiceSent)).toBeTruthy();
     expect(localStorage.length).toBe(0);
     expect(sessionStorage.length).toBe(0);
     expect(document.cookie).toBe("");
