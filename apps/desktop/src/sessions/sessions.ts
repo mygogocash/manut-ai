@@ -1113,13 +1113,7 @@ export function createSessions(host: SessionHost, store: () => Store = getStore,
         // what the lane's work has shown: its test runs read from their output, and the files that changed
         noteLaneEvent(keys.get(id) ?? "", ev, Date.now(), laneWhere(id));
         // a pull request the chat opened itself, by a command that printed its address: linked once checked (item 100)
-        if (ev.event === "tool.end" && typeof ev.command === "string") {
-          const tasks = pulls();
-          const w = laneWhere(id);
-          // the chat's own branch: a lane's own, else the one its folder had when it was read (item 120)
-          const own = rec(id)?.lane?.name ?? state.live[id]?.branch;
-          if (tasks && w) void noteChatPull(tasks, keys.get(id) ?? "", ev, { cwd: w.root, root: w.root, ...(w.home ? { home: w.home } : {}), ...(own ? { branch: own } : {}) }).catch(() => undefined);
-        }
+        if (ev.event === "tool.end" && typeof ev.command === "string") void linkPull(id, ev);
         if (ev.event === "turn.end") afterTurn(id, ev.outcome === "interrupted");
         // a turn the agent answered says it is signed in, for the agents the app has no other way to ask (item 260b)
         if (ev.event === "turn.end") reportTurnSignin(rec(id)?.agent ?? "", ev, proc.signedOut === true);
@@ -1175,11 +1169,30 @@ export function createSessions(host: SessionHost, store: () => Store = getStore,
     if (said && key) notify?.({ ...said, bot: key } as unknown as BridgeEvent);
   };
 
+  /** A command's end `ev` of session `id` that may have opened a pull request: the chat is linked to it once checked (item 100,
+   *  `chatPull.ts`). Linking records the same request again, so a command heard live and again from the outbox links it once. */
+  const linkPull = async (id: string, ev: ChatEvent): Promise<void> => {
+    const tasks = pulls();
+    const w = laneWhere(id);
+    // the chat's own branch: a lane's own, else the one its folder had when it was read (item 120)
+    const own = rec(id)?.lane?.name ?? state.live[id]?.branch;
+    if (tasks && w) await noteChatPull(tasks, keys.get(id) ?? "", ev, { cwd: w.root, root: w.root, ...(w.home ? { home: w.home } : {}), ...(own ? { branch: own } : {}) }).catch(() => undefined);
+  };
+
+  /** The commands a `pull_link` effect carries (item 218b, `session_core/turn_end.rs`): each a `tool.end` with its command and the end
+   *  of its output. Anything else in the payload is passed over. */
+  const pullCommands = (payload: unknown): ChatEvent[] => {
+    const commands = payload && typeof payload === "object" ? (payload as { commands?: unknown }).commands : undefined;
+    return Array.isArray(commands)
+      ? commands.filter((c): c is ChatEvent => !!c && typeof c === "object" && (c as ChatEvent).event === "tool.end" && typeof (c as ChatEvent).command === "string")
+      : [];
+  };
+
   /** Take session `id`'s turn-end work from the core's outbox and run it (item 219, `session_core/outbox.rs`): each effect is marked
    *  taken by this page before it is handed over, and done once it has run, so a page that goes in between leaves the core to say
    *  what happens to it. `late`: the chat was just taken up after a reload, so what it is handed belongs to turns that ended while no
-   *  page listened, which say in one line that the follow-ups not yet in the outbox (Start helpers, a reach, a workflow's next step,
-   *  test lines, a pull request's link) may not have run. Their notification is the core's notice where the host keeps notices (item 216b, `takeNotice`), given
+   *  page listened, which say in one line that the follow-ups not yet in the outbox (Start helpers, a reach, a workflow's next step)
+   *  may not have run. A pull request's link is in it since item 218b, and a lane's test lines come back with the replay (item 267). Their notification is the core's notice where the host keeps notices (item 216b, `takeNotice`), given
    *  once, so none is sent from here then. Every effect run here only reads or records what is already so, so one handed over again after
    *  a reload changes nothing. */
   const workOutbox = async (id: string, late: boolean, attempt = 0, again = false): Promise<void> => {
@@ -1215,6 +1228,9 @@ export function createSessions(host: SessionHost, store: () => Store = getStore,
       else if (e.kind === "agent_title") runs.push(readAgentTitle(id));
       else if (e.kind === "branch") runs.push(readBranch(id));
       else if (e.kind === "title_run") runs.push(writeTitle(id));
+      // a pull request the turn's commands opened (item 218b): linked from what the core kept of them, so a request opened while no
+      // page heard the command is linked too; one this page already linked live is linked again, which changes nothing
+      else if (e.kind === "pull_link") for (const c of pullCommands(e.payload)) runs.push(linkPull(id, c));
       done.push(e.id);
     }
     if (late && key)
