@@ -510,14 +510,26 @@ pub fn remote_passkey_begin(origin: String) -> Result<(), String> {
     Ok(())
 }
 
+/// Draws a fresh 32-byte nonce outside the gate lock before issuing a challenge, returning `busy` if the system RNG
+/// fails so no zeroed array exists prior to filling (CodeQL `rust/hard-coded-cryptographic-value`, alert #75).
+fn issue_with_nonce_source(
+    lock: &Mutex<Option<Gate>>,
+    binding: Binding,
+    draw: impl FnOnce() -> Option<[u8; 32]>,
+    now: Instant,
+    wall: u64,
+) -> Result<Issued, &'static str> {
+    let nonce = draw().ok_or("busy")?;
+    let mut held = lock.lock().unwrap_or_else(|e| e.into_inner());
+    held.get_or_insert_with(Gate::new).issue(binding, nonce, now, wall)
+}
+
 /// A new challenge for one decision, from the system's own generator: its id (the nonce) and when it expires. `busy`
-/// while the Mac's or this device's share is full, `invalid` for a binding it cannot bind, `unknown_device` for a phone
-/// not kept.
+/// while the Mac's or this device's share is full or the RNG cannot answer, `invalid` for a binding it cannot bind,
+/// `unknown_device` for a phone not kept.
 #[tauri::command]
 pub fn remote_passkey_issue(binding: Binding) -> Result<Issued, String> {
-    let mut nonce = [0u8; 32];
-    ring::rand::SecureRandom::fill(&ring::rand::SystemRandom::new(), &mut nonce).map_err(|_| "busy")?;
-    with(|g| g.issue(binding, nonce, Instant::now(), wall_ms())).map_err(String::from)
+    issue_with_nonce_source(&GATE, binding, crate::remote_door::random32, Instant::now(), wall_ms()).map_err(String::from)
 }
 
 /// What a checked answer was bound to, and its counter, as the page is told.
@@ -680,6 +692,11 @@ mod tests {
         d
     }
 
+    /// Draws a fresh 32-byte nonce from the system's random generator so tests never pass hard-coded nonces into the gate.
+    fn random_nonce() -> [u8; 32] {
+        crate::remote_door::random32().expect("the system's random source")
+    }
+
     /// The page reads a Work act's binding as `JSON.stringify(["machine-work", JSON.stringify([device, session])])`.
     #[test]
     fn the_work_binding_is_the_pages() {
@@ -737,14 +754,16 @@ mod tests {
         let t0 = Instant::now();
         let binding = Binding { device_id: A.into(), request_id: work_binding(A, "1"), revision: 1, option_id: "answer:x".into() };
         // A phone the shell does not keep is issued nothing.
-        assert_eq!(g.issue(Binding { device_id: B.into(), ..binding.clone() }, [1; 32], t0, 0), Err("unknown_device"));
+        assert_eq!(g.issue(Binding { device_id: B.into(), ..binding.clone() }, random_nonce(), t0, 0), Err("unknown_device"));
         // Before the page names its server's origin, no answer is right.
-        let issued = g.issue(binding.clone(), [2; 32], t0, 0).unwrap();
-        let signed = assertion(&phone, &decision_challenge(&[2; 32], &binding).unwrap(), &Shape { origin: Some("https://manut.xyz"), ..Shape::default() });
+        let n_origin = random_nonce();
+        let issued = g.issue(binding.clone(), n_origin, t0, 0).unwrap();
+        let signed = assertion(&phone, &decision_challenge(&n_origin, &binding).unwrap(), &Shape { origin: Some("https://manut.xyz"), ..Shape::default() });
         assert_eq!(g.verify(&signed.answer(&issued.id, &binding), A, t0).map(|v| v.1), Err("wrong_origin"));
         g.begin(rp());
-        let issued = g.issue(binding.clone(), [3; 32], t0, 0).unwrap();
-        let signed = assertion(&phone, &decision_challenge(&[3; 32], &binding).unwrap(), &Shape::default());
+        let n_ok = random_nonce();
+        let issued = g.issue(binding.clone(), n_ok, t0, 0).unwrap();
+        let signed = assertion(&phone, &decision_challenge(&n_ok, &binding).unwrap(), &Shape::default());
         let answer = signed.answer(&issued.id, &binding);
         let (bound, count, epoch) = g.verify(&answer, A, t0).unwrap();
         assert_eq!((bound.clone(), count), (binding.clone(), 0));
@@ -753,14 +772,36 @@ mod tests {
         assert!(g.renew(A, "1", g.epoch(), t0));
         // Another phone's key, sent as this phone's, is checked against this phone's record and fails.
         let thief = authenticator(0xc1, 0);
-        let issued = g.issue(binding.clone(), [4; 32], t0, 0).unwrap();
-        let forged = assertion(&thief, &decision_challenge(&[4; 32], &binding).unwrap(), &Shape::default());
+        let n_forged = random_nonce();
+        let issued = g.issue(binding.clone(), n_forged, t0, 0).unwrap();
+        let forged = assertion(&thief, &decision_challenge(&n_forged, &binding).unwrap(), &Shape::default());
         assert_eq!(g.verify(&forged.answer(&issued.id, &binding), A, t0).map(|v| v.1), Err("bad_signature"));
         // Unpaired while its answer was on its way, its challenge is gone.
-        let issued = g.issue(binding.clone(), [5; 32], t0, 0).unwrap();
+        let n_late = random_nonce();
+        let issued = g.issue(binding.clone(), n_late, t0, 0).unwrap();
         g.learn(&doc(vec![]));
-        let late = assertion(&phone, &decision_challenge(&[5; 32], &binding).unwrap(), &Shape::default());
+        let late = assertion(&phone, &decision_challenge(&n_late, &binding).unwrap(), &Shape::default());
         assert_eq!(g.verify(&late.answer(&issued.id, &binding), A, t0).map(|v| v.1), Err("unknown"));
+    }
+
+    /// `issue_with_nonce_source` draws distinct non-zero 32-byte nonces from `random32` and fails closed with `busy`
+    /// without storing a challenge when the random generator cannot answer.
+    #[test]
+    fn issue_with_nonce_source_draws_fresh_nonces_and_fails_closed_on_rng_error() {
+        let lock: Mutex<Option<Gate>> = Mutex::new(Some(gate_with(vec![device(A, Level::Work, false, false)])));
+        let t0 = Instant::now();
+        let binding = Binding { device_id: A.into(), request_id: work_binding(A, "1"), revision: 1, option_id: "once".into() };
+        assert_eq!(issue_with_nonce_source(&lock, binding.clone(), || None, t0, 0), Err("busy"));
+        assert_eq!(lock.lock().unwrap().as_ref().unwrap().challenges.len(), 0);
+        let first = issue_with_nonce_source(&lock, binding.clone(), crate::remote_door::random32, t0, 0).unwrap();
+        let second = issue_with_nonce_source(&lock, binding, crate::remote_door::random32, t0, 0).unwrap();
+        assert_ne!(first.id, second.id);
+        let first_bytes = crate::remote_keys::from_b64url(&first.id).unwrap();
+        let second_bytes = crate::remote_keys::from_b64url(&second.id).unwrap();
+        assert_eq!(first_bytes.len(), 32);
+        assert_eq!(second_bytes.len(), 32);
+        assert!(first_bytes.iter().any(|&b| b != 0));
+        assert!(second_bytes.iter().any(|&b| b != 0));
     }
 
     /// Two answers from one phone carrying the same counter, both checked against the same stored count before either is
@@ -781,11 +822,12 @@ mod tests {
             // Two Allows on two asks, each with its own challenge, both signed with the phone's next counter, 6.
             let answers: Vec<Answer> = [7u8, 8]
                 .into_iter()
-                .map(|nonce| {
-                    let binding = Binding { device_id: A.into(), request_id: format!(r#"["chat-1","ask-{nonce}"]"#), revision: 1, option_id: "once".into() };
-                    let issued = lock.lock().unwrap().as_mut().unwrap().issue(binding.clone(), [nonce; 32], t0, 0).unwrap();
+                .map(|ask| {
+                    let nonce = random_nonce();
+                    let binding = Binding { device_id: A.into(), request_id: format!(r#"["chat-1","ask-{ask}"]"#), revision: 1, option_id: "once".into() };
+                    let issued = lock.lock().unwrap().as_mut().unwrap().issue(binding.clone(), nonce, t0, 0).unwrap();
                     let shape = Shape { sign_count: Some(6), ..Shape::default() };
-                    assertion(&phone, &decision_challenge(&[nonce; 32], &binding).unwrap(), &shape).answer(&issued.id, &binding)
+                    assertion(&phone, &decision_challenge(&nonce, &binding).unwrap(), &shape).answer(&issued.id, &binding)
                 })
                 .collect();
             let mut checked: Vec<Option<Checked>> = Vec::new();
@@ -824,8 +866,9 @@ mod tests {
         // Single call: prove the blocking store runs on a worker thread rather than the caller's thread.
         let caller = std::thread::current().id();
         let binding = Binding { device_id: A.into(), request_id: r#"["chat-1","ask-off-main"]"#.into(), revision: 1, option_id: "once".into() };
-        let issued = lock.lock().unwrap().as_mut().unwrap().issue(binding.clone(), [11; 32], Instant::now(), 0).unwrap();
-        let answer = assertion(&phone, &decision_challenge(&[11; 32], &binding).unwrap(), &Shape { sign_count: Some(6), ..Shape::default() })
+        let n_single = random_nonce();
+        let issued = lock.lock().unwrap().as_mut().unwrap().issue(binding.clone(), n_single, Instant::now(), 0).unwrap();
+        let answer = assertion(&phone, &decision_challenge(&n_single, &binding).unwrap(), &Shape { sign_count: Some(6), ..Shape::default() })
             .answer(&issued.id, &binding);
         let worker_thread = Arc::new(Mutex::new(None));
         let got = {
@@ -849,10 +892,11 @@ mod tests {
         // after both pass `check_answer`, so the atomic store check must admit exactly one and refuse the other.
         let answers: Vec<Answer> = [12u8, 13]
             .into_iter()
-            .map(|nonce| {
-                let b = Binding { device_id: A.into(), request_id: format!(r#"["chat-1","ask-race-{nonce}"]"#), revision: 1, option_id: "once".into() };
-                let issued = lock.lock().unwrap().as_mut().unwrap().issue(b.clone(), [nonce; 32], Instant::now(), 0).unwrap();
-                assertion(&phone, &decision_challenge(&[nonce; 32], &b).unwrap(), &Shape { sign_count: Some(7), ..Shape::default() })
+            .map(|ask| {
+                let nonce = random_nonce();
+                let b = Binding { device_id: A.into(), request_id: format!(r#"["chat-1","ask-race-{ask}"]"#), revision: 1, option_id: "once".into() };
+                let issued = lock.lock().unwrap().as_mut().unwrap().issue(b.clone(), nonce, Instant::now(), 0).unwrap();
+                assertion(&phone, &decision_challenge(&nonce, &b).unwrap(), &Shape { sign_count: Some(7), ..Shape::default() })
                     .answer(&issued.id, &b)
             })
             .collect();
@@ -884,8 +928,9 @@ mod tests {
 
         // A worker panic never leaks its message and still drops the in-flight ticket via `PendingGuard`.
         let panic_binding = Binding { device_id: A.into(), request_id: r#"["chat-1","ask-panic"]"#.into(), revision: 1, option_id: "once".into() };
-        let issued = lock.lock().unwrap().as_mut().unwrap().issue(panic_binding.clone(), [14; 32], Instant::now(), 0).unwrap();
-        let answer = assertion(&phone, &decision_challenge(&[14; 32], &panic_binding).unwrap(), &Shape { sign_count: Some(8), ..Shape::default() })
+        let n_panic = random_nonce();
+        let issued = lock.lock().unwrap().as_mut().unwrap().issue(panic_binding.clone(), n_panic, Instant::now(), 0).unwrap();
+        let answer = assertion(&phone, &decision_challenge(&n_panic, &panic_binding).unwrap(), &Shape { sign_count: Some(8), ..Shape::default() })
             .answer(&issued.id, &panic_binding);
         let panicked = tauri::async_runtime::block_on(verify_on_worker(Arc::clone(&lock), A.into(), answer, |_, _| {
             panic!("simulated keychain panic");
@@ -908,8 +953,9 @@ mod tests {
             let lock = Arc::new(Mutex::new(Some(gate_with(vec![keyed(A, Level::Work, &phone)]))));
             lock.lock().unwrap().as_mut().unwrap().begin(rp());
             let binding = Binding { device_id: A.into(), request_id: work_binding(A, "1"), revision: 1, option_id: "answer:x".into() };
-            let issued = lock.lock().unwrap().as_mut().unwrap().issue(binding.clone(), [21; 32], Instant::now(), 0).unwrap();
-            let answer = assertion(&phone, &decision_challenge(&[21; 32], &binding).unwrap(), &Shape { sign_count: Some(2), ..Shape::default() })
+            let n_interleaved = random_nonce();
+            let issued = lock.lock().unwrap().as_mut().unwrap().issue(binding.clone(), n_interleaved, Instant::now(), 0).unwrap();
+            let answer = assertion(&phone, &decision_challenge(&n_interleaved, &binding).unwrap(), &Shape { sign_count: Some(2), ..Shape::default() })
                 .answer(&issued.id, &binding);
             let (entered_tx, entered_rx) = mpsc::channel();
             let (release_tx, release_rx) = mpsc::channel();
@@ -1004,19 +1050,20 @@ mod tests {
         let mut g = gate_with(vec![keyed(A, Level::Work, &phone_a), keyed(B, Level::Work, &phone_b)]);
         let t0 = Instant::now();
         g.begin(rp());
-        let issue_signed = |g: &mut Gate, phone: &crate::remote_passkey::testing::Authenticator, binding: &Binding, nonce: u8| {
-            let issued = g.issue(binding.clone(), [nonce; 32], t0, 0).unwrap();
-            assertion(phone, &decision_challenge(&[nonce; 32], binding).unwrap(), &Shape::default()).answer(&issued.id, binding)
+        let issue_signed = |g: &mut Gate, phone: &crate::remote_passkey::testing::Authenticator, binding: &Binding| {
+            let nonce = random_nonce();
+            let issued = g.issue(binding.clone(), nonce, t0, 0).unwrap();
+            assertion(phone, &decision_challenge(&nonce, binding).unwrap(), &Shape::default()).answer(&issued.id, binding)
         };
         let closed_b = Binding { device_id: A.into(), request_id: work_binding(A, "1"), revision: 1, option_id: "answer:x".into() };
         let other_chan_b = Binding { device_id: A.into(), request_id: work_binding(A, "2"), revision: 1, option_id: "answer:x".into() };
         let allow_b = Binding { device_id: A.into(), request_id: r#"["chat-1","ask-1"]"#.into(), revision: 1, option_id: "once".into() };
         let other_dev_b = Binding { device_id: B.into(), request_id: work_binding(B, "1"), revision: 1, option_id: "answer:x".into() };
-        let closed_1 = issue_signed(&mut g, &phone_a, &closed_b, 31);
-        let closed_2 = issue_signed(&mut g, &phone_a, &closed_b, 32);
-        let other_chan = issue_signed(&mut g, &phone_a, &other_chan_b, 33);
-        let allow_ans = issue_signed(&mut g, &phone_a, &allow_b, 34);
-        let other_dev = issue_signed(&mut g, &phone_b, &other_dev_b, 35);
+        let closed_1 = issue_signed(&mut g, &phone_a, &closed_b);
+        let closed_2 = issue_signed(&mut g, &phone_a, &closed_b);
+        let other_chan = issue_signed(&mut g, &phone_a, &other_chan_b);
+        let allow_ans = issue_signed(&mut g, &phone_a, &allow_b);
+        let other_dev = issue_signed(&mut g, &phone_b, &other_dev_b);
 
         g.end(A, "1");
         assert_eq!(g.verify(&closed_1, A, t0).map(|v| v.1), Err("unknown"));
@@ -1037,20 +1084,20 @@ mod tests {
         let mut g = gate_with(vec![device(A, Level::Work, false, false), device(B, Level::Answer, false, false)]);
         let t0 = Instant::now();
         let b = |d: &str, n: &str| Binding { device_id: d.into(), request_id: n.into(), revision: 1, option_id: "o".into() };
-        g.issue(b(A, "1"), [1; 32], t0, 0).unwrap();
-        g.issue(b(B, "1"), [2; 32], t0, 0).unwrap();
+        g.issue(b(A, "1"), random_nonce(), t0, 0).unwrap();
+        g.issue(b(B, "1"), random_nonce(), t0, 0).unwrap();
         g.learn(&doc(vec![device(A, Level::Work, true, false), device(B, Level::Answer, false, false)]));
         assert_eq!(g.challenges.len(), 2, "widened and unchanged keep theirs");
         g.learn(&doc(vec![device(A, Level::Answer, false, false), device(B, Level::Answer, false, false)]));
         assert_eq!(g.challenges.len(), 1, "narrowed loses its own");
         assert_eq!(g.revoke(B), 1);
-        g.issue(b(A, "2"), [3; 32], t0, 0).unwrap();
+        g.issue(b(A, "2"), random_nonce(), t0, 0).unwrap();
         g.reset();
         assert_eq!(g.challenges.len(), 0);
-        g.issue(b(A, "3"), [4; 32], t0, 0).unwrap();
+        g.issue(b(A, "3"), random_nonce(), t0, 0).unwrap();
         g.begin(crate::remote_passkey::testing::rp());
         assert_eq!(g.challenges.len(), 0);
-        g.issue(b(A, "4"), [5; 32], t0, 0).unwrap();
+        g.issue(b(A, "4"), random_nonce(), t0, 0).unwrap();
         g.learn_none();
         assert_eq!(g.challenges.len(), 0);
     }
