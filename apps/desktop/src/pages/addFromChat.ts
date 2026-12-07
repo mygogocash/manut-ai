@@ -15,7 +15,7 @@ const READY_TEMPLATES: readonly ReadyTemplate[] = ["nam", "pim", "ton"];
 
 /** Negations and human-helper invite requests that must never suggest adding an AI team member. */
 const NEGATED =
-  /\b(?:don['\u2019]?t|do\s+not|never|no\s+need\s+to|not\s+going\s+to|stop)\s+(?:(?:ever|really|actually|just|even|yet|now|again|please|try\s+to)\s+)*(?:add|create|hire|set\s+up|setup|get|bring\s+on|need|want)\b|(?:ไม่|อย่า)[^.,!?\n]{0,16}(?:เพิ่ม|สร้าง)|追加し(?:ない|なくて|ません|たくない)|追加せず|不要|추가하지|추가\s*안|필요\s*없|不要(?:添加|新增|增加)|不用(?:添加|新增|增加|创建)|不要(?:添加|新增|增加|创建)|别(?:添加|新增|增加|创建)/i;
+  /\b(?:don['\u2019]?t|do\s+not|never|no\s+need\s+to|not\s+going\s+to|stop)\s+(?:(?:ever|really|actually|just|even|yet|now|again|please|try\s+to)\s+)*(?:add|create|hire|set\s+up|setup|get|bring\s+on|need|want)\b|(?:ไม่|อย่า)[^.,!?\n]{0,16}(?:เพิ่ม|สร้าง)|追加し(?:ない|なくて|ません|たくない)|追加せず|不要|추가하지|추가\s*안|필요\s*없|不要(?:添加|新增|增加)|不用(?:添加|新增|增加|创建)|不要(?:添加|新增|增加|创建)|(?<!分)别(?:添加|新增|增加|创建)/i;
 
 const HUMAN_INVITE = /\binvite\s+(?:a\s+|my\s+)?(?:helper|person|staff|someone|teammate)\b|เชิญผู้ช่วย|ヘルパーを招待|도우미.*초대|邀请助手/i;
 

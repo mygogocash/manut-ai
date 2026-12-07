@@ -43,6 +43,8 @@ describe("matchAddFromChat", () => {
     expect(matchAddFromChat("メンバーを追加せず、このまま続けます")).toBeNull();
     expect(matchAddFromChat("不用创建成员")).toBeNull();
     expect(matchAddFromChat("别创建成员")).toBeNull();
+    // "分别创建" means "create separately", so its 别 is not a negation.
+    expect(matchAddFromChat("请分别创建客服成员和财务成员")).toEqual({ template: null });
     expect(matchAddFromChat("创建成员")).toEqual({ template: null });
     expect(matchAddFromChat("メンバーを追加して")).toEqual({ template: null });
     expect(matchAddFromChat("Invite a helper to approve messages")).toBeNull();
