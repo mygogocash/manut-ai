@@ -1,5 +1,10 @@
 import { env, runInDurableObject } from "cloudflare:test";
-import { describe, expect, it } from "vitest";
+import { afterEach, describe, expect, it, vi } from "vitest";
+
+// A test that pins the clock never leaks the pinned instant into the next one.
+afterEach(() => {
+  vi.useRealTimers();
+});
 import {
   checkApprovalToken,
   macCodeSource,
@@ -390,9 +395,11 @@ describe("constant-time comparisons and error body cancellation", () => {
   });
 
   it("cancels ScheduleObject task mint and tenant index response bodies while preserving occurrence outcomes", async () => {
-    const now = Date.now();
-    // Anchor the schedule at the current UTC hour and latest 15-minute slot so it is due inside the grace window.
-    const slotMs = Math.floor(now / (15 * 60_000)) * 15 * 60_000;
+    // Anchor the schedule at the latest 15-minute slot, then pin the clock one minute into it, so the test and
+    // fireDue read the same instant and a slow run can never cross the 15-minute grace and record "missed".
+    const slotMs = Math.floor(Date.now() / (15 * 60_000)) * 15 * 60_000;
+    const now = slotMs + 60_000;
+    vi.useFakeTimers({ toFake: ["Date"], now });
     const slotDate = new Date(slotMs);
     const hour = slotDate.getUTCHours();
     const minute = slotDate.getUTCMinutes();
