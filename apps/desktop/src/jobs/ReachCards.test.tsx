@@ -130,16 +130,16 @@ describe("Manut's cards on Connected (item 102l-3)", () => {
     expect(reachTitle(B_SEND)).toBe("Send this to “Price list for March”?");
     expect(text(html)).toContain("Please confirm the March prices.");
     expect(text(html)).toContain("It cannot answer or approve anything that is waiting.");
-    expect(text(html)).toContain("Send there posts it to that conversation: one message, billed to your workspace's monthly limit.");
+    expect(text(html)).toContain("Send there posts it to that chat: one message, billed to your workspace's monthly limit.");
     expect(text(html)).toMatch(/Keep here.*Send there/);
   });
 
-  it("a new conversation shows its first message whole, the name it will have, and what Start conversation costs", () => {
+  it("a new conversation shows its first message whole, the name it will have, and what Start chat costs", () => {
     const html = draw(createElement(ReachCardView, { ask: B_OPEN }));
-    expect(text(html)).toContain("Manut asks to start a new conversation");
+    expect(text(html)).toContain("Manut asks to start a new chat");
     expect(text(html)).toContain("It will be named “Plan the Songkran sale: which items and what discount.”");
-    expect(text(html)).toContain("Start conversation posts it: one message, billed to your workspace's monthly limit.");
-    expect(text(html)).toMatch(/Not now.*Start conversation/);
+    expect(text(html)).toContain("Start chat posts it: one message, billed to your workspace's monthly limit.");
+    expect(text(html)).toMatch(/Not now.*Start chat/);
     expect(html).not.toMatch(/disabled=""[^>]*data-testid="reach-yes"/);
   });
 
@@ -147,16 +147,16 @@ describe("Manut's cards on Connected (item 102l-3)", () => {
     const line = (ask: BuddyAsk, done: "yes" | "no" | "gone") => text(draw(createElement(ReachCardView, { ask, done })));
     expect(line(B_READ, "yes")).toContain("Manut read “Price list for March”.");
     expect(line(B_READ, "no")).toContain("Not read: nothing of “Price list for March” went to Manut.");
-    expect(line(B_SEND, "yes")).toContain("Sent to “Price list for March”, marked as from this conversation.");
+    expect(line(B_SEND, "yes")).toContain("Sent to “Price list for March”, marked as from this chat.");
     expect(line(B_SEND, "no")).toContain("Kept here: nothing was sent.");
-    expect(line(B_OPEN, "gone")).toContain("No longer open, so no conversation started.");
+    expect(line(B_OPEN, "gone")).toContain("No longer open, so no chat started.");
     expect(reachRefusedWords("shop", true)).toBe("This card is from another workspace than the one shown now, so nothing was sent.");
     expect(reachRefusedWords("notOwner", true)).toBe("Only the workspace's owner can press this, so nothing was sent.");
     expect(reachRefusedWords("gone", true)).toBe("That chat is gone, so nothing happened.");
   });
 
   it("the list is Manut's in Manut's words", () => {
-    expect(text(draw(createElement(MayReachView, { list: [], buddy: true })))).toBe("Let Manut reach another conversation…");
+    expect(text(draw(createElement(MayReachView, { list: [], buddy: true })))).toBe("Let Manut reach another chat…");
     const list = addEntry([], { ref: conv.ref, title: conv.title, scope: conv.scope }).list;
     expect(text(draw(createElement(MayReachView, { list, buddy: true })))).toContain("Manut may reach");
   });

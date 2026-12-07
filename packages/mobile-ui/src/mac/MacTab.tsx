@@ -21,6 +21,7 @@ import { MachineTelemetry, MachineManagement, UpdateAll } from "./Management";
 import { MachinePreviewPanel } from "./Preview";
 import { MachineTerminalPanel } from "./Terminal";
 import { MachineSimulatorsPanel } from "./Simulators";
+import { MachineEditorPanel } from "./Editor";
 import { MachineDrafts, MachineFilesPanel } from "./Files";
 import "./machines.css";
 import type { PracticeBackend } from "./practice";
@@ -548,6 +549,7 @@ function ChatScreen({ s, open, live, greyed, remote, now }: { s: AppStrings; ope
       )}
       {view.chat.startsWith("agent:") && <MachinePreviewPanel key={`preview:${view.chat}`} m={m} remote={remote} />}
       {view.chat.startsWith("agent:") && <MachineFilesPanel key={`files:${view.chat}`} m={m} remote={remote} files={open.files} chat={view.chat} machine={machineName} note={(n) => <NoteBanner m={m} note={n} />} />}
+      {view.chat.startsWith("agent:") && <MachineEditorPanel key={`editor:${view.chat}`} m={m} remote={remote} name={machineName} chat={view.chat} />}
       <MachineDrafts m={m} remote={remote} drafts={drafts} machine={machineName} shown={open.files?.file?.hash && remote.may("file_save") ? { chat: view.chat, path: open.files.file.path } : null} />
       {view.chat.startsWith("agent:") && <SendMessage key={view.chat} m={m} remote={remote} />}
       {view.state !== "done" && live && remote.may("stop") && (
