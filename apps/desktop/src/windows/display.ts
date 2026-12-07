@@ -16,6 +16,7 @@ import { setForwarder } from "./holder";
 import type { LaneAccess } from "./laneOwner";
 import { bindOwnerLane, ownerLaneAccess } from "./owner";
 import { sameTarget, type LaneTarget } from "./protocol";
+import { secondWindowOn } from "./secondWindowSetting";
 
 /** How long a window has to be given its view before main takes the lane back, with the window closed: the secondary's own screens
  *  wait this long for main (`PATIENCE_MS`), so the two agree on when a window has not come up. */
@@ -54,15 +55,53 @@ export interface DisplayBinding {
 interface DisplayDeps {
   readonly shell: DisplayShell;
   /** The lane as main has it: whether it runs as a chat, and the runtime and shop it is under. */
-  readonly access: Pick<LaneAccess, "scope" | "read">;
+  readonly access: Pick<LaneAccess, "scope" | "scopeKnown" | "read">;
   /** Binds the owner's side of the lane to the window the shell made (owner.ts). `requestReturn` is what the window's Return calls. */
   bind(made: Registration, hooks: { requestReturn(): void }): Promise<DisplayBinding>;
   /** Hears the shell's hints that the windows changed. Returns how to stop. */
   listen(wake: () => void): Promise<() => void>;
+  /** Where the scope a lane was moved under is kept across a load of main's page (item 221), so the page after it takes a kept window up
+   *  only under the same runtime and shop. Session storage by default, which a reload keeps and a new launch does not. */
+  memo?: ScopeMemo;
   /** A clock in milliseconds that never goes back (`performance.now` by default): the waits here are timed on it, so the system clock
    *  set back or forward (a time zone, a network time correction) neither lengthens nor shortens them (the lead's review of 163n). */
   now?(): number;
+  /** Whether the person has the second window on (Settings, Developer). A kept window is taken up only while it is: with the setting off
+   *  a reload closed the window before item 221, and it still does. On by default, so a stand-in need not say. */
+  enabled?(): boolean;
 }
+
+/** The scope (runtime and shop, `LaneAccess.scope`) the lane in the window was moved under, kept for the next page of main. */
+export interface ScopeMemo {
+  get(): string | null;
+  set(scope: string | null): void;
+}
+
+const MEMO_KEY = "manut.window.scope";
+/** Session storage, which a reload of main's page keeps. Storage that cannot be read or written is no memo, so no kept window is taken
+ *  up, which is the window closing as it did before item 221. */
+export const sessionMemo: ScopeMemo = {
+  get() {
+    try {
+      return sessionStorage.getItem(MEMO_KEY);
+    } catch {
+      return null;
+    }
+  },
+  set(scope) {
+    try {
+      if (scope === null) sessionStorage.removeItem(MEMO_KEY);
+      else sessionStorage.setItem(MEMO_KEY, scope);
+    } catch {
+      /* no memo: the next page gives a kept window back */
+    }
+  },
+};
+
+/** How a kept window was dealt with by the page after the one that moved its lane (item 221). `none`: no window was kept for this page.
+ *  `taken`: the lane is shown in it again, from this page. `given_back`: it was closed, the lane being gone, under another scope, or not
+ *  bound in time, and the lane is main's. */
+export type AdoptResult = "none" | "taken" | "given_back";
 
 /** What a return does besides moving the lane. `focusMain` is for a return the person asked for (the button, the menu, the palette, the
  *  window's own Return or ⌘W): main comes forward when the lane is back, so the person is where it is. A return nobody asked for (the
@@ -88,6 +127,11 @@ export interface Display {
   beforeScopeChange(): Promise<boolean>;
   /** Stops saying why the lane came back. */
   dismissNote(): void;
+  /** Takes up the lane window the page of main before this one kept when this page loaded (item 221): the lane is shown in it again from
+   *  this page, as an open would show it, once the lane is back in this page's sessions. A lane that does not come back within
+   *  `READY_MS`, a window kept under another runtime or shop, and a binding that fails give the window back (it closes). Asked once, after
+   *  the session list is back (main.tsx); nothing at all when no window was kept. */
+  adopt(): Promise<AdoptResult>;
 }
 
 /** Whether `work` ended within `ms`. Either way it is not cancelled. */
@@ -104,6 +148,7 @@ const pause = (ms: number) => new Promise<void>((resolve) => setTimeout(resolve,
 export function createDisplay(deps: DisplayDeps, store: DisplayStore = displayState): Display {
   // monotonic: `Date.now` set back an hour would hold a switch of shop for an hour, and set forward would end the hold at once
   const now = deps.now ?? (() => performance.now());
+  const memo = deps.memo ?? sessionMemo;
   let binding: DisplayBinding | null = null;
   let opening: Promise<OpenResult> | null = null;
   // a return under way, and whether what main ran for the window ended within the wait (item 163m)
@@ -120,6 +165,8 @@ export function createDisplay(deps: DisplayDeps, store: DisplayStore = displaySt
   /** The lane is main's, and `why` is what the person is told when they did not ask for it. */
   function settle(why: Note | null, laneId: string | null) {
     clearNote();
+    // the lane is main's, so no page after this one has a window to take up for it (item 221)
+    memo.set(null);
     store.set({ phase: "main", away: false, laneId: why ? laneId : null, note: why, focused: false });
     if (!why) return;
     noteTimer = setTimeout(() => {
@@ -131,9 +178,13 @@ export function createDisplay(deps: DisplayDeps, store: DisplayStore = displaySt
   /** Reads the display while the lane is in the window, and takes the lane back when the window is gone, was replaced, did not come up
    *  in time, or the lane or the shop it was moved under is no more. A window that has been given its view is the one that holds the
    *  lane: that is when main's pane gives way for good. A read that fails says nothing, and the next one is made. */
-  function watch(made: Registration, target: LaneTarget, scope: string) {
-    const since = now();
+  function watch(made: Registration, target: LaneTarget, scope: string, since: number = now()) {
     let stopped = false;
+    // The deadline does not depend on the shell answering: a read that keeps failing never reaches the check below, and one that never
+    // settles keeps its `checking` flag up, so a timer of its own gives the display back when no view was confirmed in time.
+    const deadline = setTimeout(() => {
+      if (!stopped && store.get().phase === "opening") void giveBack("not_ready");
+    }, Math.max(0, READY_MS - (now() - since)));
     let checking = false;
     let timer: ReturnType<typeof setTimeout> | undefined;
     let unlisten: (() => void) | undefined;
@@ -171,9 +222,28 @@ export function createDisplay(deps: DisplayDeps, store: DisplayStore = displaySt
     stopWatching = () => {
       stopped = true;
       clearTimeout(timer);
+      clearTimeout(deadline);
       unlisten?.();
       stopWatching = null;
     };
+  }
+
+  /** Binds the owner to the window, for at most until `until` on the display's clock. A bind that has not settled by then is given up:
+   *  `late` is returned, and a binding it makes afterwards is let go at once, so it never marks the lane away or holds its ask buttons
+   *  for a window that has been given back. A bind that fails throws, as `deps.bind` does. */
+  async function bindBy(made: Registration, until: number): Promise<DisplayBinding | "late"> {
+    const pending = deps.bind(made, { requestReturn: () => void giveBack(null, { focusMain: true }) });
+    let timer: ReturnType<typeof setTimeout> | undefined;
+    const late = new Promise<"late">((resolve) => {
+      timer = setTimeout(() => resolve("late"), Math.max(0, until - now()));
+    });
+    try {
+      const got = await Promise.race([pending, late]);
+      if (got === "late") void pending.then((b) => b.stop(), () => {});
+      return got;
+    } finally {
+      clearTimeout(timer);
+    }
   }
 
   async function begin(laneId: string): Promise<OpenResult> {
@@ -195,9 +265,22 @@ export function createDisplay(deps: DisplayDeps, store: DisplayStore = displaySt
       settle("open_failed", laneId);
       return { ok: false, reason: "not_available" };
     }
+    // The scope it was moved under, for a page of main that loads again while the lane is in the window (item 221, `adopt`). It is kept
+    // before the bind starts, since a bind publishes the first snapshot and the window may read it, and main may load again, before the
+    // bind returns: the page after it must then find the scope and keep the window. A failed bind clears it again (`settle`).
+    memo.set(scope);
+    const since = now();
     try {
       // Takes the lane's ask buttons from main and publishes the first snapshot, in that order (laneOwner.ts).
-      binding = await deps.bind(made, { requestReturn: () => void giveBack(null, { focusMain: true }) });
+      const bound = await bindBy(made, since + READY_MS);
+      if (bound === "late") {
+        // the window did not come up in time and the bind has not settled: the window is closed and the lane never left
+        binding = null;
+        await deps.shell.close().catch(() => {});
+        settle("not_ready", laneId);
+        return { ok: false, reason: "not_available" };
+      }
+      binding = bound;
     } catch {
       // the window exists and nothing holds the lane for it: it is closed again, and the lane never left
       binding = null;
@@ -207,7 +290,7 @@ export function createDisplay(deps: DisplayDeps, store: DisplayStore = displaySt
     }
     // main's pane gives way now: a window that never comes up is taken back by `watch`, which restores it
     store.set({ away: true });
-    watch(made, target, scope);
+    watch(made, target, scope, since);
     return { ok: true };
   }
 
@@ -232,6 +315,101 @@ export function createDisplay(deps: DisplayDeps, store: DisplayStore = displaySt
     });
     opening = run;
     return run;
+  }
+
+  /** The kept window's lane, taken up by this page (item 221): `begin` without making a window, since the shell kept the one the person
+   *  was working in. The lane comes back with this page's session list, so it is waited for, at most `READY_MS`. */
+  async function takeUp(made: Registration, target: LaneTarget): Promise<OpenResult> {
+    const laneId = target.laneId;
+    clearNote();
+    store.set({ phase: "opening", laneId, away: false, note: null });
+    let scope = "";
+    for (const since = now(); ; await pause(FAST_MS)) {
+      let back = false;
+      try {
+        // The lane record comes from the restored session list, but the shop is set later, when the shops list loads. Until it
+        // has, the scope reads a null shop, which never matches the memo, so the lane is not back and nothing is compared yet.
+        scope = deps.access.scope();
+        back = (deps.access.scopeKnown?.() ?? true) && !!deps.access.read(target);
+      } catch {
+        /* not back yet */
+      }
+      if (back) break;
+      if (now() - since >= READY_MS) {
+        // the lane did not come back to this page (it ended with the page before, or its record is gone): nothing is left to show
+        await close();
+        settle(null, laneId);
+        return { ok: false, reason: "not_a_lane" };
+      }
+    }
+    // Moved under another runtime or shop than this page's (a change of runtime loads the page again): the lane is not carried across,
+    // as a switch gives it back (`beforeScopeChange`). A page that has no memo of the scope cannot tell, so it gives the window back too.
+    const kept = memo.get();
+    if (kept !== scope) {
+      await close();
+      settle(kept === null ? null : "scope", laneId);
+      return { ok: false, reason: "not_available" };
+    }
+    // The setting is read again here: the wait for the lane's return can be long, and a second window switched off during it must not be
+    // bound for a lane that then stays open until the next reload (CodeRabbit, PR 428).
+    if (!(deps.enabled?.() ?? true)) {
+      await close();
+      settle(null, laneId);
+      return { ok: false, reason: "not_available" };
+    }
+    const since = now();
+    try {
+      const bound = await bindBy(made, since + READY_MS);
+      if (bound === "late") {
+        binding = null;
+        await close();
+        settle("not_ready", laneId);
+        return { ok: false, reason: "not_available" };
+      }
+      binding = bound;
+    } catch {
+      binding = null;
+      await close();
+      settle("open_failed", laneId);
+      return { ok: false, reason: "not_available" };
+    }
+    // As after an open: main's pane gives way, and the watch takes the lane back when the window's page is not given its view in time.
+    store.set({ away: true });
+    watch(made, target, scope, since);
+    return { ok: true };
+  }
+
+  async function adopt(): Promise<AdoptResult> {
+    if (store.get().phase !== "main" || opening || returning) return "none";
+    let outcome: AdoptResult = "none";
+    // The claim is in flight from the first call to the shell, not from when it answers: until then `opening` is what an open and a
+    // switch of shop read. An open in the gap is refused as busy and cannot clear the scope this window needs, and a switch waits for
+    // the claim and then gives the window back, whether or not it returned one (CodeRabbit, PR 428).
+    const run: Promise<OpenResult> = (async (): Promise<OpenResult> => {
+      let made: Registration | null = null;
+      try {
+        made = (await deps.shell.takeCarried?.()) ?? null;
+      } catch {
+        made = null;
+      }
+      if (!made) return { ok: false, reason: "not_available" };
+      const target = made.target;
+      if (made.role !== "secondary" || target?.kind !== "lane" || store.get().phase !== "main" || !(deps.enabled?.() ?? true)) {
+        // not a lane's window, which the shell never keeps, or the second window is switched off since (a reload closed it then, and
+        // still does): it is given back
+        await close();
+        outcome = "given_back";
+        return { ok: false, reason: "not_available" };
+      }
+      const result = await takeUp(made, target);
+      outcome = result.ok ? "taken" : "given_back";
+      return result;
+    })().finally(() => {
+      if (opening === run) opening = null;
+    });
+    opening = run;
+    await run;
+    return outcome;
   }
 
   async function close() {
@@ -317,6 +495,7 @@ export function createDisplay(deps: DisplayDeps, store: DisplayStore = displaySt
       clearNote();
       if (store.get().phase === "main") store.set({ laneId: null, note: null });
     },
+    adopt,
   };
 }
 
@@ -337,9 +516,10 @@ export function getDisplay(): Display {
   const lane = () => (access ??= ownerLaneAccess());
   shared = createDisplay({
     shell: stand?.shell ?? shellDisplay,
-    access: { scope: () => lane().scope(), read: (target) => lane().read(target) },
+    access: { scope: () => lane().scope(), scopeKnown: () => lane().scopeKnown?.() ?? true, read: (target) => lane().read(target) },
     bind: (made, hooks) => bindOwnerLane(made, hooks, stand ? { bridge: stand.bridge } : {}),
     listen: (wake) => (stand?.bridge ?? shellBridge).listen(wake),
+    enabled: secondWindowOn,
   });
   return shared;
 }
@@ -349,6 +529,9 @@ export function getDisplay(): Display {
 export const openLaneInWindow = (laneId: string): Promise<OpenResult> => getDisplay().open(laneId);
 /** The More menu's, the palette's and the placeholder's Return: the lane is main's again, and main comes forward. */
 export const returnLaneToMain = (): Promise<void> => getDisplay().giveBack(null, { focusMain: true });
+/** Main's start-up, once the session list is back (main.tsx): the lane window the page before this one kept is shown from this page again
+ *  (item 221). Nothing when no window was kept, which is every start but a load of main's page while a lane was in the window. */
+export const adoptCarriedWindow = (): Promise<AdoptResult> => getDisplay().adopt();
 
 // What the places that take the person to a lane or a terminal use to bring the right window forward (holder.ts): the shell's own two
 // focus commands, through the stand-in a browser spec put in the page when there is one, and a page with no shell brings nothing.

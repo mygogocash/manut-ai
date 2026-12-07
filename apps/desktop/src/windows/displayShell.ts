@@ -32,6 +32,9 @@ export interface DisplayShell {
   focus(target: Target): Promise<boolean>;
   /** Brings main forward from wherever it is, as the tray's Open does (hidden in the menu bar, minimised, behind the second window). */
   focusMain(): Promise<void>;
+  /** The lane window a page of main before this one kept for it when it loaded again (item 221), once: its registration under this page's
+   *  owner epoch, or null when none was kept. Optional, so a stand-in that keeps no window (a test's) has none to give. */
+  takeCarried?(): Promise<Registration | null>;
 }
 
 /** Checks what the shell answered before anything acts on it. A shell that answers anything but a ready or revoked window with a
@@ -65,5 +68,12 @@ export const shellDisplay: DisplayShell = {
   focus: async (target) => (await invoke<unknown>("windows_focus_target", { target })) === true,
   focusMain: async () => {
     await invoke("windows_focus_main");
+  },
+  takeCarried: async () => {
+    const kept = await invoke<unknown>("windows_take_carried");
+    if (kept === null) return null;
+    const made = registration(kept);
+    if (made.role !== "secondary") throw new Error("window_registration_invalid");
+    return made;
   },
 };

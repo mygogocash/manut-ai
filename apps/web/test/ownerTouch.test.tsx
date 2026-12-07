@@ -20,7 +20,7 @@ describe("the buttons on the owner's two pages are 44px tall in every state that
   it("the approval page asks for Approve or No", async () => {
     renderWithApi(<ApprovePage token="t" />, stubApi({ getApproval: () => Promise.resolve(sampleView()) }));
     await screen.findByRole("button", { name: "Approve" });
-    expect(pressed()).toEqual([["Approve", "44px"], ["No", "44px"]]);
+    expect(pressed()).toEqual([["Approve", "44px"], ["Not now", "44px"]]);
   });
 
   it("the approval page asks for the one-time permission", async () => {

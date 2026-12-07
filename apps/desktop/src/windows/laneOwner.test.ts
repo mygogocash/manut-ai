@@ -976,6 +976,36 @@ describe("what main publishes and runs when an answer is lost or never comes (it
     binding.stop();
   });
 
+  it("is bound once the first words are out, though the first pass goes on to a slow request the window made after them", async () => {
+    let finish!: (sent: boolean) => void;
+    const t = setup({ sendResult: () => new Promise<boolean>((resolve) => (finish = resolve)) });
+    const inner = shell.bridgeFor("main");
+    let queued = false;
+    // the window reads the first snapshot at once and asks to send, before main's first pass has taken a request
+    const publish: WindowBridge["publish"] = async (snapshot) => {
+      const out = await inner.publish(snapshot);
+      if (!queued) {
+        queued = true;
+        const client = await viewOf();
+        await client.send(intentFor(client, { kind: "send", text: "slow" }));
+      }
+      return out;
+    };
+    let bound = false;
+    const binding = bindLaneOwner(shell.assigned, { ...inner, publish }, t.access).then((b) => ((bound = true), b));
+    await flush(POLL_MS);
+    await flush(POLL_MS);
+    expect(t.calls).toEqual([{ op: "send", laneId: "lane-1", text: "slow" }]);
+    expect(bound).toBe(true);
+    const owner = await binding;
+    expect(owner.lingering()).toBeInstanceOf(Promise);
+    // let go while the effect still runs: it is carried to its end, and nothing else is published or taken
+    owner.stop();
+    finish(true);
+    await flush(POLL_MS * 5);
+    expect(t.calls).toHaveLength(1);
+  });
+
   it("gives up nothing when the operation ends while the giving up is being told", async () => {
     let finish!: (sent: boolean) => void;
     const t = setup({ sendResult: () => new Promise<boolean>((resolve) => (finish = resolve)) });

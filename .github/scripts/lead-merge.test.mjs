@@ -436,6 +436,36 @@ describe("start-item.sh", () => {
     assert.equal(git(w.env, wt, "branch", "--show-current"), "chore/x");
   });
 
+  it("starts a stacked item's worktree from its parent's branch on GitHub, and refuses a parent that cannot be one (item 299f)", () => {
+    const w = world("start-stacked");
+    git(w.env, w.repo, "checkout", "-q", "-b", "feat/parent");
+    const parent = commit(w.env, w.repo, "parent.txt", "parent\n");
+    git(w.env, w.repo, "push", "-q", "origin", "HEAD:refs/heads/feat/parent");
+    git(w.env, w.repo, "checkout", "-q", "main");
+    const { status, out } = w.start("199", "child", "feat/child", "feat/parent");
+    assert.equal(status, 0, out);
+    const wt = join(w.worktrees, "cc-item199-child");
+    assert.equal(out, `${wt}\n`);
+    assert.equal(git(w.env, wt, "rev-parse", "HEAD"), parent);
+    assert.equal(git(w.env, wt, "branch", "--show-current"), "feat/child");
+    // alpha named as the parent is the same as none
+    const a = w.start("200", "plain", "feat/plain", "alpha");
+    assert.equal(a.status, 0, a.out);
+    assert.equal(git(w.env, join(w.worktrees, "cc-item200-plain"), "rev-parse", "HEAD"), w.alpha);
+    for (const [parentName, said] of [
+      ["main", "main is never a parent to stack on (main or a pilot/ branch, by any name)"],
+      ["pilot/week-1", "pilot/week-1 is never a parent to stack on (main or a pilot/ branch, by any name)"],
+      ['feat/x"y', 'feat/x"y is not a plain branch name (letters, digits, dots, underscores, hyphens and slashes)'],
+      ["feat/new", "feat/new cannot stack on itself"],
+      ["feat/gone", "feat/gone is not on GitHub (origin/feat/gone)"],
+    ]) {
+      const r = w.start("201", "no", "feat/new", parentName);
+      assert.equal(r.status, 1, `${parentName}: ${r.out}`);
+      assert.equal(r.out, `${said}: no worktree made\n`);
+    }
+    assert.ok(!existsSync(join(w.worktrees, "cc-item201-no")));
+  });
+
   it("gives the worktree a Paradev workspace's setup, env files from the clone and a port slot, and still prints only its path", () => {
     const w = world("start-setup");
     // Stand-ins for the real scripts (.paradev/ports.test.mjs and setup.test.mjs test those), noting how they were run.
