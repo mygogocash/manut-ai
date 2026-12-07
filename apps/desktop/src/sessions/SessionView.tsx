@@ -58,6 +58,7 @@ import { groupOf } from "./splitState";
 import { isCopyLinkKey, LINK_COPIED_EVENT } from "./termLink";
 import { TermShareCards } from "./TermShareCard";
 import { LanePane, ownFolderOf } from "../code/LanePane";
+import { SecretNeed } from "../code/SecretNeed";
 import { LaneOpens } from "../code/LaneOpens";
 import { PaneEdge, PaneToggle } from "../code/PaneEdge";
 import { usePane } from "../code/paneState";
@@ -247,6 +248,8 @@ function ChatPaneBody({ rec, chatKey }: { rec: SessionRec; chatKey: string }) {
       <ContinueLines rec={rec} />
       {/* a message kept to send when this chat's account resets (item 95) */}
       <WaitingRow chatKey={chatKey} />
+      {/* a secret Kit's change reads that the project keeps no value for: asked here, kept in the keychain (item 293b) */}
+      {takesFiles && <SecretNeed chat={chatKey} folder={rec.lane?.dir || rec.cwd || null} />}
       <Composer
         key={chatKey}
         bot={bot}
