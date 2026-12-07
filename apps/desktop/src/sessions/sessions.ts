@@ -818,7 +818,11 @@ export function createSessions(host: SessionHost, store: () => Store = getStore,
   };
 
   const handleAgentEvent = (id: string, proc: ChatProc, replayVerdicts: Map<string, DialVerdict>) => (ev: ChatEvent) => {
-    if (procs.get(id) !== proc && ev.event !== "exit") return; // an old process of this session (Terminal toggle)
+    if (procs.get(id) !== proc && ev.event !== "exit") {
+      // an old process of this session (Terminal toggle); one whose close is pending keeps what it says in case the close is refused
+      proc.closeBuffer?.push(ev);
+      return;
+    }
     // A lane the terminal helper keeps says so before anything else (`session.kept`, item 153h), so a process whose first event is
     // another runs in the app and the session is kept no longer. This is where its flag goes after a start: until then it stays,
     // through any failure, so a Resume never runs a second agent beside a lane the helper may keep (train 18 review).
@@ -2748,11 +2752,19 @@ export function createSessions(host: SessionHost, store: () => Store = getStore,
     histBack,
     adopts,
   });
-  const { termRuns, disposeTerm, attach, mount, previewHistory, typeAllowed, dropOnTerminal, setLook } = terminals;
+  const { termRuns, disposeTerm, closeTermChecked, attach, mount, previewHistory, typeAllowed, dropOnTerminal, setLook } = terminals;
+
+  /** The close of each chat's process that is pending (`closeChatChecked`), so closing the row meanwhile waits for it. */
+  const closingChat = new Map<string, Promise<boolean>>();
 
   const stopChat = async (id: string) => {
     const p = procs.get(id);
-    if (!p) return;
+    if (!p) {
+      // A process that is out of `procs` because its close is pending is still running until that settles: the row's closing waits for it
+      // and the close ends it, or ends it again if it was refused (CodeRabbit on #526).
+      await closingChat.get(id);
+      return;
+    }
     p.stopping = true;
     procs.delete(id);
     endLiveTurn(id, "interrupted");
@@ -2762,7 +2774,13 @@ export function createSessions(host: SessionHost, store: () => Store = getStore,
 
   /** Close chat `id`'s process and say whether it is closed. A refused close (macOS refuses one it cannot confirm) puts the process back
    *  and returns false: that chat still records, so a second process must not be started on its conversation. */
-  const closeChatChecked = async (id: string): Promise<boolean> => {
+  const closeChatChecked = (id: string): Promise<boolean> => {
+    const pending = closeChatNow(id);
+    closingChat.set(id, pending);
+    void pending.finally(() => { if (closingChat.get(id) === pending) closingChat.delete(id); });
+    return pending;
+  };
+  const closeChatNow = async (id: string): Promise<boolean> => {
     const p = procs.get(id);
     if (!p || p.kind !== "agent" || p.hostId === undefined) {
       await stopChat(id);
@@ -2772,16 +2790,31 @@ export function createSessions(host: SessionHost, store: () => Store = getStore,
     // "interrupted": the person switched views, nothing failed. So the process is out of `procs` while it closes (the page hears
     // nothing from an old process, as after Stop), and a refused close puts it back.
     p.stopping = true;
+    p.closeBuffer = [];
     procs.delete(id);
     try {
       await host.chatClose(p.hostId);
     } catch (error) {
+      if (!rec(id)) {
+        // the row was closed while this waited: nothing is left to own the process, so it is closed again instead of put back, and a
+        // second refusal leaves nothing the page could stop (CodeRabbit on #526)
+        p.closeBuffer = undefined;
+        await host.chatClose(p.hostId).catch(() => undefined);
+        return false;
+      }
       p.stopping = false;
+      const held = p.closeBuffer ?? [];
+      p.closeBuffer = undefined;
       procs.set(id, p);
       note(id, errText(error));
+      // what the process said while the close waited reaches the page now: a `session.kept` that says its history is missing is what
+      // shows Stop and Resume, and the close that was refused leaves the process running to need them
+      const handle = handleAgentEvent(id, p, new Map());
+      for (const ev of held) handle(ev);
       return false;
     }
     // closed: it was forgotten as stopChat does, without a second close
+    p.closeBuffer = undefined;
     endLiveTurn(id, "interrupted");
     return true;
   };
@@ -2813,9 +2846,19 @@ export function createSessions(host: SessionHost, store: () => Store = getStore,
       if (view === "terminal") {
         // a refused close leaves the chat running, so the view stays on the chat: two writers must never share one conversation
         if (!(await closeChatChecked(id))) return;
+        if (!rec(id)) return; // the row was closed while the close waited
+        // the chat's process is closed, so the place an issue lane held for its first turn is free: its exit never reaches the queue
+        giveBack(id);
         disposeTerm(id); // a fresh terminal each time, resuming the conversation as it is now
         patchRec(id, { view });
       } else {
+        // The terminal's program must be closed before the chat resumes its conversation, or both write to it. A refused close keeps
+        // the view on the terminal, as the chat's refused close keeps it on the chat (CodeRabbit on #526).
+        if (!(await closeTermChecked(id))) {
+          note(id, tr("ss.termCloseRefused"));
+          return;
+        }
+        if (!rec(id)) return;
         disposeTerm(id);
         patchRec(id, { view, status: "starting" });
         await startAgentChat(id, r.agentSession);
