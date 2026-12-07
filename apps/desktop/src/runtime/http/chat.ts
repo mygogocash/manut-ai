@@ -80,11 +80,53 @@ const MAX_HELD_FILES = 20;
 /** What a file's name never keeps, since the API's fence names it on one line between double quotes: every control character, line
  *  and paragraph separators, and the double quote, each replaced by what can stand for it. */
 const NAME_BREAKS = /[\p{Cc}\p{Zl}\p{Zp}]+/gu;
-/** Names that are pictures or PDFs, which Manut cannot read here yet (row 238j): refused in words with nothing held. */
-const NOT_TEXT_NAME = /\.(png|jpe?g|gif|webp|bmp|tiff?|svg|ico|heic|pdf)$/i;
+/** Names that are pictures or PDFs. Bytes that are none of the four types the API takes (row 238j4) are refused in words with nothing
+ *  held, whatever they are called, and a file with such a name is never read as text. */
+const NOT_TEXT_NAME = /\.(png|jpe?g|gif|webp|bmp|tiff?|svg|ico|heic|heif|pdf)$/i;
+/** What a phone's HEIC is named once it is JPEG (the box converts it before it reaches `attach`), so the name says what is sent. */
+const HEIC_NAME = /\.(heic|heif)$/i;
+/** The most a picture or a PDF may be, the API's own limit (apps/api chat-files.ts, 3 MiB), read from the base64's length so a larger
+ *  one is refused before it is decoded or held. */
+export const MAX_MEDIA_BYTES = 3 * 1024 * 1024;
 
-/** A text file held for the chat's next message: its name and words, as the API will be sent them, and the shop it was attached at. */
-type HeldFile = { name: string; text: string; shop: string | null };
+/** The four types the API takes, told by the file's first bytes and never by its name or the type a page names (docs/buddy-files.md). */
+export type MediaType = "image/png" | "image/jpeg" | "image/webp" | "application/pdf";
+const PNG_SIGNATURE = [0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a];
+const ascii = (b: Uint8Array, at: number, s: string) => [...s].every((c, i) => b[at + i] === c.charCodeAt(0));
+/** The type `bytes` say they are, or null when they are none of the four. PDFs begin `%PDF-1.` or `%PDF-2.`, as the API reads them. */
+export function mediaTypeOf(b: Uint8Array): MediaType | null {
+  if (b.length >= 8 && PNG_SIGNATURE.every((v, i) => b[i] === v)) return "image/png";
+  if (b.length >= 3 && b[0] === 0xff && b[1] === 0xd8 && b[2] === 0xff) return "image/jpeg";
+  if (b.length >= 12 && ascii(b, 0, "RIFF") && ascii(b, 8, "WEBP")) return "image/webp";
+  if (b.length >= 7 && ascii(b, 0, "%PDF-") && (b[5] === 0x31 || b[5] === 0x32) && b[6] === 0x2e) return "application/pdf";
+  return null;
+}
+/** Whether `bytes` are a HEIC or HEIF picture (an `ftyp` box naming one of their brands), which the box converts to JPEG first. */
+export const isHeic = (b: Uint8Array): boolean => b.length >= 12 && ascii(b, 4, "ftyp") && ["heic", "heix", "hevc", "hevx", "heim", "heis", "mif1", "msf1"].some((x) => ascii(b, 8, x));
+
+/** What a message carries beside its words: Buddy's two lines and the one file (a text file's words, or a picture's or PDF's bytes). */
+type Lines = { note?: string; sentOnFrom?: string; file?: { name: string; text: string } | { name: string; mediaType: MediaType; data: string } };
+/** A message's file is let go once it was answered or refused: the message's own reference is cleared and the held copy emptied, so no
+ *  bytes outlive the call that carried them (docs/buddy-files.md, "A failed call is not sent again by itself"). */
+function spent(file: HeldFile | null, lines: Lines): void {
+  delete lines.file;
+  if (file && isMedia(file)) file.data = "";
+}
+
+/** The bytes of standard base64, or null when it does not read. */
+function bytesOf(data_base64: string): Uint8Array | null {
+  try {
+    return Uint8Array.from(atob(data_base64), (c) => c.charCodeAt(0));
+  } catch {
+    return null;
+  }
+}
+
+/** A file held for the chat's next message, and the shop it was attached at: a text file's name and words, or a picture's or PDF's
+ *  name, type and bytes as base64, exactly as the API will be sent them. The bytes live here only until the message is answered or
+ *  refused (`spent`), never on disk. */
+type HeldFile = { name: string; shop: string | null } & ({ text: string } | { mediaType: MediaType; data: string });
+const isMedia = (f: HeldFile): f is Extract<HeldFile, { mediaType: MediaType }> => "mediaType" in f;
 
 /** A file's name as the API keeps it: one line, no double quote, trimmed, at most 120 characters. Empty when nothing is left. */
 export function fileNameOf(name: string): string {
@@ -370,32 +412,54 @@ export class BuddyChat {
     if (p.note !== undefined && !isBuddyNote(p.note)) throw new OpError("invalid_request", t("rt.chat.refused"));
     if (p.sent_on_from !== undefined && !isMarkTitle(p.sent_on_from)) throw new OpError("invalid_request", t("rt.chat.refused"));
     if (file && file.shop !== shop.id) throw new OpError("file_gone", t("rt.chat.fileGone"));
-    const lines = { ...(p.note !== undefined ? { note: p.note } : {}), ...(p.sent_on_from !== undefined ? { sentOnFrom: p.sent_on_from.trim() } : {}),
-      ...(file ? { file: { name: file.name, text: file.text } } : {}) };
+    const lines: Lines = { ...(p.note !== undefined ? { note: p.note } : {}), ...(p.sent_on_from !== undefined ? { sentOnFrom: p.sent_on_from.trim() } : {}),
+      ...(file ? { file: isMedia(file) ? { name: file.name, mediaType: file.mediaType, data: file.data } : { name: file.name, text: file.text } } : {}) };
     const text = this.words(p.text);
     if (target.main) this.mainSent += 1;
-    return this.inTurn(target.main ?? target.conv, () => this.post(shop, target, text, lines));
+    return this.inTurn(target.main ?? target.conv, () => this.post(shop, target, text, lines)).finally(() => spent(file, lines));
   }
 
-  /** `chat.attach` for Manut on Connected (item 238d): a text file held in memory for the chat's next message, and its id, which that
-   *  message's `chat.send` names in `files`. What the API would refuse is refused here with nothing held: a picture or a PDF (row 238j),
-   *  bytes that are not UTF-8 text, no words, more than 20,000 characters, or a name with nothing in it. Nothing is sent or kept on disk;
-   *  the file's words never go in the message's text, so they take none of the owner's 8,000 characters. */
+  /** `chat.attach` for Manut on Connected (items 238d and 238j4): a file held in memory for the chat's next message, and its id, which that
+   *  message's `chat.send` names in `files`. A picture or a PDF is told by its first bytes alone (PNG, JPEG, WebP, PDF), never by its name
+   *  or the `kind` a page names; a phone's HEIC is converted to JPEG by the box before it gets here, so HEIC bytes that do arrive are
+   *  refused in words. What the API would refuse is refused here with nothing held: a picture or PDF of another type (SVG and GIF
+   *  included), one over 3 MiB, bytes that are not UTF-8 text, no words, more than 20,000 characters, or a name with nothing in it. The
+   *  pixels' size and a PDF's pages are the API's to read, and its refusals are said in words by `refusal`. Nothing is sent or kept on
+   *  disk; a text file's words never go in the message's text, so they take none of the owner's 8,000 characters. */
   attach(p: { kind?: unknown; name?: unknown; data_base64?: unknown }): AttachResult {
     this.link.live();
     const shop = this.owned(this.link.viewing());
     const raw = typeof p.name === "string" ? p.name : "";
-    if (p.kind !== "file" || NOT_TEXT_NAME.test(raw.trim())) throw new OpError("not_text", t("rt.chat.fileNotText", { name: raw }));
     const name = fileNameOf(raw);
-    const text = typeof p.data_base64 === "string" ? textOf(p.data_base64) : null;
+    const data = typeof p.data_base64 === "string" ? p.data_base64 : null;
+    // the size is read from the base64's length, so a file past the limit is never decoded
+    if (data !== null && Math.floor((data.length * 3) / 4) > MAX_MEDIA_BYTES + 2) throw new OpError("file_too_big", t("rt.chat.mediaTooBig", { max: MAX_MEDIA_BYTES / 1024 / 1024 }));
+    const bytes = data === null ? null : bytesOf(data);
+    const mediaType = bytes ? mediaTypeOf(bytes) : null;
+    if (bytes && mediaType) {
+      if (!name) throw new OpError("not_text", t("rt.chat.fileNotText", { name: raw }));
+      if (bytes.length > MAX_MEDIA_BYTES) throw new OpError("file_too_big", t("rt.chat.mediaTooBig", { max: MAX_MEDIA_BYTES / 1024 / 1024 }));
+      if (this.held.size >= MAX_HELD_FILES) throw new OpError("files_full", t("rt.chat.oneFile"));
+      // a HEIC the box made JPEG keeps the person's name, said as a JPEG
+      const shown = mediaType === "image/jpeg" ? name.replace(HEIC_NAME, ".jpg") : name;
+      return this.hold({ name: shown, mediaType, data: data!, shop: shop.id }, mediaType === "application/pdf" ? "pdf" : "image");
+    }
+    if (bytes && isHeic(bytes)) throw new OpError("not_text", t("rt.chat.fileHeic", { name: raw }));
+    if (p.kind !== "file" || NOT_TEXT_NAME.test(raw.trim())) throw new OpError("not_text", t("rt.chat.fileNotText", { name: raw }));
+    const text = data !== null ? textOf(data) : null;
     if (text === null || !name) throw new OpError("not_text", t("rt.chat.fileNotText", { name: raw }));
     if (!text.trim()) throw new OpError("invalid_file", t("rt.chat.fileEmpty", { name }));
     if (characters(text) > MAX_FILE_CHARS) throw new OpError("file_too_long", t("rt.chat.fileTooLong", { max: MAX_FILE_CHARS }));
     if (this.held.size >= MAX_HELD_FILES) throw new OpError("files_full", t("rt.chat.oneFile"));
+    return this.hold({ name, text, shop: shop.id }, "file");
+  }
+
+  /** Holds `file` for the next message and answers its id; what the screens are told of it is its name, never its bytes. */
+  private hold(file: HeldFile, kind: AttachResult["kind"]): AttachResult {
     this.filed += 1;
     const id = `file-${this.link.now().toString(36)}-${this.filed}`;
-    this.held.set(id, { name, text, shop: shop.id });
-    return { kind: "file", name, text: name, ref_text: "", id };
+    this.held.set(id, file);
+    return { kind, name: file.name, text: file.name, ref_text: "", id };
   }
 
   /** Drops every held file: the person switched shops, so none of them goes to a chat they were not attached for. */
@@ -598,7 +662,7 @@ export class BuddyChat {
 
   /** Posts the words once, with `note` and `sentOnFrom` beside them when there are any: the body is `{ text }` or `{ thread, text }`, and
    *  those two fields only when present, as the API takes them. */
-  private async post(shop: ShopRow, target: Target, text: string, lines: { note?: string; sentOnFrom?: string; file?: { name: string; text: string } }):
+  private async post(shop: ShopRow, target: Target, text: string, lines: Lines):
     Promise<{ input_id: string }> {
     const api = target.main ? target.main.api : target.conv.api;
     const asked = this.link.now();
@@ -725,6 +789,16 @@ export class BuddyChat {
         return said(t("rt.chat.filesFull", { max: num(json.maxFiles) ?? MAX_THREAD_FILES }));
       case "invalid_file":
         return said(t("rt.chat.fileRefused"));
+      case "unsupported_file":
+        return said(t("rt.chat.mediaUnsupported"));
+      case "file_too_big":
+        return said(t("rt.chat.mediaTooBig", { max: (num(json.maxBytes) ?? MAX_MEDIA_BYTES) / 1024 / 1024 }));
+      case "image_too_large":
+        return said(t("rt.chat.imageTooLarge", { max: num(json.maxEdgePx) ?? 8000 }));
+      case "pdf_too_long":
+        return said(t("rt.chat.pdfTooLong", { max: num(json.maxPages) ?? 10 }));
+      case "unreadable_pdf":
+        return said(t("rt.chat.pdfUnreadable"));
       case "thread_not_found":
         return said(t("rt.chat.threadGone"));
       case "invalid_text":

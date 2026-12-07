@@ -92,6 +92,9 @@ export interface FakeApi {
   on(method: string, path: string, ...answers: (FakeAnswer | ((req: Recorded) => FakeAnswer))[]): FakeApi;
   /** The requests made to `method path`. */
   to(method: string, path: string): Recorded[];
+  /** Holds back the answer of the next request to `method path` that `when` accepts (any, without it): the API handles it on arrival, as
+   *  it would, and only its answer waits until `release` is called. For a test about answers that arrive out of order. */
+  hold(method: string, path: string, when?: (req: Recorded) => boolean): { release(): void };
   /** The text the API answered `req` with, for a test that checks what was sent back and not only what was asked. */
   replyTo(req: Recorded): string | undefined;
 }
@@ -100,8 +103,15 @@ export function fakeApi(): FakeApi {
   const calls: Recorded[] = [];
   const replies = new WeakMap<Recorded, string>();
   const routes = new Map<string, (FakeAnswer | ((req: Recorded) => FakeAnswer))[]>();
+  const holds: { key: string; when: (req: Recorded) => boolean; gate: Promise<void> }[] = [];
   const api: FakeApi = {
     calls,
+    hold(method, path, when = () => true) {
+      let release = () => {};
+      const gate = new Promise<void>((resolve) => (release = resolve));
+      holds.push({ key: `${method} ${path}`, when, gate });
+      return { release };
+    },
     replyTo: (req) => replies.get(req),
     on(method, path, ...answers) {
       routes.set(`${method} ${path}`, answers);
@@ -125,6 +135,8 @@ export function fakeApi(): FakeApi {
       const answer = typeof next === "function" ? next(req) : next;
       if (answer === "offline" || answer === "failed") throw new LinkDown(answer);
       const body = answer.text ?? JSON.stringify(answer.json ?? {});
+      const held = holds.findIndex((h) => h.key === `${req.method} ${req.path}` && h.when(req));
+      if (held >= 0) await holds.splice(held, 1)[0]!.gate;
       replies.set(req, body);
       return { status: answer.status, text: async () => body };
     },
@@ -635,7 +647,7 @@ export interface ShopJson {
 }
 
 /** Two sample shops: one the signed-in person owns, one they help at. */
-export const SHOP_A: ShopJson = { id: "pilot:shop-a", name: "Baan Mali", ownerName: "Fon", role: "owner" };
+export const SHOP_A: ShopJson = { id: "pilot:shop-a", name: "Northlight Studio", ownerName: "Fon", role: "owner" };
 export const SHOP_B: ShopJson = { id: "pilot:shop-b", name: "Ran Pa Noi", ownerName: "Noi", role: "helper" };
 
 /** A plainly fake shop session token. A real one is `mos1.` (an owner's) or `mhs1.` (a helper's), the shop in base64url,
@@ -690,7 +702,7 @@ export interface FakeChatThread {
   createdAt: string;
   updatedAt: string;
   messages: { id: string; from: "owner" | "buddy"; text: string; at: string; stopReason?: string; sentOnFrom?: string; noted?: true;
-    file?: { name: string; chars: number } }[];
+    file?: { name: string; chars: number } | { name: string; kind: "picture" | "pdf"; bytes: number } }[];
 }
 
 /** What a shop's team has learned: each text with where it came from, in the order given, as the package's `propose` keeps them
@@ -1191,11 +1203,18 @@ function ownerChatRoutes(api: FakeApi, served: ServedShops, owned: Owned, now: (
       if (body.sentOnFrom !== undefined && !keptTitle(body.sentOnFrom)) return { status: 400, json: { error: "invalid_request" } };
       if (typeof body.text !== "string" || !body.text.trim()) return { status: 400, json: { error: "invalid_text" } };
       if ([...body.text.trim()].length > 8_000) return { status: 400, json: { error: "text_too_long", maxChars: 8_000 } };
-      // a text file (item 238d): exactly { name, text }, its words at most 20,000 characters, ten a conversation
-      const file = body.file as { name?: unknown; text?: unknown } | undefined;
-      if (file !== undefined && (!file || typeof file !== "object" || Object.keys(file).length !== 2 || typeof file.name !== "string" ||
-          !keptTitle(file.name) || typeof file.text !== "string" || !file.text.trim())) return { status: 400, json: { error: "invalid_file" } };
-      if (file && [...(file.text as string)].length > 20_000) return { status: 400, json: { error: "file_too_long", maxChars: 20_000 } };
+      // a text file (item 238d): exactly { name, text }, its words at most 20,000 characters, ten a conversation; or a picture or a PDF
+      // (item 238j3): exactly { name, mediaType, data } with one of the four types and standard base64, which is kept as its name and size
+      // and never its bytes (the API measures the pixels and the pages, which this stand-in does not)
+      const file = body.file as { name?: unknown; text?: unknown; mediaType?: unknown; data?: unknown } | undefined;
+      const media = !!file && typeof file === "object" && ("mediaType" in file || "data" in file);
+      if (file !== undefined && (!file || typeof file !== "object" || typeof file.name !== "string" || !keptTitle(file.name))) return { status: 400, json: { error: "invalid_file" } };
+      if (file && media) {
+        if (Object.keys(file).sort().join() !== "data,mediaType,name" || typeof file.data !== "string" || !/^[A-Za-z0-9+/]*={0,2}$/.test(file.data)) return { status: 400, json: { error: "invalid_file" } };
+        if (!["image/png", "image/jpeg", "image/webp", "application/pdf"].includes(file.mediaType as string)) return { status: 400, json: { error: "unsupported_file" } };
+        if (Math.floor((file.data.length * 3) / 4) > 3 * 1024 * 1024) return { status: 400, json: { error: "file_too_big", maxBytes: 3 * 1024 * 1024 } };
+      } else if (file !== undefined && (Object.keys(file).length !== 2 || typeof file.text !== "string" || !file.text.trim())) return { status: 400, json: { error: "invalid_file" } };
+      if (file && !media && [...(file.text as string)].length > 20_000) return { status: 400, json: { error: "file_too_long", maxChars: 20_000 } };
       if (served.chatRefusal) return served.chatRefusal;
       const threads = (served.chat[shop] ??= []);
       const at = iso(now());
@@ -1213,7 +1232,7 @@ function ownerChatRoutes(api: FakeApi, served: ServedShops, owned: Owned, now: (
       const sent = { ...(body.note !== undefined ? { note: body.note } : {}), ...(body.sentOnFrom !== undefined ? { sentOnFrom: body.sentOnFrom.trim() } : {}) };
       const answered = served.chatAnswer(text, sent);
       const message = { id: `m${c.messages.length + 1}`, from: "owner" as const, text, at, ...(sent.sentOnFrom !== undefined ? { sentOnFrom: sent.sentOnFrom } : {}), ...(sent.note !== undefined ? { noted: true as const } : {}),
-        ...(file ? { file: { name: file.name as string, chars: [...(file.text as string)].length } } : {}) };
+        ...(file ? { file: media ? { name: file.name as string, kind: (file.mediaType === "application/pdf" ? "pdf" : "picture") as "pdf" | "picture", bytes: Math.floor((String(file.data).length * 3) / 4) } : { name: file.name as string, chars: [...(file.text as string)].length } } : {}) };
       const answer = { id: `m${c.messages.length + 2}`, from: "buddy" as const, text: answered.text, at, ...(answered.stopReason ? { stopReason: answered.stopReason } : {}) };
       c.messages.push(message, answer);
       c.updatedAt = at;

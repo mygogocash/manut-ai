@@ -179,4 +179,111 @@ describe("the job canvas, mounted", () => {
     await settle();
     expect(q("canvas-tag")!.textContent).toBe("Done");
   });
+
+  /** Types `text` into the field `at` as a person does. */
+  const type = (at: HTMLElement, text: string) =>
+    act(() => {
+      const set = Object.getOwnPropertyDescriptor(Object.getPrototypeOf(at), "value")!.set!;
+      set.call(at, text);
+      at.dispatchEvent(new Event("input", { bubbles: true }));
+    });
+  /** A fresh snapshot, so what was spied on the store's actions is what the canvas calls. */
+  const refresh = () => act(() => getStore().dispatch({ type: "error", message: null }));
+  /** Something was wrong, written and sent, so the offer to remember is open. */
+  async function sentWrong(job: Job) {
+    vi.spyOn(getStore().actions, "newThreadWith").mockResolvedValue("t1");
+    refresh();
+    await mount(job);
+    act(() => q("job-wrong")!.click());
+    type(q("job-wrong-text")!, "Tuesday was wrong");
+    act(() => q("job-wrong-send")!.click());
+    await settle();
+    expect(q("job-remember-offer")).not.toBeNull();
+  }
+
+  it("gives the focus back to the canvas when the offer to remember is declined, by Esc or by Not now", async () => {
+    await sentWrong(await demoJob("late-parcels"));
+    for (const decline of ["esc", "button"]) {
+      const field = q("job-remember-text")!;
+      field.focus();
+      if (decline === "esc") press("Escape", field);
+      else act(() => q("job-remember-no")!.click());
+      expect(q("job-remember-offer")).toBeNull();
+      expect(document.activeElement).toBe(q("job-wrong"));
+      // the next try starts afresh, with the offer again
+      act(() => q("job-wrong")!.click());
+      act(() => q("job-wrong")!.click());
+      type(q("job-wrong-text")!, "Tuesday was wrong again");
+      act(() => q("job-wrong-send")!.click());
+      await settle();
+    }
+  });
+
+  it("reads a job again when the connection comes back after a read failed, and not before", async () => {
+    const job = await demoJob("late-parcels");
+    const read = vi.spyOn(getStore().actions, "missionJob").mockRejectedValueOnce(new Error("offline")).mockResolvedValue(job);
+    act(() => getStore().dispatch({ type: "conn", status: "closed" }));
+    act(() => root.render(<JobCanvas canvas={{ kind: "job", job: job.id }} />));
+    await settle();
+    expect(q("job-unavailable")).not.toBeNull();
+    expect(read).toHaveBeenCalledTimes(1);
+    act(() => getStore().dispatch({ type: "conn", status: "open" }));
+    await settle();
+    expect(read).toHaveBeenCalledTimes(2);
+    expect(q("job-unavailable")).toBeNull();
+    // a connection that opens again with the job shown reads nothing more
+    act(() => getStore().dispatch({ type: "conn", status: "closed" }));
+    act(() => getStore().dispatch({ type: "conn", status: "open" }));
+    await settle();
+    expect(read).toHaveBeenCalledTimes(2);
+  });
+
+  it("closes a covering canvas when its question opens a thread, and keeps it beside the chat or when no thread was made", async () => {
+    const job = await demoJob("late-parcels");
+    vi.spyOn(getStore().actions, "missionJob").mockResolvedValue(job);
+    const thread = vi.spyOn(getStore().actions, "newThreadWith");
+    for (const [covers, made, closes] of [[true, "t1", true], [false, "t1", false], [true, null, false]] as const) {
+      thread.mockResolvedValue(made);
+      refresh();
+      getStore().actions.openCanvas({ kind: "job", job: job.id });
+      act(() => root.render(<JobCanvas canvas={{ kind: "job", job: job.id }} covers={covers} />));
+      await settle();
+      const box = host.querySelector("textarea")!;
+      type(box, "Why Tuesday?");
+      await act(async () => {
+        box.dispatchEvent(new KeyboardEvent("keydown", { key: "Enter", bubbles: true, cancelable: true }));
+        for (let i = 0; i < 5; i++) await Promise.resolve();
+      });
+      expect(thread, String([covers, made])).toHaveBeenCalled();
+      expect(getStore().getSnapshot().ui.canvas === null, String([covers, made])).toBe(closes);
+      thread.mockClear();
+      act(() => root.render(null));
+    }
+  });
+
+  it("gives the focus back to the canvas when Do this whenever closes with Esc", async () => {
+    await mount(await demoJob("late-parcels"));
+    act(() => q("job-again")!.click());
+    const field = q("routine-form")!.querySelector<HTMLElement>("input, select")!;
+    field.focus();
+    press("Escape", field);
+    expect(q("job-again-panel")).toBeNull();
+    expect(document.activeElement).toBe(q("job-again"));
+  });
+
+  it("keeps a Stop that failed settling when Something was wrong is reopened meanwhile", async () => {
+    const working = await demoJob("weekend-replies");
+    let fail: (e: Error) => void = () => {};
+    vi.spyOn(getStore().actions, "missionStop").mockImplementation(() => new Promise((_, no) => (fail = no)));
+    await sentWrong(working);
+    act(() => q("job-remember-no")!.click());
+    act(() => q("job-stop")!.click());
+    expect(q("job-stop")!.getAttribute("aria-busy")).toBe("true");
+    // the owner reopens Something was wrong before the stop answers: only a correction is dropped
+    act(() => q("job-wrong")!.click());
+    act(() => q("job-wrong")!.click());
+    fail(new Error("no reply"));
+    await settle();
+    expect(q("job-stop")!.getAttribute("aria-busy")).not.toBe("true");
+  });
 });

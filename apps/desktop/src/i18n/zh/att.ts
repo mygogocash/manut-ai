@@ -16,6 +16,8 @@ export const att: Record<keyof typeof en, string> = {
   "att.tooBig": "超过 100 MB",
   "att.failed": "无法添加 {name} · {error}",
   "att.readFailed": "无法读取文件",
+  "att.heicFailed": "无法把图片转成 JPEG",
+  "att.maskNote": "Manut 会按原样读取图片和 PDF，里面写的内容不会被隐藏。",
   "att.cantRead": "无法读取此文件",
   "att.stuck": "无法读取 {name}，消息暂不发送。移除它即可发送。",
   "att.many": "{n} 个文件 · {size}",

@@ -5,3 +5,7 @@
 .machine-terminal-screen:empty{height:0;min-height:0}
 .machine-terminal-screen .xterm{height:100%;padding:8px}
 @media(min-width:800px){.machines-layout{display:grid;grid-template-columns:260px minmax(0,1fr);align-items:start;gap:24px}.machines-list{position:sticky;top:16px;max-height:80dvh;overflow:auto}}
+/* The Mac's status lines and the update plan are cards like the others: padded, one line apart. */
+.machine-telemetry{display:flex;flex-direction:column;gap:6px;padding:12px 14px}
+.machine-telemetry p,.machine-telemetry ul{margin:0}
+.machines-update{display:flex;flex-direction:column;gap:8px}

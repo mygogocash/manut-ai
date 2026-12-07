@@ -13,7 +13,7 @@ async function start(page: Page, theme: "light" | "dark" = "light") {
   await page.addInitScript((th) => {
     localStorage.setItem("manut.theme", th);
     localStorage.removeItem("manut.resume");
-    localStorage.setItem("manut.shop", JSON.stringify({ person: "Fon", shop: "Baan Mali", sells: "", places: [], main: null }));
+    localStorage.setItem("manut.shop", JSON.stringify({ person: "Fon", shop: "Northlight Studio", sells: "", places: [], main: null }));
   }, theme);
   await page.goto("/");
   await expect(page.getByTestId("page-home")).toBeVisible();
@@ -26,7 +26,7 @@ test("the side menu is the canvas's 196px, its top names the shop and its foot t
     const side = page.getByTestId("sidebar");
     expect(Math.round((await side.boundingBox())!.width), `at ${width}`).toBe(196);
     // the workspace's name opens the switcher at the top, and the person's name the account menu at the foot (item 323)
-    await expect(side.getByTestId("shop-switch")).toContainText("Baan Mali");
+    await expect(side.getByTestId("shop-switch")).toContainText("Northlight Studio");
     await expect(side.locator(".acct-n")).toHaveText("Fon");
     await expect(side.getByTestId("usage")).toHaveCount(0);
     // the account row is the last thing in the menu, as on the board

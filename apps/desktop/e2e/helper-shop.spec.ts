@@ -1,5 +1,5 @@
 // A shop the person helps at, over a stubbed desktop shell against an API that answers a helper's session as apps/api does
-// (docs/runtime-adapter.md, "A shop the person helps at"; docs/people.md, "The helper's session"): the person owns Baan Mali and
+// (docs/runtime-adapter.md, "A shop the person helps at"; docs/people.md, "The helper's session"): the person owns Northlight Studio and
 // helps Noi at Noi Photography. The switcher and the account row mark Noi Photography as theirs to help at; its pages that are Noi's (the
 // team and Pause everyone, past work, the routines, who is working on Home) say so instead of an empty list; Needs you holds its
 // asks, a reply is approved through the decide route with the helper's own session and exactly the option and the revision seen,
@@ -51,7 +51,7 @@ async function stubShell(page: Page) {
     const now = Date.now();
     const iso = (ms: number) => new Date(ms).toISOString();
     const reply = (status: number, json: unknown) => ({ status, body: JSON.stringify(json) });
-    const mali = { id: "pilot:shop-a", name: "Baan Mali", ownerName: "Fon" };
+    const mali = { id: "pilot:shop-a", name: "Northlight Studio", ownerName: "Fon" };
     const noi = { id: "pilot:shop-b", name: "Noi Photography", ownerName: "Noi" };
     const list = [
       { ...mali, role: "owner" },
@@ -129,7 +129,7 @@ async function helpAtNoi(page: Page): Promise<void> {
   await page.getByTestId("shop-switch").click();
   const items = page.getByTestId("shop-menu").getByRole("menuitemradio");
   await expect(items).toHaveCount(2);
-  await expect(items.nth(0)).toContainText("Baan Mali");
+  await expect(items.nth(0)).toContainText("Northlight Studio");
   await expect(items.nth(0)).toContainText("Owner");
   await expect(items.nth(1)).toContainText("Noi Photography");
   await expect(items.nth(1)).toContainText("Helper");
@@ -189,7 +189,7 @@ test("at Noi's, neither More nor Search offers Activity or Automations, Noi's pa
     await page.keyboard.press("Escape");
     await expect(page.getByTestId("palette")).toHaveCount(0);
   };
-  // at Baan Mali, which the person owns, Search finds both, as More lists both
+  // at Northlight Studio, which the person owns, Search finds both, as More lists both
   await search("activity");
   await expect(offered).toHaveCount(1);
   await close();

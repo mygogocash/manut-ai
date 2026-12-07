@@ -88,7 +88,7 @@ describe("a browser write's ask", () => {
 
   it("is the same sentence in an ask from one of several shops", () => {
     const approvals = decodeApprovals({ approvals: [write()] }, []);
-    const [ask] = pendingAsks(snap({ tasks: [], approvals: [], shops: [{ shop: { id: "pilot:a", name: "Baan Mali", owner: "Fon", role: "helper" }, approvals }] }));
+    const [ask] = pendingAsks(snap({ tasks: [], approvals: [], shops: [{ shop: { id: "pilot:a", name: "Northlight Studio", owner: "Fon", role: "helper" }, approvals }] }));
     // a helper may decide a reply, so the card offers yes once and no
     expect(ask).toMatchObject({ command: TEXT, whole: true, kind: "reply", choices: ["once", "deny"] });
   });

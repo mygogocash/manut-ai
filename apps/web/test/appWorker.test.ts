@@ -170,7 +170,7 @@ describe("what a workspace push shows (item 349)", () => {
     const padded = `{"v":1,"k":"workspace","n":3${" ".repeat(64)}}`;
     for (const text of [null, undefined, "", "not json", "[]", "null", '{"v":1,"k":"workspace","n":0}',
       '{"v":1,"k":"workspace","n":100}', '{"v":1,"k":"workspace","n":2.5}', '{"v":2,"k":"workspace","n":3}',
-      '{"v":1,"k":"mac","n":3}', '{"v":1,"k":"workspace","n":3,"name":"Baan Mali"}', '{"v":1,"k":"workspace","n":"3"}', padded]) {
+      '{"v":1,"k":"mac","n":3}', '{"v":1,"k":"workspace","n":3,"name":"Northlight Studio"}', '{"v":1,"k":"workspace","n":"3"}', padded]) {
       expect(noticeFor(text)).toEqual(mac);
     }
   });

@@ -70,11 +70,14 @@ describe("tokens.css against packages/ui-kit/tokens.json", () => {
     }
   });
 
-  it("starts the interface stack with the bundled families and keeps the CJK ones before the generic name", () => {
-    const stack = dark["--font"].split(",").map((s) => s.trim().replace(/"/g, ""));
-    expect(stack.slice(0, 2)).toEqual(["Geist", "IBM Plex Sans Thai"]);
+  it("draws the computer's own font by default (item 99e), Geist first when chosen, and keeps the CJK ones before the generic name", () => {
+    const names = (v: string) => v.split(",").map((s) => s.trim().replace(/"/g, ""));
+    const stack = names(dark["--font"]);
+    expect(stack.slice(0, 3)).toEqual(["-apple-system", "BlinkMacSystemFont", "system-ui"]);
     expect(stack[stack.length - 1]).toBe("sans-serif");
-    for (const cjk of ["PingFang SC", "Hiragino Sans", "Apple SD Gothic Neo"]) expect(stack, cjk).toContain(cjk);
+    expect(dark["--font"]).toContain("var(--font-cjk)");
+    for (const cjk of ["PingFang SC", "Hiragino Sans", "Apple SD Gothic Neo"]) expect(names(dark["--font-cjk"]), cjk).toContain(cjk);
+    expect(names(block('[data-font="geist"]')["--font"]).slice(0, 2)).toEqual(["Geist", "IBM Plex Sans Thai"]);
     // each family the tokens name first is a font file in the bundle, not a hope that the computer has it
     for (const family of ["Geist", "Geist Mono", "IBM Plex Sans Thai", "Source Serif 4"]) expect(FONTS, family).toContain(`font-family: "${family}";`);
     expect(FONTS).not.toMatch(/https?:/);

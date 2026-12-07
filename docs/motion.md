@@ -73,7 +73,7 @@ Decided once in `src/lib/firstPaint.ts`; a page only names what it has, with att
   (a small FLIP on the Web Animations API, no dependency): Team, History and the menu's Recent chats. A change of filter or
   search is another list and does not slide. A removed row is not faded out where it stood: it goes at once and the rows
   below slide up.
-- **Meters fill once** (`.uc-bar > i`, Fill). The budget pill (`BudgetPill` in `src/sidebar/Sidebar.tsx`) is the words "฿186 of ฿300" on a hairline pill with no bar to fill, and it is drawn only when a runtime reports its numbers, which none does yet. A job progress bar does not exist. Either would take `.mo-fill`.
+- **Meters fill once** (`.uc-bar > i`, Fill). The budget pill (`BudgetPill` in `src/sidebar/Sidebar.tsx`) is the words "฿186 of ฿300" on a hairline pill with no bar to fill, and it is drawn only when a runtime reports its numbers, which Connected does since item 247b. A job progress bar does not exist. Either would take `.mo-fill`.
 - **Loading** is `src/pages/Loading.tsx`: a strip and rows in the Loading shimmer, in the shape of StatesSystem's board,
   with the words kept for a screen reader.
 

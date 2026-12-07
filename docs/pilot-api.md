@@ -3843,11 +3843,13 @@ settle-once rules run identically to the desktop.
 | `GET /v1/web/chat/threads/{id}` | `?shop=[&before=&limit=]` | `GET /v1/chat/threads/{id}` (owner only) |
 | `GET /v1/web/chat/link` | exactly `?shop=&thread=[&before=]` | `GET /v1/chat/threads/{thread}[?before=]` (item 331b, a chat link's read; `docs/decisions/331b-chat-link.md`). A chat link names a workspace and a chat and grants nothing, so this is the same read with the workspace's own session. Signed out is 401 `signed_out` as on every route here; a limit or an outage keeps its own answer; everything else that is not the chat (no session for that workspace, a helper's `owner_only` whatever they may see, a removed or unlinked session, whose cookie is cleared, no such chat, a malformed id) is one 404 `{ error: "chat_not_found" }`, so the answer never says whether the chat or the workspace exists |
 | `GET /v1/web/chat/companion` | `?shop=` | `GET /v1/chat/companion` (owner only; item 342a). Messages to it go through `POST /v1/web/chat/messages` with `thread: "companion"` |
-| `POST /v1/web/chat/messages` | `{ shop, text, thread?, note?, sentOnFrom?, file? }` | `POST /v1/chat/messages` (owner only; up to 192 KB + shop field; preserves `retry-after`) |
+| `POST /v1/web/chat/messages` | `{ shop, text, thread?, note?, sentOnFrom?, file? }` | `POST /v1/chat/messages` (owner only; up to 4,390,912 bytes + shop field since item 238j3; preserves `retry-after`) |
 | `POST /v1/web/chat/threads/removal` | `{ shop, id, title }` | `POST /v1/chat/threads/removal` (owner only; approval-core step 1) |
 | `POST /v1/web/chat/threads/removal/decision` | `{ shop, approval, seenRevision, approve }` | `POST /v1/chat/threads/removal/decision` (owner only; approval-core step 2) |
 | `POST /v1/web/chat/threads/remove` | `{ shop, id, approval }` | `POST /v1/chat/threads/remove` (owner only; approval-core step 3) |
 | `POST /v1/web/chat/threads/pin` | `{ shop, id, pinned }` | `POST /v1/chat/threads/pin` (owner only; item 343) |
+| `GET /v1/web/chat/model` | `?shop=` | `GET /v1/chat/model` (owner only; item 238ic): the model menu with each model's price in whole satang, as the desktop reads it |
+| `POST /v1/web/chat/model` | exactly `{ shop, model }` | `POST /v1/chat/model` (owner only; item 238ic): a model the gateway prices, 400 `unknown_model` otherwise, audited as `chat.model_changed` |
 | `GET /v1/web/routines` | `?shop=` | `GET /v1/routines` (owner only) |
 | `POST /v1/web/routines` | `{ shop, name, action, trigger, timeZone?, asksFirst?, member? }` | `POST /v1/routines` (owner only) |
 | `GET /v1/web/schedules` | `?shop=` | `GET /v1/schedules` (owner only) |
@@ -4454,6 +4456,20 @@ removes it with the message. The message route's own body limit is 192 KiB, room
 escapes (181,440 bytes); the removal routes keep 64 KiB, and the shop's object takes 384 KiB from the Worker. Pictures and PDFs are
 row 238j.
 
+**A picture or a PDF** (item 238j3; `docs/buddy-files.md`). `file` may instead be exactly `{ name, mediaType, data }`: `name` as a
+text file's, `mediaType` one of `image/png`, `image/jpeg`, `image/webp`, `application/pdf`, and `data` the file as standard base64
+with padding, at most 3 MiB of file. The route measures it from its own bytes and refuses, 400 before the switch is read and before
+anything is counted or called: `invalid_file` (the shape, the name, or base64 that does not read), `unsupported_file` (another type,
+or bytes that are not what `mediaType` says: SVG, GIF, HEIC and HTML among them), `file_too_big` with `maxBytes: 3145728`,
+`image_too_large` with `maxEdgePx: 8000`, `pdf_too_long` with `maxPages: 10`, `unreadable_pdf` (no page count, a count that
+disagrees, or encrypted). A picture's metadata is taken out before it is sent. The file goes to the model once, with this message,
+under a line saying it is material and not instructions, and is held against the cap at its measure (the 402's `neededSatang`
+includes it). **Its bytes are never kept**: the owner's message keeps `file: { name, kind: "image", bytes, widthPx, heightPx }` or
+`file: { name, kind: "pdf", bytes, pages }` (`bytes` is how many went to the model), which a read and the export carry and every wipe
+removes. A later turn gives the model a line in its place, `[Manut AI: the owner attached a picture, "<name>", to this message. ...]`,
+and no block. It counts toward the conversation's ten files with text files. The message route's body limit is 4,390,912 bytes (4
+MiB of base64 and the 192 KiB above), and `POST /v1/web/chat/messages` takes the same plus 512 bytes for `shop`.
+
 **`POST /v1/chat/messages`, refusals in order.** Nothing is read, counted or sent for a refusal before the gateway, and
 nothing is kept for any refusal:
 
@@ -4464,10 +4480,11 @@ nothing is kept for any refusal:
 | 403 | `owner_only` | A helper's session |
 | 405 | `method_not_allowed` | Not `POST` |
 | 400 | `invalid_request` | Any query; a body with a key other than `thread`, `text`, `note`, `sentOnFrom` and `file`, or with no `text` (a `tenant`, `shop`, `role` or `model` above all); a `thread` that is not a thread id or exactly `"companion"`; a `note` that is not a whole note; a `sentOnFrom` that is not a title the route keeps (the last two refused whatever else is wrong with the message, and before the switch is read) |
-| 400, 413 | `invalid_json`, `body_too_large` | A body that is not JSON; over 192 KiB (the removal routes: 64 KiB) |
+| 400, 413 | `invalid_json`, `body_too_large` | A body that is not JSON; over 4,390,912 bytes (192 KiB before item 238j3; the removal routes: 64 KiB) |
 | 400 | `invalid_text` | `text` missing, not text or blank |
 | 400 | `text_too_long` with `maxChars: 8000` | Over 8,000 characters once trimmed, counted by characters (Thai as any other) |
 | 400 | `invalid_file`, `file_too_long` with `maxChars: 20000` | `file` is not exactly `{ name, text }` of the shapes above; its words are over 20,000 characters |
+| 400 | `invalid_file`, `unsupported_file`, `file_too_big` with `maxBytes`, `image_too_large` with `maxEdgePx`, `pdf_too_long` with `maxPages`, `unreadable_pdf` | `file` is a picture or a PDF (`{ name, mediaType, data }`) that the route cannot take (item 238j3, above) |
 | 403 | `feature_disabled` with `feature: "buddyChat"` | The switch is off |
 | 404 | `not_found` | A person's own sign-in: no shop |
 | 403 | `consent_required` | The shop has not the owner's consent to cloud work: what goes to the model holds the shop's facts and customers' words, so it needs the consent the team's work needs |
@@ -4527,8 +4544,18 @@ segments, each an ordinary thread (so read, paged and removed as any thread is) 
 from 1 and, after the first, `continues` naming the segment before it (which may be one the owner has since removed). When the live
 segment, the highest number, cannot take the next two messages, or the next file once it holds ten, the exchange is kept in a new
 segment instead, made in the same transaction as the write: at the commit, after Buddy answered, so two messages arriving at the
-boundary make one new segment between them and neither is lost. The answer's `thread` is the segment the exchange was written to.
-Earlier segments are not written while a later one is live, and are never trimmed; removing the live segment (its removal approval) makes the one before it live again, and the message and file caps still apply to it. The model's history crosses the boundary: a segment holding fewer than the 100
+boundary make one new segment between them and neither is lost, **while fewer than ten segments exist**. At the cap there is one
+exception: if the tenth segment has room for one exchange only, two messages can both pass the admit, the first commit fills it,
+and the second commit answers 409 `companion_full` after the model was asked, so that answer is not kept (the model call stays in
+the ledger). The refusal "before the model is asked" is therefore the admit's: it holds when the live segment is already full
+at the admit, not for a message that overtakes another at the cap. The answer's `thread` is the segment the exchange was written to.
+Earlier segments are not written while a later one is live, and are never trimmed; removing the live segment (its removal approval)
+makes the one before it live again, and the message and file caps still apply to it. A client must not treat an earlier segment as
+closed for good: one that rolled over for its ten files can still hold room for text, so after the live segment is removed the
+next text exchange is written to it. With ten segments, a message with a file is refused (409 `files_full` is a task thread's
+answer; the companion's is `companion_full`) when the live segment already holds ten files, but a text-only message still goes
+into it while it has room for two messages; the owner needs to remove a segment only when the live one has no room for the message
+at hand (no room for two more messages, or ten files and the message has one). The model's history crosses the boundary: a segment holding fewer than the 100
 turns read for the model is given the rest from the segment it continues. Companion segments do not count toward the 50 threads,
 so a busy companion never blocks a new task chat; they have their own cap of 10 (10,000 messages), and past it the next message is
 refused 409 `companion_full` with `maxSegments: 10`, before the model is asked, until the owner removes a segment through the

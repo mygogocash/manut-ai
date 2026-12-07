@@ -5,11 +5,11 @@ import { useStore, type OutFile, type ReplyChip } from "../../state/store";
 import type { PluginRow } from "../../lib/protocol";
 import { ArrowUp, CloseIcon, SourceIcon, StopIcon } from "../../ui";
 import { AttachButton, Chips, chipsFor, pluginName, useDropZone, type Chip } from "./Attach";
-import { leftAfter, takeFiles } from "./attachFiles";
+import { holdsPictureOrPdf, leftAfter, takeFiles } from "./attachFiles";
 import "./attach.css";
 import { CommandPicker, SkillPicker, mirrorText } from "./Skills";
 import { SIGIL, findTokens, fragmentAt, leadRow, matchSkills } from "./skillTokens";
-import { THREAD_CMD, threadCommand, threadFragment } from "./threadCommand";
+import { CHAT_CMD, commandsFor, isWholeCommand, threadCommand, threadFragment } from "./threadCommand";
 import { ThreadPicker } from "./ThreadPicker";
 import { commandQuery, matchCommands, parseCommands, pickText, type AgentCommand } from "./commands";
 import { cutDraft } from "../../app/draftCut";
@@ -26,6 +26,7 @@ import { SelectionNote } from "../box/SelectionNote";
 import { BringPicker, bringInto, bringRows } from "../box/Bring";
 import { readRef, THREAD_DRAG, type ThreadRef } from "../box/threadContext";
 import { getSessions } from "../../sessions/sessions";
+import { runtimeKind } from "../../runtime";
 import { useBoxVoice } from "../box/Voice";
 import { voiceOffered } from "../../voice/engine";
 import { keysCaption, sendKey, stashKey, useFollowUp, whileRunning, type BoxKind, type FollowUp } from "../box/keys";
@@ -60,7 +61,7 @@ let boxSeq = 0;
  * next message points the bot at that thread (manut posts nothing). With `skills`, `$` at the start or after a
  * space opens the bot's skills, anywhere in the message, and only while one matches; a `$name` token is drawn as a
  * gray pill by a mirror layer under the textarea (same font, padding and wrapping, scrolled with it), and goes out
- * hoisted to the front as `/name` (store `send`). `/name` and `./name` go out as typed, except `./thread` at the start
+ * hoisted to the front as `/name` (store `send`). `/name` and `./name` go out as typed, except `./chat` and its old name `./thread` at the start
  * when `onNewThread` is given: `./` opens a one-row picker for it, and a send makes a new thread of this bot with the
  * rest of the message as its first message (threadCommand.ts); the token never reaches the bot.
  * ArrowUp on the first line and ArrowDown on the last walk what the person sent before, newest first, in this chat or any
@@ -155,7 +156,7 @@ export function Composer({
   /** A quiet line shown while the box holds unsent text or files that the draft will not send (a New session that
    *  opens as a terminal). */
   heldNote?: string;
-  /** `./thread [text]`: a new thread of this bot, `text` its first message (absent: `./thread` goes out as typed). */
+  /** `./chat [text]` or `./thread [text]`: a new thread of this bot, `text` its first message (absent: the command goes out as typed). */
   onNewThread?: (first: string) => void;
   /** The person's earlier prompts of this chat, oldest first (promptHistory.ts). ArrowUp/ArrowDown walk what was sent in any
    *  chat (chat/box/promptLog.ts); these are joined in for what the log does not hold, such as prompts sent before it began. */
@@ -405,15 +406,15 @@ export function Composer({
   const threadCmd = onNewThread ? threadCommand(text) : null;
   const tokens = useMemo(() => {
     const found = findTokens(text, names);
-    return threadCmd ? [{ name: "thread", start: threadCmd.start, end: threadCmd.end }, ...found.filter((k) => k.start >= threadCmd.end)] : found;
+    return threadCmd ? [{ name: "chat", start: threadCmd.start, end: threadCmd.end }, ...found.filter((k) => k.start >= threadCmd.end)] : found;
   }, [text, names, threadCmd?.start, threadCmd?.end]); // eslint-disable-line react-hooks/exhaustive-deps
-  // `./` at the start: the built-in ./thread row (no skill list needed; skills are `$name`)
+  // `./` at the start: the built-in ./chat row and its old name ./thread (no skill list needed; skills are `$name`)
   const tFrag = onNewThread ? threadFragment(text) : null;
   const [tDismissed, setTDismissed] = useState<string | null>(null);
   const threadPicking = tFrag !== null && focused && tDismissed !== text;
   const tPop = useRef<HTMLDivElement>(null);
-  const pickThread = () => {
-    const next = `${THREAD_CMD} `;
+  const pickThread = (command: string = commandsFor(tFrag ?? "")[0] ?? CHAT_CMD) => {
+    const next = `${command} `;
     placeCaret.current = next.length;
     edit(next);
     ref.current?.focus();
@@ -1098,8 +1099,8 @@ export function Composer({
             return;
           }
           if (threadPicking && !composing) {
-            // Enter or Tab puts `./thread ` in; Enter on a finished `./thread` sends (a new empty thread)
-            if ((e.key === "Tab" || (e.key === "Enter" && !e.shiftKey && tFrag !== "thread")) && !e.shiftKey) {
+            // Enter or Tab puts the first fitting name in (`./chat `); Enter on a finished `./chat` or `./thread` sends (a new empty chat)
+            if ((e.key === "Tab" || (e.key === "Enter" && !e.shiftKey && !isWholeCommand(tFrag ?? ""))) && !e.shiftKey) {
               e.preventDefault();
               pickThread();
               return;
@@ -1329,7 +1330,7 @@ export function Composer({
         <ToastShelf notes={toasts.notes} onGone={toasts.gone} inline testId="composer-toasts" />
       </div>
       <SelectionNote chatKey={bot.name} scope={scope} box={wrap} onDone={() => ref.current?.focus()} />
-      {threadPicking && <ThreadPicker bot={bot.display_name} active onPick={pickThread} popRef={tPop} />}
+      {threadPicking && <ThreadPicker bot={bot.display_name} commands={commandsFor(tFrag ?? "")} onPick={pickThread} popRef={tPop} />}
       {picking && <SkillPicker items={items} active={at} onPick={pick} onHover={setActive} popRef={pop} />}
       {cmdOpen && cmd && <CommandPicker items={cmd.shown} more={cmd.total - cmd.shown.length} active={cmdAt} onPick={pickCommand} onHover={setCmdActive} popRef={cmdPop} />}
       {bringing && <BringPicker rows={listBring} onPick={(r) => void bring(r)} onClose={() => (setBringing(false), ref.current?.focus())} />}
@@ -1372,6 +1373,12 @@ export function Composer({
         <Chips chips={chips} onRemove={remove} onEmpty={() => ref.current?.focus()} reading={sending} />
         <FolderChips folders={folders} onRemove={(f) => setFolders((cur) => cur.filter((x) => x !== f))} />
         <CarriedChips chatKey={bot.name} list={carried} scope={scope} onRemoved={() => ref.current?.focus()} />
+        {runtimeKind() === "http" && holdsPictureOrPdf(chips) && (
+          // Buddy's one masker reads text: a key or a card number written in a picture or a PDF is not hidden (docs/buddy-files.md)
+          <div className="att-note" data-testid="attach-note">
+            {t("att.maskNote")}
+          </div>
+        )}
         {redLine && (
           <div className="att-err" role="alert" data-testid="attach-error">
             {redLine}

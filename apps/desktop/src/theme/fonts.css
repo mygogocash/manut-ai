@@ -1,4 +1,5 @@
-/* The interface fonts of Manut AI's design tokens (packages/ui-kit/tokens.json, `font`): Geist for the interface,
+/* The fonts of Manut AI's design tokens (packages/ui-kit/tokens.json, `font`): Geist for the interface when the person chooses it
+   (Settings › Appearance › Font, item 99e; the default is the computer's own),
    Geist Mono for code, Source Serif 4 for anything read at length (a team member's answer), and IBM Plex Sans Thai for Thai text, which Geist does not draw. They are bundled, not
    fetched: the desktop app's content security policy allows no remote font, and the app has to look right offline.
    Only the subsets the app needs are here (Latin and Latin Extended; Thai for Plex). Sources and licences:

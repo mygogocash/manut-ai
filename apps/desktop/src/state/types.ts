@@ -465,12 +465,17 @@ export const CHAT_WIDTHS: ChatWidth[] = ["narrow", "medium", "wide"];
  *  done or joins play its once-only move; "still" stands every face on its state's still drawing, as the system's reduced
  *  motion does. */
 export type FaceMoves = "move" | "still";
+/** The interface font (item 99e, the owner's choice of 6 Dec 2026): the computer's own ("system", the default), Geist, or
+ *  Source Serif 4. Geist and Source Serif are bundled (src/theme/fonts.css), so the choice works offline. */
+export type FontChoice = "system" | "geist" | "serif";
+export const FONT_CHOICES: FontChoice[] = ["system", "geist", "serif"];
 export interface Look {
   palette: Palette;
   bubbles: BubbleStyle;
   text: TextSize;
   width: ChatWidth;
   faces: FaceMoves;
+  font: FontChoice;
 }
 /** The looks the app itself has: the brand's. The person's own themes are kept beside it on this Mac (src/theme/library.ts). */
 export const PALETTES: Palette[] = ["manut"];
@@ -508,6 +513,10 @@ export interface Ui {
   view: "chat" | "settings" | "session" | "automations" | "plugins" | "tasks" | "activity" | "updates" | MenuPage;
   /** Where a page's back arrow (and Settings' ×) returns: the chat, the session or the menu page it was opened from. */
   back: "chat" | "session" | MenuPage;
+  /** The page Settings was opened over while that page is no menu page, chat or session (Updates, Automations, Plugins, Tasks,
+   *  Activity): it stays mounted behind the window, and the window's own close returns to it, with its loaded pages and
+   *  scroll. `back` stays where the page itself returns. Read only while `view` is "settings". */
+  under?: "automations" | "plugins" | "tasks" | "activity" | "updates";
   /** Bumped by the command palette's "Search History for ..." row: the History page's search box takes the focus on each new value. */
   findSeq: number;
   /** The words the last such press carried; History puts them in its box when it takes the focus. */

@@ -310,7 +310,7 @@ describe("the outpost follows the sign-in", () => {
 
 describe("the outpost follows the shops the person owns", () => {
   const DAY = 86_400_000;
-  /** A sign-in kept with an owner session of Baan Mali (SHOP_A) and a helper session of Ran Pa Noi (SHOP_B). */
+  /** A sign-in kept with an owner session of Northlight Studio (SHOP_A) and a helper session of Ran Pa Noi (SHOP_B). */
   function holding(c: ReturnType<typeof clock>, expiresIn = 30 * DAY) {
     const api = fakeApi();
     const served = serveShops(api, [SHOP_A, SHOP_B], {}, c.now);

@@ -16,8 +16,8 @@ const WORDS = en.controls;
 
 async function practice(): Promise<PilotApi> {
   const api = createFakeApi({ pagePath: () => "/app/", pageSearch: () => "" });
-  await api.requestEmailCode("fon@baanmali.example");
-  await api.webSignIn({ email: "fon@baanmali.example", code: PRACTICE_SIGN_IN_CODE });
+  await api.requestEmailCode("fon@northlight.example");
+  await api.webSignIn({ email: "fon@northlight.example", code: PRACTICE_SIGN_IN_CODE });
   return api;
 }
 
@@ -140,12 +140,83 @@ describe("Scheduled's reader and writer", () => {
     expect(calls[2]).toEqual({ shop: "pilot:a", route: "POST /v1/web/routines/allowance/revoke", fields: { routineId: "r" } });
   });
 
-  it("removes a routine through the routes' own remove, and takes only the id it asked for as done", async () => {
-    const scheduled = scheduledApi(await practice(), OWNER);
-    expect(await scheduled.remove("practice-rt-books")).toEqual({ ok: true, value: "practice-rt-books" });
-    expect(await scheduled.remove("practice-rt-books")).toEqual({ ok: false, code: "not_found" });
-    const { api } = recording(() => ok({ removed: "someone-else" }));
-    expect(await scheduledApi(api, "pilot:a").remove("r")).toEqual({ ok: false, code: "bad_response" });
+  // Item crfd (CodeRabbit on #519): the real API refuses `/routines/remove` without an approval, so a removal is its three steps.
+  const books = { id: "practice-rt-books", name: "Monthly books", when: "", paused: true, next: null, night: null, window: null };
+
+  it("removes a routine in the three steps, and takes only the id it asked for as done", async () => {
+    const api = await practice();
+    const scheduled = scheduledApi(api, OWNER);
+    const ask = await scheduled.openRemoval(books);
+    expect(ask).toMatchObject({ ok: true, value: { revision: 1 } });
+    const asked = ask.ok ? ask.value : (undefined as never);
+    expect(await scheduled.decideRemoval(asked, true)).toEqual({ ok: true, value: null });
+    expect(await scheduled.remove(books.id, asked)).toEqual({ ok: true, value: books.id });
+    const after = await scheduled.list();
+    expect(after.ok && after.value.map((r) => r.id)).not.toContain(books.id);
+    // One yes removes one routine once.
+    expect(await scheduled.remove(books.id, asked)).toEqual({ ok: false, code: "approval_required" });
+    const { api: liar } = recording(() => ok({ removed: "someone-else" }));
+    expect(await scheduledApi(liar, "pilot:a").remove("r", { id: "x", revision: 1 })).toEqual({ ok: false, code: "approval_required" });
+  });
+
+  it("sends the remove with exactly the routine and the approval, and nothing without the owner's yes", async () => {
+    const api = await practice();
+    const spy = vi.spyOn(api, "webShop");
+    const scheduled = scheduledApi(api, OWNER);
+    const ask = await scheduled.openRemoval(books);
+    const asked = ask.ok ? ask.value : (undefined as never);
+    const sent = spy.mock.calls.length;
+    expect(await scheduled.remove(books.id, asked)).toEqual({ ok: false, code: "approval_required" });
+    expect(await scheduled.decideRemoval({ ...asked, revision: 2 }, true)).toEqual({ ok: false, code: "approval_required" });
+    expect(spy.mock.calls.length).toBe(sent);
+    // Keep settles it no: the routine stays and a removal after it is refused with nothing more sent.
+    expect(await scheduled.decideRemoval(asked, false)).toEqual({ ok: true, value: null });
+    expect(await scheduled.remove(books.id, asked)).toEqual({ ok: false, code: "approval_required" });
+    expect(spy.mock.calls.length).toBe(sent + 1);
+    const again = await scheduled.openRemoval(books);
+    const second = again.ok ? again.value : (undefined as never);
+    await scheduled.decideRemoval(second, true);
+    await scheduled.remove(books.id, second);
+    expect(spy.mock.calls.at(-1)![0]).toEqual({ shop: OWNER, route: "POST /v1/web/routines/remove", fields: { routineId: books.id, approval: second.id } });
+    // An ask opened for one routine cannot remove another.
+    const night = { ...books, id: "practice-rt-night", name: "Night order replies" };
+    const other = await scheduled.openRemoval(night);
+    const otherAsk = other.ok ? other.value : (undefined as never);
+    await scheduled.decideRemoval(otherAsk, true);
+    expect(await scheduled.remove("practice-rt-brief", otherAsk)).toEqual({ ok: false, code: "approval_required" });
+  });
+
+  it("does not take an ask for another routine, other words or another workspace as the person's", async () => {
+    const request = (detail: Record<string, unknown>, extra: Record<string, unknown> = {}) => ({
+      request: { id: "ask", kind: "command", revision: 1, createdAt: Date.now(), expiresAt: Date.now() + 600_000,
+        options: [{ id: "remove", label: "Remove routine", effect: "approve" }, { id: "keep", label: "Keep", effect: "decline" }],
+        detail: { action: "routine.remove", tenant: "pilot:a", shopName: "x", routineId: books.id, name: books.name, ...detail }, ...extra },
+    });
+    for (const [what, body] of [
+      ["another routine", request({ routineId: "other" })],
+      ["other words", request({ name: "something else" })],
+      ["another workspace", request({ tenant: "pilot:b" })],
+      ["a fact's forget", request({ action: "memory.forget" })],
+      ["one already over", request({}, { expiresAt: Date.now() - 1 })],
+    ] as const) {
+      const { api } = recording(() => ok(body));
+      expect(await scheduledApi(api, "pilot:a").openRemoval(books), what).toEqual({ ok: false, code: "bad_response" });
+    }
+  });
+
+  it("refuses a decision that is not the owner's yes for this ask", async () => {
+    let step = 0;
+    const open = { request: { id: "ask", kind: "command", revision: 1, createdAt: Date.now(), expiresAt: Date.now() + 600_000,
+      options: [{ id: "remove", label: "Remove routine", effect: "approve" }, { id: "keep", label: "Keep", effect: "decline" }],
+      detail: { action: "routine.remove", tenant: "pilot:a", shopName: "x", routineId: books.id, name: books.name } } };
+    const decision = { decision: { requestId: "ask", optionId: "remove", seenRevision: 1, decidedBy: "helper-noi", role: "helper", decidedAt: 1 } };
+    const answers = [open, decision];
+    const { api, calls } = recording(() => ok(answers[step++]));
+    const scheduled = scheduledApi(api, "pilot:a");
+    expect((await scheduled.openRemoval(books)).ok).toBe(true);
+    expect(await scheduled.decideRemoval({ id: "ask", revision: 1 }, true)).toEqual({ ok: false, code: "bad_response" });
+    expect(await scheduled.remove(books.id, { id: "ask", revision: 1 })).toEqual({ ok: false, code: "approval_required" });
+    expect(calls.map((c) => c.route)).toEqual(["POST /v1/web/routines/removal", "POST /v1/web/routines/removal/decision"]);
   });
 
   it("reads an answer it cannot read as a refusal, never as an empty list", async () => {
