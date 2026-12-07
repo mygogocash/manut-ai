@@ -542,6 +542,17 @@ function FrameBody({ s, words, backend, practice, practiceNote, clock = Date.now
         if (!res.ok) failed();
       }, failed);
   };
+  // Moves focus off the drawer's Retry button, if it holds it, to a row of the same drawer (or the menu button once the
+  // modal drawer is shut), so unmounting the button never drops focus to the document body.
+  const focusOffRetry = () => {
+    const retry = frame.current?.querySelector("[data-testid=phone-cloud-chats-retry]");
+    if (!retry?.contains(document.activeElement)) return;
+    const drawer = retry.closest<HTMLElement>(".pf-drawer");
+    // A chat row of the same drawer first (one query each, since a joined selector would return the first in page order).
+    const survivor = drawer ? ["[data-cloud]:not(:disabled)", ".pf-chat:not(:disabled)", ".pf-row:not(:disabled)"].map((q) => drawer.querySelector<HTMLElement>(q)).find((el) => el != null && !retry.contains(el)) : undefined;
+    if (survivor && !drawer?.matches("[inert]")) survivor.focus();
+    else refocus.current = wideNow.current ? { sidebar: null } : "menu";
+  };
   // After an unconfirmed step 3 the server may or may not have deleted the chat. The workspace and chat stay pending across
   // failed reads, so a later Try again in the drawer reconciles them too. Only a successful, whole, still-current read of the
   // same workspace that no longer lists the chat confirms the deletion; then the offline copy goes as it does on a confirmed
@@ -563,10 +574,9 @@ function FrameBody({ s, words, backend, practice, practiceNote, clock = Date.now
       } else if (seen + 1 >= MAX_STILL_LISTED_READS) tracked.ids.delete(id);
       else tracked.ids.set(id, seen + 1);
     }
-    // The Retry button goes when nothing is pending: focus moves to a surviving drawer control before it unmounts.
-    if (tracked.ids.size === 0 && frame.current?.querySelector("[data-testid=phone-cloud-chats-retry]")?.contains(document.activeElement)) {
-      refocus.current = wideNow.current ? { sidebar: null } : "menu";
-    }
+    // The Retry button goes when nothing is pending: focus moves to a surviving control of the drawer that holds it, before the
+    // state changes. A modal drawer that is still open keeps its page inert, so the menu button cannot take focus there.
+    if (tracked.ids.size === 0) focusOffRetry();
     setHasPending(tracked.ids.size > 0);
     if (gone.length === 0) return;
     // Erasing clears the whole offline copy (the store keeps one for the account), as a confirmed removal does, once.
@@ -588,6 +598,10 @@ function FrameBody({ s, words, backend, practice, practiceNote, clock = Date.now
         return next;
       });
     }
+    // A step 3 that now confirms the removal settles any earlier doubt about the same chat, so a later Try again cannot erase
+    // the offline copy a second time on its account. The other chats still in doubt stay tracked for their own reads.
+    const tracked = pendingRemoval.current;
+    if (tracked && tracked.shop === shop && tracked.ids.delete(id)) setHasPending(tracked.ids.size > 0);
     eraseOfflineCopy();
     haptics?.notification("success");
     toasts.say(removeChatEn.removed);

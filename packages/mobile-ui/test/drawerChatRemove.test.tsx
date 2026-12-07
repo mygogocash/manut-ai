@@ -1041,6 +1041,43 @@ describe("PhoneFrame focus restoration, offline events, and workspace switching"
     expect(document.activeElement).toBe(screen.getByTestId("phone-menu"));
   });
 
+  it("keeps focus inside an open phone drawer when Try again settles the last doubt, since the menu button is behind it", async () => {
+    stubMedia(false);
+    const { transport, offline } = droppedStep3({
+      serverDeletes: true,
+      after: (r, n, base) =>
+        n !== 1
+          ? null
+          : base.send(r).then((res) => {
+              // The first read is stale: it still lists the deleted chat, so the doubt stays and Try again is offered.
+              const body = (res as { body: unknown }).body as { threads: { id: string; title: string }[] };
+              const other = body.threads.find((t) => t.id === "cht-2")!;
+              return { status: 200, body: { ...body, threads: [{ ...other, id: "cht-1", title: "Restock jasmine rice" }, ...body.threads] } };
+            }),
+    });
+    renderFrame(transport, offline);
+    fireEvent.click(await screen.findByTestId("phone-menu"));
+    let drawer = await screen.findByRole("dialog", { name: f["phone.menu"] });
+    const rows = await within(drawer).findAllByTestId("phone-cloud-chat");
+    fireEvent.click(within(rows[0]!).getByRole("button", { name: /Actions for Restock jasmine rice/ }));
+    fireEvent.click(within(rows[0]!).getByTestId("phone-chat-remove"));
+    fireEvent.click(await screen.findByTestId("phone-remove-confirm"));
+    await screen.findByTestId("phone-remove-error");
+    fireEvent.click(screen.getByTestId("phone-remove-later"));
+    await waitFor(() => expect(screen.queryByTestId("phone-remove-sheet")).toBeNull());
+    // The drawer was shut by the removal; open it again, and press Try again from the keyboard's point of view.
+    fireEvent.click(screen.getByTestId("phone-menu"));
+    drawer = await screen.findByRole("dialog", { name: f["phone.menu"] });
+    const retry = await within(drawer).findByTestId("phone-cloud-chats-retry");
+    retry.focus();
+    expect(document.activeElement).toBe(retry);
+    fireEvent.click(retry);
+    await waitFor(() => expect(within(drawer).queryByTestId("phone-cloud-chats-retry")).toBeNull());
+    // The page behind the open drawer is inert, so focus is on a row of the drawer itself and not on the menu button.
+    expect(drawer.contains(document.activeElement)).toBe(true);
+    expect(document.activeElement).not.toBe(screen.getByTestId("phone-menu"));
+  });
+
   it("closes an open removal sheet and clears stale state when the session ends on Step 1", async () => {
     stubMedia(false);
     const transport = frameCloud();
@@ -1277,9 +1314,14 @@ describe("PhoneFrame focus restoration, offline events, and workspace switching"
     const side = await removeFirstInSidebar();
     await within(side).findByText("Renamed by the server");
     expect(clear).not.toHaveBeenCalled();
+    // The removal sheet makes the drawer inert, so it is closed before the drawer's Try again is reached.
+    fireEvent.click(screen.getByTestId("phone-remove-later"));
+    await waitFor(() => expect(screen.queryByTestId("phone-remove-sheet")).toBeNull());
     // The drawer still offers a check while the removal is unsettled, with words for that state.
     const retry = await within(side).findByTestId("phone-cloud-chats-retry");
     expect(within(side).getByText(cloudReadsEn.removalUnsettled)).toBeTruthy();
+    retry.focus();
+    expect(document.activeElement).toBe(retry);
     fireEvent.click(retry);
     await act(async () => {
       gate.resolve({ status: 200, body: { threads: [] } });
@@ -1308,8 +1350,13 @@ describe("PhoneFrame focus restoration, offline events, and workspace switching"
     });
     renderFrame(transport, offline);
     const side = await removeFirstInSidebar();
+    // The removal sheet makes the drawer inert, so it is closed before the drawer's Try again is reached.
+    fireEvent.click(screen.getByTestId("phone-remove-later"));
+    await waitFor(() => expect(screen.queryByTestId("phone-remove-sheet")).toBeNull());
     const retry = await within(side).findByTestId("phone-cloud-chats-retry");
     expect(clear).not.toHaveBeenCalled();
+    retry.focus();
+    expect(document.activeElement).toBe(retry);
     fireEvent.click(retry);
     await waitFor(() => expect(clear).toHaveBeenCalledTimes(1));
   });
@@ -1344,14 +1391,20 @@ describe("PhoneFrame focus restoration, offline events, and workspace switching"
     fireEvent.click(await screen.findByTestId("phone-remove-confirm"));
     expect((await screen.findByTestId("phone-remove-error")).textContent).toBe(removeChatEn.uncertain);
     await waitFor(() => expect(clear).toHaveBeenCalledTimes(1));
+    // The removal sheet makes the drawer inert, so it is closed before the drawer's Try again is reached.
+    fireEvent.click(screen.getByTestId("phone-remove-later"));
+    await waitFor(() => expect(screen.queryByTestId("phone-remove-sheet")).toBeNull());
     // The second chat is still listed, so a check stays on offer: the second removal did not replace the first.
     const retry = await within(side).findByTestId("phone-cloud-chats-retry");
     // A keyboard user is on the button that settles the last doubt: focus must survive its unmounting.
     retry.focus();
+    expect(document.activeElement).toBe(retry);
     fireEvent.click(retry);
     await waitFor(() => expect(within(side).queryByTestId("phone-cloud-chats-retry")).toBeNull());
     expect(clear).toHaveBeenCalledTimes(2);
-    expect(document.activeElement).not.toBe(document.body);
+    // Both chats are gone by now, so focus lands on the drawer's first surviving row (Home), never on the body.
+    expect(document.activeElement?.getAttribute("data-testid")).toBe("phone-row-home");
+    expect(side.contains(document.activeElement)).toBe(true);
   });
 
   it("leaves the open chat when its removal is confirmed gone but keeps a removal sheet of another chat up", async () => {
@@ -1380,18 +1433,83 @@ describe("PhoneFrame focus restoration, offline events, and workspace switching"
     fireEvent.click(screen.getByTestId("phone-remove-later"));
     await waitFor(() => expect(screen.queryByTestId("phone-remove-sheet")).toBeNull());
     const again = await within(side).findAllByTestId("phone-cloud-chat");
-    const retry = await within(side).findByTestId("phone-cloud-chats-retry");
+    // The second chat's own removal is dropped too, and its refresh is held back while its sheet is up: the drawer is inert
+    // behind that sheet, so the read starts from the sheet's own uncertain outcome, never from a click through it.
     fireEvent.click(within(again[1]!).getByRole("button", { name: /Actions for Confirm Friday shift/ }));
     fireEvent.click(within(again[1]!).getByTestId("phone-chat-remove"));
-    await screen.findByTestId("phone-remove-sheet");
-    // Try again asks for the second read, which is held back until the other chat's sheet is up.
-    fireEvent.click(retry);
+    fireEvent.click(await screen.findByTestId("phone-remove-confirm"));
+    expect((await screen.findByTestId("phone-remove-error")).textContent).toBe(removeChatEn.uncertain);
     await act(async () => {
       gate.resolve();
     });
     await waitFor(() => expect(screen.getByTestId("phone-title").textContent).toContain(f["phone.manut"]));
     // The sheet belongs to a chat that was not left, so it stays to receive its own answer.
     expect(screen.getByTestId("phone-remove-sheet")).toBeTruthy();
+  });
+
+  it("settles a chat's doubt when a later approval removes it, so Try again goes and the offline copy is not erased twice", async () => {
+    stubMedia(true);
+    const base = frameCloud();
+    let first = true;
+    // The first step 3 loses its reply and the server keeps the chat; the second is answered by the server as usual.
+    const transport: CloudTransport = {
+      ...base,
+      send: async (r) => {
+        if (r.path === "/v1/web/chat/threads/remove" && first) {
+          first = false;
+          throw new Error("connection reset");
+        }
+        return base.send(r);
+      },
+    };
+    const clear = vi.fn(async () => ({ ok: true as const, value: { on: true, bytes: 0 } }));
+    const okStatus = async () => ({ ok: true as const, value: { on: true, bytes: 100 } });
+    const offline: OfflineStore = { status: okStatus, turnOn: okStatus, turnOff: okStatus, put: okStatus, read: async () => ({ ok: true, value: null }), clear };
+    renderFrame(transport, offline);
+    const side = await removeFirstInSidebar();
+    fireEvent.click(screen.getByTestId("phone-remove-later"));
+    await waitFor(() => expect(screen.queryByTestId("phone-remove-sheet")).toBeNull());
+    await within(side).findByTestId("phone-cloud-chats-retry");
+    expect(clear).not.toHaveBeenCalled();
+    const rows = await within(side).findAllByTestId("phone-cloud-chat");
+    fireEvent.click(within(rows[0]!).getByRole("button", { name: /Actions for Restock jasmine rice/ }));
+    fireEvent.click(within(rows[0]!).getByTestId("phone-chat-remove"));
+    fireEvent.click(await screen.findByTestId("phone-remove-confirm"));
+    await waitFor(() => expect(clear).toHaveBeenCalledTimes(1));
+    await waitFor(() => expect(within(side).queryByTestId("phone-cloud-chats-retry")).toBeNull());
+    expect(within(side).queryByText(cloudReadsEn.removalUnsettled)).toBeNull();
+    expect(clear).toHaveBeenCalledTimes(1);
+  });
+
+  it("waits for an offline write already sent before it clears the copy of a removed chat", async () => {
+    stubMedia(true);
+    const transport = frameCloud();
+    const gate = deferred<void>();
+    const started = deferred<void>();
+    const okStatus = async () => ({ ok: true as const, value: { on: true, bytes: 100 } });
+    const put = vi.fn(async () => {
+      started.resolve();
+      await gate.promise;
+      return { ok: true as const, value: { on: true, bytes: 100 } };
+    });
+    const clear = vi.fn(async () => ({ ok: true as const, value: { on: true, bytes: 0 } }));
+    const offline: OfflineStore = { status: okStatus, turnOn: okStatus, turnOff: okStatus, put, read: async () => ({ ok: true, value: null }), clear };
+    renderFrame(transport, offline);
+    const side = await screen.findByRole("navigation", { name: f["phone.menu"] });
+    // The chat list read has been handed to the copy and its write is held open.
+    await started.promise;
+    const rows = await within(side).findAllByTestId("phone-cloud-chat");
+    fireEvent.click(within(rows[0]!).getByRole("button", { name: /Actions for Restock jasmine rice/ }));
+    fireEvent.click(within(rows[0]!).getByTestId("phone-chat-remove"));
+    fireEvent.click(await screen.findByTestId("phone-remove-confirm"));
+    await waitFor(() => expect(screen.queryByTestId("phone-remove-sheet")).toBeNull());
+    // The removal is confirmed, yet the write is still open, so the erase has not been sent.
+    expect(clear).not.toHaveBeenCalled();
+    await act(async () => {
+      gate.resolve();
+    });
+    await waitFor(() => expect(clear).toHaveBeenCalledTimes(1));
+    expect(put.mock.invocationCallOrder[0]!).toBeLessThan(clear.mock.invocationCallOrder[0]!);
   });
 
   it("clears what the owner saw when the removal answers 401, not only the sheet", async () => {
