@@ -112,9 +112,9 @@ export function heldRow(row: Row): Row {
   };
 }
 
-/// What a search compares: the text as the person sees it, without case, width or composition differences, so "SABAI" finds
-/// "Sabai Tea" and a Thai name typed with a different mark order still matches itself. `toLowerCase`, not `toLocaleLowerCase`: with no
-/// locale the second follows the browser's own, and a browser set to Turkish would make the "I" of "SABAI" a dotless "ı" and find
+/// What a search compares: the text as the person sees it, without case, width or composition differences, so "WILLOW" finds
+/// "Willow Tutoring" and a Thai name typed with a different mark order still matches itself. `toLowerCase`, not `toLocaleLowerCase`: with no
+/// locale the second follows the browser's own, and a browser set to Turkish would make the "I" of "WILLOW" a dotless "ı" and find
 /// nothing, so the same search would answer differently on two staff's machines.
 function foldedText(text: string): string {
   return text.normalize("NFKC").toLowerCase();

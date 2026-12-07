@@ -33,8 +33,9 @@ Settings › Developer has a Runtime row: Practice or Connected. Connected asks 
 or plain `http://` to this computer only (`localhost`, `127.0.0.1`, `[::1]`), with no path and no user name
 (`src/runtime/setting.ts`). The choice is kept on this computer in `manut.runtime` (the mode and the origin, never a
 token) and applies at the next start, because the store is built around one runtime. The page offers Restart to
-apply; like any reload, that stops the terminals the app runs and its chats of agents other than Claude Code and Codex,
-whose chats (a helper's lane excepted, which a restart stops) the new page takes up and which carry on (item 213), and the page says so. Saving
+apply; like any reload, that stops the bottom panel's terminals and its chats of agents other than Claude Code and Codex.
+The terminals in Terminals and the chats of Claude Code and Codex (a helper's lane excepted, which a restart stops) are
+taken up by the new page and carry on (items 213 and 214), and the page says so. Saving
 Practice, or another origin, also deletes the last read of the shop that was kept for offline use (`saveRuntimeChoice`
 in `src/runtime/link.ts` is the only code that saves the choice, and a test keeps it so).
 
@@ -174,6 +175,8 @@ The protocol ops are answered from the latest read (`src/runtime/http/host.ts`, 
 | `connections.add`, `connections.password`, `connections.members`, `connections.rename`, `connections.remove` | the owner's change, to `POST /v1/vault/sign-ins`, `/v1/vault/sign-ins/password`, `/v1/vault/sign-ins/members`, `/v1/vault/outposts/rename` or `/remove` (below) |
 | `people.list` | who can use Manut AI for the shop the switcher shows, `GET /v1/people`, for Settings › People (below) |
 | `people.invite`, `people.cancelInvite`, `people.remove`, `people.setAway`, `people.clearAway` | the owner's change, to `POST /v1/people/invites`, `/invites/revoke`, `/remove`, `/away` or `/away/clear` (below) |
+| `people.allowHours`, `people.security`, `people.signOutDevice` | the owner's grant of usual hours to one helper, `POST /v1/people/grants`; each helper's devices for Settings › Shop › Security, `GET /v1/people/security`; and signing one out, `POST /v1/people/devices/sign-out` (item 237k, `docs/people.md`, "Usual hours and the Security page"). A shop the person only helps at is refused `owner_only` with nothing sent |
+| `people.mine`, `people.setHours` | the person's own usual hours at a shop they help at, `GET /v1/people/me` and `POST /v1/people/me/hours`, with that shop's helper session (item 237k). A shop they own is refused `helper_only` with nothing sent |
 | `consent.read` | whether the team may work for the shop the switcher shows in the cloud, `GET /v1/consent/cloud`, for Settings › Shop › Permission (below). A shop the person only helps at is refused `owner_only` with nothing sent |
 | `consent.set` | the owner's switch, to `PUT /v1/consent/cloud` with exactly `{ enabled }` and the session of the shop the consent was read for (below) |
 | `chat.attach` | Manut only, for a shop the person owns: a text file (UTF-8, no NUL byte, 1 to 20,000 characters) held in memory for the chat's next message and answered with an `id`; a picture or a PDF is refused `not_text` in words, with nothing held. `chat.send` names the id in `files` (at most one), and the file is posted as the message's `file`, never inside `text`. Every held file is dropped at the next send, at a shop switch and at sign-out (item 238d; `docs/connected-writes.md`, 3) |
@@ -612,7 +615,8 @@ drew an empty list for it ("No team yet", "Nothing here yet", "Nobody is working
   | Home | "Only Noi sees who is working at Ran Pa Noi." in place of Working now, and no Automations button with a count | none of the shop's |
   | Customize › Memory and routines | as built before: "Only the shop's owner sees and changes what the team knows." and "Only Noi can see and change the team at Ran Pa Noi.", with no form | none (refused here `owner_only`) |
   | Customize › Connections | as built before: the vault's "Only the shop's owner sees and changes its sign-ins and outposts." and this Mac's "Only the shop's owner can use this Mac as its outpost."; Google Sheets is not drawn | none (refused here `owner_only`) |
-  | Settings › People | as built before: "Only Noi can see and change who can use Manut AI for Ran Pa Noi. Ask Noi if someone should be added or removed." | none |
+  | Settings › People | as built before: "Only Noi can see and change who can use Manut AI for Ran Pa Noi. Ask Noi if someone should be added or removed.", then the person's own usual hours (item 237k) | `GET /v1/people/me`, and `POST /v1/people/me/hours` once Noi let them |
+  | Settings › Shop › Security | not listed, and a link to it opens General: a helper's devices are their owner's to see | none |
   | Settings › Shop › Permission | not listed, nor in the palette, and a link to it opens General: the API shows a helper nothing of the consent | none |
 
   The runtime's own refusals stay underneath, in case a page or the palette asks anyway: `team.state`, `team.pause`, `team.resume`, every

@@ -11,7 +11,7 @@ import { expect, test, type Page } from "@playwright/test";
 import { openCode, settingsFromMenu } from "./start";
 import { usePlatform } from "./term-find-helpers";
 
-const ROOT = "/home/you/code/baanmali-preorder";
+const ROOT = "/home/you/code/northlight-portal";
 /** The nightly workflow's file, exactly as `beforeEach` puts it in the stand-in folder. */
 const NIGHTLY = JSON.stringify({ name: "Nightly tests", project: ROOT, agent: "claude", steps: ["Run the tests.", "Tidy the README."], schedule: { kind: "daily", at: "02:00" } });
 
@@ -58,7 +58,7 @@ test("off at first; turned on, Run now starts a lane that takes each step in ord
   const on = page.getByTestId("workflows-on");
   await expect(on).toHaveAttribute("aria-checked", "false");
   const card = page.getByTestId("workflow").filter({ hasText: "Nightly tests" });
-  await expect(card).toContainText("Claude Code · baanmali-preorder · 2 steps");
+  await expect(card).toContainText("Claude Code · northlight-portal · 2 steps");
   await expect(card.getByTestId("workflow-run-now")).toBeDisabled();
   // a file that is not a workflow is listed with why, and left as it is
   await expect(page.getByTestId("workflow-bad")).toContainText("broken.json");

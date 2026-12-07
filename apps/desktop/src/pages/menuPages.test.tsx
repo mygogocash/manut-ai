@@ -68,14 +68,14 @@ describe("Needs you", () => {
 });
 
 describe("Team", () => {
-  const member = (over: Partial<TeamRow>): TeamRow => ({ name: "nam", displayName: "Nam", description: "Sales chat", status: "idle", open: () => {}, ...over });
+  const member = (over: Partial<TeamRow>): TeamRow => ({ name: "nam", displayName: "Nam", description: "Customer messages", status: "idle", open: () => {}, ...over });
 
   it("lists the members in the order given, each with face, name, what they do and status", () => {
     const html = draw(
       <TeamView
         members={[
           member({ name: "buddy", displayName: "Manut", description: "Your assistant", status: "working" }),
-          member({ name: "nam", displayName: "Nam", description: "Sales chat", status: "needs" }),
+          member({ name: "nam", displayName: "Nam", description: "Customer messages", status: "needs" }),
           member({ name: "ton", displayName: "Ton", description: "Books", status: "stuck" }),
           member({ name: "kit", displayName: "Kit", description: "Engineer", status: "offline" }),
           member({ name: "pim", displayName: "Pim", description: "Content", status: "idle" }),
@@ -86,7 +86,7 @@ describe("Team", () => {
     expect(html).toContain('data-testid="page-team"');
     const names = ["Manut", "Nam", "Ton", "Kit", "Pim"];
     expect(names.map((n) => text.indexOf(n))).toEqual([...names.map((n) => text.indexOf(n))].sort((a, b) => a - b));
-    for (const d of ["Your assistant", "Sales chat", "Books", "Engineer", "Content"]) expect(text, d).toContain(d);
+    for (const d of ["Your assistant", "Customer messages", "Books", "Engineer", "Content"]) expect(text, d).toContain(d);
     // the status is the kit's tag, a dot and the flow's word (item 327): working, waiting for the person, needing a look,
     // not connected and free; the dot's tone says the same thing a second way, never instead of the word
     const tag = (tone: string, word: string) => new RegExp(`data-tone="${tone}"><i aria-hidden="true"></i>${word}<`);
@@ -172,14 +172,14 @@ describe("History", () => {
 
   it("says no thread matches the words, when none does", () => {
     const text = words(draw(<HistoryView days={[]} query="refund" hasThreads onQuery={() => {}} />));
-    expect(text).toContain("No thread matches “refund”");
+    expect(text).toContain("No chat matches “refund”");
     expect(text).not.toContain("Nothing here yet");
   });
 
   it("says what will show here while the team has no thread", () => {
     const text = words(draw(<HistoryView days={[]} query="" hasThreads={false} onQuery={() => {}} />));
     expect(text).toContain("Nothing here yet");
-    expect(text).toContain("Threads with Manut and the team show here, newest first.");
+    expect(text).toContain("Chats with Manut and the team show here, newest first.");
   });
 });
 

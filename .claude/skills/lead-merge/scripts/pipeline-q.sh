@@ -246,7 +246,7 @@ entry_ci() {
       # Green on an older alpha: the front may merge with no new run (merge-disjoint.sh decides); one behind it waits
       # for its turn rather than spend a run that may not be needed.
       green) if [ "$front" = 1 ]; then ready="$e"; ready_how=disjoint; else inflight="#$pr"; fi ;;
-      pending) inflight="#$pr" ;;
+      pending) inflight="#$pr"; unstick "$pr" "$id" ;;
       # No run, a cancelled one, or a red one on an older alpha: take alpha in and run it there, where a red counts.
       *) [ "$window" = 1 ] && want_refresh=1 ;;
     esac
@@ -264,9 +264,22 @@ entry_ci() {
     # Behind the lookahead nothing is started: by the time it is near the front, alpha has moved.
     cancelled) [ "$window" = 1 ] && dispatch_once "$pr" "$br" "$head" "$head after $id" "run $id was cancelled, not failed" ;;
     none) [ "$window" = 1 ] && dispatch_once "$pr" "$br" "$head" "$head" "no run on ${head:0:8}" ;;
-    *) inflight="#$pr" ;;   # pending: a run on the current alpha is going
+    *) inflight="#$pr"; unstick "$pr" "$id" ;;   # pending: a run on the current alpha is going
   esac
   return 0
+}
+
+# Force-cancels run <id> when one of its jobs has waited for a runner longer than STUCK_MIN minutes (default 30), and
+# says so; the next pass then sees a cancelled run and starts a fresh one. On 6 Dec a run's last job sat queued on a
+# Depot runner for seven and a half hours with every other job done, and the queue waited on it all night; a plain
+# `gh run cancel` did not land on a job no runner had taken, so this uses force-cancel.
+unstick() {
+  local pr=$1 id=$2 n
+  n=$(gh run view "$id" --repo "$repo" --json jobs \
+    --jq "[.jobs[] | select(.status == \"queued\" and .startedAt != null and (now - (.startedAt | fromdateiso8601)) > ${STUCK_MIN:-30} * 60)] | length" 2>/dev/null) || return 0
+  [ "${n:-0}" -gt 0 ] 2>/dev/null || return 0
+  gh api -X POST "repos/$repo/actions/runs/$id/force-cancel" > /dev/null 2>&1 &&
+    log "#$pr: run $id had a job waiting for a runner over ${STUCK_MIN:-30} minutes; force-cancelled it, a fresh run follows"
 }
 
 # Fast-forward worktree <dir> on <branch> to GitHub's copy. Fails only when the two have diverged.
@@ -387,6 +400,9 @@ merged_as() {
 to_cr_wait() { drop "$1"; printf '%s\n' "$1" >> "$cr_wait"; }
 cr_clear() {
   local st
+  # CR_GATE=off (the owner, 6 Dec 2026: "for pending pr if ci pass merge it"): green CI alone merges; CodeRabbit's
+  # findings are still fixed afterwards, in follow-up pull requests.
+  [ "${CR_GATE:-on}" = off ] && return 0
   st=$(bash "$here/cr-state.sh" "$ready_pr" 2>/dev/null) || st=""
   case "$st" in
     clean) return 0 ;;

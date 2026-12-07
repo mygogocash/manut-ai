@@ -25,11 +25,12 @@ const noop = () => {};
 
 describe("Settings' pages", () => {
   it("lists the everyday pages first and the developer pages under the hood, every id kept", () => {
-    // Appearance and Updates became pages of their own in item 326 (they were groups and a row of General); every other id is kept
-    expect(EVERYDAY_PAGES.map((p) => p.id)).toEqual(["general", "appearance", "shortcuts", "ai", "voice", "updates", "remote", "machines"]);
-    expect(HOOD_PAGES.map((p) => p.id)).toEqual(["terminal", "code", "providers", "computer", "worktrees", "source", "artifacts", "mcp", "workflows", "developer", "report"]);
+    // Appearance and Updates became pages of their own in item 326; Sharing and access and Machines moved under the hood in item 310;
+    // Sharing (gap-share-chat) is in the Shop group. Every id is kept.
+    expect(EVERYDAY_PAGES.map((p) => p.id)).toEqual(["general", "appearance", "shortcuts", "ai", "voice", "updates", "sharing"]);
+    expect(HOOD_PAGES.map((p) => p.id)).toEqual(["remote", "machines", "terminal", "code", "providers", "computer", "worktrees", "source", "artifacts", "mcp", "workflows", "developer", "report"]);
     // Code joins the developer pages without changing the other pages' order or ids.
-    expect(APP_PAGES.map((p) => p.id)).toEqual(["general", "appearance", "shortcuts", "ai", "voice", "updates", "remote", "machines", "terminal", "code", "providers", "computer", "worktrees", "source", "artifacts", "mcp", "workflows", "developer", "report"]);
+    expect(APP_PAGES.map((p) => p.id)).toEqual(["general", "appearance", "shortcuts", "ai", "voice", "updates", "sharing", "remote", "machines", "terminal", "code", "providers", "computer", "worktrees", "source", "artifacts", "mcp", "workflows", "developer", "report"]);
     expect(inHood("terminal")).toBe(true);
     expect(inHood("code")).toBe(true);
     expect(inHood("general")).toBe(false);
@@ -65,7 +66,7 @@ describe("Settings' list", () => {
     expect(at(list, "settings-nav-voice")).toBeLessThan(at(list, "settings-group-shop"));
     expect(at(list, "settings-group-shop")).toBeLessThan(at(list, "settings-nav-bots"));
     expect(at(list, "settings-nav-bots")).toBeLessThan(at(list, "settings-group-app"));
-    expect(at(list, "settings-group-app")).toBeLessThan(at(list, "settings-nav-remote"));
+    expect(at(list, "settings-group-app")).toBeLessThan(at(list, "settings-nav-updates"));
     expect(list).toMatch(/data-testid="settings-nav-general"[^>]*>.*?<span class="st-nav-n">General</);
     // the group names are words in sentence case, small and quiet over their pages; the stylesheet never draws them as capitals
     expect(list).toContain('<div class="st-gl" id="st-g-you">You</div>');
@@ -94,15 +95,34 @@ describe("Settings' list", () => {
     const list = nav(renderToString(<Settings page="general" onClose={noop} />));
     const entries = [...list.matchAll(/<button[^>]*data-testid="(settings-nav-[a-z]+|settings-hood)"[^>]*>([^]*?)<\/button>/g)];
     const ids = entries.map((m) => m[1]);
-    // You (General, Appearance, Shortcuts, Manut's AI, Voice), then Shop (the team, People, and Permission, which Practice's own shop has because the
-    // person owns it, item 232), then App (Updates, Sharing and access, Machines), then the hood (item 326)
-    expect(ids).toEqual(["settings-nav-general", "settings-nav-appearance", "settings-nav-shortcuts", "settings-nav-ai", "settings-nav-voice", "settings-nav-bots", "settings-nav-people", "settings-nav-consent", "settings-nav-updates", "settings-nav-remote", "settings-nav-machines", "settings-hood", ...HOOD_PAGES.map((p) => `settings-nav-${p.id}`)]);
+    // You (General, Appearance, Shortcuts, Manut's AI, Voice), then the workspace (the team, People, Permission, which Practice's own workspace has because the
+    // person owns it, item 232, Security, the owner's alone, item 237k, and Sharing last), then App (Updates only: Sharing and access and
+    // Machines moved under the hood, item 310), then the hood
+    expect(ids).toEqual(["settings-nav-general", "settings-nav-appearance", "settings-nav-shortcuts", "settings-nav-ai", "settings-nav-voice", "settings-nav-bots", "settings-nav-people", "settings-nav-consent", "settings-nav-security", "settings-nav-sharing", "settings-nav-updates", "settings-hood", ...HOOD_PAGES.map((p) => `settings-nav-${p.id}`)]);
     for (const [, id, inner] of entries) expect(inner, id).toMatch(/^<span class="st-nav-i" aria-hidden="true"><svg class="ic" width="16" height="16"/);
     // every page's icon is its own, and so is each entry's that is not an App page
     const icons = [...EVERYDAY_PAGES, ...HOOD_PAGES].map((p) => p.icon);
     expect(new Set(icons).size).toBe(icons.length);
     const all = [...icons, ...Object.values(LIST_ICON)];
     expect(new Set(all).size).toBe(all.length);
+  });
+
+  it("lists Security for a shop the person owns, and not for one they help at, where a link to it opens General (item 237k)", async () => {
+    vi.stubGlobal("localStorage", fakeStorage());
+    const { getStore } = await import("../state/store");
+    const { HELPED_SHOP, OWN_SHOP } = await import("../runtime/mock/shops");
+    const owned = renderToString(<Settings page="security" onClose={noop} />);
+    expect(nav(owned)).toMatch(/aria-selected="true"[^>]*data-testid="settings-nav-security"/);
+    expect(owned).toContain('data-testid="settings-page-security"');
+    await getStore().actions.switchShop(HELPED_SHOP);
+    try {
+      const helped = renderToString(<Settings page="security" onClose={noop} />);
+      expect(nav(helped)).not.toContain("settings-nav-security");
+      expect(helped).toContain('data-testid="settings-page-general"');
+      expect(helped).not.toContain('data-testid="security"');
+    } finally {
+      await getStore().actions.switchShop(OWN_SHOP);
+    }
   });
 
   it("draws Appearance and the update channel on pages of their own, and General no longer draws them (item 326)", () => {
@@ -159,7 +179,7 @@ describe("Settings' list", () => {
 
   it("opens the hood by itself when a link names one of its pages, with that page chosen", () => {
     vi.stubGlobal("localStorage", fakeStorage());
-    for (const id of ["terminal", "code", "workflows", "developer", "report"]) {
+    for (const id of ["remote", "machines", "terminal", "code", "workflows", "developer", "report"]) {
       const html = renderToString(<Settings page={id} onClose={noop} />);
       expect(nav(html), id).toMatch(/aria-expanded="true"[^>]*data-testid="settings-hood"/);
       expect(nav(html), id).toMatch(new RegExp(`class="on" aria-selected="true" aria-current="page"[^>]*data-testid="settings-nav-${id}"`));

@@ -104,6 +104,14 @@ export const AUDIT_ACTIONS = [
   "owner.session_opened",
   "owner.session_ended",
   "helper.session_ended",
+  // What the owner lets one helper do (item 237k, people-store.ts): the `hours` grant turned on or off for them, the usual
+  // hours a helper with it writes or clears for themselves, and the owner signing one of a helper's devices out from the
+  // Security page. Each names the helper by their id, never the hours, a device or a name.
+  "helper.hours_allowed",
+  "helper.hours_disallowed",
+  "helper.hours_set",
+  "helper.hours_cleared",
+  "helper.device_signed_out",
   // Owner messages on LINE (owner-line.ts, owner-line-store.ts): an operator gets a link code for the shop's owner, the owner
   // sends it to Manut AI's LINE account and is linked, and an operator unlinks them. Whoever is linked receives the shop's
   // approval cards, with its customers' words, so each change is logged; none names the code, the LINE account or its user
@@ -175,8 +183,15 @@ export const AUDIT_ACTIONS = [
   // thread by its id alone.
   "chat.message_sent",
   "chat.thread_deleted",
+  // Chat links (chat-link-store.ts): a read-only copy of a conversation made as a link anyone with it can read for seven days,
+  // after the desktop's ask, and one stopped. Each names the link and its conversation by their ids, never a title, a word
+  // of the copy or the link itself.
+  "chat.link_created",
+  "chat.link_stopped",
   "chat.thread_pinned",
   "chat.thread_unpinned",
+  // The owner choosing the model Buddy answers with (item 238i); its subject names the model, a key of the gateway's price table.
+  "chat.model_changed",
   // Stripe payment links for the shop's subscription (stripe-payments.ts): an operator makes a link, which sends nothing;
   // a payment Stripe reports is written as `subscription_payment.recorded` by the system, and a signed report that cannot
   // count (a checkout the shop never made, another currency or amount) as refused, with why. Each names the checkout by
@@ -242,6 +257,8 @@ export const AUDIT_SUBJECT_KEYS = [
   "artifactId",
   // A chat thread's id (`cht-…`, chat-store.ts). Its message ids (`m1`, `m2`, …) go in `messageId`.
   "threadId",
+  // A chat link's id (`chl-…`, chat-link-store.ts), which is not the link's secret.
+  "chatLinkId",
   // A Stripe Checkout Session's id (`cs_…`, stripe-payments.ts): the payment link it stands for is never kept.
   "checkoutId",
   // A member of the AI team, by its roster id (`nam`, `pim`, `ton`, routine-store.ts), added or removed by the owner.
@@ -250,6 +267,8 @@ export const AUDIT_SUBJECT_KEYS = [
   "access",
   // A standing allowance's id (`alw-…`, routine-store.ts), which a decision it settled names as `allowance:<id>`.
   "allowanceId",
+  // A model of the gateway's price table (`claude-haiku-5-5`), which the owner chose for Buddy (item 238i).
+  "model",
 ] as const;
 export type AuditSubject = Partial<Record<(typeof AUDIT_SUBJECT_KEYS)[number], string>>;
 

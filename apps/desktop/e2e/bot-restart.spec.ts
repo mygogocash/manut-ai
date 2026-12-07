@@ -14,7 +14,7 @@
 //    the gateway did not reload, "Load now" asks for Hermes' reload-plugins (never a restart);
 // 8. ko/ja/zh: no raw keys.
 // Not carried over: the old menu's second line under Restart ("with Kami and Hermes", who goes down with the bot, said
-// before the press) and its "Edit bot" and "Remove from list" neighbours, which Team's menu does not have.
+// before the press) and its "Edit team member" and "Remove from list" neighbours, which Team's menu does not have.
 // Shots: MANUT_SHOTS=<dir> MANUT_SHOT_TAG=before|after (bot-restart-<what>-<tag>-<theme>.png).
 import { expect, test, type Page } from "@playwright/test";
 import { mkdirSync } from "node:fs";

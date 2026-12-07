@@ -481,11 +481,11 @@ describe("update confirm: the running line", () => {
     expect(runningLine([], mode)).toBe("");
     expect(runningLine([rec("s1", "claude", "/w/x", "exited")], mode)).toBe("");
     expect(sp(runningLine([rec("s1", "claude", "/w/web-app", "running", "u"), rec("s2", "codex", "/w/api", "running", "t")], mode))).toBe(
-      "2 sessions running: web-app (Claude Code), api (Codex). They resume after the restart.",
+      "2 chats running: web-app (Claude Code), api (Codex). They resume after the restart.",
     );
-    expect(sp(runningLine([rec("s1", "pi", "/w/p", "running")], mode))).toBe("1 session running: p (pi). It comes back with a Resume button.");
+    expect(sp(runningLine([rec("s1", "pi", "/w/p", "running")], mode))).toBe("1 chat running: p (pi). It comes back with a Resume button.");
     expect(sp(runningLine([rec("s1", "claude", "/w/a", "running", "u"), rec("s2", "grok", "/w/g", "starting")], mode))).toBe(
-      "2 sessions running: a (Claude Code), g (Grok). Claude Code, Codex and OmO resume after the restart; the others come back with a Resume button.",
+      "2 chats running: a (Claude Code), g (Grok). Claude Code, Codex and OmO resume after the restart; the others come back with a Resume button.",
     );
   });
 });

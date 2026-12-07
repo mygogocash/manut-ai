@@ -90,7 +90,7 @@ test("a subagent's approval names the subagent; answering it lets the subagent f
   await expect(card.getByTestId("card-subagent")).toHaveText("Subagent Write c.txt via echo asks");
   await expect(card.locator(".card-cmd")).toHaveText("echo three > c.txt");
   await expect(page.getByTestId("session-status")).toHaveText("Needs you");
-  await card.locator(".card-btn", { hasText: "Allow once" }).click();
+  await card.locator(".card-btn", { hasText: "Approve" }).click();
   const row = page.getByTestId("fanout-card").getByTestId("subagent-row");
   await expect(row).toHaveAttribute("data-state", "done");
   await expect(page.getByTestId("session-status")).toHaveText("Ready");

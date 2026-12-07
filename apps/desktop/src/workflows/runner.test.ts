@@ -303,6 +303,55 @@ describe("a run", () => {
     expect(t.sent).toEqual(["Run the tests.", "Fix what fails."]);
   });
 
+  // CodeRabbit on #600: two turn ends drained after a reconnect are history from before the step the first one installs.
+  it("takes only the first turn end of one reconnect drain as the step's, and the next live end as the new step's", async () => {
+    const t = await setup();
+    await t.wf.runNow("nightly.json");
+    await t.settle();
+    const sid = t.live()!.session!;
+    await t.emit(sid, { event: "turn.start" });
+    await t.emit(sid, { event: "turn.end", outcome: "done", held_drain: 1 });
+    expect(t.sent).toEqual(["Run the tests.", "Fix what fails."]);
+    // a background turn of the same outage ends in the same drain: it is not the answer to "Fix what fails."
+    await t.emit(sid, { event: "turn.end", outcome: "done", held_drain: 1 });
+    expect(t.sent).toEqual(["Run the tests.", "Fix what fails."]);
+    expect(t.live()!.step).toBe(1);
+    // the step's own end, live, still goes on
+    await t.turn(sid);
+    expect(t.sent).toEqual(["Run the tests.", "Fix what fails.", "Run them again."]);
+  });
+
+  // CodeRabbit on #600: an ask drained behind the drain's first turn end is from before the step that end installed.
+  it("does not record an ask drained behind the drain's first turn end as the new step's, and keeps one drained before it", async () => {
+    const t = await setup();
+    await t.wf.runNow("nightly.json");
+    await t.settle();
+    const sid = t.live()!.session!;
+    const ask = { event: "approval.request", title: "Run this command?", command: "pnpm add qrcode", cwd: LANE, choices: ["deny", "once", "session"] };
+    // drained before the end: step 1's own
+    await t.emit(sid, { ...ask, request_id: "r1", held_drain: 1 });
+    expect(t.runs()[0].asked).toBe(1);
+    await t.emit(sid, { event: "approval.resolved", request_id: "r1", choice: "once" });
+    await t.emit(sid, { event: "turn.end", outcome: "done", held_drain: 1 });
+    expect(t.sent).toEqual(["Run the tests.", "Fix what fails."]);
+    // drained behind it: step 1's, so step 2 has not asked and a restart may send it again
+    await t.emit(sid, { ...ask, request_id: "r2", held_drain: 1 });
+    expect(t.runs()[0].asked).toBe(1);
+    // a live ask of step 2 is recorded as before
+    await t.emit(sid, { ...ask, request_id: "r3" });
+    expect(t.runs()[0].asked).toBe(2);
+  });
+
+  it("takes the first turn end of a later drain as its step's", async () => {
+    const t = await setup();
+    await t.wf.runNow("nightly.json");
+    await t.settle();
+    const sid = t.live()!.session!;
+    await t.emit(sid, { event: "turn.end", outcome: "done", held_drain: 1 });
+    await t.emit(sid, { event: "turn.end", outcome: "done", held_drain: 2 });
+    expect(t.sent).toEqual(["Run the tests.", "Fix what fails.", "Run them again."]);
+  });
+
   it("ends failed when a step's turn fails, with the agent's words, keys hidden", async () => {
     const t = await setup();
     await t.wf.runNow("nightly.json");

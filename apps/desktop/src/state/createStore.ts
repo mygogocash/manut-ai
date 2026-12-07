@@ -219,6 +219,11 @@ export interface Actions {
   artifactsRemoval(plan: OpMap["artifacts.removal"]["params"]["plan"]): Promise<OpMap["artifacts.removal"]["result"]>;
   artifactsRemovalDecision(approval: OpMap["artifacts.removal"]["result"], approve: boolean): Promise<Record<string, never>>;
   artifactsRemove(ask: string): Promise<OpMap["artifacts.remove"]["result"]>;
+  /** Chat links (gap-share-chat, src/runtime/chatLinks.ts). */
+  chatLinkTarget(bot: string, thread: string): Promise<OpMap["chatLinks.target"]["result"]>;
+  chatLinksList(): Promise<OpMap["chatLinks.list"]["result"]>;
+  chatLinksCreate(ask: string): Promise<OpMap["chatLinks.create"]["result"]>;
+  chatLinksStop(shop: string, id: string): Promise<OpMap["chatLinks.stop"]["result"]>;
   /** Tasks › Linear: whether `bot`'s config names a Linear MCP server (bridge `tasks.linear`, config only). */
   tasksLinear(bot: string): Promise<{ configured: boolean; server: string }>;
   /** Tasks › Start in thread: a new thread under `bot` titled `title`, opened, whose first message is `text`. */
@@ -376,7 +381,7 @@ export interface Actions {
    *  box, where they were picked before the thread existed); one the agent no longer offers is said in the thread. */
   newThreadWith(bot: string, first: string, away?: boolean, extra?: { files?: OutFile[]; choice?: BoxChange }): Promise<string | null>;
   /** Show thread `thread` of `bot` (reads its messages the first time); null = the bot's main chat. */
-  openThread(bot: string, thread: string | null): Promise<void>;
+  openThread(bot: string, thread: string | null): Promise<boolean>;
   /** A thread's messages as the runtime keeps them, read and nothing more: no chat opens, nothing in the store changes (item 97,
    *  another chat's context brought into a box). */
   readThread(bot: string, thread: string): Promise<{ id?: string; role: "user" | "assistant"; text: string }[]>;
@@ -1091,18 +1096,27 @@ export function createStore(bridge: BridgeLike, opts: StoreOptions = {}): Store 
     Promise.allSettled(selectSidebarBots(state).filter((b) => b.name !== first && online(b)).map((b) => loadThreads(b.name))).then(() =>
       dispatch({ type: "threads.loading", on: false }),
     );
-  const loadThread = async (bot: string, thread: string) => {
+  /** Chats the runtime reported missing. Their failed read marks them `loaded`, so without this a repeat open would take the shortcut
+   *  and say it succeeded, and a followed link would never reach its browser fallback. */
+  const missingThreads = new Set<string>();
+  /** False only when the runtime says the thread is gone; any other failure is shown in the chat and still returns true. */
+  const loadThread = async (bot: string, thread: string): Promise<boolean> => {
     const key = threadRoute(bot, thread);
     const since = now();
     try {
       const res = await threadReq("thread.open", { bot, thread });
+      missingThreads.delete(key);
       dispatch({ type: "chat.opened", bot: key, res: { ...res, session_id: res.thread }, now: now(), since });
       // the folder the open thread runs in (a restored row may have listed none): the terminal's next tab starts there
       const row = (state.threads[bot] ?? []).find((r) => r.thread === thread);
       if (row && res.cwd && res.cwd !== row.cwd) dispatch({ type: "thread.upsert", bot, row: { ...row, cwd: res.cwd } });
     } catch (e) {
       dispatch({ type: "chat.failed", bot: key, message: errText(e) });
+      const gone = (e as { code?: unknown }).code === "thread_not_found";
+      if (gone) missingThreads.add(key);
+      return !gone;
     }
+    return true;
   };
   /** The thread a `session`-tagged event belongs to, when it is one of the bot's threads. */
   const threadOf = (ev: BridgeEvent) => (ev.session ? (state.threads[ev.bot] ?? []).find((r) => r.thread === ev.session) : undefined);
@@ -1170,8 +1184,9 @@ export function createStore(bridge: BridgeLike, opts: StoreOptions = {}): Store 
             if (said && (state.threads[tev.bot] ?? []).some((r) => r.thread === tev.thread))
               dispatch({ type: "thread.note", bot: tev.bot, message: tev.message, item: { kind: "threadRoute", id: `route-${tev.message}`, ts: now() / 1000, bot: tev.bot, thread: tev.thread, title: tev.title, text: said.text } });
           }
-          // a thread the bot opened itself (or another window made): the list re-reads
-          else if (!(state.threads[tev.bot] ?? []).some((r) => r.thread === tev.thread)) void loadThreads(tev.bot);
+          // a thread the bot opened itself (or another window made): the list re-reads; so does a row held without its link, a
+          // prepared chat whose first message just gave it an id to be linked by (item 331b)
+          else if (!(state.threads[tev.bot] ?? []).some((r) => r.thread === tev.thread && r.link)) void loadThreads(tev.bot);
         } else {
           const row = threadOf(ev);
           if (row && (ev.event === "turn.start" || ev.event === "turn.end" || ev.event === "message" || ev.event === "session.title")) {
@@ -1531,6 +1546,10 @@ export function createStore(bridge: BridgeLike, opts: StoreOptions = {}): Store 
     artifactsRemoval: (plan) => bridge.request("artifacts.removal", { plan }),
     artifactsRemovalDecision: (approval, approve) => bridge.request("artifacts.removalDecision", { approval, approve }),
     artifactsRemove: (ask) => bridge.request("artifacts.remove", { ask }),
+    chatLinkTarget: (bot, thread) => bridge.request("chatLinks.target", { bot, thread }),
+    chatLinksList: () => bridge.request("chatLinks.list", {}),
+    chatLinksCreate: (ask) => bridge.request("chatLinks.create", { ask }),
+    chatLinksStop: (shop, id) => bridge.request("chatLinks.stop", { shop, id }),
     tasksLinear: (bot) => (bridge.request as unknown as (op: string, p: unknown) => Promise<{ configured: boolean; server: string }>)("tasks.linear", { bot }),
     async startTaskThread(bot, title, text) {
       try {
@@ -1913,9 +1932,12 @@ export function createStore(bridge: BridgeLike, opts: StoreOptions = {}): Store 
     },
     async openThread(bot, thread) {
       if (state.ui.roster && state.bots.some((b) => b.name === bot)) listBot(bot, true);
-      if (!thread) return selectBot(bot);
+      if (!thread) {
+        await selectBot(bot);
+        return true;
+      }
       dispatch({ type: "ui.thread", bot, thread });
-      if (!state.chats[threadKey(bot, thread)]?.loaded) await loadThread(bot, thread);
+      return state.chats[threadKey(bot, thread)]?.loaded && !missingThreads.has(threadKey(bot, thread)) ? true : await loadThread(bot, thread);
     },
     async threadSend(bot, thread, text, how) {
       const key = threadRoute(bot, thread);

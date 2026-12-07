@@ -214,9 +214,10 @@ wherever the shop's approvals are listed and in the operator's people list. A re
 Every change writes one entry, metadata only: the actor (the owner's linked account by its id when the owner made the
 change from their session, the operator's Access identity, or the helper's id), a fixed
 action (`invite.created`, `invite.revoked`, `helper.joined`, `helper.session_opened`, `helper.session_ended` when a
-device signs out, `helper.removed`, `away.set`, `away.cleared`, `request.passed_on`, and `helper.access_granted` or
-`helper.access_revoked`, one for each of a helper's switches that changed) and ids (`inviteId`, `helperId`,
-`requestId`, `taskId`, and `access`, the switch: `sales` or `chats`). Never a name, a note or an identity's value. A decision from a session is the job flow's
+device signs out, `helper.removed`, `away.set`, `away.cleared`, `request.passed_on`, `helper.access_granted` or
+`helper.access_revoked` (one for each of a helper's switches that changed), and from item 237k `helper.hours_allowed`,
+`helper.hours_disallowed`, `helper.hours_set`, `helper.hours_cleared` and `helper.device_signed_out`) and ids (`inviteId`,
+`helperId`, `requestId`, `taskId`, and `access`, the switch: `sales` or `chats`). Never a name, a note or an identity's value. A decision from a session is the job flow's
 `approval.decided` entry, naming the owner or the helper.
 
 ## A helper's new device
@@ -254,6 +255,36 @@ remove access ("The People screen on the desktop", below), and Later only dismis
 a first run does not ring for every helper; what it has seen is kept per shop on that computer and goes with the shop.
 Each sign-in has a notification of its own. Switching Notify me off switches this off too.
 
+## Usual hours and the Security page
+
+Item 237k (the owner, 4 Dec 2026, on row 237i: "ok"; `docs/decisions/237k-helper-hours-security.md`).
+
+- **A grant per helper, off by default.** The shop's people record keeps what the owner let each helper do beyond what every
+  helper may (`grants`, people-store.ts). There is one grant, `hours`. Only the owner turns it on or off, for one helper at a
+  time (`POST /v1/people/grants`, from the owner's own session; the operator has no route for it, as for what a helper may see), and each turn is in the audit log
+  (`helper.hours_allowed`, `helper.hours_disallowed`). Turning it off takes away the hours the helper wrote. A helper with
+  the grant gains nothing else: every owner's route still answers their session 403 `owner_only`, and approval-core's
+  `mayDecide` decides what they may approve exactly as before.
+- **Usual hours.** A helper with the grant writes their own (`POST /v1/people/me/hours`, `{ hours: { from, to } }` or
+  `null`), as two different times of day in the shop's time; `to` before `from` runs past midnight. Without the grant the
+  write is refused 403 `owner_only`, in the same write that checks it. The owner sees them in the helper's row ("Usually
+  online 18:00 to 22:00"). They are words only: nothing reads them to route a request, hold one back, choose who covers or
+  decide anything, and the audit entry (`helper.hours_set`, `helper.hours_cleared`) names the helper by id, never the hours.
+  Removing a helper takes their grant and their hours with them.
+- **Devices.** Each helper session now keeps the kind of device that opened it (read from the request's User-Agent: an
+  iPhone, a Mac, the desktop app, whose shell sends none, and so on; a label, never a check), when it was opened, and when it
+  was last seen. A session check marks it seen when it was last seen more than ten minutes before, in a quiet write that
+  pings no desktop and logs nothing.
+- **The Security page** (Settings › Shop › Security, `apps/desktop/src/pages/SecurityPane.tsx`), listed only while the
+  switcher shows a shop the person owns, reads `GET /v1/people/security`: each helper with each device they are signed in on,
+  by kind, when it signed in and when it was last seen. "Sign out this device" asks in the device's row ("Sign Mint out on
+  this device (iPhone)?", with Keep signed in holding the focus), then `POST /v1/people/devices/sign-out` ends that one
+  session exactly as the device's own sign-out does (`rules.endSession`): its token is unknown from then on, the helper's
+  other devices stay signed in, and they can sign in on it again. It is logged as `helper.device_signed_out`. Removing a
+  helper altogether is still People's Remove.
+- **Practice** has all of it: Mint may set her hours and has 18:00 to 22:00, she is signed in on an iPhone and the app, and
+  at Ran Pa Noi the person may write their own.
+
 ## The People screen on the desktop
 
 The owner sees and manages who can use Manut AI for a shop in Settings, under **Shop**, in **People**
@@ -261,7 +292,9 @@ The owner sees and manages who can use Manut AI for a shop in Settings, under **
 changes, for the shop the switcher shows, with that shop's own owner session (`docs/runtime-adapter.md`, "Settings › People"):
 
 - **The list.** The owner first, marked "(you)", with how many devices they are signed in on; each helper with when they
-  joined, the account they signed in with and on how many devices (and "Covering" while the cover is theirs); then the invites
+  joined, the account they signed in with and on how many devices, their usual hours when they wrote some ("Usually online
+  18:00 to 22:00"), the owner's switch "May set their usual hours" (off until the owner turns it on for that helper; see "Usual
+  hours and the Security page"), and "Covering" while the cover is theirs; then the invites
   that wait, each with Copy link and Cancel invite, and the ones that ran out, marked Expired, with neither (the API gives no link
   for them and refuses to cancel them). An invite that was used is a helper now, and one that was cancelled is gone, so neither
   is listed. Under the heading: "Helpers are free, up to 3. An invite that waits counts as one.", and once every place is taken,
@@ -274,7 +307,9 @@ changes, for the shop the switcher shows, with that shop's own owner session (`d
 - **Only the owner.** A shop the person only helps at has a People page that says whose it is ("Only Noi can see and change who
   can use Manut AI for Ran Pa Noi. Ask Noi if someone should be added or removed.") and nothing else: nothing is read for it and
   nothing sent, so a helper's session never carries a name, a LINE ID or an email to the API (it would answer 403 `owner_only`).
-  A person in no shops has no shop to manage here ("No shop is linked to your account yet").
+  A person in no shops has no shop to manage here ("No shop is linked to your account yet"). What the page does read there is
+  the person's own usual hours, with their own helper session: a From and a To once the owner let them, with Save and Clear,
+  and before that whom to ask ("Noi has not let you set usual hours at Ran Pa Noi. Ask Noi if you would like to.").
 - **Invite a helper.** A name and a LINE ID or an email in one box. **Manut AI does not send the invite**: the API makes a link
   (`inviteUrl`) and the page shows it with Copy link, and says plainly that the owner sends it themselves ("Send this link to Mint
   yourself. Manut AI does not send it."). Where it matters the page says that an invite for a LINE ID cannot be opened yet,
@@ -294,12 +329,13 @@ changes, for the shop the switcher shows, with that shop's own owner session (`d
   and payments. A helper's session reads the requests that wait; "See sales, the AI budget and the plan" and "See customer chats
   and orders" say "If you allow" for a helper, with a line saying that is set in each helper's row, is off until turned on, and
   only lets them look; and a helper reads nothing of what the team knows, its past work, the team, its routines, the connections,
-  the consent, the export or the people (403 `owner_only`), which are the last two rows. The canvas's "Use Code" and "Usually
-  online 18:00 to 22:00" are not there: Code is on the person's own computer whatever their role, and the API does not know when a
-  helper is online. Its "(example)" after "free, up to 3" is gone: the limit is the owner's, and nothing is priced.
+  the consent, the export or the people (403 `owner_only`), which are the last two rows. The canvas's "Use Code" is not there: Code is
+  on the person's own computer whatever their role. Its "(example)" after "free, up to 3" is gone: the limit is the owner's, and
+  nothing is priced. "Usually online 18:00 to 22:00" is in each helper's row on the People page (item 237k), as words the helper
+  wrote under the owner's grant, not as a role's power: the API still does not know when a helper is online.
 - **Sign-in and safety.** "Everyone signs in with their own Apple ID. Nobody shares a password. Signing in with LINE is not
-  available yet." and "Every approval is recorded with who made it." The canvas's row about a helper's devices being listed in
-  Security is gone (there is no Security page; each helper's row says on how many devices they are signed in). Signing in by an
+  available yet.", "Every approval is recorded with who made it." and "Each helper's devices are listed in Security, where you
+  can sign one out." (the Security page, below). Signing in by an
   email code is built and switched off (see "What a helper signs in with"): the line, and the note under an email invite, name
   Apple only until the owner turns it on, and then they should say so too.
 - **The new-device notification** is as it was; Look first, or a click on it, now shows that shop and opens this page, where the

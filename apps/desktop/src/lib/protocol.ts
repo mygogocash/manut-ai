@@ -10,6 +10,7 @@ import type { ConnectionOps } from "../runtime/connections";
 import type { ConsentOps } from "../runtime/consent";
 import type { GoogleOps } from "../runtime/google";
 import type { ArtifactOps } from "../runtime/artifacts";
+import type { ChatLinkOps } from "../runtime/chatLinks";
 import type { MemoryOps } from "../runtime/memory";
 import type { MissionOps } from "../runtime/mission";
 import type { MakeShopOps } from "../runtime/makeShop";
@@ -412,7 +413,7 @@ export interface FolderResumeResult extends FolderOpenResult {
  *  vault and outposts, in `src/runtime/connections.ts`; Settings › People, the helpers around the shop, in
  *  `src/runtime/people.ts`; Settings › Permission, the shop's consent to cloud work, in `src/runtime/consent.ts`; and the
  *  owner's link code, in `src/runtime/ownerCode.ts`). */
-export interface OpMap extends MissionOps, MemoryOps, RoutineOps, ConnectionOps, PeopleOps, GoogleOps, ConsentOps, MakeShopOps, OwnerCodeOps, ArtifactOps, UpdateOps {
+export interface OpMap extends MissionOps, MemoryOps, RoutineOps, ConnectionOps, PeopleOps, GoogleOps, ConsentOps, MakeShopOps, OwnerCodeOps, ArtifactOps, ChatLinkOps, UpdateOps {
   hello: { params: Record<string, never>; result: HelloResult };
   "bots.list": { params: Record<string, never>; result: { bots: Bot[] } };
   "chat.open": { params: { bot: string; existing_only?: boolean }; result: ChatOpenResult };
@@ -752,6 +753,8 @@ export type AskTool = {
   name?: string;
   /** A command's whole line as the agent runs it: never cut, its line breaks kept. */
   line?: string;
+  /** A command line too long for the dial to read, sent whole for the card alone: the dial never decides on it. */
+  shownLine?: string;
   /** Every path the step names, as the agent wrote it. */
   paths?: string[];
   /** The folder the step runs in. */

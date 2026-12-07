@@ -22,12 +22,13 @@ import type { AskView, MacRemote, MacView, MessageView } from "@manut/machine-cl
 import { Banner, BrokenLinkIcon, Button, CloudOffIcon, Notice, Pulse, Skeleton } from "@manut/ui-kit";
 import { useEffect, useLayoutEffect, useRef, useState, type ReactNode } from "react";
 import { ApprovalCard, NoteBanner, QuestionCard, SettledAsk } from "../asks/AskCards";
-import { Composer } from "../chat/Composer";
+import { Composer, MESSAGE_MAX } from "../chat/Composer";
 import { AttachedChip, useAttach } from "../chat/Attach";
 import type { Attachment } from "../chat/attachRules";
 import { answerStyle, finalRefusal, receiptOf, reconcile, stillOutgoing, threadReceipt, withReceipt, type AnswerStyle, type Outgoing, type ThreadReceipt } from "../chat/model";
 import { Picture } from "../mac/MachineWork";
 import type { FrameWords, MobileStrings } from "../strings/frame";
+import { useCall, type Call } from "../voiceui/useCall";
 import type { MacStrings } from "../strings/mac";
 import { MemberFace } from "./Face";
 import { LockIcon, StopIcon } from "./icons";
@@ -176,7 +177,7 @@ function whyNot(m: MacStrings, note: string | null): string | null {
   return (m.notes as Record<string, string>)[note] ?? null;
 }
 
-export function ChatPage({ s, words, remote, place, now, companion = false }: {
+export function ChatPage({ s, words, remote, place, now, companion = false, call }: {
   s: MobileStrings;
   words: FrameWords;
   remote: MacRemote;
@@ -184,6 +185,8 @@ export function ChatPage({ s, words, remote, place, now, companion = false }: {
   now: number;
   /** The Manut tab's one conversation (Gate G7): Manut's answers in bubbles. A task or code chat's are full width. */
   companion?: boolean;
+  /** Call's flag on the Manut tab (item 346b): the shell's top-right button sets it, and voice mode runs on this chat. */
+  call?: Call;
 }) {
   const m = s.mac;
   const view = remote.view;
@@ -193,6 +196,9 @@ export function ChatPage({ s, words, remote, place, now, companion = false }: {
   const seen = useRef<{ chat: string; ids: Set<string> } | null>(null);
   const [said, setSaid] = useState("");
   const [outgoing, setOutgoing] = useState<readonly Outgoing[]>([]);
+  // Sends that have not settled. Apart from the receipts shown: a message echoed back by the chat loses its receipt while its send
+  // is still travelling, and voice mode's no-answer clock must wait on the send itself.
+  const [inFlight, setInFlight] = useState(0);
   const [file, setFile] = useState<Attachment | null>(null);
   const [why, setWhy] = useState<ReadonlyMap<number, { text: string | null; final: boolean }>>(() => new Map());
   const nextKey = useRef(0);
@@ -238,7 +244,9 @@ export function ChatPage({ s, words, remote, place, now, companion = false }: {
     atEnd.current = true;
     setOutgoing((was) => (again ? withReceipt(was, key, "sending") : [...was, { key, text, receipt: "sending", before: ids, ...(sent ? { file: sent } : {}) }]));
     const was = remote.view.phase === "paired" ? remote.view.operation : null;
+    setInFlight((n) => n + 1);
     void (sent ? remote.sendMessage(text, sent) : remote.sendMessage(text)).then((answer) => {
+      setInFlight((n) => n - 1);
       const after = remote.view;
       // The operation's note belongs to the send that wrote it. A send that came back with no answer and left the operation
       // as it found it never started one (another was busy, or the grant fell meanwhile), so the note there is an earlier
@@ -251,6 +259,26 @@ export function ChatPage({ s, words, remote, place, now, companion = false }: {
       setOutgoing((was) => withReceipt(was, key, receipt));
     });
   };
+
+  // Voice mode on this chat (Call, item 346b): the chat's own state is all it reads, and its sends go through `send` below, the
+  // one road, with the same receipts. An ask that waits (`asking`) stops it listening and reading in this render.
+  const heard = open?.loaded ? open.view.messages : [];
+  const asking = open?.view.asks.some((a) => a.open) ?? false;
+  const voice = useCall(
+    call,
+    {
+      // The turn, and apart from it the send still travelling: a send answered before the Mac shows the turn is not a turn that ended.
+      running: open?.view.state === "working",
+      sending: inFlight > 0,
+      asking,
+      answers: heard.filter((msg) => msg.role !== "user").map((msg) => ({ id: msg.id, text: msg.text })),
+      send: (text) => send(text),
+      max: MESSAGE_MAX,
+    },
+    // Ready as the composer is: a chat this phone may send to. A grant taken away while Call runs ends it, since what it hears
+    // would go through `send` and be refused by the Mac.
+    !!open?.loaded && !!paired && chatLive(paired) && place.chat.startsWith("agent:") && remote.may("send"),
+  );
 
   // The thread opens at its newest end, and follows what arrives while the person is there; one who scrolled back to read
   // stays where they are. A chat just opened is at its end, wherever the last one was left, so that is settled first.
@@ -403,6 +431,8 @@ export function ChatPage({ s, words, remote, place, now, companion = false }: {
         {/* The sheet and the attached file are rows of the foot's column, above the box, as in the chat with Manut. */}
         {canSend && takesFile && sheet}
         {canSend && takesFile && file && <AttachedChip words={m.attach} file={file} onRemove={() => setFile(null)} />}
+        {voice.card}
+        {voice.line}
         <div className="pf-box">
           {canSend ? (
             <div className="pf-send">
@@ -414,6 +444,9 @@ export function ChatPage({ s, words, remote, place, now, companion = false }: {
                 locked={paired.operation.busy || !!paired.operation.confirm || !open?.loaded}
                 attach={takesFile ? plus : null}
                 send={(text) => send(text)}
+                // Until the chat is loaded and current, an ask may already wait on the Mac that this view has not read yet, so the
+                // microphone stays off (the draft is kept, and dictation under way is cancelled).
+                mic={{ asking, off: voice.on || (call?.on ?? false), unsure: !open?.loaded || !open.current }}
               />
             </div>
           ) : (

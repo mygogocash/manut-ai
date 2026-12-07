@@ -7,7 +7,7 @@
 import { expect, test, type Page } from "@playwright/test";
 import { openChat } from "./start";
 
-const ROOT = "/home/you/code/baanmali-preorder";
+const ROOT = "/home/you/code/northlight-portal";
 type Call = { op: string; id?: number; input?: { kind: string; text?: string; model?: string; effort?: string; mode?: string }; name?: string; path?: string };
 const calls = (page: Page) => page.evaluate(() => ((window as unknown as { __manutSessionCalls?: Call[] }).__manutSessionCalls ?? []));
 
@@ -68,7 +68,7 @@ test.describe("Kit's chat", () => {
     const menu = page.getByTestId("session-mode-menu");
     await expect(page.getByTestId("session-mode-opt")).toHaveText([/^Ask/, /^Plan/, /^Accept edits/]);
     await expect(menu).not.toContainText(/bypass|skip|danger/i);
-    await expect(menu.getByTestId("kit-box-level")).toContainText("How much Kit does alone · baanmali-preorder");
+    await expect(menu.getByTestId("kit-box-level")).toContainText("How much Kit does alone · northlight-portal");
     await expect(page.getByTestId("kit-box-level-asks_every_time")).toHaveAttribute("aria-pressed", "true");
     await expect(menu).toContainText("Going live always asks, at every level.");
     await page.getByTestId("kit-box-level-edits_alone").click();
@@ -214,7 +214,7 @@ test.describe("Manut's chat in Practice", () => {
   test("Add context: a file's copy and a folder are named in the message, a teammate by @, and the demo's and agent's actions", async ({ page }) => {
     await page.getByTestId("attach").click();
     // the flow's rows in its order, each with its key (item 324)
-    await expect(page.getByTestId("attach-menu").getByRole("menuitem")).toHaveText([/^FilesF$/, /^FolderO$/, /^Teammate@$/, /^Skills\$$/, /^Actions\/$/, /^Bring context from…$/]);
+    await expect(page.getByTestId("attach-menu").getByRole("menuitem")).toHaveText([/^FilesF$/, /^FolderO$/, /^Team member@$/, /^Skills\$$/, /^Actions\/$/, /^Bring context from…$/]);
     // a file: the shell keeps a copy outside Buddy's folder, and the message names it, so the agent asks before reading
     const chooser = page.waitForEvent("filechooser");
     await page.getByTestId("attach-files").click();

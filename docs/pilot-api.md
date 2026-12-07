@@ -2620,6 +2620,10 @@ operator's Access identity.
 | `POST /v1/admin/people/away` | `{ tenant, helperId, until }` | `{ away: AwayView }`; 400 `bad_date` (not a time in the future); 404 `not_a_helper` |
 | `POST /v1/admin/people/away/clear` | `{ tenant }` | `{ away: null }` |
 
+A helper's grants and the sign-out of one of their devices (item 237k), and what a helper may see (item 237i), have no operator
+route: `POST /v1/admin/people/grants`, `/devices/sign-out` and `/access` answer 404 `not_found`, since what a helper may have is
+the owner's to grant (the lead's ruling on #425).
+
 - **Invites.** `identity` is `{ kind: "line", id }` (a LINE account id, compared exactly) or `{ kind: "email", address }`
   (compared without case); `name` is 1 to 80 characters once trimmed. 400 `invalid_request` for another shape or name,
   400 `bad_identity` for an empty id or an address with no `@`, 409 `already_invited` while an open invite names the
@@ -2643,6 +2647,8 @@ type People = {
   tenant: string;
   owner: { name: string; account: OwnerAccountView | null };   // the account linked as the owner's ("Several shops")
   helpers: { id: string; name: string; identity: Identity; joinedAt: string; devices: number;   // devices: sessions open now
+    hours: { from: string; to: string } | null;   // the usual hours the helper wrote, words only (item 237k)
+    grants: { hours: boolean };                   // what the owner let them do beyond every helper; off by default
     sees: { sales: boolean; chats: boolean } }[];   // what the owner lets them see (item 237i), both false until set
   invites: InviteView[];
   away: AwayView | null;
@@ -2677,6 +2683,8 @@ no `tenant`. Each makes its change through the same operation of the shop's reco
 | `POST /v1/people/remove` | `{ helperId }` | `{ removed, sessionsEnded, invitesRevoked, coverEnded }`; 404 `not_a_helper` |
 | `POST /v1/people/away` | `{ helperId, until }` | `{ away: AwayView }`; 400 `bad_date`; 404 `not_a_helper` |
 | `POST /v1/people/away/clear` | `{}` | `{ away: null }` |
+| `POST /v1/people/grants` | `{ helperId, grant, allowed }` | `{ helperId, grants: { hours } }`; 404 `not_a_helper`. The owner's session or the shop's own session: no operator route |
+| `POST /v1/people/devices/sign-out` | `{ helperId, deviceId }` | `{ helperId, signedOut }`; 404 `unknown_device`. The owner's session or the shop's own session: no operator route |
 | `POST /v1/people/access` | `{ helperId, access, on }`: `access` is `sales` or `chats`, `on` a boolean | `{ helperId, sees: { sales, chats } }`; 404 `not_a_helper` |
 
 - **Who.** An owner session of the account linked to the shop, and the shop's own session (the lifted auth's, whose
@@ -2723,7 +2731,44 @@ type Devices = { devices: { id: string; helperId: string; name: string; openedAt
   `people_unavailable` when the session or the shop's record cannot be read, never a shorter list.
 - Reading it writes nothing, not even to the audit log.
 
+**Grants, usual hours and Security** (item 237k; `docs/people.md`, "Usual hours and the Security page").
+
+- **`POST /v1/people/grants`** turns one grant on or off for one helper. `grant` is one the record knows (today only
+  `"hours"`: the helper may write their own usual hours) and `allowed` exactly `true` or `false`; anything else is 400
+  `invalid_request`. Every grant is off until the owner turns it on. A turn that changes nothing writes and logs nothing;
+  otherwise the log has `helper.hours_allowed` or `helper.hours_disallowed` with the `helperId`. Turning `hours` off also
+  takes away the hours the helper wrote. A grant adds nothing else: every owner's route still answers the helper's session
+  403 `owner_only`, and approval-core's `mayDecide` is unchanged.
+- **`GET /v1/people/security`** with no body: each helper with each device they are signed in on now, last seen first.
+
+  ```ts
+  type Security = { helpers: { id: string; name: string; devices: { id: string;
+    kind: "app" | "mac" | "windows" | "linux" | "iphone" | "ipad" | "android" | "other" | null;
+    signedInAt: string; lastSeenAt: string }[] }[] };
+  ```
+
+  `id` is the session's id, as `GET /v1/people/devices` names it: no credential. `kind` is read from the User-Agent of the
+  request that opened the session (`app` for none, and for `ManutAI-App`, which is what the desktop's shell sends), null for a session opened
+  before it was kept; it is a label, and nothing decides anything by it. `lastSeenAt` moves when a request with the session
+  is checked more than ten minutes after it last moved, in a write that logs nothing and pings no desktop.
+- **`POST /v1/people/devices/sign-out`** with `{ helperId, deviceId }` ends that one session as the device's own sign-out
+  (`POST /v1/shops/session/end`) does: it leaves the record and the helper's open sessions in one write, its token answers
+  401 `unauthorized` from then on, and the helper's other sessions are untouched. A device that is not that helper's or no
+  longer signed in is 404 `unknown_device`. The log has `helper.device_signed_out` with the `helperId`.
+- **Who.** The owner's session and the shop's own session. The operator has no route for the grant or the device
+  sign-out: both answer 404 `not_found`, as the operator section says. A helper's session answers 403 `owner_only` on all
+  three.
+
 ### A helper's own routes
+
+**`GET /v1/people/me`** and **`POST /v1/people/me/hours`** with a helper session (item 237k): the helper's own place at the
+session's shop, `{ helper: { id, name }, hours: { from, to } | null, grants: { hours } }`, and writing or clearing their usual
+hours with exactly `{ hours: { from, to } }` or `{ hours: null }`. `from` and `to` are two different times of day, `HH:MM`
+in the shop's time (`to` before `from` runs past midnight); anything else is 400 `bad_hours`, and a body naming anything
+more (a `helperId`, a `tenant`) is 400 `invalid_request`. Writing needs the owner's `hours` grant, checked in the same
+write: without it, 403 `owner_only`. The answer is `{ hours }`; the log has `helper.hours_set` or `helper.hours_cleared` by
+the helper, never the hours, and writing the same hours again logs nothing. Any session that is not a helper's answers 403
+`helper_only`, no session 401 `unauthorized`, and each path has one method.
 
 **`POST /v1/people/accept`** with `{ token }` (the invite link's last segment, in the body, never in a URL) and a
 signed-in session of the lifted auth. Today that is Sign in with Apple (`POST /v1/auth/exchange`): the session keeps
@@ -3772,6 +3817,7 @@ settle-once rules run identically to the desktop.
 | `GET /v1/web/feed` | `?shop=[&before=&limit=]` | `GET /v1/feed` without an upgrade: Manut's updates (item 333a), a helper's as the owner's switches allow |
 | `GET /v1/web/chat/threads` | `?shop=` | `GET /v1/chat/threads` (owner only) |
 | `GET /v1/web/chat/threads/{id}` | `?shop=[&before=&limit=]` | `GET /v1/chat/threads/{id}` (owner only) |
+| `GET /v1/web/chat/link` | exactly `?shop=&thread=[&before=]` | `GET /v1/chat/threads/{thread}[?before=]` (item 331b, a chat link's read; `docs/decisions/331b-chat-link.md`). A chat link names a workspace and a chat and grants nothing, so this is the same read with the workspace's own session. Signed out is 401 `signed_out` as on every route here; a limit or an outage keeps its own answer; everything else that is not the chat (no session for that workspace, a helper's `owner_only` whatever they may see, a removed or unlinked session, whose cookie is cleared, no such chat, a malformed id) is one 404 `{ error: "chat_not_found" }`, so the answer never says whether the chat or the workspace exists |
 | `GET /v1/web/chat/companion` | `?shop=` | `GET /v1/chat/companion` (owner only; item 342a). Messages to it go through `POST /v1/web/chat/messages` with `thread: "companion"` |
 | `POST /v1/web/chat/messages` | `{ shop, text, thread?, note?, sentOnFrom?, file? }` | `POST /v1/chat/messages` (owner only; up to 192 KB + shop field; preserves `retry-after`) |
 | `POST /v1/web/chat/threads/removal` | `{ shop, id, title }` | `POST /v1/chat/threads/removal` (owner only; approval-core step 1) |
@@ -4203,6 +4249,63 @@ installs is where it is enforced.
 Codex; installing from a link while signed out or as a helper (the origin comes with the owner's list); and sharing a project's
 skills.
 
+## Chat links
+
+A frozen, read-only copy of one of Buddy's chats with the shop's owner, shared as a link anyone with it can open for seven
+days (gap-share-chat; `apps/api/src/chat-links.ts`, `chat-link-store.ts`; docs/design/redesign/flows/account.md, "Sharing a
+chat or an artifact"). Built switched off: until the operator turns `chatLinks` on with `PUT /v1/admin/flags` (its default is
+the var `CHAT_LINKS`, which no environment sets), making a link is refused and no copy is served. A link is drawn on the web
+app's origin, so `WEB_ORIGIN` must be set too. On each Mac, Settings › Artifacts › Allow sharing chats by link is off by
+default, and while it is off the desktop sends nothing, a read included.
+
+**The owner's routes.** Each takes the shop's session as the owner's other routes do (`callerOf`). The order is who is asking
+(401 or 503), the method (405), the query (400 if it names `shop`, `tenant` or `role`), the body (exact fields, 400
+`invalid_request`), the role, then for a new link the switch and the origin, and only then the shop's record.
+
+- `GET /v1/chat-links` answers `{ publishing, links }` with `cache-control: no-store`. `publishing` is `"on"`,
+  `"feature_disabled"` or `"web_origin_not_configured"`. `links` are the shop's live links, newest first: `{ id, thread,
+  title, includeDetails, by, createdAt, expiresAt, opens, messages }`, times in Unix milliseconds. A helper's list holds only
+  the links that helper made, which today is none. Listing stays open while the switch is off.
+- `POST /v1/chat-links` with exactly `{ thread, includeDetails }`: `thread` a `cht-…` id of the shop's chat. A helper session
+  answers 403 `not_yours`, since Buddy's chats are the owner's. Then 403 `{ error: "feature_disabled", feature: "chatLinks" }`,
+  503 `web_origin_not_configured`, 404 `thread_not_found`, and 409 `{ error: "too_many", max: 50 }` once the shop has 50 live
+  links. Answers `{ link }` as listed, plus `url`, `<WEB_ORIGIN>/shared/<key>`, with `cache-control: no-store`. The URL is
+  answered this once: only the SHA-256 of its secret is kept, so it can never be shown again. The desktop sends this only
+  with an approval-core ask the owner settled with a yes, once, naming the exact chat and the details choice, as an artifact's
+  publish does.
+- `POST /v1/chat-links/stop` with exactly `{ id }` ends a link at once and answers `{ id }`; 404 `not_found` for a link that is
+  not the shop's or already ended. It needs no ask, since it only takes something away, and stays open with the switch off.
+
+Each make and stop writes an audit entry, `chat.link_created` or `chat.link_stopped`, naming the link by its id
+(`chatLinkId`, a `chl-…` id), never its title, a message or the link.
+
+**The copy.** Made inside one transaction from the chat as it is: its title and at most its newest 200 messages (`cut` says
+the chat had more), each passed through `@manut/mask-secrets`. Without "Include details", amounts of money and recipients
+(email addresses, phone numbers, @handles and long digit runs such as account numbers) are replaced by `•••`; names alone are
+not caught, which the dialog's hint says. A file's words are never copied, and its name only with details. Messages sent
+later are not in it.
+
+**A link** is `<shop>.<secret>`, as an artifact link's: `<shop>` is the shop's TenantObject id in base64url (43
+characters) and `<secret>` 24 random bytes (32 characters). It never carries the title or anything else of the chat.
+
+**The public read**, `GET /v1/public/chats/{key}`, needs no sign-in and counts first against `ARTIFACT_READ_LIMITER` (120 a
+minute per source address group, 429 `rate_limited` past it), as artifact links do. It answers `{ title, createdAt,
+expiresAt, cut, messages }`, each message `{ from, text, at, file? }`, and counts the open. A link that was stopped, or whose
+chat was deleted before it expired, answers 410 `{ error: "switched_off" }`; one past its seven days, or whose chat was deleted after it expired, answers 410 `{ error: "expired" }`; a stopped or
+ended link's record is kept 30 days so it can say so, then it too is the 404 (sooner when a shop holds 200 records: creating a link then removes the oldest ended records first). Every other key, a malformed path, and every
+link while the switch is off answer one 404 `not_found`. A method other than GET answers 405. Every answer carries
+`cache-control: no-store`, `x-robots-tag: noindex, nofollow`, `referrer-policy: no-referrer`, `x-content-type-options:
+nosniff` and a `sandbox` content security policy. The Worker keeps its read of the switch for 30 seconds. The web app's page
+at `/shared/{key}` (`apps/web/src/shared/SharedChatPage.tsx`) draws the copy as text, with nothing that can act, and the pages
+Worker never stores it.
+
+**Export and deletion.** The tenant export carries `chatLinks`, each link's record with its copy, never its key or the key's hash. Deleting a chat switches
+its links off. The tenant wipe removes every link, copy and way in. The export applies expiry and retention first, and carries at most 4,000,000
+characters of copies, newest link first; a link past that has `snapshot: []` and `snapshotOmitted: true`, its record and the chat itself still there.
+
+**Not built yet.** Sharing an artifact's or a chat's link from the phone's share sheet; a helper sharing a chat they made
+(they make none of Buddy's today); and a way for someone who is not the owner to report a link.
+
 ## Chat
 
 Buddy's chat with the shop's owner (item 102l-1; `docs/connected-chat.md`, A; `apps/api/src/chat.ts`, `chat-store.ts`). Each
@@ -4242,12 +4345,14 @@ is abuse control, not accounting. The binding is in every environment (`apps/api
 | --- | --- | --- |
 | `POST /v1/chat/messages` | `{ text }` (a new thread) or `{ thread, text }` (`thread` may be `null` for a new one, or `"companion"` for the companion below), each with `note` and `sentOnFrom` if it has them, and no other key | `{ thread: Thread, message: Message, answer: Message, costSatang }` |
 | `GET /v1/chat/threads` | none | `{ threads: Thread[] }`, newest written first; at most 50 task threads and 10 companion segments, so there is no page. A companion segment carries `companion: true`, so the drawer leaves it out of Chats |
-| `GET /v1/chat/companion` | none | `{ current: Thread \| null, earlier: Thread[] }`: the companion's live segment (null before its first message) and every earlier one, newest first. It makes nothing |
+| `GET /v1/chat/companion` | none | `{ current: Thread \| null, earlier: Thread[], canSend: boolean }`: `canSend` is whether the chat switch (`buddyChat`) is on, so Voice and Call are offered only where a send would be accepted; the companion's live segment (null before its first message) and every earlier one, newest first. It makes nothing |
 | `GET /v1/chat/threads/{id}` | `?limit=` (1 to 200, default 50) and `?before=` (a message id), nothing else | `{ thread: Thread, messages: Message[], next }`: the newest `limit` messages, or the `limit` before `before`, oldest first; `next` is the id to ask the page before with, null at the first message |
 | `POST /v1/chat/threads/removal` | exactly `{ id, title }`, the conversation id and the title the owner saw | `{ request: ApprovalRequest }`: a pending approval-core `command`, revision 1, lasting ten minutes; nothing deleted |
 | `POST /v1/chat/threads/removal/decision` | exactly `{ approval, seenRevision, approve }`, `approve` a boolean | `{ decision: SettledDecision }`: the requesting owner's yes or no, through approval-core's settle-once rules; nothing deleted |
 | `POST /v1/chat/threads/remove` | exactly `{ id, approval }` | `{ id }`: consumes the matching settled yes and deletes the thread and every message in the same transaction |
 | `POST /v1/chat/threads/pin` | exactly `{ id, pinned }`, `pinned` a boolean | `{ thread: Thread }`: the task thread with its pin set (`pinned: true`) or cleared (no `pinned`); 404 `thread_not_found`, 409 `not_pinnable` for a companion segment. Open with the switch off |
+| `GET /v1/chat/model` | none | `{ model, models: { id, inputMicrosUsd, outputMicrosUsd, inputSatangPerMillion, outputSatangPerMillion }[] }` (item 238i): the team's choice (Haiku until the owner picks) and the gateway's price table, every number whole, satang rounded up at the meter's rate. 503 `not_configured` when the rate is missing. Open with the switch off |
+| `POST /v1/chat/model` | exactly `{ model }`, a key of the price table | `{ model }`; 400 `unknown_model` for any other. Owner only, asks nothing (every message is still held against the cap), audited as `chat.model_changed` naming the model, in the export (`chat.model`) and gone with the wipe. `POST /v1/chat/messages` then calls that model through the gateway inside the cap. Open with the switch off |
 
 **Removal approvals (item 172).** The request's `detail` is `{ action: "chat.thread.remove", tenant, shopName, threadId, title }`,
 with masked shop name and displayed title. The shop and requesting owner identity come only from the verified session. The title is

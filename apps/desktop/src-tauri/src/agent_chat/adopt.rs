@@ -193,6 +193,8 @@ struct Held {
     asks: HashMap<String, (u64, Event)>,
     /// The newest [`HELD_ENDS`] turn ends; only those whose work the outbox still holds are replayed past the bound.
     ends: VecDeque<(u64, Event)>,
+    /// How many times the page has been let go of ([`Page::detach`]): an adoption that began before the latest one is stale.
+    detaches: u64,
     /// What the core does at each turn's end (item 219): the Rewind point, and the page's work raised in the outbox.
     turn_end: Option<Arc<crate::session_core::turn_end::TurnEnd>>,
     /// How the chat's program ended, when it did, so a page that adopts it afterwards learns that too.
@@ -252,6 +254,7 @@ impl Page {
             dropped: false,
             asks: HashMap::new(),
             ends: VecDeque::new(),
+            detaches: 0,
             turn_end: None,
             exit: None,
             gate: gate.clone(),
@@ -336,7 +339,14 @@ impl Page {
     /// The page this chat's channel belonged to has begun loading another: nothing more goes to it. What the chat sends meanwhile
     /// is still recorded.
     pub(crate) fn detach(&self) {
-        self.held().out = None;
+        let mut h = self.held();
+        h.out = None;
+        h.detaches += 1;
+    }
+
+    /// How many times the page has been let go of, for an adoption to say which load it began under ([`Page::adopt`]).
+    pub(crate) fn detaches(&self) -> u64 {
+        self.held().detaches
     }
 
     /// Only a chat no page listens to is listed, as only such a chat can be adopted: a chat the loading page has started itself
@@ -382,8 +392,14 @@ impl Page {
     /// Refused while a page still listens: only a page that loaded after the chat's last page was let go ([`Page::detach`]) takes
     /// it up, so a second adoption (a page that asks twice, or a stray call) cannot take the chat from the page that has it and
     /// put its asks to two pages at once.
-    pub(crate) fn adopt(&self, id: u32, pending: &[String], out: Out) -> Result<(), String> {
+    ///
+    /// `detaches` is [`Page::detaches`] as read when the adoption began: a page load that began since has let go of the channel
+    /// again, and the page that loaded after this one is the one to take the chat up, so this adoption is refused.
+    pub(crate) fn adopt(&self, id: u32, pending: &[String], detaches: u64, out: Out) -> Result<(), String> {
         let mut h = self.held();
+        if h.detaches != detaches {
+            return Err("a newer page load began".into());
+        }
         if h.out.is_some() {
             return Err("the chat is already taken up".into());
         }
@@ -553,7 +569,7 @@ mod tests {
         let pending: Vec<String> = pending.iter().map(|s| s.to_string()).collect();
         // each adoption is a reload's: the page before is let go first, as main's page load does
         p.detach();
-        p.adopt(1, &pending, Box::new(move |o| g.lock().unwrap().push(o))).unwrap();
+        p.adopt(1, &pending, p.detaches(), Box::new(move |o| g.lock().unwrap().push(o))).unwrap();
         let v = got.lock().unwrap().clone();
         v
     }
@@ -614,10 +630,10 @@ mod tests {
         // and from then on, the new page hears the chat live, unmarked, and the old one hears nothing
         let live: Arc<Mutex<Vec<ChatOut>>> = Arc::default();
         let l = live.clone();
-        assert!(p.adopt(1, &["r3".to_string()], Box::new(move |o| l.lock().unwrap().push(o))).is_err(), "a page listens already");
+        assert!(p.adopt(1, &["r3".to_string()], p.detaches(), Box::new(move |o| l.lock().unwrap().push(o))).is_err(), "a page listens already");
         p.detach();
         let l = live.clone();
-        p.adopt(1, &["r3".to_string()], Box::new(move |o| l.lock().unwrap().push(o))).unwrap();
+        p.adopt(1, &["r3".to_string()], p.detaches(), Box::new(move |o| l.lock().unwrap().push(o))).unwrap();
         live.lock().unwrap().clear();
         sink(line("after"));
         let got = events(&live.lock().unwrap());
@@ -1427,6 +1443,44 @@ mod tests {
         assert_eq!(c.list().iter().map(|l| l.id).collect::<Vec<_>>(), [id], "no page listens to it, so the new page may take it up");
         c.close(id);
         let _ = std::fs::remove_dir_all(&base);
+    }
+
+    /// The same race as the test above, carried through to the adoption itself (item 214's review on #399): the record is kept
+    /// detached, so the page that loaded takes the chat up.
+    #[cfg(unix)]
+    #[test]
+    fn a_chat_started_while_a_page_loads_is_kept_detached() {
+        use crate::providers::{Stored, Var};
+        let base = std::env::temp_dir().join(format!("manut-adopt-load-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&base);
+        std::fs::create_dir_all(base.join("tmp")).unwrap();
+        std::fs::create_dir_all(base.join("project")).unwrap();
+        let dir = base.canonicalize().unwrap();
+        let prog = Path::new(env!("CARGO_MANIFEST_DIR")).join("../scripts/standin-claude.sh").canonicalize().unwrap();
+        let var = |name: &str, value: &Path| Var { name: name.into(), value: value.to_string_lossy().into_owned() };
+        let mine = Stored { path: prog.to_string_lossy().into_owned(), env: vec![var("STANDIN_CLAUDE_NOTE", &dir.join("agent.note")), var("TMPDIR", &dir.join("tmp"))], ..Stored::default() };
+        let c = ChatSessions::default();
+        *c.in_start.lock().unwrap() = Some(Box::new(|c| c.detach_pages()));
+        let id = c.start_recorded_mine("claude", &dir.join("project"), "s5", &mine, CHAT_RECORD, |_| {}).unwrap();
+        assert_eq!(c.list().len(), 1, "no page listens to it, so the page that loaded can take it up");
+        c.adopt(id, "s5", |_| {}).unwrap();
+        c.close(id);
+        let _ = std::fs::remove_dir_all(&base);
+    }
+
+    #[test]
+    fn an_adoption_that_began_before_the_latest_page_load_is_refused() {
+        let (p, _seen, _sink) = page(CHAT_RECORD);
+        p.detach();
+        // the adoption reads the count, then waits for the adapter's lock; a newer page load begins meanwhile
+        let began = p.detaches();
+        p.detach();
+        let late: Arc<Mutex<Vec<ChatOut>>> = Arc::default();
+        let l = late.clone();
+        assert!(p.adopt(1, &[], began, Box::new(move |o| l.lock().unwrap().push(o))).is_err(), "stale");
+        assert!(late.lock().unwrap().is_empty(), "nothing replayed to the stale page");
+        assert!(p.listed(1).is_some(), "the page that loaded second can still take the chat up");
+        p.adopt(1, &[], p.detaches(), Box::new(|_| {})).unwrap();
     }
 
     // ---- carried from item 218's branch (its CodeRabbit rounds on #422) ----

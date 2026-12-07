@@ -566,6 +566,16 @@ const AUDIT_ACTIONS: Readonly<Record<string, (entry: AuditEntry, context: AuditC
   "owner.session_opened": () => "signed in to the workspace on a device",
   "owner.session_ended": () => "signed out of the workspace on a device",
   "helper.session_ended": () => "signed out on a device",
+  // What the owner lets one helper do (item 237k): the usual-hours grant, the hours a helper writes under it (never in the
+  // log, so the words do not say them), and the owner signing one of a helper's devices out from the Security page.
+  "helper.hours_allowed": (entry, { names }) =>
+    `let ${nameOf(names, entry.subject.helperId) ?? "a helper"} set their usual hours`,
+  "helper.hours_disallowed": (entry, { names }) =>
+    `stopped ${nameOf(names, entry.subject.helperId) ?? "a helper"} setting their usual hours`,
+  "helper.hours_set": () => "set their usual hours",
+  "helper.hours_cleared": () => "cleared their usual hours",
+  "helper.device_signed_out": (entry, { names }) =>
+    `signed ${nameOf(names, entry.subject.helperId) ?? "a helper"} out on one device`,
   // Owner messages on LINE (docs/pilot-api.md, "Owner messages on LINE"): where Manut AI's cards and morning brief go. The log
   // never holds the code or who the owner is on LINE, so the words name only the shop's owner. The API writes the code and
   // the unlink as an operator's and the link as the owner's; the words read right for anyone.
@@ -662,8 +672,13 @@ const AUDIT_ACTIONS: Readonly<Record<string, (entry: AuditEntry, context: AuditC
   // a word of the chat.
   "chat.message_sent": () => "talked with Manut in a chat thread",
   "chat.thread_deleted": () => "deleted a chat thread with Manut",
+  // Chat links (docs/pilot-api.md, "Chat links"): a read-only copy of a chat made as a link for seven days, and one stopped. The
+  // log names the link and its chat by their ids only, never a word of the copy or the link itself.
+  "chat.link_created": () => "shared a chat as a read-only link",
+  "chat.link_stopped": () => "stopped sharing a chat link",
   "chat.thread_pinned": () => "pinned a chat with Manut",
   "chat.thread_unpinned": () => "unpinned a chat with Manut",
+  "chat.model_changed": () => "chose the model Manut answers with",
   // Stripe payment links (docs/pilot-api.md, "Stripe payment links"): a link made, which sends nothing, and a payment Stripe
   // reported that could not count. A payment Stripe confirmed is `subscription_payment.recorded`, by Manut AI.
   "subscription_checkout.created": (entry) => `made a Stripe payment link for the subscription${amountOf(entry)}`,
@@ -705,6 +720,10 @@ const PEOPLE_CHANGE_ACTIONS: ReadonlySet<string> = new Set([
   "helper.access_revoked",
   "owner.linked",
   "owner.unlinked",
+  // What the owner lets a helper do, and a device of theirs the owner signed out (item 237k).
+  "helper.hours_allowed",
+  "helper.hours_disallowed",
+  "helper.device_signed_out",
 ]);
 
 /// The changes to a shop's people in a page of its audit log, in the page's order (newest first), at most `limit` of them, and
@@ -959,6 +978,8 @@ const SUBJECT_LABELS: readonly (readonly [string, string])[] = [
   ["artifactId", "artifact"],
   // A chat thread with Buddy, by its id (`cht-…`).
   ["threadId", "chat thread"],
+  // A chat link, by its id (`chl-…`), which is not the link itself.
+  ["chatLinkId", "chat link"],
   // A Stripe payment link, by Stripe's id for it (`cs_…`), which is not the link itself.
   ["checkoutId", "Stripe checkout"],
   // A member of the AI team, by its roster id (`nam`, `pim`, `ton`).
@@ -967,6 +988,8 @@ const SUBJECT_LABELS: readonly (readonly [string, string])[] = [
   ["access", "helper may see"],
   // The owner's standing allowance for night order-status replies, by its id (`alw-…`).
   ["allowanceId", "allowance"],
+  // The model the owner chose for Manut's chat, by its name in the price table.
+  ["model", "chat model"],
 ];
 
 export function auditSubjectText(subject: Record<string, string>): string {
@@ -1843,7 +1866,7 @@ export const draftsWords = {
 } as const;
 
 const MEMBER_NAMES: Readonly<Record<string, string>> = { nam: "Nam", pim: "Pim", ton: "Ton" };
-const MEMBER_ROLES: Readonly<Record<string, string>> = { nam: "sales chat", pim: "content", ton: "books" };
+const MEMBER_ROLES: Readonly<Record<string, string>> = { nam: "customer messages", pim: "content", ton: "books" };
 
 /// A member as people say them: "Nam". One this console does not know yet is shown as the API sent it.
 export function memberName(member: string): string {
@@ -2621,6 +2644,8 @@ export const switchesWords = {
       does: "Pages published as links that anyone with the link can open. Needs ARTIFACT_ORIGIN set as well." },
     { flag: "skillLinks", name: "Skill links",
       does: "Bundles of coding agent skills published as links. Needs Artifact links on too." },
+    { flag: "chatLinks", name: "Chat links",
+      does: "Read-only copies of a chat, shared as links that anyone with the link can open for seven days." },
     { flag: "officeSharing", name: "Sharing",
       does: "Release 4's sharing (OFC-21): people scoped, invited or shown shared work. Off until the owner opens Release 4." },
   ] as const satisfies readonly { flag: FeatureFlag; name: string; does: string }[],

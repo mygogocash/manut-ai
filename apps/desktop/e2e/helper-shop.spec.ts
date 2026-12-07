@@ -235,7 +235,7 @@ test("approves Noi Photography's reply with the helper's own session, and money 
   const answer = page.getByTestId("card-approval").filter({ hasText: "We open at nine tomorrow." });
   await answer.locator('[data-choice="once"]').click();
   // the card becomes the line an answered ask is, once the API said it was decided
-  await expect(page.getByTestId("card-line").filter({ hasText: "Allowed once" })).toHaveCount(1);
+  await expect(page.getByTestId("card-line").filter({ hasText: "Approved" })).toHaveCount(1);
   const decisions = (await calls(page)).filter((c) => c.method === "POST" && /\/decision$/.test(c.path ?? ""));
   expect(decisions.map((c) => [c.path, c.bearer, c.body])).toEqual([["/v1/approvals/reply-1/decision", HELPER_NOI, { optionId: "approve", seenRevision: 1 }]]);
   // the refund still waits for Noi, in Needs you
