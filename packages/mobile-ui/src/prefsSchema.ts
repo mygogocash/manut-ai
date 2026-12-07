@@ -530,6 +530,10 @@ export function createMobilePrefsStore(
           try {
             await backing.write(serializeMobilePrefs(current));
             unsaved = [];
+            // The document just written holds every patch recorded before the read recovered, so none is replayed again: a
+            // later load that read a newer choice would otherwise put the old one back (CodeRabbit on #493). While a load is
+            // in flight its own finally block retires them.
+            if (inFlightLoads === 0 && hydrated) pendingDuringLoad = [];
           } catch (error) {
             report(error);
             unsaved.push({ kind: "patch", patch: copyPatch(patch) });
