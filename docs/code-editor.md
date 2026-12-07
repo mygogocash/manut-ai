@@ -3383,7 +3383,55 @@ a sample for every secret unless the owner added that very secret. Nothing else 
 environment, not a value found in the code. The sample for a shop ID is all zeros, so no payment can reach an account.
 
 The preview of a lane runs with `previewEnv` (see [The preview of a lane](#the-preview-of-a-lane)), with a sample too for each secret
-the lane folder's `.env.example` names. Nothing saves a secret: Add the shop ID says the vault comes later.
+the lane folder's `.env.example` names. Since item 293 Add keeps the value in this Mac's keychain (`preview_secrets.rs`), and the
+shell puts it over its sample as the preview starts.
+
+### Kit needing a secret, and a key moved out of the code (item 293b)
+
+The owner decided on 6 Dec 2026 that a developer's secrets live in this Mac's keychain or the credential vault, never a file.
+Item 293 built the keychain for a preview's secrets. These are the two ways a secret reaches it from a turn of Kit's.
+
+**Kit needing a secret mid-turn.** No agent we run has a message for "this step needs a secret", and teaching each one a
+block of its own would change every coding chat's start and spend the owner's plan to try. The app already knows the moment
+Kit needs one: a change of Kit's reads a secret by name (`process.env.STRIPE_KEY`, the reads `preview.ts` counts). So the chat
+asks then, itself: above the chat box a card says "Kit's change reads STRIPE_KEY. Add its value to this Mac's keychain: Kit
+never sees it, and the preview runs with it.", with a password field, Keep and Not now. Only names the project does not keep
+yet are asked; Keep goes through the same `usePreviewVault` the Sample row uses (one item per project and name), and the card
+goes. Not now hides that name in that chat until the app starts again; the Sample row on the Code page still offers it.
+
+Where the value goes: only to processes the shell starts (a preview today, `for_start`). Kit's own commands never get it: they
+run in the agent's process, and anything that process can read it can print into Kit's context. So Kit writes code that reads
+the name, and the preview runs it with the value. Nothing is sent to Kit after Keep: the person says so if they want, and Kit
+hears only what they type.
+
+**Move it out, for a key found in the code.** A key in Kit's changes is found and named on the Code page (`kit-key`), and a
+commit or push then asks at every level. Move it out takes the key out of the file and into the keychain, and the code then
+reads it from the environment. The shell does it, not Kit: Kit would have to read the key to move it, and Kit's context is the
+model's. The page never holds the key either.
+
+1. Move it out on the note asks the shell (`secret_move_ask`) about that file in the lane's folder. The shell reads it (inside
+   the folder, a real path, a file of at most 1 MB), finds the first line the masker hides something on (`mask_spans`, the same
+   patterns the note counted with), and needs that key to sit inside one quoted string with no backslash and no `${` in it.
+   The whole string between the quotes is the value. The file's kind decides what stands in its place:
+   `(process.env.NAME ?? "")` in JavaScript and TypeScript, `os.environ.get("NAME", "")` in Python when the file already has
+   `import os` on a line of its own, `ENV.fetch("NAME", "")` in Ruby. Any other file, or a key it cannot place, is refused
+   with why (`unsupported`, `no_key`, `not_quoted`), and the note says Kit can be asked to do it as an edit, which asks.
+2. The name is the variable's or the field's before the string (`stripeKey = "..."` gives `STRIPE_KEY`), else `SECRET_KEY`,
+   and must be one a preview may set (`check_name`). The person can change it: a new name is a new ask, the old one withdrawn.
+3. The shell answers an ask: an id, the file, the line's number, the name, the line as it is with the key masked and the line
+   as it will be. It keeps the file's hash; no value leaves it and nothing is logged.
+4. The page opens it as an approval-core request (kind `command`, Yes or No), whose words name the exact file and variable:
+   "Move the key in src/pay.ts, line 12, into this Mac's keychain as STRIPE_KEY?". Yes settles it once through approval-core,
+   and only then does the shell's `secret_move_settle` act, by the id alone. Cancel withdraws it on both sides.
+5. On Yes the shell reads the file again and refuses (`changed`) if it is not what it asked about. It keeps the value in the
+   keychain first (`preview_secrets::save`, for the project the lane was made from) and then writes the file with the one line
+   changed (a file beside it, renamed over it). A keychain that refuses leaves the file as it was.
+6. The note then says "Moved to this Mac's keychain as STRIPE_KEY." The key still counts for the commit and push asks: nothing
+   is taken away (item 117), since a key that was there may already be in a commit, and the note says so.
+
+Left, each a call of its own: moving a key out of a file of another kind (Go, a `.env`, JSON), more than one key in a file at
+once, and handing a kept secret to commands other than the preview (a project command, a test run), which would need each
+such command started by the shell with it.
 
 ## What keeps running
 

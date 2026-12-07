@@ -66,6 +66,7 @@ mod run_as_machine;
 mod review;
 mod preview;
 mod preview_secrets;
+mod secret_move;
 mod preview_view;
 mod pulls;
 mod pull_review;
@@ -2149,6 +2150,31 @@ async fn preview_secrets_kept(root: String, names: Vec<String>) -> Result<Vec<St
     tauri::async_runtime::spawn_blocking(move || preview_secrets::kept(&home, &root, &names)).await.map_err(|e| e.to_string())?
 }
 
+/// Move it out (item 293b, secret_move.rs): the ask to move the first key in `file` of the lane's folder `root` into this Mac's
+/// keychain as `name` (or the name the code suggests). Writes nothing and hands back no key, only its mask. Refusals:
+/// `bad_root`, `bad_file`, `too_large`, `unsupported`, `no_key`, `not_quoted`, `bad_name`.
+#[tauri::command]
+async fn secret_move_ask(moves: State<'_, Arc<secret_move::Moves>>, root: String, file: String, name: Option<String>) -> Result<secret_move::MoveAsk, String> {
+    let m = Arc::clone(&moves);
+    tauri::async_runtime::spawn_blocking(move || m.ask(&root, &file, name.as_deref())).await.map_err(|e| e.to_string())?
+}
+
+/// The person's answer to move ask `id`, once approval-core settled it on the page: a No moves nothing; a Yes keeps the value
+/// in the keychain for the lane's project, then writes the file with the key replaced, once. Only the id and the answer cross.
+#[tauri::command]
+async fn secret_move_settle(moves: State<'_, Arc<secret_move::Moves>>, id: String, yes: bool) -> Result<Option<secret_move::MoveDone>, String> {
+    let home = user_home()?;
+    let m = Arc::clone(&moves);
+    tauri::async_runtime::spawn_blocking(move || m.settle(&id, yes, |root, name, value| preview_secrets::save(&home, root, name, value))).await.map_err(|e| e.to_string())?
+}
+
+/// Takes a waiting move back, so a later answer to it moves nothing.
+#[tauri::command]
+async fn secret_move_withdraw(moves: State<'_, Arc<secret_move::Moves>>, id: String) -> Result<(), String> {
+    moves.withdraw(&id);
+    Ok(())
+}
+
 /// Stop preview `id` and everything it started (its process group, as a chat's close stops a chat): `stopping`, or `gone`
 /// when it had ended already.
 #[tauri::command]
@@ -2856,6 +2882,8 @@ pub fn run() {
             // the projects' own icons, kept by size and modified time (project_icon.rs)
             app.manage(Arc::new(project_icon::Icons::default()));
             app.manage(Arc::new(skill_links::Installs::default()));
+            // the keys being moved out of a lane's code into the keychain (secret_move.rs)
+            app.manage(Arc::new(secret_move::Moves::default()));
             // free space on the home folder's volume, read once a minute (disk.rs)
             app.manage(disk::Disk::start(app.handle().clone(), user_home().ok()));
             // close = hide to the tray / menu bar, and the keep-awake assertion's worker (tray.rs, power.rs)
@@ -3297,6 +3325,9 @@ fn commands(invoke: tauri::ipc::Invoke) -> bool {
         preview_secret_save,
         preview_secret_remove,
         preview_secrets_kept,
+        secret_move_ask,
+        secret_move_settle,
+        secret_move_withdraw,
         host_name,
         asks_badge,
         tasks_status,
