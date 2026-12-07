@@ -4,8 +4,7 @@
 import { act, cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import { MachinePreview, type MacRemote, type SimListing } from "@manut/machine-client";
-import { MachineSimulatorsPanel } from "../src/app/mac/Simulators";
-import { en } from "../src/app/strings";
+import { MachineSimulatorsPanel, appEn as en } from "@manut/mobile-ui";
 
 const m = en.mac;
 const ID = "0b5c2d11-7e4a-4f0b-9c3d-2a1b3c4d5e6f";

@@ -153,6 +153,34 @@ test.describe("the main window's lane", () => {
     await expect(head(page).getByTestId("lane-head-branch")).toHaveCount(1);
   });
 
+  test("keeps Add files and drops the agent and the model from the box in the owner's view, and has all of them in the developer's (item 251q)", async ({ page }) => {
+    await setup(page, "owner");
+    const id = await laneOpen(page);
+    const chat = lane(page);
+    await expect(chat.getByTestId("attach")).toBeVisible();
+    await expect(chat.getByTestId("session-agent-fixed")).toHaveCount(0);
+    await expect(chat.getByTestId("model-pill")).toHaveCount(0);
+    await switchTo(page, "developer");
+    await expect(chat.getByTestId("attach")).toBeVisible();
+    await expect(chat.getByTestId("session-agent-fixed").or(chat.getByTestId("session-agent"))).toHaveCount(1);
+    await switchTo(page, "owner");
+    await expect(chat.getByTestId("session-agent-fixed")).toHaveCount(0);
+    expect(id).toBeTruthy();
+  });
+
+  test("draws a finished turn as one line that does not open in the owner's view, and opens in the developer's (item 251q)", async ({ page }) => {
+    await setup(page, "owner");
+    const id = await laneOpen(page);
+    await send(page, id, "/kit pass");
+    const line = lane(page).getByTestId("activity-toggle").first();
+    await expect(line).toBeVisible({ timeout: 20_000 });
+    await expect(line).toHaveAttribute("data-owner", "");
+    await expect(line).toHaveText(/(Worked|Checked|Edited)/);
+    expect(await line.evaluate((el) => el.tagName)).toBe("DIV");
+    await switchTo(page, "developer");
+    await expect(lane(page).getByTestId("activity-toggle").first()).not.toHaveAttribute("data-owner", "");
+  });
+
   test("the pane's line links to Settings › Code, whose switch changes the lane when the person comes back to it", async ({ page }) => {
     await setup(page, "developer");
     const id = await laneOpen(page);
@@ -394,6 +422,23 @@ test.describe("the lane's own window", () => {
     await expect(page.getByTestId("second-view-diff")).toContainText("src/a.ts (+1 -1)");
     await conversation(page);
     await main.close();
+  });
+
+  test("draws an ended turn's line as words in each view, with the answer under it and no way to open it (item 251q)", async ({ page }) => {
+    await open(page);
+    const turned = { ...WINDOW_LANE, items: [{ kind: "text", itemId: "t1", text: "Worked for 2m 41s \u00b7 6 steps\nAll checks passed." }, ...WINDOW_LANE.items] };
+    await page.evaluate((v) => (window as any).__shellPublish(v), turned);
+    const first = page.getByTestId("second-row").first();
+    await expect(first).toContainText("Worked for 2m 41s \u00b7 6 steps");
+    await expect(first).toContainText("All checks passed.");
+    await expect(first.getByRole("button")).toHaveCount(0);
+    const main = await page.context().newPage();
+    await main.goto("/");
+    await main.evaluate(() => localStorage.setItem("manut.code.view", "owner"));
+    await expect(page.locator(".lane-body")).toHaveAttribute("data-code-view", "owner");
+    await expect(first).toContainText("Worked for 2m 41s \u00b7 6 steps");
+    await expect(page.getByTestId("second-box")).toBeVisible();
+    await expect(page.getByTestId("second-box").getByTestId("model-pill")).toHaveCount(0);
   });
 
   test("reads the choice again when it comes back to the front, in case no storage event reached it, and draws no code for a choice it cannot read", async ({ page }) => {

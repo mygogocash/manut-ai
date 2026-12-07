@@ -2,8 +2,7 @@ import { fireEvent, render, screen, waitFor } from "@testing-library/react";
 import { expect, it, vi } from "vitest";
 import { mayRequest, type MachineInfo, type MacRemote, type Machines } from "@manut/machine-client";
 import type { Preference } from "@manut/remote-channel";
-import { MachineManagement, MachineTelemetry, UpdateAll } from "../src/app/mac/Management";
-import { en } from "../src/app/strings";
+import { MachineManagement, MachineTelemetry, UpdateAll, appEn as en } from "@manut/mobile-ui";
 
 const info = (): MachineInfo => ({ binding: "test", grant: { level: "work", terminal: false, manage: true }, requests: ["status", "report", "update", "set_level", "pair_code", "pair_allow", "revoke"], status: {
   name: "Mini", atOnce: 3, working: 1, waiting: 2, asks: 1, disk: { level: "ok", free: 1e10 },

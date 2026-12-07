@@ -5,7 +5,7 @@ import "@manut/ui-kit/controls.css";
 import { Button } from "@manut/ui-kit";
 import type { MacBackend } from "@manut/machine-client";
 import { webSpeechVoice } from "@manut/mobile-ui/voice";
-import { MobileHostProvider, useMachines, useMobileHost, type HostSettings, type MobileHost, type MobilePrefsStore, type PinnedTab, type YourMacProps } from "@manut/mobile-ui";
+import { MobileHostProvider, useMachines, useMobileHost, type HostSettings, type MobileHost, type MobilePrefsStore, type PinnedTab, type YourMacProps, type AppStrings, MacTab, type PracticeBackend } from "@manut/mobile-ui";
 import {
   CallIcon,
   ChatTitle,
@@ -63,14 +63,11 @@ import type { ApiMode, PilotApi, WebShop } from "../api";
 import { detailOf } from "./asks";
 import { customizeApi, readBudget, scheduledApi } from "./controls";
 import { accountOnlyDataApi, dataApi, hasHeldDeletion, sitesApi } from "./sites";
-import { MacTab } from "./mac/MacTab";
 import type { Ask } from "./needs";
 import { createActiveWorkspaceStore, type ActiveWorkspaceStore } from "./activeWorkspace";
 import { createWebPrefsStore } from "./prefs";
 import { isAppChatPath } from "../open/chatLink";
-import type { PracticeBackend } from "./mac/practice";
 import { isUnknown } from "@manut/approval-core";
-import type { AppStrings } from "./strings";
 
 /// The owner's web app in the mobile shell (item 336, Gate G3), loaded only with its switch on (src/app/shellSwitch.ts).
 /// It moves the app's five views into the shell's places and changes none of them: Today and Needs you live under Home,
@@ -490,14 +487,14 @@ function Shell({ s, view, signedIn, waiting, practice, notes, body, home, mac, a
             label: s.tabs.needs,
             icon: <NeedsIcon />,
             current: view === "needs",
-            ...(waiting > 0 ? { badge: waiting, name: `${s.tabs.needs}, ${s.needYou(waiting)}` } : {}),
+            ...(waiting > 0 ? { badge: waiting, name: w.needsYouCount.replace("{count}", String(waiting)) } : {}),
             onClick: open("needs"),
           },
         ]
       : []),
     { id: "chat", label: w.manut, icon: <MemberFace member="manut" size={24} />, current: view === "chat", onClick: open("chat") },
-    ...(signedIn ? [{ id: "shops", label: w.workspaces, icon: <MoreIcon />, current: view === "shops", onClick: open("shops") }] : []),
-    { id: "mac", label: s.tabs.mac, icon: <MoreIcon />, current: view === "mac", onClick: open("mac") },
+    ...(signedIn ? [{ id: "shops", label: w.workspaces, icon: <WorkspaceIcon />, current: view === "shops", onClick: open("shops") }] : []),
+    { id: "mac", label: s.tabs.mac, icon: <MacIcon />, current: view === "mac", onClick: open("mac") },
     { id: "more", label: w.more, icon: <MoreIcon />, current: view === "more", onClick: open("more") },
     // Search is an overlay, not a view, so it is never the current row: it closes the drawer and opens over the page.
     { id: "search", label: w.search, icon: <SearchIcon />, current: false, onClick: openSearch },
@@ -517,7 +514,7 @@ function Shell({ s, view, signedIn, waiting, practice, notes, body, home, mac, a
             title: s.tabs.needs,
             hue: "arm",
             icon: <NeedsIcon />,
-            ...(waiting > 0 ? { badge: waiting, name: `${s.tabs.needs}, ${s.needYou(waiting)}` } : {}),
+            ...(waiting > 0 ? { badge: waiting, name: w.needsYouCount.replace("{count}", String(waiting)) } : {}),
             open: openFromMore("needs"),
           },
           { id: "shops", title: w.workspaces, hue: "nok", icon: <WorkspaceIcon />, open: openFromMore("shops") },
