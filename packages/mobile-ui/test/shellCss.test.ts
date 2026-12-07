@@ -746,3 +746,9 @@ describe("every stylesheet under src/, as item 336's will be", () => {
     expect(block(".ps-tab-word")).toMatch(/min-width:\s*0/);
   });
 });
+
+describe("the drawer's swipe actions", () => {
+  it("hides Pin while the row is closed, since the row over it is transparent", () => {
+    expect(rule(frame, ".pf-swipe:not([data-open]) .pf-swipe-acts")["visibility"]).toBe("hidden");
+  });
+});
