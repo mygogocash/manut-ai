@@ -13,5 +13,6 @@ export { gitDefaults, readGitSettings } from "./command/git";
 export { insideProject, folderOf } from "./command/paths";
 export { gitConfigFile, guardedPath } from "./command/protected";
 export { IN_GIT_DIR } from "./command/programs";
+export { keyFile, namesKeyFile } from "./command/keyFiles";
 export { readCommand, foldersAfter, scriptRun } from "./command/whole";
 export { ruleMatches, ruleCovers, ruleText } from "./command/rules";

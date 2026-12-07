@@ -329,5 +329,7 @@ export const lane = {
   "lane.fix": "Ask Kit to fix it",
   "lane.fixTip": "Send Kit a message to look at the failing check. Anything it then pushes asks you first.",
   "lane.fixAsk": "The checks on pull request #{n} failed. Please read what failed, fix it, and tell me what you changed.",
-  "lane.free": "Costs nothing from the AI budget."
+  "lane.free": "Costs nothing from the AI budget.",
+  // item 293: the lane's last turn stopped because the person's plan is at its limit; it waits, and never moves to the budget
+  "lane.atLimit": "Stopped at your plan's limit. Nothing comes from the AI budget."
 };

@@ -550,9 +550,9 @@ describe("Preview", () => {
     const p = preview({ needs: [SHOP, STRIPE] });
     (byId(p, "kit-sample-add")[0].props.onClick as () => void)();
     expect(p.onAdd).toHaveBeenCalledWith("PROMPTPAY_ID");
-    expect(words(preview({ needs: [SHOP, STRIPE] }))).not.toContain("comes later");
+    expect(words(preview({ needs: [SHOP, STRIPE] }))).not.toContain("keychain");
     const asked = words(preview({ needs: [SHOP, STRIPE], asked: "PROMPTPAY_ID" }));
-    expect(asked).toContain("The vault for a project's secrets comes later.");
+    expect(asked).toContain("A real value is kept in this Mac's keychain");
     expect(html(preview({ needs: [SHOP, STRIPE], asked: "PROMPTPAY_ID" })).match(/data-testid="kit-sample-vault"/g)).toHaveLength(1);
     expect(p.preview.onStart).not.toHaveBeenCalled();
   });

@@ -248,21 +248,23 @@ const TABLE: Record<string, Row[]> = {
   ],
   // terraform 1.15.5: each read's `-help`
   terraform: [
-    ["terraform plan -no-color -input=false", "alone"],
-    ["terraform plan -var-file=prod.tfvars", "alone"],
-    ["terraform plan -target=module.web -refresh=false", "alone"],
-    ["terraform plan -var 'region=ap-southeast-1'", "alone"],
-    ["terraform plan -detailed-exitcode -lock-timeout=60s", "alone"],
     ["terraform validate -json", "alone"],
     ["terraform validate -no-color", "alone"],
     ["terraform show -no-color", "alone"],
-    // the legacy local state file, and options nobody read
+    // A plan runs the project's own configuration and reaches the network with the person's sign-ins, so it is not a
+    // read and asks with any option (the owner, 6 Dec 2026, item 293); it went alone with these until then
+    ["terraform plan", "ask"],
+    ["terraform plan -no-color -input=false", "ask"],
+    ["terraform plan -var-file=prod.tfvars", "ask"],
+    ["terraform plan -target=module.web -refresh=false", "ask"],
+    ["terraform plan -var 'region=ap-southeast-1'", "ask"],
+    ["terraform plan -detailed-exitcode -lock-timeout=60s", "ask"],
     ["terraform plan -state=old.tfstate", "ask"],
     ["terraform plan -frobnicate", "ask"],
+    // options nobody read
     ["terraform validate -frobnicate", "ask"],
     ["terraform show -no-color -frobnicate", "ask"],
-    // OpenTofu's own list since item 234b (`command.reads2.test.ts`)
-    ["tofu plan -no-color", "alone"],
+    ["tofu plan -no-color", "ask"],
   ],
   // helm 4 (main at 54a8b35) and helm 3.22 (d6c1a0e): their flag definitions, read in the source, since helm is not
   // installed here
