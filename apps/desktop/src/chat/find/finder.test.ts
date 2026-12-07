@@ -254,4 +254,25 @@ describe("closing", () => {
     r.finder.onResults((x) => void seen.push(x));
     expect(seen).toEqual([{ index: 0, count: 5, capped: false }]);
   });
+
+  it("preserves exact and nearest matches across many blocks on refresh without losing cursor position", () => {
+    const blocks = Array.from({ length: 30 }, (_, i) => block(`row-${i}:0`, `alpha item ${i} alpha tail`));
+    const r = rig(blocks);
+    r.finder.search("alpha");
+    // Step to the second match in row-15 (index 31).
+    for (let i = 0; i < 31; i++) r.finder.step(1);
+    expect(r.last()).toEqual({ index: 31, count: 60, capped: false });
+
+    // Prepend two new blocks (3 matches total): exact match in row-15 shifts by +3 to index 34.
+    const shifted = [block("new-a:0", "alpha one alpha two"), block("new-b:0", "alpha three"), ...blocks];
+    r.set(shifted);
+    r.finder.refresh();
+    expect(r.last()).toEqual({ index: 34, count: 63, capped: false });
+
+    // Shift text inside row-15 so no exact offset matches: nearest match in row-15 stays selected.
+    const edited = shifted.map((b) => (b.key === "row-15:0" ? block("row-15:0", "alpha item 15 edited alpha tail") : b));
+    r.set(edited);
+    r.finder.refresh();
+    expect(r.last()).toEqual({ index: 34, count: 63, capped: false });
+  });
 });
