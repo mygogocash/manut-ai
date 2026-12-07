@@ -584,6 +584,12 @@ function HookPanel(props: {
           {hookRefusalWords(note.why)}
         </div>
       )}
+      {/* a Stop that storage refused leaves the address active; kept apart from hookNotes so a secret update never clears it */}
+      {p.stopFailed[wf.file] && (
+        <div className="wf-sub" role="status" data-testid="workflow-hook-stop-refused">
+          {hookRefusalWords("stop_unsaved")}
+        </div>
+      )}
       {!hit && allowed && up && <p className="wf-sub">{t("wf.hook.consent")}</p>}
       <span className="st-pair">
         {!hit && (

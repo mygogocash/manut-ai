@@ -554,6 +554,19 @@ describe("Settings › Workflows", () => {
       expect(draw({ files: hookFiles, hooks, relayHooks: [ID] })).not.toContain("workflow-hook-orphan-refused");
     });
 
+    it("says on a readable workflow's card that storage could not save its Stop, beside a secret note, and keeps the button", () => {
+      const hooks = { [ID]: { file: "pr.json", event: "github.pull_request.opened" as const, at: 1, kept: true } };
+      const base = { settings: { ...WORKFLOW_DEFAULTS, on: true }, files: hookFiles, allowed: allowedHooks, hooks, relayHooks: [ID] };
+      const failed = card(draw({ ...base, stopFailed: { "pr.json": true } }), "pr.json");
+      expect(failed).toContain('data-testid="workflow-hook-stop-refused"');
+      expect(words(failed)).toContain("could not save that the address was stopped");
+      expect(failed).toContain('data-testid="workflow-hook-stop"');
+      const both = card(draw({ ...base, stopFailed: { "pr.json": true }, hookNotes: { "pr.json": { why: "hook_failed" } } }), "pr.json");
+      expect(both).toContain('data-testid="workflow-hook-stop-refused"');
+      expect(both).toContain('data-testid="workflow-hook-refused"');
+      expect(card(draw(base), "pr.json")).not.toContain("workflow-hook-stop-refused");
+    });
+
     it("says in the history which event started a run, or was kept as skipped", () => {
       pinComputerZone("Asia/Bangkok");
       expect(runLine(run({ by: "webhook", event: "github.pull_request.opened" }))).toContain("A pull request opened · Done · step 2 of 2");
