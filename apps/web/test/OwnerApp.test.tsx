@@ -259,7 +259,7 @@ describe("the other tabs", () => {
       requestEmailCode: async () => ({ sent: true as const, expiresIn: 600, resendIn: 60 }),
     });
     renderWithApi(<OwnerApp />, api);
-    fireEvent.change(await screen.findByLabelText("Email"), { target: { value: "fon@baanmali.example" } });
+    fireEvent.change(await screen.findByLabelText("Email"), { target: { value: "fon@northlight.example" } });
     fireEvent.click(screen.getByRole("button", { name: "Send code" }));
     fireEvent.change(await screen.findByLabelText("6-digit code"), { target: { value: "482915" } });
     expect(await screen.findByRole("heading", { name: GREETING })).toBeTruthy();

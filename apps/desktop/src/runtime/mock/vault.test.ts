@@ -163,8 +163,8 @@ describe("Practice changing a sign-in's account or addresses, and removing one",
     for (const over of [
       { origins: [...SHOPEE.origins, "https://seller-centre.attacker.example"] },
       { origins: ["https://seller-centre.attacker.example"] },
-      { username: "orders@baanmali.example" },
-      { origins: [SHOPEE.origins[0]], username: "orders@baanmali.example" },
+      { username: "orders@northlight.example" },
+      { origins: [SHOPEE.origins[0]], username: "orders@northlight.example" },
     ]) {
       expect(await refusal(change(rt, over)), JSON.stringify(over)).toBe("password_required");
     }

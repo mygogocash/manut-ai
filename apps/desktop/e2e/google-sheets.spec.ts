@@ -287,7 +287,7 @@ type Stage = {
 type Settled = "approved" | "declined" | "from_link" | "withdrawn";
 
 /** The desktop shell is stood in the page, as the connected runtime reaches the API only through its commands: a person who owns one
- *  shop, Baan Mali, and an API that answers `google` for it. `off` is what every environment says until the owner's Google client
+ *  shop, Northlight Studio, and an API that answers `google` for it. `off` is what every environment says until the owner's Google client
  *  exists; `open` lets the owner connect, and the owner's coming back from Google's page is `__consent()`. */
 async function stubShell(page: Page, google: "off" | "open", books = false) {
   await page.addInitScript(({ mode, books }) => {
@@ -305,7 +305,7 @@ async function stubShell(page: Page, google: "off" | "open", books = false) {
       settled.at = Date.now();
     };
     const iso = (ms: number) => new Date(ms).toISOString();
-    const shop = { id: "pilot:shop-a", name: "Baan Mali", ownerName: "Fon" };
+    const shop = { id: "pilot:shop-a", name: "Northlight Studio", ownerName: "Fon" };
     const reply = (status: number, json: unknown) => ({ status, body: JSON.stringify(json) });
     const cache = new Map<string, string>();
     // Ton's request to add October's books to the owner's sheet, as the API lists it for the owner (docs/pilot-api.md): approval-core's
@@ -324,7 +324,7 @@ async function stubShell(page: Page, google: "off" | "open", books = false) {
           detail: {
             actionId: "append-1",
             operationType: "google.sheets.append",
-            sheet: { id: "sheet1", title: "Manut AI books: Baan Mali", tab: "Books" },
+            sheet: { id: "sheet1", title: "Manut AI books: Northlight Studio", tab: "Books" },
             month: "2026-10",
             rows: 41,
             totals: { sales: "฿12,300", salesCount: 30, refunds: "฿350", refundsCount: 1, expenses: "฿0", expensesCount: 0, net: "฿11,950" },
@@ -491,7 +491,7 @@ test.describe("connected to an API", () => {
   const WHOLE = [
     "Already sent: this month went to the sheet on 22 November (41 rows) and Google confirmed it. Approving adds its rows a second time.",
     "",
-    "Add the books for October 2026 to the Google Sheet “Manut AI books: Baan Mali”, tab “Books”.",
+    "Add the books for October 2026 to the Google Sheet “Manut AI books: Northlight Studio”, tab “Books”.",
     "41 rows, after the header row.",
     "Sales ฿12,300 (30)",
     "Refunds ฿350 (1)",

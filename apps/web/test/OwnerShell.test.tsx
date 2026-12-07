@@ -285,8 +285,8 @@ describe("Settings and Search in the shell (item 340)", () => {
 describe("the live controls (item 344a)", () => {
   async function drawIn(view: ShellView, who: "owner" | "helper" = "owner") {
     const api = createFakeApi({ pagePath: () => "/app/", pageSearch: () => "" });
-    await api.requestEmailCode("fon@baanmali.example");
-    await api.webSignIn({ email: "fon@baanmali.example", code: PRACTICE_SIGN_IN_CODE });
+    await api.requestEmailCode("fon@northlight.example");
+    await api.webSignIn({ email: "fon@northlight.example", code: PRACTICE_SIGN_IN_CODE });
     const shops = who === "owner" ? [...PRACTICE_SHOPS] : [PRACTICE_SHOPS[1]!];
     const pretend = practiceBackend();
     const view$ = render(
@@ -368,8 +368,8 @@ describe("the live controls (item 344a)", () => {
 describe("Sites and Data controls (item 344b)", () => {
   async function drawIn(view: ShellView, who: "owner" | "helper" = "owner", onAccountDeleted = () => {}) {
     const api = createFakeApi({ pagePath: () => "/app/", pageSearch: () => "" });
-    await api.requestEmailCode("fon@baanmali.example");
-    await api.webSignIn({ email: "fon@baanmali.example", code: PRACTICE_SIGN_IN_CODE });
+    await api.requestEmailCode("fon@northlight.example");
+    await api.webSignIn({ email: "fon@northlight.example", code: PRACTICE_SIGN_IN_CODE });
     const shops = who === "owner" ? [...PRACTICE_SHOPS] : [PRACTICE_SHOPS[1]!];
     const pretend = practiceBackend();
     const view$ = render(
@@ -436,8 +436,8 @@ describe("Sites and Data controls (item 344b)", () => {
 
   it("keeps an open chat-removal question answerable through an unrelated redraw that hands over a new workspaces object", async () => {
     const api = createFakeApi({ pagePath: () => "/app/", pageSearch: () => "" });
-    await api.requestEmailCode("fon@baanmali.example");
-    await api.webSignIn({ email: "fon@baanmali.example", code: PRACTICE_SIGN_IN_CODE });
+    await api.requestEmailCode("fon@northlight.example");
+    await api.webSignIn({ email: "fon@northlight.example", code: PRACTICE_SIGN_IN_CODE });
     const shops = [...PRACTICE_SHOPS];
     const pretend = practiceBackend();
     const element = () => (

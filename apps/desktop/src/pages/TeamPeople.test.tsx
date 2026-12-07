@@ -31,7 +31,7 @@ const props = (over: Partial<PeopleProps> = {}): PeopleProps => ({
   state: { kind: "ready", value: people() },
   ui: PEOPLE_START,
   nowMs: NOW,
-  shop: "Baan Mali",
+  shop: "Northlight Studio",
   only: null,
   dispatch: () => {},
   onInvite: () => {},
@@ -180,7 +180,7 @@ describe("asking to remove a helper", () => {
     setLang("en");
     const html = draw(props({ ui: asking }));
     const q = html.slice(html.indexOf('data-testid="team-people-remove-question"'), html.indexOf('data-testid="team-people-invite"'));
-    expect(words(q)).toContain("Remove Mint? Mint can no longer sign in to Baan Mali. Requests Mint was looking at go back to you.");
+    expect(words(q)).toContain("Remove Mint? Mint can no longer sign in to Northlight Studio. Requests Mint was looking at go back to you.");
     expect(words(q)).toContain("What Mint approved stays as it was.");
     expect(tag(q, "team-people-remove-keep")).toContain('autofocus=""');
     expect(tag(q, "team-people-remove-yes")).not.toContain("autofocus");

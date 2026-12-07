@@ -76,7 +76,7 @@ for (const scheme of ["light", "dark"] as const) {
       // Removing a sign-in asks once, naming it; Keep it leaves it.
       const shopee = page.locator('[data-sign-in="si-shopee"]');
       await shopee.getByTestId("sign-in-remove").tap();
-      await expect(shopee.getByTestId("sign-in-remove-ask")).toContainText("Shopee Seller Centre (baanmali.official)");
+      await expect(shopee.getByTestId("sign-in-remove-ask")).toContainText("Project board (northlight)");
       await shopee.getByTestId("remove-keep").tap();
       await expect(page.getByTestId("sign-in")).toHaveCount(2);
       await shopee.getByTestId("sign-in-remove").tap();

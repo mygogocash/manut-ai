@@ -18,8 +18,8 @@ const SECRET = "correct-horse-practice";
 
 async function practice(): Promise<PilotApi> {
   const api = createFakeApi({ pagePath: () => "/app/", pageSearch: () => "" });
-  await api.requestEmailCode("fon@baanmali.example");
-  await api.webSignIn({ email: "fon@baanmali.example", code: PRACTICE_SIGN_IN_CODE });
+  await api.requestEmailCode("fon@northlight.example");
+  await api.webSignIn({ email: "fon@northlight.example", code: PRACTICE_SIGN_IN_CODE });
   return api;
 }
 
@@ -73,9 +73,9 @@ describe("the real client", () => {
 
   it("sends the account's deletion as exactly { owned }, each entry exactly { shop, name }", async () => {
     const { api, sent } = client(200, { deleted: true, shops: [], left: [] });
-    await api.webAccountDeletion([{ shop: "pilot:a", name: "Baan Mali", extra: "x" } as { shop: string; name: string }]);
+    await api.webAccountDeletion([{ shop: "pilot:a", name: "Northlight Studio", extra: "x" } as { shop: string; name: string }]);
     expect(sent[0]!.url).toBe(`${ORIGIN}/v1/web/account/deletion`);
-    expect(JSON.parse(String(sent[0]!.init.body))).toEqual({ owned: [{ shop: "pilot:a", name: "Baan Mali" }] });
+    expect(JSON.parse(String(sent[0]!.init.body))).toEqual({ owned: [{ shop: "pilot:a", name: "Northlight Studio" }] });
   });
 
   it("sends each new route exactly as the table names it", async () => {
@@ -109,7 +109,7 @@ describe("Sites over practice", () => {
     const added = await sites.add({ site: "Line Shopping", origins: ["https://shop.line.example"], username: "fon", members: ["ton"] }, SECRET);
     expect(added.ok).toBe(true);
     const list = await sites.signIns();
-    expect(list.ok && list.value.map((s) => s.site)).toEqual(["Shopee Seller Centre", "Lazada Seller Center", "Line Shopping"]);
+    expect(list.ok && list.value.map((s) => s.site)).toEqual(["Project board", "Accounting portal", "Line Shopping"]);
     const raw = await api.webShop({ shop: OWNER, route: "GET /v1/web/vault/sign-ins" });
     expect(JSON.stringify(raw)).not.toContain(SECRET);
     expect(JSON.stringify(added)).not.toContain(SECRET);
@@ -118,8 +118,8 @@ describe("Sites over practice", () => {
 
   it("checks a change as the vault does: a new account needs the password, the same one is no change", async () => {
     const sites = sitesApi(await practice(), OWNER);
-    expect(await sites.change("si-shopee", ["https://seller.shopee.co.th"], "other", null)).toEqual({ ok: false, code: "password_required" });
-    expect(await sites.change("si-shopee", ["https://seller.shopee.co.th"], "baanmali.official", null)).toEqual({ ok: false, code: "no_change" });
+    expect(await sites.change("si-shopee", ["https://board.example"], "other", null)).toEqual({ ok: false, code: "password_required" });
+    expect(await sites.change("si-shopee", ["https://board.example"], "northlight", null)).toEqual({ ok: false, code: "no_change" });
     const mended = await sites.setPassword("si-lazada", SECRET);
     expect(mended.ok && mended.value.broken).toBe(false);
   });
@@ -253,8 +253,8 @@ describe("a stopped account deletion", () => {
     const sent: unknown[] = [];
     const api = { webAccountDeletion: vi.fn(async (owned: unknown) => (sent.push(owned), answers.shift()!)) } as unknown as PilotApi;
     const onDeleted = vi.fn();
-    const first = dataApi(api, "pilot:a", [{ id: "pilot:a", name: "Baan Mali", ownerName: "Fon", role: "owner", you: "o", ready: true }], { onDeleted });
-    const confirmation = [{ shop: "pilot:a", name: "Baan Mali" }];
+    const first = dataApi(api, "pilot:a", [{ id: "pilot:a", name: "Northlight Studio", ownerName: "Fon", role: "owner", you: "o", ready: true }], { onDeleted });
+    const confirmation = [{ shop: "pilot:a", name: "Northlight Studio" }];
     expect(await first.deleteAccount(confirmation)).toEqual({ ok: false, code: "deletion_incomplete" });
     expect(first.pending()).toBe(confirmation);
     expect(await first.deleteAccount(first.pending()!)).toEqual({ ok: false, code: "signed_out" });

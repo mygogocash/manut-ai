@@ -70,7 +70,7 @@ describe("the typed name that confirms a deletion", () => {
   it("must be the workspace's name, with the same capitals and every space", () => {
     expect(confirmsShopName("Northlight Studio", "Northlight Studio")).toBe(true);
     expect(confirmsShopName("สตูดิโอนอร์ทไลท์", "สตูดิโอนอร์ทไลท์")).toBe(true);
-    for (const nearly of ["Baan Mal", "baan mali", "Northlight Studio ", " Northlight Studio", "Baan  Mali", ""]) {
+    for (const nearly of ["Northlight Studi", "northlight studio", "Northlight Studio ", " Northlight Studio", "Northlight  Studio", ""]) {
       expect(confirmsShopName(nearly, "Northlight Studio"), nearly).toBe(false);
     }
   });

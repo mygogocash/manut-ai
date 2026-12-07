@@ -293,14 +293,14 @@ describe("Home's ask box is the chat's own box (item 248)", () => {
   });
 
   // Item 251f: Make on Connected starts a lane on this Mac, and the person is told so before they press Send.
-  const LANE = { to: "lane", mac: { agent: "claude", agentWord: "Claude Code", folder: "/Users/mali/baanmali-preorder", account: "" } } as const;
+  const LANE = { to: "lane", mac: { agent: "claude", agentWord: "Claude Code", folder: "/Users/mali/northlight-portal", account: "" } } as const;
 
   it("Send's tooltip says where a Make goes when it starts a lane on this Mac, and says nothing of Cmd+Enter, which a lane ignores", () => {
     const send = tagOf(drawBox({ mode: "make", route: LANE }), "send");
-    expect(send).toMatch(/title="Start a lane in baanmali-preorder with Claude Code on this Mac and open it"/);
+    expect(send).toMatch(/title="Start a lane in northlight-portal with Claude Code on this Mac and open it"/);
     expect(send).not.toMatch(/Enter sends/);
     // the lane's words win over Settings' stay, and a team's route keeps the two tooltips above
-    expect(tagOf(drawBox({ mode: "make", route: LANE, after: "stay" }), "send")).toContain("Start a lane in baanmali-preorder");
+    expect(tagOf(drawBox({ mode: "make", route: LANE, after: "stay" }), "send")).toContain("Start a lane in northlight-portal");
     expect(drawBox({ mode: "make", route: { to: "thread", bot: "kit" } })).not.toContain("Start a lane");
   });
 
@@ -315,7 +315,7 @@ describe("Home's ask box is the chat's own box (item 248)", () => {
     for (const lang of ["ja", "ko", "zh"] as const) {
       setLang(lang);
       const send = tagOf(renderToString(createElement(HomeBox, { mode: "make", route: LANE, after: "open", onSent: noop })), "send");
-      expect(send, lang).toMatch(/title="[^"]*baanmali-preorder[^"]*Claude Code[^"]*"|title="[^"]*Claude Code[^"]*baanmali-preorder[^"]*"/);
+      expect(send, lang).toMatch(/title="[^"]*northlight-portal[^"]*Claude Code[^"]*"|title="[^"]*Claude Code[^"]*northlight-portal[^"]*"/);
       expect(send, lang).not.toContain("Start a lane");
       expect(send, lang).not.toContain("{folder}");
     }

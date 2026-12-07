@@ -80,7 +80,7 @@ describe("noteFor: only what needs the person", () => {
 });
 
 describe("noteFor: a request that says its own short line", () => {
-  const LONG = "Already sent: this month went to the sheet on 3 November (41 rows) and Google confirmed it.\n\nAdd the books for October 2026 to the Google Sheet “Manut AI books: Baan Mali”, tab “Books”.\n41 rows, after the header row.\nSales ฿12,300 (30)";
+  const LONG = "Already sent: this month went to the sheet on 3 November (41 rows) and Google confirmed it.\n\nAdd the books for October 2026 to the Google Sheet “Manut AI books: Northlight Studio”, tab “Books”.\n41 rows, after the header row.\nSales ฿12,300 (30)";
   it("says the brief as its body, and keeps the whole text as the action the card shows, which the body is not", () => {
     const n = noteFor(ev({ event: "approval.request", request_id: "pilot%3Aa/r@1", title: "Ton asks to add the books", command: LONG, whole: true, brief: "Ton asks to add the books for October 2026 to Google Sheets", choices: ["once", "deny"], kind: "command" }), ctx());
     expect(n).toMatchObject({ body: "Ton asks to add the books for October 2026 to Google Sheets", ask: { approval: "command", action: LONG } });
