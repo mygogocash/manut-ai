@@ -75,7 +75,13 @@ function parse(value) {
   // spelling of the dev host, a workers.dev host or the nightly's address would slip past every release check.
   const host = url.hostname.replace(/\.+$/, "");
   const port = url.port ? `:${url.port}` : "";
-  if (host === "localhost" || host.endsWith(".localhost") || host === "[::1]" || /^127\./.test(host) || host === "0.0.0.0") {
+  // `URL` writes an IPv4-mapped IPv6 address in hex (`[::ffff:127.0.0.1]` becomes `[::ffff:7f00:1]`), so the 127.0.0.0/8
+  // range and 0.0.0.0 are matched in that form too, along with the unspecified address `[::]`.
+  const mappedLoopback = /^\[::ffff:(7f[0-9a-f]{2}|0):[0-9a-f]{1,4}\]$/.test(host);
+  if (
+    host === "localhost" || host.endsWith(".localhost") || host === "[::1]" || host === "[::]" ||
+    /^127\./.test(host) || host === "0.0.0.0" || mappedLoopback
+  ) {
     return { ok: false, reason: "a shipped build must not carry a loopback address" };
   }
   return { ok: true, origin: `${url.protocol}//${host}${port}` };

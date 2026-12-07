@@ -75,6 +75,11 @@ describe("checkBuildOrigin: a release", () => {
       "https://localhost",
       "https://127.0.0.1",
       "https://[::1]",
+      "https://[::]",
+      "https://[0:0:0:0:0:0:0:1]",
+      "https://[::ffff:127.0.0.1]",
+      "https://[::ffff:127.255.255.254]",
+      "https://[::ffff:0.0.0.0]",
       "ftp://api.example.com",
     ]) {
       assert.equal(checkBuildOrigin("release", raw).ok, false, raw);
