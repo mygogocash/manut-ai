@@ -6,9 +6,9 @@ An item's row in the plan and the design document it names are its spec; `docs/b
 an item in flight. Each item is also a GitHub issue titled `[id]`, labelled `backlog: ...` and `area: ...`, on the
 project [Manut AI backlog](https://github.com/orgs/mygogocash/projects/20), kept in step by `github-backlog.py`.
 
-In flight 13, ready to build 21, waiting on another item 3, waiting on the owner 23, later 29, parked 4.
+In flight 14, ready to build 29, waiting on another item 3, waiting on the owner 24, later 30, parked 4.
 
-## In flight (13)
+## In flight (14)
 
 Started on a branch and not merged; the lead reviews each before it merges.
 
@@ -19,6 +19,7 @@ Started on a branch and not merged; the lead reviews each before it merges.
 | 299f | `chore/stacked-prs` | Stacked pull requests (the owner, 6 Dec 2026: "please maximize github stack pr if it help us to speedup development and not have code conflict"): `start-item.sh` takes a ... | Opus |
 | 300d | `feat/samples-leftovers` | The last of the old sample world (the owner, 4 Dec; what 300c left): every on-screen or sample use of Baan Mali moves to Northlight Studio (the desktop's code-room spec ... | Sonnet |
 | 309 | `feat/plain-approvals` | Approval cards in one plain sentence (the lead's UX cross-check, 4 Dec 2026, for anyone who already uses ChatGPT for work): a coding agent's ask says the business action ... | Opus |
+| 310c | `fix/import-parse-shop` | `writesCode` in `importPast/offer.ts` reads `manut.shop` through `parseShop` (#463), now that 300 is on alpha (`docs/decisions/310c-import-parse-shop.md`). Size S | Haiku |
 | 331b | `` | "Open in the web app" made real, a link to one chat (`docs/design/redesign/flows/weblinks.md`, `#webapp-link`; decisions `docs/decisions/331b-chat-link.md`): a chat link ... | Opus |
 | 333 | `` | Manut's update feed on the Manut page (redesign; needs proactive updates in the runtime, and a decision on where its items come from). |  |
 | 341 | `` | Dual Cloud Shop Bridge (mobile redesign Phase 2): Swift `URLSession` `manut-api` plugin (`apps/phone/src-tauri/api/`) mirroring `api_link.rs` allowlist, zero-redirect ... | Opus |
@@ -28,7 +29,7 @@ Started on a branch and not merged; the lead reviews each before it merges.
 | 348 | `feat/search-api` | Full-text global search API (mobile redesign Phase 3): `POST /v1/search` and `POST /v1/web/search` (the words in a body, never a URL; rate-limited, tenant and role ... | Opus |
 | 350 | `` | Mobile roadmap convergence (mobile redesign Phase 3): wire proactive Morning Brief (333) into Home Card Deck and `Manut`; load approved Thai dictionary (334) and ... | Opus |
 
-## Ready to build (21)
+## Ready to build (29)
 
 Everything each depends on is done, and nothing waits on the owner.
 
@@ -38,18 +39,26 @@ Everything each depends on is done, and nothing waits on the owner.
 | 205f | What 205c (#585) and 205d (#590) left (`docs/decisions/205f-leftovers.md`): on the alternate screen a run drawn straight after masked cells, and a row ending in them ... | Opus |
 | 206b-f | The passkey review's fixes (the lead's security review of #643): the docs say plainly that only Work's grace is out of the page's reach, and that Allow and answers still ... | Opus |
 | 206c | The channel and simulator acts in the desktop's Rust core (after 206b, #643): the handshake, K, frames and roads, the API origin the passkey check binds to, and the ... | Opus |
-| 237c | The canvas brought to what the app does on purpose (standing permission 3; the lead, or a helper given the canvas, each board backed up first as row 168 did): Main ... | Sonnet |
-| 237d | The rest of row 237: the boards no document quotes, read with the canvas open. Row 237 could not open the canvas (the Artifact tool is refused in a helper's session, and ... | Opus |
+| 237l | A team member's own page, and Add a member from ⌘K (237d; the canvas's Member and Search boards, `docs/design/redesign/flows/team.md:16`): a tile on the Team page opens ... | Sonnet |
+| 237m | A member's power set to Never, and back to Asks first (237d; the canvas's Member board, `docs/design/redesign/flows/team.md:61`): the other answers are drawn and cannot ... | Opus |
+| 237n | The approval card's Change and Ask again (237d; the canvas's StatesApproval, `docs/design/redesign/flows/approvals.md:61`, `:145`): Change edits the words of a waiting ... | Opus |
+| 237o | What a job offers after it fails, stops part-way or is cancelled, and quick picks in Something was wrong (237d; the canvas's StatesJob and Mistake boards ... | Opus |
+| 237p | A member's allowance offer on the Manut page (237d; the canvas's "earned trust" on Team, KitApproval and Map; `docs/design/redesign/flows/approvals.md:163-181`, "An ... | Opus |
+| 237q | Artifacts as everything the team made (237d; the canvas's Artifacts board, `docs/design/redesign/flows/more.md:31`): the page lists only the public links today ... | Opus |
+| 237r | Each check named on a lane's row (237d; the canvas's StatesCodeDev, "Pull request 12: lint failed. Tests passed."; left by row 252, `docs/decisions/252-lane-row.md:5`) ... | Sonnet |
+| 237s | Kit asks for a secret mid-turn, and a key found in the code is moved out (237d; the canvas's StatesCodeDev; left by row 293 as "each its own design"): a block Kit writes ... | Opus |
+| 237t | A routine said in the owner's own words, and each routine's last run (237d; the canvas's Brain and StatesCustomize boards, `docs/design/redesign/flows/more.md:255-264`) ... | Opus |
+| 237u | Settings: the owner's workspace and their own devices (237d; the canvas's Settings and Security boards, `docs/design/redesign/flows/account.md:50`, `:410` ... | Opus |
+| 237v | Four small states (237d; the canvas's StatesSystem, StatesOutside, StatesStress and Activity boards): the server-trouble state told apart from offline ("Manut AI is ... | Sonnet |
+| 237w | Memory's doubts (237d; the canvas's StatesSafety board, `docs/design/redesign/flows/more.md:111`): two facts that disagree are shown together with "Which is right?", and ... | Opus |
+| 237x | Settings › How Manut answers (237d; the canvas's KitForms "Reply language" and BrandVoice's voice the owner picks; `docs/design/redesign/flows/account.md:160`; left with ... | Sonnet |
+| 237y | The canvas fixes 237d found (`docs/decisions/237d-canvas-rest.md`, "Canvas fixes"; standing permission 3; the lead, or a helper given the canvas, each board backed up ... | Sonnet |
 | 238h | A member's name and face (6): `POST /v1/team/name` (64 characters, one line, masked), `POST /v1/team/face` (PNG, JPEG or WebP by their first bytes, never SVG, 320 KiB) ... | Sonnet |
 | 247b | What #382 (item 247) left: the side menu's budget pill on Connected (`budget.read` over `GET /v1/budget`, item 237i's shop-session route, with the session of the shop ... | Opus |
-| 251p | GitLab's `detailed_merge_status` words in `code/ownerStep.ts` were mapped without reading GitLab's documentation (#404): read it and fix the mapping. Only `mergeable` ... | Sonnet |
 | 271d | Stop a workflow's webhook address when its file is deleted or renamed (item 271c leaves it listed with the addresses that have no workflow, for the person to stop): the ... | Sonnet |
-| 278o | Open on that machine, the rest (#379): the browser page offers the control (a small card on the shared client's `openInEditor`), and R3's frame scan in ... | Sonnet |
-| 298d | Program servers, the rest (#398): the bottom-panel login shell (`shell_start`) still starts at home when no thread folder is open and may note the home folder, and a ... | Sonnet |
+| 278p | What 278o left: the browser page's Open on that machine for a project the machine lists, not only an open chat's lane (the shared client's `openInEditor({ project })` ... | Sonnet |
 | 304b | Buddy's hosted road in the desktop (#441): `pick()` never takes hosted yet (`runtime/ownKey.ts`), so ask `GET /v1/buddy/hosted` in Connected, send Buddy's messages ... | Opus |
-| 308c | One vocabulary, the rest (#464): add `conn`, `outpost`, `rt` and `reach` to `EVERYDAY` in `i18n/vocabulary.test.ts` and sweep the keys other branches held back ... | Haiku |
-| 310b | The old-profile import (the owner, 6 Dec, `docs/decisions/2026-12-06-owner-answers.md`, a question raised inside row 310): offered once, and data comes over only on the ... | Sonnet |
-| 310c | `writesCode` in `importPast/offer.ts` reads `manut.shop` as JSON (#463): use `parseShop` now that 300 is on alpha. Size S | Haiku |
+| 308d | One vocabulary, the outposts page (after 308c): the `outposts.*` page still says outposts beside 308c's "Work computers" box, and `vault.*` says vault; rename both in ... | Haiku |
 | 311b | Bring over from ChatGPT, the rest (#467): search inside every message of an imported chat (302's index covers runtime threads only) and remove imported chats through a ... | Sonnet |
 | 324b | The chat column's states the flows draw and the code lacks (#479): the "1 / 2" flip between a regenerated answer and the one before it (the store keeps no earlier ... | Sonnet |
 | 331c | Web link pages, the rest (#474, #570): real routes for a payment's receipt and the hand-off (`apps/api/scripts/one-origin-contract.mjs` extended with them), and the ... | Sonnet |
@@ -64,7 +73,7 @@ Everything each depends on is done, and nothing waits on the owner.
 | 264 | Grok, OpenCode and pi beside the others (rows 101d, 106b): use outside Manut AI read for each (Grok's fields once real files show whether they are per turn or running ... | 184 | Sonnet |
 | 279 | Manut AI's MCP server past threads (`docs/paradev-parity.md:200`, row 103): tools for terminals, tasks and hosts, each held to the same asks as the app's own buttons. ... | 285 | Opus |
 
-## Waiting on the owner (23)
+## Waiting on the owner (24)
 
 | Item | What | Waits for |
 | --- | --- | --- |
@@ -76,6 +85,7 @@ Everything each depends on is done, and nothing waits on the owner.
 | 191 | Turn on the second window: run `docs/second-window-checks.md` on a Mac (focus, VoiceOver, IME, Reduce Motion, reload, crash, quit, run as a machine, a pane coming back ... | the owner |
 | 193 | Phone simulators on a real Mac (item 110's checks, pull request #131): the band lists the devices with no window or prompt; an iPhone simulator starts with Simulator.app ... | the owner |
 | 198 | (the protected `release` environment, the owner as its reviewer, and `nightly` were made on 3 Dec at the owner's yes; the owner moves the keys into `release`, then the ... | the owner |
+| 237z | The To review boards no row builds (237d; `docs/decisions/237d-canvas-rest.md`, its first decision): Away, Welcome back, Privacy, Pim's posts calendar, a live page's ... | the owner |
 | 243 | Apple accounts and keys for the iPhone app (the owner joined the Apple Developer Program, 3 Dec): the App ID `co.gogocash.gogocode` (team `N66J8AA6TA`, shipping as the ... | the owner |
 | 260c | The Codex usage meter on Settings › Accounts (row 260's last piece, `docs/decisions/260b-agent-signin-rest.md`): read Codex's limits in the shell once their shape is ... | 184 to see the shape |
 | 263 | The ACP agents, the rest (row 101c, `docs/t3code-parity.md:47`, `docs/code-editor.md:953`): registry entries that need environment variables offered with a card for ... | 293 for the variables |
@@ -87,12 +97,12 @@ Everything each depends on is done, and nothing waits on the owner.
 | 290 | iPhone simulator taps and keys: the computer-use permission, or Apple's private frameworks (`docs/phone-simulators.md:218-235`; row 110's "Left"). | the owner |
 | 291 | The phone link's words and cost: the consent sheet's marked sentence on who runs the relay (78b), the relay's Workers Paid cost, and the Tailscale road's words (78f-2). ... | the owner |
 | 292 | The coding agents' open questions, answered with real sign-ins on the owner's Mac (`docs/code-editor.md:1258`, `:1278`, `:2435`, `:2629`, `:2668-2678`, `:2749`, `:2771` ... | the owner |
-| 305c | The free cap, live, once the owner sets the launch date and the free cap's number (the design proposes 2,000 satang, ฿20, a Bangkok month ... | the owner |
+| 305d | Turn the free cap and sign-ups on, once the owner sets the launch date and the free cap's number (the design proposes 2,000 satang, ฿20, a Bangkok month ... | the owner |
 | 326b | Settings as one window, the owner's calls (#478): whether a restart from Settings comes back to the session behind it or stays as it is and says so in the confirm ... | the owner |
 | 331e | Chat links need the owner (#550, #570): turn on `chatLinks` (`PUT /v1/admin/flags`) and set `WEB_ORIGIN` per environment, settle the words of use for sharing a chat and ... | the owner |
 | 332b | The operator console and what the API still sends (#485): four reads the console makes still answer with customers' names and words (`GET /v1/admin/pilot/actions` ... | the owner |
 
-## Later (29)
+## Later (30)
 
 | Item | What |
 | --- | --- |
@@ -111,6 +121,7 @@ Everything each depends on is done, and nothing waits on the owner.
 | 234c | Checking 234b's holes on a Mac that has the tools: podman, nerdctl, OpenTofu, git-annex, OpenCode 2.3.0 and `help.format=html` were not installed where 234b was built ... |
 | 237g | Customize's third tab, Budget and plan (the canvas's Brain.dc.html and Connections.dc.html top bar; `src/pages/CustomizePage.tsx:530-531`): the shop's plan and its AI ... |
 | 237h | The People board's LINE and sending pieces (`docs/people.md:283-289`): an invite sent for the owner by LINE or email (today the owner sends the link), an invite made for ... |
+| 237ya | The Thai canvas boards (237d, "Canvas fixes", item 25): MainTH and ApprovalsTH redrawn as 237c's Main and Approvals, with item 1 of "Canvas fixes" (item 323's side menu) ... |
 | 239b | "Nothing expires while the team is paused" as the canvas draws it (#384): a request keeps its own expiry today. Holding expiry changes `packages/approval-core`'s rule ... |
 | 244 | Android from the same Tauri code (the owner, 3 Dec: iPhone first; 4 Dec: not a priority yet): Tauri 2's Android target with the same pages and channel, and an ongoing ... |
 | 258b | Starting and arranging sessions, the rest (#526): Add project lists the person's repositories (needs `gh` signed in), clone progress in git's percentages and not a ... |

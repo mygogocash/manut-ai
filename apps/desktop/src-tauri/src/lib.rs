@@ -534,7 +534,8 @@ async fn session_start(
 }
 
 /// The bottom terminal panel's shell: the person's own login shell (`sessions::shell_argv`, decided by the shell,
-/// never by the page) in `cwd` when that is an existing folder, else home. An optional saved script checks the whole
+/// never by the page) in `cwd` when that is an existing folder, else the app's scratch folder (home only if that cannot be
+/// made, `sessions::shell_fallback`). An optional saved script checks the whole
 /// list before starting and refuses a missing folder instead of falling back. The session then uses the existing
 /// `session_*` writer, output credit, resize and close paths. `kept` is a TERMINALS Shell row's: only its shell may run in
 /// the terminal helper, which a later page takes up again; the panel's runs in the app (`Sessions::start_shell_as`).
@@ -560,6 +561,10 @@ async fn shell_start(
             Output::Data(b) => { let _ = on_data.send(InvokeResponseBody::Raw(b)); }
             Output::Exit(code) => { let _ = on_exit.send(code); }
         };
+        // With no folder (or a gone one) the shell starts in the app's scratch folder, not the home folder (item 298d). A script
+        // never falls back: it refuses a missing folder below, before this is used.
+        // It is asked for only at the final directory check, so a folder removed after an earlier check still reaches scratch.
+        let fallback = || sessions::shell_fallback(None, || mcp_servers::scratch_folder(&mcp_servers::Context::system(home.clone())), &home);
         let (id, at, missing) = if let Some(script) = script {
             terminal_scripts::start_with(&script, |typed| {
                 // A script must never silently run in home when its chosen folder has disappeared.
@@ -567,7 +572,7 @@ async fn shell_start(
                 if !std::path::Path::new(folder).is_absolute() || !std::path::Path::new(folder).is_dir() {
                     return Err("terminal_script_folder".into());
                 }
-                let started = sessions.start_shell_as(Some(folder), shell_id.as_deref(), &home, cols, rows, kept, sink)?;
+                let started = sessions.start_shell_with(Some(folder), shell_id.as_deref(), fallback, cols, rows, kept, sink)?;
                 if let Err(e) = sessions.write(started.0, typed.as_bytes()) {
                     sessions.close(started.0);
                     return Err(e);
@@ -575,7 +580,7 @@ async fn shell_start(
                 Ok(started)
             })?
         } else {
-            sessions.start_shell_as(cwd.as_deref(), shell_id.as_deref(), &home, cols, rows, kept, sink)?
+            sessions.start_shell_with(cwd.as_deref(), shell_id.as_deref(), fallback, cols, rows, kept, sink)?
         };
         watch_foreground(&sessions, &app, id);
         Ok(ShellStarted { id, cwd: at.to_string_lossy().into_owned(), missing })

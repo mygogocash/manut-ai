@@ -81,7 +81,7 @@ function Server({ s, keychain, p }: { s: AppServer; keychain: boolean; p: AppSer
       <Row
         title={s.name}
         hint={what(s)}
-        hints={[lost || held ? null : agentsWords(s), none ? null : t("mcp.app.secrets", { names: secretNames(s) }), held, s.heldIn ? t("mcp.app.heldIn", { folder: s.heldIn }) : null, !held && lost ? t("mcp.app.missing", { names: secretNames(s, (x) => !x.kept) }) : null]}
+        hints={[lost || held ? null : agentsWords(s), none ? null : t("mcp.app.secrets", { names: secretNames(s) }), held, s.heldIn ? t("mcp.app.heldIn", { folder: s.heldIn }) : null, s.heldBy ? t("mcp.app.heldBy", { folder: s.heldBy }) : null, !held && lost ? t("mcp.app.missing", { names: secretNames(s, (x) => !x.kept) }) : null]}
         testId={`app-server-${s.name}`}
         attrs={{ "data-on": s.on ? "true" : "false", "data-withheld": s.withheld }}
       >
