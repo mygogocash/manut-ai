@@ -49,7 +49,7 @@ import { laneTests, type LaneTests } from "./lane";
 import { laneOf, useLanesVersion } from "./laneStore";
 import { LanePreviewView, type LanePreviewProps } from "./LanePreview";
 import { PreviewSampleFor, PreviewSampleView } from "./PreviewSample";
-import { usePreviewVault } from "./previewVault";
+import { usePreviewVault, vaultCheck } from "./previewVault";
 import { useMovedVersion, withMoved } from "./secretMove";
 import { needsOfChat, onSample, usePreviewVersion, type Need } from "./preview";
 import { frameHere, framePlan } from "./previewFrame";
@@ -355,7 +355,7 @@ export function LanePane({ chatKey, chat, laneDir = null, worktree = null, own =
     // while the folder's keychain read has not answered, nothing is known to be missing, so no sample is claimed
     samples: runSamples(record, sampleNow),
     onStart: () => {
-      if (laneDir) void startPreview(chatKey, laneDir, all, vault.ready && !vault.checked ? null : vault.kept);
+      if (laneDir) void startPreview(chatKey, laneDir, all, vaultCheck(vault));
     },
     onStop: () => void stopPreview(chatKey),
     onOpen: () => void openPreview(chatKey),

@@ -209,7 +209,7 @@ describe("TerminalPreviewPaneView", () => {
   it("names no sample and offers no Add while the keychain read has not answered", () => {
     const need = { name: "PROMPTPAY_ID", kind: "shop_id" as const };
     const vault = (checked: boolean, kept: string[]): VaultState => ({
-      ready: true, checked, kept, failed: null, save: async () => true, remove: async () => undefined,
+      ready: true, checked, asked: [], kept, failed: null, save: async () => true, remove: async () => undefined,
     });
     // pending or failed: `checked` is false and `kept` is empty, though the secret may be kept
     const unread = renderToStaticMarkup(createElement(PreviewSampleFor, { vault: vault(false, []), all: [need], bare: true }));
@@ -230,6 +230,7 @@ describe("TerminalPreviewPaneView", () => {
     const vault = (): VaultState => ({
       ready: true,
       checked: true,
+      asked: [],
       kept,
       failed: null,
       save: async (name) => {
@@ -286,7 +287,7 @@ describe("TerminalPreviewPaneView", () => {
     document.body.appendChild(host);
     const root = createRoot(host);
     const need = { name: "PROMPTPAY_ID", kind: "shop_id" as const };
-    const vault = (checked: boolean): VaultState => ({ ready: true, checked, kept: [], failed: null, save: async () => true, remove: async () => undefined });
+    const vault = (checked: boolean): VaultState => ({ ready: true, checked, asked: [], kept: [], failed: null, save: async () => true, remove: async () => undefined });
     const draw = (checked: boolean) =>
       createElement("div", { className: "kit" }, createElement("button", { "data-testid": "survivor" }), createElement(PreviewSampleFor, { vault: vault(checked), all: [need], bare: true }));
     try {
@@ -313,7 +314,7 @@ describe("TerminalPreviewPaneView", () => {
     document.body.appendChild(other);
     const root = createRoot(host);
     const need = { name: "PROMPTPAY_ID", kind: "shop_id" as const };
-    const vault = (kept: string[]): VaultState => ({ ready: true, checked: true, kept, failed: null, save: async () => true, remove: async () => undefined });
+    const vault = (kept: string[]): VaultState => ({ ready: true, checked: true, asked: [], kept, failed: null, save: async () => true, remove: async () => undefined });
     const draw = (kept: string[]) => act(() => root.render(createElement(PreviewSampleFor, { vault: vault(kept), all: [need], bare: true })));
     try {
       draw([]);
@@ -468,17 +469,18 @@ describe("TerminalPreviewPane wired to the store (item 269b review)", () => {
       });
       expect(started).toHaveLength(1);
       expect(started[0]!.env.map(([name]) => name)).not.toContain("INTERNAL_PRIVATE");
-      // The running notice names what this launch ran on after its fresh read, not the name the pane loaded with.
+      // STRIPE_SECRET_KEY was added by the fresh read, after the keychain was asked about the pane's own names, so it may still carry
+      // a saved real value: the notice claims neither it nor the name the pane loaded with.
       const notice = () => el.querySelector('[data-testid="lane-preview-samples"]')?.textContent ?? "";
-      expect(notice()).toContain("STRIPE_SECRET_KEY");
+      expect(notice()).not.toContain("STRIPE_SECRET_KEY");
       expect(notice()).not.toContain("INTERNAL_PRIVATE");
-      // Closing the pane and opening it again keeps the notice: the names live with the run, not in the pane.
+      // Closing the pane and opening it again keeps that: the names live with the run, not in the pane.
       act(() => root.unmount());
       const again = createRoot(el);
       await act(async () => {
         again.render(createElement(TerminalPreviewPane, { previewKey: "term:s2", laneDir: DIR, onClose: () => undefined }));
       });
-      expect(notice()).toContain("STRIPE_SECRET_KEY");
+      expect(notice()).not.toContain("STRIPE_SECRET_KEY");
       act(() => again.unmount());
     } finally {
       act(() => root.unmount());

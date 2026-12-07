@@ -321,6 +321,20 @@ describe("Start", () => {
     expect(host.ops()).toEqual(["read", "start", "read", "start"]);
   });
 
+  it("claims as samples only the names the keychain read covered, not one Start's fresh read added", async () => {
+    // the pane asked the keychain about no names; the fresh read of .env.example then adds STRIPE_SECRET_KEY, which the shell may
+    // still put a saved real value over, so it is not claimed
+    await startPreview(KEY, DIR, [], { asked: [], kept: [] });
+    expect(previewRecord(KEY).launchSamples?.names).toEqual([]);
+    host.emit!({ event: "exit", code: 0, stopped: false });
+    // when the read did cover it and found nothing kept, it is a sample
+    await startPreview(KEY, DIR, [], { asked: ["STRIPE_SECRET_KEY"], kept: [] });
+    expect(previewRecord(KEY).launchSamples?.names).toEqual(["STRIPE_SECRET_KEY"]);
+    host.emit!({ event: "exit", code: 0, stopped: false });
+    await startPreview(KEY, DIR, [], { asked: ["STRIPE_SECRET_KEY"], kept: ["STRIPE_SECRET_KEY"] });
+    expect(previewRecord(KEY).launchSamples?.names).toEqual([]);
+  });
+
   it("starts nothing when the folder has no command, or could not be read", async () => {
     host.project = { ...host.project, packageJson: JSON.stringify({ scripts: { build: "vite build" } }) };
     await startPreview(KEY, DIR, []);

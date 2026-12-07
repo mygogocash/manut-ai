@@ -10,7 +10,7 @@ import type { SessionRec } from "../sessions/agents";
 import { isLaneChat } from "./laneStore";
 import { LanePreviewView, type LanePreviewProps } from "./LanePreview";
 import { PreviewSampleFor, PreviewSampleView } from "./PreviewSample";
-import { usePreviewVault } from "./previewVault";
+import { usePreviewVault, vaultCheck } from "./previewVault";
 import { runSamples } from "./runSamples";
 import { kindOf, needsOfChat, onSample, usePreviewVersion, type Need } from "./preview";
 import { useMovedVersion, withMoved } from "./secretMove";
@@ -181,7 +181,7 @@ export function TerminalPreviewPane({
     onStart: () => {
       // Not `all`: it holds names the displayed project's `.env.example` listed, which may have changed since. Start reads the
       // folder again and adds the names its fresh `.env.example` holds, as Start from Chat view does.
-      if (laneDir) void startPreview(previewKey, laneDir, chatNeeds, vault.ready && !vault.checked ? null : vault.kept);
+      if (laneDir) void startPreview(previewKey, laneDir, chatNeeds, vaultCheck(vault));
     },
     onStop: () => void stopPreview(previewKey),
     onOpen: () => void openPreview(previewKey),
