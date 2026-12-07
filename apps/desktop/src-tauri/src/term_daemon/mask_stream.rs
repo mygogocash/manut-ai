@@ -23,7 +23,7 @@ use std::time::{Duration, Instant};
 use regex::Regex;
 use unicode_width::UnicodeWidthChar;
 
-use super::scanner::{ControlSequence, ControlSequenceScanner, State};
+use super::scanner::{ControlSequence, ControlSequenceScanner, ScannerSnapshot, State};
 use crate::mask;
 
 /// The most text held back at the end of a batch. A key a program writes at once nearly always lands in one batch (the
@@ -110,8 +110,9 @@ impl StreamMasker {
         }
     }
 
-    /// A masker for a terminal adopted in a handover, from the masked bytes its ring holds. The predecessor's state does not
-    /// travel, so what the ring's last line shows is read for it: a line of only `•` is taken for a key block's row, so
+    /// A masker for a terminal adopted in a handover, from the masked bytes its ring holds. The predecessor's line state does
+    /// not travel (only its scanner's place inside a control sequence does, item 205f), so what the ring's last line shows is
+    /// read for it: a line of only `•` is taken for a key block's row, so
     /// the body rows after it are masked as one, and an unended line that ends in `•` is taken for a value still arriving,
     /// so what follows it up to a space or a quote stays masked. This hides more than it must, never less.
     pub fn resumed(replay: &[u8]) -> Self {
@@ -139,6 +140,13 @@ impl StreamMasker {
         // The name came last and no quote has: the value's first byte is still to come and may be its opening quote.
         m.pending = m.cont && m.quote.is_none() && !last.ends_with(mark);
         m
+    }
+
+    /// The predecessor stopped inside a control sequence whose start its flush handed to the page (item 205f): the scanner
+    /// is put where it stood, so the sequence's rest is passed on as it comes and is never read as text.
+    pub(super) fn resume_scanning(&mut self, s: ScannerSnapshot) {
+        self.scanner.restore(s);
+        self.run_sent = true;
     }
 
     /// One batch of a terminal's output, read at `now`: what may be handed on now, masked. The end of the current line is

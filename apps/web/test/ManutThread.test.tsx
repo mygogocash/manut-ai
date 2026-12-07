@@ -11,7 +11,7 @@ import { askId } from "../src/app/asks";
 import { ManutThread, passable, timelineOf } from "../src/app/ManutThread";
 import type { Tone } from "../src/app/AskCard";
 import { readNeeds, type Ask, type NeedsRead } from "../src/app/needs";
-import { en as s } from "../src/app/strings";
+import { appEn as s } from "@manut/mobile-ui";
 import { stubApi } from "./helpers";
 
 const NOW = Date.parse("2026-12-05T03:00:00Z");

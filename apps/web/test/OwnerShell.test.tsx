@@ -8,12 +8,11 @@ import { createFakeApi, PRACTICE_SIGN_IN_CODE } from "../src/api/fake";
 import { PRACTICE_SHOPS } from "../src/api/practiceOwner";
 import { readNeeds } from "../src/app/needs";
 import { stubApi } from "./helpers";
-import { practiceBackend } from "../src/app/mac/practice";
+import { practiceBackend, appEn as s } from "@manut/mobile-ui";
 import { shellViewOf, tabOf } from "../src/app/OwnerApp";
 import { go, OwnerShell, tabOfView, type ShellView } from "../src/app/OwnerShell";
 import { MOBILE_SHELL } from "../src/app/shellSwitch";
 import { forgetHeldDeletion, dataApi } from "../src/app/sites";
-import { en as s } from "../src/app/strings";
 
 function draw(view: ShellView, signedIn = true, mode: "fake" | "live" = "live") {
   const pretend = practiceBackend();
@@ -157,6 +156,26 @@ describe("the shell's places", () => {
     expect(screen.getByTestId("search-overlay")).toBeTruthy();
     expect(screen.getByTestId("shell-drawer").hasAttribute("inert")).toBe(true);
     expect(within(screen.getByTestId("shell-row-needs")).getByText("3")).toBeTruthy();
+  });
+});
+
+describe("QA lows of 7 Dec: icons and names", () => {
+  it("gives Workspaces, Your machines and More each their own icon in the drawer", () => {
+    draw("today");
+    const icon = (id: string) => screen.getByTestId(`shell-row-${id}`).querySelector("svg")?.innerHTML ?? "";
+    const three = [icon("shops"), icon("mac"), icon("more")];
+    expect(three.every((one) => one !== "")).toBe(true);
+    expect(new Set(three).size).toBe(3);
+  });
+
+  it("names the Needs you tile once, with the count and no repeated verb", () => {
+    draw("more");
+    const tile = screen.getByTestId("more-tile-needs");
+    const named = [tile, ...tile.querySelectorAll("[aria-label]")].map((el) => el.getAttribute("aria-label")).filter(Boolean);
+    expect(named).toContain("Needs you, 3 waiting");
+    expect(named.join("|")).not.toMatch(/need you,? \d+ need you|\d+ need you/i);
+    // The tab bar and the drawer name it the same way.
+    expect(screen.getByTestId("shell-row-needs").textContent).not.toMatch(/need you.*need you/i);
   });
 });
 

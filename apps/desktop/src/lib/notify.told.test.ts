@@ -29,7 +29,7 @@ async function life(enabled = true) {
   vi.resetModules();
   vi.stubGlobal("window", { __TAURI_INTERNALS__: {}, addEventListener: () => {} });
   vi.stubGlobal("navigator", { platform: "MacIntel" });
-  vi.stubGlobal("localStorage", { getItem: (k: string) => (k in data ? data[k] : null), setItem: (k: string, v: string) => void (data[k] = v), removeItem: (k: string) => void delete data[k] });
+  vi.stubGlobal("localStorage", { getItem: (k: string) => (k in data ? data[k] : null), setItem: (k: string, v: string) => { data[k] = v; }, removeItem: (k: string) => { delete data[k]; } });
   const notify = await import("./notify");
   await (await import("./askTold")).toldReady();
   return notify;

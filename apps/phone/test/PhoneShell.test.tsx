@@ -6,7 +6,7 @@
 import type { MacBackend, MacLink, Message } from "@manut/machine-client";
 import { act, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { practiceBackend } from "../../web/src/app/mac/practice";
+import { practiceBackend } from "@manut/mobile-ui";
 import { grantFloor } from "../src/grantFloor";
 import { createMemoryPrefsStore } from "@manut/mobile-ui/prefs";
 import { PhoneFrame, type PhoneFrameProps } from "../src/host";
@@ -22,7 +22,7 @@ const quick = { set: (run: () => void) => setTimeout(run, 0), clear: (h: unknown
 const normal = { set: (run: () => void, ms: number) => setTimeout(run, ms), clear: (h: unknown) => clearTimeout(h as ReturnType<typeof setTimeout>) };
 const m = s.mac;
 const f = phoneWords.frame;
-/** The first pretend Mac's id in the app's list of Macs (web/src/app/mac/practice.ts `practiceMac`). */
+/** The first pretend Mac's id in the app's list of Macs (packages/mobile-ui/src/mac/practice.ts `practiceMac`). */
 const MAC = "P".repeat(43);
 
 function recording(backend: MacBackend, sent: Message[]): MacBackend {

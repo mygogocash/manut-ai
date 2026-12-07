@@ -96,7 +96,7 @@ test("voice mode sends at a pause, reads the answer aloud, listens again, and pa
   // the pause sends what was said, as the person's message, through the same chat
   await expect.poll(() => sends(page), { timeout: 8_000 }).toContain("add a mul function");
   // the agent's answer is read aloud (the stand-in agent says what it was told)
-  await expect.poll(async () => (await voice(page)).spoken.join("\n"), { timeout: 10_000 }).toContain("en-US: (mock Claude Code) You said: add a mul function");
+  await expect.poll(async () => (await voice(page)).spoken.join("\n"), { timeout: 10_000 }).toContain("en-US: (Claude Code, Practice) You said: add a mul function");
   await expect(strip).toHaveAttribute("data-phase", "speaking");
   await page.evaluate(() => (window as any).__manutVoice.doneSpeaking());
   await expect(strip).toHaveAttribute("data-phase", "listening");
