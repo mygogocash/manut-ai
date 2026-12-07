@@ -330,4 +330,5 @@ export const lane: Record<keyof typeof en, string> = {
   "lane.fixTip": "실패한 검사를 살펴보라고 Kit에게 메시지를 보내요. 그 뒤에 Kit이 푸시하는 것은 먼저 물어봐요.",
   "lane.fixAsk": "풀 리퀘스트 #{n}의 검사가 실패했어요. 무엇이 실패했는지 읽고 고친 다음, 무엇을 바꿨는지 알려 주세요.",
   "lane.free": "AI 예산에서 비용이 들지 않아요.",
+  "lane.atLimit": "플랜 한도에서 멈췄어요. AI 예산은 쓰지 않아요.",
 };

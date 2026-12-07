@@ -104,12 +104,18 @@ export function SettingsSheet({ words: w, m, host, machines, practice, close }: 
     return () => document.removeEventListener("keydown", key);
   }, [close]);
 
-  // Down from the top closes it, as a page sheet does. A drag inside the list is the list's own scroll.
+  // Down from the top closes it, as a page sheet does. A drag inside the list is the list's own scroll, so it closes the sheet only
+  // while the list is at its top; the fixed header is not the list, so a drag that starts on it closes the sheet wherever the list is.
+  const head = useRef<HTMLElement>(null);
   const swipe = useSwipe(
     (way) => {
       if (way === "down") close();
     },
-    () => (scroller.current?.scrollTop ?? 0) <= 0,
+    (_x, y) => {
+      const bar = head.current?.getBoundingClientRect();
+      if (bar && y >= bar.top && y <= bar.bottom) return true;
+      return (scroller.current?.scrollTop ?? 0) <= 0;
+    },
   );
 
   const prefs = host.prefs;
@@ -144,7 +150,7 @@ export function SettingsSheet({ words: w, m, host, machines, practice, close }: 
         onKeyDown={(e) => keepTab(e, sheet.current)}
         {...swipe}
       >
-        <header className="pm-head">
+        <header ref={head} className="pm-head">
           <Button kind="icon" label={w["phone.set.close"]} className="ps-round" onClick={close} testId="settings-close">
             <CloseIcon />
           </Button>

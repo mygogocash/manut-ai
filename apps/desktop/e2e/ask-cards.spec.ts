@@ -97,7 +97,7 @@ async function oneMain(card: Locator, main: string | null) {
 const PICTURE =
   "iVBORw0KGgoAAAANSUhEUgAAAEgAAAAcCAIAAABNkG7xAAAAS0lEQVR42u3YsQkAIBAEQesSyzL4go3EIswNxcRnYBuY6OBKRE9ZSQ5bc6QJDAwMDAwM7Ki1eh0YGBhYPpgdAwMDAwMDewjzBH/TBqaVhQ9geFVwAAAAAElFTkSuQmCC";
 const HELPED = { id: "pilot:b", name: "Ran Pa Noi", owner: "Noi", role: "helper" };
-const OWNED = { id: "pilot:a", name: "Baan Mali", owner: "Fon", role: "owner" };
+const OWNED = { id: "pilot:a", name: "Northlight Studio", owner: "Fon", role: "owner" };
 
 /** Every open kind of approval the runtime can raise, one per card: its event, the name its picture takes, and its main choice. */
 const APPROVALS: { name: string; main: string | null; ev: Record<string, unknown> }[] = [

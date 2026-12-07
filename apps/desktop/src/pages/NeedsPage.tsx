@@ -15,7 +15,9 @@ import { useNow } from "../elsewhere/useNow";
 import { AskLine, age } from "../sidebar/Needs";
 import { MenuIcon } from "../sidebar/menuIcons";
 import { SessionFace } from "../sessions/SessionFace";
-import { useSessions } from "../sessions/sessions";
+import { getSessions, useSessions } from "../sessions/sessions";
+import { useWorkflows, type LiveRun } from "../workflows/runner";
+import type { RunRec } from "../workflows/history";
 import { agentDef, isTerminalRec, termFallbackName, type AgentInfo, type SessionRec } from "../sessions/agents";
 import { pickTitle } from "../sessions/titles";
 import { terminalMark } from "../sessions/terminalState";
@@ -33,7 +35,7 @@ export interface NeedRow {
   at?: number;
   /** who asks: the member's name, or a terminal session's folder and agent */
   who: string;
-  kind: "approval" | "clarify" | "terminal";
+  kind: "approval" | "clarify" | "terminal" | "workflow";
   /** the ask in one line, `code` in backticks */
   text: string;
   /** how long it has waited ("now", "3m") */
@@ -95,6 +97,28 @@ export function terminalNeedRows(list: readonly SessionRec[], agents: AgentInfo[
     }));
 }
 
+/** Item 273b: a workflow run waiting on an `ask` step, listed beside the approvals. It is a row to look at only: Go on and End the
+ *  run stay on the workflow's card (`answerAsk`), so nothing here settles it and no second way round is added. A run that waits
+ *  on a `wait` step asks nothing of the person and is not listed. */
+export function workflowNeedRows(live: Readonly<Record<string, LiveRun>>, runs: readonly RunRec[], nowMs: number, open: (session: string) => void): NeedRow[] {
+  return Object.entries(live).flatMap(([file, l]) => {
+    const step = l.steps[l.step];
+    // A lane is made before any step runs, so a waiting ask without one is not a run to open.
+    if (l.waiting?.kind !== "ask" || step?.kind !== "ask" || !l.session) return [];
+    const session = l.session;
+    const at = l.waiting.at / 1000;
+    // The lane's chat key is gone once its session is, and a row with no chat to show has no face to draw.
+    const key = getSessions().chatKey(session);
+    return [{
+      key: `workflow:${file}:${l.run}:${l.step}`, at: l.waiting.at,
+      who: runs.find((r) => r.id === l.run)?.name ?? file, kind: "workflow" as const,
+      text: t("needs.workflowAsk", { step: l.step + 1, steps: l.steps.length, text: step.text }),
+      age: age(at, nowMs), asked: whenText(at, nowMs), face: key ? <SessionFace chatKey={key} size={32} /> : null,
+      open: () => open(session),
+    }];
+  });
+}
+
 /** The one time a card shows: when it was asked ("Waiting since 09:14"), or how long ago when that is not known. */
 function waited(r: NeedRow): string {
   return r.asked ? t("needs.since", { when: r.asked }) : r.age;
@@ -114,7 +138,7 @@ export function NeedsView({ rows }: { rows: NeedRow[] }) {
                     <span className="need-h">
                       {r.face}
                       <span className="need-who">{[r.who, r.shop, r.role, waited(r)].filter(Boolean).join(" · ")}</span>
-                      <span className="tag warn">{r.kind === "terminal" ? t("ss.needsYou") : r.kind === "approval" ? t("needs.approve") : t("needs.question")}</span>
+                      <span className="tag warn">{r.kind === "terminal" ? t("ss.needsYou") : r.kind === "workflow" ? t("needs.workflow") : r.kind === "approval" ? t("needs.approve") : t("needs.question")}</span>
                     </span>
                     <span className="l1" id={`needs-ask-${i}`}>
                       <AskLine text={r.title ?? r.text} />
@@ -141,8 +165,9 @@ export function NeedsView({ rows }: { rows: NeedRow[] }) {
 export function NeedsPage() {
   const s = useStore();
   const ss = useSessions();
+  const wf = useWorkflows();
   // The ages move on while asks wait.
-  const now = useNow(selectAsks(s).length > 0 || ss.list.some((r) => terminalMark(r)?.status === "needs_you"), 5_000);
-  const rows = [...terminalNeedRows(ss.list, ss.agents, now, (id) => s.openSession(id)), ...needRows(s, now)].sort((a, b) => (b.at ?? 0) - (a.at ?? 0));
+  const now = useNow(selectAsks(s).length > 0 || ss.list.some((r) => terminalMark(r)?.status === "needs_you") || Object.values(wf.live).some((l) => l.waiting?.kind === "ask"), 5_000);
+  const rows = [...terminalNeedRows(ss.list, ss.agents, now, (id) => s.openSession(id)), ...workflowNeedRows(wf.live, wf.runs, now, (id) => s.openSession(id)), ...needRows(s, now)].sort((a, b) => (b.at ?? 0) - (a.at ?? 0));
   return <NeedsView rows={rows} />;
 }

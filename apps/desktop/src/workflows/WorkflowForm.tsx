@@ -9,8 +9,9 @@
 import { useEffect, useRef, useState } from "react";
 import { t, type Key } from "../i18n";
 import type { AgentInfo } from "../sessions/agents";
-import { checkDraft, draftOf, emptyDraft, saveChecked, saveEdit, settleSave, touched, withDay, withNewStep, withoutStep, withStep, type Checked, type Draft, type ScheduleKind } from "./form";
-import { STEPS_MAX, type Workflow, type WorkflowFile } from "./file";
+import { checkDraft, draftOf, emptyDraft, saveChecked, saveEdit, settleSave, STEP_KINDS, touched, withDay, withLevel, withNewStep, withoutStep, withStep, type Checked, type Draft, type ScheduleKind, type StepKind } from "./form";
+import { IF_MAX, STEPS_MAX, WAIT_MAX, type Workflow, type WorkflowFile } from "./file";
+import { WORKFLOW_LEVELS } from "./level";
 import { HOOK_EVENTS } from "./hooks";
 import { getHost } from "../sessions/host";
 import { getWorkflowsHost, type WriteWhy } from "./host";
@@ -93,16 +94,59 @@ export function WorkflowFormView(p: WorkflowFormViewProps) {
       <fieldset className="wf-f wf-steps">
         <legend>{t("wfform.steps")}</legend>
         {d.steps.map((s, i) => (
-          <div className="wf-step" key={i}>
-            <textarea className="dev-in" rows={2} value={s} aria-label={t("wfform.step", { n: i + 1 })} onChange={(e) => p.onDraft(withStep(d, i, e.target.value))} data-testid={`wfform-step-${i}`} />
-            <button type="button" className="st-btn" onClick={() => p.onDraft(withoutStep(d, i))} disabled={d.steps.length === 1 && !s} aria-label={t("wfform.step.remove", { n: i + 1 })} data-testid={`wfform-step-remove-${i}`}>
+          <div className="wf-step wf-step-kind" key={i} data-kind={s.kind}>
+            {/* the first step is the lane's first message, so it has no other kind to choose */}
+            <select className="dev-in" value={s.kind} disabled={i === 0} aria-label={t("wfform.step.kind", { n: i + 1 })} onChange={(e) => p.onDraft(withStep(d, i, { kind: e.target.value as StepKind }))} data-testid={`wfform-step-kind-${i}`}>
+              {STEP_KINDS.map((k) => (
+                <option key={k} value={k}>
+                  {t(`wfform.kind.${k}` as Key)}
+                </option>
+              ))}
+            </select>
+            {(s.kind === "say" || s.kind === "ask") && (
+              <textarea className="dev-in" rows={2} value={s.text} aria-label={t(s.kind === "ask" ? "wfform.step.ask" : "wfform.step", { n: i + 1 })} onChange={(e) => p.onDraft(withStep(d, i, { text: e.target.value }))} data-testid={`wfform-step-${i}`} />
+            )}
+            {s.kind === "wait" && (
+              <label className="wf-step-f">
+                <span>{t("wfform.wait.minutes", { max: WAIT_MAX })}</span>
+                <input type="text" inputMode="numeric" className="dev-in wf-kept" value={s.minutes} aria-label={t("wfform.wait.aria", { n: i + 1 })} onChange={(e) => p.onDraft(withStep(d, i, { minutes: e.target.value }))} autoComplete="off" data-testid={`wfform-step-${i}-minutes`} />
+              </label>
+            )}
+            {s.kind === "if" && (
+              <div className="wf-step-if">
+                <label className="wf-step-f">
+                  <span>{t("wfform.if.has")}</span>
+                  <input type="text" className="dev-in" value={s.has} maxLength={IF_MAX} aria-label={t("wfform.if.has.aria", { n: i + 1 })} onChange={(e) => p.onDraft(withStep(d, i, { has: e.target.value }))} autoComplete="off" data-testid={`wfform-step-${i}-has`} />
+                </label>
+                {(["yes", "no"] as const).map((way) => (
+                  <label className="wf-step-f" key={way}>
+                    <span>{t(`wfform.if.${way}` as Key)}</span>
+                    <select className="dev-in" value={s[way]} onChange={(e) => p.onDraft(withStep(d, i, { [way]: e.target.value }))} data-testid={`wfform-step-${i}-${way}`}>
+                      <option value="end">{t("wfstep.to.end")}</option>
+                      {/* a jump only goes forward: to a step after this one */}
+                      {d.steps.map((_, j) => (j > i ? <option key={j} value={String(j + 1)}>{t("wfstep.to.step", { n: j + 1 })}</option> : null))}
+                      {/* a jump that is no longer to a later step stays visible, so the reader's reason below has something to point at */}
+                      {s[way] !== "end" && !(Number(s[way]) > i + 1 && Number(s[way]) <= d.steps.length) && <option value={s[way]}>{s[way]}</option>}
+                    </select>
+                  </label>
+                ))}
+              </div>
+            )}
+            <button type="button" className="st-btn" onClick={() => p.onDraft(withoutStep(d, i))} disabled={d.steps.length === 1 && !s.text} aria-label={t("wfform.step.remove", { n: i + 1 })} data-testid={`wfform-step-remove-${i}`}>
               ×
             </button>
           </div>
         ))}
-        <button type="button" className="st-btn" onClick={() => p.onDraft(withNewStep(d))} disabled={d.steps.length >= STEPS_MAX} data-testid="wfform-step-add">
-          {t("wfform.step.add")}
-        </button>
+        <div className="wf-step-add">
+          <button type="button" className="st-btn" onClick={() => p.onDraft(withNewStep(d))} disabled={d.steps.length >= STEPS_MAX} data-testid="wfform-step-add">
+            {t("wfform.step.add")}
+          </button>
+          {(["ask", "wait", "if"] as const).map((k) => (
+            <button key={k} type="button" className="st-btn" onClick={() => p.onDraft(withNewStep(d, k))} disabled={d.steps.length >= STEPS_MAX} data-testid={`wfform-step-add-${k}`}>
+              {t(`wfform.step.add.${k}` as Key)}
+            </button>
+          ))}
+        </div>
       </fieldset>
       <label className="wf-f">
         <span>{t("wfform.when")}</span>
@@ -154,6 +198,18 @@ export function WorkflowFormView(p: WorkflowFormViewProps) {
           ))}
         </select>
         {d.webhook && <small className="st-note">{t("wfform.webhook.note")}</small>}
+      </label>
+      <label className="wf-f">
+        <span>{t("wfstep.level")}</span>
+        <select className="dev-in" value={d.level} onChange={(e) => p.onDraft(withLevel(d, e.target.value as Draft["level"]))} data-testid="wfform-level">
+          <option value="">{t("wfform.level.none")}</option>
+          {WORKFLOW_LEVELS.map((lv) => (
+            <option key={lv} value={lv}>
+              {t(`kit.level.${lv}` as Key)}
+            </option>
+          ))}
+        </select>
+        {d.level && <small className="st-note">{t("wfstep.level.note")}</small>}
       </label>
       </fieldset>
       {reason && (

@@ -65,6 +65,7 @@ mod power;
 mod run_as_machine;
 mod review;
 mod preview;
+mod preview_secrets;
 mod preview_view;
 mod pulls;
 mod pull_review;
@@ -77,6 +78,7 @@ mod local_door;
 mod local_socket;
 mod remote_keys;
 mod remote_gate;
+mod remote_passkey;
 #[cfg(all(test, unix))]
 mod pty_bench;
 mod pty_open;
@@ -1587,6 +1589,25 @@ async fn workflows_replace(name: String, text: String, was: String) -> Result<St
         .map_err(|e| e.to_string())?
 }
 
+/// Settings › Workflows' Delete (item 271c): removes a workflow file only while it is still the text whose SHA-256 is `was`
+/// (workflows.rs `remove`), with its allowance. A short code on a refusal (`name`, `link`, `missing`, `changed`, `unwritable`).
+#[tauri::command]
+async fn workflows_remove(name: String, was: String) -> Result<(), String> {
+    let home = user_home()?;
+    tauri::async_runtime::spawn_blocking(move || workflows::remove(&home, &name, &was).map_err(str::to_string)).await.map_err(|e| e.to_string())?
+}
+
+/// Settings › Workflows' Rename (item 271c): moves a workflow file to a new name, only while it is still the text whose SHA-256
+/// is `was`, and never onto a name that is taken (workflows.rs `rename`). Answers the new path, or a short code (`name`,
+/// `exists`, `link`, `missing`, `changed`, `unwritable`). The new name is not allowed to run: the person allows it again.
+#[tauri::command]
+async fn workflows_rename(from: String, to: String, was: String) -> Result<String, String> {
+    let home = user_home()?;
+    tauri::async_runtime::spawn_blocking(move || workflows::rename(&home, &from, &to, &was).map(|p| p.to_string_lossy().into_owned()).map_err(str::to_string))
+        .await
+        .map_err(|e| e.to_string())?
+}
+
 /// Settings › Workflows (item 91): whether a workflow's project is a folder a run may start in (workflows.rs `project`): its real
 /// path, or a short code (`missing`, `link`, `too_broad`, `app_folder`, `not_repo`, `no_git`). Asked when the person allows a
 /// workflow and again before every run. Only reads, and asks git nothing but where its top folder is.
@@ -1891,7 +1912,8 @@ async fn lane_scripts_execute(shell: State<'_, Shell>, worktree: String, kind: S
 async fn lane_scripts_preview_start(shell: State<'_, Shell>, cwd: String, hash: String, env: Vec<(String, String)>, on_event: Channel<serde_json::Value>) -> Result<u32, String> {
     let home = user_home()?;
     let previews = shell.previews.clone();
-    tauri::async_runtime::spawn_blocking(move || previews.start_scripts(&home, std::path::Path::new(&cwd), &hash, &env, move |out| {
+    // as `preview_start`: the project's kept secrets over their samples, in the shell (item 293)
+    tauri::async_runtime::spawn_blocking(move || previews.start_scripts(&home, std::path::Path::new(&cwd), &hash, &preview_secrets::for_start(&home, std::path::Path::new(&cwd), &env), move |out| {
         let _ = on_event.send(match out {
             preview::PreviewOut::Lines(lines) => serde_json::json!({"event": "lines", "lines": lines}),
             preview::PreviewOut::Exit { code, stopped } => serde_json::json!({"event": "exit", "code": code, "stopped": stopped}),
@@ -2109,6 +2131,9 @@ async fn preview_start(shell: State<'_, Shell>, cwd: String, argv: Vec<String>, 
     let home = user_home()?;
     let previews = shell.previews.clone();
     tauri::async_runtime::spawn_blocking(move || {
+        // the project's secrets kept in the keychain go over their samples here, in the shell, so the page never holds one
+        // (item 293, preview_secrets.rs)
+        let env = preview_secrets::for_start(&home, std::path::Path::new(&cwd), &env);
         previews.start(&home, std::path::Path::new(&cwd), &argv, &package, &env, move |out| {
             let _ = on_event.send(match out {
                 preview::PreviewOut::Lines(lines) => serde_json::json!({"event": "lines", "lines": lines}),
@@ -2118,6 +2143,32 @@ async fn preview_start(shell: State<'_, Shell>, cwd: String, argv: Vec<String>, 
     })
     .await
     .map_err(|e| e.to_string())?
+}
+
+/// Keep `value` in the macOS keychain as secret `name` of the project at `root`, for its lanes' previews (item 293,
+/// preview_secrets.rs). The value is never handed back to the page. Refusals: `bad_name`, `bad_value`, `bad_project`,
+/// `keychain`, `unavailable`.
+#[tauri::command]
+async fn preview_secret_save(root: String, name: String, value: String) -> Result<(), String> {
+    let value = zeroize::Zeroizing::new(value);
+    let home = user_home()?;
+    tauri::async_runtime::spawn_blocking(move || preview_secrets::save(&home, &root, &name, &value)).await.map_err(|e| e.to_string())?
+}
+
+/// Remove secret `name` of the project at `root` (or the project a lane's folder was made from) from the keychain: its previews
+/// run on the sample again.
+#[tauri::command]
+async fn preview_secret_remove(root: String, name: String) -> Result<(), String> {
+    let home = user_home()?;
+    tauri::async_runtime::spawn_blocking(move || preview_secrets::remove(&home, &root, &name)).await.map_err(|e| e.to_string())?
+}
+
+/// Which of `names` the project at `root` (or the project a lane's folder was made from) keeps in the keychain, without reading
+/// a value.
+#[tauri::command]
+async fn preview_secrets_kept(root: String, names: Vec<String>) -> Result<Vec<String>, String> {
+    let home = user_home()?;
+    tauri::async_runtime::spawn_blocking(move || preview_secrets::kept(&home, &root, &names)).await.map_err(|e| e.to_string())?
 }
 
 /// Stop preview `id` and everything it started (its process group, as a chat's close stops a chat): `stopping`, or `gone`
@@ -3178,6 +3229,8 @@ fn commands(invoke: tauri::ipc::Invoke) -> bool {
         workflows_folder,
         workflows_write,
         workflows_replace,
+        workflows_remove,
+        workflows_rename,
         workflows_project,
         workflows_allowed,
         workflows_allow,
@@ -3271,6 +3324,9 @@ fn commands(invoke: tauri::ipc::Invoke) -> bool {
         preview_stop,
         preview_close_all,
         preview_open,
+        preview_secret_save,
+        preview_secret_remove,
+        preview_secrets_kept,
         host_name,
         asks_badge,
         tasks_status,
@@ -3325,6 +3381,11 @@ fn commands(invoke: tauri::ipc::Invoke) -> bool {
         remote_gate::remote_gate_end,
         remote_gate::remote_gate_reset,
         remote_gate::remote_gate_file,
+        remote_gate::remote_passkey_begin,
+        remote_gate::remote_passkey_issue,
+        remote_gate::remote_passkey_verify,
+        remote_gate::remote_passkey_spend,
+        remote_gate::remote_passkey_revoke,
         remote_pairing,
         remote_host_make,
         remote_host_sign,

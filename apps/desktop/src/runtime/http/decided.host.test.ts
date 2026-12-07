@@ -502,7 +502,7 @@ describe("several shops", () => {
   it("names a helper by the note they passed on at that shop, and no other shop's", async () => {
     const passed = { by: "helper-mint", name: "Mint", note: "Over to you.", at: iso(T0 + 150_000) };
     const { shops, store } = await openedShops();
-    // Mint's note is on the open refund at Baan Mali, so her name is Baan Mali's to say, never Ran Pa Noi's
+    // Mint's note is on the open refund at Northlight Studio, so her name is Northlight Studio's to say, never Ran Pa Noi's
     shops.approvals[SHOP_A.id] = [approvalJson({ id: "a-refund", kind: "money", detail: { operationType: "shopee.refund", targetResourceId: "SP-1" }, passedOn: passed }), ...shops.approvals[SHOP_A.id]];
     await vi.advanceTimersByTimeAsync(POLL_MS);
     await settled();
@@ -528,7 +528,7 @@ describe("several shops", () => {
     shops.recent[SHOP_B.id] = [settledJson("decided", { id: "b-reply-1", at: AT }), settledJson("decided", { id: "b-reply-2", at: AT, option: "decline" })];
     await vi.advanceTimersByTimeAsync(POLL_MS);
     await settled();
-    // Ran Pa Noi's cards closed with their words while Baan Mali's read is still on its way
+    // Ran Pa Noi's cards closed with their words while Northlight Studio's read is still on its way
     expect(shopCard(store, "b-reply-1")?.expiredNote).toBe(`Approved by ${SHOP_B.ownerName} at ${at}`);
     expect(shopCard(store, "b-reply-2")?.expiredNote).toBe(`Declined by ${SHOP_B.ownerName} at ${at}`);
     expect(shopCard(store, "a-reply")).not.toHaveProperty("expired");
@@ -555,7 +555,7 @@ describe("several shops", () => {
   });
 
   it("closes a card whose request ran out of time as timed out when the read does not say, as before", async () => {
-    // Baan Mali's reply expires half a minute after the person's computer first read it, so the next minute's read finds it past
+    // Northlight Studio's reply expires half a minute after the person's computer first read it, so the next minute's read finds it past
     const { api, shops, store } = await openedShops(undefined, { expiresAt: NOW + 30_000 });
     shops.approvals[SHOP_A.id] = [];
     await vi.advanceTimersByTimeAsync(POLL_MS);

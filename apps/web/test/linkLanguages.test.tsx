@@ -1,4 +1,4 @@
-import { render, screen, within } from "@testing-library/react";
+import { render, screen, waitFor, within } from "@testing-library/react";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { createFakeApi, DEMO_JOIN_TOKENS } from "../src/api/fake";
 import { App } from "../src/App";
@@ -44,7 +44,8 @@ describe.each(OTHER_LANGUAGES)("a visitor whose browser is set to %s", (locale) 
     expect(screen.getByText(s.customerWrote(view.customerName))).toBeTruthy();
     expect(screen.getByTestId("reply-text").textContent).toBe(view.replyText);
     expect(screen.getByText(view.customerMessage).getAttribute("lang")).toBe("th");
-    expect(document.title).toBe(s.documentTitle);
+    // The title is set in a passive effect, which can run just after the content is in the page.
+    await waitFor(() => expect(document.title).toBe(s.documentTitle));
     expect(document.documentElement.lang).toBe(LINK_LANG_TAG[locale]);
     expect(screen.queryByRole("button", { name: "Approve" })).toBeNull();
   });

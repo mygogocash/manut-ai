@@ -1,4 +1,4 @@
-import { act, fireEvent, render, screen, within } from "@testing-library/react";
+import { act, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { describe, expect, it, vi } from "vitest";
 // The page every path is served, read as text: what it loads before the app runs.
 import indexHtml from "../index.html?raw";
@@ -64,7 +64,8 @@ describe("routing", () => {
     fireEvent.click(screen.getByRole("link", { name: "Join a workspace: the invite works" }));
     expect(window.location.pathname).toBe("/join/demo-join");
     expect(await screen.findByRole("heading", { name: "You've been invited to help with a workspace on Manut AI" })).toBeTruthy();
-    expect(document.title).toBe("Join a workspace");
+    // The title is set in a passive effect, which can run just after the content is in the page.
+    await waitFor(() => expect(document.title).toBe("Join a workspace"));
   });
 
   it("draws the receipt and the hand-off to the app for sample data only: a live environment does not know their paths", () => {

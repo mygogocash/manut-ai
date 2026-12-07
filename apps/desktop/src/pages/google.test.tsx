@@ -38,7 +38,7 @@ const at = (month: number, day: number, hour = 9) => new Date(2026, month - 1, d
 const CONSENT = "https://accounts.google.test/o/oauth2/v2/auth?state=mgs1.SECRET-STATE-55&code_challenge=SECRET-CHALLENGE-77";
 
 const SHEET = {
-  title: "Manut AI books: Baan Mali",
+  title: "Manut AI books: Northlight Studio",
   url: "https://docs.google.com/spreadsheets/d/sheet1/edit",
   sent: [
     { month: "2026-10", at: at(11, 3), rows: 41, outcome: "confirmed" as const },
@@ -110,7 +110,7 @@ describe("how the row is said", () => {
   it("says each state the boards draw: connected with the sheet and what was last sent, no sheet yet, not connected, broken, and off", () => {
     // The row is named for the sheet when there is one, and for Google Sheets when there is not.
     expect(googleRow(WORKING, NOW)).toEqual({
-      name: "Manut AI books: Baan Mali",
+      name: "Manut AI books: Northlight Studio",
       tag: { text: "Connected", tone: "ok" },
       lines: ["Last sent: October 2026, on 3 November."],
     });
@@ -127,7 +127,7 @@ describe("how the row is said", () => {
       lines: ["Not connected. Connect it and Ton can add each month's books to a sheet in your Google Drive, after you approve."],
     });
     expect(googleRow(BROKEN, NOW)).toEqual({
-      name: "Manut AI books: Baan Mali",
+      name: "Manut AI books: Northlight Studio",
       tag: { text: "Needs connecting again", tone: "warn" },
       lines: ["Google no longer lets Manut AI into your sheet: the access was removed or ran out."],
     });
@@ -358,11 +358,11 @@ describe("the row", () => {
     const html = pane(props());
     expect(words(html)).toBe(
       "Google Sheets Ton can keep each month's books in a Google Sheet in your Google Drive. Ton asks you first, every time. " +
-        "G Manut AI books: Baan Mali Last sent: October 2026, on 3 November. Connected Send a month's books Open the sheet Disconnect",
+        "G Manut AI books: Northlight Studio Last sent: October 2026, on 3 November. Connected Send a month's books Open the sheet Disconnect",
     );
     expect(byTestId(GooglePane({ p: props() }), "google-tag").map((e) => e.props.className)).toEqual(["tag ok"]);
     expect(byTestId(GooglePane({ p: props() }), "google-row")[0]?.props["data-state"]).toBe("working");
-    expect(byTestId(GooglePane({ p: props() }), "google-name")[0]?.props.children).toBe("Manut AI books: Baan Mali");
+    expect(byTestId(GooglePane({ p: props() }), "google-name")[0]?.props.children).toBe("Manut AI books: Northlight Studio");
     expect(byTestId(GooglePane({ p: props() }), "google-connect")).toHaveLength(0);
   });
 

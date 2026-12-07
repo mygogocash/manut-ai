@@ -157,6 +157,7 @@ test("text size moves answers, messages and the composer a step along the board'
     text: "large",
     width: "medium",
     faces: "move",
+    font: "system",
     v: 2,
   });
   await page.evaluate(() => sessionStorage.setItem("kept", "1"));
@@ -165,6 +166,22 @@ test("text size moves answers, messages and the composer a step along the board'
   // chosen since the board's look: kept
   await expect(page.locator("html")).toHaveAttribute("data-bubbles", "soft");
   await expect(page.locator("html")).toHaveAttribute("data-text", "large");
+});
+
+test("the font is the computer's own until chosen, then changes the whole app and stays after a reload (item 99e)", async ({ page }) => {
+  await open(page);
+  const body = () => page.evaluate(() => getComputedStyle(document.body).fontFamily);
+  await expect(page.locator("html")).toHaveAttribute("data-font", "system");
+  expect(await body()).not.toContain("Geist");
+  await appearance(page);
+  await page.getByTestId("font-seg").getByRole("radio", { name: "Geist" }).click();
+  await expect(page.locator("html")).toHaveAttribute("data-font", "geist");
+  expect(await body()).toMatch(/^"?Geist"?,/);
+  await page.getByTestId("font-seg").getByRole("radio", { name: "Source Serif" }).click();
+  expect(await body()).toMatch(/^"?Source Serif 4"?,/);
+  await page.evaluate(() => sessionStorage.setItem("kept", "1"));
+  await page.reload();
+  await expect(page.locator("html")).toHaveAttribute("data-font", "serif");
 });
 
 test("a bad saved look falls back to the defaults", async ({ page }) => {

@@ -44,7 +44,7 @@ test("reads as one conversation across a rollover, with the waiting requests whe
   expect(messages).toContain("cht-practice-2/m1");
   expect(messages.indexOf("cht-practice-1/m8") + 1).toBe(messages.indexOf("cht-practice-2/m1"));
   await expect(page.getByTestId("companion-thread").locator("hr, [role=separator]")).toHaveCount(0);
-  // Baan Mali's late-parcel reply was asked 25 minutes ago: after the message of 49 minutes ago, before the one of 15.
+  // Northlight Studio's late-parcel reply was asked 25 minutes ago: after the message of 49 minutes ago, before the one of 15.
   const at = (key: string) => keys.indexOf(key);
   expect(at("cht-practice-2/m2")).toBeLessThan(at("ask:practice-bm-late"));
   expect(at("ask:practice-bm-late")).toBeLessThan(at("cht-practice-2/m3"));
@@ -77,7 +77,7 @@ test("answers a request only by its own buttons: scrolling and swiping answer no
   expect(decisions).toEqual([]);
 
   await late.getByRole("button", { name: "Approve" }).tap();
-  await expect(receipt(page, "practice-bm-late", "Approved and sent.", /Approved by/)).toBeVisible();
+  await expect(receipt(page, "practice-bm-late", "Approved. Practice sends nothing.", /Approved by/)).toBeVisible();
   await expect(page.locator("[data-ask='practice-bm-late']").getByRole("button", { name: "Approve" })).toHaveCount(0);
 });
 

@@ -5,7 +5,7 @@
 // It is in a build only with `VITE_PHONE_TOUR=1`, and it prints through the shell's `spike_report`, which only the
 // shell's `spike` feature has: the app people install has neither.
 import { invoke } from "@tauri-apps/api/core";
-import type { AppStrings } from "../../web/src/app/strings";
+import type { AppStrings } from "@manut/mobile-ui";
 import { TABLET } from "@manut/mobile-ui/frame";
 import type { PhoneWords } from "./strings";
 

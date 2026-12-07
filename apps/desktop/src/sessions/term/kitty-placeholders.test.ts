@@ -40,7 +40,7 @@ function deferredDecode() {
     calls++;
     return new Promise<Picture>((r) => waiting.push(r));
   };
-  const picture = (w = 1, h = 1) => ({ width: w, height: h, close: () => void closed++ }) as unknown as Picture;
+  const picture = (w = 1, h = 1) => ({ width: w, height: h, close: () => { closed++; } }) as unknown as Picture;
   return { decode, waiting, picture, closed: () => closed, calls: () => calls };
 }
 

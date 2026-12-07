@@ -4,8 +4,7 @@
 // the Live Activity from the push plugin (nativePush.ts, items 241 and 242), and the app's floor under every
 // session (grantFloor.ts): Work at most, never Terminal or Manage.
 import { browserConnect, healthOf, liveBackend, phoneName, type MacBackend, type NativePush, type PhoneConnect } from "@manut/machine-client";
-import type { CloudTransport, OfflineStore } from "@manut/mobile-ui";
-import { practiceBackend, type PracticeBackend } from "../../web/src/app/mac/practice";
+import { type CloudTransport, type OfflineStore, practiceBackend, type PracticeBackend } from "@manut/mobile-ui";
 import { PHONE_MOST, grantFloor } from "./grantFloor";
 import { phoneApi, phoneTransport, type PhoneApi } from "./api";
 import { phoneOffline } from "./offline";

@@ -67,7 +67,7 @@ const props = (over: Partial<PeopleProps> = {}): PeopleProps => ({
   state: { kind: "ready", value: people() },
   ui: PEOPLE_START,
   nowMs: NOW,
-  shop: "Baan Mali",
+  shop: "Northlight Studio",
   only: null,
   dispatch: () => {},
   onInvite: () => {},
@@ -597,7 +597,7 @@ describe("making a change", () => {
 describe("the page, drawn", () => {
   it("draws the canvas's list: the owner marked you, each helper with when they joined, then the invites that wait", () => {
     const html = words(view(props()));
-    expect(html.startsWith("People Invite a helper Who can use Manut AI for Baan Mali 2 people, 1 invited Helpers are free, up to 3. An invite that waits counts as one. ")).toBe(true);
+    expect(html.startsWith("People Invite a helper Who can use Manut AI for Northlight Studio 2 people, 1 invited Helpers are free, up to 3. An invite that waits counts as one. ")).toBe(true);
     expect(html).toContain("Fon (you) Signed in on 1 device Owner");
     expect(html).toContain(
       "Mint Helper since 2 November mint@example.com. Signed in on 2 devices. May set their usual hours Helper Remove What Mint can see See sales, the AI budget and the plan See customer chats and orders",
@@ -684,7 +684,7 @@ describe("the page, drawn", () => {
     expect(byTestId(p, "people-copy")).toHaveLength(0);
     expect(byTestId(p, "people-cancel-invite")).toHaveLength(0);
     // the owner and Mint are the two people; an invite that ran out is not invited
-    expect(words(view(p))).toContain("Who can use Manut AI for Baan Mali 2 people Helpers are free");
+    expect(words(view(p))).toContain("Who can use Manut AI for Northlight Studio 2 people Helpers are free");
   });
 
   it("says plainly that Manut AI does not send the invite, in the form and beside the link", () => {
@@ -748,7 +748,7 @@ describe("the page, drawn", () => {
     const p = props({ ui: ui({ type: "askRemove", helper: "helper-mint" }) });
     const html = words(view(p));
     expect(html).toContain(
-      "Remove Mint? Mint can no longer sign in to Baan Mali. Requests Mint was looking at go back to you. What Mint approved stays as it was. Manut AI keeps Mint's name with it. Remove Mint Keep Mint",
+      "Remove Mint? Mint can no longer sign in to Northlight Studio. Requests Mint was looking at go back to you. What Mint approved stays as it was. Manut AI keeps Mint's name with it. Remove Mint Keep Mint",
     );
     // the question stands in the row: the row's own buttons are not drawn beside it
     expect(byTestId(p, "people-helper")).toHaveLength(0);
