@@ -34,6 +34,9 @@ export interface Departure {
 
 /** What a request made with a shop session came back with: the API's answer, or that the person's place in the shop has
  *  ended, so nothing more is asked of it. */
+/** What a request answers when its caller stopped it before it left: nothing was sent, which `not_sent` says. */
+const NOT_SENT: ShopAnswer = { kind: "refused", status: 0, code: "not_sent", json: null };
+
 export type ShopAnswer = Answer | { kind: "left"; departure: Departure };
 
 export type ShopsList = { ok: true; shops: ShopRow[] } | { ok: false; failure: ReadFailure };
@@ -232,8 +235,8 @@ export class ShopSessions {
   }
 
   /** A POST of `body`, as JSON, with the shop's own session: a decision, or passing a request on. */
-  write(shop: string, path: string, body: unknown): Promise<ShopAnswer> {
-    return this.request(shop, "POST", path, body);
+  write(shop: string, path: string, body: unknown, signal?: AbortSignal): Promise<ShopAnswer> {
+    return this.request(shop, "POST", path, body, undefined, signal);
   }
 
   /** A PUT of `body`, as JSON, with the shop's own session, under the same rules as `write`: the owner giving or withdrawing
@@ -285,7 +288,7 @@ export class ShopSessions {
     return this.session.dropShopSessions(shops);
   }
 
-  private async request(shop: string, method: "GET" | "POST" | "PUT", path: string, body?: unknown, through?: FetchLike): Promise<ShopAnswer> {
+  private async request(shop: string, method: "GET" | "POST" | "PUT", path: string, body?: unknown, through?: FetchLike, signal?: AbortSignal): Promise<ShopAnswer> {
     await this.session.load();
     let held = this.session.shopSession(shop);
     let reopened = false;
@@ -295,12 +298,15 @@ export class ShopSessions {
       held = opened.held;
       reopened = true;
     }
+    // Stop pressed while the session was opened (a wait of its own) sends nothing: the refusal says the request never left.
+    if (signal?.aborted) return NOT_SENT;
     let answer = await this.session.sendAs(held.accessToken, method, path, body, through);
     let ended = departureOf(answer);
     if (!ended && !reopened && answer.kind === "refused" && answer.status === 401) {
       // The session ended (its 30 days, or this device signed out of the shop elsewhere): open the shop again once.
       const opened = await this.open(shop, held.accessToken);
       if (opened.kind !== "open") return opened;
+      if (signal?.aborted) return NOT_SENT;
       answer = await this.session.sendAs(opened.held.accessToken, method, path, body, through);
       ended = departureOf(answer);
     }
