@@ -732,5 +732,9 @@ function Clarify({ bot, item }: { bot: string; item: ClarifyItem }) {
 }
 
 export default function Cards({ bot, item }: SlotProps["cards"]) {
-  return item.kind === "approval" ? <Approval bot={bot} item={item} /> : <Clarify bot={bot} item={item} />;
+  // The card is keyed by the ask's generation as well as its request id: a question the core opened again keeps its item id, so React
+  // would keep the old question's selections and draft under the new one, and Submit could send them with the new stamp. The same
+  // generation, or none, keeps its state across a replay (CodeRabbit, PR 428).
+  const key = `${item.request_id}:${item.ask_gen ?? ""}`;
+  return item.kind === "approval" ? <Approval key={key} bot={bot} item={item} /> : <Clarify key={key} bot={bot} item={item} />;
 }

@@ -28,6 +28,8 @@ vi.mock("../lib/secrets", () => ({ maskSecrets: (text: string) => text }));
 vi.mock("../remote/state", () => ({ resumeRemote: note("resumeRemote") }));
 vi.mock("../machines/client", () => ({ resumeMachines: note("resumeMachines") }));
 vi.mock("../code/codeView", () => ({ codeView: note("codeView") }));
+// item 221: the kept window's take-up, noted (whether the page is in the app is set by each test that cares, with `vi.doMock`)
+vi.mock("./display", () => ({ adoptCarriedWindow: () => (calls.push("adoptCarriedWindow"), Promise.resolve("none")) }));
 
 const page = globalThis as unknown as { document?: unknown };
 const dataset: Record<string, string> = {};
@@ -177,5 +179,26 @@ describe("the page's entry", () => {
     await settle();
     expect(calls.filter((c) => c === "reset")).toHaveLength(1);
     expect(calls.filter((c) => c === "render")).toHaveLength(1);
+  });
+});
+
+// Item 221: a lane window the page before this one left open is taken up once the session list is back, and only in the app.
+describe("a window kept through a load of main's page", () => {
+  it("is taken up after the list is back in the app, once, and never asked about in a browser", async () => {
+    vi.doMock("../lib/tauri", () => ({ inTauri: () => true }));
+    const { startMain } = await import("./main");
+    startMain();
+    startMain();
+    await settle();
+    expect(calls.filter((c) => c === "adoptCarriedWindow")).toHaveLength(1);
+    expect(calls.indexOf("bootResume")).toBeLessThan(calls.indexOf("adoptCarriedWindow"));
+  });
+
+  it("is not asked about with no shell", async () => {
+    vi.doMock("../lib/tauri", () => ({ inTauri: () => false }));
+    const { startMain } = await import("./main");
+    startMain();
+    await settle();
+    expect(calls).not.toContain("adoptCarriedWindow");
   });
 });

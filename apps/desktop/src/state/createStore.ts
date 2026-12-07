@@ -119,7 +119,7 @@ export interface Actions {
   /** `by`: who decided, when it is not the person at this Mac (a paired phone's device id); kept on the card. It never throws: what
    *  it came to is what it answers, so the one entry that reports a settlement (chat/cards/respond.ts) can tell a taken answer from a
    *  refused one and from one whose reply never came. */
-  respondApproval(requestId: string, choice: ApprovalChoice, bot?: string, by?: string): Promise<AnswerRun>;
+  respondApproval(requestId: string, choice: ApprovalChoice, bot?: string, by?: string, askGen?: number): Promise<AnswerRun>;
   /** A helper passes an ask of their shop on to its owner with a note (`approval.pass_on`); the card shows the note once
    *  the runtime took it. */
   passOnApproval(requestId: string, note: string, bot?: string): Promise<void>;
@@ -128,7 +128,7 @@ export interface Actions {
   /** Hides the notice about a shop the person's place in ended. */
   dismissShopNotice(id: string): void;
   /** A text answer for one question, or every answer of an interview at once (one `clarify.respond`). */
-  respondClarify(requestId: string, answer: string | ClarifyAnswers, bot?: string): Promise<void>;
+  respondClarify(requestId: string, answer: string | ClarifyAnswers, bot?: string, askGen?: number): Promise<void>;
   loadElsewhere(bot?: string): Promise<void>;
   loadRoutines(bot?: string): Promise<void>;
   /** Re-read every bot's automations (files only; no gateway). */
@@ -324,7 +324,10 @@ export interface Actions {
   /** Re-read bots.list (names, status, picture revisions). */
   reloadBots(): Promise<void>;
   renameBot(bot: string, name: string): Promise<void>;
-  setAvatar(bot: string, data: string | null): Promise<void>;
+  /** `at` is `shopMark()` read before the picture was prepared: a change of shops since then refuses the upload, so it never goes to a member of the same id in the shop now shown. */
+  setAvatar(bot: string, data: string | null, at?: number): Promise<void>;
+  /** The count of moves of the shop in view so far, to be kept across an await and given back to `setAvatar`. */
+  shopMark(): number;
   botInfo(bot: string): Promise<BotInfo>;
   /** The bot's skills for the composer's `$` picker, read once per bot (`fresh`: read again, e.g. right after an
    *  install); [] when the bridge cannot list them. */
@@ -974,6 +977,14 @@ export function createStore(bridge: BridgeLike, opts: StoreOptions = {}): Store 
             resolve();
           });
         });
+  /** Numbers each rename or face change of a member as it is sent, so a late answer can tell whether a newer one went out. */
+  const looksSent = new Map<string, number>();
+  const lookSeq = (kind: "name" | "face", bot: string): number => {
+    const n = (looksSent.get(`${kind}\n${bot}`) ?? 0) + 1;
+    looksSent.set(`${kind}\n${bot}`, n);
+    return n;
+  };
+  const lookNewest = (kind: "name" | "face", bot: string, n: number): boolean => looksSent.get(`${kind}\n${bot}`) === n;
   const teamRefusal = (words: "team.shopSwitching" | "team.shopMoved", code: "shop_switching" | "shop_moved") => Object.assign(new Error(tr(words)), { code });
   /** A team op for the shop shown. It is refused while a switch's end is unseen, and its answer is refused too when the shop moved while it was
    *  out, as the answer is then the team of the shop the runtime shows by now. A write (any op but a read) is counted while it is out, for a
@@ -1355,15 +1366,15 @@ export function createStore(bridge: BridgeLike, opts: StoreOptions = {}): Store 
         fail(e);
       }
     },
-    async respondApproval(requestId, choice, bot, by) {
+    async respondApproval(requestId, choice, bot, by, askGen) {
       const b = botArg(bot);
       if (!b) return { ok: false };
       try {
         const route = chatRoute(b);
-        if (route) await (by ? route.approve(requestId, choice, by) : route.approve(requestId, choice));
+        if (route) await (askGen !== undefined ? route.approve(requestId, choice, by, askGen) : by ? route.approve(requestId, choice, by) : route.approve(requestId, choice));
         else if (isSessionChat(b)) throw new Error(tr("ask.sessionEnded"));
         else await bridge.request("approval.respond", { bot: b, request_id: requestId, choice });
-        dispatch({ type: "approval.resolved", bot: b, request_id: requestId, choice, ...(by ? { by } : {}) });
+        dispatch({ type: "approval.resolved", bot: b, request_id: requestId, choice, ...(by ? { by } : {}), ...(askGen !== undefined ? { ask_gen: askGen } : {}) });
         return { ok: true };
       } catch (e) {
         fail(e);
@@ -1414,26 +1425,26 @@ export function createStore(bridge: BridgeLike, opts: StoreOptions = {}): Store 
     dismissShopNotice(id) {
       dispatch({ type: "shops.dismiss", id });
     },
-    async respondClarify(requestId, answer, bot) {
+    async respondClarify(requestId, answer, bot, askGen) {
       const b = botArg(bot);
       if (!b) return;
       try {
         const route = chatRoute(b);
         const say = (x: string | ClarifyAnswers) =>
           route
-            ? route.clarify(requestId, x)
+            ? (askGen !== undefined ? route.clarify(requestId, x, askGen) : route.clarify(requestId, x))
             : isSessionChat(b)
               ? Promise.reject(new Error(tr("ask.sessionEnded")))
               : bridge.request("clarify.respond", typeof x === "string" ? { bot: b, request_id: requestId, answer: x } : { bot: b, request_id: requestId, answers: x });
         await say(answer);
         if (typeof answer === "string") {
-          dispatch({ type: "clarify.resolved", bot: b, request_id: requestId, answer });
+          dispatch({ type: "clarify.resolved", bot: b, request_id: requestId, answer, ...(askGen !== undefined ? { ask_gen: askGen } : {}) });
           return;
         }
         const given = Object.values(answer).filter((v) => v !== null).length;
         const total = Object.keys(answer).length;
         const summary = `${given} of ${total}`;
-        dispatch({ type: "clarify.resolved", bot: b, request_id: requestId, answer: summary, answers: answer });
+        dispatch({ type: "clarify.resolved", bot: b, request_id: requestId, answer: summary, answers: answer, ...(askGen !== undefined ? { ask_gen: askGen } : {}) });
       } catch (e) {
         fail(e);
       }
@@ -1800,12 +1811,22 @@ export function createStore(bridge: BridgeLike, opts: StoreOptions = {}): Store 
       );
     },
     reloadBots,
-    async renameBot(bot, name) {
-      const r = await bridge.request("bots.rename", { bot, name });
+    // Held as the team's writes are (`whileShown`): the ops name no shop, so an answer that comes after the shop on the screen moved is
+    // refused and never applied to the member of the same id in the shop now shown, and a switch waits for the write (CodeRabbit, 6 Dec 2026).
+    renameBot: async (bot, name) => {
+      const mine = lookSeq("name", bot);
+      const r = await whileShown(() => bridge.request("bots.rename", { bot, name }));
+      // Two changes of one member can be out at once and answer in either order: only the newest sent may change what is shown.
+      if (!lookNewest("name", bot, mine)) return;
       dispatch({ type: "bots", bots: state.bots.map((b) => (b.name === bot ? { ...b, display_name: r.display_name } : b)) });
     },
-    async setAvatar(bot, data) {
-      const r = await bridge.request("bots.set_avatar", data === null ? { bot, clear: true } : { bot, data });
+    shopMark: () => shopMoves,
+    setAvatar: async (bot, data, at) => {
+      // The picture was prepared after the person chose it, and the shop may have changed in that time (CodeRabbit, 6 Dec 2026).
+      if (at !== undefined && at !== shopMoves) throw teamRefusal("team.shopMoved", "shop_moved");
+      const mine = lookSeq("face", bot);
+      const r = await whileShown(() => bridge.request("bots.set_avatar", data === null ? { bot, clear: true } : { bot, data }));
+      if (!lookNewest("face", bot, mine)) return;
       dispatch({ type: "bots", bots: state.bots.map((b) => (b.name === bot ? { ...b, avatar_rev: r.avatar_rev } : b)) });
     },
     botInfo: (bot) => bridge.request("bots.info", { bot }),

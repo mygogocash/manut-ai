@@ -70,6 +70,9 @@ export const AUDIT_ACTIONS = [
   "routine.ran",
   "team.paused",
   "team.resumed",
+  // A member's display name or face changed (item 238h): the member by its id, never the name or the picture.
+  "team.renamed",
+  "team.face_changed",
   // The owner adding a member to the team from its template, or removing one through the shared removal approval (item
   // 237e). Each names the member by its roster id (`nam`, `pim`, `ton`), which no person wrote.
   "team.member_added",
@@ -261,7 +264,7 @@ export const AUDIT_SUBJECT_KEYS = [
   "chatLinkId",
   // A Stripe Checkout Session's id (`cs_…`, stripe-payments.ts): the payment link it stands for is never kept.
   "checkoutId",
-  // A member of the AI team, by its roster id (`nam`, `pim`, `ton`, routine-store.ts), added or removed by the owner.
+  // A member of the AI team, by its roster id (`nam`, `pim`, `ton`, routine-store.ts): added, removed, renamed or given a face (item 238h).
   "memberId",
   // Which of a helper's two switches the owner turned on or off (`sales`, `chats`; `HELPER_ACCESS` in @manut/people-rules).
   "access",
