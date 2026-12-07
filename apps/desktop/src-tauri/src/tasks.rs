@@ -41,6 +41,9 @@ pub(crate) const MAX_OUT: u64 = 16 << 20;
 const MAX_BODY: usize = 64 * 1024;
 /// The most comments passed to the page.
 const MAX_COMMENTS: usize = 50;
+/// The most named checks carried on a pull request's list summary so a lane's row can name failing checks without
+/// unbounded payloads on repositories with large CI matrices (item 237r).
+pub const CHECK_ITEMS_MAX: usize = 32;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Source {
@@ -251,12 +254,25 @@ pub struct Label {
     pub color: String,
 }
 
+/// One named check carried on a pull request's list summary so a lane's row can name failing and passing checks
+/// without a second host read per request (item 237r).
+#[derive(Clone, Debug, Default, Serialize, PartialEq)]
+pub struct NamedCheck {
+    pub name: String,
+    /// `passed`, `failed`, `pending` or `skipped`
+    pub state: String,
+}
+
 #[derive(Clone, Debug, Default, Serialize, PartialEq)]
 pub struct Checks {
     pub passed: u32,
     pub failed: u32,
     pub pending: u32,
     pub total: u32,
+    /// Bounded, failing-first check names from the list read (`statusCheckRollup` on GitHub), omitted from JSON when
+    /// empty (such as GitLab pipelines, which carry only a status word).
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub items: Vec<NamedCheck>,
 }
 
 #[derive(Clone, Debug, Default, Serialize, PartialEq)]
@@ -411,6 +427,30 @@ fn gh_check_state(c: &Value) -> &'static str {
     }
 }
 
+/// Priority order for bounded check summaries: failing checks come first, then running, then passed, then skipped,
+/// so truncating a large CI matrix at [`CHECK_ITEMS_MAX`] never drops a failing check behind dozens of passing jobs.
+fn check_rank(state: &str) -> u8 {
+    match state {
+        "failed" => 0,
+        "pending" => 1,
+        "passed" => 2,
+        "skipped" => 3,
+        _ => 4,
+    }
+}
+
+/// Non-empty check names from a rollup in stable failing-first order, capped at [`CHECK_ITEMS_MAX`].
+fn named_checks(list: &[Check]) -> Vec<NamedCheck> {
+    let mut items: Vec<NamedCheck> = list
+        .iter()
+        .filter(|c| !c.name.is_empty())
+        .map(|c| NamedCheck { name: c.name.clone(), state: c.state.clone() })
+        .collect();
+    items.sort_by_key(|c| check_rank(&c.state));
+    items.truncate(CHECK_ITEMS_MAX);
+    items
+}
+
 /// A GitHub answer's `statusCheckRollup` counted (a skipped check counts as passed), and each check; none when the answer has
 /// no list there, which is an unknown and never "no checks" (item 251g reads it so; `gh_item` reads it as none). review.rs's
 /// owner's rule counts a merge's checks with it (item 251h), so a check counts the same in Tasks and at a merge.
@@ -426,10 +466,13 @@ pub(crate) fn gh_checks(v: &Value) -> Option<(Checks, Vec<Check>)> {
             _ => sum.pending += 1,
         }
         sum.total += 1;
-        let name = if c.get("name").is_some() { text(c, "name") } else { text(c, "context") };
-        let url = if c.get("detailsUrl").is_some() { text(c, "detailsUrl") } else { text(c, "targetUrl") };
+        let raw_name = text(c, "name");
+        let name = if raw_name.is_empty() { text(c, "context") } else { raw_name };
+        let raw_url = text(c, "detailsUrl");
+        let url = if raw_url.is_empty() { text(c, "targetUrl") } else { raw_url };
         list.push(Check { name: one_line(name, 120), state: st.into(), url: web_url(&url) });
     }
+    sum.items = named_checks(&list);
     Some((sum, list))
 }
 
@@ -1298,6 +1341,47 @@ mod tests {
         // mask.rs (item 205).
         let raw = serde_json::json!({"number": 1, "title": "safe", "body": format!("before ghp_XXXX\n{} after", "X".repeat(32))}).to_string();
         assert_eq!(parse_view(Source::Github, Kind::Issues, &raw).unwrap().body, "before •••• after");
+    }
+
+    #[test]
+    fn named_checks_carry_failing_first_masked_and_bounded() {
+        // Item 237r: list reads carry named checks sorted failing-first, masked, with blank names omitted and large matrices bounded.
+        let secret = format!("ghp_{}", "A".repeat(36));
+        let rollup = serde_json::json!([
+            {"__typename": "CheckRun", "name": "Tests", "status": "COMPLETED", "conclusion": "SUCCESS"},
+            {"__typename": "CheckRun", "name": "   \n\t", "status": "COMPLETED", "conclusion": "FAILURE"},
+            {"__typename": "CheckRun", "name": "deploy", "status": "COMPLETED", "conclusion": "SKIPPED"},
+            {"__typename": "StatusContext", "name": null, "context": "ci/e2e", "state": "PENDING"},
+            {"__typename": "CheckRun", "name": format!("lint {secret}"), "status": "COMPLETED", "conclusion": "FAILURE"}
+        ]);
+        let raw = serde_json::json!([{"number": 12, "title": "x", "state": "OPEN", "statusCheckRollup": rollup}]).to_string();
+        let (p, _) = parse_list(Source::Github, Kind::Changes, 0, None, &raw).unwrap();
+        let c = p.items[0].checks.as_ref().unwrap();
+        assert_eq!((c.passed, c.failed, c.pending, c.total), (2, 2, 1, 5));
+        assert_eq!(
+            c.items,
+            vec![
+                NamedCheck { name: "lint ••••".into(), state: "failed".into() },
+                NamedCheck { name: "ci/e2e".into(), state: "pending".into() },
+                NamedCheck { name: "Tests".into(), state: "passed".into() },
+                NamedCheck { name: "deploy".into(), state: "skipped".into() },
+            ]
+        );
+        assert!(!serde_json::to_string(c).unwrap().contains(&secret));
+
+        // Large CI matrix: 40 passing jobs ahead of one failing job still keep the failing check first inside CHECK_ITEMS_MAX.
+        let mut many: Vec<Value> = (0..40).map(|i| serde_json::json!({"__typename": "CheckRun", "name": format!("job-{i}"), "status": "COMPLETED", "conclusion": "SUCCESS"})).collect();
+        many.push(serde_json::json!({"__typename": "CheckRun", "name": "lint", "status": "COMPLETED", "conclusion": "FAILURE"}));
+        let big = serde_json::json!([{"number": 13, "title": "y", "state": "OPEN", "statusCheckRollup": many}]).to_string();
+        let (pb, _) = parse_list(Source::Github, Kind::Changes, 0, None, &big).unwrap();
+        let cb = pb.items[0].checks.as_ref().unwrap();
+        assert_eq!((cb.passed, cb.failed, cb.pending, cb.total), (40, 1, 0, 41));
+        assert_eq!(cb.items.len(), CHECK_ITEMS_MAX);
+        assert_eq!(cb.items[0], NamedCheck { name: "lint".into(), state: "failed".into() });
+
+        // Empty items omit the `items` key in JSON so count-only hosts keep their existing wire shape.
+        let empty_json = serde_json::to_string(&Checks { passed: 1, total: 1, ..Default::default() }).unwrap();
+        assert!(!empty_json.contains("items"), "{empty_json}");
     }
 
     /// The real smoke on this computer: `cargo test tasks::tests::real_gh -- --ignored --nocapture`. Lists the open

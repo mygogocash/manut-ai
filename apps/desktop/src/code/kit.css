@@ -157,6 +157,16 @@
 .kitp .lane .lline {
   padding: 0 10px 2px;
 }
+/* Named pull request checks on a lane's row (item 237r): semantic state tones matching LaneStep and PullsView. */
+.kitp .lane .lpull-checks[data-tone="ok"] {
+  color: var(--aui-success);
+}
+.kitp .lane .lpull-checks[data-tone="fail"] {
+  color: var(--aui-danger);
+}
+.kitp .lane .lpull-checks[data-tone="run"] {
+  color: var(--aui-info);
+}
 /* A lane whose turn ended while the person was elsewhere (item 167b): its title in weight 600, the brand's one emphasis, until they open
    the lane. It has no colour of its own: the tag keeps the state's, and the line says when the turn finished. */
 .kitp .lane .l1.unread {

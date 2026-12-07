@@ -883,3 +883,125 @@ describe("how far a lane Kit is building has got (item 328)", () => {
     expect(row({ turn: null })).not.toHaveProperty("progress");
   });
 });
+
+describe("each check named on a lane's row (item 237r)", () => {
+  const rowWithChecks = (checks: NonNullable<LaneRow["pull"]>["checks"], extra: Partial<LaneRow> = {}): LaneRow[] =>
+    canvas().map((r, i) =>
+      i === 0
+        ? {
+            ...r,
+            effort: "high",
+            pull: { source: "github", repo: "o/r", number: 12, state: "open", title: "PromptPay QR", checks },
+            ...extra,
+          }
+        : r,
+    );
+
+  it("names failing and passing checks beside the pull request link, matching the canvas", () => {
+    const out = renderToString(
+      createElement(LanesView, {
+        rows: rowWithChecks({
+          passed: 1,
+          failed: 1,
+          pending: 0,
+          total: 2,
+          items: [
+            { name: "lint", state: "failed" },
+            { name: "Tests", state: "passed" },
+          ],
+        }),
+        now: 100_000,
+        onOpen: vi.fn(),
+        onFix: vi.fn(),
+      }),
+    );
+    expect(out).toContain("Pull request #12 (Open)");
+    expect(out).toContain('data-testid="lane-pr-checks"');
+    expect(out).toContain('data-tone="fail"');
+    expect(out).toContain("lint failed. Tests passed.");
+    expect(out).toContain("Ask Kit to fix it");
+  });
+
+  it("uses semantic tones for running and passing named checks, falls back to counts when names are absent, and omits empty checks", () => {
+    const running = renderToString(
+      createElement(LanesView, {
+        rows: rowWithChecks({
+          passed: 1,
+          failed: 0,
+          pending: 1,
+          total: 2,
+          items: [
+            { name: "e2e", state: "pending" },
+            { name: "lint", state: "passed" },
+          ],
+        }),
+        now: 100_000,
+        onOpen: vi.fn(),
+      }),
+    );
+    expect(running).toContain('data-tone="run"');
+    expect(running).toContain("e2e running. lint passed.");
+
+    const passed = renderToString(
+      createElement(LanesView, {
+        rows: rowWithChecks({ passed: 1, failed: 0, pending: 0, total: 1, items: [{ name: "Tests", state: "passed" }] }),
+        now: 100_000,
+        onOpen: vi.fn(),
+      }),
+    );
+    expect(passed).toContain('data-tone="ok"');
+    expect(passed).toContain("Tests passed.");
+
+    const countOnly = renderToString(
+      createElement(LanesView, {
+        rows: rowWithChecks({ passed: 2, failed: 1, pending: 0, total: 3 }),
+        now: 100_000,
+        onOpen: vi.fn(),
+      }),
+    );
+    expect(countOnly).toContain("1 failing");
+
+    const none = renderToString(createElement(LanesView, { rows: rowWithChecks({ passed: 0, failed: 0, pending: 0, total: 0 }), now: 100_000, onOpen: vi.fn() }));
+    expect(none).not.toContain("lane-pr-checks");
+    const unknown = renderToString(createElement(LanesView, { rows: rowWithChecks(null), now: 100_000, onOpen: vi.fn() }));
+    expect(unknown).not.toContain("lane-pr-checks");
+  });
+
+  it("masks secrets in check names and draws cleanly in all four languages", () => {
+    const secret = `ghp_${"D".repeat(36)}`;
+    const masked = renderToString(
+      createElement(LanesView, {
+        rows: rowWithChecks({
+          passed: 0,
+          failed: 1,
+          pending: 0,
+          total: 1,
+          items: [{ name: `lint ${secret}`, state: "failed" }],
+        }),
+        now: 100_000,
+        onOpen: vi.fn(),
+      }),
+    );
+    expect(masked).not.toContain(secret);
+    expect(masked).toContain("lint •••• failed.");
+
+    const named = rowWithChecks({
+      passed: 1,
+      failed: 1,
+      pending: 0,
+      total: 2,
+      items: [
+        { name: "lint", state: "failed" },
+        { name: "Tests", state: "passed" },
+      ],
+    });
+    for (const lang of LANGS) {
+      setLang(lang);
+      const out = renderToString(createElement(LanesView, { rows: named, now: 100_000, onOpen: vi.fn() }));
+      expect(out, lang).toContain("lint");
+      expect(out, lang).toContain("Tests");
+      expect(out, lang).not.toMatch(/prs\.checks\.|\{[a-z]+\}/);
+    }
+    setLang("en");
+  });
+});
