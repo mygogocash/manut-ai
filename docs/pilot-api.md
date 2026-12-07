@@ -4591,7 +4591,7 @@ question and its reason. Every step uses the owner session of the shop the conve
 the switcher shows now. A refusal leaves the row until a fresh read reconciles it. Nothing is retried or newly approved automatically;
 a repeated consumption reuses the same approval. One made in the desktop and never sent to is dropped locally with nothing sent. `thread.open` reads
 the newest page with no query, and `thread.older` reads `GET /v1/chat/threads/{id}?before=<the `next` of the page shown>&limit=50` with the same
-session, for Show older; an answer whose `next` is neither null nor a message id is not read as a page. The reach cards
+session, for Show older; an answer whose `next` is neither null nor a message id is not read as a page. A message that carried a file reads back from either as `files: [{ name, chars }]` on the person's message (item 238d2), drawn as the name alone, since the words are never read back and a length in characters is no size in bytes. The reach cards
 over conversations (item 102l-3, `docs/connected-chat.md`, "What 102l-3 built") use these routes and nothing more: a read, a message
 sent on and a new conversation are each one `POST /v1/chat/messages` the owner pressed for. Their lines are the message's `note` and
 `sentOnFrom` fields (item 102l-5), never part of its words: the desktop posts the words as `text`, Buddy's note as `note` and, for words
