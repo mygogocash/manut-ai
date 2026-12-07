@@ -1,0 +1,143 @@
+// Practice's per-workspace answer style store (item 237x, Settings › How Manut answers): keeps tone, length and bounded
+// instructions per workspace so owners can try Settings › How Manut answers without an API and see those choices flow
+// straight into Manut's prompt (`buddyPrompt` in `@manut/agent-prompts`).
+//
+// Durable Practice workspaces (such as `OWN_SHOP`) persist to localStorage and verify read-back so a full or refused
+// storage surfaces "Couldn't save" rather than silently dropping changes. Ephemeral Practice workspaces (`practice:made-*`)
+// stay in memory for the session, and Noi Photography (`HELPED_SHOP`) exposes Noi's read-only workspace style while
+// refusing writes with `owner_only`.
+import { t } from "../../i18n";
+import {
+  DEFAULT_ANSWER_STYLE,
+  isAnswerLength,
+  isAnswerTone,
+  MAX_ANSWER_INSTRUCTIONS_CHARS,
+  validateAnswerStyle,
+  type AnswerStyle,
+  type WorkspaceAnswerStyle,
+} from "../answerStyle";
+import { OpError } from "./host";
+import { MADE_SHOP } from "./shops";
+
+export const ANSWER_STYLE_STORAGE_PREFIX = "manut.answers.v1:";
+
+type StoredEntry = AnswerStyle & { at: number | null };
+type StorageLike = Pick<Storage, "getItem" | "setItem">;
+
+const HELPED_STYLE: StoredEntry = {
+  tone: "formal",
+  length: "short",
+  instructions: "Address clients politely by name.",
+  at: 1,
+};
+
+function browserStorage(): StorageLike | null {
+  try {
+    return typeof localStorage !== "undefined" ? localStorage : null;
+  } catch {
+    return null;
+  }
+}
+
+function parseStored(raw: string | null): StoredEntry | null {
+  if (!raw) return null;
+  try {
+    const parsed = JSON.parse(raw) as Record<string, unknown>;
+    if (!parsed || typeof parsed !== "object" || Array.isArray(parsed)) return null;
+    if (!isAnswerTone(parsed.tone) || !isAnswerLength(parsed.length) || typeof parsed.instructions !== "string") return null;
+    const checked = validateAnswerStyle(parsed);
+    if (!checked.ok) return null;
+    const at = parsed.at === null || (typeof parsed.at === "number" && Number.isFinite(parsed.at)) ? parsed.at : null;
+    return { ...checked.style, at };
+  } catch {
+    return null;
+  }
+}
+
+/** Synchronously reads a durable Practice workspace's persisted answer style when available (for initial SSR/render). */
+export function readStoredPracticeAnswerStyle(
+  shop: string,
+  storage: StorageLike | null = browserStorage(),
+): StoredEntry | null {
+  if (!storage || shop.startsWith(MADE_SHOP)) return null;
+  try {
+    return parseStored(storage.getItem(`${ANSWER_STYLE_STORAGE_PREFIX}${shop}`));
+  } catch {
+    return null;
+  }
+}
+
+export class PracticeAnswerStyle {
+  private readonly kept = new Map<string, StoredEntry>();
+  private readonly ownShop: string;
+  private readonly helpedShop: string;
+  private readonly injectedStorage: StorageLike | null | undefined;
+
+  constructor(ownShop: string, helpedShop: string, boot: number, storage?: StorageLike | null) {
+    this.ownShop = ownShop;
+    this.helpedShop = helpedShop;
+    this.injectedStorage = storage;
+    this.kept.set(helpedShop, { ...HELPED_STYLE, at: Math.max(1, boot - 7 * 24 * 3600) });
+    const savedOwn = readStoredPracticeAnswerStyle(ownShop, this.activeStorage());
+    if (savedOwn) this.kept.set(ownShop, savedOwn);
+  }
+
+  private activeStorage(): StorageLike | null {
+    return this.injectedStorage === undefined ? browserStorage() : this.injectedStorage;
+  }
+
+  private persists(shop: string): boolean {
+    return shop === this.ownShop && !shop.startsWith(MADE_SHOP) && this.activeStorage() !== null;
+  }
+
+  /** Reads `shop`'s answer style, refreshing durable storage when present so external/reloaded writes or cleared storage are reflected. */
+  read(shop: string, editable: boolean): WorkspaceAnswerStyle {
+    const store = this.activeStorage();
+    if (this.persists(shop) && store) {
+      const stored = readStoredPracticeAnswerStyle(shop, store);
+      if (stored) this.kept.set(shop, stored);
+      else this.kept.delete(shop);
+    }
+    const entry = this.kept.get(shop) ?? { ...DEFAULT_ANSWER_STYLE, at: null };
+    return { shop, tone: entry.tone, length: entry.length, instructions: entry.instructions, editable, at: entry.at };
+  }
+
+  /** Validates and saves `input` for `shop`, checking storage read-back for durable workspaces so refused writes throw. */
+  set(shop: string, input: { tone: unknown; length: unknown; instructions: unknown }, now: number): WorkspaceAnswerStyle {
+    if (shop === this.helpedShop) throw new OpError("owner_only", t("ans.err.ownerOnly"));
+    const checked = validateAnswerStyle(input);
+    if (!checked.ok) {
+      if (checked.reason === "too_long") {
+        throw new OpError("too_long", t("ans.err.tooLong", { max: MAX_ANSWER_INSTRUCTIONS_CHARS }));
+      }
+      if (checked.reason === "weakens_approvals") {
+        throw new OpError("weakens_approvals", t("ans.err.weakensApprovals"));
+      }
+      throw new OpError("invalid_request", t("rt.change.refused"));
+    }
+    const next: StoredEntry = { ...checked.style, at: now };
+    const store = this.activeStorage();
+    if (this.persists(shop) && store) {
+      const storageKey = `${ANSWER_STYLE_STORAGE_PREFIX}${shop}`;
+      const serialized = JSON.stringify(next);
+      try {
+        store.setItem(storageKey, serialized);
+        if (store.getItem(storageKey) !== serialized) {
+          throw new OpError("storage_refused", t("set.saveNotKept"));
+        }
+      } catch (error) {
+        if (error instanceof OpError) throw error;
+        throw new OpError("storage_refused", t("set.saveNotKept"));
+      }
+    }
+    this.kept.set(shop, next);
+    return { shop, ...next, editable: true };
+  }
+
+  /** Returns the workspace's answer style for `buddyPrompt` once configured (or undefined when untouched at defaults). */
+  forPrompt(shop: string): AnswerStyle | undefined {
+    const entry = this.read(shop, shop !== this.helpedShop);
+    if (entry.at === null) return undefined;
+    return { tone: entry.tone, length: entry.length, instructions: entry.instructions };
+  }
+}

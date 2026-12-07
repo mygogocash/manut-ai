@@ -16,6 +16,7 @@ import { WorktreesPage } from "./WorktreesPage";
 import { SourceControlPage } from "./SourceControlPage";
 import { ArtifactLinksPage } from "./ArtifactLinksPage";
 import { SharingPage } from "./SharingPage";
+import { HowAnswersPage } from "./HowAnswersPage";
 import { RemotePage } from "./RemotePage";
 import { MachinesPage } from "./MachinesPage";
 import { VoicePage } from "./VoicePage";
@@ -44,6 +45,7 @@ export type Page = { id: string; label: Key; icon: IconName; where: "everyday" |
 const ProvidersView = ({ page }: PageViewProps) => createElement(ProvidersPage, { focus: page === "accounts" ? "accounts" : undefined });
 const CodeView = () => createElement(CodePreferences);
 const BuddyAiRoute = () => createElement(BuddyAiPage);
+const HowAnswersRoute = () => createElement(HowAnswersPage);
 
 /** Every App page, in the order Settings' list shows each part's pages. */
 export const PAGES: Page[] = [
@@ -67,6 +69,8 @@ export const PAGES: Page[] = [
   { id: "remote", label: "set.remote", icon: "smartphone", where: "hood", view: RemotePage },
   // the machines this desktop paired with: each one's state, Pair a machine, Forget and Revoke (item 108e, MachinesPage.tsx)
   { id: "machines", label: "set.machines", icon: "hard-drive", where: "hood", view: MachinesPage },
+  // how Manut talks, how long and the workspace owner's bounded instructions, kept per workspace (item 237x, HowAnswersPage.tsx)
+  { id: "answers", label: "ans.page", icon: "message", where: "everyday", group: "shop", view: HowAnswersRoute },
   // every live link of the shop, the artifacts' and the chats', with Stop sharing for each (gap-share-chat, SharingPage.tsx). In the
   // Shop group, after the team, its people and its permission: the links are the shop's.
   { id: "sharing", label: "shr.page", icon: "globe", where: "everyday", group: "shop", view: SharingPage },

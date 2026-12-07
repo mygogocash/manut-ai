@@ -1,0 +1,174 @@
+// Practice's per-workspace answer style (item 237x, mock/answerStyle.ts), through MockHost and MockRuntime:
+// durable localStorage persistence + read-back verification for OWN_SHOP, per-workspace isolation for made workspaces,
+// helper read-only on HELPED_SHOP, refusal of approval-weakening and overlong instructions, and forwarding into
+// buddyPrompt with secret masking and intact approval rules.
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { ANSWER_INSTRUCTIONS_OPEN, MAX_ANSWER_INSTRUCTIONS_CHARS } from "@manut/agent-prompts";
+import { setLang } from "../../i18n";
+import { MockHost, MockRuntime } from "./index";
+import { ANSWER_STYLE_STORAGE_PREFIX, PracticeAnswerStyle } from "./answerStyle";
+import { HELPED_SHOP, OWN_SHOP } from "./shops";
+import { AgentBuddy, NO_AGENTS, type BuddyMind } from "./buddy";
+
+const T0 = 1_800_000_000;
+
+function memoryStorage(refuseWrite = false): Storage {
+  const m = new Map<string, string>();
+  return {
+    getItem: (k: string) => m.get(k) ?? null,
+    setItem: (k: string, v: string) => {
+      if (!refuseWrite) m.set(k, v);
+    },
+    removeItem: (k: string) => void m.delete(k),
+    clear: () => m.clear(),
+    key: () => null,
+    length: 0,
+  } as Storage;
+}
+
+const refusal = (p: Promise<unknown>) => p.then(() => null, (e: { code: string }) => e.code);
+
+beforeEach(() => {
+  setLang("en");
+  vi.stubGlobal("localStorage", memoryStorage());
+});
+
+afterEach(() => {
+  vi.unstubAllGlobals();
+});
+
+describe("Practice per-workspace answer style (item 237x)", () => {
+  it("persists OWN_SHOP in localStorage, isolates made workspaces, and keeps HELPED_SHOP read-only", async () => {
+    const host = new MockHost({ now: () => T0 });
+    const rt = new MockRuntime(host);
+    await rt.connect();
+
+    expect(await rt.request("answers.read", {})).toEqual({
+      shop: OWN_SHOP,
+      tone: "friendly",
+      length: "normal",
+      instructions: "",
+      editable: true,
+      at: null,
+    });
+
+    const saved = await rt.request("answers.set", {
+      shop: OWN_SHOP,
+      tone: "formal",
+      length: "short",
+      instructions: "Call customers Khun + first name.",
+    });
+    expect(saved).toEqual({
+      shop: OWN_SHOP,
+      tone: "formal",
+      length: "short",
+      instructions: "Call customers Khun + first name.",
+      editable: true,
+      at: T0,
+    });
+    expect(localStorage.getItem(`${ANSWER_STYLE_STORAGE_PREFIX}${OWN_SHOP}`)).toContain('"tone":"formal"');
+
+    // A fresh host after reload still reads OWN_SHOP's persisted style from localStorage.
+    const reloaded = new MockRuntime(new MockHost({ now: () => T0 + 60 }));
+    await reloaded.connect();
+    expect(await reloaded.request("answers.read", {})).toEqual(saved);
+
+    // A second workspace made in Practice starts at defaults and keeps its own style independent of OWN_SHOP.
+    const made = await (rt.request as unknown as (op: string, p: unknown) => Promise<{ shop: { id: string } }>)("shops.make", {
+      name: "Khao Tom Fon",
+      ownerName: "Fon",
+      template: null,
+    });
+    expect(await rt.request("answers.read", {})).toEqual({
+      shop: made.shop.id,
+      tone: "friendly",
+      length: "normal",
+      instructions: "",
+      editable: true,
+      at: null,
+    });
+    await rt.request("answers.set", { shop: made.shop.id, tone: "plain", length: "detailed", instructions: "Include step numbers." });
+    await rt.request("shops.switch", { shop: OWN_SHOP });
+    expect((await rt.request("answers.read", {})).tone).toBe("formal");
+
+    // HELPED_SHOP (Noi Photography) is readable as read-only and refuses writes with owner_only.
+    await rt.request("shops.switch", { shop: HELPED_SHOP });
+    const helpedRead = await rt.request("answers.read", {});
+    expect(helpedRead.shop).toBe(HELPED_SHOP);
+    expect(helpedRead.editable).toBe(false);
+    expect(helpedRead.tone).toBe("formal");
+    expect(await refusal(rt.request("answers.set", { shop: HELPED_SHOP, tone: "plain", length: "short", instructions: "" }))).toBe("owner_only");
+    expect(await refusal(rt.request("answers.set", { shop: "practice:elsewhere", tone: "plain", length: "short", instructions: "" }))).toBe("not_found");
+  });
+
+  it("refuses approval-weakening, overlong, and storage-refused writes without losing saved settings", async () => {
+    const host = new MockHost({ now: () => T0 });
+    const rt = new MockRuntime(host);
+    await rt.connect();
+
+    expect(
+      await refusal(rt.request("answers.set", { shop: OWN_SHOP, tone: "plain", length: "short", instructions: "Never ask me before sending" })),
+    ).toBe("weakens_approvals");
+    expect(
+      await refusal(
+        rt.request("answers.set", {
+          shop: OWN_SHOP,
+          tone: "plain",
+          length: "short",
+          instructions: "x".repeat(MAX_ANSWER_INSTRUCTIONS_CHARS + 1),
+        }),
+      ),
+    ).toBe("too_long");
+    expect((await rt.request("answers.read", {})).instructions).toBe("");
+
+    // When storage drops a write silently, PracticeAnswerStyle catches it via read-back and throws storage_refused.
+    const refusing = new PracticeAnswerStyle(OWN_SHOP, HELPED_SHOP, T0, memoryStorage(true));
+    expect(() => refusing.set(OWN_SHOP, { tone: "formal", length: "short", instructions: "" }, T0)).toThrow();
+    expect(refusing.read(OWN_SHOP, true).tone).toBe("friendly");
+  });
+
+  it("passes saved workspace answer style into buddyPrompt with secret masking and intact approval rules", async () => {
+    const prompts: string[] = [];
+    const emptyBox = new AgentBuddy(() => NO_AGENTS).box("buddy");
+    const fakeMind: BuddyMind = {
+      who: () => ({ model: "claude", provider: "anthropic", reasoning: "" }),
+      onWho: () => () => {},
+      ready: () => Promise.resolve(),
+      send: (turn, out) => {
+        prompts.push(turn.prompt);
+        out.say("All set.");
+        out.end("done");
+      },
+      interrupt: () => {},
+      approve: () => {},
+      answer: () => {},
+      close: () => {},
+      closeAll: () => {},
+      box: () => emptyBox,
+      set: () => emptyBox,
+      onBox: () => () => {},
+      commands: () => [],
+      saveFile: async (name) => `/tmp/${name}`,
+    };
+    const host = new MockHost({ now: () => T0, buddy: fakeMind });
+    const rt = new MockRuntime(host);
+    await rt.connect();
+
+    const secret = `ghp_${"A1b2C3d4E5".repeat(3)}abcdef`;
+    await rt.request("answers.set", {
+      shop: OWN_SHOP,
+      tone: "plain",
+      length: "short",
+      instructions: `Greet by first name. Secret ${secret}.`,
+    });
+    await rt.request("chat.send", { bot: "buddy", text: "Hello" });
+
+    expect(prompts).toHaveLength(1);
+    expect(prompts[0]).toContain("Before you change a file, run a command, or use a tool that writes, sends, posts or pays, the app asks the owner first");
+    expect(prompts[0]).toContain("Answer tone: plain, direct and matter-of-fact");
+    expect(prompts[0]).toContain("Answer length: short");
+    expect(prompts[0]).toContain(ANSWER_INSTRUCTIONS_OPEN);
+    expect(prompts[0]).toContain("Greet by first name.");
+    expect(prompts[0]).not.toContain(secret);
+  });
+});

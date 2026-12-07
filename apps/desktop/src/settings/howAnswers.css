@@ -1,0 +1,36 @@
+/* Settings › How Manut answers (item 237x): stacked textarea row and character counter using design tokens only. */
+.ans-instructions-row .st-row {
+  flex-direction: column;
+  align-items: stretch;
+  gap: 8px;
+}
+.ans-instructions-row .st-v {
+  justify-content: flex-start;
+  width: 100%;
+}
+.ans-field {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  width: 100%;
+}
+.ans-ta {
+  width: 100%;
+  min-height: 76px;
+  padding: 8px 12px;
+  resize: vertical;
+  line-height: 1.45;
+  font-family: inherit;
+}
+.ans-count {
+  align-self: flex-end;
+  font-size: var(--fs-12);
+  color: var(--aui-muted);
+}
+.ans-count.over {
+  color: var(--aui-danger);
+}
+.ans-ro-text {
+  white-space: pre-wrap;
+  word-break: break-word;
+}

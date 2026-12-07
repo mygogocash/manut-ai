@@ -7,6 +7,7 @@
 // until this runtime answers it. Features the runtime does not have (see `RuntimeCapabilities`) still answer: a read
 // comes back empty and a write is refused with `unsupported`, so a stray call can never hang a screen.
 import { buddyPrompt } from "@manut/agent-prompts";
+import { maskSecrets } from "@manut/mask-secrets";
 import { InMemoryApprovalStore, openTransition, decideTransition, grantAllowance, revokeAllowance, type ApprovalRecord, type StandingAllowance } from "@manut/approval-core";
 import { createRoutine, describeTrigger, nextRun, type Routine } from "@manut/routine-rules";
 import {
@@ -63,6 +64,7 @@ import {
 import { HELPED_INTRO, HELPED_REFUSAL, HELPED_SHOP, MADE_SHOP, OWN_SHOP, PRACTICE_OWNER_CODE, sampleAsks, sampleShops, SHOPS_SAID, type WaitingAsk } from "./shops";
 import { PracticeHelperPlace, PracticePeople, type PeopleResult } from "./people";
 import { PracticeGoogle, readPracticeGoogleStart, type GoogleResult } from "./google";
+import { PracticeAnswerStyle } from "./answerStyle";
 import { PracticeConsent } from "./consent";
 import { isShopTemplateId, MADE_SHOPS_LIMIT, shopNameOf } from "../makeShop";
 import { OWNER_CODE_LIFE_MS } from "../ownerCode";
@@ -248,6 +250,8 @@ export class MockHost {
   private google = new PracticeGoogle(0);
   /** The consent to cloud work of the person's own shop and of the shops they made here, for Settings › Permission (consent.ts). */
   private consent = new PracticeConsent(OWN_SHOP, 0);
+  /** Per-workspace answer style (tone, length, bounded instructions) for Settings › How Manut answers (item 237x). */
+  private answerStyle = new PracticeAnswerStyle(OWN_SHOP, HELPED_SHOP, 0);
 
   /** What answers Buddy: the person's own coding agent (buddy.ts). */
   private readonly mind: BuddyMind;
@@ -338,6 +342,7 @@ export class MockHost {
     this.helped = new PracticeHelperPlace();
     this.google = new PracticeGoogle(boot, readPracticeGoogleStart());
     this.consent = new PracticeConsent(OWN_SHOP, boot);
+    this.answerStyle = new PracticeAnswerStyle(OWN_SHOP, HELPED_SHOP, boot);
     this.routines = ROUTINE_SEED.map((input) => {
       const made = createRoutine(input);
       if (!made.ok) throw new Error(`the staged routine "${input.name}" was refused: ${made.reason}`);
@@ -808,13 +813,15 @@ export class MockHost {
     return rows.slice(0, Math.max(last, 0)).flatMap((m) => ((m.role === "user" || m.role === "assistant") && !m.id.startsWith("seed-") ? [{ role: m.role, text: m.text }] : []));
   }
 
-  /** Buddy's instructions for the shop the person views: the sample shop, what its team knows, and its members. */
+  /** Buddy's instructions for the shop the person views: the sample shop, what its team knows, its answer style and its members. */
   private buddyInstructions(): string {
+    const answerStyle = this.answerStyle.forPrompt(this.shop);
     return buddyPrompt({
       shop: { name: "the sample workspace", sells: "brand and web design for small businesses" },
       memory: this.memory,
       team: BOT_SEED.filter((b) => !b.is_default).map((b) => ({ name: this.bots[b.name]?.display_name || b.display_name, role: b.description.toLowerCase() })),
       practice: true,
+      ...(answerStyle ? { answerStyle, mask: maskSecrets } : {}),
     });
   }
 
@@ -1719,6 +1726,16 @@ export class MockHost {
       if (typeof p.cloudWork !== "boolean") throw new OpError("invalid_request", "Say true to allow cloud work or false to take it back.");
       return this.consent.set(p.shop, p.cloudWork, this.now());
     }),
+
+    // ---- Settings › How Manut answers (item 237x): readable by both owner and helper (read-only on HELPED_SHOP),
+    // writable by owner alone with validation and approval-invariance refusal.
+    "answers.read": () => this.answerStyle.read(this.shop, this.shop !== HELPED_SHOP),
+    "answers.set": (p) => {
+      const target = this.shopRows().find((r) => r.id === p.shop);
+      if (!target) throw new OpError("not_found", t("rt.notFound"));
+      if (target.role !== "owner") throw new OpError("owner_only", t("ans.err.ownerOnly"));
+      return this.answerStyle.set(p.shop, p, this.now());
+    },
 
     // ---- The side menu's budget pill (item 247b): Practice calls no paid model and keeps no budget, so it has none to show, and a
     // made-up month would be a figure nobody spent.

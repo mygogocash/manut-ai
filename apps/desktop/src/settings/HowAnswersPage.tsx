@@ -1,0 +1,449 @@
+// Settings › How Manut answers (item 237x; docs/design/redesign/flows/account.md:160): how Manut talks, how long
+// answers should be, and the workspace owner's own instructions, persisted per workspace and passed to `@manut/agent-prompts`.
+//
+// `HowAnswersView` renders any given state purely (for unit tests and SSR); `HowAnswersPage` syncs with the active
+// workspace through the runtime (`answers.read` / `answers.set`), serializes writes per workspace so rapid changes never
+// land out of order, ignores stale responses after switching workspaces, and enforces read-only presentation for helpers.
+import { useEffect, useRef, useState } from "react";
+import "./howAnswers.css";
+import { t, type Key } from "../i18n";
+import { composing } from "../lib/ime";
+import { createRuntime, runtimeKind, type RuntimeAdapter } from "../runtime";
+import {
+  ANSWER_LENGTHS,
+  ANSWER_TONES,
+  checkAnswerInstructions,
+  DEFAULT_ANSWER_STYLE,
+  instructionCharCount,
+  MAX_ANSWER_INSTRUCTIONS_CHARS,
+  type AnswerLength,
+  type AnswerStyle,
+  type AnswerTone,
+} from "../runtime/answerStyle";
+import { readStoredPracticeAnswerStyle } from "../runtime/mock/answerStyle";
+import { useStore } from "../state/store";
+import { Modes } from "./window/controls";
+import { useRowSave } from "./window/rowSave";
+import { SavedRow } from "./window/SavedRow";
+import { NO_CHANGE } from "./window/save";
+
+const TONE_LABEL: Record<AnswerTone, Key> = {
+  friendly: "ans.tone.friendly",
+  plain: "ans.tone.plain",
+  formal: "ans.tone.formal",
+};
+
+const TONE_SAMPLE: Record<AnswerTone, Key> = {
+  friendly: "ans.tone.sample.friendly",
+  plain: "ans.tone.sample.plain",
+  formal: "ans.tone.sample.formal",
+};
+
+const LENGTH_LABEL: Record<AnswerLength, Key> = {
+  short: "ans.length.short",
+  normal: "ans.length.normal",
+  detailed: "ans.length.detailed",
+};
+
+const LENGTH_SAMPLE: Record<AnswerLength, Key> = {
+  short: "ans.length.sample.short",
+  normal: "ans.length.sample.normal",
+  detailed: "ans.length.sample.detailed",
+};
+
+export interface HowAnswersViewProps {
+  style: AnswerStyle;
+  /** True when the signed-in person owns this workspace; false renders choices read-only for helpers. */
+  editable: boolean;
+  /** True when the workspace cannot reach the server; rows show "Offline" in place of controls. */
+  offline: boolean;
+  /** Non-null when loading the workspace's settings failed for a reason other than offline. */
+  loadError: string | null;
+  onTone: (tone: AnswerTone) => Promise<void> | void;
+  onLength: (length: AnswerLength) => Promise<void> | void;
+  onInstructions: (instructions: string) => Promise<void> | void;
+}
+
+/** Free-text workspace instructions field inside a `SavedRow`: saves on blur or Mod+Enter (guarded against IME
+ *  composition), restores saved text on Escape without closing the Settings window, shows a live code-point counter,
+ *  and refuses overlong or approval-weakening text before persisting. */
+function InstructionsField({
+  saved,
+  onSave,
+}: {
+  saved: string;
+  onSave: (instructions: string) => Promise<void> | void;
+}) {
+  const run = useRowSave();
+  const [draft, setDraft] = useState(saved);
+  const [seenSaved, setSeenSaved] = useState(saved);
+  const [rejected, setRejected] = useState(false);
+
+  // Sync draft when switching workspaces or receiving a fresh server value.
+  if (seenSaved !== saved) {
+    setSeenSaved(saved);
+    setDraft(saved);
+    setRejected(false);
+  }
+
+  const count = instructionCharCount(draft);
+  const over = count > MAX_ANSWER_INSTRUCTIONS_CHARS;
+
+  const commit = () => {
+    const checked = checkAnswerInstructions(draft);
+    if (!checked.ok) {
+      setRejected(true);
+      const reason =
+        checked.reason === "too_long"
+          ? t("ans.err.tooLong", { max: MAX_ANSWER_INSTRUCTIONS_CHARS })
+          : t("ans.err.weakensApprovals");
+      run(() => {
+        throw new Error(reason);
+      });
+      return;
+    }
+    if (checked.instructions === saved) {
+      setRejected(false);
+      if (draft !== saved) setDraft(saved);
+      run(() => NO_CHANGE);
+      return;
+    }
+    setRejected(false);
+    setDraft(checked.instructions);
+    run(
+      () => onSave(checked.instructions),
+      () => {
+        setRejected(true);
+      },
+    );
+  };
+
+  return (
+    <div className="ans-field">
+      <textarea
+        className="dev-in ans-ta"
+        rows={3}
+        value={draft}
+        placeholder={t("ans.instructionsPlaceholder")}
+        aria-label={t("ans.instructions")}
+        aria-describedby="ans-instructions-hint ans-instructions-count"
+        aria-invalid={over || rejected || undefined}
+        onChange={(e) => {
+          setDraft(e.currentTarget.value);
+          if (rejected) setRejected(false);
+        }}
+        onBlur={commit}
+        onKeyDown={(e) => {
+          // Never intercept Enter or Escape while an IME composition is active (Japanese, Korean, Chinese keyboards).
+          if (composing(e)) return;
+          if ((e.metaKey || e.ctrlKey) && e.key === "Enter") {
+            e.preventDefault();
+            commit();
+            return;
+          }
+          // Pressing Escape with unsaved edits restores the saved text and keeps the Settings window open.
+          if (e.key === "Escape" && (draft !== saved || rejected)) {
+            e.preventDefault();
+            setDraft(saved);
+            setRejected(false);
+          }
+        }}
+        data-testid="ans-instructions"
+      />
+      <span
+        id="ans-instructions-count"
+        className={over ? "ans-count over" : "ans-count"}
+        aria-live="polite"
+        data-testid="ans-instructions-count"
+      >
+        {t("ans.instructionsCount", { n: count, max: MAX_ANSWER_INSTRUCTIONS_CHARS })}
+      </span>
+    </div>
+  );
+}
+
+/** Pure view of Settings › How Manut answers, shared by tests, SSR and the live page. */
+export function HowAnswersView({
+  style,
+  editable,
+  offline,
+  loadError,
+  onTone,
+  onLength,
+  onInstructions,
+}: HowAnswersViewProps) {
+  const toneOptions = ANSWER_TONES.map((value) => ({ value, label: t(TONE_LABEL[value]) }));
+  const lengthOptions = ANSWER_LENGTHS.map((value) => ({ value, label: t(LENGTH_LABEL[value]) }));
+
+  return (
+    <div className="st-page" data-testid="how-answers-page">
+      <div className="st-gh st-gh0 st-gh-title">{t("ans.page")}</div>
+      <div className="st-note">{t("ans.intro")}</div>
+      {!editable && !offline && (
+        <div className="st-note" data-testid="ans-readonly">
+          {t("ans.readonly")}
+        </div>
+      )}
+      {loadError && !offline && (
+        <div className="st-note" role="alert" data-testid="ans-load-error">
+          {loadError}
+        </div>
+      )}
+      <div className="st-grp">
+        <SavedRow
+          title={t("ans.tone")}
+          hint={t(TONE_SAMPLE[style.tone])}
+          hintId="ans-tone-sample"
+          hintTestId="ans-tone-sample"
+          offline={offline}
+        >
+          {editable ? (
+            <Modes
+              label={t("ans.tone")}
+              describedBy="ans-tone-sample"
+              value={style.tone}
+              options={toneOptions}
+              onChange={(value) => onTone(value as AnswerTone)}
+              arrows
+              testId="ans-tone"
+            />
+          ) : (
+            <span className="st-val" data-testid="ans-tone-readonly">
+              {t(TONE_LABEL[style.tone])}
+            </span>
+          )}
+        </SavedRow>
+        <SavedRow
+          title={t("ans.length")}
+          hint={t(LENGTH_SAMPLE[style.length])}
+          hintId="ans-length-sample"
+          hintTestId="ans-length-sample"
+          offline={offline}
+        >
+          {editable ? (
+            <Modes
+              label={t("ans.length")}
+              describedBy="ans-length-sample"
+              value={style.length}
+              options={lengthOptions}
+              onChange={(value) => onLength(value as AnswerLength)}
+              arrows
+              testId="ans-length"
+            />
+          ) : (
+            <span className="st-val" data-testid="ans-length-readonly">
+              {t(LENGTH_LABEL[style.length])}
+            </span>
+          )}
+        </SavedRow>
+        <div className="ans-instructions-row">
+          <SavedRow
+            title={t("ans.instructions")}
+            hint={t("ans.instructionsHint")}
+            hintId="ans-instructions-hint"
+            offline={offline}
+          >
+            {editable ? (
+              <InstructionsField saved={style.instructions} onSave={onInstructions} />
+            ) : (
+              <span className="st-val ans-ro-text" data-testid="ans-instructions-readonly">
+                {style.instructions || t("ans.instructionsEmpty")}
+              </span>
+            )}
+          </SavedRow>
+        </div>
+      </div>
+    </div>
+  );
+}
+
+function initialStyleFor(shop: string | null): AnswerStyle {
+  if (shop && runtimeKind() === "mock") {
+    const stored = readStoredPracticeAnswerStyle(shop);
+    if (stored) return { tone: stored.tone, length: stored.length, instructions: stored.instructions };
+  }
+  return DEFAULT_ANSWER_STYLE;
+}
+
+async function ensureOpen(client: RuntimeAdapter): Promise<void> {
+  if (client.status === "open") return;
+  // Swallow transient connect errors so the subsequent request surfaces the runtime's typed offline/signed_out error.
+  await client.connect().catch(() => undefined);
+}
+
+export function HowAnswersPage({ client: injectedClient }: { client?: RuntimeAdapter } = {}) {
+  const s = useStore();
+  const currentShop = s.shops.current;
+  const role = s.shops.list.find((r) => r.id === currentShop)?.role ?? null;
+  const [style, setStyle] = useState<AnswerStyle>(() => initialStyleFor(currentShop));
+  const [loadedShop, setLoadedShop] = useState<string | null>(currentShop);
+  const [editable, setEditable] = useState<boolean>(() => role !== "helper");
+  const [offline, setOffline] = useState(false);
+  const [loadError, setLoadError] = useState<string | null>(null);
+
+  const clientRef = useRef<RuntimeAdapter | null>(injectedClient ?? null);
+  // Committed tracks the last confirmed server/storage value so rapid or failed writes always merge and revert safely.
+  const committedRef = useRef<AnswerStyle>(style);
+  const targetShopRef = useRef<string | null>(currentShop);
+  const editableRef = useRef<boolean>(role !== "helper");
+  // Holds the initial read promise for the active workspace so early clicks never overwrite unloaded server fields.
+  const loadRef = useRef<Promise<boolean>>(Promise.resolve(false));
+  const pendingPatchRef = useRef<Partial<AnswerStyle>>({});
+  const pendingCountRef = useRef(0);
+  const genRef = useRef(0);
+  const queueRef = useRef<Promise<void>>(Promise.resolve());
+
+  useEffect(() => {
+    if (injectedClient) {
+      clientRef.current = injectedClient;
+      return;
+    }
+    const own = createRuntime();
+    clientRef.current = own;
+    return () => {
+      clientRef.current = null;
+      own.close();
+    };
+  }, [injectedClient]);
+
+  useEffect(() => {
+    const gen = ++genRef.current;
+    const isMock = runtimeKind() === "mock";
+    const seed = initialStyleFor(currentShop);
+    committedRef.current = seed;
+    targetShopRef.current = currentShop;
+    editableRef.current = role !== "helper";
+    pendingPatchRef.current = {};
+    pendingCountRef.current = 0;
+    setStyle(seed);
+    setLoadedShop(currentShop);
+    setEditable(role !== "helper");
+    setOffline(false);
+    setLoadError(null);
+
+    let live = true;
+    const loadCurrent = async (): Promise<boolean> => {
+      const own = clientRef.current;
+      if (!own) return false;
+      try {
+        await ensureOpen(own);
+        const res = await own.request("answers.read", {});
+        if (!live || gen !== genRef.current) return false;
+        const next: AnswerStyle = { tone: res.tone, length: res.length, instructions: res.instructions };
+        committedRef.current = next;
+        targetShopRef.current = res.shop;
+        editableRef.current = res.editable;
+        // Preserve any in-flight optimistic edits queued before the read finished, unless the workspace is read-only.
+        setStyle(res.editable && pendingCountRef.current > 0 ? { ...next, ...pendingPatchRef.current } : next);
+        setLoadedShop(res.shop);
+        setEditable(res.editable);
+        setOffline(false);
+        setLoadError(null);
+        return true;
+      } catch (error: unknown) {
+        if (!live || gen !== genRef.current) return false;
+        const err = error as { code?: string; message?: string };
+        if (err?.code === "offline" || (!isMock && err?.code === "disconnected")) {
+          setOffline(true);
+          setLoadError(null);
+        } else if (err?.code === "no_shop") {
+          editableRef.current = false;
+          setEditable(false);
+          setLoadError(err.message || t("ans.err.noShop"));
+        } else {
+          setLoadError(err?.message || t("ans.err.unavailable"));
+        }
+        return false;
+      }
+    };
+    loadRef.current = loadCurrent();
+    return () => {
+      live = false;
+      // Bump generation on cleanup so in-flight reads and writes never touch state after unmount or workspace switch.
+      genRef.current += 1;
+    };
+  }, [currentShop, role, injectedClient]);
+
+  const saveField = (patch: Partial<AnswerStyle>, rollback: () => void): Promise<void> => {
+    const gen = genRef.current;
+    pendingCountRef.current += 1;
+    pendingPatchRef.current = { ...pendingPatchRef.current, ...patch };
+    const runWrite = async () => {
+      try {
+        const loaded = await loadRef.current;
+        if (gen !== genRef.current) return;
+        if (!loaded) {
+          rollback();
+          throw new Error(t("ans.err.unavailable"));
+        }
+        if (!editableRef.current) {
+          rollback();
+          throw new Error(t("ans.err.ownerOnly"));
+        }
+        const shop = targetShopRef.current ?? loadedShop;
+        if (!shop) {
+          rollback();
+          throw new Error(t("ans.err.noShop"));
+        }
+        const own = clientRef.current;
+        if (!own) {
+          rollback();
+          throw new Error(t("ans.err.unavailable"));
+        }
+        const payload: AnswerStyle = { ...committedRef.current, ...patch };
+        try {
+          await ensureOpen(own);
+          const res = await own.request("answers.set", { shop, ...payload });
+          if (gen !== genRef.current) return;
+          const next: AnswerStyle = { tone: res.tone, length: res.length, instructions: res.instructions };
+          committedRef.current = next;
+          editableRef.current = res.editable;
+          // Keep newer queued optimistic selections visible until the tail of the write queue settles.
+          setStyle(pendingCountRef.current > 1 ? { ...next, ...pendingPatchRef.current } : next);
+          setEditable(res.editable);
+          setOffline(false);
+        } catch (error: unknown) {
+          if (gen === genRef.current) {
+            rollback();
+            const code = (error as { code?: string })?.code;
+            if (code === "offline") setOffline(true);
+          }
+          throw error;
+        }
+      } finally {
+        if (gen === genRef.current) {
+          pendingCountRef.current = Math.max(0, pendingCountRef.current - 1);
+          if (pendingCountRef.current === 0) pendingPatchRef.current = {};
+        }
+      }
+    };
+    const chained = queueRef.current.then(runWrite, runWrite);
+    queueRef.current = chained.catch(() => {});
+    return chained;
+  };
+
+  const handleTone = (tone: AnswerTone) => {
+    setStyle((prev) => ({ ...prev, tone }));
+    return saveField({ tone }, () => setStyle((prev) => ({ ...prev, tone: committedRef.current.tone })));
+  };
+
+  const handleLength = (length: AnswerLength) => {
+    setStyle((prev) => ({ ...prev, length }));
+    return saveField({ length }, () => setStyle((prev) => ({ ...prev, length: committedRef.current.length })));
+  };
+
+  const handleInstructions = (instructions: string) =>
+    saveField({ instructions }, () => setStyle((prev) => ({ ...prev, instructions: committedRef.current.instructions })));
+
+  return (
+    <HowAnswersView
+      style={style}
+      editable={editable}
+      offline={offline}
+      loadError={loadError}
+      onTone={handleTone}
+      onLength={handleLength}
+      onInstructions={handleInstructions}
+    />
+  );
+}

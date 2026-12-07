@@ -50,6 +50,7 @@ import { ScheduleObject } from "./schedule-object";
 import { signUpsOpen } from "./self-serve";
 import { budgetRoute } from "./shop-budget";
 import { notifyRoute } from "./notify";
+import { answerStyleRoute } from "./answer-style";
 import { summaryRoute } from "./daily-summary";
 import { shopsRoute } from "./shops";
 import { listTasks } from "./task-list";
@@ -1066,6 +1067,9 @@ export default {
     // The owner's switch for Manut's daily summary (daily-summary.ts), which spends from that budget only while it is on.
     const summary = await summaryRoute(request, url, env);
     if (summary) return summary;
+    // The workspace's answer style (item 237x, Settings › How Manut answers): tone, length and bounded instructions.
+    const answerStyle = await answerStyleRoute(request, url, env);
+    if (answerStyle) return answerStyle;
     // The vault's site sign-ins and the outposts (browser-control.ts). The admin gate above already required both
     // credentials and the exact method for the operator's routes; an outpost's own routes need its credential.
     // Sealing one shop's vault again under the current key after a rotation (vault-reseal.ts), under the gate above.

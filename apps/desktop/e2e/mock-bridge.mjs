@@ -675,6 +675,8 @@ let answers = {}; // bot -> recorded answers for its next main-chat turns (mock.
 let noBotChat = new Set();
 /** The person's shops, as `shops.list` answers them (docs/several-shops.md): none until mock.shops sets them. */
 let shops = { shops: [], current: null, left: [] };
+/** Per-workspace Settings › How Manut answers values (item 237x), reset on mock.reset. */
+let answerStyles = new Map();
 /** Timers of subagents still reporting after their turn ended (cleared by mock.reset). */
 const subTimers = new Set();
 // Bots whose turns the test drives by hand (mock.manual).
@@ -829,6 +831,7 @@ function reset() {
   for (const s of starting.values()) clearTimeout(s.timer);
   starting.clear();
   shops = { shops: [], current: null, left: [] };
+  answerStyles = new Map();
   usageFixture = "default";
   skillsLater = { add: [], after: 0 };
   providerFixture = "default";
@@ -1620,6 +1623,41 @@ const OPS = {
       setTimeout(() => broadcast({ event: "shops.update", bot: "kami" }), 0);
     }
     return {};
+  },
+  // Settings › How Manut answers (item 237x): per-workspace tone, length and bounded instructions for E2E specs.
+  "answers.read": () => {
+    const current = shops.current ?? "default";
+    const row = shops.shops.find((x) => x.id === current);
+    const editable = row ? row.role !== "helper" : true;
+    const saved = answerStyles.get(current) ?? {
+      tone: row?.role === "helper" ? "formal" : "friendly",
+      length: row?.role === "helper" ? "short" : "normal",
+      instructions: row?.role === "helper" ? "Address clients politely by name." : "",
+      at: row?.role === "helper" ? now() - 3600 : null,
+    };
+    return { shop: current, ...saved, editable };
+  },
+  "answers.set": (p) => {
+    const shop = needStr(p, "shop");
+    const row = shops.shops.find((x) => x.id === shop);
+    if (shops.shops.length > 0 && !row) throw new OpError("not_found", "no such workspace");
+    if (row && row.role !== "owner") throw new OpError("owner_only", "Only the workspace owner can change how Manut answers.");
+    const TONES = ["friendly", "plain", "formal"];
+    const LENGTHS = ["short", "normal", "detailed"];
+    if (!TONES.includes(p.tone) || !LENGTHS.includes(p.length) || typeof p.instructions !== "string") {
+      throw new OpError("invalid_request", "invalid answer style");
+    }
+    const instructions = p.instructions.replace(/\r\n?/g, "\n").trim();
+    if ([...instructions].length > 500) {
+      throw new OpError("too_long", "Keep instructions to 500 characters or fewer.");
+    }
+    const probe = instructions.normalize("NFKC").replace(/\s+/g, " ");
+    if (/\b(?:never|don'?t|do\s+not|skip|bypass|without)\s+(?:ever\s+)?(?:ask|confirm|approval)/i.test(probe) || /\bauto[\s-]?approve\b/i.test(probe) || /ไม่ต้องถาม/.test(probe)) {
+      throw new OpError("weakens_approvals", "Instructions cannot skip approvals or send without asking. Approvals always ask you first.");
+    }
+    const next = { tone: p.tone, length: p.length, instructions, at: now() };
+    answerStyles.set(shop, next);
+    return { shop, ...next, editable: true };
   },
   "approval.pass_on": (p) => {
     needBot(p);
