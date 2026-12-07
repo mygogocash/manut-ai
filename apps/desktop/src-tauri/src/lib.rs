@@ -1909,16 +1909,34 @@ async fn lane_scripts_execute(shell: State<'_, Shell>, worktree: String, kind: S
 }
 
 #[tauri::command]
-async fn lane_scripts_preview_start(shell: State<'_, Shell>, cwd: String, hash: String, env: Vec<(String, String)>, on_event: Channel<serde_json::Value>) -> Result<u32, String> {
+async fn lane_scripts_preview_start(
+    shell: State<'_, Shell>,
+    cwd: String,
+    hash: String,
+    env: Vec<(String, String)>,
+    session_key: Option<String>,
+    on_event: Channel<serde_json::Value>,
+) -> Result<u32, String> {
     let home = user_home()?;
     let previews = shell.previews.clone();
-    // as `preview_start`: the project's kept secrets over their samples, in the shell (item 293)
-    tauri::async_runtime::spawn_blocking(move || previews.start_scripts(&home, std::path::Path::new(&cwd), &hash, &preview_secrets::for_start(&home, std::path::Path::new(&cwd), &env), move |out| {
-        let _ = on_event.send(match out {
-            preview::PreviewOut::Lines(lines) => serde_json::json!({"event": "lines", "lines": lines}),
-            preview::PreviewOut::Exit { code, stopped } => serde_json::json!({"event": "exit", "code": code, "stopped": stopped}),
-        });
-    })).await.map_err(|e| e.to_string())?
+    // As `preview_start`: the project's kept secrets go over their samples in the shell (item 293).
+    tauri::async_runtime::spawn_blocking(move || {
+        previews.start_scripts_for(
+            &home,
+            std::path::Path::new(&cwd),
+            &hash,
+            &preview_secrets::for_start(&home, std::path::Path::new(&cwd), &env),
+            session_key.as_deref(),
+            move |out| {
+                let _ = on_event.send(match out {
+                    preview::PreviewOut::Lines(lines) => serde_json::json!({"event": "lines", "lines": lines}),
+                    preview::PreviewOut::Exit { code, stopped } => serde_json::json!({"event": "exit", "code": code, "stopped": stopped}),
+                });
+            },
+        )
+    })
+    .await
+    .map_err(|e| e.to_string())?
 }
 
 /// The main branch moving while Kit worked, for the Code page's lane (src/code/moved.ts): the folder's branch, the branch it
@@ -2127,14 +2145,53 @@ async fn preview_read(cwd: String) -> Result<preview::Project, String> {
 /// answers names it to `preview_stop`. Refusals: `not_a_lane`, `bad_command`, `bad_env`, `changed`, `running`,
 /// `missing:<manager>`, `unsupported`, or why the system would not start it.
 #[tauri::command]
-async fn preview_start(shell: State<'_, Shell>, cwd: String, argv: Vec<String>, package: String, env: Vec<(String, String)>, on_event: Channel<serde_json::Value>) -> Result<u32, String> {
+async fn preview_start(
+    shell: State<'_, Shell>,
+    cwd: String,
+    argv: Vec<String>,
+    package: String,
+    env: Vec<(String, String)>,
+    session_key: Option<String>,
+    on_event: Channel<serde_json::Value>,
+) -> Result<u32, String> {
     let home = user_home()?;
     let previews = shell.previews.clone();
     tauri::async_runtime::spawn_blocking(move || {
-        // the project's secrets kept in the keychain go over their samples here, in the shell, so the page never holds one
-        // (item 293, preview_secrets.rs)
+        // The project's secrets kept in the keychain go over their samples here, in the shell, so the page never holds one
+        // (item 293, preview_secrets.rs).
         let env = preview_secrets::for_start(&home, std::path::Path::new(&cwd), &env);
-        previews.start(&home, std::path::Path::new(&cwd), &argv, &package, &env, move |out| {
+        previews.start_for(&home, std::path::Path::new(&cwd), &argv, &package, &env, session_key.as_deref(), move |out| {
+            let _ = on_event.send(match out {
+                preview::PreviewOut::Lines(lines) => serde_json::json!({"event": "lines", "lines": lines}),
+                preview::PreviewOut::Exit { code, stopped } => serde_json::json!({"event": "exit", "code": code, "stopped": stopped}),
+            });
+        })
+    })
+    .await
+    .map_err(|e| e.to_string())?
+}
+
+/// Lists detached previews kept by the shell across a webview reload whose lane folders still exist (item 269b).
+/// Returns metadata only, never environment variables or secrets.
+#[tauri::command]
+async fn preview_list(shell: State<'_, Shell>) -> Result<Vec<preview::ListedPreview>, String> {
+    let home = user_home()?;
+    let previews = shell.previews.clone();
+    tauri::async_runtime::spawn_blocking(move || previews.list_detached(&home)).await.map_err(|e| e.to_string())
+}
+
+/// Reattaches a reloaded page's channel to detached preview `id`, returning its buffered early URL lines, recent output
+/// tail, and exit status if it ended while detached (item 269b).
+#[tauri::command]
+async fn preview_adopt(
+    shell: State<'_, Shell>,
+    id: u32,
+    on_event: Channel<serde_json::Value>,
+) -> Result<preview::AdoptedPreview, String> {
+    let home = user_home()?;
+    let previews = shell.previews.clone();
+    tauri::async_runtime::spawn_blocking(move || {
+        previews.adopt(&home, id, move |out| {
             let _ = on_event.send(match out {
                 preview::PreviewOut::Lines(lines) => serde_json::json!({"event": "lines", "lines": lines}),
                 preview::PreviewOut::Exit { code, stopped } => serde_json::json!({"event": "exit", "code": code, "stopped": stopped}),
@@ -2179,12 +2236,20 @@ async fn preview_stop(shell: State<'_, Shell>, id: u32) -> Result<&'static str, 
     tauri::async_runtime::spawn_blocking(move || previews.stop(id)).await.map_err(|e| e.to_string())
 }
 
-/// Stop every preview. The page calls this when it loads, with `session_close_all`: a preview whose page is gone would run on
-/// unseen.
+/// Stop every preview except those whose lane folder is named in `keep` and still valid on disk (item 269b).
+/// Calling with no `keep` list (or an empty one) stops every preview, matching the pre-269b fail-closed rule.
 #[tauri::command]
-async fn preview_close_all(shell: State<'_, Shell>) -> Result<(), String> {
+async fn preview_close_all(shell: State<'_, Shell>, keep: Option<Vec<String>>) -> Result<(), String> {
     let previews = shell.previews.clone();
-    tauri::async_runtime::spawn_blocking(move || previews.close_all()).await.map_err(|e| e.to_string())
+    let keep = keep.unwrap_or_default();
+    if keep.is_empty() {
+        return tauri::async_runtime::spawn_blocking(move || previews.close_all()).await.map_err(|e| e.to_string());
+    }
+    let home = user_home()?;
+    let paths: Vec<std::path::PathBuf> = keep.into_iter().map(std::path::PathBuf::from).collect();
+    tauri::async_runtime::spawn_blocking(move || previews.close_except(&home, &paths))
+        .await
+        .map_err(|e| e.to_string())
 }
 
 /// A preview's Open: its address in the person's browser, through the system opener. Only an address of this computer, as
@@ -3054,7 +3119,7 @@ fn app_invoke<R: tauri::Runtime>(invoke: tauri::ipc::Invoke<R>, commands: impl F
 /// app's own windows, main and the fixed secondary (`windows::is_app_window`, by label and not by the registry, so a revoked
 /// secondary is held to it as well); the outpost's has its own guard (outpost/browser.rs), which is asked before this one.
 ///
-/// On macOS each of the two windows also gets the frame hook (item 269, `frame_hook`), in front of wry's hook, as its
+/// On macOS and Linux each of the two windows also gets the frame hook (items 269 and 269b, `frame_hook`), as its
 /// webview is made: it knows the window from its frames, so the window loads only the app's own pages and a frame only
 /// loopback pages (preview.rs `app_window_may_load_for`). wry's hook below still asks the one rule for both, so the two
 /// together only ever refuse more than either alone.
@@ -3094,6 +3159,8 @@ fn chat_pages<R: tauri::Runtime>() -> tauri::plugin::TauriPlugin<R> {
             if webview.label() == MAIN && payload.event() == tauri::webview::PageLoadEvent::Started {
                 if let Some(shell) = webview.try_state::<Shell>() {
                     shell.chats.detach_pages();
+                    // Detach preview sinks on main reload so live previews keep running until the new page adopts or reaps them (item 269b).
+                    shell.previews.detach_pages();
                     // what the page took from the outbox and had not finished is now uncertain (item 219)
                     shell.outbox.page_gone(webview.label());
                 }
@@ -3321,6 +3388,8 @@ fn commands(invoke: tauri::ipc::Invoke) -> bool {
         running_stop,
         preview_read,
         preview_start,
+        preview_list,
+        preview_adopt,
         preview_stop,
         preview_close_all,
         preview_open,

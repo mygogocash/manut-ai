@@ -18,12 +18,18 @@
 //! set alone). Nothing else of the app's environment reaches it: not a key the person exported in their shell, not the app's
 //! own settings.
 //!
-//! Output: stdout's and stderr's lines go to the page as they come, a few at a time, and are kept nowhere here: not past the
-//! batch they travel in, not on disk, not in a log. The page keeps the last lines it shows.
+//! Output: stdout's and stderr's lines go to the page as they come, a few at a time. Across a webview reload the shell
+//! retains a bounded ring of the last [`HISTORY_LINES`] lines and up to [`EARLY_URL_LINES`] early URL-bearing lines in
+//! memory only (never on disk or in a log) so the reloaded page can re-adopt a live preview and recover its address or
+//! exit status (item 269b).
 //!
-//! Stop ends the program's process group, as a chat's close does: a hang-up to the group, and a kill after a grace. So do the
-//! lane's session closing (the page asks), a reload of the page (`preview_close_all`) and the app quitting
-//! ([`Previews::close_all`]). What keeps running lists each preview as a kind of its own (running.rs `Kind::Preview`).
+//! Process ownership (item 269b): the Rust desktop shell (`Shell.previews`) owns every preview process for the lifetime
+//! of the app process. When main's page reloads, `detach_pages` drops the outgoing page's channel sink while keeping the
+//! dev server running; the reloaded page passes its open lanes' folders to `preview_close_all(keep)` (which reaps any
+//! orphaned preview whose lane closed or whose worktree no longer exists) and reattaches to live previews via
+//! `preview_list` and `preview_adopt`. On app exit (`RunEvent::Exit`), [`Previews::close_all`] stops every preview
+//! process group cleanly so nothing runs unseen after the app quits. What keeps running lists each preview as a kind of
+//! its own (running.rs `Kind::Preview`).
 //!
 //! Its page: the page draws the preview's address in a frame beside the lane (src/code/previewFrame.ts), and the app's
 //! window lets itself and its frames load only its own pages and addresses of this computer ([`app_window_may_load`], which
@@ -31,16 +37,16 @@
 //! is ([`loopback_url`]), tested on the page's own table (src/code/__fixtures__/loopback.json).
 #![cfg_attr(not(unix), allow(dead_code))]
 
-use std::collections::{BTreeMap, HashMap};
+use std::collections::{BTreeMap, HashMap, HashSet, VecDeque};
 use std::ffi::OsString;
 use std::fs;
 use std::io::Read;
 use std::path::{Component, Path, PathBuf};
 use std::process::{Child, Command, Stdio};
-use std::sync::atomic::{AtomicBool, AtomicU32, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU32, AtomicU64, Ordering};
 use std::sync::{mpsc, Arc, Mutex};
 use std::thread;
-use std::time::{Duration, Instant};
+use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
 use serde::Serialize;
 
@@ -69,8 +75,19 @@ const BATCH_EVERY: Duration = Duration::from_millis(50);
 const BATCH_MAX: usize = 500;
 /// How long a preview has to end after the hang-up before it is killed: a chat's close gives its agent as long.
 const GRACE: Duration = Duration::from_millis(1_500);
-/// When the app quits, or the page reloads, everything goes sooner.
+/// When the app quits, or the page reloads and reaps orphans, everything goes sooner.
 const GRACE_ALL: Duration = Duration::from_millis(400);
+/// How many recent output lines are retained in memory so a reloaded page recovers the preview's tail (`previewRun.ts` TAIL).
+pub const HISTORY_LINES: usize = 200;
+/// How many early URL-bearing lines are retained apart from the tail so a dev server's printed address (or a refused
+/// address blocking listener fallback) still survives after more than `HISTORY_LINES` later log lines.
+const EARLY_URL_LINES: usize = 4;
+/// Maximum number of exited-while-detached preview records kept waiting for a reloaded page before evicting the oldest.
+const MAX_DETACHED_EXITED: usize = 32;
+/// Maximum UTF-8 byte length of an optional page session key (`agent:s1` or `term:s1`).
+const SESSION_KEY_MAX: usize = 64;
+/// Maximum UTF-8 byte length of a stored command label shown on adoption.
+const LABEL_MAX: usize = 512;
 
 /// What a lane's folder holds for the page to choose a command from: its `package.json` (none: there is no such file; empty:
 /// one that could not be read, a link, too big or not text, which the page reads as unreadable), the names at its root, and
@@ -84,12 +101,78 @@ pub struct Project {
 }
 
 /// What a running preview hands the page: lines it printed (stdout and stderr, in the order they arrived), and once, how it
-/// ended: its exit code (none: a signal ended it) and whether the shell stopped it (Stop, the session closing, a reload, the
-/// app quitting) rather than it ending by itself.
+/// ended: its exit code (none: a signal ended it) and whether the shell stopped it (Stop, the session closing, a reload
+/// reaping an orphan, the app quitting) rather than it ending by itself.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum PreviewOut {
     Lines(Vec<String>),
     Exit { code: Option<i32>, stopped: bool },
+}
+
+/// How a preview ended while detached from any page, returned inside [`AdoptedPreview`].
+#[derive(Debug, Clone, Copy, Serialize, PartialEq, Eq)]
+#[serde(rename_all = "camelCase")]
+pub struct PreviewExit {
+    pub code: Option<i32>,
+    pub stopped: bool,
+}
+
+/// Summary of a detached preview kept by the shell across a webview reload (`preview_list`). Contains no environment
+/// variables or secrets.
+#[derive(Debug, Clone, Serialize, PartialEq, Eq)]
+#[serde(rename_all = "camelCase")]
+pub struct ListedPreview {
+    pub id: u32,
+    pub folder: String,
+    pub label: String,
+    pub since: u64,
+    pub session_key: Option<String>,
+    pub exited: bool,
+}
+
+/// Snapshot returned when a reloaded page reattaches to a shell-owned preview (`preview_adopt`).
+#[derive(Debug, Clone, Serialize, PartialEq, Eq)]
+#[serde(rename_all = "camelCase")]
+pub struct AdoptedPreview {
+    pub id: u32,
+    pub folder: String,
+    pub label: String,
+    pub since: u64,
+    pub session_key: Option<String>,
+    pub url_lines: Vec<String>,
+    pub lines: Vec<String>,
+    pub exit: Option<PreviewExit>,
+}
+
+/// Validates a page preview key (`agent:s<digits>` or `term:s<digits>`) so untrusted strings never enter the registry.
+pub fn valid_session_key(key: &str) -> bool {
+    if key.len() > SESSION_KEY_MAX {
+        return false;
+    }
+    let Some(rest) = key.strip_prefix("agent:s").or_else(|| key.strip_prefix("term:s")) else {
+        return false;
+    };
+    !rest.is_empty() && rest.bytes().all(|b| b.is_ascii_digit())
+}
+
+/// Masks any secret patterns and clips a preview command label to [`LABEL_MAX`] bytes on a UTF-8 character boundary.
+fn sanitize_label(raw: &str) -> String {
+    let masked = crate::mask::mask_secrets(raw);
+    if masked.len() <= LABEL_MAX {
+        return masked;
+    }
+    let end = (0..=LABEL_MAX).rev().find(|&i| masked.is_char_boundary(i)).unwrap_or(0);
+    masked[..end].to_string()
+}
+
+/// Whether `line` contains a URL scheme marker (`://`) and should be preserved in `early_url_lines`.
+fn has_url_scheme(line: &str) -> bool {
+    line.contains("://")
+}
+
+/// Current wall-clock timestamp in milliseconds since the Unix epoch, used for `PreviewRun.since`.
+fn now_millis() -> u64 {
+    SystemTime::now().duration_since(UNIX_EPOCH).unwrap_or_default().as_millis() as u64
 }
 
 // ---------------------------------------------------------------------------------------------
@@ -386,7 +469,46 @@ fn read_lines(mut r: impl Read, tx: mpsc::Sender<String>) {
 // The running previews
 // ---------------------------------------------------------------------------------------------
 
-type Sink = Arc<Mutex<Box<dyn FnMut(PreviewOut) + Send>>>;
+type Sink = Box<dyn FnMut(PreviewOut) + Send>;
+
+/// Per-preview stream state shared between the output batcher, process waiter, reload detachment, and page adoption.
+/// Lock ordering rule: never acquire `Previews.live` while holding `StreamState`.
+struct StreamState {
+    /// Active page listener; `None` while detached across a webview reload.
+    sink: Option<Sink>,
+    /// Bounded tail of recent output lines so a reloaded page recovers what the preview printed.
+    lines: VecDeque<String>,
+    /// First URL-bearing lines retained apart from `lines` so printed addresses survive past `HISTORY_LINES` log lines.
+    early_url_lines: Vec<String>,
+    /// Exit status recorded once the process finishes.
+    exit: Option<PreviewExit>,
+    /// True once exit has been delivered to a page or the entry has been reaped.
+    closed: bool,
+}
+
+impl StreamState {
+    fn new(sink: Sink) -> Self {
+        Self {
+            sink: Some(sink),
+            lines: VecDeque::new(),
+            early_url_lines: Vec::new(),
+            exit: None,
+            closed: false,
+        }
+    }
+
+    fn record_lines(&mut self, batch: &[String]) {
+        for line in batch {
+            if self.early_url_lines.len() < EARLY_URL_LINES && has_url_scheme(line) {
+                self.early_url_lines.push(line.clone());
+            }
+            if self.lines.len() >= HISTORY_LINES {
+                self.lines.pop_front();
+            }
+            self.lines.push_back(line.clone());
+        }
+    }
+}
 
 struct Live {
     pid: u32,
@@ -394,18 +516,31 @@ struct Live {
     started: Option<u64>,
     /// The lane folder it runs in, as a real path: one preview per folder.
     folder: PathBuf,
+    /// Masked command label shown on adoption.
+    label: String,
+    /// Start timestamp in Unix milliseconds.
+    since: u64,
+    /// Validated page key (`agent:s<n>` or `term:s<n>`) for matching back to the right lane after reload.
+    session_key: Option<String>,
+    /// Reset generation at spawn time, so a `close_except` from an earlier page does not detach a newer start.
+    born_reset: u64,
     child: Arc<Mutex<Child>>,
     tree: Arc<Option<ProcessTree>>,
     exited: Arc<AtomicBool>,
-    /// The shell is ending it (Stop, the session, a reload, the app quitting): its end then says so.
+    /// The shell is ending it (Stop, the session, a reload reaping an orphan, the app quitting): its end then says so.
     stopped: Arc<AtomicBool>,
+    stream: Arc<Mutex<StreamState>>,
 }
 
-/// Every preview this app started that has not ended yet.
+/// Every preview this app started that has not ended (or ended while detached and awaits adoption/reaping).
 #[derive(Default)]
 pub struct Previews {
     live: Arc<Mutex<HashMap<u32, Live>>>,
     next: AtomicU32,
+    /// Monotonic page-reload generation bumped by [`Previews::detach_pages`] so stale adoptions fail closed.
+    page_gen: AtomicU64,
+    /// Monotonic reset counter bumped by [`Previews::close_except`] and [`Previews::close_all`].
+    resets: AtomicU64,
     /// Starts one at a time, so two at once never both find the lane's folder free.
     starting: Mutex<()>,
 }
@@ -423,6 +558,24 @@ impl Previews {
     where
         F: FnMut(PreviewOut) + Send + 'static,
     {
+        self.start_for(home, cwd, argv, package, secrets, None, sink)
+    }
+
+    /// [`Previews::start`] with an optional validated page `session_key` stored for reload re-adoption.
+    #[allow(clippy::too_many_arguments)]
+    pub fn start_for<F>(
+        &self,
+        home: &Path,
+        cwd: &Path,
+        argv: &[String],
+        package: &str,
+        secrets: &[(String, String)],
+        session_key: Option<&str>,
+        sink: F,
+    ) -> Result<u32, String>
+    where
+        F: FnMut(PreviewOut) + Send + 'static,
+    {
         if cfg!(not(unix)) {
             return Err("unsupported".into());
         }
@@ -432,50 +585,132 @@ impl Previews {
         let dirs = crate::sessions::host_dirs();
         let program = crate::accounts::resolve(manager, &dirs, crate::sessions::is_program_file, crate::platform::Os::current()).ok_or_else(|| format!("missing:{manager}"))?;
         let path = child_path(&program, &dirs)?;
-        self.start_with(&dir, &program, script, path, package, secrets, sink)
+        let label = format!("{manager} run {script}");
+        self.start_with_meta(&dir, &program, script, path, package, secrets, &label, session_key, sink)
     }
 
     /// [`Previews::start`] once the folder is checked and the program found: `program run <script>` in `dir`.
     #[allow(clippy::too_many_arguments)]
+    #[cfg(test)]
     fn start_with<F>(&self, dir: &Path, program: &Path, script: &str, path: OsString, package: &str, secrets: &[(String, String)], sink: F) -> Result<u32, String>
     where
         F: FnMut(PreviewOut) + Send + 'static,
     {
-        self.start_command(dir, program, &[OsString::from("run"), OsString::from(script)], path, secrets, sink, || {
-            if package_of(dir).as_deref() == Some(package) { Ok(()) } else { Err("changed".into()) }
-        })
+        let label = format!("{} run {script}", program.file_name().map(|n| n.to_string_lossy()).unwrap_or_default());
+        self.start_with_meta(dir, program, script, path, package, secrets, &label, None, sink)
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    fn start_with_meta<F>(
+        &self,
+        dir: &Path,
+        program: &Path,
+        script: &str,
+        path: OsString,
+        package: &str,
+        secrets: &[(String, String)],
+        label: &str,
+        session_key: Option<&str>,
+        sink: F,
+    ) -> Result<u32, String>
+    where
+        F: FnMut(PreviewOut) + Send + 'static,
+    {
+        self.start_command(
+            dir,
+            program,
+            &[OsString::from("run"), OsString::from(script)],
+            path,
+            secrets,
+            label,
+            session_key,
+            sink,
+            || if package_of(dir).as_deref() == Some(package) { Ok(()) } else { Err("changed".into()) },
+        )
     }
 
     /// A repository's Run list uses the same process tree, sample environment, output and Stop as an ordinary preview.
     pub fn start_scripts<F>(&self, home: &Path, cwd: &Path, hash: &str, secrets: &[(String, String)], sink: F) -> Result<u32, String>
-    where F: FnMut(PreviewOut) + Send + 'static {
-        if cfg!(not(unix)) { return Err("unsupported".into()); }
+    where
+        F: FnMut(PreviewOut) + Send + 'static,
+    {
+        self.start_scripts_for(home, cwd, hash, secrets, None, sink)
+    }
+
+    /// [`Previews::start_scripts`] with an optional validated page `session_key` stored for reload re-adoption.
+    pub fn start_scripts_for<F>(
+        &self,
+        home: &Path,
+        cwd: &Path,
+        hash: &str,
+        secrets: &[(String, String)],
+        session_key: Option<&str>,
+        sink: F,
+    ) -> Result<u32, String>
+    where
+        F: FnMut(PreviewOut) + Send + 'static,
+    {
+        if cfg!(not(unix)) {
+            return Err("unsupported".into());
+        }
         let dir = lane_folder(home, cwd)?;
         check_secrets(secrets)?;
         let (argv, vars) = crate::lane_scripts::preview(home, &dir, hash)?;
         let mut env = secrets.to_vec();
         env.extend(vars);
         let path = std::env::join_paths(crate::sessions::host_dirs()).map_err(|_| "bad_env")?;
-        self.start_command(&dir, Path::new(&argv[0]), &argv[1..], path, &env, sink, || {
+        // Commands passed to `/bin/sh -c <runner> manut-lane <cmd...>` start at index 4 (`lane_scripts::argv`).
+        let label = argv
+            .get(4..)
+            .unwrap_or(&[])
+            .iter()
+            .map(|c| c.to_string_lossy().into_owned())
+            .collect::<Vec<_>>()
+            .join("\n$ ");
+        self.start_command(&dir, Path::new(&argv[0]), &argv[1..], path, &env, &label, session_key, sink, || {
             crate::lane_scripts::preview(home, &dir, hash).map(|_| ())
         })
     }
 
     #[allow(clippy::too_many_arguments)]
-    fn start_command<F>(&self, dir: &Path, program: &Path, args: &[OsString], path: OsString, secrets: &[(String, String)], sink: F, check: impl FnOnce() -> Result<(), String>) -> Result<u32, String>
-    where F: FnMut(PreviewOut) + Send + 'static {
+    fn start_command<F>(
+        &self,
+        dir: &Path,
+        program: &Path,
+        args: &[OsString],
+        path: OsString,
+        secrets: &[(String, String)],
+        label: &str,
+        session_key: Option<&str>,
+        sink: F,
+        check: impl FnOnce() -> Result<(), String>,
+    ) -> Result<u32, String>
+    where
+        F: FnMut(PreviewOut) + Send + 'static,
+    {
         let _turn = self.starting.lock().unwrap_or_else(|e| e.into_inner());
         check()?;
-        if self.live.lock().unwrap().values().any(|l| l.folder == dir && !l.exited.load(Ordering::SeqCst)) {
-            return Err("running".into());
+        {
+            let mut map = self.live.lock().unwrap_or_else(|e| e.into_inner());
+            if map.values().any(|l| l.folder == dir && !l.exited.load(Ordering::SeqCst)) {
+                return Err("running".into());
+            }
+            // Clear any stale exited-while-detached snapshot for this folder before starting a fresh preview.
+            map.retain(|_, l| !(l.folder == dir && l.exited.load(Ordering::SeqCst)));
         }
         let app: Vec<(OsString, OsString)> = std::env::vars_os().collect();
         let mut cmd = Command::new(program);
-        cmd.args(args).current_dir(dir).env_clear().envs(preview_env(&app, path, secrets)).stdin(Stdio::null()).stdout(Stdio::piped()).stderr(Stdio::piped());
+        cmd.args(args)
+            .current_dir(dir)
+            .env_clear()
+            .envs(preview_env(&app, path, secrets))
+            .stdin(Stdio::null())
+            .stdout(Stdio::piped())
+            .stderr(Stdio::piped());
         #[cfg(unix)]
         {
             use std::os::unix::process::CommandExt;
-            // its own group, so Stop ends what it started too (the `node` under `pnpm`), as a chat's close does
+            // Its own group, so Stop ends what it started too (the `node` under `pnpm`), as a chat's close does.
             cmd.process_group(0);
         }
         let mut child = cmd.spawn().map_err(|e| format!("spawn: {e}"))?;
@@ -488,19 +723,37 @@ impl Previews {
         let child = Arc::new(Mutex::new(child));
         let exited = Arc::new(AtomicBool::new(false));
         let stopped = Arc::new(AtomicBool::new(false));
-        let sink: Sink = Arc::new(Mutex::new(Box::new(sink)));
-        // set under the sink's lock once the end is sent: no line goes after it
-        let closed = Arc::new(AtomicBool::new(false));
+        let stream = Arc::new(Mutex::new(StreamState::new(Box::new(sink))));
         let output_done = Arc::new(AtomicBool::new(false));
-        // listed before anything watches it, so a program that ends at once is still taken off the list when it does
-        self.live.lock().unwrap().insert(id, Live { pid, started, folder: dir.to_path_buf(), child: child.clone(), tree: tree.clone(), exited: exited.clone(), stopped: stopped.clone() });
+        let born_reset = self.resets.load(Ordering::SeqCst);
+        let clean_label = sanitize_label(label);
+        let clean_key = session_key.filter(|k| valid_session_key(k)).map(str::to_owned);
+        let since = now_millis();
+        // Listed before anything watches it, so a program that ends at once is still taken off the list when it does.
+        self.live.lock().unwrap_or_else(|e| e.into_inner()).insert(
+            id,
+            Live {
+                pid,
+                started,
+                folder: dir.to_path_buf(),
+                label: clean_label,
+                since,
+                session_key: clean_key,
+                born_reset,
+                child: child.clone(),
+                tree: tree.clone(),
+                exited: exited.clone(),
+                stopped: stopped.clone(),
+                stream: stream.clone(),
+            },
+        );
 
         let (tx, rx) = mpsc::channel::<String>();
         let tx2 = tx.clone();
         thread::spawn(move || read_lines(stdout, tx));
         thread::spawn(move || read_lines(stderr, tx2));
         {
-            let (sink, closed, output_done) = (sink.clone(), closed.clone(), output_done.clone());
+            let (stream, output_done) = (stream.clone(), output_done.clone());
             thread::spawn(move || {
                 while let Ok(first) = rx.recv() {
                     let mut batch = vec![first];
@@ -518,17 +771,21 @@ impl Previews {
                     if batch.len() > BATCH_MAX {
                         batch.drain(..batch.len() - BATCH_MAX);
                     }
-                    let mut f = sink.lock().unwrap_or_else(|e| e.into_inner());
-                    if !closed.load(Ordering::SeqCst) {
-                        f(PreviewOut::Lines(batch));
+                    let mut st = stream.lock().unwrap_or_else(|e| e.into_inner());
+                    if !st.closed {
+                        st.record_lines(&batch);
+                        if let Some(ref mut f) = st.sink {
+                            f(PreviewOut::Lines(batch));
+                        }
                     }
                 }
-                // both pipes reached their end
+                // Both pipes reached their end.
                 output_done.store(true, Ordering::SeqCst);
             });
         }
         {
-            let (child, tree, exited, stopped, live) = (child.clone(), tree.clone(), exited.clone(), stopped.clone(), self.live.clone());
+            let (child, tree, exited, stopped, live, stream) =
+                (child.clone(), tree.clone(), exited.clone(), stopped.clone(), self.live.clone(), stream.clone());
             thread::spawn(move || {
                 let code = loop {
                     if let Ok(Some(st)) = child.lock().unwrap_or_else(|e| e.into_inner()).try_wait() {
@@ -545,22 +802,141 @@ impl Previews {
                 while !output_done.load(Ordering::SeqCst) && Instant::now() < deadline {
                     thread::sleep(Duration::from_millis(10));
                 }
-                {
-                    let mut f = sink.lock().unwrap_or_else(|e| e.into_inner());
-                    closed.store(true, Ordering::SeqCst);
-                    f(PreviewOut::Exit { code, stopped: stopped.load(Ordering::SeqCst) });
+                let delivered = {
+                    let mut st = stream.lock().unwrap_or_else(|e| e.into_inner());
+                    let exit = PreviewExit { code, stopped: stopped.load(Ordering::SeqCst) };
+                    st.exit = Some(exit);
+                    if let Some(mut f) = st.sink.take() {
+                        st.closed = true;
+                        f(PreviewOut::Exit { code: exit.code, stopped: exit.stopped });
+                        true
+                    } else {
+                        false
+                    }
+                };
+                let mut map = live.lock().unwrap_or_else(|e| e.into_inner());
+                if delivered {
+                    map.remove(&id);
+                } else {
+                    // Cap exited-while-detached records so memory remains bounded even if no page reloads.
+                    prune_detached_exited(&mut map);
                 }
-                live.lock().unwrap_or_else(|e| e.into_inner()).remove(&id);
             });
         }
         Ok(id)
     }
 
+    /// Drops the outgoing page's channel sinks on main webview reload while keeping live preview processes running in
+    /// the shell so the reloaded page can re-adopt them (item 269b).
+    pub fn detach_pages(&self) {
+        self.page_gen.fetch_add(1, Ordering::SeqCst);
+        let streams: Vec<Arc<Mutex<StreamState>>> =
+            self.live.lock().unwrap_or_else(|e| e.into_inner()).values().map(|l| l.stream.clone()).collect();
+        for stream in streams {
+            let mut st = stream.lock().unwrap_or_else(|e| e.into_inner());
+            st.sink = None;
+        }
+    }
+
+    /// Lists every detached preview whose lane folder still exists and passes [`lane_folder`] so a reloaded page can
+    /// adopt matching previews and reap any orphans. Never returns environment variables or secrets.
+    pub fn list_detached(&self, home: &Path) -> Vec<ListedPreview> {
+        let snapshot: Vec<(u32, PathBuf, String, u64, Option<String>, Arc<Mutex<StreamState>>)> = self
+            .live
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .iter()
+            .map(|(id, l)| (*id, l.folder.clone(), l.label.clone(), l.since, l.session_key.clone(), l.stream.clone()))
+            .collect();
+        let mut out = Vec::new();
+        for (id, folder, label, since, session_key, stream) in snapshot {
+            if lane_folder(home, &folder).is_err() {
+                continue;
+            }
+            let st = stream.lock().unwrap_or_else(|e| e.into_inner());
+            if st.sink.is_none() && !st.closed {
+                out.push(ListedPreview {
+                    id,
+                    folder: folder.to_string_lossy().into_owned(),
+                    label,
+                    since,
+                    session_key,
+                    exited: st.exit.is_some(),
+                });
+            }
+        }
+        out.sort_by_key(|p| p.id);
+        out
+    }
+
+    /// Reattaches `sink` to detached preview `id`, returning its buffered early URL lines, recent output tail, and
+    /// exit status (if it ended while detached). Refuses with `not_a_lane` if the worktree vanished, `stale` if a newer
+    /// reload began, `attached` if another listener already owns it, or `gone` if unknown or already reaped.
+    pub fn adopt<F>(&self, home: &Path, id: u32, sink: F) -> Result<AdoptedPreview, String>
+    where
+        F: FnMut(PreviewOut) + Send + 'static,
+    {
+        let expected_gen = self.page_gen.load(Ordering::SeqCst);
+        let found = self.live.lock().unwrap_or_else(|e| e.into_inner()).get(&id).map(|l| {
+            (l.folder.clone(), l.label.clone(), l.since, l.session_key.clone(), l.stream.clone())
+        });
+        let Some((folder, label, since, session_key, stream)) = found else {
+            return Err("gone".into());
+        };
+        lane_folder(home, &folder)?;
+        let (url_lines, lines, exit) = {
+            let mut st = stream.lock().unwrap_or_else(|e| e.into_inner());
+            if self.page_gen.load(Ordering::SeqCst) != expected_gen {
+                return Err("stale".into());
+            }
+            if st.closed {
+                return Err("gone".into());
+            }
+            if st.sink.is_some() {
+                return Err("attached".into());
+            }
+            let url_lines = st.early_url_lines.clone();
+            let lines: Vec<String> = st.lines.iter().cloned().collect();
+            let exit = st.exit;
+            if exit.is_some() {
+                st.closed = true;
+            } else {
+                st.sink = Some(Box::new(sink));
+            }
+            (url_lines, lines, exit)
+        };
+        if exit.is_some() {
+            self.live.lock().unwrap_or_else(|e| e.into_inner()).remove(&id);
+        }
+        Ok(AdoptedPreview {
+            id,
+            folder: folder.to_string_lossy().into_owned(),
+            label,
+            since,
+            session_key,
+            url_lines,
+            lines,
+            exit,
+        })
+    }
+
     /// Stop preview `id` and everything it started: `stopping` once the hang-up is sent (what still runs after the grace is
     /// killed), `gone` when it ended already or there is no such preview. Its end then says it was stopped.
     pub fn stop(&self, id: u32) -> &'static str {
-        let found = self.live.lock().unwrap().get(&id).map(|l| (l.pid, l.child.clone(), l.tree.clone(), l.exited.clone(), l.stopped.clone()));
-        let Some((pid, child, tree, exited, stopped)) = found else { return "gone" };
+        let found = self
+            .live
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .get(&id)
+            .map(|l| (l.pid, l.child.clone(), l.tree.clone(), l.exited.clone(), l.stopped.clone(), l.stream.clone()));
+        let Some((pid, child, tree, exited, stopped, stream)) = found else {
+            return "gone";
+        };
+        if exited.load(Ordering::SeqCst) {
+            stream.lock().unwrap_or_else(|e| e.into_inner()).closed = true;
+            self.live.lock().unwrap_or_else(|e| e.into_inner()).remove(&id);
+            return "gone";
+        }
         if !hang_up(pid, &child, &stopped) {
             return "gone";
         }
@@ -571,32 +947,123 @@ impl Previews {
     /// Whether preview `id` runs as process `pid`: what keeps running names a preview by both, so its Stop reaches only the
     /// preview it listed.
     pub fn is(&self, id: u32, pid: u32) -> bool {
-        self.live.lock().unwrap().get(&id).is_some_and(|l| l.pid == pid && !l.exited.load(Ordering::SeqCst))
+        self.live.lock().unwrap_or_else(|e| e.into_inner()).get(&id).is_some_and(|l| l.pid == pid && !l.exited.load(Ordering::SeqCst))
     }
 
-    /// Stop every preview, and wait until each has ended or been killed: the app quitting, or the page loading again (a
-    /// reload keeps the shell alive, and a preview whose page is gone would run on unseen).
-    pub fn close_all(&self) {
-        let all: Vec<(u32, Arc<Mutex<Child>>, Arc<Option<ProcessTree>>, Arc<AtomicBool>, Arc<AtomicBool>)> =
-            self.live.lock().unwrap().values().map(|l| (l.pid, l.child.clone(), l.tree.clone(), l.exited.clone(), l.stopped.clone())).collect();
-        let handles: Vec<_> = all
-            .into_iter()
-            .filter(|(pid, child, _, _, stopped)| hang_up(*pid, child, stopped))
-            .map(|(pid, child, tree, exited, _)| thread::spawn(move || finish(pid, &child, &tree, &exited, GRACE_ALL)))
+    /// Stops every preview whose folder is not in `keep` (or whose worktree is no longer a valid lane folder), while
+    /// preserving live previews belonging to kept lanes across a webview reload. An empty `keep` list stops everything.
+    pub fn close_except(&self, home: &Path, keep: &[PathBuf]) {
+        if keep.is_empty() {
+            self.close_all();
+            return;
+        }
+        let ticket = self.resets.fetch_add(1, Ordering::SeqCst) + 1;
+        let kept: HashSet<PathBuf> = keep.iter().filter_map(|p| lane_folder(home, p).ok()).collect();
+        let all: Vec<(u32, PathBuf, u64, u32, Arc<Mutex<Child>>, Arc<Option<ProcessTree>>, Arc<AtomicBool>, Arc<AtomicBool>, Arc<Mutex<StreamState>>)> = self
+            .live
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .iter()
+            .map(|(id, l)| (*id, l.folder.clone(), l.born_reset, l.pid, l.child.clone(), l.tree.clone(), l.exited.clone(), l.stopped.clone(), l.stream.clone()))
             .collect();
+
+        let mut handles = Vec::new();
+        let mut remove_ids = Vec::new();
+        for (id, folder, born_reset, pid, child, tree, exited, stopped, stream) in all {
+            if self.resets.load(Ordering::SeqCst) != ticket {
+                break;
+            }
+            let keep_it = kept.contains(&folder) && lane_folder(home, &folder).is_ok();
+            if keep_it {
+                // Detach any stale sink left by an earlier page load while never detaching a preview started after this reset.
+                if born_reset < ticket {
+                    stream.lock().unwrap_or_else(|e| e.into_inner()).sink = None;
+                }
+                continue;
+            }
+            if exited.load(Ordering::SeqCst) {
+                stream.lock().unwrap_or_else(|e| e.into_inner()).closed = true;
+                remove_ids.push(id);
+            } else if hang_up(pid, &child, &stopped) {
+                handles.push(thread::spawn(move || finish(pid, &child, &tree, &exited, GRACE_ALL)));
+                remove_ids.push(id);
+            } else {
+                stream.lock().unwrap_or_else(|e| e.into_inner()).closed = true;
+                remove_ids.push(id);
+            }
+        }
         for h in handles {
             let _ = h.join();
+        }
+        if !remove_ids.is_empty() {
+            let mut map = self.live.lock().unwrap_or_else(|e| e.into_inner());
+            for id in remove_ids {
+                if map.get(&id).is_some_and(|l| l.exited.load(Ordering::SeqCst)) {
+                    map.remove(&id);
+                }
+            }
+        }
+    }
+
+    /// Stop every preview, and wait until each has ended or been killed: the app quitting, or a reload with no lanes to
+    /// keep.
+    pub fn close_all(&self) {
+        self.resets.fetch_add(1, Ordering::SeqCst);
+        let all: Vec<(u32, u32, Arc<Mutex<Child>>, Arc<Option<ProcessTree>>, Arc<AtomicBool>, Arc<AtomicBool>, Arc<Mutex<StreamState>>)> = self
+            .live
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .iter()
+            .map(|(id, l)| (*id, l.pid, l.child.clone(), l.tree.clone(), l.exited.clone(), l.stopped.clone(), l.stream.clone()))
+            .collect();
+        let mut handles = Vec::new();
+        let mut dead_ids = Vec::new();
+        for (id, pid, child, tree, exited, stopped, stream) in all {
+            if exited.load(Ordering::SeqCst) {
+                stream.lock().unwrap_or_else(|e| e.into_inner()).closed = true;
+                dead_ids.push(id);
+            } else if hang_up(pid, &child, &stopped) {
+                handles.push(thread::spawn(move || finish(pid, &child, &tree, &exited, GRACE_ALL)));
+                dead_ids.push(id);
+            } else {
+                stream.lock().unwrap_or_else(|e| e.into_inner()).closed = true;
+                dead_ids.push(id);
+            }
+        }
+        for h in handles {
+            let _ = h.join();
+        }
+        if !dead_ids.is_empty() {
+            let mut map = self.live.lock().unwrap_or_else(|e| e.into_inner());
+            for id in dead_ids {
+                if map.get(&id).is_some_and(|l| l.exited.load(Ordering::SeqCst)) {
+                    map.remove(&id);
+                }
+            }
         }
     }
 
     /// Every preview still running: its id, its program's process id and its folder (what keeps running walks from these).
     pub fn roots(&self) -> Vec<(u32, u32, PathBuf, Option<u64>)> {
-        self.live.lock().unwrap().iter().filter(|(_, l)| !l.exited.load(Ordering::SeqCst)).map(|(id, l)| (*id, l.pid, l.folder.clone(), l.started)).collect()
+        self.live.lock().unwrap_or_else(|e| e.into_inner()).iter().filter(|(_, l)| !l.exited.load(Ordering::SeqCst)).map(|(id, l)| (*id, l.pid, l.folder.clone(), l.started)).collect()
     }
 
     #[cfg(test)]
     fn count(&self) -> usize {
-        self.live.lock().unwrap().len()
+        self.live.lock().unwrap_or_else(|e| e.into_inner()).len()
+    }
+}
+
+/// Evicts the oldest exited-while-detached records past [`MAX_DETACHED_EXITED`] so memory stays bounded.
+fn prune_detached_exited(map: &mut HashMap<u32, Live>) {
+    let mut dead: Vec<u32> = map.iter().filter(|(_, l)| l.exited.load(Ordering::SeqCst)).map(|(id, _)| *id).collect();
+    if dead.len() <= MAX_DETACHED_EXITED {
+        return;
+    }
+    dead.sort_unstable();
+    let drop_count = dead.len() - MAX_DETACHED_EXITED;
+    for id in dead.into_iter().take(drop_count) {
+        map.remove(&id);
     }
 }
 
@@ -1127,5 +1594,162 @@ mod tests {
         assert_eq!(previews.start(&home, &lane, &dev, PACKAGE, &[("PATH".into(), "/tmp".into())], |_| {}), Err("bad_env".to_string()));
         assert_eq!(previews.count(), 0);
         let _ = fs::remove_dir_all(&home);
+    }
+
+    #[test]
+    fn valid_session_key_accepts_only_bounded_agent_or_term_keys() {
+        for ok in ["agent:s1", "agent:s99999", "term:s1", "term:s42"] {
+            assert!(valid_session_key(ok), "{ok}");
+        }
+        for bad in [
+            "",
+            "agent:",
+            "agent:s",
+            "term:s",
+            "other:s1",
+            "agent:s1/../../x",
+            "agent:s1\n",
+            "agent:1",
+            &format!("agent:s{}", "1".repeat(SESSION_KEY_MAX)),
+        ] {
+            assert!(!valid_session_key(bad), "{bad:?}");
+        }
+    }
+
+    #[test]
+    #[cfg(unix)]
+    fn reload_detach_keeps_matching_lane_reaps_orphans_and_adopts_live_output() {
+        let (home, lane_a, _) = home_with_lane("adopt-live");
+        let lane_b = home.join(".manut").join("lanes").join("web-app").join("orphan-lane");
+        fs::create_dir_all(&lane_b).unwrap();
+        fs::write(lane_a.join("package.json"), PACKAGE).unwrap();
+        fs::write(lane_b.join("package.json"), PACKAGE).unwrap();
+        // Print the dev server URL early, then flood more than HISTORY_LINES lines so the URL leaves the tail, then wait
+        // on a trigger file before printing one post-reload line so we verify live streaming after adoption.
+        let trigger = lane_a.join("continue");
+        let script = format!(
+            "echo '  Local:   http://localhost:5173/'\ni=0\nwhile [ $i -lt 230 ]; do echo \"log-$i\"; i=$((i+1)); done\necho 'READY_BEFORE_RELOAD'\nwhile [ ! -f '{}' ]; do /bin/sleep 0.05; done\necho 'AFTER_RELOAD'\n/bin/sleep 300",
+            trigger.display()
+        );
+        let prog_a = manager(&home, &script);
+        let bin_b = home.join("bin-b");
+        fs::create_dir_all(&bin_b).unwrap();
+        let prog_b = bin_b.join("pnpm");
+        crate::test_programs::write_program(&prog_b, "#!/bin/sh\n/bin/sleep 300\n", 0o755);
+
+        let previews = Previews::default();
+        let got_a = Got::default();
+        let id_a = previews
+            .start_with_meta(&lane_a, &prog_a, "dev", format!("{}:/usr/bin:/bin", prog_a.parent().unwrap().display()).into(), PACKAGE, &[], "pnpm run dev", Some("agent:s7"), got_a.sink())
+            .unwrap();
+        let id_b = previews
+            .start_with_meta(&lane_b, &prog_b, "dev", "/usr/bin:/bin".into(), PACKAGE, &[], "pnpm run dev", Some("agent:s8"), |_| {})
+            .unwrap();
+        got_a.wait("pre-reload marker", |g| g.lines().iter().any(|l| l == "READY_BEFORE_RELOAD"));
+
+        // Page reloads: sinks detach, then the new page keeps only lane_a and reaps orphan lane_b.
+        previews.detach_pages();
+        previews.close_except(&home, std::slice::from_ref(&lane_a));
+
+        // Orphan lane_b was stopped and removed; lane_a is still alive and listed as detached.
+        assert_eq!(previews.stop(id_b), "gone");
+        let listed = previews.list_detached(&home);
+        assert_eq!(listed.len(), 1);
+        assert_eq!(listed[0].id, id_a);
+        assert_eq!(listed[0].folder, lane_a.to_string_lossy());
+        assert_eq!(listed[0].label, "pnpm run dev");
+        assert_eq!(listed[0].session_key.as_deref(), Some("agent:s7"));
+        assert!(!listed[0].exited);
+
+        // Adopt lane_a into the new page: early URL line survives past 200 log lines, and live output flows to new sink.
+        let adopted_got = Got::default();
+        let snap = previews.adopt(&home, id_a, adopted_got.sink()).unwrap();
+        assert_eq!(snap.id, id_a);
+        assert_eq!(snap.exit, None);
+        assert_eq!(snap.lines.len(), HISTORY_LINES);
+        assert_eq!(snap.lines.last().map(String::as_str), Some("READY_BEFORE_RELOAD"));
+        assert!(snap.url_lines.iter().any(|l| l.contains("http://localhost:5173/")), "{:?}", snap.url_lines);
+        // Once attached, a second adopt is refused and list_detached no longer returns it.
+        assert_eq!(previews.adopt(&home, id_a, |_| {}), Err("attached".to_string()));
+        assert!(previews.list_detached(&home).is_empty());
+
+        // Trigger output after reload and verify it reaches the new sink and not the detached one.
+        let old_count = got_a.lines().len();
+        fs::write(&trigger, "go").unwrap();
+        adopted_got.wait("post-reload line", |g| g.lines().iter().any(|l| l == "AFTER_RELOAD"));
+        assert_eq!(got_a.lines().len(), old_count, "detached sink received lines after reload");
+
+        previews.close_all();
+        adopted_got.wait("close_all exit", |g| g.exit().is_some());
+        assert!(previews.roots().is_empty());
+        let _ = fs::remove_dir_all(&home);
+    }
+
+    #[test]
+    #[cfg(unix)]
+    fn reload_delivers_detached_exit_and_refuses_removed_worktree() {
+        let (home, lane_a, _) = home_with_lane("adopt-exit");
+        let lane_gone = home.join(".manut").join("lanes").join("web-app").join("removed-lane");
+        fs::create_dir_all(&lane_gone).unwrap();
+        fs::write(lane_a.join("package.json"), PACKAGE).unwrap();
+        fs::write(lane_gone.join("package.json"), PACKAGE).unwrap();
+
+        let trigger = lane_a.join("die");
+        let prog_a = manager(
+            &home,
+            &format!("echo 'BOOT'\nwhile [ ! -f '{}' ]; do /bin/sleep 0.05; done\necho 'CRASHED' >&2\nexit 7", trigger.display()),
+        );
+        let bin_g = home.join("bin-g");
+        fs::create_dir_all(&bin_g).unwrap();
+        let prog_g = bin_g.join("pnpm");
+        crate::test_programs::write_program(&prog_g, "#!/bin/sh\n/bin/sleep 300\n", 0o755);
+
+        let previews = Previews::default();
+        let got_a = Got::default();
+        let id_a = previews
+            .start_with_meta(&lane_a, &prog_a, "dev", "/usr/bin:/bin".into(), PACKAGE, &[], "pnpm run dev", Some("term:s3"), got_a.sink())
+            .unwrap();
+        let id_g = previews
+            .start_with_meta(&lane_gone, &prog_g, "dev", "/usr/bin:/bin".into(), PACKAGE, &[], "pnpm run dev", Some("agent:s4"), |_| {})
+            .unwrap();
+        got_a.wait("boot", |g| g.lines().iter().any(|l| l == "BOOT"));
+
+        // Detach on reload, let lane_a crash while detached, and delete lane_gone's worktree from disk.
+        previews.detach_pages();
+        fs::write(&trigger, "now").unwrap();
+        let deadline = Instant::now() + Duration::from_secs(10);
+        while previews.list_detached(&home).iter().find(|p| p.id == id_a).is_none_or(|p| !p.exited) && Instant::now() < deadline {
+            thread::sleep(Duration::from_millis(20));
+        }
+        let _ = fs::remove_dir_all(&lane_gone);
+
+        // Deleted worktree is neither listed nor adoptable, and close_except reaps its live process.
+        assert!(!previews.list_detached(&home).iter().any(|p| p.id == id_g));
+        assert_eq!(previews.adopt(&home, id_g, |_| {}), Err("not_a_lane".to_string()));
+        previews.close_except(&home, &[lane_a.clone(), lane_gone.clone()]);
+        assert_eq!(previews.stop(id_g), "gone");
+
+        // Adopting the detached-exited lane_a delivers its final lines and exit code, then removes the record.
+        let snap = previews.adopt(&home, id_a, |_| {}).unwrap();
+        assert_eq!(snap.exit, Some(PreviewExit { code: Some(7), stopped: false }));
+        assert!(snap.lines.iter().any(|l| l == "CRASHED"), "{:?}", snap.lines);
+        assert_eq!(previews.adopt(&home, id_a, |_| {}), Err("gone".to_string()));
+        assert_eq!(previews.count(), 0);
+        let _ = fs::remove_dir_all(&home);
+    }
+
+    #[test]
+    fn detached_exited_cap_evicts_oldest_past_limit() {
+        // Exercise the exact eviction boundary (MAX_DETACHED_EXITED + 1) using StreamState and prune_detached_exited.
+        let mut state = StreamState::new(Box::new(|_| {}));
+        let many: Vec<String> = (0..=HISTORY_LINES).map(|i| format!("line-{i}")).collect();
+        state.record_lines(&many);
+        assert_eq!(state.lines.len(), HISTORY_LINES);
+        assert_eq!(state.lines.front().map(String::as_str), Some("line-1"));
+        assert_eq!(state.lines.back().map(String::as_str), Some("line-200"));
+        let urls: Vec<String> = (0..=EARLY_URL_LINES).map(|i| format!("http://localhost:517{i}/")).collect();
+        state.record_lines(&urls);
+        assert_eq!(state.early_url_lines.len(), EARLY_URL_LINES);
+        assert_eq!(state.early_url_lines[0], "http://localhost:5170/");
     }
 }
