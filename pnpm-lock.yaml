@@ -261,45 +261,15 @@ importers:
 
   apps/desktop:
     dependencies:
-      '@codemirror/commands':
-        specifier: 6.11.2
-        version: 6.11.2
-      '@codemirror/lang-css':
-        specifier: 6.3.1
-        version: 6.3.1
-      '@codemirror/lang-html':
-        specifier: 6.4.12
-        version: 6.4.12
-      '@codemirror/lang-javascript':
-        specifier: 6.2.5
-        version: 6.2.5
-      '@codemirror/lang-json':
-        specifier: 6.0.2
-        version: 6.0.2
-      '@codemirror/lang-markdown':
-        specifier: 6.5.3
-        version: 6.5.3
-      '@codemirror/lang-python':
-        specifier: 6.2.1
-        version: 6.2.1
-      '@codemirror/lang-rust':
-        specifier: 6.0.2
-        version: 6.0.2
-      '@codemirror/language':
-        specifier: 6.13.1
-        version: 6.13.1
-      '@codemirror/state':
-        specifier: 6.7.6
-        version: 6.7.6
-      '@codemirror/view':
-        specifier: 6.44.2
-        version: 6.44.2
       '@manut/agent-prompts':
         specifier: workspace:*
         version: link:../../packages/agent-prompts
       '@manut/approval-core':
         specifier: workspace:*
         version: link:../../packages/approval-core
+      '@manut/code-editor':
+        specifier: workspace:*
+        version: link:../../packages/code-editor
       '@manut/dev-url':
         specifier: workspace:*
         version: link:../../packages/dev-url
@@ -403,6 +373,9 @@ importers:
         specifier: ^4.0.1
         version: 4.0.1(supports-color@10.2.2)
     devDependencies:
+      '@codemirror/language':
+        specifier: 6.13.1
+        version: 6.13.1
       '@playwright/test':
         specifier: ^1
         version: 1.65.1
@@ -482,6 +455,9 @@ importers:
 
   apps/web:
     dependencies:
+      '@manut/code-editor':
+        specifier: workspace:*
+        version: link:../../packages/code-editor
       '@manut/promptpay':
         specifier: workspace:*
         version: link:../../packages/promptpay
@@ -507,6 +483,9 @@ importers:
         specifier: ^19.3.1
         version: 19.3.1(react@19.3.1)
     devDependencies:
+      '@codemirror/view':
+        specifier: 6.44.2
+        version: 6.44.2
       '@playwright/test':
         specifier: ^1
         version: 1.65.1
@@ -584,6 +563,52 @@ importers:
       vitest:
         specifier: 5.1.2
         version: 5.1.2(@types/node@26.6.11)(jsdom@31.0.1)(vite@8.3.8(@types/node@26.6.11)(esbuild@0.28.2))
+
+  packages/code-editor:
+    dependencies:
+      '@codemirror/commands':
+        specifier: 6.11.2
+        version: 6.11.2
+      '@codemirror/lang-css':
+        specifier: 6.3.1
+        version: 6.3.1
+      '@codemirror/lang-html':
+        specifier: 6.4.12
+        version: 6.4.12
+      '@codemirror/lang-javascript':
+        specifier: 6.2.5
+        version: 6.2.5
+      '@codemirror/lang-json':
+        specifier: 6.0.2
+        version: 6.0.2
+      '@codemirror/lang-markdown':
+        specifier: 6.5.3
+        version: 6.5.3
+      '@codemirror/lang-python':
+        specifier: 6.2.1
+        version: 6.2.1
+      '@codemirror/lang-rust':
+        specifier: 6.0.2
+        version: 6.0.2
+      '@codemirror/language':
+        specifier: 6.13.1
+        version: 6.13.1
+      '@codemirror/state':
+        specifier: 6.7.6
+        version: 6.7.6
+      '@codemirror/view':
+        specifier: 6.44.2
+        version: 6.44.2
+    devDependencies:
+      '@types/react':
+        specifier: ^19.3.3
+        version: 19.3.3
+      react:
+        specifier: ^19.3.1
+        version: 19.3.1
+      typescript:
+        specifier: 7.0.2
+        version: 7.0.2
 
   packages/dev-url:
     devDependencies:

@@ -34,7 +34,8 @@ describe("a paid receipt", () => {
     expect(within(card).getByText("Paid 4 Dec 2026 14:05 · approved by Fon")).toBeTruthy();
     expect(within(card).getByText("Paid", { selector: ".tag" })).toBeTruthy();
     expect(screen.getByRole("button", { name: "Download PDF" })).toBeTruthy();
-    expect(document.title).toBe("Receipt");
+    // The title is set in a passive effect, which can run just after the content is in the page.
+    await waitFor(() => expect(document.title).toBe("Receipt"));
   });
 
   it("reads the lines as a table with row headers and a total row, for a screen reader", async () => {
@@ -53,6 +54,8 @@ describe("a paid receipt", () => {
   it("names nothing that was bought in the tab's title, which a browser keeps", async () => {
     renderReceipt(DEMO_RECEIPT_TOKENS.paid);
     await screen.findByRole("article");
+    // Wait for the real title first, or a not-yet-set one would pass for the wrong reason.
+    await waitFor(() => expect(document.title).toBe("Receipt"));
     expect(document.title).not.toMatch(/baandang|349/);
   });
 
