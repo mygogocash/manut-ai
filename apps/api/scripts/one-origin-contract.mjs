@@ -229,7 +229,7 @@ try {
   let home = "";
   // `/paid` is where Stripe sends an owner back after paying (docs/pilot-api.md, "Stripe payment links"): a page of the
   // app like the others, served whether or not Stripe payments are on.
-  for (const path of ["/approve/tok_123", "/delete/tok_123", "/join/inv_123", "/paid", "/ops", "/", "/no-such-page"]) {
+  for (const path of ["/approve/tok_123", "/delete/tok_123", "/join/inv_123", "/receipt/tok_123", "/open/tok_123", "/open/chat/ws_1/cht-0a1b2c3d4-xyz-0a1b2c3d", "/paid", "/ops", "/", "/no-such-page"]) {
     for (const headers of NAVIGATIONS) {
       const html = await assertPage(await pages.fetch(new URL(path, pagesBase), { headers }), `pages ${path}`,
         path.startsWith("/join/"));
@@ -242,7 +242,9 @@ try {
   }
   // The pages the owner's two kinds of link open each name one thing to decide, the page an invite link opens carries the
   // invite's token in its path, and a shared chat's page carries its link's key (gap-share-chat), so none of them is ever stored.
-  for (const path of ["/approve/tok_123", "/delete/tok_123", "/join/inv_123", "/shared/key_123"]) {
+  // A payment's receipt and the hand-off to the app, a chat link's included, are held to the same (item 331c).
+  for (const path of ["/approve/tok_123", "/delete/tok_123", "/join/inv_123", "/shared/key_123", "/receipt/tok_123", "/open/tok_123",
+    "/open/chat/ws_1/cht-0a1b2c3d4-xyz-0a1b2c3d"]) {
     const linked = await pages.fetch(new URL(path, pagesBase), { headers: NAVIGATIONS[0] });
     assert.equal(linked.headers.get("cache-control"), "no-store", `${path} is never stored`);
     await linked.arrayBuffer();
