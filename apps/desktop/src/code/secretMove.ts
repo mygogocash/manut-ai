@@ -11,6 +11,7 @@ import { InMemoryApprovalStore, type ApprovalOption } from "@manut/approval-core
 import { useSyncExternalStore } from "react";
 import { inTauri } from "../lib/tauri";
 import { maskSecrets } from "../lib/secrets";
+import { kindOf, type Need } from "./preview";
 
 /** A move as the shell wrote it down. `before` is the line with the key masked; `after` the line as it will be. */
 export interface MoveAsk {
@@ -152,6 +153,20 @@ function noteMoved(folder: string, done: MoveDone): void {
 
 /** The name `file`'s key in `folder` was moved to the keychain as, in this run of the app, or null. */
 export const movedAs = (folder: string, file: string): string | null => moved.get(movedKey(folder, file)) ?? null;
+
+/** The preview's needs with the names moved out of `folder`'s files added: the moved code reads each by name, but no chat diff or
+ *  `.env.example` need name it, so without this the shell would never look up its keychain item and the code would get a blank.
+ *  Only names, never values; the shell puts the kept value over the sample as the process starts. */
+export function withMoved(folder: string, needs: readonly Need[]): Need[] {
+  const have = new Set(needs.map((n) => n.name));
+  const added: Need[] = [];
+  for (const [key, name] of moved) {
+    if (JSON.parse(key)[0] !== folder || have.has(name)) continue;
+    have.add(name);
+    added.push({ name, kind: kindOf(name) ?? "key" });
+  }
+  return added.length ? [...needs, ...added] : [...needs];
+}
 
 export function useMovedVersion(): number {
   return useSyncExternalStore(

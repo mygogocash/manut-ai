@@ -2216,6 +2216,9 @@ async fn secret_move_settle(moves: State<'_, Arc<secret_move::Moves>>, id: Strin
                 return Err("already_kept".to_string());
             }
             preview_secrets::save(&home, root, name, value)
+        }, |root, name| {
+            // the file was not written, so the value this move just kept is taken back
+            let _ = preview_secrets::remove(&home, root, name);
         })
     })
     .await

@@ -83,10 +83,10 @@ pub struct Found {
 /// `not_quoted` when the key is not inside one plain quoted string on its line.
 pub fn find(path: &Path, text: &str) -> Result<Found, String> {
     let lang = Lang::of(path).ok_or("unsupported")?;
-    if lang == Lang::Python && !text.lines().any(|l| l.trim_end() == "import os") {
+    let span = crate::mask::mask_spans(text).into_iter().next().ok_or("no_key")?;
+    if lang == Lang::Python && !imports_os_before(&text[..span.start]) {
         return Err("unsupported".into());
     }
-    let span = crate::mask::mask_spans(text).into_iter().next().ok_or("no_key")?;
     let line_start = text[..span.start].rfind('\n').map_or(0, |i| i + 1);
     let line_end = text[span.start..].find('\n').map_or(text.len(), |i| span.start + i);
     if span.end > line_end {
@@ -99,7 +99,22 @@ pub fn find(path: &Path, text: &str) -> Result<Found, String> {
     if inner.contains('\\') || inner.contains("${") || inner.trim().is_empty() {
         return Err("not_quoted".into());
     }
+    // Ruby evaluates `#{...}` in a double-quoted string, so the bytes saved would not be the value the code had.
+    if lang == Lang::Ruby && inner.contains("#{") {
+        return Err("not_quoted".into());
+    }
     let before = &line[..quoted.start];
+    let after = &line[quoted.end..];
+    // A triple-quoted string (`"""KEY"""`) keeps two quotes on each side of the replacement, which is not code.
+    let q = line.as_bytes()[quoted.start];
+    if before.as_bytes().last() == Some(&q) || after.as_bytes().first() == Some(&q) {
+        return Err("not_quoted".into());
+    }
+    // A quoted object key in JS (`{ "KEY": 1 }`) cannot be an expression there; a ternary's branch is refused too, since the
+    // two cannot be told apart from one line.
+    if lang == Lang::Js && after.trim_start().starts_with(':') {
+        return Err("not_quoted".into());
+    }
     // A letter or digit right before the quote is a prefix (`f"..."`, `b'...'`, `r"..."`) that would stay in front of the
     // replacement and turn it into another word (`fos.environ.get`), so a prefixed string is refused.
     if before.chars().next_back().is_some_and(|c| c.is_alphanumeric() || c == '_') {
@@ -123,6 +138,29 @@ pub fn find(path: &Path, text: &str) -> Result<Found, String> {
     let suggested = name_before(&line[..quoted.start]).unwrap_or_else(|| FALLBACK_NAME.to_string());
     let number = text[..line_start].matches('\n').count() + 1;
     Ok(Found { line: number, quoted: line_start + quoted.start..line_start + quoted.end, suggested, lang, braced })
+}
+
+/// Whether `head`, the Python text before the key, has a real module-level `import os`: a line that is exactly that and is not
+/// inside a triple-quoted string (a docstring can hold the same line without running it, and the edit would then raise
+/// `NameError`). Each triple quote of either kind toggles the string it opens or closes; a mix of the two kinds is read as
+/// the first one that opened, which errs towards refusing.
+fn imports_os_before(head: &str) -> bool {
+    let mut open: Option<&str> = None;
+    for line in head.lines() {
+        if open.is_none() && line.trim_end() == "import os" {
+            return true;
+        }
+        let mut rest = line;
+        while let Some((i, q)) = ["\"\"\"", "'''"].iter().filter_map(|q| rest.find(q).map(|i| (i, *q))).min_by_key(|(i, _)| *i) {
+            match open {
+                None => open = Some(q),
+                Some(o) if o == q => open = None,
+                Some(_) => {}
+            }
+            rest = &rest[i + 3..];
+        }
+    }
+    false
 }
 
 /// The quoted string of `line` (by `"` or `'`, quotes included) that holds the bytes `s..e`, read from the line's start so a
@@ -224,11 +262,14 @@ pub struct Moves {
     asks: Mutex<HashMap<String, Pending>>,
     store: InMemoryApprovalStore,
     life: Duration,
+    /// Held across a settled Yes's whole run (the kept check, the save and the file write), so two approvals that settle close
+    /// together cannot both pass the check for one name and then save over each other.
+    settling: Mutex<()>,
 }
 
 impl Default for Moves {
     fn default() -> Moves {
-        Moves { asks: Mutex::new(HashMap::new()), store: InMemoryApprovalStore::with_system_clock(), life: ASK_LIFE }
+        Moves { asks: Mutex::new(HashMap::new()), store: InMemoryApprovalStore::with_system_clock(), life: ASK_LIFE, settling: Mutex::new(()) }
     }
 }
 
@@ -291,7 +332,13 @@ fn resolve(root: &str, file: &str) -> Result<(PathBuf, PathBuf), String> {
 /// The file's bytes and its text, both zeroized when dropped since they hold the key. The text is made from a borrow of the
 /// bytes, so a file that is not UTF-8 leaves no unzeroized copy in the error.
 fn read(path: &Path) -> Result<(Zeroizing<Vec<u8>>, Zeroizing<String>), String> {
-    let bytes = Zeroizing::new(std::fs::read(path).map_err(|_| "bad_file")?);
+    use std::io::Read;
+    // At most FILE_MAX + 1 bytes are taken, so a file that grew since the ask is refused before it is held, decoded or hashed.
+    let mut bytes = Zeroizing::new(Vec::new());
+    std::fs::File::open(path).map_err(|_| "bad_file")?.take(FILE_MAX + 1).read_to_end(&mut bytes).map_err(|_| "bad_file")?;
+    if bytes.len() as u64 > FILE_MAX {
+        return Err("too_large".into());
+    }
     let text = Zeroizing::new(std::str::from_utf8(&bytes).map_err(|_| "unsupported")?.to_string());
     Ok((bytes, text))
 }
@@ -351,7 +398,7 @@ impl Moves {
     /// `expired`, `already_decided`, `superseded`) moves nothing and leaves the ask as it was. A decision that settled it uses
     /// the ask up. A No moves nothing. A Yes, with the proof the decision made, reads the file again (`changed` if it is not
     /// the file asked about), keeps the value through `keep` first, then writes the file with the one string replaced.
-    pub fn settle(&self, id: &str, yes: bool, keep: impl FnOnce(&str, &str, &str) -> Result<(), String>) -> Result<Option<MoveDone>, String> {
+    pub fn settle(&self, id: &str, yes: bool, keep: impl FnOnce(&str, &str, &str) -> Result<(), String>, undo: impl FnOnce(&str, &str)) -> Result<Option<MoveDone>, String> {
         let decision = Decision { request_id: id.to_string(), option_id: if yes { "yes" } else { "no" }.into(), seen_revision: 1, decided_by: "this-mac".into(), role: "owner".into() };
         let proof = match self.store.decide(&decision, &Stamp::default()) {
             DecideResult::Settled(d) => Settled(d),
@@ -361,7 +408,8 @@ impl Moves {
         if !yes {
             return Ok(None);
         }
-        apply(proof, id, p, keep)
+        let _one_at_a_time = self.settling.lock().unwrap_or_else(|e| e.into_inner());
+        apply(proof, id, p, keep, undo)
     }
 
     /// Takes a waiting move back in approval-core and here, so a later answer to it moves nothing.
@@ -373,9 +421,14 @@ impl Moves {
 
 /// Runs a settled Yes: the one place a move writes. It needs the proof approval-core settled exactly this request with a Yes
 /// (`not_settled` otherwise, with nothing read, kept or written).
-fn apply(proof: Settled, id: &str, p: Pending, keep: impl FnOnce(&str, &str, &str) -> Result<(), String>) -> Result<Option<MoveDone>, String> {
+fn apply(proof: Settled, id: &str, p: Pending, keep: impl FnOnce(&str, &str, &str) -> Result<(), String>, undo: impl FnOnce(&str, &str)) -> Result<Option<MoveDone>, String> {
     if proof.0.request_id != id || proof.0.option_id != "yes" {
         return Err("not_settled".into());
+    }
+    // The path was a real path inside the project's folder at the ask. If a folder on the way was redirected since, it is no longer
+    // the file the person approved, and nothing is kept.
+    if !path_still_real(&p.path, &p.root) {
+        return Err("bad_file".into());
     }
     let (bytes, text) = read(&p.path)?;
     if hash(&bytes) != p.hash {
@@ -383,9 +436,20 @@ fn apply(proof: Settled, id: &str, p: Pending, keep: impl FnOnce(&str, &str, &st
     }
     let found = find(&p.path, &text)?;
     let (out, value) = moved(&text, &found, &p.name);
-    keep(&p.root.to_string_lossy(), &p.name, &value)?;
-    write_over(&p.path, out.as_bytes(), p.hash).map_err(|e| if e.to_string() == CHANGED { "changed" } else { "write" })?;
+    let root = p.root.to_string_lossy();
+    keep(&root, &p.name, &value)?;
+    if let Err(e) = write_over(&p.path, out.as_bytes(), p.hash) {
+        // The key was not kept before this move (the keep step refuses a name already kept, under the same lock), and the file is
+        // unchanged, so the one just saved is taken back: a failure leaves things as they were and a fresh ask can start over.
+        undo(&root, &p.name);
+        return Err(if e.to_string() == CHANGED { "changed" } else { "write" }.into());
+    }
     Ok(Some(MoveDone { file: p.file, name: p.name }))
+}
+
+/// Whether `path` is still its own real path and lies inside `root`: no folder or link on the way leads elsewhere now.
+fn path_still_real(path: &Path, root: &Path) -> bool {
+    path.canonicalize().is_ok_and(|real| real == path && real.starts_with(root))
 }
 
 /// How many fresh names a write tries beside the file before it gives up: each is 128 random bits, so a second is needed only
@@ -430,9 +494,11 @@ fn write_over_named(path: &Path, bytes: &[u8], names: impl IntoIterator<Item = S
         // before it is replaced: an edit saved in that time is kept, not written over. A rename cannot compare, so what is left
         // is the moment between this read and the rename.
         let done = done.and_then(|()| match expect {
-            Some(h) if std::fs::read(path).map(|b| hash(&b)).ok() != Some(h) => Err(std::io::Error::other(CHANGED)),
+            Some(h) if read(path).map(|(b, _)| hash(&b)).ok() != Some(h) => Err(std::io::Error::other(CHANGED)),
             _ => Ok(()),
         });
+        // and the folder is checked once more, so a folder swapped for a link since the ask gets no replacement written into it
+        let done = done.and_then(|()| if dir.canonicalize().is_ok_and(|d| d == dir) { Ok(()) } else { Err(std::io::Error::other("moved")) });
         let done = done.and_then(|()| std::fs::rename(&tmp, path));
         if done.is_err() {
             let _ = std::fs::remove_file(&tmp);
@@ -528,18 +594,18 @@ mod tests {
         // a No moves nothing and uses the ask up
         let kept = std::cell::RefCell::new(Vec::<(String, String)>::new());
         let ask2 = moves.ask(d.to_str().unwrap(), "src/pay.ts", Some("PAY_KEY")).unwrap();
-        assert_eq!(moves.settle(&ask2.id, false, |_, _, _| unreachable!()), Ok(None));
-        assert_eq!(moves.settle(&ask2.id, true, |_, _, _| unreachable!()), Err("already_decided".into()));
+        assert_eq!(moves.settle(&ask2.id, false, |_, _, _| unreachable!(), |_, _| ()), Ok(None));
+        assert_eq!(moves.settle(&ask2.id, true, |_, _, _| unreachable!(), |_, _| ()), Err("already_decided".into()));
         // a Yes keeps the value first, for the folder asked about, then writes the file
         let done = moves.settle(&ask.id, true, |root, name, value| {
             kept.borrow_mut().push((format!("{root}|{name}"), value.to_string()));
             Ok(())
-        });
+        }, |_, _| ());
         assert_eq!(done, Ok(Some(MoveDone { file: "src/pay.ts".into(), name: "STRIPE_KEY".into() })));
         assert_eq!(kept.borrow().as_slice(), [(format!("{}|STRIPE_KEY", d.to_str().unwrap()), KEY.to_string())]);
         assert_eq!(std::fs::read_to_string(&file).unwrap(), "const stripeKey = (process.env.STRIPE_KEY ?? \"\");\n");
         // settled once: the same id again moves nothing
-        assert_eq!(moves.settle(&ask.id, true, |_, _, _| unreachable!()), Err("already_decided".into()));
+        assert_eq!(moves.settle(&ask.id, true, |_, _, _| unreachable!(), |_, _| ()), Err("already_decided".into()));
         let _ = std::fs::remove_dir_all(&d);
     }
 
@@ -558,17 +624,17 @@ mod tests {
         // A move written down with no approval-core request behind it (as a page skipping the ask would want): the Yes is
         // refused by approval-core's rules, and nothing is kept or written.
         moves.asks.lock().unwrap().insert("forged".into(), pending());
-        assert_eq!(moves.settle("forged", true, |_, _, _| unreachable!()), Err("not_found".into()));
+        assert_eq!(moves.settle("forged", true, |_, _, _| unreachable!(), |_, _| ()), Err("not_found".into()));
         // A request withdrawn in approval-core: a Yes after it is refused there.
         let ask = moves.ask(d.to_str().unwrap(), "src/pay.ts", None).unwrap();
         moves.store.withdraw(&ask.id);
         moves.asks.lock().unwrap().insert(ask.id.clone(), pending());
-        assert_eq!(moves.settle(&ask.id, true, |_, _, _| unreachable!()), Err("superseded".into()));
+        assert_eq!(moves.settle(&ask.id, true, |_, _, _| unreachable!(), |_, _| ()), Err("superseded".into()));
         // The one function that writes runs only on a proof for exactly this request with a Yes.
         let other = SettledDecision { request_id: "another".into(), option_id: "yes".into(), seen_revision: 1, decided_by: "this-mac".into(), role: "owner".into(), decided_at: 0.0 };
-        assert_eq!(apply(Settled(other.clone()), "forged", pending(), |_, _, _| unreachable!()), Err("not_settled".into()));
+        assert_eq!(apply(Settled(other.clone()), "forged", pending(), |_, _, _| unreachable!(), |_, _| ()), Err("not_settled".into()));
         let no = SettledDecision { request_id: "forged".into(), option_id: "no".into(), ..other };
-        assert_eq!(apply(Settled(no), "forged", pending(), |_, _, _| unreachable!()), Err("not_settled".into()));
+        assert_eq!(apply(Settled(no), "forged", pending(), |_, _, _| unreachable!(), |_, _| ()), Err("not_settled".into()));
         assert_eq!(std::fs::read_to_string(&file).unwrap(), first);
         assert_eq!(std::fs::read_dir(d.join("src")).unwrap().count(), 1);
         let _ = std::fs::remove_dir_all(&d);
@@ -618,10 +684,10 @@ mod tests {
         let moves = Moves::default();
         let ask = moves.ask(d.to_str().unwrap(), "src/pay.ts", None).unwrap();
         std::fs::write(&file, format!("// edited\n{first}")).unwrap();
-        assert_eq!(moves.settle(&ask.id, true, |_, _, _| unreachable!()), Err("changed".into()));
+        assert_eq!(moves.settle(&ask.id, true, |_, _, _| unreachable!(), |_, _| ()), Err("changed".into()));
         std::fs::write(&file, &first).unwrap();
         let ask = moves.ask(d.to_str().unwrap(), "src/pay.ts", None).unwrap();
-        assert_eq!(moves.settle(&ask.id, true, |_, _, _| Err("keychain".into())), Err("keychain".into()));
+        assert_eq!(moves.settle(&ask.id, true, |_, _, _| Err("keychain".into()), |_, _| ()), Err("keychain".into()));
         assert_eq!(std::fs::read_to_string(&file).unwrap(), first);
         // no file beside it is left behind
         assert_eq!(std::fs::read_dir(d.join("src")).unwrap().count(), 1);
@@ -658,7 +724,7 @@ mod tests {
         std::os::unix::fs::symlink(&victim, &planted).unwrap();
         let moves = Moves::default();
         let ask = moves.ask(d.to_str().unwrap(), "src/pay.ts", None).unwrap();
-        moves.settle(&ask.id, true, |_, _, _| Ok(())).unwrap();
+        moves.settle(&ask.id, true, |_, _, _| Ok(()), |_, _| ()).unwrap();
         assert_eq!(std::fs::read_to_string(&victim).unwrap(), "outside, as it was\n");
         // the file is a file of its own again, holding the move, and the planted link is left as it was
         assert!(!std::fs::symlink_metadata(&file).unwrap().file_type().is_symlink());
@@ -689,7 +755,7 @@ mod tests {
         let old = Moves::with_life(Duration::ZERO);
         let ask = old.ask(root.to_str().unwrap(), "pay.ts", None).unwrap();
         std::thread::sleep(Duration::from_millis(5));
-        assert_eq!(old.settle(&ask.id, true, |_, _, _| unreachable!()), Err("expired".into()));
+        assert_eq!(old.settle(&ask.id, true, |_, _, _| unreachable!(), |_, _| ()), Err("expired".into()));
         let _ = std::fs::remove_dir_all(&d);
     }
     #[test]
@@ -733,7 +799,7 @@ mod tests {
         let moves = Moves::default();
         let ask = moves.ask_in(sub.to_str().unwrap(), d.to_str().unwrap(), "src/pay.ts", None).unwrap();
         let kept = std::cell::RefCell::new(String::new());
-        moves.settle(&ask.id, true, |root, _, _| { *kept.borrow_mut() = root.to_string(); Ok(()) }).unwrap();
+        moves.settle(&ask.id, true, |root, _, _| { *kept.borrow_mut() = root.to_string(); Ok(()) }, |_, _| ()).unwrap();
         assert_eq!(kept.borrow().as_str(), d.to_str().unwrap());
         assert!(std::fs::read_to_string(sub.join("src/pay.ts")).unwrap().contains("process.env.STRIPE_KEY"));
         assert_eq!(std::fs::read_to_string(d.join("src/pay.ts")).unwrap(), "const other = \"nothing\";\n");
@@ -755,14 +821,101 @@ mod tests {
         let moves = Moves::default();
         let ask = moves.ask(d.to_str().unwrap(), "src/pay.ts", None).unwrap();
         let edited = format!("// edited in the editor\n{first}");
+        let undone = std::cell::RefCell::new(Vec::<String>::new());
         let result = moves.settle(&ask.id, true, |_, _, _| {
             // the editor saves while the keychain is being written
             std::fs::write(&file, &edited).unwrap();
             Ok(())
-        });
+        }, |_, name| undone.borrow_mut().push(name.to_string()));
         assert_eq!(result, Err("changed".into()));
+        // the file was not written, so the value this move kept is taken back and a fresh ask can start over
+        assert_eq!(undone.borrow().as_slice(), ["STRIPE_KEY".to_string()]);
         assert_eq!(std::fs::read_to_string(&file).unwrap(), edited);
         assert_eq!(std::fs::read_dir(d.join("src")).unwrap().count(), 1);
+        let _ = std::fs::remove_dir_all(&d);
+    }
+
+    #[test]
+    fn python_needs_a_real_import_before_the_key() {
+        let real = format!("import os\nAPI_KEY = '{KEY}'\n");
+        assert!(find(Path::new("a.py"), &real).is_ok());
+        let docstring = format!("\"\"\"\nimport os\n\"\"\"\nAPI_KEY = '{KEY}'\n");
+        assert_eq!(find(Path::new("a.py"), &docstring).unwrap_err(), "unsupported");
+        let after = format!("API_KEY = '{KEY}'\nimport os\n");
+        assert_eq!(find(Path::new("a.py"), &after).unwrap_err(), "unsupported");
+        let both = format!("\"\"\"doc\"\"\"\nimport os\nAPI_KEY = '{KEY}'\n");
+        assert!(find(Path::new("a.py"), &both).is_ok());
+    }
+
+    #[test]
+    fn a_position_that_cannot_hold_the_replacement_is_refused() {
+        // a quoted JS object key, a triple-quoted Python string and a Ruby interpolation
+        assert_eq!(find(Path::new("a.ts"), &format!("const o = {{ \"{KEY}\": 1 }};\n")).unwrap_err(), "not_quoted");
+        assert_eq!(find(Path::new("a.py"), &format!("import os\nx = \"\"\"{KEY}\"\"\"\n")).unwrap_err(), "not_quoted");
+        assert_eq!(find(Path::new("a.rb"), &format!("k = \"{KEY}#{{suffix}}\"\n")).unwrap_err(), "not_quoted");
+        assert!(find(Path::new("a.rb"), &format!("k = \"{KEY}\"\n")).is_ok());
+        assert!(find(Path::new("a.ts"), &format!("const o = {{ key: \"{KEY}\" }};\n")).is_ok());
+    }
+
+    #[test]
+    fn a_file_that_grew_past_the_limit_is_refused_while_read() {
+        let d = dir("grew");
+        let f = d.join("src/big.ts");
+        std::fs::write(&f, vec![b'a'; FILE_MAX as usize + 1]).unwrap();
+        assert_eq!(read(&f).unwrap_err(), "too_large");
+        std::fs::write(&f, vec![b'a'; FILE_MAX as usize]).unwrap();
+        assert!(read(&f).is_ok());
+        let _ = std::fs::remove_dir_all(&d);
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn a_folder_redirected_after_the_ask_gets_nothing_kept() {
+        let d = dir("redirect");
+        let outside = dir("redirect-out");
+        std::fs::write(d.join("src/pay.ts"), format!("const stripeKey = \"{KEY}\";\n")).unwrap();
+        let moves = Moves::default();
+        let ask = moves.ask(d.to_str().unwrap(), "src/pay.ts", None).unwrap();
+        // the lane's writer swaps the folder for a link to a folder outside holding the same bytes
+        std::fs::write(outside.join("src/pay.ts"), format!("const stripeKey = \"{KEY}\";\n")).unwrap();
+        std::fs::remove_dir_all(d.join("src")).unwrap();
+        std::os::unix::fs::symlink(outside.join("src"), d.join("src")).unwrap();
+        assert_eq!(moves.settle(&ask.id, true, |_, _, _| unreachable!(), |_, _| ()), Err("bad_file".into()));
+        assert!(std::fs::read_to_string(outside.join("src/pay.ts")).unwrap().contains(KEY));
+        let _ = std::fs::remove_dir_all(&d);
+        let _ = std::fs::remove_dir_all(&outside);
+    }
+
+    #[test]
+    fn two_approvals_for_one_name_cannot_both_pass_the_kept_check() {
+        let d = dir("lock");
+        std::fs::write(d.join("src/a.ts"), format!("const a = \"{KEY}\";\n")).unwrap();
+        std::fs::write(d.join("src/b.ts"), format!("const b = \"{KEY}\";\n")).unwrap();
+        let moves = std::sync::Arc::new(Moves::default());
+        let a = moves.ask(d.to_str().unwrap(), "src/a.ts", Some("SAME_KEY")).unwrap();
+        let b = moves.ask(d.to_str().unwrap(), "src/b.ts", Some("SAME_KEY")).unwrap();
+        // the store stands in for the keychain: a check that sees the name refuses, so a second save never runs
+        let kept = std::sync::Arc::new(Mutex::new(Vec::<String>::new()));
+        let saves = std::sync::Arc::new(std::sync::atomic::AtomicUsize::new(0));
+        let run = |id: String| {
+            let (m, kept, saves) = (moves.clone(), kept.clone(), saves.clone());
+            std::thread::spawn(move || {
+                m.settle(&id, true, |_, name, _| {
+                    if kept.lock().unwrap().iter().any(|k| k == name) {
+                        return Err("already_kept".into());
+                    }
+                    // a pause between the check and the save, where an unserialised second approval would slip in
+                    std::thread::sleep(Duration::from_millis(50));
+                    saves.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
+                    kept.lock().unwrap().push(name.to_string());
+                    Ok(())
+                }, |_, _| ())
+            })
+        };
+        let (x, y) = (run(a.id), run(b.id));
+        let results = [x.join().unwrap(), y.join().unwrap()];
+        assert_eq!(saves.load(std::sync::atomic::Ordering::SeqCst), 1);
+        assert_eq!(results.iter().filter(|r| **r == Err("already_kept".to_string())).count(), 1);
         let _ = std::fs::remove_dir_all(&d);
     }
 }
