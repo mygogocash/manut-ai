@@ -2383,6 +2383,11 @@ AI budget only while the owner has it on (the owner, 5 Dec 2026).
   gateway's settings cannot be read). `POST { on?, hour?, minute?, language?, timeZone? }` (at least one key; a body without `on` leaves the switch as it is) sets it: `hour` 0 to 23, `minute`
   0, 15, 30 or 45, `language` one of `en`, `ja`, `ko`, `zh`, `th`, `timeZone` an IANA zone; what is left out stays as it was.
   `GET /v1/tenant/export` carries it as `dailySummary`, and every wipe of the tenant removes it and its clock.
+  The desktop sends the language it is shown in (`en`, `ja`, `ko` or `zh`) with every save (item 333c), so the summary is
+  written in the words the owner reads the app in; an app that names none leaves the language as it was. Turning the switch
+  on or off writes `summary.turned_on` or `summary.turned_off` to the shop's audit log, by the owner's session, in the same
+  storage write as the switch, with an empty subject: never the hour, the language or a word. The same value again, and an
+  edit of the hour or language alone, write no entry. The actor is the Worker's own: a body naming one is refused 400.
 - **Who.** The owner's own shop session alone: a helper is refused 403 `owner_only` whatever the owner lets them see, and a
   `summary` post is the owner's alone in the feed. Order: who is asking (401 or 503), the role (403), the method (`GET` or
   `POST`, else 405), the query (any: 400) and the body (400 `invalid_request`, 413), then the shop (404 for a person's own
