@@ -6,9 +6,9 @@ An item's row in the plan and the design document it names are its spec; `docs/b
 an item in flight. Each item is also a GitHub issue titled `[id]`, labelled `backlog: ...` and `area: ...`, on the
 project [Manut AI backlog](https://github.com/orgs/mygogocash/projects/20), kept in step by `github-backlog.py`.
 
-In flight 15, ready to build 8, waiting on another item 5, waiting on the owner 32, later 16, parked 4.
+In flight 17, ready to build 9, waiting on another item 6, waiting on the owner 32, later 16, parked 4.
 
-## In flight (15)
+## In flight (17)
 
 Started on a branch and not merged; the lead reviews each before it merges.
 
@@ -21,6 +21,7 @@ Started on a branch and not merged; the lead reviews each before it merges.
 | 308 | `feat/one-vocabulary` | One vocabulary and plain errors (the lead's UX cross-check, 4 Dec 2026): the everyday words are chat, team member, job and Manut, never bot, thread, teammate or agent ... | Sonnet |
 | 309 | `feat/plain-approvals` | Approval cards in one plain sentence (the lead's UX cross-check, 4 Dec 2026, for anyone who already uses ChatGPT for work): a coding agent's ask says the business action ... | Opus |
 | 310 | `feat/less-too-early` | Less offered too early (the lead's UX cross-check of 4 Dec 2026 for anyone who works with ChatGPT): Settings › Sharing and access and Machines move under Under the hood ... | Sonnet |
+| 331b | `` | "Open in the web app" made real, a link to one chat (`docs/design/redesign/flows/weblinks.md`, `#webapp-link`; decisions `docs/decisions/331b-chat-link.md`): a chat link ... | Opus |
 | 333 | `` | Manut's update feed on the Manut page (redesign; needs proactive updates in the runtime, and a decision on where its items come from). |  |
 | 341 | `` | Dual Cloud Shop Bridge (mobile redesign Phase 2): Swift `URLSession` `manut-api` plugin (`apps/phone/src-tauri/api/`) mirroring `api_link.rs` allowlist, zero-redirect ... | Opus |
 | 342 | `feat/companion-ui` | Lift `answerOnly.ts`, companion rollover and unified timeline (mobile redesign Phase 2, Gate G4): replace watch-and-answer cap with grant-aware composer in ... | Opus |
@@ -31,7 +32,7 @@ Started on a branch and not merged; the lead reviews each before it merges.
 | 348 | `feat/search-api` | Full-text global search API (mobile redesign Phase 3): `POST /v1/search` and `POST /v1/web/search` (the words in a body, never a URL; rate-limited, tenant and role ... | Opus |
 | 349 | `feat/cloud-push` | Cloud shop push notifications and notification prefs (mobile redesign Phase 3): extend APNs and Web Push from `RelayObject` (Macs) to `TenantObject` shop events ... | Opus |
 
-## Ready to build (8)
+## Ready to build (9)
 
 Everything each depends on is done, and nothing waits on the owner.
 
@@ -40,18 +41,20 @@ Everything each depends on is done, and nothing waits on the owner.
 | 206b | The rest of the phone session host in the desktop's Rust core (after 206's first slice, #429): move the passkey check, the channel, device control and simulator acts ... | Opus |
 | 237c | The canvas brought to what the app does on purpose (standing permission 3; the lead, or a helper given the canvas, each board backed up first as row 168 did): Main ... | Sonnet |
 | 237d | The rest of row 237: the boards no document quotes, read with the canvas open. Row 237 could not open the canvas (the Artifact tool is refused in a helper's session, and ... | Opus |
+| 237k | A helper's usual hours and the owner's Security page (part of 237i; `docs/decisions/237k-helper-hours-security.md`): one grant per helper, `hours`, off until the owner ... | Opus |
 | 238b | Removing a routine takes the shared removal approval (2): `POST /v1/routines/removal` with `{ routineId, name }`, `/removal/decision` with `{ approval, seenRevision ... | Opus |
 | 238h | A member's name and face (6): `POST /v1/team/name` (64 characters, one line, masked), `POST /v1/team/face` (PNG, JPEG or WebP by their first bytes, never SVG, 320 KiB) ... | Sonnet |
 | 238ib | Connected's `models` capability for Buddy at a team the person owns, and the menu with each model's price (`GET /v1/chat/model` answers `inputSatangPerMillion` and ... | Sonnet |
 | 238j2 | The gateway and the Anthropic provider carry one file (`docs/buddy-files.md`): `attachment` `{ measure, mediaType, data }` on the newest user message only, `sendable` ... | Sonnet |
 | 247 | What each runtime reports, drawn where the canvas puts it: the chat header's Answer, Used and Steps tabs and its cost line (row 85f, "Not built"), a lane's trace with ... | Opus |
 
-## Waiting on another item (5)
+## Waiting on another item (6)
 
 | Item | What | Waits for | Model |
 | --- | --- | --- | --- |
 | 238j3 | `POST /v1/chat/messages` takes a picture or a PDF (`docs/buddy-files.md`): `file` as exactly `{ name, mediaType, data }`, each 400 refusal before anything is counted ... | 238j2 | Opus |
 | 238j4 | The desktop sends a picture or a PDF on Connected (`docs/buddy-files.md`): `chat.attach` takes PNG, JPEG, WebP and PDF by their first bytes and refuses the rest in words ... | 238j3 | Sonnet |
+| 247b | What #382 (item 247) left: the side menu's budget pill on Connected (`budget.read` over `GET /v1/budget`, item 237i's shop-session route, with the session of the shop ... | 247 | Opus |
 | 264 | Grok, OpenCode and pi beside the others (rows 101d, 106b): use outside Manut AI read for each (Grok's fields once real files show whether they are per turn or running ... | 184 | Sonnet |
 | 279 | Manut AI's MCP server past threads (`docs/paradev-parity.md:200`, row 103): tools for terminals, tasks and hosts, each held to the same asks as the app's own buttons. ... | 285 | Opus |
 | 350 | Mobile roadmap convergence (mobile redesign Phase 3): wire proactive Morning Brief (333) into Home Card Deck and `Manut`; load approved Thai dictionary (334) and ... | 333, 334, 243, 244, 346, 347, 348, 349 | Opus |

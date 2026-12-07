@@ -157,9 +157,10 @@ markdown), and (this branch) the lane row and its mono branch tag, and the pane'
 result that was read, the lines in which the runner said what was wrong and the end of the run's output, as the board's Tests box
 draws a run. The test results are the canvas's: one tag ("Checked: 14 tests passed", beside "Tests failed", "Not run yet" and
 "Running tests" in the working tag) and one line ("Edited 3 files and ran 14 tests", item 250). Part (item 247): each turn's
-activity line ends with the tokens its agent reported (Claude Code, and Codex since item 247b, from the change in its thread's
-running token totals across the turn), and its cost in baht when one was reported; one row per turn, not per model call, and Pi
-reports none yet. Lacks: the trace with tokens and baht per call.
+activity line ends with the tokens its agent reported (Claude Code; since item 247b Codex, from the change in its thread's
+running token totals across the turn, and pi and oh-my-pi, from each assistant message's `usage` added up), and its cost in baht
+when one was reported; one row per turn, not per model call. The lane's pane ends its chips' row with the chat header's cost
+line, the lane's tally since it was opened (item 247b). Lacks: the trace with tokens and baht per call.
 
 ## Needs the owner
 
