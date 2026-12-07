@@ -182,12 +182,12 @@ function stripMarkdownLinks(s: string, opts: { onlyImages?: boolean; requireLabe
       pos = closeBracket + 1;
       continue;
     }
-    const closeParen = s.indexOf(")", closeBracket + 2);
-    if (closeParen < 0) break;
     if (requireLabel && closeBracket === open + 1) {
       pos = closeBracket + 1;
       continue;
     }
+    const closeParen = s.indexOf(")", closeBracket + 2);
+    if (closeParen < 0) break;
     const matchStart = onlyImages ? open - 1 : open;
     out += s.slice(lastEmit, matchStart) + s.slice(open + 1, closeBracket);
     lastEmit = closeParen + 1;
