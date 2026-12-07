@@ -62,6 +62,20 @@ describe("a message to the allowance", () => {
     expect([...helper.sent, ...none.sent]).toEqual([]);
   });
 
+  it("checks the live state again after reading the workspace, so a read that fell back to a kept copy sends nothing", async () => {
+    let kept = false;
+    const o = owner({
+      live: () => {
+        if (kept) throw new OpError("offline", "offline");
+      },
+      viewedGate: Promise.resolve().then(() => {
+        kept = true;
+      }),
+    });
+    expect(await hostedLink(o.link).chat(body, live())).toEqual({ kind: "refused", status: 0, code: "not_sent" });
+    expect(o.sent).toEqual([]);
+  });
+
   it("sends nothing while only a kept read is shown, or once Stop came while the workspace was read", async () => {
     const kept = owner({
       live: () => {

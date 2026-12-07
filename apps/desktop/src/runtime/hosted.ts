@@ -27,10 +27,13 @@ export const HOSTED_CHAT_PATH = "/v1/buddy/hosted/chat";
 export const HOSTED_MODEL = "claude-haiku-5-5";
 
 /** The route's limits (`MAX_SYSTEM_CHARS`, `MAX_MESSAGES`, `MAX_TEXT_CHARS` in buddy-hosted.ts), counted as it counts them,
- *  by code point. The route's 256 KB body limit is kept by `linesFor`'s 150 KB of lines. */
+ *  by code point. `HOSTED_MAX_BODY_BYTES` is kept just under the route's 256 KB body limit and counts the whole serialized request:
+ *  the instructions, the lines and the `\n\n` that `linesFor` puts between same-role lines, which its own budget does not count. */
 export const HOSTED_MAX_SYSTEM_CHARS = 16_000;
 export const HOSTED_MAX_MESSAGES = 100;
 export const HOSTED_MAX_TEXT_CHARS = 20_000;
+export const HOSTED_MAX_BODY_BYTES = 250_000;
+const encoder = new TextEncoder();
 
 /** What the route's answer came to, as the link reads it. `unknown`: the request went and no answer that says what happened
  *  came back (offline after it left, a 5xx, an answer that was not one), so the call may or may not have been made. */
@@ -56,7 +59,7 @@ const chars = (text: string): number => [...text].length;
 
 /** The lines to send for `text` after `before`, within the route's limits, newest kept, starting with the person; or null when
  *  the new message alone is longer than the route takes. */
-export function hostedLines(before: readonly BuddyLine[], text: string): BuddyLine[] | null {
+export function hostedLines(before: readonly BuddyLine[], text: string, system = ""): BuddyLine[] | null {
   if (chars(text) > HOSTED_MAX_TEXT_CHARS) return null;
   const all = linesFor(before, text);
   // Consecutive user messages are joined by `linesFor`. When the join is longer than the route takes, the older text gives way
@@ -73,6 +76,10 @@ export function hostedLines(before: readonly BuddyLine[], text: string): BuddyLi
     if (chars(all[i].text) > HOSTED_MAX_TEXT_CHARS) break;
     kept.unshift(all[i]);
   }
+  // The whole request, as the route reads it, must fit its body limit: the oldest lines give way until it does. The new message
+  // alone always fits (20,000 characters of the longest JSON escapes and the longest instructions come to under the limit).
+  const body = () => encoder.encode(JSON.stringify({ system, messages: kept })).length;
+  while (kept.length > 1 && body() > HOSTED_MAX_BODY_BYTES) kept.shift();
   while (kept.length && kept[0].role !== "user") kept.shift();
   return kept.length ? kept : null;
 }
@@ -136,7 +143,7 @@ export class HostedBuddy implements BuddyMind {
       out.end("error");
     };
     if (!link) return fail(t("bai.hostedSoon"));
-    const messages = hostedLines(turn.before, turn.text);
+    const messages = hostedLines(turn.before, turn.text, turn.prompt);
     if (!messages) return fail(hostedSaid({ kind: "too_long" }));
     if (!turn.prompt.trim() || chars(turn.prompt) > HOSTED_MAX_SYSTEM_CHARS) return fail(hostedSaid({ kind: "refused", status: 400, code: "invalid_request" }));
     const run = { stop: new AbortController(), out };

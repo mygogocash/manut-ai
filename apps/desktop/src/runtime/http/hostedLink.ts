@@ -26,6 +26,8 @@ async function ownedShop(link: OwnerLink): Promise<{ shop: string } | { kind: "n
     const viewed = await link.viewed();
     if (!viewed) return { kind: "no_shop" };
     if (viewed.role !== "owner") return { kind: "owner_only" };
+    // The read above may have fallen back to a kept copy: the live state is checked again after the wait, before anything is sent.
+    link.live();
     return { shop: viewed.shop };
   } catch {
     // A kept read is shown, or the shop could not be read: nothing was sent.

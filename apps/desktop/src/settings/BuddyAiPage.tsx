@@ -207,6 +207,12 @@ export function BuddyAiPage({ host = getHost(), hostedOn = false, hosted = conne
   const shop = useStore().shops.current;
   useEffect(() => {
     if (!hosted) return;
+    // The reset removes the hosted road from the group when the page does not show it otherwise, so focus leaves it first.
+    if (!hostedOn) {
+      const radios = [...document.querySelectorAll<HTMLButtonElement>('[data-testid="bai-road"] [role="radio"]')];
+      const at = radios.findIndex((b) => b === document.activeElement && b.textContent?.startsWith(t("bai.hosted")));
+      if (at >= 0) (radios[0] === radios[at] ? radios[1] : radios[0])?.focus();
+    }
     setRead0(null);
     // A read that finishes after the page closed or the workspace moved (the cleanup runs on both) is dropped, so it never
     // draws on a page that is gone or another workspace's usage in this one.
@@ -218,6 +224,7 @@ export function BuddyAiPage({ host = getHost(), hostedOn = false, hosted = conne
     return () => {
       live = false;
     };
+    // oxlint-disable-next-line react-hooks/exhaustive-deps -- only a switch of workspace or runtime starts a read; the prop is read once at that moment
   }, [hosted, shop]);
   const hostedUse = read0 && read0.on === true ? { allowanceSatang: read0.allowanceSatang, spentSatang: read0.spentSatang } : null;
   const [kept, setKept] = useState<Record<Provider, boolean> | null | "unavailable">(null);

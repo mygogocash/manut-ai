@@ -94,6 +94,19 @@ describe("the free allowance in Settings", () => {
     expect(row()?.textContent).not.toContain(satangText(9000));
   });
 
+  it("moves focus off the hosted road before a switch of workspace removes it", async () => {
+    const store = getStore();
+    const shops = (current: string) => store.dispatch({ type: "shops", list: [], current, left: [] });
+    shops("a");
+    let n = 0;
+    await draw(() => (n++ === 0 ? Promise.resolve({ on: true, allowanceSatang: 100, spentSatang: 10 } as HostedRead) : new Promise<HostedRead>(() => {})));
+    const radios = () => [...el.querySelectorAll<HTMLButtonElement>('[data-testid="bai-road"] [role="radio"]')];
+    radios().find((r) => r.textContent === t("bai.hosted"))!.focus();
+    await act(async () => shops("b"));
+    expect(radios().map((r) => r.textContent)).not.toContain(t("bai.hosted"));
+    expect(document.activeElement).toBe(radios()[0]);
+  });
+
   it("in Practice there is no read, so it stays coming soon", async () => {
     expect(connectedHosted({ mode: "practice" })).toBeNull();
     await draw(null);

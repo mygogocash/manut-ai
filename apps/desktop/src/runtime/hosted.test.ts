@@ -3,7 +3,7 @@
 import { afterEach, describe, expect, it } from "vitest";
 import { setLang, t } from "../i18n";
 import type { BuddyLine, BuddyOut, BuddyTurn } from "./mock/buddy";
-import { HOSTED_MAX_MESSAGES, HOSTED_MAX_SYSTEM_CHARS, HOSTED_MAX_TEXT_CHARS, HOSTED_MODEL, HostedBuddy, hostedLines, hostedSaid, type HostedChat, type HostedLink, type HostedReply } from "./hosted";
+import { HOSTED_MAX_BODY_BYTES, HOSTED_MAX_MESSAGES, HOSTED_MAX_SYSTEM_CHARS, HOSTED_MAX_TEXT_CHARS, HOSTED_MODEL, HostedBuddy, hostedLines, hostedSaid, type HostedChat, type HostedLink, type HostedReply } from "./hosted";
 
 afterEach(() => setLang("en"));
 
@@ -194,6 +194,19 @@ describe("the conversation sent to the allowance", () => {
     expect(lines[0].text.endsWith("\n\nhi")).toBe(true);
     // a new message that fills the line alone leaves no room for the older text
     expect(hostedLines([{ role: "user", text: older }], "n".repeat(HOSTED_MAX_TEXT_CHARS))).toEqual([{ role: "user", text: "n".repeat(HOSTED_MAX_TEXT_CHARS) }]);
+  });
+
+  it("keeps the whole serialized request, instructions and joins included, under the body limit", () => {
+    const system = "\u0001".repeat(HOSTED_MAX_SYSTEM_CHARS);
+    const before: BuddyLine[] = [];
+    for (let r = 0; r < 49; r++) {
+      for (let i = 0; i < 1000; i++) before.push({ role: "user", text: "a" });
+      before.push({ role: "assistant", text: "b" });
+    }
+    const lines = hostedLines(before, "hi", system)!;
+    expect(new TextEncoder().encode(JSON.stringify({ system, messages: lines })).length).toBeLessThanOrEqual(HOSTED_MAX_BODY_BYTES);
+    expect(lines[0].role).toBe("user");
+    expect(lines[lines.length - 1].text.endsWith("hi")).toBe(true);
   });
 
   it("says the words for a message that is too long with the limit in them", () => {
