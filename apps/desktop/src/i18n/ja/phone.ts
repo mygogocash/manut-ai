@@ -119,6 +119,7 @@ export const phone: Record<keyof typeof en, string> = {
   "phone.replaceWith": "{name} と入れ替える",
   "phone.cancel": "キャンセル",
   "phone.pinnedNote": "{name} をタブバーにピン留めしました。",
+  "phone.tabPinsFull": "タブバーの2つの枠は、このワークスペースでは表示されないピンで埋まっています。表示されるワークスペースでどちらかのピンを外してから、ピン留めしてください。",
   "phone.unpinnedNote": "{name} のピン留めを外しました。",
   "phone.pinned": "ピン留め",
   "phone.seeAll": "すべて見る",

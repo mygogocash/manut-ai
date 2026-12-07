@@ -361,6 +361,7 @@ fn exit_lines(tail: &str) -> Vec<String> {
 }
 
 /// The reason in a program's stderr: its last useful line ([`exit_lines`]), else nothing.
+#[cfg(test)]
 pub(crate) fn exit_reason(tail: &str) -> String {
     exit_lines(tail).pop().unwrap_or_default()
 }

@@ -119,6 +119,7 @@ export const phone: Record<keyof typeof en, string> = {
   "phone.replaceWith": "替换 {name}",
   "phone.cancel": "取消",
   "phone.pinnedNote": "已将 {name} 固定到标签栏。",
+  "phone.tabPinsFull": "标签栏的两个位置被此工作区中不显示的固定项占用。请先在能看到它们的工作区取消固定一个，再固定此项。",
   "phone.unpinnedNote": "已取消固定 {name}。",
   "phone.pinned": "已固定",
   "phone.seeAll": "查看全部",

@@ -332,6 +332,14 @@ describe("native controls and fields (item 307)", () => {
   it("names the team's row in the list shortly enough for the 196px column", () => {
     setLang("en");
     const html = renderToString(<span>{t("set.allBotsNav")}</span>);
-    expect(html.replace(/<[^>]*>/g, "").length).toBeLessThanOrEqual(12);
+    // Extract rendered text by scanning tag depth rather than single-pass regex tag stripping.
+    let label = "";
+    let depth = 0;
+    for (const ch of html) {
+      if (ch === "<") depth += 1;
+      else if (ch === ">" && depth > 0) depth -= 1;
+      else if (depth === 0) label += ch;
+    }
+    expect(label.length).toBeLessThanOrEqual(12);
   });
 });

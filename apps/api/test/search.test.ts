@@ -25,6 +25,7 @@ import {
   type Shop,
   type SignedIn,
 } from "./people-fixtures";
+import { withinRateLimitWindow } from "./rate-limit-window";
 import { sourceWorker } from "./source-worker";
 
 // The shop's search (item 348a, search.ts, chat-store.ts `searchChat`, search-match.ts), through the real Worker and objects
@@ -337,32 +338,45 @@ describe("the query and the order of refusals", () => {
   });
 
   it("answers no-store, and counts every try in CHAT_LIMITER before the session is read", async () => {
-    const ip = `2001:db8:${crypto.randomUUID().replaceAll("-", "").slice(0, 24).match(/.{4}/g)!.join(":")}`;
     let sessionReads = 0;
     const counting = { ...bindings, AUTH: { idFromName: (name: string) => bindings.AUTH.idFromName(name),
       get: (id: DurableObjectId) => {
         const stub = bindings.AUTH.get(id);
         return { fetch: (request: Request) => { sessionReads++; return stub.fetch(request); } };
       } } } as unknown as Env;
-    const send = async () => {
+    const send = async (ip: string) => {
       const context = createExecutionContext();
       const response = await worker.fetch(new Request(`${API}/v1/search`, { method: "POST", body: JSON.stringify({ q: "a" }),
         headers: { "content-type": "application/json", authorization: "Bearer not-a-session", "cf-connecting-ip": ip } }), counting, context);
       await waitOnExecutionContext(context);
       return response;
     };
-    for (let i = 0; i < 60; i++) {
-      const answered = await send();
-      expect(answered.status).toBe(401);
-      expect(answered.headers.get("cache-control")).toBe("no-store");
-    }
-    const reads = sessionReads;
-    const limited = await send();
-    expect(limited.status).toBe(429);
-    expect(await limited.json()).toEqual({ error: "rate_limited" });
+    const run = await withinRateLimitWindow(
+      async () => {
+        const ip = freshIp();
+        for (let i = 0; i < 60; i++) {
+          const answered = await send(ip);
+          expect(answered.status).toBe(401);
+          expect(answered.headers.get("cache-control")).toBe("no-store");
+          await answered.body?.cancel();
+        }
+        const reads = sessionReads;
+        const limited = await send(ip);
+        return {
+          status: limited.status,
+          cacheControl: limited.headers.get("cache-control"),
+          body: await limited.json(),
+          reads,
+          afterReads: sessionReads,
+        };
+      },
+      (result) => result.status === 429,
+    );
+    expect(run.status).toBe(429);
+    expect(run.body).toEqual({ error: "rate_limited" });
     // The refusal comes before searchRoute runs, so the ingress gate itself must say no-store.
-    expect(limited.headers.get("cache-control")).toBe("no-store");
-    expect(sessionReads).toBe(reads);
+    expect(run.cacheControl).toBe("no-store");
+    expect(run.afterReads).toBe(run.reads);
   });
 });
 
@@ -518,10 +532,16 @@ describe("POST /v1/web/search", () => {
   });
 
   it("counts in CHAT_LIMITER before anything is read", async () => {
-    const browser = new Browser();
-    const ip = freshIp();
-    for (let i = 0; i < 60; i++) expect((await browser.send("POST", PATH, body("pilot:x", "q=a"), { ip })).status).toBe(401);
-    expect(await browser.send("POST", PATH, body("pilot:x", "q=a"), { ip })).toEqual({ status: 429, body: { error: "rate_limited" } });
+    const limited = await withinRateLimitWindow(
+      async () => {
+        const browser = new Browser();
+        const ip = freshIp();
+        for (let i = 0; i < 60; i++) expect((await browser.send("POST", PATH, body("pilot:x", "q=a"), { ip })).status).toBe(401);
+        return browser.send("POST", PATH, body("pilot:x", "q=a"), { ip });
+      },
+      (result) => result.status === 429,
+    );
+    expect(limited).toEqual({ status: 429, body: { error: "rate_limited" } });
   });
 
   it("searches the owner's shop and the helped shop with each one's own role, and takes only its own keys", async () => {

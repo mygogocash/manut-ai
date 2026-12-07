@@ -119,6 +119,7 @@ export const phone: Record<keyof typeof en, string> = {
   "phone.replaceWith": "{name} 대신 고정",
   "phone.cancel": "취소",
   "phone.pinnedNote": "{name}을(를) 탭 바에 고정했어요.",
+  "phone.tabPinsFull": "탭 바의 두 자리가 이 워크스페이스에서는 보이지 않는 고정 항목으로 차 있어요. 보이는 워크스페이스에서 하나를 해제한 뒤 고정해 주세요.",
   "phone.unpinnedNote": "{name}의 고정을 해제했어요.",
   "phone.pinned": "고정됨",
   "phone.seeAll": "모두 보기",

@@ -106,6 +106,10 @@
 .pm-li + .pm-li {
   border-top: 1px solid var(--line);
 }
+/* Switch Workspace radio buttons sit inside one radiogroup list item, so sibling options draw their own inset hairline. */
+.pm-option + .pm-option {
+  border-top: 1px solid var(--line);
+}
 .pm-row {
   display: flex;
   align-items: center;
@@ -413,24 +417,21 @@
   outline-offset: 1px;
 }
 
-/* The kit's segmented switch is 28 points tall; in Settings it is a press target, so each choice is 44 (and wraps at a large
-   text size rather than being cut). */
+/* The kit's segmented switch is 28 points tall; in Settings it spans the row evenly and each choice is at least 44 tall
+   (wrapping at a large text size rather than being cut). */
 .pm-stack .ui-modes {
   height: auto;
   min-height: 44px;
 }
 .pm-stack .ui-mode {
+  flex: 1 1 0;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  text-align: center;
   min-height: 44px;
   height: auto;
   white-space: normal;
   overflow-wrap: anywhere;
 }
-/* The kit's switch is drawn 44 by 28; its press area is made 44 tall as well, without changing how it looks. */
-.pm-row .k-switch {
-  position: relative;
-}
-.pm-row .k-switch::before {
-  content: "";
-  position: absolute;
-  inset: -8px 0;
-}
+/* Do not override .k-switch::before here: ui-kit draws the circular thumb on ::before and already extends the 44px press area on ::after. */

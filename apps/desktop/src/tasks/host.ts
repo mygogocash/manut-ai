@@ -10,7 +10,7 @@ import { checkedStackRequest, exactStackApproval, type StackAsk, type StackDone,
 import type { ApprovalRecord } from "@manut/approval-core";
 import { exactPullApproval, hasWords, type PullActionAsk, type PullActionRequest, type PullActionDone } from "./pullReply";
 import { maskSecrets } from "../lib/secrets";
-import type { CliSource, CliStatus, GhAccount, GhAccounts, MeFailKind, MeItem, MePage, MeSection, MergeMethods, OtherBoard, OtherRemote, PullBoard, PullDetail, PullReady, PullRow, TaskDetail, TaskFilter, TaskItem, TaskKind, TaskPage, TaskRemote } from "./types";
+import type { CliSource, CliStatus, GhAccount, GhAccounts, MeFailKind, MeItem, MePage, MeSection, MergeMethods, OtherBoard, OtherRemote, PullBoard, PullDetail, PullReady, PullRow, TaskChecks, TaskDetail, TaskFilter, TaskItem, TaskKind, TaskPage, TaskRemote } from "./types";
 import { completeReady, PAGE } from "./types";
 import { readLaneFolder } from "../code/laneFolder";
 import { NO_COMMENTS, type PullComments, type PullDiff } from "./pullReview";
@@ -424,7 +424,15 @@ export class MockTaskHost implements TaskHost {
 
 // ---- Masking --------------------------------------------------------------------------------
 
-const maskItem = <T extends TaskItem>(i: T): T => ({ ...i, title: maskSecrets(i.title), labels: i.labels.map((l) => ({ ...l, name: maskSecrets(l.name) })) });
+const maskChecks = (c: TaskChecks | null): TaskChecks | null =>
+  c && c.items ? { ...c, items: c.items.map((item) => ({ ...item, name: maskSecrets(item.name) })) } : c;
+
+const maskItem = <T extends TaskItem>(i: T): T => ({
+  ...i,
+  title: maskSecrets(i.title),
+  labels: i.labels.map((l) => ({ ...l, name: maskSecrets(l.name) })),
+  checks: maskChecks(i.checks),
+});
 
 /** A failed call as an Error whose message has no token-like string in it. */
 const masked = (e: unknown) => new Error(maskSecrets(e instanceof Error ? e.message : String(e)));
@@ -477,11 +485,12 @@ export class MaskingTaskHost implements TaskHost {
     const d = await this.inner.pullView(source, repo, number).catch((e) => Promise.reject(masked(e)));
     return { ...d, pull: maskItem(d.pull), body: maskSecrets(d.body), checks: d.checks.map((c) => ({ ...c, name: maskSecrets(c.name) })), files: d.files.map((f) => ({ ...f, path: maskSecrets(f.path) })) };
   }
-  /** The answer is enum words, a commit id, a time and counts, with no text of a stranger's to mask; a failed call's line is masked as
-   *  every other call's is. */
+  /** Enum words, a commit id, a time, counts, and bounded named checks whose names are masked through the one masker; a failed
+   *  call's line is masked as every other call's is. */
   async ready(source: CliSource, repo: string, number: number): Promise<PullReady> {
     if (!this.inner.ready) throw new Error("no_shell");
-    return this.inner.ready(source, repo, number).catch((e) => Promise.reject(masked(e)));
+    const r = await this.inner.ready(source, repo, number).catch((e) => Promise.reject(masked(e)));
+    return { ...r, checks: maskChecks(r.checks) };
   }
   async pullDiff(repo: string, number: number): Promise<PullDiff> {
     checkReview(repo, number);

@@ -722,6 +722,7 @@ function Shell({ s, view, signedIn, waiting, practice, notes, body, home, mac, a
     cancel: w.cancel,
     pinned: w.pinned,
     unpinned: w.unpinned,
+    pinsFull: w.pinsFull,
     search: w.search,
     settings: w.settings,
   };

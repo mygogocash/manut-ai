@@ -122,6 +122,7 @@ export const phone = {
   "phone.replaceWith": "Replace {name}",
   "phone.cancel": "Cancel",
   "phone.pinnedNote": "{name} is pinned to the tab bar.",
+  "phone.tabPinsFull": "The tab bar's two spots hold pins that are hidden in this workspace. Unpin one in the workspace where it shows, then pin this.",
   "phone.unpinnedNote": "{name} is no longer pinned.",
   "phone.pinned": "Pinned",
   "phone.seeAll": "See all",

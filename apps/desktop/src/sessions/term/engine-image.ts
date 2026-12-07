@@ -11,13 +11,9 @@ import type { IImageAddonOptions, ImageAddon } from "@xterm/addon-image";
 import type { Terminal } from "@xterm/xterm";
 import { attachPlaceholders, placeholdersIn, type Placeholders } from "./kitty-overlay";
 import type { Transmitted } from "./kitty-placeholders";
+import { IMAGE_SEQUENCE_BYTES, IMAGE_STORAGE_MB, PIXEL_LIMIT } from "./image-limits";
 
-/** Decoded pictures one terminal keeps, in MB (Orca's figure); past it the oldest are dropped. */
-export const IMAGE_STORAGE_MB = 32;
-/** The largest encoded picture sequence one image may take (bytes): bounds the decoder's work on a runaway stream. */
-export const IMAGE_SEQUENCE_BYTES = 8 * 1024 * 1024;
-/** The most pixels one picture may have: one picture can never be larger than the whole store (4 bytes a pixel). */
-export const PIXEL_LIMIT = (IMAGE_STORAGE_MB * 1_000_000) / 4;
+export { IMAGE_SEQUENCE_BYTES, IMAGE_STORAGE_MB, PIXEL_LIMIT } from "./image-limits";
 
 /** The add-on's options: one picture can never be larger than the whole store (4 bytes a pixel). */
 export function imageOptions(): IImageAddonOptions {

@@ -8,7 +8,7 @@ import { errText } from "../lib/errText";
 import { bareText } from "../chat/box/carry";
 import { SESSIONS_ENTRY } from "../sessions/entry";
 import { teamKey, teamLasts, type RuntimeAdapter } from "../runtime";
-import type { MemoryFact } from "../runtime/memory";
+import { factTextRefusal, type MemoryFact } from "../runtime/memory";
 import type { ActivityEvent, Job, JobRow, OlderState, TeamState } from "../runtime/mission";
 import type { NewRoutine, RoutineRow } from "../runtime/routines";
 import { heldFiles, promptText } from "../chat/parts/attachFiles";
@@ -18,8 +18,10 @@ import { getDraft } from "../app/drafts";
 import { followUp as savedFollowUp, type FollowUp } from "../chat/box/keys";
 import { moveInSidebar } from "./order";
 import { LANG_KEY, setLang, t as tr, type Lang } from "../i18n";
-import { flowReduce, ONBOARDED_KEY, problemsOf, startFlow, unanswered, type FlowEvent } from "../onboarding/flow";
-import { cleanShop, SHOP_KEY, type ShopProfile } from "../onboarding/shop";
+import { FIRST_RUN_ASK_KEY, FIRST_RUN_RESUME_KEY, flowReduce, ONBOARDED_KEY, problemsOf, startFlow, unanswered, type FlowEvent } from "../onboarding/flow";
+import { cleanShop, SHOP_KEY, type Channel, type Does, type ShopProfile } from "../onboarding/shop";
+import { helpedShop } from "../lib/shops";
+import { firstRunAskFact } from "../pages/firstHello";
 import type {
   LinkPlaces,
   ApprovalChoice,
@@ -66,7 +68,7 @@ import {
   type CanvasRef,
 } from "./types";
 import { PENDING_TURN_MS, STEER_REFUSED } from "./activity";
-import { savedLook, ROSTER_KEY, seedRoster, saveList, writeStored, readStored, initialState, FACES_KEY } from "./prefs";
+import { savedLook, ROSTER_KEY, seedRoster, saveList, writeStored, readStored, removeStored, initialState, FACES_KEY } from "./prefs";
 import type { FacePick } from "@manut/faces";
 import { setChatRoute, chatRoute, folderKey, isSessionChat, chatTarget } from "./chatRoutes";
 import { editBack, queueReady, mustHold } from "./queue";
@@ -81,6 +83,11 @@ import { bringChatForward, bringSessionForward, returnBeforeScopeChange, session
 
 /** What an answer to an ask came to at the runtime: taken, or not, with the runtime's own word for why when it gave one. */
 export type AnswerRun = { readonly ok: true } | { readonly ok: false; readonly code?: string };
+
+/** Result of answering Manut's one-time in-chat follow-up for skipped first-run questions (item 329b). */
+export type FirstRunAskResult =
+  | { readonly ok: true; readonly shop: ShopProfile; readonly remembered: boolean }
+  | { readonly ok: false; readonly error: "empty" | "busy" | "storage" };
 
 /** A change to the choices in a chat's box (item 80): the model, the effort and the approval level, each as the agent listed it. */
 export type BoxChange = { model?: string; effort?: string; approval?: string };
@@ -258,6 +265,12 @@ export interface Actions {
   firstRunEnd(): void;
   /** The first chat's hello is over (a message went, or the person left Home). */
   endHello(): void;
+  /** Answers Manut's one-time in-chat follow-up for skipped first-run questions (item 329b): saves the picks on this
+   *  computer, marks the follow-up done, and asks the active owned workspace to remember them (`memory.remember`). */
+  answerFirstRunAsk(answer: { does: readonly Does[]; places: readonly Channel[] }): Promise<FirstRunAskResult>;
+  /** Dismisses Manut's one-time in-chat follow-up without answering, so it is not asked again on later starts. Returns
+   *  true only once `"done"` reads back from storage; false leaves the ask pending so the caller can show a retryable error. */
+  dismissFirstRunAsk(): boolean;
   /** Settings › General: open the setup again on the name, holding what was saved. */
   openFirstRun(): void;
   /** `quiet`: a failed read leaves no error banner (the chat box reads the team's menu as it shows, before anyone asked for it). */
@@ -560,6 +573,8 @@ export function createStore(bridge: BridgeLike, opts: StoreOptions = {}): Store 
     // Moving through history is a view change only, including when a message is waiting in the queue.
     if (a.type !== "ui.navigate") flushQueues();
   };
+  // Prevents concurrent double-submits of the in-chat skipped-question card while `memory.remember` is in flight.
+  let savingFirstRunAsk = false;
   // The first-run setup's profile as it is kept: cleaned (no stray spaces, known places only), in the state for the
   // account row and Home, and on this computer for the next start.
   const keepShop = (draft: ShopProfile) => {
@@ -1663,7 +1678,14 @@ export function createStore(bridge: BridgeLike, opts: StoreOptions = {}): Store 
       const next = flowReduce(cur, e);
       if (next === cur) return;
       dispatch({ type: "ui.firstRun", flow: next });
-      // Welcome holds nothing typed, so only the name's own Continue keeps anything: quitting after it resumes with the name kept.
+      // During an unfinished first run, record the current step and draft so closing the window midway reopens on the
+      // same question instead of Welcome (item 329b). Returning to Welcome clears the snapshot. Re-running setup from
+      // Settings never writes the first-run resume key.
+      if (readStored(ONBOARDED_KEY) !== "1") {
+        if (next.screen === "welcome") removeStored(FIRST_RUN_RESUME_KEY);
+        else writeStored(FIRST_RUN_RESUME_KEY, JSON.stringify({ screen: next.screen, draft: next.draft }));
+      }
+      // Welcome holds nothing typed, so only the name's own Continue keeps the profile in SHOP_KEY.
       if (e.type === "next" && cur.screen === "name" && next.screen === "about") keepShop(next.draft);
     },
     async firstRunMake() {
@@ -1674,21 +1696,45 @@ export function createStore(bridge: BridgeLike, opts: StoreOptions = {}): Store 
       // One turn of the event loop, so the ring on Continue is drawn before the work, which on this computer is a single write.
       await new Promise((r) => setTimeout(r, 0));
       const shop = cleanShop(cur.draft);
-      writeStored(SHOP_KEY, JSON.stringify(shop));
-      // The completion marker is written only after the profile reads back: a store that takes the small marker but drops the larger
-      // profile would otherwise skip the setup at the next start with no shop, and a retry would read `first` as false (CodeRabbit).
-      if (readStored(SHOP_KEY) === JSON.stringify(shop)) writeStored(ONBOARDED_KEY, "1");
-      // The workspace exists once this computer holds it. A computer that cannot keep it (no storage, or full) says so and keeps
-      // what was typed, rather than say it was made and ask again at the next start.
-      if (readStored(SHOP_KEY) !== JSON.stringify(shop) || readStored(ONBOARDED_KEY) !== "1") {
+      const shopJson = JSON.stringify(shop);
+      const askPending = unanswered(shop);
+      const prevShopRaw = readStored(SHOP_KEY);
+      const prevAskRaw = readStored(FIRST_RUN_ASK_KEY);
+      const restoreRaw = (key: string, prev: string | null) => {
+        if (prev === null) removeStored(key);
+        else writeStored(key, prev);
+      };
+      writeStored(SHOP_KEY, shopJson);
+      // Verify every required key before writing ONBOARDED_KEY: a store that takes the small marker but drops the larger
+      // profile or the skipped-question pending flag would otherwise skip setup or permanently drop Manut's follow-up.
+      let ready = readStored(SHOP_KEY) === shopJson;
+      if (ready && first && askPending) {
+        writeStored(FIRST_RUN_ASK_KEY, "pending");
+        ready = readStored(FIRST_RUN_ASK_KEY) === "pending";
+      }
+      if (ready) writeStored(ONBOARDED_KEY, "1");
+      // The workspace exists once this computer holds every required key. A computer that cannot keep it (no storage, or
+      // full) restores partial writes, says so, and keeps what was typed, rather than claiming it was made.
+      if (!ready || readStored(SHOP_KEY) !== shopJson || readStored(ONBOARDED_KEY) !== "1") {
+        restoreRaw(SHOP_KEY, prevShopRaw);
+        if (first && askPending) restoreRaw(FIRST_RUN_ASK_KEY, prevAskRaw);
         const now = state.ui.firstRun;
         if (now) dispatch({ type: "ui.firstRun", flow: { ...now, making: "failed" } });
         return;
       }
+      removeStored(FIRST_RUN_RESUME_KEY);
       dispatch({ type: "ui.shop", shop });
       dispatch({ type: "ui.firstRun", flow: null });
+      if (first) {
+        if (!askPending) removeStored(FIRST_RUN_ASK_KEY);
+        dispatch({ type: "ui.firstRunAsk", ask: askPending ? "pending" : null });
+      } else if (!askPending) {
+        // Re-running setup from Settings and answering the chips clears any pending in-chat follow-up.
+        writeStored(FIRST_RUN_ASK_KEY, "done");
+        dispatch({ type: "ui.firstRunAsk", ask: null });
+      }
       // The first chat says hello once, after a first run only; Settings opening the setup again goes back to where it was.
-      dispatch({ type: "ui.hello", hello: first ? { asks: unanswered(shop) } : null });
+      dispatch({ type: "ui.hello", hello: first ? { asks: askPending } : null });
       // The setup ends on Home, the first chat, wherever the app was behind it.
       navigation.clear();
       dispatch({ type: "ui.page", page: "home" }, false);
@@ -1698,11 +1744,64 @@ export function createStore(bridge: BridgeLike, opts: StoreOptions = {}): Store 
       if (!cur) return;
       keepShop(cur.draft);
       writeStored(ONBOARDED_KEY, "1");
+      removeStored(FIRST_RUN_RESUME_KEY);
       dispatch({ type: "ui.firstRun", flow: null });
       navigation.clear();
       dispatch({ type: "ui.page", page: "home" }, false);
     },
     endHello: () => dispatch({ type: "ui.hello", hello: null }),
+    async answerFirstRunAsk(answer) {
+      if (savingFirstRunAsk) return { ok: false, error: "busy" };
+      const nextShop = cleanShop({ ...state.ui.shop, does: [...answer.does], places: [...answer.places] });
+      if (unanswered(nextShop)) return { ok: false, error: "empty" };
+      savingFirstRunAsk = true;
+      try {
+        const prevShopRaw = readStored(SHOP_KEY);
+        const prevAskRaw = readStored(FIRST_RUN_ASK_KEY);
+        const nextShopJson = JSON.stringify(nextShop);
+        writeStored(SHOP_KEY, nextShopJson);
+        if (readStored(SHOP_KEY) !== nextShopJson) return { ok: false, error: "storage" };
+        writeStored(FIRST_RUN_ASK_KEY, "done");
+        if (readStored(FIRST_RUN_ASK_KEY) !== "done") {
+          // Restore both keys if the second write failed so localStorage never drifts from UI state.
+          if (prevShopRaw === null) removeStored(SHOP_KEY);
+          else writeStored(SHOP_KEY, prevShopRaw);
+          if (prevAskRaw === null) removeStored(FIRST_RUN_ASK_KEY);
+          else writeStored(FIRST_RUN_ASK_KEY, prevAskRaw);
+          return { ok: false, error: "storage" };
+        }
+        // Capture the target workspace before any await so a shop switch in flight never writes to another shop.
+        const targetShopId = state.shops.current;
+        const isHelped = helpedShop(state.shops) !== null;
+        const canRemember = state.conn === "open" && state.shops.switching === null && targetShopId !== null && !isHelped;
+        dispatch({ type: "ui.shop", shop: nextShop });
+        dispatch({ type: "ui.firstRunAsk", ask: null });
+        if (state.ui.hello?.asks) dispatch({ type: "ui.hello", hello: { asks: false } });
+        let remembered = false;
+        if (canRemember) {
+          const fact = firstRunAskFact(nextShop);
+          if (fact && !factTextRefusal(fact)) {
+            try {
+              await bridge.request("memory.remember", { shop: targetShopId, text: fact });
+              remembered = true;
+            } catch (e) {
+              // If the team already holds the same fact (or confirms a waiting one), the answer is already remembered.
+              if ((e as { code?: unknown } | null)?.code === "already_known") remembered = true;
+            }
+          }
+        }
+        return { ok: true, shop: nextShop, remembered };
+      } finally {
+        savingFirstRunAsk = false;
+      }
+    },
+    dismissFirstRunAsk() {
+      writeStored(FIRST_RUN_ASK_KEY, "done");
+      if (readStored(FIRST_RUN_ASK_KEY) !== "done") return false;
+      dispatch({ type: "ui.firstRunAsk", ask: null });
+      if (state.ui.hello?.asks) dispatch({ type: "ui.hello", hello: { asks: false } });
+      return true;
+    },
     openFirstRun: () => dispatch({ type: "ui.firstRun", flow: startFlow("name", state.ui.shop) }),
     async peek(sessionId, limit, bot) {
       const b =
