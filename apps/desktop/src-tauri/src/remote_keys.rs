@@ -522,9 +522,11 @@ pub fn without_device(mut doc: Doc, id: &str) -> Doc {
     doc
 }
 
-/// What the item holds now, as the page is given it (`page_text`: no `d`, K only while the switch is on), or `None`.
+/// What the item holds now, as the page is given it (`page_text`: no `d` and, since item 206c, never a phone's K), or
+/// `None`. The shell's sessions (`remote_channel.rs`) hold K and answer every hello, so the page has no use for it, and a
+/// script in the window can no longer read what opens every phone's session.
 pub fn read() -> Result<Option<Zeroizing<String>>, String> {
-    let with_k = gate().is_on();
+    let with_k = false;
     #[cfg(target_os = "macos")]
     return mac::read(&crate::api_link::mac::default_keychain()?, with_k).map_err(String::from);
     #[cfg(not(target_os = "macos"))]
@@ -684,6 +686,7 @@ pub mod relay_key {
 pub fn forget_on_failure<T>(read: Result<T, &'static str>) -> Result<T, &'static str> {
     if read.is_err() {
         crate::remote_gate::learn(None);
+        crate::remote_channel::learn(None);
     }
     read
 }
@@ -707,10 +710,13 @@ pub mod mac {
         // never tells it one. An item that is missing or unreadable keeps no phone, so the gate admits none.
         let Some(held) = super::forget_on_failure(read_item(keychain, ACCOUNT))? else {
             crate::remote_gate::learn(None);
+            crate::remote_channel::learn(None);
             return Ok(None);
         };
         let doc = parse(&held);
         crate::remote_gate::learn(doc.as_ref());
+        // The shell's sessions learn each K the same way (item 206c), so a phone unpaired or given a new K loses its session.
+        crate::remote_channel::learn(doc.as_ref());
         match doc {
             Some(doc) => page_text(&doc, with_k).map(Some),
             None => Ok(None),
@@ -736,6 +742,7 @@ pub mod mac {
         write_item(keychain, ACCOUNT, &write_text(&next)?)?;
         // Learned only once written, so the gate never holds a level the keychain does not (item 206).
         crate::remote_gate::learn(Some(&next));
+        crate::remote_channel::learn(Some(&next));
         Ok(())
     }
 }

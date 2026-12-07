@@ -33,18 +33,16 @@
 // rotation is finished, by a confirm or a revert of a secret nobody was shown, from a record that outlives the app
 // (`HookSettleStore`), sent again at every `ready` and on a timer until the relay acknowledges it.
 import {
-  type Channel,
-  type MacSessionHandshake,
   type RandomBytes,
   type RelyingParty,
   DecisionChallenges,
-  acceptSession,
   apnsTargetOf,
   apnsTargetOk,
   pushAddressOk,
 } from "@manut/remote-channel";
 import { DESKTOP_NAME } from "@manut/machine-client";
 import { type Keyring, type PairedPhone, RemoteVault } from "./keys";
+import { type Session, type Sessions, pageSessions } from "./coreChannel";
 import { type Level, OFFERED_LEVELS } from "./levels";
 import { type LinkState, type RelayProbe, type SocketFactory, type Timers, RelayLink, relaySocketUrl } from "./link";
 import { PairingDoor, type PairingView } from "./pairing";
@@ -175,8 +173,8 @@ const encoder = new TextEncoder();
 type StreamState =
   | { kind: "door" }
   | { kind: "hello" }
-  | { kind: "finish"; handshake: MacSessionHandshake }
-  | { kind: "open"; channel: Channel; deviceId: string }
+  | { kind: "finish"; session: Session }
+  | { kind: "open"; channel: Session; deviceId: string }
   | { kind: "dead" };
 
 interface Stream {
@@ -233,6 +231,9 @@ export class RemoteMac {
   #pairing: PairingDoor | null = null;
   #server: Server | null = null;
   #challenges: Challenges = new DecisionChallenges();
+  /** Who answers each hello and keeps each session (item 206c, coreChannel.ts): the shell in the desktop app, made anew for
+   *  each server, else the page with the K its vault holds. */
+  #sessions: Sessions | null = null;
   /** Each ask's revision and what each phone was shown, for this app's life: kept across the switch going off and on,
    *  so a phone's revision binds across a reconnect (project.ts). */
   readonly #projector = new Projector();
@@ -639,6 +640,9 @@ export class RemoteMac {
     // In the desktop app the shell issues and checks every passkey challenge (item 206b, coreGate.ts `shellChallenges`), told
     // this origin first so it checks each answer against this relying party; elsewhere the page keeps its own, as before.
     this.#challenges = this.#deps.core?.challenges?.(rp.origin) ?? new DecisionChallenges(this.#deps.random ? { random: this.#deps.random } : {});
+    // In the desktop app the shell holds K and every session (item 206c, coreGate.ts `shellSessions`), ending what an
+    // earlier server held; elsewhere the page answers with the K its vault holds, as before.
+    this.#sessions = this.#deps.core?.sessions?.() ?? pageSessions(() => this.#vault?.identity?.hostId ?? null, (id) => this.#vault?.secretFor(id));
     const link = new Roads({
       onOpen: (stream, device) => this.#onOpen(stream, device),
       onFrame: (stream, payload) => this.#onFrame(stream, payload),
@@ -812,6 +816,7 @@ export class RemoteMac {
     this.#server?.clear();
     this.#server = null;
     this.#challenges = new DecisionChallenges();
+    this.#sessions = null;
     const link = this.#link;
     this.#link = null;
     this.#relay = null;
@@ -1186,22 +1191,32 @@ export class RemoteMac {
     switch (state.kind) {
       case "hello": {
         s.state = { kind: "dead" };
-        const { welcome, mac } = await acceptSession(payload, { hostId: identity.hostId, secretFor: (id) => vault.secretFor(id) });
-        if (this.#streams.get(stream) !== s) return;
-        s.state = { kind: "finish", handshake: mac };
+        const sessions = this.#sessions;
+        if (!sessions) throw new Error("off");
+        const { welcome, session } = await sessions.hello(payload);
+        if (this.#streams.get(stream) !== s) {
+          session.close();
+          return;
+        }
+        s.state = { kind: "finish", session };
         this.#link?.sendFrame(stream, welcome);
         return;
       }
       case "finish": {
         s.state = { kind: "dead" };
-        const channel = await state.handshake.receiveFinish(payload);
-        const deviceId = channel.deviceId;
+        let deviceId: string;
+        try {
+          deviceId = await state.session.finish(payload);
+        } catch (error) {
+          state.session.close();
+          throw error;
+        }
         // Unpaired between the hello and the finish: the session is not taken.
-        if (deviceId === null || !vault.has(deviceId) || this.#streams.get(stream) !== s) {
-          channel.close();
+        if (!vault.has(deviceId) || this.#streams.get(stream) !== s) {
+          state.session.close();
           throw new Error("unpaired");
         }
-        s.state = { kind: "open", channel, deviceId };
+        s.state = { kind: "open", channel: state.session, deviceId };
         // the phone learns, inside the channel, where this Mac's door over the tailnet is, or that it has none (78f-2c)
         void this.#send(stream, s, this.#road(deviceId));
         void vault.seen(deviceId, this.#deps.now()).catch(() => undefined);
@@ -1297,6 +1312,8 @@ export class RemoteMac {
     s.state = { kind: "dead" };
     // Requests still waiting for a place beside the line are never begun: nothing would carry their answers.
     s.waiting.length = 0;
+    // A handshake under way ends with its stream, so the shell lets go of what it holds for it.
+    if (state.kind === "finish") state.session.close();
     if (state.kind === "open") {
       this.#server?.endSession(state.deviceId, String(stream));
       state.channel.close();

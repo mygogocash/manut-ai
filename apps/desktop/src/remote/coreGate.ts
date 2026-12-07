@@ -23,6 +23,7 @@ import {
   toBase64Url,
 } from "@manut/remote-channel";
 import type { Passkey } from "./levels";
+import { type Sessions, shellSessions } from "./coreChannel";
 
 /** The open passkey challenges, as serve.ts and host.ts use them: the page's own `DecisionChallenges`, or the shell's
  *  (`shellChallenges`). `spend` and `revoke` say nothing back that anyone reads. `size` is the page's alone, for tests. */
@@ -57,6 +58,9 @@ export interface CoreGate {
   /** The shell's passkey check for a server built for this API origin (item 206b): every challenge it issues and every
    *  answer it checks from then on. Left out by a gate that has none, where the page's `DecisionChallenges` stands. */
   challenges?(origin: string): Challenges;
+  /** The shell's sessions for a new server (item 206c): it holds K and answers every hello. Left out by a gate that has
+   *  none, where the page answers with `@manut/remote-channel` itself. */
+  sessions?(): Sessions;
 }
 
 /** The words the shell refuses an answer with: `DecisionChallenges.verify`'s, and `unknown_device` for a phone its record
@@ -181,5 +185,6 @@ export function shellGate(invoke: Invoke): CoreGate {
       }
     },
     challenges: (origin) => shellChallenges(invoke, origin),
+    sessions: () => shellSessions(invoke),
   };
 }
