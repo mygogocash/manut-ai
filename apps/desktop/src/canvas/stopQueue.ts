@@ -7,7 +7,11 @@ import { useSyncExternalStore } from "react";
 import { runtimeKind } from "../runtime";
 import { onForgetShop } from "../runtime/http";
 
-/** Maximum queued stops or background stop statuses held in memory at once; past this the oldest entry is dropped. */
+/**
+ * Maximum queued stops held per runtime and workspace, and background stop statuses held in all, at once. Past it the oldest
+ * queued stop of the same workspace is dropped, so one workspace never evicts another's; a full status map drops a settled note
+ * first, then a final error, and only then hands the oldest armed retry back to the queue (never silently).
+ */
 export const STOP_QUEUE_MAX = 32;
 
 /** Workspace-scoped state of a background Stop (or one handed off when JobCanvas unmounts mid-retry). */
@@ -21,7 +25,8 @@ export interface BackgroundStopEntry {
   status: BackgroundStopStatus;
 }
 
-const queued = new Map<string, { runtime: string; shop: string; jobId: string }>();
+// `attempt` is the next send's attempt number: a Stop deferred mid-retry keeps its place so the retry limit is not restarted.
+const queued = new Map<string, { runtime: string; shop: string; jobId: string; attempt: number }>();
 const statuses = new Map<string, { runtime: string; shop: string; jobId: string; status: BackgroundStopStatus }>();
 const bgTimers = new Map<string, ReturnType<typeof setTimeout>>();
 const listeners = new Set<() => void>();
@@ -58,28 +63,44 @@ function cancelBgTimer(key: string): void {
 }
 
 /** Records a stop to send once this workspace's connection returns. Idempotent so pressing Stop twice queues once. */
-export function queueStop(shop: string | null, jobId: string): void {
-  const runtime = runtimeKind();
+export function queueStop(shop: string | null, jobId: string, attempt = 0): void {
+  queueStopFor(runtimeKind(), shop, jobId, attempt);
+}
+
+function queueStopFor(runtime: string, shop: string | null, jobId: string, attempt: number): void {
   const key = keyOf(runtime, shop, jobId);
   if (queued.has(key)) return;
-  if (queued.size >= STOP_QUEUE_MAX) {
-    const oldest = queued.keys().next().value;
-    if (oldest !== undefined) queued.delete(oldest);
+  const target = normShop(shop);
+  let scoped = 0;
+  let oldest: string | undefined;
+  for (const [k, entry] of queued) {
+    if (entry.runtime !== runtime || entry.shop !== target) continue;
+    scoped += 1;
+    if (oldest === undefined) oldest = k;
   }
-  queued.set(key, { runtime, shop: normShop(shop), jobId });
+  if (scoped >= STOP_QUEUE_MAX && oldest !== undefined) queued.delete(oldest);
+  queued.set(key, { runtime, shop: target, jobId, attempt });
   notify();
 }
 
 /** Cancels a queued stop before the connection returns, returning true when one was waiting. */
 export function unqueueStop(shop: string | null, jobId: string): boolean {
-  const removed = queued.delete(keyOf(runtimeKind(), shop, jobId));
-  if (removed) notify();
-  return removed;
+  return takeQueuedStopAttempt(shop, jobId) !== null;
 }
 
 /** Claims a queued stop atomically before sending it, so a second reconnect event can never send the stop twice. */
 export function takeQueuedStop(shop: string | null, jobId: string): boolean {
-  return unqueueStop(shop, jobId);
+  return takeQueuedStopAttempt(shop, jobId) !== null;
+}
+
+/** Claims a queued stop like `takeQueuedStop` and returns the attempt it should resume at, or null when none was waiting. */
+export function takeQueuedStopAttempt(shop: string | null, jobId: string): number | null {
+  const key = keyOf(runtimeKind(), shop, jobId);
+  const entry = queued.get(key);
+  if (!entry) return null;
+  queued.delete(key);
+  notify();
+  return entry.attempt;
 }
 
 /** Whether a stop is currently queued for `jobId` in `shop` on the active runtime. */
@@ -98,17 +119,31 @@ export function queuedStopsForShop(shop: string | null): string[] {
   return out;
 }
 
+// Frees one slot: a settled note is harmless to lose, a final error has already been shown, and an armed retry is never
+// cancelled without being kept, so it goes back to the queue to be sent when its workspace is current and connected.
+function evictOneStatus(): void {
+  let victim: string | undefined;
+  for (const rank of ["note", "error", "retrying"] as const) {
+    for (const [k, entry] of statuses) {
+      if (entry.status.kind === rank) {
+        victim = k;
+        break;
+      }
+    }
+    if (victim !== undefined) break;
+  }
+  if (victim === undefined) return;
+  const entry = statuses.get(victim)!;
+  cancelBgTimer(victim);
+  statuses.delete(victim);
+  if (entry.status.kind === "retrying") queueStopFor(entry.runtime, entry.shop, entry.jobId, 0);
+}
+
 /** Records a workspace-scoped background stop status (retrying, final error, or settled note) for `(shop, jobId)`. */
 export function setStopStatus(shop: string | null, jobId: string, status: BackgroundStopStatus): void {
   const runtime = runtimeKind();
   const key = keyOf(runtime, shop, jobId);
-  if (!statuses.has(key) && statuses.size >= STOP_QUEUE_MAX) {
-    const oldest = statuses.keys().next().value;
-    if (oldest !== undefined) {
-      cancelBgTimer(oldest);
-      statuses.delete(oldest);
-    }
-  }
+  if (!statuses.has(key) && statuses.size >= STOP_QUEUE_MAX) evictOneStatus();
   statuses.set(key, { runtime, shop: normShop(shop), jobId, status });
   notify();
 }

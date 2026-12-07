@@ -24,17 +24,25 @@ import {
   setStopSettled,
   setStopStatus,
   stopStatusesForShop,
-  takeQueuedStop,
+  takeQueuedStopAttempt,
   useStopQueueVersion,
 } from "./stopQueue";
 import { chatJobRefs, nextTabIndex, orderCanvasTabs, type CanvasTabMeta } from "./tabs";
 
 // Keeps a Stop that cannot run now (offline, or its workspace is not the open one) for when that workspace is current and
 // connected again, dropping the retry status so no stale banner waits for it.
-function deferStop(forShop: string | null, jobId: string): void {
+// `attempt` is the next send's number, so a Stop that already failed once is not given a fresh retry on return.
+function deferStop(forShop: string | null, jobId: string, attempt: number): void {
   clearStopStatus(forShop, jobId);
-  queueStop(forShop, jobId);
+  queueStop(forShop, jobId, attempt);
 }
+
+// The runtime moves to the new workspace in `switchShop` while `shops.current` still names the old one until it is confirmed,
+// so a Stop for `forShop` can run only when it is current and no switch is under way.
+const canRunStopFor = (forShop: string | null): boolean => {
+  const { current, switching } = getStore().getState().shops;
+  return current === forShop && switching === null;
+};
 
 export function CanvasHost({ inert, onOver }: { inert?: boolean; onOver?: (over: boolean) => void }) {
   const s = useStore();
@@ -79,6 +87,9 @@ export function CanvasHost({ inert, onOver }: { inert?: boolean; onOver?: (over:
   // Monotonic sequence so fresh missionJobs() responses update stale background tabs without clobbering newer onJobLoaded reads.
   const metaSeq = useRef(0);
   const loadedSeqRef = useRef<Record<string, number>>({});
+  // Jobs-list reads can answer in any order, so a list answer applies only if it started after the last one applied.
+  const listStartSeq = useRef(0);
+  const listAppliedSeq = useRef(0);
   const tabButtons = useRef<Record<string, HTMLButtonElement | null>>({});
   const tabsHadFocus = useRef(false);
   const tabsCanvasRef = useRef<HTMLElement | null>(null);
@@ -87,17 +98,21 @@ export function CanvasHost({ inert, onOver }: { inert?: boolean; onOver?: (over:
   useEffect(() => {
     setTabMeta({});
     loadedSeqRef.current = {};
+    listAppliedSeq.current = listStartSeq.current;
   }, [shop]);
 
   useEffect(() => {
     if (!showTabs || switchingShop) return;
     const gen = ++tabMetaGen.current;
     const startedSeq = ++metaSeq.current;
+    const listSeq = ++listStartSeq.current;
     const forShop = shop;
     void getStore()
       .actions.missionJobs()
       .then((res) => {
         if (tabMetaGen.current !== gen || getStore().getState().shops.current !== forShop) return;
+        if (listSeq < listAppliedSeq.current) return;
+        listAppliedSeq.current = listSeq;
         setTabMeta((prev) => {
           const merged: Record<string, CanvasTabMeta> = { ...prev };
           for (const row of res.jobs) {
@@ -147,10 +162,13 @@ export function CanvasHost({ inert, onOver }: { inert?: boolean; onOver?: (over:
   // landed after this request began is kept, and an answer for another workspace is dropped.
   const refreshTabMeta = useCallback((forShop: string | null, epoch: number) => {
     const startedSeq = ++metaSeq.current;
+    const listSeq = ++listStartSeq.current;
     void getStore()
       .actions.missionJobs()
       .then((res) => {
         if (!isStopEpoch(epoch) || getStore().getState().shops.current !== forShop) return;
+        if (listSeq < listAppliedSeq.current) return;
+        listAppliedSeq.current = listSeq;
         setTabMeta((prev) => {
           const merged: Record<string, CanvasTabMeta> = { ...prev };
           for (const row of res.jobs) {
@@ -171,27 +189,29 @@ export function CanvasHost({ inert, onOver }: { inert?: boolean; onOver?: (over:
   const runBackgroundStop = useCallback(
     async (forShop: string | null, jobId: string, attempt: number, epoch: number = currentStopEpoch()) => {
       if (!isStopEpoch(epoch)) return;
-      if (getStore().getState().shops.current !== forShop) {
-        deferStop(forShop, jobId);
+      if (!canRunStopFor(forShop)) {
+        deferStop(forShop, jobId, attempt);
         return;
       }
       try {
         const r = await getStore().actions.missionStop(jobId);
-        if (!isStopEpoch(epoch) || getStore().getState().shops.current !== forShop) return;
+        if (!isStopEpoch(epoch)) return;
+        // The answer belongs to the workspace the Stop was sent for, so it settles there even if the person has moved on;
+        // only the visible tab labels wait for that workspace to be current.
         setStopSettled(forShop, jobId, r.already);
-        refreshTabMeta(forShop, epoch);
+        if (getStore().getState().shops.current === forShop) refreshTabMeta(forShop, epoch);
       } catch (e) {
         if (!isStopEpoch(epoch)) return;
-        if (getStore().getState().shops.current !== forShop || connRef.current.offline) {
-          deferStop(forShop, jobId);
+        if (!canRunStopFor(forShop) || connRef.current.offline) {
+          deferStop(forShop, jobId, attempt);
           return;
         }
         if (attempt < STOP_MAX_RETRIES) {
           setStopStatus(forShop, jobId, { kind: "retrying" });
           scheduleBackgroundStopTimer(forShop, jobId, STOP_RETRY_MS, () => {
             if (!isStopEpoch(epoch)) return;
-            if (getStore().getState().shops.current !== forShop || connRef.current.offline) {
-              deferStop(forShop, jobId);
+            if (!canRunStopFor(forShop) || connRef.current.offline) {
+              deferStop(forShop, jobId, attempt + 1);
               return;
             }
             void runBackgroundStop(forShop, jobId, attempt + 1, epoch);
@@ -207,17 +227,18 @@ export function CanvasHost({ inert, onOver }: { inert?: boolean; onOver?: (over:
 
   // Receives an already-armed retry timer from JobCanvas when the person switches tabs or closes the canvas mid-retry.
   const onHandoffStopRetry = useCallback(
-    (forShop: string | null, jobId: string) => {
-      const epoch = currentStopEpoch();
-      if (getStore().getState().shops.current !== forShop) {
-        deferStop(forShop, jobId);
+    (forShop: string | null, jobId: string, epoch: number) => {
+      // The retry was armed in `epoch`; a sign-out since then ended that session, so nothing of it is re-armed or queued.
+      if (!isStopEpoch(epoch)) return;
+      if (!canRunStopFor(forShop)) {
+        deferStop(forShop, jobId, STOP_MAX_RETRIES);
         return;
       }
       setStopStatus(forShop, jobId, { kind: "retrying" });
       scheduleBackgroundStopTimer(forShop, jobId, STOP_RETRY_MS, () => {
         if (!isStopEpoch(epoch)) return;
-        if (getStore().getState().shops.current !== forShop || connRef.current.offline) {
-          deferStop(forShop, jobId);
+        if (!canRunStopFor(forShop) || connRef.current.offline) {
+          deferStop(forShop, jobId, STOP_MAX_RETRIES);
           return;
         }
         void runBackgroundStop(forShop, jobId, STOP_MAX_RETRIES, epoch);
@@ -237,8 +258,9 @@ export function CanvasHost({ inert, onOver }: { inert?: boolean; onOver?: (over:
     const forShop = shop;
     for (const jobId of queuedStopsForShop(forShop)) {
       if (jobId === activeJobId) continue;
-      if (!takeQueuedStop(forShop, jobId)) continue;
-      void runBackgroundStop(forShop, jobId, 0);
+      const attempt = takeQueuedStopAttempt(forShop, jobId);
+      if (attempt === null) continue;
+      void runBackgroundStop(forShop, jobId, attempt);
     }
   }, [conn.open, conn.offline, switchingShop, mayStop, shop, activeJobId, stopQueueVer, runBackgroundStop]);
 

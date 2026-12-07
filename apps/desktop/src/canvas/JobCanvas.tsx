@@ -41,7 +41,7 @@ import { Icon } from "../ui/icons";
 import { memberName } from "../lib/lead";
 import { useConnection } from "../app/connection";
 import { canvasSteps, canvasTag, foldSteps, jobEnded, liveStep, replaySteps, stepSaid, type CanvasStep, type ReplayStep } from "./steps";
-import { clearStopStatus, queueStop, takeQueuedStop, unqueueStop, useStopQueued, useStopStatus } from "./stopQueue";
+import { clearStopStatus, currentStopEpoch, isStopEpoch, queueStop, takeQueuedStopAttempt, unqueueStop, useStopQueued, useStopStatus } from "./stopQueue";
 
 /** A job still going is read again this often while its canvas is open, so its steps tick as they finish. */
 export const REREAD_MS = 5_000;
@@ -969,7 +969,7 @@ export function JobCanvas({
   covers?: boolean;
   registerEscape?: (ctrl: CanvasEscapeControl | null) => void;
   onJobLoaded?: (job: Job, shop: string | null) => void;
-  onHandoffStopRetry?: (shop: string | null, jobId: string) => void;
+  onHandoffStopRetry?: (shop: string | null, jobId: string, epoch: number) => void;
 }) {
   const s = useStore();
   // A page opened from a canvas that covers the page would stay hidden under it, so the canvas closes; beside the page it stays
@@ -1022,6 +1022,10 @@ export function JobCanvas({
   stoppingRef.current = stopping;
   const stopQueuedRef = useRef(false);
   stopQueuedRef.current = stopQueued;
+  const scrubberOpenRef = useRef(false);
+  scrubberOpenRef.current = scrubber !== null;
+  // The session epoch the armed Stop retry began in, handed to CanvasHost so a sign-out between arming and unmount drops it.
+  const stopRetryEpoch = useRef(currentStopEpoch());
   // Set when activating Stop while offline or Cancel on a queued Stop so focus moves cleanly after React commits the disabled/mounted button.
   const focusUnqueueAfterQueue = useRef(false);
   const focusStopAfterUnqueue = useRef(false);
@@ -1067,7 +1071,7 @@ export function JobCanvas({
       if (stopRetryTimer.current !== null) {
         clearTimeout(stopRetryTimer.current);
         stopRetryTimer.current = null;
-        if (shown.current) onHandoffStopRetryRef.current?.(shopRef.current, shown.current);
+        if (shown.current && isStopEpoch(stopRetryEpoch.current)) onHandoffStopRetryRef.current?.(shopRef.current, shown.current, stopRetryEpoch.current);
       }
       if (escTimer.current !== null) clearTimeout(escTimer.current);
     };
@@ -1082,6 +1086,8 @@ export function JobCanvas({
       // A poll that started after this read is newer, or the workspace changed, so a slow answer here never replaces it.
       // Preserve an already-loaded ready job if a post-Stop or pause refresh fails, so retry/error banners stay visible.
       if (live && readGen.current === gen && shopRef.current === forShop) {
+        // A failed refresh that keeps the shown job is remembered, so the connection coming back reads it again.
+        staleRead.current = r.kind !== "ready";
         setState((prev) => (r.kind === "ready" || prev.kind !== "ready" || (r.kind === "unavailable" && refusedForGood(r.code)) ? r : prev));
       }
     });
@@ -1093,8 +1099,10 @@ export function JobCanvas({
   // A job that could not be read stays unavailable, with nothing left to read it again, so the connection coming back reads it once
   // more (CodeRabbit on #527). Only the read: a Stop that failed is not tried again here (failed Stop uses its own bounded retry).
   const wasOpen = useRef(conn.open);
+  // A refresh that failed while the draft stayed on screen is a read that still owes an answer: tracked apart from what is shown.
+  const staleRead = useRef(false);
   useEffect(() => {
-    if (conn.open && !wasOpen.current && state.kind === "unavailable") setReads((n) => n + 1);
+    if (conn.open && !wasOpen.current && (state.kind === "unavailable" || staleRead.current)) setReads((n) => n + 1);
     wasOpen.current = conn.open;
   }, [conn.open, state.kind]);
 
@@ -1220,6 +1228,7 @@ export function JobCanvas({
       disarmEsc();
       stoppingRef.current = true;
       setStopping(true);
+      stopRetryEpoch.current = currentStopEpoch();
       // a re-read already on its way saw the job before the stop, so it is dropped when it lands; the read after the stop shows it
       readGen.current += 1;
       const current = guard.ticket();
@@ -1239,7 +1248,7 @@ export function JobCanvas({
         setReads((n) => n + 1);
         // If the connection is now offline, queue the stop for reconnect instead of retrying into a dead link.
         if (connRef.current.offline) {
-          queueStop(sentShop, jobId);
+          queueStop(sentShop, jobId, Math.min(attempt + 1, STOP_MAX_RETRIES));
           return;
         }
         if (attempt < STOP_MAX_RETRIES) {
@@ -1252,7 +1261,7 @@ export function JobCanvas({
             }
             if (connRef.current.offline) {
               setStopRetrying(false);
-              queueStop(sentShop, jobId);
+              queueStop(sentShop, jobId, attempt + 1);
               return;
             }
             void sendStop(jobId, sentShop, attempt + 1);
@@ -1291,8 +1300,9 @@ export function JobCanvas({
   // Flush a stop queued while offline the moment this workspace's connection returns and the job is still working.
   useEffect(() => {
     if (!conn.open || conn.offline || switchingShop || !stopQueued || !working || !mayStop) return;
-    if (!takeQueuedStop(shop, id)) return;
-    void sendStop(id, shop, 0);
+    const attempt = takeQueuedStopAttempt(shop, id);
+    if (attempt === null) return;
+    void sendStop(id, shop, attempt);
   }, [conn.open, conn.offline, switchingShop, stopQueued, working, mayStop, shop, id, sendStop]);
 
   // Esc twice to stop a working job (item 325b): first Esc arms a 2-second window with a status hint, second distinct
@@ -1300,6 +1310,14 @@ export function JobCanvas({
   // already stopping or queued jobs return false so CanvasPane closes on the first Esc as before.
   const handleEscape = useCallback(
     (e: KeyboardEvent<HTMLElement>): boolean => {
+      // An open Replay closes first from anywhere in the canvas (the trace-step list sits outside the scrubber's own handler),
+      // and focus returns to its button; with Replay closed the next Esc closes the canvas as before.
+      if (scrubberOpenRef.current) {
+        e.preventDefault();
+        setScrubber(null);
+        focusInCanvas("canvas-replay");
+        return true;
+      }
       if (!workingRef.current || !mayStopRef.current || stoppingRef.current || stopQueuedRef.current) return false;
       if (e.repeat) return true;
       if (escArmedRef.current) {

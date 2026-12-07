@@ -1,8 +1,20 @@
 // Tests for the workspace-scoped offline Stop queue (item 325b): idempotency, atomic take on reconnect, workspace
 // isolation across shops, and bounded capacity (STOP_QUEUE_MAX + 1).
-import { afterEach, describe, expect, it } from "vitest";
+import { afterEach, describe, expect, it, vi } from "vitest";
 import { forgetShop, sessionFor } from "../runtime/http";
-import { isStopQueued, queuedStopsForShop, queueStop, resetStopQueue, STOP_QUEUE_MAX, takeQueuedStop, unqueueStop } from "./stopQueue";
+import {
+  getStopStatus,
+  isStopQueued,
+  queuedStopsForShop,
+  queueStop,
+  resetStopQueue,
+  scheduleBackgroundStopTimer,
+  setStopStatus,
+  STOP_QUEUE_MAX,
+  takeQueuedStop,
+  takeQueuedStopAttempt,
+  unqueueStop,
+} from "./stopQueue";
 
 afterEach(() => resetStopQueue());
 
@@ -43,6 +55,44 @@ describe("offline stop queue (item 325b)", () => {
     expect(all).toHaveLength(STOP_QUEUE_MAX);
     expect(isStopQueued("shop-a", "job-0")).toBe(false);
     expect(isStopQueued("shop-a", `job-${STOP_QUEUE_MAX}`)).toBe(true);
+  });
+
+  it("counts the limit per workspace, so one workspace never evicts another's queued stop", () => {
+    for (let i = 0; i < STOP_QUEUE_MAX; i++) queueStop("shop-a", `job-${i}`);
+    queueStop("shop-b", "other-job");
+    expect(queuedStopsForShop("shop-a")).toHaveLength(STOP_QUEUE_MAX);
+    expect(isStopQueued("shop-a", "job-0")).toBe(true);
+    expect(isStopQueued("shop-b", "other-job")).toBe(true);
+  });
+
+  it("keeps the attempt a deferred stop resumes at, and starts a fresh one at 0", () => {
+    queueStop("shop-a", "job-1", 1);
+    queueStop("shop-a", "job-2");
+    expect(takeQueuedStopAttempt("shop-a", "job-1")).toBe(1);
+    expect(takeQueuedStopAttempt("shop-a", "job-1")).toBeNull();
+    expect(takeQueuedStopAttempt("shop-a", "job-2")).toBe(0);
+  });
+
+  it("never cancels an armed retry when the status map is full: it evicts a note first, then requeues the retry", () => {
+    vi.useFakeTimers();
+    try {
+      const run = vi.fn();
+      setStopStatus("shop-a", "retry-job", { kind: "retrying" });
+      scheduleBackgroundStopTimer("shop-a", "retry-job", 100, run);
+      setStopStatus("shop-a", "note-job", { kind: "note", note: "stopped" });
+      for (let i = 0; i < STOP_QUEUE_MAX - 2; i++) setStopStatus("shop-a", `fill-${i}`, { kind: "retrying" });
+      setStopStatus("shop-a", "new-1", { kind: "retrying" });
+      expect(getStopStatus("shop-a", "note-job")).toBeNull();
+      expect(getStopStatus("shop-a", "retry-job")).not.toBeNull();
+      vi.advanceTimersByTime(100);
+      expect(run).toHaveBeenCalledTimes(1);
+      // With only retries left, the oldest goes back to the queue instead of vanishing.
+      setStopStatus("shop-a", "new-2", { kind: "retrying" });
+      expect(getStopStatus("shop-a", "retry-job")).toBeNull();
+      expect(isStopQueued("shop-a", "retry-job")).toBe(true);
+    } finally {
+      vi.useRealTimers();
+    }
   });
 
   it("clears all queued stops when forgetShop or session signOut runs in-place", async () => {
