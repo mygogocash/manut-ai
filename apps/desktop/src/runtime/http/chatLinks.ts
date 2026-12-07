@@ -18,7 +18,7 @@ import { isObj } from "../../lib/guards";
 import { artifactSettings } from "../../lib/artifactLinks";
 import { takeSettled } from "../artifactAsks";
 import type { ChatLink, ChatLinkOps, ChatPublishing } from "../chatLinks";
-import { OpError } from "../mock/host";
+import { OpError } from "../opError";
 import type { OwnerLink } from "./connections";
 import type { ShopAnswer } from "./shops";
 

@@ -47,7 +47,7 @@ import type { AttachResult, BridgeEvent, ShopRole, ShopRow } from "../../lib/pro
 import type { ThreadEvent, ThreadOpenResult, ThreadRow } from "../../threads/types";
 import { hideReachBlocks } from "../../jobs/reachBlocks";
 import { fromChatText, isBuddyNote, isMarkTitle } from "../../jobs/reachMarks";
-import { OpError } from "../mock/host";
+import { OpError } from "../opError";
 import type { Departure, ShopAnswer } from "./shops";
 import { TEAM } from "./view";
 

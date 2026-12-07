@@ -20,7 +20,7 @@
 //   people, and a change made blind could act on a list that moved on.
 import { t } from "../../i18n";
 import { helperNameOf, hoursOk, identityOk, MAX_HELPER_NAME, MAX_HELPERS, type HelperDevice, type HelperDeviceKind, type HelperSees, type PeopleOps, type PersonIdentity, type ShopAway, type ShopHelper, type ShopInvite, type ShopPeople, type ShopSecurity } from "../people";
-import { OpError } from "../mock/host";
+import { OpError } from "../opError";
 import type { OwnerLink } from "./connections";
 import type { ShopAnswer } from "./shops";
 import { isObj } from "../../lib/guards";

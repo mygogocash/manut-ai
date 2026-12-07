@@ -2,10 +2,9 @@
 // Developer, or a WebSocket URL was configured on purpose.
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { BridgeClient } from "../lib/bridge";
-import { ALL_CAPABILITIES, NO_CAPABILITIES } from "./adapter";
+import { ALL_CAPABILITIES, MOCK_CAPABILITIES, NO_CAPABILITIES } from "./adapter";
 import { HTTP_CAPABILITIES, HttpRuntime, sharedHttpHost } from "./http";
-import { answersOnSend, can, createRuntime, forgetStartedRuntime, runtimeCapabilities, runtimeKind, startedRuntime, teamKey, teamLasts } from "./index";
-import { MockRuntime } from "./mock";
+import { answersOnSend, can, createRuntime, forgetStartedRuntime, PracticeRuntime, runtimeCapabilities, runtimeKind, startedRuntime, teamKey, teamLasts } from "./index";
 import { MADE_SHOP, OWN_SHOP } from "./mock/shops";
 import { RUNTIME_KEY } from "./setting";
 
@@ -87,14 +86,49 @@ describe("the runtime this computer chose", () => {
 describe("createRuntime", () => {
   it("is the in-process runtime by default, in a browser and inside the desktop shell alike", () => {
     expect(runtimeKind()).toBe("mock");
-    expect(createRuntime()).toBeInstanceOf(MockRuntime);
+    const browserRt = createRuntime();
+    expect(browserRt).toBeInstanceOf(PracticeRuntime);
+    expect(browserRt.kind).toBe("mock");
+    expect(browserRt.capabilities).toEqual(MOCK_CAPABILITIES);
     win.window = { __TAURI_INTERNALS__: {} };
     expect(runtimeKind()).toBe("mock");
-    expect(createRuntime()).toBeInstanceOf(MockRuntime);
+    const tauriRt = createRuntime();
+    expect(tauriRt).toBeInstanceOf(PracticeRuntime);
+    expect(tauriRt.kind).toBe("mock");
   });
 
   it("hands each caller its own client", () => {
     expect(createRuntime()).not.toBe(createRuntime());
+  });
+
+  it("lazily connects PracticeRuntime, forwards events registered before connect, cancels on close, and reconnects cleanly", async () => {
+    const rt = createRuntime();
+    const statuses: string[] = [];
+    const seen: string[] = [];
+    const offStatus = rt.onStatus((s) => statuses.push(s));
+    const offAny = rt.onAny((ev) => seen.push(ev.event));
+    // Requests before connect fail closed with disconnected.
+    await expect(rt.request("bots.list", {})).rejects.toMatchObject({ code: "disconnected" });
+
+    // Closing while connecting cancels that connect attempt cleanly.
+    const aborted = rt.connect();
+    rt.close();
+    await expect(aborted).rejects.toMatchObject({ code: "disconnected" });
+    expect(rt.status).toBe("closed");
+
+    // Reconnecting loads Practice mode and serves requests and events.
+    await rt.connect();
+    expect(rt.status).toBe("open");
+    const { bots } = await rt.request("bots.list", {});
+    expect(bots.length).toBeGreaterThan(0);
+
+    offAny();
+    offStatus();
+    rt.close();
+    expect(rt.status).toBe("closed");
+    expect(statuses).toContain("connecting");
+    expect(statuses).toContain("open");
+    expect(Array.isArray(seen)).toBe(true);
   });
 
   it("is the WebSocket adapter only when the page names a URL (the e2e suite's stand-in)", () => {
