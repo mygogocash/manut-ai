@@ -209,13 +209,19 @@ function FrameBody({ s, words, backend, practice, practiceNote, clock = Date.now
   const keepWords = useMemo(() => ({ you: m.you, manut: f["phone.manut"] }), [m.you, f]);
   // One account check per wave of 401/403 refusals across feed, threads, approvals and companion so simultaneous failures
   // never clear the offline copy or query `/v1/web/shops` twice. Cleared in `finally` so a later refusal checks again.
-  const endedOnce = useRef(false);
-  const ended = useCallback(() => {
-    if (endedOnce.current || !check) return;
-    endedOnce.current = true;
-    void Promise.resolve(check()).finally(() => {
-      endedOnce.current = false;
-    });
+  const endedOnce = useRef<Promise<boolean> | null>(null);
+  // Answers whether the check found the person still signed in, so a page whose read was refused may read again after a
+  // confirmed recovery and never after a sign-out. A refusal that joins a check already running shares its answer.
+  const ended = useCallback((): Promise<boolean> => {
+    if (endedOnce.current) return endedOnce.current;
+    if (!check) return Promise.resolve(false);
+    const running: Promise<boolean> = Promise.resolve(check())
+      .catch(() => false)
+      .finally(() => {
+        if (endedOnce.current === running) endedOnce.current = null;
+      });
+    endedOnce.current = running;
+    return running;
   }, [check]);
   const reads = useWorkspaceReads({
     client: session?.client ?? NO_CLIENT,
@@ -299,6 +305,7 @@ function FrameBody({ s, words, backend, practice, practiceNote, clock = Date.now
   // Where the focus goes after the next render: the page's title when a page was opened (so a screen reader says where it
   // is), the menu button when the drawer was closed without going anywhere.
   const refocus = useRef<"title" | "menu" | null>(null);
+  const shellMounted = machines?.ready === true;
   useEffect(() => {
     const root = frame.current;
     if (!root) return;
@@ -307,7 +314,9 @@ function FrameBody({ s, words, backend, practice, practiceNote, clock = Date.now
     };
     root.addEventListener("focusin", onFocusIn);
     return () => root.removeEventListener("focusin", onFocusIn);
-  }, []);
+    // The shell root only exists once the machines have loaded (the loading frame has none), so the listener is attached when
+    // that changes and not only on the first render.
+  }, [shellMounted]);
 
   const page = stack ? topOf(stack) : null;
   const ready = machines?.ready === true;

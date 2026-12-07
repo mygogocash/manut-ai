@@ -15,6 +15,7 @@ import {
   decodeApprovals,
   ManutThread,
   manutThreadApi,
+  MobileHostProvider,
   offlineErasing,
   PASS_ON_MAX_CHARS,
   PhoneManutThread,
@@ -30,6 +31,7 @@ import {
   type OfflineEntry,
   type OfflineStore,
 } from "../src";
+import { OfflineStorage } from "../src/offline/OfflineStorage";
 import { phoneStrings, phoneWords } from "./words";
 
 const T0 = Date.parse("2026-12-05T03:00:00Z");
@@ -522,7 +524,7 @@ describe("shared ManutThread pass-on bounds, offline lock and keyboard focus", (
     expect(ended).toHaveBeenCalledTimes(1);
   });
 
-  it("supports keyboard-only navigation in the attach sheet (Enter, Tab/Shift+Tab wrap, Escape) and focuses the composer after attaching", async () => {
+  it("supports keyboard-only navigation in the attach sheet (Enter, Tab and Shift+Tab leave the group, Escape) and focuses the composer after attaching", async () => {
     const { client } = makeClient(async (r) => {
       if (r.path === "/v1/web/chat/companion") return { status: 200, body: { current: { id: "cmp-1", segment: 1 }, earlier: [] } };
       if (r.path === "/v1/web/chat/threads/cmp-1") return { status: 200, body: { messages: [], next: null } };
@@ -547,18 +549,17 @@ describe("shared ManutThread pass-on bounds, offline lock and keyboard focus", (
     );
     const plus = await screen.findByTestId("chat-attach");
     plus.focus();
-    fireEvent.keyDown(plus, { key: "Enter" });
+    // Enter must not be swallowed: a native button opens on Enter unless its keydown is default-prevented, and jsdom cannot
+    // synthesise that activation, so the click below stands for what the browser then does.
+    expect(fireEvent.keyDown(plus, { key: "Enter" })).toBe(true);
     fireEvent.click(plus);
     const sheet = await screen.findByTestId("chat-attach-sheet");
     const chooseBtn = within(sheet).getByTestId("chat-attach-file");
     const cancelBtn = within(sheet).getByTestId("chat-attach-cancel");
     expect(document.activeElement).toBe(chooseBtn);
-    // Shift+Tab from the first focusable wraps to the last enabled button (Cancel while textarea is empty).
-    fireEvent.keyDown(chooseBtn, { key: "Tab", shiftKey: true });
-    expect(document.activeElement).toBe(cancelBtn);
-    // Tab from the last enabled button wraps back to the first focusable button.
-    fireEvent.keyDown(cancelBtn, { key: "Tab" });
-    expect(document.activeElement).toBe(chooseBtn);
+    // The sheet is an inline group, not a dialog: Tab and Shift+Tab are never trapped, so focus leaves it in order.
+    expect(fireEvent.keyDown(chooseBtn, { key: "Tab", shiftKey: true })).toBe(true);
+    expect(fireEvent.keyDown(cancelBtn, { key: "Tab" })).toBe(true);
     // Escape closes the sheet and returns focus to the enabled + opener.
     fireEvent.keyDown(chooseBtn, { key: "Escape" });
     expect(screen.queryByTestId("chat-attach-sheet")).toBeNull();
@@ -672,6 +673,8 @@ describe("shared ManutThread pass-on bounds, offline lock and keyboard focus", (
     });
     const retryNeeds = vi.fn(async () => undefined);
     render(
+      <MobileHostProvider host={{ YourMac: () => null, offline: store, cloud: null }}>
+      <OfflineStorage clock={() => T0} />
       <PhoneManutThread
         s={appEn}
         client={client}
@@ -685,7 +688,8 @@ describe("shared ManutThread pass-on bounds, offline lock and keyboard focus", (
         keepWords={{ you: "You", manut: "Manut" }}
         reason="r"
         ended={() => undefined}
-      />,
+      />
+      </MobileHostProvider>,
     );
     await screen.findByText("Pre-clear live");
     await waitFor(() => expect(puts).toHaveLength(1));
@@ -694,7 +698,11 @@ describe("shared ManutThread pass-on bounds, offline lock and keyboard focus", (
     expect(retryNeeds).toHaveBeenCalledTimes(1);
     // Start loading an earlier page BEFORE Clear, then run Clear, then let the earlier page land.
     fireEvent.click(screen.getByTestId("companion-earlier"));
-    offlineErasing(store);
+    // Clear is pressed on the real Storage card, not announced by hand: the card's own handler must advance the generation.
+    await act(async () => {
+      fireEvent.click(screen.getByTestId("offline-clear"));
+      await Promise.resolve();
+    });
     await act(async () => {
       finishOlder({ status: 200, body: { messages: [{ id: "m1", from: "owner", text: "Pre-clear older", at: iso(T0 - 120_000) }], next: null } });
       await Promise.resolve();

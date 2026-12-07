@@ -139,7 +139,9 @@ export function useCloudAccount(client: CloudClient, w: CloudWords, clock: () =>
   }, [resendAt, clock]);
   const waitLeft = resendAt === null ? 0 : Math.max(0, Math.ceil((resendAt - now) / 1000));
 
-  async function check(): Promise<void> {
+  /** Answers whether this check found the person still signed in: false for a sign-out, an unreachable API, or a newer check
+   *  that took over, so a page waiting on it resumes only on a confirmed recovery (CodeRabbit on #759). */
+  async function check(): Promise<boolean> {
     const mine = ++seq.current;
     setPhase({ name: "checking" });
     if (wipePending.current) await signedOut();
@@ -147,14 +149,16 @@ export function useCloudAccount(client: CloudClient, w: CloudWords, clock: () =>
     await client.retryForget();
     const result = await client.workspaces();
     // A newer check owns the answer; an old one must not wipe a copy the newer one may find signed in.
-    if (mine !== seq.current) return;
+    if (mine !== seq.current) return false;
     // Signed out on the API's word (a session it ended, or none on this device): no copy outlives it, and that holds
     // whether or not the card is still on the screen to say so.
     if (result.ok && !result.value.signedIn) void signedOut();
-    if (!live.current) return;
+    const signedIn = result.ok && result.value.signedIn;
+    if (!live.current) return signedIn;
     if (!result.ok) setPhase({ name: "unreachable", offline: offline(result.refusal) });
     else if (result.value.signedIn) setPhase({ name: "in", workspaces: result.value.workspaces });
     else setPhase(result.value.emailSignIn ? { name: "out" } : { name: "off" });
+    return signedIn;
   }
 
   // Reads who is signed in once, when the card first shows.
@@ -281,7 +285,7 @@ export function useCloudAccount(client: CloudClient, w: CloudWords, clock: () =>
         setPhase({ name: "in", workspaces: recovered });
         return undefined;
       }
-      return check();
+      return check().then(() => undefined);
     });
   }
 

@@ -48,7 +48,7 @@ export interface CloudNeedsInput {
   live: boolean;
   s: AppStrings;
   /** Asks the account card to check the session once a read or decision finds it ended. */
-  ended: () => void;
+  ended: () => void | Promise<boolean>;
   offline: OfflineStore | null | undefined;
   keepWords: KeepWords;
   reason: string;
@@ -67,6 +67,12 @@ export function useCloudNeeds({ client, workspaces, live, s, ended, offline, kee
   const mounted = useRef(true);
   // Unique token for the active decision attempt so a stale pre-sign-out completion can never release a newer attempt's lock.
   const inFlight = useRef<symbol | null>(null);
+  // The workspace the active decision belongs to, so a workspace that leaves the scope releases the lock it held.
+  const inFlightShop = useRef<string | null>(null);
+  // Automatic re-reads allowed after an account check restored the session: one per read the person or scope started, so a
+  // server that keeps ending the session cannot loop.
+  const recoveries = useRef(0);
+  const readRef = useRef<(auto?: boolean) => Promise<void>>(async () => {});
   // Generation counter for reads; late answers from older loads are dropped.
   const readSeq = useRef(0);
   // Generation counter for sessions; sign-out invalidates every in-flight read and decision.
@@ -93,10 +99,12 @@ export function useCloudNeeds({ client, workspaces, live, s, ended, offline, kee
     return () => {
       mounted.current = false;
       inFlight.current = null;
+      inFlightShop.current = null;
     };
   }, []);
 
-  const read = useCallback(async (): Promise<void> => {
+  const read = useCallback(async (auto = false): Promise<void> => {
+    if (!auto) recoveries.current = 1;
     const list = workspacesNow.current;
     const scopeKey = wsKeyNow.current;
     if (list.length === 0 || scopeKey === "") return;
@@ -109,7 +117,17 @@ export function useCloudNeeds({ client, workspaces, live, s, ended, offline, kee
       reopen: false,
       // Only let the current read notify the account check so a superseded read's 401 never triggers after a switch.
       onSessionEnded: () => {
-        if (stillActive()) endedRef.current();
+        if (!stillActive()) return;
+        const check = endedRef.current();
+        if (!check || typeof check.then !== "function") return;
+        // A confirmed recovery reads again for the same scope, so the approvals the refused read left out come back; a
+        // sign-out, an unreachable check or a newer read leaves things as they are.
+        void check.then((signedIn) => {
+          if (!signedIn || recoveries.current <= 0) return;
+          if (!mounted.current || session !== sessionSeq.current || scopeKey !== wsKeyNow.current || seq !== readSeq.current) return;
+          recoveries.current -= 1;
+          void readRef.current(true);
+        });
       },
     });
     let next: NeedsRead;
@@ -123,7 +141,7 @@ export function useCloudNeeds({ client, workspaces, live, s, ended, offline, kee
     if (!stillActive()) return;
     if (!next.ok) {
       setNeedsState({ scope: scopeKey, read: next });
-      if (next.why === "signed_out") endedRef.current();
+      if (next.why === "signed_out") void endedRef.current();
       return;
     }
     setNeedsState({ scope: scopeKey, read: next });
@@ -137,12 +155,14 @@ export function useCloudNeeds({ client, workspaces, live, s, ended, offline, kee
     const primaryAsks = primary ? next.asks.filter((one) => one.shop.id === primary.id).map((one) => one.approval) : [];
     void keepRead(offline, scope, offlineReadOf(keepWordsRef.current, { asks: primaryAsks }), clockRef.current(), reason, since).catch(() => false);
   }, [client, offline, reason]);
+  readRef.current = read;
 
   useEffect(() => {
     if (wsKey === "") {
       readSeq.current += 1;
       sessionSeq.current += 1;
       inFlight.current = null;
+      inFlightShop.current = null;
       setNeedsState(null);
       setAnswered(new Map());
       setBusy(null);
@@ -150,6 +170,13 @@ export function useCloudNeeds({ client, workspaces, live, s, ended, offline, kee
     }
     // Drop answers for workspaces the person is no longer in so a removed workspace's cards never linger.
     const ids = new Set(workspacesNow.current.map((w) => w.id));
+    // A decision in flight for a workspace that has left the scope must not keep the lock against the next workspace's asks;
+    // its own completion still cannot release a newer token (the check in `finally`).
+    if (inFlightShop.current !== null && !ids.has(inFlightShop.current)) {
+      inFlight.current = null;
+      inFlightShop.current = null;
+      setBusy(null);
+    }
     setAnswered((current) => {
       let changed = false;
       const kept = new Map<string, CloudAnswered>();
@@ -182,10 +209,13 @@ export function useCloudNeeds({ client, workspaces, live, s, ended, offline, kee
       if (!workspacesNow.current.some((w) => w.id === ask.shop.id && w.ready)) return;
       const token = Symbol("decision");
       inFlight.current = token;
+      inFlightShop.current = ask.shop.id;
       const session = sessionSeq.current;
       const id = askId(ask.approval);
       const stillCurrent = () =>
         mounted.current &&
+        // The phone may go offline while the session is being opened again: then the answer is not sent a second time.
+        onlineNow.current &&
         session === sessionSeq.current &&
         workspacesNow.current.some(
           (w) => w.id === ask.shop.id && w.ready && w.role === ask.shop.role && w.you === ask.shop.you,
@@ -202,12 +232,13 @@ export function useCloudNeeds({ client, workspaces, live, s, ended, offline, kee
         // Release only the lock this attempt took; a newer decision after sign-out/re-sign-in may own it now.
         if (inFlight.current === token) {
           inFlight.current = null;
+          inFlightShop.current = null;
           if (mounted.current) setBusy(null);
         }
       }
       if (!mounted.current || session !== sessionSeq.current) return;
       if (outcome.kind === "left" || outcome.kind === "session_ended") {
-        endedRef.current();
+        void endedRef.current();
         return;
       }
       if (isOver(outcome) || outcome.kind === "unclear") await read();

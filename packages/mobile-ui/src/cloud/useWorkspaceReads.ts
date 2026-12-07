@@ -104,7 +104,7 @@ export interface WorkspaceReadsInput {
   /** The workspace to read, or null while there is none (signed out, or none ready): nothing is read. */
   workspace: CloudWorkspace | null;
   /** Asks the account to check the session (CloudAccount `check`), once a read found it over. */
-  ended: () => void;
+  ended: () => void | Promise<unknown>;
   offline: OfflineStore | null | undefined;
   keepWords: KeepWords;
   /** The feed's words; with none, the feed is not read. */
@@ -186,7 +186,7 @@ export function useWorkspaceReads({ client, workspace, ended, offline, keepWords
     // One check for however many reads found the session over at once; the check itself goes to the account.
     if (endedOnce.current) return;
     endedOnce.current = true;
-    ended();
+    void ended();
   }, [ended]);
 
   /** The requests that wait, read for one workspace. `mine` is the generation it began under: a read that answers after the

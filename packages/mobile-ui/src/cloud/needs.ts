@@ -143,13 +143,14 @@ export async function readNeeds(api: NeedsApi, shops: readonly CloudWorkspace[])
     const problems: ShopProblem[] = shops.filter((shop) => !shop.ready).map((shop) => ({ shop, why: "unavailable" as const }));
     let unreadable = 0;
     for (const { shop, open, recent: answered } of reads) {
-      // Aggregate each listing independently so a recent-list failure never hides pending open approvals while still
-      // recording the workspace problem so `readInFull` stays false.
-      if (open.ok) {
+      // A workspace either listing reports as left offers nothing: its role is no longer the person's to act on. A transient
+      // failure of one listing keeps the other's approvals and records the problem so `readInFull` stays false.
+      const gone = (!open.ok && open.why === "left") || (!answered.ok && answered.why === "left");
+      if (open.ok && !gone) {
         unreadable += open.unreadable.length;
         for (const approval of open.approvals) if (isAsk(approval)) asks.push({ shop, approval });
       }
-      if (answered.ok) {
+      if (answered.ok && !gone) {
         unreadable += answered.unreadable.length;
         for (const approval of answered.approvals) if (!isAsk(approval)) recent.push({ shop, approval });
       }
@@ -222,6 +223,8 @@ export async function decideAsk(
           shop.id === ask.shop.id &&
           shop.ready &&
           shop.role === ask.shop.role &&
+          // A missing account id on both sides is no proof of the same account: the answer is not sent again (rule 4).
+          ask.shop.you !== null &&
           shop.you === ask.shop.you,
       );
       if (!same) return outcome;

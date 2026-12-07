@@ -87,7 +87,7 @@ function AttachSheet({ id, words, close, attach }: { id: string; words: AttachWo
   const chooser = useRef<HTMLInputElement>(null);
   const firstBtn = useRef<HTMLButtonElement>(null);
   useEffect(() => {
-    // Move keyboard focus into the sheet on open so Tab/Shift+Tab cycle cleanly through its controls.
+    // Move keyboard focus into the sheet on open, to its first control.
     firstBtn.current?.focus();
   }, []);
   const chosen = async (e: ChangeEvent<HTMLInputElement>) => {
@@ -113,26 +113,13 @@ function AttachSheet({ id, words, close, attach }: { id: string; words: AttachWo
       role="group"
       aria-labelledby={titleId}
       data-testid="chat-attach-sheet"
+      // An inline group, not a dialog: the page behind stays reachable and Tab leaves the sheet in order. Escape closes it and
+      // focus returns to the + that opened it.
       onKeyDown={(e) => {
         if (e.key === "Escape") {
           e.stopPropagation();
           close();
           return;
-        }
-        if (e.key === "Tab") {
-          const focusables = Array.from(
-            e.currentTarget.querySelectorAll<HTMLElement>("button:not([disabled]), textarea:not([disabled]), input:not([disabled]):not([tabindex='-1'])"),
-          );
-          if (focusables.length === 0) return;
-          const first = focusables[0]!;
-          const last = focusables[focusables.length - 1]!;
-          if (e.shiftKey && document.activeElement === first) {
-            e.preventDefault();
-            last.focus();
-          } else if (!e.shiftKey && document.activeElement === last) {
-            e.preventDefault();
-            first.focus();
-          }
         }
       }}
     >

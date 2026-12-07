@@ -91,9 +91,9 @@ export type ManutThreadProps = {
    *  in flight stops the offline copy write (item 345). */
   beforeRead?: () => number;
   /** Called whenever companion messages are loaded, paged earlier, or committed by a send whose session stayed standing. */
-  onMessages?: (shop: string, messages: readonly CompanionMessage[], since?: number) => void;
+  onMessages?: (shop: string, messages: readonly CompanionMessage[], since?: number, stillWanted?: () => boolean) => void;
   /** Called when a read, send, or pass-on learns the session ended (`signed_out`, `session_ended`, or non-`owner_only` 403). */
-  onSessionEnded?: () => void;
+  onSessionEnded?: () => void | Promise<boolean>;
   /** Optional retry action shown right inside the thread when the approvals read itself failed (for example offline). */
   onRetryNeeds?: () => void;
 };
@@ -271,6 +271,22 @@ function Thread({
       pendingSave.current = since === undefined ? { shop } : { shop, since };
     }
   }, []);
+  // Counts the session's endings seen on this mount, so a check that answers late cannot lift the latch a newer ending set.
+  const endings = useRef(0);
+  // One road for every refusal that ends the session: stop saving at once, then ask the account to check. Only a check that
+  // confirms the person is still signed in lifts the latch (a fresh persistence generation): messages refused before it stay
+  // out of `msgErasure`, so only what is read or sent afterwards is kept (CodeRabbit on #759).
+  const endSession = useCallback(() => {
+    sessionEndedNow.current = true;
+    pendingSave.current = null;
+    const ending = ++endings.current;
+    const seq = openSeq.current;
+    const check = onSessionEndedRef.current?.();
+    if (!check || typeof check.then !== "function") return;
+    void check.then((signedIn) => {
+      if (signedIn && mounted.current && seq === openSeq.current && ending === endings.current) sessionEndedNow.current = false;
+    });
+  }, []);
   const composerInput = useRef<HTMLTextAreaElement>(null);
   const scroller = useRef<HTMLDivElement>(null);
   const atEnd = useRef(true);
@@ -333,9 +349,7 @@ function Thread({
       } else {
         setProblem(read.why);
         if (read.why === "signed_out" || read.why === "session_ended") {
-          sessionEndedNow.current = true;
-          pendingSave.current = null;
-          onSessionEndedRef.current?.();
+          endSession();
         }
       }
     });
@@ -343,7 +357,7 @@ function Thread({
       gone = true;
       pendingSave.current = null;
     };
-  }, [api, shopId, attempt, queueSave]);
+  }, [api, shopId, attempt, queueSave, endSession]);
 
   // Hands committed companion messages to the host's offline copy once per update, outside any React state updater.
   useEffect(() => {
@@ -358,7 +372,7 @@ function Thread({
       return gen !== undefined && gen >= floor;
     });
     if (pager.messages.length > 0 && eligible.length === 0) return;
-    onMessagesRef.current?.(target, eligible, since);
+    onMessagesRef.current?.(target, eligible, since, () => !sessionEndedNow.current);
   }, [pager]);
 
   // The chat switch is read again on its own, apart from the messages: the operator may turn it off (or back on) while the
@@ -445,9 +459,7 @@ function Thread({
         setLoadingOlder(false);
         setOlderWhy(read.why);
         if (read.why === "signed_out" || read.why === "session_ended") {
-          sessionEndedNow.current = true;
-          pendingSave.current = null;
-          onSessionEndedRef.current?.();
+          endSession();
         }
         return;
       }
@@ -460,7 +472,7 @@ function Thread({
       setLoadingOlder(false);
       putOlder(read.value, was, since);
     });
-  }, [api, shopId, loadingOlder, putOlder]);
+  }, [api, shopId, loadingOlder, putOlder, endSession]);
 
   // A page that arrived while the thread was hidden goes in now, with the reader's place taken just before it does.
   useEffect(() => {
@@ -507,9 +519,7 @@ function Thread({
             setSwitch(false);
           }
           if (read.why === "signed_out" || read.why === "session_ended") {
-            sessionEndedNow.current = true;
-            pendingSave.current = null;
-            onSessionEndedRef.current?.();
+            endSession();
           }
           return;
         }
@@ -553,7 +563,7 @@ function Thread({
           const merged = [...current.messages, ...added];
           return { ...current, messages: merged, live: fresh.live };
         });
-        if (ended) onSessionEndedRef.current?.();
+        if (ended) endSession();
       })
       .finally(() => {
         if (sendingNow.current === token) sendingNow.current = null;
@@ -668,6 +678,15 @@ function Thread({
           )}
           {lead}
           {needs?.ok && <NeedsNotices s={s} needs={needs} />}
+          {needs?.ok && onRetryNeeds && needs.problems.some((one) => one.why === "unavailable") && (
+            // A listing that failed with the rest read is a failure the person can try again from here, kept beside the
+            // approvals that did load; a workspace that was left is not retried, its notice above says so.
+            <div className="banner warn" role="status" data-testid="companion-needs-partial">
+              <button type="button" className="btn" style={TOUCH} onClick={onRetryNeeds} data-testid="companion-needs-partial-retry">
+                {w.tryAgain}
+              </button>
+            </div>
+          )}
           {needs !== null && !needs.ok && onRetryNeeds && (
             <div className="banner warn" role="status" data-testid="companion-needs-failed">
               <span className="grow">{needs.why === "offline" ? s.offlineBody : w.why.unavailable}</span>

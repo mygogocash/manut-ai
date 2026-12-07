@@ -248,7 +248,9 @@ export async function sendToCompanion(api: CompanionApi, shop: string, text: str
   }
   if (!read.ok) return { ok: false, why: read.why };
   const thread = segmentOf(read.value.thread);
-  if (!thread) return { ok: false, why: "unavailable" };
+  // A 200 whose receipt names no segment does not say the message failed to commit: the server may have written it. It is
+  // said as unconfirmed ("offline", as a lost answer is), never as a definite refusal that invites a second send.
+  if (!thread) return { ok: false, why: "offline" };
   const written = [messageOf(thread.id, read.value.message), messageOf(thread.id, read.value.answer)].filter((one): one is CompanionMessage => one !== null);
   const held = new Set(pager.messages.map((one) => one.key));
   // The answer this send wrote is named apart from the history, so a caller announces it and not another tab's later answer

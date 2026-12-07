@@ -75,10 +75,10 @@ export function PhoneManutThread({
   const beforeRead = useCallback(() => (offline ? offlineErasures(offline) : 0), [offline]);
 
   const onMessages = useCallback(
-    (shop: string, messages: readonly CompanionMessage[], since?: number) => {
+    (shop: string, messages: readonly CompanionMessage[], since?: number, stillWanted?: () => boolean) => {
       const ws = workspacesRef.current.find((one) => one.id === shop);
       const scope = ws?.you ? { person: ws.you, workspace: ws.id } : null;
-      void keepRead(offline, scope, offlineReadOf(keepWordsRef.current, { companion: messages }), clockRef.current(), reason, since).catch(() => false);
+      void keepRead(offline, scope, offlineReadOf(keepWordsRef.current, { companion: messages }), clockRef.current(), reason, since, stillWanted).catch(() => false);
     },
     [offline, reason],
   );

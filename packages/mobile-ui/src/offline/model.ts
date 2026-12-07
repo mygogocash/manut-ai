@@ -191,7 +191,7 @@ export const offlineErasures = (store: OfflineStore): number => erasureOf(store)
 /** Keeps what was read, when the copy is on: a copy that is off, or a read with nothing whole in it, sends nothing to the
  *  store. Answers whether anything was kept; a refusal is not the page's to show, since reading went on as it would have. */
 export async function keepRead(store: OfflineStore | null | undefined, scope: OfflineScope | null, read: OfflineRead,
-  now: number, reason: string, since?: number): Promise<boolean> {
+  now: number, reason: string, since?: number, stillWanted?: () => boolean): Promise<boolean> {
   if (!store || !scope || !id(scope.person) || !id(scope.workspace)) return false;
   const entries = entriesOf(read);
   if (entries.length === 0) return false;
@@ -203,6 +203,9 @@ export async function keepRead(store: OfflineStore | null | undefined, scope: Of
   if (!status.ok || !status.value.on) return false;
   // Signed out meanwhile: this read belongs to a session that is over and is kept nowhere.
   if (offlineErasures(store) !== before) return false;
+  // The page's own latch, asked again after the wait: a session its other reads found ended must not be saved even when no
+  // erase has been announced yet.
+  if (stillWanted && !stillWanted()) return false;
   const kept = await store.put(scope, entries, now, reason);
   return kept.ok;
 }
