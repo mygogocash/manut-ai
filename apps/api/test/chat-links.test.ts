@@ -99,6 +99,31 @@ function age(shop: Shop, id: string, ms: number): Promise<void> {
   });
 }
 
+/// Proves how a read grows with its input without a limit in milliseconds, which a loaded machine breaks (the old check,
+/// `< 1000` for 40,000 characters, failed 11 times in 20 runs under load, and 472 ms is what the run takes on a quiet one). The
+/// same work is timed at a size and at four times that size, each the fastest of several rounds with the two sizes
+/// interleaved, so a pause from load hits both alike and the fastest round of each has none of it. Linear work grows about 4
+/// times, quadratic about 16 and cubic about 64, so a ceiling between two of them tells them apart on any machine. No
+/// absolute time is compared. The clock ticks in whole milliseconds, so `reps` repeats the work inside each timing.
+const GROWTH_BASE = 2500;
+const GROWTH_ROUNDS = 7;
+function expectGrowthBelow(max: number, work: (n: number) => string, reps = 1): void {
+  const timed = (n: number) => {
+    const started = performance.now();
+    for (let i = 0; i < reps; i++) work(n);
+    return performance.now() - started;
+  };
+  work(GROWTH_BASE);
+  let small = Infinity;
+  let large = Infinity;
+  for (let round = 0; round < GROWTH_ROUNDS; round++) {
+    small = Math.min(small, timed(GROWTH_BASE));
+    large = Math.min(large, timed(GROWTH_BASE * 4));
+  }
+  // A fast small run can still round to 0 on the clock, which would make any growth look infinite.
+  expect(large / Math.max(small, 1)).toBeLessThan(max);
+}
+
 beforeEach(async () => {
   forgetChatLinkSwitch();
   expect((await setFlags({ chatLinks: true })).status).toBe(200);
@@ -140,9 +165,10 @@ describe("hiding details", () => {
     expect(hideDetails("Send USD 500orders@example.com")).toBe(`Send ${HIDDEN}${HIDDEN}`);
     expect(hideDetails("Pay 1.250,50 EUR now")).toBe(`Pay ${HIDDEN} now`);
     expect(hideDetails("See.500 baht")).toBe(`See.${HIDDEN}`);
-    const started = Date.now();
-    hideDetails("1.".repeat(20000));
-    expect(Date.now() - started).toBeLessThan(1000);
+    // Known: a run of digits and dots is read in quadratic time, because the address pattern's lookbehind does not stop a start
+    // at a dot that follows a digit (docs/decisions/flake2-chat-links-flake.md). This holds the line at quadratic: growth of about 16
+    // for four times the input passes, cubic (about 64) or an exponential backtrack does not.
+    expectGrowthBelow(40, (n) => hideDetails("1.".repeat(n)));
     expect(hideDetails("Balance THB +500")).toBe(`Balance ${HIDDEN}`);
     expect(hideDetails("Balance THB -500")).toBe(`Balance ${HIDDEN}`);
     expect(hideDetails("Balance THB −500")).toBe(`Balance ${HIDDEN}`);
@@ -225,9 +251,7 @@ describe("hiding details", () => {
   });
 
   it("reads a long run of digits or letters in one pass, not again from each character", () => {
-    const started = performance.now();
-    hideDetails("1".repeat(8000) + " " + "a".repeat(8000));
-    expect(performance.now() - started).toBeLessThan(50);
+    expectGrowthBelow(10, (n) => hideDetails("1".repeat(n) + " " + "a".repeat(n)), 20);
     expect(hideDetails("Pay 500 baht, mail user@example.com")).toBe(`Pay ${HIDDEN}, mail ${HIDDEN}`);
   });
 });
