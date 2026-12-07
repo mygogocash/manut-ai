@@ -1039,7 +1039,8 @@ describe("relay phone socket", () => {
       await forget();
       await runDurableObjectAlarm(stub);
       expect((await stored(host.hostID)).devices).toEqual({ [VECTOR_DEVICE.device]: { tokenHash: VECTOR_DEVICE.tokenHash } });
-      // Its socket closing counts as being seen, so wait until webSocketClose records lastHostSeen before the alarm runs.
+      // Age lastHostSeen again so only webSocketClose writing a fresh timestamp can satisfy the wait below.
+      await forget();
       const closedAt = Math.floor(Date.now() / 1000);
       mac.ws.close(1000);
       await waitUntil(async () => expect(await socketCount(host.hostID)).toBe(0));

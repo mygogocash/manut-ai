@@ -592,13 +592,14 @@ describe("event wait long-poll", () => {
     expect((await createTask(owner, taskId, id)).status).toBe(200);
     const tip = ((await (await call(owner, "GET", `/v1/tasks/${taskId}/events`)).json()) as { tip: number }).tip;
     const waiting = call(owner, "GET", `/v1/tasks/${taskId}/events/wait?after=${tip}&timeoutMs=8000`);
-    // Wait briefly so the long-poll enters its sleep before the command lands, then wake on the first 250ms poll cycle.
-    await delay(60);
+    // Wait long enough for the long-poll to enter its first 250ms sleep before the command lands, then wake on cycle 1.
+    await delay(100);
     const queued = await call(owner, "POST", `/v1/tasks/${taskId}/commands`, { type: "queue" }, { "idempotency-key": freshKey() });
     expect(queued.status).toBe(200);
-    const delivered = (await (await waiting).json()) as { events: { seq: number }[]; tip: number };
+    const delivered = (await (await waiting).json()) as { events: { seq: number }[]; tip: number; waitedMs: number };
     expect(delivered.events.length).toBeGreaterThan(0);
     expect(delivered.events.every((e) => e.seq > tip)).toBe(true);
+    expect(delivered.waitedMs).toBeGreaterThan(0);
   });
 
   it("empty waits end at the timeout with the tip", async () => {
@@ -607,13 +608,13 @@ describe("event wait long-poll", () => {
     expect((await createTask(owner, taskId, id)).status).toBe(200);
     const tip = ((await (await call(owner, "GET", `/v1/tasks/${taskId}/events`)).json()) as { tip: number }).tip;
     const started = Date.now();
-    // 200ms sits above the route's 100ms floor so the wait completes after one 250ms poll cycle instead of three.
-    const wait = await call(owner, "GET", `/v1/tasks/${taskId}/events/wait?after=${tip}&timeoutMs=200`);
+    // 350ms spans more than one 250ms poll cycle so multi-cycle timeout enforcement stays verified without three cycles.
+    const wait = await call(owner, "GET", `/v1/tasks/${taskId}/events/wait?after=${tip}&timeoutMs=350`);
     expect(wait.status).toBe(200);
     const body = (await wait.json()) as { events: unknown[]; tip: number; waitedMs: number };
     expect(body.events).toEqual([]);
     expect(body.tip).toBe(tip);
-    expect(Date.now() - started).toBeGreaterThanOrEqual(150);
+    expect(Date.now() - started).toBeGreaterThanOrEqual(300);
   });
 
   it("non-members cannot wait on company tasks and cursors validate", async () => {
