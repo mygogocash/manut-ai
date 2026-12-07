@@ -35,7 +35,7 @@ describe("making a workspace from a template", () => {
       "Clothes and accessories", "Packaged food and drinks"]);
     expect(within(form).getByText(/Every team member on, no routines/)).toBeTruthy();
 
-    fireEvent.change(within(form).getByLabelText("Workspace's name"), { target: { value: "  Sabai Snacks " } });
+    fireEvent.change(within(form).getByLabelText("Workspace's name"), { target: { value: "  Willow Bakery " } });
     fireEvent.change(within(form).getByLabelText("Owner's name"), { target: { value: "Dao" } });
     fireEvent.change(select, { target: { value: "food" } });
     const summary = within(form).getByRole("region", { name: "What Packaged food and drinks sets up" });
@@ -47,10 +47,10 @@ describe("making a workspace from a template", () => {
     expect(within(summary).getByText("4 questions for Manut to ask Dao in the first week.")).toBeTruthy();
 
     fireEvent.click(within(form).getByRole("button", { name: "Create workspace" }));
-    await waitFor(() => expect(create).toHaveBeenCalledWith({ name: "Sabai Snacks", ownerName: "Dao", template: "food" }));
+    await waitFor(() => expect(create).toHaveBeenCalledWith({ name: "Willow Bakery", ownerName: "Dao", template: "food" }));
 
     // The new shop is chosen, on its first week, and the form is gone.
-    const shopButton = await screen.findByRole("button", { name: "Sabai Snacks" });
+    const shopButton = await screen.findByRole("button", { name: "Willow Bakery" });
     await waitFor(() => expect(shopButton.getAttribute("aria-current")).toBe("page"));
     expect(screen.queryByRole("form", { name: "New workspace" })).toBeNull();
     expect(screen.getByRole("tab", { name: "First week" }).getAttribute("aria-selected")).toBe("true");
@@ -80,8 +80,8 @@ describe("making a workspace from a template", () => {
     // With no first week, a new shop opens on its LINE account, which is where it is set up.
     expect(screen.getByRole("tab", { name: "LINE account" }).getAttribute("aria-selected")).toBe("true");
     expect(screen.queryByRole("tab", { name: "First week" })).toBeNull();
-    // Baan Mali, from before templates, has none either.
-    fireEvent.click(within(screen.getByRole("navigation", { name: "Console" })).getByRole("button", { name: "Baan Mali" }));
+    // Northlight Studio, from before templates, has none either.
+    fireEvent.click(within(screen.getByRole("navigation", { name: "Console" })).getByRole("button", { name: "Northlight Studio" }));
     expect(screen.queryByRole("tab", { name: "First week" })).toBeNull();
   });
 
@@ -91,11 +91,11 @@ describe("making a workspace from a template", () => {
     vi.spyOn(api, "createShop").mockRejectedValueOnce(new ApiError(400, "unknown_template"));
     renderWithApi(<OpsConsole />, api);
     const form = await newShopForm();
-    fireEvent.change(within(form).getByLabelText("Workspace's name"), { target: { value: "Sabai Snacks" } });
+    fireEvent.change(within(form).getByLabelText("Workspace's name"), { target: { value: "Willow Bakery" } });
     fireEvent.change(within(form).getByLabelText("Owner's name"), { target: { value: "Dao" } });
     fireEvent.click(within(form).getByRole("button", { name: "Create workspace" }));
     expect((await within(form).findByRole("alert")).textContent).toMatch(/does not know that template/);
-    expect(screen.queryByRole("button", { name: "Sabai Snacks" })).toBeNull();
+    expect(screen.queryByRole("button", { name: "Willow Bakery" })).toBeNull();
   });
 });
 
@@ -103,13 +103,13 @@ describe("a workspace's first week", () => {
   it("relays the owner's answer, which becomes a fact the owner said", async () => {
     sessionStorage.setItem("manut.pilot.operatorKey", "op-key-123");
     const api = fakeApi();
-    const { tenant } = await api.createShop({ name: "Baan Mali Two", ownerName: "Fon", template: "handmade" });
+    const { tenant } = await api.createShop({ name: "Northlight Studio Two", ownerName: "Fon", template: "handmade" });
     const answer = vi.spyOn(api, "answerQuestion");
     renderWithApi(<OpsConsole />, api);
 
     // The console opens on the Shops table, so the shop's own page is opened from the side menu.
     const nav = await screen.findByRole("navigation", { name: "Console" });
-    fireEvent.click(await within(nav).findByRole("button", { name: "Baan Mali Two" }));
+    fireEvent.click(await within(nav).findByRole("button", { name: "Northlight Studio Two" }));
     fireEvent.click(await screen.findByRole("tab", { name: "First week" }));
     const list = await screen.findByRole("list", { name: "First-week questions" });
     const first = within(list).getAllByRole("listitem")[0]!;
@@ -117,19 +117,19 @@ describe("a workspace's first week", () => {
     const box = within(first).getByLabelText("Fon's answer");
     const save = within(first).getByRole("button", { name: "Save answer" }) as HTMLButtonElement;
     expect(save.disabled).toBe(true);
-    fireEvent.change(box, { target: { value: "  Candles are ฿290 and soap bars ฿120.  " } });
-    expect(within(first).getByText(/36 of 280 characters/)).toBeTruthy();
+    fireEvent.change(box, { target: { value: "  A logo project is ฿8,900 and a photo day ฿4,500.  " } });
+    expect(within(first).getByText(/48 of 280 characters/)).toBeTruthy();
     fireEvent.click(save);
 
-    await within(list).findByText("Candles are ฿290 and soap bars ฿120.");
-    expect(answer).toHaveBeenCalledWith({ tenant, questionId: "q1", text: "Candles are ฿290 and soap bars ฿120." });
+    await within(list).findByText("A logo project is ฿8,900 and a photo day ฿4,500.");
+    expect(answer).toHaveBeenCalledWith({ tenant, questionId: "q1", text: "A logo project is ฿8,900 and a photo day ฿4,500." });
     // In what the team knows, as the owner's own.
     expect((await api.getMemory(tenant)).facts).toEqual([expect.objectContaining({
-      text: "Candles are ฿290 and soap bars ฿120.", status: "confirmed", source: { kind: "owner" } })]);
+      text: "A logo project is ฿8,900 and a photo day ฿4,500.", status: "confirmed", source: { kind: "owner" } })]);
 
     // The same words for another question: the team already knows them, and says so in that question's row.
     const second = within(list).getAllByRole("listitem")[1]!;
-    fireEvent.change(within(second).getByLabelText("Fon's answer"), { target: { value: "Candles are ฿290 and soap bars ฿120." } });
+    fireEvent.change(within(second).getByLabelText("Fon's answer"), { target: { value: "A logo project is ฿8,900 and a photo day ฿4,500." } });
     fireEvent.click(within(second).getByRole("button", { name: "Save answer" }));
     expect((await within(second).findByRole("alert")).textContent).toMatch(/already knows exactly this/);
   });

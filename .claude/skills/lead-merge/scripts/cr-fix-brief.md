@@ -12,6 +12,13 @@ a matter of taste, or against this repo's rules (reuse, comments in full sentenc
 packages/approval-core), do not change the code; reply on the thread in one or two sentences saying why. Then resolve the
 thread (`gh api graphql -f query='mutation{resolveReviewThread(input:{threadId:"<id>"}){thread{isResolved}}}'`). Never weaken
 an approval, a secret's handling or a test to satisfy a comment.
+Fix the class, not the instance: CodeRabbit finds the siblings of a mistake in its next review, so for each finding
+search the whole diff for the same mistake and fix every case in this push. The patterns it finds most here, and how to
+write each, are in `.claude/rules/coderabbit-*.md` (the coderabbit-standard skill, item crstd). If your worktree has
+no such files yet, read them with `git show origin/chore/coderabbit-standard:.claude/rules/coderabbit-standard.md`, or
+from alpha once that item has merged. Name the rule in your reply.
+Never answer a real bug with "its own item" or "later": the owner wants every real finding fixed on this pull request
+(5 Dec 2026), however much it touches. A security finding is always fixed here.
 
 Run the test files you touched, `pnpm lint`, `pnpm --config.verify-deps-before-run=false typecheck`, and the Rust tests if
 you changed Rust. Commit, push, comment `@coderabbitai review` on #@PR@, and end at once with a short report: what you

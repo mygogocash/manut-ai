@@ -273,7 +273,9 @@ describe("Settings with a query typed", () => {
     // Find in a chat, Stop and the card's own keys sit under Chat; New chat or terminal says the word itself
     expect((page.match(/data-find-row/g) ?? []).length).toBe(4);
     expect(page).toContain(`<b>${t("key.stop")}</b>`);
-    expect(page).toContain(`<b>${t("key.cardKeys")}</b>`);
+    // the card's keys now name "chat" ("Allow for the rest of this chat"), which the query highlights, so the marks are
+    // taken out before the label is compared
+    expect(page.replace(/<\/?mark[^>]*>/g, "")).toContain(`<b>${t("key.cardKeys")}</b>`);
     expect(page).toContain("Find in a ");
     expect(page).toContain("New ");
     // the page is html: every apostrophe of the reason is drawn as its character reference

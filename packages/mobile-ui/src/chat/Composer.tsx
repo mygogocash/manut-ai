@@ -42,10 +42,23 @@ export function Composer({ label, sendLabel, locked, send, mic, max = MESSAGE_MA
   attach?: ReactNode;
 }) {
   const [text, setText] = useState("");
+  // Counts edits, so a send that went clears the box only when nothing was typed since it began, even when the person
+  // typed and then restored the very words that were sent (CodeRabbit on #571).
+  const edits = useRef(0);
   const id = useId();
   const ready = text.trim() !== "" && !locked;
   const hosted = useVoiceHost() !== null;
-  const voice = useMic({ enabled: mic !== undefined && !mic.unsure, text, setText, asking: mic?.asking ?? false, max });
+  const voice = useMic({
+    enabled: mic !== undefined && !mic.unsure,
+    text,
+    // Words heard are edits too: a send that went must not clear them.
+    setText: (heard) => {
+      edits.current += 1;
+      setText(heard);
+    },
+    asking: mic?.asking ?? false,
+    max,
+  });
   // Call is asked for on this chat: dictation lets go of the one microphone first, keeping the words already in the box, so Call is not
   // refused as busy by the engine the box still held.
   const callOn = mic?.off ?? false;
@@ -60,15 +73,19 @@ export function Composer({ label, sendLabel, locked, send, mic, max = MESSAGE_MA
     // Sending ends the listening at once; what was heard is already in the box and goes with the message.
     voice.cancel();
     const sent = text;
+    const revision = edits.current;
     const result = send(sent);
     if (result instanceof Promise) {
       // Cleared only if it went, and only if the person has not already changed the words meanwhile.
       void result.then((went) => {
-        if (went !== false) setText((now) => (now === sent ? "" : now));
+        if (went !== false && edits.current === revision) setText("");
       }, () => undefined);
       return;
     }
-    if (result !== false) setText("");
+    if (result !== false) {
+      edits.current += 1;
+      setText("");
+    }
   };
   const onKey = (e: KeyboardEvent<HTMLTextAreaElement>) => {
     if (e.key === "Enter" && (e.metaKey || e.ctrlKey)) submit();
@@ -92,6 +109,7 @@ export function Composer({ label, sendLabel, locked, send, mic, max = MESSAGE_MA
         placeholder={label}
         maxLength={max}
         onChange={(e) => {
+          edits.current += 1;
           // A key typed ends the listening; the words heard so far stay.
           voice.cancel();
           setText(e.target.value);

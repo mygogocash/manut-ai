@@ -214,3 +214,13 @@ describe("the language shown", () => {
     expect(searchSettings(zh).counts.terminal).toBeGreaterThan(0);
   });
 });
+
+describe("the pages moved under the hood (item 310)", () => {
+  it("are still found by their own names and words, as the same page ids", () => {
+    for (const [id, query] of [["remote", t("set.remote")], ["machines", t("set.machines")], ["remote", t("rm.pair")], ["machines", t("machines.pair")]] as const) {
+      const found = searchSettings(query);
+      expect(found.pages, query).toContain(id);
+      expect(found.counts[id], query).toBeGreaterThan(0);
+    }
+  });
+});

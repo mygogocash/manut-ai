@@ -42,6 +42,9 @@ let listUnknown = false;
 let confirmed: string | null = null;
 /** The saves to the core, one at a time and in order, so an older list never lands after a newer one. */
 let saving: Promise<boolean> = Promise.resolve(true);
+/** The newest `at` this page has seen or made: the core's list, the stored snapshot, or the last snapshot built. The next `at` is
+ *  past it, so the ordering the core keeps its list by advances across reloads and a clock that moved backward. */
+let atFloor = 0;
 
 function raw(): string | null {
   try {
@@ -195,7 +198,7 @@ export function snapshot(st: AppState = getStore().getState(), ss: SnapshotSessi
         return chat?.messages as SavedMsg[] | undefined;
       },
     },
-    Date.now(),
+    (atFloor = Math.max(Date.now(), atFloor + 1)),
   );
   // no bot list (the bridge is not up): keep the bot, panel and drafts the last snapshot had
   if (st.bots.length === 0 && previous) {
@@ -275,7 +278,10 @@ export function bootResume(port: CoreSessionsPort | null = shellCoreSessions()):
   }
   return readCoreSessions(port).then((got) => {
     // a core that answered holds the list from here on; one that did not leaves it in the snapshot, as before item 218
-    if (got) core = port;
+    if (got) {
+      core = port;
+      atFloor = Math.max(atFloor, got.at);
+    }
     // a snapshot that leaves its list to a core that did not answer holds no sessions, which is not the same as none
     listUnknown = !got && leavesListToCore(raw());
     restoreFrom(got ? joinResume(raw(), got) : read());
@@ -284,6 +290,7 @@ export function bootResume(port: CoreSessionsPort | null = shellCoreSessions()):
 
 function restoreFrom(snap: ResumeSnap | null): void {
   previous = snap;
+  if (snap) atFloor = Math.max(atFloor, snap.at);
   // whether the update marker made this boot start nothing, so that its removal is owed once this boot's own snapshot is saved
   let manual = false;
   if (previous) {

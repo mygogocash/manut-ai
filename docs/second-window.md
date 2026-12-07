@@ -584,6 +584,19 @@ main's own start-up (its reset and the resume snapshot). A secondary's own page 
 goes with the old window is what main lost with its own reload: the box's words since its last draft (at most 1.5 s), and an unsaved file
 edit, whose buffer was main's memory; a draft main held comes back with the resume snapshot.
 
+**Since item 221 (4 Dec 2026), a lane's window outlives main's reload.** A lane's chat lives in the app's process since rows 213 and
+218, so the window the person is working in is no longer closed when main's page starts again. The shell keeps the second window for the
+new page when it shows a lane and its page was given its view (or a page before kept it and nobody took it up since): everything the old
+page held for it is settled as above (what waited `stale_owner`, the started operation `unknown`, the high-water mark kept), what it
+published is dropped, and the registration stays ready, with its target and display generation, under the new epoch
+(`Registry::carry_secondary` in `windows.rs`). The window's page, refused as the old owner's, reads its registration again and takes the new
+epoch only for that same window (`rebase` in `viewClient.ts`), showing the words it had as waiting meanwhile. The new page takes the window
+up once its session list is back (`windows_take_carried`, once; `adopt` in `display.ts`, asked from `main.tsx`): it waits for the lane to be
+in its sessions (at most `READY_MS`), checks the runtime and shop it was moved under (kept in session storage, which a reload keeps), binds
+the owner as an open would, and lets the display's watch take the lane back if the window is not given its view in time. A lane that does
+not come back, another scope and a failed binding give the window back. A terminal's window is still ended and closed, since its screen was
+main's page's (row 214 keeps terminals through a reload). What a window now reads of the core itself is row 221's next slice.
+
 **A publish whose answer was lost.** Main offers each snapshot above the highest sequence it ever offered, taken or not, so a snapshot the
 shell took without main hearing of it no longer leaves every later publish refused as stale. A request made against that snapshot is
 refused before any effect (`sequence_gap`) and is made again by the window against the newer one. A terminal's display is as it was: a page
@@ -606,7 +619,7 @@ again before every effect and every publish, so nothing is carried across in bet
 deadline is refused when it is drained and never runs late, and the window shows its view as waiting. The shell's scope generation stays 1:
 a change of scope revokes the registration through main's give-back, and the next window is a new display generation. A terminal's resize
 whose call never answers would hold the slot as a lane's send did, and is not given up. To verify in a built app (163n): that a reload of
-main, and a crash WebKit loads again, close the old window; that closing main with the Quit setting ends the app with the second window
+main, and a crash WebKit loads again, close the old window of a terminal and of a lane window that never displayed a snapshot, while a lane window that did (item 221) stays open and returns live; that closing main with the Quit setting ends the app with the second window
 open; the menu bar while the app runs as a machine with the second window shown; and how often a hidden main's timers run.
 
 ### The final pass, implemented in 163n

@@ -5,7 +5,7 @@
 // store, as the + menu's Chat with Kit does and as kit-lanes.spec.ts does, and opens it as a notification would.
 import { expect, test, type Page } from "@playwright/test";
 
-const ROOT = "/home/you/code/baanmali-preorder";
+const ROOT = "/home/you/code/northlight-portal";
 
 /** A Claude Code session in the project, running as a chat, started with `first`. */
 async function startIn(page: Page, first: string): Promise<string> {
@@ -94,7 +94,7 @@ test("Diff lists each file Kit changed with its counts, drawn as the timeline dr
   await expect(files.first().locator(".dv-add")).toHaveText("+6");
   await expect(files.first().locator(".dv-del")).toHaveText("−1");
   // the lines are numbered from the hunk's header (item 146), so a line's own words are in its text, not in the whole row
-  await expect(files.first().locator(".dv-l.add .dv-t")).toHaveText("  const qr = promptPayQR(SHOP_ID, total);");
+  await expect(files.first().locator(".dv-l.add .dv-t")).toHaveText("  const qr = promptPayQR(PAYEE_ID, total);");
   await expect(files.first().locator(".dv-l.del .dv-t")).toHaveText("  return <PayByTransfer amount={total} />;");
   await expect(page.getByTestId("lane-diff-none")).toHaveCount(0);
   // the timeline's own diffs are drawn when a step is opened, and are the only ones with its ids

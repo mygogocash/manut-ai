@@ -69,7 +69,8 @@ describe("Settings › Voice, used", () => {
     }
     expect(chosen("voice-lang")).toBe("Thai (ไทย)");
     expect(readStoredPrefs().lang).toBe("th-TH");
-    expect(readPrefs().lang).toBe("en-US");;
+    // Rolled back in force too, not held in memory: what voice reads is what the page shows (CodeRabbit on #512).
+    expect(readPrefs().lang).toBe("th-TH");
     expect(rowOf("voice-lang").querySelector('[data-testid="row-why"]')?.textContent).toBe(WHY);
     expect(rowOf("voice-lang").querySelector('[data-testid="row-save"]')?.textContent ?? "").not.toContain("Saved");
   });
@@ -85,5 +86,21 @@ describe("Settings › Voice, used", () => {
     }
     expect(chosen("voice-where")).toBe("This Mac only");
     expect(rowOf("voice-where").querySelector('[data-testid="row-why"]')?.textContent).toBe(WHY);
+    // The refused yes to Apple is not in force: audio would go off the Mac on a choice the page shows as declined.
+    expect(readPrefs().where).toBe("device");
+  });
+
+  it("does not keep a refused speech route to be saved later with another choice (CodeRabbit on #512)", async () => {
+    const refuse = vi.spyOn(Storage.prototype, "setItem").mockImplementation(() => {
+      throw new Error("storage is full");
+    });
+    try {
+      await choose("voice-where", "Apple when needed");
+    } finally {
+      refuse.mockRestore();
+    }
+    await choose("voice-lang", "English");
+    expect(readStoredPrefs()).toMatchObject({ lang: "en-US", where: "device" });
+    expect(readPrefs().where).toBe("device");
   });
 });
