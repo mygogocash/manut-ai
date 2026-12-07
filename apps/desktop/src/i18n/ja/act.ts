@@ -105,6 +105,7 @@ export const act: Record<keyof typeof en, string> = {
   "act.exp.go": "CSVをダウンロード",
   "act.exp.notYet": "まだできません。このバージョンではここでファイルを保存できないため、何も書き出していません。",
   "act.exp.failed": "The file could not be saved, so nothing was exported. Try another folder.",
+  "act.exp.downloaded": "{name} をダウンロードしました",
   "act.csv.date": "日付",
   "act.csv.time": "時刻",
   "act.csv.event": "イベント",

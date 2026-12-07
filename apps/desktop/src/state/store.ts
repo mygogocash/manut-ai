@@ -63,6 +63,14 @@ export type { Actions, AnswerRun, BoxChange, BridgeLike, Store, StoreOptions } f
 
 // ---- app singleton + hook -------------------------------------------------------------------
 
+const notifyListeners = new Set<() => void>();
+
+/** Subscribes to changes of the "Notify me" switch so Settings and Home update their status lines live. */
+export function onNotifyEnabledChange(fn: () => void): () => void {
+  notifyListeners.add(fn);
+  return () => notifyListeners.delete(fn);
+}
+
 /** "Notify me" (Settings > General). On unless turned off; saved on this computer. */
 export function notifyEnabled(): boolean {
   try {
@@ -75,6 +83,7 @@ export function notifyEnabled(): boolean {
 export function setNotifyEnabled(on: boolean): void {
   try {
     localStorage.setItem("manut.notify", on ? "on" : "off");
+    for (const fn of [...notifyListeners]) fn();
   } catch {
     /* no storage */
   }

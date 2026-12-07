@@ -1,0 +1,123 @@
+// @vitest-environment jsdom
+// Settings › General › Notifications pre-prompt and off-status lines, and Home's quiet pre-prompt (item 237v).
+import { act } from "react";
+(globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
+import { createRoot } from "react-dom/client";
+import { renderToString } from "react-dom/server";
+import { afterEach, describe, expect, it, vi } from "vitest";
+import { DICT, LANGS, setLang } from "../i18n";
+import { type NotifyPermissionState } from "../lib/notifyPermission";
+import { HomeNotifyPromptView, NotifyStatusView } from "./NotifyStatus";
+import { withoutTags } from "../withoutTags";
+
+const words = (html: string) => withoutTags(html).replace(/\s+/g, " ").trim();
+const basePerm = (over: Partial<NotifyPermissionState> = {}): NotifyPermissionState => ({
+  system: "prompt",
+  asked: "none",
+  wanted: false,
+  requesting: false,
+  checked: true,
+  ...over,
+});
+
+afterEach(() => {
+  setLang("en");
+  document.body.innerHTML = "";
+});
+
+describe("NotifyStatusView", () => {
+  it("shows a clear polite off line when Notify me is switched off in Manut AI", () => {
+    const html = renderToString(<NotifyStatusView notifyOn={false} perm={basePerm({ system: "granted" })} mac onAllow={() => {}} onNotNow={() => {}} />);
+    expect(html).toContain('data-testid="notify-status-off"');
+    expect(html).toContain('role="status"');
+    expect(html).toContain('aria-live="polite"');
+    expect(words(html)).toContain("Notifications are off in Manut AI. Requests still wait in Needs you.");
+    expect(html).not.toContain('data-testid="notify-preprompt"');
+  });
+
+  it("shows Manut AI's own pre-prompt before macOS asks, with Allow notifications and Not now", () => {
+    const html = renderToString(<NotifyStatusView notifyOn perm={basePerm()} mac onAllow={() => {}} onNotNow={() => {}} />);
+    expect(html).toContain('data-testid="notify-preprompt"');
+    expect(words(html)).toContain("Allow notifications when your team needs you?");
+    expect(words(html)).toContain("Manut AI will ask macOS next");
+    expect(html).toContain('data-testid="notify-allow"');
+    expect(html).toContain('data-testid="notify-not-now"');
+
+    // Non-Mac wording names the system rather than macOS.
+    const nonMac = renderToString(<NotifyStatusView notifyOn perm={basePerm()} mac={false} onAllow={() => {}} onNotNow={() => {}} />);
+    expect(words(nonMac)).toContain("Manut AI will ask your system next");
+    expect(words(nonMac)).not.toContain("macOS");
+  });
+
+  it("shows a clear line when notifications are turned off in macOS System Settings, with no fake Open button", () => {
+    const html = renderToString(<NotifyStatusView notifyOn perm={basePerm({ system: "denied", asked: "asked" })} mac onAllow={() => {}} onNotNow={() => {}} />);
+    expect(html).toContain('data-testid="notify-status-denied"');
+    expect(words(html)).toContain("Notifications are off in macOS System Settings.");
+    expect(html).not.toContain("<button");
+  });
+
+  it("shows a quiet off line with an Allow button after Not now, and moves focus safely when Not now is clicked", () => {
+    const onAllow = vi.fn();
+    const onNotNow = vi.fn();
+    const host = document.createElement("div");
+    document.body.appendChild(host);
+    const root = createRoot(host);
+
+    act(() => {
+      root.render(<NotifyStatusView notifyOn perm={basePerm()} mac onAllow={onAllow} onNotNow={onNotNow} />);
+    });
+    const notNow = host.querySelector<HTMLButtonElement>('[data-testid="notify-not-now"]')!;
+    notNow.focus();
+    act(() => {
+      notNow.click();
+    });
+    expect(onNotNow).toHaveBeenCalledTimes(1);
+    expect(onAllow).not.toHaveBeenCalled();
+    // Focus moved onto the persistent status element before the button unmounts.
+    expect(document.activeElement).toBe(host.querySelector('[data-testid="notify-status-live"]'));
+
+    act(() => {
+      root.render(<NotifyStatusView notifyOn perm={basePerm({ asked: "declined" })} mac onAllow={onAllow} onNotNow={onNotNow} />);
+    });
+    expect(host.querySelector('[data-testid="notify-status-declined"]')?.textContent).toContain("Notifications are off until you allow them.");
+    const allow = host.querySelector<HTMLButtonElement>('[data-testid="notify-allow"]')!;
+    act(() => {
+      allow.click();
+    });
+    expect(onAllow).toHaveBeenCalledTimes(1);
+
+    act(() => root.unmount());
+  });
+
+  it("stays quiet when notifications are on and already granted, while keeping its live region mounted", () => {
+    const html = renderToString(<NotifyStatusView notifyOn perm={basePerm({ system: "granted" })} mac onAllow={() => {}} onNotNow={() => {}} />);
+    expect(html).toContain('data-testid="notify-status-live"');
+    expect(html).toContain('role="status"');
+    expect(html).not.toContain('data-testid="notify-preprompt"');
+    expect(words(html)).toBe("");
+  });
+
+  it("speaks every language the app supports", () => {
+    for (const lang of LANGS) {
+      setLang(lang);
+      const off = words(renderToString(<NotifyStatusView notifyOn={false} perm={basePerm()} mac onAllow={() => {}} onNotNow={() => {}} />));
+      expect(off, lang).toContain(DICT[lang]["out.statusOffApp"]);
+      const ask = words(renderToString(<NotifyStatusView notifyOn perm={basePerm()} mac onAllow={() => {}} onNotNow={() => {}} />));
+      expect(ask, lang).toContain(DICT[lang]["out.askTitle"]);
+      expect(ask, lang).toContain(DICT[lang]["out.askAllow"]);
+      const denied = words(renderToString(<NotifyStatusView notifyOn perm={basePerm({ system: "denied", asked: "asked" })} mac onAllow={() => {}} onNotNow={() => {}} />));
+      expect(denied, lang).toContain(DICT[lang]["out.statusDeniedMac"]);
+    }
+  });
+});
+
+describe("HomeNotifyPromptView", () => {
+  it("renders nothing until show is true, and offers Allow notifications and Not now when shown", () => {
+    expect(renderToString(<HomeNotifyPromptView show={false} mac requesting={false} onAllow={() => {}} onNotNow={() => {}} />)).toBe("");
+    const html = renderToString(<HomeNotifyPromptView show mac requesting={false} onAllow={() => {}} onNotNow={() => {}} />);
+    expect(html).toContain('data-testid="home-notify-prompt"');
+    expect(html).toContain('data-testid="home-notify-allow"');
+    expect(html).toContain('data-testid="home-notify-not-now"');
+    expect(words(html)).toContain("Allow notifications when your team needs you?");
+  });
+});

@@ -1,5 +1,7 @@
 import "./chat.css";
+import { Banner } from "@manut/ui-kit";
 import { asksIn, useStore } from "../state/store";
+import { Icon } from "../ui/icons";
 import { Header } from "./parts/Header";
 import { Timeline } from "./parts/Timeline";
 import { Composer } from "./parts/Composer";
@@ -36,6 +38,12 @@ export function Chat() {
           <span>{t("chat.noBotsHint")}</span>
         ) : s.conn === "open" ? (
           t("chat.pick")
+        ) : conn.trouble ? (
+          <div className="chat-banner">
+            <Banner tone="warn" icon={<Icon name="circle-alert" />} say={t("states.trouble.say")} testId="chat-trouble">
+              {t("states.trouble")}
+            </Banner>
+          </div>
         ) : stuck ? (
           // After about 8 seconds the wait is a plain banner with Try again (docs/design-audit.md, system states), never a forever spinner.
           <div className="chat-stuck" role="alert" data-testid="chat-stuck">
@@ -62,6 +70,13 @@ export function Chat() {
     <>
       <Header bot={bot} />
       <div className="pane" data-pane={bot.name}>
+        {conn.trouble && !conn.offline && (
+          <div className="chat-banner">
+            <Banner tone="warn" icon={<Icon name="circle-alert" />} say={t("states.trouble.say")} testId="chat-trouble">
+              {t("states.trouble")}
+            </Banner>
+          </div>
+        )}
         {/* a replay of words already in this chat (Regenerate, Try again) is not the next message the box's "Reply there" chip was set for:
             it goes without the chip, which stays for that message */}
         <Timeline bot={bot} answersOnSend={answersOnSend()} onRegenerate={(text) => void s.sendAway(bot.name, text)} onStop={() => void s.interrupt()} />
@@ -71,7 +86,7 @@ export function Chat() {
           running={!!chat?.turn}
           asking={asking}
           offline={bot.status === "offline" || away}
-          offlineText={away ? t("chat.connecting") : undefined}
+          offlineText={conn.trouble ? t("states.trouble.say") : away ? t("chat.connecting") : undefined}
           away={conn.away}
           maxChars={boxLimit()}
           skills
