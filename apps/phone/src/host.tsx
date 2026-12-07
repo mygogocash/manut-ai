@@ -2,18 +2,15 @@
 // as this app draws it.
 //
 // The frame asks a host for the Your Mac page (pairing, the Macs and their controls) and, since item 346a, the phone's voice
-// (src/voice.ts). That page is the web app's own tab (apps/web/src/app/mac/MacTab.tsx), drawn here with this app's words, its backend (live, through the iOS
+// (src/voice.ts). That page is the web app's own tab (packages/mobile-ui/src/mac/MacTab.tsx), drawn here with this app's words, its backend (live, through the iOS
 // Keychain, or Practice mode's pretend Mac) and Practice mode, as it was before the move: its pairing, passkeys, camera and
 // terminal are the platform's, and it stays in the web app until a later item moves it (docs/decisions/335b-mobile-ui.md).
 import type { MacBackend } from "@manut/machine-client";
-import { MobileHostProvider, type CloudTransport, type HostSettings, type MobileHost, type MobilePrefsStore, type OfflineStore, type PinnedTab, type ShellStart, type YourMacProps } from "@manut/mobile-ui";
+import { MobileHostProvider, type CloudTransport, type HostSettings, type MobileHost, type MobilePrefsStore, type OfflineStore, type PinnedTab, type ShellStart, type YourMacProps, MacTab, type PracticeBackend, type AppStrings } from "@manut/mobile-ui";
 import { PhoneFrame as SharedFrame, type FrameProps } from "@manut/mobile-ui/frame";
 import { useMemo } from "react";
 import { haptics as deviceHaptics } from "./haptics";
 import { pairingScanner, type PairingScanner } from "./scanner";
-import { MacTab } from "../../web/src/app/mac/MacTab";
-import type { PracticeBackend } from "../../web/src/app/mac/practice";
-import type { AppStrings } from "../../web/src/app/strings";
 import { APP_VERSION } from "./version";
 import { phoneVoice } from "./voice";
 
