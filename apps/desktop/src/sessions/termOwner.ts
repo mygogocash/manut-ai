@@ -502,20 +502,39 @@ export class TermOwner {
     t.closed = true;
   }
 
-  /** Close the program and say whether it is closed (a window that must not start a second writer on the program's conversation waits
-   *  for this, CodeRabbit on #526). A program already closed, or never started, counts as closed. A close the host refuses leaves the
-   *  terminal as it was, still holding its program, so the caller can keep it and try again. */
-  async closeProgram(): Promise<boolean> {
+  /** Close the program and say whether it has exited (a window that must not start a second writer on the program's conversation waits
+   *  for this, CodeRabbit on #526 and #615). A program already closed, or never started, counts as closed. True only when the host
+   *  answers that the program exited (item crfj): the host's acceptance of the close is not proof, since the program has a grace before
+   *  its hard kill. A close the host refuses, or whose exit it could not confirm in time (its answer false, an error, or the macOS
+   *  helper's terminal, whose end never reaches the app), leaves the terminal marked as still holding its program, so the caller starts
+   *  nothing beside it; when the program does end later, its exit marks it closed as any end does. A second ask while one waits shares
+   *  its answer, so it sends no second close. */
+  closeProgram(): Promise<boolean> {
     const t = this.t;
-    if (t.hostId === null || t.closed) return true;
-    try {
-      await t.io.close(t.hostId);
-    } catch {
-      return false;
-    }
-    t.closed = true;
-    return true;
+    const hostId = t.hostId;
+    if (hostId === null || t.closed) return Promise.resolve(true);
+    if (this.closing?.hostId === hostId) return this.closing.answer;
+    const answer = (async () => {
+      let exited = false;
+      try {
+        exited = (await t.io.close(hostId)) === true;
+      } catch {
+        exited = false;
+      }
+      // Checked again after the wait: a terminal given another program meanwhile is not the one this answer is about.
+      if (!exited || t.hostId !== hostId) return false;
+      t.closed = true;
+      return true;
+    })();
+    this.closing = { hostId, answer };
+    // Cleared once settled, so a later ask after an unconfirmed close asks the host again instead of reading this answer.
+    void answer.finally(() => {
+      if (this.closing?.answer === answer) this.closing = null;
+    });
+    return answer;
   }
+  /** The close `closeProgram` waits on, by the program it is for. */
+  private closing: { hostId: number; answer: Promise<boolean> } | null = null;
 
   /** The owner goes with its terminal: no display is left, and nothing waits in its queue. */
   dispose(): void {
