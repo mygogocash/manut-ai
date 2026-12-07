@@ -402,7 +402,7 @@ test("a refused removal is said in the question and leaves the row; the team's w
   await page.getByTestId("row-menu").getByTestId("row-remove").click();
   const ask = page.getByTestId("remove-conversation");
   await ask.getByTestId("remove-yes").click();
-  await expect(ask.getByTestId("remove-error")).toHaveText("Only Fon can remove conversations at Baan Mali.");
+  await expect(ask.getByTestId("remove-error")).toHaveText("Only Fon can remove chats at Baan Mali.");
   await expect(ask).toBeVisible();
   if (SHOTS) await page.waitForTimeout(700);
   await shot(page, "remove-refused");

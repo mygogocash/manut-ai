@@ -1,0 +1,10 @@
+# Item 308c: one vocabulary, the rest
+
+| Date | Decision | Why | By | Undo by |
+| --- | --- | --- | --- | --- |
+| 7 Dec 2026 | `reach.open.note`, `reach.refusal.notRunning` and `reach.refusal.agent` join `DEVELOPER_KEYS` and keep the word agent | They are the Kit lane card's words on a coding chat, where the coding agent is what the person chose (a Code word, as `box.modelsLater` is) | Claude | `DEVELOPER_KEYS` in `i18n/vocabulary.test.ts` |
+| 7 Dec 2026 | The Outposts box and its errors say "work computer" (`outpost.*`, `conn.err.outpostGone`, the owner-only and no-workspace lines), and the vault and operator lines say "saved sign-ins" and "the Manut AI team" | `outpost`, `vault` and `operator` are the machinery words the scan refuses (item 308); "work computer" is what the page's own hint already calls it ("the machines your team works on") | Claude | `i18n/en/outpost.ts`, `i18n/en/conn.ts` |
+| 7 Dec 2026 | `rt.chat.*` and `reach.buddy.*` say chat, not conversation, in English, and in ja, ko and zh where the scan found the retired word (5 keys each) | Item 308 left them because the connected runtime's branches were open; they are now merged | Claude | `i18n/*/rt.ts`, `i18n/*/reach.ts` |
+| 7 Dec 2026 | Not changed: the `outposts.*` page (the workspace's list of every machine), `vault.*`, and the terminal and Code screens that say conversation | They are other areas than the four this item adds to `EVERYDAY`; the `outposts` page now sits beside a "Work computers" box, so renaming it is the next step | Claude | `i18n/*/outposts.ts` |
+| 7 Dec 2026 | `signin` and `tl` join `EVERYDAY`; `key` does not | Their values carry no retired word (`tl` names the team member only by its `{bot}` placeholder), so they pass the scan. `key.*` stays out because the shortcut list also names terminals, sessions and agents, which are Code words; `key.newChat` itself says chat | Claude | `EVERYDAY` in `i18n/vocabulary.test.ts` |
+| 7 Dec 2026 | `chat.stuck`, `cmp.regen*`, `history.findPh` and `set.allBotsNav` need no change | `chat`, `cmp`, `history` and `set` are already scanned and pass | Claude | `i18n/vocabulary.test.ts` |

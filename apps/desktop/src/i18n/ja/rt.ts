@@ -151,7 +151,7 @@ export const rt: Record<keyof typeof en, string> = {
   "rt.chat.consent": "このワークスペースがクラウドでの作業を許可するまで、Manut は答えられません。あなたのメッセージとチームが知っていることがモデルに送られます。",
   "rt.chat.rateLimited": "Manut takes at most {perHour} messages an hour. Try again at {time}.",
   "rt.chat.threadFull": "This conversation holds {max} messages, the most it can. Start a new conversation to go on.",
-  "rt.chat.threadsFull": "ワークスペースに残せる Manut との会話は最大 {max} 件です。1 件削除してから新しく始めてください。",
+  "rt.chat.threadsFull": "ワークスペースに残せる Manut とのチャットは最大 {max} 件です。1 件削除してから新しく始めてください。",
   "rt.chat.tooLong": "A message to Manut can be at most {max} characters.",
   "rt.chat.fileNotText": "Manut can read text files here, not {name}. Pictures and PDFs are not ready yet, so nothing was sent.",
   "rt.chat.fileEmpty": "{name} has no words in it, so nothing was sent.",

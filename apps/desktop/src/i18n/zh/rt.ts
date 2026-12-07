@@ -151,7 +151,7 @@ export const rt: Record<keyof typeof en, string> = {
   "rt.chat.consent": "在这个工作区允许云端工作之前，Manut 无法回答：你的消息和团队所知道的内容会发送给模型。",
   "rt.chat.rateLimited": "Manut takes at most {perHour} messages an hour. Try again at {time}.",
   "rt.chat.threadFull": "This conversation holds {max} messages, the most it can. Start a new conversation to go on.",
-  "rt.chat.threadsFull": "工作区最多保留 {max} 个与 Manut 的对话。请先删除一个再开始新的。",
+  "rt.chat.threadsFull": "工作区最多保留 {max} 个与 Manut 的聊天。请先删除一个再开始新的。",
   "rt.chat.tooLong": "A message to Manut can be at most {max} characters.",
   "rt.chat.fileNotText": "Manut can read text files here, not {name}. Pictures and PDFs are not ready yet, so nothing was sent.",
   "rt.chat.fileEmpty": "{name} has no words in it, so nothing was sent.",
