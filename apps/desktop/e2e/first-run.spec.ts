@@ -6,7 +6,11 @@ import { expect, test, type Page } from "@playwright/test";
 const PORT = Number(process.env.MANUT_PORT || 5307);
 const origin = `http://127.0.0.1:${PORT}`;
 const QUIET = { name: "manut.notify.quiet", value: "00:00-00:00" };
-const FRESH = { cookies: [], origins: [{ origin, localStorage: [{ name: "manut.lang", value: "en" }, QUIET] }] };
+// The ChatGPT offer after the setup (item 311c) is made already here, so it does not open over the specs below that go on to use
+// Home; its own specs are at the end of this file and start without it.
+const OFFERED = { name: "manut.chatgptOffer", value: "1" };
+const FRESH = { cookies: [], origins: [{ origin, localStorage: [{ name: "manut.lang", value: "en" }, QUIET, OFFERED] }] };
+const FRESH_UNOFFERED = { cookies: [], origins: [{ origin, localStorage: [{ name: "manut.lang", value: "en" }, QUIET] }] };
 
 test.use({ storageState: FRESH });
 
@@ -124,4 +128,46 @@ test("speaks Korean: the question and the chips' page", async ({ page }) => {
   await page.getByTestId("frun-name").fill("Baan Mali");
   await page.getByTestId("frun-next").click();
   await expect(page.getByRole("checkbox", { name: "물건 팔기" })).toBeVisible();
+});
+
+// Item 311c: the launch that finishes the setup offers the ChatGPT import once, and reads nothing until the person says yes.
+test.describe("the ChatGPT offer after the setup", () => {
+  test.use({ storageState: FRESH_UNOFFERED });
+
+  async function finishSetup(page: Page) {
+    await toName(page);
+    await page.getByTestId("frun-name").fill("Baan Mali");
+    await page.getByTestId("frun-name").press("Enter");
+    await page.getByTestId("frun-next").click();
+  }
+  const offer = (page: Page) => page.getByTestId("gpt-offer");
+
+  test("is asked once, Not now closes it for good, and nothing was opened before the answer", async ({ page }) => {
+    await finishSetup(page);
+    await expect(offer(page)).toBeVisible();
+    await expect(page.getByTestId("gpt-import")).toHaveCount(0);
+    // the veil fades in; a shot is taken once it has
+    if (process.env.FIRST_RUN_SHOTS) await page.waitForTimeout(500);
+    await shot(page, "chatgpt-offer");
+    await expect(page.getByTestId("gpt-offer-promise")).toContainText("Nothing is read or uploaded until you choose your export file");
+    // the dialog holds the keyboard: Tab stays inside it, and Esc is a no
+    await page.keyboard.press("Tab");
+    await expect(offer(page).locator(":focus")).toHaveCount(1);
+    await page.keyboard.press("Escape");
+    await expect(offer(page)).toHaveCount(0);
+    expect(await page.evaluate(() => localStorage.getItem("manut.chatgptOffer"))).toBe("1");
+    await page.reload();
+    await expect(offer(page)).toHaveCount(0);
+    await expect(page.getByTestId("first-run")).toHaveCount(0);
+  });
+
+  test("Yes opens the import, which then asks for the file itself", async ({ page }) => {
+    await finishSetup(page);
+    await page.getByTestId("gpt-offer-yes").click();
+    await expect(page.getByTestId("gpt-import")).toHaveAttribute("data-step", "start");
+    await expect(offer(page)).toHaveCount(0);
+    await page.keyboard.press("Escape");
+    await page.reload();
+    await expect(offer(page)).toHaveCount(0);
+  });
 });

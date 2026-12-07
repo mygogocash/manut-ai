@@ -5,6 +5,10 @@ what ChatGPT remembers about them. Code: `apps/desktop/src/chatgpt/`.
 
 ## What a person sees
 
+- **On the launch that finishes the first-run setup**, one dialog, once: *Coming from ChatGPT?*, with *Bring over from ChatGPT* and
+  *Not now*. It says nothing is read or uploaded until the person chooses their export file. Yes opens the import below, which
+  asks for the file; any way out (Not now, Esc, the veil) ends the offer for good (`manut.chatgptOffer`, `offer.ts`). It waits
+  for Bring over's own offer when this launch has one, and is not shown to someone who finished the setup before it existed.
 - **Settings › General › Bring over from ChatGPT** has two rows: *Your ChatGPT chats* (Choose file…) and *What ChatGPT
   remembers about you* (Paste…).
 - **The import.** One line says how to get the file (ChatGPT › Settings › Data controls › Export data, which emails a
@@ -43,7 +47,5 @@ whole flow in the browser, both themes.
 
 ## Left
 
-- The first-launch screens' optional step, beside where item 310 moves Bring over Claude Code: 310 has not landed and
-  item 300 rewrites those screens, so the row waits for both.
 - Search inside every message of an imported chat (item 302's message index reads the runtime's threads only).
 - Removing imported chats (a Settings row that asks first).

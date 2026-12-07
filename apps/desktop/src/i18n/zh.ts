@@ -57,6 +57,7 @@ import { gate } from "./zh/gate";
 import { gathered } from "./zh/gathered";
 import { google } from "./zh/google";
 import { gpt } from "./zh/gpt";
+import { gptoffer } from "./zh/gptoffer";
 import { graph } from "./zh/graph";
 import { harness } from "./zh/harness";
 import { head } from "./zh/head";
@@ -257,6 +258,7 @@ export const zh: Record<Key, string> = {
   ...gathered,
   ...google,
   ...gpt,
+  ...gptoffer,
   ...graph,
   ...harness,
   ...head,
