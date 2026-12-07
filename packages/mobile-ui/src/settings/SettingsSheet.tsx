@@ -12,12 +12,13 @@
 import type { Machines } from "@manut/machine-client";
 import { formatMoney } from "@manut/format";
 import { Button, CheckIcon, Segmented, Switch } from "@manut/ui-kit";
-import { useEffect, useId, useLayoutEffect, useRef, useState, type ReactNode } from "react";
+import { useId, useLayoutEffect, useRef, useState, type ReactNode } from "react";
 import { keepTab } from "../frame/AskSheet";
 import { useSwipe } from "../frame/hooks";
 import { ChevronIcon, CloseIcon, InfoIcon } from "../frame/icons";
 import type { MacStrings } from "../strings/mac";
 import { fill } from "../strings/frame";
+import { useEscape } from "../useEscape";
 import { THEMES, TEXT_SIZES, isDark, type HostSettings, type TextSize, type Theme } from "./model";
 import type { SettingsWords } from "./words";
 import "./settings.css";
@@ -96,13 +97,7 @@ export function SettingsSheet({ words: w, m, host, machines, practice, close }: 
       if (was?.isConnected) was.focus({ preventScroll: true });
     };
   }, []);
-  useEffect(() => {
-    const key = (e: KeyboardEvent) => {
-      if (e.key === "Escape") close();
-    };
-    document.addEventListener("keydown", key);
-    return () => document.removeEventListener("keydown", key);
-  }, [close]);
+  useEscape(true, close);
 
   // Down from the top closes it, as a page sheet does. A drag inside the list is the list's own scroll, so it closes the sheet only
   // while the list is at its top; the fixed header is not the list, so a drag that starts on it closes the sheet wherever the list is.
