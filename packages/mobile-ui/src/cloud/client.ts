@@ -206,6 +206,9 @@ export function cloudClient(transport: CloudTransport): CloudClient {
   let warm = false;
   // Whether a sign-out the server ended left this device's own session unforgotten, so it is still to be done.
   let unforgotten = false;
+  // Counts the sessions this client has begun (each sign-in starts one). A sign-out or a retry that settles after a sign-in
+  // has replaced the session it was forgetting must not write `unforgotten`, or it would re-arm a forget against the new one.
+  let session = 0;
   let leading: Promise<unknown> | null = null;
 
   const signedOut = (result: CloudResult<CloudAnswer>): boolean =>
@@ -249,6 +252,7 @@ export function cloudClient(transport: CloudTransport): CloudClient {
       warm = false;
       // Whatever an earlier sign-out left unforgotten is replaced by this session, so it is never forgotten later.
       unforgotten = false;
+      session += 1;
       return call({ method: "POST", path: "/v1/web/sign-in", body: { email, code } }, () => true as const);
     },
 
@@ -284,6 +288,7 @@ export function cloudClient(transport: CloudTransport): CloudClient {
     },
 
     signOut: async () => {
+      const mine = session;
       const reply = await send({ method: "POST", path: "/v1/web/sign-out", body: {} });
       if ("error" in reply) return no({ kind: reply.error });
       // An answer of signed out means the server holds no session for this device either, so it is forgotten as after a
@@ -299,19 +304,20 @@ export function cloudClient(transport: CloudTransport): CloudClient {
       }
       // The server has ended the session even when this device could not forget it, and the caller needs to know that to
       // delete what was read under it.
-      unforgotten = !forgotten;
+      if (mine === session) unforgotten = !forgotten;
       return forgotten ? ok(true as const) : no({ kind: "failed", sessionEnded: true });
     },
 
     retryForget: async () => {
       if (!unforgotten) return true;
+      const mine = session;
       let forgotten = false;
       try {
         forgotten = await transport.forget();
       } catch {
         forgotten = false;
       }
-      unforgotten = !forgotten;
+      if (mine === session) unforgotten = !forgotten;
       return forgotten;
     },
 

@@ -204,6 +204,30 @@ describe("Remove", () => {
     await waitFor(() => expect(row("r3")).toBeNull());
     expect(row("r2")).toBeTruthy();
     expect(api.remove).not.toHaveBeenCalled();
+    // The row's own note goes with the row, so the outcome is said once in the polite status line outside the list.
+    expect(screen.getByTestId("scheduled-status").textContent).toBe(w.notFound);
+  });
+
+  it("moves focus to the next routine before the focused row goes, and to the page when none is left (crfh)", async () => {
+    const api = host();
+    api.openRemoval.mockResolvedValueOnce({ ok: false, code: "not_found" });
+    await draw(api);
+    const remove = within(row("r2")).getByTestId("routine-remove");
+    remove.focus();
+    fireEvent.click(remove);
+    await waitFor(() => expect(row("r2")).toBeNull());
+    expect(document.activeElement).toBe(within(row("r3")).getByTestId("routine-pause"));
+  });
+
+  it("puts focus on the page when the last routine goes (crfh)", async () => {
+    const api = host([books]);
+    api.openRemoval.mockResolvedValueOnce({ ok: false, code: "not_found" });
+    await draw(api);
+    const remove = within(row("r3")).getByTestId("routine-remove");
+    remove.focus();
+    fireEvent.click(remove);
+    await waitFor(() => expect(row("r3")).toBeNull());
+    expect(document.activeElement).toBe(screen.getByTestId("scheduled"));
   });
 
   it("drops a routine the shop no longer has, instead of leaving it on the list", async () => {
