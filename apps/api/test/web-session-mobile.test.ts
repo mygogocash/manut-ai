@@ -27,6 +27,7 @@ import {
   type Shop,
   type SignedIn,
 } from "./people-fixtures";
+import { withinRateLimitWindow } from "./rate-limit-window";
 import { sourceWorker } from "./source-worker";
 
 // Full mobile web `/app/` cookie-proxy routes (item 341b, web-session.ts), tested in real workerd against the real
@@ -316,26 +317,26 @@ describe("CSRF, origin, method, headers and rate limits across all new mobile ro
   });
 
   it("enforces ingress rate limits on web chat, self-serve shop creation and account deletion", async () => {
-    const browser = new Browser();
-    const deletionIp = freshIp();
-    for (let i = 0; i < 10; i++) {
-      expect((await browser.send("POST", "/v1/web/account/deletion", { owned: [] }, { ip: deletionIp })).status).toBe(401);
-    }
-    const delLimited = await browser.send("POST", "/v1/web/account/deletion", { owned: [] }, { ip: deletionIp });
+    const exhaust = (method: string, path: string, body: unknown, limit: number) =>
+      withinRateLimitWindow(
+        async () => {
+          const browser = new Browser();
+          const ip = freshIp();
+          for (let i = 0; i < limit; i++) {
+            expect((await browser.send(method, path, body, { ip })).status).toBe(401);
+          }
+          return browser.send(method, path, body, { ip });
+        },
+        (result) => result.status === 429,
+      );
+
+    const delLimited = await exhaust("POST", "/v1/web/account/deletion", { owned: [] }, 10);
     expect(delLimited.status).toBe(429);
 
-    const shopIp = freshIp();
-    for (let i = 0; i < 10; i++) {
-      expect((await browser.send("POST", "/v1/web/shops/new", { name: "X", ownerName: "Y", template: null }, { ip: shopIp })).status).toBe(401);
-    }
-    const shopLimited = await browser.send("POST", "/v1/web/shops/new", { name: "X", ownerName: "Y", template: null }, { ip: shopIp });
+    const shopLimited = await exhaust("POST", "/v1/web/shops/new", { name: "X", ownerName: "Y", template: null }, 10);
     expect(shopLimited.status).toBe(429);
 
-    const chatIp = freshIp();
-    for (let i = 0; i < 60; i++) {
-      expect((await browser.send("GET", "/v1/web/chat/threads?shop=pilot%3Ax", undefined, { ip: chatIp })).status).toBe(401);
-    }
-    const chatLimited = await browser.send("GET", "/v1/web/chat/threads?shop=pilot%3Ax", undefined, { ip: chatIp });
+    const chatLimited = await exhaust("GET", "/v1/web/chat/threads?shop=pilot%3Ax", undefined, 60);
     expect(chatLimited.status).toBe(429);
   });
 
