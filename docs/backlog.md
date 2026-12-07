@@ -127,7 +127,7 @@ Everything each depends on is done, and nothing waits on the owner.
 | 188 | LINE: the owner cards and the morning brief on `feat/owner-line-cards` (not reviewed or merged), and the dry run on dev with a test LINE Official Account ... |
 | 189 | Payments: the owner's billing page and anything new about payments, slips or refunds. Parked by the owner, 23 Nov |
 
-## Checks left on merged items (21)
+## Checks left on merged items (22)
 
 What a merged row says was not verified or is left, usually a real device, account or signed build.
 
@@ -153,4 +153,5 @@ What a merged row says was not verified or is left, usually a real device, accou
 | 272b | telling a harmless ask from a risky one by Kit's verdict |
 | 281 | the picture-and-measure pass in a real window, in light and dark (the type floor, the switch and the progress bar are done in 281b) |
 | 299c | the lead restarts the queue so it runs the merged `pipeline-q.sh` |
+| 310b | the first-launch ChatGPT step of row 311 |
 | 311 | the first-launch ChatGPT import step waits for 310 |
