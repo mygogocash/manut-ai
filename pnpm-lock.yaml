@@ -692,6 +692,9 @@ importers:
       '@manut/approval-core':
         specifier: workspace:*
         version: link:../approval-core
+      '@manut/code-editor':
+        specifier: workspace:*
+        version: link:../code-editor
       '@manut/faces':
         specifier: workspace:*
         version: link:../faces
@@ -704,12 +707,21 @@ importers:
       '@manut/mask-secrets':
         specifier: workspace:*
         version: link:../mask-secrets
+      '@manut/remote-channel':
+        specifier: workspace:*
+        version: link:../remote-channel
       '@manut/ui-kit':
         specifier: workspace:*
         version: link:../ui-kit
       '@manut/voice':
         specifier: workspace:*
         version: link:../voice
+      '@xterm/addon-fit':
+        specifier: 0.12.0-beta.334
+        version: 0.12.0-beta.334(@xterm/xterm@6.1.0-beta.338)
+      '@xterm/xterm':
+        specifier: 6.1.0-beta.338
+        version: 6.1.0-beta.338
     devDependencies:
       '@testing-library/react':
         specifier: ^16.3.3
