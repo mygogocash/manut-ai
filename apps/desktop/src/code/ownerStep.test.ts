@@ -5,7 +5,7 @@ import { describe, expect, it } from "vitest";
 import { PULLS_MAX_AGE, type LanePull, type ReadyRead } from "../tasks/pulls";
 import { NOTHING_SAID, type PullReady } from "../tasks/types";
 import { nextStep, type NextStep, type NextStepInput } from "./LaneStep";
-import { ownerStep, type OwnerStepInput } from "./ownerStep";
+import { ownerStep, type OwnerStepInput, type OwnerWait } from "./ownerStep";
 
 const NOW = 10_000_000;
 const A = "a".repeat(40);
@@ -133,6 +133,46 @@ describe("Merge only where the host said lately that the request is ready", () =
     // GitHub's rule is not met by GitLab's word, nor GitLab's by GitHub's
     expect(step({ source: "github", read: gl({}) }).button).toBeNull();
     expect(step({ source: "gitlab", read: read({ status: "CLEAN" }) }).button).toBeNull();
+  });
+
+  // The 24 values of `detailed_merge_status` on GitLab's merge requests API page, "Merge status" (docs.gitlab.com/api/merge_requests/,
+  // read 7 Dec 2026), each with the wait it is told as. `mergeable` is the only one that offers Merge.
+  const GITLAB_WORDS: [string, OwnerWait | "merge"][] = [
+    ["approvals_syncing", "unknown"],
+    ["checking", "unknown"],
+    ["ci_must_pass", "checks"],
+    ["ci_still_running", "checks"],
+    ["commits_status", "blocked"],
+    ["conflict", "conflict"],
+    ["discussions_not_resolved", "blocked"],
+    ["draft_status", "draft"],
+    ["jira_association_missing", "blocked"],
+    ["mergeable", "merge"],
+    ["merge_request_blocked", "blocked"],
+    ["merge_time", "blocked"],
+    ["need_rebase", "behind"],
+    ["not_approved", "review"],
+    ["not_open", "closed"],
+    ["preparing", "unknown"],
+    ["requested_changes", "changes"],
+    ["security_policy_pipeline_check", "checks"],
+    ["security_policy_violations", "blocked"],
+    ["status_checks_must_pass", "checks"],
+    ["unchecked", "unknown"],
+    ["locked_paths", "blocked"],
+    ["locked_lfs_files", "blocked"],
+    ["title_regex", "blocked"],
+  ];
+  it.each(GITLAB_WORDS)("GitLab's %s is told as %s", (word, want) => {
+    const r = step({ source: "gitlab", read: read({ mergeable: null, review: null, status: word }) });
+    if (want === "merge") expect(r).toMatchObject({ button: "merge", wait: null });
+    else expect(r).toMatchObject({ button: null, wait: want });
+  });
+  it("lists all 24 once, and a word not on the list, or one JavaScript's objects carry, is unknown and offers nothing", () => {
+    expect(new Set(GITLAB_WORDS.map(([w]) => w)).size).toBe(24);
+    for (const word of ["blocked_status", "external_status_checks", "constructor", "toString", "__proto__", "MERGEABLE", ""]) {
+      expect(step({ source: "gitlab", read: read({ mergeable: null, review: null, status: word }) }), word).toMatchObject({ button: null, wait: "unknown" });
+    }
   });
 });
 
