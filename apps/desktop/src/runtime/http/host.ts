@@ -68,7 +68,7 @@ import type { NodeSessionResult } from "../../harness/session";
 import type { ThreadEvent, ThreadOps } from "../../threads/types";
 import { isObj } from "../../lib/guards";
 import { factTextRefusal } from "../memory";
-import { OpError } from "../mock/host";
+import { OpError } from "../opError";
 import { decisionPath, outcomeOf, type Closing, type Outcome } from "./answer";
 import { answerable, isAsk, optionFor, parseAskId, parseShopAskId, type ShopApproval } from "./approvals";
 import { CACHE_MAX_AGE_MS, type CachedRead, type ShopCache } from "./cache";
