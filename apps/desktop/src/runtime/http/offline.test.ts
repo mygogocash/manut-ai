@@ -8,8 +8,7 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { setLang, t } from "../../i18n";
 import type { BridgeError, BridgeEvent } from "../../lib/protocol";
-import { createRuntime } from "../index";
-import { MockRuntime } from "../mock";
+import { createRuntime, PracticeRuntime } from "../index";
 import { RUNTIME_KEY } from "../setting";
 import { CACHE_MAX_AGE_MS, ShopCache, cacheKey, decodeCached } from "./cache";
 import { HttpHost, POLL_MS } from "./host";
@@ -435,7 +434,8 @@ describe("Practice", () => {
     const store = memoryCacheStore(await savedRead(EARLIER));
     const shell = desktopShell(fakeApi(), store, storedSession(NOW));
     const rt = createRuntime({ mode: "practice" });
-    expect(rt).toBeInstanceOf(MockRuntime);
+    expect(rt).toBeInstanceOf(PracticeRuntime);
+    expect(rt.kind).toBe("mock");
     await rt.connect();
     await rt.request("bots.list", {});
     await vi.advanceTimersByTimeAsync(2 * POLL_MS);

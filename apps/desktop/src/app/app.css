@@ -16,6 +16,9 @@
 .window.panel-open {
   grid-template-columns: var(--side-w) minmax(0, 1fr) var(--panel-w);
 }
+/* Focus parks here (tabindex -1) when a failed page's Retry removes the button that held it; it is never a tab stop, so it draws no ring. */
+.main:focus { outline: none; }
+
 .main {
   display: flex;
   flex-direction: column;
@@ -275,4 +278,9 @@
   padding: 18px 28px;
   font-size: var(--fs-12);
   color: var(--muted);
+}
+/* Holds column space while a lazy-loaded secondary page chunk resolves and shrinks cleanly above an open terminal panel (Perf Plan #9). */
+.page-loading {
+  flex: 1 1 auto;
+  min-height: 0;
 }

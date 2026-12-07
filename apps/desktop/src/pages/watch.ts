@@ -1,6 +1,7 @@
 // Channel watches on the Automations page: a cron job whose script is the channel-watch collector. The bridge's
 // `read_automations` adds `watch` to such a job (what it watches, from the watch's config, and whether the bot could
 // read the channel on its last check, from Hermes' run records). Pure helpers here; the rows are in Automations.tsx.
+import { trimEndChars } from "../lib/linearText";
 import { withZone } from "../lib/zone";
 import type { Automation } from "../lib/protocol";
 import { t } from "../i18n";
@@ -70,7 +71,7 @@ export function watchSentence(p: { platform: "slack" | "discord"; channel: strin
   return t("watch.msg", {
     platform: PLATFORM_NAME[p.platform],
     channel: p.channel.trim(),
-    what: p.what.trim().replace(/[.。]+$/, ""),
+    what: trimEndChars(p.what.trim(), ".\u3002"),
     every: scheduleWords(`every ${p.minutes}m`),
   });
 }

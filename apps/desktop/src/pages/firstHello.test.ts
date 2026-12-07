@@ -1,7 +1,10 @@
 // Manut's hello and its two starter cards after a first run (item 329).
+import { MAX_TEXT } from "@manut/shop-memory";
 import { afterEach, describe, expect, it } from "vitest";
-import { setLang } from "../i18n";
-import { helloLine, helloStarters } from "./firstHello";
+import { LANGS, setLang } from "../i18n";
+import { CHANNELS, DOES } from "../onboarding/shop";
+import { factTextRefusal } from "../runtime/memory";
+import { firstRunAskFact, helloLine, helloStarters } from "./firstHello";
 
 describe("the hello", () => {
   afterEach(() => setLang("en"));
@@ -41,5 +44,26 @@ describe("the two cards", () => {
 
   it("always come as two", () => {
     for (const does of [[], ["other"], ["food", "content"]] as const) expect(helloStarters({ does: [...does], places: [] })).toHaveLength(2);
+  });
+});
+
+describe("the memory fact from skipped-question answers (item 329b)", () => {
+  afterEach(() => setLang("en"));
+
+  it("returns empty when nothing was picked, and formats does, places, or both in canonical chip order", () => {
+    expect(firstRunAskFact({ does: [], places: [] })).toBe("");
+    expect(firstRunAskFact({ does: ["coding", "products"], places: [] })).toBe("Work: Sell things and Write code.");
+    expect(firstRunAskFact({ does: [], places: ["shopee", "line"] })).toBe("People write on LINE and Shopee.");
+    expect(firstRunAskFact({ does: ["food"], places: ["instagram", "line"] })).toBe("Work: Food and drink. People write on LINE and Instagram.");
+  });
+
+  it("stays within MAX_TEXT and passes factTextRefusal even when every chip is picked in every language", () => {
+    for (const lang of LANGS) {
+      setLang(lang);
+      const fact = firstRunAskFact({ does: [...DOES], places: [...CHANNELS] });
+      expect(fact.length, lang).toBeGreaterThan(0);
+      expect(Array.from(fact).length, lang).toBeLessThanOrEqual(MAX_TEXT);
+      expect(factTextRefusal(fact), lang).toBeNull();
+    }
   });
 });

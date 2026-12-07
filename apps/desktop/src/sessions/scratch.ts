@@ -5,17 +5,19 @@
 //
 // Every scratch folder is a new one, named by the minute it was made, so two scratch chats never share files and one is never
 // found holding another's work. A folder the person starts nothing in stays empty (a few bytes of git); the person can delete it.
+import { trimEndChars } from "../lib/linearText";
 import type { SessionHost } from "./host";
 
 /** The folder under home that holds every scratch folder. Plain letters: it is typed into a shell by agents, so no space. */
 export const SCRATCH_DIR = "manut-scratch";
+const SCRATCH_PATH_RE = new RegExp(`/${SCRATCH_DIR}/chat-(\\d{4}-\\d{2}-\\d{2})-(\\d{2})(\\d{2})(?:-(\\d+))?$`);
 
 const two = (n: number): string => String(n).padStart(2, "0");
 
 /** The scratch folder for `now` (a local time), as a path under `home`, with `n` (2 and up) after the name for a second one made in
  *  the same minute. Null when there is no home folder to put it in. */
 export function scratchPath(home: string | null, now: Date, n = 1): string | null {
-  const h = (home ?? "").replace(/\/+$/, "");
+  const h = trimEndChars(home ?? "", "/");
   if (!h.startsWith("/")) return null;
   const stamp = `${now.getFullYear()}-${two(now.getMonth() + 1)}-${two(now.getDate())}-${two(now.getHours())}${two(now.getMinutes())}`;
   return `${h}/${SCRATCH_DIR}/chat-${stamp}${n > 1 ? `-${n}` : ""}`;
@@ -47,7 +49,7 @@ export async function makeScratch(host: Pick<SessionHost, "projectNew">, home: s
 /** When a scratch folder was made, as "2026-12-04 09:05" (or "2026-12-04 09:05 (2)" for the second made in that minute), read from its name; null for any folder that is not one of ours (a folder the
  *  person made by hand in the same place, say), so only a folder this app made gets the scratch name and the Keep item. */
 export function scratchWhen(cwd: string): string | null {
-  const m = cwd.replace(/\/+$/, "").match(new RegExp(`/${SCRATCH_DIR}/chat-(\\d{4}-\\d{2}-\\d{2})-(\\d{2})(\\d{2})(?:-(\\d+))?$`));
+  const m = SCRATCH_PATH_RE.exec(trimEndChars(cwd, "/"));
   // a second folder made in the same minute keeps its number, so two folders never share one label
   return m ? `${m[1]} ${m[2]}:${m[3]}${m[4] ? ` (${m[4]})` : ""}` : null;
 }

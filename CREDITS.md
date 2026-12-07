@@ -74,7 +74,7 @@ GoSpark again (at `a7537c80`, read in the checkout on the owner's Mac on 26 Nov 
 `FinishChime.swift`, `SettleChime.swift`, `EffortChime.swift` and `TooltipSound.swift`, ported to Web Audio with their
 numbers unchanged; and the five selectable notification tones (Heaven, Highwire, Iridium, Krypton, Kzurb Sonar) from the
 Android Open Source Project (`platform/frameworks/base` at `1cdfff555f4a21f71ccc978290e2e212e2f8b168`, Apache-2.0;
-Highwire and Kzurb Sonar credit Dr. MAD), which GoSpark had converted to AIFF and `afconvert` turned into WAV here
+Highwire and Kzurb Sonar credit Dr. MAD), which GoSpark had converted to AIFF and `afconvert` turned into AAC (`.m4a`) here
 (`apps/desktop/src/assets/sounds/`; their hashes are in `AndroidSoundSources.json` and the licence is in
 `apps/desktop/THIRD_PARTY_NOTICES.md`).
 

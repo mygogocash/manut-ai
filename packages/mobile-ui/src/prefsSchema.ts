@@ -2,9 +2,9 @@
 // Kept free of DOM, localStorage, React, and Tauri imports so item 335b can lift this file directly into
 // packages/mobile-ui/src/prefs.ts without changing any consumer contract.
 //
-// Security invariant: only the six display and pin keys listed in MOBILE_PREFS_KEYS may pass through this module.
-// Unknown keys, oversized payloads, invalid enum values, and non-matching IDs are stripped or rejected fail-closed so
-// tokens, credentials, and chat words never reach UserDefaults or localStorage.
+// Security invariant: only the seven display, pin, and opaque workspace-id keys listed in MOBILE_PREFS_KEYS may pass
+// through this module. Unknown keys, oversized payloads, invalid enum values, and non-matching IDs are stripped or
+// rejected fail-closed so tokens, credentials, workspace names, and chat words never reach UserDefaults or localStorage.
 
 export const MOBILE_THEMES = ["system", "light", "dark"] as const;
 export type MobileTheme = (typeof MOBILE_THEMES)[number];
@@ -33,6 +33,7 @@ export const MOBILE_PREFS_KEYS = [
   "pinnedTabs",
   "pinnedIds",
   "tabLabels",
+  "activeWorkspace",
 ] as const;
 export type MobilePrefsKey = (typeof MOBILE_PREFS_KEYS)[number];
 
@@ -41,6 +42,9 @@ export const MAX_PINNED_IDS = 20;
 export const PINNED_ID_MAX_LEN = 80;
 /** Strict ASCII opaque identifier pattern so spaces, chat words, URLs, and multi-segment secrets cannot be stored. */
 export const PINNED_ID_PATTERN = /^[A-Za-z0-9:_-]{1,80}$/;
+export const WORKSPACE_ID_MAX_LEN = 128;
+/** Strict ASCII workspace identifier pattern shared with `workspacesOf` and the chat-link grammar (allows dots, up to 128 chars). */
+export const WORKSPACE_ID_PATTERN = /^[A-Za-z0-9._:-]{1,128}$/;
 /** Hard byte ceiling enforced before JSON.parse so oversized blobs are discarded without parsing. */
 export const MAX_MOBILE_PREFS_BYTES = 4096;
 
@@ -51,6 +55,8 @@ export interface MobilePrefs {
   readonly pinnedTabs: readonly PinnableTab[];
   readonly pinnedIds: readonly string[];
   readonly tabLabels: boolean;
+  /** Opaque id of the workspace chosen in Settings, or null for the default. Never a name or credential. */
+  readonly activeWorkspace: string | null;
 }
 
 export type MobilePrefsPatch = {
@@ -60,6 +66,7 @@ export type MobilePrefsPatch = {
   readonly pinnedTabs?: readonly PinnableTab[];
   readonly pinnedIds?: readonly string[];
   readonly tabLabels?: boolean;
+  readonly activeWorkspace?: string | null;
 };
 
 export type StrictPrefsResult =
@@ -73,6 +80,7 @@ export const DEFAULT_MOBILE_PREFS: MobilePrefs = Object.freeze({
   pinnedTabs: Object.freeze([]),
   pinnedIds: Object.freeze([]),
   tabLabels: false,
+  activeWorkspace: null,
 });
 
 const ALLOWED_KEY_SET: ReadonlySet<string> = new Set(MOBILE_PREFS_KEYS);
@@ -94,6 +102,7 @@ function freezePrefs(prefs: MobilePrefs): MobilePrefs {
     pinnedTabs: Object.freeze([...prefs.pinnedTabs]),
     pinnedIds: Object.freeze([...prefs.pinnedIds]),
     tabLabels: prefs.tabLabels,
+    activeWorkspace: prefs.activeWorkspace,
   });
 }
 
@@ -111,6 +120,16 @@ export function isPinnableTab(value: unknown): value is PinnableTab {
 
 export function isPinnedId(value: unknown): value is string {
   return typeof value === "string" && value.length <= PINNED_ID_MAX_LEN && PINNED_ID_PATTERN.test(value);
+}
+
+/** Valid workspace identifier matching the chat-link grammar (`^[A-Za-z0-9._:-]{1,128}$`). */
+export function isWorkspaceId(value: unknown): value is string {
+  return typeof value === "string" && value.length <= WORKSPACE_ID_MAX_LEN && WORKSPACE_ID_PATTERN.test(value);
+}
+
+/** Valid active workspace preference: either null (use default) or an opaque ASCII workspace id matching WORKSPACE_ID_PATTERN. */
+export function isActiveWorkspace(value: unknown): value is string | null {
+  return value === null || isWorkspaceId(value);
 }
 
 /** Filters to allowlisted pinnable tabs, deduplicates preserving first-seen order, and caps at MAX_PINNED_TABS. */
@@ -150,7 +169,10 @@ export function sanitizeMobilePrefs(input: unknown): MobilePrefs {
   const pinnedTabs = Object.hasOwn(input, "pinnedTabs") ? sanitizePinnedTabs(input["pinnedTabs"]) : DEFAULT_MOBILE_PREFS.pinnedTabs;
   const pinnedIds = Object.hasOwn(input, "pinnedIds") ? sanitizePinnedIds(input["pinnedIds"]) : DEFAULT_MOBILE_PREFS.pinnedIds;
   const tabLabels = Object.hasOwn(input, "tabLabels") && typeof input["tabLabels"] === "boolean" ? input["tabLabels"] : DEFAULT_MOBILE_PREFS.tabLabels;
-  return freezePrefs({ theme, oledDark, textSize, pinnedTabs, pinnedIds, tabLabels });
+  const activeWorkspace = Object.hasOwn(input, "activeWorkspace") && isActiveWorkspace(input["activeWorkspace"])
+    ? input["activeWorkspace"]
+    : DEFAULT_MOBILE_PREFS.activeWorkspace;
+  return freezePrefs({ theme, oledDark, textSize, pinnedTabs, pinnedIds, tabLabels, activeWorkspace });
 }
 
 /** Strict validator matching Swift PrefsCore's decodeStrict: rejects unknown keys, bad types, duplicates, and over-limit arrays. */
@@ -212,7 +234,13 @@ export function validateMobilePrefsStrict(input: unknown): StrictPrefsResult {
     tabLabels = input["tabLabels"];
   }
 
-  return { ok: true, prefs: freezePrefs({ theme, oledDark, textSize, pinnedTabs, pinnedIds, tabLabels }) };
+  let activeWorkspace: string | null = DEFAULT_MOBILE_PREFS.activeWorkspace;
+  if (Object.hasOwn(input, "activeWorkspace")) {
+    if (!isActiveWorkspace(input["activeWorkspace"])) return { ok: false, reason: "invalid_activeWorkspace" };
+    activeWorkspace = input["activeWorkspace"];
+  }
+
+  return { ok: true, prefs: freezePrefs({ theme, oledDark, textSize, pinnedTabs, pinnedIds, tabLabels, activeWorkspace }) };
 }
 
 /** Parses stored JSON fail-closed: rejects oversized, empty, or malformed payloads and strips any unknown keys. */
@@ -228,10 +256,11 @@ export function parseMobilePrefs(raw: string | null | undefined): MobilePrefs {
   }
 }
 
-/** Serializes only the six allowlisted keys after sanitizing so unsafe properties can never cross a storage boundary. */
+/** Serializes only the seven allowlisted keys after sanitizing so unsafe properties can never cross a storage boundary. */
 export function serializeMobilePrefs(prefs: MobilePrefs): string {
   const clean = sanitizeMobilePrefs(prefs);
   return JSON.stringify({
+    activeWorkspace: clean.activeWorkspace,
     oledDark: clean.oledDark,
     pinnedIds: clean.pinnedIds,
     pinnedTabs: clean.pinnedTabs,
@@ -255,6 +284,7 @@ export function mobilePrefsEqual(a: MobilePrefs, b: MobilePrefs): boolean {
     a.oledDark === b.oledDark &&
     a.textSize === b.textSize &&
     a.tabLabels === b.tabLabels &&
+    a.activeWorkspace === b.activeWorkspace &&
     arrayEqual(a.pinnedTabs, b.pinnedTabs) &&
     arrayEqual(a.pinnedIds, b.pinnedIds)
   );
@@ -274,8 +304,11 @@ export function applyMobilePrefsPatch(current: MobilePrefs, patch: MobilePrefsPa
     ? sanitizePinnedIds(patch["pinnedIds"])
     : current.pinnedIds;
   const tabLabels = Object.hasOwn(patch, "tabLabels") && typeof patch["tabLabels"] === "boolean" ? patch["tabLabels"] : current.tabLabels;
+  const activeWorkspace = Object.hasOwn(patch, "activeWorkspace") && isActiveWorkspace(patch["activeWorkspace"])
+    ? patch["activeWorkspace"]
+    : current.activeWorkspace;
 
-  const next: MobilePrefs = { theme, oledDark, textSize, pinnedTabs, pinnedIds, tabLabels };
+  const next: MobilePrefs = { theme, oledDark, textSize, pinnedTabs, pinnedIds, tabLabels, activeWorkspace };
   return mobilePrefsEqual(current, next) ? current : freezePrefs(next);
 }
 
@@ -375,7 +408,8 @@ function hasEffectivePatch(patch: MobilePrefsPatch): boolean {
     (Object.hasOwn(patch, "textSize") && isMobileTextSize(patch["textSize"])) ||
     (Object.hasOwn(patch, "pinnedTabs") && Array.isArray(patch["pinnedTabs"])) ||
     (Object.hasOwn(patch, "pinnedIds") && Array.isArray(patch["pinnedIds"])) ||
-    (Object.hasOwn(patch, "tabLabels") && typeof patch["tabLabels"] === "boolean")
+    (Object.hasOwn(patch, "tabLabels") && typeof patch["tabLabels"] === "boolean") ||
+    (Object.hasOwn(patch, "activeWorkspace") && isActiveWorkspace(patch["activeWorkspace"]))
   );
 }
 

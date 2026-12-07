@@ -35,12 +35,23 @@ const ADDRESS = /\bhttps?:\/\/[^\s/?#)"'<>]+/gi;
 
 const LOCAL_HOSTS = new Set(["localhost", "127.0.0.1", "[::1]", "0.0.0.0", "[::]"]);
 
+/** Drops trailing sentence punctuation (`.,;:`) in O(n) without trailing-anchor regex backtracking. */
+function trimTrailingPunctuation(s: string): string {
+  let end = s.length;
+  while (end > 0) {
+    const c = s.charCodeAt(end - 1);
+    if (c === 46 || c === 44 || c === 59 || c === 58) end -= 1;
+    else break;
+  }
+  return end === s.length ? s : s.slice(0, end);
+}
+
 /** Reads one `http://host[:port]` word; `null` unless it names this machine on a valid port. */
 function readAddress(word: string): { url: string; port: number } | null {
   const secure = word.toLowerCase().startsWith("https");
   let authority = word.slice(secure ? 8 : 7);
   // A trailing full stop, comma or semicolon belongs to the sentence, not the address.
-  authority = authority.replace(/[.,;:]+$/, "");
+  authority = trimTrailingPunctuation(authority);
   // `http://localhost:3000@evil.example` is a sign-in name, not this machine.
   if (authority.includes("@")) return null;
 
