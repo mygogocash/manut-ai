@@ -224,9 +224,9 @@ fn extract_loopback_dev_url(line: &str) -> Option<String> {
     let mut pos = 0;
     while let Some(rel) = lower[pos..].find("://") {
         let sep = pos + rel;
-        let (scheme, start) = if sep >= 5 && &lower[sep - 5..sep] == "https" {
+        let (scheme, start) = if lower[..sep].ends_with("https") {
             ("https", sep - 5)
-        } else if sep >= 4 && &lower[sep - 4..sep] == "http" {
+        } else if lower[..sep].ends_with("http") {
             ("http", sep - 4)
         } else {
             pos = sep + 3;
@@ -1978,6 +1978,12 @@ mod tests {
         assert_eq!(urls.len(), 1);
         assert!(urls[0].contains("http://192.168.1.5:5173/"), "{urls:?}");
         assert!(!urls[0].contains(secret_prefix), "{urls:?}");
+
+        // Multi-byte UTF-8 directly before short schemes or http:// must never panic on a char boundary.
+        assert_eq!(extract_loopback_dev_url("➜http://localhost:5173/"), Some("http://localhost:5173/".to_string()));
+        assert_eq!(extract_loopback_dev_url("➜ftp://example.com"), None);
+        assert!(has_printed_address("➜ftp://example.com"));
+        assert_eq!(extract_loopback_dev_url("สวัสดีhttp://127.0.0.1:8080/ok"), Some("http://localhost:8080/".to_string()));
 
         // Secrets in the live tail itself are masked before entering StreamState.
         let mut tail_secret = StreamState::new(Box::new(|_| {}), 0);
