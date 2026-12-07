@@ -641,12 +641,14 @@ async function decideAsk(storage: DurableObjectStorage, tenant: string, owner: {
 /// A new link to a copy of the asked conversation as it is now, inside the decision's transaction, and only from there.
 /// Refused 404 `thread_not_found` for a conversation the shop no longer has, 409 `thread_changed` when the title the ask
 /// named is no longer the one the link would show or the conversation no longer holds the number of messages it named, and 409 `too_many` once the shop has MAX_LIVE_CHAT_LINKS open. Nothing
-/// is written before a refusal but what time has already done (`sweep`).
+/// is written by a refusal: `sweep` runs only once the yes is certain to make the link.
 function makeLink(kv: SyncKvStorage, tenant: string, asked: ShareAskDetail, by: string, actor: AuditActor | undefined,
   linkHash: string, nowMs: number): { ok: true; link: StoredChatLink } | { ok: false; answer: Answer } {
   const { threadId: thread, includeDetails: details } = asked;
-  let links = sweep(kv, tenant, nowMs);
-  if (links.filter((link) => isLive(link, nowMs)).length >= MAX_LIVE_CHAT_LINKS) {
+  // Every refusal is decided from reads alone, before `sweep` writes anything: the transaction commits when this returns
+  // normally, so a sweep ahead of a refusal would delete an expired link's copy on a yes that made no link. Sweep only
+  // removes links that are not live, so the live count is the same before and after it.
+  if (stored(kv, tenant).filter((link) => isLive(link, nowMs)).length >= MAX_LIVE_CHAT_LINKS) {
     return { ok: false, answer: refused(409, "too_many", { max: MAX_LIVE_CHAT_LINKS }) };
   }
   const snapshot = threadSnapshot(kv, tenant, thread, SNAPSHOT_MESSAGES);
@@ -657,6 +659,7 @@ function makeLink(kv: SyncKvStorage, tenant: string, asked: ShareAskDetail, by: 
   if (title !== asked.title || snapshot.count !== asked.messages) {
     return { ok: false, answer: refused(409, "thread_changed") };
   }
+  let links = sweep(kv, tenant, nowMs);
   // Room for one more record: the oldest ended ones go first. They are tombstones only, so nothing that opens is lost.
   for (const old of links.filter((link) => !isLive(link, nowMs))) {
     if (links.length < MAX_KEPT) break;

@@ -644,6 +644,21 @@ describe("the share ask (item 331f)", () => {
     expect(await linksMade(shop)).toBe(1);
   });
 
+  it("does not clean up an expired link's copy when its yes is refused thread_changed (item 331g)", async () => {
+    const { shop, owner } = await ownedShop();
+    const thread = await keep(shop, "Hi", "Hello");
+    const old = (await create(owner, thread)).body.link as Link;
+    // Opening an ask sweeps too, so the link expires only after the ask is open.
+    const request = (await ask(owner, thread)).body.request as Ask;
+    await expire(shop, old.id);
+    await keep(shop, "One more", "Reply", thread);
+    const before = await storedKeys(shop);
+    expect(before.some((key) => key.startsWith("chat-link-msg:"))).toBe(true);
+    expect(await decideAsk(owner, request, true)).toMatchObject({ status: 409, body: { error: "thread_changed" } });
+    // The refusal wrote nothing: the expired link's messages are still there for a later sweep to take.
+    expect(await storedKeys(shop)).toEqual(before);
+  });
+
   it("audits a no as it audits a yes, by the ask's and the conversation's ids only (item 331g)", async () => {
     const { shop, owner } = await ownedShop();
     const thread = await keep(shop, "Hi", "Hello");
