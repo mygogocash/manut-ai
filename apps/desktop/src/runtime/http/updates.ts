@@ -4,7 +4,7 @@
 // build cannot read is left out rather than guessed at, and an answer that is not this route's is said to be unreadable.
 import { t } from "../../i18n";
 import { isObj } from "../../lib/guards";
-import { OpError } from "../mock/host";
+import { OpError } from "../opError";
 import { CLOUD_KINDS, CLOUD_MEMBERS, SUMMARY_LANGUAGES, UPDATES_PAGE, type CloudKind, type SummaryLanguage, type SummarySwitch,
   type UpdateOpens, type UpdateOps, type UpdatePost } from "../updates";
 import type { OwnerLink } from "./connections";

@@ -46,6 +46,9 @@ export function MoreHub({ words, tiles }: { words: MoreWords; tiles: readonly Mo
   const known = new Set<string>(tiles.map((t) => t.id));
   // Pins this host cannot open are not counted, as the tab bar leaves them out.
   const pinned = prefs.pinnedTabs.filter((id) => known.has(id));
+  // A pin this host cannot show (Scheduled in a helper workspace) stays in the stored list and keeps its slot of the two, so
+  // an owner who comes back to an owned workspace finds it still pinned; only a pin the person can see is offered to replace.
+  const stored = prefs.pinnedTabs;
   const [menu, setMenu] = useState<string | null>(null);
   const [choosing, setChoosing] = useState<PinnableTab | null>(null);
   const [said, setSaid] = useState("");
@@ -59,7 +62,13 @@ export function MoreHub({ words, tiles }: { words: MoreWords; tiles: readonly Mo
   const save = (tabs: readonly string[]) => update({ pinnedTabs: tabs.filter(isPinnableTab) });
   const toggle = (tile: MoreTile) => {
     if (!isPinnableTab(tile.id)) return;
-    const next = toggleTab(pinned, tile.id);
+    const next = toggleTab(stored, tile.id);
+    if (next.kind === "choose" && pinned.length === 0) {
+      // Both slots hold pins this host hides, so there is nothing visible to replace. The stored pins stay as they are (the
+      // owner's Scheduled comes back with the owned workspace) and the person is told why nothing changed.
+      setSaid(words.pinsFull);
+      return;
+    }
     if (next.kind === "choose") {
       back.current = document.activeElement as HTMLElement | null;
       setChoosing(tile.id);
@@ -71,7 +80,7 @@ export function MoreHub({ words, tiles }: { words: MoreWords; tiles: readonly Mo
   const replace = (out: PinnableTab) => {
     if (!choosing) return;
     const tile = byId.get(choosing);
-    save(replaceTab(pinned, out, choosing));
+    save(replaceTab(stored, out, choosing));
     if (tile) setSaid(fill(words.pinned, { name: tile.title }));
     setChoosing(null);
   };

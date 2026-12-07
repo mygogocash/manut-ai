@@ -3,7 +3,7 @@
 // which re-exports every name here, so a UI node still imports the view model from the store alone.
 import type { BridgeStatus } from "../lib/bridge";
 import type { Lang } from "../i18n";
-import type { FirstHello, FlowState } from "../onboarding/flow";
+import type { FirstHello, FirstRunAskState, FlowState } from "../onboarding/flow";
 import type { ShopProfile } from "../onboarding/shop";
 import type { ThemeId } from "../theme/themes";
 import type { FacePick } from "@manut/faces";
@@ -556,6 +556,8 @@ export interface Ui {
   firstRun: FlowState | null;
   /** The first chat's hello, shown once after a first run (src/onboarding/flow.ts `FirstHello`), or null. */
   hello: FirstHello | null;
+  /** Whether Manut still owes its one-time in-chat follow-up for chip questions skipped during the first run (item 329b). */
+  firstRunAsk: FirstRunAskState;
 }
 
 export interface FocusAsk {

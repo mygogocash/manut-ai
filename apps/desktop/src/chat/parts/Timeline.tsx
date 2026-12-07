@@ -76,6 +76,7 @@ export function Timeline({
   hideOpenAsks = false,
   answersOnSend = false,
   before,
+  after,
 }: {
   bot: Bot;
   face?: ReactNode;
@@ -98,6 +99,8 @@ export function Timeline({
   /** What the column starts with, above its first row: a conversation's Show older (item 102l-6). Its height must not change while
    *  older rows come in, since the view is kept where it was by the first row's place. */
   before?: ReactNode;
+  /** Optional row rendered at the bottom of a loaded chat, such as Manut's one-time skipped-question follow-up (item 329b). */
+  after?: ReactNode;
 }) {
   const s = useStore();
   const items = selectTimeline(s, bot.name);
@@ -526,6 +529,7 @@ export function Timeline({
       })}
       {!slotId && writingRow}
       {!slotId && !aboveLine && typingRow}
+      {chat?.loaded && !chat.openError && after}
       <JumpPill nav={nav} />
     </div>
     {/* ⌘F in this chat (src/chat/find): a bar at the column's top right while it is open. Looking at a match is the person's own

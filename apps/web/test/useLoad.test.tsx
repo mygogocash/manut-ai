@@ -1,10 +1,17 @@
-import { act, renderHook, waitFor } from "@testing-library/react";
+import { act, renderHook } from "@testing-library/react";
 import { describe, expect, it, vi } from "vitest";
 import { useLoad } from "../src/ops/useLoad";
 import { deferred } from "./helpers";
 
 const FIRST = Date.parse("2026-12-04T07:02:00Z");
 const LATER = Date.parse("2026-12-04T07:09:00Z");
+
+/// Lets resolved load promises settle and commit to React without waiting on waitFor's 50 ms polling interval.
+async function flush() {
+  await act(async () => {
+    await Promise.resolve();
+  });
+}
 
 describe("useLoad's loadedAt, the time of the last good read", () => {
   it("is null until the first good read, and then the moment that read came in", async () => {
@@ -28,7 +35,8 @@ describe("useLoad's loadedAt, the time of the last good read", () => {
         throw new Error("down");
       }, "k"),
     );
-    await waitFor(() => expect(result.current.error).toBeInstanceOf(Error));
+    await flush();
+    expect(result.current.error).toBeInstanceOf(Error);
     expect(result.current.data).toBeNull();
     expect(result.current.loadedAt).toBeNull();
   });
@@ -42,13 +50,16 @@ describe("useLoad's loadedAt, the time of the last good read", () => {
         return "a";
       }, "k"),
     );
-    await waitFor(() => expect(result.current.data).toBe("a"));
+    await flush();
+    expect(result.current.data).toBe("a");
     expect(result.current.loadedAt).toBe(FIRST);
 
     vi.setSystemTime(LATER);
     down = true;
-    act(() => result.current.reload());
-    await waitFor(() => expect(result.current.error).toBeInstanceOf(Error));
+    await act(async () => {
+      result.current.reload();
+    });
+    expect(result.current.error).toBeInstanceOf(Error);
     expect(result.current.data).toBe("a");
     expect(result.current.loadedAt).toBe(FIRST);
     expect(result.current.loading).toBe(false);
@@ -63,11 +74,14 @@ describe("useLoad's loadedAt, the time of the last good read", () => {
         return "b";
       }, "k"),
     );
-    await waitFor(() => expect(result.current.error).toBeInstanceOf(Error));
+    await flush();
+    expect(result.current.error).toBeInstanceOf(Error);
     vi.setSystemTime(LATER);
     down = false;
-    act(() => result.current.reload());
-    await waitFor(() => expect(result.current.data).toBe("b"));
+    await act(async () => {
+      result.current.reload();
+    });
+    expect(result.current.data).toBe("b");
     expect(result.current.error).toBeNull();
     expect(result.current.loadedAt).toBe(LATER);
   });
@@ -77,7 +91,8 @@ describe("useLoad's loadedAt, the time of the last good read", () => {
     const { result, rerender } = renderHook(({ id }) => useLoad(() => (id === "b" ? held.promise : Promise.resolve(id)), id), {
       initialProps: { id: "a" },
     });
-    await waitFor(() => expect(result.current.loadedAt).not.toBeNull());
+    await flush();
+    expect(result.current.loadedAt).not.toBeNull();
     rerender({ id: "b" });
     expect(result.current.data).toBeNull();
     expect(result.current.loadedAt).toBeNull();
@@ -105,7 +120,8 @@ describe("useLoad's hold, for a page that says it is frozen", () => {
     expect(load).not.toHaveBeenCalled();
     expect(result.current.data).toBeNull();
     rerender({ hold: false });
-    await waitFor(() => expect(result.current.data).toBe("a"));
+    await flush();
+    expect(result.current.data).toBe("a");
     expect(load).toHaveBeenCalledTimes(1);
   });
 
@@ -114,7 +130,8 @@ describe("useLoad's hold, for a page that says it is frozen", () => {
     const reads: Promise<string>[] = [Promise.resolve("old")];
     const load = vi.fn(() => reads.shift() ?? Promise.resolve("unexpected"));
     const { result, rerender } = renderHook(({ hold }) => useLoad(load, "k", { hold }), { initialProps: { hold: false } });
-    await waitFor(() => expect(result.current.data).toBe("old"));
+    await flush();
+    expect(result.current.data).toBe("old");
     const readAt = result.current.loadedAt;
 
     reads.push(slow.promise);
@@ -128,7 +145,8 @@ describe("useLoad's hold, for a page that says it is frozen", () => {
 
     reads.push(Promise.resolve("caught up"));
     rerender({ hold: false });
-    await waitFor(() => expect(result.current.data).toBe("caught up"));
+    await flush();
+    expect(result.current.data).toBe("caught up");
     expect(load).toHaveBeenCalledTimes(3);
   });
 
@@ -137,7 +155,8 @@ describe("useLoad's hold, for a page that says it is frozen", () => {
     const reads: Promise<string>[] = [Promise.resolve("old")];
     const load = vi.fn(() => reads.shift() ?? Promise.resolve("caught up"));
     const { result, rerender } = renderHook(({ hold }) => useLoad(load, "k", { hold }), { initialProps: { hold: false } });
-    await waitFor(() => expect(result.current.data).toBe("old"));
+    await flush();
+    expect(result.current.data).toBe("old");
 
     reads.push(slow.promise);
     act(() => result.current.reload());
@@ -149,24 +168,27 @@ describe("useLoad's hold, for a page that says it is frozen", () => {
     expect(result.current.data).toBe("old");
 
     rerender({ hold: false });
-    await waitFor(() => expect(result.current.data).toBe("caught up"));
+    await flush();
+    expect(result.current.data).toBe("caught up");
     expect(result.current.error).toBeNull();
   });
 
   it("does not read again on release when it was never held, and a reload pressed while held is read on release", async () => {
     const load = vi.fn(async () => "a");
     const { result, rerender } = renderHook(({ hold }) => useLoad(load, "k", { hold }), { initialProps: { hold: false } });
-    await waitFor(() => expect(result.current.data).toBe("a"));
+    await flush();
+    expect(result.current.data).toBe("a");
     rerender({ hold: false });
-    await act(async () => {});
+    await flush();
     expect(load).toHaveBeenCalledTimes(1);
 
     rerender({ hold: true });
     act(() => result.current.reload());
-    await act(async () => {});
+    await flush();
     expect(load).toHaveBeenCalledTimes(1);
     rerender({ hold: false });
-    await waitFor(() => expect(load).toHaveBeenCalledTimes(2));
+    await flush();
+    expect(load).toHaveBeenCalledTimes(2);
   });
 });
 
@@ -183,13 +205,20 @@ describe("useLoad's reads, how many have come back", () => {
       }, "k"),
     );
     expect(result.current.reads).toBe(0);
-    await waitFor(() => expect(result.current.reads).toBe(1));
-    act(() => result.current.reload());
-    await waitFor(() => expect(result.current.reads).toBe(2));
-    act(() => result.current.reload());
-    await waitFor(() => expect(result.current.reads).toBe(3));
-    act(() => result.current.reload());
-    await waitFor(() => expect(result.current.reads).toBe(4));
+    await flush();
+    expect(result.current.reads).toBe(1);
+    await act(async () => {
+      result.current.reload();
+    });
+    expect(result.current.reads).toBe(2);
+    await act(async () => {
+      result.current.reload();
+    });
+    expect(result.current.reads).toBe(3);
+    await act(async () => {
+      result.current.reload();
+    });
+    expect(result.current.reads).toBe(4);
     expect(result.current.error).toBe(sameFailure);
   });
 
@@ -200,8 +229,10 @@ describe("useLoad's reads, how many have come back", () => {
       initialProps: { hold: false },
     });
     // A newer read begins before the first has answered, and the first's answer is dropped: one read has come back, not two.
-    act(() => result.current.reload());
-    await waitFor(() => expect(result.current.reads).toBe(1));
+    await act(async () => {
+      result.current.reload();
+    });
+    expect(result.current.reads).toBe(1);
     await act(async () => {
       slow.resolve("a");
     });
@@ -215,9 +246,11 @@ describe("useLoad's reads, how many have come back", () => {
 
   it("starts again from zero for a new key", async () => {
     const { result, rerender } = renderHook(({ key }) => useLoad(async () => key, key), { initialProps: { key: "k1" } });
-    await waitFor(() => expect(result.current.reads).toBe(1));
+    await flush();
+    expect(result.current.reads).toBe(1);
     rerender({ key: "k2" });
     expect(result.current.reads).toBe(0);
-    await waitFor(() => expect(result.current.reads).toBe(1));
+    await flush();
+    expect(result.current.reads).toBe(1);
   });
 });

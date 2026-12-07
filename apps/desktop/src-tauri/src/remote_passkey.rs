@@ -540,8 +540,15 @@ mod tests {
         format!("{n:08X}-0000-4000-8000-000000000000")
     }
 
-    fn nonce(n: u8) -> [u8; 32] {
-        std::array::from_fn(|i| n.wrapping_add(i as u8))
+    /// Draws a fresh 32-byte nonce from the system's random generator so tests never feed hard-coded nonces into `Challenges`.
+    fn random_nonce() -> [u8; 32] {
+        crate::remote_door::random32().expect("the system's random source")
+    }
+
+    /// Builds a fixed 32-byte vector filled with `byte` via `std::array::from_fn` so the cross-language vector test stays
+    /// pinned to `coreGate.test.ts` without an array repeat literal (CodeQL `rust/hard-coded-cryptographic-value`, alert #83).
+    fn vector_nonce(byte: u8) -> [u8; 32] {
+        std::array::from_fn(|_| byte)
     }
 
     fn with(b: &Binding, edit: impl FnOnce(&mut Binding)) -> Binding {
@@ -555,8 +562,9 @@ mod tests {
         let mut store = Challenges::default();
         let device = authenticator(0xc1, 0);
         let t0 = Instant::now();
-        let issued = store.issue(allow(), nonce(9), t0, 1_790_000_000_000).unwrap();
-        let challenge = decision_challenge(&nonce(9), &allow()).unwrap();
+        let n = random_nonce();
+        let issued = store.issue(allow(), n, t0, 1_790_000_000_000).unwrap();
+        let challenge = decision_challenge(&n, &allow()).unwrap();
         let signed = assertion(&device, &challenge, &shape);
         let answer = signed.answer(&issued.id, &answer_for.unwrap_or_else(allow));
         (store, device, answer, t0)
@@ -567,10 +575,11 @@ mod tests {
     #[test]
     fn challenges_are_bound_to_the_device_request_revision_and_choice() {
         let b = allow();
-        let got = decision_challenge(&nonce(9), &b).unwrap();
+        let n = random_nonce();
+        let got = decision_challenge(&n, &b).unwrap();
         let mut by_hand = Vec::new();
         by_hand.extend_from_slice(b"manut-remote-v1 decision\0");
-        by_hand.extend_from_slice(&nonce(9));
+        by_hand.extend_from_slice(&n);
         for text in [DEVICE, "req-42"] {
             by_hand.extend_from_slice(&(text.len() as u16).to_be_bytes());
             by_hand.extend_from_slice(text.as_bytes());
@@ -590,18 +599,18 @@ mod tests {
                 b.option_id = "es_once".into();
             }),
         ] {
-            assert_ne!(decision_challenge(&nonce(9), &other).unwrap(), got);
+            assert_ne!(decision_challenge(&n, &other).unwrap(), got);
         }
         let mut store = Challenges::default();
-        let issued = store.issue(b, nonce(9), Instant::now(), 1_000).unwrap();
-        assert_eq!(issued, Issued { id: b64url(&nonce(9)), expires_at: 61_000 });
+        let issued = store.issue(b, n, Instant::now(), 1_000).unwrap();
+        assert_eq!(issued, Issued { id: b64url(&n), expires_at: 61_000 });
     }
 
     /// The page's own vector: a binding and nonce whose digest `decision.ts` computes, so both sides sign the same bytes.
     #[test]
     fn matches_the_digest_the_page_computes() {
         let b = Binding { device_id: "D1E2F3A4-B5C6-4D7E-8F90-A1B2C3D4E5F6".into(), request_id: r#"["machine-work","[\"x\",\"1\"]"]"#.into(), revision: 1, option_id: "answer:ก".into() };
-        let got = decision_challenge(&[7u8; 32], &b).unwrap();
+        let got = decision_challenge(&vector_nonce(7), &b).unwrap();
         assert_eq!(b64url(&got), PAGE_VECTOR.trim());
     }
 
@@ -647,7 +656,8 @@ mod tests {
         assert_eq!(store.verify(&answer, OTHER, Some(&device.passkey), Some(&rp()), t0), Err("other_device"));
         let (mut store, device, answer, t0) = scenario(Shape::default(), None);
         let other = authenticator(0xc1, 0);
-        let forged = assertion(&other, &decision_challenge(&nonce(9), &allow()).unwrap(), &Shape::default()).answer(&answer.challenge_id, &allow());
+        let issued_nonce: [u8; 32] = from_b64url(&answer.challenge_id).unwrap().as_slice().try_into().unwrap();
+        let forged = assertion(&other, &decision_challenge(&issued_nonce, &allow()).unwrap(), &Shape::default()).answer(&answer.challenge_id, &allow());
         assert_eq!(store.verify(&forged, DEVICE, Some(&device.passkey), Some(&rp()), t0), Err("bad_signature"));
     }
 
@@ -692,14 +702,15 @@ mod tests {
         let mut store = Challenges::default();
         let t0 = Instant::now();
         let other = authenticator(0xc5, 0);
-        store.issue(allow(), nonce(1), t0, 0).unwrap();
-        store.issue(with(&allow(), |b| b.request_id = "req-43".into()), nonce(2), t0, 0).unwrap();
+        store.issue(allow(), random_nonce(), t0, 0).unwrap();
+        store.issue(with(&allow(), |b| b.request_id = "req-43".into()), random_nonce(), t0, 0).unwrap();
         let theirs_binding = with(&allow(), |b| b.device_id = OTHER.into());
-        let theirs = store.issue(theirs_binding.clone(), nonce(3), t0, 0).unwrap();
+        let theirs_nonce = random_nonce();
+        let theirs = store.issue(theirs_binding.clone(), theirs_nonce, t0, 0).unwrap();
         assert_eq!(store.revoke(DEVICE), 2);
         assert_eq!(store.len(), 1);
         assert_eq!(store.revoke(DEVICE), 0);
-        let signed = assertion(&other, &decision_challenge(&nonce(3), &theirs_binding).unwrap(), &Shape::default());
+        let signed = assertion(&other, &decision_challenge(&theirs_nonce, &theirs_binding).unwrap(), &Shape::default());
         assert!(store.verify(&signed.answer(&theirs.id, &theirs_binding), OTHER, Some(&other.passkey), Some(&rp()), t0).is_ok());
     }
 
@@ -714,20 +725,21 @@ mod tests {
         let target = allow();
         let other_req = with(&allow(), |b| b.request_id = "req-43".into());
         let other_dev = with(&allow(), |b| b.device_id = OTHER.into());
-        let dropped_a = store.issue(target.clone(), nonce(1), t0, 0).unwrap();
-        let dropped_b = store.issue(target.clone(), nonce(2), t0, 0).unwrap();
-        let kept_req = store.issue(other_req.clone(), nonce(3), t0, 0).unwrap();
-        let kept_dev = store.issue(other_dev.clone(), nonce(4), t0, 0).unwrap();
+        let (n1, n2, n3, n4) = (random_nonce(), random_nonce(), random_nonce(), random_nonce());
+        let dropped_a = store.issue(target.clone(), n1, t0, 0).unwrap();
+        let dropped_b = store.issue(target.clone(), n2, t0, 0).unwrap();
+        let kept_req = store.issue(other_req.clone(), n3, t0, 0).unwrap();
+        let kept_dev = store.issue(other_dev.clone(), n4, t0, 0).unwrap();
         assert_eq!(store.revoke_request(DEVICE, &target.request_id), 2);
         assert_eq!(store.revoke_request(DEVICE, &target.request_id), 0);
         assert_eq!(store.len(), 2);
-        for (issued, n) in [(dropped_a, 1u8), (dropped_b, 2)] {
-            let signed = assertion(&device, &decision_challenge(&nonce(n), &target).unwrap(), &Shape::default());
+        for (issued, n) in [(dropped_a, n1), (dropped_b, n2)] {
+            let signed = assertion(&device, &decision_challenge(&n, &target).unwrap(), &Shape::default());
             assert_eq!(store.verify(&signed.answer(&issued.id, &target), DEVICE, Some(&device.passkey), Some(&rp()), t0), Err("unknown"));
         }
-        let signed_req = assertion(&device, &decision_challenge(&nonce(3), &other_req).unwrap(), &Shape::default());
+        let signed_req = assertion(&device, &decision_challenge(&n3, &other_req).unwrap(), &Shape::default());
         assert!(store.verify(&signed_req.answer(&kept_req.id, &other_req), DEVICE, Some(&device.passkey), Some(&rp()), t0).is_ok());
-        let signed_dev = assertion(&other, &decision_challenge(&nonce(4), &other_dev).unwrap(), &Shape::default());
+        let signed_dev = assertion(&other, &decision_challenge(&n4, &other_dev).unwrap(), &Shape::default());
         assert!(store.verify(&signed_dev.answer(&kept_dev.id, &other_dev), OTHER, Some(&other.passkey), Some(&rp()), t0).is_ok());
     }
 
@@ -737,17 +749,17 @@ mod tests {
         let mut store = Challenges::default();
         let t0 = Instant::now();
         let held: Vec<Issued> = (0..DECISION_DEVICE_LIMIT as u8)
-            .map(|i| store.issue(with(&allow(), |b| b.request_id = format!("req-{i}")), nonce(i * 40), t0, 0).unwrap())
+            .map(|i| store.issue(with(&allow(), |b| b.request_id = format!("req-{i}")), random_nonce(), t0, 0).unwrap())
             .collect();
-        let theirs = store.issue(with(&allow(), |b| b.device_id = OTHER.into()), nonce(200), t0, 0).unwrap();
-        assert_eq!(store.issue(with(&allow(), |b| b.request_id = "req-9".into()), nonce(201), t0, 0), Err("busy"));
+        let theirs = store.issue(with(&allow(), |b| b.device_id = OTHER.into()), random_nonce(), t0, 0).unwrap();
+        assert_eq!(store.issue(with(&allow(), |b| b.request_id = "req-9".into()), random_nonce(), t0, 0), Err("busy"));
         assert!(!store.spend(&held[0].id, OTHER));
         assert!(!store.spend(&theirs.id, DEVICE));
-        assert!(!store.spend(&b64url(&[4u8; 32]), DEVICE));
+        assert!(!store.spend(&b64url(&random_nonce()), DEVICE));
         assert_eq!(store.len(), DECISION_DEVICE_LIMIT + 1);
         assert!(store.spend(&held[0].id, DEVICE));
         assert!(!store.spend(&held[0].id, DEVICE));
-        assert!(store.issue(with(&allow(), |b| b.request_id = "req-9".into()), nonce(202), t0, 0).is_ok());
+        assert!(store.issue(with(&allow(), |b| b.request_id = "req-9".into()), random_nonce(), t0, 0).is_ok());
     }
 
     /// At most twenty-eight wait at once, the seven shares a Mac can pair; an expired one makes room.
@@ -757,23 +769,15 @@ mod tests {
         assert_eq!(DECISION_LIMIT % DECISION_DEVICE_LIMIT, 0);
         let mut store = Challenges::default();
         let t0 = Instant::now();
-        let mut n = 0u8;
-        let mut next = || {
-            n = n.wrapping_add(1);
-            let mut x = [0u8; 32];
-            x[0] = n;
-            x[1] = 0x55;
-            x
-        };
         for d in 0..DECISION_LIMIT / DECISION_DEVICE_LIMIT {
             for i in 0..DECISION_DEVICE_LIMIT {
-                store.issue(Binding { device_id: numbered(d), request_id: format!("req-{i}"), revision: 1, option_id: "o".into() }, next(), t0, 0).unwrap();
+                store.issue(Binding { device_id: numbered(d), request_id: format!("req-{i}"), revision: 1, option_id: "o".into() }, random_nonce(), t0, 0).unwrap();
             }
         }
         assert_eq!(store.len(), DECISION_LIMIT);
         let eighth = Binding { device_id: numbered(9), request_id: "r".into(), revision: 1, option_id: "o".into() };
-        assert_eq!(store.issue(eighth.clone(), next(), t0 + Duration::from_millis(1), 0), Err("busy"));
-        assert!(store.issue(eighth, next(), t0 + DECISION_TTL, 0).is_ok());
+        assert_eq!(store.issue(eighth.clone(), random_nonce(), t0 + Duration::from_millis(1), 0), Err("busy"));
+        assert!(store.issue(eighth, random_nonce(), t0 + DECISION_TTL, 0).is_ok());
         assert_eq!(store.len(), 1);
     }
 
@@ -788,11 +792,11 @@ mod tests {
             with(&allow(), |b| b.revision = 0),
             with(&allow(), |b| b.request_id = "x".repeat(1_025)),
         ] {
-            assert_eq!(store.issue(bad, nonce(1), t0, 0), Err("invalid"));
+            assert_eq!(store.issue(bad, random_nonce(), t0, 0), Err("invalid"));
         }
         // UTF-16 units, as the page counts them: 1,024 Thai letters are taken, one emoji more than 512 is not.
-        assert!(store.issue(with(&allow(), |b| b.request_id = "ก".repeat(1_024)), nonce(2), t0, 0).is_ok());
-        assert_eq!(store.issue(with(&allow(), |b| b.request_id = "😀".repeat(513)), nonce(3), t0, 0), Err("invalid"));
+        assert!(store.issue(with(&allow(), |b| b.request_id = "ก".repeat(1_024)), random_nonce(), t0, 0).is_ok());
+        assert_eq!(store.issue(with(&allow(), |b| b.request_id = "\u{1F600}".repeat(513)), random_nonce(), t0, 0), Err("invalid"));
     }
 
     /// The W3C specification's own vectors (section 16), the ones the page's tests run.

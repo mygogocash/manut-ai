@@ -292,7 +292,7 @@ export function classify(words: string[], where: Where): Verdict {
   if (name === "printf" && /^-./.test(words[1] ?? "") && words[1] !== "--") return v("unknown", say("kit.say.opaque"));
   // ps prints every program's environment, keys among them, with `-E`, or with `e` in BSD's form without a dash (ps(1));
   // `-e` alone is every process, outside legacy mode
-  if (name === "ps" && words.slice(1).some((w, i) => (w.startsWith("-") ? w.slice(1).includes("E") : i === 0 && /^[a-zA-Z]*e[a-zA-Z]*$/.test(w)))) return thisMac();
+  if (name === "ps" && words.slice(1).some((w, i) => (w.startsWith("-") ? w.slice(1).includes("E") : i === 0 && /^[a-df-zA-Z]*e[a-zA-Z]*$/.test(w)))) return thisMac();
   if (ONLY_TEXT.has(name)) return v("read", say("kit.say.read"), undefined, { text: new Set(words.map((_, i) => i).slice(1)) });
   // cat and ls are read from a list of the options this Mac's manuals give them (item 234), or GNU's on Linux (item
   // 234b): any other option asks, as one nobody has read may write, run a program or read what the words do not show.

@@ -2,6 +2,7 @@
 // app's prefs file once, when the person presses the button, and hands back only names, `#rrggbb` colours and a font
 // (term_import.rs). Here a profile becomes the custom theme manut keeps; manut never writes back to the other app and
 // never reads it again by itself.
+import { endsWithAsciiCI, trimEndChars } from "../../lib/linearText";
 import { TERM_FONT_SIZE, cleanTermFont, type TermCustomTheme, type TermSettings } from "./settings";
 import { ANSI_BRIGHT, ANSI_NORMAL } from "./themes";
 
@@ -48,19 +49,47 @@ export function profileTheme(p: ImportProfile): TermCustomTheme | null {
   return name && Object.keys(colors).length ? { name, colors } : null;
 }
 
-const STYLES = /[-_ ]?(Regular|Roman|Book|Medium|Light|Thin|ExtraLight|UltraLight|SemiBold|DemiBold|Bold|ExtraBold|Heavy|Black|Italic|Oblique|Retina|Text|Plain)+$/i;
+const STYLE_WORDS = [
+  "extralight", "ultralight", "extrabold", "semibold", "demibold", "regular",
+  "oblique", "medium", "italic", "retina", "roman", "light", "heavy", "black",
+  "plain", "book", "thin", "bold", "text",
+] as const;
+
+/** Strips trailing PostScript style suffixes (`[-_ ]?(Regular|...|Plain)+$`) in O(n) without regex backtracking. */
+function stripFontStyles(s: string): string {
+  let end = s.length;
+  let matched = false;
+  while (end > 0) {
+    let cut = 0;
+    for (const w of STYLE_WORDS) {
+      if (endsWithAsciiCI(s, end, w)) {
+        cut = w.length;
+        break;
+      }
+    }
+    if (cut === 0) break;
+    end -= cut;
+    matched = true;
+  }
+  if (!matched) return s;
+  if (end > 0) {
+    const sep = s.charCodeAt(end - 1);
+    if (sep === 45 || sep === 95 || sep === 32) end -= 1;
+  }
+  return s.slice(0, end);
+}
 
 /** The family names a PostScript font name may go by, most spaced first (the installed one is then picked):
  *  `JetBrainsMono-Regular` -> "Jet Brains Mono", "JetBrains Mono", …, "JetBrainsMono"; `Menlo-Regular` -> "Menlo";
  *  `SFMono-Regular` -> "SF Mono", "SFMono". A word break can sit at each lower-to-upper case change and each hyphen. */
 export function fontFamilies(postscript: string): string[] {
-  const base = postscript.trim().replace(STYLES, "").replace(/-+$/, "");
+  const base = trimEndChars(stripFontStyles(postscript.trim()), "-");
   if (!base) return [];
   // the name in words, each word break a place a space may or may not go
   const words = base
     .replace(/-/g, " ")
     .replace(/([a-z])([A-Z])/g, "$1 $2")
-    .replace(/([A-Z]+)([A-Z][a-z])/g, "$1 $2")
+    .replace(/([A-Z]+)([a-z])?/g, (all, caps: string, low: string | undefined) => (low && caps.length > 1 ? `${caps.slice(0, -1)} ${caps.slice(-1)}${low}` : all))
     .split(/\s+/)
     .filter(Boolean);
   const gaps = Math.min(words.length - 1, 4);
