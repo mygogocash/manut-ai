@@ -2978,7 +2978,7 @@ session answers 403 `owner_only`. Every routine starts without one, a template's
 
 | Method and path | Body, exactly | Answer |
 | --- | --- | --- |
-| `POST /v1/routines/allowance` | `{ routineId, scope: "order_status_reply" }` | `{ routine }` with its `allowance`. 409 `not_a_reply_routine` or `not_a_night_window` (the window must cross midnight); one already on answers unchanged and logs nothing |
+| `POST /v1/routines/allowance` | `{ routineId, scope: "order_status_reply" }`, plus optionally `from` and `to`, the night window the owner confirmed (both or neither; 409 `window_changed` when the routine's window no longer matches) | `{ routine }` with its `allowance`. 409 `not_a_reply_routine` or `not_a_night_window` (the window must cross midnight); with no pair, or a pair that matches the routine's window, one already on answers unchanged and logs nothing (a stale pair answers 409 `window_changed` even then) |
 | `POST /v1/routines/allowance/revoke` | `{ routineId }` | `{ routine }` with `allowance: null`, from that instant; none on answers unchanged |
 
 Each routine in `RoutinesView` carries `allowance: { id, scope, from, to, timeZone, grantedAt } | null` (the window copied when
@@ -3877,7 +3877,7 @@ settle-once rules run identically to the desktop.
 | `POST /v1/web/routines/removal` | `{ shop, routineId, name }` | `POST /v1/routines/removal` (owner only; approval-core step 1) |
 | `POST /v1/web/routines/removal/decision` | `{ shop, approval, seenRevision, approve }` | `POST /v1/routines/removal/decision` (owner only; approval-core step 2) |
 | `POST /v1/web/routines/remove` | `{ shop, routineId, approval }` | `POST /v1/routines/remove` (owner only; approval-core step 3) |
-| `POST /v1/web/routines/allowance` | `{ shop, routineId, scope }` | `POST /v1/routines/allowance` (owner only; approval-core allowance) |
+| `POST /v1/web/routines/allowance` | `{ shop, routineId, scope[, from, to] }` | `POST /v1/routines/allowance` (owner only; approval-core allowance) |
 | `POST /v1/web/routines/allowance/revoke` | `{ shop, routineId }` | `POST /v1/routines/allowance/revoke` (owner only; approval-core revoke) |
 | `POST /v1/web/team/pause` | `{ shop }` | `POST /v1/team/pause` (owner only) |
 | `POST /v1/web/team/resume` | `{ shop }` | `POST /v1/team/resume` (owner only) |

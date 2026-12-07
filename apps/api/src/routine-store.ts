@@ -486,6 +486,11 @@ const WRITES: Readonly<Record<string, Write>> = {
     const index = state.routines.findIndex((routine) => routine.id === routineId);
     const before = state.routines[index];
     if (!before) return refuse(404, "not_found");
+    // The owner confirmed one window; if the routine's own has changed since, nothing is granted and the phone shows the new one.
+    if (body.from !== undefined || body.to !== undefined) {
+      const trigger = before.trigger;
+      if (trigger.kind !== "window" || trigger.from !== body.from || trigger.to !== body.to) return refuse(409, "window_changed");
+    }
     if (activeAllowance(before)) return changed(kv, tenant, state, before);
     const granted = grantAllowance({ id: `alw-${crypto.randomUUID()}`, routine: before, role, grantedBy, now: nowMs });
     if (!granted.ok) {

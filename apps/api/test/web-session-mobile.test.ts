@@ -747,6 +747,17 @@ describe("routines, schedules, team, questions and night allowance", () => {
     });
     expect(refusedBrief.status).toBe(409);
 
+    // A grant that names a window the routine no longer holds is refused, and the allowance stays off until the owner confirms again.
+    const staleWindow = await browser.send("POST", "/v1/web/routines/allowance", {
+      shop: owned.tenant, routineId: routine.id, scope: "order_status_reply", from: "20:00", to: "07:00",
+    });
+    expect(staleWindow.status).toBe(409);
+    expect(staleWindow.body.error).toBe("window_changed");
+    const halfWindow = await browser.send("POST", "/v1/web/routines/allowance", {
+      shop: owned.tenant, routineId: routine.id, scope: "order_status_reply", from: "22:00",
+    });
+    expect(halfWindow.status).toBe(400);
+
     const granted = await browser.send("POST", "/v1/web/routines/allowance", {
       shop: owned.tenant,
       routineId: routine.id,
@@ -756,6 +767,13 @@ describe("routines, schedules, team, questions and night allowance", () => {
     const allowance = (granted.body.routine as { allowance: { id: string; scope: string } }).allowance;
     expect(allowance.scope).toBe("order_status_reply");
     expect(typeof allowance.id).toBe("string");
+
+    // A grant naming the window the routine holds is the same grant, and answers the allowance already on.
+    const matched = await browser.send("POST", "/v1/web/routines/allowance", {
+      shop: owned.tenant, routineId: routine.id, scope: "order_status_reply", from: "22:00", to: "07:00",
+    });
+    expect(matched.status).toBe(200);
+    expect((matched.body.routine as { allowance: { id: string } }).allowance.id).toBe(allowance.id);
 
     // A second grant while active is idempotent under approval-core and keeps the same allowance id.
     const grantedTwice = await browser.send("POST", "/v1/web/routines/allowance", {

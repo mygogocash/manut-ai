@@ -245,7 +245,11 @@ async function allowanceChange(route: string, env: RoutineEnv, tenant: string, b
   // own session.
   const grantedBy = actor.kind === "owner" && actor.id ? actor.id : "owner";
   const granting = route === "POST /v1/routines/allowance";
-  const exact = granting ? hasExactly(body, ["routineId", "scope"]) && body.scope === "order_status_reply"
+  // A grant may name the night window the owner confirmed (`from` and `to`, both or neither): the store grants only while the
+  // routine still holds exactly that window, so hours changed from another screen are never covered unseen.
+  const named = granting && "from" in body ? ["routineId", "scope", "from", "to"] : ["routineId", "scope"];
+  const exact = granting ? hasExactly(body, named) && body.scope === "order_status_reply"
+    && (named.length === 2 || (typeof body.from === "string" && typeof body.to === "string"))
     : hasExactly(body, ["routineId"]);
   if (!exact || typeof body.routineId !== "string" || !ROUTINE_ID.test(body.routineId)) {
     return json({ error: "invalid_request" }, 400);
@@ -253,7 +257,7 @@ async function allowanceChange(route: string, env: RoutineEnv, tenant: string, b
   const nowMs = Date.now();
   const answer = granting
     ? await routineWrite(env, tenant, "/routines/allowance/grant", { routineId: body.routineId, role: "owner",
-      grantedBy, nowMs, actor })
+      grantedBy, nowMs, actor, ...(named.length === 4 ? { from: body.from, to: body.to } : {}) })
     : await routineWrite(env, tenant, "/routines/allowance/revoke", { routineId: body.routineId, nowMs, actor });
   // The store's 403 is a helper's role, which this route never sends; it is passed on as the store said it.
   if (answer?.status === 403) {

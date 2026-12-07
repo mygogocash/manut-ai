@@ -317,7 +317,8 @@ const SHOP_ROUTES: ReadonlyMap<string, ShopRouteEntry> = new Map([
     POST: {
       method: "POST",
       innerPath: "/v1/routines/allowance",
-      keys: { exact: ["routineId", "scope"] },
+      // `from` and `to` are the night window the owner confirmed; the routine refuses with 409 when it has changed since.
+      keys: { allowed: ["routineId", "scope", "from", "to"], required: ["routineId", "scope"] },
       target: callRoutines,
     },
   }],
