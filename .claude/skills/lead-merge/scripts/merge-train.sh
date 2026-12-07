@@ -109,7 +109,8 @@ eligible() {
   fi
   grep -q '^Co-Authored-By: ' "$msg" || { why="#$pr's merge message has no Co-Authored-By line"; return 1; }
   # merge-tree exits 1 on a conflict; with pipefail the assignment carries that status. A clean merge prints the tree alone.
-  if ! tree=$(git -C "$lw" merge-tree --write-tree "$tip" "$head" 2>/dev/null | head -1) || [ -z "$tree" ]; then
+  if { ! tree=$(git -C "$lw" merge-tree --write-tree "$tip" "$head" 2>/dev/null | head -1) || [ -z "$tree" ]; } &&
+     ! tree=$(docs_tree "$tip" "$head"); then
     # A conflict with the train so far is left for a later train; one with alpha itself is the queue's own path's, which
     # holds the entry on it, as today.
     if [ "$tip" != "$alpha" ] && git -C "$lw" merge-tree --write-tree "$alpha" "$head" > /dev/null 2>&1; then
@@ -126,6 +127,32 @@ eligible() {
   c_e+=("$e"); c_pr+=("$pr"); c_br+=("$br"); c_head+=("$head"); c_d+=("$d"); c_draft+=("${dr:-false}"); c_merge+=("$m")
   tip=$m
   return 0
+}
+
+# The tree of <tip> with <head> merged in when the only conflicts are docs/plan.md and docs/backlog.md, which nearly every
+# item edits (its own plan row, and the backlog written again from the plan): plan.md is settled row by row, three ways
+# (plan-merge3.py; alpha's side is the one checked out here, so --swap), and backlog.md is written again from the result.
+# Any other conflict fails, so the entry is left for a later train as before. Without this no train formed: two queued
+# items always met in those two files. Done in a scratch worktree of the lead's repository, removed afterwards.
+docs_tree() {
+  local t out rc
+  t=$(mktemp -d "${TMPDIR:-/tmp}/train-docs.XXXXXX") || return 1
+  git -C "$lw" worktree add -q --detach "$t/w" "$1" > /dev/null 2>&1 || { rm -rf "$t"; return 1; }
+  out=$(cd "$t/w" || exit 1
+    git merge -q --no-ff --no-commit "$2" > /dev/null 2>&1
+    files=$(git diff --name-only --diff-filter=U)
+    [ -n "$files" ] || exit 1
+    if printf '%s\n' "$files" | grep -qvxE 'docs/plan\.md|docs/backlog\.md'; then exit 1; fi
+    if printf '%s\n' "$files" | grep -qx docs/plan.md; then python3 "$train_here/plan-merge3.py" --swap > /dev/null || exit 1; fi
+    if [ -f .claude/skills/lead-merge/scripts/backlog.py ]; then
+      git checkout -q --ours docs/backlog.md 2> /dev/null
+      python3 .claude/skills/lead-merge/scripts/backlog.py > /dev/null || exit 1
+    elif printf '%s\n' "$files" | grep -qx docs/backlog.md; then exit 1
+    fi
+    if grep -qE '^(<<<<<<<|>>>>>>>)' docs/plan.md 2> /dev/null; then exit 1; fi
+    git add -A docs > /dev/null && git write-tree); rc=$?
+  git -C "$lw" worktree remove --force "$t/w" > /dev/null 2>&1; rm -rf "$t"
+  [ "$rc" = 0 ] && [ -n "$out" ] && printf '%s\n' "$out"
 }
 
 # Fills c_* with this train's entries on the current alpha, and left with the notes on entries left for a later train.
@@ -161,7 +188,14 @@ collect() {
 train_wait() {
   local tb=$1 tip=$2 st id attempt start now a again=0 last_cancelled=""
   train_res=""; train_run=""
-  gh workflow run ci.yml --repo "$repo" --ref "$tb" > /dev/null 2>&1 || { log "$tb: GitHub would not start a run"; train_res=unstarted; return 0; }
+  # GitHub answers a dispatch on a branch pushed a moment before with 422 "No ref found" until it has seen the push (the
+  # first train, 7 Dec 2026, was dropped that way), so a refused dispatch is tried again a few times before giving up.
+  local tries=0
+  until gh workflow run ci.yml --repo "$repo" --ref "$tb" > /dev/null 2>&1; do
+    tries=$((tries + 1))
+    if [ "$tries" -ge "${TRAIN_DISPATCH_TRIES:-6}" ]; then log "$tb: GitHub would not start a run"; train_res=unstarted; return 0; fi
+    sleep "${TRAIN_DISPATCH_WAIT:-5}"
+  done
   log "$tb: started a run on ${tip:0:8}"
   start=$(date +%s)
   while :; do

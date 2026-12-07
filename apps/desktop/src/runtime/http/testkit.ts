@@ -672,6 +672,10 @@ export interface ServedShops {
   chatRefusal: FakeAnswer | null;
   /** what every removal of a conversation is answered with instead of deleting it (item 102l-6), as apps/api refuses one; null to delete */
   chatRemoval: FakeAnswer | null;
+  /** The model each shop chose for Buddy (`POST /v1/chat/model`, item 238i), by shop id; a shop with none is on the cheap one. */
+  chatModel: Record<string, string>;
+  /** What `GET /v1/chat/model` and `POST /v1/chat/model` answer instead of the menu and the choice, as apps/api refuses one; null to answer. */
+  chatModelRefusal: FakeAnswer | null;
   /** Puts a conversation the API already held into `shop`, as if earlier messages had made it: it is read like any other. */
   seedChat(shop: string, thread: FakeChatThread): void;
   /** Buddy's answer to a message, as the stand-in provider gives it: the owner's words, and what else came with them (`note`: Manut AI's
@@ -824,6 +828,8 @@ export function serveShops(api: FakeApi, list: ShopJson[], approvals: Record<str
     chat: {},
     chatRefusal: null,
     chatRemoval: null,
+    chatModel: {},
+    chatModelRefusal: null,
     seedChat: () => undefined,
     chatAnswer: (text) => ({ text: `Manut's answer to: ${text}`, stopReason: "end_turn" }),
   };
@@ -1154,6 +1160,26 @@ function ownerChatRoutes(api: FakeApi, served: ServedShops, owned: Owned, now: (
     (served.chat[shop] ??= []).push(c);
     threadRoute(c.id);
   };
+  // The model menu (apps/api chat.ts `chatModel`, item 238i): the three models the gateway prices, each in whole satang per million
+  // tokens at a rate of 3,500 satang to the dollar, the API default (so Haiku is 350 in and 1,750 out), and a choice that must be one of them, with exactly `{ model }`.
+  const MENU = [
+    { id: "claude-haiku-5-5", inputMicrosUsd: 100_000, outputMicrosUsd: 500_000, inputSatangPerMillion: 350, outputSatangPerMillion: 1750 },
+    { id: "claude-sonnet-5-5", inputMicrosUsd: 2_000_000, outputMicrosUsd: 10_000_000, inputSatangPerMillion: 7000, outputSatangPerMillion: 35000 },
+    { id: "claude-opus-5-5", inputMicrosUsd: 4_000_000, outputMicrosUsd: 20_000_000, inputSatangPerMillion: 14000, outputSatangPerMillion: 70000 },
+  ];
+  api.on("GET", "/v1/chat/model", (req) =>
+    owned(req, (shop) => served.chatModelRefusal ?? { status: 200, json: { model: served.chatModel[shop] ?? MENU[0].id, models: MENU } }),
+  );
+  api.on("POST", "/v1/chat/model", (req) =>
+    owned(req, (shop) => {
+      const body = req.body as { model?: unknown } | null;
+      if (!body || typeof body !== "object" || Array.isArray(body) || Object.keys(body).length !== 1 || !("model" in body)) return { status: 400, json: { error: "invalid_request" } };
+      if (served.chatModelRefusal) return served.chatModelRefusal;
+      if (typeof body.model !== "string" || !MENU.some((m) => m.id === body.model)) return { status: 400, json: { error: "unknown_model" } };
+      served.chatModel[shop] = body.model;
+      return { status: 200, json: { model: body.model } };
+    }),
+  );
   api.on("POST", "/v1/chat/messages", (req) =>
     owned(req, (shop) => {
       const KEYS = ["thread", "text", "note", "sentOnFrom", "file"];
