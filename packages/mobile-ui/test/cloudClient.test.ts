@@ -216,6 +216,54 @@ describe("the phone's transport", () => {
     }
   });
 
+  it("retries forgetting a session the server ended but the device kept, once, and never after a new sign-in (crfh)", async () => {
+    let forgets = 0;
+    let works = false;
+    const t: CloudTransport = { send: async () => ({ status: 200, body: {} }), forget: async () => (++forgets, works) };
+    const client = cloudClient(t);
+    expect(await client.retryForget()).toBe(true);
+    expect(forgets).toBe(0);
+    await client.signOut();
+    expect(await client.retryForget()).toBe(false);
+    works = true;
+    expect(await client.retryForget()).toBe(true);
+    const done = forgets;
+    expect(await client.retryForget()).toBe(true);
+    expect(forgets).toBe(done);
+    // A sign-in replaces the session left behind, so forgetting it later would end the new one.
+    works = false;
+    await client.signOut();
+    await client.signIn("a@b.co", "123456");
+    expect(await client.retryForget()).toBe(true);
+    expect(forgets).toBe(done + 1);
+  });
+
+  it("drops a retry that settles false after a sign-in replaced the session, so it never re-arms a forget (crfh)", async () => {
+    const pending: Array<(forgotten: boolean) => void> = [];
+    let forgets = 0;
+    let first = true;
+    const t: CloudTransport = {
+      send: async () => ({ status: 200, body: {} }),
+      forget: () => {
+        forgets += 1;
+        if (first) {
+          first = false;
+          return Promise.resolve(false);
+        }
+        return new Promise<boolean>((resolve) => pending.push(resolve));
+      },
+    };
+    const client = cloudClient(t);
+    await client.signOut();
+    const stale = client.retryForget();
+    await client.signIn("a@b.co", "123456");
+    pending[0]!(false);
+    expect(await stale).toBe(false);
+    const seen = forgets;
+    expect(await client.retryForget()).toBe(true);
+    expect(forgets).toBe(seen);
+  });
+
   it("says failed when the jar could not be emptied, or a transport throws", async () => {
     const stuck: CloudTransport = { send: async () => ({ status: 200, body: {} }), forget: async () => false };
     expect(await cloudClient(stuck).signOut()).toEqual({ ok: false, refusal: { kind: "failed", sessionEnded: true } });

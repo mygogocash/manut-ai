@@ -3,7 +3,7 @@
 // signed in (never the word "shop"), and Sign out, which ends the server's session and then empties the jar, or says why
 // it could not. A host with no cloud draws nothing. Nothing secret an answer carried reaches the page, and the code is not
 // kept once it has signed someone in.
-import { act, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
+import { act, fireEvent, render, renderHook, screen, waitFor, within } from "@testing-library/react";
 import { describe, expect, it } from "vitest";
 import { cloudClient, cloudEn as w, MobileHostProvider, type CloudReply, type CloudRequest, type CloudTransport, type MobileHost } from "../src";
 import { CloudAccount, useCloudAccount, type CloudAccountState } from "../src/cloud/CloudAccount";
@@ -329,7 +329,6 @@ describe("CodeRabbit's findings on #529 and #571", () => {
     expect(screen.queryByText(w.signOutFailed)).toBeNull();
     expect(screen.getByText(w.signOutEnded)).toBeTruthy();
   });
-
   it("accountDeleted leaves signed-in phase before awaiting offline wipe, reports jar cleanup failure, and never clobbers a newer sign-in", async () => {
     let finishWipe!: () => void;
     const slowWipe = new Promise<void>((resolve) => {
@@ -369,5 +368,24 @@ describe("CodeRabbit's findings on #529 and #571", () => {
       await pendingDelete;
     });
     expect(latest.phase.name).toBe("in");
+  });
+
+  it("finishes forgetting the device's ended session at the next check, so \"will try again\" is true (crfh, CodeRabbit on #612)", async () => {
+    const c = cloud({ "/v1/web/shops": () => ({ status: 200, body: WORKSPACES }), "/v1/web/sign-out": () => ({ status: 200, body: { signedOut: true } }) }, true);
+    let forgets = 0;
+    let works = false;
+    c.transport.forget = async () => (++forgets, works);
+    const client = cloudClient(c.transport);
+    const hook = renderHook(() => useCloudAccount(client, w));
+    await waitFor(() => expect(hook.result.current.phase.name).toBe("in"));
+    await act(async () => hook.result.current.signOut());
+    expect(forgets).toBe(1);
+    expect(hook.result.current.phase.name).toBe("out");
+    // The next check asks the device to forget again, and stops once it has.
+    works = true;
+    await act(async () => hook.result.current.check());
+    expect(forgets).toBe(2);
+    await act(async () => hook.result.current.check());
+    expect(forgets).toBe(2);
   });
 });

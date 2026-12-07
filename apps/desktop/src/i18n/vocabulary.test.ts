@@ -8,8 +8,8 @@ import { en } from "./en";
 
 /** The key prefixes whose English is said to everyone. A prefix that is not here is a developer area or not yet swept. */
 const EVERYDAY = [
-  "ab", "ask", "auto", "box", "chat", "cmp", "history", "id", "look", "mode", "nav", "pn", "row", "set", "side", "sounds",
-  "thread", "update", "watch",
+  "ab", "ask", "auto", "box", "chat", "cmp", "conn", "history", "id", "look", "mode", "nav", "outpost", "pn", "reach", "row",
+  "rt", "set", "side", "signin", "sounds", "thread", "tl", "update", "watch",
 ];
 
 /** Keys inside an everyday area that name something a developer reads, with the reason each stays as it is. */
@@ -24,6 +24,9 @@ const DEVELOPER_KEYS: Record<string, string> = {
   "box.buddyFoot": "names the coding agent's own settings",
   "box.followHint": "Settings > Developer's follow-up modes",
   "box.keys.noSteer": "a coding agent's queue",
+  "reach.open.note": "the Kit lane card on a coding chat names that chat's agent and its Ask mode",
+  "reach.refusal.notRunning": "the Kit lane card: a coding chat's agent must be running",
+  "reach.refusal.agent": "the Kit lane card: a coding agent that will not start",
 };
 
 /** Keys that still say a retired word because another branch in the merge queue rewrites them (item 300 and its
@@ -105,6 +108,17 @@ describe("review fixes on the other languages (item 308)", () => {
     expect(en["watch.why.noToken"]).toContain("Ask the team member");
     for (const l of ["ja", "ko", "zh"] as const) {
       for (const k of ["watch.why.scope", "watch.why.noToken"] as const) expect(DICT[l][k].length, `${l} ${k}`).toBeGreaterThan(DICT[l][k].split(/[。.]/)[0].length + 3);
+    }
+  });
+});
+
+describe("the Start chat button in the other languages (item 308c review)", () => {
+  it("is translated in ja, ko and zh, and each cost line names the button by the same words", async () => {
+    const { DICT } = await import("./index");
+    for (const l of ["ja", "ko", "zh"] as const) {
+      const button = DICT[l]["reach.buddy.open.yesBtn"];
+      expect(button, l).not.toBe(en["reach.buddy.open.yesBtn"]);
+      expect(DICT[l]["reach.buddy.open.cost"], l).toContain(button);
     }
   });
 });
