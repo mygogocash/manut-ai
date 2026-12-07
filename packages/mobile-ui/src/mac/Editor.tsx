@@ -46,10 +46,10 @@ export function MachineEditorPanel({ m, remote, name, chat }: { m: MacStrings; r
   // A layout effect, so the recovery flag is set before the focus effect below reads it in this same commit. When an opening
   // is dropped but the card stays (the new machine lists the same project and editor), its Open button was disabled under
   // the person's focus and A's answer will now be ignored, so recovery is scheduled here; the focus effect still acts only
-  // if focus is on the card or lost.
+  // if focus is on the card or lost, and it clears the flag at once when the card is not shown.
   useLayoutEffect(() => {
     setOpened(null);
-    returnFocus.current = droppedOpening.current && shown;
+    returnFocus.current = droppedOpening.current;
     droppedOpening.current = false;
     inFlight.current = null;
     return () => {
