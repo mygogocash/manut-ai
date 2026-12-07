@@ -9,25 +9,25 @@ import { deferred, renderWithApi, stubApi } from "./helpers";
 const LOADED_AT = Date.parse("2026-12-04T07:02:00Z");
 
 const SHOPS: Shop[] = [
-  { tenant: "t1", name: "Baan Mali", ownerName: "Fon", lineConnectionId: "line_1", consent: true },
-  { tenant: "t2", name: "Sabai Tea", ownerName: "Dao", consent: false },
+  { tenant: "t1", name: "Northlight Studio", ownerName: "Fon", lineConnectionId: "line_1", consent: true },
+  { tenant: "t2", name: "Willow Tutoring", ownerName: "Dao", consent: false },
 ];
 
 const GATE: PilotGate = {
   asOf: "2026-12-04T07:00:00.000Z",
   rules: { trialDays: 14, priceSatang: 49900, activeWindowDays: 7 },
   shops: [
-    { tenant: "t1", name: "Baan Mali", trialStartedAt: "2026-11-30T03:00:00.000Z", day: 5, trialEnded: false, paid: false, paidSatang: 0,
+    { tenant: "t1", name: "Northlight Studio", trialStartedAt: "2026-11-30T03:00:00.000Z", day: 5, trialEnded: false, paid: false, paidSatang: 0,
       activeOnDay14: "not_yet" },
-    { tenant: "t2", name: "Sabai Tea", trialStartedAt: "2026-11-01T03:00:00.000Z", day: 34, trialEnded: true, paid: true,
+    { tenant: "t2", name: "Willow Tutoring", trialStartedAt: "2026-11-01T03:00:00.000Z", day: 34, trialEnded: true, paid: true,
       paidAt: "2026-11-20T03:00:00.000Z", paidSatang: 49900, activeOnDay14: "yes" },
   ],
   cohort: { counted: 1, paid: { count: 1, percent: 100, thresholdPercent: 25, met: true },
     active: { count: 1, percent: 100, thresholdPercent: 50, met: true }, status: "on_track" },
 };
 
-/// The reads of the table answering as the sample shops would, each a mock so a test can read the calls: Baan Mali has a failed
-/// routine, Sabai Tea is past half its cap.
+/// The reads of the table answering as the sample shops would, each a mock so a test can read the calls: Northlight Studio has a failed
+/// routine, Willow Tutoring is past half its cap.
 function reads(overrides: Parameters<typeof stubApi>[0] = {}) {
   return stubApi({
     getGate: vi.fn(async () => GATE),
@@ -108,9 +108,9 @@ describe("the Shops table", () => {
     expect(screen.getByRole("heading", { name: "Workspaces" })).toBeTruthy();
     expect(screen.getAllByRole("columnheader").map((header) => header.textContent)).toEqual(["Workspace", "Plan", "This month", "State"]);
     const [baanMali, sabaiTea] = table();
-    expect(baanMali).toEqual(["Baan Mali", "Free trialDay 5 of 14", "฿412.50", "1 failed"]);
+    expect(baanMali).toEqual(["Northlight Studio", "Free trialDay 5 of 14", "฿412.50", "1 failed"]);
     // Past half the cap, the cap and the level are said in words under the figure.
-    expect(sabaiTea).toEqual(["Sabai Tea", "PaidPaid 20 November", "฿1,204.00of ฿2,000.00Over half of the cap", "OK"]);
+    expect(sabaiTea).toEqual(["Willow Tutoring", "PaidPaid 20 November", "฿1,204.00of ฿2,000.00Over half of the cap", "OK"]);
   });
 
   it("shows no owner's name and nothing from a customer's message, and nothing that sends", async () => {
@@ -123,7 +123,7 @@ describe("the Shops table", () => {
     expect(screen.queryByRole("button", { name: /send|post|publish|approve|propose|reply|pay/i })).toBeNull();
     // The controls are Refresh, one button for each shop, and the sort buttons.
     expect(screen.getAllByRole("button").map((button) => button.textContent)).toEqual(
-      ["Refresh", "Workspace", "Plan", "This month", "State", "Baan Mali", "Sabai Tea"]);
+      ["Refresh", "Workspace", "Plan", "This month", "State", "Northlight Studio", "Willow Tutoring"]);
   });
 
   it("says a shop's state with a word beside its dot: OK, how many failed, Paused", async () => {
@@ -167,7 +167,7 @@ describe("the Shops table", () => {
     await loaded();
     const grid = screen.getByRole("table", { name: "Every workspace" });
     expect(within(grid).getAllByRole("columnheader")).toHaveLength(4);
-    expect(within(grid).getAllByRole("rowheader").map((header) => header.textContent)).toEqual(["Baan Mali", "Sabai Tea"]);
+    expect(within(grid).getAllByRole("rowheader").map((header) => header.textContent)).toEqual(["Northlight Studio", "Willow Tutoring"]);
     expect(grid.querySelectorAll("th[scope='col']")).toHaveLength(4);
     expect(grid.querySelectorAll("tbody th[scope='row']")).toHaveLength(2);
   });
@@ -184,15 +184,15 @@ describe("sorting the table by a column", () => {
     fireEvent.click(within(header("This month")).getByRole("button"));
     expect(header("This month").getAttribute("aria-sort")).toBe("ascending");
     expect(header("Workspace").getAttribute("aria-sort")).toBe("none");
-    expect(table().map((row) => row[0])).toEqual(["Baan Mali", "Sabai Tea"]);
+    expect(table().map((row) => row[0])).toEqual(["Northlight Studio", "Willow Tutoring"]);
 
     fireEvent.click(within(header("This month")).getByRole("button"));
     expect(header("This month").getAttribute("aria-sort")).toBe("descending");
-    expect(table().map((row) => row[0])).toEqual(["Sabai Tea", "Baan Mali"]);
+    expect(table().map((row) => row[0])).toEqual(["Willow Tutoring", "Northlight Studio"]);
 
     fireEvent.click(within(header("This month")).getByRole("button"));
     expect(header("This month").getAttribute("aria-sort")).toBe("none");
-    expect(table().map((row) => row[0])).toEqual(["Baan Mali", "Sabai Tea"]);
+    expect(table().map((row) => row[0])).toEqual(["Northlight Studio", "Willow Tutoring"]);
   });
 
   it("sorts by state with what needs a person first, and by shop name", async () => {
@@ -203,9 +203,9 @@ describe("sorting the table by a column", () => {
     fireEvent.click(within(screen.getByRole("columnheader", { name: "State" })).getByRole("button"));
     expect(table().map((row) => row[3])).toEqual(["OK", "1 failed"]);
     fireEvent.click(within(screen.getByRole("columnheader", { name: "Workspace" })).getByRole("button"));
-    expect(table().map((row) => row[0])).toEqual(["Baan Mali", "Sabai Tea"]);
+    expect(table().map((row) => row[0])).toEqual(["Northlight Studio", "Willow Tutoring"]);
     fireEvent.click(within(screen.getByRole("columnheader", { name: "Workspace" })).getByRole("button"));
-    expect(table().map((row) => row[0])).toEqual(["Sabai Tea", "Baan Mali"]);
+    expect(table().map((row) => row[0])).toEqual(["Willow Tutoring", "Northlight Studio"]);
   });
 });
 
@@ -214,9 +214,9 @@ describe("searching the table", () => {
     show(reads());
     await loaded();
     expect(screen.getByText("2 workspaces")).toBeTruthy();
-    fireEvent.change(screen.getByRole("searchbox", { name: "Search workspaces" }), { target: { value: "sabai" } });
+    fireEvent.change(screen.getByRole("searchbox", { name: "Search workspaces" }), { target: { value: "willow" } });
     await screen.findByText("1 of 2 workspaces");
-    expect(table().map((row) => row[0])).toEqual(["Sabai Tea"]);
+    expect(table().map((row) => row[0])).toEqual(["Willow Tutoring"]);
   });
 
   it("says what was searched when no shop matches, and Clear brings every shop back at once", async () => {
@@ -237,19 +237,19 @@ describe("searching the table", () => {
     show(reads());
     await loaded();
     const box = screen.getByRole("searchbox", { name: "Search workspaces" }) as HTMLInputElement;
-    fireEvent.change(box, { target: { value: "sabai" } });
+    fireEvent.change(box, { target: { value: "willow" } });
     await screen.findByText("1 of 2 workspaces");
-    expect(table().map((row) => row[0])).toEqual(["Sabai Tea"]);
+    expect(table().map((row) => row[0])).toEqual(["Willow Tutoring"]);
     // The box is emptied: every shop is back in the same moment.
     fireEvent.change(box, { target: { value: "" } });
-    expect(table().map((row) => row[0])).toEqual(["Baan Mali", "Sabai Tea"]);
-    // A new term is typed before the pause is over: the table stays whole until it takes effect, and is not filtered by "sabai" meanwhile.
-    fireEvent.change(box, { target: { value: "Baan" } });
-    expect(box.value).toBe("Baan");
+    expect(table().map((row) => row[0])).toEqual(["Northlight Studio", "Willow Tutoring"]);
+    // A new term is typed before the pause is over: the table stays whole until it takes effect, and is not filtered by "willow" meanwhile.
+    fireEvent.change(box, { target: { value: "Northlight" } });
+    expect(box.value).toBe("Northlight");
     expect(screen.getByText("2 workspaces")).toBeTruthy();
-    expect(table().map((row) => row[0])).toEqual(["Baan Mali", "Sabai Tea"]);
+    expect(table().map((row) => row[0])).toEqual(["Northlight Studio", "Willow Tutoring"]);
     await screen.findByText("1 of 2 workspaces");
-    expect(table().map((row) => row[0])).toEqual(["Baan Mali"]);
+    expect(table().map((row) => row[0])).toEqual(["Northlight Studio"]);
   });
 
   it("searches only the shop's name: an owner's name finds nothing", async () => {
@@ -337,7 +337,7 @@ describe("the states of the table", () => {
     show(api);
     // A shop read in part is a warning, said politely as a status: it is not an alert that cuts across what is being read.
     const banner = await screen.findByRole("status");
-    expect(banner.textContent).toContain("Some workspaces could not be read in full: Sabai Tea (health). Try again.");
+    expect(banner.textContent).toContain("Some workspaces could not be read in full: Willow Tutoring (health). Try again.");
     expect(screen.queryByRole("alert")).toBeNull();
     expect(table()[1]![3]).toBe("Checking…");
     expect(table()[1]![3]).not.toBe("OK");
@@ -357,7 +357,7 @@ describe("the states of the table", () => {
       }),
     }));
     const banner = await screen.findByRole("status");
-    expect(banner.textContent).toContain("Some workspaces could not be read in full: Sabai Tea (model spend). Try again.");
+    expect(banner.textContent).toContain("Some workspaces could not be read in full: Willow Tutoring (model spend). Try again.");
     expect(table()[1]![2]).toBe("Could not be read");
     expect(table()[0]![2]).toBe("฿412.50");
   });
@@ -410,8 +410,8 @@ describe("the states of the table", () => {
   });
 
   it("says the time of the rows on screen in the offline note, not of a shop a search has filtered out", async () => {
-    // Everything is read at 14:05. At 14:09 Refresh reads again: Sabai Tea's answers come in, and Baan Mali's (the shop left on screen by the
-    // search) do not, nor does the gate's. The table shows Baan Mali as of 14:05, so the note must not say 14:09.
+    // Everything is read at 14:05. At 14:09 Refresh reads again: Willow Tutoring's answers come in, and Northlight Studio's (the shop left on screen by the
+    // search) do not, nor does the gate's. The table shows Northlight Studio as of 14:05, so the note must not say 14:09.
     vi.useFakeTimers({ shouldAdvanceTime: true });
     vi.setSystemTime(Date.parse("2026-12-04T07:05:00Z"));
     const stuck = new Promise<never>(() => {});
@@ -423,11 +423,11 @@ describe("the states of the table", () => {
     const getGate = vi.fn(() => (++asks.gate > 1 ? stuck : Promise.resolve(GATE)));
     const { rerender } = show(reads({ getModelUsage, getRoutines, getGate }));
     await loaded();
-    fireEvent.change(screen.getByRole("searchbox", { name: "Search workspaces" }), { target: { value: "Baan" } });
-    await waitFor(() => expect(table().map((row) => row[0])).toEqual(["Baan Mali"]));
+    fireEvent.change(screen.getByRole("searchbox", { name: "Search workspaces" }), { target: { value: "Northlight" } });
+    await waitFor(() => expect(table().map((row) => row[0])).toEqual(["Northlight Studio"]));
     vi.setSystemTime(Date.parse("2026-12-04T07:09:00Z"));
     fireEvent.click(screen.getByRole("button", { name: "Refresh" }));
-    // Sabai Tea (a shop that is not on screen) was read again at 14:09.
+    // Willow Tutoring (a shop that is not on screen) was read again at 14:09.
     await waitFor(() => expect(getModelUsage.mock.calls.filter(([tenant]) => tenant === "t2")).toHaveLength(2));
     await settle(50);
     rerender({ online: false });
@@ -503,10 +503,10 @@ describe("the states of the table", () => {
     const { rerender } = show(api);
     await loaded();
     expect(table().map((row) => row[1])).toEqual(["Free trialDay 5 of 14", "PaidPaid 20 November"]);
-    // The connection drops, and Baan Mali is deleted just then: the table loses its row, and Sabai Tea keeps its plan.
+    // The connection drops, and Northlight Studio is deleted just then: the table loses its row, and Willow Tutoring keeps its plan.
     rerender({ online: false });
     rerender({ online: false, shops: [SHOPS[1]!] });
-    expect(table().map((row) => row[0])).toEqual(["Sabai Tea"]);
+    expect(table().map((row) => row[0])).toEqual(["Willow Tutoring"]);
     expect(table()[0]![1]).toBe("PaidPaid 20 November");
     expect(api.getGate).toHaveBeenCalledTimes(1);
     // Back online, the gate is read again for the list as it is now (the key changes and the hold ends together, so it may be asked twice).
@@ -538,19 +538,19 @@ describe("the states of the table", () => {
     const { rerender } = show(api);
     await loaded();
     rerender({ online: false });
-    const name = screen.getByRole("button", { name: "Baan Mali" });
+    const name = screen.getByRole("button", { name: "Northlight Studio" });
     expect(name.hasAttribute("disabled")).toBe(true);
     fireEvent.click(name);
     fireEvent.click(within(screen.getByRole("table", { name: "Every workspace" })).getAllByRole("row")[1]!);
     await settle(50);
     // Nothing opened, so none of the three reads a shop's page makes was made.
-    expect(screen.queryByRole("heading", { name: "Baan Mali" })).toBeNull();
+    expect(screen.queryByRole("heading", { name: "Northlight Studio" })).toBeNull();
     expect(api.listActions).not.toHaveBeenCalled();
 
     rerender({ online: true });
-    expect(screen.getByRole("button", { name: "Baan Mali" }).hasAttribute("disabled")).toBe(false);
-    fireEvent.click(screen.getByRole("button", { name: "Baan Mali" }));
-    expect(await screen.findByRole("heading", { name: "Baan Mali" })).toBeTruthy();
+    expect(screen.getByRole("button", { name: "Northlight Studio" }).hasAttribute("disabled")).toBe(false);
+    fireEvent.click(screen.getByRole("button", { name: "Northlight Studio" }));
+    expect(await screen.findByRole("heading", { name: "Northlight Studio" })).toBeTruthy();
   });
 
   it("draws no skeleton and does not say it is still loading while offline with nothing loaded, and does for a slow read once the browser is back", async () => {
@@ -726,7 +726,7 @@ describe("the table at phone width", () => {
     const items = within(cards).getAllByRole("listitem");
     expect(items).toHaveLength(2);
     await waitFor(() => expect(items[0]!.textContent).toContain("1 failed"));
-    expect(items[0]!.textContent).toBe("Baan MaliPlanFree trialDay 5 of 14This month฿412.50State1 failed");
+    expect(items[0]!.textContent).toBe("Northlight StudioPlanFree trialDay 5 of 14This month฿412.50State1 failed");
     expect(within(items[1]!).getAllByRole("term").map((term) => term.textContent)).toEqual(["Plan", "This month", "State"]);
     expect(items[1]!.textContent).toContain("฿1,204.00");
     expect(items[1]!.textContent).toContain("OK");
@@ -764,11 +764,11 @@ describe("the table at phone width", () => {
     const { rerender } = show(api);
     const cards = await screen.findByRole("list", { name: "Every workspace" });
     rerender({ online: false });
-    const name = within(cards).getByRole("button", { name: "Sabai Tea" });
+    const name = within(cards).getByRole("button", { name: "Willow Tutoring" });
     expect(name.hasAttribute("disabled")).toBe(true);
     fireEvent.click(name);
     await settle(50);
-    expect(screen.queryByRole("heading", { name: "Sabai Tea" })).toBeNull();
+    expect(screen.queryByRole("heading", { name: "Willow Tutoring" })).toBeNull();
     expect(api.listActions).not.toHaveBeenCalled();
   });
 
@@ -776,8 +776,8 @@ describe("the table at phone width", () => {
     stubNarrow(true);
     show(reads());
     const cards = await screen.findByRole("list", { name: "Every workspace" });
-    fireEvent.click(within(cards).getByRole("button", { name: "Sabai Tea" }));
-    expect(await screen.findByRole("heading", { name: "Sabai Tea" })).toBeTruthy();
+    fireEvent.click(within(cards).getByRole("button", { name: "Willow Tutoring" }));
+    expect(await screen.findByRole("heading", { name: "Willow Tutoring" })).toBeTruthy();
   });
 });
 
@@ -786,7 +786,7 @@ describe("opening one shop from the table", () => {
     show(reads());
     await loaded();
     fireEvent.click(within(screen.getByRole("table", { name: "Every workspace" })).getAllByRole("row")[2]!);
-    const heading = await screen.findByRole("heading", { name: "Sabai Tea" });
+    const heading = await screen.findByRole("heading", { name: "Willow Tutoring" });
     expect(document.activeElement).toBe(heading);
     expect(screen.queryByRole("table", { name: "Every workspace" })).toBeNull();
   });
@@ -794,7 +794,7 @@ describe("opening one shop from the table", () => {
   it("gives a keyboard its own way in: the shop's name is a real button that takes focus, and what Enter or Space does to it opens the shop", async () => {
     show(reads());
     await loaded();
-    const name = screen.getByRole("button", { name: "Sabai Tea" }) as HTMLButtonElement;
+    const name = screen.getByRole("button", { name: "Willow Tutoring" }) as HTMLButtonElement;
     // A browser turns Enter and Space on a button into a click, which is what opens the shop; jsdom does not, so only what a keyboard
     // needs is checked here (a button, on, in the tab order, able to hold focus) and the click is made by hand. The real keys are in
     // the browser spec, e2e/console.spec.ts.
@@ -805,20 +805,20 @@ describe("opening one shop from the table", () => {
     name.focus();
     expect(document.activeElement).toBe(name);
     fireEvent.click(name);
-    expect(document.activeElement).toBe(await screen.findByRole("heading", { name: "Sabai Tea" }));
+    expect(document.activeElement).toBe(await screen.findByRole("heading", { name: "Willow Tutoring" }));
   });
 
   it("goes back to the table with focus on the shop that was open, and reads what is on screen again", async () => {
     const api = reads();
     show(api);
     await loaded();
-    const button = screen.getByRole("button", { name: "Baan Mali" });
+    const button = screen.getByRole("button", { name: "Northlight Studio" });
     fireEvent.click(button);
-    await screen.findByRole("heading", { name: "Baan Mali" });
+    await screen.findByRole("heading", { name: "Northlight Studio" });
     const calls = vi.mocked(api.getRoutines).mock.calls.length;
     fireEvent.click(screen.getByRole("button", { name: "All workspaces" }));
     await screen.findByRole("table", { name: "Every workspace" });
-    expect(document.activeElement).toBe(screen.getByRole("button", { name: "Baan Mali" }));
+    expect(document.activeElement).toBe(screen.getByRole("button", { name: "Northlight Studio" }));
     // The states are the table's own: both shops are read again on return, which is when a pause made in the shop shows.
     await waitFor(() => expect(vi.mocked(api.getRoutines).mock.calls.length).toBeGreaterThanOrEqual(calls + 2));
   });
@@ -826,13 +826,13 @@ describe("opening one shop from the table", () => {
   it("puts focus on the search when the shop that was open cannot be opened any more, because the browser went offline", async () => {
     const { rerender } = show(reads());
     await loaded();
-    fireEvent.click(screen.getByRole("button", { name: "Baan Mali" }));
-    await screen.findByRole("heading", { name: "Baan Mali" });
+    fireEvent.click(screen.getByRole("button", { name: "Northlight Studio" }));
+    await screen.findByRole("heading", { name: "Northlight Studio" });
     rerender({ online: false });
     fireEvent.click(screen.getByRole("button", { name: "All workspaces" }));
     await screen.findByRole("table", { name: "Every workspace" });
     // The shop's name is off, and focus is not left on nothing.
-    expect(screen.getByRole("button", { name: "Baan Mali" }).hasAttribute("disabled")).toBe(true);
+    expect(screen.getByRole("button", { name: "Northlight Studio" }).hasAttribute("disabled")).toBe(true);
     expect(document.activeElement).toBe(screen.getByRole("searchbox", { name: "Search workspaces" }));
   });
 
@@ -841,16 +841,16 @@ describe("opening one shop from the table", () => {
     await loaded();
     vi.spyOn(window, "getSelection").mockReturnValue({ toString: () => "Baan" } as Selection);
     fireEvent.click(within(screen.getByRole("table", { name: "Every workspace" })).getAllByRole("row")[1]!, { detail: 1 });
-    expect(screen.queryByRole("heading", { name: "Baan Mali" })).toBeNull();
+    expect(screen.queryByRole("heading", { name: "Northlight Studio" })).toBeNull();
     expect(screen.getByRole("table", { name: "Every workspace" })).toBeTruthy();
   });
 
   it("hands another page of a shop to the console, with the shop's tenant", async () => {
     const { onOpen } = show(reads());
     await loaded();
-    fireEvent.click(screen.getByRole("button", { name: "Baan Mali" }));
-    await screen.findByRole("heading", { name: "Baan Mali" });
-    fireEvent.click(screen.getByRole("button", { name: "Audit for Baan Mali" }));
+    fireEvent.click(screen.getByRole("button", { name: "Northlight Studio" }));
+    await screen.findByRole("heading", { name: "Northlight Studio" });
+    fireEvent.click(screen.getByRole("button", { name: "Audit for Northlight Studio" }));
     expect(onOpen).toHaveBeenCalledWith("t1", "audit");
   });
 });

@@ -26,6 +26,7 @@ import type { ShopRow } from "../lib/protocol";
 import { helpedShop, leftWords } from "../lib/shops";
 import { can } from "../runtime";
 import { startedOrigin, useShowingCache, useSignIn } from "../runtime/link";
+import { chatLinkUrl } from "../chat/chatLink";
 import { selectAsks, selectSidebarBots, shopName, useStore, viewedShopName, type ShopsState } from "../state/store";
 import { useSessions } from "../sessions/sessions";
 import { terminalMark } from "../sessions/terminalState";
@@ -290,7 +291,15 @@ export function Sidebar() {
     why: place === "settled" ? settledWhy(marks[threadRowKey(r.bot, r.thread)]) : null,
     drag: { kind: "thread", bot: r.bot, thread: r.thread },
     ...(canRemove(r) ? { remove: { bot: r.bot, thread: r.thread, title: r.title || untitled } } : {}),
+    ...linkOf(r),
   });
+  // A chat the workspace keeps has a link to copy (item 331b): the web app's hand-off page at the API's own origin, which serves
+  // the web app. Practice and a chat of this Mac have none.
+  const origin = startedOrigin();
+  const linkOf = (r: RecentThread): Pick<RecentItem, "copyLink"> => {
+    const url = origin && r.link ? chatLinkUrl(origin, r.link) : null;
+    return url ? { copyLink: url } : {};
+  };
   const recent = [...parts.pinned.map(item("pinned")), ...parts.recent.map(item(undefined)), ...parts.settled.map(item("settled"))];
   // Manut's row opens the lead's own chat, where its first-week questions and updates arrive; with no team yet, New chat's Home
   const go = (row: PlaceRow) => {

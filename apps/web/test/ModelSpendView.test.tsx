@@ -19,14 +19,14 @@ import { deferred, renderWithApi, stubApi } from "./helpers";
 const NOW = Date.parse("2026-11-23T03:00:00Z");
 
 const SHOPS: Shop[] = [
-  { tenant: "t1", name: "Baan Mali", ownerName: "Fon", lineConnectionId: "line_1", consent: true },
-  { tenant: "t2", name: "Sabai Tea", ownerName: "Dao", consent: false },
+  { tenant: "t1", name: "Northlight Studio", ownerName: "Fon", lineConnectionId: "line_1", consent: true },
+  { tenant: "t2", name: "Willow Tutoring", ownerName: "Dao", consent: false },
 ];
 
 const NONE = { ok: 0, failed: 0, unreadable: 0, abandoned: 0, refused: 0 };
 const OVERRIDE = { capSatang: 30000, setAt: "2026-11-18T03:00:00.000Z", setBy: "ops@manut.test" };
 
-/// Baan Mali's month as the sample world has it: ฿186 spent and ฿0.59 held, for one call in progress, of an operator's
+/// Northlight Studio's month as the sample world has it: ฿186 spent and ฿0.59 held, for one call in progress, of an operator's
 /// ฿300 cap.
 function usage(overrides: Partial<ModelUsage> = {}): ModelUsage {
   return {
@@ -311,7 +311,7 @@ describe("the Model spend page", () => {
       call(1, { at: "2026-11-19T03:00:00.000Z", outcome: "brand_new" }),
     ] }));
 
-    const table = await screen.findByRole("table", { name: "Baan Mali's model calls in November 2026" });
+    const table = await screen.findByRole("table", { name: "Northlight Studio's model calls in November 2026" });
     expect(within(table).getAllByRole("columnheader").map((cell) => cell.textContent))
       .toEqual(["When", "Model", "Tokens", "Cost", "How it ended"]);
     const rows = within(table).getAllByRole("row").slice(1)
@@ -365,8 +365,8 @@ describe("the Model spend page's workspaces near or at their caps", () => {
 
     const items = within(await list()).getAllByRole("listitem");
     expect(items.map((item) => item.textContent)).toEqual([
-      "Sabai TeaAt the capReached its ฿100 cap on 21 November at 10:00, with ฿100 spent.Show",
-      "Baan MaliNear the capReached 80% of its ฿300 cap on 20 November at 10:00, with ฿240.01 spent.Show",
+      "Willow TutoringAt the capReached its ฿100 cap on 21 November at 10:00, with ฿100 spent.Show",
+      "Northlight StudioNear the capReached 80% of its ฿300 cap on 20 November at 10:00, with ฿240.01 spent.Show",
       // A shop the console's own list no longer has is named by its tenant id.
       "t9Near the capReached 80% of its ฿100 cap on 20 November at 10:00, with ฿80 spent.Show",
     ]);
@@ -384,7 +384,7 @@ describe("the Model spend page's workspaces near or at their caps", () => {
     fireEvent.change(screen.getByLabelText("Month"), { target: { value: "2026-10" } });
     await screen.findByRole("region", { name: "October 2026" });
 
-    fireEvent.click(within(await list()).getByRole("button", { name: "Show Sabai Tea's model spend" }));
+    fireEvent.click(within(await list()).getByRole("button", { name: "Show Willow Tutoring's model spend" }));
     await waitFor(() => expect(getModelUsage).toHaveBeenLastCalledWith("t2", undefined));
     expect((screen.getByLabelText("Workspace") as HTMLSelectElement).value).toBe("t2");
     expect((screen.getByLabelText("Month") as HTMLSelectElement).value).toBe("");
@@ -459,7 +459,7 @@ describe("the Model spend page's cap form", () => {
     typeCap("250.50");
     setCap();
     expect((await screen.findByRole("status")).textContent).toBe(
-      "The cap for Baan Mali is now ฿250.50, set by ops@manut.test on 18 November at 10:00. It applies from the next call; calls already in progress keep the budget they hold.");
+      "The cap for Northlight Studio is now ฿250.50, set by ops@manut.test on 18 November at 10:00. It applies from the next call; calls already in progress keep the budget they hold.");
     expect(setModelCap).toHaveBeenCalledTimes(1);
     expect(setModelCap).toHaveBeenCalledWith({ tenant: "t1", capSatang: 25050 });
     await waitFor(() => expect(getModelUsage).toHaveBeenCalledTimes(2));
@@ -470,7 +470,7 @@ describe("the Model spend page's cap form", () => {
     await open({ set: async () => ({ ...SET, capSatang: 999, capOverride: { ...SET.capOverride!, capSatang: 999 } }) });
     typeCap("250");
     setCap();
-    expect((await screen.findByRole("status")).textContent).toContain("The cap for Baan Mali is now ฿9.99, set by");
+    expect((await screen.findByRole("status")).textContent).toContain("The cap for Northlight Studio is now ฿9.99, set by");
   });
 
   it.each([
@@ -522,7 +522,7 @@ describe("the Model spend page's cap form", () => {
     expect(screen.getByText("Removes this workspace's own cap, so the default applies again.")).toBeTruthy();
     fireEvent.click(screen.getByRole("button", { name: "Use the default cap" }));
     expect((await screen.findByRole("status")).textContent)
-      .toBe("The cap for Baan Mali is now ฿200, the default. The override is cleared.");
+      .toBe("The cap for Northlight Studio is now ฿200, the default. The override is cleared.");
     expect(setModelCap).toHaveBeenCalledWith({ tenant: "t1", capSatang: null });
     await waitFor(() => expect(getModelUsage).toHaveBeenCalledTimes(2));
   });
@@ -625,7 +625,7 @@ describe("the Model spend page in the console", () => {
     // The console opens on the Shops table, which also names each shop, so the menu is told apart from it.
     const menu = await screen.findByRole("navigation", { name: "Console" });
     const nav = await within(menu).findByRole("button", { name: "Model spend" });
-    await within(menu).findByRole("button", { name: "Baan Mali" });
+    await within(menu).findByRole("button", { name: "Northlight Studio" });
     fireEvent.click(nav);
     expect(await screen.findByRole("heading", { name: "Model spend" })).toBeTruthy();
     expect(nav.getAttribute("aria-current")).toBe("page");
@@ -639,12 +639,12 @@ describe("the Model spend page in the console", () => {
     expect(within(tile("Monthly cap")).getByText("Set by ops@manut.test on 18 November at 10:00.")).toBeTruthy();
     expect(within(month).getByText("50 calls made, 0 refused at the cap.")).toBeTruthy();
 
-    const table = screen.getByRole("table", { name: "Baan Mali's model calls in November 2026" });
+    const table = screen.getByRole("table", { name: "Northlight Studio's model calls in November 2026" });
     expect(within(table).getAllByRole("row")).toHaveLength(51);
 
     // Going back to a shop leaves the page.
-    fireEvent.click(within(menu).getByRole("button", { name: "Sabai Tea" }));
-    expect(await screen.findByRole("heading", { name: "Sabai Tea" })).toBeTruthy();
+    fireEvent.click(within(menu).getByRole("button", { name: "Willow Tutoring" }));
+    expect(await screen.findByRole("heading", { name: "Willow Tutoring" })).toBeTruthy();
     expect(nav.getAttribute("aria-current")).toBeNull();
   });
 
@@ -669,14 +669,14 @@ describe("the Model spend page in the console", () => {
     fireEvent.click(screen.getByRole("button", { name: "Set cap" }));
     // The practice key has no Access identity, so the answer names nobody.
     expect((await screen.findByRole("status")).textContent)
-      .toMatch(/^The cap for Baan Mali is now ฿250, set by an operator \(no Access identity\)/);
+      .toMatch(/^The cap for Northlight Studio is now ฿250, set by an operator \(no Access identity\)/);
     await waitFor(() => expect(within(tile("Left")).getByText("฿63.41")).toBeTruthy());
     expect(within(tile("Monthly cap")).getByText("฿250")).toBeTruthy();
     expect(screen.getByRole("progressbar").getAttribute("aria-valuenow")).toBe("74");
     expect(within(tile("Monthly cap")).getByText(/^Set by an operator \(no Access identity\)/)).toBeTruthy();
 
     fireEvent.click(screen.getByRole("button", { name: "Audit" }));
-    const log = await screen.findByRole("list", { name: "Baan Mali's audit log" });
+    const log = await screen.findByRole("list", { name: "Northlight Studio's audit log" });
     expect(within(log).getByText("An operator (no Access identity) set the monthly model cap to ฿250.")).toBeTruthy();
   });
 
@@ -687,7 +687,7 @@ describe("the Model spend page in the console", () => {
 
     fireEvent.click(screen.getByRole("button", { name: "Use the default cap" }));
     expect((await screen.findByRole("status")).textContent)
-      .toBe("The cap for Baan Mali is now ฿200, the default. The override is cleared.");
+      .toBe("The cap for Northlight Studio is now ฿200, the default. The override is cleared.");
     await waitFor(() => expect(within(tile("Monthly cap")).getByText("The default. No operator has set one for this workspace.")).toBeTruthy());
     expect(within(tile("Left")).getByText("฿13.41")).toBeTruthy();
     expect((screen.getByRole("button", { name: "Use the default cap" }) as HTMLButtonElement).disabled).toBe(true);
@@ -704,12 +704,12 @@ describe("the Model spend page in the console", () => {
     fireEvent.click(screen.getByRole("button", { name: "Use the default cap" }));
     const list = await screen.findByRole("list", { name: "Near or at the cap this month" });
     const [item] = within(list).getAllByRole("listitem");
-    expect(within(item!).getByText("Baan Mali")).toBeTruthy();
+    expect(within(item!).getByText("Northlight Studio")).toBeTruthy();
     expect(within(item!).getByText("Near the cap")).toBeTruthy();
     expect(within(item!).getByText(/^Reached 80% of its ฿200 cap .+, with ฿1[6-8]\d(\.\d\d)? spent\.$/)).toBeTruthy();
 
     fireEvent.click(screen.getByRole("button", { name: "Audit" }));
-    const log = await screen.findByRole("list", { name: "Baan Mali's audit log" });
+    const log = await screen.findByRole("list", { name: "Northlight Studio's audit log" });
     expect(within(log).getByText(
       "Manut AI noted that the workspace's model spend in November 2026 reached 80% of its monthly cap of ฿200.")).toBeTruthy();
   });

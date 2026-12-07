@@ -137,8 +137,8 @@ const bookOf = (store: Pick<Store, "actions">): Map<string, Pending> => {
   return book;
 };
 
-/** An ask's identity: the chat it was asked in and the request the runtime knows it by, written so no two pairs can run together. */
-const askKey = (bot: string, requestId: string): string => JSON.stringify([bot, requestId]);
+/** An ask's identity: the chat, the request the runtime knows it by and its generation (a reopened ask has a new one and its own reservation), written so no two triples can run together. */
+const askKey = (bot: string, requestId: string, askGen?: number): string => JSON.stringify([bot, requestId, askGen ?? null]);
 
 const elsewhere = (how: "decided" | "ended" | "gone", words: string, who: { choice?: ApprovalChoice; by?: string } = {}): Settlement => ({
   kind: "elsewhere",
@@ -199,7 +199,7 @@ function after(store: Store2, bot: string, id: string, choice: ApprovalChoice, r
   return { kind: "refused", why: "not_taken", words };
 }
 
-async function send(store: Store2, bot: string, item: Pick<ApprovalItem, "id" | "request_id">, choice: ApprovalChoice, by: string | undefined, opts: SettleOptions): Promise<Settlement> {
+async function send(store: Store2, bot: string, item: Pick<ApprovalItem, "id" | "request_id" | "ask_gen">, choice: ApprovalChoice, by: string | undefined, opts: SettleOptions): Promise<Settlement> {
   if (opts.beforeSend) {
     try {
       await opts.beforeSend();
@@ -216,7 +216,12 @@ async function send(store: Store2, bot: string, item: Pick<ApprovalItem, "id" | 
   }
   let run: AnswerRun | undefined;
   try {
-    run = await (by ? store.actions.respondApproval(item.request_id, choice, bot, by) : store.actions.respondApproval(item.request_id, choice, bot));
+    // The generation goes only when the card carries one, so a call without it keeps the exact arguments it always had.
+    run = await (item.ask_gen !== undefined
+      ? store.actions.respondApproval(item.request_id, choice, bot, by, item.ask_gen)
+      : by
+        ? store.actions.respondApproval(item.request_id, choice, bot, by)
+        : store.actions.respondApproval(item.request_id, choice, bot));
   } catch (e) {
     // respondApproval says what happened instead of throwing, so this is a call that failed after it may have begun
     return { kind: "unknown", words: errText(e) };
@@ -234,13 +239,13 @@ async function send(store: Store2, bot: string, item: Pick<ApprovalItem, "id" | 
 export async function settleApprovalOutcome(
   store: Store2,
   bot: string,
-  item: Pick<ApprovalItem, "id" | "request_id">,
+  item: Pick<ApprovalItem, "id" | "request_id" | "ask_gen">,
   choice: ApprovalChoice,
   by?: string,
   opts: SettleOptions = {},
 ): Promise<Settlement> {
   const book = bookOf(store);
-  const key = askKey(bot, item.request_id);
+  const key = askKey(bot, item.request_id, item.ask_gen);
   for (let waiting = book.get(key); waiting; waiting = book.get(key)) {
     const first = await waiting;
     if (first.kind === "accepted") {
@@ -275,7 +280,7 @@ export async function settleApprovalOutcome(
 export async function settleApproval(
   store: Pick<Store, "getState" | "actions">,
   bot: string,
-  item: Pick<ApprovalItem, "id" | "request_id">,
+  item: Pick<ApprovalItem, "id" | "request_id" | "ask_gen">,
   choice: ApprovalChoice,
   by?: string,
   opts?: SettleOptions,
@@ -289,7 +294,7 @@ export async function settleApproval(
 export async function passOn(
   store: Pick<Store, "getState" | "actions">,
   bot: string,
-  item: Pick<ApprovalItem, "id" | "request_id">,
+  item: Pick<ApprovalItem, "id" | "request_id" | "ask_gen">,
   note: string,
 ): Promise<string | null> {
   await store.actions.passOnApproval(item.request_id, note, bot);
@@ -333,7 +338,7 @@ function judgeQuestion(store: Store2, bot: string, item: Pick<ClarifyItem, "id">
 /** The options a question's settlement takes: the approval's, with `seen` reading the question. */
 export type QuestionOptions = Omit<SettleOptions, "seen"> & { readonly seen?: (canonical: ClarifyItem) => string | null };
 
-async function sendQuestion(store: Store2, bot: string, item: Pick<ClarifyItem, "id" | "request_id">, answer: string | ClarifyAnswers, opts: QuestionOptions): Promise<QuestionSettlement> {
+async function sendQuestion(store: Store2, bot: string, item: Pick<ClarifyItem, "id" | "request_id" | "ask_gen">, answer: string | ClarifyAnswers, opts: QuestionOptions): Promise<QuestionSettlement> {
   if (opts.beforeSend) {
     try {
       await opts.beforeSend();
@@ -344,7 +349,7 @@ async function sendQuestion(store: Store2, bot: string, item: Pick<ClarifyItem, 
     }
   }
   try {
-    await store.actions.respondClarify(item.request_id, answer, bot);
+    await (item.ask_gen === undefined ? store.actions.respondClarify(item.request_id, answer, bot) : store.actions.respondClarify(item.request_id, answer, bot, item.ask_gen));
   } catch (e) {
     return { kind: "unknown", words: errText(e) };
   }
@@ -363,13 +368,13 @@ async function sendQuestion(store: Store2, bot: string, item: Pick<ClarifyItem, 
 export async function settleQuestionOutcome(
   store: Store2,
   bot: string,
-  item: Pick<ClarifyItem, "id" | "request_id">,
+  item: Pick<ClarifyItem, "id" | "request_id" | "ask_gen">,
   answer: string | ClarifyAnswers,
   opts: QuestionOptions = {},
 ): Promise<QuestionSettlement> {
   const book = bookOf(store);
   // its own shape, so a question and an approval that shared a request id would never share a reservation
-  const key = JSON.stringify([bot, item.request_id, "question"]);
+  const key = JSON.stringify([bot, item.request_id, "question", item.ask_gen ?? null]);
   for (let waiting = book.get(key); waiting; waiting = book.get(key)) {
     const first = await waiting;
     if (first.kind === "accepted") {
@@ -397,7 +402,7 @@ export async function settleQuestionOutcome(
 }
 
 /** `settleQuestionOutcome` as the one line a card reads: null once this caller's answer was taken, otherwise why not. */
-export async function settleQuestion(store: Store2, bot: string, item: Pick<ClarifyItem, "id" | "request_id">, answer: string | ClarifyAnswers, opts?: QuestionOptions): Promise<string | null> {
+export async function settleQuestion(store: Store2, bot: string, item: Pick<ClarifyItem, "id" | "request_id" | "ask_gen">, answer: string | ClarifyAnswers, opts?: QuestionOptions): Promise<string | null> {
   const settled = await settleQuestionOutcome(store, bot, item, answer, opts);
   return settled.kind === "accepted" ? null : settled.words;
 }

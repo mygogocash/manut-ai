@@ -17,7 +17,7 @@ const isChannel = (v: unknown): v is Channel => (CHANNELS as readonly unknown[])
 
 /** What the person does, as the first run's chips offer it (item 329): any number, none required. Manut uses them to
  *  suggest its first starter cards. */
-export const DOES = ["products", "service", "food", "content", "other"] as const;
+export const DOES = ["products", "service", "food", "content", "coding", "other"] as const;
 export type Does = (typeof DOES)[number];
 
 /** The most characters a workspace name has (the flow's "Names are 1 to 40 characters"). */

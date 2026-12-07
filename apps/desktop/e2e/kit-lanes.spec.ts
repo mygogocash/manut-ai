@@ -8,9 +8,9 @@
 import { expect, test, type Page } from "@playwright/test";
 import { openCode } from "./start";
 
-const ROOT = "/home/you/code/baanmali-preorder";
+const ROOT = "/home/you/code/northlight-portal";
 /** Where the mock shell makes this project's lanes' folders, as lane.rs names them. */
-const LANES = "/home/you/.manut/lanes/baanmali-preorder";
+const LANES = "/home/you/.manut/lanes/northlight-portal";
 
 /** A Claude Code session in `cwd`, started with `first`. */
 async function startIn(page: Page, first: string, cwd = ROOT): Promise<string> {
@@ -70,7 +70,7 @@ test("the + menu's Chat with Kit starts a lane: a New session chat in the chip's
   // its New session chat, in that folder: nothing runs until the first message, which names the lane's branch
   const chat = page.getByTestId("session-chat");
   await expect(chat).toHaveAttribute("data-draft", "true");
-  await expect(page.getByTestId("draft-note")).toHaveText("Claude Code starts in baanmali-preorder with your first message");
+  await expect(page.getByTestId("draft-note")).toHaveText("Claude Code starts in northlight-portal with your first message");
   await expect(page.getByTestId("session-way-chat")).toHaveAttribute("aria-checked", "true");
   expect((await calls(page)).filter((c) => c.op === "chat.start" || c.op === "start")).toEqual([]);
   await page.getByTestId("composer").fill("Add a PromptPay QR to the checkout.");
@@ -118,7 +118,7 @@ test("New lane in the Lanes band opens the + menu on Chat with Kit, in this proj
   await menu.getByTestId("session-chat-claude").click();
   await expect(menu).toHaveCount(0);
   await expect(page.getByTestId("session-chat")).toHaveAttribute("data-draft", "true");
-  await expect(page.getByTestId("draft-note")).toHaveText("Claude Code starts in baanmali-preorder with your first message");
+  await expect(page.getByTestId("draft-note")).toHaveText("Claude Code starts in northlight-portal with your first message");
 });
 
 test("a lane gets a branch and a folder of its own, made from the branch the developer's folder is on, which stays on it", async ({ page }) => {
@@ -223,23 +223,23 @@ test("is Reverted after the turn is taken back, and the next turn is a lane at w
 test("two lanes work at once, each in a folder of its own on its own branch, both made from the developer's branch", async ({ page }) => {
   const a = await startIn(page, "Thai date format");
   await send(page, a, "/kit slow");
-  const b = await startIn(page, "Fix stock sync with Shopee");
+  const b = await startIn(page, "Fix invoice sync with Xero");
   await openCode(page);
   // the second lane is made while the first works, from main: never joined to the first's branch, never stacked on it
   await expect(lane(page, a).getByTestId("lane-branch")).toHaveText("kit/thai-date-format");
-  await expect(lane(page, b).getByTestId("lane-branch")).toHaveText("kit/fix-stock-sync-shopee");
-  await expect(lane(page, b).getByTestId("lane-branch")).toHaveAttribute("title", `Made from main, in a folder of its own: ${LANES}/fix-stock-sync-shopee. Kit never pushes or merges from here.`);
+  await expect(lane(page, b).getByTestId("lane-branch")).toHaveText("kit/fix-invoice-sync-xero");
+  await expect(lane(page, b).getByTestId("lane-branch")).toHaveAttribute("title", `Made from main, in a folder of its own: ${LANES}/fix-invoice-sync-xero. Kit never pushes or merges from here.`);
   await expect(lane(page, a).getByTestId("lane-state")).toContainText("Running tests");
   // each agent works in its own folder, at the same time
   await send(page, b, "/kit pass");
   await expect(lane(page, b).getByTestId("lane-state")).toHaveText("Checked: 14 tests passed");
   await expect(lane(page, a).getByTestId("lane-state")).toHaveText("Checked: 14 tests passed", { timeout: 10_000 });
-  expect((await calls(page)).filter((c) => c.op === "chat.start").map((c) => c.cwd)).toEqual([`${LANES}/thai-date-format`, `${LANES}/fix-stock-sync-shopee`]);
+  expect((await calls(page)).filter((c) => c.op === "chat.start").map((c) => c.cwd)).toEqual([`${LANES}/thai-date-format`, `${LANES}/fix-invoice-sync-xero`]);
   expect(await branchOf(page)).toBe("main");
   // a lane started after the first stopped is made from main too
-  const c = await startIn(page, "Rename the pre-order page");
+  const c = await startIn(page, "Rename the client portal page");
   await openCode(page);
-  await expect(lane(page, c).getByTestId("lane-branch")).toHaveAttribute("title", `Made from main, in a folder of its own: ${LANES}/rename-pre-order-page. Kit never pushes or merges from here.`);
+  await expect(lane(page, c).getByTestId("lane-branch")).toHaveAttribute("title", `Made from main, in a folder of its own: ${LANES}/rename-client-portal-page. Kit never pushes or merges from here.`);
 });
 
 test("a name that is taken gets a number, and a folder that is no repository gets no branch", async ({ page }) => {

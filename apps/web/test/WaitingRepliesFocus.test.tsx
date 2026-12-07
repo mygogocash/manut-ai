@@ -11,7 +11,7 @@ import { deferred, stubApi } from "./helpers";
 // card now is, or back to what it came from, only while focus is still on that button or nowhere, and puts it where it can be read.
 
 const NOW = Date.parse("2026-12-04T07:00:00Z");
-const SHOP: Shop = { tenant: "t1", name: "Baan Mali", ownerName: "Fon", lineConnectionId: "line_1", consent: true,
+const SHOP: Shop = { tenant: "t1", name: "Northlight Studio", ownerName: "Fon", lineConnectionId: "line_1", consent: true,
   ownerLinkedAt: "2026-12-01T03:00:00.000Z" };
 const FAILED: OwnerCard = { state: "failed", attempts: 1, lastTriedAt: "2026-12-04T05:00:00.000Z", reason: "provider_429" };
 const SENT_NOW: OwnerCard = { state: "sent", attempts: 2, lastTriedAt: new Date(NOW).toISOString(), sentAt: new Date(NOW).toISOString() };

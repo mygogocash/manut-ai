@@ -215,7 +215,10 @@ export function useCloudAccount(client: CloudClient, w: CloudWords, clock: () =>
           startWait(sent.refusal.retryAfter);
         }
         const text = sendWords(w, sent.refusal);
-        setCodeError((current) => ({ text, ended: current?.ended ?? false }));
+        // A resend that went unanswered may still have reached the server, which replaces the code and emails the new one,
+        // so the card takes a code again; it stays ended only where the server has refused (CodeRabbit on #529).
+        const unclear = sent.refusal.kind === "offline" || sent.refusal.kind === "failed";
+        setCodeError((current) => ({ text, ended: unclear ? false : (current?.ended ?? false) }));
         return;
       }
       // A new code replaces the one before, so the box empties and the old answer goes with it.
@@ -231,6 +234,8 @@ export function useCloudAccount(client: CloudClient, w: CloudWords, clock: () =>
     if (phase.name !== "code" || typed.length !== CODE_LENGTH || codeError?.ended) return Promise.resolve();
     const address = phase.sentTo;
     let signedIn = false;
+    // The workspaces a recovered sign-in already read, so the card shows them and does not read again.
+    let recovered: readonly CloudWorkspace[] | null = null;
     return once("signIn", async () => {
       setCodeError(null);
       setNotice(null);
@@ -251,6 +256,7 @@ export function useCloudAccount(client: CloudClient, w: CloudWords, clock: () =>
             setCode("");
             setResendAt(null);
             signedIn = true;
+            recovered = saved.value.workspaces;
             return;
           }
         }
@@ -261,7 +267,17 @@ export function useCloudAccount(client: CloudClient, w: CloudWords, clock: () =>
       setCode("");
       setResendAt(null);
       signedIn = true;
-    }).then(() => (signedIn && live.current ? check() : undefined));
+    }).then(() => {
+      if (!signedIn || !live.current) return undefined;
+      // The read that recovered the sign-in is the answer: a second one failing would show unreachable over a session that
+      // was just found (CodeRabbit on #529). It invalidates any older check, as a new one would.
+      if (recovered) {
+        seq.current += 1;
+        setPhase({ name: "in", workspaces: recovered });
+        return undefined;
+      }
+      return check();
+    });
   }
 
   /** Typing or pasting in the code box. The sixth digit signs in with no extra press, as on the web; a box that was full and
@@ -282,6 +298,7 @@ export function useCloudAccount(client: CloudClient, w: CloudWords, clock: () =>
 
   /** Into the address step from the signed-out card. */
   function start(): void {
+    setSignOutError(null);
     setEmailError(null);
     setPhase({ name: "email" });
   }
@@ -327,9 +344,13 @@ export function useCloudAccount(client: CloudClient, w: CloudWords, clock: () =>
       // The check this sign-out just invalidated can never answer now, so a card still on "Checking your account" would
       // stay there for good. The server has ended the session, so the card leaves it for the signed-out one; the cleanup
       // error below is still said where the card shows it, and the next check finishes the cleanup.
-      if (over) setPhase((was) => (was.name === "checking" ? { name: "out" } : was));
+      // A card still on "in" leaves it too: the server ended the session, and the frame keeps the workspace list while the
+      // phase is "in" (CodeRabbit on #571).
+      if (over) setPhase((was) => (was.name === "checking" || was.name === "in" ? { name: "out" } : was));
       if (!result.ok) {
-        setSignOutError(offline(result.refusal) ? w.signOutOffline : w.signOutFailed);
+        // Both other messages begin "You're still signed in", which is false once the server has ended the session: the card
+        // is on the signed-out one then, and says what is left to do.
+        setSignOutError(over ? w.signOutEnded : offline(result.refusal) ? w.signOutOffline : w.signOutFailed);
         return;
       }
       setCode("");
@@ -432,6 +453,7 @@ function AccountView({ a, w }: { a: CloudAccountState; w: CloudWords }) {
       content = (
         <>
           <p className="hint">{w.body}</p>
+          {a.signOutError ? <p role="alert">{a.signOutError}</p> : null}
           <Button kind="secondary" testId="cloud-start" onClick={a.start}>
             {w.start}
           </Button>
