@@ -5,11 +5,11 @@ import { describe, expect, it } from "vitest";
 import { APP_PAGES, HOOD_PAGES } from "../pages";
 import { GROUPS, HOOD_IDS, mayOpen, pagesOf, type Viewer } from "./groups";
 
-const owner: Viewer = { people: true, consent: true };
+const owner: Viewer = { people: true, consent: true, security: true };
 /** an owner whose runtime has no shop people and no cloud work (the demo runtime, a websocket one) */
-const bare: Viewer = { people: false, consent: false };
+const bare: Viewer = { people: false, consent: false, security: false };
 /** a helper at someone else's shop: the runtime has people, but they are not the owner, so no Permission */
-const helper: Viewer = { people: true, consent: false };
+const helper: Viewer = { people: true, consent: false, security: false };
 
 describe("the groups", () => {
   it("are You, then Shop, then App, each named in the dictionary", () => {
@@ -36,7 +36,7 @@ describe("the groups", () => {
 describe("what an owner is shown", () => {
   it("is You (their details, their keys, their voice), the Shop's team, people and permission, then the App's own pages", () => {
     expect(pagesOf("you", owner)).toEqual(["general", "appearance", "shortcuts", "ai", "voice"]);
-    expect(pagesOf("shop", owner)).toEqual(["bots", "people", "consent", "sharing"]);
+    expect(pagesOf("shop", owner)).toEqual(["bots", "people", "consent", "security", "sharing"]);
     expect(pagesOf("app", owner)).toEqual(["updates"]);
   });
 
@@ -55,6 +55,10 @@ describe("what a helper is shown", () => {
     expect(pagesOf("app", helper)).toEqual(pagesOf("app", owner));
     expect(pagesOf("shop", helper)).toEqual(["bots", "people", "sharing"]);
     expect(pagesOf("shop", helper)).not.toContain("consent");
+    expect(pagesOf("shop", helper)).not.toContain("security");
+    expect(mayOpen("security", helper)).toBe(false);
+    expect(mayOpen("security", owner)).toBe(true);
+    expect(mayOpen("security", bare)).toBe(false);
   });
 });
 

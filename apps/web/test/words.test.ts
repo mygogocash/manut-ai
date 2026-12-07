@@ -1083,6 +1083,19 @@ describe("the audit log's words for the owner's linked account", () => {
       .toBe("Mint signed out on a device.");
   });
 
+  it("says what the owner let a helper do and which device they signed out, by name, never the hours (item 237k)", () => {
+    const mint = { "helper-1": "Mint" };
+    const of = { subject: { helperId: "helper-1" } };
+    expect(said({ actor: owner, action: "helper.hours_allowed", ...of }, mint))
+      .toBe("Fon (linked account owner-1) let Mint set their usual hours.");
+    expect(said({ actor: owner, action: "helper.hours_disallowed", ...of }))
+      .toBe("Fon (linked account owner-1) stopped a helper setting their usual hours.");
+    expect(said({ actor: helper, action: "helper.hours_set", ...of }, mint)).toBe("Mint set their usual hours.");
+    expect(said({ actor: helper, action: "helper.hours_cleared", ...of }, mint)).toBe("Mint cleared their usual hours.");
+    expect(said({ actor: owner, action: "helper.device_signed_out", ...of }, mint))
+      .toBe("Fon (linked account owner-1) signed Mint out on one device.");
+  });
+
   it("says how a workspace its owner made came to be, by the owner's linked account, never by an operator", () => {
     const made = { subject: { ownerAccountId: "owner-1" } };
     expect(said({ actor: owner, action: "shop.created" })).toBe("Fon (linked account owner-1) created the workspace.");

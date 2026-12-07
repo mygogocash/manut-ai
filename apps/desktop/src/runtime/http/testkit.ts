@@ -953,7 +953,8 @@ function teamMemberRoutes(api: FakeApi, owned: Owned, now: () => number): void {
     if (!held || held.shop !== shop) return { status: 404, json: { error: "approval_not_found" } };
     const decided = decideTransition(held.record, { requestId: body.approval, seenRevision: body.seenRevision,
       optionId: body.approve ? "remove" : "keep", decidedBy: "test-owner", role: "owner" }, { now: now(), running: {} });
-    if (!decided.result.ok) return { status: 409, json: { error: decided.result.refused } };
+    // As apps/api's removal approval says it: a decision that came after the ten minutes is 410 approval_expired, not 409.
+    if (!decided.result.ok) return decided.result.refused === "expired" ? { status: 410, json: { error: "approval_expired" } } : { status: 409, json: { error: decided.result.refused } };
     if (decided.next) held.record = decided.next;
     return { status: 200, json: { decision: decided.result.decision } };
   }));
@@ -964,6 +965,8 @@ function teamMemberRoutes(api: FakeApi, owned: Owned, now: () => number): void {
     if (!held || held.shop !== shop) return { status: 404, json: { error: "approval_not_found" } };
     if ((held.record.request.detail as { memberId: string }).memberId !== body.member) return { status: 409, json: { error: "approval_mismatch" } };
     if (held.consumed) return { status: 409, json: { error: "approval_consumed" } };
+    // The approval is good for ten minutes however it was decided; a removal after that is 410 and changes nothing.
+    if (now() >= held.record.request.expiresAt!) return { status: 410, json: { error: "approval_expired" } };
     if (held.record.status !== "decided" || held.record.decision.optionId !== "remove") return { status: 409, json: { error: "approval_required" } };
     if ((held.record.request.expiresAt ?? Infinity) <= now()) return { status: 409, json: { error: "approval_expired" } };
     held.consumed = true;
