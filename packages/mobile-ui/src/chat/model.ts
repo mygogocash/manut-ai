@@ -90,7 +90,9 @@ export function reconcile(outgoing: readonly Outgoing[], messages: readonly Mess
   const gone = new Map<number, string>();
   const order = [...outgoing].sort((a, b) => Number(a.receipt === "failed") - Number(b.receipt === "failed") || a.key - b.key);
   for (const out of order) {
-    const hit = messages.find((m) => m.role === "user" && !out.before.has(m.id) && !taken.has(m.id) && m.text.trim() === out.text.trim());
+    // A file sent with no words (item 343c) has no words to match by: it is the message that has no words and names a file, so a
+    // wordless message of any other kind never answers it.
+    const hit = messages.find((m) => m.role === "user" && !out.before.has(m.id) && !taken.has(m.id) && m.text.trim() === out.text.trim() && (out.text.trim() !== "" || !!m.files?.length));
     if (!hit) continue;
     taken.add(hit.id);
     gone.set(out.key, hit.id);
