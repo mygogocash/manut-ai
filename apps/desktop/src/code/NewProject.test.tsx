@@ -73,11 +73,15 @@ describe("the steps", () => {
       why: null,
     };
     const html = draw(step);
-    expect(words(html)).toContain(t("proj.cloningStage", { name: "shop-site", stage: t("proj.stage.receiving"), percent: 67 }));
+    const expected = t("proj.cloningStage", { name: "shop-site", stage: t("proj.stage.receiving"), percent: 67 });
+    expect(words(html)).toContain(expected);
     expect(html).toContain('role="progressbar"');
     expect(html).toContain('aria-valuenow="67"');
+    expect(html).toContain(`aria-valuetext="${expected}"`);
     expect(html).toContain('data-stage="receiving"');
     expect(html).toContain("width:67%");
+    // Streamed percentage ticks use progressbar semantics instead of queueing live-region status updates.
+    expect(html).not.toContain('role="status"');
   });
 
   it("draws the GitHub repository picker in ready, filtered, empty, signed-out, missing-gh, and failed states (item 258b)", () => {

@@ -131,9 +131,12 @@ function CloneWait({ name, progress }: { name: string; progress?: CloneProgress 
   }, []);
   if (progress) {
     const stage = t(`proj.stage.${progress.stage}` as Key);
+    const summary = t("proj.cloningStage", { name, stage, percent: progress.percent });
+    // Expose percentage progress through the progressbar role (`aria-valuetext`) instead of `role="status"` so every 1%
+    // tick does not flood screen readers with live-region announcements.
     return (
-      <div className="np-progress" role="status" data-testid="np-clone-wait">
-        <p className="mut">{t("proj.cloningStage", { name, stage, percent: progress.percent })}</p>
+      <div className="np-progress" data-testid="np-clone-wait">
+        <p className="mut">{summary}</p>
         <div
           className="np-bar"
           role="progressbar"
@@ -141,6 +144,7 @@ function CloneWait({ name, progress }: { name: string; progress?: CloneProgress 
           aria-valuemin={0}
           aria-valuemax={100}
           aria-valuenow={progress.percent}
+          aria-valuetext={summary}
           data-testid="np-clone-bar"
           data-stage={progress.stage}
         >
@@ -166,6 +170,7 @@ function RepoPicker({
   onFilter,
   onPick,
   onRetry,
+  focusFallback,
 }: {
   picker: RepoPickerState;
   filter: string;
@@ -174,6 +179,7 @@ function RepoPicker({
   onFilter?: (query: string) => void;
   onPick?: (fullName: string) => void;
   onRetry?: () => void;
+  focusFallback?: () => void;
 }) {
   if (picker.kind === "idle") return null;
   if (picker.kind === "loading") {
@@ -203,7 +209,17 @@ function RepoPicker({
       <div className="np-repos-fail" data-testid="np-repos-note">
         <p className="mut">{t("proj.reposFailed", { error: maskSecrets(list.error) })}</p>
         {onRetry && (
-          <button type="button" className="lk" disabled={busy} onClick={onRetry} data-testid="np-repos-retry">
+          <button
+            type="button"
+            className="lk"
+            disabled={busy}
+            onClick={() => {
+              // Move focus before retrying unmounts this button so keyboard focus stays inside the clone panel.
+              focusFallback?.();
+              onRetry();
+            }}
+            data-testid="np-repos-retry"
+          >
             {t("proj.reposRetry")}
           </button>
         )}
@@ -294,6 +310,7 @@ function doneLine(d: ReviewDone): string {
 }
 
 export function NewProjectView(p: NewProjectViewProps) {
+  const cloneUrlRef = useRef<HTMLInputElement>(null);
   const s = p.step;
   if (s.at === "closed") return null;
   if (s.at === "form") {
@@ -344,11 +361,12 @@ export function NewProjectView(p: NewProjectViewProps) {
               {...(p.onRepoFilter ? { onFilter: p.onRepoFilter } : {})}
               {...(p.onPickRepo ? { onPick: p.onPickRepo } : {})}
               {...(p.onRetryRepos ? { onRetry: p.onRetryRepos } : {})}
+              focusFallback={() => cloneUrlRef.current?.focus()}
             />
           )}
           <label>
             <span>{t("proj.cloneUrl")}</span>
-            <input type="text" value={s.url} disabled={s.busy} onChange={(e) => p.onUrl(e.currentTarget.value)} spellCheck={false} autoComplete="off" data-testid="np-clone-url" />
+            <input ref={cloneUrlRef} type="text" value={s.url} disabled={s.busy} onChange={(e) => p.onUrl(e.currentTarget.value)} spellCheck={false} autoComplete="off" data-testid="np-clone-url" />
           </label>
           <p className="mut">{t("proj.cloneUrlHint")}</p>
           <label>

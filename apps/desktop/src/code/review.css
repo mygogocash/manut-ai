@@ -234,10 +234,5 @@
 .review .np-bar-fill {
   height: 100%;
   background: var(--aui-primary);
-  transition: width 120ms linear;
-}
-@media (prefers-reduced-motion: reduce) {
-  .review .np-bar-fill {
-    transition: none;
-  }
+  transition: width var(--tr-hover);
 }

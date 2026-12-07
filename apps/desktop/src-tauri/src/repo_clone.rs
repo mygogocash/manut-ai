@@ -214,11 +214,12 @@ pub(crate) fn list_repos_with(exe: &Path) -> GithubRepoList {
         },
         Ok(ran) => {
             // Confirm sign-in state using `gh auth status`'s exit code rather than matching localized stderr phrases.
-            let signed_in = matches!(
+            // Only an explicit non-zero exit means signed out; a timeout or spawn error on `auth status` stays `Failed`.
+            let not_signed_in = matches!(
                 tasks::run_env_capped(exe, &tasks::auth_argv(Source::Github), &host_env, &SCRUB, AUTH_CHECK_TIMEOUT, 64 * 1024),
-                Ok(tasks::Ran { code: Some(0), .. })
+                Ok(tasks::Ran { code: Some(c), .. }) if c != 0
             );
-            if !signed_in {
+            if not_signed_in {
                 GithubRepoList { state: RepoListState::NotSignedIn, repos: vec![], error: String::new() }
             } else {
                 GithubRepoList { state: RepoListState::Failed, repos: vec![], error: tasks::error_line(&ran.err) }
@@ -450,10 +451,16 @@ where
             Ok(None) if start.elapsed() >= limit => {
                 let _ = child.kill();
                 let _ = child.wait();
+                let _ = reader.join();
                 return Err(format!("git did not answer within {} seconds", limit.as_secs()));
             }
             Ok(None) => std::thread::sleep(Duration::from_millis(40)),
-            Err(e) => return Err(e.to_string()),
+            Err(e) => {
+                let _ = child.kill();
+                let _ = child.wait();
+                let _ = reader.join();
+                return Err(e.to_string());
+            }
         }
     };
     let err = reader.join().unwrap_or_default();
@@ -649,6 +656,17 @@ exit 1"#,
         assert_eq!(failed.state, RepoListState::Failed);
         assert!(failed.error.contains("HTTP 502"));
         assert!(!failed.error.contains("ghp_abcdefghijklmnopqrstuvwxyz0123456789"));
+
+        // Killed by signal on `auth status` (code == None) -> treated as Failed, never misclassified as NotSignedIn.
+        let sig_gh = write(
+            "gh-sig",
+            r#"if [ "$1" = "auth" ]; then kill -9 $$; fi
+echo "transient gateway error" >&2
+exit 1"#,
+        );
+        let sig = list_repos_with(&sig_gh);
+        assert_eq!(sig.state, RepoListState::Failed);
+        assert!(sig.error.contains("transient gateway error"));
 
         let _ = fs::remove_dir_all(h);
     }
