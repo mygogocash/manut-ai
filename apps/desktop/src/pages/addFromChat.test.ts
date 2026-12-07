@@ -30,6 +30,9 @@ describe("matchAddFromChat", () => {
     expect(matchAddFromChat("Add another one to the invoice")).toBeNull();
     expect(matchAddFromChat("Please don't add a new team member yet")).toBeNull();
     expect(matchAddFromChat("Don\u2019t add Nam")).toBeNull();
+    expect(matchAddFromChat("Please do not ever add Nam")).toBeNull();
+    expect(matchAddFromChat("Never really add a new team member")).toBeNull();
+    expect(matchAddFromChat("Don't just add Pim yet")).toBeNull();
     expect(matchAddFromChat("I don't need a teammate for accounting.")).toBeNull();
     expect(matchAddFromChat("Don\u2019t want a new assistant for Instagram")).toBeNull();
     expect(matchAddFromChat("I do not need a team member for LINE")).toBeNull();

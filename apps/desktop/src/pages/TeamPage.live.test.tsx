@@ -80,8 +80,8 @@ vi.mock("../runtime", async (original) => ({
 }));
 vi.mock("../ui", async (original) => ({ ...(await original<typeof import("../ui")>()), Avatar: () => null }));
 vi.mock("./TeamPeople", () => ({ TeamPeople: () => null }));
-vi.mock("../jobs/useJobs", () => ({ useJobs: () => [] }));
-vi.mock("../palette/place", () => ({ usePlace: () => undefined }));
+vi.mock("./RecentWork", async (original) => ({ ...(await original<typeof import("./RecentWork")>()), useJobs: () => [] }));
+vi.mock("../palette/places", async (original) => ({ ...(await original<typeof import("../palette/places")>()), usePlace: () => undefined }));
 
 const { TeamPage } = await import("./TeamPage");
 
