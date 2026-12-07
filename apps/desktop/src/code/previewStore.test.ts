@@ -619,7 +619,27 @@ describe("re-adopting shell-owned previews across a reload (item 269b)", () => {
     expect(host.calls.filter((c) => c.op === "stop")).toEqual([{ op: "stop", id: 71 }]);
   });
 
-  it("invalidates stale readPreview responses when cancelled on pane close", async () => {
+  it("drops a pending read when the pane closes, with no replacement read to supersede it", async () => {
+    let resolveRead!: (p: PreviewProject) => void;
+    const h: PreviewHost = {
+      kind: "mock",
+      startWait: 60_000,
+      read: () => new Promise<PreviewProject>((r) => (resolveRead = r)),
+      start: (dir, argv, pkg, env, onEvent) => host.start(dir, argv, pkg, env, onEvent),
+      stop: (id) => host.stop(id),
+      open: (url) => host.open(url),
+    };
+    setPreviewTestHooks({ host: h, clock });
+    const pending = readPreview(KEY, DIR);
+    cancelPreviewRead(KEY);
+    expect(previewRecord(KEY).reading).toBe(false);
+    resolveRead({ packageJson: PACKAGE, files: ["package.json"], envExample: null });
+    await expect(pending).resolves.toBeNull();
+    expect(previewRecord(KEY).plan).toBeNull();
+    expect(previewRecord(KEY).project).toBeNull();
+  });
+
+  it("invalidates a stale readPreview response superseded by a newer read", async () => {
     let resolveFirst!: (p: PreviewProject) => void;
     let callCount = 0;
     const h: PreviewHost = {
@@ -640,7 +660,6 @@ describe("re-adopting shell-owned previews across a reload (item 269b)", () => {
     };
     setPreviewTestHooks({ host: h, clock });
     const first = readPreview(KEY, DIR);
-    cancelPreviewRead(KEY);
     const second = readPreview(KEY, DIR);
     await second;
     expect(previewRecord(KEY).plan).toMatchObject({ label: "pnpm run dev" });
@@ -648,5 +667,103 @@ describe("re-adopting shell-owned previews across a reload (item 269b)", () => {
     resolveFirst({ packageJson: JSON.stringify({ scripts: { build: "vite build" } }), files: ["package.json"], envExample: null });
     await first;
     expect(previewRecord(KEY).plan).toMatchObject({ label: "pnpm run dev" });
+  });
+
+  it("keeps the first printed address and the newest lines when the adoption buffer overflows", async () => {
+    let releaseAdopt!: () => void;
+    let adoptEmit: ((ev: PreviewEvent) => void) | null = null;
+    const h: PreviewHost = {
+      kind: "mock",
+      startWait: 60_000,
+      read: (dir) => host.read(dir),
+      start: (dir, argv, pkg, env, onEvent) => host.start(dir, argv, pkg, env, onEvent),
+      stop: (id) => host.stop(id),
+      open: (url) => host.open(url),
+      list: async () => [{ id: 81, folder: DIR, label: "pnpm run dev", since: 1_000, sessionKey: KEY, exited: false }],
+      adopt: async (id, onEvent) => {
+        adoptEmit = onEvent;
+        await new Promise<void>((r) => (releaseAdopt = r));
+        return { id, folder: DIR, label: "pnpm run dev", since: 1_000, sessionKey: KEY, urlLines: [], lines: [], exit: null };
+      },
+    };
+    setPreviewTestHooks({ host: h, clock });
+    const p = adoptPreviews(() => [{ key: KEY, dir: DIR }]);
+    await settle();
+    adoptEmit!({ event: "lines", lines: ["  Local:   http://localhost:5173/"] });
+    for (let i = 0; i < 600; i++) adoptEmit!({ event: "lines", lines: [`flood-${i}`] });
+    releaseAdopt();
+    await p;
+    expect(run()).toMatchObject({ phase: "running", id: 81, url: "http://localhost:5173/" });
+    expect(run().lines.at(-1)).toBe("flood-599");
+  });
+
+  it("Start does not read or launch after its session closed while it waited for an adoption", async () => {
+    let releaseAdopt!: () => void;
+    const h: PreviewHost = {
+      kind: "mock",
+      startWait: 60_000,
+      read: (dir) => host.read(dir),
+      start: (dir, argv, pkg, env, onEvent) => host.start(dir, argv, pkg, env, onEvent),
+      stop: (id) => host.stop(id),
+      open: (url) => host.open(url),
+      list: async () => [{ id: 91, folder: DIR, label: "pnpm run dev", since: 1_000, sessionKey: KEY, exited: true }],
+      adopt: async (id) => {
+        await new Promise<void>((r) => (releaseAdopt = r));
+        return { id, folder: DIR, label: "pnpm run dev", since: 1_000, sessionKey: KEY, urlLines: [], lines: [], exit: { code: 0, stopped: false } };
+      },
+    };
+    setPreviewTestHooks({ host: h, clock });
+    const adopted = adoptPreviews(() => [{ key: KEY, dir: DIR }]);
+    await settle();
+    const start = startPreview(KEY, DIR, []);
+    await settle();
+    forgetPreview(KEY);
+    releaseAdopt();
+    await adopted;
+    await start;
+    expect(host.ops()).not.toContain("start");
+    expect(host.ops()).not.toContain("read");
+    expect(previewRecord(KEY).dir).toBe("");
+  });
+
+  it("Start waits for an adoption that began during Run approval and launches nothing over it", async () => {
+    const run1 = { commands: ["pnpm dev"], hash: "run-one", allowed: false, refused: null };
+    const laneScripts = { source: ".manut/lane.json", worktree: DIR, unreadable: false, setup: null, teardown: null, run: run1 };
+    setScriptHost(new MockScriptHost({ __manutMockLaneScripts: { [DIR]: laneScripts } }));
+    host.project = { packageJson: null, files: [], envExample: null, laneScripts };
+    host.startScripts = async (dir, hash, env, onEvent) => {
+      host.calls.push({ op: "scripts", dir, hash, env });
+      host.emit = onEvent;
+      return ++host.next;
+    };
+    let releaseAdopt!: () => void;
+    const h: PreviewHost = {
+      kind: "mock",
+      startWait: 60_000,
+      read: (dir) => host.read(dir),
+      start: (dir, argv, pkg, env, onEvent) => host.start(dir, argv, pkg, env, onEvent),
+      startScripts: (...a) => host.startScripts!(...a),
+      stop: (id) => host.stop(id),
+      open: (url) => host.open(url),
+      list: async () => [{ id: 95, folder: DIR, label: "pnpm dev", since: 1_000, sessionKey: KEY, exited: false }],
+      adopt: async (id) => {
+        await new Promise<void>((r) => (releaseAdopt = r));
+        return { id, folder: DIR, label: "pnpm dev", since: 1_000, sessionKey: KEY, urlLines: ["http://localhost:5173/"], lines: [], exit: null };
+      },
+    };
+    setPreviewTestHooks({ host: h, clock });
+    const start = startPreview(KEY, DIR, []);
+    await settle();
+    // The Run card is open; an adoption begins while the person decides, then they allow.
+    const adopted = adoptPreviews(() => [{ key: KEY, dir: DIR }]);
+    await settle();
+    answerScriptCard(scriptCards()[0].id, true);
+    await settle();
+    releaseAdopt();
+    await adopted;
+    await start;
+    expect(host.ops()).not.toContain("scripts");
+    expect(run()).toMatchObject({ phase: "running", id: 95 });
+    expect(host.calls.filter((c) => c.op === "stop")).toEqual([]);
   });
 });

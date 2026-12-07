@@ -72,6 +72,10 @@ const waits = new Map<string, unknown>();
 const readSeq = new Map<string, number>();
 /** Per-lane in-flight reload adoption promise so clicking Start while adopting waits instead of stopping the live preview. */
 const adopting = new Map<string, Promise<void>>();
+/** Per-lane lifetime counter: `forgetPreview` bumps it, so an operation that began before the session closed can tell. */
+const lifetimes = new Map<string, number>();
+let resetEpoch = 0;
+const lifeOf = (key: string): string => `${resetEpoch}:${lifetimes.get(key) ?? 0}`;
 const listeners = changes();
 let version = 0;
 let tokens = 0;
@@ -138,20 +142,29 @@ export async function readPreview(key: string, dir: string): Promise<PreviewProj
  *  from what it holds now (the shell runs it only while package.json is still that text), and it runs with `needs`, the secrets
  *  Kit's changes read, and the secrets the folder's `.env.example` names, each on its sample (`previewSecrets`). */
 export async function startPreview(key: string, dir: string, needs: readonly Need[]): Promise<void> {
+  // The lane's lifetime as of this press: if its session closes during any wait below, `forgetPreview` changes it and Start
+  // returns before it can read the folder again (which would recreate the forgotten record) or start a server no session controls.
+  const life = lifeOf(key);
   // Wait for any in-flight reload adoption for this lane so pressing Start never replaces and stops the live preview.
   const pending = adopting.get(key);
   if (pending) await pending;
-  if (isLive(runOf(key))) return;
+  if (lifeOf(key) !== life || isLive(runOf(key))) return;
   const shown = records.get(key)?.plan;
   const project = await readPreview(key, dir);
+  if (lifeOf(key) !== life) return;
   const pendingAfterRead = adopting.get(key);
   if (pendingAfterRead) await pendingAfterRead;
+  if (lifeOf(key) !== life) return;
   const plan = records.get(key)?.plan;
   if (!project || !plan || "none" in plan || (!plan.scriptHash && project.packageJson === null) || isLive(runOf(key))) return;
   if (plan.scriptHash && plan.scriptWorktree) {
     if (shown && (!("scriptHash" in shown) || shown.scriptHash !== plan.scriptHash)) return;
     if (!host().startScripts || !(await requestLaneScripts(plan.scriptWorktree, "run", plan.scriptHash))) return;
-    if (records.get(key)?.project !== project || isLive(runOf(key))) return;
+    // The approval is another wait: an adoption that began during it may have restored a live run, so wait for it and then
+    // check the lane, the project the approval covered and the run again, right before launching.
+    const duringApproval = adopting.get(key);
+    if (duringApproval) await duringApproval;
+    if (lifeOf(key) !== life || records.get(key)?.project !== project || isLive(runOf(key))) return;
   }
   const token = ++tokens;
   const since = clock.now();
@@ -301,6 +314,8 @@ export async function adoptPreviews(lanes: () => readonly AdoptableLane[]): Prom
         clearWait(key);
 
         const bufferedLines: Extract<PreviewEvent, { event: "lines" }>[] = [];
+        // The first event that printed an address, kept apart from the bounded tail so a flood of later lines cannot hide it.
+        let bufferedAddress: Extract<PreviewEvent, { event: "lines" }> | null = null;
         let bufferedExit: Extract<PreviewEvent, { event: "exit" }> | null = null;
         let attached = false;
         const readHint = createPortHintReader(() => portHints.emit());
@@ -315,7 +330,12 @@ export async function adoptPreviews(lanes: () => readonly AdoptableLane[]): Prom
           if (!attached) {
             // Preserve any exit event independently of the bounded line buffer so a flood of lines never hides process exit.
             if (ev.event === "exit") bufferedExit = ev;
-            else if (bufferedLines.length < MAX_BUFFERED_ADOPT_EVENTS) bufferedLines.push(ev);
+            else {
+              if (!bufferedAddress && ev.lines.some((l) => l.includes("://"))) bufferedAddress = ev;
+              // At the limit the oldest event goes and the newest stays, so the log's tail is the latest output.
+              if (bufferedLines.length >= MAX_BUFFERED_ADOPT_EVENTS) bufferedLines.shift();
+              bufferedLines.push(ev);
+            }
             return;
           }
           deliver(ev);
@@ -341,6 +361,8 @@ export async function adoptPreviews(lanes: () => readonly AdoptableLane[]): Prom
           });
           patch(key, { dir, canonicalDir: adopted.folder, run: rebuilt, openFailed: false, detectedUrl: null });
           attached = true;
+          // The kept address event first (unless the tail still holds it), then the tail in order.
+          if (bufferedAddress && !bufferedLines.includes(bufferedAddress)) deliver(bufferedAddress);
           for (const ev of bufferedLines) deliver(ev);
           if (bufferedExit) deliver(bufferedExit);
           const after = runOf(key);
@@ -374,6 +396,7 @@ export async function adoptPreviews(lanes: () => readonly AdoptableLane[]): Prom
 
 /** The lane's session closed: its preview stops, and what was kept of it goes. */
 export function forgetPreview(key: string): void {
+  lifetimes.set(key, (lifetimes.get(key) ?? 0) + 1);
   readSeq.delete(key);
   adopting.delete(key);
   const r = records.get(key);
@@ -421,6 +444,8 @@ export function setPreviewTestHooks(o: { host?: PreviewHost | null; clock?: Prev
 }
 export function resetPreviewRuns(): void {
   adoptEpoch++;
+  resetEpoch++;
+  lifetimes.clear();
   readSeq.clear();
   adopting.clear();
   for (const k of [...waits.keys()]) clearWait(k);

@@ -115,6 +115,8 @@ export function PreviewSampleFor({ vault, all, bare = false }: { vault: VaultSta
   const removeButtons = useRef(new Map<string, HTMLButtonElement>());
   const restoreTarget = useRef<{ name: string; opener: HTMLButtonElement | null; container: HTMLElement | null } | null>(null);
   const pendingSaved = useRef<string | null>(null);
+  /** The control this restoration focused while the saved name's kept row had not arrived yet, so it is not focused again. */
+  const restored = useRef<HTMLElement | null>(null);
   const { sample, kept } = splitKept(all, vault.kept);
 
   const bindRef = (map: Map<string, HTMLButtonElement>) => (name: string, el: HTMLButtonElement | null) => {
@@ -132,15 +134,23 @@ export function PreviewSampleFor({ vault, all, bare = false }: { vault: VaultSta
       const target = restoreTarget.current;
       const usable = (el: HTMLElement | null | undefined): el is HTMLElement =>
         !!el && el.isConnected && !(el instanceof HTMLButtonElement && el.disabled);
+      // Focus is restored once. It moves on to Remove only while it still sits where this restoration put it (or on the body,
+      // after the opener went away); a person who tabbed elsewhere in the meantime keeps their place.
+      const active = document.activeElement;
+      const ownsFocus = !active || active === document.body || active === restored.current;
       if (movedToKept) {
         pendingSaved.current = null;
         restoreTarget.current = null;
+        const was = restored.current;
+        restored.current = null;
+        if (was !== null && !ownsFocus) return;
         const next =
           (usable(removeButtons.current.get(saved)) ? removeButtons.current.get(saved)! : null) ??
           [...addButtons.current.values(), ...removeButtons.current.values()].find(usable) ??
           (target?.container?.isConnected ? target.container.querySelector<HTMLElement>("button:not(:disabled)") : null);
         next?.focus();
-      } else if (usable(target?.opener)) {
+      } else if (restored.current === null && usable(target?.opener)) {
+        restored.current = target.opener;
         target.opener.focus();
       }
       return;
@@ -161,6 +171,7 @@ export function PreviewSampleFor({ vault, all, bare = false }: { vault: VaultSta
 
   const openForm = (name: string) => {
     pendingSaved.current = null;
+    restored.current = null;
     const opener = addButtons.current.get(name) ?? null;
     restoreTarget.current = { name, opener, container: opener?.closest<HTMLElement>(".lpane, .kit") ?? null };
     setAsked(name);

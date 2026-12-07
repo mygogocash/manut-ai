@@ -153,12 +153,13 @@ export function TerminalPreviewPane({
   const here = useMemo(() => frameHere(), []);
   const record = usePreviewRecord(previewKey);
   const live = isLive(record.run);
-  // Read the lane's folder when the pane mounts or becomes idle, cancelling stale reads when the pane closes or switches.
+  // Read the lane's folder when the pane mounts or becomes idle. The cancel is its own effect, so it runs only when the pane
+  // closes or switches lanes: a run turning live (an adoption) must keep the refresh read adoption just started.
   useEffect(() => {
     if (!laneDir || live) return;
     void readPreview(previewKey, laneDir);
-    return () => cancelPreviewRead(previewKey);
   }, [laneDir, previewKey, live]);
+  useEffect(() => () => cancelPreviewRead(previewKey), [previewKey]);
   const all = needsOfChat(previewKey);
   const secretNames = previewSecrets(all, record.project?.envExample ?? null).map(([name]) => name);
   const vault = usePreviewVault(laneDir, secretNames);

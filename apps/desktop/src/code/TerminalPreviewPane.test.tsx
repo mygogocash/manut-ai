@@ -260,4 +260,43 @@ describe("TerminalPreviewPaneView", () => {
       (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = prevAct;
     }
   });
+
+  it("restores focus once after Save when the kept read is late, and never takes it back from a control the person chose", async () => {
+    const prevAct = (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT;
+    (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
+    const host = document.createElement("div");
+    document.body.appendChild(host);
+    const other = document.createElement("button");
+    document.body.appendChild(other);
+    const root = createRoot(host);
+    const need = { name: "PROMPTPAY_ID", kind: "shop_id" as const };
+    const vault = (kept: string[]): VaultState => ({ ready: true, kept, failed: null, save: async () => true, remove: async () => undefined });
+    const draw = (kept: string[]) => act(() => root.render(createElement(PreviewSampleFor, { vault: vault(kept), all: [need], bare: true })));
+    try {
+      draw([]);
+      const addBtn = host.querySelector<HTMLButtonElement>('[data-testid="kit-sample-add"]')!;
+      act(() => addBtn.click());
+      const form = host.querySelector<HTMLFormElement>('[data-testid="kit-sample-form"]')!;
+      host.querySelector<HTMLInputElement>('[data-testid="kit-sample-input"]')!.value = "0812345678";
+      await act(async () => {
+        form.dispatchEvent(new Event("submit", { bubbles: true, cancelable: true }));
+        await Promise.resolve();
+      });
+      // The save went through but the kept list has not been read yet: focus returns to Add, once.
+      expect(document.activeElement).toBe(addBtn);
+      other.focus();
+      draw([]);
+      draw([]);
+      expect(document.activeElement).toBe(other);
+      // The late read arrives: Remove appears, and focus stays where the person put it.
+      draw(["PROMPTPAY_ID"]);
+      expect(host.querySelector('[data-testid="kit-sample-remove"]')).not.toBeNull();
+      expect(document.activeElement).toBe(other);
+    } finally {
+      act(() => root.unmount());
+      host.remove();
+      other.remove();
+      (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = prevAct;
+    }
+  });
 });

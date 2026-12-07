@@ -298,10 +298,10 @@ fn has_printed_address(line: &str) -> bool {
             while start > 0 && matches!(bytes[start - 1], b'a'..=b'z' | b'A'..=b'Z' | b'0'..=b'9' | b'+' | b'.' | b'-') {
                 start -= 1;
             }
-            if start < sep
-                && bytes[start].is_ascii_alphabetic()
-                && (start == 0 || !plain[..start].chars().next_back().is_some_and(|c| c.is_ascii_alphanumeric() || c == '_'))
-            {
+            // The JavaScript rule's `\b[a-z]` accepts any letter in the run with a non-word character before it (the
+            // start, `-`, `.`, `+`, or anything outside the run), so `-http://x` and `1.https://x` count too.
+            let is_word = |b: u8| b.is_ascii_alphanumeric() || b == b'_';
+            if (start..sep).any(|p| bytes[p].is_ascii_alphabetic() && (p == 0 || !is_word(bytes[p - 1]))) {
                 return true;
             }
         }
@@ -1983,6 +1983,11 @@ mod tests {
         assert_eq!(extract_loopback_dev_url("➜http://localhost:5173/"), Some("http://localhost:5173/".to_string()));
         assert_eq!(extract_loopback_dev_url("➜ftp://example.com"), None);
         assert!(has_printed_address("➜ftp://example.com"));
+        // A scheme after `-` or `.` still has a word boundary before its first letter, as the JavaScript rule reads it.
+        assert!(has_printed_address("-http://192.168.1.5:5173/"));
+        assert!(has_printed_address("1.https://example.com/"));
+        assert!(!has_printed_address("a_http://"));
+        assert!(!has_printed_address("1://x"));
         assert_eq!(extract_loopback_dev_url("สวัสดีhttp://127.0.0.1:8080/ok"), Some("http://localhost:8080/".to_string()));
 
         // Secrets in the live tail itself are masked before entering StreamState.
