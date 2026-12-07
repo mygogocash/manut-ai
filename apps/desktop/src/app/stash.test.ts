@@ -134,6 +134,13 @@ describe("keeping and dropping a draft with its files", () => {
     expect(w.disk.size).toBe(0);
   });
 
+  it("saves a picture's own bytes, not the smaller copy that goes with a message (item 324b)", async () => {
+    const w = world();
+    const big = { ...out("big.png", "SMALL"), readOriginal: async () => btoa("ORIGINAL") };
+    const d = (await stashDraft({ text: "set aside", files: [big], from: "kami" }))!;
+    expect(new TextDecoder().decode(w.disk.get(d.files[0].path))).toBe("ORIGINAL");
+  });
+
   it("keeps nothing when a file cannot be saved, so the box keeps its draft, and leaves no files behind", async () => {
     const w = world();
     await expect(stashDraft({ text: "with a bad file", files: [out("ok.png", "x"), out("unsaveable.bin", "y", "file")], from: "kami" })).rejects.toThrow("disk full");
