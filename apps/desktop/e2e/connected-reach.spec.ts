@@ -1,5 +1,5 @@
 // The reach cards over Buddy's chats on the Connected runtime (item 102l-3; docs/connected-chat.md, C), over a stubbed desktop shell
-// against an API that answers its chat routes as apps/api does (docs/pilot-api.md, "Chat"). The person owns Baan Mali, which already
+// against an API that answers its chat routes as apps/api does (docs/pilot-api.md, "Chat"). The person owns Northlight Studio, which already
 // has one conversation with Buddy, "Price list for March". In Buddy's main chat the person lists it under the box, and Buddy, told the
 // list with the message, asks to read it: the card shows exactly the text Buddy would get and says the press is billed, and nothing
 // is posted until Let Buddy read, which posts that text once. Then Buddy asks to send that conversation a message: the card shows it
@@ -35,9 +35,9 @@ test.use({
   },
 });
 
-/** The owner session the stubbed API gives Baan Mali. */
+/** The owner session the stubbed API gives Northlight Studio. */
 const OWNER_MALI = "mos1.pilot-shop-a";
-/** The conversation Baan Mali already has, the one the main chat's first message makes, and the one a Start card makes. */
+/** The conversation Northlight Studio already has, the one the main chat's first message makes, and the one a Start card makes. */
 const PRICES = "cht-000000001-abc-00000001";
 const MADE = "cht-000000002-abc-00000002";
 const STARTED = "cht-000000003-abc-00000003";
@@ -57,7 +57,7 @@ async function shot(page: Page, name: string): Promise<void> {
   await page.screenshot({ path: join(SHOTS, `connected-reach-${name}.png`) });
 }
 
-/** The desktop shell stood in the page, with Baan Mali's chat on and one conversation in it. The chat answers as apps/api's does: a body
+/** The desktop shell stood in the page, with Northlight Studio's chat on and one conversation in it. The chat answers as apps/api's does: a body
  *  is `{ text }` or `{ thread, text }` with `note` and `sentOnFrom` if it has them and no other key; the words are kept alone, with the
  *  title and that a note went with them, and the note itself is kept nowhere. Buddy answers as the stand-in provider would: a message
  *  that comes with the note and asks about rice prices is answered with a read block, one that asks to tell the price list is answered
@@ -71,7 +71,7 @@ async function stubShell(page: Page) {
       const now = Date.now();
       const iso = (ms: number) => new Date(ms).toISOString();
       const reply = (status: number, json: unknown) => ({ status, body: JSON.stringify(json) });
-      const mali = { id: "pilot:shop-a", name: "Baan Mali", ownerName: "Fon" };
+      const mali = { id: "pilot:shop-a", name: "Northlight Studio", ownerName: "Fon" };
       type Msg = { id: string; from: string; text: string; at: string; stopReason?: string; sentOnFrom?: string; noted?: true };
       const threads: { id: string; title: string; createdAt: string; updatedAt: string; messages: Msg[] }[] = [
         {
@@ -166,7 +166,7 @@ test("a read card and a send card over Manut's conversations post nothing before
 
   // the list under the box: the shop's other conversation, added at the person's own press
   const list = page.getByTestId("reach-list");
-  await expect(list.getByTestId("reach-add")).toHaveText("Let Manut reach another conversation…");
+  await expect(list.getByTestId("reach-add")).toHaveText("Let Manut reach another chat…");
   await list.getByTestId("reach-add").click();
   await page.getByTestId("bring-option").filter({ hasText: "Price list for March" }).click();
   await expect(list.getByTestId("reach-chip")).toHaveText(/1\s*Price list for March/);
@@ -221,7 +221,7 @@ test("a read card and a send card over Manut's conversations post nothing before
   await shot(page, "send");
 
   await send.getByTestId("reach-yes").click();
-  await expect(page.getByTestId("reach-line").filter({ hasText: "Sent to “Price list for March”, marked as from this conversation." })).toBeVisible();
+  await expect(page.getByTestId("reach-line").filter({ hasText: "Sent to “Price list for March”, marked as from this chat." })).toBeVisible();
   // the card settles as it is pressed, and its one post follows
   await expect.poll(async () => (await writes(page)).length).toBe(4);
   sent = await writes(page);
@@ -255,7 +255,7 @@ test("a Start conversation card posts the brief alone as the words, the conversa
   // Buddy asks to start a conversation: the card shows the brief whole, and only the owner's own message has gone
   await page.getByTestId("composer").fill("Can we plan a sale?");
   await page.getByTestId("send").click();
-  const start = page.getByTestId("reach-card").filter({ hasText: "Manut asks to start a new conversation" });
+  const start = page.getByTestId("reach-card").filter({ hasText: "Manut asks to start a new chat" });
   await expect(start).toBeVisible();
   await expect(start.getByTestId("reach-text")).toHaveText("Plan the Songkran sale");
   expect(await writes(page)).toHaveLength(1);
@@ -263,7 +263,7 @@ test("a Start conversation card posts the brief alone as the words, the conversa
   expect(await writes(page)).toHaveLength(1);
 
   await start.getByTestId("reach-yes").click();
-  await expect(page.getByTestId("reach-line").filter({ hasText: "Conversation started" })).toBeVisible();
+  await expect(page.getByTestId("reach-line").filter({ hasText: "Chat started" })).toBeVisible();
   await expect.poll(async () => (await writes(page)).length).toBe(2);
   // the brief is the whole text, and the asking chat's name is the field beside it: nothing of ours is in the words, so nothing leaks into the name
   expect((await writes(page))[1].body).toEqual({ text: "Plan the Songkran sale", sentOnFrom: "Can we plan a sale?" });

@@ -754,11 +754,11 @@ installed iPhone web app opens the socket, what Android Chrome asks, and how fas
   once, through approval-core. How far this reaches differs (item 206b-f): only Work's 15 minutes are out of the page's
   reach, since the shell begins them itself. An Allow and an answer to a question still settle in the page, which asks
   the shell (`#checkPasskey` in `serve.ts`) and then settles, so a script injected into the page could skip the asking;
-  for them the shell's check is defence in depth until row 206c moves the channel and its acts into the shell. The relying party is the API origin the page names when it builds its server; the web
+  for them the shell's check is defence in depth until row 206d moves the acts into the shell (206c moved only the channel's keys and records). The relying party is the API origin the page names when it builds its server; the web
   build keeps the page's own `DecisionChallenges`.
 - **The channel in the core** (item 206c, `src-tauri/src/remote_channel.rs`, asked through `shellSessions` in
   `src/remote/coreChannel.ts`). In the desktop app the shell holds each phone's K, learned from its keychain record
-  each time the shell reads or writes it, and the page is never handed K again. The shell answers every hello, checks
+  each time the shell reads or writes it, and the page is never handed K again by a read (a phone paired in the run still has its K in the page's vault until that phone is removed or the page reloads; turning phone access off does not empty it). The shell answers every hello, checks
   every finish and keeps each open channel: the page hands it each frame that arrives and is handed each whole message,
   and hands it each message to send and is handed the frames. The handshake and the records are `session.ts`,
   `keys.ts` and `channel.ts`, ported step for step with the same limits (frames of 65,532 bytes, messages of 4 MiB,

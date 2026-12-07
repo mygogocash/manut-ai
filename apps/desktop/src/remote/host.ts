@@ -643,7 +643,7 @@ export class RemoteMac {
     this.#challenges = this.#deps.core?.challenges?.(rp.origin) ?? new DecisionChallenges(this.#deps.random ? { random: this.#deps.random } : {});
     // In the desktop app the shell holds K and every session (item 206c, coreGate.ts `shellSessions`), ending what an
     // earlier server held; elsewhere the page answers with the K its vault holds, as before.
-    this.#sessions = this.#deps.core?.sessions?.() ?? pageSessions(() => this.#vault?.identity?.hostId ?? null, (id) => this.#vault?.secretFor(id));
+    this.#sessions = this.#deps.core?.sessions?.(!hooksOnly) ?? pageSessions(() => this.#vault?.identity?.hostId ?? null, (id) => this.#vault?.secretFor(id));
     const link = new Roads({
       onOpen: (stream, device) => this.#onOpen(stream, device),
       onFrame: (stream, payload) => this.#onFrame(stream, payload),
@@ -1285,9 +1285,15 @@ export class RemoteMac {
         // Checked again at the moment of sending: a phone unpaired since this was queued is sent nothing more, and its
         // stream ends.
         if (s.state.kind !== "open" || !this.#vault?.has(deviceId)) throw new Error("unpaired");
-        for (const frame of await channel.seal(encoder.encode(JSON.stringify(message)))) this.#link?.sendFrame(stream, frame);
+        const frames = await channel.seal(encoder.encode(JSON.stringify(message)));
+        // A road hands a stream's number to the next stream once it closes, so frames sealed for this one are sent, and
+        // its failure ends a stream, only while the number still names it.
+        if (this.#streams.get(stream) !== s) return;
+        for (const frame of frames) this.#link?.sendFrame(stream, frame);
       })
-      .catch(() => this.#endStream(stream));
+      .catch(() => {
+        if (this.#streams.get(stream) === s) this.#endStream(stream);
+      });
     return s.sending;
   }
 

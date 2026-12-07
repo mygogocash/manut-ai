@@ -77,3 +77,19 @@ describe("a page of older messages", () => {
     expect(s.chats[KEY]).toBeUndefined();
   });
 });
+
+describe("a kept file's name on a conversation read back (item 238d2)", () => {
+  const kept = [{ name: "prices.csv", chars: 14 }];
+  const keptItem = (s: AppState, id: string) => (s.chats[KEY].items.find((i) => i.id === id) as { kept?: unknown } | undefined)?.kept;
+
+  it("is held on the person's row by a read and by a page of older messages, and on no other row", () => {
+    let s = open(initialState(), read([{ ...m(5), files: kept }, m(6), m(7)], "m5"));
+    expect(keptItem(s, "cht-1/m5")).toEqual(kept);
+    expect(keptItem(s, "cht-1/m6")).toBeUndefined();
+    expect(keptItem(s, "cht-1/m7")).toBeUndefined();
+    s = reduce(s, { type: "chat.older", bot: KEY, messages: [{ ...m(3), files: kept }, { ...m(4), files: kept }], older: null });
+    expect(keptItem(s, "cht-1/m3")).toEqual(kept);
+    // Buddy's row never takes a file, whatever a page said
+    expect(keptItem(s, "cht-1/m4")).toBeUndefined();
+  });
+});

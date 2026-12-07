@@ -164,3 +164,22 @@ describe("in ja, ko and zh", () => {
     }
   });
 });
+
+describe("a kept file under the person's message (item 238d2)", () => {
+  const mine = { kind: "user" as const, text: "What changed?" };
+  const kept = [{ name: "prices.csv", chars: 14 }];
+
+  it("shows its name and no size, since only characters are known", () => {
+    const out = renderToStaticMarkup(<Bubble item={{ ...mine, kept }} bot="buddy" />);
+    expect(out).toContain('data-testid="kept-files"');
+    expect(out).toMatch(/data-testid="media-file-name">prices\.csv</);
+    expect(out).not.toContain("media-file-size");
+  });
+
+  it("shows nothing for a message without one, and the local copy alone where it has both", () => {
+    expect(renderToStaticMarkup(<Bubble item={mine} bot="buddy" />)).not.toContain("kept-files");
+    const both = renderToStaticMarkup(<Bubble item={{ ...mine, kept, files: [{ name: "prices.csv", size: 14, kind: "file", url: null }] }} bot="buddy" />);
+    expect(both).toContain('data-testid="sent-files"');
+    expect(both).not.toContain("kept-files");
+  });
+});

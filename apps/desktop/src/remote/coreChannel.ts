@@ -99,19 +99,22 @@ export function pageSessions(hostId: () => string | null, secretFor: (id: string
 const lastReset = new WeakMap<Invoke, Promise<unknown>>();
 
 /** The shell's sessions over Tauri's `invoke`. Made once for each server: every session the last server held ends first,
- *  so none outlives the page that began it. */
-export function shellSessions(invoke: Invoke): Sessions {
+ *  so none outlives the page that began it. `phones` is false for the webhook-only mode (item 274), where the shell
+ *  refuses every hello itself and does not rely on the page to hold them back. */
+export function shellSessions(invoke: Invoke, phones: boolean): Sessions {
   // The shell's table is one for the process, and a reset clears all of it. So a new server's own reset waits for the
   // last server's, or a late one could clear the new server's sessions (finding on #725).
   const before = lastReset.get(invoke) ?? Promise.resolve();
-  const begun = before.then(() => invoke("remote_channel_reset")).then(() => true, () => false);
+  // With no earlier reset to wait for, the first one is sent at once.
+  const first = lastReset.has(invoke) ? before.then(() => invoke("remote_channel_reset", { phones })) : invoke("remote_channel_reset", { phones });
+  const begun = first.then(() => true, () => false);
   lastReset.set(invoke, begun);
   let ended = false;
   return {
     reset() {
       if (ended) return;
       ended = true;
-      const done = begun.then(() => invoke("remote_channel_reset")).then(() => undefined, () => undefined);
+      const done = begun.then(() => invoke("remote_channel_reset", { phones: false })).then(() => undefined, () => undefined);
       lastReset.set(invoke, done);
     },
     async hello(bytes, claimed) {
@@ -165,6 +168,9 @@ export function shellSessions(invoke: Invoke): Sessions {
           },
           async seal(message) {
             const frames = await call<unknown>("remote_channel_seal", { message: toBase64(message) });
+            // Closed while the shell sealed: its frames belong to a stream that may since have given its number away, so
+            // they are dropped, as the package's channel drops a message sealed after its close.
+            if (closed) throw new RemoteChannelError("closed");
             if (!Array.isArray(frames) || !frames.every((f): f is string => typeof f === "string")) {
               close();
               throw new RemoteChannelError("malformed");

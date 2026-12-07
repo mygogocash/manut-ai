@@ -5,7 +5,7 @@ import { CheckIcon } from "../ui/marks";
 import { OWNER_CARD as CARD, OWNER_TOUCH as TOUCH, Pulse, whenText } from "../ui/owner";
 import { answerable, detailOf, outcomeSettles, type Outcome } from "./asks";
 import { whoDecided, type Ask, type NeedsRead } from "./needs";
-import type { AppStrings } from "./strings";
+import type { AppStrings } from "@manut/mobile-ui";
 
 /// One request on the owner's phone, as the phone board draws one: who asks and where, what approving does in one sentence,
 /// and the exact words or action it names, then Approve and Decline for someone who may decide it. What a request shows is
@@ -29,7 +29,9 @@ export function askParts(s: AppStrings, ask: Ask): { tag: string; consequence: s
 }
 
 /// What an outcome says, and how it looks.
-export function outcomeWords(s: AppStrings, outcome: Outcome, ask: Ask, now: number = Date.now()): { text: string; tone: Tone } {
+///
+/// In Practice (`practice`) an approved send is never "sent": the practice backend sends nothing, and the page must not say it did.
+export function outcomeWords(s: AppStrings, outcome: Outcome, ask: Ask, now: number = Date.now(), practice = false): { text: string; tone: Tone } {
   const request = ask.approval.record.request;
   const kind = isUnknown(request.kind) ? request.kind.raw : request.kind;
   const line = detailOf(request).operationType === "line.message.push";
@@ -37,7 +39,7 @@ export function outcomeWords(s: AppStrings, outcome: Outcome, ask: Ask, now: num
   switch (outcome.kind) {
     case "decided":
       if (!outcome.approved) return { text: s.declined, tone: "info" };
-      if (outcome.action === "confirmed") return { text: s.sent, tone: "ok" };
+      if (outcome.action === "confirmed") return { text: practice ? s.practiceSent : s.sent, tone: "ok" };
       if (outcome.action === "failed") return { text: s.sendFailed(line), tone: "err" };
       if (outcome.action === "unknown") return { text: s.sendUnknown, tone: "warn" };
       return { text: s.sending, tone: "info" };

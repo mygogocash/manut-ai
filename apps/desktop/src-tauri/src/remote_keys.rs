@@ -543,7 +543,7 @@ pub fn without_device(mut doc: Doc, id: &str) -> Doc {
 pub fn read() -> Result<Option<Zeroizing<String>>, String> {
     let with_k = false;
     #[cfg(target_os = "macos")]
-    return mac::read(&crate::api_link::mac::default_keychain()?, with_k).map_err(String::from);
+    return mac::read_with(crate::api_link::mac::default_keychain, with_k).map_err(String::from);
     #[cfg(not(target_os = "macos"))]
     return {
         let _ = with_k;
@@ -725,9 +725,33 @@ pub mod mac {
     /// Visible to this file's tests too, because they learn into the same process-wide gate that every read and change here updates.
     pub(super) static LOCK: Mutex<()> = Mutex::new(());
 
+    /// Looks the default keychain up and reads the item, both under the lock. An item that cannot be looked up cannot be
+    /// read either, so what an earlier read taught the gate and the sessions is dropped, as `forget_on_failure` does. That
+    /// drop is inside the lock with the lookup: outside it, a read that failed could clear the tables after a later read
+    /// had succeeded and learned them, leaving the keychain holding a phone the gate refuses.
+    pub fn read_with(
+        lookup: impl FnOnce() -> Result<SecKeychain, String>,
+        with_k: bool,
+    ) -> Result<Option<Zeroizing<String>>, String> {
+        let _lock = LOCK.lock().unwrap_or_else(|e| e.into_inner());
+        match lookup() {
+            Ok(keychain) => read_locked(&keychain, with_k).map_err(String::from),
+            Err(error) => {
+                crate::remote_gate::learn(None);
+                crate::remote_channel::learn(None);
+                Err(error)
+            }
+        }
+    }
+
     /// The item as the page is given it: no `d`, and K only `with_k`.
     pub fn read(keychain: &SecKeychain, with_k: bool) -> Result<Option<Zeroizing<String>>, &'static str> {
         let _lock = LOCK.lock().unwrap_or_else(|e| e.into_inner());
+        read_locked(keychain, with_k)
+    }
+
+    /// `read`'s body, for callers that already hold `LOCK`.
+    fn read_locked(keychain: &SecKeychain, with_k: bool) -> Result<Option<Zeroizing<String>>, &'static str> {
         // The shell's gate learns each phone's level from what is kept, here and after every write (item 206), so the page
         // never tells it one. An item that is missing or unreadable keeps no phone, so the gate admits none.
         let Some(held) = super::forget_on_failure(read_item(keychain, ACCOUNT))? else {
@@ -759,7 +783,7 @@ pub mod mac {
 
     pub fn change(keychain: &SecKeychain, edit: impl FnOnce(Doc) -> Result<Doc, &'static str>) -> Result<(), &'static str> {
         let _lock = LOCK.lock().unwrap_or_else(|e| e.into_inner());
-        let doc = read_item(keychain, ACCOUNT)?.and_then(|held| parse(&held)).unwrap_or_default();
+        let doc = super::forget_on_failure(read_item(keychain, ACCOUNT))?.and_then(|held| parse(&held)).unwrap_or_default();
         let next = edit(doc)?;
         write_item(keychain, ACCOUNT, &write_text(&next)?)?;
         // Learned only once written, so the gate never holds a level the keychain does not (item 206).
@@ -802,6 +826,30 @@ mod tests {
         }
         assert_eq!(forget_on_failure::<u8>(Err("keychain")), Err("keychain"));
         assert_eq!(forget_on_failure(Ok(7u8)), Ok(7));
+        let gate = crate::remote_gate::gate();
+        assert_eq!(gate.as_ref().unwrap().admit(id, "list", crate::remote_gate::Form::Full), Err("unknown_device"));
+    }
+
+    /// The failed lookup's drop of the gate's grants runs under the keychain lock, with the lookup, so a read that succeeds
+    /// in between cannot be undone by it (CodeRabbit on #719).
+    #[cfg(target_os = "macos")]
+    #[test]
+    fn a_failed_default_lookup_clears_the_tables_under_the_lock() {
+        let mut phone = device(9);
+        phone.level = Level::Work;
+        let id = phone.id.clone();
+        let id = id.as_str();
+        // The grant is taught inside the lookup, which `read_with` runs under the keychain lock, so another serialized
+        // test cannot replace it between the learn and the failed lookup's drop.
+        let result = super::mac::read_with(
+            || {
+                assert!(super::mac::LOCK.try_lock().is_err(), "the lookup must run while the lock is held");
+                crate::remote_gate::learn(Some(&Doc { v: 1, host: None, devices: vec![phone] }));
+                Err("keychain".to_string())
+            },
+            false,
+        );
+        assert_eq!(result.err().as_deref(), Some("keychain"));
         let gate = crate::remote_gate::gate();
         assert_eq!(gate.as_ref().unwrap().admit(id, "list", crate::remote_gate::Form::Full), Err("unknown_device"));
     }

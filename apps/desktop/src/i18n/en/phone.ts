@@ -72,6 +72,7 @@ export const phone = {
   "phone.set.budget": "Budget",
   "phone.set.budgetUsed": "Used this month",
   "phone.set.budgetLimit": "Monthly limit",
+  "phone.set.budgetFreeLimit": "Free allowance this month",
   "phone.set.notifications": "Notifications",
   "phone.set.on": "On",
   "phone.set.off": "Off",
@@ -118,4 +119,8 @@ export const phone = {
   "phone.search": "Search",
   "phone.settings": "Settings",
   "phone.account": "Account",
+  // the morning brief (item 350a): Home's first card, its dismiss button, and the mark on it in the Manut thread
+  "phone.brief": "Morning brief",
+  "phone.briefDismiss": "Dismiss the morning brief",
+  "phone.briefMark": "Daily summary",
 };

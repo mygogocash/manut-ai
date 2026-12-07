@@ -3,12 +3,11 @@
 // browser shows: typing and Mod-S in the editor, the banner and the buttons at phone sizes). No relay, passkey or machine.
 import "@manut/ui-kit/app.css";
 import "../src/app.css";
-import "../src/app/mac/machines.css";
+import "../../../packages/mobile-ui/src/mac/machines.css";
 import { StrictMode, useEffect, useState } from "react";
 import { createRoot } from "react-dom/client";
 import type { MacRemote, RemoteDraft, RemoteFile } from "@manut/machine-client";
-import { MachineDrafts, MachineFilesPanel } from "../src/app/mac/Files";
-import { en } from "../src/app/strings";
+import { MachineDrafts, MachineFilesPanel, appEn as en } from "@manut/mobile-ui";
 import { OWNER_MAIN } from "../src/ui/owner";
 
 export interface Probe {

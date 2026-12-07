@@ -5,9 +5,12 @@
 /// on the phone") gives the greeting, "{n} need you", Buddy's morning brief and the tabs; a request's card says what it
 /// does and shows its exact words, as the approval page does. Signing in uses the join page's words (join/strings.ts).
 
-import { attachEn, macEn, type ControlsWords, type DataWords, type MacStrings, type SettingsWords, type SitesWords } from "@manut/mobile-ui";
-import type { CompanionRefusal } from "./companion";
-import type { AttachWords } from "@manut/mobile-ui";
+import type { AttachWords } from "../chat/Attach";
+import type { CompanionRefusal } from "../cloud/companion";
+import type { ControlsWords } from "../controls/words";
+import type { DataWords, SitesWords } from "../controls/dataWords";
+import type { SettingsWords } from "../settings/words";
+import { attachEn, macEn, type MacStrings } from "./mac";
 
 export type AppStrings = {
   locale: string;
@@ -65,6 +68,10 @@ export type AppStrings = {
     deck: string;
     allClear: string;
     needsYouCount: string;
+    /// The morning brief (item 350a): Home's first card, its dismiss button, and its mark in the Manut thread.
+    brief: string;
+    briefDismiss: string;
+    briefMark: string;
   };
   /// The words of Settings and Search in the mobile shell (item 340), under the same keys the phone's dictionaries use
   /// (apps/desktop/src/i18n/<lang>/phone.ts), so the one screen is drawn with either. Workspace, never shop.
@@ -173,6 +180,8 @@ export type AppStrings = {
   outdated: string;
 
   sent: string;
+  /** The same answer in Practice, which sends nothing: it must not say a send happened. */
+  practiceSent: string;
   sending: string;
   sendFailed: (line: boolean) => string;
   sendUnknown: string;
@@ -224,9 +233,9 @@ export type AppStrings = {
   };
 };
 
-// The Your Mac tab's words and their type live in @manut/mobile-ui (item 335b), which the iPhone app's frame reads too.
+// The Your Mac tab's words and their type live in ./mac (item 335b), which the iPhone app's frame reads too.
 // They keep their names here for what imports them from this file.
-export { fileWords, machineManagementWords, macEn, previewWords, simWords, type MacStrings } from "@manut/mobile-ui";
+export { editorWords, fileWords, machineManagementWords, macEn, previewWords, simWords, type MacStrings } from "./mac";
 
 /// Who decided, as the app can tell: the person, the shop's owner (from the LINE link or another way), a helper whose
 /// name the app is not told, or someone in a role this build does not know.
@@ -341,6 +350,9 @@ export const en: AppStrings = {
     deck: "Right now",
     allClear: "Nothing needs you",
     needsYouCount: "Needs you, {count} waiting",
+    brief: "Morning brief",
+    briefDismiss: "Dismiss the morning brief",
+    briefMark: "Daily summary",
   },
   controls: {
     scheduled: "Scheduled",
@@ -562,6 +574,7 @@ export const en: AppStrings = {
     "phone.set.budget": "Budget",
     "phone.set.budgetUsed": "Used this month",
     "phone.set.budgetLimit": "Monthly limit",
+    "phone.set.budgetFreeLimit": "Free allowance this month",
     "phone.set.notifications": "Notifications",
     "phone.set.on": "On",
     "phone.set.off": "Off",
@@ -693,6 +706,7 @@ export const en: AppStrings = {
   outdated: "This needs a newer Manut AI to answer. Open Manut AI on the Mac.",
 
   sent: "Approved and sent.",
+  practiceSent: "Approved. Practice sends nothing.",
   sending: "Approved. It's being sent now, once.",
   sendFailed: (line) =>
     line ? "You approved, but LINE did not accept the reply. Nothing was sent." : "You approved, but it could not be done. Nothing was sent.",
