@@ -188,7 +188,14 @@ collect() {
 train_wait() {
   local tb=$1 tip=$2 st id attempt start now a again=0 last_cancelled=""
   train_res=""; train_run=""
-  gh workflow run ci.yml --repo "$repo" --ref "$tb" > /dev/null 2>&1 || { log "$tb: GitHub would not start a run"; train_res=unstarted; return 0; }
+  # GitHub answers a dispatch on a branch pushed a moment before with 422 "No ref found" until it has seen the push (the
+  # first train, 7 Dec 2026, was dropped that way), so a refused dispatch is tried again a few times before giving up.
+  local tries=0
+  until gh workflow run ci.yml --repo "$repo" --ref "$tb" > /dev/null 2>&1; do
+    tries=$((tries + 1))
+    if [ "$tries" -ge "${TRAIN_DISPATCH_TRIES:-6}" ]; then log "$tb: GitHub would not start a run"; train_res=unstarted; return 0; fi
+    sleep "${TRAIN_DISPATCH_WAIT:-5}"
+  done
   log "$tb: started a run on ${tip:0:8}"
   start=$(date +%s)
   while :; do
