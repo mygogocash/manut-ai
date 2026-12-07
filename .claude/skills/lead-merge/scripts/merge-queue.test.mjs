@@ -982,6 +982,17 @@ describe("cr-state.sh: a review must cover the newest commit that is not a merge
     assert.ok(existsSync(join(bin, "cr-asked-7-c2")));
   });
 
+  it("removes its ask marker when it is interrupted while the ask is in flight (CodeRabbit on #727)", () => {
+    const bin = standInGh(join(scratch, "cr-state", "ask-signal"));
+    setReview(bin, 7, { commits: [real("c1"), real("c2")], reviews: [review("c1")] });
+    // The stand-in's hook signals cr-state, two processes up (hook, then gh, then cr-state), as an interrupt would.
+    writeFileSync(join(bin, "on-comment"), 'kill -TERM "$(ps -o ppid= -p "$(ps -o ppid= -p $$ | tr -d " ")" | tr -d " ")"\n');
+    const env = { ...process.env, PATH: `${bin}:${process.env.PATH}`, CR_ASKED_DIR: bin, CR_MERGE_CHECK: "0" };
+    const r = spawnSync("bash", [crState, "7", "--ask"], { env, encoding: "utf8" });
+    assert.equal(r.status, 130, r.stdout + r.stderr);
+    assert.ok(!existsSync(join(bin, "cr-asked-7-c2")), "no marker for an ask that was cut short");
+  });
+
   it("takes the summary's \"Last reviewed commit\" as a review of that commit", () => {
     const summary = { body: "<!-- This is an auto-generated comment: summarize by coderabbit.ai -->\n> - Last reviewed commit: c2c2c2c2c2c2\n" };
     assert.equal(read("summary", { commits: [real("c1"), real("c2c2c2c2c2c2ffff")], reviews: [review("c1")], comments: [summary] }).out, "clean");

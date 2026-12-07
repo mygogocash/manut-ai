@@ -160,7 +160,11 @@ elif [ "$reviewed" -eq 0 ]; then
     # again (CodeRabbit on #727).
     if [ ! -e "$mark" ]; then
       touch "$mark"
+      # An interrupt while gh waits would leave a marker for an ask that never went out and block this head, so a signal
+      # removes it too (CodeRabbit on #727).
+      trap 'rm -f "$mark"; exit 130' INT TERM HUP
       gh pr comment "$pr" --repo "$repo" --body "@coderabbitai review" > /dev/null || { rm -f "$mark"; echo "could not ask CodeRabbit to review #$pr" >&2; exit 1; }
+      trap - INT TERM HUP
     fi
   fi
   echo none

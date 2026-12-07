@@ -9,8 +9,8 @@ Usage: cr-pull.py <out.jsonl> [--repo owner/name] [--base alpha] [--max 400] [--
 UTC time (YYYY-MM-DDTHH:MM[:SS]Z) or the start of a day (YYYY-MM-DD): together they measure what was written after a
 change to the rules (`--merged --since <the time it merged>`). A day alone would let in pull requests opened earlier
 that day, before the change (CodeRabbit on #603). --before leaves out the pull requests created at or after a time, so a
-baseline stays frozen to the period before the rules (`--merged --before <the time they merged>`), however many pull
-requests have merged since (CodeRabbit on #727).
+baseline covers only the period before the rules (`--merged --before <the time they merged>`). It does not freeze the
+baseline: a pull request created before that time is counted once it merges (CodeRabbit on #727).
 
 Each line is one finding: {"kind": "thread", ...} for an inline thread whose first comment is CodeRabbit's (with the
 replies that are not CodeRabbit's), or {"kind": "review", ...} for the body of one of CodeRabbit's reviews, which holds
@@ -128,7 +128,11 @@ def main():
     seen, cursor, lines, cursors, done = 0, None, [], set(), False
     while seen < a.max and not done:
         d = gql(query, owner=owner, name=name, base=a.base, **({"cursor": cursor} if cursor else {}))["repository"]["pullRequests"]
-        for pr in d["nodes"][: a.max - seen]:
+        # The whole page is read, because a newer pull request that --before skips can sit ahead of an eligible one;
+        # the limit counts accepted pull requests only (CodeRabbit on #727).
+        for pr in d["nodes"]:
+            if seen >= a.max:
+                break
             # Newest first, so the first one created before --since ends the read.
             if a.since and pr.get("createdAt", "") < a.since:
                 done = True

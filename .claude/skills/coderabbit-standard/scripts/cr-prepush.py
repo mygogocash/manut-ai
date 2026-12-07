@@ -101,6 +101,7 @@ def touched_lines(base, path):
 
 
 DELIMITER = re.compile(r"^\s*:?-+:?\s*$")
+THEMATIC_BREAK = re.compile(r"\s{0,3}([-*_])(?:[ \t]*\1){2,}[ \t]*$")
 LIST_ITEM = re.compile(r"\s*(?:[-*+]|\d{1,9}[.)])\s")
 
 
@@ -120,10 +121,16 @@ def table_problems(path, only=None):
     tables, table = [], None  # each table as its (line number, text) rows, the header and delimiter first
     fence = None  # the open code fence's character and length, while inside one
     code = False  # inside an indented code block
-    in_list = False  # the last unindented paragraph or item began a list, whose indented lines are not code
+    in_list = False  # inside a list item, whose content lines are measured from `list_indent`, not from the margin
+    list_indent = 0  # the column where the current list item's content begins
     for i, line in enumerate(lines, 1):
-        m = re.match(r"\s{0,3}(`{3,}|~{3,})", line)
-        if m:
+        ws = re.match(r"[ \t]*", line).group(0)
+        indent = len(ws.replace("\t", "    "))
+        # Inside a list item, a line indented to its content is measured from there, so a fence or a code block under an
+        # item is recognised at its own depth (CodeRabbit on #727).
+        base = list_indent if in_list and indent >= list_indent else 0
+        m = re.match(r"[ \t]*(`{3,}|~{3,})", line)
+        if m and indent - base <= 3:
             mark = m.group(1)
             if fence is None:
                 fence = (mark[0], len(mark))
@@ -136,19 +143,25 @@ def table_problems(path, only=None):
         if not line.strip():
             table, code = None, False
             continue
+        rel = indent - base
         indented = re.match(r" {4,}|\t", line) is not None
-        if not indented:
+        li = LIST_ITEM.match(line)
+        if rel < 4:
             code = False
-            in_list = LIST_ITEM.match(line) is not None
-        elif code or ((i == 1 or not lines[i - 2].strip()) and not in_list):
+            if li:
+                in_list, list_indent = True, indent + len(li.group(0))
+            elif not base:
+                in_list = False
+        elif code or (i == 1 or not lines[i - 2].strip()):
             # The start of the file counts as a blank line before it, so a file that opens with an indented block opens
             # with code (CodeRabbit on #727).
             code = True
             table = None
             continue
         if table is not None:
-            # A heading, a quote or an unindented list item begins another block and ends the table (GFM).
-            if re.match(r"\s{0,3}(#{1,6}\s|>)", line) or (not indented and LIST_ITEM.match(line)):
+            # A heading, a quote, a thematic break or an unindented list item begins another block and ends the table
+            # (GFM).
+            if re.match(r"\s{0,3}(#{1,6}\s|>)", line) or THEMATIC_BREAK.match(line) or (not indented and li):
                 table = None
             else:
                 table.append((i, line))

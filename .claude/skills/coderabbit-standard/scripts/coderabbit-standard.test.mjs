@@ -170,6 +170,20 @@ describe("cr-pull.py", () => {
     assert.ok(!text.includes('"pr": 10'), "one created after it is not");
   });
 
+  it("applies --before before --max, so an eligible pull request behind a skipped one is still read (CodeRabbit on #727)", () => {
+    const dir = standInGh("pull-before-max");
+    const p = structuredClone(page1);
+    p.data.repository.pullRequests.nodes = [
+      pr(12, [["apps/new.ts", true, [{ author: cr, body: inline("Minor", "Functional Correctness", "After the rules.") }]]], [], "2026-12-06T00:00:00Z"),
+      pr(9, [["apps/old.ts", true, [{ author: cr, body: inline("Minor", "Functional Correctness", "Before the rules.") }]]], [], "2026-12-01T00:00:00Z"),
+    ];
+    writeFileSync(join(dir, "p1.json"), JSON.stringify(p));
+    const out = join(dir, "all.jsonl");
+    const r = run([join(here, "cr-pull.py"), out, "--merged", "--before", "2026-12-05", "--max", "1"], { ...process.env, PATH: `${dir}:${process.env.PATH}` });
+    assert.equal(r.status, 0, r.err);
+    assert.ok(readFileSync(out, "utf8").includes("apps/old.ts"), "the eligible pull request is read");
+  });
+
   it("takes a UTC time for --since, leaving out one opened earlier that day, and refuses a malformed one", () => {
     const dir = standInGh("pull-since-time");
     const p = structuredClone(page1);
@@ -357,6 +371,23 @@ describe("cr-prepush.py", () => {
     c = r.check();
     assert.equal(c.status, 1, "a real bad row before the list is still found");
     assert.match(c.out, /docs\/a\.md:3: 3 cells/);
+  });
+
+  it("measures a list item's content from its own indent, and ends a table at a thematic break (CodeRabbit on #727)", () => {
+    const r = repo("tables-lists");
+    r.change({ "docs/a.md": "- item\n  continuation\n\n    | a | b |\n    | --- | --- |\n    | bad |\n" });
+    let c = r.check();
+    assert.equal(c.status, 1, "a continuation line keeps the list, so its table is checked: " + c.out);
+    assert.match(c.out, /docs\/a\.md:6: 1 cells/);
+    r.change({ "docs/a.md": "- item\n\n      a | b\n      --- | ---\n      c | d | e\n" });
+    c = r.check();
+    assert.equal(c.status, 0, "four spaces past the item's content is code: " + c.out);
+    r.change({ "docs/a.md": "- item\n\n    ```\n    a | b\n    --- | ---\n    c | d | e\n    ```\n" });
+    c = r.check();
+    assert.equal(c.status, 0, "a fence under an item, indented four spaces, is code: " + c.out);
+    r.change({ "docs/a.md": "| a | b |\n| --- | --- |\n| c | d |\n***\n\n| a | b |\n| --- | --- |\n| c | d |\n---\n" });
+    c = r.check();
+    assert.equal(c.status, 0, "a thematic break is not a row: " + c.out);
   });
 
   it("reads a changed file whose name has a space", () => {
