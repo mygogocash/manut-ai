@@ -1,6 +1,6 @@
 /// Finding words in a machine's chats (item 348b, docs/remote-access.md, "Search"): the one rule both sides use. The Mac's
 /// page answers a paired phone's `search` with it (apps/desktop/src/remote/search.ts), Practice mode's pretend Mac answers
-/// with it too (apps/web/src/app/mac/practice.ts), and a client reads the answer with `readFound`. Only words travel in the
+/// with it too (packages/mobile-ui/src/mac/practice.ts), and a client reads the answer with `readFound`. Only words travel in the
 /// request and only short masked snippets in the answer; neither side writes either down.
 ///
 /// The matching rule is the API's (item 348a, apps/api/src/search-match.ts on its branch), lifted here so a chat on the Mac

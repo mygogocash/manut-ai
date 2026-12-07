@@ -113,6 +113,11 @@ async function stubShell(page: Page, long = 0) {
           if (key === "GET /v1/schedules") return reply(200, { schedules: [] });
           if (key === "GET /v1/inbound/attention") return reply(200, { items: [] });
           if (key === "GET /v1/routines") return reply(200, { tenant: mali.id, team: { paused: false, since: null, members: ["nam", "pim", "ton"] }, routines: [] });
+          // the month's AI budget (item 247b), as apps/api's shop-budget.ts answers it: ฿186 spent of ฿300, and each answer's 3 satang
+          if (key === "GET /v1/budget") {
+            const spent = 18_600 + 3 * threads.reduce((n, c) => n + c.messages.filter((m) => m.from === "buddy").length, 0);
+            return reply(200, { month: "2026-12", capSatang: 30_000, spentSatang: spent, heldSatang: 0, remainingSatang: 30_000 - spent });
+          }
           if (key === "POST /v1/chat/messages") {
             // the API takes this long over a message, when a test says so: a model call is seconds, not nothing
             const wait = (window as unknown as { __chatDelay?: number }).__chatDelay;
@@ -236,6 +241,7 @@ test("while the API works on an answer the chat shows Manut writing, the line th
   await page.goto("/");
   await expect(page.getByTestId("page-home")).toBeVisible();
   await openChat(page, "buddy", "Manut");
+  await expect(page.getByTestId("menu-budget")).toHaveText("฿186 of ฿300");
   await page.evaluate(() => {
     (window as unknown as { __chatDelay: number }).__chatDelay = 1_500;
   });
@@ -258,6 +264,10 @@ test("while the API works on an answer the chat shows Manut writing, the line th
   // what the answer cost, as the API priced it (item 247): at the end of its line, and the chat's tally in the header's cost line
   await expect(page.getByTestId("activity-text")).toHaveText(/ · ฿0\.03$/);
   await expect(page.getByTestId("head-cost")).toHaveText("Since opened: ฿0.03");
+  // and the side menu's budget pill, read from the API's month with the owner's session and read again once the turn cost something
+  // (item 247b)
+  await expect(page.getByTestId("menu-budget")).toHaveText("฿186.03 of ฿300");
+  expect((await calls(page)).filter((c) => c.path === "/v1/budget").every((c) => c.method === "GET" && c.bearer === OWNER_MALI)).toBe(true);
 
   await page.getByTestId("composer").fill("And again?");
   await page.getByTestId("send").click();

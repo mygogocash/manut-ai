@@ -2588,7 +2588,7 @@ class MockChat {
       this.at(60, () => this.emit({ event: "tool.start", tool_id: `t${this.seq}`, name: "read_file", detail: "README.md" }));
       this.at(300, () => this.emit({ event: "tool.end", tool_id: `t${this.seq}`, name: "", ok: true, ms: 240 }));
       const pics = i.images?.length ? ` (${i.images.length} picture${i.images.length > 1 ? "s" : ""})` : "";
-      this.say(`(mock ${agentDef(this.agent).label}) You said: ${text}${pics}`, 360);
+      this.say(`(${agentDef(this.agent).label}, Practice) You said: ${text}${pics}`, 360);
       this.at(800, () => this.end("done"));
     } else if (i.kind === "rewind") {
       if (!MOCK_REWINDS.includes(this.agent)) throw new Error(`${agentDef(this.agent).label} cannot take a message back here`);

@@ -2383,6 +2383,11 @@ AI budget only while the owner has it on (the owner, 5 Dec 2026).
   gateway's settings cannot be read). `POST { on?, hour?, minute?, language?, timeZone? }` (at least one key; a body without `on` leaves the switch as it is) sets it: `hour` 0 to 23, `minute`
   0, 15, 30 or 45, `language` one of `en`, `ja`, `ko`, `zh`, `th`, `timeZone` an IANA zone; what is left out stays as it was.
   `GET /v1/tenant/export` carries it as `dailySummary`, and every wipe of the tenant removes it and its clock.
+  The desktop sends the language it is shown in (`en`, `ja`, `ko` or `zh`) with every save (item 333c), so the summary is
+  written in the words the owner reads the app in; an app that names none leaves the language as it was. Turning the switch
+  on or off writes `summary.turned_on` or `summary.turned_off` to the shop's audit log, by the owner's session, in the same
+  storage write as the switch, with an empty subject: never the hour, the language or a word. The same value again, and an
+  edit of the hour or language alone, write no entry. The actor is the Worker's own: a body naming one is refused 400.
 - **Who.** The owner's own shop session alone: a helper is refused 403 `owner_only` whatever the owner lets them see, and a
   `summary` post is the owner's alone in the feed. Order: who is asking (401 or 503), the role (403), the method (`GET` or
   `POST`, else 405), the query (any: 400) and the body (400 `invalid_request`, 413), then the shop (404 for a person's own
@@ -3848,6 +3853,8 @@ settle-once rules run identically to the desktop.
 | `POST /v1/web/chat/threads/removal/decision` | `{ shop, approval, seenRevision, approve }` | `POST /v1/chat/threads/removal/decision` (owner only; approval-core step 2) |
 | `POST /v1/web/chat/threads/remove` | `{ shop, id, approval }` | `POST /v1/chat/threads/remove` (owner only; approval-core step 3) |
 | `POST /v1/web/chat/threads/pin` | `{ shop, id, pinned }` | `POST /v1/chat/threads/pin` (owner only; item 343) |
+| `GET /v1/web/chat/model` | `?shop=` | `GET /v1/chat/model` (owner only; item 238ic): the model menu with each model's price in whole satang, as the desktop reads it |
+| `POST /v1/web/chat/model` | exactly `{ shop, model }` | `POST /v1/chat/model` (owner only; item 238ic): a model the gateway prices, 400 `unknown_model` otherwise, audited as `chat.model_changed` |
 | `GET /v1/web/routines` | `?shop=` | `GET /v1/routines` (owner only) |
 | `POST /v1/web/routines` | `{ shop, name, action, trigger, timeZone?, asksFirst?, member? }` | `POST /v1/routines` (owner only) |
 | `GET /v1/web/schedules` | `?shop=` | `GET /v1/schedules` (owner only) |
@@ -4305,7 +4312,10 @@ Each make and stop writes an audit entry, `chat.link_created` or `chat.link_stop
 
 **The copy.** Made inside one transaction from the chat as it is: its title and at most its newest 200 messages (`cut` says
 the chat had more), each passed through `@manut/mask-secrets`. Without "Include details", amounts of money and recipients
-(email addresses, phone numbers, @handles and long digit runs such as account numbers) are replaced by `•••`; names alone are
+(email addresses, phone numbers, @handles and long digit runs such as account numbers) are replaced by `•••`, in time linear
+in a message's length (item maskline: everything the one pattern before it hid is still hidden, found by a fast pass and
+the old pattern tried only where its extra starts succeed, and the rest of a run a detail ends inside is hidden too when a
+domain follows it, so `USD 500.orders@example.com` and `฿500@example.com` lose both parts); names alone are
 not caught, which the dialog's hint says. A file's words are never copied, and its name only with details. Messages sent
 later are not in it.
 
@@ -4584,7 +4594,7 @@ question and its reason. Every step uses the owner session of the shop the conve
 the switcher shows now. A refusal leaves the row until a fresh read reconciles it. Nothing is retried or newly approved automatically;
 a repeated consumption reuses the same approval. One made in the desktop and never sent to is dropped locally with nothing sent. `thread.open` reads
 the newest page with no query, and `thread.older` reads `GET /v1/chat/threads/{id}?before=<the `next` of the page shown>&limit=50` with the same
-session, for Show older; an answer whose `next` is neither null nor a message id is not read as a page. The reach cards
+session, for Show older; an answer whose `next` is neither null nor a message id is not read as a page. A message that carried a file reads back from either as `files: [{ name, chars }]` on the person's message (item 238d2), drawn as the name alone, since the words are never read back and a length in characters is no size in bytes. The reach cards
 over conversations (item 102l-3, `docs/connected-chat.md`, "What 102l-3 built") use these routes and nothing more: a read, a message
 sent on and a new conversation are each one `POST /v1/chat/messages` the owner pressed for. Their lines are the message's `note` and
 `sentOnFrom` fields (item 102l-5), never part of its words: the desktop posts the words as `text`, Buddy's note as `note` and, for words
