@@ -26,6 +26,7 @@ export const SETTINGS_WORD_KEYS = [
   "phone.set.budget",
   "phone.set.budgetUsed",
   "phone.set.budgetLimit",
+  "phone.set.budgetFreeLimit",
   "phone.set.notifications",
   "phone.set.on",
   "phone.set.off",

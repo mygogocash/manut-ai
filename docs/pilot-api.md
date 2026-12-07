@@ -3564,8 +3564,15 @@ type ListedTask = {
 its owner and for a helper the owner let see sales, the AI budget and the plan.
 
 ```ts
-type Budget = { month: string; capSatang: number; spentSatang: number; heldSatang: number; remainingSatang: number };
+type Budget = { month: string; capSatang: number; spentSatang: number; heldSatang: number; remainingSatang: number;
+  freeCap?: true };
 ```
+
+- **The free allowance** (item 305c, `apps/api/src/self-serve-cap.ts`). For a workspace its owner made that no operator
+  has counted in yet, while `SELF_SERVE_FREE_CAP_SATANG` is set to a whole number from 1 to 20000, `capSatang` is the
+  smaller of that number and the cap the workspace would have if counted in, and `freeCap: true` says so: it is the cap
+  the meter's reserve holds the workspace to. With the var unset, 0 or unreadable (no environment sets it), the answer
+  is exactly as before: no `freeCap`, and the counted-in cap, while the meter refuses every call `not_counted_in`.
 
 - **What it says.** The same month the operator's `GET /v1/admin/model/usage` reads, rounded the same way (spend and
   holds up, what is left down, never below 0), in whole satang. Only these sums: never a call, a model, a hold or a
