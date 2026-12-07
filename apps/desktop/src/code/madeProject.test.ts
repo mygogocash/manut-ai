@@ -35,4 +35,19 @@ describe("the mock's new and cloned projects", () => {
     expect(g.__manutBranches?.["/home/you/code/gone"]).toBeUndefined();
     await expect(host.laneWorktree("/home/you/code/gone", ["manut/three"])).rejects.toThrow("not_a_repository");
   });
+
+  it("puts back an existing empty folder as it was when its clone is refused, and keeps a branch the fixture gave it", async () => {
+    const host = new MockHost({ __manutMockAgents: ["claude"] });
+    const g = (host as unknown as { g: { __manutCloneFails?: string[]; __manutBranches?: Record<string, string>; __manutFolders?: Record<string, string> } }).g;
+    g.__manutCloneFails = ["acme/gone"];
+    g.__manutFolders = { "/home/you/code/empty": "empty", "/home/you/code/given": "empty" };
+    g.__manutBranches = { ...g.__manutBranches, "/home/you/code/given": "trunk" };
+    await expect(host.projectClone("acme/gone", "/home/you/code/empty")).rejects.toThrow(/clone_failed/);
+    expect(g.__manutFolders["/home/you/code/empty"]).toBe("empty");
+    expect(g.__manutBranches?.["/home/you/code/empty"]).toBeUndefined();
+    await expect(host.laneWorktree("/home/you/code/empty", ["manut/one"])).rejects.toThrow("not_a_repository");
+    await expect(host.projectClone("acme/gone", "/home/you/code/given")).rejects.toThrow(/clone_failed/);
+    expect(g.__manutFolders["/home/you/code/given"]).toBe("empty");
+    expect(g.__manutBranches?.["/home/you/code/given"]).toBe("trunk");
+  });
 });
