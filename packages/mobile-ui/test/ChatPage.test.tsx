@@ -420,9 +420,19 @@ describe("the working line", () => {
   });
 });
 
+// A coding lane this phone may stop but not send to: the composer is locked and Stop still shows (a Watch-level phone, whose
+// only way to halt a running agent is Stop).
+const LANE = { chat: "agent:7", allowed: ["allow", "reply", "stop"] };
+
 describe("Stop", () => {
+  it("is not drawn in Manut's own chat even while it works, where there is no agent turn to stop beside the locked box", () => {
+    show(viewOf({ open: openChat({ state: "working" }) }), { allowed: ["allow", "reply", "stop", "send"] });
+    expect(screen.queryByTestId("phone-stop")).toBeNull();
+    expect(screen.getByTestId("phone-box-locked")).toBeTruthy();
+  });
+
   it("is offered while the chat is not done, to a phone that may stop, and stops the one chat once", () => {
-    const { stop } = show(viewOf({ open: openChat({ state: "working" }) }));
+    const { stop } = show(viewOf({ chat: "agent:7", open: openChat({ chat: "agent:7", state: "working" }) }), LANE);
     const button = screen.getByRole("button", { name: m.stop });
     expect(button).toBe(screen.getByTestId("phone-stop"));
     fireEvent.click(button);
@@ -430,7 +440,7 @@ describe("Stop", () => {
   });
 
   it("is not offered to a chat that is waiting for the person: nothing is streaming", () => {
-    show(viewOf({ open: openChat({ state: "needs_you" }) }));
+    show(viewOf({ chat: "agent:7", open: openChat({ chat: "agent:7", state: "needs_you" }) }), LANE);
     expect(screen.queryByTestId("phone-stop")).toBeNull();
   });
 
@@ -445,20 +455,20 @@ describe("Stop", () => {
   });
 
   it("hands the focus to the thread when there is no composer to take it", () => {
-    const { again } = show(viewOf({ open: openChat({ state: "working" }) }));
+    const { again } = show(viewOf({ chat: "agent:7", open: openChat({ chat: "agent:7", state: "working" }) }), LANE);
     screen.getByTestId("phone-stop").focus();
-    again(viewOf({ open: openChat({ state: "needs_you" }) }));
+    again(viewOf({ chat: "agent:7", open: openChat({ chat: "agent:7", state: "needs_you" }) }), "agent:7");
     expect(document.activeElement?.className).toContain("pc-scroll");
   });
 
   it("does not move the focus when Stop leaves while it is elsewhere", () => {
-    const { again } = show(viewOf({ open: openChat({ state: "working" }) }));
-    again(viewOf({ open: openChat({ state: "needs_you" }) }));
+    const { again } = show(viewOf({ chat: "agent:7", open: openChat({ chat: "agent:7", state: "working" }) }), LANE);
+    again(viewOf({ chat: "agent:7", open: openChat({ chat: "agent:7", state: "needs_you" }) }), "agent:7");
     expect(document.activeElement).toBe(document.body);
   });
 
   it("says it is stopping, and is busy, while the stop is on its way", () => {
-    show(viewOf({ open: openChat({ state: "working", stopping: true }) }));
+    show(viewOf({ chat: "agent:7", open: openChat({ chat: "agent:7", state: "working", stopping: true }) }), LANE);
     const button = screen.getByRole("button", { name: m.stopping });
     expect(button.getAttribute("aria-busy")).toBe("true");
   });

@@ -407,8 +407,9 @@ export function ChatPage({ s, words, remote, place, now, companion = false, call
 
   const canSend = !!open && place.chat.startsWith("agent:") && remote.may("send");
   // Stop belongs to a turn that is running. A chat that waits for the person has nothing streaming to stop, and beside a locked
-  // composer (Practice, a phone that only watches) a lone Stop looked broken (qaios2).
-  const canStop = !!open && state === "working" && live && remote.may("stop");
+  // composer in Manut's own chat (Practice) a lone Stop looked broken (qaios2). A coding lane keeps Stop even when this phone may
+  // not send: halting a running agent is the one thing a watching phone must still be able to do.
+  const canStop = !!open && place.chat.startsWith("agent:") && state === "working" && live && remote.may("stop");
   return (
     <>
       <div
