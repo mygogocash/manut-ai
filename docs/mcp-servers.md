@@ -280,9 +280,11 @@ The folder rule's own limits:
   folder names it, and "Forget this folder" (`mcp_servers_forget_folder`) takes it out of `folders.json`, so a program it
   alone held back is handed again until a session starts there again. The bottom panel's login shell with no folder (or
   a gone one) starts in the same scratch folder, and in the home folder only when the scratch folder cannot be made
-  (`shell_fallback`, item 298d). A folder of a lane or the project a lane was made from is not in the file and has no
-  such button, since it cannot be forgotten while the lane exists: the row names it (`held_by`, "A lane's folder holds
-  it back") so a person knows where the program must not live (item 298d).
+  (`shell_fallback`, item 298d). A folder of a lane or the project a lane was made from has no such button, since it
+  cannot be forgotten while the lane exists, unless a session started in that same folder has also noted it in
+  `folders.json`: then the row has the button, and forgetting it takes only that note out while the lane record still
+  holds the program back, so the row stays held back until the lane is gone. The row names the lane (`held_by`, "A lane's
+  folder holds it back") so a person knows where the program must not live (item 298d).
 - What a program loads from elsewhere is not followed: the interpreter its first line names, a module it imports, a file
   it reads by a name of its own, or a path inside a longer argument (`-s<path>`, code given to `-e`).
 - A file an argument names inside such a folder is held back whether the program runs it or only reads it (a database

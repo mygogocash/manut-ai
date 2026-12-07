@@ -563,7 +563,8 @@ async fn shell_start(
         };
         // With no folder (or a gone one) the shell starts in the app's scratch folder, not the home folder (item 298d). A script
         // never falls back: it refuses a missing folder below, before this is used.
-        let fallback = sessions::shell_fallback(cwd.as_deref(), || mcp_servers::scratch_folder(&mcp_servers::Context::system(home.clone())), &home);
+        // It is asked for only at the final directory check, so a folder removed after an earlier check still reaches scratch.
+        let fallback = || sessions::shell_fallback(None, || mcp_servers::scratch_folder(&mcp_servers::Context::system(home.clone())), &home);
         let (id, at, missing) = if let Some(script) = script {
             terminal_scripts::start_with(&script, |typed| {
                 // A script must never silently run in home when its chosen folder has disappeared.
@@ -571,7 +572,7 @@ async fn shell_start(
                 if !std::path::Path::new(folder).is_absolute() || !std::path::Path::new(folder).is_dir() {
                     return Err("terminal_script_folder".into());
                 }
-                let started = sessions.start_shell_as(Some(folder), shell_id.as_deref(), &fallback, cols, rows, kept, sink)?;
+                let started = sessions.start_shell_with(Some(folder), shell_id.as_deref(), fallback, cols, rows, kept, sink)?;
                 if let Err(e) = sessions.write(started.0, typed.as_bytes()) {
                     sessions.close(started.0);
                     return Err(e);
@@ -579,7 +580,7 @@ async fn shell_start(
                 Ok(started)
             })?
         } else {
-            sessions.start_shell_as(cwd.as_deref(), shell_id.as_deref(), &fallback, cols, rows, kept, sink)?
+            sessions.start_shell_with(cwd.as_deref(), shell_id.as_deref(), fallback, cols, rows, kept, sink)?
         };
         watch_foreground(&sessions, &app, id);
         Ok(ShellStarted { id, cwd: at.to_string_lossy().into_owned(), missing })
