@@ -74,6 +74,9 @@ pub struct Codex {
     /// every path of each fileChange item and whether it deletes a file (`ask_tool::codex_change`), named on its
     /// approval for Kit's dial; an item whose paths cannot all be read has none
     change_paths: HashMap<String, (Vec<String>, bool)>,
+    /// What the running turn used, from Codex's token updates (item 247b): the thread's running totals of input and output
+    /// tokens just before the turn's first request, and as its newest update says now. Said once on the turn's `turn.end`.
+    turn_tokens: Option<TurnTokens>,
     /// the last error notification was a 401 (not signed in)
     unauthorized: bool,
     /// Stop was pressed before Codex named the turn: interrupt it as soon as it does
@@ -104,6 +107,43 @@ pub struct Codex {
     servers: Option<serde_json::Map<String, Value>>,
 }
 
+/// What one of the person's turns used, read from Codex's `thread/tokenUsage/updated` (item 247b). Each update carries the
+/// thread's running `total` and the `last` request's own tokens, so the thread's total just before the turn's first request is
+/// that first update's `total` less its `last`, and the turn used the newest `total` less that. Reading the totals rather than
+/// adding up each `last` means an update Codex sends twice for one request is never counted twice. Codex's input tokens count
+/// its cached ones and its output tokens count its reasoning, as the OpenAI API does, so neither is added again. No satang:
+/// Codex runs on the person's own plan.
+#[derive(Debug, Clone, Copy)]
+struct TurnTokens {
+    before: (u64, u64),
+    now: (u64, u64),
+}
+
+impl TurnTokens {
+    /// Takes one update's figures. An update without whole running totals, or whose `last` is more than its `total` (so the
+    /// figures before the turn cannot be known), leaves the turn with nothing to say rather than a guess.
+    fn follow(slot: &mut Option<TurnTokens>, u: &Value) {
+        let pair = |v: &Value| Some((v.get("inputTokens")?.as_u64()?, v.get("outputTokens")?.as_u64()?));
+        let Some(total) = pair(&u["total"]) else { return };
+        match slot {
+            Some(t) => t.now = total,
+            None => {
+                let last = pair(&u["last"]).unwrap_or((0, 0));
+                if let (Some(i), Some(o)) = (total.0.checked_sub(last.0), total.1.checked_sub(last.1)) {
+                    *slot = Some(TurnTokens { before: (i, o), now: total });
+                }
+            }
+        }
+    }
+
+    /// `{input_tokens, output_tokens}` for the turn's `turn.end`, as Claude Code's are said; none when the totals went back.
+    fn usage(self) -> Option<Value> {
+        let input = self.now.0.checked_sub(self.before.0)?;
+        let output = self.now.1.checked_sub(self.before.1)?;
+        Some(json!({"input_tokens": input, "output_tokens": output}))
+    }
+}
+
 const CODEX_SIGNED_OUT: &str = "Codex is not signed in. Sign in from Settings › Accounts (or run `codex login`), then Restart.";
 
 impl Codex {
@@ -129,6 +169,7 @@ impl Codex {
             ask_helpers: HashMap::new(),
             changes: HashMap::new(),
             change_paths: HashMap::new(),
+            turn_tokens: None,
             unauthorized: false,
             stop_asked: false,
             mode: None,
@@ -288,6 +329,9 @@ impl Codex {
             let mut f = json!({"outcome": outcome});
             if let Some(e) = error.filter(|e| !e.is_empty()) {
                 f["error"] = Value::String(e);
+            }
+            if let Some(u) = self.turn_tokens.take().and_then(|t| t.usage()) {
+                f["usage"] = u;
             }
             // a stopped turn's messages that Codex never recorded were not sent; a finished one took them
             if outcome == "interrupted" {
@@ -757,6 +801,12 @@ impl Adapter for Codex {
                 let u = &p["tokenUsage"];
                 if let (Some(used), Some(max)) = (u["last"].get("totalTokens").and_then(Value::as_u64), u.get("modelContextWindow").and_then(Value::as_u64).filter(|m| *m > 0)) {
                     st.emit(ev("session.usage", json!({"used": used, "max": max})));
+                }
+                // and what the running turn used, kept until its end (item 247b); an update that names another turn (a late one
+                // of the turn before) is not this turn's
+                let other = matches!((p.get("turnId").and_then(Value::as_str), self.turn_id.as_deref()), (Some(a), Some(b)) if a != b);
+                if self.turn && !other {
+                    TurnTokens::follow(&mut self.turn_tokens, u);
                 }
             }
             "item/agentMessage/delta" => {
@@ -1890,6 +1940,41 @@ mod tests {
             run(&mut x, &[r#"{"method":"turn/completed","params":{"turn":{"id":"T2","status":"completed"}}}"#.into()]);
         }
         assert_eq!(order, ["C", "B"]);
+    }
+
+    #[test]
+    fn a_codex_turn_ends_with_the_tokens_it_used() {
+        // item 247b: the turn's tokens are the thread's running total at its end less the total before its first request, so a
+        // thread that ran before (90,000 tokens in) says only this turn's, and an update sent twice is not counted twice
+        let usage = |turn: &str, last: (u64, u64), total: (u64, u64)| {
+            format!(
+                r#"{{"method":"thread/tokenUsage/updated","params":{{"threadId":"thr_1","turnId":"{turn}","tokenUsage":{{"last":{{"totalTokens":{},"inputTokens":{},"cachedInputTokens":0,"outputTokens":{},"reasoningOutputTokens":0}},"total":{{"totalTokens":{},"inputTokens":{},"cachedInputTokens":0,"outputTokens":{},"reasoningOutputTokens":0}},"modelContextWindow":258400}}}}}}"#,
+                last.0 + last.1, last.0, last.1, total.0 + total.1, total.0, total.1
+            )
+        };
+        let mut x = codex_up();
+        x.on_input(sent_with("A", "s1")).unwrap();
+        run(&mut x, &[r#"{"method":"turn/started","params":{"turn":{"id":"T1","status":"inProgress","items":[]}}}"#.into()]);
+        run(&mut x, &[
+            usage("T1", (1_000, 50), (91_000, 2_050)),
+            usage("T1", (1_000, 50), (91_000, 2_050)),
+            usage("T1", (1_200, 30), (92_200, 2_080)),
+            // a late update of another turn says nothing of this one
+            usage("T0", (5, 5), (999_999, 999_999)),
+        ]);
+        let st = run(&mut x, &[r#"{"method":"turn/completed","params":{"turn":{"id":"T1","status":"completed"}}}"#.into()]);
+        assert_eq!(st.events.last().unwrap(), &json!({"event": "turn.end", "outcome": "done", "usage": {"input_tokens": 2_200, "output_tokens": 80}}));
+
+        // the next turn starts from nothing: no update, no usage; and figures that cannot be read say nothing rather than a guess
+        x.on_input(sent_with("B", "s2")).unwrap();
+        run(&mut x, &[r#"{"method":"turn/started","params":{"turn":{"id":"T2","status":"inProgress","items":[]}}}"#.into()]);
+        let st = run(&mut x, &[r#"{"method":"turn/completed","params":{"turn":{"id":"T2","status":"completed"}}}"#.into()]);
+        assert_eq!(st.events.last().unwrap(), &json!({"event": "turn.end", "outcome": "done"}));
+        x.on_input(sent_with("C", "s3")).unwrap();
+        run(&mut x, &[r#"{"method":"turn/started","params":{"turn":{"id":"T3","status":"inProgress","items":[]}}}"#.into()]);
+        run(&mut x, &[usage("T3", (10, 10), (5, 5)), r#"{"method":"thread/tokenUsage/updated","params":{"turnId":"T3","tokenUsage":{"total":{"inputTokens":-1}}}}"#.into()]);
+        let st = run(&mut x, &[r#"{"method":"turn/completed","params":{"turn":{"id":"T3","status":"interrupted"}}}"#.into()]);
+        assert!(st.events.last().unwrap().get("usage").is_none());
     }
 
     #[test]
