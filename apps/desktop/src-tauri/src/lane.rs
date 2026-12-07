@@ -514,6 +514,7 @@ fn runs_or_redirects(key: &str, value: &str) -> bool {
 /// global and system settings are theirs, and run in their terminal too. A subsection that is an address (`url.<base>`,
 /// `credential.<url>`, `http.<url>`, `lfs.<url>`) or a condition that can hold one
 /// (`includeif.hasconfig:remote.*.url:<address>`) is shown as `*`, since it can hold a token, and the rest passes the one masker.
+#[cfg(test)]
 pub(crate) fn risky_setting(listing: &str, scoped: bool) -> Option<String> {
     risky_by(listing, scoped, runs_or_redirects)
 }
@@ -1284,6 +1285,7 @@ fn remote_start(git: &Git, cwd: &Path, base: &str, prefix: &str, local_at: &str)
 
 /// Makes a lane's working folder: the first of `names` that no branch has, as a new branch made from the commit the folder
 /// `cwd` is on, checked out in a worktree of its own under [`lanes_dir`]. The developer's folder is not touched.
+#[cfg(test)]
 pub fn make(home: &Path, cwd: &Path, names: &[String]) -> Result<Made, String> {
     make_with(home, cwd, names, &Start::default())
 }

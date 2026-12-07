@@ -324,9 +324,9 @@ pub struct Status {
 
 // ---- parsing ------------------------------------------------------------------------------------
 
-// The masker lives in mask.rs (item 205). The two names other modules reach through `tasks` stay here, so their paths
-// do not change.
-pub use crate::mask::{mask_mark, mask_secrets};
+// The masker lives in mask.rs (item 205). The name other modules reach through `tasks` stays here, so its path
+// does not change.
+pub use crate::mask::mask_secrets;
 
 /// A text field of a CLI answer: control characters out, token-like strings masked.
 pub(crate) fn text(v: &Value, k: &str) -> String {
