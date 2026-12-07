@@ -58,6 +58,12 @@ export interface UpdateOps {
 export const SUMMARY_LANGUAGES = ["en", "ja", "ko", "zh", "th"] as const;
 export type SummaryLanguage = (typeof SUMMARY_LANGUAGES)[number];
 
+/** The summary language for a language of the app: each of the app's dictionaries is one of the summary's, so the owner reads the
+ *  summary in the words they read the app in. A language the summary cannot be written in falls back to English. */
+export function summaryLanguageOf(appLang: string): SummaryLanguage {
+  return (SUMMARY_LANGUAGES as readonly string[]).includes(appLang) ? (appLang as SummaryLanguage) : "en";
+}
+
 /** The daily summary's switch: off by default, at 08:00 in the shop's zone. `maxDailySatang` is the most one day's summary can cost
  *  (the call's token caps at the model's price), null when the API cannot say. */
 export interface SummarySwitch {
