@@ -3,7 +3,36 @@
 // a request may go on and whether Work's 15 minutes still hold. serve.ts keeps every check it made before, and asks the
 // shell as well: a request goes on only when both say yes, and the stricter passkey of the two is asked. Without the shell
 // (the web build and the tests that hand in none), serve.ts decides alone, as it did before this item.
+//
+// Since item 206b the shell also holds the passkey check (src-tauri/src/remote_passkey.rs): it issues every one-use
+// challenge a phone signs, checks each answer against the passkey in the phone's own keychain record, stores the counter,
+// and begins Work's grace only after an answer it checked itself. `shellChallenges` is that check as serve.ts and host.ts
+// use `DecisionChallenges`, so nothing that settles an ask changes: an answer the shell says `ok` to still reaches
+// approval-core's `settleApproval` once, through the same code, and one it refuses reaches nothing.
+import {
+  type DecisionAnswer,
+  type DecisionBinding,
+  type DecisionRefusal,
+  type DecisionResult,
+  type IssuedChallenge,
+  type RelyingParty,
+  type StoredPasskey,
+  RemoteChannelError,
+  decisionChallenge,
+  fromBase64Url,
+  toBase64Url,
+} from "@manut/remote-channel";
 import type { Passkey } from "./levels";
+
+/** The open passkey challenges, as serve.ts and host.ts use them: the page's own `DecisionChallenges`, or the shell's
+ *  (`shellChallenges`). `spend` and `revoke` say nothing back that anyone reads. `size` is the page's alone, for tests. */
+export interface Challenges {
+  issue(binding: DecisionBinding, now: number): Promise<IssuedChallenge>;
+  verify(answer: DecisionAnswer, context: { readonly deviceId: string; readonly passkey: StoredPasskey; readonly rp: RelyingParty; readonly now: number }): Promise<DecisionResult>;
+  spend(challengeId: string, deviceId: string): unknown;
+  revoke(deviceId: string): unknown;
+  readonly size?: number;
+}
 
 /** Which form of a request was read: `no` for a `reply` that says No and carries no answer, `own` for a `revoke` of the
  *  asking device or a `set_level` of its own level, `full` for everything else. */
@@ -25,6 +54,75 @@ export interface CoreGate {
   /** A `send_file`'s file (item 343b), checked by the shell's own limits and masked by its own masker: what the agent is
    *  handed, or the word it refused it with. Left out by a gate that has no such check, where the page's check stands. */
   file?(name: string, text: string): Promise<{ readonly name: string; readonly text: string } | { readonly refused: string }>;
+  /** The shell's passkey check for a server built for this API origin (item 206b): every challenge it issues and every
+   *  answer it checks from then on. Left out by a gate that has none, where the page's `DecisionChallenges` stands. */
+  challenges?(origin: string): Challenges;
+}
+
+/** The words the shell refuses an answer with: `DecisionChallenges.verify`'s, and `unknown_device` for a phone its record
+ *  does not hold. Anything else is `unknown`, which refuses as surely and names nothing that arrived. */
+const ANSWER_WORDS = new Set<string>([
+  "unknown", "expired", "other_device", "other_request", "other_revision", "other_choice", "wrong_credential", "malformed",
+  "wrong_type", "wrong_challenge", "wrong_origin", "cross_origin", "wrong_rp", "no_presence", "no_verification",
+  "bad_signature", "counter", "unsupported_key", "unknown_device",
+]);
+
+function isBinding(value: unknown): value is DecisionBinding {
+  const b = value as Partial<DecisionBinding> | null;
+  return !!b && typeof b.deviceId === "string" && typeof b.requestId === "string" && typeof b.revision === "number" && typeof b.optionId === "string";
+}
+
+/** The shell's passkey check over Tauri's `invoke`, for a server built for `origin`. It is told the origin first, and
+ *  until it has taken it issues and accepts nothing. */
+export function shellChallenges(invoke: Invoke, origin: string): Challenges {
+  const begun = invoke("remote_passkey_begin", { origin }).then(() => true, () => false);
+  const spend = (challengeId: string, deviceId: string) => void invoke("remote_passkey_spend", { id: challengeId, device: deviceId }).catch(() => undefined);
+  return {
+    async issue(binding) {
+      if (!(await begun)) throw new RemoteChannelError("invalid");
+      let got: { id?: unknown; expiresAt?: unknown } | null;
+      try {
+        got = await invoke("remote_passkey_issue", { binding: { deviceId: binding.deviceId, requestId: binding.requestId, revision: binding.revision, optionId: binding.optionId } });
+      } catch (error) {
+        throw new RemoteChannelError(error === "busy" ? "busy" : "invalid");
+      }
+      if (!got || typeof got.id !== "string" || typeof got.expiresAt !== "number") throw new RemoteChannelError("invalid");
+      const nonce = fromBase64Url(got.id);
+      // The page recomputes the bytes the phone will sign, as the phone does, from the nonce the shell drew.
+      return { id: got.id, nonce, challenge: await decisionChallenge(nonce, binding), expiresAt: got.expiresAt };
+    },
+    async verify(answer, context) {
+      const challengeId = typeof answer.challengeId === "string" ? answer.challengeId : null;
+      if (challengeId === null) return { ok: false, refused: "unknown" };
+      const fields = [answer.credentialId, answer.clientDataJSON, answer.authenticatorData, answer.signature];
+      // Every answer spends its challenge, whatever it carries: one the shell could not even read spends it here.
+      if (!(await begun) || !fields.every((f) => f instanceof Uint8Array)) {
+        spend(challengeId, context.deviceId);
+        return { ok: false, refused: (await begun) ? "malformed" : "unknown" };
+      }
+      try {
+        const got = await invoke<{ binding?: unknown; signCount?: unknown }>("remote_passkey_verify", {
+          device: context.deviceId,
+          answer: {
+            challengeId, requestId: answer.requestId, revision: answer.revision, optionId: answer.optionId,
+            credentialId: toBase64Url(answer.credentialId), clientDataJSON: toBase64Url(answer.clientDataJSON),
+            authenticatorData: toBase64Url(answer.authenticatorData), signature: toBase64Url(answer.signature),
+          },
+        });
+        if (!got || !isBinding(got.binding) || typeof got.signCount !== "number") return { ok: false, refused: "unknown" };
+        return { ok: true, binding: got.binding, signCount: got.signCount };
+      } catch (error) {
+        if (typeof error === "string" && ANSWER_WORDS.has(error)) return { ok: false, refused: error as DecisionRefusal };
+        // An answer the shell could not read (a revision that is no number, say) never reached its check: spend it.
+        spend(challengeId, context.deviceId);
+        return { ok: false, refused: "unknown" };
+      }
+    },
+    spend,
+    revoke(deviceId) {
+      void invoke("remote_passkey_revoke", { device: deviceId }).catch(() => undefined);
+    },
+  };
 }
 
 /** The words the shell refuses with (`Gate::admit`). Anything else it says, or a call that fails, is refused as
@@ -82,5 +180,6 @@ export function shellGate(invoke: Invoke): CoreGate {
         return { refused: typeof error === "string" && FILE_WORDS.has(error) ? error : "not_taken" };
       }
     },
+    challenges: (origin) => shellChallenges(invoke, origin),
   };
 }

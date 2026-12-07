@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { attachKind, badgeFor, chipKey, fileSig, heldFiles, leftAfter, limitReason, MAX_BYTES, previewKind, promptText, takeFiles, withoutSame } from "./attachFiles";
+import { holdsPictureOrPdf, attachKind, badgeFor, chipKey, fileSig, heldFiles, leftAfter, limitReason, MAX_BYTES, previewKind, promptText, takeFiles, withoutSame } from "./attachFiles";
 
 describe("attachFiles", () => {
   it("routes images, PDFs and everything else to the matching Hermes attach call", () => {
@@ -8,7 +8,10 @@ describe("attachFiles", () => {
     expect(attachKind("report.pdf")).toBe("pdf");
     expect(attachKind("blob", "application/pdf")).toBe("pdf");
     expect(attachKind("clip.mp4")).toBe("file");
-    expect(attachKind("photo.heic")).toBe("file"); // not an image Hermes takes
+    // a HEIC is a picture the box turns into a JPEG as it reads it (item 238j4), so it goes as one, by name or by the type the system names
+    expect(attachKind("photo.heic")).toBe("image");
+    expect(attachKind("IMG_1.HEIF")).toBe("image");
+    expect(attachKind("pasted", "image/heic")).toBe("image");
     expect(attachKind("notes")).toBe("file");
   });
 
@@ -138,5 +141,15 @@ describe("heldFiles (item 238d)", () => {
     expect(heldFiles([staged])).toEqual({});
     expect(heldFiles([])).toEqual({});
     expect(heldFiles([{ ...staged, ref_text: "", text: "a.txt", id: "file-1" }, { ...staged, id: "" }])).toEqual({ files: ["file-1"] });
+  });
+
+  it("holds the line about what is not hidden only while a picture or a PDF that will go is in the box (item 238j4)", () => {
+    const chip = (attach: "image" | "pdf" | "file", reason: string | null = null) => ({ attach, reason });
+    expect(holdsPictureOrPdf([])).toBe(false);
+    expect(holdsPictureOrPdf([chip("file")])).toBe(false);
+    expect(holdsPictureOrPdf([chip("file"), chip("image")])).toBe(true);
+    expect(holdsPictureOrPdf([chip("pdf")])).toBe(true);
+    // a red chip is not going, so it hides nothing and the line is not needed for it
+    expect(holdsPictureOrPdf([chip("pdf", "Over 100 MB")])).toBe(false);
   });
 });

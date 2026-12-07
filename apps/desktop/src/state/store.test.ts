@@ -845,6 +845,48 @@ describe("store", () => {
       expect(store.getState().ui.roster).toEqual(["friren"]);
     });
 
+    // CodeRabbit on #546: a member's Pause whose reply is lost may have been made, and under Pause everyone nothing else shows it.
+    describe("a member's pause or resume whose reply does not come", () => {
+      const team = (held: Record<string, number>) => ({ paused: true, since: T0, members: ["friren", "nam"], routines: 0, running: [],
+        holds: "team" as const, templates: [], pausedMembers: held });
+      async function lost(op: "team.pauseMember" | "team.resumeMember", code: string, read: (() => unknown) | "refused") {
+        const f = fakeBridge();
+        const inner = f.bridge.request as unknown as (name: string, params: Record<string, unknown>) => Promise<unknown>;
+        f.bridge.request = (async (name: string, params: Record<string, unknown>) => {
+          if (name === op) {
+            f.calls.push({ op: name, params });
+            throw { code, message: "No reply from the API." };
+          }
+          if (name === "team.state") {
+            f.calls.push({ op: name, params });
+            if (read === "refused") throw { code: "unavailable", message: "No reply from the API." };
+            return read();
+          }
+          return inner(name, params);
+        }) as unknown as typeof f.bridge.request;
+        const store = createStore(f.bridge, { now: () => T0, resume: () => resume, hiddenBots: () => [] });
+        await store.actions.init();
+        return { f, store };
+      }
+      it("answers the team the read shows when the member holds as asked, and sends nothing twice", async () => {
+        const { f, store } = await lost("team.pauseMember", "unavailable", () => team({ nam: T0 }));
+        await expect(store.actions.teamPauseMember("nam")).resolves.toEqual(team({ nam: T0 }));
+        expect(f.calls.filter((c) => c.op === "team.pauseMember")).toHaveLength(1);
+        expect(f.calls.filter((c) => c.op === "team.state")).toHaveLength(1);
+        const resumed = await lost("team.resumeMember", "offline", () => team({}));
+        await expect(resumed.store.actions.teamResumeMember("nam")).resolves.toEqual(team({}));
+      });
+      it("is the refusal when the member does not hold as asked, the read fails, or the refusal made nothing", async () => {
+        const unchanged = await lost("team.pauseMember", "unavailable", () => team({}));
+        await expect(unchanged.store.actions.teamPauseMember("nam")).rejects.toMatchObject({ code: "unavailable" });
+        const unread = await lost("team.pauseMember", "unavailable", "refused");
+        await expect(unread.store.actions.teamPauseMember("nam")).rejects.toMatchObject({ code: "unavailable" });
+        const refused = await lost("team.pauseMember", "internal", () => team({ nam: T0 }));
+        await expect(refused.store.actions.teamPauseMember("nam")).rejects.toMatchObject({ code: "internal" });
+        expect(refused.f.calls.some((c) => c.op === "team.state")).toBe(false);
+      });
+    });
+
     // The runtime's team ops name no shop: they act on the one it shows, so after a switch a team it reads, or an add it answers, is another
     // shop's than the one the add was made in. A switch pressed while the add is out waits for it, the read after a lost reply included, and
     // only one that gave up waiting (`TEAM_WRITE_WAIT_MS`) moves the shop under it (CodeRabbit, 5 Dec 2026).

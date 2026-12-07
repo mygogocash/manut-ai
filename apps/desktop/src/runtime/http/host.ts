@@ -62,7 +62,7 @@
 // was. Signing out, the person's place in a shop ending, and the host stopping close the sockets.
 import { mayDecide } from "@manut/approval-core";
 import { t, type Key } from "../../i18n";
-import type { ApprovalChoice, BridgeEvent, OpMap, PassedOnNote, ShopLeft, ShopRow } from "../../lib/protocol";
+import type { ApprovalChoice, BridgeEvent, ModelCurrent, ModelOptions, OpMap, PassedOnNote, ShopLeft, ShopRow } from "../../lib/protocol";
 import { leftWords, onlyOwnerWords } from "../../lib/shops";
 import type { NodeSessionResult } from "../../harness/session";
 import type { ThreadEvent, ThreadOps } from "../../threads/types";
@@ -72,6 +72,7 @@ import { OpError } from "../mock/host";
 import { decisionPath, outcomeOf, type Closing, type Outcome } from "./answer";
 import { answerable, isAsk, optionFor, parseAskId, parseShopAskId, type ShopApproval } from "./approvals";
 import { CACHE_MAX_AGE_MS, type CachedRead, type ShopCache } from "./cache";
+import { CHAT_MODEL_PATH, decodeChatModel, MODEL_PROVIDER, modelOptions } from "./chatModel";
 import { BuddyChat, isChatId, isConversationId, type ChatLink } from "./chat";
 import { connectionHandlers, type OwnerLink } from "./connections";
 import { budgetHandlers } from "./budget";
@@ -285,7 +286,7 @@ const TEAM_CHANGES = new Set(["jobs.stop", "team.pause", "team.resume", "team.pa
 /** Buddy's chat's writes (chat.ts): a message, a conversation prepared, and a conversation removed. Refused while only a kept read is
  *  shown, as every write is (a steer too, though live it only says `rejected`): a conversation made then could not be sent to, a message is never held to be sent later, and a removal
  *  needs the live API to delete anything. */
-const CHAT_WRITES = new Set(["chat.send", "chat.steer", "chat.attach", "thread.create", "thread.remove", "thread.removal.ask", "thread.removal.decide"]);
+const CHAT_WRITES = new Set(["chat.set_model", "chat.send", "chat.steer", "chat.attach", "thread.create", "thread.remove", "thread.removal.ask", "thread.removal.decide"]);
 
 export class HttpHost {
   readonly session: ApiSession;
@@ -328,6 +329,8 @@ export class HttpHost {
   private offSession: (() => void) | null = null;
   /** The shop and task of each redo sent and not yet answered, so a second for the same task is refused, not sent. */
   private redoing = new Set<string>();
+  /** For each shop, the changes of its team sent and the newest answer shown, so a late answer never replaces a newer one (`showTeamAnswer`). */
+  private teamWrites = new Map<string, { issued: number; applied: number }>();
   private linkFns = new Set<(l: LinkState) => void>();
   private eventFns = new Set<(ev: HostEvent) => void>();
   /** How the card of an ask the person answered here closes, in the API's words, kept until the ask leaves the shop's
@@ -1254,14 +1257,43 @@ export class HttpHost {
     return new OpError(answer.code || "refused", t("rt.change.refused"));
   }
 
+  /** Buddy's menu for the team viewed (`GET /v1/chat/model`, item 238ib): the choice and each model's price, with the owner's own session.
+   *  Refused here, with nothing sent, for a team the person only helps at, so a helper never reads what a model costs, and while only a kept
+   *  read is shown. An answer that is not whole is never drawn: a price that cannot be read exactly is not guessed at. */
+  private async teamModels(): Promise<ModelOptions> {
+    if (this.cache.kind === "showing") throw new OpError("offline", t("rt.offline"));
+    const { shop } = this.ownedTeam(this.snapshot?.viewing);
+    const answer = await this.shopSessions.read(shop.id, CHAT_MODEL_PATH);
+    // A read that got no usable answer says so in a read's words; "checking whether it changed" is for a write.
+    if (answer.kind === "unavailable") throw new OpError("unavailable", t("rt.unavailable"));
+    if (answer.kind !== "ok") throw this.changeRefused(shop, answer);
+    const read = decodeChatModel(answer.json);
+    if (!read) throw new OpError("unavailable", t("rt.change.unreadable"));
+    return modelOptions(read);
+  }
+
+  /** The team's model: `POST /v1/chat/model` with exactly `{ model }` and the owner's session. It shows the new choice only once the API
+   *  answered it by name, so a refusal leaves the menu on the model the API holds. The model's maker is the menu's one, and there is no
+   *  reasoning to set, so anything else is refused first with nothing sent. */
+  private async setTeamModel(p: OpMap["chat.set_model"]["params"]): Promise<ModelCurrent> {
+    const { shop } = this.ownedTeam(this.snapshot?.viewing);
+    if (typeof p.model !== "string" || !p.model || (p.provider !== undefined && p.provider !== MODEL_PROVIDER.slug) || (p.reasoning !== undefined && p.reasoning !== "")) {
+      throw new OpError("bad_request", t("rt.change.refused"));
+    }
+    const json = (await this.change(shop, CHAT_MODEL_PATH, { model: p.model }, (code) => (code === "unknown_model" ? t("mp.teamUnknown") : null))) as { model?: unknown } | null;
+    if (!json || json.model !== p.model) throw new OpError("unavailable", t("rt.change.unreadable"));
+    return { model: p.model, provider: MODEL_PROVIDER.slug, reasoning: "" };
+  }
+
   /** Pause everyone, or Resume everyone: `POST /v1/team/pause` or `/v1/team/resume` with exactly `{}`, for the shop viewed.
    *  apps/api's pause holds the team's routines and, since item 239, stops each running job at its next safe point unless a
    *  request of it waits for the owner (`jobs: "safe_point"`). Its answer is the team as it now stands, shown at once. */
   private async pauseTeam(paused: boolean): Promise<TeamState> {
     const { shop } = this.ownedTeam(this.snapshot?.viewing);
+    const ticket = this.teamTicket(shop.id);
     const answered = decodeTeam(await this.change(shop, paused ? "/v1/team/pause" : "/v1/team/resume", {}));
     if (!answered) throw new OpError("unavailable", t("rt.change.noReply"));
-    this.showTeam(shop.id, (w) => ({ ...w, team: answered }));
+    this.showTeamAnswer(shop.id, ticket, answered);
     const state = this.snapshot && teamStateOf(this.snapshot);
     if (!state) throw new OpError("unavailable", t("rt.change.noReply"));
     return state;
@@ -1324,11 +1356,29 @@ export class HttpHost {
     return answered;
   }
 
+  /** The place of a change of one shop's team in the order the changes were sent, taken as it is sent (`showTeamAnswer`). */
+  private teamTicket(shop: string): number {
+    const at = this.teamWrites.get(shop) ?? { issued: 0, applied: 0 };
+    at.issued += 1;
+    this.teamWrites.set(shop, at);
+    return at.issued;
+  }
+
+  /** Shows the team a change answered, unless the answer of a change sent after it is already shown: the API answers each with the team
+   *  as it stood when it made that change, and answers can arrive in any order, so an older one would put a team without the newer hold
+   *  over the snapshot every page and the banner read (CodeRabbit on #546). The follow-up read of the change that is shown settles the rest. */
+  private showTeamAnswer(shop: string, ticket: number, answered: ShopTeam): void {
+    const at = this.teamWrites.get(shop);
+    if (at && ticket < at.applied) return;
+    if (at) at.applied = ticket;
+    this.showTeam(shop, (w) => ({ ...w, team: answered }));
+  }
+
   /** The team as a change of members answered it (`{ team }`), shown at once, and the Team page's state from it. */
-  private showMembers(shop: ShopRow, json: unknown): TeamState {
+  private showMembers(shop: ShopRow, json: unknown, ticket: number): TeamState {
     const answered = decodeTeam(json);
     if (!answered) throw new OpError("unavailable", t("rt.change.noReply"));
-    this.showTeam(shop.id, (w) => ({ ...w, team: answered }));
+    this.showTeamAnswer(shop.id, ticket, answered);
     const state = this.snapshot && teamStateOf(this.snapshot);
     if (!state) throw new OpError("unavailable", t("rt.change.noReply"));
     return state;
@@ -1345,7 +1395,8 @@ export class HttpHost {
   /** Adds a member from its template: `POST /v1/team/add` with exactly `{ member }` (item 237e). */
   private async addMember(member: unknown): Promise<TeamState> {
     const { shop } = this.teamMember(member, false);
-    return this.showMembers(shop, await this.change(shop, "/v1/team/add", { member }, memberWords));
+    const ticket = this.teamTicket(shop.id);
+    return this.showMembers(shop, await this.change(shop, "/v1/team/add", { member }, memberWords), ticket);
   }
 
   /** Pauses or resumes one member of the shop viewed: `POST /v1/team/member/pause` or `/resume` with exactly `{ member }`. It is
@@ -1354,8 +1405,9 @@ export class HttpHost {
    *  sent; Buddy, the lead, is never paused alone. The answer is the team as it now stands, shown at once. */
   private async pauseMember(member: unknown, paused: boolean): Promise<TeamState> {
     const { shop } = this.teamMember(member, true);
+    const ticket = this.teamTicket(shop.id);
     return this.showMembers(shop, await this.change(shop, paused ? "/v1/team/member/pause" : "/v1/team/member/resume",
-      { member }, memberWords));
+      { member }, memberWords), ticket);
   }
 
   /** Opens the shared removal approval for exactly this member: `POST /v1/team/removal` with `{ member }`. The request is held
@@ -1385,7 +1437,8 @@ export class HttpHost {
     const held = typeof approval === "string" ? this.memberRemovals.get(approval, shop.id, member as string) : null;
     if (!held?.approved) throw new OpError("approval_required", t("rt.change.refused"));
     if (held.request.expiresAt! <= Date.now()) throw new OpError("approval_expired", t("team.members.expired"));
-    const state = this.showMembers(shop, await this.change(shop, "/v1/team/remove", { member, approval }, memberWords));
+    const ticket = this.teamTicket(shop.id);
+    const state = this.showMembers(shop, await this.change(shop, "/v1/team/remove", { member, approval }, memberWords), ticket);
     this.memberRemovals.consumed(approval as string);
     return state;
   }
@@ -1926,7 +1979,9 @@ export class HttpHost {
       },
       // Buddy's readiness is the API's to say; until it can, the chat treats an unknown answer as ready.
       "bots.ready": (p) => (member(p), { ok: true, provider: "", model: "", error: "", unknown: true }),
-      "models.options": (p) => (member(p), { providers: [], current: { model: "", provider: "", reasoning: "" }, reasoning_levels: [] }),
+      // Buddy's menu is the team's: the models the API prices, with their prices, for the team's owner only (chatModel.ts, item 238ib). A
+      // member answers with the workers' one model, which nobody picks.
+      "models.options": async (p) => (member(p), p.bot === TEAM ? this.teamModels() : { providers: [], current: { model: "", provider: "", reasoning: "" }, reasoning_levels: [] }),
       // nothing answers through the person's own coding agent here, so no chat box has its choices
       "agent.box": (p) => (member(p), { box: null }),
       "agent.set": notYet,
@@ -1992,7 +2047,7 @@ export class HttpHost {
       "chat.steer": (p) => (member(p), { status: "rejected" as const }),
       // An answer to one of Buddy's first-week questions, with the owner session of the question's own shop (questions.ts, item 238a).
       "clarify.respond": (p) => (member(p), this.answerQuestion(p)),
-      "chat.set_model": notYet,
+      "chat.set_model": async (p) => (member(p), p.bot === TEAM ? this.setTeamModel(p) : notYet()),
       // A text file held for Manut's next message, which `chat.send` names in `files` (chat.ts, item 238d). A member has no chat on the API.
       "chat.attach": (p) => (member(p), p.bot === TEAM ? this.chat.attach(p) : notYet()),
       "folder.open": notYet,

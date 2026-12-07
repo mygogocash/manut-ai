@@ -1,5 +1,5 @@
 // Buddy's chat on the Connected runtime (item 102l-2; docs/runtime-adapter.md, "Buddy's chat on Connected"), over a stubbed desktop shell
-// against an API that answers its chat routes as apps/api does (docs/pilot-api.md, "Chat"). The person owns Baan Mali. A message in
+// against an API that answers its chat routes as apps/api does (docs/pilot-api.md, "Chat"). The person owns Northlight Studio. A message in
 // Buddy's main chat goes to `POST /v1/chat/messages` with the shop's owner session, exactly `{ text }` (a body with any key beyond
 // `thread`, `text`, `note` and `sentOnFrom` is refused, as the API refuses it), and Buddy's answer shows under it;
 // the next goes to the conversation the first made; a refused one (60 an hour) is marked "Not sent" with the reason, and no answer shows.
@@ -12,8 +12,9 @@
 // Show older, which reads the 50 before the oldest shown, twice, keeping the view where it was.
 // Shots: MANUT_SHOTS=<dir> -> connected-chat-{main,answering,thread,remove-menu,remove,remove-refused,older}.png
 import { expect, test, type Page } from "@playwright/test";
-import { mkdirSync } from "node:fs";
-import { join } from "node:path";
+import { mkdirSync, readFileSync } from "node:fs";
+import { dirname, join } from "node:path";
+import { fileURLToPath } from "node:url";
 import { openChat, openHistory } from "./start";
 
 const PORT = Number(process.env.MANUT_PORT || 5307);
@@ -35,7 +36,7 @@ test.use({
   },
 });
 
-/** The owner session the stubbed API gives Baan Mali. */
+/** The owner session the stubbed API gives Northlight Studio. */
 const OWNER_MALI = "mos1.pilot-shop-a";
 const CHAT_ID = "cht-000000001-abc-00000001";
 /** A conversation the API already holds, of 60 exchanges (120 messages), for Show older. */
@@ -55,9 +56,9 @@ async function shot(page: Page, name: string): Promise<void> {
   await page.screenshot({ path: join(SHOTS, `connected-chat-${name}.png`) });
 }
 
-/** The desktop shell stood in the page. Baan Mali has one task, the team's work, and Buddy's chat on: a message is answered and kept
+/** The desktop shell stood in the page. Northlight Studio has one task, the team's work, and Buddy's chat on: a message is answered and kept
  *  in a conversation the first message makes, and a message that says "again" is refused as the 61st of the hour, keeping nothing.
- *  `long`: Baan Mali also holds a conversation of that many exchanges, m1 to m<2n>, "Question k" and "Answer k". A conversation is read a
+ *  `long`: Northlight Studio also holds a conversation of that many exchanges, m1 to m<2n>, "Question k" and "Answer k". A conversation is read a
  *  page at a time as the API reads it (`before`, `limit`, `next`), and removed by `POST /v1/chat/threads/remove` with exactly `{ id, approval }`,
  *  unless the test sets `window.__removal` to the answer to give instead. Every request is kept on `window.__calls`. */
 async function stubShell(page: Page, long = 0) {
@@ -69,7 +70,7 @@ async function stubShell(page: Page, long = 0) {
       const now = Date.now();
       const iso = (ms: number) => new Date(ms).toISOString();
       const reply = (status: number, json: unknown) => ({ status, body: JSON.stringify(json) });
-      const mali = { id: "pilot:shop-a", name: "Baan Mali", ownerName: "Fon" };
+      const mali = { id: "pilot:shop-a", name: "Northlight Studio", ownerName: "Fon" };
       const task = {
         task: { id: "task-1", title: "Reply to Khun Mali", objective: "Answer her question about delivery", state: "completed", location: "cloud", funding: "cloudBYOK", criteria: [], createdAt: iso(now - 3_600_000), updatedAt: iso(now - 3_000_000), tenantId: mali.id },
         events: [{ seq: 1, kind: "created", at: iso(now - 3_600_000), rev: 1, via: "put" }],
@@ -122,7 +123,7 @@ async function stubShell(page: Page, long = 0) {
             const wait = (window as unknown as { __chatDelay?: number }).__chatDelay;
             if (wait) await new Promise((r) => setTimeout(r, wait));
             // exactly the keys the API takes: `text` always, and `thread`, `note` and `sentOnFrom` when there are any
-            if (!body || !("text" in body) || !Object.keys(body).every((k) => ["thread", "text", "note", "sentOnFrom"].includes(k))) return reply(400, { error: "invalid_request" });
+            if (!body || !("text" in body) || !Object.keys(body).every((k) => ["thread", "text", "note", "sentOnFrom", "file"].includes(k))) return reply(400, { error: "invalid_request" });
             const text = String(body.text ?? "").trim();
             if (/again/i.test(text)) return reply(429, { error: "rate_limited", retryAfter: 1_500, perHour: 60 });
             let c = threads.find((x) => x.id === body.thread);
@@ -139,6 +140,7 @@ async function stubShell(page: Page, long = 0) {
             c.updatedAt = at;
             return reply(200, { thread: view(c), message, answer, costSatang: 3 });
           }
+          if (key === "GET /v1/chat/model") return reply(200, { model: "claude-haiku-5-5", models: [{ id: "claude-haiku-5-5", inputMicrosUsd: 100_000, outputMicrosUsd: 500_000, inputSatangPerMillion: 350, outputSatangPerMillion: 1750 }] });
           if (key === "GET /v1/chat/threads") return reply(200, { threads: threads.map(view) });
           if (key === "POST /v1/chat/threads/removal") {
             if (!body || Object.keys(body).sort().join() !== "id,title") return reply(400, { error: "invalid_request" });
@@ -205,9 +207,9 @@ test("a message to Manut goes to the shop's chat with its owner session, Manut a
   await page.goto("/");
   await expect(page.getByTestId("page-home")).toBeVisible();
   await openChat(page, "buddy", "Manut");
-  // Connected answers with the API's model: the chat has no model menu, and never says a model is missing
+  // The owner's box names the model the API holds (the team's menu, item 238ib; connected-model.spec.ts), and never says a model is missing
   await expect(page.getByTestId("composer")).toBeVisible();
-  await expect(page.getByTestId("model-pill")).toHaveCount(0);
+  await expect(page.getByTestId("model-label")).toHaveText("claude-haiku-5-5");
   await expect(page.getByTestId("chat-no-model")).toHaveCount(0);
 
   await page.getByTestId("composer").fill("How were sales today?");
@@ -411,7 +413,7 @@ test("a refused removal is said in the question and leaves the row; the team's w
   await page.getByTestId("row-menu").getByTestId("row-remove").click();
   const ask = page.getByTestId("remove-conversation");
   await ask.getByTestId("remove-yes").click();
-  await expect(ask.getByTestId("remove-error")).toHaveText("Only Fon can remove conversations at Baan Mali.");
+  await expect(ask.getByTestId("remove-error")).toHaveText("Only Fon can remove conversations at Northlight Studio.");
   await expect(ask).toBeVisible();
   if (SHOTS) await page.waitForTimeout(700);
   await shot(page, "remove-refused");
@@ -476,4 +478,63 @@ test("a conversation of 120 messages opens with the newest 50, and Show older re
     [OWNER_MALI, "?before=m71&limit=50"],
     [OWNER_MALI, "?before=m21&limit=50"],
   ]);
+});
+
+// Item 238j4 (docs/buddy-files.md, "The desktop"): a picture or a PDF goes to Manut on Connected. Under a held one the box says what is
+// written in it is not hidden; the message goes with exactly `{ name, mediaType, data }` and the line goes with the chip; a type the API does
+// not take (an SVG) is refused in words and nothing is posted.
+const PNG = readFileSync(join(dirname(fileURLToPath(import.meta.url)), "fixtures", "media", "chart.png"));
+const PDF = Buffer.from("%PDF-1.4\n1 0 obj<<>>endobj\ntrailer<<>>\n%%EOF\n");
+
+async function pick(page: Page, files: { name: string; mimeType: string; buffer: Buffer }[]) {
+  // Manut's box has one row to offer (Files), so the button opens the chooser itself and there is no menu
+  const chooser = page.waitForEvent("filechooser");
+  await page.getByTestId("attach").click();
+  await (await chooser).setFiles(files);
+}
+
+test("a picture or a PDF held in the box says what is written in it is not hidden, and goes as the message's file", async ({ page }) => {
+  await stubShell(page);
+  await page.goto("/");
+  await expect(page.getByTestId("page-home")).toBeVisible();
+  await openChat(page, "buddy", "Manut");
+  const note = page.getByTestId("attach-note");
+  await expect(note).toHaveCount(0);
+  // a text file reads as words and is masked as words: no line for it
+  await pick(page, [{ name: "prices.csv", mimeType: "text/csv", buffer: Buffer.from("rice,48\n") }]);
+  await expect(page.getByTestId("attach-chips")).toBeVisible();
+  await expect(note).toHaveCount(0);
+  await page.getByTestId("attach-chips").getByRole("button", { name: /remove/i }).first().click();
+  await pick(page, [{ name: "receipt.png", mimeType: "image/png", buffer: PNG }]);
+  await expect(note).toHaveText("Manut reads pictures and PDFs as they are: anything written in them is not hidden.");
+  await shot(page, "attach-picture");
+  await page.getByTestId("composer").fill("What is this?");
+  await page.getByTestId("send").click();
+  await expect(page.getByTestId("bubble-bot").filter({ hasText: "Sales were" })).toBeVisible();
+  await expect(note).toHaveCount(0);
+  await pick(page, [{ name: "quote.pdf", mimeType: "application/pdf", buffer: PDF }]);
+  await expect(note).toBeVisible();
+  await page.getByTestId("composer").fill("And this?");
+  await page.getByTestId("send").click();
+  await expect(page.getByTestId("bubble-bot")).toHaveCount(2);
+  const sent = (await calls(page)).filter((c) => c.method === "POST" && c.path === "/v1/chat/messages").map((c) => c.body as { text: string; thread?: string; file: { name: string; mediaType: string; data: string } });
+  expect(sent.map((b) => [b.text, b.file.name, b.file.mediaType, Object.keys(b.file).sort()])).toEqual([
+    ["What is this?", "receipt.png", "image/png", ["data", "mediaType", "name"]],
+    ["And this?", "quote.pdf", "application/pdf", ["data", "mediaType", "name"]],
+  ]);
+  expect(sent[0]!.file.data).toBe(PNG.toString("base64"));
+  expect(sent[1]!.file.data).toBe(PDF.toString("base64"));
+});
+
+test("a picture of a type the API does not take is refused in words and nothing is posted", async ({ page }) => {
+  await stubShell(page);
+  await page.goto("/");
+  await expect(page.getByTestId("page-home")).toBeVisible();
+  await openChat(page, "buddy", "Manut");
+  await pick(page, [{ name: "logo.svg", mimeType: "image/svg+xml", buffer: Buffer.from('<svg xmlns="http://www.w3.org/2000/svg" width="1" height="1"/>') }]);
+  await page.getByTestId("composer").fill("Read the logo");
+  await page.getByTestId("send").click();
+  await expect(page.getByTestId("attach-error").or(page.locator(".msg-err"))).toContainText("Manut can read text files, PNG, JPEG and WebP pictures, and PDFs, not logo.svg, so nothing was sent.");
+  await shot(page, "attach-refused");
+  expect((await calls(page)).filter((c) => c.path === "/v1/chat/messages")).toEqual([]);
 });

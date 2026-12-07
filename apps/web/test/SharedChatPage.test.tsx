@@ -46,7 +46,8 @@ describe("a shared chat's page", () => {
     expect(container.querySelector("img")).toBeNull();
     expect(container.querySelectorAll("a, button, input, textarea, form, [contenteditable]")).toHaveLength(0);
     expect(screen.getByText(/onerror=alert/)).toBeTruthy();
-    expect(document.title).toBe("Christmas post · Shared chat");
+    // The title is set in a passive effect, which can run just after the content is in the page.
+    await waitFor(() => expect(document.title).toBe("Christmas post · Shared chat"));
   });
 
   it("says the link was switched off, or that it expired", async () => {

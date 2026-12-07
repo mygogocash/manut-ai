@@ -20,7 +20,7 @@ export {
 } from "./cloud/client";
 export { CloudAccount, CloudSessionProvider, codeFrom, normalizeEmail, useCloudAccount, useCloudSession, type CloudPhase, type CloudSessionValue } from "./cloud/CloudAccount";
 export {
-  COMPANION_PAGE, finalCompanionRefusal, openCompanion, readCanSend, readOlder, refusalOf, sendToCompanion,
+  COMPANION_PAGE, finalCompanionRefusal, openCompanion, readCanSend, readOlder, RECONCILE_MS, refusalOf, sendToCompanion,
   type CompanionApi, type CompanionMessage, type CompanionRefusal, type Pager, type Read, type Segment, type WebAnswer,
 } from "./cloud/companion";
 export {
@@ -32,10 +32,14 @@ export {
   type CloudMessage, type CloudThread, type FeedKind, type FeedPost, type FeedWords, type ReadOf, type ThreadPage,
 } from "./cloud/reads";
 export {
-  COMPANION_THREAD, askKey, decideInCloud, mayAnswerHere, offlineReadOf, useWorkspaceReads, workspaceOf,
+  COMPANION_THREAD, FEED_MAX_PAGES, askKey, decideInCloud, mayAnswerHere, offlineReadOf, useWorkspaceReads, workspaceOf,
   type KeepWords, type Part, type WorkspaceReads, type WorkspaceReadsInput,
 } from "./cloud/useWorkspaceReads";
 export { CloudChatPage, CloudManutPage, FeedCard, ReadError } from "./cloud/CloudPages";
+export {
+  BRIEF_FRESH_MS, briefCardOf, briefsOf, dismissBrief, dismissedBriefs, threadWithBriefs,
+  type Brief, type BriefSource, type BriefStorage, type ThreadEntry,
+} from "./cloud/brief";
 export { cloudReadsEn, type CloudReadsWords } from "./strings/cloudReads";
 export { cloudEn, type CloudWords } from "./strings/cloud";
 export {

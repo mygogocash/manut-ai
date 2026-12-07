@@ -341,6 +341,9 @@ export interface ModelOptions {
   providers: ModelProvider[];
   current: ModelCurrent;
   reasoning_levels: string[];
+  /** Connected only, for a team the person owns (item 238ib): each model's price in whole satang for a million tokens, by model.
+   *  Its presence also says the choice is the whole team's, not one chat's, so the menu has no reasoning control. */
+  prices?: Record<string, { inputSatangPerMillion: number; outputSatangPerMillion: number }>;
 }
 
 /** The chat box's choices for a chat that answers through the person's own coding agent (Buddy in Practice,

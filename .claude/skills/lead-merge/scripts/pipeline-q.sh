@@ -76,6 +76,11 @@ said=""; said_alpha=""
 note() { case "$said" in *"|$1|"*) return 0 ;; esac; said="$said|$1|"; log "$1"; }
 locked() { local i; for i in $(seq 1 100); do mkdir "$lock" 2>/dev/null && { "$@"; local r=$?; rmdir "$lock"; return $r; }; sleep 0.2; done; log "queue lock stuck"; return 1; }
 drop() { grep -vxF -- "$1" "$q" > "$q.tmp"; mv "$q.tmp" "$q"; }
+# gh 2.106 (25 Nov 2026) writes a "hint: ... gh event listen" block to stderr after every read of a pull request: a
+# "hint:" line and the indented lines under it. A script's output read into a log line or a hold's reason would show
+# only that block, as the queue's log did on 6 Dec ("not merged without a run (hint: if you need to wait ..."), so the
+# block is dropped there. Any other line is kept.
+unhinted() { awk '/^hint: /{skip=1; next} skip && /^[[:space:]]/{next} {skip=0; print}'; }
 hold() { locked drop "$1"; printf '%s\t%s\n' "$1" "$2" >> "$held"; log "HELD #$(cut -d: -f2 <<<"$1"): $2"; }
 
 # The newest CI run (push or workflow_dispatch, as ci-wait.sh counts them) of <branch> at <sha>: "<state> <id> <attempt>",
@@ -392,18 +397,22 @@ merged_as() {
   retarget_children "$ready_br"
 }
 
-# 0 when CodeRabbit's review of the ready entry is clean, read with cr-state.sh beside this script. requeue.sh puts held
+# 0 when CodeRabbit's review of the ready entry is clean, read with cr-state.sh beside this script. Both ways of merging
+# are then given the head this pass picked (EXPECT_HEAD) and refuse any other, so a push after the check never merges
+# unreviewed (CodeRabbit on #605). requeue.sh puts held
 # entries back without asking it, and CodeRabbit posts new findings on the heads the queue makes by taking alpha in, so
 # an entry can reach the front with findings open (item 299e). Findings open: it goes back to cr-wait.txt, where
 # cr-sweep.sh hands it on when they are settled. Anything else (still reviewing, not reviewed, GitHub not readable): it
-# stays queued, and nothing merges this pass.
+# stays queued, and nothing merges this pass. A real commit CodeRabbit has not reviewed reads "none", and --ask asks it
+# once a head with "@coderabbitai review": with its automatic review of each push turned off, to save its hourly
+# allowance, nothing else would, and the entry would wait at the front for ever.
 to_cr_wait() { drop "$1"; printf '%s\n' "$1" >> "$cr_wait"; }
 cr_clear() {
   local st
   # CR_GATE=off (the owner, 6 Dec 2026: "for pending pr if ci pass merge it"): green CI alone merges; CodeRabbit's
   # findings are still fixed afterwards, in follow-up pull requests.
   [ "${CR_GATE:-on}" = off ] && return 0
-  st=$(bash "$here/cr-state.sh" "$ready_pr" 2>/dev/null) || st=""
+  st=$(bash "$here/cr-state.sh" "$ready_pr" --ask 2>/dev/null) || st=""
   case "$st" in
     clean) return 0 ;;
     "open "*)
@@ -419,9 +428,9 @@ merge_checked() {
   cr_clear || return 0
   msg=$(msg_for "$ready_pr" "$ready_item" "$ready_title" checked)
   log "merging #$ready_pr ($ready_item): green on the current alpha"
-  if ! (cd "$lw" && LEAD_WORKTREE="$lw" bash "$scripts/finish-item.sh" --ci "$ready_d" "$msg" > "$qd/finish-$ready_pr.log" 2>&1); then
+  if ! (cd "$lw" && LEAD_WORKTREE="$lw" EXPECT_HEAD="$ready_head" bash "$scripts/finish-item.sh" --ci "$ready_d" "$msg" > "$qd/finish-$ready_pr.log" 2>&1); then
     [ "$(git -C "$lw" rev-parse HEAD)" = "$(git -C "$lw" rev-parse origin/alpha)" ] || { log "the merge worktree moved off alpha after #$ready_pr was refused: stop"; return 2; }
-    hold "$ready" "not merged: $(tail -3 "$qd/finish-$ready_pr.log" | tr '\n' ' ')"; return 0
+    hold "$ready" "not merged: $(unhinted < "$qd/finish-$ready_pr.log" | tail -3 | tr '\n' ' ')"; return 0
   fi
   git -C "$lw" push -q origin HEAD:alpha || { log "push of alpha failed after #$ready_pr: stop"; return 2; }
   merged_as checked
@@ -432,10 +441,10 @@ merge_checked() {
 merge_disjoint() {
   local msg out first
   msg=$(msg_for "$ready_pr" "$ready_item" "$ready_title" disjoint)
-  if ! out=$(cd "$lw" && LEAD_WORKTREE="$lw" MERGE_QUEUE_DIR="$qd" bash "$scripts/merge-disjoint.sh" "$ready_br" "$ready_pr" "$msg" 2>&1); then
+  if ! out=$(cd "$lw" && LEAD_WORKTREE="$lw" MERGE_QUEUE_DIR="$qd" EXPECT_HEAD="$ready_head" bash "$scripts/merge-disjoint.sh" "$ready_br" "$ready_pr" "$msg" 2>&1); then
     [ "$(git -C "$lw" rev-parse HEAD)" = "$(git -C "$lw" rev-parse origin/alpha)" ] && [ -z "$(git -C "$lw" status --porcelain)" ] \
       || { log "the merge worktree is not clean on alpha after #$ready_pr was not merged: stop"; return 2; }
-    first=$(printf '%s\n' "$out" | tr '\n' ' ' | tr -s ' ' | cut -c1-300)
+    first=$(printf '%s\n' "$out" | unhinted | tr '\n' ' ' | tr -s ' ' | cut -c1-300)
     log "#$ready_pr: green on its head ${ready_head:0:8} but not merged without a run (${first% }); taking alpha in"
     return 1
   fi
@@ -477,6 +486,14 @@ pass() {
     return 0
   fi
   if [ -s "$alpha_note" ]; then log "alpha is green again at ${alpha:0:8}: merging goes on"; rm -f "$alpha_note"; fi
+  # A merge train (merge-train.sh, item mtrain): with TRAIN above 1 (3 by default) the front entries green on their own
+  # heads are tested together on one run and merged on its green, each through its own pull request. It merged: the pass
+  # is done. 2: stop. Anything else (no train, or nothing merged): the pass goes on as before, one entry at a time.
+  if [ "${TRAIN:-3}" != 1 ]; then
+    bash "$here/merge-train.sh"; r=$?
+    [ "$r" = 2 ] && return 2
+    if [ "$r" = 0 ]; then merged_now=1; return 0; fi
+  fi
 
   snap=$(mktemp); cp "$q" "$snap"
   ready=""; ready_how=""; inflight=""; n=0

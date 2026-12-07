@@ -47,7 +47,8 @@ import { useLaneFolderRead, useLaneReview } from "./useLaneFolder";
 import { laneTests, type LaneTests } from "./lane";
 import { laneOf, useLanesVersion } from "./laneStore";
 import { LanePreviewView, type LanePreviewProps } from "./LanePreview";
-import { PreviewSampleView } from "./PreviewSample";
+import { PreviewSampleFor, PreviewSampleView } from "./PreviewSample";
+import { usePreviewVault } from "./previewVault";
 import { needsOfChat, onSample, usePreviewVersion, type Need } from "./preview";
 import { frameHere, framePlan } from "./previewFrame";
 import { useDesignPreview } from "./useDesignPreview";
@@ -73,6 +74,8 @@ export interface LanePaneProps {
   /** The secret whose Add was pressed: the vault's note shows under it. */
   asked: string | null;
   onAdd: (name: string) => void;
+  /** The Sample rows with the keychain wired in (item 293, `PreviewSampleFor`), drawn in place of the plain rows from `needs`. */
+  samples?: ReactNode;
   /** The lane's preview (LanePreview.tsx): its folder, its run and what Start, Stop and Open do. */
   preview: LanePreviewProps;
   /** What the lane keeps of its tests (lane.ts). */
@@ -112,12 +115,12 @@ export interface LanePaneProps {
   onSettings?: () => void;
 }
 
-function PreviewPane({ needs, asked, onAdd, preview }: Pick<LanePaneProps, "needs" | "asked" | "onAdd" | "preview">) {
+function PreviewPane({ needs, asked, onAdd, preview, samples }: Pick<LanePaneProps, "needs" | "asked" | "onAdd" | "preview" | "samples">) {
   return (
     <>
       <LanePreviewView {...preview} />
-      {/* which secrets Kit's code reads, each on its sample: the preview runs with the sample, never a real one */}
-      <PreviewSampleView needs={needs} asked={asked} onAdd={onAdd} bare />
+      {/* which secrets Kit's code reads, each on its sample unless the project keeps a real one in this Mac's keychain */}
+      {samples ?? <PreviewSampleView needs={needs} asked={asked} onAdd={onAdd} bare />}
     </>
   );
 }
@@ -205,7 +208,7 @@ export function commitWordsFor(folder: string | null, host: CommitHost, on: bool
   return folder && on ? (files) => <CommitWords key={folder} host={host} worktree={folder} files={files} /> : undefined;
 }
 
-export function LanePaneView({ view, onView, width = null, keys = currentKeys(), files, moreFiles, needs, asked, onAdd, preview, tests, outputOpen = false, onOutputOpen = nothing, time = (ms) => hhmm(new Date(ms)), scopes = null, prefs = DIFF_DEFAULTS, onPrefs = nothing, current = NONE, onCurrent = nothing, viewed, onViewed, folds, onFolds, read, filePane, open, openFailed, commitWords, running, cost, onSettings }: LanePaneProps) {
+export function LanePaneView({ view, onView, width = null, keys = currentKeys(), files, moreFiles, needs, asked, onAdd, samples, preview, tests, outputOpen = false, onOutputOpen = nothing, time = (ms) => hhmm(new Date(ms)), scopes = null, prefs = DIFF_DEFAULTS, onPrefs = nothing, current = NONE, onCurrent = nothing, viewed, onViewed, folds, onFolds, read, filePane, open, openFailed, commitWords, running, cost, onSettings }: LanePaneProps) {
   return (
     // the diff, the tests and a preview's text can be selected and noted for the chat beside it (item 97, chat/box/SelectionNote.tsx);
     // ⌘F here is not the chat's find (item 150): this pane keeps the key for a find of its own (src/chat/find/host.ts)
@@ -235,7 +238,7 @@ export function LanePaneView({ view, onView, width = null, keys = currentKeys(),
       </p>
       <div className="lp-view" data-testid={`lane-view-${view}`}>
         {view === "diff" && <PaneDiffView whole={{ files, moreFiles: moreFiles ?? 0 }} scopes={scopes} prefs={prefs} onPrefs={onPrefs} current={current} onCurrent={onCurrent} viewed={viewed} onViewed={onViewed} folds={folds} onFolds={onFolds} read={read} open={open} openFailed={openFailed} commitWords={commitWords} />}
-        {view === "preview" && <PreviewPane needs={needs} asked={asked} onAdd={onAdd} preview={preview} />}
+        {view === "preview" && <PreviewPane needs={needs} asked={asked} onAdd={onAdd} preview={preview} samples={samples} />}
         {view === "files" && filePane}
         {view === "tests" && <TestsPane tests={tests} time={time} outputOpen={outputOpen} onOutputOpen={onOutputOpen} />}
       </div>
@@ -336,11 +339,15 @@ export function LanePane({ chatKey, chat, laneDir = null, worktree = null, own =
     if (view === "preview" && laneDir && !live) void readPreview(chatKey, laneDir);
   }, [view, laneDir, chatKey, live]);
   const all = needsOfChat(chatKey);
-  // The owner can add no secret yet (there is no vault), so every secret the code reads is still on its sample.
+  // the names a preview runs with, from Kit's changes and the folder's `.env.example`: which of them the project keeps in the keychain
+  const vault = usePreviewVault(laneDir, previewSecrets(all, record.project?.envExample ?? null).map(([name]) => name));
+  // The page starts the preview with every secret on its sample; the shell puts a value the project keeps in this Mac's keychain over
+  // its sample as the process starts (item 293, preview_secrets.rs), so the page never holds a real one.
   const preview: LanePreviewProps = {
     dir: laneDir,
     record,
-    samples: previewSecrets(all, record.project?.envExample ?? null).map(([name]) => name),
+    // a secret the project keeps in the keychain runs with its real value, so it is not named as a sample
+    samples: previewSecrets(all, record.project?.envExample ?? null).map(([name]) => name).filter((name) => !vault.kept.includes(name)),
     onStart: () => {
       if (laneDir) void startPreview(chatKey, laneDir, all);
     },
@@ -363,6 +370,7 @@ export function LanePane({ chatKey, chat, laneDir = null, worktree = null, own =
       needs={onSample(all)}
       asked={asked}
       onAdd={setAsked}
+      samples={laneDir ? <PreviewSampleFor vault={vault} all={all} bare /> : undefined}
       preview={preview}
       tests={laneTests(laneOf(chatKey))}
       outputOpen={outputOpen}

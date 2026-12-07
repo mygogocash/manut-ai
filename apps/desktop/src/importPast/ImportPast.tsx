@@ -34,6 +34,7 @@ import {
   pickedConversations,
   setImportRecord,
   shouldLook,
+  storedOldProfile,
   storedWritesCode,
   skipParts,
   useImportOpen,
@@ -67,8 +68,9 @@ export async function offerOnLaunch(
   listed: () => string[] = listedFolders,
   live: () => boolean = () => true,
   codes: () => boolean = storedWritesCode,
+  old: () => boolean = storedOldProfile,
 ): Promise<"skip" | "open" | "none" | "failed"> {
-  if (!shouldLook(getImportRecord(), { can: canImport(host), firstRun, codes: codes() }) || !host.importScan) return "skip";
+  if (!shouldLook(getImportRecord(), { can: canImport(host), firstRun, codes: codes(), old: old() }) || !host.importScan) return "skip";
   let found;
   try {
     found = await host.importScan();
