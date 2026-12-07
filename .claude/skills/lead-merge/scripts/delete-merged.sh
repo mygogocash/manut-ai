@@ -20,6 +20,8 @@
 # build reads those), opened by the account these scripts act as (gh api user; the one open-pr.sh opens with), and the
 # branch is still at the head that merged. A pull request another person or a bot opened keeps its branch, since
 # CLAUDE.md leaves deleting a branch someone else made to the owner. Anything else keeps the branch and says why.
+# A branch that is the base of open pull requests (stacked on it, item 299f) is deleted only after each of them is based
+# on alpha, which this does first; one it cannot change keeps the branch.
 # It never forces: the deletion carries the merged head as its lease (--force-with-lease=<ref>:<sha>), so git refuses it
 # if the branch moved after the check, and a late commit pushed in between stays (the lead's review of #150, 2 Dec 2026).
 set -u
@@ -64,6 +66,15 @@ for n in "$@"; do
     echo "$branch moved after #$n merged (it is at ${now:0:7}, ${sha:0:7} merged): it is kept, since its newer commits are in no merge"
     code=1; continue
   fi
+  # A pull request stacked on this branch (item 299f) is closed by GitHub, unmerged, when its base is deleted. Its parent
+  # has merged into alpha, so its base becomes alpha first, where it merges in its turn (the merge queue does the same
+  # after each merge). Any that cannot be read or changed keeps the branch.
+  if ! children=$(pr_based_on "$branch"); then echo "could not read which pull requests are stacked on $branch: it is kept"; code=1; continue; fi
+  kept=""
+  for c in $children; do
+    if pr_retarget "$c"; then echo "#$c was stacked on $branch: its base is now $pr_base"; else kept="$kept #$c"; fi
+  done
+  if [ -n "$kept" ]; then echo "$branch is still the base of$kept, whose base GitHub would not change to $pr_base: it is kept"; code=1; continue; fi
   # The read above and this deletion are two connections, so the deletion carries the merged head as its lease: git
   # refuses it unless the branch is still there. That is a compare and delete, not a force. The full ref name keeps git
   # from reading the branch's name as any other ref.
