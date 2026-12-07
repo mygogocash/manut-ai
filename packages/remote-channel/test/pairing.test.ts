@@ -239,11 +239,22 @@ describe("pairing", () => {
 
   it("a transcript with any one byte of any of the four messages changed is refused", async () => {
     const lengths = { commit: 34, key: 67, proof: 99, confirm: 34 } as const;
+    // Each flip uses a fresh random pairing offer (unique doorId), so running all 234 independent pairings concurrently
+    // lets Node's Web Crypto threadpool execute the ECDH exchanges in parallel without touching shared state.
+    const checks: Array<Promise<{ message: string; index: number; refused: string }>> = [];
     for (const [message, length] of Object.entries(lengths)) {
       for (let index = 0; index < length; index++) {
-        const result = await pair(newPairingOffer(HOST_ID), undefined, { [message]: (bytes: Bytes) => flipBit(bytes, index) });
-        expect(result.refused, `${message} byte ${index}`).not.toBe("none");
+        checks.push(
+          pair(newPairingOffer(HOST_ID), undefined, { [message]: (bytes: Bytes) => flipBit(bytes, index) }).then((result) => ({
+            message,
+            index,
+            refused: result.refused,
+          })),
+        );
       }
+    }
+    for (const { message, index, refused } of await Promise.all(checks)) {
+      expect(refused, `${message} byte ${index}`).not.toBe("none");
     }
   });
 
