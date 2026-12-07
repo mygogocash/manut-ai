@@ -5,6 +5,8 @@
 import { hhmm } from "../app/time";
 import { matchWords, type HistoryLane } from "../pages/history";
 import type { HistoryRowView } from "../pages/HistoryPage";
+import type { MessageHit } from "../pages/messageIndex";
+import { gptKey } from "./searchIndex";
 import type { ChatHead } from "./store";
 
 /** How many History lists with nothing typed, and the most a search lists. */
@@ -22,10 +24,12 @@ export function chatgptRows(
   lane: HistoryLane | "all",
   untitled: string,
   open: (id: string) => void,
+  /** where a chat was found in one of its messages (searchIndex.ts), by `gptKey` */
+  hits: ReadonlyMap<string, MessageHit> = new Map(),
 ): { rows: { ts: number; row: HistoryRowView }[]; more: boolean } {
   if (lane !== "all" && lane !== "chat") return { rows: [], more: false };
   const typed = query.trim() !== "";
-  const found = typed ? heads.filter((h) => matchWords({ title: h.title, preview: h.preview, who: CHATGPT }, query, untitled)) : heads;
+  const found = typed ? heads.filter((h) => hits.has(gptKey(h.id)) || matchWords({ title: h.title, preview: h.preview, who: CHATGPT }, query, untitled)) : heads;
   const cap = typed ? GPT_FOUND : GPT_LISTED;
   const rows = found.slice(0, cap).map((h) => ({
     ts: h.updated,
@@ -34,12 +38,15 @@ export function chatgptRows(
       bot: "",
       title: h.title || untitled,
       preview: h.preview,
+      ...(hits.has(gptKey(h.id)) ? { line: hits.get(gptKey(h.id))?.line } : {}),
       who: CHATGPT,
       status: "idle" as const,
       time: hhmm(new Date(h.updated * 1000)),
       open: () => open(h.id),
       lane: "chat" as const,
       kind: "chatgpt" as const,
+      // Remove on the row asks first (chatgpt/Chatgpt.tsx); the row only names the chat it would remove
+      gptRemove: { id: h.id, title: h.title || untitled },
     } satisfies HistoryRowView,
   }));
   return { rows, more: found.length > cap };

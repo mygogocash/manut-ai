@@ -72,4 +72,11 @@ export const gpt: Record<keyof typeof en, string> = {
   "gpt.memKnownN": "{n} 件はすでに知っていました。",
   "gpt.memFailed": "保存されなかったもの:",
   "gpt.back": "戻る",
+  "gpt.removeRow": "{name} をこの Mac から削除",
+  "gpt.removeTitle": "この Mac から削除しますか？",
+  "gpt.removeBody": "Manut AI に取り込んだこの Mac 上のコピーを、すべてのメッセージごと削除します。ChatGPT のチャットには影響せず、エクスポートしたファイルからもう一度取り込めます。",
+  "gpt.removeYes": "削除",
+  "gpt.removing": "削除中…",
+  "gpt.removeFailed": "チャットは削除されませんでした。履歴にまだ残っています。もう一度お試しください。",
+  "gpt.searchCapped": "取り込んだチャットが多すぎて、すべてのメッセージは検索できません。古いチャットはタイトルと最後のメッセージで検索されます。",
 };

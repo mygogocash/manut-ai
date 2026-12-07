@@ -72,4 +72,11 @@ export const gpt: Record<keyof typeof en, string> = {
   "gpt.memKnownN": "{n}개는 이미 알고 있었습니다.",
   "gpt.memFailed": "보관하지 못한 것:",
   "gpt.back": "뒤로",
+  "gpt.removeRow": "{name}을(를) 이 Mac에서 삭제",
+  "gpt.removeTitle": "이 Mac에서 삭제할까요?",
+  "gpt.removeBody": "Manut AI로 가져온 이 Mac의 사본을 모든 메시지와 함께 삭제합니다. ChatGPT의 채팅은 그대로이며, 내보내기 파일에서 다시 가져올 수 있습니다.",
+  "gpt.removeYes": "삭제",
+  "gpt.removing": "삭제하는 중…",
+  "gpt.removeFailed": "채팅이 삭제되지 않았습니다. 아직 기록에 있습니다. 다시 시도해 주세요.",
+  "gpt.searchCapped": "가져온 채팅이 너무 많아 모든 메시지를 검색할 수 없습니다. 오래된 채팅은 제목과 마지막 메시지로 찾습니다.",
 };

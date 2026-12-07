@@ -9,7 +9,7 @@ import { expect, test, type Page } from "@playwright/test";
 import { mkdirSync } from "node:fs";
 import { join } from "node:path";
 import { exportZip, FIXTURE } from "../src/chatgpt/testExport";
-import { openMore, openSettings } from "./start";
+import { openHistory, openMore, openSettings } from "./start";
 
 const SHOTS = process.env.MANUT_SHOTS || "";
 
@@ -70,6 +70,10 @@ for (const theme of ["light", "dark"] as const) {
     await shot(page, `gpt-read-${theme}`);
     await page.keyboard.press("Escape");
     await expect(page.getByTestId("gpt-read")).toHaveCount(0);
+    // and by a message in the middle of it that its title and last message do not hold; its row shows that line
+    await page.getByTestId("history-find").fill("add up this");
+    await expect(rows).toHaveCount(1);
+    await expect(rows.first().getByTestId("history-line")).toContainText("Add up this week's sales");
     // a second import of the same file finds them all here already, and History still has three
     await page.getByTestId("history-find").fill("");
     await openSettings(page, "general");
@@ -82,6 +86,44 @@ for (const theme of ["light", "dark"] as const) {
     await expect(page.locator('[data-testid="history-row"][data-kind="chatgpt"]')).toHaveCount(3);
   });
 }
+
+test("an imported chat is removed only after the question, and Cancel keeps it", async ({ page }) => {
+  await setup(page);
+  await openSettings(page, "general");
+  await page.getByTestId("set-chatgpt-import-open").click();
+  await page.getByTestId("gpt-file").setInputFiles(await zipFile());
+  await page.getByTestId("gpt-go").click();
+  await page.getByTestId("gpt-history").click();
+  const rows = page.locator('[data-testid="history-row"][data-kind="chatgpt"]');
+  await expect(rows).toHaveCount(3);
+  const mine = page.locator(".hist-li", { has: page.getByText("Sales this week") });
+  await mine.hover();
+  await mine.getByTestId("history-gpt-remove").click();
+  const ask = page.getByTestId("gpt-remove");
+  await expect(ask).toBeVisible();
+  await expect(page.getByTestId("gpt-remove-name")).toHaveText("Sales this week");
+  // the safe answer holds the focus, so Enter does not remove
+  await expect(page.getByTestId("gpt-remove-cancel")).toBeFocused();
+  await page.keyboard.press("Tab");
+  await expect(page.getByTestId("gpt-remove-yes")).toBeFocused();
+  await page.keyboard.press("Tab");
+  await expect(page.getByTestId("gpt-remove-cancel")).toBeFocused();
+  await page.keyboard.press("Escape");
+  await expect(ask).toHaveCount(0);
+  await expect(rows).toHaveCount(3);
+  await mine.hover();
+  await mine.getByTestId("history-gpt-remove").click();
+  await page.getByTestId("gpt-remove-yes").click();
+  await expect(ask).toHaveCount(0);
+  await expect(rows).toHaveCount(2);
+  await expect(page.getByText("Sales this week")).toHaveCount(0);
+  // the row that opened the question is gone, so the focus is in the page, not lost
+  await expect(page.getByTestId("history-find")).toBeFocused();
+  // it stays gone after the page is read again
+  await page.reload();
+  await openHistory(page);
+  await expect(page.locator('[data-testid="history-row"][data-kind="chatgpt"]')).toHaveCount(2);
+});
 
 test("a file that is not an export is refused with its reason, and nothing is added", async ({ page }) => {
   await setup(page);

@@ -74,4 +74,11 @@ export const gpt = {
   "gpt.memKnownN": "{n} were known already.",
   "gpt.memFailed": "Not kept:",
   "gpt.back": "Back",
+  "gpt.removeRow": "Remove {name} from this Mac",
+  "gpt.removeTitle": "Remove from this Mac?",
+  "gpt.removeBody": "This deletes the copy brought over into Manut AI on this Mac, with every message in it. Your chat in ChatGPT is not touched, and you can bring it over again from the export file.",
+  "gpt.removeYes": "Remove",
+  "gpt.removing": "Removing…",
+  "gpt.removeFailed": "The chat was not removed. It is still in History. Try again.",
+  "gpt.searchCapped": "There are too many imported chats to search every message of each. The oldest are found by their title and last message.",
 };

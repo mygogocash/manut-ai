@@ -56,7 +56,8 @@ export function originalOffset(text: string, lowerAt: number): number {
 export const stampOf = (row: { last?: number; started_at: number; message_count: number }): string => `${row.last ?? row.started_at}:${row.message_count}`;
 
 export class MessageIndex {
-  private docs = new Map<string, { stamp: string; msgs: IndexedMessage[] }>();
+  private docs = new Map<string, { stamp: string; msgs: IndexedMessage[]; chars: number }>();
+  private total = 0;
 
   /** Keeps `messages` of chat `key` as they were at `stamp`. Messages with no words (a file only) are not kept. */
   set(key: string, stamp: string, messages: readonly { id?: string; text: string }[]): void {
@@ -64,7 +65,14 @@ export class MessageIndex {
     messages.forEach((m, i) => {
       if (m.text.trim()) msgs.push({ id: m.id ?? `#${i}`, text: m.text, lower: m.text.toLowerCase() });
     });
-    this.docs.set(key, { stamp, msgs });
+    const chars = msgs.reduce((n, m) => n + m.text.length, 0);
+    this.total += chars - (this.docs.get(key)?.chars ?? 0);
+    this.docs.set(key, { stamp, msgs, chars });
+  }
+
+  /** How many characters of message text are held (before lowercasing), so a caller can keep the index under a budget. */
+  get chars(): number {
+    return this.total;
   }
 
   /** Whether chat `key` is held as it stands at `stamp`. */
@@ -74,7 +82,11 @@ export class MessageIndex {
 
   /** Forgets every chat not in `keep` (a removed chat's words must not be found). */
   retain(keep: ReadonlySet<string>): void {
-    for (const k of this.docs.keys()) if (!keep.has(k)) this.docs.delete(k);
+    for (const [k, d] of this.docs) {
+      if (keep.has(k)) continue;
+      this.total -= d.chars;
+      this.docs.delete(k);
+    }
   }
 
   get size(): number {

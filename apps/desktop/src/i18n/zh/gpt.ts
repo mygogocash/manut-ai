@@ -72,4 +72,11 @@ export const gpt: Record<keyof typeof en, string> = {
   "gpt.memKnownN": "{n} 条之前已经知道。",
   "gpt.memFailed": "未保存：",
   "gpt.back": "返回",
+  "gpt.removeRow": "从这台 Mac 删除{name}",
+  "gpt.removeTitle": "从这台 Mac 删除？",
+  "gpt.removeBody": "这会删除导入到这台 Mac 上 Manut AI 里的副本及其中的所有消息。ChatGPT 里的聊天不受影响，你可以从导出文件再次导入。",
+  "gpt.removeYes": "删除",
+  "gpt.removing": "正在删除…",
+  "gpt.removeFailed": "聊天没有被删除，仍在历史记录中。请重试。",
+  "gpt.searchCapped": "导入的聊天太多，无法搜索每条消息。较早的聊天只能按标题和最后一条消息找到。",
 };
