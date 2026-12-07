@@ -156,3 +156,49 @@ describe("replace, through the shell (item 271b)", () => {
     expect(await h.replace("moved.json", "{}", "abc")).toEqual({ ok: false, why: "changed" });
   });
 });
+
+describe("remove and rename, through the shell (item 271c)", () => {
+  class T extends TauriWorkflowsHost {
+    calls: [string, unknown][] = [];
+    constructor(private readonly answer: (args: Record<string, string>) => unknown) {
+      super();
+    }
+    protected override async core() {
+      return {
+        invoke: (async (cmd: string, args: Record<string, string>) => {
+          this.calls.push([cmd, args]);
+          const a = this.answer(args);
+          if (a instanceof Error || (typeof a === "string" && a.startsWith("!"))) throw a instanceof Error ? a : a.slice(1);
+          return a;
+        }) as never,
+      };
+    }
+  }
+
+  it("sends the name and the digest, and reads each refusal as its code", async () => {
+    const h = new T((a) => (a.name === "gone.json" ? "!missing" : a.name === "moved.json" ? new Error("changed") : a.name === "x.json" ? "!surprise" : null));
+    expect(await h.remove("a.json", "abc")).toEqual({ ok: true });
+    expect(h.calls[0]).toEqual(["workflows_remove", { name: "a.json", was: "abc" }]);
+    expect(await h.remove("gone.json", "abc")).toEqual({ ok: false, why: "missing" });
+    expect(await h.remove("moved.json", "abc")).toEqual({ ok: false, why: "changed" });
+    // a refusal this page does not know is unwritable, which the card says as "could not confirm"
+    expect(await h.remove("x.json", "abc")).toEqual({ ok: false, why: "unwritable" });
+  });
+
+  it("sends both names and the digest, answers the new path, and reads a taken name as exists", async () => {
+    const h = new T((a) => (a.to === "taken.json" ? "!exists" : `/w/${a.to}`));
+    expect(await h.rename("a.json", "b.json", "abc")).toEqual({ ok: true, path: "/w/b.json" });
+    expect(h.calls[0]).toEqual(["workflows_rename", { from: "a.json", to: "b.json", was: "abc" }]);
+    expect(await h.rename("a.json", "taken.json", "abc")).toEqual({ ok: false, why: "exists" });
+  });
+
+  it("answers a reason, never a rejection, when the bridge cannot be loaded", async () => {
+    class Broken extends TauriWorkflowsHost {
+      protected override async core(): Promise<never> {
+        throw new Error("no bridge");
+      }
+    }
+    expect(await new Broken().remove("a.json", "abc")).toEqual({ ok: false, why: "unwritable" });
+    expect(await new Broken().rename("a.json", "b.json", "abc")).toEqual({ ok: false, why: "unwritable" });
+  });
+});
