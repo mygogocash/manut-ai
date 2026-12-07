@@ -60,11 +60,13 @@ export const PAGES: Page[] = [
   { id: "voice", label: "set.voice", icon: "mic", where: "everyday", group: "you", view: VoicePage },
   // how the app's own update is going and which channel it follows (UpdatesPage.tsx)
   { id: "updates", label: "set.updates", icon: "rotate-cw", where: "everyday", group: "app", view: UpdatesPage },
+  // The next two were everyday App pages until item 310 (the owner, 4 Dec 2026: a person who uses ChatGPT for work has no
+  // second computer or phone to pair at first), so they sit first under the hood and keep their ids, links and search rows.
   // reaching this Mac from a paired phone: the switch behind a consent sheet, off by default, pairing with the typed code,
-  // the paired phones and Unpair (item 78b, RemotePage.tsx). An owner's page, not a developer's, so it is not under the hood.
-  { id: "remote", label: "set.remote", icon: "smartphone", where: "everyday", group: "app", view: RemotePage },
+  // the paired phones and Unpair (item 78b, RemotePage.tsx)
+  { id: "remote", label: "set.remote", icon: "smartphone", where: "hood", view: RemotePage },
   // the machines this desktop paired with: each one's state, Pair a machine, Forget and Revoke (item 108e, MachinesPage.tsx)
-  { id: "machines", label: "set.machines", icon: "hard-drive", where: "everyday", group: "app", view: MachinesPage },
+  { id: "machines", label: "set.machines", icon: "hard-drive", where: "hood", view: MachinesPage },
   // every live link of the shop, the artifacts' and the chats', with Stop sharing for each (gap-share-chat, SharingPage.tsx). In the
   // Shop group, after the team, its people and its permission: the links are the shop's.
   { id: "sharing", label: "shr.page", icon: "globe", where: "everyday", group: "shop", view: SharingPage },
@@ -107,6 +109,6 @@ export const APP_PAGES: Page[] = [...EVERYDAY_PAGES, ...HOOD_PAGES];
 /** Whether page `id` lives under "Under the hood". */
 export const inHood = (id: string): boolean => HOOD_PAGES.some((p) => p.id === id);
 
-/** The icons of the entries that are not App pages: the team's list, the shop's people, the shop's permission for cloud work and
- *  "Under the hood". */
-export const LIST_ICON = { bots: "grid", people: "users", consent: "shield-check", hood: "wrench" } as const satisfies Record<string, IconName>;
+/** The icons of the entries that are not App pages: the team's list, the shop's people, the shop's permission for cloud work, the
+ *  helpers' devices (Security) and "Under the hood". */
+export const LIST_ICON = { bots: "grid", people: "users", consent: "shield-check", security: "lock", hood: "wrench" } as const satisfies Record<string, IconName>;

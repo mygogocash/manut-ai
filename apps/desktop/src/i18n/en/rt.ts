@@ -175,4 +175,11 @@ export const rt = {
   "rt.chat.removeRefused": "The API did not remove this conversation. It is still in the list.",
   "rt.chat.removeUnavailable": "No reply from the API, so it is not known whether this conversation was removed. Check the conversation list before trying again.",
   "rt.chat.removeApproval": "This confirmation cannot remove this conversation. Cancel and choose Remove again.",
+  // a member's name and face on the connected runtime (src/runtime/http/identity.ts)
+  "rt.name.tooLong": "Use a name of {max} characters or fewer.",
+  "rt.name.oneLine": "Use a name on one line.",
+  "rt.face.invalid": "Use a PNG, JPEG or WebP picture.",
+  "rt.face.tooLarge": "That picture is too large.",
+  "rt.face.memberOff": "That member is not on this team.",
+  "rt.face.buddyKeeps": "Manut keeps its own name and picture.",
 };

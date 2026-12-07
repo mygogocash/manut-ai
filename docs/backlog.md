@@ -6,9 +6,9 @@ An item's row in the plan and the design document it names are its spec; `docs/b
 an item in flight. Each item is also a GitHub issue titled `[id]`, labelled `backlog: ...` and `area: ...`, on the
 project [Manut AI backlog](https://github.com/orgs/mygogocash/projects/20), kept in step by `github-backlog.py`.
 
-In flight 13, ready to build 17, waiting on another item 4, waiting on the owner 22, later 18, parked 4.
+In flight 18, ready to build 17, waiting on another item 8, waiting on the owner 20, later 18, parked 4.
 
-## In flight (13)
+## In flight (18)
 
 Started on a branch and not merged; the lead reviews each before it merges.
 
@@ -16,8 +16,13 @@ Started on a branch and not merged; the lead reviews each before it merges.
 | --- | --- | --- | --- |
 | 260b | `feat/agent-signin-rest` | Sign-in marks, meters and versions for every agent, slice 2 (row 260, #362's "Left"): one-press sign-in for Claude Code and Codex when a session needs one (a Rust ... | Opus |
 | 298b | `feat/mcp-servers-b` | Manut AI's own MCP servers, slice b: the list handed to every agent when a chat starts (Claude Code through `--mcp-config`, Codex through `-c`, ACP agents through ... | Opus |
+| 299f | `chore/stacked-prs` | Stacked pull requests (the owner, 6 Dec 2026: "please maximize github stack pr if it help us to speedup development and not have code conflict"): `start-item.sh` takes a ... | Opus |
 | 300b | `feat/general-words-rest` | No "shop" left anywhere a person looks (the owner, 4 Dec; the rest of item 300): the web app's owner pages, invite and deletion pages, phone web app and operator console ... | Sonnet |
+| 300c | `feat/general-samples` | The last shop stories (the owner, 4 Dec; the rest of item 300b): the web app's own sample data (`api/fake.ts`, `practiceOwner.ts`: Northlight Studio and Noi Photography ... | Sonnet |
 | 308 | `feat/one-vocabulary` | One vocabulary and plain errors (the lead's UX cross-check, 4 Dec 2026): the everyday words are chat, team member, job and Manut, never bot, thread, teammate or agent ... | Sonnet |
+| 309 | `feat/plain-approvals` | Approval cards in one plain sentence (the lead's UX cross-check, 4 Dec 2026, for anyone who already uses ChatGPT for work): a coding agent's ask says the business action ... | Opus |
+| 310 | `feat/less-too-early` | Less offered too early (the lead's UX cross-check of 4 Dec 2026 for anyone who works with ChatGPT): Settings › Sharing and access and Machines move under Under the hood ... | Sonnet |
+| 331b | `` | "Open in the web app" made real, a link to one chat (`docs/design/redesign/flows/weblinks.md`, `#webapp-link`; decisions `docs/decisions/331b-chat-link.md`): a chat link ... | Opus |
 | 333 | `` | Manut's update feed on the Manut page (redesign; needs proactive updates in the runtime, and a decision on where its items come from). |  |
 | 341 | `` | Dual Cloud Shop Bridge (mobile redesign Phase 2): Swift `URLSession` `manut-api` plugin (`apps/phone/src-tauri/api/`) mirroring `api_link.rs` allowlist, zero-redirect ... | Opus |
 | 342 | `feat/companion-ui` | Lift `answerOnly.ts`, companion rollover and unified timeline (mobile redesign Phase 2, Gate G4): replace watch-and-answer cap with grant-aware composer in ... | Opus |
@@ -37,13 +42,13 @@ Everything each depends on is done, and nothing waits on the owner.
 | 99 | The person's own keys, and settings for one project (`docs/t3code-parity.md`, the owner's list of 26 Nov): a page to set every shortcut, kept on this Mac; more of ... | Sonnet |
 | 199 | A person's review of every change to `.github/` before it reaches `main` (CodeRabbit's last point on #145, 2 Dec): a pull request that edits CI can shape the very check ... | Sonnet |
 | 206b | The rest of the phone session host in the desktop's Rust core (after 206's first slice, #429): move the passkey check, the channel, device control and simulator acts ... | Opus |
-| 214 | Adopt, do not reset: terminals the page started (item 207): `session_close_all` on load gives way to an adoption, with a ring of each terminal's output and its modes ... | Sonnet |
 | 237c | The canvas brought to what the app does on purpose (standing permission 3; the lead, or a helper given the canvas, each board backed up first as row 168 did): Main ... | Sonnet |
 | 237d | The rest of row 237: the boards no document quotes, read with the canvas open. Row 237 could not open the canvas (the Artifact tool is refused in a helper's session, and ... | Opus |
+| 237k | A helper's usual hours and the owner's Security page (part of 237i; `docs/decisions/237k-helper-hours-security.md`): one grant per helper, `hours`, off until the owner ... | Opus |
 | 238b | Removing a routine takes the shared removal approval (2): `POST /v1/routines/removal` with `{ routineId, name }`, `/removal/decision` with `{ approval, seenRevision ... | Opus |
 | 238h | A member's name and face (6): `POST /v1/team/name` (64 characters, one line, masked), `POST /v1/team/face` (PNG, JPEG or WebP by their first bytes, never SVG, 320 KiB) ... | Sonnet |
-| 238i | Buddy's model for each shop (7): `GET /v1/chat/model` and `POST /v1/chat/model` with exactly `{ model }`, a model the gateway prices; the chat calls the shop's model ... | Sonnet |
-| 238j | Pictures and PDFs to Buddy (3): first a short design of the gateway carrying the provider's image and document blocks and holding their worst cost against the cap before ... | Opus |
+| 238ib | Connected's `models` capability for Buddy at a team the person owns, and the menu with each model's price (`GET /v1/chat/model` answers `inputSatangPerMillion` and ... | Sonnet |
+| 238j2 | The gateway and the Anthropic provider carry one file (`docs/buddy-files.md`): `attachment` `{ measure, mediaType, data }` on the newest user message only, `sendable` ... | Sonnet |
 | 247 | What each runtime reports, drawn where the canvas puts it: the chat header's Answer, Used and Steps tabs and its cost line (row 85f, "Not built"), a lane's trace with ... | Opus |
 | 268b | The approved MCP servers of a kept ACP lane (left by #389, `docs/decisions/268-kept-lanes-acp.md`): they stay out of the seed, so the lane's first `session/new` carries ... | Opus |
 | 278g | Changing a role from afar (part 14, question 10): `set_role` with Work and Manage and a passkey each time naming the new role, added to `REQUEST_TABLE` with its ... | Opus |
@@ -52,16 +57,20 @@ Everything each depends on is done, and nothing waits on the owner.
 | 293 | Product calls the documents leave to the owner with no row (`docs/code-editor.md:72`, `:124`, `:142`, `:166`, `:510`, `:3325`, `:3385`), answered on 6 Dec ... | Opus |
 | 305b | Self-serve sign-up, the owner's calls (`docs/decisions/305-self-serve-signup.md`), answered on 6 Dec (`docs/decisions/2026-12-06-owner-answers.md`): a release build ... | Opus |
 
-## Waiting on another item (4)
+## Waiting on another item (8)
 
 | Item | What | Waits for | Model |
 | --- | --- | --- | --- |
+| 238j3 | `POST /v1/chat/messages` takes a picture or a PDF (`docs/buddy-files.md`): `file` as exactly `{ name, mediaType, data }`, each 400 refusal before anything is counted ... | 238j2 | Opus |
+| 238j4 | The desktop sends a picture or a PDF on Connected (`docs/buddy-files.md`): `chat.attach` takes PNG, JPEG, WebP and PDF by their first bytes and refuses the rest in words ... | 238j3 | Sonnet |
 | 264 | Grok, OpenCode and pi beside the others (rows 101d, 106b): use outside Manut AI read for each (Grok's fields once real files show whether they are per turn or running ... | 184 | Sonnet |
 | 279 | Manut AI's MCP server past threads (`docs/paradev-parity.md:200`, row 103): tools for terminals, tasks and hosts, each held to the same asks as the app's own buttons. ... | 285 | Opus |
 | 308b | The rename of `./thread` to `./chat` (the owner, 6 Dec, `docs/decisions/2026-12-06-owner-answers.md`, a question raised inside row 308): the everyday word is chat, so ... | 308 | Sonnet |
+| 309b | What an agent may read without asking (the owner, 6 Dec, `docs/decisions/2026-12-06-owner-answers.md`, a question raised inside row 309): no ask for an agent's reads ... | 309 | Opus |
+| 310b | The old-profile import (the owner, 6 Dec, `docs/decisions/2026-12-06-owner-answers.md`, a question raised inside row 310): offered once, and data comes over only on the ... | 310 | Sonnet |
 | 350 | Mobile roadmap convergence (mobile redesign Phase 3): wire proactive Morning Brief (333) into Home Card Deck and `Manut`; load approved Thai dictionary (334) and ... | 333, 334, 243, 244, 346, 347, 348, 349 | Opus |
 
-## Waiting on the owner (22)
+## Waiting on the owner (20)
 
 | Item | What | Waits for |
 | --- | --- | --- |
@@ -85,8 +94,6 @@ Everything each depends on is done, and nothing waits on the owner.
 | 290 | iPhone simulator taps and keys: the computer-use permission, or Apple's private frameworks (`docs/phone-simulators.md:218-235`; row 110's "Left"). | the owner |
 | 291 | The phone link's words and cost: the consent sheet's marked sentence on who runs the relay (78b), the relay's Workers Paid cost, and the Tailscale road's words (78f-2). ... | the owner |
 | 292 | The coding agents' open questions, answered with real sign-ins on the owner's Mac (`docs/code-editor.md:1258`, `:1278`, `:2435`, `:2629`, `:2668-2678`, `:2749`, `:2771` ... | the owner |
-| 309b | What an agent may read without asking (the owner, 6 Dec, `docs/decisions/2026-12-06-owner-answers.md`, a question raised inside row 309): no ask for an agent's reads ... | 309 |
-| 310b | The old-profile import (the owner, 6 Dec, `docs/decisions/2026-12-06-owner-answers.md`, a question raised inside row 310): offered once, and data comes over only on the ... | 310 |
 
 ## Later (18)
 

@@ -40,8 +40,8 @@ describe("the runtime this computer chose", () => {
   });
 
   it("shows the shop's schedules when connected, and none of the groups only a runtime on this computer has", () => {
-    // nor renaming a member, which Connected does not do yet (its bots.rename says not yet)
-    expect(HTTP_CAPABILITIES).toEqual({ elsewhere: false, automations: true, plugins: false, restart: false, accounts: false, models: false, rename: false });
+    // and it renames a member, since the API keeps a name (item 238h)
+    expect(HTTP_CAPABILITIES).toEqual({ elsewhere: false, automations: true, plugins: false, restart: false, accounts: false, models: false, rename: true });
   });
 
   it("is still the WebSocket adapter when the page names a URL (the e2e suite), whatever was chosen", () => {

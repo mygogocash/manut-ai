@@ -10,7 +10,7 @@ import { appReader } from "../chat/box/contextReader";
 import { setCarryStorage, type Scope } from "../chat/box/carry";
 import { HISTORY_KEY, learnPrompt, promptLog, reloadPromptLog } from "../chat/box/promptLog";
 import type { ContextReader } from "../chat/box/threadContext";
-import { firstWords, threadKey } from "../threads/types";
+import { threadKey } from "../threads/types";
 import { ShopCache } from "../runtime/http/cache";
 import { CHAT_MESSAGES_PATH } from "../runtime/http/chat";
 import { HttpHost } from "../runtime/http/host";
@@ -401,9 +401,12 @@ describe("a new conversation (R10 on Connected)", () => {
     expect(made.title).toBe("Plan the Songkran sale: which items, what discount, from whi");
     expect(r.posts().at(-1)).toEqual({ text: "Plan the Songkran sale: which items, what discount, from which day.", sentOnFrom: "Can we plan a sale?" });
     expect(r.cards()[1]).toMatchObject({ done: "yes", thread: expect.any(String) });
-    // the row it shows at once, before the list is read again, is the brief's first words: nothing of the mark or the bubble is in it
+    // The first message gives the prepared conversation its id on the API, so it is announced and the list re-reads (item 331b: the
+    // row gets its link). The row then carries the title the API gave, which is the brief's first words and nothing of the mark or
+    // the bubble: the same name the conversation was made under.
     const row = (r.store.getState().threads.buddy ?? []).find((x) => x.thread === r.cards()[1].thread);
-    expect(row?.title).toBe(firstWords("Plan the Songkran sale: which items, what discount, from which day."));
+    expect(row?.title).toBe(made.title);
+    expect(row?.title).not.toContain("Can we plan");
     // it is listed with the others, and read back with the mark in front
     const back = { messages: await r.store.actions.readThread("buddy", made.id) };
     expect(back.messages[0].text).toBe(fromChatText("Can we plan a sale?", "Plan the Songkran sale: which items, what discount, from which day."));

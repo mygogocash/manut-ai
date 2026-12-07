@@ -27,8 +27,8 @@ export const nameChanged = (from: LookDraft, to: LookDraft) => cleanName(from.na
 export const changed = (from: LookDraft, to: LookDraft) => lookChanged(from, to) || nameChanged(from, to);
 
 /** What a Save does: the name to rename the member to (as the runtime keeps it; empty gives back its own), when the name
- *  changed and the runtime renames members, and whether to keep the look. Where the runtime cannot rename (Connected, for
- *  now: `can("rename")`) the editor shows the name read-only, so a Save there keeps the look alone and never fails on a
+ *  changed and the runtime renames members, and whether to keep the look. Where the runtime cannot rename
+ *  (`can("rename")`; every runtime can since item 238h) the editor shows the name read-only, so a Save there keeps the look alone and never fails on a
  *  name the runtime was never going to take. */
 export function savePlan(from: LookDraft, to: LookDraft, renames: boolean): { rename: string | null; look: boolean } {
   return { rename: renames && nameChanged(from, to) ? cleanName(to.name) : null, look: lookChanged(from, to) };

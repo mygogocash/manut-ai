@@ -35,10 +35,12 @@ import { encodeRecord, encodeStanding } from "@manut/approval-core";
 import { decodeApprovals, shownRecord, type ShopApproval } from "./approvals";
 import { importSealKey, open, seal } from "./seal";
 import { sha256Hex } from "./sha256";
-import type { Attention, ShopAction, ShopAttempt, ShopDraft, ShopPart, ShopSchedule, ShopSnapshot, ShopTask, ShopTeam, ShopWork, TeamRoutine } from "./shop";
+import { decodeNames, type Attention, type ShopAction, type ShopAttempt, type ShopDraft, type ShopPart, type ShopSchedule, type ShopSnapshot, type ShopTask, type ShopTeam, type ShopWork, type TeamRoutine } from "./shop";
 import { isObj } from "../../lib/guards";
 
-/** 6 since the file is sealed (seal.ts); what it keeps is 5's. A file of any earlier version, which kept the read in
+/** 6 since the file is sealed (seal.ts); what it keeps is 5's, and the team's display names the owner gave its members (item 238h:
+ *  a file that never held them reads as having none, so the version did not move; never a face, which is read again once the API
+ *  answers). A file of any earlier version, which kept the read in
  *  plain text, is deleted unread, never shown, and the next good read writes this version in its place. 5 came from the
  *  task list (`GET /v1/tasks`), which carries only the entries of a task's log the screens read, so a task no longer kept
  *  how many entries its log holds; 4 kept each shop the person owns with its own work (tasks with their runs and drafts,
@@ -190,7 +192,7 @@ function workOf(w: ShopWork) {
     tasks: w.tasks.map(taskOf),
     schedules: w.schedules.map(scheduleOf),
     attention: w.attention.map(attentionOf),
-    team: { paused: w.team.paused, since: w.team.since, members: w.team.members, ...(w.team.stopsJobs ? { stopsJobs: true } : {}), ...(w.team.pausedMembers ? { pausedMembers: { ...w.team.pausedMembers } } : {}) },
+    team: { paused: w.team.paused, since: w.team.since, members: w.team.members, names: w.team.names, ...(w.team.stopsJobs ? { stopsJobs: true } : {}), ...(w.team.pausedMembers ? { pausedMembers: { ...w.team.pausedMembers } } : {}) },
     routines: w.routines.map((r) => ({
       id: r.id,
       name: r.name,
@@ -297,7 +299,9 @@ function readTeam(v: unknown): ShopTeam | null {
   // `stopsJobs` is optional in the file: a copy kept before item 239 has none, and reads as a pause that holds routines only,
   // whose words promise less, never more, until the next live read says otherwise.
   if (v.stopsJobs !== undefined && v.stopsJobs !== true) return null;
-  const team = { paused: v.paused, since: v.since, members: v.members, ...(v.stopsJobs ? { stopsJobs: true } : {}) };
+  // The names are what the file keeps of the team's look; a face is never kept, so a kept read shows none until the API answers.
+  const team = { paused: v.paused, since: v.since, members: v.members, names: decodeNames(v.names), faceRevs: {},
+    ...(v.stopsJobs ? { stopsJobs: true } : {}) };
   // Who was paused alone came after version 6 was sealed, so a kept read from before has none, which reads as nobody paused
   // alone. One that is there but cannot be read makes the team unreadable, as any other field does.
   if (v.pausedMembers === undefined) return team;
