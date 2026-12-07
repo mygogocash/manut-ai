@@ -216,6 +216,28 @@ describe("the phone's transport", () => {
     }
   });
 
+  it("retries forgetting a session the server ended but the device kept, once, and never after a new sign-in (crfh)", async () => {
+    let forgets = 0;
+    let works = false;
+    const t: CloudTransport = { send: async () => ({ status: 200, body: {} }), forget: async () => (++forgets, works) };
+    const client = cloudClient(t);
+    expect(await client.retryForget()).toBe(true);
+    expect(forgets).toBe(0);
+    await client.signOut();
+    expect(await client.retryForget()).toBe(false);
+    works = true;
+    expect(await client.retryForget()).toBe(true);
+    const done = forgets;
+    expect(await client.retryForget()).toBe(true);
+    expect(forgets).toBe(done);
+    // A sign-in replaces the session left behind, so forgetting it later would end the new one.
+    works = false;
+    await client.signOut();
+    await client.signIn("a@b.co", "123456");
+    expect(await client.retryForget()).toBe(true);
+    expect(forgets).toBe(done + 1);
+  });
+
   it("says failed when the jar could not be emptied, or a transport throws", async () => {
     const stuck: CloudTransport = { send: async () => ({ status: 200, body: {} }), forget: async () => false };
     expect(await cloudClient(stuck).signOut()).toEqual({ ok: false, refusal: { kind: "failed", sessionEnded: true } });

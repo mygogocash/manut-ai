@@ -104,7 +104,11 @@ export function ScheduledPage({ words: w, api }: ScheduledPageProps) {
     }
     setBusy(null);
     if (got.ok) setAsking({ id: r.id, what: "remove", ask: got.value });
-    else setNote({ id: r.id, text: refusalWords(w, got.code) });
+    else if (got.code === "not_found") {
+      // Already gone (another client, or a removal whose answer was lost): the row goes as it does after a Remove that finds
+      // nothing, so the person is not left pressing a button that can only fail again.
+      setItems((now) => (now ?? []).filter((x) => x.id !== r.id));
+    } else setNote({ id: r.id, text: refusalWords(w, got.code) });
   }
 
   /** Step 2, then step 3, only from the Remove it button: the yes is settled first, and the removal uses exactly that yes. */

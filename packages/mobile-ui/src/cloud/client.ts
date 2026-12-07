@@ -105,6 +105,10 @@ export interface CloudClient {
   signOut(): Promise<CloudResult<true>>;
   /** True only when the transport says its jar holds no session. */
   jarEmpty(): Promise<boolean>;
+  /** Asks the transport again to forget a session the server already ended but this device could not forget (a sign-out
+   *  whose `forget` failed). True when nothing is left to forget or it now has; false when it still could not. It is
+   *  asked before a new sign-in and never after one, so it cannot forget a session the person has just made. */
+  retryForget(): Promise<boolean>;
   /** `GET /v1/web/approvals?shop=&state=`: any answer with a JSON body, as it came. */
   approvals(workspace: string, state: "open" | "recent"): Promise<CloudResult<CloudAnswer>>;
   /** `POST /v1/web/approvals/{requestId}/decision` with exactly `{ shop, optionId, seenRevision }`: as `approvals`. */
@@ -200,6 +204,8 @@ export function cloudClient(transport: CloudTransport): CloudClient {
   // been answered with the session still standing, the reads go one at a time, and the next ones then carry the renewed
   // cookies. `warm` is that knowledge; `leading` is the read that is finding out.
   let warm = false;
+  // Whether a sign-out the server ended left this device's own session unforgotten, so it is still to be done.
+  let unforgotten = false;
   let leading: Promise<unknown> | null = null;
 
   const signedOut = (result: CloudResult<CloudAnswer>): boolean =>
@@ -241,6 +247,8 @@ export function cloudClient(transport: CloudTransport): CloudClient {
     signIn: (email, code) => {
       // A new sign-in is a new session: the first reads under it find out again whether it stands.
       warm = false;
+      // Whatever an earlier sign-out left unforgotten is replaced by this session, so it is never forgotten later.
+      unforgotten = false;
       return call({ method: "POST", path: "/v1/web/sign-in", body: { email, code } }, () => true as const);
     },
 
@@ -291,7 +299,20 @@ export function cloudClient(transport: CloudTransport): CloudClient {
       }
       // The server has ended the session even when this device could not forget it, and the caller needs to know that to
       // delete what was read under it.
+      unforgotten = !forgotten;
       return forgotten ? ok(true as const) : no({ kind: "failed", sessionEnded: true });
+    },
+
+    retryForget: async () => {
+      if (!unforgotten) return true;
+      let forgotten = false;
+      try {
+        forgotten = await transport.forget();
+      } catch {
+        forgotten = false;
+      }
+      unforgotten = !forgotten;
+      return forgotten;
     },
 
     approvals: (workspace, state) => answer({ method: "GET", path: "/v1/web/approvals", query: { shop: workspace, state } }),

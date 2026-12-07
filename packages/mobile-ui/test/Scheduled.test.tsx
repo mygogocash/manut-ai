@@ -196,6 +196,16 @@ describe("Remove", () => {
     expect(api.remove).not.toHaveBeenCalled();
   });
 
+  it("drops a routine from the list when opening its removal finds it already gone (crfh, CodeRabbit on #616)", async () => {
+    const api = host();
+    api.openRemoval.mockResolvedValueOnce({ ok: false, code: "not_found" });
+    await draw(api);
+    fireEvent.click(within(row("r3")).getByTestId("routine-remove"));
+    await waitFor(() => expect(row("r3")).toBeNull());
+    expect(row("r2")).toBeTruthy();
+    expect(api.remove).not.toHaveBeenCalled();
+  });
+
   it("drops a routine the shop no longer has, instead of leaving it on the list", async () => {
     const api = host();
     api.remove.mockResolvedValueOnce({ ok: false, code: "not_found" });

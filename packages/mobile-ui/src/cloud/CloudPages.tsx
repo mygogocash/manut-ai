@@ -131,7 +131,7 @@ export function CloudAsk({ w, approval, role, outcome, busy, decide, refresh }: 
           look alike (CodeRabbit on #571). A request without a sentence already shows its operation and target above. */}
       {detail.text && detail.operationType && (
         <p className="hint" data-testid="cloud-ask-action">
-          {w.actionTo(detail.operationType, detail.recipient ?? detail.targetResourceId)}
+          {w.actionTo(detail.operationType, detail.recipient || detail.targetResourceId)}
         </p>
       )}
       {outcome ? (
