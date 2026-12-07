@@ -1,0 +1,191 @@
+/* Manut's one-time in-chat follow-up for chip questions skipped during the first run (item 329b,
+   FirstRunAskCard.tsx). Uses only the desktop theme tokens from tokens.css so it matches light, dark and
+   custom palettes without introducing raw hex values or extra motion. */
+
+.fra-card {
+  width: 100%;
+  max-width: 560px;
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+  padding: 14px 16px;
+  border: 1px solid var(--line);
+  border-radius: var(--rad-lg);
+  background: var(--aui-surface);
+  color: var(--ink);
+  font-size: var(--fs-14);
+  line-height: 1.5;
+  text-align: left;
+}
+
+.fra-card.fra-home {
+  max-width: 696px;
+}
+
+.fra-lead {
+  margin: 0;
+  color: var(--ink);
+  font-size: var(--fs-14);
+}
+
+.fra-field {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+
+.fra-lab {
+  font-size: var(--fs-12-5);
+  font-weight: 500;
+  color: var(--aui-muted);
+}
+
+.fra-chips {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+
+.fra-chip {
+  position: relative;
+  display: inline-flex;
+  align-items: center;
+  min-height: 30px;
+  padding: 0 11px;
+  border-radius: var(--rad-pill);
+  border: 1px solid var(--line);
+  background: transparent;
+  color: var(--aui-muted);
+  font-size: var(--fs-13);
+  cursor: pointer;
+}
+
+.fra-chip:hover:not(:disabled) {
+  background: var(--hov);
+  color: var(--ink);
+}
+
+.fra-chip[aria-checked="true"] {
+  border-color: var(--aui-primary);
+  background: var(--aui-primary);
+  color: var(--aui-on-primary);
+  font-weight: 500;
+}
+
+.fra-chip[aria-checked="true"]:hover:not(:disabled) {
+  background: var(--aui-primary);
+  color: var(--aui-on-primary);
+}
+
+.fra-chip:disabled {
+  opacity: 0.6;
+  cursor: default;
+}
+
+.fra-err {
+  margin: 0;
+  color: var(--aui-danger);
+  font-size: var(--fs-12-5);
+}
+
+.fra-foot {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: flex-end;
+  gap: 8px 12px;
+  margin-top: 2px;
+}
+
+.fra-skip {
+  padding: 6px 8px;
+  border: 0;
+  border-radius: var(--rad);
+  background: transparent;
+  color: var(--aui-muted);
+  font-size: var(--fs-13);
+  cursor: pointer;
+}
+
+.fra-skip:hover:not(:disabled) {
+  color: var(--ink);
+  background: var(--hov);
+}
+
+.fra-skip:disabled {
+  opacity: 0.5;
+  cursor: default;
+}
+
+.fra-save {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 6px;
+  min-height: 32px;
+  padding: 0 14px;
+  border: 1px solid var(--aui-primary);
+  border-radius: var(--rad);
+  background: var(--aui-primary);
+  color: var(--aui-on-primary);
+  font-size: var(--fs-13);
+  font-weight: 500;
+  cursor: pointer;
+}
+
+.fra-save:disabled,
+.fra-save[aria-disabled="true"] {
+  opacity: 0.5;
+  cursor: default;
+}
+
+.fra-settled {
+  margin: 0;
+  color: var(--aui-muted);
+  font-size: var(--fs-13);
+}
+
+.fra-settled:focus {
+  outline: none;
+}
+
+.fra-starters {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  padding-top: 4px;
+  border-top: 1px solid var(--line);
+}
+
+.fra-try {
+  color: var(--aui-muted);
+  font-size: var(--fs-12-5);
+}
+
+.fra-starter-list {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+
+.fra-starter {
+  padding: 8px 11px;
+  border: 1px solid var(--line);
+  border-radius: var(--rad);
+  background: var(--aui-subtle);
+  color: var(--ink);
+  font-size: var(--fs-13);
+  text-align: left;
+  cursor: pointer;
+}
+
+.fra-starter:hover {
+  border-color: var(--aui-border-strong);
+  background: var(--hov);
+}
+
+.row-first-run-ask {
+  display: flex;
+  align-items: flex-start;
+  gap: 10px;
+}

@@ -5,8 +5,9 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { createStore } from "./store";
 import { MockHost, MockRuntime } from "../runtime/mock";
-import { startFlow } from "../onboarding/flow";
+import { FIRST_RUN_ASK_KEY, FIRST_RUN_RESUME_KEY, startFlow } from "../onboarding/flow";
 import { EMPTY_SHOP } from "../onboarding/shop";
+import { HELPED_SHOP, OWN_SHOP } from "../runtime/mock/shops";
 
 /** A localStorage that lives in a Map, with the Map in reach of the test. `full` makes every write be dropped, as a full or
  *  blocked store does. */
@@ -189,5 +190,185 @@ describe("the first run in the store", () => {
     expect(store.getState().ui.firstRun?.screen).toBe("welcome");
     store.actions.firstRunEnd();
     expect(store.getState().ui.firstRun).toBeNull();
+  });
+
+  it("resumes on the name step with partial text after closing midway, and clears resume when going back to Welcome", async () => {
+    const saved = memoryStorage();
+    const first = await demoStore();
+    first.actions.firstRunDo({ type: "next" });
+    first.actions.firstRunDo({ type: "name", value: "Northlight " });
+    // manut.shop is still unwritten before Continue on name, while resume holds the mid-way step and draft.
+    expect(saved.has("manut.shop")).toBe(false);
+    expect(saved.has(FIRST_RUN_RESUME_KEY)).toBe(true);
+
+    // Simulate closing and reopening the window with the same localStorage.
+    const reopened = await demoStore();
+    expect(reopened.getState().ui.firstRun).toEqual(startFlow("name", { ...EMPTY_SHOP, shop: "Northlight " }));
+
+    // Backing up to Welcome clears the resume snapshot so the next launch opens on Welcome.
+    reopened.actions.firstRunDo({ type: "back" });
+    expect(saved.has(FIRST_RUN_RESUME_KEY)).toBe(false);
+    const backAtWelcome = await demoStore();
+    expect(backAtWelcome.getState().ui.firstRun?.screen).toBe("welcome");
+  });
+
+  it("resumes on the chips step with name and selected chips after closing midway, and clears resume once finished", async () => {
+    const saved = memoryStorage();
+    const first = await demoStore();
+    toChips(first, "Northlight Studio");
+    first.actions.firstRunDo({ type: "does", kind: "food" });
+    first.actions.firstRunDo({ type: "place", channel: "line" });
+
+    const reopened = await demoStore();
+    expect(reopened.getState().ui.firstRun).toEqual(
+      startFlow("about", { ...EMPTY_SHOP, shop: "Northlight Studio", does: ["food"], places: ["line"] }),
+    );
+
+    await reopened.actions.firstRunMake();
+    expect(saved.has(FIRST_RUN_RESUME_KEY)).toBe(false);
+    expect(saved.get("manut.onboarded")).toBe("1");
+    expect(reopened.getState().ui.firstRunAsk).toBeNull();
+  });
+
+  it("does not write a first-run resume snapshot when Settings reopens the setup", async () => {
+    const saved = memoryStorage({ "manut.onboarded": "1", "manut.shop": JSON.stringify(SAVED) });
+    const store = await demoStore();
+    store.actions.openFirstRun();
+    store.actions.firstRunDo({ type: "name", value: "Renamed Workspace" });
+    store.actions.firstRunDo({ type: "next" });
+    expect(saved.has(FIRST_RUN_RESUME_KEY)).toBe(false);
+  });
+
+  it("keeps the skipped-question follow-up across restarts, remembers answers in runtime memory, and never asks again", async () => {
+    const saved = memoryStorage();
+    const first = await demoStore();
+    toChips(first, "Northlight Studio");
+    first.actions.firstRunDo({ type: "skip" });
+    await first.actions.firstRunMake();
+    expect(saved.get(FIRST_RUN_ASK_KEY)).toBe("pending");
+    expect(first.getState().ui.firstRunAsk).toBe("pending");
+
+    // Simulate a restart before answering: the follow-up stays pending.
+    const host = new MockHost();
+    const second = createStore(new MockRuntime(host), { firstRoster: "all", hiddenBots: () => [], resume: () => null });
+    await second.actions.init();
+    expect(second.getState().ui.firstRunAsk).toBe("pending");
+    expect(second.getState().shops.current).toBe(OWN_SHOP);
+
+    // Empty submission is rejected without touching storage or memory.
+    expect(await second.actions.answerFirstRunAsk({ does: [], places: [] })).toEqual({ ok: false, error: "empty" });
+    expect(second.getState().ui.firstRunAsk).toBe("pending");
+
+    // Answering saves locally, marks done, and writes a confirmed fact to runtime memory.
+    const res = await second.actions.answerFirstRunAsk({ does: ["products"], places: ["line", "shopee"] });
+    expect(res).toEqual({
+      ok: true,
+      shop: { ...EMPTY_SHOP, shop: "Northlight Studio", does: ["products"], places: ["line", "shopee"] },
+      remembered: true,
+    });
+    expect(saved.get(FIRST_RUN_ASK_KEY)).toBe("done");
+    expect(JSON.parse(saved.get("manut.shop")!)).toEqual(res.ok ? res.shop : null);
+    expect(second.getState().ui.firstRunAsk).toBeNull();
+    const listed = await second.actions.memoryList();
+    expect(listed.facts.some((f) => f.text === "Work: Sell things. People write on LINE and Shopee." && f.status === "confirmed" && f.source.kind === "owner")).toBe(true);
+
+    // Reopening after answering never asks again and keeps the saved picks.
+    const third = await demoStore();
+    expect(third.getState().ui.firstRunAsk).toBeNull();
+    expect(third.getState().ui.shop).toMatchObject({ shop: "Northlight Studio", does: ["products"], places: ["line", "shopee"] });
+  });
+
+  it("treats already_known from memory.remember as remembered and rolls back manut.shop if saving the done marker fails", async () => {
+    const map = memoryStorage({
+      "manut.onboarded": "1",
+      "manut.shop": JSON.stringify({ ...EMPTY_SHOP, shop: "Northlight Studio" }),
+      [FIRST_RUN_ASK_KEY]: "pending",
+    });
+    const real = localStorage;
+    // Allow manut.shop write, block FIRST_RUN_ASK_KEY write to exercise atomic rollback.
+    vi.stubGlobal("localStorage", {
+      getItem: (k: string) => real.getItem(k),
+      setItem: (k: string, v: string) => (k === FIRST_RUN_ASK_KEY ? undefined : real.setItem(k, v)),
+      removeItem: (k: string) => real.removeItem(k),
+    });
+    const host = new MockHost();
+    const store = createStore(new MockRuntime(host), { firstRoster: "all", hiddenBots: () => [], resume: () => null });
+    await store.actions.init();
+    const failed = await store.actions.answerFirstRunAsk({ does: ["food"], places: [] });
+    expect(failed).toEqual({ ok: false, error: "storage" });
+    expect(JSON.parse(map.get("manut.shop")!)).toEqual({ ...EMPTY_SHOP, shop: "Northlight Studio" });
+    expect(map.get(FIRST_RUN_ASK_KEY)).toBe("pending");
+    expect(store.getState().ui.firstRunAsk).toBe("pending");
+
+    // Pre-seed the same fact in runtime memory and restore storage: already_known still reports remembered: true.
+    vi.stubGlobal("localStorage", real);
+    await store.actions.memoryRemember(OWN_SHOP, "Work: Food and drink.");
+    const ok = await store.actions.answerFirstRunAsk({ does: ["food"], places: [] });
+    expect(ok).toMatchObject({ ok: true, remembered: true });
+  });
+
+  it("guards against concurrent saves, skips memory.remember in a helped shop, and dismisses permanently on Skip", async () => {
+    const saved = memoryStorage({
+      "manut.onboarded": "1",
+      "manut.shop": JSON.stringify({ ...EMPTY_SHOP, shop: "Northlight Studio" }),
+      [FIRST_RUN_ASK_KEY]: "pending",
+    });
+    const rt = new MockRuntime(new MockHost());
+    let releaseRemember!: () => void;
+    const origRequest = rt.request.bind(rt);
+    const rememberSpy = vi.fn();
+    rt.request = ((op: string, params: unknown) => {
+      if (op === "memory.remember") {
+        rememberSpy(params);
+        return new Promise((resolve) => {
+          releaseRemember = () => resolve(origRequest("memory.remember", params as { shop: string | null; text: string }));
+        });
+      }
+      return origRequest(op as never, params as never);
+    }) as typeof rt.request;
+    const store = createStore(rt, { firstRoster: "all", hiddenBots: () => [], resume: () => null });
+    await store.actions.init();
+
+    const p1 = store.actions.answerFirstRunAsk({ does: ["coding"], places: [] });
+    const p2 = store.actions.answerFirstRunAsk({ does: ["food"], places: [] });
+    expect(await p2).toEqual({ ok: false, error: "busy" });
+    releaseRemember();
+    expect(await p1).toMatchObject({ ok: true, remembered: true });
+    expect(rememberSpy).toHaveBeenCalledTimes(1);
+
+    // In a helped workspace, saving updates this computer's profile without calling memory.remember.
+    saved.set(FIRST_RUN_ASK_KEY, "pending");
+    await store.actions.switchShop(HELPED_SHOP);
+    expect(store.getState().shops.current).toBe(HELPED_SHOP);
+    const helpedRes = await store.actions.answerFirstRunAsk({ does: ["service"], places: [] });
+    expect(helpedRes).toMatchObject({ ok: true, remembered: false });
+    expect(rememberSpy).toHaveBeenCalledTimes(1);
+
+    // Dismissing marks done permanently so restarts never ask again.
+    saved.set(FIRST_RUN_ASK_KEY, "pending");
+    saved.set("manut.shop", JSON.stringify({ ...EMPTY_SHOP, shop: "Northlight Studio" }));
+    const dismissStore = await demoStore();
+    expect(dismissStore.getState().ui.firstRunAsk).toBe("pending");
+    dismissStore.actions.dismissFirstRunAsk();
+    expect(saved.get(FIRST_RUN_ASK_KEY)).toBe("done");
+    expect(dismissStore.getState().ui.firstRunAsk).toBeNull();
+    const afterDismiss = await demoStore();
+    expect(afterDismiss.getState().ui.firstRunAsk).toBeNull();
+  });
+
+  it("clears a pending follow-up when the person answers chips via Settings setup again", async () => {
+    const saved = memoryStorage({
+      "manut.onboarded": "1",
+      "manut.shop": JSON.stringify({ ...EMPTY_SHOP, shop: "Northlight Studio" }),
+      [FIRST_RUN_ASK_KEY]: "pending",
+    });
+    const store = await demoStore();
+    expect(store.getState().ui.firstRunAsk).toBe("pending");
+    store.actions.openFirstRun();
+    store.actions.firstRunDo({ type: "next" });
+    store.actions.firstRunDo({ type: "does", kind: "content" });
+    await store.actions.firstRunMake();
+    expect(saved.get(FIRST_RUN_ASK_KEY)).toBe("done");
+    expect(store.getState().ui.firstRunAsk).toBeNull();
   });
 });

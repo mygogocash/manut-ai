@@ -1,0 +1,297 @@
+// Manut's one-time in-chat follow-up for chip questions skipped during the first run (item 329b;
+// docs/design/redesign/flows/account.md, "Partial: Skipped the questions: Manut asks them later, once, in chat").
+// Appears under the first-run hello on Home and in Manut's main chat until answered or skipped. Answering persists
+// to `manut.shop` and asks the active owned workspace to remember a confirmed fact via `memory.remember`.
+import { useEffect, useId, useRef, useState, type RefObject } from "react";
+import { Spinner } from "@manut/ui-kit";
+import "./firstRunAsk.css";
+import { t } from "../i18n";
+import { BUDDY } from "../lib/lead";
+import { helpedShop } from "../lib/shops";
+import { DOES_NAME, helloStarters, PLACE_NAME } from "../pages/firstHello";
+import { getStore, useStore } from "../state/store";
+import { Avatar } from "../ui";
+import { CHANNELS, DOES, toggleIn, togglePlace, type Channel, type Does, type ShopProfile } from "./shop";
+
+export interface FirstRunAskSettled {
+  shop: ShopProfile;
+  remembered: boolean;
+}
+
+export interface FirstRunAskCardViewProps {
+  where: "home" | "chat";
+  does: readonly Does[];
+  places: readonly Channel[];
+  busy?: boolean;
+  error?: string | null;
+  settled?: FirstRunAskSettled | null;
+  /** Whether to show the lead prompt inside the card. Home hides it when `nc-hello-asks` already stands right above. */
+  showLead?: boolean;
+  onToggleDoes: (kind: Does) => void;
+  onTogglePlace: (channel: Channel) => void;
+  onSave: () => void;
+  onSkip: () => void;
+  onPickStarter?: (words: string) => void;
+  settledRef?: RefObject<HTMLParagraphElement | null>;
+  saveRef?: RefObject<HTMLButtonElement | null>;
+}
+
+/** Pure view of the skipped-question card, rendered directly in SSR and unit tests. */
+export function FirstRunAskCardView({
+  where,
+  does,
+  places,
+  busy = false,
+  error = null,
+  settled = null,
+  showLead = true,
+  onToggleDoes,
+  onTogglePlace,
+  onSave,
+  onSkip,
+  onPickStarter,
+  settledRef,
+  saveRef,
+}: FirstRunAskCardViewProps) {
+  const doesId = useId();
+  const whereId = useId();
+  const empty = does.length === 0 && places.length === 0;
+
+  if (settled) {
+    const starters = where === "chat" && onPickStarter ? helloStarters(settled.shop) : null;
+    return (
+      <section className={`fra-card fra-${where}`} aria-label={t("onb.chatAsk.label")} data-testid="first-run-ask" data-where={where}>
+        <p ref={settledRef} tabIndex={-1} role="status" className="fra-settled" data-testid="first-run-ask-settled">
+          {t(settled.remembered ? "onb.chatAsk.saved" : "onb.chatAsk.savedLocal")}
+        </p>
+        {starters && (
+          <div className="fra-starters" data-testid="first-run-ask-starters">
+            <span className="fra-try">{t("onb.chatAsk.tryNext")}</span>
+            <div className="fra-starter-list">
+              {starters.map((words) => (
+                <button key={words} type="button" className="fra-starter" onClick={() => onPickStarter?.(words)} data-testid="first-run-ask-starter">
+                  {words}
+                </button>
+              ))}
+            </div>
+          </div>
+        )}
+      </section>
+    );
+  }
+
+  return (
+    <section className={`fra-card fra-${where}`} aria-label={t("onb.chatAsk.label")} data-testid="first-run-ask" data-where={where}>
+      {showLead && (
+        <p className="fra-lead" data-testid="first-run-ask-lead">
+          {t("onb.chatAsk.lead")}
+        </p>
+      )}
+      <div className="fra-field" role="group" aria-labelledby={doesId}>
+        <span className="fra-lab" id={doesId}>
+          {t("onb.about.does")}
+        </span>
+        <div className="fra-chips">
+          {DOES.map((k) => (
+            <button
+              key={k}
+              type="button"
+              role="checkbox"
+              className="fra-chip"
+              aria-checked={does.includes(k)}
+              disabled={busy}
+              onClick={() => onToggleDoes(k)}
+              data-testid={`fra-does-${k}`}
+            >
+              {t(DOES_NAME[k])}
+            </button>
+          ))}
+        </div>
+      </div>
+      <div className="fra-field" role="group" aria-labelledby={whereId}>
+        <span className="fra-lab" id={whereId}>
+          {t("onb.about.where")}
+        </span>
+        <div className="fra-chips">
+          {CHANNELS.map((c) => (
+            <button
+              key={c}
+              type="button"
+              role="checkbox"
+              className="fra-chip"
+              aria-checked={places.includes(c)}
+              disabled={busy}
+              onClick={() => onTogglePlace(c)}
+              data-testid={`fra-place-${c}`}
+            >
+              {t(PLACE_NAME[c])}
+            </button>
+          ))}
+        </div>
+      </div>
+      {error && (
+        <p className="fra-err" role="alert" data-testid="first-run-ask-err">
+          {error}
+        </p>
+      )}
+      <div className="fra-foot">
+        <button type="button" className="fra-skip" disabled={busy} onClick={onSkip} data-testid="first-run-ask-skip">
+          {t("onb.skip")}
+        </button>
+        <button
+          ref={saveRef}
+          type="button"
+          className="fra-save"
+          disabled={empty}
+          aria-disabled={busy || undefined}
+          aria-busy={busy || undefined}
+          onClick={() => {
+            if (!busy && !empty) onSave();
+          }}
+          data-testid="first-run-ask-save"
+        >
+          {busy ? (
+            <>
+              <Spinner tone="current" /> {t("onb.chatAsk.saving")}
+            </>
+          ) : (
+            t("onb.chatAsk.save")
+          )}
+        </button>
+      </div>
+    </section>
+  );
+}
+
+/** Connected skipped-question follow-up for Home and Manut's main chat. Hidden in helped workspaces and once dismissed. */
+export function FirstRunAskCard({
+  where,
+  showLead = true,
+  onPickStarter,
+}: {
+  where: "home" | "chat";
+  showLead?: boolean;
+  onPickStarter?: (words: string) => void;
+}) {
+  const s = useStore();
+  const helped = helpedShop(s.shops) !== null;
+  const shopKey = s.shops.current;
+  const [does, setDoes] = useState<Does[]>([]);
+  const [places, setPlaces] = useState<Channel[]>([]);
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState<string | null>(null);
+  const [settled, setSettled] = useState<(FirstRunAskSettled & { scope: string | null }) | null>(null);
+  const mountedRef = useRef(true);
+  const genRef = useRef(0);
+  const settledRef = useRef<HTMLParagraphElement | null>(null);
+  const saveRef = useRef<HTMLButtonElement | null>(null);
+
+  useEffect(() => {
+    mountedRef.current = true;
+    return () => {
+      mountedRef.current = false;
+      genRef.current += 1;
+    };
+  }, []);
+
+  // Reset local state and drop any late in-flight save if the person switches workspaces.
+  useEffect(() => {
+    genRef.current += 1;
+    setDoes([]);
+    setPlaces([]);
+    setBusy(false);
+    setError(null);
+    setSettled(null);
+  }, [shopKey]);
+
+  // Only expose settled state for the workspace it was saved in so switching shops never leaks a 1-frame banner.
+  const shownSettled = settled && settled.scope === shopKey ? settled : null;
+
+  // Move focus to the settled confirmation line so keyboard focus never drops to document.body when the form closes.
+  useEffect(() => {
+    if (shownSettled) settledRef.current?.focus();
+  }, [shownSettled]);
+
+  if (helped) return null;
+  if (s.ui.firstRunAsk !== "pending" && !shownSettled) return null;
+
+  const onToggleDoes = (kind: Does) => {
+    setError(null);
+    setDoes((cur) => toggleIn(DOES, cur, kind));
+  };
+  const onTogglePlace = (channel: Channel) => {
+    setError(null);
+    setPlaces((cur) => togglePlace(cur, channel));
+  };
+
+  const onSave = () => {
+    if (busy || (does.length === 0 && places.length === 0)) return;
+    const gen = ++genRef.current;
+    const scope = shopKey;
+    setBusy(true);
+    setError(null);
+    void getStore()
+      .actions.answerFirstRunAsk({ does, places })
+      .then((res) => {
+        if (!mountedRef.current || genRef.current !== gen) return;
+        setBusy(false);
+        if (res.ok) {
+          setSettled({ shop: res.shop, remembered: res.remembered, scope });
+          return;
+        }
+        if (res.error === "storage") {
+          setError(t("onb.chatAsk.saveErr"));
+          if (typeof document !== "undefined" && document.activeElement === document.body) saveRef.current?.focus();
+        }
+      })
+      .catch(() => {
+        if (!mountedRef.current || genRef.current !== gen) return;
+        setBusy(false);
+        setError(t("onb.chatAsk.saveErr"));
+        if (typeof document !== "undefined" && document.activeElement === document.body) saveRef.current?.focus();
+      });
+  };
+
+  const onSkip = () => {
+    if (busy) return;
+    genRef.current += 1;
+    // Move focus to the composer (or page heading fallback) before unmounting the card so keyboard focus stays in a valid target.
+    if (typeof document !== "undefined") {
+      const target =
+        document.querySelector<HTMLElement>('[data-testid="composer"]') ??
+        document.getElementById("page-home-title") ??
+        document.querySelector<HTMLElement>("h1, [tabindex='-1']");
+      target?.focus();
+    }
+    getStore().actions.dismissFirstRunAsk();
+  };
+
+  const card = (
+    <FirstRunAskCardView
+      where={where}
+      does={does}
+      places={places}
+      busy={busy}
+      error={error}
+      settled={shownSettled}
+      showLead={showLead}
+      onToggleDoes={onToggleDoes}
+      onTogglePlace={onTogglePlace}
+      onSave={onSave}
+      onSkip={onSkip}
+      onPickStarter={onPickStarter}
+      settledRef={settledRef}
+      saveRef={saveRef}
+    />
+  );
+
+  if (where === "chat") {
+    return (
+      <div className="row row-first-run-ask" data-testid="first-run-ask-row">
+        <Avatar bot={BUDDY} size={28} />
+        {card}
+      </div>
+    );
+  }
+  return card;
+}
