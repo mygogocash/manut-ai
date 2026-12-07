@@ -14,9 +14,12 @@ import { selectSidebarBots, useStore, type Actions, type AppState } from "../sta
 import { rowStatus } from "../threads/ThreadTree";
 import type { ThreadStatus } from "../threads/status";
 import { MenuIcon, SearchGlyph } from "../sidebar/menuIcons";
+import { MenuIcon as NameIcon } from "../ui/MenuIcon";
 import { Avatar } from "../ui";
 import { chatgptRows, GPT_FOUND, GPT_LISTED } from "../chatgpt/history";
-import { useChatgptHeads } from "../chatgpt/store";
+import { openChatgpt } from "../chatgpt/open";
+import { fillGptIndex, freshKeys, gptStamp } from "../chatgpt/searchIndex";
+import { chatStore, useChatgptHeads, type ChatHead } from "../chatgpt/store";
 import { Empty, MenuPageFrame } from "./MenuPage";
 import { OwnersOnly } from "./OwnersOnly";
 import { historyEntries, threadLane, type HistoryLane } from "./history";
@@ -149,6 +152,7 @@ export function HistoryView({
   helped = null,
   gptMore = false,
   gptFoundMore = false,
+  gptCapped = false,
   onNeeds,
   select = NO_SELECT,
   onImport,
@@ -168,6 +172,8 @@ export function HistoryView({
   gptMore?: boolean;
   /** A search matched more imported chats than the list shows (item 311): a line asks for more words to narrow it */
   gptFoundMore?: boolean;
+  /** The search of imported chats' messages left some chats out of it to keep memory down (item 311b): a line says they are found by title only */
+  gptCapped?: boolean;
   /** opens Needs you, from the words a helper's shop shows */
   onNeeds?: () => void;
   /** Several chats selected at once (item 94, sidebar/useRowSelect.ts); none: a click opens its row. */
@@ -329,6 +335,19 @@ export function HistoryView({
                         {select.selected(r.rowKey) && <span className="vh">, {t("row.selected")}</span>}
                       </button>
                       {r.rowKey && <HistoryMore row={r} keys={select.actsOn(r.rowKey)} />}
+                      {r.gptRemove && (
+                        <button
+                          type="button"
+                          className="hist-more"
+                          aria-label={t("gpt.removeRow", { name: r.gptRemove.title })}
+                          title={t("gpt.removeRow", { name: r.gptRemove.title })}
+                          aria-haspopup="dialog"
+                          onClick={() => r.gptRemove && openChatgpt({ kind: "remove", ids: [r.gptRemove.id], title: r.gptRemove.title })}
+                          data-testid="history-gpt-remove"
+                        >
+                          <NameIcon name="trash" />
+                        </button>
+                      )}
                     </li>
                   );
                 })}
@@ -362,6 +381,14 @@ export function HistoryView({
             {t("gpt.moreFound", { n: GPT_FOUND })}
           </p>
         )}
+        {/* always mounted, so the note's arrival is announced once, politely */}
+        <div role="status" data-testid="history-gpt-status">
+          {gptCapped && (
+            <p className="none" data-testid="history-gpt-capped">
+              {t("gpt.searchCapped")}
+            </p>
+          )}
+        </div>
         {archive && archive.length > 0 && <HistoryArchive rows={archive} />}
         {older && <ShowOlder view={older} />}
       </div>
@@ -405,6 +432,35 @@ function useMessageHits(s: AppState & Actions, query: string): { hits: ReadonlyM
   return { hits, reading: reading && typed };
 }
 
+/** The one index of every imported message (item 311b), apart from the runtime's: its fill forgets what is not a runtime thread. */
+const gptIndex = new MessageIndex();
+
+/** What the typed words find in the messages of the imported chats, and whether the budget left some chats out. Nothing is read from
+ *  the store until the person types. */
+function useGptHits(query: string, heads: readonly ChatHead[]): { hits: ReadonlyMap<string, MessageHit>; capped: boolean } {
+  const [, setRev] = useState(0);
+  const [capped, setCapped] = useState(false);
+  const typed = query.trim() !== "";
+  // the heads change on an import or a removal; their stamps say which chats must be read again
+  const sig = heads.map((h) => `${h.id}:${gptStamp(h)}`).join("|");
+  const latest = useRef(heads);
+  latest.current = heads;
+  useEffect(() => {
+    if (!typed) return;
+    let stopped = false;
+    void fillGptIndex(gptIndex, latest.current, (id) => chatStore().get(id), () => !stopped && setRev((n) => n + 1), () => stopped).then((r) => {
+      if (!stopped) setCapped(r.capped);
+    });
+    return () => {
+      stopped = true;
+    };
+  }, [typed, sig]);
+  // Only documents read for the chat's current stamp are searched: after a re-import the old text is gone from the results at once,
+  // even when the new read has not finished or failed.
+  const hits = typed ? gptIndex.search(query, freshKeys(gptIndex, heads)) : NO_HITS;
+  return { hits, capped: capped && typed };
+}
+
 export function HistoryPage() {
   const s = useStore();
   const [query, setQuery] = useState("");
@@ -434,7 +490,8 @@ export function HistoryPage() {
   const lanes = historyLanes(s, jobs, past.chats);
   const lane = picked !== "all" && !lanes.includes(picked) ? "all" : picked;
   const { hits, reading } = useMessageHits(s, query);
-  const days = historyDays(s, query, Date.now(), jobs, lane, marks, past.chats, undefined, hits);
+  const gpt = useGptHits(query, gptHeads);
+  const days = historyDays(s, query, Date.now(), jobs, lane, marks, past.chats, undefined, hits, gpt.hits);
   // the chats of the days, in the order drawn, are one list to select several in (item 94); a job has no marks
   const select = useRowSelect("history", days.flatMap((d) => d.rows.flatMap((r) => (r.rowKey ? [r.rowKey] : []))));
   useSelectionEscape();
@@ -442,7 +499,8 @@ export function HistoryPage() {
     <HistoryView
       select={select}
       gptMore={!query.trim() && (lane === "all" || lane === "chat") && gptHeads.length > GPT_LISTED}
-      gptFoundMore={!!query.trim() && chatgptRows(gptHeads, query, lane, t("thread.untitled"), () => {}).more}
+      gptFoundMore={!!query.trim() && chatgptRows(gptHeads, query, lane, t("thread.untitled"), () => {}, gpt.hits).more}
+      gptCapped={gpt.capped}
       days={days}
       archive={historyArchive(s, marks)}
       query={query}

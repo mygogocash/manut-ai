@@ -201,7 +201,7 @@ describe("a read (R10 on Connected)", () => {
       await r.say(`Read ${name}`);
       // only the owner's own message went
       expect(r.posts()).toHaveLength(posted + 1);
-      expect(r.lines().at(-1)).toBe(`Manut asked to read “${name}”, which is not on the list of conversations it may reach. Nothing was read.`);
+      expect(r.lines().at(-1)).toBe(`Manut asked to read “${name}”, which is not on the list of chats it may reach. Nothing was read.`);
     }
     expect(r.calls).toEqual([]);
     expect(reads()).toBe(readsBefore);

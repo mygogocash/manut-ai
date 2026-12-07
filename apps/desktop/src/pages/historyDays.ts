@@ -53,6 +53,8 @@ export interface HistoryRowView {
    *  Code or Codex conversation of a folder brought over (item 101e), which continues as a session when opened. "chatgpt": a chat
    *  brought over from a ChatGPT export (item 311), which opens read-only (src/chatgpt). */
   kind?: "job" | "past" | "chatgpt";
+  /** An imported chat's Remove (item 311b): the chat it removes, after a question. None for any other row. */
+  gptRemove?: { id: string; title: string };
   /** A past conversation's agent, drawn by its mark in place of a member's face. */
   agent?: PastChat["agent"];
   /** A past conversation's folder, by its name. */
@@ -115,6 +117,8 @@ export function historyDays(
   past: readonly PastChat[] = [],
   openPast: (c: PastChat) => void = (c) => void getSessions().continuePast(c),
   hits: ReadonlyMap<string, MessageHit> = NO_HITS,
+  /** where a search found an imported chat in one of its messages (item 311b), by `gptKey` */
+  gptHits: ReadonlyMap<string, MessageHit> = NO_HITS,
 ): HistoryDayView[] {
   const members = selectSidebarBots(s).map((b) => b.name);
   const names = new Map(s.bots.map((b) => [b.name, b.display_name]));
@@ -199,7 +203,7 @@ export function historyDays(
     }))
     .filter((x) => lane === "all" || x.row.lane === lane);
   // the chats brought over from ChatGPT (item 311), kept on this Mac and read from there (chatgpt/store.ts)
-  const gpt = chatgptRows(chatgptHeadsNow(), query, lane, untitled, (id) => openChatgpt({ kind: "chat", id })).rows;
+  const gpt = chatgptRows(chatgptHeadsNow(), query, lane, untitled, (id) => openChatgpt({ kind: "chat", id }), gptHits).rows;
   // The sort is stable, so a thread and a job of the same moment keep the threads first.
   return byDay([...threads, ...work, ...brought, ...gpt].sort((a, b) => b.ts - a.ts), nowMs).map((d) => {
     const band = dayBand(d, nowMs);

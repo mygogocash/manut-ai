@@ -175,6 +175,11 @@ describe("a reply's card names what Approve does (#571)", () => {
     expect(screen.getByTestId("cloud-ask-action").textContent).toBe("Sends this LINE message to U-bo");
   });
 
+  it("falls back to the target when the recipient is an empty string (crfh, CodeRabbit on #612)", () => {
+    render(card({ text: "See you at 5", operationType: "line.message.push", recipient: "", targetResourceId: "chat-7" }));
+    expect(screen.getByTestId("cloud-ask-action").textContent).toBe("Sends this LINE message to chat-7");
+  });
+
   it("shows no extra line for a request with no words, which already says its operation and target", () => {
     render(card({ operationType: "files.delete", targetResourceId: "folder-9" }));
     expect(screen.queryByTestId("cloud-ask-action")).toBeNull();
