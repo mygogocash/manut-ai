@@ -643,7 +643,7 @@ describe("steps that ask, wait or choose, and a level (item 273)", () => {
 
   it("offers Go on and End the run while a run waits at an ask, and says until when a wait lasts", () => {
     const on = { ...WORKFLOW_DEFAULTS, on: true };
-    const asking = { "nightly.json": { run: "r9", session: "s4", step: 1, steps: wf.steps as never, waiting: { kind: "ask" as const } } };
+    const asking = { "nightly.json": { run: "r9", session: "s4", step: 1, steps: wf.steps as never, waiting: { kind: "ask" as const, at: 0 } } };
     const html = draw({ files: richer, settings: on, live: asking, allowed: ok, onAnswerAsk: noop });
     expect(words(html)).toContain("Step 2 of 6 asks you: Fix what fails?");
     expect(html).toContain('data-testid="workflow-ask-go"');

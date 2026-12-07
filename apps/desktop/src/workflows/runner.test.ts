@@ -1702,7 +1702,8 @@ describe("steps that ask, wait or choose (item 273)", () => {
     await t.settle();
     const sid = t.live()!.session!;
     await t.turn(sid);
-    expect(t.live()).toMatchObject({ step: 1, waiting: { kind: "ask" } });
+    // the row in Needs you says since when the ask waits, from the runner's own clock
+    expect(t.live()).toMatchObject({ step: 1, waiting: { kind: "ask", at: expect.any(Number) } });
     expect(t.runs()[0]).toMatchObject({ state: "running", reached: 2 });
     expect(notes(t, sid).some((n) => n.includes("waits for you at step 2: Fix what fails?"))).toBe(true);
     // the clock, and a turn of the person's own in the lane, change nothing
