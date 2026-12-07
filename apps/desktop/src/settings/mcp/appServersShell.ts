@@ -41,6 +41,9 @@ export interface AppServer {
   /** With `agent_folder`: the noted folder that holds it back, which "Forget this folder" lets go (`mcp_servers::Shown::held_in`). None when only a
    *  lane's folder holds it, which a person cannot forget. */
   heldIn?: string;
+  /** With `agent_folder` and no `heldIn`: the lane folder (a lane's, or the project it was made from) that alone holds it, named with no
+   *  button, since it is not a noted folder (`mcp_servers::Shown::held_by`, item 298d). */
+  heldBy?: string;
   /** What the server is now, as the shell last saved it (`mcp_servers::Shown::digest`): an Edit form sends it back with its save, and the
    *  shell refuses a save from a form loaded before another copy of the app changed the server (`form.list_changed`). Not a secret. */
   digest: string;
@@ -143,6 +146,7 @@ function readServer(raw: unknown): AppServer | null {
     // one of the codes the page has words for, or none
     ...withheldOf(r.withheld),
     ...heldInOf(r.withheld, r.heldIn),
+    ...heldByOf(r.withheld, r.heldIn, r.heldBy),
     digest: typeof r.digest === "string" && /^[0-9a-f]{64}$/.test(r.digest) ? r.digest : "",
   };
 }
@@ -153,7 +157,13 @@ const heldInOf = (why: unknown, v: unknown): { heldIn?: string } => {
   return folder ? { heldIn: folder } : {};
 };
 
-const withheldOf = (v: unknown): { withheld?: Withheld } => {
+/** The lane folder named for an `agent_folder` row that no noted folder holds back: a path, only with that reason, and never beside `heldIn`. */
+const heldByOf = (why: unknown, heldIn: unknown, v: unknown): { heldBy?: string } => {
+  const folder = why === "agent_folder" && !str(heldIn, 4096) ? str(v, 4096) : null;
+  return folder ? { heldBy: folder } : {};
+};
+
+const withheldOf =(v: unknown): { withheld?: Withheld } => {
   const w = WITHHELD.find((x) => x === v);
   return w ? { withheld: w } : {};
 };
