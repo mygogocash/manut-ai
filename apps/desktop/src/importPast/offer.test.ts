@@ -3,7 +3,7 @@
 // folders, the record this computer keeps, and when a launch looks at all.
 import { describe, expect, it } from "vitest";
 import { addedFolders, parseFolderPrefs, type FolderPrefs } from "../sessions/folders";
-import { cleanShop, DOES, toggleIn } from "../onboarding/shop";
+import { cleanShop, DOES, parseShop, toggleIn } from "../onboarding/shop";
 import {
   bringOver,
   hasNew,
@@ -198,6 +198,25 @@ describe("whether the person said they write code (item 310)", () => {
   it("is no for a copy an earlier version kept, a missing one and storage that is not JSON", () => {
     expect(writesCode(JSON.stringify({ shop: "Northlight Studio", sells: "Candles", places: ["line"] }))).toBe(false);
     for (const raw of [null, "", "not json", "[]", "7", JSON.stringify({ does: "coding" })]) expect(writesCode(raw)).toBe(false);
+  });
+
+  it("reads the stored copy as the account row does: a hand-edited 'does' list says what parseShop says, whatever its shape", () => {
+    const shapes = [
+      { does: ["coding"] },
+      { does: ["Coding"] },
+      { does: [" coding"] },
+      { does: ["coding", "coding"] },
+      { does: ["products", "coding", "not-a-chip"] },
+      { does: [{ coding: true }] },
+      { does: null },
+      { shop: "Baan Mali", does: "coding" },
+    ];
+    for (const shape of shapes) {
+      const raw = JSON.stringify(shape);
+      expect(writesCode(raw)).toBe(parseShop(raw).does.includes("coding"));
+    }
+    expect(writesCode(JSON.stringify({ does: ["products", "coding", "not-a-chip"] }))).toBe(true);
+    expect(writesCode(JSON.stringify({ does: ["Coding"] }))).toBe(false);
   });
 });
 

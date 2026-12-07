@@ -105,6 +105,10 @@ export interface CloudClient {
   signOut(): Promise<CloudResult<true>>;
   /** True only when the transport says its jar holds no session. */
   jarEmpty(): Promise<boolean>;
+  /** Asks the transport again to forget a session the server already ended but this device could not forget (a sign-out
+   *  whose `forget` failed). True when nothing is left to forget or it now has; false when it still could not. It is
+   *  asked before a new sign-in and never after one, so it cannot forget a session the person has just made. */
+  retryForget(): Promise<boolean>;
   /** `GET /v1/web/approvals?shop=&state=`: any answer with a JSON body, as it came. */
   approvals(workspace: string, state: "open" | "recent"): Promise<CloudResult<CloudAnswer>>;
   /** `POST /v1/web/approvals/{requestId}/decision` with exactly `{ shop, optionId, seenRevision }`: as `approvals`. */
@@ -117,6 +121,8 @@ export interface CloudClient {
   companion(workspace: string): Promise<CloudResult<CloudAnswer>>;
   /** `POST /v1/web/chat/messages` with exactly `{ shop, thread: "companion", text }` (owner only), as `approvals`. */
   companionSend(workspace: string, text: string): Promise<CloudResult<CloudAnswer>>;
+  /** `POST /v1/web/chat/messages` with exactly `{ shop, thread, text }` (owner only), the reply to a task chat (item 341g), as `approvals`. */
+  chatSend(workspace: string, thread: string, text: string): Promise<CloudResult<CloudAnswer>>;
   /** `GET /v1/web/feed?shop=[&before=]`: Manut's updates (item 333a), a helper's as the owner's switches allow, as `approvals`. */
   feed(workspace: string, before?: string): Promise<CloudResult<CloudAnswer>>;
   /** `POST /v1/web/chat/threads/removal` with `{ shop, id, title }` (owner only): step 1 of removing a chat (item 339b). */
@@ -206,6 +212,11 @@ export function cloudClient(transport: CloudTransport): CloudClient {
   // been answered with the session still standing, the reads go one at a time, and the next ones then carry the renewed
   // cookies. `warm` is that knowledge; `leading` is the read that is finding out.
   let warm = false;
+  // Whether a sign-out the server ended left this device's own session unforgotten, so it is still to be done.
+  let unforgotten = false;
+  // Counts the sessions this client has begun (each sign-in starts one). A sign-out or a retry that settles after a sign-in
+  // has replaced the session it was forgetting must not write `unforgotten`, or it would re-arm a forget against the new one.
+  let session = 0;
   let leading: Promise<unknown> | null = null;
 
   const signedOut = (result: CloudResult<CloudAnswer>): boolean =>
@@ -247,6 +258,9 @@ export function cloudClient(transport: CloudTransport): CloudClient {
     signIn: (email, code) => {
       // A new sign-in is a new session: the first reads under it find out again whether it stands.
       warm = false;
+      // Whatever an earlier sign-out left unforgotten is replaced by this session, so it is never forgotten later.
+      unforgotten = false;
+      session += 1;
       return call({ method: "POST", path: "/v1/web/sign-in", body: { email, code } }, () => true as const);
     },
 
@@ -282,6 +296,7 @@ export function cloudClient(transport: CloudTransport): CloudClient {
     },
 
     signOut: async () => {
+      const mine = session;
       const reply = await send({ method: "POST", path: "/v1/web/sign-out", body: {} });
       if ("error" in reply) return no({ kind: reply.error });
       // An answer of signed out means the server holds no session for this device either, so it is forgotten as after a
@@ -297,7 +312,21 @@ export function cloudClient(transport: CloudTransport): CloudClient {
       }
       // The server has ended the session even when this device could not forget it, and the caller needs to know that to
       // delete what was read under it.
+      if (mine === session) unforgotten = !forgotten;
       return forgotten ? ok(true as const) : no({ kind: "failed", sessionEnded: true });
+    },
+
+    retryForget: async () => {
+      if (!unforgotten) return true;
+      const mine = session;
+      let forgotten = false;
+      try {
+        forgotten = await transport.forget();
+      } catch {
+        forgotten = false;
+      }
+      if (mine === session) unforgotten = !forgotten;
+      return forgotten;
     },
 
     approvals: (workspace, state) => answer({ method: "GET", path: "/v1/web/approvals", query: { shop: workspace, state } }),
@@ -327,6 +356,8 @@ export function cloudClient(transport: CloudTransport): CloudClient {
 
     companionSend: (workspace, text) =>
       answer({ method: "POST", path: "/v1/web/chat/messages", body: { shop: workspace, thread: "companion", text } }),
+
+    chatSend: (workspace, thread, text) => answer({ method: "POST", path: "/v1/web/chat/messages", body: { shop: workspace, thread, text } }),
 
     feed: (workspace, before) =>
       answer({ method: "GET", path: "/v1/web/feed", query: { shop: workspace, ...(before === undefined ? {} : { before }) } }),

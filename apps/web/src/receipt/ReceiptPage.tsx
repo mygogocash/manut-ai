@@ -3,6 +3,7 @@ import { formatMoney, formatSignedMoney, splitVat } from "@manut/format";
 import { useApiSetup } from "../api";
 import { formatClock, formatIsoDate, formatShortDate } from "../format";
 import { ActionButton, ActionLink, LinkActions, LinkCard, LinkPage, LinkSkeleton } from "../ui/link";
+import { signInThenReturn } from "../router";
 import { linkLocale } from "../ui/locale";
 import { loadDemoReceipt, type ReceiptOutcome, type ReceiptView } from "./demo";
 import { receiptStrings, type ReceiptStrings } from "./strings";
@@ -67,7 +68,7 @@ export function ReceiptPage({ token }: { token: string }) {
       <LinkCard key="sign-in" title={s.signInTitle}>
         <p>{s.signInBody}</p>
         <LinkActions>
-          <ActionLink kind="primary" href={APP_PATH} autoFocus>
+          <ActionLink kind="primary" href={signInThenReturn(APP_PATH, `/receipt/${encodeURIComponent(token)}`)} autoFocus>
             {s.signIn}
           </ActionLink>
         </LinkActions>

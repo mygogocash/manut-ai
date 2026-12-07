@@ -5,6 +5,7 @@
 // (a key, a path, a code) is not read, and comments are cut out first.
 import { describe, expect, it } from "vitest";
 import { codeEmail } from "../src/email-code";
+import { checkTemplate, templates } from "@manut/shop-templates";
 import { morningBriefMessage, ownerCardMessage } from "../src/owner-line-messages";
 
 /** "shop", "shops" or "shop's" as a whole word, any case. "Shopee" and "workshop" are other words. */
@@ -14,7 +15,7 @@ const SHOP = /\bshop(?:s|'s|’s)?\b/i;
 const INTERNAL = /\S*[/_]\S*/g;
 
 /** Every source file of the API, as text. */
-const SOURCES = import.meta.glob("../src/*.ts", { query: "?raw", import: "default", eager: true }) as Record<string, string>;
+const SOURCES = import.meta.glob("../src/**/*.ts", { query: "?raw", import: "default", eager: true }) as Record<string, string>;
 
 /** The prose in a source file: its string and template literals with a space in them, comments removed first. */
 function prose(source: string): string[] {
@@ -37,6 +38,8 @@ describe("no sentence the API can show says shop", () => {
   it("reads every source file, so a new one is covered too", () => {
     expect(Object.keys(SOURCES).length).toBeGreaterThan(50);
     expect(Object.keys(SOURCES).some((path) => path.endsWith("/browser-writes.ts"))).toBe(true);
+    // Item 300e: the first guard read only the top folder, so a sentence in `connectors/` could say shop unseen.
+    expect(Object.keys(SOURCES).some((path) => path.includes("/connectors/"))).toBe(true);
   });
 
   it("in any sentence in the source: the words of a request, an email, a card", () => {
@@ -56,5 +59,24 @@ describe("no sentence the API can show says shop", () => {
     const brief = morningBriefMessage({ shopName: "Northlight Studio",
       counts: { messages: 2, repliesSent: 1, repliesWaiting: 1, payments: 0 }, waitingUrl: "https://example.com/w" });
     expect(JSON.stringify([card, brief]).replace(/Northlight Studio/g, "")).not.toMatch(SHOP);
+  });
+});
+
+describe("no sentence the API relays from a package says shop", () => {
+  // `GET /v1/admin/templates` sends each template's own words to the console, and `checkTemplate` words a problem for
+  // whoever edits one, so both are read in full, the line saying which businesses a template fits included.
+  it("in every template's name, fits line, routines and questions", () => {
+    const words = templates().flatMap((t) => [t.name, t.fits, ...t.routines.flatMap((r) => [r.trigger, r.does]), ...t.questions]);
+    expect(words.length).toBeGreaterThan(30);
+    expect(words.filter((text) => SHOP.test(text))).toEqual([]);
+  });
+
+  it("in what checkTemplate says is wrong", () => {
+    const [first] = templates();
+    if (!first) throw new Error("no template");
+    const broken = { ...first, name: "", fits: "", team: ["buddy", "buddy", "zed"] as never, routines: [] };
+    const problems = checkTemplate(broken);
+    expect(problems.length).toBeGreaterThan(2);
+    expect(problems.filter((text) => SHOP.test(text))).toEqual([]);
   });
 });

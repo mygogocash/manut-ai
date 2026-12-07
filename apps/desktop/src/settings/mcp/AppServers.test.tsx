@@ -218,6 +218,15 @@ describe("the rows", () => {
     expect(draw()).not.toContain("app-forget-");
   });
 
+  // item 298d: a server held back only by a lane's folder (or the project a lane was made from) names it and has no button
+  it("names the lane folder that holds a server back, with no Forget button", () => {
+    const html = draw({ state: { kind: "list", list: { ...LIST, servers: [{ ...PROGRAM, withheld: "agent_folder", heldBy: "/Users/fon/lanes/kit-a" }, BEARER] } } });
+    const held = html.slice(html.indexOf('data-testid="app-server-shop-db"'), html.indexOf('data-testid="app-server-shop-token"'));
+    expect(words(held)).toContain("A lane's folder holds it back: /Users/fon/lanes/kit-a.");
+    expect(held).not.toContain("app-forget-");
+    expect(words(held)).not.toContain("The folder that holds it back");
+  });
+
   it("asks once before a removal, under the row it is about, and for no other row", () => {
     const html = draw({ removing: "shop-db" });
     expect(html.match(/data-testid="app-remove-confirm"/g)).toHaveLength(1);
