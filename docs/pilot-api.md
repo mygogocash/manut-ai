@@ -4527,8 +4527,18 @@ segments, each an ordinary thread (so read, paged and removed as any thread is) 
 from 1 and, after the first, `continues` naming the segment before it (which may be one the owner has since removed). When the live
 segment, the highest number, cannot take the next two messages, or the next file once it holds ten, the exchange is kept in a new
 segment instead, made in the same transaction as the write: at the commit, after Buddy answered, so two messages arriving at the
-boundary make one new segment between them and neither is lost. The answer's `thread` is the segment the exchange was written to.
-Earlier segments are not written while a later one is live, and are never trimmed; removing the live segment (its removal approval) makes the one before it live again, and the message and file caps still apply to it. The model's history crosses the boundary: a segment holding fewer than the 100
+boundary make one new segment between them and neither is lost, **while fewer than ten segments exist**. At the cap there is one
+exception: if the tenth segment has room for one exchange only, two messages can both pass the admit, the first commit fills it,
+and the second commit answers 409 `companion_full` after the model was asked, so that answer is not kept (the model call stays in
+the ledger). The refusal "before the model is asked" is therefore the admit's: it holds when the live segment is already full
+at the admit, not for a message that overtakes another at the cap. The answer's `thread` is the segment the exchange was written to.
+Earlier segments are not written while a later one is live, and are never trimmed; removing the live segment (its removal approval)
+makes the one before it live again, and the message and file caps still apply to it. A client must not treat an earlier segment as
+closed for good: one that rolled over for its ten files can still hold room for text, so after the live segment is removed the
+next text exchange is written to it. With ten segments, a message with a file is refused (409 `files_full` is a task thread's
+answer; the companion's is `companion_full`) when the live segment already holds ten files, but a text-only message still goes
+into it while it has room for two messages; the owner needs to remove a segment only when the live one has no room for the message
+at hand (no room for two more messages, or ten files and the message has one). The model's history crosses the boundary: a segment holding fewer than the 100
 turns read for the model is given the rest from the segment it continues. Companion segments do not count toward the 50 threads,
 so a busy companion never blocks a new task chat; they have their own cap of 10 (10,000 messages), and past it the next message is
 refused 409 `companion_full` with `maxSegments: 10`, before the model is asked, until the owner removes a segment through the

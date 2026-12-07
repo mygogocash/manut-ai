@@ -36,6 +36,38 @@ describe("the page behind the Settings window", () => {
     expect(mainTag(renderToString(<App />))).not.toContain("inert");
   });
 
+  // CodeRabbit on #525: Settings opened over Updates drew Updates' own back destination behind the window and closed to it, so
+  // the feed lost the pages it had loaded. The covered page stays mounted, and the window's own close returns to it.
+  it("keeps the page it was opened over mounted, and its close returns there", () => {
+    const store = getStore();
+    store.actions.openPage("home");
+    store.actions.openUpdates();
+    expect(store.getState().ui.view).toBe("updates");
+    const feed = (html: string) => /data-page="updates"|data-testid="upd-/.test(html);
+    expect(feed(renderToString(<App />))).toBe(true);
+    store.actions.openSettings();
+    expect(store.getState().ui).toMatchObject({ view: "settings", under: "updates" });
+    expect(feed(renderToString(<App />))).toBe(true);
+    // A second open from inside Settings keeps what it covers.
+    store.actions.openSettings("providers");
+    expect(store.getState().ui.under).toBe("updates");
+    store.actions.closeSettings(true);
+    expect(store.getState().ui).toMatchObject({ view: "updates", under: undefined });
+    // The page's own back arrow still goes to where the page was opened from.
+    store.actions.closeSettings();
+    expect(store.getState().ui.view).toBe("home");
+  });
+
+  it("leaves the shortcuts' close landing where the covered page returns, whatever the Settings window covered", () => {
+    const store = getStore();
+    store.actions.openPage("home");
+    store.actions.openUpdates();
+    store.actions.openSettings();
+    store.actions.closeSettings();
+    // Where the covered page itself returns, as before, not the covered page.
+    expect(store.getState().ui.view).toBe("home");
+  });
+
   it("holds the canvas beside the page the same way", () => {
     const store = getStore();
     store.actions.openJob("late-parcels");
