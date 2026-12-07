@@ -59,6 +59,7 @@ export const kit: Record<keyof typeof en, string> = {
   "kit.done.dial": "Kit 独自完成了 · {level}",
   "kit.done.rule": "Kit 独自完成了 · 在本项目中始终允许",
   "kit.done.blocked": "已拦下：在 {project} 之外",
+  "kit.done.keyFile": "已拒绝：该文件可能含有密钥",
   "kit.say.read": "读取文件。不做任何改动。",
   "kit.say.readFile": "读取 {path}。",
   "kit.say.test": "运行测试。不做任何改动。",
@@ -93,6 +94,7 @@ export const kit: Record<keyof typeof en, string> = {
   "kit.say.opaque": "运行一条无法事先读懂的命令。",
   "kit.say.gitRuns": "运行 git 设置中指定的程序，该程序未经事先检查。",
   "kit.say.gitKey": "显示保存在 git 设置中的密钥。",
+  "kit.say.keyFile": "读取可能含有密钥的文件。Kit 从不读取这类文件。",
   // item 251e: the owner's view draws the project's lanes as rows of work under this heading
   "kit.work": "Kit 的工作",
 };

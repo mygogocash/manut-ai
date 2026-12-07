@@ -20,7 +20,7 @@ import { scriptText } from "./previewRun";
 import { noteReads, resetPreview } from "./preview";
 import { kitProjects, noteBlocked, projectOf, updateKitProjects, type KitProject } from "./project";
 import { keyFiles, keysAfter, type SavedKeys } from "./secrets";
-import { DEFAULT_KIT_LEVEL, KIT_LEVELS, type KitLevel } from "@manut/member-grants";
+import { DEFAULT_KIT_LEVEL, KIT_LEVELS, type KitDecision, type KitLevel } from "@manut/member-grants";
 import { changes } from "../lib/changes";
 
 /** Where a session's ask is asked: its chat, the folder the dial reads as inside (`root`: where the session works, a lane's own
@@ -67,7 +67,12 @@ export type KitAnswer =
   | { by: "reads" }
   | { by: "dial"; level: KitLevel }
   | { by: "rule" }
-  | { by: "blocked"; project: string };
+  | { by: "blocked"; project: string }
+  /** A read of a file that looks like it holds keys, refused at every level (item 309b). */
+  | { by: "keyFile" };
+
+/** Whether the dial refused `d` as a read of a key file, which is denied by itself and asks nobody (item 309b). */
+const refusesKey = (d: KitDecision): boolean => d.answer === "refused" && d.reason === "key_file";
 
 const answered = new Map<string, KitAnswer>();
 const askKey = (chat: string, requestId: string) => `${chat}\n${requestId}`;
@@ -219,7 +224,7 @@ export function dialVerdict(ev: EventOf<"approval.request">, ctx: AskContext, no
   if (!read || (read.saves && read.unseen)) return "ask";
   const d = decideAsk(read, projectFor(ctx), keysIn(ctx.chat), now);
   if (d.answer === "alone" && ev.choices.includes("once")) return "allow";
-  if (d.answer === "blocked" && ev.choices.includes("deny")) return "refuse";
+  if ((d.answer === "blocked" || refusesKey(d)) && ev.choices.includes("deny")) return "refuse";
   return "ask";
 }
 
@@ -262,11 +267,16 @@ export function kitAnswer(
   const project = projectFor(ctx);
   const weighed = keysFor(read, ctx.chat, saved);
   const d = decideAsk(read, project, weighed, now);
-  if (read.what === "command" && read.defines && d.answer !== "blocked") defined.add(ctx.chat);
-  if (read.what === "command" && read.ends && d.answer !== "blocked")
+  // a key file's read is denied here only when the shell offers No; with no No to give, its card asks the person, and the
+  // step may then run, so what it does to the shell is followed as for any other step
+  const keyDenied = refusesKey(d) && ev.choices.includes("deny");
+  // a step the dial stops never runs, so it moves no shell, branch or tag
+  const stopped = d.answer === "blocked" || keyDenied;
+  if (read.what === "command" && read.defines && !stopped) defined.add(ctx.chat);
+  if (read.what === "command" && read.ends && !stopped)
     folders.set(ctx.chat, defined.has(ctx.chat) ? [null] : foldersAfter(from, { ends: read.ends, ...(read.resets ? { resets: read.resets } : {}) }));
-  if (d.answer !== "blocked" && (read.movesHead || read.action === "unknown" || read.action === "live")) noteMoved(ctx.chat);
-  if (d.answer !== "blocked" && read.tags?.length) tagsMade.set(ctx.chat, [...new Set([...(tagsMade.get(ctx.chat) ?? []), ...read.tags])]);
+  if (!stopped && (read.movesHead || read.action === "unknown" || read.action === "live")) noteMoved(ctx.chat);
+  if (!stopped && read.tags?.length) tagsMade.set(ctx.chat, [...new Set([...(tagsMade.get(ctx.chat) ?? []), ...read.tags])]);
   let out: { choice: ApprovalChoice; answer: KitAnswer } | null = null;
   if (d.answer === "alone" && ev.choices.includes("once")) {
     const byLevel = decideAsk(read, { ...project, rules: [] }, weighed, now).answer === "alone";
@@ -275,6 +285,10 @@ export function kitAnswer(
   } else if (d.answer === "blocked" && ev.choices.includes("deny")) {
     updateKitProjects((p) => noteBlocked(p, projectRoot(ctx), { what: read.what, path: read.outside[0] ?? "", folder: read.folder ?? "", at: now, ...(ctx.project !== undefined && ctx.project !== ctx.root ? { lane: true as const } : {}) }));
     out = { choice: "deny", answer: { by: "blocked", project: projectName(projectRoot(ctx)) } };
+  } else if (keyDenied) {
+    // refused, never asked (item 309b): the file is not offered to the Code page's Allow this folder, since no folder
+    // Kit may read makes a key file one it may read
+    out = { choice: "deny", answer: { by: "keyFile" } };
   }
   if (out) {
     answered.set(askKey(ctx.chat, ev.request_id), out.answer);

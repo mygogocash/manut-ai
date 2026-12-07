@@ -6,7 +6,7 @@ An item's row in the plan and the design document it names are its spec; `docs/b
 an item in flight. Each item is also a GitHub issue titled `[id]`, labelled `backlog: ...` and `area: ...`, on the
 project [Manut AI backlog](https://github.com/orgs/mygogocash/projects/20), kept in step by `github-backlog.py`.
 
-In flight 18, ready to build 40, waiting on another item 8, waiting on the owner 24, later 32, parked 4.
+In flight 18, ready to build 40, waiting on another item 7, waiting on the owner 24, later 32, parked 4.
 
 ## In flight (18)
 
@@ -80,7 +80,7 @@ Everything each depends on is done, and nothing waits on the owner.
 | 343c | Attachments, the rest (#537): the phone's composer sends a file with no words (the wire allows it; the composer still needs words). Size S | Sonnet |
 | 344c | Keep the active workspace across a reload on `/app/` (#519): no pref for it in 335c's store yet. Size S | Sonnet |
 
-## Waiting on another item (8)
+## Waiting on another item (7)
 
 | Item | What | Waits for | Model |
 | --- | --- | --- | --- |
@@ -89,7 +89,6 @@ Everything each depends on is done, and nothing waits on the owner.
 | 264 | Grok, OpenCode and pi beside the others (rows 101d, 106b): use outside Manut AI read for each (Grok's fields once real files show whether they are per turn or running ... | 184 | Sonnet |
 | 279 | Manut AI's MCP server past threads (`docs/paradev-parity.md:200`, row 103): tools for terminals, tasks and hosts, each held to the same asks as the app's own buttons. ... | 285 | Opus |
 | 308b | The rename of `./thread` to `./chat` (the owner, 6 Dec, `docs/decisions/2026-12-06-owner-answers.md`, a question raised inside row 308): the everyday word is chat, so ... | 308 | Sonnet |
-| 309b | What an agent may read without asking (the owner, 6 Dec, `docs/decisions/2026-12-06-owner-answers.md`, a question raised inside row 309): no ask for an agent's reads ... | 309 | Opus |
 | 310b | The old-profile import (the owner, 6 Dec, `docs/decisions/2026-12-06-owner-answers.md`, a question raised inside row 310): offered once, and data comes over only on the ... | 310 | Sonnet |
 | 350 | Mobile roadmap convergence (mobile redesign Phase 3): wire proactive Morning Brief (333) into Home Card Deck and `Manut`; load approved Thai dictionary (334) and ... | 333, 334, 243, 244, 346, 347, 348, 349 | Opus |
 
