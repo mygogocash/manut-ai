@@ -197,8 +197,11 @@ describe("jumpTarget", () => {
   });
 
   it("leaves an id that is drawn unchanged", () => {
-    expect(jumpTarget(v, "a2")).toEqual({ row: "a2" });
     expect(jumpTarget(v, "u1")).toEqual({ row: "u1" });
+  });
+
+  it("opens the newest answer's own version, so an older pick does not hide the match", () => {
+    expect(jumpTarget(v, "a2")).toEqual({ row: "a2", version: 1 });
   });
 });
 

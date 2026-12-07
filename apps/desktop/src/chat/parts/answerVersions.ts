@@ -145,7 +145,11 @@ export function withSentMark<T extends { id: string; readAt?: number }>(it: T, m
  *  version in that row's flip, so the flip is opened on the answer the search matched. An id that is drawn is returned unchanged. */
 export function jumpTarget(v: Versions, id: string): { row: string; version?: number } {
   const row = handoverTo(v, id);
-  if (row === null) return { row: id };
+  if (row === null) {
+    // The drawn answer owns its flip: an older pick the person left on it must not hide the answer the search matched.
+    const own = v.byAnswer.get(id)?.indexOf(id) ?? -1;
+    return own >= 0 ? { row: id, version: own } : { row: id };
+  }
   const at = v.byAnswer.get(row)?.indexOf(id) ?? -1;
   return at >= 0 ? { row, version: at } : { row };
 }
