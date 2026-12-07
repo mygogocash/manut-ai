@@ -6,7 +6,7 @@ An item's row in the plan and the design document it names are its spec; `docs/b
 an item in flight. Each item is also a GitHub issue titled `[id]`, labelled `backlog: ...` and `area: ...`, on the
 project [Manut AI backlog](https://github.com/orgs/mygogocash/projects/20), kept in step by `github-backlog.py`.
 
-In flight 18, ready to build 40, waiting on another item 8, waiting on the owner 24, later 32, parked 4.
+In flight 18, ready to build 39, waiting on another item 8, waiting on the owner 25, later 32, parked 4.
 
 ## In flight (18)
 
@@ -33,7 +33,7 @@ Started on a branch and not merged; the lead reviews each before it merges.
 | 348 | `feat/search-api` | Full-text global search API (mobile redesign Phase 3): `POST /v1/search` and `POST /v1/web/search` (the words in a body, never a URL; rate-limited, tenant and role ... | Opus |
 | 349 | `feat/cloud-push` | Cloud shop push notifications and notification prefs (mobile redesign Phase 3): extend APNs and Web Push from `RelayObject` (Macs) to `TenantObject` shop events ... | Opus |
 
-## Ready to build (40)
+## Ready to build (39)
 
 Everything each depends on is done, and nothing waits on the owner.
 
@@ -73,7 +73,6 @@ Everything each depends on is done, and nothing waits on the owner.
 | 311b | Bring over from ChatGPT, the rest (#467): search inside every message of an imported chat (302's index covers runtime threads only) and remove imported chats through a ... | Sonnet |
 | 324b | The chat column's states the flows draw and the code lacks (#479): the "1 / 2" flip between a regenerated answer and the one before it (the store keeps no earlier ... | Sonnet |
 | 331c | Web link pages, the rest (#474, #570): real routes for a payment's receipt and the hand-off (`apps/api/scripts/one-origin-contract.mjs` extended with them), and the ... | Sonnet |
-| 331d | Share a chat as a read-only link, the rest (#550): the phone's share sheet, and a helper sharing a chat they made (Buddy's chats are all the owner's, so a helper is ... | Sonnet |
 | 333c | Manut's daily summary, the rest (#535): the desktop sends the owner's language (`runtime/http/updates.ts:118` sends it only when a caller passes one; the API keeps `en` ... | Sonnet |
 | 335e | The Mac message form's send button in the phone's box has an inline `minHeight: 44` (`OWNER_TAP`, `packages/ui-kit/src/owner.tsx:12`), which CSS cannot raise to 48 ... | Haiku |
 | 341g | The phone reads the workspace, the rest (#571): replying to a task chat from the phone, what a feed post opens and older pages of the feed. Size M | Sonnet |
@@ -93,7 +92,7 @@ Everything each depends on is done, and nothing waits on the owner.
 | 310b | The old-profile import (the owner, 6 Dec, `docs/decisions/2026-12-06-owner-answers.md`, a question raised inside row 310): offered once, and data comes over only on the ... | 310 | Sonnet |
 | 350 | Mobile roadmap convergence (mobile redesign Phase 3): wire proactive Morning Brief (333) into Home Card Deck and `Manut`; load approved Thai dictionary (334) and ... | 333, 334, 243, 244, 346, 347, 348, 349 | Opus |
 
-## Waiting on the owner (24)
+## Waiting on the owner (25)
 
 | Item | What | Waits for |
 | --- | --- | --- |
@@ -119,6 +118,7 @@ Everything each depends on is done, and nothing waits on the owner.
 | 291 | The phone link's words and cost: the consent sheet's marked sentence on who runs the relay (78b), the relay's Workers Paid cost, and the Tailscale road's words (78f-2). ... | the owner |
 | 292 | The coding agents' open questions, answered with real sign-ins on the owner's Mac (`docs/code-editor.md:1258`, `:1278`, `:2435`, `:2629`, `:2668-2678`, `:2749`, `:2771` ... | the owner |
 | 326b | Settings as one window, the owner's calls (#478): whether a restart from Settings comes back to the session behind it or stays as it is and says so in the confirm ... | the owner |
+| 331d | Share a chat as a read-only link, the rest (#550): the phone's share sheet, and a helper sharing a chat they made (Buddy's chats are all the owner's, so a helper is ... | 339b (the chat menu) |
 | 331e | Chat links need the owner (#550, #570): turn on `chatLinks` (`PUT /v1/admin/flags`) and set `WEB_ORIGIN` per environment, settle the words of use for sharing a chat and ... | the owner |
 | 332b | The operator console and what the API still sends (#485): four reads the console makes still answer with customers' names and words (`GET /v1/admin/pilot/actions` ... | the owner |
 
