@@ -182,79 +182,79 @@ function RepoPicker({
   focusFallback?: () => void;
 }) {
   if (picker.kind === "idle") return null;
+  const list = picker.kind === "loaded" ? picker.list : null;
+  const showList = list !== null && list.state === "ready" && list.repos.length > 0;
+  const failed = list !== null && list.state === "failed";
+  const shown = showList ? filterGithubRepos(list.repos, filter) : [];
+
+  // Keep one persistent polite live region mounted across all repository-list states so screen readers announce
+  // loading, outcomes, errors, and empty filter matches once per change while clone percentage ticks stay outside it.
+  let statusText: string | null = null;
+  let statusTestId: string | undefined;
   if (picker.kind === "loading") {
-    return (
-      <p className="mut" role="status" data-testid="np-repos-loading">
-        {t("proj.reposLoading")}
-      </p>
-    );
+    statusText = t("proj.reposLoading");
+    statusTestId = "np-repos-loading";
+  } else if (list?.state === "not_installed") {
+    statusText = t("proj.reposNotInstalled");
+    statusTestId = "np-repos-note";
+  } else if (list?.state === "not_signed_in") {
+    statusText = t("proj.reposNotSignedIn");
+    statusTestId = "np-repos-note";
+  } else if (failed) {
+    statusText = t("proj.reposFailed", { error: maskSecrets(list.error) });
+  } else if (list && list.repos.length === 0) {
+    statusText = t("proj.reposEmpty");
+    statusTestId = "np-repos-empty";
+  } else if (showList && shown.length === 0) {
+    statusText = t("proj.reposNoMatch");
+    statusTestId = "np-repos-nomatch";
   }
-  const { list } = picker;
-  if (list.state === "not_installed") {
-    return (
-      <p className="mut" data-testid="np-repos-note">
-        {t("proj.reposNotInstalled")}
-      </p>
-    );
-  }
-  if (list.state === "not_signed_in") {
-    return (
-      <p className="mut" data-testid="np-repos-note">
-        {t("proj.reposNotSignedIn")}
-      </p>
-    );
-  }
-  if (list.state === "failed") {
-    return (
-      <div className="np-repos-fail" data-testid="np-repos-note">
-        <p className="mut">{t("proj.reposFailed", { error: maskSecrets(list.error) })}</p>
-        {onRetry && (
-          <button
-            type="button"
-            className="lk"
-            disabled={busy}
-            onClick={() => {
-              // Move focus before retrying unmounts this button so keyboard focus stays inside the clone panel.
-              focusFallback?.();
-              onRetry();
-            }}
-            data-testid="np-repos-retry"
-          >
-            {t("proj.reposRetry")}
-          </button>
-        )}
-      </div>
-    );
-  }
-  if (list.repos.length === 0) {
-    return (
-      <p className="mut" data-testid="np-repos-empty">
-        {t("proj.reposEmpty")}
-      </p>
-    );
-  }
-  const shown = filterGithubRepos(list.repos, filter);
+
   return (
-    <div className="np-repos" data-testid="np-repos">
-      <label>
-        <span>{t("proj.reposHeading")}</span>
-        <input
-          type="text"
-          value={filter}
+    <div
+      className={showList ? "np-repos" : failed ? "np-repos-fail" : undefined}
+      data-testid={showList ? "np-repos" : failed ? "np-repos-note" : undefined}
+    >
+      {showList && (
+        <label>
+          <span>{t("proj.reposHeading")}</span>
+          <input
+            type="text"
+            value={filter}
+            disabled={busy}
+            onChange={(e) => onFilter?.(e.currentTarget.value)}
+            placeholder={t("proj.reposFilterPlaceholder")}
+            aria-label={t("proj.reposFilter")}
+            spellCheck={false}
+            autoComplete="off"
+            data-testid="np-repos-filter"
+          />
+        </label>
+      )}
+      <p
+        className={statusText ? "mut" : "np-repos-sr"}
+        role="status"
+        aria-live="polite"
+        data-testid={failed ? undefined : statusTestId}
+      >
+        {statusText ?? ""}
+      </p>
+      {failed && onRetry && (
+        <button
+          type="button"
+          className="lk"
           disabled={busy}
-          onChange={(e) => onFilter?.(e.currentTarget.value)}
-          placeholder={t("proj.reposFilterPlaceholder")}
-          aria-label={t("proj.reposFilter")}
-          spellCheck={false}
-          autoComplete="off"
-          data-testid="np-repos-filter"
-        />
-      </label>
-      {shown.length === 0 ? (
-        <p className="mut" data-testid="np-repos-nomatch">
-          {t("proj.reposNoMatch")}
-        </p>
-      ) : (
+          onClick={() => {
+            // Move focus before retrying unmounts this button so keyboard focus stays inside the clone panel.
+            focusFallback?.();
+            onRetry();
+          }}
+          data-testid="np-repos-retry"
+        >
+          {t("proj.reposRetry")}
+        </button>
+      )}
+      {showList && shown.length > 0 && (
         <ul className="np-repo-list" data-testid="np-repos-list">
           {shown.map((repo) => {
             const picked = selected !== null && selected.toLowerCase() === repo.fullName.toLowerCase();

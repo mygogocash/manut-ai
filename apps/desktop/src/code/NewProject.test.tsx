@@ -118,11 +118,22 @@ describe("the steps", () => {
       },
     });
     expect(noMatch).toContain('data-testid="np-repos-nomatch"');
+    expect(noMatch).toContain('role="status" aria-live="polite"');
+
+    const loading = draw(base, { repoPicker: { kind: "loading" } });
+    expect(loading).toContain('role="status" aria-live="polite"');
+    expect(loading).toContain('data-testid="np-repos-loading"');
+
+    const empty = draw(base, { repoPicker: { kind: "loaded", list: { state: "ready", repos: [], error: "" } } });
+    expect(empty).toContain('role="status" aria-live="polite"');
+    expect(empty).toContain('data-testid="np-repos-empty"');
 
     const signedOut = draw(base, { repoPicker: { kind: "loaded", list: { state: "not_signed_in", repos: [], error: "" } } });
+    expect(signedOut).toContain('role="status" aria-live="polite"');
     expect(words(signedOut)).toContain(t("proj.reposNotSignedIn"));
 
     const missing = draw(base, { repoPicker: { kind: "loaded", list: { state: "not_installed", repos: [], error: "" } } });
+    expect(missing).toContain('role="status" aria-live="polite"');
     expect(words(missing)).toContain(t("proj.reposNotInstalled"));
 
     const failed = draw(base, {
@@ -132,6 +143,7 @@ describe("the steps", () => {
       },
       onRetryRepos: noop,
     });
+    expect(failed).toContain('role="status" aria-live="polite"');
     expect(failed).toContain('data-testid="np-repos-retry"');
     expect(failed).not.toContain("ghp_abcdefghijklmnopqrstuvwxyz0123456789");
   });

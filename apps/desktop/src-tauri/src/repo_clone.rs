@@ -203,6 +203,12 @@ pub fn list_repos() -> GithubRepoList {
     list_repos_with(&exe)
 }
 
+/// Arguments for confirming whether `gh` is signed in specifically to `github.com`, so an expired enterprise host token
+/// never misclassifies `github.com` as signed out.
+fn auth_status_github_argv() -> Vec<String> {
+    ["auth", "status", "--hostname", "github.com"].into_iter().map(str::to_string).collect()
+}
+
 /// `list_repos` against a specific `gh` executable so tests can exercise installed, signed-out, failing, and live flows
 /// without touching the machine's real `gh` installation. Always pins `GH_HOST=github.com` to match `address()`.
 pub(crate) fn list_repos_with(exe: &Path) -> GithubRepoList {
@@ -213,10 +219,11 @@ pub(crate) fn list_repos_with(exe: &Path) -> GithubRepoList {
             Err(why) => GithubRepoList { state: RepoListState::Failed, repos: vec![], error: why },
         },
         Ok(ran) => {
-            // Confirm sign-in state using `gh auth status`'s exit code rather than matching localized stderr phrases.
-            // Only an explicit non-zero exit means signed out; a timeout or spawn error on `auth status` stays `Failed`.
+            // Confirm `github.com` sign-in state using `gh auth status --hostname github.com`'s exit code rather than
+            // matching localized stderr phrases. Only an explicit non-zero exit means signed out; a timeout or spawn
+            // error on `auth status` stays `Failed`.
             let not_signed_in = matches!(
-                tasks::run_env_capped(exe, &tasks::auth_argv(Source::Github), &host_env, &SCRUB, AUTH_CHECK_TIMEOUT, 64 * 1024),
+                tasks::run_env_capped(exe, &auth_status_github_argv(), &host_env, &SCRUB, AUTH_CHECK_TIMEOUT, 64 * 1024),
                 Ok(tasks::Ran { code: Some(c), .. }) if c != 0
             );
             if not_signed_in {
@@ -451,14 +458,15 @@ where
             Ok(None) if start.elapsed() >= limit => {
                 let _ = child.kill();
                 let _ = child.wait();
-                let _ = reader.join();
+                // Do not join `reader` here: a surviving credential or SSH helper child may still hold stderr open,
+                // which would block this thread indefinitely and prevent `settle` from cleaning up the target folder.
                 return Err(format!("git did not answer within {} seconds", limit.as_secs()));
             }
             Ok(None) => std::thread::sleep(Duration::from_millis(40)),
             Err(e) => {
                 let _ = child.kill();
                 let _ = child.wait();
-                let _ = reader.join();
+                // Do not join `reader` on a wait error for the same reason: stderr may remain open in a grandchild.
                 return Err(e.to_string());
             }
         }
@@ -634,10 +642,13 @@ echo '[{"nameWithOwner":"fon/shop-site","description":"Storefront","isPrivate":t
         assert_eq!(ok.repos[0].full_name, "fon/shop-site");
         assert!(ok.error.is_empty());
 
-        // Signed out: `gh repo list` fails and `gh auth status` exits non-zero -> NotSignedIn.
+        // Signed out: `gh repo list` fails and `gh auth status --hostname github.com` exits non-zero -> NotSignedIn.
         let signed_out_gh = write(
             "gh-out",
-            r#"if [ "$1" = "auth" ]; then exit 1; fi
+            r#"if [ "$1" = "auth" ]; then
+  if [ "$*" != "auth status --hostname github.com" ]; then echo "unexpected-auth-args:$*" >&2; exit 0; fi
+  exit 1
+fi
 echo "To get started with GitHub CLI, please run: gh auth login" >&2
 exit 4"#,
         );
@@ -645,10 +656,13 @@ exit 4"#,
         assert_eq!(out.state, RepoListState::NotSignedIn);
         assert!(out.repos.is_empty());
 
-        // Signed in but API failed: `gh auth status` succeeds -> Failed with masked error.
+        // Signed in to github.com (even if another host is expired): `gh auth status --hostname github.com` exits 0 -> Failed.
         let fail_gh = write(
             "gh-fail",
-            r#"if [ "$1" = "auth" ]; then exit 0; fi
+            r#"if [ "$1" = "auth" ]; then
+  if [ "$*" = "auth status --hostname github.com" ]; then exit 0; fi
+  exit 1
+fi
 echo "HTTP 502 with ghp_abcdefghijklmnopqrstuvwxyz0123456789" >&2
 exit 1"#,
         );
@@ -824,6 +838,24 @@ exit 128\n",
         fs::create_dir_all(h.join("kept")).unwrap();
         assert!(clone_from(&h, h.join("no-such.git").to_str().unwrap(), h.join("kept").to_str().unwrap()).is_err());
         assert!(h.join("kept").is_dir());
+        let _ = fs::remove_dir_all(h);
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn run_clone_streaming_times_out_promptly_even_when_a_child_holds_stderr_open() {
+        let h = home("timeout-stderr");
+        let helper = h.join("slow-git");
+        // Spawn a background grandchild that inherits and keeps stderr open past the parent kill, simulating a hung
+        // credential or SSH helper so timeout cleanup proves it never blocks on reader.join().
+        crate::test_programs::write_program(&helper, "#!/bin/sh\n(sleep 4) &\nsleep 4\n", 0o755);
+        let started = Instant::now();
+        let err = match run_clone_streaming(&helper, &[], Duration::from_millis(200), |_| {}) {
+            Err(e) => e,
+            Ok(_) => panic!("expected clone timeout error"),
+        };
+        assert!(err.contains("git did not answer"), "{err}");
+        assert!(started.elapsed() < Duration::from_secs(2), "timeout waited for grandchild stderr: {:?}", started.elapsed());
         let _ = fs::remove_dir_all(h);
     }
 }

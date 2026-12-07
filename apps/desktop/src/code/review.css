@@ -158,6 +158,18 @@
   align-items: center;
   gap: 8px;
 }
+/* Visually hidden live-region text while the repository list has matches, so screen readers keep one live region mounted. */
+.review .np-repos-sr {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  margin: -1px;
+  padding: 0;
+  overflow: hidden;
+  clip-path: inset(50%);
+  white-space: nowrap;
+  border: 0;
+}
 .review .np-repo-list {
   list-style: none;
   margin: 0;
