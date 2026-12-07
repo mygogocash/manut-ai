@@ -249,5 +249,14 @@ describe("Practice's people", () => {
     const second = await rt.request("people.inviteApproval", { shop: OWN_SHOP, name: "Tum", identity: id });
     await rt.request("people.inviteApprovalDecision", { shop: OWN_SHOP, approval: second.approval, approve: false });
     expect(await refusal(rt.request("people.invite", { shop: OWN_SHOP, name: "Tum", identity: id, approval: second.approval.id }))).toBe("approval_declined");
+    // Late invite refusal does not consume the approved ask prematurely (atomic consume on success only).
+    const third = await rt.request("people.inviteApproval", { shop: OWN_SHOP, name: "Tum", identity: id });
+    await rt.request("people.inviteApprovalDecision", { shop: OWN_SHOP, approval: third.approval, approve: true });
+    // Another invite grabs the same account first, so using `third` refuses `already_invited` without marking it consumed.
+    const raced = await rt.request("people.invite", { shop: OWN_SHOP, name: "Tum", identity: id });
+    expect(await refusal(rt.request("people.invite", { shop: OWN_SHOP, name: "Tum", identity: id, approval: third.approval.id }))).toBe("already_invited");
+    await rt.request("people.cancelInvite", { shop: OWN_SHOP, invite: raced.invite.id });
+    const retried = await rt.request("people.invite", { shop: OWN_SHOP, name: "Tum", identity: id, approval: third.approval.id });
+    expect(retried.invite.name).toBe("Tum");
   });
 });

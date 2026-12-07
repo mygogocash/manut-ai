@@ -278,8 +278,8 @@ export function peopleHandlers(link: OwnerLink): Handlers {
         detail.name !== name ||
         !detailId ||
         !sameIdentity(detailId, identity) ||
-        !request.options.some((o) => o.id === "invite" && o.effect === "approve") ||
-        !request.options.some((o) => o.id === "cancel" && o.effect === "decline")
+        !request.options.some((o) => o.id === "approve" && o.effect === "approve") ||
+        !request.options.some((o) => o.id === "decline" && o.effect === "decline")
       ) {
         throw unreadable();
       }
@@ -313,7 +313,7 @@ export function peopleHandlers(link: OwnerLink): Handlers {
           decision.seenRevision === held.request.revision &&
           decision.role === "owner" &&
           Boolean(decision.decidedBy) &&
-          decision.optionId === (p.approve ? "invite" : "cancel");
+          decision.optionId === (p.approve ? "approve" : "decline");
       } catch {
         decided = false;
       }

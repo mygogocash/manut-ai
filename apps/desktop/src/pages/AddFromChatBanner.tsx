@@ -28,7 +28,7 @@ export function AddFromChatBanner({ chatKey, items }: { chatKey: string; items: 
   const openLabel = known ? t("team.fromChat.openRole", { name: known.name }) : t("team.fromChat.open");
   const onDismiss = () => {
     // Move focus to the composer input before unmounting the dismiss button so keyboard focus never drops to document.body.
-    document.querySelector<HTMLElement>('.composer textarea, [data-testid="composer-input"]')?.focus();
+    document.querySelector<HTMLElement>('[data-testid="composer"], .composer textarea')?.focus();
     setDismissed(scopeKey);
   };
   return (

@@ -1003,7 +1003,11 @@ export function usePeople(shop: string | null, row: ShopRow | null, shopName: st
       }
       if (step.action.type === "inviteApproval") {
         openApproval.current = { shop: data.shop, approval: step.action.approval };
-      } else if (todo.what === "approveInvite") {
+      } else if (
+        todo.what === "approveInvite" &&
+        (step.action.type === "done" || (step.action.type === "failed" && (step.action.clearApproval || step.action.close)))
+      ) {
+        // Clear the held approval only once it is settled or discarded so a transient step-2 failure still declines on cancel/unmount.
         openApproval.current = null;
       }
       setState({ kind: "ready", value: step.data });
@@ -1029,7 +1033,6 @@ export function usePeople(shop: string | null, row: ShopRow | null, shopName: st
     onApproveInvite: () => {
       const open = ui.ask;
       if (ui.busy || open?.kind !== "invite" || !open.approval) return;
-      openApproval.current = null;
       void run({ what: "approveInvite", name: open.name, contact: open.contact, approval: open.approval }, "who");
     },
     onDeclineInvite: () => {

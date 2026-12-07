@@ -1107,5 +1107,34 @@ describe("Item 327b People approval card and helper lastSeenAt", () => {
     // Expired/declined approval refusal clears the approval card so the owner returns to the form cleanly.
     const expired = peopleReduce(opened, { type: "failed", message: "Timed out", close: false, clearApproval: true });
     expect(expired.ask).toEqual({ kind: "invite", name: "Tum", contact: "tum@example.com", approval: null });
+
+    // Partial failure: if step 2 (decision) succeeded and step 3 (invite) fails, clearApproval is true so the card is never stuck.
+    const step3Fail = await peopleDo(
+      { ...calls, invite: vi.fn(async () => { throw refused("unavailable", "No reply"); }) },
+      people(),
+      { what: "approveInvite", name: "Tum", contact: "tum@example.com", approval },
+      NOW,
+    );
+    expect(step3Fail.action).toMatchObject({ type: "failed", close: false, clearApproval: true });
+    expect(step3Fail.reread).toBe(true);
+
+    // Terminal step-2 approval refusals clear the card with localized words; transient offline leaves the card open.
+    for (const code of ["already_decided", "approval_not_found", "approval_owner_mismatch"]) {
+      const step2Terminal = await peopleDo(
+        { ...calls, inviteApprovalDecision: vi.fn(async () => { throw refused(code, "raw"); }) },
+        people(),
+        { what: "approveInvite", name: "Tum", contact: "tum@example.com", approval },
+        NOW,
+      );
+      expect(step2Terminal.action, code).toMatchObject({ type: "failed", close: false, clearApproval: true });
+      if (step2Terminal.action.type === "failed") expect(step2Terminal.action.message, code).not.toBe("raw");
+    }
+    const step2Offline = await peopleDo(
+      { ...calls, inviteApprovalDecision: vi.fn(async () => { throw refused("offline", "Offline"); }) },
+      people(),
+      { what: "approveInvite", name: "Tum", contact: "tum@example.com", approval },
+      NOW,
+    );
+    expect(step2Offline.action).toEqual({ type: "failed", message: "Offline", close: false });
   });
 });

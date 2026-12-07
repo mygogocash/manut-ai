@@ -925,7 +925,7 @@ function needTeam(op) {
 const pauseNow = () => team.byShop.get(shops.current ?? "") ?? team;
 /** Verifies an optional `shop` named on any team op or `bots.rename` matches the currently viewed shop (item 327b). */
 function checkTeamShop(expectedShop) {
-  if (expectedShop !== undefined && shops.current !== null && expectedShop !== shops.current) {
+  if (typeof expectedShop === "string" && shops.current !== null && expectedShop !== shops.current) {
     throw new OpError("shop_moved", "You switched to another workspace.");
   }
 }
@@ -982,8 +982,10 @@ function teamPauseOne(member, on) {
 function teamAdd(member, addId) {
   const lose = needTeam("team.add");
   const ids = addIdsNow();
-  if (typeof member === "string" && bots[member]) {
-    if (typeof addId === "string" && addId && ids.get(member) === addId) {
+  // Only enter the idempotent retry / race-detection path when the caller passed a non-empty `addId`; callers without
+  // `addId` fall through to `teamTemplate(member, false)` (`not_found`), matching `HttpHost.teamMember`.
+  if (typeof addId === "string" && addId && typeof member === "string" && bots[member]) {
+    if (ids.get(member) === addId) {
       return { ...teamState(), alreadyAddedByThisRequest: true };
     }
     throw new OpError("already_on", "This member is already on the team.");

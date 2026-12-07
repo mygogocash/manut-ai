@@ -364,6 +364,9 @@ const REFUSALS = new Map<string, () => string>([
   ["approval_pending", () => t("people.err.approvalRequired")],
   ["approval_declined", () => t("people.err.approvalDeclined")],
   ["approval_expired", () => t("people.err.approvalExpired")],
+  ["approval_not_found", () => t("people.err.approvalExpired")],
+  ["approval_owner_mismatch", () => t("people.err.ownerOnly")],
+  ["already_decided", () => t("people.err.approvalExpired")],
 ]);
 
 export function refusalText(code: string, message: string): string {
@@ -414,6 +417,9 @@ export interface PeopleStep {
 /** Asks the runtime to make the change, on the shop the list was read for, and says what the list is now and how the page moves on.
  *  A row the runtime says is gone is dropped, since the owner is looking at a list that went out of date. */
 export async function peopleDo(calls: PeopleCalls, data: ShopPeople, todo: PeopleDo, nowMs: number = Date.now()): Promise<PeopleStep> {
+  // Tracks whether `approveInvite` already settled step 2 (`inviteApprovalDecision`) before step 3 (`invite`) threw, so the UI
+  // always clears the settled approval card instead of getting stuck retrying a decision that would fail with `already_decided`.
+  let approvalSettled = false;
   try {
     switch (todo.what) {
       case "openInviteApproval": {
@@ -427,6 +433,7 @@ export async function peopleDo(calls: PeopleCalls, data: ShopPeople, todo: Peopl
       case "approveInvite": {
         if (calls.inviteApprovalDecision) {
           await calls.inviteApprovalDecision(data.shop, todo.approval, true);
+          approvalSettled = true;
         }
         const { invite } = await calls.invite(data.shop, todo.name, identityOf(todo.contact), todo.approval.id);
         return { data: { ...data, invites: [invite, ...data.invites.filter((i) => i.id !== invite.id)] }, action: { type: "done", notice: t("people.inv.made", { name: nameOrHelper(invite.name) }), made: invite.id }, reread: false };
@@ -488,12 +495,16 @@ export async function peopleDo(calls: PeopleCalls, data: ShopPeople, todo: Peopl
     // page cannot tell is never said to be done: the list is read again to see (`MOVED_ON`).
     const gone = code === "not_a_helper" || code === "unknown_invite" || code === "not_pending";
     const clearApproval =
+      approvalSettled ||
       code === "approval_required" ||
       code === "approval_mismatch" ||
       code === "approval_consumed" ||
       code === "approval_pending" ||
       code === "approval_declined" ||
-      code === "approval_expired";
+      code === "approval_expired" ||
+      code === "approval_not_found" ||
+      code === "approval_owner_mismatch" ||
+      code === "already_decided";
     return { data, action: { type: "failed", message, close: gone, ...(clearApproval ? { clearApproval: true } : {}) }, reread: MOVED_ON.has(code) };
   }
 }

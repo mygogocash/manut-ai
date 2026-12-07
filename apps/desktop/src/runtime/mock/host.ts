@@ -1249,7 +1249,7 @@ export class MockHost {
 
     // ---- a member's own details
     "bots.rename": (p) => {
-      if (p.shop !== undefined && p.shop !== this.shop) throw new OpError("shop_moved", t("team.shopMoved"));
+      if (typeof p.shop === "string" && p.shop !== this.shop) throw new OpError("shop_moved", t("team.shopMoved"));
       const b = this.needBot(p);
       if (typeof p.name !== "string") throw new OpError("bad_request", "name must be text");
       const name = p.name.split(/\s+/).filter(Boolean).join(" ");
@@ -1437,13 +1437,13 @@ export class MockHost {
     // anyway is "not yet" (docs/connected-writes.md, 5: Practice's job view asks the member's demo thread instead).
     "jobs.redo": () => { throw new OpError("not_yet", t("rt.notYet")); },
     "team.state": (p) => {
-      if (p?.shop !== undefined && p.shop !== this.shop) throw new OpError("shop_moved", t("team.shopMoved"));
+      if (typeof p?.shop === "string" && p.shop !== this.shop) throw new OpError("shop_moved", t("team.shopMoved"));
       return this.teamState();
     },
     // Pausing is the one op here that acts. Every member but the lead stops at once, except a turn that waits on the
     // owner's answer, which keeps waiting (nothing expires while paused). It touches nothing already done.
     "team.pause": (p) => {
-      if (p?.shop !== undefined && p.shop !== this.shop) throw new OpError("shop_moved", t("team.shopMoved"));
+      if (typeof p?.shop === "string" && p.shop !== this.shop) throw new OpError("shop_moved", t("team.shopMoved"));
       if (!this.paused) {
         this.paused = { since: this.now(), stopped: this.runningJobs().map((j) => j.id) };
         this.stopTurnsOf(null);
@@ -1466,7 +1466,7 @@ export class MockHost {
       return { job: id, already: false };
     },
     "team.resume": (p) => {
-      if (p?.shop !== undefined && p.shop !== this.shop) throw new OpError("shop_moved", t("team.shopMoved"));
+      if (typeof p?.shop === "string" && p.shop !== this.shop) throw new OpError("shop_moved", t("team.shopMoved"));
       if (this.paused) {
         this.paused = null;
         this.tellMembers();
@@ -1479,7 +1479,7 @@ export class MockHost {
     // Its turns stop at once but one that waits on the owner's answer, and its running jobs read paused. Pausing it again
     // changes nothing and keeps when it began.
     "team.pauseMember": (p) => {
-      if (p.shop !== undefined && p.shop !== this.shop) throw new OpError("shop_moved", t("team.shopMoved"));
+      if (typeof p.shop === "string" && p.shop !== this.shop) throw new OpError("shop_moved", t("team.shopMoved"));
       const bot = this.memberToPause(p.member);
       if (!this.pausedAlone.has(bot)) {
         this.pausedAlone.set(bot, { since: this.now(), stopped: this.jobs.filter((j) => j.bot === bot && j.stage === "working").map((j) => j.id) });
@@ -1489,7 +1489,7 @@ export class MockHost {
       return this.teamState();
     },
     "team.resumeMember": (p) => {
-      if (p.shop !== undefined && p.shop !== this.shop) throw new OpError("shop_moved", t("team.shopMoved"));
+      if (typeof p.shop === "string" && p.shop !== this.shop) throw new OpError("shop_moved", t("team.shopMoved"));
       const bot = this.memberToPause(p.member);
       if (this.pausedAlone.delete(bot)) {
         this.broadcast({ event: "bots.update", bot });

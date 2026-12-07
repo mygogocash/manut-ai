@@ -801,8 +801,8 @@ describe("usual hours and the Security page (item 237k)", () => {
           expiresAt: NOW + 600_000,
           detail: { action: "people.invite", tenant: SHOP_A.id, shopName: SHOP_A.name, name: body.name, identity: body.identity },
           options: [
-            { id: "invite", label: "Approve and create invite", effect: "approve" },
-            { id: "cancel", label: "Cancel", effect: "decline" },
+            { id: "approve", label: "Approve invite", effect: "approve" },
+            { id: "decline", label: "Cancel", effect: "decline" },
           ],
         },
         NOW,
@@ -817,7 +817,7 @@ describe("usual hours and the Security page (item 237k)", () => {
       if (!rec) return { status: 404, json: { error: "approval_not_found" } };
       const decided = decideTransition(
         rec,
-        { requestId: body.approval, seenRevision: body.seenRevision, optionId: body.approve ? "invite" : "cancel", decidedBy: "owner", role: "owner" },
+        { requestId: body.approval, seenRevision: body.seenRevision, optionId: body.approve ? "approve" : "decline", decidedBy: "owner", role: "owner" },
         { now: NOW, running: {} },
       );
       if (!decided.result.ok) return { status: 409, json: { error: decided.result.refused } };

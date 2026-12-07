@@ -562,7 +562,9 @@ describe("item 327b: helper lastSeenAt and 3-step owner invite approval", () => 
     })).toMatchObject({ status: 400, body: { error: "bad_identity" } });
 
     // Step 1: open approval (nothing invited yet).
-    const opened = await asSession<{ request: { id: string; revision: number; kind: string; detail: Record<string, unknown> } }>(
+    const opened = await asSession<{
+      request: { id: string; revision: number; kind: string; detail: Record<string, unknown>; options: { id: string; effect: string }[] };
+    }>(
       owner, "POST", "/v1/people/invites/approval", { name: "  Mint  ", identity: { kind: "email", address: "  Mint@BaanMali.example  " } },
     );
     expect(opened.status).toBe(200);
@@ -571,6 +573,10 @@ describe("item 327b: helper lastSeenAt and 3-step owner invite approval", () => 
       kind: "message",
       revision: 1,
       detail: { action: "people.invite", tenant: shop.tenant, name: "Mint", identity: { kind: "email", address: "Mint@BaanMali.example" } },
+      options: [
+        expect.objectContaining({ id: "approve", effect: "approve" }),
+        expect.objectContaining({ id: "decline", effect: "decline" }),
+      ],
     });
     expect((await people(shop)).invites.filter((i) => i.name === "Mint")).toEqual([]);
 
@@ -580,9 +586,11 @@ describe("item 327b: helper lastSeenAt and 3-step owner invite approval", () => 
     })).toEqual({ status: 409, body: { error: "approval_required" } });
 
     // Step 2: settle once; second decision refuses 409.
-    expect((await asSession(owner, "POST", "/v1/people/invites/approval/decision", {
+    const approved = await asSession<{ decision: { optionId: string } }>(owner, "POST", "/v1/people/invites/approval/decision", {
       approval: ask.id, seenRevision: ask.revision, approve: true,
-    })).status).toBe(200);
+    });
+    expect(approved.status).toBe(200);
+    expect(approved.body.decision.optionId).toBe("approve");
     expect((await asSession(owner, "POST", "/v1/people/invites/approval/decision", {
       approval: ask.id, seenRevision: ask.revision, approve: false,
     })).status).toBe(409);

@@ -1293,8 +1293,9 @@ export class HttpHost {
    *  with nothing sent if the switcher has already moved on (item 327b). */
   private expectedTeam(expectedShop?: string): { shop: ShopRow; snapshot: ShopSnapshot; work: ShopWork } {
     const viewing = this.snapshot?.viewing;
-    if (expectedShop !== undefined && expectedShop !== viewing) throw new OpError("shop_moved", t("team.shopMoved"));
-    return this.ownedTeam(expectedShop ?? viewing);
+    const expected = typeof expectedShop === "string" ? expectedShop : undefined;
+    if (expected !== undefined && expected !== viewing) throw new OpError("shop_moved", t("team.shopMoved"));
+    return this.ownedTeam(expected ?? viewing);
   }
 
   /** Pause everyone, or Resume everyone: `POST /v1/team/pause` or `/v1/team/resume` with `{ expectedShop }`, for the shop viewed.
@@ -2153,7 +2154,7 @@ export class HttpHost {
       },
       "team.state": async (p) => {
         const snapshot = await this.current();
-        if (p?.shop !== undefined && p.shop !== snapshot.viewing) throw new OpError("shop_moved", t("team.shopMoved"));
+        if (typeof p?.shop === "string" && p.shop !== snapshot.viewing) throw new OpError("shop_moved", t("team.shopMoved"));
         const state = teamStateOf(snapshot);
         if (state) return state;
         const viewed = snapshot.viewing ? partOf(snapshot, snapshot.viewing) : undefined;

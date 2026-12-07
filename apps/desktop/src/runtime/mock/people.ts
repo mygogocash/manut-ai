@@ -42,6 +42,8 @@ const OWNER = "Fon";
 const MINT = "practice-helper-mint";
 const BEAM = "practice-invite-beam";
 
+type HeldInviteApproval = { name: string; identity: PersonIdentity; record: ApprovalRecord; consumed: boolean };
+
 export class PracticePeople {
   private state: PeopleState;
   /** The name the owner gave each invite and helper, by id, as the shop's record keeps them. */
@@ -53,7 +55,7 @@ export class PracticePeople {
   /** Each helper session's device, by session id, for the Security page: Mint's phone and her laptop's app. */
   private devices: Record<string, Omit<HelperDevice, "id">> = {};
   /** Live approval-core invite asks for Practice mode (item 327b), settled once and consumed atomically. */
-  private inviteApprovals = new Map<string, { name: string; identity: PersonIdentity; record: ApprovalRecord; consumed: boolean }>();
+  private inviteApprovals = new Map<string, HeldInviteApproval>();
 
   /** The sample as it stands at `now` (seconds): Mint joined 22 days ago and is signed in on two devices, and Beam's invite was
    *  made 40 minutes ago, for a LINE ID. */
@@ -75,14 +77,14 @@ export class PracticePeople {
     };
   }
 
-  private invite(i: PeopleState["invites"][number], nowMs: number): ShopInvite | null {
+  private invite(i: PeopleState["invites"][number], nowMs: number, name = this.names[i.id] ?? ""): ShopInvite | null {
     const waiting = i.status === "pending";
     // An invite past its 7 days is never used, so it reads as ran out whatever the record still says (as the API words it).
     const state = waiting && nowMs >= i.expiresAt ? "expired" : waiting ? "pending" : null;
     if (!state) return null;
     return {
       id: i.id,
-      name: this.names[i.id] ?? "",
+      name,
       identity: i.identity.kind === "line" ? { kind: "line", id: i.identity.id } : { kind: "email", address: i.identity.address },
       state,
       createdAt: i.createdAt / 1000,
@@ -143,8 +145,8 @@ export class PracticePeople {
         expiresAt: now * 1000 + 600_000,
         detail: { action: "people.invite", tenant: shop, shopName: "Baan Mali", name: kept, identity: who },
         options: [
-          { id: "invite", label: "Approve and create invite", effect: "approve" },
-          { id: "cancel", label: "Cancel", effect: "decline" },
+          { id: "approve", label: "Approve invite", effect: "approve" },
+          { id: "decline", label: "Cancel", effect: "decline" },
         ],
       },
       now * 1000,
@@ -163,7 +165,7 @@ export class PracticePeople {
       {
         requestId: approval.id,
         seenRevision: approval.revision,
-        optionId: approve ? "invite" : "cancel",
+        optionId: approve ? "approve" : "decline",
         decidedBy: "practice-owner",
         role: "owner",
       },
@@ -185,6 +187,7 @@ export class PracticePeople {
     if (!kept) return refused("invalid_name", "A name is 1 to 80 letters.");
     const who = identityOk(identity);
     if (!who) return refused("bad_identity", "Write a LINE ID, or an email address.");
+    let heldApproval: HeldInviteApproval | undefined;
     if (approval !== undefined) {
       const held = this.inviteApprovals.get(approval);
       if (!held) return refused("approval_not_found", "That invite approval is no longer open.");
@@ -192,16 +195,19 @@ export class PracticePeople {
       if (held.name !== kept || !sameIdentity(held.identity, who)) return refused("approval_mismatch", "That approval was for a different invite.");
       if (now * 1000 >= (held.record.request.expiresAt ?? 0)) return refused("approval_expired", "That invite approval ran out of time.");
       if (held.record.status !== "decided") return refused("approval_required", "Approve this invite first.");
-      if (held.record.decision.optionId !== "invite") return refused("approval_declined", "That invite was not approved.");
-      held.consumed = true;
+      if (held.record.decision.optionId !== "approve") return refused("approval_declined", "That invite was not approved.");
+      heldApproval = held;
     }
     const id = `practice-invite-${++this.seq}`;
     const made = makeInvite(this.state, id, who, now * 1000);
     if (!made.ok) return refused(made.refused, `The invite was refused: ${made.refused}.`);
+    const shown = this.invite(made.invite, now * 1000, kept);
+    if (!shown) return refused("unavailable", "The invite could not be shown.");
+    // Consume only after invite creation succeeds so a late refusal (already_invited, helper_limit) leaves the approval unconsumed.
+    if (heldApproval) heldApproval.consumed = true;
     this.state = made.state;
     this.names = { ...this.names, [id]: kept };
-    const shown = this.invite(made.invite, now * 1000);
-    return shown ? { ok: true, value: shown } : refused("unavailable", "The invite could not be shown.");
+    return { ok: true, value: shown };
   }
 
   /** Cancels an invite that waits. */
