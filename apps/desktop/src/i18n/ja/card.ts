@@ -17,9 +17,9 @@ export const card: Record<keyof typeof en, string> = {
   "card.turnedOff": "オフにしました",
 
   // chat: cards, model picker, composer, activity, links, media, notices (i18n 0.2.5)
-  "card.deny": "拒否",
-  "card.allowOnce": "今回のみ許可",
-  "card.allowSession": "このセッション中は許可",
+  "card.deny": "今はしない",
+  "card.allowOnce": "承認",
+  "card.allowSession": "このチャットの間は許可",
   "card.approvalNeeded": "承認が必要です",
   "card.inCwd": "{cwd} で",
   "card.command": "コマンド全体",
@@ -46,10 +46,10 @@ export const card: Record<keyof typeof en, string> = {
   "card.subagentAsks": "サブエージェント {name} からの確認",
 
   // resolved cards, errors, run prefills, link chip words (i18n 0.2.5)
-  "card.allowedOnce": "今回のみ許可しました",
-  "card.allowedSession": "このセッション中は許可しました",
+  "card.allowedOnce": "承認しました",
+  "card.allowedSession": "このチャットの間は許可しました",
   "card.allowedAlways": "常に許可しました",
-  "card.denied": "拒否しました",
+  "card.denied": "承認しませんでした",
   "card.timedOut": "タイムアウト",
   "card.answeredElsewhere": "ほかの場所で回答済み",
   "card.notAnswered": "未回答",
@@ -66,4 +66,20 @@ export const card: Record<keyof typeof en, string> = {
   "card.passSend": "{owner} さんに送る",
   "card.passCancel": "キャンセル",
   "card.heldElsewhere": "もう一方のウィンドウで答えてください",
+  // item 309: an approval card's one plain sentence (chat/cards/plain.ts), and the exact action under Details
+  "card.plain.run": "この Mac でコマンドを実行しますか？",
+  "card.plain.change": "ファイル {file} を変更しますか？",
+  "card.plain.changeN": "{n} 個のファイルを変更しますか？",
+  "card.plain.changeAny": "この Mac のファイルを変更しますか？",
+  "card.plain.delete": "ファイル {file} を削除しますか？",
+  "card.plain.deleteN": "{n} 個のファイルを削除しますか？",
+  "card.plain.deleteAny": "この Mac のファイルを削除しますか？",
+  "card.plain.read": "ファイル {file} を読みますか？",
+  "card.plain.readN": "{n} 個のファイルを読みますか？",
+  "card.plain.readAny": "この Mac のファイルを読みますか？",
+  "card.plain.fetch": "Web のページを開きますか？",
+  "card.plain.tool": "ツール {tool} を使いますか？",
+  "card.details": "詳細",
+  "card.askedAs": "エージェントの言葉：{title}",
+  "card.files": "ファイル",
 };
