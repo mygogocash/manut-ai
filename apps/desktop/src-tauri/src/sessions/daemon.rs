@@ -735,6 +735,20 @@ mod tests {
         s.close_all();
     }
 
+    /// Item crfj: the helper answers a close before the program ends and never reports that end to the app, so a waiting close of a
+    /// terminal it keeps cannot be confirmed and says so (false), however long it is given. The close itself still goes to the helper.
+    #[test]
+    fn a_waiting_close_of_a_terminal_the_helper_keeps_is_never_confirmed() {
+        let client = test_client_with(Health::Healthy);
+        let s = through(&client);
+        let id = s.spawn_kept("shell", sh("read end"), Path::new("/private/tmp"), &[], 80, 24, |_| {}).unwrap();
+        assert!(s.remote_session(id).is_some());
+        assert!(!s.close_waiting(id, crate::sessions::CLOSE_EXIT_LIMIT));
+        assert!(s.remote_session(id).is_none(), "the app lets go of it all the same");
+        wait(|| running(&client) == 0);
+        s.close_all();
+    }
+
     #[test]
     fn s9_stop_ends_exactly_the_named_count_or_nothing() {
         let client = test_client_with(Health::Degraded);

@@ -19,6 +19,8 @@ afterEach(() => {
  *  way to start a program, only the calls a running one takes. */
 class FakePty {
   closes: number[] = [];
+  /** What the host answers a close: true is a confirmed exit (item crfj). */
+  exits = true;
   writes: [number, string][] = [];
   acks: [number, number][] = [];
   resizes: [number, number, number][] = [];
@@ -30,7 +32,7 @@ class FakePty {
       this.onAck?.(id, bytes);
     },
     resize: async (id, cols, rows) => void this.resizes.push([id, cols, rows]),
-    close: async (id) => void this.closes.push(id),
+    close: async (id) => (this.closes.push(id), this.exits),
   };
 }
 
@@ -193,6 +195,57 @@ describe("a display of the terminal", () => {
     expect(await h.owner.closeProgram()).toBe(true);
     h.owner.stopProgram();
     expect(h.pty.closes).toEqual([7]);
+  });
+
+  // CodeRabbit on #615 (item crfj): the host's acceptance of a close is not an exit. Only its confirmed exit closes the program.
+  it("closeProgram is true only on a confirmed exit, and an unconfirmed one leaves the terminal holding its program", async () => {
+    const h = setup();
+    h.bind(h.begin(), 7);
+    h.pty.exits = false;
+    expect(await h.owner.closeProgram()).toBe(false);
+    expect(h.t.closed).toBe(false);
+    // asked again, the host is asked again: the earlier unconfirmed answer is not kept
+    h.pty.exits = true;
+    expect(await h.owner.closeProgram()).toBe(true);
+    expect(h.t.closed).toBe(true);
+    expect(h.pty.closes).toEqual([7, 7]);
+  });
+
+  it("closeProgram reads only the host's exact true as an exit", async () => {
+    const h = setup();
+    h.bind(h.begin(), 7);
+    for (const answer of [undefined, null, 1, "true", {}]) {
+      h.pty.io.close = async () => answer as unknown as boolean;
+      expect(await h.owner.closeProgram()).toBe(false);
+      expect(h.t.closed).toBe(false);
+    }
+  });
+
+  it("a second closeProgram while the first waits shares its answer and sends no second close", async () => {
+    const h = setup();
+    h.bind(h.begin(), 7);
+    let exit!: (exited: boolean) => void;
+    const calls: number[] = [];
+    h.pty.io.close = (id) => { calls.push(id); return new Promise<boolean>((r) => { exit = r; }); };
+    const first = h.owner.closeProgram();
+    const second = h.owner.closeProgram();
+    expect(calls).toEqual([7]);
+    expect(h.t.closed).toBe(false); // nothing is closed before the exit is
+    exit(true);
+    expect(await Promise.all([first, second])).toEqual([true, true]);
+    expect(h.t.closed).toBe(true);
+  });
+
+  it("an exit answered after the terminal was given another program does not close the new one", async () => {
+    const h = setup();
+    h.bind(h.begin(), 7);
+    let exit!: (exited: boolean) => void;
+    h.pty.io.close = () => new Promise<boolean>((r) => { exit = r; });
+    const asked = h.owner.closeProgram();
+    h.bind(h.begin(), 8); // Restart: a new program while the old close still waits
+    exit(true);
+    expect(await asked).toBe(false);
+    expect(h.t.closed).toBe(false);
   });
 
   it("replays passively: its bell, its clipboard, its links and its replies are the terminal's own, once", async () => {
