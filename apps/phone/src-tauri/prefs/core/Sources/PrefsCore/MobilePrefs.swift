@@ -54,6 +54,7 @@ public struct MobilePrefs: Equatable, Sendable {
     "pinnedTabs",
     "pinnedIds",
     "tabLabels",
+    "activeWorkspace",
   ]
 
   public static let defaults = MobilePrefs(
@@ -62,7 +63,8 @@ public struct MobilePrefs: Equatable, Sendable {
     textSize: .medium,
     pinnedTabs: [],
     pinnedIds: [],
-    tabLabels: false
+    tabLabels: false,
+    activeWorkspace: nil
   )
 
   public let theme: MobileTheme
@@ -71,16 +73,20 @@ public struct MobilePrefs: Equatable, Sendable {
   public let pinnedTabs: [PinnableTab]
   public let pinnedIds: [String]
   public let tabLabels: Bool
+  /// Opaque ASCII id of the workspace chosen in Settings, or nil for the default. Never a name or credential.
+  public let activeWorkspace: String?
 
-  /// Constructs a validated value: pinned tabs are deduplicated and capped to `maxPinnedTabs`, and pinned IDs are
-  /// filtered to opaque ASCII identifiers, deduplicated, and capped to `maxPinnedIds`.
+  /// Constructs a validated value: pinned tabs are deduplicated and capped to `maxPinnedTabs`, pinned IDs are
+  /// filtered to opaque ASCII identifiers, deduplicated, and capped to `maxPinnedIds`, and `activeWorkspace` is kept
+  /// only when it matches `isValidPinnedId`.
   public init(
     theme: MobileTheme = .system,
     oledDark: Bool = false,
     textSize: MobileTextSize = .medium,
     pinnedTabs: [PinnableTab] = [],
     pinnedIds: [String] = [],
-    tabLabels: Bool = false
+    tabLabels: Bool = false,
+    activeWorkspace: String? = nil
   ) {
     self.theme = theme
     self.oledDark = oledDark
@@ -88,6 +94,7 @@ public struct MobilePrefs: Equatable, Sendable {
     self.pinnedTabs = Self.dedupeTabs(pinnedTabs)
     self.pinnedIds = Self.dedupeIds(pinnedIds)
     self.tabLabels = tabLabels
+    self.activeWorkspace = activeWorkspace.flatMap { Self.isValidPinnedId($0) ? $0 : nil }
   }
 
   /// Checks `^[A-Za-z0-9:_-]{1,80}$` at the UTF-8 byte level so spaces, Unicode chat text, punctuation, URLs, and
@@ -137,17 +144,36 @@ public struct MobilePrefs: Equatable, Sendable {
 /// stored data recovers safely to defaults without leaking unknown keys.
 public enum PrefsCodec {
   private struct WirePrefs: Encodable {
+    let activeWorkspace: String?
     let theme: String
     let oledDark: Bool
     let textSize: String
     let pinnedTabs: [String]
     let pinnedIds: [String]
     let tabLabels: Bool
+
+    private enum CodingKeys: String, CodingKey {
+      case activeWorkspace, oledDark, pinnedIds, pinnedTabs, tabLabels, textSize, theme
+    }
+
+    /// Always encodes `activeWorkspace` (as JSON null when nil) so canonical output matches `serializeMobilePrefs`
+    /// key-for-key across Swift and TypeScript.
+    func encode(to encoder: Encoder) throws {
+      var container = encoder.container(keyedBy: CodingKeys.self)
+      try container.encode(activeWorkspace, forKey: .activeWorkspace)
+      try container.encode(oledDark, forKey: .oledDark)
+      try container.encode(pinnedIds, forKey: .pinnedIds)
+      try container.encode(pinnedTabs, forKey: .pinnedTabs)
+      try container.encode(tabLabels, forKey: .tabLabels)
+      try container.encode(textSize, forKey: .textSize)
+      try container.encode(theme, forKey: .theme)
+    }
   }
 
-  /// Encodes only the six allowlisted fields in sorted key order. Raw caller strings never bypass this encoder.
+  /// Encodes only the seven allowlisted fields in sorted key order. Raw caller strings never bypass this encoder.
   public static func encode(_ prefs: MobilePrefs) throws -> String {
     let wire = WirePrefs(
+      activeWorkspace: prefs.activeWorkspace,
       theme: prefs.theme.rawValue,
       oledDark: prefs.oledDark,
       textSize: prefs.textSize.rawValue,
@@ -263,13 +289,27 @@ public enum PrefsCodec {
       tabLabels = MobilePrefs.defaults.tabLabels
     }
 
+    let activeWorkspace: String?
+    if let value = dict["activeWorkspace"] {
+      if value is NSNull {
+        activeWorkspace = nil
+      } else if let text = value as? String, MobilePrefs.isValidPinnedId(text) {
+        activeWorkspace = text
+      } else {
+        throw PrefsError.invalid
+      }
+    } else {
+      activeWorkspace = MobilePrefs.defaults.activeWorkspace
+    }
+
     return MobilePrefs(
       theme: theme,
       oledDark: oledDark,
       textSize: textSize,
       pinnedTabs: pinnedTabs,
       pinnedIds: pinnedIds,
-      tabLabels: tabLabels
+      tabLabels: tabLabels,
+      activeWorkspace: activeWorkspace
     )
   }
 
@@ -308,13 +348,21 @@ public enum PrefsCodec {
       }
     }
 
+    let activeWorkspace: String?
+    if let text = dict["activeWorkspace"] as? String, MobilePrefs.isValidPinnedId(text) {
+      activeWorkspace = text
+    } else {
+      activeWorkspace = MobilePrefs.defaults.activeWorkspace
+    }
+
     return MobilePrefs(
       theme: theme,
       oledDark: oledDark,
       textSize: textSize,
       pinnedTabs: pinnedTabs,
       pinnedIds: pinnedIds,
-      tabLabels: tabLabels
+      tabLabels: tabLabels,
+      activeWorkspace: activeWorkspace
     )
   }
 

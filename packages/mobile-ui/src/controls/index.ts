@@ -33,3 +33,26 @@ export {
 } from "./model";
 export type { ControlsWords } from "./words";
 export type { DataWords, SitesWords } from "./dataWords";
+export {
+  MAX_HELD_ASKS,
+  cloudAccountOnlyDataApi,
+  cloudConsentUrl,
+  cloudCustomizeApi,
+  cloudDataApi,
+  cloudExportName,
+  cloudScheduledApi,
+  cloudSitesApi,
+  createCloudControlsFactory,
+  downloadExportFile,
+  forgetHeldCloudDeletion,
+  hasHeldCloudDeletion,
+  isNavigatorOnline,
+  readCloudBudget,
+  type CloudControlOptions,
+  type CloudControlsBundle,
+  type CloudControlsFactory,
+  type CloudControlsFactoryOptions,
+  type CloudControlsInput,
+  type CloudDataOptions,
+  type CloudSitesOptions,
+} from "./cloudControls";

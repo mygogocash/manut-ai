@@ -1,0 +1,820 @@
+// Live More and Settings controls over the shared cloud client (item 344d, mirroring apps/web/src/app/controls.ts and
+// sites.ts from items 344a and 344b): Scheduled, Customize, Budget, Sites and Data controls, all calling only allowlisted
+// `/v1/web/*` routes through `CloudClient` (which uses the phone's native `manut-api` plugin on iOS and fetch on the web).
+//
+// Security invariants enforced here:
+// - every answer is parsed field by field and malformed responses fail closed (`bad_response`);
+// - every vault password travels as a parameter of one call into that call's JSON body and is never stored or logged;
+// - night reply allowances are checked locally with `@manut/approval-core`'s `grantAllowance` and `ALLOWANCE_SCOPES` first;
+// - routine removal, memory forget and chat deletion follow the strict 3-step `approval-core` flow (`open -> decide -> act`),
+//   binding the exact workspace, entity id, text/title, revision and expiry, with a single-use / in-flight spend guard;
+// - budget values must be non-negative safe integer satang (`Number.isSafeInteger`), so floats never reach `formatMoney`;
+// - Google OAuth URLs must come strictly from `https://accounts.google.com`;
+// - offline mode refuses mutations (and reads) before any request leaves the device, without corrupting held deletion state;
+// - account deletion holds the exact confirmation across incomplete/401/503/429 responses and clears local session on 200.
+import { ALLOWANCE_SCOPES, decodeDecision, decodeRequest, grantAllowance, toKnownRequest, type ApprovalRequest } from "@manut/approval-core";
+import type { CloudClient, CloudShopRoute, CloudWorkspace } from "../cloud/client";
+import type {
+  BooksRun,
+  ChatItem,
+  CustomizeApi,
+  DataApi,
+  Done,
+  FactItem,
+  ForgetAsk,
+  GoogleState,
+  OutpostItem,
+  OwnedConfirmation,
+  RemovalAsk,
+  RoutineAsk,
+  RoutineItem,
+  ScheduledApi,
+  SignInItem,
+  SitesApi,
+} from "./model";
+import type { ControlsWords } from "./words";
+
+/** Maximum number of open removal/forget asks kept in memory per adapter so repeated opens cannot grow unbounded. */
+export const MAX_HELD_ASKS = 64;
+
+const isRecord = (v: unknown): v is Record<string, unknown> => typeof v === "object" && v !== null && !Array.isArray(v);
+const text = (v: unknown): string | null => (typeof v === "string" ? v : null);
+const strings = (v: unknown): string[] | null => (Array.isArray(v) && v.every((x): x is string => typeof x === "string") ? [...v] : null);
+
+/** Whether the browser or WebView currently reports a network connection. */
+export function isNavigatorOnline(): boolean {
+  return typeof navigator === "undefined" ? true : navigator.onLine !== false;
+}
+
+export interface CloudControlOptions {
+  readonly now?: () => number;
+  readonly isOnline?: () => boolean;
+  /** Called when a control route returns 401 `signed_out` so the session holder can verify and clean up. */
+  readonly onEnded?: () => void;
+}
+
+/** Records one ask in a bounded map, evicting the oldest entry if the map reaches `MAX_HELD_ASKS`. */
+function rememberHeld<T>(map: Map<string, T>, id: string, entry: T): void {
+  if (map.has(id)) map.delete(id);
+  while (map.size >= MAX_HELD_ASKS) {
+    const oldest = map.keys().next().value;
+    if (oldest === undefined) break;
+    map.delete(oldest);
+  }
+  map.set(id, entry);
+}
+
+/** Sends one allowlisted shop-scoped control request through `CloudClient`, failing closed when offline or malformed. */
+async function callShop<T>(
+  client: CloudClient,
+  workspace: string,
+  route: CloudShopRoute,
+  fields: Readonly<Record<string, unknown>> | undefined,
+  read: (body: unknown) => T | null,
+  options: CloudControlOptions = {},
+): Promise<Done<T>> {
+  const online = options.isOnline ?? isNavigatorOnline;
+  if (!online()) return { ok: false, code: "network" };
+  const result = await client.webShop({ workspace, route, ...(fields ? { fields } : {}) });
+  if (!result.ok) {
+    return { ok: false, code: result.refusal.kind === "offline" ? "network" : "bad_response" };
+  }
+  const answer = result.value;
+  if (answer.status >= 200 && answer.status < 300) {
+    const value = read(answer.body);
+    return value === null ? { ok: false, code: "bad_response" } : { ok: true, value };
+  }
+  const code = isRecord(answer.body) ? text(answer.body.error) : null;
+  if (answer.status === 401 && code === "signed_out") options.onEnded?.();
+  return { ok: false, code: code ?? "bad_response" };
+}
+
+type HeldAsk = {
+  readonly request: ApprovalRequest;
+  readonly subject: string;
+  deciding: boolean;
+  approved: boolean;
+  spending: boolean;
+  spent: boolean;
+};
+
+// ---- Scheduled --------------------------------------------------------------------------------------------------------
+
+type RoutineRule = { action: string; timeZone: string; trigger: { kind: string; from?: string; to?: string } };
+
+function routineOf(raw: unknown, rules: Map<string, RoutineRule>): RoutineItem | null {
+  if (!isRecord(raw)) return null;
+  const id = text(raw.id);
+  const name = text(raw.name);
+  const when = text(raw.when);
+  const action = text(raw.action);
+  const timeZone = text(raw.timeZone);
+  if (id === null || name === null || when === null || typeof raw.paused !== "boolean" || action === null || timeZone === null || !isRecord(raw.trigger)) {
+    return null;
+  }
+  const kind = text(raw.trigger.kind);
+  if (kind === null) return null;
+  const trigger = {
+    kind,
+    ...(typeof raw.trigger.from === "string" ? { from: raw.trigger.from } : {}),
+    ...(typeof raw.trigger.to === "string" ? { to: raw.trigger.to } : {}),
+  };
+  rules.set(id, { action, timeZone, trigger });
+  const allowance = isRecord(raw.allowance) ? raw.allowance : null;
+  const night = allowance && text(allowance.from) !== null && text(allowance.to) !== null
+    ? { from: allowance.from as string, to: allowance.to as string }
+    : null;
+  const window = raw.allowable === true && trigger.from !== undefined && trigger.to !== undefined
+    ? { from: trigger.from, to: trigger.to }
+    : null;
+  return { id, name, when, paused: raw.paused, next: text(raw.next), night, window };
+}
+
+/** Scheduled routines adapter over `CloudClient` for one owned workspace. */
+export function cloudScheduledApi(client: CloudClient, shop: string, options: CloudControlOptions = {}): ScheduledApi {
+  const now = options.now ?? Date.now;
+  const rules = new Map<string, RoutineRule>();
+  const held = new Map<string, HeldAsk>();
+  const one = (body: unknown) => (isRecord(body) ? routineOf(body.routine, rules) : null);
+  const change = (route: CloudShopRoute, id: string, extra: Record<string, unknown> = {}) =>
+    callShop(client, shop, route, { routineId: id, ...extra }, one, options);
+
+  return {
+    list: () =>
+      callShop(
+        client,
+        shop,
+        "GET /v1/web/routines",
+        undefined,
+        (body) => {
+          if (!isRecord(body) || !Array.isArray(body.routines)) return null;
+          const items = body.routines.map((r) => routineOf(r, rules));
+          return items.every((r): r is RoutineItem => r !== null) ? items : null;
+        },
+        options,
+      ),
+    pause: (id) => change("POST /v1/web/routines/pause", id),
+    resume: (id) => change("POST /v1/web/routines/resume", id),
+    async allow(id) {
+      const rule = rules.get(id);
+      if (!rule) return { ok: false, code: "not_found" };
+      // Run approval-core's standing allowance rule locally first so ineligible routines never leave the phone.
+      const checked = grantAllowance({ id: "check", routine: { id, ...rule }, role: "owner", grantedBy: "owner", now: now() });
+      if (!checked.ok) return { ok: false, code: checked.refused };
+      return change("POST /v1/web/routines/allowance", id, { scope: ALLOWANCE_SCOPES[0] });
+    },
+    stop: (id) => change("POST /v1/web/routines/allowance/revoke", id),
+
+    openRemoval: (routine) =>
+      callShop(
+        client,
+        shop,
+        "POST /v1/web/routines/removal",
+        { routineId: routine.id, name: routine.name },
+        (body): RoutineAsk | null => {
+          try {
+            const request = isRecord(body) ? toKnownRequest(decodeRequest(body.request)) : undefined;
+            const detail = request && isRecord(request.detail) ? request.detail : null;
+            if (!request || request.kind !== "command" || !detail || !request.expiresAt || request.expiresAt <= now()) return null;
+            if (detail.action !== "routine.remove" || detail.routineId !== routine.id || detail.name !== routine.name || detail.tenant !== shop) return null;
+            if (!request.options.some((o) => o.id === "remove" && o.effect === "approve") || !request.options.some((o) => o.id === "keep" && o.effect === "decline")) {
+              return null;
+            }
+            rememberHeld(held, request.id, { request, subject: routine.id, deciding: false, approved: false, spending: false, spent: false });
+            return { id: request.id, revision: request.revision };
+          } catch {
+            return null;
+          }
+        },
+        options,
+      ),
+
+    async decideRemoval(ask, approve) {
+      const mine = held.get(ask.id);
+      if (!mine || mine.request.revision !== ask.revision || mine.spent || mine.spending || mine.approved) {
+        return { ok: false, code: "approval_required" };
+      }
+      if (mine.deciding) return { ok: false, code: "approval_consumed" };
+      if (mine.request.expiresAt !== undefined && mine.request.expiresAt <= now()) return { ok: false, code: "approval_expired" };
+      mine.deciding = true;
+      try {
+        const got = await callShop(
+          client,
+          shop,
+          "POST /v1/web/routines/removal/decision",
+          { approval: ask.id, seenRevision: ask.revision, approve },
+          (body) => {
+            try {
+              const decision = isRecord(body) ? decodeDecision(body.decision) : null;
+              if (!decision || decision.requestId !== ask.id || decision.seenRevision !== ask.revision || decision.role !== "owner" || !decision.decidedBy) return null;
+              return decision.optionId === (approve ? "remove" : "keep") ? approve : null;
+            } catch {
+              return null;
+            }
+          },
+          options,
+        );
+        if (!got.ok) return got;
+        mine.approved = approve;
+        if (!approve) held.delete(ask.id);
+        return { ok: true, value: null };
+      } finally {
+        mine.deciding = false;
+      }
+    },
+
+    async remove(id, ask) {
+      const mine = held.get(ask.id);
+      if (!mine || mine.subject !== id || !mine.approved) return { ok: false, code: "approval_required" };
+      if (mine.spent || mine.spending || mine.deciding) return { ok: false, code: "approval_consumed" };
+      if (mine.request.expiresAt !== undefined && mine.request.expiresAt <= now()) return { ok: false, code: "approval_expired" };
+      mine.spending = true;
+      try {
+        const got = await callShop(
+          client,
+          shop,
+          "POST /v1/web/routines/remove",
+          { routineId: id, approval: ask.id },
+          (body) => (isRecord(body) && body.removed === id ? id : null),
+          options,
+        );
+        if (!got.ok) return got;
+        mine.spent = true;
+        held.delete(ask.id);
+        return got;
+      } finally {
+        mine.spending = false;
+      }
+    },
+  };
+}
+
+// ---- Customize --------------------------------------------------------------------------------------------------------
+
+function factOf(raw: unknown, words: Pick<ControlsWords, "sourceOwner" | "sourceLearned">): FactItem | null {
+  if (!isRecord(raw)) return null;
+  const id = text(raw.id);
+  const body = text(raw.text);
+  const source = isRecord(raw.source) ? text(raw.source.kind) : null;
+  if (id === null || body === null || source === null || (raw.status !== "confirmed" && raw.status !== "waiting")) return null;
+  return { id, text: body, status: raw.status, source: source === "owner" ? words.sourceOwner : words.sourceLearned, corrected: typeof raw.correctedAt === "number" };
+}
+
+/** Customize (Shop Memory) adapter over `CloudClient` for one owned workspace, with 3-step Forget through approval-core. */
+export function cloudCustomizeApi(
+  client: CloudClient,
+  shop: string,
+  words: Pick<ControlsWords, "sourceOwner" | "sourceLearned">,
+  options: CloudControlOptions = {},
+): CustomizeApi {
+  const now = options.now ?? Date.now;
+  const held = new Map<string, HeldAsk>();
+  const one = (body: unknown) => factOf(body, words);
+
+  return {
+    list: () =>
+      callShop(
+        client,
+        shop,
+        "GET /v1/web/memory",
+        undefined,
+        (body) => {
+          if (!isRecord(body) || !Array.isArray(body.facts)) return null;
+          const items = body.facts.map((f) => factOf(f, words));
+          return items.every((f): f is FactItem => f !== null) ? items : null;
+        },
+        options,
+      ),
+    remember: (value) => callShop(client, shop, "POST /v1/web/memory/remember", { text: value }, one, options),
+    confirm: (id) => callShop(client, shop, "POST /v1/web/memory/confirm", { id }, one, options),
+    correct: (id, value) => callShop(client, shop, "POST /v1/web/memory/correct", { id, text: value }, one, options),
+
+    openForget: (fact) =>
+      callShop(
+        client,
+        shop,
+        "POST /v1/web/memory/removal",
+        { id: fact.id, text: fact.text },
+        (body): ForgetAsk | null => {
+          try {
+            const request = isRecord(body) ? toKnownRequest(decodeRequest(body.request)) : undefined;
+            const detail = request && isRecord(request.detail) ? request.detail : null;
+            if (!request || request.kind !== "command" || !detail || !request.expiresAt || request.expiresAt <= now()) return null;
+            if (detail.action !== "memory.forget" || detail.factId !== fact.id || detail.text !== fact.text || detail.tenant !== shop) return null;
+            if (!request.options.some((o) => o.id === "remove" && o.effect === "approve") || !request.options.some((o) => o.id === "keep" && o.effect === "decline")) {
+              return null;
+            }
+            rememberHeld(held, request.id, { request, subject: fact.id, deciding: false, approved: false, spending: false, spent: false });
+            return { id: request.id, revision: request.revision };
+          } catch {
+            return null;
+          }
+        },
+        options,
+      ),
+
+    async decideForget(ask, approve) {
+      const mine = held.get(ask.id);
+      if (!mine || mine.request.revision !== ask.revision || mine.spent || mine.spending || mine.approved) {
+        return { ok: false, code: "approval_required" };
+      }
+      if (mine.deciding) return { ok: false, code: "approval_consumed" };
+      if (mine.request.expiresAt !== undefined && mine.request.expiresAt <= now()) return { ok: false, code: "approval_expired" };
+      mine.deciding = true;
+      try {
+        const got = await callShop(
+          client,
+          shop,
+          "POST /v1/web/memory/removal/decision",
+          { approval: ask.id, seenRevision: ask.revision, approve },
+          (body) => {
+            try {
+              const decision = isRecord(body) ? decodeDecision(body.decision) : null;
+              if (!decision || decision.requestId !== ask.id || decision.seenRevision !== ask.revision || decision.role !== "owner" || !decision.decidedBy) return null;
+              return decision.optionId === (approve ? "remove" : "keep") ? approve : null;
+            } catch {
+              return null;
+            }
+          },
+          options,
+        );
+        if (!got.ok) return got;
+        mine.approved = approve;
+        if (!approve) held.delete(ask.id);
+        return { ok: true, value: null };
+      } finally {
+        mine.deciding = false;
+      }
+    },
+
+    async forget(fact, ask) {
+      const mine = held.get(ask.id);
+      if (!mine || mine.subject !== fact.id || !mine.approved) return { ok: false, code: "approval_required" };
+      if (mine.spent || mine.spending || mine.deciding) return { ok: false, code: "approval_consumed" };
+      if (mine.request.expiresAt !== undefined && mine.request.expiresAt <= now()) return { ok: false, code: "approval_expired" };
+      mine.spending = true;
+      try {
+        const got = await callShop(
+          client,
+          shop,
+          "POST /v1/web/memory/forget",
+          { id: fact.id, approval: ask.id },
+          (body) => (isRecord(body) && body.id === fact.id ? fact.id : null),
+          options,
+        );
+        if (!got.ok) return got;
+        mine.spent = true;
+        held.delete(ask.id);
+        return { ok: true, value: null };
+      } finally {
+        mine.spending = false;
+      }
+    },
+  };
+}
+
+// ---- Budget -----------------------------------------------------------------------------------------------------------
+
+/** Reads this month's AI spend and limit in whole non-negative integer satang, or null on `owner_only`, error, or float. */
+export async function readCloudBudget(
+  client: CloudClient,
+  shop: string,
+  options: CloudControlOptions = {},
+): Promise<{ spentSatang: number; capSatang: number } | null> {
+  const got = await callShop(
+    client,
+    shop,
+    "GET /v1/web/budget",
+    undefined,
+    (body) => {
+      if (!isRecord(body)) return null;
+      const { spentSatang, capSatang } = body;
+      const whole = (n: unknown): n is number => typeof n === "number" && Number.isSafeInteger(n) && n >= 0;
+      return whole(spentSatang) && whole(capSatang) ? { spentSatang, capSatang } : null;
+    },
+    options,
+  );
+  return got.ok ? got.value : null;
+}
+
+// ---- Sites (Vault & Google) -------------------------------------------------------------------------------------------
+
+function signInOf(raw: unknown): SignInItem | null {
+  if (!isRecord(raw)) return null;
+  const id = text(raw.id);
+  const site = text(raw.site);
+  const username = text(raw.username);
+  const origins = strings(raw.origins);
+  const members = strings(raw.members);
+  const passwordSetAt = text(raw.passwordSetAt);
+  if (id === null || site === null || username === null || origins === null || members === null || passwordSetAt === null) return null;
+  if (raw.state !== "working" && raw.state !== "broken") return null;
+  return { id, site, origins, username, members, broken: raw.state === "broken", passwordSetAt };
+}
+
+function outpostOf(raw: unknown): OutpostItem | null {
+  if (!isRecord(raw)) return null;
+  const id = text(raw.id);
+  const name = text(raw.name);
+  if (id === null || name === null || (raw.kind !== "this_mac" && raw.kind !== "cloud") || (raw.status !== "online" && raw.status !== "asleep")) return null;
+  return { id, name, kind: raw.kind, online: raw.status === "online" };
+}
+
+function httpsUrl(v: unknown): string | null {
+  if (typeof v !== "string") return null;
+  try {
+    return new URL(v).protocol === "https:" ? v : null;
+  } catch {
+    return null;
+  }
+}
+
+function googleOf(raw: unknown): GoogleState | null {
+  if (!isRecord(raw) || typeof raw.connected !== "boolean") return null;
+  const c = isRecord(raw.connection) ? raw.connection : null;
+  if (!raw.connected || !c) return { connected: false, broken: null, sheet: null };
+  const broken = c.state === "broken" ? (isRecord(c.broken) ? text(c.broken.words) : null) ?? "" : null;
+  const sheet = isRecord(c.sheet) && text(c.sheet.title) !== null ? { title: c.sheet.title as string, url: httpsUrl(c.sheet.url) } : null;
+  return { connected: true, broken, sheet };
+}
+
+function booksOf(raw: unknown): BooksRun | null {
+  if (!isRecord(raw)) return null;
+  if (raw.outcome === "asked") return { outcome: "asked" };
+  if (raw.outcome === "done") {
+    const draft = isRecord(raw.draft) ? text(raw.draft.text) : null;
+    return draft === null ? null : { outcome: "done", text: draft };
+  }
+  if (raw.outcome === "failed" || raw.outcome === "cancelled") return { outcome: "failed", reason: text(raw.reason) ?? raw.outcome };
+  return null;
+}
+
+/** Validates Google's OAuth consent URL strictly to `https://accounts.google.com` with no userinfo or custom port. */
+export function cloudConsentUrl(raw: unknown): string | null {
+  if (!isRecord(raw)) return null;
+  const url = httpsUrl(raw.url);
+  if (url === null) return null;
+  const parsed = new URL(url);
+  return parsed.hostname === "accounts.google.com" && parsed.port === "" && parsed.username === "" && parsed.password === "" ? url : null;
+}
+
+export interface CloudSitesOptions extends CloudControlOptions {
+  /** Optional external browser opener seam for opening verified Google OAuth URLs outside the WebView. */
+  readonly openExternal?: (url: string) => void;
+}
+
+/** Sites (Cloud Browser Control Vault & Google Sheets) adapter over `CloudClient` for one owned workspace. */
+export function cloudSitesApi(client: CloudClient, shop: string, options: CloudSitesOptions = {}): SitesApi {
+  const one = (body: unknown) => (isRecord(body) ? signInOf(body.signIn) : null);
+  const outpost = (body: unknown) => (isRecord(body) ? outpostOf(body.outpost) : null);
+  const openExternal = options.openExternal
+    ? (url: string) => {
+        // Re-verify the URL scheme and host before handing anything to the system browser opener seam.
+        if (cloudConsentUrl({ url }) !== null) options.openExternal?.(url);
+      }
+    : undefined;
+
+  return {
+    signIns: () =>
+      callShop(
+        client,
+        shop,
+        "GET /v1/web/vault/sign-ins",
+        undefined,
+        (body) => {
+          if (!isRecord(body) || !Array.isArray(body.signIns)) return null;
+          const items = body.signIns.map(signInOf);
+          return items.every((s): s is SignInItem => s !== null) ? items : null;
+        },
+        options,
+      ),
+    add: (s, password) =>
+      callShop(client, shop, "POST /v1/web/vault/sign-ins", { site: s.site, origins: [...s.origins], username: s.username, password, members: [...s.members] }, one, options),
+    setPassword: (id, password) => callShop(client, shop, "POST /v1/web/vault/sign-ins/password", { signInId: id, password }, one, options),
+    setMembers: (id, members) => callShop(client, shop, "POST /v1/web/vault/sign-ins/members", { signInId: id, members: [...members] }, one, options),
+    rename: (id, site) => callShop(client, shop, "POST /v1/web/vault/sign-ins/rename", { signInId: id, site }, one, options),
+    change: (id, origins, username, password) =>
+      callShop(client, shop, "POST /v1/web/vault/sign-ins/change", { signInId: id, origins: [...origins], username, password }, one, options),
+    remove: (id) =>
+      callShop(client, shop, "POST /v1/web/vault/sign-ins/remove", { signInId: id }, (body) => (isRecord(body) && body.removed === true && body.signInId === id ? id : null), options),
+    outposts: () =>
+      callShop(
+        client,
+        shop,
+        "GET /v1/web/vault/outposts",
+        undefined,
+        (body) => {
+          if (!isRecord(body) || !Array.isArray(body.outposts)) return null;
+          const items = body.outposts.map(outpostOf);
+          return items.every((o): o is OutpostItem => o !== null) ? items : null;
+        },
+        options,
+      ),
+    renameOutpost: (id, name) => callShop(client, shop, "POST /v1/web/vault/outposts/rename", { outpostId: id, name }, outpost, options),
+    removeOutpost: (id) =>
+      callShop(client, shop, "POST /v1/web/vault/outposts/remove", { outpostId: id }, (body) => (isRecord(body) && body.removed === true && body.outpostId === id ? id : null), options),
+    google: () => callShop(client, shop, "GET /v1/web/google", undefined, googleOf, options),
+    connect: () => callShop(client, shop, "POST /v1/web/google/connect", {}, cloudConsentUrl, options),
+    disconnect: async () => {
+      const got = await callShop(client, shop, "POST /v1/web/google/disconnect", {}, (body) => (isRecord(body) && body.disconnected === true ? true : null), options);
+      return got.ok ? { ok: true, value: null } : got;
+    },
+    books: (month) => callShop(client, shop, "POST /v1/web/google/books", { month }, booksOf, options),
+    ...(openExternal ? { openExternal } : {}),
+  };
+}
+
+// ---- Data controls ----------------------------------------------------------------------------------------------------
+
+/** Saves `body` as a JSON file through a temporary Blob link. */
+export function downloadExportFile(name: string, body: string): void {
+  const url = URL.createObjectURL(new Blob([body], { type: "application/json" }));
+  const link = document.createElement("a");
+  link.href = url;
+  link.download = name;
+  link.rel = "noopener";
+  document.body.append(link);
+  link.click();
+  link.remove();
+  setTimeout(() => URL.revokeObjectURL(url), 0);
+}
+
+/** Safe export file name carrying the workspace slug and UTC date. */
+export function cloudExportName(shop: string, at: number): string {
+  const safe = shop.toLowerCase().replace(/[^a-z0-9]+/g, "-").replace(/^-+|-+$/g, "") || "workspace";
+  return `manut-ai-export-${safe}-${new Date(at).toISOString().slice(0, 10)}.json`;
+}
+
+/** Exact confirmation held in memory for this session after an incomplete or unconfirmed account deletion so the retry
+ *  resubmits it unchanged (docs/decisions/344b-sites-data.md). Never persisted to storage. */
+let heldCloudDeletion: OwnedConfirmation | null = null;
+
+/** Whether a stopped account deletion is waiting to be finished. */
+export function hasHeldCloudDeletion(): boolean {
+  return heldCloudDeletion !== null;
+}
+
+/** Clears held deletion state (for tests). */
+export function forgetHeldCloudDeletion(): void {
+  heldCloudDeletion = null;
+}
+
+export interface CloudDataOptions extends CloudControlOptions {
+  /** Called once `POST /v1/web/account/deletion` returns 200 `{ deleted: true }`. */
+  readonly onDeleted: () => void;
+  /** Called once `POST /v1/web/chat/threads/remove` confirms deletion so the host can erase sealed offline copies and refresh. */
+  readonly onChatRemoved?: (chatId: string) => void;
+  readonly save?: (name: string, body: string) => void;
+}
+
+/** Data controls adapter over `CloudClient` for one owned workspace and the person's account deletion. */
+export function cloudDataApi(
+  client: CloudClient,
+  shop: string,
+  workspaces: readonly CloudWorkspace[],
+  options: CloudDataOptions,
+): DataApi {
+  const now = options.now ?? Date.now;
+  const save = options.save ?? downloadExportFile;
+  const online = options.isOnline ?? isNavigatorOnline;
+  const held = new Map<string, HeldAsk>();
+  let deleting = false;
+  const owned: OwnedConfirmation = workspaces.filter((one) => one.role === "owner").map((one) => ({ shop: one.id, name: one.name }));
+
+  return {
+    owned,
+    async exportData() {
+      const got = await callShop(client, shop, "GET /v1/web/tenant/export", undefined, (body) => (isRecord(body) && body.tenant === shop ? body : null), options);
+      if (!got.ok) return got;
+      const name = cloudExportName(shop, now());
+      try {
+        save(name, JSON.stringify(got.value, null, 2));
+      } catch {
+        return { ok: false, code: "save_failed" };
+      }
+      return { ok: true, value: name };
+    },
+    chats: () =>
+      callShop(
+        client,
+        shop,
+        "GET /v1/web/chat/threads",
+        undefined,
+        (body) => {
+          if (!isRecord(body) || !Array.isArray(body.threads)) return null;
+          const items = body.threads.map((t): ChatItem | null => {
+            if (!isRecord(t)) return null;
+            const id = text(t.id);
+            const title = text(t.title);
+            return id === null || title === null || typeof t.messageCount !== "number" ? null : { id, title, messageCount: t.messageCount };
+          });
+          return items.every((c): c is ChatItem => c !== null) ? items : null;
+        },
+        options,
+      ),
+
+    openChatRemoval: (chat) =>
+      callShop(
+        client,
+        shop,
+        "POST /v1/web/chat/threads/removal",
+        { id: chat.id, title: chat.title },
+        (body): RemovalAsk | null => {
+          try {
+            const request = isRecord(body) ? toKnownRequest(decodeRequest(body.request)) : undefined;
+            const detail = request && isRecord(request.detail) ? request.detail : null;
+            if (!request || request.kind !== "command" || !detail || !request.expiresAt || request.expiresAt <= now()) return null;
+            if (detail.action !== "chat.thread.remove" || detail.threadId !== chat.id || detail.title !== chat.title || detail.tenant !== shop) return null;
+            if (!request.options.some((o) => o.id === "remove" && o.effect === "approve") || !request.options.some((o) => o.id === "keep" && o.effect === "decline")) {
+              return null;
+            }
+            rememberHeld(held, request.id, { request, subject: chat.id, deciding: false, approved: false, spending: false, spent: false });
+            return { id: request.id, revision: request.revision };
+          } catch {
+            return null;
+          }
+        },
+        options,
+      ),
+
+    async decideChatRemoval(ask, approve) {
+      const mine = held.get(ask.id);
+      if (!mine || mine.request.revision !== ask.revision || mine.spent || mine.spending || mine.approved) {
+        return { ok: false, code: "approval_required" };
+      }
+      if (mine.deciding) return { ok: false, code: "approval_consumed" };
+      if (mine.request.expiresAt !== undefined && mine.request.expiresAt <= now()) return { ok: false, code: "approval_expired" };
+      mine.deciding = true;
+      try {
+        const got = await callShop(
+          client,
+          shop,
+          "POST /v1/web/chat/threads/removal/decision",
+          { approval: ask.id, seenRevision: ask.revision, approve },
+          (body) => {
+            try {
+              const decision = isRecord(body) ? decodeDecision(body.decision) : null;
+              if (!decision || decision.requestId !== ask.id || decision.seenRevision !== ask.revision || decision.role !== "owner" || !decision.decidedBy) return null;
+              return decision.optionId === (approve ? "remove" : "keep") ? approve : null;
+            } catch {
+              return null;
+            }
+          },
+          options,
+        );
+        if (!got.ok) return got;
+        mine.approved = approve;
+        if (!approve) held.delete(ask.id);
+        return { ok: true, value: null };
+      } finally {
+        mine.deciding = false;
+      }
+    },
+
+    async removeChat(chat, ask) {
+      const mine = held.get(ask.id);
+      if (!mine || mine.subject !== chat.id || !mine.approved) return { ok: false, code: "approval_required" };
+      if (mine.spent || mine.spending || mine.deciding) return { ok: false, code: "approval_consumed" };
+      if (mine.request.expiresAt !== undefined && mine.request.expiresAt <= now()) return { ok: false, code: "approval_expired" };
+      mine.spending = true;
+      try {
+        const got = await callShop(
+          client,
+          shop,
+          "POST /v1/web/chat/threads/remove",
+          { id: chat.id, approval: ask.id },
+          (body) => (isRecord(body) && body.id === chat.id ? chat.id : null),
+          options,
+        );
+        if (!got.ok) return got;
+        mine.spent = true;
+        held.delete(ask.id);
+        options.onChatRemoved?.(chat.id);
+        return { ok: true, value: null };
+      } finally {
+        mine.spending = false;
+      }
+    },
+
+    pending: () => heldCloudDeletion,
+
+    async deleteAccount(confirmation) {
+      // Offline before sending: the request never left the device, so keep prior held state unchanged.
+      if (!online()) return { ok: false, code: "network" };
+      if (deleting) return { ok: false, code: "deletion_running" };
+      deleting = true;
+      try {
+        const result = await client.accountDeletion(confirmation);
+        if (!result.ok) {
+          // The request left the device and its outcome is unknown, so hold the confirmation for Finish deleting.
+          heldCloudDeletion = confirmation;
+          return { ok: false, code: "network" };
+        }
+        const answer = result.value;
+        const code = isRecord(answer.body) ? text(answer.body.error) : null;
+        if (answer.status === 200 && isRecord(answer.body) && answer.body.deleted === true) {
+          heldCloudDeletion = null;
+          options.onDeleted();
+          return { ok: true, value: null };
+        }
+        if (answer.status === 500 && code === "deletion_incomplete") {
+          heldCloudDeletion = confirmation;
+          return { ok: false, code };
+        }
+        if (code === "signed_out" || code === "deletion_running" || answer.status === 401) {
+          if (code === "signed_out" || answer.status === 401) options.onEnded?.();
+          return { ok: false, code: code ?? "signed_out" };
+        }
+        if (answer.status === 503 || answer.status === 429 || code === "account_unavailable" || code === "rate_limited") {
+          return { ok: false, code: code ?? (answer.status === 429 ? "rate_limited" : "account_unavailable") };
+        }
+        heldCloudDeletion = null;
+        return { ok: false, code: code ?? "bad_response" };
+      } finally {
+        deleting = false;
+      }
+    },
+  };
+}
+
+/** Account-only Data controls adapter for finishing a stopped account deletion when no owned workspaces remain. */
+export function cloudAccountOnlyDataApi(client: CloudClient, options: CloudDataOptions): DataApi {
+  const refused = () => Promise.resolve({ ok: false as const, code: "no_workspace" });
+  return {
+    ...cloudDataApi(client, "", [], options),
+    accountOnly: true,
+    exportData: refused,
+    chats: refused,
+    openChatRemoval: refused,
+    decideChatRemoval: refused,
+    removeChat: refused,
+  };
+}
+
+// ---- Host controls seam -----------------------------------------------------------------------------------------------
+
+export interface CloudControlsInput {
+  readonly client: CloudClient;
+  readonly workspace: CloudWorkspace | null;
+  readonly workspaces: readonly CloudWorkspace[];
+  readonly words: Pick<ControlsWords, "sourceOwner" | "sourceLearned">;
+  readonly now: () => number;
+  readonly onEnded: () => void;
+  readonly onDeleted: () => void;
+  readonly onChatRemoved?: (chatId: string) => void;
+}
+
+export interface CloudControlsBundle {
+  readonly scheduled: ScheduledApi | null;
+  readonly customize: CustomizeApi | null;
+  readonly sites: SitesApi | null;
+  readonly data: DataApi | null;
+  readonly readBudget: (() => Promise<{ spentSatang: number; capSatang: number } | null>) | null;
+  readonly hasPendingDeletion: boolean;
+}
+
+/** Factory a host hands to `MobileHost.controls` to wire live More and Settings controls over the signed-in cloud client. */
+export type CloudControlsFactory = (input: CloudControlsInput) => CloudControlsBundle;
+
+export interface CloudControlsFactoryOptions {
+  readonly save?: (name: string, body: string) => void;
+  readonly isOnline?: () => boolean;
+  readonly openExternal?: (url: string) => void;
+}
+
+/** Builds a `CloudControlsFactory` enforcing owner vs helper scoping identically to `/app/` (344a, 344b, 344d). */
+export function createCloudControlsFactory(factoryOptions: CloudControlsFactoryOptions = {}): CloudControlsFactory {
+  return (input) => {
+    const { client, workspace, workspaces, words, now, onEnded, onDeleted, onChatRemoved } = input;
+    const base: CloudControlOptions = {
+      now,
+      onEnded,
+      ...(factoryOptions.isOnline ? { isOnline: factoryOptions.isOnline } : {}),
+    };
+    const owns = workspace !== null && workspace.role === "owner";
+    const pending = hasHeldCloudDeletion();
+    const dataOptions: CloudDataOptions = {
+      ...base,
+      onDeleted,
+      ...(onChatRemoved ? { onChatRemoved } : {}),
+      ...(factoryOptions.save ? { save: factoryOptions.save } : {}),
+    };
+    const sitesOptions: CloudSitesOptions = {
+      ...base,
+      ...(factoryOptions.openExternal ? { openExternal: factoryOptions.openExternal } : {}),
+    };
+    return {
+      scheduled: owns && workspace ? cloudScheduledApi(client, workspace.id, base) : null,
+      customize: owns && workspace ? cloudCustomizeApi(client, workspace.id, words, base) : null,
+      sites: owns && workspace ? cloudSitesApi(client, workspace.id, sitesOptions) : null,
+      data: owns && workspace
+        ? cloudDataApi(client, workspace.id, workspaces, dataOptions)
+        : pending
+          ? cloudAccountOnlyDataApi(client, dataOptions)
+          : null,
+      // Budget is asked for both owners and helpers (helpers with a `sales` grant receive integer satang; others get `owner_only`).
+      readBudget: workspace ? () => readCloudBudget(client, workspace.id, base) : null,
+      hasPendingDeletion: pending,
+    };
+  };
+}

@@ -77,6 +77,7 @@ describe("phone MobilePrefsStore over Tauri manut-prefs plugin", () => {
       pinnedTabs: ["needs", "code"],
       pinnedIds: ["thread:1", "lane_2"],
       tabLabels: true,
+      activeWorkspace: "t_2",
       ...({ secretToken: "never-sent" } as object),
     });
 
@@ -93,6 +94,7 @@ describe("phone MobilePrefsStore over Tauri manut-prefs plugin", () => {
       pinnedTabs: ["needs", "code"],
       pinnedIds: ["thread:1", "lane_2"],
       tabLabels: true,
+      activeWorkspace: "t_2",
     });
 
     // A fresh store hydrates from the persisted UserDefaults document without writing.
@@ -104,6 +106,7 @@ describe("phone MobilePrefsStore over Tauri manut-prefs plugin", () => {
       pinnedTabs: ["needs", "code"],
       pinnedIds: ["thread:1", "lane_2"],
       tabLabels: true,
+      activeWorkspace: "t_2",
     });
 
     await store.reset();
@@ -141,6 +144,7 @@ describe("phone MobilePrefsStore over Tauri manut-prefs plugin", () => {
       pinnedTabs: ["needs", "machines"],
       pinnedIds: ["ok-1", "ok_2"],
       tabLabels: false,
+      activeWorkspace: null,
     });
     expect(calls).toEqual(["plugin:manut-prefs|read"]);
   });
@@ -200,6 +204,7 @@ describe("phone MobilePrefsStore over Tauri manut-prefs plugin", () => {
       pinnedTabs: ["shops"],
       pinnedIds: [],
       tabLabels: false,
+      activeWorkspace: null,
     });
     expect(written).toHaveLength(1);
     expect(JSON.parse(written[0]!)).toEqual(store.get());
@@ -240,6 +245,7 @@ describe("phone MobilePrefsStore over Tauri manut-prefs plugin", () => {
       pinnedTabs: ["needs", "code"],
       pinnedIds: [],
       tabLabels: false,
+      activeWorkspace: null,
     });
     expect(backing.text).toBe(serializeMobilePrefs(store.get()));
 

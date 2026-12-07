@@ -27,10 +27,14 @@ export { SEARCH_WORD_KEYS, SETTINGS_WORD_KEYS, settingsWordsOf, type SettingsWor
 export type { ControlsWords } from "./controls/words";
 export type { DataWords, SitesWords } from "./controls/dataWords";
 export {
-  cloudClient, webTransport, workspacesOf,
+  CLOUD_SHOP_ROUTES, cloudClient, webTransport, workspacesOf,
   type CloudAnswer, type CloudClient, type CloudMethod, type CloudRefusal, type CloudReply, type CloudRequest, type CloudResult,
-  type CloudSession, type CloudTransport, type CloudWorkspace, type CodeSent,
+  type CloudSession, type CloudShopRoute, type CloudTransport, type CloudWorkspace, type CodeSent,
 } from "./cloud/client";
+export {
+  createCloudControlsFactory, forgetHeldCloudDeletion, hasHeldCloudDeletion, cloudConsentUrl, cloudExportName,
+  type CloudControlsBundle, type CloudControlsFactory, type CloudControlsFactoryOptions, type CloudControlsInput,
+} from "./controls/cloudControls";
 export { CloudAccount, CloudSessionProvider, codeFrom, normalizeEmail, useCloudAccount, useCloudSession, type CloudPhase, type CloudSessionValue } from "./cloud/CloudAccount";
 export {
   COMPANION_PAGE, finalCompanionRefusal, openCompanion, readCanSend, readOlder, RECONCILE_MS, refusalOf, sendToCompanion,

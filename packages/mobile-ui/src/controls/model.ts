@@ -164,6 +164,8 @@ export interface SitesApi {
   disconnect(): Promise<Done<null>>;
   /** Asks Ton to send a month (`YYYY-MM`) of the books; the append itself asks the owner first, in Needs you. */
   books(month: string): Promise<Done<BooksRun>>;
+  /** Optional external browser seam for opening verified Google OAuth URLs outside the WebView (item 344d). */
+  openExternal?: (url: string) => void;
 }
 
 /** One chat as Data controls lists it for deleting. */

@@ -358,9 +358,24 @@ export function useCloudAccount(client: CloudClient, w: CloudWords, clock: () =>
     });
   }
 
+  /** Ends the signed-in session in memory and wipes the sealed offline copy after `POST /v1/web/account/deletion`
+   *  answered 200. Invalidates any in-flight workspace check and sends no sign-out request, since the server already
+   *  deleted the account and cleared every session cookie. */
+  async function accountDeleted(): Promise<void> {
+    seq.current += 1;
+    await signedOut();
+    if (!live.current) return;
+    setCode("");
+    setEmailError(null);
+    setCodeError(null);
+    setNotice(null);
+    setSignOutError(null);
+    setPhase({ name: "out" });
+  }
+
   return {
     phase, email, code, busy, emailError, codeError, notice, signOutError, waitLeft,
-    check, start, cancel, sendCode, resend, signIn, typeCode, typeEmail, anotherEmail, signOut,
+    check, start, cancel, sendCode, resend, signIn, typeCode, typeEmail, anotherEmail, signOut, accountDeleted,
   };
 }
 

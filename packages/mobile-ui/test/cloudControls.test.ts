@@ -1,0 +1,455 @@
+// Shared cloud controls adapter tests (item 344d): allowlist and shop scoping on CloudClient, POST never retries on 401,
+// approval-core local checks for night allowance and 3-step routine/memory/chat removals (including double-spend and
+// MAX_HELD_ASKS + 1 cap), integer satang budget parsing, vault password secrecy and Google OAuth host guard, export
+// tenant check, account deletion held-confirmation rules and Keychain forget on 200, and offline mutation blocking.
+import { encodeDecision, encodeRequest } from "@manut/approval-core";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { cloudClient, type CloudReply, type CloudRequest, type CloudTransport, type CloudWorkspace } from "../src/cloud/client";
+import {
+  MAX_HELD_ASKS,
+  cloudAccountOnlyDataApi,
+  cloudConsentUrl,
+  cloudCustomizeApi,
+  cloudDataApi,
+  cloudScheduledApi,
+  cloudSitesApi,
+  createCloudControlsFactory,
+  forgetHeldCloudDeletion,
+  hasHeldCloudDeletion,
+  readCloudBudget,
+} from "../src/controls/cloudControls";
+import { pickActiveWorkspace } from "../src/frame/usePhoneControls";
+import { en } from "../src/strings/app";
+
+const NOW = Date.parse("2026-12-07T03:00:00Z");
+const SHOP = "shop_a";
+const SECRET = "vault-secret-344d";
+const WORDS = { sourceOwner: en.controls.sourceOwner, sourceLearned: en.controls.sourceLearned };
+
+function deferred<T>() {
+  let resolve!: (value: T) => void;
+  const promise = new Promise<T>((res) => {
+    resolve = res;
+  });
+  return { promise, resolve };
+}
+
+function makeTransport(handler: (request: CloudRequest, index: number) => CloudReply | Promise<CloudReply>) {
+  const sent: CloudRequest[] = [];
+  let forgotten = 0;
+  const transport: CloudTransport = {
+    send: async (request) => {
+      const idx = sent.length;
+      sent.push(request);
+      return handler(request, idx);
+    },
+    forget: async () => {
+      forgotten += 1;
+      return true;
+    },
+    mayHaveSession: async () => forgotten === 0,
+  };
+  return { client: cloudClient(transport), sent, forgotten: () => forgotten };
+}
+
+function makeCommandRequest(
+  id: string,
+  detail: Record<string, unknown>,
+  options: { revision?: number; expiresAt?: number; omitRemove?: boolean } = {},
+) {
+  return encodeRequest({
+    id,
+    kind: "command",
+    revision: options.revision ?? 1,
+    createdAt: NOW - 10_000,
+    expiresAt: options.expiresAt ?? NOW + 600_000,
+    options: options.omitRemove
+      ? [{ id: "keep", label: "Keep", effect: "decline" }]
+      : [
+          { id: "remove", label: "Remove", effect: "approve" },
+          { id: "keep", label: "Keep", effect: "decline" },
+        ],
+    detail,
+  });
+}
+
+function makeOwnerDecision(requestId: string, optionId: "remove" | "keep", seenRevision = 1, role: "owner" | "helper" = "owner") {
+  return encodeDecision({
+    requestId,
+    optionId,
+    seenRevision,
+    role,
+    decidedBy: "owner-1",
+    decidedAt: NOW,
+  });
+}
+
+beforeEach(() => {
+  forgetHeldCloudDeletion();
+});
+
+afterEach(() => {
+  vi.restoreAllMocks();
+});
+
+describe("CloudClient.webShop and accountDeletion transport rules", () => {
+  it("puts shop in query on GET, in body on POST (never overwritten by fields.shop), and refuses non-allowlisted routes", async () => {
+    const { client, sent } = makeTransport(() => ({ status: 200, body: { ok: true } }));
+    const getRes = await client.webShop({ workspace: SHOP, route: "GET /v1/web/budget" });
+    expect(getRes.ok).toBe(true);
+    const postRes = await client.webShop({
+      workspace: SHOP,
+      route: "POST /v1/web/memory/remember",
+      fields: { text: "Open daily", shop: "evil_shop" },
+    });
+    expect(postRes.ok).toBe(true);
+    const refused = await client.webShop({ workspace: SHOP, route: "POST /v1/web/team/pause" as never });
+    expect(refused).toEqual({ ok: false, refusal: { kind: "failed" } });
+
+    expect(sent).toEqual([
+      { method: "GET", path: "/v1/web/budget", query: { shop: SHOP } },
+      { method: "POST", path: "/v1/web/memory/remember", body: { text: "Open daily", shop: SHOP } },
+    ]);
+  });
+
+  it("retries GET once on 401 signed_out through the refresh gate, and NEVER retries POST writes on 401", async () => {
+    const { client, sent } = makeTransport((req, idx) => {
+      if (req.method === "GET" && idx === 0) return { status: 401, body: { error: "signed_out" } };
+      if (req.method === "GET") return { status: 200, body: { spentSatang: 100, capSatang: 500 } };
+      return { status: 401, body: { error: "signed_out" } };
+    });
+    const budget = await client.webShop({ workspace: SHOP, route: "GET /v1/web/budget" });
+    expect(budget).toEqual({ ok: true, value: { status: 200, body: { spentSatang: 100, capSatang: 500 } } });
+    expect(sent.filter((r) => r.method === "GET")).toHaveLength(2);
+
+    const write = await client.webShop({ workspace: SHOP, route: "POST /v1/web/routines/pause", fields: { routineId: "r1" } });
+    expect(write).toEqual({ ok: true, value: { status: 401, body: { error: "signed_out" } } });
+    expect(sent.filter((r) => r.path === "/v1/web/routines/pause")).toHaveLength(1);
+
+    const del = await client.accountDeletion([{ shop: SHOP, name: "Baan Mali" }]);
+    expect(del).toEqual({ ok: true, value: { status: 401, body: { error: "signed_out" } } });
+    expect(sent.filter((r) => r.path === "/v1/web/account/deletion")).toHaveLength(1);
+  });
+
+  it("sends exact { owned: [{ shop, name }] } on accountDeletion and forgets Keychain jar on 200 { deleted: true }", async () => {
+    const { client, sent, forgotten } = makeTransport(() => ({ status: 200, body: { deleted: true } }));
+    const extra = [{ shop: SHOP, name: "Baan Mali", extra: "drop-me" } as { shop: string; name: string }];
+    const res = await client.accountDeletion(extra);
+    expect(res).toEqual({ ok: true, value: { status: 200, body: { deleted: true } } });
+    expect(sent).toEqual([
+      { method: "POST", path: "/v1/web/account/deletion", body: { owned: [{ shop: SHOP, name: "Baan Mali" }] } },
+    ]);
+    expect(forgotten()).toBe(1);
+  });
+});
+
+describe("cloudScheduledApi approval-core rules", () => {
+  const night = {
+    id: "rt-night",
+    name: "Night replies",
+    when: "Every night 21:00 to 08:00",
+    action: "reply",
+    timeZone: "Asia/Bangkok",
+    paused: false,
+    next: "2026-12-07T14:00:00Z",
+    trigger: { kind: "window", from: "21:00", to: "08:00" },
+    allowable: true,
+    allowance: null,
+  };
+  const brief = { ...night, id: "rt-brief", name: "Morning brief", action: "brief", allowable: false };
+  const daytime = { ...night, id: "rt-day", name: "Day replies", trigger: { kind: "window", from: "09:00", to: "17:00" }, allowable: false };
+
+  it("refuses ineligible routines locally via approval-core grantAllowance and sends order_status_reply for eligible night reply", async () => {
+    const { client, sent } = makeTransport((req) => {
+      if (req.path === "/v1/web/routines") return { status: 200, body: { routines: [night, brief, daytime] } };
+      return { status: 200, body: { routine: { ...night, allowance: { from: "21:00", to: "08:00" } } } };
+    });
+    const api = cloudScheduledApi(client, SHOP, { now: () => NOW });
+    const list = await api.list();
+    expect(list.ok).toBe(true);
+    expect(await api.allow("rt-brief")).toEqual({ ok: false, code: "not_a_reply_routine" });
+    expect(await api.allow("rt-day")).toEqual({ ok: false, code: "not_a_night_window" });
+    expect(await api.allow("missing")).toEqual({ ok: false, code: "not_found" });
+    expect(sent).toHaveLength(1);
+
+    const granted = await api.allow("rt-night");
+    expect(granted.ok && granted.value.night).toEqual({ from: "21:00", to: "08:00" });
+    expect(sent[1]).toEqual({
+      method: "POST",
+      path: "/v1/web/routines/allowance",
+      body: { routineId: "rt-night", scope: "order_status_reply", shop: SHOP },
+    });
+  });
+
+  it("enforces 3-step routine removal, single-use concurrent guard, and MAX_HELD_ASKS + 1 eviction", async () => {
+    let askCounter = 0;
+    const step2Gate = deferred<CloudReply>();
+    const step3Gate = deferred<CloudReply>();
+    const { client, sent } = makeTransport((req) => {
+      if (req.path === "/v1/web/routines/removal") {
+        askCounter += 1;
+        const body = req.body as { routineId: string; name: string };
+        return {
+          status: 200,
+          body: {
+            request: makeCommandRequest(`ask-${askCounter}`, {
+              action: "routine.remove",
+              routineId: body.routineId,
+              name: body.name,
+              tenant: SHOP,
+            }),
+          },
+        };
+      }
+      if (req.path === "/v1/web/routines/removal/decision") return step2Gate.promise;
+      if (req.path === "/v1/web/routines/remove") return step3Gate.promise;
+      return { status: 404, body: { error: "not_found" } };
+    });
+
+    const api = cloudScheduledApi(client, SHOP, { now: () => NOW });
+    const item = { id: "rt-1", name: "Daily check", when: "08:00", paused: false, next: null, night: null, window: null };
+
+    // Limit + 1: opening MAX_HELD_ASKS + 1 asks evicts the oldest ask (`ask-1`) while keeping the latest.
+    const firstAsk = await api.openRemoval(item);
+    expect(firstAsk).toEqual({ ok: true, value: { id: "ask-1", revision: 1 } });
+    let lastAsk = firstAsk;
+    for (let i = 0; i < MAX_HELD_ASKS; i += 1) {
+      lastAsk = await api.openRemoval(item);
+    }
+    expect(await api.decideRemoval({ id: "ask-1", revision: 1 }, true)).toEqual({ ok: false, code: "approval_required" });
+    expect(lastAsk.ok).toBe(true);
+    if (!lastAsk.ok) return;
+
+    // Step 3 without step 2 is refused locally.
+    expect(await api.remove("rt-1", lastAsk.value)).toEqual({ ok: false, code: "approval_required" });
+
+    // Concurrent second delivery of step 2 is refused locally without sending a second decision POST.
+    const firstDecide = api.decideRemoval(lastAsk.value, true);
+    const secondDecide = await api.decideRemoval(lastAsk.value, true);
+    expect(secondDecide).toEqual({ ok: false, code: "approval_consumed" });
+    step2Gate.resolve({ status: 200, body: { decision: makeOwnerDecision(lastAsk.value.id, "remove", lastAsk.value.revision) } });
+    expect(await firstDecide).toEqual({ ok: true, value: null });
+    expect(sent.filter((r) => r.path === "/v1/web/routines/removal/decision")).toHaveLength(1);
+    // Re-deciding an already approved ask is also refused locally.
+    expect(await api.decideRemoval(lastAsk.value, true)).toEqual({ ok: false, code: "approval_required" });
+
+    // Concurrent second delivery of step 3 is refused locally without sending a second POST.
+    const firstRemove = api.remove("rt-1", lastAsk.value);
+    const secondRemove = await api.remove("rt-1", lastAsk.value);
+    expect(secondRemove).toEqual({ ok: false, code: "approval_consumed" });
+    step3Gate.resolve({ status: 200, body: { removed: "rt-1" } });
+    expect(await firstRemove).toEqual({ ok: true, value: "rt-1" });
+    expect(sent.filter((r) => r.path === "/v1/web/routines/remove")).toHaveLength(1);
+  });
+});
+
+describe("cloudCustomizeApi and readCloudBudget", () => {
+  it("refuses 3-step Forget if tenant mismatches, decision declines, or ask expired", async () => {
+    let time = NOW;
+    const { client, sent } = makeTransport((req) => {
+      if (req.path === "/v1/web/memory/removal") {
+        const body = req.body as { id: string; text: string };
+        return {
+          status: 200,
+          body: {
+            request: makeCommandRequest(`f-${body.id}`, {
+              action: "memory.forget",
+              factId: body.id,
+              text: body.text,
+              tenant: body.id === "wrong-shop" ? "other_shop" : SHOP,
+            }),
+          },
+        };
+      }
+      if (req.path === "/v1/web/memory/removal/decision") {
+        const body = req.body as { approval: string; approve: boolean; seenRevision: number };
+        return {
+          status: 200,
+          body: { decision: makeOwnerDecision(body.approval, body.approve ? "remove" : "keep", body.seenRevision) },
+        };
+      }
+      return { status: 200, body: { id: "f1" } };
+    });
+
+    const api = cloudCustomizeApi(client, SHOP, WORDS, { now: () => time });
+    const badTenant = await api.openForget({ id: "wrong-shop", text: "X", status: "confirmed", source: "", corrected: false });
+    expect(badTenant).toEqual({ ok: false, code: "bad_response" });
+
+    const fact = { id: "f1", text: "Closed Mondays", status: "confirmed" as const, source: "", corrected: false };
+    const opened = await api.openForget(fact);
+    expect(opened.ok).toBe(true);
+    if (!opened.ok) return;
+    expect(await api.decideForget(opened.value, false)).toEqual({ ok: true, value: null });
+    expect(await api.forget(fact, opened.value)).toEqual({ ok: false, code: "approval_required" });
+
+    const opened2 = await api.openForget(fact);
+    expect(opened2.ok).toBe(true);
+    if (!opened2.ok) return;
+    expect(await api.decideForget(opened2.value, true)).toEqual({ ok: true, value: null });
+    time = NOW + 700_000;
+    expect(await api.forget(fact, opened2.value)).toEqual({ ok: false, code: "approval_expired" });
+    expect(sent.filter((r) => r.path === "/v1/web/memory/forget")).toHaveLength(0);
+  });
+
+  it("reads budget strictly as non-negative integer satang and rejects floats, negatives, and owner_only", async () => {
+    const cases: Array<[CloudReply, { spentSatang: number; capSatang: number } | null]> = [
+      [{ status: 200, body: { spentSatang: 0, capSatang: 50_000 } }, { spentSatang: 0, capSatang: 50_000 }],
+      [{ status: 200, body: { spentSatang: 18_725, capSatang: 50_000 } }, { spentSatang: 18_725, capSatang: 50_000 }],
+      [{ status: 200, body: { spentSatang: 18.75, capSatang: 50_000 } }, null],
+      [{ status: 200, body: { spentSatang: -1, capSatang: 50_000 } }, null],
+      [{ status: 403, body: { error: "owner_only" } }, null],
+    ];
+    for (const [reply, expected] of cases) {
+      const { client } = makeTransport(() => reply);
+      expect(await readCloudBudget(client, SHOP)).toEqual(expected);
+    }
+  });
+});
+
+describe("cloudSitesApi and cloudDataApi security and offline rules", () => {
+  it("validates Google OAuth URL strictly to https://accounts.google.com and never logs passwords", async () => {
+    expect(cloudConsentUrl({ url: "https://accounts.google.com/o/oauth2/v2/auth?state=1" })).toBe(
+      "https://accounts.google.com/o/oauth2/v2/auth?state=1",
+    );
+    for (const bad of [
+      "http://accounts.google.com/o/oauth2/v2/auth",
+      "https://evil.example/accounts.google.com",
+      "https://accounts.google.com.evil.example/auth",
+      "javascript:alert(1)",
+    ]) {
+      expect(cloudConsentUrl({ url: bad })).toBeNull();
+    }
+
+    const opened: string[] = [];
+    const logs: unknown[][] = [];
+    for (const level of ["log", "info", "warn", "error", "debug"] as const) {
+      vi.spyOn(console, level).mockImplementation((...args: unknown[]) => void logs.push(args));
+    }
+    const { client } = makeTransport((req) => {
+      if (req.path === "/v1/web/vault/sign-ins") {
+        return {
+          status: 200,
+          body: {
+            signIn: {
+              id: "si-1",
+              site: "Lazada",
+              origins: ["https://sellercenter.lazada.co.th"],
+              username: "fon",
+              members: ["nam"],
+              state: "working",
+              passwordSetAt: "2026-12-07T00:00:00Z",
+            },
+          },
+        };
+      }
+      return { status: 200, body: { url: "https://accounts.google.com/o/oauth2/v2/auth?s=1" } };
+    });
+    const sites = cloudSitesApi(client, SHOP, { openExternal: (u) => opened.push(u) });
+    const added = await sites.add(
+      { site: "Lazada", origins: ["https://sellercenter.lazada.co.th"], username: "fon", members: ["nam"] },
+      SECRET,
+    );
+    expect(added.ok).toBe(true);
+    expect(JSON.stringify(added)).not.toContain(SECRET);
+    expect(JSON.stringify(logs)).not.toContain(SECRET);
+
+    sites.openExternal?.("https://evil.example/phish");
+    sites.openExternal?.("https://evil@accounts.google.com/o/oauth2/v2/auth?s=1");
+    sites.openExternal?.("https://accounts.google.com:8443/o/oauth2/v2/auth?s=1");
+    sites.openExternal?.("https://accounts.google.com/o/oauth2/v2/auth?s=1");
+    expect(opened).toEqual(["https://accounts.google.com/o/oauth2/v2/auth?s=1"]);
+  });
+
+  it("blocks all mutations cleanly when offline without calling transport or mutating held deletion state", async () => {
+    let online = false;
+    const { client, sent } = makeTransport(() => ({ status: 200, body: {} }));
+    const ws: CloudWorkspace = { id: SHOP, name: "Baan Mali", ownerName: "Fon", role: "owner", you: "o-1", ready: true };
+    const factory = createCloudControlsFactory({ isOnline: () => online, save: () => {} });
+    const bundle = factory({
+      client,
+      workspace: ws,
+      workspaces: [ws],
+      words: WORDS,
+      now: () => NOW,
+      onEnded: () => {},
+      onDeleted: () => {},
+    });
+
+    expect(await bundle.scheduled!.pause("rt-1")).toEqual({ ok: false, code: "network" });
+    expect(await bundle.customize!.remember("Closed Sunday")).toEqual({ ok: false, code: "network" });
+    expect(await bundle.sites!.remove("si-1")).toEqual({ ok: false, code: "network" });
+    expect(await bundle.data!.exportData()).toEqual({ ok: false, code: "network" });
+    expect(await bundle.data!.deleteAccount([{ shop: SHOP, name: "Baan Mali" }])).toEqual({ ok: false, code: "network" });
+    expect(sent).toHaveLength(0);
+    // Pre-flight offline refusal never sent the deletion, so nothing was held.
+    expect(hasHeldCloudDeletion()).toBe(false);
+
+    // Turning online allows requests through.
+    online = true;
+    await bundle.scheduled!.pause("rt-1");
+    expect(sent).toHaveLength(1);
+  });
+
+  it("holds confirmation across deletion_incomplete/503/429/401, allows accountOnly retry, and clears on 200 or name_mismatch", async () => {
+    const replies: CloudReply[] = [
+      { status: 500, body: { error: "deletion_incomplete" } },
+      { status: 503, body: { error: "account_unavailable" } },
+      { status: 429, body: { error: "rate_limited" } },
+      { status: 401, body: { error: "signed_out" } },
+      { status: 200, body: { deleted: true } },
+    ];
+    let deletedCount = 0;
+    let endedCount = 0;
+    const { client, forgotten } = makeTransport(() => replies.shift() ?? { status: 400, body: { error: "name_mismatch" } });
+    const ws: CloudWorkspace = { id: SHOP, name: "Baan Mali", ownerName: "Fon", role: "owner", you: "o-1", ready: true };
+    const api = cloudDataApi(client, SHOP, [ws], { onDeleted: () => (deletedCount += 1), onEnded: () => (endedCount += 1) });
+    const conf = [{ shop: SHOP, name: "Baan Mali" }];
+
+    expect(await api.deleteAccount(conf)).toEqual({ ok: false, code: "deletion_incomplete" });
+    expect(api.pending()).toEqual(conf);
+    expect(await api.deleteAccount(conf)).toEqual({ ok: false, code: "account_unavailable" });
+    expect(api.pending()).toEqual(conf);
+    expect(await api.deleteAccount(conf)).toEqual({ ok: false, code: "rate_limited" });
+    expect(api.pending()).toEqual(conf);
+    expect(await api.deleteAccount(conf)).toEqual({ ok: false, code: "signed_out" });
+    expect(api.pending()).toEqual(conf);
+    expect(endedCount).toBe(1);
+
+    // After signing back in with zero owned workspaces, accountOnlyDataApi finishes with the held confirmation.
+    const accountOnly = cloudAccountOnlyDataApi(client, { onDeleted: () => (deletedCount += 1), onEnded: () => (endedCount += 1) });
+    expect(accountOnly.accountOnly).toBe(true);
+    expect(await accountOnly.exportData()).toEqual({ ok: false, code: "no_workspace" });
+    expect(await accountOnly.deleteAccount(accountOnly.pending()!)).toEqual({ ok: true, value: null });
+    expect(hasHeldCloudDeletion()).toBe(false);
+    expect(deletedCount).toBe(1);
+    expect(forgotten()).toBe(1);
+  });
+
+  it("scopes factory strictly by owner vs helper role and picks active workspace safely", () => {
+    const ownerWs: CloudWorkspace = { id: "ws_1", name: "Baan Mali", ownerName: "Fon", role: "owner", you: "o-1", ready: true };
+    const helperWs: CloudWorkspace = { id: "ws_2", name: "Noi Studio", ownerName: "Noi", role: "helper", you: "h-1", ready: true };
+    const unreadyWs: CloudWorkspace = { id: "ws_3", name: "Pending", ownerName: "Fon", role: "owner", you: "o-1", ready: false };
+
+    expect(pickActiveWorkspace([ownerWs, helperWs], null)?.id).toBe("ws_1");
+    expect(pickActiveWorkspace([ownerWs, helperWs], "ws_2")?.id).toBe("ws_2");
+    expect(pickActiveWorkspace([ownerWs, helperWs], "ws_missing")?.id).toBe("ws_1");
+    expect(pickActiveWorkspace([ownerWs, unreadyWs], "ws_3")?.id).toBe("ws_1");
+
+    const { client } = makeTransport(() => ({ status: 200, body: {} }));
+    const factory = createCloudControlsFactory();
+    const helperBundle = factory({
+      client,
+      workspace: helperWs,
+      workspaces: [ownerWs, helperWs],
+      words: WORDS,
+      now: () => NOW,
+      onEnded: () => {},
+      onDeleted: () => {},
+    });
+    expect(helperBundle.scheduled).toBeNull();
+    expect(helperBundle.customize).toBeNull();
+    expect(helperBundle.sites).toBeNull();
+    expect(helperBundle.data).toBeNull();
+    expect(helperBundle.readBudget).not.toBeNull();
+  });
+});

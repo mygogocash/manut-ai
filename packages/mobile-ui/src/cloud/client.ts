@@ -91,6 +91,49 @@ export interface CloudAnswer {
   readonly body: unknown;
 }
 
+/** The exact shop-scoped `/v1/web/*` control routes the shared cloud client may call (items 344a, 344b, 344d).
+ *  Anything outside this set is refused before leaving the device. */
+export const CLOUD_SHOP_ROUTES = [
+  "GET /v1/web/routines",
+  "POST /v1/web/routines/pause",
+  "POST /v1/web/routines/resume",
+  "POST /v1/web/routines/removal",
+  "POST /v1/web/routines/removal/decision",
+  "POST /v1/web/routines/remove",
+  "POST /v1/web/routines/allowance",
+  "POST /v1/web/routines/allowance/revoke",
+  "GET /v1/web/memory",
+  "POST /v1/web/memory/remember",
+  "POST /v1/web/memory/confirm",
+  "POST /v1/web/memory/correct",
+  "POST /v1/web/memory/removal",
+  "POST /v1/web/memory/removal/decision",
+  "POST /v1/web/memory/forget",
+  "GET /v1/web/budget",
+  "GET /v1/web/vault/sign-ins",
+  "POST /v1/web/vault/sign-ins",
+  "POST /v1/web/vault/sign-ins/password",
+  "POST /v1/web/vault/sign-ins/members",
+  "POST /v1/web/vault/sign-ins/rename",
+  "POST /v1/web/vault/sign-ins/change",
+  "POST /v1/web/vault/sign-ins/remove",
+  "GET /v1/web/vault/outposts",
+  "POST /v1/web/vault/outposts/rename",
+  "POST /v1/web/vault/outposts/remove",
+  "GET /v1/web/google",
+  "POST /v1/web/google/connect",
+  "POST /v1/web/google/disconnect",
+  "POST /v1/web/google/books",
+  "GET /v1/web/tenant/export",
+  "GET /v1/web/chat/threads",
+  "POST /v1/web/chat/threads/removal",
+  "POST /v1/web/chat/threads/removal/decision",
+  "POST /v1/web/chat/threads/remove",
+] as const;
+
+export type CloudShopRoute = (typeof CLOUD_SHOP_ROUTES)[number];
+const ALLOWED_SHOP_ROUTES: ReadonlySet<string> = new Set(CLOUD_SHOP_ROUTES);
+
 export interface CloudClient {
   /** `POST /v1/auth/email/code` with exactly `{ email }`. Refusals: 429 `too_many_codes` (with `retryAfter`), 429
    *  `rate_limited`, 400 `invalid_request`, 400 `email_not_configured`. */
@@ -119,6 +162,12 @@ export interface CloudClient {
   companionSend(workspace: string, text: string): Promise<CloudResult<CloudAnswer>>;
   /** `GET /v1/web/feed?shop=[&before=]`: Manut's updates (item 333a), a helper's as the owner's switches allow, as `approvals`. */
   feed(workspace: string, before?: string): Promise<CloudResult<CloudAnswer>>;
+  /** One allowlisted shop-scoped control call (items 344a, 344b, 344d): `shop` goes in the query on GET and in the body
+   *  on POST (never replaced by `fields.shop`). GET retries once on 401 through the refresh gate; POST never retries. */
+  webShop(input: { workspace: string; route: CloudShopRoute; fields?: Readonly<Record<string, unknown>> }): Promise<CloudResult<CloudAnswer>>;
+  /** `POST /v1/web/account/deletion` with exactly `{ owned: [{ shop, name }] }` (items 344b, 344d): never retries on 401.
+   *  On 200 `{ deleted: true }`, resets the refresh gate and forgets this device's Keychain session jar immediately. */
+  accountDeletion(owned: readonly { readonly shop: string; readonly name: string }[]): Promise<CloudResult<CloudAnswer>>;
 }
 
 function isRecord(value: unknown): value is Record<string, unknown> {
@@ -324,6 +373,35 @@ export function cloudClient(transport: CloudTransport): CloudClient {
 
     feed: (workspace, before) =>
       answer({ method: "GET", path: "/v1/web/feed", query: { shop: workspace, ...(before === undefined ? {} : { before }) } }),
+
+    webShop: async (input) => {
+      if (!ALLOWED_SHOP_ROUTES.has(input.route)) return no({ kind: "failed" });
+      const [method, path] = input.route.split(" ") as ["GET" | "POST", string];
+      return answer(
+        method === "GET"
+          ? { method, path, query: { shop: input.workspace } }
+          : { method, path, body: { ...input.fields, shop: input.workspace } },
+      );
+    },
+
+    accountDeletion: async (owned) => {
+      // Exactly `{ owned: [{ shop, name }] }`: nothing else is copied in, and POST never retries on 401.
+      const result = await answer({
+        method: "POST",
+        path: "/v1/web/account/deletion",
+        body: { owned: owned.map(({ shop, name }) => ({ shop, name })) },
+      });
+      if (result.ok && result.value.status === 200 && isRecord(result.value.body) && result.value.body.deleted === true) {
+        // The server cleared every session cookie on 200; reset the refresh gate and wipe this device's Keychain jar immediately.
+        warm = false;
+        try {
+          await transport.forget();
+        } catch {
+          // The server already deleted the account; a device-side jar refusal must not mask the confirmed 200 outcome.
+        }
+      }
+      return result;
+    },
   };
 }
 
@@ -343,7 +421,12 @@ export function webTransport(options: { origin: string; fetch?: typeof fetch }):
       const web = request.path.startsWith("/v1/web/");
       const headers: Record<string, string> = { accept: "application/json" };
       if (web) headers["x-manut-web"] = "1";
-      const init: RequestInit = { method: request.method, headers, credentials: web ? "same-origin" : "omit" };
+      const init: RequestInit = {
+        method: request.method,
+        headers,
+        credentials: web ? "same-origin" : "omit",
+        ...(request.path === "/v1/web/tenant/export" ? { cache: "no-store" as const } : {}),
+      };
       if (request.body !== undefined) {
         headers["content-type"] = "application/json";
         init.body = JSON.stringify(request.body);

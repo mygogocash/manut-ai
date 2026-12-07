@@ -31,7 +31,7 @@ import {
 
 describe("mobile prefs schema and fail-closed validation", () => {
   it("exposes the exact allowlisted keys, enums, caps, and defaults", () => {
-    expect(MOBILE_PREFS_KEYS).toEqual(["theme", "oledDark", "textSize", "pinnedTabs", "pinnedIds", "tabLabels"]);
+    expect(MOBILE_PREFS_KEYS).toEqual(["theme", "oledDark", "textSize", "pinnedTabs", "pinnedIds", "tabLabels", "activeWorkspace"]);
     expect(MOBILE_THEMES).toEqual(["system", "light", "dark"]);
     expect(MOBILE_TEXT_SIZES).toEqual(["small", "medium", "large"]);
     expect(PINNABLE_TABS).toEqual([
@@ -56,6 +56,7 @@ describe("mobile prefs schema and fail-closed validation", () => {
       pinnedTabs: [],
       pinnedIds: [],
       tabLabels: false,
+      activeWorkspace: null,
     });
   });
 
@@ -90,6 +91,7 @@ describe("mobile prefs schema and fail-closed validation", () => {
       pinnedTabs: ["needs", "code"],
       pinnedIds: ["thread:1", "lane_abc-2"],
       tabLabels: true,
+      activeWorkspace: null,
     });
     expect(Object.keys(parsed).sort()).toEqual([...MOBILE_PREFS_KEYS].sort());
 
@@ -125,12 +127,15 @@ describe("mobile prefs schema and fail-closed validation", () => {
       pinnedTabs: ["needs", "machines"],
       pinnedIds: maxIds,
       tabLabels: true,
+      activeWorkspace: "shop:id_1-Az09",
     });
     expect(valid.ok).toBe(true);
     if (valid.ok) {
       expect(valid.prefs.pinnedIds).toHaveLength(20);
       expect(valid.prefs.pinnedTabs).toEqual(["needs", "machines"]);
+      expect(valid.prefs.activeWorkspace).toBe("shop:id_1-Az09");
     }
+    expect(validateMobilePrefsStrict({ activeWorkspace: null }).ok).toBe(true);
 
     const invalidInputs: unknown[] = [
       null,
@@ -152,6 +157,11 @@ describe("mobile prefs schema and fail-closed validation", () => {
       { pinnedIds: ["line1\nline2"] },
       { pinnedIds: ["dup", "dup"] },
       { pinnedIds: Array.from({ length: 21 }, (_, i) => `id_${i}`) },
+      { activeWorkspace: "" },
+      { activeWorkspace: "a".repeat(81) },
+      { activeWorkspace: "Baan Mali" },
+      { activeWorkspace: "https://manut.xyz" },
+      { activeWorkspace: 123 },
     ];
     for (const bad of invalidInputs) {
       expect(validateMobilePrefsStrict(bad).ok).toBe(false);
@@ -191,6 +201,7 @@ describe("mobile prefs schema and fail-closed validation", () => {
       pinnedTabs: ["needs", "code"],
       pinnedIds: ["ok_1", "ok_2"],
       tabLabels: false,
+      activeWorkspace: null,
     });
 
     // Pinning tabs stops at 2 without evicting; unpinning frees a slot.
@@ -229,6 +240,7 @@ describe("web MobilePrefsStore localStorage invariants", () => {
         pinnedTabs: ["needs"],
         pinnedIds: ["chat_1"],
         tabLabels: true,
+        activeWorkspace: null,
       });
       expect(localStorage.length + sessionStorage.length).toBe(0);
       await store.reset();
@@ -303,6 +315,7 @@ describe("web MobilePrefsStore localStorage invariants", () => {
       pinnedTabs: ["needs", "scheduled"],
       pinnedIds: ["thread:main_1"],
       tabLabels: true,
+      activeWorkspace: null,
     });
     expect(setCalls).toEqual([]);
 
