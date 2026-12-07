@@ -3,6 +3,12 @@
 /// production (Apple's JWKS endpoint). Identity is the verified provider
 /// subject, never a user-supplied email.
 
+import { timingSafeEqual } from "./timing-safe";
+
+const encoder = new TextEncoder();
+const decoder = new TextDecoder();
+const HEX = Array.from({ length: 256 }, (_, byte) => byte.toString(16).padStart(2, "0"));
+
 export type VerifiedIdentity = {
   tenant: string;
   provider: "apple";
@@ -58,8 +64,10 @@ export function base64UrlDecode(input: string): Uint8Array {
 }
 
 export async function sha256Hex(text: string): Promise<string> {
-  const digest = await crypto.subtle.digest("SHA-256", new TextEncoder().encode(text));
-  return [...new Uint8Array(digest)].map((byte) => byte.toString(16).padStart(2, "0")).join("");
+  const digest = await crypto.subtle.digest("SHA-256", encoder.encode(text));
+  let hex = "";
+  for (const byte of new Uint8Array(digest)) hex += HEX[byte]!;
+  return hex;
 }
 
 /// A cheap structural rejection before an unauthenticated request reaches AUTH.
@@ -69,8 +77,8 @@ export function hasAppleTokenShape(token: unknown, allowTestES256 = false): bool
   const parts = token.split(".");
   if (parts.length !== 3 || parts.some((part) => !/^[A-Za-z0-9_-]+$/.test(part))) return false;
   try {
-    const header = JSON.parse(new TextDecoder().decode(base64UrlDecode(parts[0]!))) as unknown;
-    const payload = JSON.parse(new TextDecoder().decode(base64UrlDecode(parts[1]!))) as unknown;
+    const header = JSON.parse(decoder.decode(base64UrlDecode(parts[0]!))) as unknown;
+    const payload = JSON.parse(decoder.decode(base64UrlDecode(parts[1]!))) as unknown;
     base64UrlDecode(parts[2]!);
     if (!header || typeof header !== "object" || Array.isArray(header) ||
         !payload || typeof payload !== "object" || Array.isArray(payload)) return false;
@@ -84,24 +92,59 @@ type Jwks = { keys?: { kid?: string; alg?: string; use?: string; kty?: string; c
 
 /// Production JWKS cache: Apple's key set rotates rarely, and fetching it
 /// per exchange would add latency plus a failure mode to every sign-in.
-/// Cached per URL for one hour; test JWKS (jwksJson) bypasses the cache.
+/// Cached per URL for one hour with a strict size cap; test JWKS (jwksJson)
+/// bypasses the cache.
 const jwksCache = new Map<string, { at: number; keys: Jwks }>();
 const JWKS_TTL_MS = 3600 * 1000;
+const MAX_JWKS_CACHE = 8;
+
+/// Imported public verification keys keyed by exact public key material so a
+/// rotated key that reuses a kid never hits a stale entry, bounded to keep
+/// isolate memory fixed.
+const jwkKeyCache = new Map<string, Promise<CryptoKey>>();
+const MAX_JWK_KEY_CACHE = 16;
+
+function cachedJwkKey(cacheKey: string, load: () => Promise<CryptoKey>): Promise<CryptoKey> {
+  const existing = jwkKeyCache.get(cacheKey);
+  if (existing) return existing;
+  if (jwkKeyCache.size >= MAX_JWK_KEY_CACHE) {
+    const oldest = jwkKeyCache.keys().next().value;
+    if (oldest !== undefined) jwkKeyCache.delete(oldest);
+  }
+  const pending = load().catch((error) => {
+    if (jwkKeyCache.get(cacheKey) === pending) jwkKeyCache.delete(cacheKey);
+    throw error;
+  });
+  jwkKeyCache.set(cacheKey, pending);
+  return pending;
+}
 
 async function loadJwks(config: AppleConfig): Promise<Jwks> {
   if (config.jwksJson) return JSON.parse(config.jwksJson) as Jwks;
   const url = config.jwksUrl ?? "https://appleid.apple.com/auth/keys";
+  const now = Date.now();
   const cached = jwksCache.get(url);
-  if (cached && Date.now() - cached.at < JWKS_TTL_MS) return cached.keys;
+  if (cached && now - cached.at < JWKS_TTL_MS) return cached.keys;
   const response = await fetch(url);
   if (!response.ok) {
+    // Release the unread error body before returning stale keys or throwing so workerd does not hold an open stream.
+    await response.body?.cancel();
     // Serve stale keys on a transient fetch failure rather than failing
     // every sign-in; a rotation during the outage retries at next TTL.
     if (cached) return cached.keys;
     throw new Error("jwks_unavailable");
   }
   const keys = (await response.json()) as Jwks;
-  jwksCache.set(url, { at: Date.now(), keys });
+  if (!jwksCache.has(url)) {
+    for (const [entryUrl, entry] of jwksCache) {
+      if (now - entry.at >= JWKS_TTL_MS) jwksCache.delete(entryUrl);
+    }
+    if (jwksCache.size >= MAX_JWKS_CACHE) {
+      const oldest = jwksCache.keys().next().value;
+      if (oldest !== undefined) jwksCache.delete(oldest);
+    }
+  }
+  jwksCache.set(url, { at: now, keys });
   return keys;
 }
 
@@ -156,8 +199,8 @@ export async function verifyAppleToken(
   let payload: { iss?: string; aud?: string; sub?: string; exp?: number; nonce?: string; email?: unknown;
     email_verified?: unknown };
   try {
-    header = JSON.parse(new TextDecoder().decode(base64UrlDecode(headerB64)));
-    payload = JSON.parse(new TextDecoder().decode(base64UrlDecode(payloadB64)));
+    header = JSON.parse(decoder.decode(base64UrlDecode(headerB64)));
+    payload = JSON.parse(decoder.decode(base64UrlDecode(payloadB64)));
   } catch {
     throw new Error("malformed");
   }
@@ -170,20 +213,28 @@ export async function verifyAppleToken(
   if (!jwk) throw new Error("unknown_key");
   if (jwk.alg !== header.alg) throw new Error("algorithm");
   if (jwk.use !== undefined && jwk.use !== "sig") throw new Error("unknown_key");
-  const data = new TextEncoder().encode(`${headerB64}.${payloadB64}`);
+  const data = encoder.encode(`${headerB64}.${payloadB64}`);
   const signature = base64UrlDecode(signatureB64);
   let valid: boolean;
   if (header.alg === "RS256") {
     if (jwk.kty !== "RSA" || typeof jwk.n !== "string" || typeof jwk.e !== "string") throw new Error("unknown_key");
-    const key = await crypto.subtle.importKey("jwk", { kty: "RSA", n: jwk.n, e: jwk.e, alg: "RS256" },
-      { name: "RSASSA-PKCS1-v1_5", hash: "SHA-256" }, false, ["verify"]);
+    const rsaN = jwk.n;
+    const rsaE = jwk.e;
+    const key = await cachedJwkKey(`RS256:${rsaN}:${rsaE}`, () =>
+      crypto.subtle.importKey("jwk", { kty: "RSA", n: rsaN, e: rsaE, alg: "RS256" },
+        { name: "RSASSA-PKCS1-v1_5", hash: "SHA-256" }, false, ["verify"]),
+    );
     valid = await crypto.subtle.verify({ name: "RSASSA-PKCS1-v1_5" }, key, signature, data);
   } else {
     if (jwk.kty !== "EC" || jwk.crv !== "P-256" || typeof jwk.x !== "string" || typeof jwk.y !== "string") {
       throw new Error("unknown_key");
     }
-    const key = await crypto.subtle.importKey("jwk", { kty: "EC", crv: "P-256", x: jwk.x, y: jwk.y, alg: "ES256" },
-      { name: "ECDSA", namedCurve: "P-256" }, false, ["verify"]);
+    const ecX = jwk.x;
+    const ecY = jwk.y;
+    const key = await cachedJwkKey(`ES256:${ecX}:${ecY}`, () =>
+      crypto.subtle.importKey("jwk", { kty: "EC", crv: "P-256", x: ecX, y: ecY, alg: "ES256" },
+        { name: "ECDSA", namedCurve: "P-256" }, false, ["verify"]),
+    );
     valid = await crypto.subtle.verify({ name: "ECDSA", hash: "SHA-256" }, key, derToRaw(signature), data);
   }
   if (!valid) throw new Error("signature");
@@ -191,8 +242,8 @@ export async function verifyAppleToken(
   if (payload.iss !== "https://appleid.apple.com") throw new Error("issuer");
   if (payload.aud !== config.clientId || typeof payload.sub !== "string" || !payload.sub) throw new Error("audience");
   if (typeof payload.exp !== "number" || !Number.isSafeInteger(Math.ceil(payload.exp * 1_000)) || payload.exp <= now) throw new Error("expired");
-  // The request carries the raw nonce; Apple's signed claim must bind its hash.
-  if (payload.nonce !== (await sha256Hex(nonce))) {
+  // The request carries the raw nonce; Apple's signed claim must bind its hash in constant time.
+  if (typeof payload.nonce !== "string" || !timingSafeEqual(payload.nonce, await sha256Hex(nonce))) {
     throw new Error("nonce");
   }
   const email = verifiedEmail(payload);

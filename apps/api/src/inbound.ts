@@ -51,6 +51,33 @@ const ISSUE_ACTIONS = new Set(["create", "update", "remove"]);
 
 const DELIVERY_ID = /^[A-Za-z0-9-]{1,128}$/;
 const SIGNATURE = /^[0-9a-fA-F]{64}$/;
+const encoder = new TextEncoder();
+const decoder = new TextDecoder();
+/// Bounded cache of imported Linear webhook HMAC keys so repeated deliveries
+/// skip WebCrypto key import while keeping isolate memory fixed across rotations.
+const verifyKeyCache = new Map<string, Promise<CryptoKey>>();
+const MAX_VERIFY_KEY_CACHE = 8;
+
+function linearVerifyKey(secret: string): Promise<CryptoKey> {
+  const existing = verifyKeyCache.get(secret);
+  if (existing) return existing;
+  if (verifyKeyCache.size >= MAX_VERIFY_KEY_CACHE) {
+    const oldest = verifyKeyCache.keys().next().value;
+    if (oldest !== undefined) verifyKeyCache.delete(oldest);
+  }
+  const pending = crypto.subtle.importKey(
+    "raw",
+    encoder.encode(secret),
+    { name: "HMAC", hash: "SHA-256" },
+    false,
+    ["verify"],
+  ).catch((error) => {
+    if (verifyKeyCache.get(secret) === pending) verifyKeyCache.delete(secret);
+    throw error;
+  });
+  verifyKeyCache.set(secret, pending);
+  return pending;
+}
 
 function empty(status: number): Response {
   return new Response(null, { status });
@@ -76,13 +103,7 @@ export async function verifyLinearSignature(
   header: string | null,
 ): Promise<boolean> {
   if (!secret || !header || !SIGNATURE.test(header)) return false;
-  const key = await crypto.subtle.importKey(
-    "raw",
-    new TextEncoder().encode(secret),
-    { name: "HMAC", hash: "SHA-256" },
-    false,
-    ["verify"],
-  );
+  const key = await linearVerifyKey(secret);
   return crypto.subtle.verify("HMAC", key, hexBytes(header), raw);
 }
 
@@ -116,7 +137,10 @@ async function resolveConnection(
     env,
     `/inbound-routes?provider=linear&account=${encodeURIComponent(organizationId)}`,
   );
-  if (!indexed.ok) return empty(503);
+  if (!indexed.ok) {
+    await indexed.body?.cancel();
+    return empty(503);
+  }
   const listed = (await indexed.json().catch(() => null)) as {
     routes?: { tenant?: unknown; connectionId?: unknown }[];
   } | null;
@@ -127,8 +151,14 @@ async function resolveConnection(
     const read = await credStub(env, route.tenant).fetch(
       new Request(`https://cred/connections/${encodeURIComponent(route.connectionId)}`, { headers }),
     );
-    if (read.status === 404) continue;
-    if (!read.ok) return empty(503);
+    if (read.status === 404) {
+      await read.body?.cancel();
+      continue;
+    }
+    if (!read.ok) {
+      await read.body?.cancel();
+      return empty(503);
+    }
     const meta = (await read.json().catch(() => null)) as ConnectionMeta | null;
     if (meta?.provider !== "linear" || meta.accountId !== organizationId) continue;
     const resourceIds = Array.isArray(meta.resourceIds) ? meta.resourceIds.filter(boundedId) : [];
@@ -159,7 +189,7 @@ export async function receiveLinearWebhook(request: Request, env: InboundEnv, no
     data?: { id?: unknown; projectId?: unknown } | null;
   };
   try {
-    payload = JSON.parse(new TextDecoder().decode(raw)) as typeof payload;
+    payload = JSON.parse(decoder.decode(raw)) as typeof payload;
   } catch {
     return empty(400);
   }
@@ -199,6 +229,7 @@ export async function receiveLinearWebhook(request: Request, env: InboundEnv, no
     }),
   });
   // A failed write answers 503 so Linear retries; the delivery-id record
-  // makes that retry safe.
+  // makes that retry safe. Cancel the ignored response body before returning.
+  await recorded.body?.cancel();
   return empty(recorded.ok ? 200 : 503);
 }

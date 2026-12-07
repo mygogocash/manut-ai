@@ -119,12 +119,17 @@ async function graphql(
     throw new ConnectorError("network", "provider_unreachable");
   }
   if (response.status === 401 || response.status === 403) {
+    await response.body?.cancel();
     throw new ConnectorError("auth", "provider_rejected_credentials");
   }
   if (response.status === 429) {
+    await response.body?.cancel();
     throw new ConnectorError("rate_limited", "provider_throttled");
   }
-  if (!response.ok) throw new ConnectorError("network", `provider_${response.status}`);
+  if (!response.ok) {
+    await response.body?.cancel();
+    throw new ConnectorError("network", `provider_${response.status}`);
+  }
   try {
     const payload = (await response.json()) as { data?: unknown; errors?: { message?: string }[] };
     if (payload.errors?.length) throw new ConnectorError("schema", "provider_graphql_error");
