@@ -106,6 +106,19 @@ pub fn for_start(home: &Path, cwd: &Path, secrets: &[(String, String)]) -> Vec<(
     }
 }
 
+/// The one lock every change to the kept secrets goes under. A move that kept a key and then finds its file edited takes the
+/// key back; without this, a plain save of the same project and name that landed in between would be deleted by that
+/// take-back. `save` and `remove` themselves do not lock (a move holds the lock across its own keep, write and take-back),
+/// so a caller wraps each one in [`exclusive`].
+static CHANGES: std::sync::Mutex<()> = std::sync::Mutex::new(());
+
+/// Runs `f` while no other change to the kept secrets runs. A poisoned lock is taken as is: the keychain holds the state, not
+/// the lock.
+pub fn exclusive<T>(f: impl FnOnce() -> T) -> T {
+    let _held = CHANGES.lock().unwrap_or_else(|e| e.into_inner());
+    f()
+}
+
 /// Keep `value` as secret `name` of the project at `root`, replacing any kept before.
 pub fn save(home: &Path, root: &str, name: &str, value: &str) -> Result<(), String> {
     check_name(name)?;
@@ -165,6 +178,32 @@ pub fn kept(home: &Path, root: &str, names: &[String]) -> Result<Vec<String>, St
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn changes_to_the_kept_secrets_run_one_at_a_time() {
+        use std::sync::atomic::{AtomicBool, Ordering};
+        let inside = std::sync::Arc::new(AtomicBool::new(false));
+        let (entered_tx, entered_rx) = std::sync::mpsc::channel();
+        let (release_tx, release_rx) = std::sync::mpsc::channel::<()>();
+        let first = {
+            let inside = inside.clone();
+            std::thread::spawn(move || exclusive(|| {
+                inside.store(true, Ordering::SeqCst);
+                entered_tx.send(()).unwrap();
+                release_rx.recv().unwrap();
+                inside.store(false, Ordering::SeqCst);
+            }))
+        };
+        entered_rx.recv().unwrap();
+        // the second change starts while the first holds the lock, and must see it finished when it gets in
+        let second = {
+            let inside = inside.clone();
+            std::thread::spawn(move || exclusive(|| inside.load(Ordering::SeqCst)))
+        };
+        release_tx.send(()).unwrap();
+        first.join().unwrap();
+        assert!(!second.join().unwrap());
+    }
 
     #[test]
     fn an_account_is_the_project_hashed_and_the_name() {
