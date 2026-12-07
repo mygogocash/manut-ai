@@ -10,6 +10,7 @@
 /// Only the Worker reaches these paths: a write also needs the `x-summary` header, as `x-updates` and `x-people` are.
 
 import { readJsonBody } from "./body";
+import { actorOr, auditPutSync } from "./audit-log";
 import { isValidTenant } from "./companies";
 
 /// When a summary posts unless the owner says otherwise: eight in the morning, in the shop's time zone.
@@ -86,10 +87,26 @@ export async function summaryTenantRoute(storage: DurableObjectStorage, request:
   // A field the body leaves out keeps the value the store holds at this very moment. The read and the put below have no await
   // between them, so no other write can come in between: a request that read the record earlier and paused can never put a
   // stale switch back over a turn-off another device completed meanwhile.
-  const held = readSwitch(storage.kv, body.tenant);
-  const record: SummarySwitch = { on: body.on ?? held.on, hour: body.hour ?? held.hour, minute: body.minute ?? held.minute,
-    timeZone: body.timeZone ?? held.timeZone, language: body.language ?? held.language, updatedAt: new Date().toISOString() };
-  storage.kv.put(key(body.tenant), record);
+  // The owner the Worker checked is named for the audit entry; a body naming an actor the log cannot keep is refused whole.
+  const actor = actorOr(body.actor, { kind: "owner" });
+  if (!actor) return json({ error: "invalid_request" }, 400);
+  const tenant = body.tenant;
+  // Narrowed here, since a closure below would lose what the checks above proved about the body.
+  const { on, hour, minute, timeZone, language } = body as { on?: boolean; hour?: number; minute?: number; timeZone?: string;
+    language?: SummaryLanguage };
+  // The switch and its audit entry are one write, so an entry exists exactly when the change does. Only a change of `on` is
+  // logged: an edit of the hour or language, or the same value again, writes none.
+  const record = storage.transactionSync((): SummarySwitch => {
+    const held = readSwitch(storage.kv, tenant);
+    const next: SummarySwitch = { on: on ?? held.on, hour: hour ?? held.hour, minute: minute ?? held.minute,
+      timeZone: timeZone ?? held.timeZone, language: language ?? held.language, updatedAt: new Date().toISOString() };
+    storage.kv.put(key(tenant), next);
+    if (next.on !== held.on) {
+      const action = next.on ? "summary.turned_on" : "summary.turned_off";
+      auditPutSync(storage.kv, tenant, { actor, action, subject: {}, outcome: "ok" }, action);
+    }
+    return next;
+  });
   return json(record);
 }
 

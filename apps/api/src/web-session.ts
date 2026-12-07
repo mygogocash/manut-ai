@@ -41,7 +41,7 @@ import { approvalsRoute, type ApprovalsEnv } from "./approvals";
 import { sha256Hex } from "./auth";
 import { readBodyBytes, readJsonBody } from "./body";
 import { ownerVaultRoute } from "./browser-control";
-import { chatRoute, type ChatEnv } from "./chat";
+import { chatRoute, MESSAGE_BODY_BYTES, type ChatEnv } from "./chat";
 import { chatLinksRoute } from "./chat-links";
 import { MESSAGE_ID, THREAD_ID } from "./chat-store";
 import { isValidTenant } from "./companies";
@@ -110,8 +110,9 @@ const MAX_BODY_BYTES = 16 * 1024;
 const DELETION_BODY_BYTES = 32 * 1024;
 /// Chat thread removal bodies carry at most 64 KB in chat.ts, plus room for the `shop` selector field here.
 const CHAT_REMOVAL_BODY_BYTES = 64 * 1024 + 512;
-/// Chat messages may carry an attached text file up to 192 KB in chat.ts, plus room for the `shop` selector field here.
-const CHAT_MESSAGE_BODY_BYTES = 192 * 1024 + 512;
+/// Chat messages may carry a text file, or a picture or a PDF as base64 (item 238j3), up to chat.ts's own message limit, plus room
+/// for the `shop` selector field here, so the two limits never disagree.
+const CHAT_MESSAGE_BODY_BYTES = MESSAGE_BODY_BYTES + 512;
 /// A token of the lifted auth: 32 random bytes in hex (auth-object.ts, `randomToken`).
 const LIFTED_TOKEN = /^[0-9a-f]{64}$/;
 /// The device id this route mints for a sign-in: `web-` and a UUID. The page never names one.
@@ -241,6 +242,18 @@ const SHOP_ROUTES: ReadonlyMap<string, ShopRouteEntry> = new Map([
       method: "POST",
       innerPath: "/v1/chat/threads/pin",
       keys: { exact: ["id", "pinned"] },
+      target: callChat,
+    },
+  }],
+  // The workspace's model menu with each model's price (items 238i and 238ic): the same read and the same pick as the
+  // desktop's, with the owner's session. A pick carries exactly `model` besides `shop`, so no other field reaches the
+  // chat route, and choosing asks nothing there because every message is still held against the monthly cap.
+  ["/v1/web/chat/model", {
+    GET: { innerPath: "/v1/chat/model", query: [], target: callChat },
+    POST: {
+      method: "POST",
+      innerPath: "/v1/chat/model",
+      keys: { exact: ["model"] },
       target: callChat,
     },
   }],

@@ -14,8 +14,8 @@ import { join } from "node:path";
 import { expect, test, type Page } from "@playwright/test";
 import { openCode } from "./start";
 
-const ROOT = "/home/you/code/baanmali-preorder";
-const REPO = "you/baanmali-preorder";
+const ROOT = "/home/you/code/northlight-portal";
+const REPO = "you/northlight-portal";
 const SHOTS = process.env.MANUT_SHOTS || "";
 type View = "owner" | "developer";
 

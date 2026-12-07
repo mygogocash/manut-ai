@@ -55,6 +55,18 @@ describe("controls.css", () => {
     expect(resting).toContain(".k-btn.k-danger:disabled:hover");
   });
 
+  // QA of 7 Dec: Add on My team, a primary held for a reason, was white on ink at 45%, about 2 to 1. It takes the band and the
+  // second-line words at full strength (contrast.test.ts holds the ratio), and keeps them under the pointer.
+  it("draws an unavailable primary in the band's fill and the second-line words, not faded", () => {
+    const own = ['.k-btn.k-primary:disabled', '.k-btn.k-primary[aria-disabled="true"]:not([aria-busy="true"])'];
+    for (const [prop, value] of [["opacity", "1"], ["background", "var(--aui-subtle)"], ["color", "var(--aui-muted)"]] as const) {
+      const sel = selectorsSetting(prop, value).join(",");
+      for (const c of own) expect(sel, `${prop} of ${c}`).toContain(c);
+    }
+    // and under the pointer: the band's fill, so its words never sit on ink they were not drawn for; a busy one is left alone
+    expect(selectorsSetting("background", "var(--aui-subtle)").join(",")).toContain('.k-btn.k-primary[aria-disabled="true"]:not([aria-busy="true"]):hover');
+  });
+
   it("draws an unavailable control at 45%, a busy one at its full colour", () => {
     const faded = selectorsSetting("opacity", "0.45").join(",");
     for (const c of [".k-btn:disabled", '.k-btn[aria-disabled="true"]:not([aria-busy="true"])', ".k-chip:disabled", ".k-switch:disabled", ".k-tab:disabled", '.k-mi[aria-disabled="true"]', ".k-seg .ui-mode:disabled", '.k-seg .ui-mode[aria-disabled="true"]']) {

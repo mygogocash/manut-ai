@@ -27,8 +27,10 @@ anything looks or acts.
 | `src/cloud/` | The cloud client (item 341c): `client.ts` (`cloudClient`, the `CloudTransport` interface and the web's `webTransport`; the phone's is `apps/phone/src/api.ts` `phoneTransport`) and `CloudAccount.tsx`, the account card the frame draws beside the Your Mac page (email-code sign-in, the workspaces, Sign out). Its words are `src/strings/cloud.ts` |
 | `src/cloud/` reads (item 341e) | The workspace's reads over the same client: `companion.ts` and `asks.ts` (lifted from `/app/`, which keeps them as adapters), `reads.ts` (the thread, page and feed readers, `endsSession`), `useWorkspaceReads.ts` (the hook the frame reads with, its `keepRead` fields and the settle-once decision), `CloudPages.tsx` (the Manut tab, a cloud task chat, Home's feed card) and `cloud.css`. Its words are `src/strings/cloudReads.ts`; the feed's are the desktop's `mfeed`, handed over as `MobileWords.feed` |
 
-The web app imports the cards, forms, words and `useMachines` back under their old names (`apps/web/src/app/mac/MacTab.tsx`,
-`MachineWork.tsx`, `apps/web/src/app/strings.ts`). The generic pieces the moved code drew from went to the packages for
+The web app imports the cards, forms, words and `useMachines` back from this package (`apps/web/src/app/mac/MachineWork.tsx`
+still names the work forms). Item rfd2 moved the rest of what the phone drew from the web app here: the Your Mac tab and its
+panels, Practice mode's pretend Mac (`src/mac/`), and the app's string table (`src/strings/app.ts`, `appEn`), so the phone imports
+nothing from `apps/web` (`docs/decisions/rfd2-phone-off-web.md`). The generic pieces the moved code drew from went to the packages for
 them: the shop calendar's clock and `whenText` to `@manut/format`, and the brand mark, three icons, `Pulse`, `Notice` and the
 touch sizes to `@manut/ui-kit`, since the web's link pages draw them too.
 

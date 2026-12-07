@@ -90,7 +90,7 @@ test("OpenCode both ways: Chat sends a first message and starts the chat; a seco
   await draft(page, "opencode");
   await page.getByTestId("composer").fill("Add a dark mode toggle");
   await page.keyboard.press("Enter");
-  await expect(page.getByTestId("bubble-bot").last()).toContainText("(mock OpenCode) You said: Add a dark mode toggle");
+  await expect(page.getByTestId("bubble-bot").last()).toContainText("(OpenCode, Practice) You said: Add a dark mode toggle");
   expect(await count(page, "chat.start", "opencode")).toBe(1);
   expect(await count(page, "start")).toBe(0);
 
