@@ -189,6 +189,61 @@ describe("the web's transport", () => {
   it("forgets nothing of its own: the server's sign-out answer clears the cookies", async () => {
     expect(await webTransport({ origin: ORIGIN, fetch: vi.fn() }).forget()).toBe(true);
   });
+
+  it("strips trailing slashes in linear time without regex backtracking (CodeQL #69)", async () => {
+    const makeFetch = (record: (url: string) => void) =>
+      vi.fn(async (input: RequestInfo | URL) => {
+        record(String(input));
+        return new Response(JSON.stringify({ sent: true, expiresIn: 600, resendIn: 60 }), {
+          status: 200,
+          headers: { "content-type": "application/json" },
+        });
+      });
+    const capture = async (origin: string): Promise<string> => {
+      let seenUrl = "";
+      await cloudClient(
+        webTransport({
+          origin,
+          fetch: makeFetch((url) => {
+            seenUrl = url;
+          }),
+        }),
+      ).requestCode("fon@example.com");
+      return seenUrl;
+    };
+
+    expect(await capture("")).toBe("/v1/auth/email/code");
+    expect(await capture("/")).toBe("/v1/auth/email/code");
+    expect(await capture("///")).toBe("/v1/auth/email/code");
+    expect(await capture(ORIGIN)).toBe(`${ORIGIN}/v1/auth/email/code`);
+    expect(await capture(`${ORIGIN}/`)).toBe(`${ORIGIN}/v1/auth/email/code`);
+    expect(await capture(`${ORIGIN}///`)).toBe(`${ORIGIN}/v1/auth/email/code`);
+    expect(await capture(`${ORIGIN}/base//`)).toBe(`${ORIGIN}/base/v1/auth/email/code`);
+
+    // Adversarial inputs with 50,000 slashes (both trailing and non-trailing backtracking trigger) must stay O(n).
+    const trailingSlashes = `${ORIGIN}${"/".repeat(50_000)}`;
+    const nonTrailingSlashes = `${ORIGIN}/${"/".repeat(50_000)}x`;
+    let trailingUrl = "";
+    let nonTrailingUrl = "";
+    const trailingFetch = makeFetch((url) => {
+      trailingUrl = url;
+    });
+    const nonTrailingFetch = makeFetch((url) => {
+      nonTrailingUrl = url;
+    });
+
+    const started = performance.now();
+    const trailingTransport = webTransport({ origin: trailingSlashes, fetch: trailingFetch });
+    const nonTrailingTransport = webTransport({ origin: nonTrailingSlashes, fetch: nonTrailingFetch });
+    const elapsed = performance.now() - started;
+
+    await cloudClient(trailingTransport).requestCode("fon@example.com");
+    await cloudClient(nonTrailingTransport).requestCode("fon@example.com");
+
+    expect(trailingUrl).toBe(`${ORIGIN}/v1/auth/email/code`);
+    expect(nonTrailingUrl).toBe(`${nonTrailingSlashes}/v1/auth/email/code`);
+    expect(elapsed).toBeLessThan(50);
+  });
 });
 
 describe("the phone's transport", () => {
