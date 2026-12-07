@@ -1,7 +1,6 @@
 import { useEffect, useMemo } from "react";
 import { ApiProvider, createApi, type ApiSetup } from "./api";
 import { APP_SIGN_IN_OFF, DEMO_DELETION_TOKENS, DEMO_JOIN_TOKENS, DEMO_SHARED_TOKENS, DEMO_TOKENS, PRACTICE_OWNER_CODES } from "./api/fake";
-import { OwnerApp } from "./app/OwnerApp";
 import { ApprovePage } from "./approve/ApprovePage";
 import { DeletePage } from "./delete/DeletePage";
 import { loadBrandFonts } from "./fonts";
@@ -10,13 +9,13 @@ import { DEMO_OPEN_TOKENS } from "./open/demo";
 import { OpenChatPage, OpenPage } from "./open/OpenPage";
 import { PRACTICE_CHAT, PRACTICE_HELPED_CHAT } from "./api/practiceChatLink";
 import { openPath } from "./open/chatLink";
-import { OpsConsole } from "./ops/OpsConsole";
 import { PaidPage } from "./paid/PaidPage";
 import { DEMO_RECEIPT_TOKENS } from "./receipt/demo";
 import { ReceiptPage } from "./receipt/ReceiptPage";
 import { Link, matchRoute, usePathname } from "./router";
 import { SharedChatPage } from "./shared/SharedChatPage";
 import { BrandMark, useColorScheme } from "./ui/marks";
+import { LazyOpsConsole, LazyOwnerApp } from "./lazyRoutes";
 
 export function App({ setup }: { setup?: ApiSetup }) {
   const api = useMemo(() => setup ?? createApi(), [setup]);
@@ -37,9 +36,9 @@ export function App({ setup }: { setup?: ApiSetup }) {
       ) : route.name === "shared" ? (
         <SharedChatPage key={route.token} token={route.token} />
       ) : route.name === "ops" ? (
-        <OpsConsole />
+        <LazyOpsConsole />
       ) : route.name === "app" ? (
-        <OwnerApp />
+        <LazyOwnerApp />
       ) : route.name === "openChat" ? (
         // A chat link's hand-off page (item 331b), live and in practice: it reads nothing and opens the chat only where the
         // API lets the visitor see it.

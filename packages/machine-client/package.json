@@ -2,6 +2,7 @@
   "name": "@manut/machine-client",
   "private": true,
   "type": "module",
+  "sideEffects": false,
   "description": "A client of the person's machines, shared by the browser page and the desktop app: one record per machine in a vault, the relay and tailnet roads, one session each, the requests each level may send, and the freest-machine pick. No browser storage and no UI.",
   "exports": { ".": "./src/index.ts" },
   "scripts": {

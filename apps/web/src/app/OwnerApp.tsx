@@ -1,10 +1,10 @@
 import type { OptionEffect } from "@manut/approval-core";
-import { cloudClient, type CloudClient, type CloudTransport, appStrings, type AppStrings, MacTab, type OpenedLink } from "@manut/mobile-ui";
+import { cloudClient, type CloudClient, type CloudTransport, appStrings, type AppStrings, type OpenedLink } from "@manut/mobile-ui";
 import { lazy, Suspense, useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import { useBriefFeed } from "./brief";
 import { useApiSetup, type PilotApi, type WebShop } from "../api";
 import { SHOP_TIME_ZONE } from "../format";
-import { joinStrings } from "../join/strings";
+import { signInEn } from "../signin/strings.en";
 import { CodeStep, EmailStep } from "../signin/CodeSteps";
 import { useCodeSignIn } from "../signin/useCodeSignIn";
 import { BrandMark, ChatIcon, CloudOffIcon, useColorScheme } from "../ui/marks";
@@ -87,6 +87,9 @@ function useHash(): string {
 
 /// The shell's code, loaded only with its switch on. With it off this is null in the build, and the import is dropped.
 const OwnerShell = MOBILE_SHELL ? lazy(() => import("./OwnerShell").then((mod) => ({ default: mod.OwnerShell }))) : null;
+/// The Your Mac tab's UI (MacTab, Management, Files, Preview, Terminal, Simulators), loaded lazily only when the Your Mac
+/// tab opens so `/app/`'s first load never parses Mac management views or CSS while opening Today or Sign in.
+const LazyMacTab = lazy(() => import("@manut/mobile-ui").then((mod) => ({ default: mod.MacTab })));
 
 /// Who is signed in, read from the API once at opening: their shops, or the sign-in, or that signing in is off. A signed-out
 /// answer is read twice before it is believed: two of the person's tabs opening at once refresh one sign-in, and the
@@ -137,9 +140,9 @@ export function OwnerApp({ cloud: transport }: {
   // Sign-in, sign-out and the list of workspaces go through the shared cloud client (item 341c), as on the phone.
   const cloud = useMemo(() => cloudClient(transport ?? pilotTransport(api)), [transport, api]);
   const s = appStrings();
-  // The owner's app keeps its own words in English (docs/web-app.md), so its sign-in steps read the English table, whatever
-  // language the link pages next door speak.
-  const js = joinStrings("en");
+  // The owner's app keeps its own words in English (docs/web-app.md), reading only the English sign-in table so `/app/`
+  // never bundles the join page's five-language invite copy.
+  const js = signInEn;
   const scheme = useColorScheme();
   const online = useOnline();
   const hash = useHash();
@@ -359,7 +362,11 @@ export function OwnerApp({ cloud: transport }: {
 
   let body: ReactNode;
   if (tab === "mac" && phase.name !== "starting" && !chatPath) {
-    body = <MacTab s={s} backend={mac.backend} practice={mac.practice} opened={opened} />;
+    body = (
+      <Suspense fallback={<Loading label={s.opening} />}>
+        <LazyMacTab s={s} backend={mac.backend} practice={mac.practice} opened={opened} />
+      </Suspense>
+    );
   } else switch (phase.name) {
     case "starting":
       body = <Loading label={s.opening} />;

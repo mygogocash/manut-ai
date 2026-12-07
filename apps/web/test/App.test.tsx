@@ -190,6 +190,6 @@ describe("routing", () => {
       window.history.pushState(null, "", "/ops");
       window.dispatchEvent(new PopStateEvent("popstate"));
     });
-    expect(screen.getByLabelText("Operator key")).toBeTruthy();
+    expect(await screen.findByLabelText("Operator key")).toBeTruthy();
   });
 });
