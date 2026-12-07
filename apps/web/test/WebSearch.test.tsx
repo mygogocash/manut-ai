@@ -8,11 +8,17 @@ import { SEARCH_DEBOUNCE_MS, type SearchScope } from "@manut/mobile-ui/shell";
 import { fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { createHttpApi } from "../src/api/client";
+import { ApiError } from "../src/api/types";
 import { createFakeApi, PRACTICE_SIGN_IN_CODE } from "../src/api/fake";
 import { PRACTICE_SHOPS } from "../src/api/practiceOwner";
+import { OwnerApp } from "../src/app/OwnerApp";
 import { OwnerShell, type ShellView } from "../src/app/OwnerShell";
 import { PRACTICE_CHAT } from "../src/api/practiceChatLink";
-import { stubApi } from "./helpers";
+import { renderWithApi, stubApi } from "./helpers";
+
+vi.hoisted(() => {
+  window.history.replaceState(null, "", "/app/?shell=1#more");
+});
 
 const s = appStrings();
 
@@ -24,7 +30,7 @@ async function signedInPracticeApi() {
 }
 
 beforeEach(() => {
-  window.history.replaceState(null, "", "/app/#more");
+  window.history.replaceState(null, "", "/app/?shell=1#more");
 });
 afterEach(() => {
   vi.unstubAllGlobals();
@@ -65,6 +71,38 @@ describe("createHttpApi.webSearch (POST body-only security invariant)", () => {
       scope: "memory",
       limit: 10,
     });
+  });
+
+  it("keeps caller-abort forwarding connected until answerOf finishes reading the response body", async () => {
+    let fetchSignal: AbortSignal | undefined;
+    let bodyStarted!: () => void;
+    const waitingBody = new Promise<void>((resolve) => {
+      bodyStarted = resolve;
+    });
+    const api = createHttpApi({
+      origin: "https://dev.manut.xyz",
+      operatorKey: () => null,
+      fetch: async (_input, init) => {
+        fetchSignal = init?.signal ?? undefined;
+        // Return a Response whose headers arrive immediately, while `.json()` waits on the underlying fetch signal.
+        return {
+          status: 200,
+          json: () =>
+            new Promise<unknown>((_resolve, reject) => {
+              bodyStarted();
+              fetchSignal?.addEventListener("abort", () => reject(new DOMException("Aborted", "AbortError")), { once: true });
+            }),
+        } as unknown as Response;
+      },
+    });
+    const controller = new AbortController();
+    const pending = api.webSearch({ shop: "shop_1", q: "slow body" }, { signal: controller.signal });
+    await waitingBody;
+    expect(fetchSignal?.aborted).toBe(false);
+    // Aborting after headers arrived must still abort the underlying fetch controller and reject as network.
+    controller.abort();
+    expect(fetchSignal?.aborted).toBe(true);
+    await expect(pending).rejects.toEqual(new ApiError(0, "network"));
   });
 });
 
@@ -141,6 +179,8 @@ describe("OwnerShell live Search overlay (item 348c)", () => {
     paired?: boolean;
     view?: ShellView;
     api?: ReturnType<typeof stubApi>;
+    onSignedOut?: () => void;
+    onShopsRefreshed?: (shops: typeof PRACTICE_SHOPS) => void;
   } = {}) {
     const api = opts.api ?? (await signedInPracticeApi());
     const shops = opts.who === "helper" ? [PRACTICE_SHOPS[1]!] : [...PRACTICE_SHOPS];
@@ -157,6 +197,8 @@ describe("OwnerShell live Search overlay (item 348c)", () => {
         mac={{ backend: pretend, practice: pretend }}
         account={{ name: "Fon", workspace: shops[0]!.name }}
         workspaces={{ shops, api }}
+        {...(opts.onSignedOut ? { onSignedOut: opts.onSignedOut } : {})}
+        {...(opts.onShopsRefreshed ? { onShopsRefreshed: opts.onShopsRefreshed } : {})}
       />,
     );
     return { api, pretend, ...rendered };
@@ -297,5 +339,74 @@ describe("OwnerShell live Search overlay (item 348c)", () => {
     );
     expect(webShops).toHaveBeenCalledTimes(1);
     expect(webSearch).toHaveBeenCalledTimes(2);
+  });
+
+  it("resets signed-in state and clears private requests from OwnerApp when cloud search discovers an ended session", async () => {
+    window.history.replaceState(null, "", "/app/?shell=1#more");
+    let signedIn = true;
+    const practice = await signedInPracticeApi();
+    const api = stubApi({
+      webShops: vi.fn(async () =>
+        signedIn ? { signedIn: true as const, shops: [PRACTICE_SHOPS[0]!] } : { signedIn: false as const, emailSignIn: true },
+      ),
+      webApprovals: (shop, state) => practice.webApprovals(shop, state),
+      webCompanion: (shop) => practice.webCompanion(shop),
+      webChatThread: (shop, thread, page) => practice.webChatThread(shop, thread, page),
+      webFeed: (shop, page) => practice.webFeed(shop, page),
+      webSearch: vi.fn(async () => {
+        signedIn = false;
+        return { status: 401, body: { error: "session_ended" } };
+      }),
+    });
+    renderWithApi(<OwnerApp />, api, "live");
+
+    // Wait for signed-in More screen before opening Search.
+    const moreSearch = await screen.findByTestId("more-search", {}, { timeout: 5000 });
+    fireEvent.click(moreSearch);
+    const input = await screen.findByTestId("search-input");
+    // "books" matches a loaded waiting approval before debounce triggers the 401 search.
+    fireEvent.change(input, { target: { value: "books" } });
+    await waitFor(() => expect(screen.getByTestId("search-waiting").textContent).toContain("books"));
+
+    // Once the debounced search gets 401 and webShops confirms sign-out, OwnerApp clears loaded asks, closes Search and shows sign-in.
+    expect(await screen.findByText(s.signedOutBody, {}, { timeout: SEARCH_DEBOUNCE_MS + 3000 })).toBeTruthy();
+    await waitFor(() => expect(screen.queryByTestId("search-overlay")).toBeNull());
+
+    // Reopening Search while signed out must find zero private requests from the ended session.
+    fireEvent.click(await screen.findByTestId("shell-tab-more"));
+    fireEvent.click(await screen.findByTestId("more-search"));
+    fireEvent.change(await screen.findByTestId("search-input"), { target: { value: "books" } });
+    expect(screen.queryByTestId("search-waiting")).toBeNull();
+    expect(screen.getByTestId("search-none")).toBeTruthy();
+  });
+
+  it("revalidates workspaces on 403 owner_only and skips retrying disallowed scopes after a 401 role downgrade", async () => {
+    const downgraded = [{ ...PRACTICE_SHOPS[0]!, role: "helper" as const }];
+    const onShopsRefreshed = vi.fn();
+    const webShops = vi.fn(async () => ({ signedIn: true as const, shops: downgraded }));
+    const webSearch = vi.fn(async () => ({ status: 403, body: { error: "owner_only" } }));
+    const api = stubApi({ webSearch, webShops });
+    const view = await drawShell({ who: "owner", api, onShopsRefreshed });
+
+    fireEvent.click(screen.getByTestId("more-search"));
+    fireEvent.click(await screen.findByTestId("search-scope-routines"));
+    fireEvent.change(screen.getByTestId("search-input"), { target: { value: "Morning" } });
+    await waitFor(() => expect(webShops).toHaveBeenCalledTimes(1), { timeout: SEARCH_DEBOUNCE_MS + 1500 });
+    expect(onShopsRefreshed).toHaveBeenCalledWith(downgraded);
+    view.unmount();
+
+    // 401 followed by webShops returning a downgraded helper role must apply refreshed shops and skip the wasted retry.
+    const onShopsRefreshed2 = vi.fn();
+    const webShops2 = vi.fn(async () => ({ signedIn: true as const, shops: downgraded }));
+    const webSearch2 = vi.fn(async () => ({ status: 401, body: { error: "session_ended" } }));
+    const api2 = stubApi({ webSearch: webSearch2, webShops: webShops2 });
+    await drawShell({ who: "owner", api: api2, onShopsRefreshed: onShopsRefreshed2 });
+
+    fireEvent.click(screen.getByTestId("more-search"));
+    fireEvent.click(await screen.findByTestId("search-scope-routines"));
+    fireEvent.change(screen.getByTestId("search-input"), { target: { value: "Morning" } });
+    await waitFor(() => expect(onShopsRefreshed2).toHaveBeenCalledWith(downgraded), { timeout: SEARCH_DEBOUNCE_MS + 1500 });
+    expect(webShops2).toHaveBeenCalledTimes(1);
+    expect(webSearch2).toHaveBeenCalledTimes(1);
   });
 });

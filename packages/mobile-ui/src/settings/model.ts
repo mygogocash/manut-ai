@@ -5,7 +5,7 @@
 // shows what the phone already holds, and the one thing it changes is the phone's own look (the prefs store, item 335c) and
 // this phone's notifications, through the same switch the Your Mac page has. Search reads what is already loaded immediately
 // and merges debounced live answers from the cloud API (`POST /v1/web/search`) and paired Macs (`search` RPC).
-import type { SearchFound as MacSearchFound, SearchHit as MacSearchHit } from "@manut/machine-client";
+import type { MacSearchScope, SearchFound as MacSearchFound, SearchHit as MacSearchHit } from "@manut/machine-client";
 import { maskSecrets } from "@manut/mask-secrets";
 import type { CloudSearchHit, CloudSearchOpens, CloudSearchOutcome, CloudSearchScope } from "../cloud/search";
 
@@ -92,7 +92,7 @@ export interface MacSearchSource {
   /** Already-loaded chat titles keyed by chat id, used as headings when a message or ask snippet matches. */
   readonly chatTitles: ReadonlyMap<string, string>;
   /** Live `MacRemote.search` wrapper, or null when the Mac is offline or predates `search`. */
-  readonly search: ((q: string, limit: number) => Promise<MacSearchFound | null>) | null;
+  readonly search: ((q: string, limit: number, scope?: MacSearchScope) => Promise<MacSearchFound | null>) | null;
   /** Opens the matching chat on this Mac; `waiting` is true for an open ask so its approval sheet comes up again. */
   readonly open: (chat: string, waiting: boolean) => void;
 }
@@ -177,9 +177,17 @@ export function cloudScopeFor(scope: SearchScope, role: "owner" | "helper"): Clo
   return scope;
 }
 
+/** Maps a UI scope chip to the Mac remote-channel `search` scope, or null when Macs should not be queried. */
+export function macScopeFor(scope: SearchScope): MacSearchScope | null {
+  if (scope === "all") return "all";
+  if (scope === "approvals") return "waiting";
+  if (scope === "chat") return "chats";
+  return null;
+}
+
 /** Whether paired Macs should be queried for the active scope chip. */
 export function macWanted(scope: SearchScope): boolean {
-  return scope === "all" || scope === "approvals" || scope === "chat";
+  return macScopeFor(scope) !== null;
 }
 
 /** A few words of `text` around the first place `needle` (folded) is in it, with an ellipsis where it was cut. */
@@ -262,22 +270,31 @@ export function mergeSearchResults(input: MergeSearchInput): { group: SearchGrou
   };
 
   // Live Mac hits carry exact message and ask snippets, so when a Mac has answered for a chat we replace that chat's
-  // coarser local row in the same group while keeping local rows for offline or unanswered Macs.
+  // coarser local row in the same group while keeping local rows for offline or unanswered Macs. Preserving the replaced
+  // local row's `id` on the first live replacement keeps its DOM button mounted so keyboard focus never drops on arrival.
   const macWaitingChats = new Set<string>();
   const macRegularChats = new Set<string>();
-  for (const entry of macs) {
-    for (const hit of entry.hits) {
-      if (hit.waiting) macWaitingChats.add(`mac-waiting:${entry.source.id}\n${hit.chat}`);
-      else macRegularChats.add(`mac-chat:${entry.source.id}\n${hit.chat}`);
+  if (macWanted(scope)) {
+    for (const entry of macs) {
+      for (const hit of entry.hits) {
+        if (hit.waiting && scope !== "chat") macWaitingChats.add(`mac-waiting:${entry.source.id}\n${hit.chat}`);
+        else if (!hit.waiting && scope !== "approvals") macRegularChats.add(`mac-chat:${entry.source.id}\n${hit.chat}`);
+      }
     }
   }
 
   // Local hits go in first so in-memory waiting approvals stay at the very top with zero flicker.
   const localIndexByKey = new Map<string, { group: SearchGroup; index: number }>();
+  const replacedLocalIds = new Map<string, string[]>();
   for (const section of local) {
     if (!localGroupAllowed(section.group, scope)) continue;
     for (const hit of section.hits) {
-      if (hit.dedupeKey && (macWaitingChats.has(hit.dedupeKey) || macRegularChats.has(hit.dedupeKey))) continue;
+      if (hit.dedupeKey && (macWaitingChats.has(hit.dedupeKey) || macRegularChats.has(hit.dedupeKey))) {
+        const list = replacedLocalIds.get(hit.dedupeKey);
+        if (list) list.push(hit.id);
+        else replacedLocalIds.set(hit.dedupeKey, [hit.id]);
+        continue;
+      }
       const index = buckets[section.group].length;
       buckets[section.group].push(hit);
       if (hit.dedupeKey) localIndexByKey.set(hit.dedupeKey, { group: section.group, index });
@@ -295,7 +312,9 @@ export function mergeSearchResults(input: MergeSearchInput): { group: SearchGrou
         const group: SearchGroup = isWaiting ? "waiting" : "chats";
         const rawTitle = source.chatTitles.get(hit.chat);
         const chatTitle = rawTitle ? mask(rawTitle) : null;
-        const id = `mac:${source.id}\n${hit.chat}\n${hit.kind}\n${hit.ref ?? "title"}\n${index}`;
+        const dedupeKey = `${isWaiting ? "mac-waiting" : "mac-chat"}:${source.id}\n${hit.chat}`;
+        const reusedId = replacedLocalIds.get(dedupeKey)?.shift();
+        const id = reusedId ?? `mac:${source.id}\n${hit.chat}\n${hit.kind}\n${hit.ref ?? "title"}\n${index}`;
         const open = () => source.open(hit.chat, isWaiting);
         if (hit.kind === "title") {
           buckets[group].push({

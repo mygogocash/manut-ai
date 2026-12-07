@@ -49,6 +49,7 @@ import {
   type BriefSource,
   type BriefStorage,
   voiceWords,
+  cloudScopeFor,
   type CloudSearchSource,
   type DrawerRow,
   type HomeCard,
@@ -175,6 +176,11 @@ export interface OwnerShellProps {
   workspaces?: { shops: readonly WebShop[]; api: PilotApi };
   /// Called once the account is deleted from Data controls (item 344b): the API has cleared every cookie, and the app signs out.
   onAccountDeleted?: () => void;
+  /// Called when a signed-in shell route (such as cloud Search) discovers the session has ended, clearing loaded requests and
+  /// returning to sign-in.
+  onSignedOut?: () => void;
+  /// Called when an account revalidation (`webShops`) returns updated workspace roles or membership so the shell applies them.
+  onShopsRefreshed?: (shops: WebShop[]) => void;
 }
 
 /// Settings (item 340), with the list of Macs made when it opens: the Macs' status and this browser's Web Push switch are the
@@ -232,6 +238,8 @@ function WebSearch({
   active,
   api,
   signedIn,
+  onSignedOut,
+  onShopsRefreshed,
   close,
 }: {
   s: AppStrings;
@@ -240,9 +248,14 @@ function WebSearch({
   active: WebShop | undefined;
   api: PilotApi | undefined;
   signedIn: boolean;
+  onSignedOut?: (() => void) | undefined;
+  onShopsRefreshed?: ((shops: WebShop[]) => void) | undefined;
   close: () => void;
 }) {
   const machines = useMachines(mac.backend);
+  // Prevent duplicate account callbacks when the 401 refresh path already signaled sign-out or refreshed workspace roles.
+  const skipNextEnd = useRef(false);
+  const skipNextOwnerCheck = useRef(false);
   // Read live from `machines` on each render without memoizing on `machines`: `useMachines` mutates the same instance and
   // triggers redraws as paired Macs load, connect and report `search`. `SearchOverlay` keys its debounce on primitive keys.
   const base = webSources(s, asks, () => go("needs"));
@@ -288,7 +301,7 @@ function WebSearch({
       ...(machineName ? { name: machineName } : {}),
       online: paired !== null && paired.link === "live",
       chatTitles,
-      search: entry.remote.may("search") ? (q, limit) => entry.remote.search(q, { limit }) : null,
+      search: entry.remote.may("search") ? (q, limit, scope) => entry.remote.search(q, { limit, ...(scope ? { scope } : {}) }) : null,
       open: openMac,
     });
   }
@@ -305,6 +318,21 @@ function WebSearch({
     }
   };
 
+  const revalidateAccount = () => {
+    if (skipNextOwnerCheck.current) {
+      skipNextOwnerCheck.current = false;
+      return;
+    }
+    if (!api) return;
+    void api
+      .webShops()
+      .then((session) => {
+        if (!session.signedIn) onSignedOut?.();
+        else onShopsRefreshed?.(session.shops);
+      })
+      .catch(() => {});
+  };
+
   const cloud: CloudSearchSource | null =
     signedIn && api && active && active.ready
       ? {
@@ -317,8 +345,20 @@ function WebSearch({
               if (answer.status === 401 && !signal.aborted) {
                 // A single 401 can come from an expired cookie racing another refresh; reopen once via webShops as OneChat does.
                 const session = await api.webShops();
+                if (!session.signedIn) {
+                  // Reset the signed-in shell immediately so loaded private requests cannot remain searchable in memory.
+                  skipNextEnd.current = true;
+                  onSignedOut?.();
+                  return { state: "ended" };
+                }
+                onShopsRefreshed?.(session.shops);
                 if (signal.aborted) return { state: "offline" };
-                if (!session.signedIn) return { state: "ended" };
+                const refreshed = session.shops.find((shop) => shop.id === active.id);
+                // If the workspace is gone, unready, or its refreshed role no longer allows this scope, skip the retry.
+                if (!refreshed || !refreshed.ready || cloudScopeFor(scope, refreshed.role) === null) {
+                  skipNextOwnerCheck.current = true;
+                  return { state: "owner_only" };
+                }
                 answer = await api.webSearch({ shop: active.id, q, scope, limit }, { signal });
               }
               return readCloudSearchAnswer(answer);
@@ -327,6 +367,14 @@ function WebSearch({
             }
           },
           open: openCloud,
+          onSessionEnded: () => {
+            if (skipNextEnd.current) {
+              skipNextEnd.current = false;
+              return;
+            }
+            onSignedOut?.();
+          },
+          onOwnerOnly: revalidateAccount,
         }
       : null;
 
@@ -374,7 +422,7 @@ export function OwnerShell(props: OwnerShellProps) {
   );
 }
 
-function Shell({ s, view, signedIn, waiting, practice, notes, body, home, mac, asks = [], account, workspaces, onAccountDeleted, thread = null, linkedChat = false, feed = [], briefStorage, workspaceStore, top, setTop }: OwnerShellProps & { workspaceStore: ActiveWorkspaceStore; top: "settings" | "search" | null; setTop: (top: "settings" | "search" | null) => void }) {
+function Shell({ s, view, signedIn, waiting, practice, notes, body, home, mac, asks = [], account, workspaces, onAccountDeleted, onSignedOut, onShopsRefreshed, thread = null, linkedChat = false, feed = [], briefStorage, workspaceStore, top, setTop }: OwnerShellProps & { workspaceStore: ActiveWorkspaceStore; top: "settings" | "search" | null; setTop: (top: "settings" | "search" | null) => void }) {
   const w = s.shell;
   // The workspace Scheduled, Customize and Budget work on (item 344a): the one the person chose in Settings, else the first they own.
   // It is this page's own state and sends nothing; a workspace the person is no longer in falls back to the default.
@@ -385,15 +433,16 @@ function Shell({ s, view, signedIn, waiting, practice, notes, body, home, mac, a
     setChosenState(id);
     workspaceStore.set(id);
   }, [workspaceStore]);
-  // Signing out forgets it, once, when the session ends (a page that opens signed out has nothing to forget).
+  // Signing out forgets the active workspace and closes any open Search or Settings overlay so the sign-in screen shows immediately.
   const wasSignedIn = useRef(signedIn);
   useEffect(() => {
     if (wasSignedIn.current && !signedIn) {
       workspaceStore.set(null);
       setChosenState(null);
+      setTop(null);
     }
     wasSignedIn.current = signedIn;
-  }, [signedIn, workspaceStore]);
+  }, [signedIn, workspaceStore, setTop]);
   // One empty list for a page with no workspaces, so what follows the list does not change at every drawing.
   const shops = workspaces?.shops ?? NO_SHOPS;
   const active = shops.find((one) => one.id === chosen) ?? defaultWorkspace(shops);
@@ -748,7 +797,19 @@ function Shell({ s, view, signedIn, waiting, practice, notes, body, home, mac, a
         overlay={
           <>
             {top === "settings" && <WebSettings s={s} host={hostSettings} mac={mac} close={() => setTop(null)} budget={budget} />}
-            {top === "search" && <WebSearch s={s} asks={asks} mac={mac} active={active} api={api} signedIn={signedIn} close={() => setTop(null)} />}
+            {top === "search" && (
+              <WebSearch
+                s={s}
+                asks={asks}
+                mac={mac}
+                active={active}
+                api={api}
+                signedIn={signedIn}
+                onSignedOut={onSignedOut}
+                onShopsRefreshed={onShopsRefreshed}
+                close={() => setTop(null)}
+              />
+            )}
           </>
         }
       >

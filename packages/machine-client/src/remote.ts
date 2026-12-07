@@ -44,7 +44,7 @@ import type { NativePush, PhonePush } from "./notify";
 import type { PairFailure, PairResult, PairStep } from "./pair";
 import { PasskeyCancelled, type PasskeyGet, type PasskeyRole, type Passkeys } from "./passkeys";
 import type { Timers } from "./relay";
-import { SEARCH_MS, readFound, readLimit, readQuery, type SearchFound } from "./search";
+import { SEARCH_MS, readFound, readLimit, readQuery, readScope, type MacSearchScope, type SearchFound } from "./search";
 import { REQUEST_MS } from "./session";
 import { readSentFile, type SentFile } from "./sendFile";
 import type { MacLink, Message, SessionEnd } from "./session";
@@ -1500,11 +1500,19 @@ export class MacRemote {
   /// machine takes, the connection is down, this machine does not offer `search` (one from before it), or the answer was not
   /// one. The words go to the machine inside the encrypted session and nowhere else: nothing here keeps them or the hits,
   /// which are the caller's to show and forget.
-  async search(q: string, opts: { limit?: number } = {}): Promise<SearchFound | null> {
+  async search(q: string, opts: { limit?: number; scope?: MacSearchScope } = {}): Promise<SearchFound | null> {
     const query = readQuery(q);
     const limit = readLimit(opts.limit);
-    if (query === null || limit === null || !this.may("search")) return null;
-    const answer = await this.#ask({ t: "search", q: query, ...(opts.limit === undefined ? {} : { limit }) }, SEARCH_MS);
+    const scope = readScope(opts.scope);
+    if (query === null || limit === null || scope === null || !this.may("search")) return null;
+    const base: Message = { t: "search", q: query, ...(opts.limit === undefined ? {} : { limit }) };
+    const payload: Message = scope === "all" ? base : { ...base, scope };
+    let answer = await this.#ask(payload, SEARCH_MS);
+    // Older Macs from before scoped search accept only `q` and `limit` and refuse `scope` as `malformed`: fall back once
+    // without `scope` so searching Chats or Waiting still works against an older paired Mac.
+    if (scope !== "all" && answer?.t === "refused" && answer.reason === "malformed") {
+      answer = await this.#ask(base, SEARCH_MS);
+    }
     return readFound(answer);
   }
   async pairCode(): Promise<Message | null> { return this.#operate("pair_code", {}); }

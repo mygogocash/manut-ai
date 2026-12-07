@@ -316,6 +316,29 @@ export function OwnerApp({ cloud: transport }: {
     if (isOver(outcome) || outcome.kind === "unclear" || outcome.kind === "session_ended") await read();
   }
 
+  /// Ends the signed-in session in memory after a 401/ended answer (linked chat, needs read, or cloud search): clears loaded
+  /// private requests and returns to the sign-in screen so nothing from the ended session remains searchable in memory.
+  function sessionEnded(): void {
+    // A read begun before this sign-out must not set the signed-in view again when it ends.
+    readSeq.current += 1;
+    sessionSeq.current += 1;
+    setReading(false);
+    // What the last person loaded must not wait in memory for the next one to sign in on this tab (as signOut() clears it).
+    setNeeds(null);
+    setReadAt(null);
+    setAnswered(new Map());
+    flow.reset(s.signedOutBody);
+    setPhase({ name: "signIn" });
+    // On a linked chat (`/app/chat/...`) keep the pathname so signing in again returns there; from More or an owner-only view,
+    // move to Home (`#today`) so the sign-in screen shows immediately instead of the signed-out More hub.
+    if (!chatPath && window.location.hash !== "#today") window.location.hash = "today";
+  }
+
+  /// Applies refreshed workspace roles and membership returned by `webShops()` without reopening an ended session.
+  function refreshShops(nextShops: WebShop[]): void {
+    setPhase((current) => (current.name === "in" ? { name: "in", shops: nextShops } : current));
+  }
+
   /// The account was deleted from Data controls (item 344b): the API cleared every cookie with its yes, so the app is signed out
   /// as it is after Sign out, with nothing more sent, and the address leaves the deleted account's page.
   function accountDeleted(): void {
@@ -386,18 +409,7 @@ export function OwnerApp({ cloud: transport }: {
       break;
     case "in":
       body = chatPath ? (
-        <OneChat key={pathname} api={api} chat={chatRef} s={s} onSignedOut={() => {
-          // A read begun before this sign-out must not set the signed-in view again when it ends.
-          readSeq.current += 1;
-          sessionSeq.current += 1;
-          // What the last person loaded must not wait in memory for the next one to sign in on this tab (as signOut() clears it);
-          // the chat's pathname stays, so signing in again returns to the linked chat.
-          setNeeds(null);
-          setReadAt(null);
-          setAnswered(new Map());
-          flow.reset(s.signedOutBody);
-          setPhase({ name: "signIn" });
-        }} />
+        <OneChat key={pathname} api={api} chat={chatRef} s={s} onSignedOut={sessionEnded} />
       ) : (
         <SignedIn
           s={s}
@@ -481,7 +493,9 @@ export function OwnerApp({ cloud: transport }: {
             }
             mac={mac}
             asks={searchableAsks(phase.name === "in", needs)}
-            {...(phase.name === "in" ? { workspaces: { shops: phase.shops, api }, onAccountDeleted: accountDeleted } : {})}
+            {...(phase.name === "in"
+              ? { workspaces: { shops: phase.shops, api }, onAccountDeleted: accountDeleted, onSignedOut: sessionEnded, onShopsRefreshed: refreshShops }
+              : {})}
             {...(phase.name === "in" ? { account: shellAccount(phase.shops, online && !offline, signingOut, signOutError, () => void signOut()) } : {})}
             // The Manut tab's conversation, and in it the requests Needs you reads, answered through the same `answer`
             // (item 342): one road for every answer on this page.

@@ -9,7 +9,7 @@
 // not in storage, not in the address, not in a log, and it is gone when the overlay closes. Nothing here answers an ask.
 import type { SearchHit as MacSearchHit } from "@manut/machine-client";
 import { Button } from "@manut/ui-kit";
-import { useEffect, useId, useMemo, useRef, useState, type KeyboardEvent as ReactKeyboardEvent } from "react";
+import { useEffect, useId, useLayoutEffect, useMemo, useRef, useState, type KeyboardEvent as ReactKeyboardEvent } from "react";
 import { useCloudSession } from "../cloud/CloudAccount";
 import { readCloudSearch, type CloudSearchHit } from "../cloud/search";
 import { workspaceOf } from "../cloud/useWorkspaceReads";
@@ -22,6 +22,7 @@ import {
   SEARCH_RESULT_LIMIT,
   availableScopes,
   cloudScopeFor,
+  macScopeFor,
   macWanted,
   mergeSearchResults,
   queryTooLong,
@@ -55,14 +56,21 @@ export function SearchOverlay({ words: w, sources, close }: SearchOverlayProps) 
   const [retrySeq, setRetrySeq] = useState(0);
   const immediateRef = useRef(false);
 
-  // Live remote search state: cleared immediately on empty query, workspace switch, sign-out or close.
+  // Live remote search state: cloud results are tagged with `cloudKey` so a workspace or role switch never merges or paints
+  // the previous workspace's hits for even a single frame before effects run.
   const [pending, setPending] = useState(false);
-  const [cloudHits, setCloudHits] = useState<readonly CloudSearchHit[] | null>(null);
-  const [cloudPartial, setCloudPartial] = useState(false);
-  const [cloudError, setCloudError] = useState<CloudErrorKind | null>(null);
+  const [cloudState, setCloudState] = useState<{
+    readonly key: string;
+    readonly hits: readonly CloudSearchHit[] | null;
+    readonly partial: boolean;
+    readonly error: CloudErrorKind | null;
+  } | null>(null);
   const [macResults, setMacResults] = useState<ReadonlyMap<string, readonly MacSearchHit[]>>(() => new Map());
   const [macPartial, setMacPartial] = useState(false);
   const [macFailed, setMacFailed] = useState(false);
+  // Set once the mount effect has recorded the opener element and focused the search input, so layout focus-recovery never
+  // interferes with capturing the opener element on mount.
+  const mountedRef = useRef(false);
 
   // Discover the active cloud workspace: explicit host prop first (the web shell), else the phone's `CloudSessionProvider`.
   const session = useCloudSession();
@@ -89,37 +97,43 @@ export function SearchOverlay({ words: w, sources, close }: SearchOverlayProps) 
   const macs = sources.live?.macs ?? NO_MACS;
   const scopes = useMemo(() => availableScopes(sources, cloud ? { role: cloud.role } : null), [sources, cloud]);
   // Enforce the valid scope synchronously on render so a workspace switch from owner to helper never sends an owner-only scope.
-  // If the focused scope chip disappeared under a workspace role change, move focus back to the search field rather than dropping it.
+  // Recover focus to the search input synchronously before paint whenever a scope chip or the entire scope bar disappears
+  // (including when `All` was focused and both `scope` and `effectiveScope` stay `"all"`).
   const effectiveScope: SearchScope = scopes.includes(scope) ? scope : "all";
-  useEffect(() => {
-    if (effectiveScope !== scope) {
-      if (box.current && !box.current.contains(document.activeElement)) input.current?.focus();
-      setScope(effectiveScope);
+  const scopesKey = scopes.join(",");
+  useLayoutEffect(() => {
+    if (mountedRef.current && box.current && !box.current.contains(document.activeElement)) {
+      input.current?.focus();
     }
-  }, [effectiveScope, scope]);
+    if (effectiveScope !== scope) setScope(effectiveScope);
+  }, [scopesKey, effectiveScope, scope]);
 
-  // Refs hold the latest source callbacks and workspace id so unrelated re-renders never cancel a debounce, while any late
-  // completion still verifies it belongs to the current generation and current workspace.
+  // Refs hold the latest source callbacks and workspace/role key so unrelated re-renders never cancel a debounce, while any
+  // late completion still verifies it belongs to the current generation and current workspace/role.
   const cloudRef = useRef<CloudSearchSource | null>(cloud);
   cloudRef.current = cloud;
   const macsRef = useRef<readonly MacSearchSource[]>(macs);
   macsRef.current = macs;
-  const workspaceNowRef = useRef<string | null>(cloud?.workspaceId ?? null);
-  workspaceNowRef.current = cloud?.workspaceId ?? null;
+  const cloudKey = cloud ? `${cloud.workspaceId}:${cloud.role}` : "";
+  const cloudKeyNowRef = useRef(cloudKey);
+  cloudKeyNowRef.current = cloudKey;
   const generationRef = useRef(0);
   const abortRef = useRef<AbortController | null>(null);
 
-  const cloudKey = cloud ? `${cloud.workspaceId}:${cloud.role}` : "";
   const macsKey = macs.map((m) => `${m.id}:${m.online ? 1 : 0}:${m.search ? 1 : 0}`).join("\n");
   const trimmed = query.trim();
   const typed = trimmed !== "";
   const tooLong = typed && queryTooLong(trimmed);
 
-  // Switching workspaces or signing out drops all prior cloud results at once so nothing from one workspace leaks into another.
+  // Only expose cloud hits, partial flag, and error when they belong to the current workspace and role on this render frame.
+  const activeCloudState = cloudState !== null && cloudState.key === cloudKey ? cloudState : null;
+  const cloudHits = activeCloudState?.hits ?? null;
+  const cloudPartial = activeCloudState?.partial ?? false;
+  const cloudError = activeCloudState?.error ?? null;
+
+  // Switching workspaces or signing out drops stored cloud state so stale entries are not retained in memory.
   useEffect(() => {
-    setCloudHits(null);
-    setCloudPartial(false);
-    setCloudError(null);
+    setCloudState(null);
   }, [cloudKey]);
 
   // Debounced live search over the cloud API and connected Macs with generation + AbortController cancellation.
@@ -130,9 +144,7 @@ export function SearchOverlay({ words: w, sources, close }: SearchOverlayProps) 
     abortRef.current?.abort();
     abortRef.current = null;
 
-    setCloudHits(null);
-    setCloudPartial(false);
-    setCloudError(null);
+    setCloudState(null);
     setMacResults(new Map());
     setMacPartial(false);
     setMacFailed(false);
@@ -145,7 +157,8 @@ export function SearchOverlay({ words: w, sources, close }: SearchOverlayProps) 
     const activeCloud = cloudRef.current;
     const cScope = activeCloud ? cloudScopeFor(effectiveScope, activeCloud.role) : null;
     const wantCloud = activeCloud !== null && cScope !== null;
-    const activeMacs = macWanted(effectiveScope) ? macsRef.current : NO_MACS;
+    const mScope = macScopeFor(effectiveScope);
+    const activeMacs = mScope !== null ? macsRef.current : NO_MACS;
     const liveMacs = activeMacs.filter((m) => m.online && m.search !== null);
 
     if (!wantCloud && liveMacs.length === 0) {
@@ -160,11 +173,11 @@ export function SearchOverlay({ words: w, sources, close }: SearchOverlayProps) 
       if (mine !== generationRef.current) return;
       const controller = new AbortController();
       abortRef.current = controller;
-      const expectedWorkspace = activeCloud?.workspaceId ?? null;
+      const expectedCloudKey = activeCloud ? `${activeCloud.workspaceId}:${activeCloud.role}` : "";
       let remaining = (wantCloud ? 1 : 0) + liveMacs.length;
 
       const stillValid = () =>
-        mine === generationRef.current && !controller.signal.aborted && workspaceNowRef.current === expectedWorkspace;
+        mine === generationRef.current && !controller.signal.aborted && cloudKeyNowRef.current === expectedCloudKey;
       const doneOne = () => {
         remaining -= 1;
         if (remaining <= 0 && stillValid()) setPending(false);
@@ -176,44 +189,48 @@ export function SearchOverlay({ words: w, sources, close }: SearchOverlayProps) 
           .then((outcome) => {
             if (!stillValid()) return;
             if (outcome.state === "ok") {
-              setCloudHits(outcome.answer.hits);
-              if (outcome.answer.partial) setCloudPartial(true);
+              setCloudState({
+                key: expectedCloudKey,
+                hits: outcome.answer.hits,
+                partial: outcome.answer.partial,
+                error: null,
+              });
             } else {
-              setCloudHits(null);
-              setCloudError(outcome.state);
+              setCloudState({ key: expectedCloudKey, hits: null, partial: false, error: outcome.state });
               if (outcome.state === "ended") activeCloud.onSessionEnded?.();
               else if (outcome.state === "owner_only") activeCloud.onOwnerOnly?.();
             }
           })
           .catch(() => {
             if (!stillValid()) return;
-            setCloudHits(null);
-            setCloudError("failed");
+            setCloudState({ key: expectedCloudKey, hits: null, partial: false, error: "failed" });
           })
           .finally(doneOne);
       }
 
-      for (const mac of liveMacs) {
-        const searchMac = mac.search;
-        if (!searchMac) {
-          doneOne();
-          continue;
-        }
-        void searchMac(trimmed, SEARCH_RESULT_LIMIT)
-          .then((found) => {
-            if (!stillValid()) return;
-            if (found === null) {
+      if (mScope !== null) {
+        for (const mac of liveMacs) {
+          const searchMac = mac.search;
+          if (!searchMac) {
+            doneOne();
+            continue;
+          }
+          void searchMac(trimmed, SEARCH_RESULT_LIMIT, mScope)
+            .then((found) => {
+              if (!stillValid()) return;
+              if (found === null) {
+                setMacFailed(true);
+              } else {
+                setMacResults((prev) => new Map(prev).set(mac.id, found.hits));
+                if (found.partial) setMacPartial(true);
+              }
+            })
+            .catch(() => {
+              if (!stillValid()) return;
               setMacFailed(true);
-            } else {
-              setMacResults((prev) => new Map(prev).set(mac.id, found.hits));
-              if (found.partial) setMacPartial(true);
-            }
-          })
-          .catch(() => {
-            if (!stillValid()) return;
-            setMacFailed(true);
-          })
-          .finally(doneOne);
+            })
+            .finally(doneOne);
+        }
       }
     };
 
@@ -275,7 +292,9 @@ export function SearchOverlay({ words: w, sources, close }: SearchOverlayProps) 
               : cloudError === "failed" || macFailed
                 ? { testId: "search-error", text: w["phone.find.failed"], retryable: true }
                 : null;
-  const partial = (cloudPartial || macPartial) && count > 0;
+  // A scan that stopped at a bound with zero hits is still incomplete, so `partial` is derived from the flags alone rather
+  // than requiring `count > 0`, and the no-results message renders only when the search completed.
+  const partial = cloudPartial || macPartial;
 
   const name: Record<SearchGroup, string> = {
     waiting: w["phone.find.waiting"],
@@ -298,10 +317,19 @@ export function SearchOverlay({ words: w, sources, close }: SearchOverlayProps) 
   useEffect(() => {
     const was = document.activeElement instanceof HTMLElement ? document.activeElement : null;
     input.current?.focus();
+    mountedRef.current = true;
     return () => {
+      mountedRef.current = false;
       if (was?.isConnected) was.focus({ preventScroll: true });
     };
   }, []);
+  // If a live results update ever removes a focused result button (for example, synthetic duplicate rows), restore focus
+  // synchronously before paint so focus never drops to `document.body`. Normal Mac row upgrades reuse the local row's `id`.
+  useLayoutEffect(() => {
+    if (mountedRef.current && box.current && !box.current.contains(document.activeElement)) {
+      input.current?.focus();
+    }
+  }, [groups]);
   useEffect(() => {
     const key = (e: KeyboardEvent) => {
       if (e.key === "Escape") close();
@@ -331,18 +359,22 @@ export function SearchOverlay({ words: w, sources, close }: SearchOverlayProps) 
     setRetrySeq((n) => n + 1);
   };
 
-  // One polite status summary so screen readers hear a single announcement per state change.
-  const liveStatus = !typed
-    ? null
-    : tooLong
-      ? null
-      : count > 0
-        ? fill(w["phone.find.results"], { count })
-        : pending
-          ? w["phone.find.searching"]
-          : notice
-            ? notice.text
-            : null;
+  // One persistent polite live region summarizing results, loading, error and partial state even when local hits keep `count`
+  // unchanged, so screen readers hear every status or error transition exactly once.
+  const statusParts: string[] = [];
+  if (typed) {
+    if (tooLong) {
+      statusParts.push(fill(w["phone.find.tooLong"], { max: SEARCH_QUERY_MAX }));
+    } else if (count === 0 && !pending && !notice && !partial) {
+      statusParts.push(fill(w["phone.find.none"], { query: trimmed }));
+    } else {
+      if (count > 0) statusParts.push(fill(w["phone.find.results"], { count }));
+      if (pending) statusParts.push(w["phone.find.searching"]);
+      if (notice) statusParts.push(notice.text);
+      if (partial) statusParts.push(w["phone.find.partial"]);
+    }
+  }
+  const liveStatus = statusParts.join(" ");
 
   return (
     <div
@@ -385,6 +417,9 @@ export function SearchOverlay({ words: w, sources, close }: SearchOverlayProps) 
         </div>
       )}
       <div className="pm-results">
+        <p className="k-vh" role="status" data-testid="search-status">
+          {liveStatus}
+        </p>
         {!typed ? (
           <div className="pm-empty" data-testid="search-empty">
             <span className="pm-empty-icon" aria-hidden="true">
@@ -393,20 +428,15 @@ export function SearchOverlay({ words: w, sources, close }: SearchOverlayProps) 
             <p>{w["phone.find.empty"]}</p>
           </div>
         ) : tooLong ? (
-          <p className="pm-empty pm-none" role="status" data-testid="search-too-long">
+          <p className="pm-empty pm-none" data-testid="search-too-long">
             {fill(w["phone.find.tooLong"], { max: SEARCH_QUERY_MAX })}
           </p>
-        ) : count === 0 && !pending && !notice ? (
-          <p className="pm-empty pm-none" role="status" data-testid="search-none">
+        ) : count === 0 && !pending && !notice && !partial ? (
+          <p className="pm-empty pm-none" data-testid="search-none">
             {fill(w["phone.find.none"], { query: trimmed })}
           </p>
         ) : (
           <>
-            {liveStatus !== null && (
-              <p className="k-vh" role="status">
-                {liveStatus}
-              </p>
-            )}
             {groups.map((g) => (
               <section key={g.group} className="pm-section" aria-labelledby={`${id}-${g.group}`}>
                 <h3 className="pm-heading" id={`${id}-${g.group}`}>

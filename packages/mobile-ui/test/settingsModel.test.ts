@@ -7,6 +7,7 @@ import {
   availableScopes,
   cloudScopeFor,
   isDark,
+  macScopeFor,
   macWanted,
   mergeSearchResults,
   queryTooLong,
@@ -127,6 +128,12 @@ describe("live search model helpers (item 348c)", () => {
     expect(cloudScopeFor("chat", "helper")).toBeNull();
     expect(cloudScopeFor("routines", "helper")).toBeNull();
     expect(cloudScopeFor("memory", "helper")).toBeNull();
+    expect(macScopeFor("all")).toBe("all");
+    expect(macScopeFor("approvals")).toBe("waiting");
+    expect(macScopeFor("chat")).toBe("chats");
+    expect(macScopeFor("routines")).toBeNull();
+    expect(macScopeFor("memory")).toBeNull();
+    expect(macScopeFor("projects")).toBeNull();
     expect(macWanted("all")).toBe(true);
     expect(macWanted("approvals")).toBe(true);
     expect(macWanted("chat")).toBe(true);
@@ -141,9 +148,12 @@ describe("live search model helpers (item 348c)", () => {
       dedupeKey: "approval:ws1/req-1",
     });
     const localMacWaiting = item("m1\nlaunch", "December client update", {
+      text: "Send invoice update to clients",
       dedupeKey: "mac-waiting:m1\nlaunch",
     });
     const local = searchOf(sources({ waiting: [localWaiting, localMacWaiting], projects: [item("p1", "Invoice tool")] }), "invoice");
+    // Confirm the local Mac waiting row actually matched before merge so the replacement assertion proves deduplication.
+    expect(local[0]!.hits.map((h) => h.id)).toEqual(["ws1\nreq-1", "m1\nlaunch"]);
     const m1 = mac("m1", "Fon's Mac");
     const openCloud = vi.fn();
 
@@ -199,11 +209,14 @@ describe("live search model helpers (item 348c)", () => {
     });
 
     expect(merged.map((g) => g.group)).toEqual(["waiting", "chats", "routines", "memory", "projects"]);
-    // Local cloud approval was upgraded in place rather than duplicated; local Mac waiting row was replaced by the richer live ask.
+    // Local cloud approval was upgraded in place rather than duplicated; local Mac waiting row was replaced by the richer live ask
+    // while keeping its `id` so a focused button stays mounted.
     const waiting = merged[0]!.hits;
     expect(waiting).toHaveLength(2);
+    expect(waiting[0]!.id).toBe("ws1\nreq-1");
     expect(waiting[0]!.title).toBe("Reply to customer");
     expect(waiting[0]!.snippet).toBe("Invoice ready with key ••••");
+    expect(waiting[1]!.id).toBe("m1\nlaunch");
     expect(waiting[1]!.title).toBe("December client update");
     expect(waiting[1]!.snippet).toBe("Send invoice email ••••");
     expect(waiting[1]!.meta).toBe("Fon's Mac");

@@ -5,7 +5,7 @@ import { importSharedSecret, type Grant } from "@manut/remote-channel";
 import { describe, expect, it } from "vitest";
 import { Machines } from "../src/machines";
 import type { MacBackend } from "../src/remote";
-import { SEARCH_MAX_LIMIT, SEARCH_MS, SNIPPET_CHARS, foldQuery, readFound, readHit, readLimit, readQuery, searchChats, snippetOf, type SearchChat, type SearchText } from "../src/search";
+import { SEARCH_MAX_LIMIT, SEARCH_MS, SNIPPET_CHARS, foldQuery, readFound, readHit, readLimit, readQuery, readScope, searchChats, snippetOf, type SearchChat, type SearchText } from "../src/search";
 import type { MacLink, Message } from "../src/session";
 import { memoryVault } from "../src/vault";
 import { ManualClock, StandInPasskeys, settle } from "./kit";
@@ -86,6 +86,33 @@ describe("the rule", () => {
     expect(searchChats(chats, "sale", { limit: 50, now: () => 0, mask }).hits).toHaveLength(6);
     expect(built).toBe(1);
   });
+
+  it("filters by scope before counting toward limit so waiting asks never starve Chats results", () => {
+    expect(readScope(undefined)).toBe("all");
+    expect(readScope("all")).toBe("all");
+    expect(readScope("waiting")).toBe("waiting");
+    expect(readScope("chats")).toBe("chats");
+    for (const bad of ["routines", "memory", "", 1, null]) expect(readScope(bad), String(bad)).toBeNull();
+
+    // 25 waiting asks plus 2 matching chat messages: under `chats`, limit=20 still returns the chat messages instead of 20 waiting asks.
+    const asks = Array.from({ length: 25 }, (_, i) => text("ask", `ask-${i}`, 1_000 + i, `invoice ask ${i}`, true));
+    const chats: SearchChat[] = [
+      { chat: "c1", texts: [...asks, text("message", "m1", 500, "invoice history 1"), text("title", null, 600, "Invoice chat")] },
+    ];
+    const all = searchChats(chats, "invoice", { limit: 20, scope: "all", now: () => 0, mask });
+    expect(all.hits).toHaveLength(20);
+    expect(all.hits.every((h) => h.waiting === true)).toBe(true);
+
+    const chatOnly = searchChats(chats, "invoice", { limit: 20, scope: "chats", now: () => 0, mask });
+    expect(chatOnly.hits.map((h) => [h.kind, h.ref, h.waiting ?? false])).toEqual([
+      ["title", null, false],
+      ["message", "m1", false],
+    ]);
+
+    const waitingOnly = searchChats(chats, "invoice", { limit: 3, scope: "waiting", now: () => 0, mask });
+    expect(waitingOnly.hits).toHaveLength(3);
+    expect(waitingOnly.hits.every((h) => h.waiting === true)).toBe(true);
+  });
 });
 
 describe("reading an answer", () => {
@@ -161,5 +188,56 @@ describe("MacRemote.search", () => {
       expect(JSON.stringify(s.remote.view)).not.toContain("secret plan words");
       expect(JSON.stringify(s.remote.view)).not.toContain("the sale");
     } finally { s.machines.dispose(); }
+  });
+
+  it("sends scope for waiting/chats, omits scope for all, and falls back once if an older Mac refuses scope as malformed", async () => {
+    const vault = memoryVault(), clock = new ManualClock(), passkeys = new StandInPasskeys(), sent: Message[] = [];
+    const status = (): Message => ({
+      t: "status",
+      grant: { level: "watch", terminal: false, manage: false },
+      requests: ["list", "status", "search"],
+      binding: "channel:old",
+      status: { name: "old", atOnce: 2, working: 0, waiting: 0, disk: { level: "ok", free: 100 }, agents: [] },
+    });
+    await vault.save({ hostId: "old", deviceId: crypto.randomUUID().toUpperCase(), doorToken: new Uint8Array(32), k: await importSharedSecret(new Uint8Array(32)), credentialId: passkeys.credentialId, pairedAt: 0, rpId: "test" });
+    const backend: MacBackend = {
+      vault, timers: clock, now: () => clock.now, passkeys, relay: async () => "on", pair: async () => ({ ok: false, why: "bad_link" }),
+      connect: async () => ({
+        ok: true,
+        link: {
+          onEvent: null,
+          onEnd: null,
+          close() {},
+          request: async (m) => {
+            sent.push(m);
+            if (m.t === "status") return status();
+            if (m.t === "list") return { t: "chats", chats: [] };
+            if (m.t === "search") {
+              if ("scope" in m) return { t: "refused", request: "search", reason: "malformed" };
+              return { t: "found", hits: [{ chat: "agent:1", kind: "message", ref: "m1", ts: 5, snippet: "fallback hit" }], partial: false };
+            }
+            return { t: "refused", reason: "unknown_request" };
+          },
+        },
+      }),
+    };
+    const machines = new Machines(backend);
+    await machines.start();
+    await settle();
+    try {
+      const remote = machines.entries[0]!.remote;
+      expect(await remote.search("sale", { scope: "all" })).not.toBeNull();
+      expect(await remote.search("sale", { limit: 10, scope: "chats" })).toEqual({
+        hits: [{ chat: "agent:1", kind: "message", ref: "m1", ts: 5, snippet: "fallback hit" }],
+        partial: false,
+      });
+      expect(sent.filter((m) => m.t === "search")).toEqual([
+        { t: "search", q: "sale" },
+        { t: "search", q: "sale", limit: 10, scope: "chats" },
+        { t: "search", q: "sale", limit: 10 },
+      ]);
+    } finally {
+      machines.dispose();
+    }
   });
 });

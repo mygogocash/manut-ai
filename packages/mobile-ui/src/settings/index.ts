@@ -12,6 +12,7 @@ export {
   availableScopes,
   cloudScopeFor,
   isDark,
+  macScopeFor,
   macWanted,
   mergeSearchResults,
   queryTooLong,

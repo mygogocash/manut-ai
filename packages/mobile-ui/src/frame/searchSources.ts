@@ -55,7 +55,7 @@ export function searchSourcesOf(machines: Machines, chats: readonly PhoneChat[],
       ...(name ? { name } : {}),
       online,
       chatTitles,
-      search: canSearch ? (q, limit) => entry.remote.search(q, { limit }) : null,
+      search: canSearch ? (q, limit, scope) => entry.remote.search(q, { limit, ...(scope ? { scope } : {}) }) : null,
       open: (chat, isWaiting) => go({ kind: "chat", place: { host: entry.id, chat } }, isWaiting),
     };
   });

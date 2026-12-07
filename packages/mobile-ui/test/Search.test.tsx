@@ -2,6 +2,7 @@
 // pill, scope chips with keyboard navigation, debounced live cloud and Mac search with stale-response cancellation, workspace
 // switching and sign-out safety, honest loading/offline/error/partial states, masked snippets, and that a query is kept nowhere.
 import type { SearchFound as MacSearchFound } from "@manut/machine-client";
+import { useLayoutEffect } from "react";
 import { act, fireEvent, render, screen, within } from "@testing-library/react";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import type { CloudSearchOutcome } from "../src/cloud/search";
@@ -245,7 +246,7 @@ describe("live debounced search and scope chips (item 348c)", () => {
     expect(cloudSearch).toHaveBeenCalledTimes(1);
     expect(cloudSearch).toHaveBeenCalledWith({ q: "invoice", scope: "all", limit: 20 }, { signal: expect.any(AbortSignal) });
     expect(macSearch).toHaveBeenCalledTimes(1);
-    expect(macSearch).toHaveBeenCalledWith("invoice", 20);
+    expect(macSearch).toHaveBeenCalledWith("invoice", 20, "all");
     expect(screen.queryByTestId("search-loading")).toBeNull();
 
     const headings = screen.getAllByRole("heading", { level: 3 }).map((h) => h.textContent);
@@ -395,14 +396,26 @@ describe("live debounced search and scope chips (item 348c)", () => {
     fireEvent.keyDown(group, { key: "ArrowLeft" });
     expect(document.activeElement).toBe(screen.getByTestId("search-scope-projects"));
 
-    // Select Routines, type query, verify Tab stays trapped in dialog and Enter opens the hit.
-    fireEvent.click(screen.getByTestId("search-scope-routines"));
+    // Select Routines, type query, verify Tab wraps from Close to Routines, Shift+Tab wraps back to Close, and Enter opens the focused hit.
+    const routinesChip = screen.getByTestId("search-scope-routines");
+    fireEvent.click(routinesChip);
     type("Morning");
     await act(async () => {
       vi.advanceTimersByTime(SEARCH_DEBOUNCE_MS);
       await Promise.resolve();
     });
+    const overlay = screen.getByTestId("search-overlay");
+    const closeBtn = screen.getByTestId("search-close");
+    closeBtn.focus();
+    fireEvent.keyDown(overlay, { key: "Tab" });
+    expect(document.activeElement).toBe(routinesChip);
+    fireEvent.keyDown(overlay, { key: "Tab", shiftKey: true });
+    expect(document.activeElement).toBe(closeBtn);
+
     const hitBtn = within(screen.getByTestId("search-routines")).getByRole("button", { name: "Morning summary" });
+    hitBtn.focus();
+    fireEvent.keyDown(hitBtn, { key: "Enter" });
+    // Native `<button type="button">` activates `click` on Enter in browsers; jsdom dispatches keyDown without synthesizing click.
     fireEvent.click(hitBtn);
     expect(open).toHaveBeenCalledWith({ kind: "routine", routineId: "rt-1" });
     expect(close).toHaveBeenCalledTimes(1);
@@ -503,5 +516,170 @@ describe("live debounced search and scope chips (item 348c)", () => {
     type("zebra");
     expect(screen.getByTestId("search-offline").textContent).toContain(w["phone.find.offline"]);
     expect(screen.queryByTestId("search-none")).toBeNull();
+  });
+
+  it("shows the partial-search notice instead of 'nothing found' when an incomplete scan returns zero hits", async () => {
+    vi.useFakeTimers();
+    const cloud = cloudSource({
+      search: vi.fn(async (): Promise<CloudSearchOutcome> => ({ state: "ok", answer: { hits: [], partial: true } })),
+    });
+    draw({ live: { cloud } });
+    type("ancient");
+    await act(async () => {
+      vi.advanceTimersByTime(SEARCH_DEBOUNCE_MS);
+      await Promise.resolve();
+    });
+    expect(screen.queryByTestId("search-none")).toBeNull();
+    expect(screen.getByTestId("search-partial").textContent).toBe(w["phone.find.partial"]);
+    expect(screen.getByTestId("search-status").textContent).toBe(w["phone.find.partial"]);
+  });
+
+  it("updates the single polite live region for loading, failure and partial state even when local hits keep count unchanged", async () => {
+    vi.useFakeTimers();
+    const pending = deferred<CloudSearchOutcome>();
+    const cloud = cloudSource({ search: vi.fn(() => pending.promise) });
+    draw({ waiting: [item("w1", "Local waiting invoice")], live: { cloud } });
+
+    type("invoice");
+    const status = screen.getByTestId("search-status");
+    // Only one live status element exists inside the overlay.
+    expect(screen.getAllByRole("status")).toHaveLength(1);
+    expect(status.textContent).toContain(fill(w["phone.find.results"], { count: 1 }));
+    expect(status.textContent).toContain(w["phone.find.searching"]);
+
+    await act(async () => {
+      vi.advanceTimersByTime(SEARCH_DEBOUNCE_MS);
+      pending.resolve({ state: "offline" });
+      await Promise.resolve();
+    });
+    // Local count stayed 1, yet live-region text changed to announce the offline notice.
+    expect(status.textContent).toContain(fill(w["phone.find.results"], { count: 1 }));
+    expect(status.textContent).toContain(w["phone.find.offline"]);
+    expect(status.textContent).not.toContain(w["phone.find.searching"]);
+  });
+
+  it("never exposes previous workspace cloud hits on the first render frame after switching workspaces", async () => {
+    vi.useFakeTimers();
+    const openA = vi.fn();
+    const openB = vi.fn();
+    const cloudA = cloudSource({
+      workspaceId: "ws-a",
+      workspaceName: "Alpha Studio",
+      role: "owner",
+      open: openA,
+      search: vi.fn(async (): Promise<CloudSearchOutcome> => ({
+        state: "ok",
+        answer: {
+          hits: [{ kind: "routine", id: "rt-a", opens: { kind: "routine", routineId: "rt-a" }, at: 1000, snippet: "Alpha private routine" }],
+          partial: false,
+        },
+      })),
+    });
+    const cloudB = cloudSource({
+      workspaceId: "ws-b",
+      workspaceName: "Beta Studio",
+      role: "owner",
+      open: openB,
+      search: vi.fn(() => new Promise<CloudSearchOutcome>(() => {})),
+    });
+
+    let sawLeakedHitBeforeEffect = false;
+    function Probe({ ws }: { ws: CloudSearchSource }) {
+      // Runs synchronously after DOM commit and before passive `useEffect` clears state, catching any 1-frame cross-workspace leak.
+      useLayoutEffect(() => {
+        if (ws.workspaceId === "ws-b" && (document.body.textContent ?? "").includes("Alpha private routine")) {
+          sawLeakedHitBeforeEffect = true;
+        }
+      });
+      return <SearchOverlay words={w} sources={{ waiting: [], chats: [], projects: [], live: { cloud: ws } }} close={vi.fn()} />;
+    }
+
+    const view = render(<Probe ws={cloudA} />);
+    type("Alpha");
+    await act(async () => {
+      vi.advanceTimersByTime(SEARCH_DEBOUNCE_MS);
+      await Promise.resolve();
+    });
+    expect(screen.getByTestId("search-routines").textContent).toContain("Alpha private routine");
+
+    view.rerender(<Probe ws={cloudB} />);
+    expect(sawLeakedHitBeforeEffect).toBe(false);
+    expect(screen.queryByText("Alpha private routine")).toBeNull();
+  });
+
+  it("restores focus to the search input when the entire scope bar disappears while All is focused", () => {
+    const ownerCloud = cloudSource({ workspaceId: "ws-a", role: "owner" });
+    const helperCloud = cloudSource({ workspaceId: "ws-b", role: "helper" });
+    const view = render(<SearchOverlay words={w} sources={{ waiting: [], chats: [], projects: [], live: { cloud: ownerCloud } }} close={vi.fn()} />);
+
+    const allChip = screen.getByTestId("search-scope-all");
+    allChip.focus();
+    expect(document.activeElement).toBe(allChip);
+
+    // Switching to a helper workspace with no Macs or projects removes the entire scope bar while `scope` stays "all".
+    view.rerender(<SearchOverlay words={w} sources={{ waiting: [], chats: [], projects: [], live: { cloud: helperCloud } }} close={vi.fn()} />);
+    expect(screen.queryByTestId("search-scopes")).toBeNull();
+    expect(document.activeElement).toBe(screen.getByTestId("search-input"));
+  });
+
+  it("preserves keyboard focus on a local Mac result row when live Mac hits upgrade it in place", async () => {
+    vi.useFakeTimers();
+    const macPending = deferred<MacSearchFound | null>();
+    const mac = macSource({
+      id: "m1",
+      name: "Fon's Mac",
+      chatTitles: new Map([["launch", "December client update"]]),
+      search: vi.fn(() => macPending.promise),
+    });
+    draw({
+      waiting: [item("m1\nlaunch", "December client update", { text: "Send invoice draft", dedupeKey: "mac-waiting:m1\nlaunch" })],
+      live: { cloud: null, macs: [mac] },
+    });
+
+    type("invoice");
+    const rowBtn = within(screen.getByTestId("search-waiting")).getByRole("button", { name: /December client update/ });
+    rowBtn.focus();
+    expect(document.activeElement).toBe(rowBtn);
+
+    await act(async () => {
+      vi.advanceTimersByTime(SEARCH_DEBOUNCE_MS);
+      macPending.resolve({
+        hits: [{ chat: "launch", kind: "ask", ref: "broadcast", ts: 1200, snippet: "Send invoice email ••••", waiting: true }],
+        partial: false,
+      });
+      await Promise.resolve();
+    });
+
+    // The focused button stayed mounted and focused while upgrading to the live masked snippet.
+    expect(document.activeElement).toBe(rowBtn);
+    expect(rowBtn.textContent).toContain("Send invoice email ••••");
+  });
+
+  it("passes the mapped Mac scope ('all', 'waiting', 'chats') when querying paired Macs", async () => {
+    vi.useFakeTimers();
+    const macSearch = vi.fn(async (): Promise<MacSearchFound | null> => ({ hits: [], partial: false }));
+    const mac = macSource({ search: macSearch });
+    draw({ live: { cloud: cloudSource({ role: "owner" }), macs: [mac] } });
+
+    type("hello");
+    await act(async () => {
+      vi.advanceTimersByTime(SEARCH_DEBOUNCE_MS);
+      await Promise.resolve();
+    });
+    expect(macSearch).toHaveBeenLastCalledWith("hello", 20, "all");
+
+    fireEvent.click(screen.getByTestId("search-scope-approvals"));
+    await act(async () => {
+      vi.advanceTimersByTime(SEARCH_DEBOUNCE_MS);
+      await Promise.resolve();
+    });
+    expect(macSearch).toHaveBeenLastCalledWith("hello", 20, "waiting");
+
+    fireEvent.click(screen.getByTestId("search-scope-chat"));
+    await act(async () => {
+      vi.advanceTimersByTime(SEARCH_DEBOUNCE_MS);
+      await Promise.resolve();
+    });
+    expect(macSearch).toHaveBeenLastCalledWith("hello", 20, "chats");
   });
 });
