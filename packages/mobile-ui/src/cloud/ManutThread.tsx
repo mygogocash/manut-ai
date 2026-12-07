@@ -27,7 +27,7 @@ import type { CloudAnswer, CloudClient, CloudResult, CloudWorkspace } from "./cl
 import {
   finalCompanionRefusal,
   openCompanion,
-  readCanSend,
+  readCanSendWhy,
   readOlder,
   sendToCompanion,
   type CompanionApi,
@@ -100,6 +100,8 @@ export type ManutThreadProps = {
   onSessionEnded?: (why?: SessionEndWhy) => void | Promise<boolean>;
   /** Optional retry action shown right inside the thread when the approvals read itself failed (for example offline). */
   onRetryNeeds?: () => void;
+  /** Offer no second answer on a card whose last answer came back unclear (the phone, whose hook then re-reads first). */
+  holdUnclear?: boolean;
 };
 
 /** One entry of the timeline. */
@@ -164,7 +166,9 @@ export function timelineOf(
     }
     // A kept answer that is no longer in the open listing or recent list stays visible with its outcome banner (e.g.
     // delivering or unclear warning), marked `gone` so Approve/Decline and Pass on never show and Call is never paused.
-    for (const one of answered.values()) add(one.ask, false, true);
+    // A workspace the person has left shows nothing, a kept answer's ask included: its words are no longer theirs to read.
+    const left = new Set(needs.problems.filter((problem) => problem.why === "left").map((problem) => problem.shop.id));
+    for (const one of answered.values()) if (!left.has(one.ask.shop.id)) add(one.ask, false, true);
   }
   // At the same moment: a summary first (it was there before anything said then), then a message, then a request.
   const rank = (item: Item) => ("brief" in item ? -1 : "ask" in item ? 1 : 0);
@@ -222,6 +226,7 @@ function Thread({
   onMessages,
   onSessionEnded,
   onRetryNeeds,
+  holdUnclear = false,
 }: ManutThreadProps) {
   const w = s.companion;
   // A send whose answer never came (the connection failed) may have gone, so it is "Not confirmed"; "Didn't send" is for a
@@ -297,7 +302,7 @@ function Thread({
   // Where the reader was before earlier messages arrived above them: the scroller's height and position then.
   const anchor = useRef<{ height: number; top: number } | null>(null);
   // A page of earlier messages that arrived while the thread was hidden, held until it shows.
-  const parked = useRef<{ page: Pager; from: Pager; since?: number } | null>(null);
+  const parked = useRef<{ page: Pager; from: Pager; ending: number; since?: number } | null>(null);
   const nextKey = useRef(0);
   const shopId = shop?.id ?? null;
   // Counts the person's tries to open the conversation again after it failed, so a try runs the opening effect once more.
@@ -393,10 +398,17 @@ function Thread({
       const began = refusals.current;
       polled.current += 1;
       const order = polled.current;
-      void readCanSend(api, shopId).then((can) => {
-        if (gone || !mounted.current || can === null || began !== refusals.current || order < applied.current) return;
+      void readCanSendWhy(api, shopId).then((read) => {
+        if (gone || !mounted.current || began !== refusals.current) return;
+        if (!read.ok) {
+          // A session that ended is acted on as every other read does (the latch, then the account check), so Call and
+          // Voice do not stay on after it; an ordinary failure keeps what was known (CodeRabbit on #759, rule 7).
+          if (read.why === "signed_out" || read.why === "session_ended") endSession(read.why);
+          return;
+        }
+        if (order < applied.current) return;
         applied.current = order;
-        setSwitch(can);
+        setSwitch(read.value);
       });
     };
     const timer = setInterval(refresh, CAN_SEND_REFRESH_MS);
@@ -404,7 +416,7 @@ function Thread({
       gone = true;
       clearInterval(timer);
     };
-  }, [api, shopId, opened, visible]);
+  }, [api, shopId, opened, visible, endSession]);
 
   const canSend = pager === null ? null : (switchNow ?? pager.canSend);
   useEffect(() => {
@@ -422,7 +434,7 @@ function Thread({
 
   /** Puts a page of earlier messages above what is held. The reader's place is taken now, as the page goes in, not when it
    *  was asked for: they may have scrolled while it came. */
-  const putOlder = useCallback((page: Pager, from: Pager, since?: number) => {
+  const putOlder = useCallback((page: Pager, from: Pager, ending: number, since?: number) => {
     // A read that began on a pager since replaced (a send found a gap and took the newest page again) carries pagination
     // that belongs to the old one: its cursor could end the history early and hide the messages between. It is dropped, and
     // Earlier reads again from the pager held.
@@ -438,8 +450,10 @@ function Thread({
     // Earlier messages go above whatever is held now, a message sent meanwhile included. Record their erasure generation
     // outside the state updater so pre-Clear reads can never ride along into a later post-Clear offline save.
     const gen = since ?? 0;
+    // A page whose read began before a session refusal never gets provenance, even when the account check has since lifted
+    // the latch: it may hold rows read under the ended session, so only the offline copy leaves it out (it still shows).
     if (!sessionEndedNow.current) {
-      for (const one of page.messages) {
+      for (const one of ending === endings.current ? page.messages : []) {
         // Only rows this earlier-page read fetched get provenance: a held send receipt that the pager returned again was
         // deliberately left out of `msgErasure` and stays out.
         if (!held.has(one.key) && !msgErasure.current.has(one.key)) msgErasure.current.set(one.key, gen);
@@ -460,6 +474,7 @@ function Thread({
     if (!shopId || !was || was.done || loadingOlder) return;
     const seq = openSeq.current;
     const since = beforeReadRef.current?.();
+    const ending = endings.current;
     setLoadingOlder(true);
     setOlderWhy(null);
     void readOlder(api, shopId, was).then((read) => {
@@ -475,21 +490,21 @@ function Thread({
       // Hidden, the scroller reports zero height, so no place can be taken from it, and the browser keeps its old scrollTop
       // across the toggle while the page would push the content down. The page waits and goes in when the thread shows.
       if (!visibleNow.current) {
-        parked.current = { page: read.value, from: was, ...(since === undefined ? {} : { since }) };
+        parked.current = { page: read.value, from: was, ending, ...(since === undefined ? {} : { since }) };
         return;
       }
       setLoadingOlder(false);
-      putOlder(read.value, was, since);
+      putOlder(read.value, was, ending, since);
     });
   }, [api, shopId, loadingOlder, putOlder, endSession]);
 
   // A page that arrived while the thread was hidden goes in now, with the reader's place taken just before it does.
   useEffect(() => {
     if (!visible || !parked.current) return;
-    const { page, from, since } = parked.current;
+    const { page, from, ending, since } = parked.current;
     parked.current = null;
     setLoadingOlder(false);
-    putOlder(page, from, since);
+    putOlder(page, from, ending, since);
   }, [visible, putOlder]);
 
   const send = (text: string, again?: Pending, useComposerFile = true) => {
@@ -572,7 +587,7 @@ function Thread({
           const merged = [...current.messages, ...added];
           return { ...current, messages: merged, live: fresh.live };
         });
-        if (ended) endSession();
+        if (ended) endSession(ended === "signed_out" ? "signed_out" : "session_ended");
       })
       .finally(() => {
         if (sendingNow.current === token) sendingNow.current = null;
@@ -720,6 +735,7 @@ function Thread({
                   outcome={answeredFor(answered, item.ask)}
                   busy={busy && (busy.shop === undefined || busy.shop === item.ask.shop.id) && busy.ask === askId(item.ask.approval) ? busy.effect : null}
                   live={live && !item.gone}
+                  holdUnclear={holdUnclear}
                   waiting={busy !== null && !((busy.shop === undefined || busy.shop === item.ask.shop.id) && busy.ask === askId(item.ask.approval))}
                   onAnswer={(effect) => onAnswer(item.ask, effect)}
                   now={now}
@@ -971,7 +987,7 @@ function PassOn({
             id={id}
             className="input pc-pass-note"
             rows={2}
-            maxLength={PASS_ON_MAX_CHARS}
+            // No native cap: it counts UTF-16 units while the service counts code points, so submit enforces the limit.
             value={note}
             onChange={(e) => setNote(e.target.value)}
           />

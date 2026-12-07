@@ -795,6 +795,8 @@ describe("shared ManutThread pass-on bounds, offline lock and keyboard focus", (
     await within(screen.getByTestId("companion-thread")).findByText("Reply");
     expect(screen.queryByTestId("companion-outgoing")).toBeNull();
     expect(ended).toHaveBeenCalledTimes(1);
+    // The reread said signed out, so the host is told that and not the vaguer session_ended (it checks the account differently).
+    expect(ended).toHaveBeenCalledWith("signed_out");
     // The committed send stays visible on screen, while its ended-session reread writes nothing new to the offline store.
     expect(puts.length).toBe(1);
   });

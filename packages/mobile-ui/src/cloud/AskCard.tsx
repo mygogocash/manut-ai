@@ -105,6 +105,7 @@ export function AskCard({
   busy,
   live,
   waiting = false,
+  holdUnclear = false,
   onAnswer,
   now = Date.now(),
   extra = null,
@@ -118,6 +119,9 @@ export function AskCard({
   live: boolean;
   /** Another card's answer is on its way: this card's buttons wait for it. */
   waiting?: boolean;
+  /** An answer that came back unclear may already be recorded, so no second one is offered until a fresh listing shows the
+   *  request still open (the phone's hook clears the outcome then; rule 7). */
+  holdUnclear?: boolean;
   onAnswer: (effect: OptionEffect) => void;
   now?: number;
   /** What the card's place adds under its words, inside the card: the Manut tab's Pass on for a helper (item 342). It never
@@ -135,7 +139,8 @@ export function AskCard({
   const hasApprove = usable !== null && optionFor(usable, "approve") !== null;
   const hasDecline = usable !== null && optionFor(usable, "decline") !== null;
   const settled = outcomeSettles(outcome?.outcome);
-  const offers = decides && live && !settled && outcome?.outcome.kind !== "not_permitted" && (hasApprove || hasDecline);
+  const held = holdUnclear && outcome?.outcome.kind === "unclear";
+  const offers = decides && live && !settled && !held && outcome?.outcome.kind !== "not_permitted" && (hasApprove || hasDecline);
   const titleId = `ask-${encodeURIComponent(ask.shop.id)}-${encodeURIComponent(request.id)}`;
   return (
     <article className="box" style={CARD} tabIndex={-1} aria-labelledby={titleId} data-ask={request.id}>

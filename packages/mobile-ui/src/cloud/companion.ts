@@ -228,8 +228,15 @@ export const RECONCILE_MS = 8000;
 /// Whether the owner's chat switch lets a message through now, read alone (no messages), so an open conversation learns of a
 /// switch turned off or back on without paging. Null when the read failed: the caller keeps what it knew.
 export async function readCanSend(api: CompanionApi, shop: string): Promise<boolean | null> {
+  const read = await readCanSendWhy(api, shop);
+  return read.ok ? read.value : null;
+}
+
+/// The same read with its refusal kept, so a caller can tell an ended session (which it must act on) from a transport
+/// failure (where it keeps what it knew).
+export async function readCanSendWhy(api: CompanionApi, shop: string): Promise<Read<boolean>> {
   const read = await ask(() => api.companion(shop));
-  return read.ok ? read.value.canSend !== false : null;
+  return read.ok ? { ok: true, value: read.value.canSend !== false } : { ok: false, why: read.why };
 }
 
 /// Sends the owner's words to the companion. On success the pager holds the message and Manut's answer at its end, and

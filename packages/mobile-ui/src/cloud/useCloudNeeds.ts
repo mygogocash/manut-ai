@@ -73,6 +73,12 @@ export function useCloudNeeds({ client, workspaces, live, s, ended, offline, kee
   // server that keeps ending the session cannot loop.
   const recoveries = useRef(0);
   const readRef = useRef<(auto?: boolean) => Promise<void>>(async () => {});
+  // Asks whose answer came back unclear, by the read generation current when it did: no second answer is sent for one until a
+  // read that began after it lists the request still open (the first answer may already be recorded).
+  const unclearAt = useRef(new Map<string, number>());
+  // Set when the phone came back online: one read that then fails offline is tried once more, so the thread does not stay
+  // read-only while the phone reports online.
+  const recoverOffline = useRef(false);
   // Generation counter for reads; late answers from older loads are dropped.
   const readSeq = useRef(0);
   // Generation counter for sessions; sign-out invalidates every in-flight read and decision.
@@ -113,6 +119,12 @@ export function useCloudNeeds({ client, workspaces, live, s, ended, offline, kee
     const since = offline ? offlineErasures(offline) : 0;
     const stillActive = () =>
       mounted.current && seq === readSeq.current && session === sessionSeq.current && scopeKey === wsKeyNow.current;
+    // One more read when this one, begun around a reconnect, failed offline although the phone says it is online.
+    const recoverAfterOffline = () => {
+      if (!recoverOffline.current || !onlineNow.current) return;
+      recoverOffline.current = false;
+      void readRef.current(true);
+    };
     const api = cloudNeedsApi(client, {
       reopen: false,
       // Only let the current read notify the account check so a superseded read's 401 never triggers after a switch.
@@ -136,15 +148,33 @@ export function useCloudNeeds({ client, workspaces, live, s, ended, offline, kee
     } catch {
       if (!stillActive()) return;
       setNeedsState({ scope: scopeKey, read: { ok: false, why: "offline" } });
+      recoverAfterOffline();
       return;
     }
     if (!stillActive()) return;
     if (!next.ok) {
       setNeedsState({ scope: scopeKey, read: next });
       if (next.why === "signed_out") void endedRef.current();
+      if (next.why === "offline") recoverAfterOffline();
       return;
     }
+    recoverOffline.current = false;
     setNeedsState({ scope: scopeKey, read: next });
+    // A read that began after an unclear answer and lists the request still open is the proof it was not recorded: the
+    // outcome is cleared and the card may be answered again. A request not listed is settled or gone, and stays as it is.
+    if (unclearAt.current.size > 0) {
+      const open = new Set(next.asks.map(scopedAskKey));
+      const cleared: string[] = [];
+      for (const [key, after] of unclearAt.current) if (seq > after && open.has(key)) cleared.push(key);
+      if (cleared.length > 0) {
+        for (const key of cleared) unclearAt.current.delete(key);
+        setAnswered((current) => {
+          const kept = new Map(current);
+          for (const key of cleared) if (kept.get(key)?.outcome.kind === "unclear") kept.delete(key);
+          return kept;
+        });
+      }
+    }
     if (readInFull(next)) {
       const listed = new Set(next.asks.map(scopedAskKey));
       setAnswered((current) => reconcileAnswered(current, listed));
@@ -153,7 +183,7 @@ export function useCloudNeeds({ client, workspaces, live, s, ended, offline, kee
     const primary = workspaceOf(list);
     const scope = primary?.you ? { person: primary.you, workspace: primary.id } : null;
     const primaryAsks = primary ? next.asks.filter((one) => one.shop.id === primary.id).map((one) => one.approval) : [];
-    void keepRead(offline, scope, offlineReadOf(keepWordsRef.current, { asks: primaryAsks }), clockRef.current(), reason, since).catch(() => false);
+    void keepRead(offline, scope, offlineReadOf(keepWordsRef.current, { asks: primaryAsks }), clockRef.current(), reason, since, stillActive).catch(() => false);
   }, [client, offline, reason]);
   readRef.current = read;
 
@@ -163,6 +193,8 @@ export function useCloudNeeds({ client, workspaces, live, s, ended, offline, kee
       sessionSeq.current += 1;
       inFlight.current = null;
       inFlightShop.current = null;
+      unclearAt.current.clear();
+      recoverOffline.current = false;
       setNeedsState(null);
       setAnswered(new Map());
       setBusy(null);
@@ -194,8 +226,15 @@ export function useCloudNeeds({ client, workspaces, live, s, ended, offline, kee
   needsNow.current = needs;
   useEffect(() => {
     const current = needsNow.current;
-    if (live && wsKey !== "" && current !== null && !current.ok && current.why === "offline") {
+    if (!live) {
+      recoverOffline.current = false;
+      return;
+    }
+    if (wsKey === "") return;
+    if (current !== null && !current.ok && current.why === "offline") {
       void read();
+    } else {
+      recoverOffline.current = true;
     }
   }, [live, wsKey, read]);
 
@@ -206,6 +245,8 @@ export function useCloudNeeds({ client, workspaces, live, s, ended, offline, kee
       const key = scopedAskKey(ask);
       // Settle strictly once: an ask already settled in memory is never dispatched a second time.
       if (outcomeSettles(answeredNow.current.get(key)?.outcome)) return;
+      // An answer that came back unclear may be recorded already: nothing more is sent until a read shows the ask still open.
+      if (answeredNow.current.get(key)?.outcome.kind === "unclear" || unclearAt.current.has(key)) return;
       if (!workspacesNow.current.some((w) => w.id === ask.shop.id && w.ready)) return;
       const token = Symbol("decision");
       inFlight.current = token;
@@ -216,6 +257,8 @@ export function useCloudNeeds({ client, workspaces, live, s, ended, offline, kee
         mounted.current &&
         // The phone may go offline while the session is being opened again: then the answer is not sent a second time.
         onlineNow.current &&
+        // A lock released meanwhile (the scope left and came back) means this attempt is no longer the person's tap.
+        inFlight.current === token &&
         session === sessionSeq.current &&
         workspacesNow.current.some(
           (w) => w.id === ask.shop.id && w.ready && w.role === ask.shop.role && w.you === ask.shop.you,
@@ -225,7 +268,14 @@ export function useCloudNeeds({ client, workspaces, live, s, ended, offline, kee
       try {
         outcome = await decideAsk(cloudNeedsApi(client, { reopen: true }), ask, effect, stillCurrent);
         if (!mounted.current || session !== sessionSeq.current) return;
+        // The lock was released while this waited: its result must not overwrite a newer attempt's outcome, and what the
+        // workspace holds is read again, since the answer may have gone.
+        if (inFlight.current !== token) {
+          void readRef.current();
+          return;
+        }
         if (!workspacesNow.current.some((w) => w.id === ask.shop.id && w.role === ask.shop.role && w.you === ask.shop.you)) return;
+        if (outcome.kind === "unclear") unclearAt.current.set(key, readSeq.current);
         const words = outcomeWords(stringsRef.current, outcome, ask, clockRef.current(), false);
         setAnswered((current) => new Map(current).set(key, { ask, outcome, ...words }));
       } finally {

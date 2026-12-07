@@ -103,6 +103,7 @@ export function PhoneManutThread({
       onMessages={onMessages}
       onSessionEnded={ended}
       onRetryNeeds={() => void needsState.retry()}
+      holdUnclear
     />
   );
 }

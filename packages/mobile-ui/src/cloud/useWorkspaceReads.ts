@@ -153,6 +153,9 @@ export function useWorkspaceReads({ client, workspace, ended, offline, keepWords
   // True when a later page of the feed failed: the posts read stay, and the card offers Retry beside them.
   const [feedPartial, setFeedPartial] = useState(false);
   const [asks, setAsks] = useState<Part<ShopApproval[]>>({ state: "none" });
+  // The workspace the parts above were read for. After a switch the old parts stay in state until the load effect runs, which
+  // is after the first render for the new workspace: that render must not show them (rule 5).
+  const [readFor, setReadFor] = useState<string | null>(null);
   const [older, setOlder] = useState<"idle" | "busy" | "failed">("idle");
   const [sending, setSending] = useState(false);
   const [sendError, setSendError] = useState<CompanionRefusal | null>(null);
@@ -256,6 +259,7 @@ export function useWorkspaceReads({ client, workspace, ended, offline, keepWords
       return kept.size === was.size ? was : kept;
     });
     const still = () => live.current && mine === generation.current;
+    setReadFor(workspace?.id ?? null);
     if (!workspace) {
       // No workspace (signed out): nothing read under the last one stays on screen.
       setThreads({ state: "none" });
@@ -385,7 +389,9 @@ export function useWorkspaceReads({ client, workspace, ended, offline, keepWords
     if (outcome.kind === "left" || outcome.kind === "session_ended") over();
   }, [client, workspace, deciding, outcomes, over]);
 
-  return { owner, threads, companion, feed, feedPartial, asks, older, sending, sendError, outcomes, deciding, retry: load, retryThreads, retryAsks, readEarlier, send, decide };
+  const current = readFor === (workspace?.id ?? null);
+  const none = { state: "none" } as const;
+  return { owner, threads: current ? threads : none, companion: current ? companion : none, feed: current ? feed : none, feedPartial: current && feedPartial, asks: current ? asks : none, older, sending, sendError, outcomes, deciding, retry: load, retryThreads, retryAsks, readEarlier, send, decide };
 }
 
 export type WorkspaceReads = ReturnType<typeof useWorkspaceReads>;

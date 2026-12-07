@@ -13,7 +13,10 @@ import {
   manutThreadApi,
   PhoneManutThread,
   readNeeds,
+  scopedAskKey,
+  timelineOf,
   useCloudNeeds,
+  useWorkspaceReads,
   type Ask,
   type CloudReply,
   type CloudRequest,
@@ -21,17 +24,17 @@ import {
   type OfflineEntry,
   type OfflineStore,
 } from "../src";
-import { sendToCompanion } from "../src/cloud/companion";
+import { readCanSendWhy, sendToCompanion } from "../src/cloud/companion";
 
 const T0 = Date.parse("2026-12-05T03:00:00Z");
 const iso = (ms: number) => new Date(ms).toISOString();
 const WS_A: CloudWorkspace = { id: "t_a", name: "Baan Mali", ownerName: "Fon", role: "owner", you: "o-a", ready: true };
 const WS_B: CloudWorkspace = { id: "t_b", name: "Khao Soi", ownerName: "Lek", role: "owner", you: "o-b", ready: true };
 
-function approval(id: string) {
+function approval(id: string, kind = "reply") {
   const request = {
     id,
-    kind: "reply",
+    kind,
     options: [
       { id: "approve", label: "Approve", effect: "approve" },
       { id: "decline", label: "Decline", effect: "decline" },
@@ -373,9 +376,11 @@ describe("Manut's retry for a partly failed approvals read", () => {
       <PhoneManutThread
         s={appEn}
         client={client}
-        workspaces={[WS_A]}
+        workspaces={[WS_A, WS_B]}
         needsState={{
-          needs: { ok: true, asks: [askOf(WS_A, "req-kept")], recent: [], problems: [why === "left" ? { shop: WS_A, why, left: { why: "removed", at: T0 } } : { shop: WS_A, why }], unreadable: 0, shops: null },
+          // `readNeeds` drops every approval of a workspace reported as left, so the one shown in that case belongs to the
+          // other workspace; a workspace with only an unavailable listing keeps its own.
+          needs: { ok: true, asks: [askOf(why === "left" ? WS_B : WS_A, "req-kept")], recent: [], problems: [why === "left" ? { shop: WS_A, why, left: { why: "removed", at: T0 } } : { shop: WS_A, why }], unreadable: 0, shops: null },
           answered: new Map(),
           busy: null,
           retry,
@@ -475,5 +480,233 @@ describe("what CodeRabbit's second round asked Manut to show and retry", () => {
     );
     fireEvent.click(await screen.findByTestId("companion-needs-partial-retry"));
     expect(retry).toHaveBeenCalledTimes(1);
+  });
+});
+
+describe("what CodeRabbit's third round asked for (rules 1, 2, 4, 5, 7)", () => {
+  it("reads the chat switch with its refusal, so an ended session is told apart from a failed read", async () => {
+    const refused = (status: number, error: string) => ({ companion: async () => ({ status, body: { error } }) }) as never;
+    expect(await readCanSendWhy(refused(401, "session_ended"), "t_a")).toEqual({ ok: false, why: "session_ended" });
+    expect(await readCanSendWhy(refused(401, "signed_out"), "t_a")).toEqual({ ok: false, why: "signed_out" });
+    expect(await readCanSendWhy({ companion: async () => ({ status: 200, body: { current: null, earlier: [], canSend: false } }) } as never, "t_a")).toEqual({ ok: true, value: false });
+  });
+
+  it("does not draw a kept answer of a workspace reported as left, and keeps one of a workspace with only an unavailable listing", () => {
+    const kept = askOf(WS_A, "req-kept");
+    const answered = new Map([[scopedAskKey(kept), { ask: kept, outcome: { kind: "unclear" as const }, tone: "warn" as const, text: "?" }]]);
+    const read = (why: "left" | "unavailable") => ({
+      ok: true as const,
+      asks: [],
+      recent: [],
+      problems: [why === "left" ? { shop: WS_A, why, left: { why: "removed" as const, at: T0 } } : { shop: WS_A, why }],
+      unreadable: 0,
+      shops: null,
+    });
+    expect(timelineOf([], read("left"), answered, true)).toEqual([]);
+    expect(timelineOf([], read("unavailable"), answered, true)).toHaveLength(1);
+  });
+
+  it("keeps the whole 500-code-point pass-on note: the box has no native cap that counts UTF-16 units", async () => {
+    const helper = { ...WS_B, role: "helper" as const };
+    const { client, sent } = makeClient(async (r) =>
+      r.path.endsWith("/pass-on") ? { status: 200, body: { ok: true } } : { status: 200, body: {} },
+    );
+    render(
+      <ManutThread
+        s={appEn}
+        api={manutThreadApi(client)}
+        shops={[helper]}
+        needs={{ ok: true, asks: [{ shop: helper, approval: decodeApprovals({ approvals: [approval("req-money", "money")] }, [])[0]! }], recent: [], problems: [], unreadable: 0, shops: null }}
+        answered={new Map()}
+        busy={null}
+        live
+        onAnswer={vi.fn()}
+        onPassedOn={vi.fn()}
+        now={T0}
+      />,
+    );
+    const form = await screen.findByTestId("companion-pass-on");
+    const box = within(form).getByLabelText(appEn.companion.passOnNote("Lek")) as HTMLTextAreaElement;
+    // No `maxLength` attribute: a native one would count 501 UTF-16 units here and cut the last code point off typing or paste.
+    expect(box.hasAttribute("maxlength")).toBe(false);
+    const note = `${"a".repeat(499)}\u{1F600}`;
+    fireEvent.change(box, { target: { value: note } });
+    expect(box.value).toBe(note);
+    await act(async () => {
+      fireEvent.submit(form);
+    });
+    expect(sent.filter((r) => r.path.endsWith("/pass-on"))).toHaveLength(1);
+  });
+
+  it("sends no second answer after an unclear one until a later read lists the request open, and hides the buttons meanwhile", async () => {
+    let decisions = 0;
+    let listOpen = false;
+    const { client } = makeClient(async (r) => {
+      if (r.path === "/v1/web/approvals" && r.method === "GET") {
+        return { status: 200, body: { state: r.query?.state, approvals: r.query?.state === "open" && listOpen ? [approval("req-u")] : [] } };
+      }
+      if (r.method === "POST") {
+        decisions += 1;
+        return { error: "offline" };
+      }
+      return { status: 200, body: {} };
+    });
+    const ask = askOf(WS_A, "req-u");
+    const hook = renderHook(() => useCloudNeeds(needsArgs(client, [WS_A])));
+    await waitFor(() => expect(hook.result.current.needs?.ok).toBe(true));
+    await act(async () => {
+      await hook.result.current.answer(ask, "approve");
+    });
+    expect(decisions).toBe(1);
+    expect(hook.result.current.answered.get(scopedAskKey(ask))?.outcome.kind).toBe("unclear");
+    // The read after the unclear answer found the ask absent from the open list: the answer is still not sent again.
+    await act(async () => {
+      await hook.result.current.answer(ask, "approve");
+    });
+    expect(decisions).toBe(1);
+    // Once a read begun later lists it open, the unconfirmed outcome is cleared and the card may be answered again.
+    listOpen = true;
+    await act(async () => {
+      await hook.result.current.retry();
+    });
+    await waitFor(() => expect(hook.result.current.answered.has(scopedAskKey(ask))).toBe(false));
+  });
+
+  it("does not send a decision whose lock was released while the session reopened, and does not write its outcome", async () => {
+    let decisions = 0;
+    let finishReopen: (() => void) | null = null;
+    const { client } = makeClient(async (r) => {
+      if (r.path === "/v1/web/approvals" && r.method === "GET") return { status: 200, body: { state: r.query?.state, approvals: [] } };
+      if (r.path === "/v1/web/shops") {
+        await new Promise<void>((done) => (finishReopen = done));
+        return { status: 200, body: { signedIn: true, shops: [] } };
+      }
+      if (r.method === "POST") {
+        decisions += 1;
+        return { status: 401, body: { error: "session_ended" } };
+      }
+      return { status: 200, body: {} };
+    });
+    const ask = askOf(WS_A, "req-lock");
+    const start = { client, workspaces: [WS_A, WS_B] };
+    const hook = renderHook((props: { workspaces: readonly CloudWorkspace[] }) => useCloudNeeds(needsArgs(client, props.workspaces)), { initialProps: { workspaces: start.workspaces } });
+    await waitFor(() => expect(hook.result.current.needs?.ok).toBe(true));
+    let pending: Promise<void> | undefined;
+    act(() => {
+      pending = hook.result.current.answer(ask, "approve");
+    });
+    await waitFor(() => expect(decisions).toBe(1));
+    // A leaves the scope, which releases its lock; it comes back before the reopen answers.
+    hook.rerender({ workspaces: [WS_B] });
+    hook.rerender({ workspaces: [WS_A, WS_B] });
+    await act(async () => {
+      (finishReopen as (() => void) | null)?.();
+      await pending;
+    });
+    expect(decisions).toBe(1);
+    expect(hook.result.current.answered.size).toBe(0);
+  });
+
+  it("asks the offline write whether it is still wanted after the status wait, so a workspace switch cannot replace another's copy", async () => {
+    const puts: OfflineEntry[][] = [];
+    let releaseStatus: (() => void) | null = null;
+    const status = { ok: true as const, value: { on: true, bytes: 0 } };
+    const store: OfflineStore = {
+      status: () => new Promise((done) => (releaseStatus = () => done(status))),
+      turnOn: async () => status,
+      turnOff: async () => status,
+      clear: async () => status,
+      put: async (_scope, entries) => (puts.push([...entries]), status),
+      read: async () => ({ ok: true, value: null }),
+    };
+    const { client } = makeClient(async (r) =>
+      r.path === "/v1/web/approvals" ? { status: 200, body: { state: r.query?.state, approvals: [approval("req-k")] } } : { status: 200, body: {} },
+    );
+    const hook = renderHook((props: { workspaces: readonly CloudWorkspace[] }) => useCloudNeeds(needsArgs(client, props.workspaces, { offline: store })), { initialProps: { workspaces: [WS_A] as readonly CloudWorkspace[] } });
+    await waitFor(() => expect(releaseStatus).not.toBeNull());
+    // The phone switches to B while A's write waits on the store's status.
+    hook.rerender({ workspaces: [WS_B] });
+    await act(async () => {
+      (releaseStatus as (() => void) | null)?.();
+    });
+    expect(puts).toEqual([]);
+  });
+
+  it("reads once more when a read begun at a reconnect fails offline, and not again while the phone stays online", async () => {
+    let approvalsCalls = 0;
+    let release: (() => void) | null = null;
+    const gate = new Promise<void>((done) => (release = done));
+    const { client } = makeClient(async (r) => {
+      if (r.path === "/v1/web/approvals") {
+        approvalsCalls += 1;
+        // The first read is still pending when the phone comes back online; it then fails offline.
+        if (approvalsCalls <= 1) await gate;
+        return { error: "offline" };
+      }
+      return { status: 200, body: {} };
+    });
+    const hook = renderHook((props: { live: boolean }) => useCloudNeeds(needsArgs(client, [WS_A], { live: props.live })), { initialProps: { live: false } });
+    await waitFor(() => expect(approvalsCalls).toBe(1));
+    hook.rerender({ live: true });
+    await act(async () => {
+      (release as (() => void) | null)?.();
+    });
+    // The recovery read is one more listing call (an offline read stops at its first), and then it stops.
+    await waitFor(() => expect(approvalsCalls).toBe(2));
+    await waitFor(() => expect(hook.result.current.needs?.ok === false).toBe(true));
+    const settled = approvalsCalls;
+    await act(async () => {
+      await Promise.resolve();
+    });
+    expect(approvalsCalls).toBe(settled);
+  });
+
+  it("reads B's approvals only after the account check made B ready", async () => {
+    let makeReady: ((ok: boolean) => void) | null = null;
+    const ended = vi.fn(() => new Promise<boolean>((done) => (makeReady = done)));
+    const { client, sent } = makeClient(async (r) =>
+      r.path === "/v1/web/approvals" ? { status: 200, body: { state: r.query?.state, approvals: [] } } : { status: 200, body: {} },
+    );
+    const unready = { ...WS_B, ready: false };
+    const hook = renderHook((props: { workspaces: readonly CloudWorkspace[] }) => useCloudNeeds(needsArgs(client, props.workspaces, { ended })), { initialProps: { workspaces: [WS_A, unready] as readonly CloudWorkspace[] } });
+    await waitFor(() => expect(hook.result.current.needs?.ok && hook.result.current.needs.problems.length).toBe(1));
+    sent.length = 0;
+    let retrying: Promise<void> | undefined;
+    act(() => {
+      retrying = hook.result.current.retry();
+    });
+    // While the check is open, nothing is read.
+    expect(sent.filter((r) => r.path === "/v1/web/approvals")).toEqual([]);
+    hook.rerender({ workspaces: [WS_A, WS_B] });
+    await act(async () => {
+      (makeReady as ((ok: boolean) => void) | null)?.(true);
+      await retrying;
+    });
+    expect(sent.some((r) => r.path === "/v1/web/approvals" && r.query?.shop === WS_B.id)).toBe(true);
+  });
+});
+
+describe("a read belongs to the workspace it was made for (rule 5)", () => {
+  it("returns no feed on the first render after a switch, until the new workspace's own read", async () => {
+    const { client } = makeClient(async (r) =>
+      r.path === "/v1/web/chat/feed" || r.path.endsWith("/feed")
+        ? { status: 200, body: { posts: [], next: null } }
+        : { status: 200, body: {} },
+    );
+    const args = (workspace: CloudWorkspace) => ({ client, workspace, ended: () => undefined, offline: null, keepWords: WORDS, feedWords: { summary: "s" } as never, reason: "r", clock: () => T0, skipCompanion: true, skipAsks: true });
+    // Every render's feed is recorded with the workspace it was rendered for: the first render for B must not carry A's.
+    const renders: { shop: string; state: string }[] = [];
+    const hook = renderHook(
+      (props: { workspace: CloudWorkspace }) => {
+        const reads = useWorkspaceReads(args(props.workspace));
+        renders.push({ shop: props.workspace.id, state: reads.feed.state });
+        return reads;
+      },
+      { initialProps: { workspace: WS_A } },
+    );
+    await waitFor(() => expect(hook.result.current.feed.state).toBe("ok"));
+    hook.rerender({ workspace: WS_B });
+    await waitFor(() => expect(hook.result.current.feed.state).toBe("ok"));
+    expect(renders.find((one) => one.shop === WS_B.id)?.state).not.toBe("ok");
   });
 });
