@@ -1691,6 +1691,12 @@ export class MockHost {
       if (typeof p.cloudWork !== "boolean") throw new OpError("invalid_request", "Say true to allow cloud work or false to take it back.");
       return this.consent.set(p.shop, p.cloudWork, this.now());
     }),
+
+    // ---- The side menu's budget pill (item 247b): Practice calls no paid model and keeps no budget, so it has none to show, and a
+    // made-up month would be a figure nobody spent.
+    "budget.read": () => {
+      throw new OpError("no_budget", "Practice spends nothing from an AI budget.");
+    },
   };
 
   /** The person's shops as the switcher lists them: the ones they own first (their own sample shop, then each one they made
