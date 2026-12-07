@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import type { TimelineItem } from "../../state/store";
-import { MAX_CHATS_REMEMBERED, MAX_REGENS, drawnItems, flipTo, forgetAllChats, handoverTo, lastUserShown, noteRegen, previousShown, recallChat, rememberChat, sentMark, shownVersion, versionsOf } from "./answerVersions";
+import { MAX_CHATS_REMEMBERED, MAX_REGENS, drawnItems, flipTo, forgetAllChats, handoverTo, lastUserShown, noteRegen, previousShown, recallChat, rememberChat, sentMark, shownVersion, versionsOf, withSentMark, jumpTarget } from "./answerVersions";
 
 const user = (id: string, text: string) => ({ kind: "user", id, text }) as unknown as TimelineItem;
 const bot = (id: string, text = id) => ({ kind: "assistant", id, text }) as unknown as TimelineItem;
@@ -175,6 +175,30 @@ describe("after a regeneration the last drawn message keeps Edit and the Read ma
   it("puts the Read mark on the drawn message, with the read time of the resent one", () => {
     expect(sentMark(items, hidden)).toEqual({ id: "u1", readAt: 5000 });
     expect(sentMark(items, new Set())).toEqual({ id: "u2", readAt: 5000 });
+  });
+
+  it("clears the drawn message's Read when the resent copy is not read yet", () => {
+    const unread = [sentUser("u1", "hi", 0), bot("a1"), sentUser("u2", "hi", undefined), bot("a2")];
+    const hid = versionsOf(unread, [{ from: "a1", text: "hi" }]).hidden;
+    const mark = sentMark(unread, hid);
+    expect(mark).toEqual({ id: "u1", readAt: undefined });
+    expect((withSentMark(unread[0]!, mark) as { readAt?: number }).readAt).toBeUndefined();
+    expect(withSentMark(unread[1]!, mark)).toBe(unread[1]);
+  });
+});
+
+describe("jumpTarget", () => {
+  const items = [{ kind: "user", id: "u1", text: "hi" } as unknown as TimelineItem, bot("a1"), { kind: "user", id: "u2", text: "hi" } as unknown as TimelineItem, bot("a2")];
+  const v = versionsOf(items, [{ from: "a1", text: "hi" }]);
+
+  it("sends a replaced answer to the drawn answer, opened on that version", () => {
+    expect(jumpTarget(v, "a1")).toEqual({ row: "a2", version: 0 });
+    expect(jumpTarget(v, "u2")).toEqual({ row: "a2" });
+  });
+
+  it("leaves an id that is drawn unchanged", () => {
+    expect(jumpTarget(v, "a2")).toEqual({ row: "a2" });
+    expect(jumpTarget(v, "u1")).toEqual({ row: "u1" });
   });
 });
 

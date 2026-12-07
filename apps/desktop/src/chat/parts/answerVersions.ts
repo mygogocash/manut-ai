@@ -135,6 +135,21 @@ export function sentMark(items: readonly TimelineItem[], hidden: ReadonlySet<str
   return { id: shown?.id, readAt };
 }
 
+/** The row as the column draws it: the one carrying the Read mark takes the resent message's read time even when that is undefined, so
+ *  a resend not read yet clears the Read the drawn original earned before it. Any other row is returned as it is. */
+export function withSentMark<T extends { id: string; readAt?: number }>(it: T, mark: { id: string | undefined; readAt: number | undefined }): T {
+  return it.id === mark.id ? { ...it, readAt: mark.readAt } : it;
+}
+
+/** Where a History jump to message `id` lands: the row the column draws for it, and, when `id` is a replaced answer, the index of its
+ *  version in that row's flip, so the flip is opened on the answer the search matched. An id that is drawn is returned unchanged. */
+export function jumpTarget(v: Versions, id: string): { row: string; version?: number } {
+  const row = handoverTo(v, id);
+  if (row === null) return { row: id };
+  const at = v.byAnswer.get(row)?.indexOf(id) ?? -1;
+  return at >= 0 ? { row, version: at } : { row };
+}
+
 /** What a chat's column remembers of its regenerations for this window: the marks and the flips, per chat, kept outside any one
  *  component so that leaving a chat and coming back keeps them. Bounded: past `MAX_CHATS_REMEMBERED` the chat least recently written is
  *  forgotten, and its turns show as the two turns they are. A reload clears all of it. */

@@ -20,7 +20,7 @@ export interface SessionQueue {
 import { quoteFor } from "./answers";
 import { lastAnswerOf, startWatch, watchAnswers } from "./answered";
 import { sayWorking, startWorkingSay } from "./workingSay";
-import { drawnItems, flipTo, handoverTo, lastUserShown, noteRegen, previousShown, recallChat, rememberChat, sentMark, shownVersion, versionsOf, type ChatMemory } from "./answerVersions";
+import { drawnItems, flipTo, handoverTo, lastUserShown, noteRegen, previousShown, recallChat, rememberChat, sentMark, shownVersion, versionsOf, withSentMark, jumpTarget, type ChatMemory } from "./answerVersions";
 import { TurnEndLine } from "./TurnEndLine";
 import { endWords, hearEnds, replayTarget, startHeard, turnEnds } from "./turnEnd";
 import { silentSince } from "./slow";
@@ -285,17 +285,26 @@ export function Timeline({
   // History opened this chat at a message (item 302, jump.ts): bring that row into view and light it, once its row is drawn. The view
   // is unpinned from the bottom first, or the next arrival would take it back down.
   useEffect(() => {
-    const id = takeJump(bot.name, (m) => !!ref.current?.querySelector(`[data-row="${CSS.escape(m)}"]`));
-    if (!id) return;
-    const el = ref.current?.querySelector<HTMLElement>(`[data-row="${CSS.escape(id)}"]`);
+    // A message the column does not draw (a replaced answer) is looked for at the answer that stands for it, with the flip opened on it.
+    const drawnRow = (m: string) => jumpTarget(versions, m).row;
+    const asked = takeJump(bot.name, (m) => !!ref.current?.querySelector(`[data-row="${CSS.escape(drawnRow(m))}"]`));
+    if (!asked) return;
+    const target = jumpTarget(versions, asked);
+    const el = ref.current?.querySelector<HTMLElement>(`[data-row="${CSS.escape(target.row)}"]`);
     if (!el) return;
+    if (target.version !== undefined) {
+      const cur = recallChat(bot.name);
+      remember({ ...cur, picks: { ...cur.picks, [target.row]: target.version } });
+    }
     pinned.current = false;
     el.scrollIntoView({ block: "center" });
     el.classList.remove("lit");
     el.getBoundingClientRect();
     el.classList.add("lit");
     window.setTimeout(() => el.classList.remove("lit"), 1400);
-  }, [bot.name, items]);
+    // `remember` only stores and redraws, so it is left out of the dependencies on purpose
+    // oxlint-disable-next-line react-hooks/exhaustive-deps
+  }, [bot.name, items, versions]);
 
   const render = (it: TimelineItem, prev?: TimelineItem, at = -1): ReactNode => {
     switch (it.kind) {
@@ -303,7 +312,7 @@ export function Timeline({
         const off = queue ? queue.off(it) : (it.held && !it.autoSteer) || it.steerUnknown ? {} : null;
         return (
           <Bubble
-            item={it.id === lastSent && sent.readAt !== undefined ? { ...it, readAt: sent.readAt } : it}
+            item={withSentMark(it, sent)}
             onEdit={it === lastUser && !it.error && !it.wait && !it.held ? onEditLast : undefined}
             editKeepsFiles={it === lastUser && keptFiles}
             onQueue={off ? (queue ? (c: QueueChoice) => queue.pick(it.id, c) : queuePick(it.id)) : undefined}
