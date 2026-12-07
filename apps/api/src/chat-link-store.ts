@@ -85,7 +85,8 @@ export const SHARE_ASK_MS = 10 * 60 * 1000;
 export const SHARE_ASK_KEPT_MS = 24 * 60 * 60 * 1000;
 /// The most share asks one shop has waiting at a time (undecided and not yet expired). Past it a new ask is refused 409
 /// `too_many_asks` until one is answered or expires. Settled and expired asks do not count (item 331g): they are kept
-/// apart, under MAX_KEPT_SHARE_ASKS, only so a replayed decision is answered `already_decided` with its link.
+/// apart, under MAX_KEPT_SHARE_ASKS, only so a replayed decision is answered `already_decided` with its link (a decided
+/// ask) or 410 `approval_expired` (an unanswered one past its ten minutes); 404 `approval_not_found` is an evicted record.
 export const MAX_SHARE_ASKS = 50;
 /// The most share asks one shop keeps, waiting and settled together. Opening an ask past it drops the settled or expired
 /// ones that would expire first; a waiting ask is never dropped, and MAX_SHARE_ASKS is far below this, so there is always

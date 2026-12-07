@@ -4297,9 +4297,10 @@ default, and while it is off the desktop sends nothing, a read included.
   session answers 403 `not_yours`, since Buddy's chats are the owner's. Then 403 `{ error: "feature_disabled", feature:
   "chatLinks" }`, 503 `web_origin_not_configured`, 404 `thread_not_found`, 409 `{ error: "too_many", max: 50 }` while the shop
   has 50 live links, and 409 `{ error: "too_many_asks", max: 50 }` while 50 of its asks are waiting (undecided and not expired). Settled
-  and expired asks do not count: they are kept until a day after their own expiry, at most 500 per shop, so a replayed
-  decision is answered `already_decided`; past 500 the ones that expire first go, and a replay of one of those is 404
-  `approval_not_found`, which makes nothing. Answers `{ request }`, approval-core's request with `cache-control: no-store`: `kind: "public_post"`,
+  and expired asks do not count: they are kept until a day after their own expiry, at most 500 per shop. A replayed
+  decision on a decided ask is 409 `already_decided`; a decision on an unanswered ask whose ten minutes have passed (its
+  record still kept) is 410 `approval_expired`; past 500 the ones that expire first go, and a decision on one of those is
+  404 `approval_not_found`, which makes nothing. Answers `{ request }`, approval-core's request with `cache-control: no-store`: `kind: "public_post"`,
   `revision: 1`, `expiresAt` ten minutes on, the options `share` (approve) and `keep` (decline), and `detail` naming exactly
   what a yes makes: `{ action: "chat.link.create", tenant, shopName, threadId, title, messages, includeDetails, access:
   "anyone_with_link", readOnly: true, linkLastsMs: 604800000, copiesNewest: 200 }`. `title` is the title the link will show
