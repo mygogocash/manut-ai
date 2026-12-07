@@ -131,13 +131,18 @@ function SingleMachine({ s, remote, view, chats, practice, opened, scanner, now 
         : <CodeForm m={m} remote={remote} opened={opened} {...(scanner ? { scanner } : {})} />}
     </>;
     case "pairing": return <PairingCard m={m} step={view.step} practice={practice} />;
-    case "paired": return <>
-      <Paired s={s} view={view} remote={remote} chats={chats} now={now} />
-      <MachineTerminalPanel m={m} remote={remote} name={view.machine?.status.name ?? m.machine} />
-      <MachineSimulatorsPanel m={m} remote={remote} />
-      <OperationNote m={m} operation={view.operation} />
-      <MachineActions m={m} remote={remote} forget={<Forget m={m} remote={remote} forgetting={view.forgetting} />} />
-    </>;
+    case "paired": {
+      const machineName = view.machine?.status.name ?? m.machine;
+      return <>
+        <Paired s={s} view={view} remote={remote} chats={chats} now={now} />
+        <MachineTerminalPanel m={m} remote={remote} name={machineName} />
+        <MachineSimulatorsPanel m={m} remote={remote} />
+        {/* Listed-project opening (item 278p) sits on the machine overview above OperationNote; an open chat shows its own lane card when it is a coding chat, never two editor cards at once. */}
+        {!(chats && view.open) && <MachineEditorPanel m={m} remote={remote} name={machineName} />}
+        <OperationNote m={m} operation={view.operation} />
+        <MachineActions m={m} remote={remote} forget={<Forget m={m} remote={remote} forgetting={view.forgetting} />} />
+      </>;
+    }
   }
 }
 

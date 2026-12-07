@@ -175,6 +175,8 @@ const erasureOf = (store: OfflineStore) => {
 export function offlineErasing(store: OfflineStore): void {
   const one = erasureOf(store);
   one.count += 1;
+  // The copy is going, so no scope's copy is on the disk to be told apart from a deletion's.
+  ledgerOf(store).kept = null;
   for (const listener of [...one.listeners]) listener();
 }
 
@@ -188,11 +190,60 @@ export function onOfflineErased(store: OfflineStore, listener: () => void): () =
 /** Resolves once every `put` already sent to the store has answered. The native side orders calls by arrival at its lock, not by
  *  send time, so a `clear` sent while a `put` is in flight could run first and the late `put` would write the erased chats again. */
 export const offlineWritesSettled = async (store: OfflineStore): Promise<void> => {
-  await Promise.allSettled([...erasureOf(store).writes]);
+  await Promise.allSettled([...erasureOf(store).writes, ledgerOf(store).queue]);
 };
 
 /** The number of erasures so far: a value read before an `await` and compared after it says an erase came between. */
 export const offlineErasures = (store: OfflineStore): number => erasureOf(store).count;
+
+/** What the page knows of one store's copy, shared by every producer of writes (the chat list's reads and an open chat's),
+ *  so a deletion that finishes late can tell whose copy is on the disk. The store commits one write at a time, so writes
+ *  are made one at a time here too, in the order they were asked: the copy on the disk is then the last write that
+ *  committed, and `kept` follows it in every order (CodeRabbit, #766, "state recorded in the order it was committed"). */
+interface Ledger {
+  kept: OfflineScope | null;
+  /** Writes asked of the store and not yet answered, by scope, so a deletion does not wipe a copy that is being replaced. */
+  writing: Map<string, { scope: OfflineScope; count: number }>;
+  /** Erasures a deletion left for when every write has settled, one per scope, so a second deletion never replaces the first. */
+  owed: Map<string, () => void>;
+  queue: Promise<unknown>;
+}
+const ledgers = new WeakMap<OfflineStore, Ledger>();
+const ledgerOf = (store: OfflineStore): Ledger => {
+  let one = ledgers.get(store);
+  if (!one) ledgers.set(store, (one = { kept: null, writing: new Map(), owed: new Map(), queue: Promise.resolve() }));
+  return one;
+};
+const scopeKey = (scope: OfflineScope): string => `${scope.person}\n${scope.workspace}`;
+
+/** Whether a copy kept for `kept` is the copy of the deletion's workspace and person. A deletion that knows no person
+ *  (its workspace named none) is matched by the workspace alone, which keeps the wipe fail-closed. */
+export function sameCopy(kept: OfflineScope, person: string | null, workspace: string): boolean {
+  return kept.workspace === workspace && (person === null || kept.person === person);
+}
+
+/** The scope whose write committed last, or null when none has since the copy was last erased. */
+export const keptCopyOf = (store: OfflineStore): OfflineScope | null => ledgerOf(store).kept;
+
+/** Whether a write for another person or workspace than this one is on its way to the store. */
+export function otherWriteOn(store: OfflineStore, person: string | null, workspace: string): boolean {
+  return [...ledgerOf(store).writing.values()].some((one) => !sameCopy(one.scope, person, workspace));
+}
+
+/** Leaves `run` to be called once no write is on its way (when none is now, it is called at once). A later erasure for the
+ *  same person and workspace replaces this one; another workspace's is kept beside it. */
+export function eraseWhenSettled(store: OfflineStore, person: string | null, workspace: string, run: () => void): void {
+  const one = ledgerOf(store);
+  if (one.writing.size === 0) return run();
+  one.owed.set(`${person ?? ""}\n${workspace}`, run);
+}
+
+function settled(one: Ledger): void {
+  if (one.writing.size > 0 || one.owed.size === 0) return;
+  const owed = [...one.owed.values()];
+  one.owed.clear();
+  for (const run of owed) run();
+}
 
 /** Keeps what was read, when the copy is on: a copy that is off, or a read with nothing whole in it, sends nothing to the
  *  store. Answers whether anything was kept; a refusal is not the page's to show, since reading went on as it would have. */
@@ -205,17 +256,36 @@ export async function keepRead(store: OfflineStore | null | undefined, scope: Of
   // from the moment of keeping would miss the erase that came while it walked.
   const before = since ?? offlineErasures(store);
   if (offlineErasures(store) !== before) return false;
-  const status = await store.status();
-  if (!status.ok || !status.value.on) return false;
-  // Signed out meanwhile: this read belongs to a session that is over and is kept nowhere.
-  if (offlineErasures(store) !== before) return false;
   const writes = erasureOf(store).writes;
-  const sent = store.put(scope, entries, now, reason);
-  writes.add(sent);
+  const one = ledgerOf(store);
+  const key = scopeKey(scope);
+  const pending = one.writing.get(key);
+  if (pending) pending.count += 1;
+  else one.writing.set(key, { scope, count: 1 });
+  const write = async (): Promise<boolean> => {
+    const status = await store.status();
+    if (!status.ok || !status.value.on) return false;
+    // Signed out meanwhile: this read belongs to a session that is over and is kept nowhere.
+    if (offlineErasures(store) !== before) return false;
+    const sent = store.put(scope, entries, now, reason);
+    writes.add(sent);
+    try {
+      const kept = await sent;
+      if (kept.ok) one.kept = scope;
+      return kept.ok;
+    } finally {
+      writes.delete(sent);
+    }
+  };
+  const mine = one.queue.then(write, write);
+  one.queue = mine.catch(() => undefined);
   try {
-    return (await sent).ok;
+    return await mine;
   } finally {
-    writes.delete(sent);
+    const left = (one.writing.get(key)?.count ?? 1) - 1;
+    if (left > 0) one.writing.set(key, { scope, count: left });
+    else one.writing.delete(key);
+    settled(one);
   }
 }
 

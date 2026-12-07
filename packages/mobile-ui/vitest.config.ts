@@ -7,6 +7,8 @@ import { defineConfig } from "vitest/config";
 // frame's stylesheet and the kit's as text, so those reads keep their text; stylesheets imported for a view stay empty.
 export default defineConfig({
   test: {
+    // Creates jsdom once per worker thread while keeping per-file VM isolation, avoiding 48 separate jsdom startups.
+    pool: "vmThreads",
     environment: "jsdom",
     setupFiles: ["./test/setup.ts"],
     include: ["test/**/*.test.{ts,tsx}"],

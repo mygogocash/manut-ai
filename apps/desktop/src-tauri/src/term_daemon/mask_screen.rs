@@ -298,10 +298,8 @@ impl ScreenMasker {
                     self.overflow = !(ground && !self.scanner.in_char());
                     continue;
                 }
-                if ground && !self.scanner.in_char() {
-                    if self.sequence_end(&bytes[seg..=i], now, &mut out) {
-                        seg = i + 1;
-                    }
+                if ground && !self.scanner.in_char() && self.sequence_end(&bytes[seg..=i], now, &mut out) {
+                    seg = i + 1;
                 }
                 continue;
             }
@@ -642,12 +640,17 @@ impl ScreenMasker {
         let bodies = self.classify(&texts);
         let mut out = Vec::new();
         for ((text, at), body) in texts.into_iter().zip(bodies) {
-            let spans = if body {
+            // Avoid allocating a single-element Vec for every masked body row during full-screen redraws.
+            let single;
+            let owned;
+            let spans: &[Range<usize>] = if body {
                 let trimmed = text.trim_end();
                 let lead = trimmed.len() - trimmed.trim_start().len();
-                vec![lead..trimmed.len()]
+                single = lead..trimmed.len();
+                std::slice::from_ref(&single)
             } else {
-                self.spans(&text)
+                owned = self.spans(&text);
+                &owned
             };
             if spans.is_empty() {
                 continue;

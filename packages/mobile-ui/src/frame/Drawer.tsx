@@ -31,11 +31,13 @@ import { useSwipe } from "./hooks";
 import { AccountIcon, CloseIcon, HomeIcon, MoreIcon, NeedsIcon, NewChatIcon, PinIcon, SearchIcon } from "./icons";
 import { daysOf, samePlace, type ChatPlace, type PhoneChat } from "./model";
 
-/** Where the person is. `cloud` is a chat kept in the workspace's cloud (item 341e), by its id. */
+/** Where the person is. `cloud` is a chat kept in the workspace's cloud (item 341e), by its id; `scheduled`,
+ *  `customize`, `sites` and `data` are the signed-in owner's live control views (item 344d). */
 export type Page =
   | { readonly kind: "chat"; readonly place: ChatPlace }
-  | { readonly kind: "cloud"; readonly thread: string }
-  | { readonly kind: "home" | "manut" | "needs" | "more" | "mac" }
+  // `workspace` is the one that opened the thread: its id means nothing under another, so it is never mounted under one.
+  | { readonly kind: "cloud"; readonly thread: string; readonly workspace?: string }
+  | { readonly kind: "home" | "manut" | "needs" | "more" | "mac" | "scheduled" | "customize" | "sites" | "data" }
   /** New chat, with the words Home's microphone heard in its first message, where it heard any (item 346b). */
   | { readonly kind: "new"; readonly message?: string };
 

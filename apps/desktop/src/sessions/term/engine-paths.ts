@@ -83,9 +83,21 @@ function plainPath(text: string): string {
 
 /** A web address is the web-links add-on's, not a path: the text of a link that is one (`https://example.com/x:3`), and a path the
  *  pattern read from the `//` of one. A `file://` address is a path. */
+/** O(n) check equivalent to `/[a-z][a-z0-9+.-]*:$/i.test(text.slice(0, index))` without trailing-anchor backtracking. */
+function hasSchemeBefore(text: string, index: number): boolean {
+  if (index < 2 || text.charCodeAt(index - 1) !== 58) return false;
+  for (let i = index - 2; i >= 0; i -= 1) {
+    const c = text.charCodeAt(i);
+    if ((c >= 65 && c <= 90) || (c >= 97 && c <= 122)) return true;
+    if ((c >= 48 && c <= 57) || c === 43 || c === 45 || c === 46) continue;
+    return false;
+  }
+  return false;
+}
+
 const isAddress = (path: string): boolean => /^(?!file:\/\/)[a-z][a-z0-9+.-]*:\/\//i.test(path);
 const partOfAddress = (text: string, index: number): boolean =>
-  (text.startsWith("//", index) && /[a-z][a-z0-9+.-]*:$/i.test(text.slice(0, index))) || // from the `//` of `https://`
+  (text.startsWith("//", index) && hasSchemeBefore(text, index)) || // from the `//` of `https://`
   (text[index - 1] === ":" && /^\d{1,5}\//.test(text.slice(index))); // from the port of `localhost:5173/x`
 
 /** The parser reads a word and a number (`here, 3`, `Compiled 3 files`) as a path and its line, as VS Code's does, and checks the

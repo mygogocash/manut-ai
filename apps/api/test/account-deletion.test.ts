@@ -20,6 +20,7 @@ import {
   type Shop,
   type SignedIn,
 } from "./people-fixtures";
+import { withinRateLimitWindow } from "./rate-limit-window";
 import { sourceWorker } from "./source-worker";
 
 // Deleting your own account from the app (item 124; docs/pilot-api.md, "Deleting your own account"), through the real
@@ -1004,16 +1005,23 @@ describe("the Apple token", () => {
 describe("limits", () => {
   it("counts every try against the address's limit on deleting one's own data", async () => {
     const person = await appleSignIn({ withCode: false });
-    const ip = "203.0.113.200";
-    let limited = 0;
-    for (let i = 0; i < 12; i++) {
-      const context = createExecutionContext();
-      const response = await worker.fetch(new Request(`https://api.manut.test${PATH}`, { method: "POST",
-        headers: { "content-type": "application/json", "cf-connecting-ip": ip, ...person.headers },
-        body: JSON.stringify({ owned: [{ shop: "pilot:none", name: "x" }] }) }), bindings, context);
-      await waitOnExecutionContext(context);
-      if (response.status === 429) limited++;
-    }
+    const limited = await withinRateLimitWindow(
+      async () => {
+        const ip = freshAddress();
+        let count = 0;
+        for (let i = 0; i < 12; i++) {
+          const context = createExecutionContext();
+          const response = await worker.fetch(new Request(`https://api.manut.test${PATH}`, { method: "POST",
+            headers: { "content-type": "application/json", "cf-connecting-ip": ip, ...person.headers },
+            body: JSON.stringify({ owned: [{ shop: "pilot:none", name: "x" }] }) }), bindings, context);
+          await waitOnExecutionContext(context);
+          if (response.status === 429) count++;
+          await response.body?.cancel();
+        }
+        return count;
+      },
+      (count) => count > 0,
+    );
     expect(limited).toBeGreaterThan(0);
   });
 });

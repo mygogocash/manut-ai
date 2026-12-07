@@ -1,6 +1,6 @@
 import { createExecutionContext, runInDurableObject, waitOnExecutionContext } from "cloudflare:test";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { codeKey, emailAccount, emailTenant } from "../src/email-code";
+import { CODE_DAY_KEY, codeKey, emailAccount, emailTenant } from "../src/email-code";
 import { testOutbox } from "../src/email-sender";
 import worker, { type Env } from "../src/index";
 import { proposeFact } from "../src/memory";
@@ -27,6 +27,7 @@ import {
   type Shop,
   type SignedIn,
 } from "./people-fixtures";
+import { withinRateLimitWindow } from "./rate-limit-window";
 import { sourceWorker } from "./source-worker";
 
 // Full mobile web `/app/` cookie-proxy routes (item 341b, web-session.ts), tested in real workerd against the real
@@ -72,8 +73,9 @@ function codeFor(email: string): string {
 
 async function forgetSends(email: string): Promise<void> {
   const key = codeKey(await emailAccount(email));
+  // Reset both the per-account send log and the shared daily counter so cumulative test sign-ins never hit ALL_DAILY_CODES (503 codes_paused).
   await runInDurableObject(bindings.AUTH.get(bindings.AUTH.idFromName("auth")), async (_instance, state) => {
-    await state.storage.delete(key);
+    await state.storage.delete([key, CODE_DAY_KEY]);
   });
 }
 
@@ -315,26 +317,26 @@ describe("CSRF, origin, method, headers and rate limits across all new mobile ro
   });
 
   it("enforces ingress rate limits on web chat, self-serve shop creation and account deletion", async () => {
-    const browser = new Browser();
-    const deletionIp = freshIp();
-    for (let i = 0; i < 10; i++) {
-      expect((await browser.send("POST", "/v1/web/account/deletion", { owned: [] }, { ip: deletionIp })).status).toBe(401);
-    }
-    const delLimited = await browser.send("POST", "/v1/web/account/deletion", { owned: [] }, { ip: deletionIp });
+    const exhaust = (method: string, path: string, body: unknown, limit: number) =>
+      withinRateLimitWindow(
+        async () => {
+          const browser = new Browser();
+          const ip = freshIp();
+          for (let i = 0; i < limit; i++) {
+            expect((await browser.send(method, path, body, { ip })).status).toBe(401);
+          }
+          return browser.send(method, path, body, { ip });
+        },
+        (result) => result.status === 429,
+      );
+
+    const delLimited = await exhaust("POST", "/v1/web/account/deletion", { owned: [] }, 10);
     expect(delLimited.status).toBe(429);
 
-    const shopIp = freshIp();
-    for (let i = 0; i < 10; i++) {
-      expect((await browser.send("POST", "/v1/web/shops/new", { name: "X", ownerName: "Y", template: null }, { ip: shopIp })).status).toBe(401);
-    }
-    const shopLimited = await browser.send("POST", "/v1/web/shops/new", { name: "X", ownerName: "Y", template: null }, { ip: shopIp });
+    const shopLimited = await exhaust("POST", "/v1/web/shops/new", { name: "X", ownerName: "Y", template: null }, 10);
     expect(shopLimited.status).toBe(429);
 
-    const chatIp = freshIp();
-    for (let i = 0; i < 60; i++) {
-      expect((await browser.send("GET", "/v1/web/chat/threads?shop=pilot%3Ax", undefined, { ip: chatIp })).status).toBe(401);
-    }
-    const chatLimited = await browser.send("GET", "/v1/web/chat/threads?shop=pilot%3Ax", undefined, { ip: chatIp });
+    const chatLimited = await exhaust("GET", "/v1/web/chat/threads?shop=pilot%3Ax", undefined, 60);
     expect(chatLimited.status).toBe(429);
   });
 
@@ -745,6 +747,17 @@ describe("routines, schedules, team, questions and night allowance", () => {
     });
     expect(refusedBrief.status).toBe(409);
 
+    // A grant that names a window the routine no longer holds is refused, and the allowance stays off until the owner confirms again.
+    const staleWindow = await browser.send("POST", "/v1/web/routines/allowance", {
+      shop: owned.tenant, routineId: routine.id, scope: "order_status_reply", from: "20:00", to: "07:00",
+    });
+    expect(staleWindow.status).toBe(409);
+    expect(staleWindow.body.error).toBe("window_changed");
+    const halfWindow = await browser.send("POST", "/v1/web/routines/allowance", {
+      shop: owned.tenant, routineId: routine.id, scope: "order_status_reply", from: "22:00",
+    });
+    expect(halfWindow.status).toBe(400);
+
     const granted = await browser.send("POST", "/v1/web/routines/allowance", {
       shop: owned.tenant,
       routineId: routine.id,
@@ -754,6 +767,13 @@ describe("routines, schedules, team, questions and night allowance", () => {
     const allowance = (granted.body.routine as { allowance: { id: string; scope: string } }).allowance;
     expect(allowance.scope).toBe("order_status_reply");
     expect(typeof allowance.id).toBe("string");
+
+    // A grant naming the window the routine holds is the same grant, and answers the allowance already on.
+    const matched = await browser.send("POST", "/v1/web/routines/allowance", {
+      shop: owned.tenant, routineId: routine.id, scope: "order_status_reply", from: "22:00", to: "07:00",
+    });
+    expect(matched.status).toBe(200);
+    expect((matched.body.routine as { allowance: { id: string } }).allowance.id).toBe(allowance.id);
 
     // A second grant while active is idempotent under approval-core and keeps the same allowance id.
     const grantedTwice = await browser.send("POST", "/v1/web/routines/allowance", {
