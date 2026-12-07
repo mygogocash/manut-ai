@@ -1,4 +1,5 @@
-import { cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
+import { act, cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
+import { StrictMode } from "react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type { ApiSetup } from "../src/api";
 
@@ -57,24 +58,66 @@ describe("ApiGate", () => {
     mocks.createPracticeApi.mockRejectedValueOnce(new Error("Failed to fetch dynamically imported module"));
     mocks.createPracticeApi.mockResolvedValueOnce(setup("fake"));
     render(<ApiGate>{(s) => <p>mode {s.mode}</p>}</ApiGate>);
-    const alert = await screen.findByRole("alert");
-    expect(alert.textContent).toContain(GATE_WORDS.failed);
-    // The error itself may quote a path, so it is not shown.
-    expect(alert.textContent).not.toContain("dynamically imported");
+    const status = await screen.findByText(GATE_WORDS.failed);
+    // One polite region carries both messages, and the error itself may quote a path, so it is not shown.
+    expect(status.getAttribute("role")).toBe("status");
+    expect(screen.queryByRole("alert")).toBeNull();
+    expect(status.textContent).not.toContain("dynamically imported");
     fireEvent.click(screen.getByRole("button", { name: GATE_WORDS.retry }));
     await waitFor(() => expect(screen.getByText("mode fake")).toBeTruthy());
     expect(mocks.createPracticeApi).toHaveBeenCalledTimes(2);
   });
 
-  it("drops the answer when the gate was unmounted first", async () => {
-    const chunk = deferred<ApiSetup>();
-    mocks.createPracticeApi.mockReturnValue(chunk.promise);
-    const errors = vi.spyOn(console, "error").mockImplementation(() => undefined);
-    const { unmount } = render(<ApiGate>{(s) => <p>mode {s.mode}</p>}</ApiGate>);
-    unmount();
-    chunk.resolve(setup("fake"));
-    await Promise.resolve();
-    expect(errors).not.toHaveBeenCalled();
-    errors.mockRestore();
+  it("moves focus off the Retry button before it goes, and keeps it through a second failure", async () => {
+    const second = deferred<ApiSetup>();
+    mocks.createPracticeApi.mockRejectedValueOnce(new Error("x")).mockReturnValueOnce(second.promise);
+    render(<ApiGate>{(s) => <p>mode {s.mode}</p>}</ApiGate>);
+    const retry = await screen.findByRole("button", { name: GATE_WORDS.retry });
+    retry.focus();
+    fireEvent.click(retry);
+    await waitFor(() => expect(screen.getByText(GATE_WORDS.loading)).toBeTruthy());
+    expect(document.activeElement?.tagName).toBe("MAIN");
+    second.reject(new Error("y"));
+    await screen.findByText(GATE_WORDS.failed);
+    expect(document.activeElement?.tagName).toBe("MAIN");
+  });
+
+  it("offers a reload once a retry has failed too, since the browser may keep the failed fetch", async () => {
+    mocks.createPracticeApi.mockRejectedValue(new Error("cached failure"));
+    const reload = vi.fn();
+    const original = window.location;
+    Object.defineProperty(window, "location", { configurable: true, value: { ...original, reload } });
+    try {
+      render(<ApiGate>{(s) => <p>mode {s.mode}</p>}</ApiGate>);
+      fireEvent.click(await screen.findByRole("button", { name: GATE_WORDS.retry }));
+      const again = await screen.findByRole("button", { name: GATE_WORDS.reload });
+      expect(screen.queryByRole("button", { name: GATE_WORDS.retry })).toBeNull();
+      fireEvent.click(again);
+      expect(reload).toHaveBeenCalledTimes(1);
+      expect(mocks.createPracticeApi).toHaveBeenCalledTimes(2);
+    } finally {
+      Object.defineProperty(window, "location", { configurable: true, value: original });
+    }
+  });
+
+  it("draws the active attempt's answer when a stale attempt answers last", async () => {
+    // StrictMode runs the effect, its cleanup and the effect again, so the first call is the stale attempt.
+    const stale = deferred<ApiSetup>();
+    const active = deferred<ApiSetup>();
+    mocks.createPracticeApi.mockReturnValueOnce(stale.promise).mockReturnValueOnce(active.promise);
+    render(
+      <StrictMode>
+        <ApiGate>{(s) => <p>mode {s.mode}</p>}</ApiGate>
+      </StrictMode>,
+    );
+    expect(mocks.createPracticeApi).toHaveBeenCalledTimes(2);
+    active.resolve(setup("fake"));
+    await waitFor(() => expect(screen.getByText("mode fake")).toBeTruthy());
+    stale.resolve(setup("live"));
+    await act(async () => {
+      await stale.promise;
+    });
+    expect(screen.getByText("mode fake")).toBeTruthy();
+    expect(screen.queryByText("mode live")).toBeNull();
   });
 });

@@ -1,4 +1,4 @@
-import { useEffect, useState, type ReactNode } from "react";
+import { useEffect, useRef, useState, type ReactNode } from "react";
 import { createPracticeApi, liveApiSetup, type ApiSetup } from "./index";
 
 /// What the gate says while practice mode's chunk loads, and when it cannot. English as every table of the web app is for
@@ -7,6 +7,7 @@ export const GATE_WORDS = {
   loading: "Loading the sample data",
   failed: "The sample data could not be loaded. Check your connection, then try again. If it keeps failing, reload the page.",
   retry: "Try again",
+  reload: "Reload the page",
 } as const;
 
 /// Hands `children` the API a page runs on. A given `setup` (a test's) and the live API are at hand at once, so the pages
@@ -19,20 +20,25 @@ export function ApiGate({ setup, children }: { setup?: ApiSetup; children: (setu
   return <PracticeGate>{children}</PracticeGate>;
 }
 
+/// After this many failed attempts in a row, a retry cannot help: a browser may keep a failed module fetch for the page's
+/// life, so the next step offered is a reload.
+const RELOAD_AFTER_FAILURES = 2;
+
 function PracticeGate({ children }: { children: (setup: ApiSetup) => ReactNode }) {
   const [loaded, setLoaded] = useState<ApiSetup | undefined>(undefined);
-  const [failed, setFailed] = useState(false);
+  const [failures, setFailures] = useState(0);
   const [attempt, setAttempt] = useState(0);
+  // One element lives through loading and failure, so the focused Retry button's removal has somewhere for focus to go.
+  const hostRef = useRef<HTMLElement>(null);
   useEffect(() => {
     // Each attempt owns its flag, and its cleanup (a retry or an unmount) drops that attempt's late answer.
     let current = true;
-    setFailed(false);
     createPracticeApi().then(
       (api) => {
         if (current) setLoaded(api);
       },
       () => {
-        if (current) setFailed(true);
+        if (current) setFailures((n) => n + 1);
       },
     );
     return () => {
@@ -40,19 +46,25 @@ function PracticeGate({ children }: { children: (setup: ApiSetup) => ReactNode }
     };
   }, [attempt]);
   if (loaded) return <>{children(loaded)}</>;
-  if (failed) {
-    return (
-      <main className="page" role="alert" style={{ padding: 16 }}>
-        <p>{GATE_WORDS.failed}</p>
-        <button type="button" className="btn" style={{ minHeight: 44 }} onClick={() => setAttempt((n) => n + 1)}>
-          {GATE_WORDS.retry}
-        </button>
-      </main>
-    );
-  }
+  // A failure is counted per attempt, so it is the current one's while `failures` has caught up with `attempt`.
+  const failed = failures > attempt;
+  const reload = failures >= RELOAD_AFTER_FAILURES;
+  const onAgain = () => {
+    // Focus moves first, then the state changes (the button is about to leave).
+    hostRef.current?.focus();
+    if (reload) window.location.reload();
+    else setAttempt((n) => n + 1);
+  };
   return (
-    <main className="page" role="status" style={{ padding: 16 }}>
-      <p className="hint">{GATE_WORDS.loading}</p>
+    <main className="page" ref={hostRef} tabIndex={-1} style={{ padding: 16 }}>
+      <p className={failed ? undefined : "hint"} role="status">
+        {failed ? GATE_WORDS.failed : GATE_WORDS.loading}
+      </p>
+      {failed ? (
+        <button type="button" className="btn" style={{ minHeight: 44 }} onClick={onAgain}>
+          {reload ? GATE_WORDS.reload : GATE_WORDS.retry}
+        </button>
+      ) : null}
     </main>
   );
 }
