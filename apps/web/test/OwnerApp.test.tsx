@@ -10,7 +10,7 @@ import { outcomeWords } from "../src/app/AskCard";
 import { decodeApprovals, type Outcome } from "../src/app/asks";
 import type { Ask } from "../src/app/needs";
 import { OwnerApp, tabOf } from "../src/app/OwnerApp";
-import { en as s } from "../src/app/strings";
+import { appEn as s } from "@manut/mobile-ui";
 import { approvalJson, decided, HELPED, listing, OWNED, T0 } from "./appKit";
 import { renderWithApi, stubApi } from "./helpers";
 

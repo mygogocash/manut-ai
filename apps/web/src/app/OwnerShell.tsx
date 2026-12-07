@@ -5,7 +5,7 @@ import "@manut/ui-kit/controls.css";
 import { Button } from "@manut/ui-kit";
 import type { MacBackend } from "@manut/machine-client";
 import { webSpeechVoice } from "@manut/mobile-ui/voice";
-import { MobileHostProvider, useMachines, useMobileHost, type HostSettings, type MobileHost, type MobilePrefsStore, type PinnedTab, type YourMacProps } from "@manut/mobile-ui";
+import { MobileHostProvider, useMachines, useMobileHost, type HostSettings, type MobileHost, type MobilePrefsStore, type PinnedTab, type YourMacProps, type AppStrings, MacTab, type PracticeBackend } from "@manut/mobile-ui";
 import {
   CallIcon,
   ChatTitle,
@@ -63,14 +63,11 @@ import type { ApiMode, PilotApi, WebShop } from "../api";
 import { detailOf } from "./asks";
 import { customizeApi, readBudget, scheduledApi } from "./controls";
 import { accountOnlyDataApi, dataApi, hasHeldDeletion, sitesApi } from "./sites";
-import { MacTab } from "./mac/MacTab";
 import type { Ask } from "./needs";
 import { createActiveWorkspaceStore, type ActiveWorkspaceStore } from "./activeWorkspace";
 import { createWebPrefsStore } from "./prefs";
 import { isAppChatPath } from "../open/chatLink";
-import type { PracticeBackend } from "./mac/practice";
 import { isUnknown } from "@manut/approval-core";
-import type { AppStrings } from "./strings";
 
 /// The owner's web app in the mobile shell (item 336, Gate G3), loaded only with its switch on (src/app/shellSwitch.ts).
 /// It moves the app's five views into the shell's places and changes none of them: Today and Needs you live under Home,

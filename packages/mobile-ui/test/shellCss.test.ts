@@ -574,7 +574,12 @@ const fallbacks =
 const KIT_STOPS = KIT_STOPS_MOTION(motionCss);
 
 describe("every stylesheet under src/, as item 336's will be", () => {
-  const all = (check: Check) => sheets.flatMap(check);
+  // Two sheets moved here whole from apps/web (item rfd2) and break one rule each, as they did there: the terminal's screen is
+  // near-black in light and dark alike, with no token for it (rule 1), and the command box's fade is a sticky edge of a
+  // scrolling box, not a fixed one the keyboard can cover (rule 7). Each is named with its rule, so any other break in them,
+  // and any break in a new sheet, still fails. docs/decisions/rfd2-phone-off-web.md has the reason and the way back.
+  const MOVED = ["src/mac/machines.css: rule 1 ", "src/asks/command.css: rule 7 "];
+  const all = (check: Check) => sheets.flatMap(check).filter((found) => !MOVED.some((prefix) => found.startsWith(prefix)));
 
   it("finds frame.css by walking the folder, and reads it whole", () => {
     expect(sheets.map((s) => s.file)).toContain(join("src", "frame", "frame.css"));

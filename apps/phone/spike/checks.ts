@@ -7,7 +7,7 @@
 //   the pairing channel), then a session opened with K and records sealed and opened both ways, then one decision
 //   answered with a passkey laid out as WebAuthn lays one out, which the Mac's side checks. The Mac's side is the
 //   channel package's own (`macPairing`, `acceptSession`, `DecisionChallenges`), in the page, as a pretend Mac.
-// - The shared client (`@manut/machine-client`) against Practice mode's pretend Mac (apps/web/src/app/mac/practice.ts):
+// - The shared client (`@manut/machine-client`) against Practice mode's pretend Mac (packages/mobile-ui/src/mac/practice.ts):
 //   pair, see the chats, open one, Allow once with the pretend passkey, and see the ask settle.
 //
 // The same checks run in Node under vitest (test/spike.test.ts), so a failure in the web view is the platform's and not
@@ -31,7 +31,7 @@ import {
   toBase64Url,
 } from "@manut/remote-channel";
 import { Machines, type MacRemote, type MacView } from "@manut/machine-client";
-import { practiceBackend } from "../../web/src/app/mac/practice";
+import { practiceBackend } from "@manut/mobile-ui";
 
 export interface Check {
   readonly name: string;
