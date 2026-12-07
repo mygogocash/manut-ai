@@ -104,8 +104,10 @@ describe("createRuntime", () => {
   it("lazily connects PracticeRuntime, forwards events registered before connect, cancels on close, and reconnects cleanly", async () => {
     const rt = createRuntime();
     const statuses: string[] = [];
+    const named: string[] = [];
     const seen: string[] = [];
     const offStatus = rt.onStatus((s) => statuses.push(s));
+    const offNamed = rt.on("bots.update", (ev) => named.push(ev.bot));
     const offAny = rt.onAny((ev) => seen.push(ev.event));
     // Requests before connect fail closed with disconnected.
     await expect(rt.request("bots.list", {})).rejects.toMatchObject({ code: "disconnected" });
@@ -116,19 +118,30 @@ describe("createRuntime", () => {
     await expect(aborted).rejects.toMatchObject({ code: "disconnected" });
     expect(rt.status).toBe("closed");
 
-    // Reconnecting loads Practice mode and serves requests and events.
+    // Reconnecting loads Practice mode and forwards both named and catch-all events registered before connect.
     await rt.connect();
     expect(rt.status).toBe("open");
     const { bots } = await rt.request("bots.list", {});
     expect(bots.length).toBeGreaterThan(0);
+    const original = bots.find((b) => b.name === "nam")?.display_name ?? "";
+    await rt.request("bots.rename", { bot: "nam", name: "Nam Renamed" });
+    expect(named).toContain("nam");
+    expect(seen).toContain("bots.update");
 
+    // Unsubscribing stops further event delivery to both handlers while restoring the shared mock state.
+    const namedBefore = named.length;
+    const seenBefore = seen.length;
+    offNamed();
     offAny();
+    await rt.request("bots.rename", { bot: "nam", name: original });
+    expect(named).toHaveLength(namedBefore);
+    expect(seen).toHaveLength(seenBefore);
+
     offStatus();
     rt.close();
     expect(rt.status).toBe("closed");
     expect(statuses).toContain("connecting");
     expect(statuses).toContain("open");
-    expect(Array.isArray(seen)).toBe(true);
   });
 
   it("is the WebSocket adapter only when the page names a URL (the e2e suite's stand-in)", () => {

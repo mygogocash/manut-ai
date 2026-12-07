@@ -66,10 +66,9 @@ export class PracticeRuntime implements RuntimeAdapter {
           }
         }
         await this.inner.connect();
-        if (this.gen !== attempt) {
-          this.inner.close();
-          throw PRACTICE_DISCONNECTED;
-        }
+        // `close()` already closed the old connection; never close `this.inner` here because a replacement `connect()`
+        // may already own it.
+        if (this.gen !== attempt) throw PRACTICE_DISCONNECTED;
         this.setStatus(this.inner.status);
       } catch (e) {
         if (this.gen === attempt && this.status === "connecting") this.setStatus("closed");
