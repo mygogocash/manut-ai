@@ -502,6 +502,21 @@ export class TermOwner {
     t.closed = true;
   }
 
+  /** Close the program and say whether it is closed (a window that must not start a second writer on the program's conversation waits
+   *  for this, CodeRabbit on #526). A program already closed, or never started, counts as closed. A close the host refuses leaves the
+   *  terminal as it was, still holding its program, so the caller can keep it and try again. */
+  async closeProgram(): Promise<boolean> {
+    const t = this.t;
+    if (t.hostId === null || t.closed) return true;
+    try {
+      await t.io.close(t.hostId);
+    } catch {
+      return false;
+    }
+    t.closed = true;
+    return true;
+  }
+
   /** The owner goes with its terminal: no display is left, and nothing waits in its queue. */
   dispose(): void {
     if (this.disposed) return;

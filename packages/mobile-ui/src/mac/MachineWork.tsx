@@ -9,6 +9,10 @@ import { type Machines, MacRemote, type Operation, machineOptions, projectChoice
 const H2: CSSProperties = { margin: 0, fontSize: 17, fontWeight: 600 };
 // A text box is a few lines tall, so it needs the room above and below that a one-line input gets from its height.
 const BOX: CSSProperties = { padding: "8px 12px", resize: "vertical" };
+// The message form's send button is 48 points tall, as the chat's composer beside it is (item 335e). OWNER_TAP holds a
+// button at 44, which is right for the other owner buttons, so this form raises its own: a stylesheet rule could not, as
+// the inline height wins over it (item 501).
+const SEND: CSSProperties = { ...TAP, minHeight: 48 };
 
 /// What a machine is kept for in words (part 14), or null for Anything, which says nothing.
 const roleWords = (m: MacStrings, role: RoleView) => role.kind === "any" ? null : role.kind === "named" ? m.roleNamed : role.names.length > 0 ? m.roleProjects(role.names.join(", ")) : m.roleProjectsNone;
@@ -59,7 +63,7 @@ export function SendMessage({ m, remote }: { m: MacStrings; remote: MacRemote })
   const locked = view.phase !== "paired" || view.operation.busy || !!view.operation.confirm;
   return <form onSubmit={(e) => void submit(e)} style={{ display: "flex", flexDirection: "column", gap: 8 }}>
     <Field label={m.messageLabel}>{(id) => <textarea id={id} className="input" style={BOX} value={text} disabled={locked} onChange={(e) => setText(e.target.value)} maxLength={32000} rows={3} />}</Field>
-    <div><button type="submit" className="btn dark" style={TAP} disabled={!text.trim() || locked}>{m.sendMessage}</button></div>
+    <div><button type="submit" className="btn dark" style={SEND} disabled={!text.trim() || locked}>{m.sendMessage}</button></div>
   </form>;
 }
 

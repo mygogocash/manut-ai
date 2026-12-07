@@ -232,6 +232,14 @@ function WrongPanel({ p, who }: { p: JobViewProps; who: string }) {
     p.onPanel(null);
     focusInCanvas("job-wrong");
   };
+  // Not now and Esc in the offer both leave it: its focused control goes with it, so the focus returns to the canvas, where a next Esc
+  // closes the canvas and does not reach the app's own Esc (which stops a streaming answer). Nothing leaves while a request is on
+  // its way (CodeRabbit on #527).
+  const decline = () => {
+    if (w.busy) return;
+    p.onWrong({ type: "declined" });
+    focusInCanvas("job-wrong");
+  };
   return (
     <div className="jobfix brain" data-testid="job-wrong-panel">
       {w.sent === null ? (
@@ -267,7 +275,7 @@ function WrongPanel({ p, who }: { p: JobViewProps; who: string }) {
             <form
               className="box rform"
               aria-label={t("job.rememberAsk")}
-              onKeyDown={formKeys(() => p.onWrong({ type: "declined" }))}
+              onKeyDown={formKeys(decline)}
               onSubmit={(e) => {
                 e.preventDefault();
                 if (!w.busy && w.keep.trim()) p.onRemember();
@@ -283,7 +291,7 @@ function WrongPanel({ p, who }: { p: JobViewProps; who: string }) {
                 <Button kind="primary" type="submit" disabled={w.busy || !w.keep.trim()} testId="job-remember">
                   {t("job.remember")}
                 </Button>
-                <Button kind="quiet" disabled={w.busy} onClick={() => p.onWrong({ type: "declined" })} testId="job-remember-no">
+                <Button kind="quiet" disabled={w.busy} onClick={decline} testId="job-remember-no">
                   {t("job.notNow")}
                 </Button>
               </div>
@@ -742,6 +750,9 @@ export function JobCanvas({ canvas, covers = false }: { canvas: CanvasRef; cover
   const [reads, setReads] = useState(0);
   // Moves on when another job is shown or a new correction starts, so a request still on its way answers nobody (answerGuard).
   const guard = useRef(answerGuard()).current;
+  // A correction's own: reopening Something was wrong moves only this on, so a Stop, a replay or a routine still on its way keeps its
+  // ticket and settles (CodeRabbit on #527).
+  const correction = useRef(answerGuard()).current;
   // Pausing or resuming the team moves a running job to paused and back, so the canvas reads the job again.
   const paused = s.bots.some((b) => b.paused);
 
@@ -761,6 +772,14 @@ export function JobCanvas({ canvas, covers = false }: { canvas: CanvasRef; cover
       live = false;
     };
   }, [id, paused, reads]);
+
+  // A job that could not be read stays unavailable, with nothing left to read it again, so the connection coming back reads it once
+  // more (CodeRabbit on #527). Only the read: a Stop that failed is not tried again.
+  const wasOpen = useRef(conn.open);
+  useEffect(() => {
+    if (conn.open && !wasOpen.current && state.kind === "unavailable") setReads((n) => n + 1);
+    wasOpen.current = conn.open;
+  }, [conn.open, state.kind]);
 
   const job = state.kind === "ready" ? state.value : null;
   const who = job ? memberName(s.bots, job.bot) : "";
@@ -819,6 +838,10 @@ export function JobCanvas({ canvas, covers = false }: { canvas: CanvasRef; cover
     const sent = await sendAsk(s, { to: "thread", bot: job.askTo ?? job.bot }, jobQuestion(job.title, words));
     asking.current = false;
     if (!sent) setAskError(store.getState().lastError || t("card.notTaken"));
+    // The question's thread opens behind a canvas that covers the page, where its answer and its send error could not be seen, so the
+    // canvas gives the page back, as a page opened from it does; beside the chat it stays, and a thread that was not made keeps it open
+    // (CodeRabbit on #527).
+    else if (covers && sent.to === "thread") s.closeCanvas();
     return !!sent;
   };
 
@@ -847,7 +870,7 @@ export function JobCanvas({ canvas, covers = false }: { canvas: CanvasRef; cover
    *  opens Customize's form filled in from the job, and nothing else: the routine is made only by the form's Add routine. */
   const openPanel = (which: JobPanel | null) => {
     if (which === "wrong" && wrong.sent !== null) {
-      guard.next();
+      correction.next();
       wrongDispatch({ type: "reset" });
     }
     if (which === "again" && job) {
@@ -865,7 +888,7 @@ export function JobCanvas({ canvas, covers = false }: { canvas: CanvasRef; cover
     const words = wrong.text.trim();
     if (!job || !words || wrong.busy) return;
     wrongDispatch({ type: "begin" });
-    const current = guard.ticket();
+    const current = correction.ticket();
     const store = getStore();
     store.dispatch({ type: "error", message: null });
     const step = await tellStep(s, job, words, () => store.getState().lastError ?? "");
@@ -877,7 +900,7 @@ export function JobCanvas({ canvas, covers = false }: { canvas: CanvasRef; cover
     const words = wrong.keep.trim();
     if (!words || wrong.busy || wrong.kept !== "open") return;
     wrongDispatch({ type: "begin" });
-    const current = guard.ticket();
+    const current = correction.ticket();
     const step = await rememberStep(s, s.shops.current, words);
     if (current()) wrongDispatch(step);
   };
@@ -894,12 +917,19 @@ export function JobCanvas({ canvas, covers = false }: { canvas: CanvasRef; cover
     if (step.action.type === "done") {
       setRoutineAdded(true);
       setPanel(null);
+      // the form and its focused Add button go: the focus returns to the canvas, as for every other form that closes
+      focusInCanvas("job-again");
     }
   };
 
   const onRoutine = (a: RoutinesAction) => {
     routineDispatch(a);
-    if (a.type === "close" && !routine.saving) setPanel(null);
+    if (a.type === "close" && !routine.saving) {
+      setPanel(null);
+      // Esc in the form closes it, and its focused field goes: the canvas takes the focus, so the next Esc closes the canvas and does not
+      // reach the app's Stop (CodeRabbit on #527)
+      focusInCanvas("job-again");
+    }
   };
 
   const replayJob = async () => {

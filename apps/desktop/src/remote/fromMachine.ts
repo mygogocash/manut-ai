@@ -14,7 +14,7 @@ import { askOpen, askFrom, type Store } from "../state/store";
 import { addedFolders, getFolderPrefs } from "../sessions/folders";
 import { machineText } from "./manage";
 import { pendingMachineInputs } from "./updateGate";
-import { ANYTHING, roleStatus, roleTakes, type MachineRole } from "./role";
+import { ANYTHING, roleFromAfar, roleStatus, roleTakes, type MachineRole, type RoleWanted } from "./role";
 import type { MachineStatus } from "./work";
 import type { UpdateActivity } from "./update";
 import type { MachineProject, MachineWork, PictureChunk, ProjectIdentity } from "./work";
@@ -33,6 +33,9 @@ export interface MachineDeps {
   /** What this machine is kept for (part 14, item 278e), read at each use: from the machine's page storage in the app (role.ts `readRole`).
    *  Left out, the machine is for Anything. */
   role?(): MachineRole;
+  /** Keeps a role in the machine's page storage (role.ts `writeRole`); false when it could not be kept. Left out, the role is changed only at the
+   *  machine and `set_role` is not served (item 278g). */
+  keepRole?(role: MachineRole): boolean;
   /** The ids of item 107's editors installed here, for `status` (item 278k, editorsHost.ts `installed`). Left out, status names none. */
   editors?(): Promise<string[]>;
 }
@@ -129,9 +132,23 @@ export function fromMachine(d: MachineDeps, image = raster): MachineWork {
   };
   // Read each time it is used and never kept here: a role changed at the machine holds from the next request (role.ts).
   const role = () => d.role?.() ?? ANYTHING;
+  // A role from afar names projects by id; the names kept beside them are this machine's own, read now, so the names never cross the wire.
+  const wantedRole = async (wanted: RoleWanted) => roleFromAfar(wanted, wanted.kind === "projects" ? (await knownProjects()).map(({ id, name }) => ({ id, name })) : []);
+  const keepRole = d.keepRole;
   return {
     projects: async () => (await projects()).map(({ cwd: _cwd, ...project }) => project),
     role,
+    ...(keepRole ? {
+      checkRole: async (wanted: RoleWanted) => (await wantedRole(wanted)) ? null : "no_project",
+      setRole: async (wanted: RoleWanted, may: Parameters<MachineWork["start"]>[1]) => {
+        const next = await wantedRole(wanted);
+        if (!next) return "no_project";
+        // Asked after the read, so a connection narrowed or unpaired while the person touched, or while the projects were read, keeps nothing.
+        const denied = may();
+        if (denied) return denied;
+        return keepRole(next) ? null : "not_taken";
+      },
+    } : {}),
     status: async () => {
       const [memory, disk, ready, editors] = await Promise.all([d.host.machineMemory?.() ?? null, d.host.diskWatch(diskWarn()), agents(), d.editors?.().catch(() => []) ?? null]);
       const activity = machineActivity(d);

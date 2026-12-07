@@ -16,7 +16,7 @@ function keepButton() {
 }
 
 /// Types the shop's name in the field the page starts in, which is what turns Delete forever on.
-function typeName(name = "Baan Mali") {
+function typeName(name = "Northlight Studio") {
   fireEvent.change(screen.getByLabelText("Type the workspace's name to confirm"), { target: { value: name } });
 }
 
@@ -32,7 +32,7 @@ describe("the owner's deletion page", () => {
     const getDeletion = vi.fn(() => Promise.resolve(sampleDeletionView()));
     renderWithApi(<DeletePage token={TOKEN} />, stubApi({ getDeletion }));
 
-    const card = await screen.findByRole("article", { name: "Delete everything Manut AI stores for Baan Mali?" });
+    const card = await screen.findByRole("article", { name: "Delete everything Manut AI stores for Northlight Studio?" });
     expect(getDeletion).toHaveBeenCalledWith(TOKEN);
     expect(within(card).getAllByRole("listitem").map((item) => item.textContent)).toEqual([
       "Your workspace's details",
@@ -46,7 +46,8 @@ describe("the owner's deletion page", () => {
     expect(keepButton().className).toBe("btn ghost");
     expect(within(card).getByText(/^If you do not answer by \d\d:\d\d (today|tomorrow), nothing is deleted\.$/))
       .toBeTruthy();
-    expect(document.title).toBe("Delete your workspace's data");
+    // The title is set in a passive effect, which can run just after the content is in the page.
+    await waitFor(() => expect(document.title).toBe("Delete your workspace's data"));
   });
 
   it("names only what the workspace has, one at a time", async () => {
@@ -67,7 +68,7 @@ describe("the owner's deletion page", () => {
 
     await deleteForever();
 
-    expect(await screen.findByText("Done. Baan Mali's data is deleted.")).toBeTruthy();
+    expect(await screen.findByText("Done. Northlight Studio's data is deleted.")).toBeTruthy();
     expect(decideDeletion).toHaveBeenCalledWith(TOKEN, true);
     expect(screen.getByText("Deleted")).toBeTruthy();
     expect(screen.getByText("Answered at 14:05.")).toBeTruthy();
@@ -110,7 +111,7 @@ describe("the owner's deletion page", () => {
     expect((screen.getByLabelText("Type the workspace's name to confirm") as HTMLInputElement).readOnly).toBe(true);
 
     await act(async () => pending.resolve(sampleDeletionView({ state: "deleted", decidedAt: DECIDED_AT })));
-    expect(screen.getByText("Done. Baan Mali's data is deleted.")).toBeTruthy();
+    expect(screen.getByText("Done. Northlight Studio's data is deleted.")).toBeTruthy();
   });
 
   it("reads the request again every 2 seconds while it is being deleted, and stops once it is", async () => {
@@ -127,7 +128,7 @@ describe("the owner's deletion page", () => {
     typeName();
     fireEvent.click(deleteButton());
     await flush(0);
-    expect(screen.getByRole("heading", { name: "Deleting Baan Mali's data…" })).toBeTruthy();
+    expect(screen.getByRole("heading", { name: "Deleting Northlight Studio's data…" })).toBeTruthy();
     expect(screen.getByText("You said yes. Manut AI finishes it even if you close this page.")).toBeTruthy();
     expect(getDeletion).toHaveBeenCalledTimes(1);
 
@@ -137,7 +138,7 @@ describe("the owner's deletion page", () => {
     expect(getDeletion).toHaveBeenCalledTimes(2);
     await flush(2000);
     expect(getDeletion).toHaveBeenCalledTimes(3);
-    expect(screen.getByText("Done. Baan Mali's data is deleted.")).toBeTruthy();
+    expect(screen.getByText("Done. Northlight Studio's data is deleted.")).toBeTruthy();
 
     await flush(10000);
     expect(getDeletion).toHaveBeenCalledTimes(3);
@@ -150,7 +151,7 @@ describe("the owner's deletion page", () => {
     const flush = (ms: number) => act(() => vi.advanceTimersByTimeAsync(ms));
 
     await flush(0);
-    expect(screen.getByRole("heading", { name: "Deleting Baan Mali's data…" })).toBeTruthy();
+    expect(screen.getByRole("heading", { name: "Deleting Northlight Studio's data…" })).toBeTruthy();
     // One interval at a time, so each read's answer renders before the next is due.
     for (let step = 0; step < 10; step++) await flush(2000);
     expect(getDeletion).toHaveBeenCalledTimes(4);
@@ -173,10 +174,10 @@ describe("the owner's deletion page", () => {
   });
 
   it.each([
-    ["deleted", "Done. Baan Mali's data is deleted."],
+    ["deleted", "Done. Northlight Studio's data is deleted."],
     ["declined", "You kept your data. Nothing was deleted."],
     ["expired", "Nobody answered in 24 hours, so nothing was deleted."],
-    ["deleting", "Deleting Baan Mali's data…"],
+    ["deleting", "Deleting Northlight Studio's data…"],
   ] as const)("opens straight to the outcome of a request that is %s", async (state, text) => {
     vi.useFakeTimers();
     const view = sampleDeletionView({ state, ...(state === "expired" ? {} : { decidedAt: DECIDED_AT }) });
@@ -274,7 +275,7 @@ describe("the owner's deletion page", () => {
     const decideDeletion = vi.fn(() => Promise.reject(new ApiError(503, "unavailable")));
     renderWithApi(<DeletePage token={TOKEN} />, stubApi({ getDeletion, decideDeletion }));
     await deleteForever();
-    expect(await screen.findByText("Done. Baan Mali's data is deleted.")).toBeTruthy();
+    expect(await screen.findByText("Done. Northlight Studio's data is deleted.")).toBeTruthy();
     expect(screen.queryByRole("alert")).toBeNull();
   });
 
@@ -341,26 +342,26 @@ describe("the deletion page's typed name", () => {
     const { field } = await ask();
     typeName("Baan Mal");
     expect((deleteButton() as HTMLButtonElement).disabled).toBe(true);
-    typeName("Baan Mali");
+    typeName("Northlight Studio");
     expect((deleteButton() as HTMLButtonElement).disabled).toBe(false);
     expect(screen.getByText("The name matches. Delete forever is on.")).toBeTruthy();
     expect(screen.queryByText("Type the workspace's name to enable")).toBeNull();
-    typeName("Baan Malis");
+    typeName("Northlight Studios");
     expect((deleteButton() as HTMLButtonElement).disabled).toBe(true);
     expect(screen.getByText("Type the workspace's name to enable")).toBeTruthy();
-    expect(field.value).toBe("Baan Malis");
+    expect(field.value).toBe("Northlight Studios");
   });
 
   it("ignores spaces at the ends of what was typed, and nothing else", async () => {
     await ask();
     for (const [typed, on] of [
-      ["  Baan Mali  ", true],
-      ["\tBaan Mali\n", true],
+      ["  Northlight Studio  ", true],
+      ["\tNorthlight Studio\n", true],
       ["baan mali", false],
       ["BAAN MALI", false],
       ["Baan  Mali", false],
-      ["BaanMali", false],
-      ["Baan Mali.", false],
+      ["northlight", false],
+      ["Northlight Studio.", false],
       ["", false],
     ] as const) {
       typeName(typed);
@@ -382,7 +383,7 @@ describe("the deletion page's typed name", () => {
     const { decideDeletion } = await ask();
     typeName();
     fireEvent.click(deleteButton());
-    await screen.findByText("Done. Baan Mali's data is deleted.");
+    await screen.findByText("Done. Northlight Studio's data is deleted.");
     expect(decideDeletion).toHaveBeenCalledTimes(1);
     expect(decideDeletion).toHaveBeenCalledWith(TOKEN, true);
   });
@@ -494,14 +495,14 @@ describe("the deletion page as single cards", () => {
     expect(screen.getByRole("status").getAttribute("aria-busy")).toBe("true");
     expect(screen.getByText("Loading the request")).toBeTruthy();
     await act(async () => pending.resolve(sampleDeletionView()));
-    await expectOneCard("Delete everything Manut AI stores for Baan Mali?", "Delete your workspace's data");
+    await expectOneCard("Delete everything Manut AI stores for Northlight Studio?", "Delete your workspace's data");
   });
 
   const endings: [Partial<DeletionView>, string][] = [
-    [{ state: "deleted", decidedAt: DECIDED_AT }, "Done. Baan Mali's data is deleted."],
+    [{ state: "deleted", decidedAt: DECIDED_AT }, "Done. Northlight Studio's data is deleted."],
     [{ state: "declined", decidedAt: DECIDED_AT }, "You kept your data. Nothing was deleted."],
     [{ state: "expired" }, "Nobody answered in 24 hours, so nothing was deleted."],
-    [{ state: "deleting", decidedAt: DECIDED_AT }, "Deleting Baan Mali's data…"],
+    [{ state: "deleting", decidedAt: DECIDED_AT }, "Deleting Northlight Studio's data…"],
   ];
   for (const [overrides, heading] of endings) {
     it(`gives a request that is ${overrides.state} one card and a tab title of its own`, async () => {
@@ -515,7 +516,7 @@ describe("the deletion page as single cards", () => {
   it("turns a ring while the deletion is under way, and not once it is done", async () => {
     renderWithApi(<DeletePage token={TOKEN} maxPolls={0} />,
       stubApi({ getDeletion: () => Promise.resolve(sampleDeletionView({ state: "deleting", decidedAt: DECIDED_AT })) }));
-    await screen.findByRole("heading", { name: "Deleting Baan Mali's data…" });
+    await screen.findByRole("heading", { name: "Deleting Northlight Studio's data…" });
     expect(document.querySelector(".lc-ring")).not.toBeNull();
   });
 

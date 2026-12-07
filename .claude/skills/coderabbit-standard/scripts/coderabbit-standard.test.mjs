@@ -1,0 +1,339 @@
+// Tests for cr-pull.py (against a stand-in gh that serves two pages of pull requests), cr-stats.py (on findings written
+// the way CodeRabbit writes them) and cr-prepush.py (in a scratch repository, with a stand-in shellcheck).
+// Run alone: node --test <this file>
+import assert from "node:assert/strict";
+import { spawnSync } from "node:child_process";
+import { chmodSync, existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { dirname, join } from "node:path";
+import { after, describe, it } from "node:test";
+import { fileURLToPath } from "node:url";
+
+const here = dirname(fileURLToPath(import.meta.url));
+const scratch = mkdtempSync(join(tmpdir(), "coderabbit-standard-"));
+after(() => rmSync(scratch, { recursive: true, force: true }));
+
+const icon = (name) => `<picture><img src="https://storage.googleapis.com/coderabbit_public_assets/review-comment-icons-v1/${name}.svg" width="16" height="16" align="absmiddle" alt=""></picture>`;
+// An inline finding as CodeRabbit heads it: severity, category and effort, then the title in bold on its own line.
+const inline = (sev, cat, title) =>
+  `<!-- coderabbit-ai-generated:v1 -->\n\n**${icon("amber-16")} ${sev}** · **${cat}** · **Quick win**\n\n\n\n**${title}**\n\nWhy it matters.\n\n<details><summary>Prompt</summary>\n\n**Not a title**\n\n</details>`;
+// A security finding: its kind first, then Reachability, Exploitability and CWE lines, then the specific title.
+const security = (kind, title) =>
+  `**${icon("major-16")} Major** · **Security & Privacy** · **${icon("shield-plus")} Detected with Advanced Tier** · **Quick win**\n\n\n\n**${kind}**\n\n**Reachability:** External  \n**Exploitability:** Moderate  \n**CWE:** CWE-200\n\n**${title}**\n\nWhy.`;
+const round = (n) => `<!-- coderabbit-ai-generated:v1 -->\n## Actionable comments\n<details><summary>Minor ${n}</summary></details>`;
+const cr = { login: "coderabbitai" };
+const me = { login: "someone" };
+
+const pr = (number, threads, reviews, createdAt = "2026-12-06T00:00:00Z") => ({
+  number, title: `PR ${number}`, state: "OPEN", createdAt,
+  reviewThreads: { nodes: threads.map(([path, resolved, comments]) => ({ isResolved: resolved, isOutdated: false, path, line: 1, comments: { nodes: comments } })) },
+  reviews: { nodes: reviews },
+});
+
+const page1 = { data: { repository: { pullRequests: { pageInfo: { hasNextPage: true, endCursor: "C1" }, nodes: [
+  pr(10, [
+    ["apps/web/src/a.ts", true, [{ author: cr, body: inline("Major", "Functional Correctness", "Drop a result an older request returns.") }, { author: me, body: "Fixed: each read carries a generation." }]],
+    ["apps/web/src/b.ts", false, [{ author: me, body: "A person's own thread is not CodeRabbit's." }]],
+  ], [{ author: cr, body: round(1) }, { author: cr, body: round(2) }, { author: cr, body: "No actionable comments were generated." }, { author: null, body: "a deleted account" }]),
+] } } } };
+const page2 = { data: { repository: { pullRequests: { pageInfo: { hasNextPage: false, endCursor: null }, nodes: [
+  pr(11, [
+    ["apps/api/src/c.ts", true, [{ author: cr, body: security("Sensitive Data Exposure", "Keep the token out of the log line.") }]],
+    ["docs/plan.md", true, [{ author: cr, body: inline("Minor", "Maintainability & Code Quality", "The row says started.") }, { author: me, body: "Already handled: the row says done." }]],
+  ], [{ author: cr, body: round(1) }]),
+] } } } };
+
+function standInGh(name) {
+  const dir = join(scratch, name);
+  mkdirSync(dir, { recursive: true });
+  writeFileSync(join(dir, "p1.json"), JSON.stringify(page1));
+  writeFileSync(join(dir, "p2.json"), JSON.stringify(page2));
+  // The stand-in records its arguments and serves the second page only when asked for the first page's cursor, and the
+  // rest of a pull request's threads or of a thread's comments for their cursors; it fails the second page while
+  // fail-p2 exists.
+  writeFileSync(join(dir, "gh"), `#!/bin/bash\nprintf '%s\\n' "$@" >> "${dir}/args"
+case " $* " in
+  *" cursor=C1 "*) [ -f "${dir}/fail-p2" ] && { echo "gh: HTTP 502" >&2; exit 1; }; cat "${dir}/p2.json" ;;
+  *" after=T1 "*) cat "${dir}/more-threads.json" ;;
+  *" after=K1 "*) cat "${dir}/more-comments.json" ;;
+  *) cat "${dir}/p1.json" ;;
+esac\n`);
+  chmodSync(join(dir, "gh"), 0o755);
+  return dir;
+}
+const run = (args, env = process.env) => {
+  const o = spawnSync("python3", args, { env, encoding: "utf8" });
+  return { status: o.status, out: o.stdout, err: o.stderr };
+};
+
+describe("cr-pull.py", () => {
+  it("reads every page, keeps CodeRabbit's threads and reviews only, and asks gh with the repository and base", () => {
+    const dir = standInGh("pull");
+    const out = join(dir, "all.jsonl");
+    const r = run([join(here, "cr-pull.py"), out, "--repo", "acme/shop", "--base", "alpha"], { ...process.env, PATH: `${dir}:${process.env.PATH}` });
+    assert.equal(r.status, 0, r.err);
+    const rows = readFileSync(out, "utf8").trim().split("\n").map((l) => JSON.parse(l));
+    assert.deepEqual(rows.filter((x) => x.kind === "thread").map((x) => x.path), ["apps/web/src/a.ts", "apps/api/src/c.ts", "docs/plan.md"]);
+    assert.equal(rows.filter((x) => x.kind === "review").length, 4);
+    assert.deepEqual(rows[0].replies, ["Fixed: each read carries a generation."]);
+    const args = readFileSync(join(dir, "args"), "utf8");
+    assert.match(args, /^owner=acme$/m);
+    assert.match(args, /^name=shop$/m);
+    assert.match(args, /^base=alpha$/m);
+    assert.match(args, /^cursor=C1$/m);
+  });
+
+  it("pages a pull request's threads and a thread's comments to the end", () => {
+    const dir = standInGh("pull-nested");
+    const p = structuredClone(page1);
+    const threads = p.data.repository.pullRequests.nodes[0].reviewThreads;
+    threads.pageInfo = { hasNextPage: true, endCursor: "T1" };
+    threads.nodes[0].id = "TH1";
+    threads.nodes[0].comments = { pageInfo: { hasNextPage: true, endCursor: "K1" }, nodes: threads.nodes[0].comments.nodes.slice(0, 1) };
+    writeFileSync(join(dir, "p1.json"), JSON.stringify(p));
+    writeFileSync(join(dir, "more-threads.json"), JSON.stringify({ data: { repository: { pullRequest: { reviewThreads: {
+      pageInfo: { hasNextPage: false, endCursor: null },
+      nodes: [{ id: "TH9", isResolved: false, isOutdated: false, path: "apps/web/src/late.ts", line: 1, comments: { nodes: [{ author: cr, body: inline("Minor", "Functional Correctness", "The 101st thread.") }] } }] } } } } }));
+    writeFileSync(join(dir, "more-comments.json"), JSON.stringify({ data: { node: { comments: {
+      pageInfo: { hasNextPage: false, endCursor: null }, nodes: [{ author: me, body: "Fixed on the next page." }] } } } }));
+    const out = join(dir, "all.jsonl");
+    const r = run([join(here, "cr-pull.py"), out], { ...process.env, PATH: `${dir}:${process.env.PATH}` });
+    assert.equal(r.status, 0, r.err);
+    const rows = readFileSync(out, "utf8").trim().split("\n").map((l) => JSON.parse(l));
+    assert.ok(rows.some((x) => x.path === "apps/web/src/late.ts"), "the next page of threads is read");
+    assert.deepEqual(rows.find((x) => x.path === "apps/web/src/a.ts").replies, ["Fixed on the next page."]);
+    const args = readFileSync(join(dir, "args"), "utf8");
+    assert.match(args, /^id=TH1$/m);
+    assert.match(args, /^pr=10$/m);
+  });
+
+  it("leaves the previous file whole and exits nonzero when a read fails part way", () => {
+    const dir = standInGh("pull-fail");
+    const out = join(dir, "all.jsonl");
+    writeFileSync(out, "the previous pull\n");
+    writeFileSync(join(dir, "fail-p2"), "");
+    const r = run([join(here, "cr-pull.py"), out], { ...process.env, PATH: `${dir}:${process.env.PATH}` });
+    assert.notEqual(r.status, 0);
+    assert.equal(readFileSync(out, "utf8"), "the previous pull\n");
+  });
+
+  it("refuses an output that is a link, writing through nothing", () => {
+    const dir = standInGh("pull-link");
+    const target = join(dir, "someone-elses.txt");
+    writeFileSync(target, "keep\n");
+    symlinkSync(target, join(dir, "all.jsonl"));
+    const r = run([join(here, "cr-pull.py"), join(dir, "all.jsonl")], { ...process.env, PATH: `${dir}:${process.env.PATH}` });
+    assert.notEqual(r.status, 0);
+    assert.match(r.err, /is a link: nothing written/);
+    assert.equal(readFileSync(target, "utf8"), "keep\n");
+  });
+
+  it("refuses a page that says there is more but repeats its cursor, writing nothing", () => {
+    const dir = standInGh("pull-loop");
+    const p = structuredClone(page1);
+    p.data.repository.pullRequests.pageInfo = { hasNextPage: true, endCursor: "C1" };
+    writeFileSync(join(dir, "p1.json"), JSON.stringify(p));
+    writeFileSync(join(dir, "p2.json"), JSON.stringify(p)); // the "next" page says the same: more, after C1
+    const r = run([join(here, "cr-pull.py"), join(dir, "all.jsonl")], { ...process.env, PATH: `${dir}:${process.env.PATH}` });
+    assert.notEqual(r.status, 0);
+    assert.match(r.err, /gave no new cursor: nothing written/);
+    assert.ok(!existsSync(join(dir, "all.jsonl")));
+  });
+
+  it("reads merged pull requests only with --merged, and stops at one created before --since", () => {
+    const dir = standInGh("pull-since");
+    const p = structuredClone(page1);
+    p.data.repository.pullRequests.pageInfo = { hasNextPage: true, endCursor: "C1" };
+    p.data.repository.pullRequests.nodes.push(pr(9, [["apps/old.ts", true, [{ author: cr, body: inline("Minor", "Functional Correctness", "Before the rules.") }]]], [], "2026-12-01T00:00:00Z"));
+    writeFileSync(join(dir, "p1.json"), JSON.stringify(p));
+    const out = join(dir, "all.jsonl");
+    const r = run([join(here, "cr-pull.py"), out, "--merged", "--since", "2026-12-05"], { ...process.env, PATH: `${dir}:${process.env.PATH}` });
+    assert.equal(r.status, 0, r.err);
+    const text = readFileSync(out, "utf8");
+    assert.ok(text.includes('"pr": 10'));
+    assert.ok(!text.includes("apps/old.ts"), "a pull request created before --since is not read");
+    const args = readFileSync(join(dir, "args"), "utf8");
+    assert.match(args, /states:\[MERGED\]/);
+    assert.doesNotMatch(args, /^cursor=C1$/m, "no page is read after it");
+  });
+
+  it("takes a UTC time for --since, leaving out one opened earlier that day, and refuses a malformed one", () => {
+    const dir = standInGh("pull-since-time");
+    const p = structuredClone(page1);
+    p.data.repository.pullRequests.nodes.push(pr(9, [["apps/morning.ts", true, [{ author: cr, body: inline("Minor", "Functional Correctness", "Before the merge.") }]]], [], "2026-12-06T08:00:00Z"));
+    writeFileSync(join(dir, "p1.json"), JSON.stringify(p));
+    const out = join(dir, "all.jsonl");
+    const r = run([join(here, "cr-pull.py"), out, "--merged", "--since", "2026-12-06T10:36Z"], { ...process.env, PATH: `${dir}:${process.env.PATH}` });
+    assert.equal(r.status, 0, r.err);
+    assert.ok(!readFileSync(out, "utf8").includes("apps/morning.ts"), "opened that morning, before the merge");
+    // The same day alone would have let it in.
+    const day = run([join(here, "cr-pull.py"), out, "--merged", "--since", "2026-12-06"], { ...process.env, PATH: `${dir}:${process.env.PATH}` });
+    assert.equal(day.status, 0, day.err);
+    assert.ok(readFileSync(out, "utf8").includes("apps/morning.ts"));
+    const bad = run([join(here, "cr-pull.py"), out, "--since", "6 Dec"], { ...process.env, PATH: `${dir}:${process.env.PATH}` });
+    assert.equal(bad.status, 2);
+    assert.match(bad.err, /is not YYYY-MM-DD or YYYY-MM-DDTHH:MM\[:SS\]Z/);
+  });
+
+  it("stops at --max pull requests", () => {
+    const dir = standInGh("pull-max");
+    const out = join(dir, "all.jsonl");
+    const r = run([join(here, "cr-pull.py"), out, "--max", "1"], { ...process.env, PATH: `${dir}:${process.env.PATH}` });
+    assert.equal(r.status, 0, r.err);
+    assert.ok(!readFileSync(out, "utf8").includes('"pr": 11'));
+    assert.doesNotMatch(readFileSync(join(dir, "args"), "utf8"), /cursor=C1/);
+  });
+});
+
+describe("cr-stats.py", () => {
+  const dir = standInGh("stats");
+  const jsonl = join(dir, "all.jsonl");
+  run([join(here, "cr-pull.py"), jsonl], { ...process.env, PATH: `${dir}:${process.env.PATH}` });
+
+  it("counts severity, category, area, how each was settled, security kinds and rounds", () => {
+    const r = run([join(here, "cr-stats.py"), jsonl]);
+    assert.equal(r.status, 0, r.err);
+    assert.match(r.out, /^3 findings on 2 pull requests$/m);
+    assert.match(r.out, /^severity: Major 2, Minor 1$/m);
+    assert.match(r.out, /Functional Correctness 1/);
+    assert.match(r.out, /^area: apps\/web 1, apps\/api 1, docs\/plan\.md 1$/m);
+    assert.match(r.out, /^settled: .*fixed 1/m);
+    assert.match(r.out, /answered without a change 1/);
+    assert.match(r.out, /no reply 1/);
+    assert.match(r.out, /^security: Sensitive Data Exposure 1$/m);
+    // #10 had two rounds with findings and one clean; #11 had one.
+    assert.match(r.out, /^rounds with findings per pull request: median 1\.5, mean 1\.5, max 2, four or more 0, none 0, of 2$/m);
+  });
+
+  it("counts a pull request CodeRabbit found clean as no round", () => {
+    const rows = join(dir, "with-clean.jsonl");
+    writeFileSync(rows, readFileSync(jsonl, "utf8") + JSON.stringify({ pr: 12, title: "PR 12", kind: "review", body: "No actionable comments were generated." }) + "\n");
+    assert.match(run([join(here, "cr-stats.py"), rows]).out, /^rounds with findings per pull request: median 1, mean 1\.0, max 2, four or more 0, none 1, of 3$/m);
+  });
+
+  it("counts an unresolved thread as open whatever its replies say", () => {
+    const rows = join(dir, "unresolved.jsonl");
+    writeFileSync(rows, JSON.stringify({ pr: 1, kind: "thread", path: "a/b.ts", resolved: false, outdated: false,
+      body: inline("Minor", "Functional Correctness", "A finding."), replies: ["Can you give a reproduction?"] }) + "\n");
+    assert.match(run([join(here, "cr-stats.py"), rows]).out, /^settled: open 1$/m);
+  });
+
+  it("turns a tab or a line break inside a title into a space, so each line keeps five fields", () => {
+    const rows = join(dir, "tabbed.jsonl"), tsv = join(dir, "tabbed.tsv");
+    writeFileSync(rows, JSON.stringify({ pr: 2, kind: "thread", path: "a/b.ts", resolved: true, outdated: false,
+      body: inline("Minor", "Functional Correctness", "A\ttabbed title"), replies: [] }) + "\n");
+    assert.equal(run([join(here, "cr-stats.py"), rows, "--tsv", tsv]).status, 0);
+    assert.deepEqual(readFileSync(tsv, "utf8").split("\n")[0].split("\t"), ["2", "Minor", "Functional Correctness", "a/b.ts", "A tabbed title"]);
+  });
+
+  it("writes one line a finding with its title, the security title after its kind, and no title from a details block", () => {
+    const tsv = join(dir, "found.tsv");
+    assert.equal(run([join(here, "cr-stats.py"), jsonl, "--tsv", tsv]).status, 0);
+    assert.deepEqual(readFileSync(tsv, "utf8").trim().split("\n"), [
+      "10\tMajor\tFunctional Correctness\tapps/web\tDrop a result an older request returns.",
+      "11\tMajor\tSecurity & Privacy\tapps/api\tSensitive Data Exposure — Keep the token out of the log line.",
+      "11\tMinor\tMaintainability & Code Quality\tdocs/plan.md\tThe row says started.",
+    ]);
+  });
+});
+
+describe("cr-prepush.py", () => {
+  /** A scratch repository whose branch "base" is the base, with two rule files and a plan; `change` writes files on top. */
+  function repo(name) {
+    const dir = join(scratch, "prepush", name), bin = join(dir, ".bin");
+    mkdirSync(join(dir, ".claude", "rules"), { recursive: true });
+    mkdirSync(bin, { recursive: true });
+    const env = { ...process.env, GIT_AUTHOR_NAME: "t", GIT_AUTHOR_EMAIL: "t@example.invalid", GIT_COMMITTER_NAME: "t",
+      GIT_COMMITTER_EMAIL: "t@example.invalid", GIT_CONFIG_GLOBAL: "/dev/null", PATH: `${bin}:${process.env.PATH}` };
+    const git = (...a) => spawnSync("git", a, { cwd: dir, env, encoding: "utf8" });
+    git("init", "-q", "-b", "base");
+    writeFileSync(join(dir, ".gitignore"), ".bin/\n");
+    writeFileSync(join(dir, ".claude", "rules", "general.md"), "# Everywhere\n");
+    writeFileSync(join(dir, ".claude", "rules", "ui.md"), '---\npaths:\n  - "apps/web/src/**/*.{ts,tsx}"\n---\n# Screens\n');
+    writeFileSync(join(dir, ".claude", "rules", "rust.md"), '---\npaths:\n  - "apps/*/src-tauri/**/*.rs"\n---\n# Rust\n');
+    for (const loc of ["en", "ja"]) { mkdirSync(join(dir, "app", "i18n", loc), { recursive: true }); writeFileSync(join(dir, "app", "i18n", loc, "words.ts"), "x\n"); }
+    git("add", "-A"); git("commit", "-qm", "base"); git("checkout", "-qb", "item");
+    const change = (files) => { for (const [f, body] of Object.entries(files)) { mkdirSync(dirname(join(dir, f)), { recursive: true }); writeFileSync(join(dir, f), body); } };
+    const check = () => { const o = spawnSync("python3", [join(here, "cr-prepush.py"), "--base", "base"], { cwd: dir, env, encoding: "utf8" }); return { status: o.status, out: o.stdout + o.stderr }; };
+    return { dir, bin, git, change, check };
+  }
+
+  it("names the general rules and only the area rules whose paths match, and passes a clean change", () => {
+    const r = repo("rules");
+    r.change({ "apps/web/src/app/Page.tsx": "export {};\n" });
+    const c = r.check();
+    assert.equal(c.status, 0, c.out);
+    assert.match(c.out, /general\.md/);
+    assert.match(c.out, /ui\.md/);
+    assert.doesNotMatch(c.out, /rust\.md/);
+    assert.match(c.out, /clean: push once/);
+  });
+
+  it("counts cells as GitHub does: an escaped pipe is text, an unescaped one separates even in code, an empty last cell counts", () => {
+    const r = repo("tables");
+    r.change({ "docs/d.md": "| a | b |\n| --- | --- |\n| x \\| y | `p\\|q` |\n| `a|b` | c |\n| left ||\n| only one |\n" });
+    const c = r.check();
+    assert.equal(c.status, 1);
+    assert.match(c.out, /docs\/d\.md:4: 3 cells, the header has 2/);
+    assert.match(c.out, /docs\/d\.md:6: 1 cells, the header has 2/);
+    assert.doesNotMatch(c.out, /docs\/d\.md:3/);
+    assert.doesNotMatch(c.out, /docs\/d\.md:5/);
+  });
+
+  it("skips code in backtick and tilde fences, and rows the change did not touch", () => {
+    const r = repo("tables-scope");
+    r.change({ "docs/old.md": "| a | b |\n| --- | --- |\n| broken before |\n\nfirst\n" });
+    r.git("add", "-A"); r.git("commit", "-qm", "an old broken row"); r.git("branch", "-f", "base");
+    r.change({ "docs/old.md": "| a | b |\n| --- | --- |\n| broken before |\n\nchanged\n",
+      "docs/fenced.md": "~~~markdown\n| a | b |\n| one |\n~~~\n\n````\n| a | b |\n```\n| one |\n````\n" });
+    const c = r.check();
+    assert.equal(c.status, 0, c.out);
+  });
+
+  it("checks every row of a table whose header the change widened, and only touched rows of one it left alone", () => {
+    const r = repo("tables-header");
+    r.change({ "docs/t.md": "| a | b |\n| --- | --- |\n| one | two |\n\n| c | d |\n| --- | --- |\n| broken before |\n\npara\n" });
+    r.git("add", "-A"); r.git("commit", "-qm", "two tables"); r.git("branch", "-f", "base");
+    r.change({ "docs/t.md": "| a | b | c |\n| --- | --- | --- |\n| one | two |\n\n| c | d |\n| --- | --- |\n| broken before |\n\nchanged\n" });
+    const c = r.check();
+    assert.equal(c.status, 1);
+    assert.match(c.out, /docs\/t\.md:3: 2 cells, the header has 3/);
+    assert.doesNotMatch(c.out, /docs\/t\.md:7/, "the other table's header did not change");
+  });
+
+  it("reads a changed file whose name has a space", () => {
+    const r = repo("spaces");
+    r.change({ "docs/my plan.md": "| a | b |\n| --- | --- |\n| one |\n" });
+    const c = r.check();
+    assert.equal(c.status, 1);
+    assert.match(c.out, /docs\/my plan\.md:3: 1 cells/);
+  });
+
+  it("runs ShellCheck on changed shell scripts and fails with its words", () => {
+    const r = repo("shellcheck");
+    writeFileSync(join(r.bin, "shellcheck"), `#!/bin/bash\nfor f in "$@"; do grep -q unquoted "$f" && { echo "$f: SC2086 quote this"; exit 1; }; done\nexit 0\n`);
+    chmodSync(join(r.bin, "shellcheck"), 0o755);
+    r.change({ "s/ok.sh": "echo ok\n" });
+    assert.equal(r.check().status, 0);
+    r.change({ "s/bad.sh": "echo $unquoted\n" });
+    const c = r.check();
+    assert.equal(c.status, 1);
+    assert.match(c.out, /SC2086 quote this/);
+  });
+
+  it("warns, without failing, when an English dictionary changed and another locale's copy did not", () => {
+    const r = repo("locales");
+    r.change({ "app/i18n/en/words.ts": "x and y\n" });
+    const c = r.check();
+    assert.equal(c.status, 0, c.out);
+    assert.match(c.out, /warning: app\/i18n\/en\/words\.ts: changed, but not its ja copies/);
+    r.change({ "app/i18n/ja/words.ts": "x と y\n" });
+    assert.doesNotMatch(r.check().out, /warning/);
+  });
+
+  it("says so when nothing changed", () => {
+    const c = repo("nothing").check();
+    assert.equal(c.status, 0);
+    assert.match(c.out, /nothing changed since base/);
+  });
+});

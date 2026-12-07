@@ -42,7 +42,7 @@
 /* The companion's pill sits on the foot of Manut's face, as a name tag. */
 .pc-head[data-companion] .pc-head-pill {
   position: relative;
-  margin-top: -8px;
+  margin-top: 4px;
 }
 
 /* ---- the thread ----------------------------------------------------------------------------------------------------- */

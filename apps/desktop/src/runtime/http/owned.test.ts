@@ -36,6 +36,8 @@ import {
 } from "./testkit";
 
 const NOW = T0 + 600_000;
+/** What the fake API's clock says; a test moves it to cross an approval's expiry. */
+let served = NOW;
 const OWNER_A = shopToken(SHOP_A.id, "owner");
 
 /** Baan Mali's work: Nam's reply draft (done, ฿0.38), Pim's post being written now, Ton's summary that failed on the
@@ -74,7 +76,7 @@ async function opened(over: Partial<ShopWorkJson> = {}, list = [SHOP_A, SHOP_B],
       [SHOP_A.id]: [approvalJson({ id: "a-reply", taskId: "task-reply", createdAt: T0 + 100_000, detail: replyDetail("a-reply", "We open at nine.") })],
       [SHOP_B.id]: [approvalJson({ id: "b-reply", createdAt: T0 + 200_000, detail: replyDetail("b-reply", "Yes, we deliver.") })],
     },
-    () => NOW,
+    () => served,
     { [SHOP_A.id]: work(over), ...more },
   );
   const disk = memoryCacheStore();
@@ -95,6 +97,7 @@ const writes = (api: ReturnType<typeof fakeApi>) => api.calls.filter((c) => c.me
 beforeEach(() => {
   vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout", "setInterval", "clearInterval", "Date"] });
   vi.setSystemTime(NOW);
+  served = NOW;
   setLang("en");
   // the kept read is sealed, and Node's Web Crypto finishes on its thread pool, which the fake clock never waits for
   useMicrotaskCrypto();
@@ -331,6 +334,20 @@ describe("choosing the team (item 237e)", () => {
     expect(await refusal(req("team.remove", { member: "ton", approval: approval.id }))).toMatchObject({ code: "not_found" });
   });
 
+  it("refuses a removal whose approval passed its ten minutes, as the API does, and removes nobody", async () => {
+    const { api, req } = await opened();
+    const approval = await req("team.removal", { member: "pim" });
+    await req("team.removalDecision", { approval, approve: true });
+    served += 600_001;
+    expect(await refusal(req("team.remove", { member: "pim", approval: approval.id }))).toMatchObject({ code: "approval_expired" });
+    // the desktop stops it first; the fixture must answer the same if a stale client sent it anyway
+    const sent = await api.fetch(`${ORIGIN}/v1/team/remove`, { method: "POST", headers: { authorization: `Bearer ${OWNER_A}`, "content-type": "application/json" },
+      body: JSON.stringify({ member: "pim", approval: approval.id }) });
+    expect(sent.status).toBe(410);
+    expect(JSON.parse(await sent.text())).toEqual({ error: "approval_expired" });
+    expect(await req("team.state", {})).toMatchObject({ members: ["nam", "pim", "ton"] });
+  });
+
   it("keeps the member on a no", async () => {
     const { api, req } = await opened();
     const approval = await req("team.removal", { member: "pim" });
@@ -375,6 +392,22 @@ describe("the owner's everyday writes", () => {
     expect(writes(api).at(-1)).toEqual(["POST", "/v1/team/member/resume", OWNER_A, { member: "pim" }]);
     expect(resumed).toMatchObject({ pausedMembers: {} });
     expect((await req("bots.list", {})).bots.some((b: { paused?: boolean }) => b.paused)).toBe(false);
+  });
+
+  // CodeRabbit on #546: Pause Nam, then Pause Pim while Nam's answer is delayed. Pim's answer holds both; Nam's, arriving last, holds Nam alone
+  // and must not replace it in what every page and the banner read.
+  it("does not let a member's delayed answer replace the team a later change already showed", async () => {
+    const { api, req } = await opened();
+    const delayed = api.hold("POST", "/v1/team/member/pause", (r) => (r.body as { member?: string }).member === "nam");
+    const nam = req("team.pauseMember", { member: "nam" });
+    const pim = await req("team.pauseMember", { member: "pim" });
+    expect(Object.keys(pim.pausedMembers).sort()).toEqual(["nam", "pim"]);
+    delayed.release();
+    const late = await nam;
+    // the late answer says the team as it stands now, not Nam's moment
+    expect(Object.keys(late.pausedMembers).sort()).toEqual(["nam", "pim"]);
+    expect(Object.keys((await req("team.state", {})).pausedMembers).sort()).toEqual(["nam", "pim"]);
+    expect((await req("bots.list", {})).bots.filter((b: { paused?: boolean }) => b.paused).map((b: { name: string }) => b.name)).toEqual(["nam", "pim"]);
   });
 
   it("refuses here, sending nothing, a pause of Manut, of a member not on the team, and a helper's", async () => {

@@ -4,7 +4,7 @@ import type { OpenStrings } from "./strings";
 /// the visitor may not see.
 export const ja: OpenStrings = {
   practiceMode: "練習モードです。このページはサンプルデータを使い、何も開きません。",
-  tabOpening: (what) => `${what} を開いています`,
+  tabOpeningChat: "Manut AI でチャットを開いています",
   tabMissing: "開けません",
   tabMac: "Mac で開く",
   openingTitle: "Manut AI を開いています…",

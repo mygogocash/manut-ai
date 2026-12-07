@@ -52,6 +52,9 @@ export const cloudEn = {
   signOut: "Sign out",
   signingOut: "Signing out…",
   signOutOffline: "You're still signed in: this phone is offline. Try again when it's back online.",
+  /** Sign-out when the server ended the session but this device could not forget its own copy of it: the card is already the
+   *  signed-out one, so it does not say "still signed in". */
+  signOutEnded: "You're signed out. This phone couldn't finish clearing its sign-in and will try again.",
   signOutFailed: "You're still signed in: Manut AI didn't answer as expected. Try again in a moment.",
 };
 

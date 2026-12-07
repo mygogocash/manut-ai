@@ -1,8 +1,8 @@
 // Approval and clarify cards (timeline slot "cards"). While open: a small card with buttons. Once answered
 // (or once its turn is over, or the gateway gave up on it) it collapses to one gray line.
 //
-// Keys, only while the card has focus (never global): on an approval 1 / 2 / 3 = Deny / Allow once / Allow for
-// session; on a question the digit of a numbered choice picks it ("Other…" is the last number, never while typing
+// Keys, only while the card has focus (never global): on an approval 1 / 2 / 3 = Not now / Approve / Allow for
+// the rest of this chat (item 309); on a question the digit of a numbered choice picks it ("Other…" is the last number, never while typing
 // in a field or composing) and Enter picks the focused choice or sends the text. The sidebar's Needs-you strip and ⌘J
 // scroll a card into view and focus it.
 //
@@ -11,7 +11,7 @@
 // offers Ask <owner> instead, which passes the request on with a note, once; a note passed on shows on the card, in the
 // canvas's People board words ("Passed on by Mint", "Mint: <note>").
 import "./cards.css";
-import { useEffect, useImperativeHandle, useRef, useState, type KeyboardEvent, type Ref, type RefObject } from "react";
+import { useEffect, useImperativeHandle, useRef, useState, type KeyboardEvent, type ReactNode, type Ref, type RefObject } from "react";
 import type { SlotProps } from "../../features";
 import type { ApprovalChoice, AskSubagent, ClarifyAnswers, ClarifyQuestion } from "../../lib/protocol";
 import { useShowingCache } from "../../runtime/link";
@@ -23,6 +23,7 @@ import { choiceIndexForKey, parseChoice } from "./choices";
 import { ALLOW_LABEL, buttonId, EXPIRED_LABEL, passOn, settleApproval, settleQuestion, type CardButton } from "./respond";
 import { shopAskLines } from "../../lib/shops";
 import { riskOf } from "./risk";
+import { plainAsk } from "./plain";
 import { t } from "../../i18n";
 import { Markdown } from "../parts/Markdown";
 import { composing, holdImeEnter } from "../../lib/ime";
@@ -99,6 +100,49 @@ function CommandNotes({ unmasked, hidden }: { unmasked: boolean; hidden: boolean
         </div>
       )}
     </>
+  );
+}
+
+/** The agent's own words and the folder of an ask whose title is a plain sentence (item 309, plain.ts), under Details
+ *  below the buttons. The exact action is never here: the command and every file stay above the buttons, unfolded (the
+ *  lead's ruling on #466). Details opens by itself when its words or folder hold a character that does not show, so a
+ *  mark that must be read is never folded away. */
+function AgentWords({ item, cwd }: { item: ApprovalItem; cwd: ReactNode }) {
+  const marked = (s: string | undefined) => !!s && revealHidden(s) !== s;
+  if (!item.title.trim() && !cwd) return null;
+  return (
+    <details className="card-details" data-testid="card-details" open={marked(item.title) || marked(item.cwd) || undefined}>
+      <summary className="card-details-s">{t("card.details")}</summary>
+      {item.title.trim() && (
+        <div className="card-asked" data-testid="card-asked">
+          {t("card.askedAs", { title: revealHidden(item.title) })}
+        </div>
+      )}
+      {cwd}
+    </details>
+  );
+}
+
+/** Every file a reworded step names, above the buttons and never cut (item 309): one name to a line, and a long list
+ *  scrolls inside its box as a long command does. It takes a Tab stop so the
+ *  keyboard can scroll it too: a name below the first rows must be readable before the person approves (CodeRabbit, #466). */
+function FileList({ files }: { files: string[] }) {
+  return (
+    <ul
+      className="card-files"
+      data-testid="card-files"
+      aria-label={t("card.files")}
+      tabIndex={0}
+      // The chat timeline cancels Home and End to jump the chat; stopping them here, without cancelling, lets the list scroll
+      // to its last names as CommandBlock does.
+      onKeyDown={(e) => {
+        if (e.key === "Home" || e.key === "End" || ((e.metaKey || e.ctrlKey) && (e.key === "ArrowUp" || e.key === "ArrowDown"))) e.stopPropagation();
+      }}
+    >
+      {files.map((f, i) => (
+        <li key={i}>{revealHidden(f)}</li>
+      ))}
+    </ul>
   );
 }
 
@@ -216,9 +260,19 @@ function Approval({ bot, item }: { bot: string; item: ApprovalItem }) {
   };
 
   // a computer use card's lines are an app's words, not a command: no command risk is read in them
-  const risks = said ? [] : riskOf(item.command || "");
-  // plan mode's end asks one thing in plain words: start on the plan below
-  const title = item.plan ? t("card.startPlan") : said ? said.title : revealHidden(item.title) || t("card.approvalNeeded");
+  // The shell may send a command only in its step's `line`; it is then the command shown and read for risk, never hidden.
+  const commandText = item.command || (item.tool?.kind === "command" ? item.tool.line ?? item.tool.shownLine ?? "" : "");
+  const risks = said ? [] : riskOf(commandText);
+  // plan mode's end asks one thing in plain words: start on the plan below; a coding agent's step is one plain sentence
+  // (item 309, plain.ts), with the agent's own words and the exact action under Details
+  const plain = plainAsk(item);
+  const title = item.plan ? t("card.startPlan") : said ? said.title : revealHidden(plain.title) || t("card.approvalNeeded");
+  const cwdLine = item.cwd && (
+    <div className="card-cwd" title={revealHidden(item.cwd)} data-testid="card-cwd">
+      {t("card.inCwd", { cwd: revealHidden(item.cwd) })}
+    </div>
+  );
+  const commandBlock = commandText && !said && !item.whole && <ShownCommandBlock command={commandText} />;
   return (
     <div
       ref={ref}
@@ -257,16 +311,18 @@ function Approval({ bot, item }: { bot: string; item: ApprovalItem }) {
           {comp?.picture && <img className="card-computer-picture" data-testid="card-computer-picture" src={`data:image/png;base64,${comp.picture}`} alt={t("computer.ask.picture", { app: comp.app })} />}
         </>
       ) : (
-        item.command &&
+        commandText &&
         (item.whole ? (
           <>
             <pre className="card-cmd whole">{revealHidden(item.command)}</pre>
             <CommandNotes unmasked={false} hidden={revealHidden(item.command) !== item.command} />
           </>
         ) : (
-          <ShownCommandBlock command={item.command} />
+          commandBlock
         ))
       )}
+      {/* every file a reworded step names, above the buttons and never folded (item 309) */}
+      {plain.files.length > 0 && <FileList files={plain.files} />}
       {kit && <KitSays card={kit} />}
       {/* plan mode's plan: the agent's markdown as an answer reads, whole, scrolling inside the card */}
       {item.plan && (
@@ -274,11 +330,7 @@ function Approval({ bot, item }: { bot: string; item: ApprovalItem }) {
           <Markdown text={revealHidden(item.plan)} />
         </div>
       )}
-      {item.cwd && (
-        <div className="card-cwd" title={revealHidden(item.cwd)} data-testid="card-cwd">
-          {t("card.inCwd", { cwd: revealHidden(item.cwd) })}
-        </div>
-      )}
+      {!plain.reworded && cwdLine}
       {passed && (
         <div className="card-passed" data-testid="card-passed">
           <div className="card-passed-h">{passed.title}</div>
@@ -355,6 +407,8 @@ function Approval({ bot, item }: { bot: string; item: ApprovalItem }) {
         )}
         {(err ?? noted) && <span className="card-err">{t("card.notSent", { error: (err ?? noted) as string })}</span>}
       </div>
+      {/* under the answers, so Not now stays the card's first stop of Tab (its summary is one); only the agent's words and the folder, never the exact action */}
+      {plain.reworded && <AgentWords item={item} cwd={cwdLine} />}
     </div>
   );
 }
@@ -678,5 +732,9 @@ function Clarify({ bot, item }: { bot: string; item: ClarifyItem }) {
 }
 
 export default function Cards({ bot, item }: SlotProps["cards"]) {
-  return item.kind === "approval" ? <Approval bot={bot} item={item} /> : <Clarify bot={bot} item={item} />;
+  // The card is keyed by the ask's generation as well as its request id: a question the core opened again keeps its item id, so React
+  // would keep the old question's selections and draft under the new one, and Submit could send them with the new stamp. The same
+  // generation, or none, keeps its state across a replay (CodeRabbit, PR 428).
+  const key = `${item.request_id}:${item.ask_gen ?? ""}`;
+  return item.kind === "approval" ? <Approval key={key} bot={bot} item={item} /> : <Clarify key={key} bot={bot} item={item} />;
 }

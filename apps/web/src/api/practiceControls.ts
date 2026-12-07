@@ -18,6 +18,10 @@ const OPTIONS: readonly ApprovalOption[] = [
   { id: "remove", label: "Forget", effect: "approve" },
   { id: "keep", label: "Keep", effect: "decline" },
 ];
+const ROUTINE_OPTIONS: readonly ApprovalOption[] = [
+  { id: "remove", label: "Remove routine", effect: "approve" },
+  { id: "keep", label: "Keep", effect: "decline" },
+];
 
 type Routine = {
   id: string;
@@ -69,7 +73,12 @@ export function practiceControls(shops: readonly WebShop[], now: () => number): 
   const store = new InMemoryApprovalStore({ now });
   const sites = practiceSites(now);
   /// Which fact each forget request names, and whether its single use is spent.
-  const asks = new Map<string, { shop: string; fact: string; text: string; spent: boolean }>();
+  /// `expiresAt` is the deadline the ask was opened with: a store record that was decided in time may be read after it, so the
+  /// removal itself checks it again.
+  const asks = new Map<string, { shop: string; fact: string; text: string; spent: boolean; expiresAt: number }>();
+  /// The same for a routine's removal, which the API runs through the same three steps (`/v1/web/routines/removal`).
+  const routineAsks = new Map<string, { shop: string; routine: string; name: string; spent: boolean; expiresAt: number }>();
+  let routineAsked = 0;
   let asked = 0;
   let remembered = 0;
   let allowed = 0;
@@ -107,11 +116,46 @@ export function practiceControls(shops: readonly WebShop[], now: () => number): 
         routine.paused = call.route.endsWith("/pause");
         return { status: 200, body: { routine: view(routine) } };
       }
+      case "POST /v1/web/routines/removal": {
+        const routine = list.find((r) => r.id === named("routineId"));
+        if (!routine) return refusal(404, "not_found");
+        if (routine.name !== named("name")) return refusal(409, "routine_changed");
+        const id = `practice-routine-removal-${++routineAsked}`;
+        // Both are read before the await: the ask names what the owner was shown, whatever happens while it opens.
+        const { id: routineId, name } = routine;
+        const expiresAt = now() + 10 * MINUTE;
+        const opened = await store.open({ id, kind: "command", options: ROUTINE_OPTIONS, expiresAt,
+          detail: { action: "routine.remove", tenant: shop.id, shopName: shop.name, routineId, name } });
+        if (!opened.ok) return refusal(409, "approval_mismatch");
+        routineAsks.set(id, { shop: shop.id, routine: routineId, name, spent: false, expiresAt });
+        return { status: 200, body: { request: encodeRequest(opened.request) } };
+      }
+      case "POST /v1/web/routines/removal/decision": {
+        const ask = routineAsks.get(named("approval"));
+        if (!ask || ask.shop !== shop.id) return refusal(404, "approval_not_found");
+        const result = await store.decide({ requestId: named("approval"), optionId: fields.approve === true ? "remove" : "keep",
+          seenRevision: typeof fields.seenRevision === "number" ? fields.seenRevision : 0, decidedBy: shop.you, role: shop.role }, { running: {} });
+        if (result.ok) return { status: 200, body: { decision: encodeDecision(result.decision) } };
+        return refusal(result.refused === "expired" ? 410 : 409, result.refused);
+      }
       case "POST /v1/web/routines/remove": {
+        // As the API: exactly the routine and the approval, and a yes that was settled for this routine, in time, and unused.
+        const ask = routineAsks.get(named("approval"));
+        if (!ask || ask.shop !== shop.id) return refusal(404, "approval_not_found");
         const at = list.findIndex((r) => r.id === named("routineId"));
         if (at < 0) return refusal(404, "not_found");
-        list.splice(at, 1);
-        return { status: 200, body: { removed: named("routineId") } };
+        if (ask.routine !== list[at]!.id) return refusal(409, "approval_mismatch");
+        if (list[at]!.name !== ask.name) return refusal(409, "routine_changed");
+        const record = await store.get(named("approval"));
+        if (!record || record.status !== "decided") return refusal(409, "approval_required");
+        if (record.decision.optionId !== "remove") return refusal(409, "approval_declined");
+        if (ask.spent) return refusal(409, "approval_consumed");
+        if (now() >= ask.expiresAt) return refusal(410, "approval_expired");
+        ask.spent = true;
+        // The list is read again here, as the forget does, so a removal that overlapped this one is not undone.
+        const current = routines.get(shop.id) ?? [];
+        routines.set(shop.id, current.filter((r) => r.id !== ask.routine));
+        return { status: 200, body: { removed: ask.routine } };
       }
       case "POST /v1/web/routines/allowance": {
         const routine = list.find((r) => r.id === named("routineId"));
@@ -134,7 +178,15 @@ export function practiceControls(shops: readonly WebShop[], now: () => number): 
       case "POST /v1/web/memory/remember": {
         const text = named("text").trim();
         if (text.length < 1 || text.length > 280) return refusal(400, "invalid_text");
-        if (known.some((f) => f.text === text)) return refusal(409, "already_known");
+        const same = known.find((f) => f.text === text);
+        // As shop-memory's remember does: the owner saying words that only wait for their OK confirms that fact; only a
+        // fact already confirmed is `already_known`.
+        if (same?.status === "waiting") {
+          same.status = "confirmed";
+          same.updatedAt = now();
+          return { status: 200, body: same };
+        }
+        if (same) return refusal(409, "already_known");
         // A counter of its own, never the list's length: a forget in between shrinks the list, and the next fact would
         // take the id of one that is still there.
         const fact: Fact = { id: `f${10 + ++remembered}`, text, status: "confirmed", createdAt: now(), updatedAt: now(), source: { kind: "owner" } };
@@ -161,10 +213,14 @@ export function practiceControls(shops: readonly WebShop[], now: () => number): 
         if (!fact) return refusal(404, "not_found");
         if (fact.text !== named("text")) return refusal(409, "fact_changed");
         const id = `practice-forget-${++asked}`;
-        const opened = await store.open({ id, kind: "command", options: OPTIONS, expiresAt: now() + 10 * MINUTE,
-          detail: { action: "memory.forget", tenant: shop.id, shopName: shop.name, factId: fact.id, text: fact.text } });
+        // The fact object is edited in place by a correction, so what the owner was shown is read before the await: a
+        // correction while the ask opens must make the approval fail the forget check (`fact_changed`), not be recorded.
+        const { id: factId, text } = fact;
+        const expiresAt = now() + 10 * MINUTE;
+        const opened = await store.open({ id, kind: "command", options: OPTIONS, expiresAt,
+          detail: { action: "memory.forget", tenant: shop.id, shopName: shop.name, factId, text } });
         if (!opened.ok) return refusal(409, "approval_mismatch");
-        asks.set(id, { shop: shop.id, fact: fact.id, text: fact.text, spent: false });
+        asks.set(id, { shop: shop.id, fact: factId, text, spent: false, expiresAt });
         return { status: 200, body: { request: encodeRequest(opened.request) } };
       }
       case "POST /v1/web/memory/removal/decision": {
@@ -186,8 +242,12 @@ export function practiceControls(shops: readonly WebShop[], now: () => number): 
         if (!record || record.status !== "decided") return refusal(409, "approval_required");
         if (record.decision.optionId !== "remove") return refusal(409, "approval_declined");
         if (ask.spent) return refusal(409, "approval_consumed");
+        // A decision made in time can be read after the deadline: the removal checks the ask's own expiry again.
+        if (now() >= ask.expiresAt) return refusal(410, "approval_expired");
         ask.spent = true;
-        facts.set(shop.id, known.filter((f) => f.id !== fact.id));
+        // The list is read again here, after the awaits: another forget may have changed it meanwhile, and writing back the
+        // copy read at the top would bring its fact back.
+        facts.set(shop.id, (facts.get(shop.id) ?? []).filter((f) => f.id !== fact.id));
         forgotten.set(shop.id, (forgotten.get(shop.id) ?? 0) + 1);
         return { status: 200, body: { id: fact.id } };
       }

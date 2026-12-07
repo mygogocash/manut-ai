@@ -23,7 +23,7 @@ const { DiffView } = await import("./Work");
 
 const KEY = "sk-FAKE0000000000000000TEST";
 const file = (path: string, lines: string[], added: number, removed = 0): DiffFile => ({ path, kind: "update", lines: ["@@ -12,3 +12,9 @@", ...lines], added, removed });
-const CHECKOUT = file("src/checkout.tsx", ["   const total = order.items.reduce(sum, 0);", "-  return <PayByTransfer amount={total} />;", "+  const qr = promptPayQR(SHOP_ID, total);"], 6, 1);
+const CHECKOUT = file("src/checkout.tsx", ["   const total = invoice.items.reduce(sum, 0);", "-  return <PayByTransfer amount={total} />;", "+  const qr = promptPayQR(PAYEE_ID, total);"], 6, 1);
 const html = (props: Parameters<typeof DiffView>[0]) => renderToString(createElement(DiffView, props));
 
 beforeEach(() => scrolled.mockClear());

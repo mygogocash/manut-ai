@@ -410,3 +410,70 @@ test("an adopted lead keeps its helper restart card when the replay draws its ch
   const t = await rig({ saved: [saved({ messages, helperRounds: rounds })], replay: marked([{ event: "turn.start" }]) });
   expect(t.store.getState().chats["agent:s1"]!.items.filter((i) => i.kind === "helpersRestart")).toHaveLength(1);
 });
+
+// CodeRabbit on #526: switching a restored issue lane to Terminal closes its chat and ends its turn in the store, which the queue does
+// not watch, so the place the lane held stayed counted against the Mac's limit until the person stopped or closed it.
+test("switching a restored issue lane to its terminal gives its held place back, and a refused close keeps it", async () => {
+  const t = await rig({ saved: [saved({ placeHeld: true })], replay: marked([{ event: "turn.start" }]) });
+  const room = () => t.sessions.taskLaneCounts(100).now;
+  const withPlace = room();
+  const close = t.host.chatClose.bind(t.host);
+  t.host.chatClose = async () => { throw new Error("close refused"); };
+  await t.sessions.setView("s1", "terminal");
+  expect(t.sessions.getState().list.find((r) => r.id === "s1")?.view).toBe("chat");
+  expect(room()).toBe(withPlace);
+  t.host.chatClose = close;
+  await t.sessions.setView("s1", "terminal");
+  expect(t.sessions.getState().list.find((r) => r.id === "s1")?.view).toBe("terminal");
+  expect(room()).toBe(withPlace + 1);
+});
+
+// CodeRabbit on #428: a take that failed is tried again, and says so, since the core may have marked work taken before the reply was lost.
+test("an outbox take that fails stays pending and is tried again, asking for what the lost reply may have claimed", async () => {
+  const t = await rig();
+  const calls: [string, boolean | undefined][] = [];
+  t.host.outboxTake = async (session: string, again?: boolean) => {
+    calls.push([session, again]);
+    if (calls.length === 1) throw new Error("reply lost");
+    return work(3);
+  };
+  await t.sessions.send("s1", "hello");
+  const sink = t.sinks.get(7)!;
+  sink({ event: "turn.start" });
+  sink({ event: "turn.end", outcome: "done", chat_seq: 3, outbox: ids(work(3)) });
+  await vi.waitFor(() => expect(t.done).toEqual(ids(work(3))), { timeout: 3000 });
+  expect(calls).toEqual([["s1", false], ["s1", true]]);
+});
+
+test("the finished mark of a turn is not set after a newer turn has started while its work was being taken", async () => {
+  const t = await rig();
+  let give: (e: OutboxEffect[]) => void = () => {};
+  t.host.outboxTake = () => new Promise<OutboxEffect[]>((done) => { give = done; });
+  await t.sessions.send("s1", "hello");
+  const sink = t.sinks.get(7)!;
+  sink({ event: "turn.start" });
+  sink({ event: "turn.end", outcome: "done", chat_seq: 3, outbox: ids(work(3)) });
+  // the next turn begins before the take answers
+  sink({ event: "turn.start" });
+  give(work(3));
+  await vi.waitFor(() => expect(t.done).toEqual(ids(work(3))));
+  expect(t.sessions.getState().unseen["s1"]).toBeUndefined();
+});
+
+// CodeRabbit on #428: the retry of a failed take follows the session's row, so an agent that exits before the timer runs still has its
+// final title and branch reads recovered.
+test("a failed outbox take is tried again after the agent exited, since its row and its work remain", async () => {
+  const t = await rig();
+  const calls: [string, boolean | undefined][] = [];
+  t.host.outboxTake = async (session: string, again?: boolean) => {
+    calls.push([session, again]);
+    if (calls.length === 1) throw new Error("reply lost");
+    return work(3);
+  };
+  await t.sessions.send("s1", "hello");
+  const sink = t.sinks.get(7)!;
+  sink({ event: "turn.start" });
+  sink({ event: "turn.end", outcome: "done", chat_seq: 3, outbox: ids(work(3)) });
+  sink({ event: "exit", code: 0 });
+  await vi.waitFor(() => expect(calls).toEqual([["s1", false], ["s1", true]]), { timeout: 3000 });
+});
