@@ -13,7 +13,7 @@ import { MOCK_PORT } from "./mockPort";
 
 const MOCK = MOCK_PORT;
 const SHOTS = process.env.STATUS_CAPSULE_SHOTS;
-const ROOT = "/home/you/code/baanmali-preorder";
+const ROOT = "/home/you/code/northlight-portal";
 
 async function mock(op: string, params: Record<string, unknown> = {}): Promise<any> {
   const ws = new WebSocket(`ws://127.0.0.1:${MOCK}/?token=e2e`);

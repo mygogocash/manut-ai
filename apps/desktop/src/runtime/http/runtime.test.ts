@@ -218,7 +218,6 @@ describe("reading", () => {
     const req = rt.request.bind(rt) as unknown as (op: string, p: unknown) => Promise<unknown>;
     const reads: [string, Record<string, unknown>][] = [
       ["bots.ready", { bot: "buddy" }],
-      ["models.options", { bot: "buddy" }],
       ["skills.list", { bot: "buddy" }],
       ["commands.list", { bot: "buddy" }],
       ["bots.avatar", { bot: "buddy" }],
@@ -240,6 +239,8 @@ describe("reading", () => {
     ];
     for (const [op, params] of reads) await expect(req(op, params), op).resolves.toBeDefined();
     expect(await req("bots.ready", { bot: "buddy" })).toEqual({ ok: true, provider: "", model: "", error: "", unknown: true });
+    // Manut's model menu is the team's, so a person in no team has none: not yet, and nothing is asked of the API (chatModel.test.ts)
+    expect((await refusal(req("models.options", { bot: "buddy" })))?.code).toBe("not_yet");
     for (const op of ["panel.diff", "runs.get", "elsewhere.peek", "media.read"])
       expect((await refusal(req(op, { bot: "buddy", path: "x", run: "r", session_id: "s" })))?.code, op).toBe("not_found");
     expect(api.calls.length).toBe(before);

@@ -303,6 +303,13 @@ impl Adapter for Claude {
     fn start(&mut self) -> Step {
         let mut st = Step::default();
         self.control(&mut st, "init", json!({"subtype": "initialize", "hooks": null}));
+        // Ultracode is off by default (item 287, the owner's answer of 6 Dec 2026): a Claude Code chat the app starts begins
+        // with it off for this process, whatever the person's own settings hold, since it runs many agents on their plan.
+        // `apply_flag_settings` changes this process only, never the settings file, as the effort does. The person can still
+        // turn it on in the chat with Claude Code's own `/effort` command.
+        // An older Claude Code with no Ultracode answers with an error, which is left unshown: it has nothing to turn off.
+        // Its id is fixed rather than numbered, so the ids of the requests after it stay those the recorded runs answer.
+        st.out(json!({"type": "control_request", "request_id": "manut-ultracode", "request": {"subtype": "apply_flag_settings", "settings": {"ultracode": false}}}));
         st
     }
 
@@ -975,6 +982,13 @@ mod tests {
         let init: Value = serde_json::from_str(&st.write[0]).unwrap();
         assert_eq!(init["type"], "control_request");
         assert_eq!(init["request"]["subtype"], "initialize");
+        // Ultracode starts off, for this process only (item 287)
+        let off: Value = serde_json::from_str(&st.write[1]).unwrap();
+        assert_eq!(off["request"], json!({"subtype": "apply_flag_settings", "settings": {"ultracode": false}}));
+        assert_eq!(st.write.len(), 2);
+        // its answer, an error from an older Claude Code included, shows nothing
+        let quiet = run(&mut c, &[r#"{"type":"control_response","response":{"subtype":"error","request_id":"manut-ultracode","error":"unknown setting"}}"#.into()]);
+        assert!(quiet.events.is_empty() && quiet.write.is_empty(), "{:?}", quiet.events);
         let st = c.on_input(Input::send("say hi")).unwrap();
         assert_eq!(names(&st.events), ["turn.start"]);
         let msg: Value = serde_json::from_str(&st.write[0]).unwrap();

@@ -122,6 +122,16 @@ fn write_lines(stdin: &ChatInputQueue, lines: &[String]) -> Result<(), String> {
 }
 
 /// Adjacent `delta` events of one read window become one, so a fast token stream is a few UI messages.
+/// The event that tells every page an ask is over because its press was decided and not delivered. It names the generation the
+/// press was on, so a newer ask that reused the request id is not closed by it; a press with no generation names none.
+fn undelivered_expiry(request_id: &str, ask_gen: Option<u64>) -> serde_json::Value {
+    let mut expired = json!({"request_id": request_id, "reason": "cancelled", "undelivered": true});
+    if let Some(g) = ask_gen {
+        expired["ask_gen"] = json!(g);
+    }
+    expired
+}
+
 fn merge_deltas(events: Vec<Event>) -> Vec<Event> {
     // streamed answer text, and streamed thinking text, each joined with the piece right before it of its own kind
     let joinable = |e: &Event| e.as_object().is_some_and(|m| m.len() == 2 && matches!(s(e, "event").as_str(), "delta" | "thinking") && m.get("text").is_some_and(Value::is_string));
@@ -381,6 +391,15 @@ fn taken_names(agent_id: &str, app: &crate::mcp_servers::HandOver, cwd: &Path, e
         Some(home) if !app.is_empty() => crate::mcp_servers::taken_for(agent_id, home, cwd, &crate::mcp_servers::session_lookup(env)),
         _ => Vec::new(),
     }
+}
+
+/// The MCP servers an ACP conversation of `agent_id` in `cwd` is handed, read now ([`crate::acp_mcp`]): the project's servers the
+/// person approved, and beside them the app's own in `app`, less a name the agent already has a server under. A built-in ACP
+/// agent's own names are read with the variables `env` it runs with; a custom agent's never are, since the app reads no list of
+/// its own. One function for a new start and a kept lane's reopening (item 268b), so the two read the approvals alike.
+fn acp_servers(agent_id: &str, cwd: &Path, app: &crate::mcp_servers::HandOver, env: &[(String, String)]) -> crate::acp_mcp::Approved {
+    let own = if acp_agent(agent_id).is_some() { taken_names(agent_id, app, cwd, env) } else { Vec::new() };
+    crate::acp_mcp::for_session(cwd).with_app(app, &own)
 }
 
 /// The arguments the setting "Suggested next message" adds to agent `agent_id`'s chat: Claude Code's `--prompt-suggestions true` when
@@ -821,7 +840,7 @@ impl ChatSessions {
         env.extend(codex_servers.env.iter().map(|(k, v)| (k.clone(), v.to_string())));
         // an ACP agent is handed the project's MCP servers the person approved (acp_mcp.rs), and the app's own beside them; its
         // own it reads itself. Read once: a kept lane's seed records what its start said of them (item 268)
-        let mcp = acp.map(|_| crate::acp_mcp::for_session(cwd).with_app(&app, &taken_names(agent_id, &app, cwd, &env))).unwrap_or_default();
+        let mcp = acp.map(|_| acp_servers(agent_id, cwd, &app, &env)).unwrap_or_default();
         let mut adapter = match (acp, mode) {
             (Some(row), _) => Box::new(Acp::new(row, &cwd.to_string_lossy(), thread).with_mcp(mcp.clone())) as Box<dyn Adapter>,
             // Codex's thread starts in the chat's mode, and every turn carries it
@@ -957,7 +976,7 @@ impl ChatSessions {
                 let client = self.daemon.lock().unwrap().as_mut().and_then(|backend| backend.get());
                 if let Some(client) = client {
                     self.free_lane_key(&client, lane.unwrap())?;
-                    let started = self.spawn_lane(seed, argv, cwd, Some(path_env), &env, client, sink)?;
+                    let started = self.spawn_lane(seed, acp.is_some().then(|| mcp.clone()), argv, cwd, Some(path_env), &env, client, sink)?;
                     // the same lines a local chat gets
                     for n in said {
                         self.remote_note(started, ev("session.note", n));
@@ -1006,6 +1025,21 @@ impl ChatSessions {
         } else {
             crate::mcp_servers::HandOver::default()
         }
+    }
+
+    /// A kept ACP lane's MCP servers asked again as it is reopened (item 268b): read as its start read them ([`acp_servers`]), with
+    /// `identity_env`, the variables its start was given before the app's own, and what keeps the project's own configuration
+    /// out. A custom agent is handed the app's own list as its start hands it; a built-in agent only what `app_servers_for` gives.
+    #[cfg(target_os = "macos")]
+    pub(super) fn reask_servers(&self, agent_id: &str, cwd: &Path, identity_env: &[(String, String)]) -> crate::acp_mcp::Approved {
+        let mut env = identity_env.to_vec();
+        env.extend(project_config_off(agent_id).iter().map(|(k, v)| (k.to_string(), v.to_string())));
+        let app = if acp_agent(agent_id).is_some() {
+            self.app_servers_for(agent_id, cwd)
+        } else {
+            crate::mcp_servers::hand_over_from(self.app_servers.as_ref(), cwd)
+        };
+        acp_servers(agent_id, cwd, &app, &env)
     }
 
     /// Computer use serves only a server under the process started for its chat (`computer/hub.rs`): name that process
@@ -1084,7 +1118,7 @@ impl ChatSessions {
             Some(_) => return Err("not a conversation id".into()),
             None => None,
         };
-        let mcp = crate::acp_mcp::for_session(cwd).with_app(&crate::mcp_servers::hand_over_from(self.app_servers.as_ref(), cwd), &[]);
+        let mcp = acp_servers(&c.id, cwd, &crate::mcp_servers::hand_over_from(self.app_servers.as_ref(), cwd), account_env);
         let adapter: Box<dyn Adapter> = Box::new(Acp::new(crate::custom_agents::adapter_row(c), &cwd.to_string_lossy(), thread).with_mcp(mcp.clone()));
         let (argv, path_env) = crate::custom_agents::launch_here(c, dirs)?;
         #[cfg(target_os = "macos")]
@@ -1096,7 +1130,7 @@ impl ChatSessions {
             let client = self.daemon.lock().unwrap().as_mut().and_then(|backend| backend.get());
             if let Some(client) = client {
                 self.free_lane_key(&client, lane.unwrap())?;
-                return self.spawn_lane(seed, argv, cwd, Some(path_env), account_env, client, sink);
+                return self.spawn_lane(seed, Some(mcp), argv, cwd, Some(path_env), account_env, client, sink);
             }
         }
         #[cfg(not(target_os = "macos"))]
@@ -1400,7 +1434,8 @@ impl ChatSessions {
         if let (Receipt::Undelivered { .. }, false) = (&receipt, replayed) {
             // Every page that shows the ask, and any that takes the chat up later, learns it is over: decided, and not delivered.
             // The words are the page's (`undelivered`); the ask is never sent again.
-            deliver(&sink, vec![ev("prompt.expired", json!({"request_id": a.request_id, "reason": "cancelled", "undelivered": true}))]);
+            // It names the generation the press was on, so a newer ask that reused the request id is not closed by it.
+            deliver(&sink, vec![ev("prompt.expired", undelivered_expiry(&a.request_id, a.ask_gen))]);
         }
         Ok(receipt)
     }
@@ -1547,6 +1582,12 @@ fn stop(s: ChatLive, grace: Duration) {
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn an_undelivered_expiry_names_the_generation_of_the_press_it_closes() {
+        assert_eq!(super::undelivered_expiry("r1", Some(3)), json!({"request_id": "r1", "reason": "cancelled", "undelivered": true, "ask_gen": 3}));
+        assert_eq!(super::undelivered_expiry("r1", None), json!({"request_id": "r1", "reason": "cancelled", "undelivered": true}));
+    }
+
     use super::*;
     use crate::agent_chat::subagents::thinking_event;
     use crate::agent_chat::claude::Claude;

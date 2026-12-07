@@ -53,6 +53,8 @@ export const ss: Record<keyof typeof en, string> = {
   "ss.couldNotStartWhy": "{agent} 无法启动 · {error}",
   "ss.noRules": "Manut AI 无法确认 OpenCode 会保留你自己设置的权限规则，因此没有启动 OpenCode。",
   "ss.signedOut": "{agent} 尚未登录。请在终端中运行 {cmd} 并登录。",
+  "ss.planLimit": "你的套餐已达上限，所以这项任务已停止。它不会使用 AI 预算。套餐重置后请再发送一次。",
+  "ss.planLimitUntil": "你的套餐在 {time} 之前已达上限，所以这项任务已停止。它不会使用 AI 预算。到时请再发送一次。",
   "ss.moreAgents": "更多代理",
   "ss.way.chat": "与 Kit 聊天",
   "ss.way.terminal": "在终端中",

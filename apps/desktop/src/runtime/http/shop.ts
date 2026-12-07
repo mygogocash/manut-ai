@@ -72,6 +72,11 @@ export interface ShopTeam {
   since: number | null;
   /** the members on, in the roster's order (`nam`, `pim`, `ton`), then any this build does not know, as written */
   members: string[];
+  /** the display names the owner gave members, by member (`nam`, `pim`, `ton`), and none for a member left on the roster's own */
+  names: Record<string, string>;
+  /** when each member's face last changed, as the API's revision: a face is read again only when its revision moved. A member with
+   *  no entry has none. The pictures themselves are never part of a read. */
+  faceRevs: Record<string, number>;
   /** true when the API says its pause stops a running job at its next safe point (`jobs: "safe_point"`, item 239). An API
    *  that does not say so is read as one whose pause holds only the routines, so the page never promises more than it does. */
   stopsJobs?: boolean;
@@ -381,6 +386,29 @@ function membersOf(v: unknown): string[] {
   return [...ROSTER_ORDER.filter((m) => named.includes(m)), ...named.filter((m) => !(ROSTER_ORDER as readonly string[]).includes(m))];
 }
 
+/** The names a read lists: only a roster member's, only text, one line of at most 64 characters. A name this build cannot read is
+ *  left out, so the member shows under the roster's own. */
+export function decodeNames(v: unknown): Record<string, string> {
+  if (!isObj(v)) return {};
+  const names: Record<string, string> = {};
+  for (const member of ROSTER_ORDER) {
+    const name = v[member];
+    if (typeof name === "string" && name.trim() !== "" && [...name].length <= 64 && !/[\p{Cc}\u2028\u2029]/u.test(name)) names[member] = name;
+  }
+  return names;
+}
+
+/** The face revisions a read lists: only a roster member's, only a whole number above zero. */
+export function decodeFaceRevs(v: unknown): Record<string, number> {
+  if (!isObj(v)) return {};
+  const revs: Record<string, number> = {};
+  for (const member of ROSTER_ORDER) {
+    const rev = v[member];
+    if (typeof rev === "number" && Number.isSafeInteger(rev) && rev > 0) revs[member] = rev;
+  }
+  return revs;
+}
+
 /** The members paused alone (`team.pausedMembers`, each a member's id and an ISO time), of the members on, or null when none is.
  *  A member that is not on, or a time that cannot be read, is left out: a pause the app cannot place is never drawn. */
 function pausedOf(v: unknown, members: string[]): Record<string, number> | null {
@@ -400,7 +428,8 @@ export function decodeTeam(json: unknown): ShopTeam | null {
   if (!team || typeof team.paused !== "boolean") return null;
   const members = membersOf(team.members);
   const pausedMembers = pausedOf(team.pausedMembers, members);
-  return { paused: team.paused, since: team.paused ? ms(team.since) : null, members,
+  return { paused: team.paused, since: team.paused ? ms(team.since) : null, members, names: decodeNames(team.names),
+    faceRevs: decodeFaceRevs(team.faceRevs),
     ...(team.jobs === "safe_point" ? { stopsJobs: true } : {}), ...(pausedMembers ? { pausedMembers } : {}) };
 }
 

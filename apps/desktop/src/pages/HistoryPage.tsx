@@ -33,6 +33,8 @@ import { NO_SELECT, useRowSelect, useSelectionEscape, type RowSelect } from "../
 import { placeOf, threadRowKey, untilWord, useRowMarks, type RowMark, type RowMarks, type RowPlace } from "../sidebar/rows";
 import { dragRef } from "../chat/box/threadContext";
 import { removeEntry } from "../threads/RemoveConversation";
+import { shareLine } from "../sidebar/ShareChat";
+import { useShowingCache } from "../runtime/link";
 import type { ConversationRef } from "../threads/removeAsk";
 import { canRemove } from "../threads/types";
 import type { PastChat } from "../sessions/host";
@@ -282,9 +284,10 @@ function markWord(r: HistoryRowView, nowMs: number): { text: string; tip?: strin
  *  function of its props. */
 function HistoryMore({ row, keys = [] }: { row: HistoryRowView; keys?: readonly string[] }) {
   const marks = useRowMarks();
+  const offline = useShowingCache();
   // the rows selected with it (item 94), when it is one of two or more: the menu acts on all of them
   const many = keys.length > 1;
-  const menu = useRowMenu({ rowKey: row.rowKey ?? "", kind: "chat", mark: marks[row.rowKey ?? ""], name: many ? t("row.count", { n: keys.length }) : row.title, working: row.status === "running", keys, extra: row.remove ? removeEntry(row.remove) : undefined });
+  const menu = useRowMenu({ rowKey: row.rowKey ?? "", kind: "chat", mark: marks[row.rowKey ?? ""], name: many ? t("row.count", { n: keys.length }) : row.title, working: row.status === "running", keys, extra: row.remove ? removeEntry(row.remove) : undefined, share: shareLine(row.remove, offline) });
   return (
     <>
       <MoreButton name={row.title} onOpen={menu.open} className="hist-more" />
