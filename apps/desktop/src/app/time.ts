@@ -33,7 +33,9 @@ function dateFormatter(loc: string, kind: DateFormatKind): Intl.DateTimeFormat {
 
 function formatLocalDate(d: Date, loc: string, kind: DateFormatKind): string {
   const tMs = d.getTime();
-  if (Number.isNaN(tMs)) return dateFormatter(loc, kind).format(d);
+  // Intl.DateTimeFormat.format throws a RangeError on an invalid Date, while toLocaleDateString returns "Invalid Date",
+  // so a malformed timestamp keeps the non-throwing native path and never reaches the cached formatter.
+  if (Number.isNaN(tMs)) return d.toLocaleDateString(loc, DATE_FORMAT_OPTIONS[kind]);
   // Date.UTC maps years 0-99 to 1900-1999 before it resolves the day, so 29 Feb of year 0 would become 1 Mar. Setting
   // year, month and day in one setUTCFullYear call avoids that remap.
   const utc = new Date(0);

@@ -19,6 +19,15 @@ describe("cached locale date formatters", () => {
     expect(monthDay(d)).toContain("29");
   });
 
+  it("shows Invalid Date for a malformed timestamp and does not throw", () => {
+    setLang("en");
+    const bad = new Date(Number.NaN);
+    expect(monthDay(bad)).toBe("Invalid Date");
+    expect(weekdayName(bad, true)).toBe("Invalid Date");
+    expect(() => shortTime(Number.NaN)).not.toThrow();
+    expect(() => dayLabel(Number.NaN)).not.toThrow();
+  });
+
   it("matches Date.prototype.toLocaleDateString across every supported language", () => {
     const sample = new Date(2026, 10, 19, 9, 15, 0);
     const prevYear = new Date(2025, 2, 5, 9, 15, 0);
