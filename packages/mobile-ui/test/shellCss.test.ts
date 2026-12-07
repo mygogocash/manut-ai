@@ -330,7 +330,7 @@ const modalSheetSlidesByTrSlide: Check = (sheet) =>
 const modalSheetUsed = sheets.some((s) => s.rules.some((r) => r.selector.includes(".pf-modal-sheet")));
 
 /** The classes that are a button or a link in the markup, so a rule for them is a touch target as much as `button` is. */
-const TOUCH_CLASSES = new Set([".k-btn", ".ui-ib", ".pf-row", ".pf-card", ".pf-pill", ".pf-round", ".ps-tab", ".ps-practice-exit", ".pc-composer", ".pc-input", ".pc-send", ".pc-again", ".pc-plus", ".pc-attach-btn", ".pc-field", ".pc-chip-x", ".mh-tile", ".mh-open", ".mh-more", ".mh-item", ".mh-choice", ".mh-search", ".pf-act", ".pf-act-sr", ".pf-new", ".pf-join-btn"]);
+const TOUCH_CLASSES = new Set([".k-btn", ".ui-ib", ".pf-row", ".pf-card", ".pf-pill", ".pf-round", ".ps-tab", ".ps-practice-exit", ".pc-composer", ".pc-input", ".pc-send", ".pc-again", ".pc-plus", ".pc-attach-btn", ".pc-field", ".pc-chip-x", ".mh-tile", ".mh-open", ".mh-more", ".mh-item", ".mh-choice", ".mh-search", ".pf-act", ".pf-act-sr", ".pf-new", ".pf-join-btn", ".pf-feed-open"]);
 const COMPOSER_CLASSES = [".pf-pill", ".pf-round", ".pf-send", ".pf-box", ".pc-composer", ".pc-input", ".pc-send", ".pc-plus"];
 const TOUCH_TOKEN = /^var\(--touch(?:-[\w-]+)?\)$/;
 
@@ -755,5 +755,17 @@ describe("every stylesheet under src/, as item 336's will be", () => {
 describe("the drawer's swipe actions", () => {
   it("hides Pin while the row is closed, since the row over it is transparent", () => {
     expect(rule(frame, ".pf-swipe:not([data-open]) .pf-swipe-acts")["visibility"]).toBe("hidden");
+  });
+});
+
+describe("the phone-only shell rules of qaios2", () => {
+  const shell = readFileSync(join(PACKAGE, "src/shell/shell.css"), "utf8");
+  const selectors = parseCss(strip(shell)).map((r) => r.selector);
+
+  it("clamps the Practice row's title and drops the empty end slot on a phone only, so the iPad's layout does not move", () => {
+    expect(selectors).toContain(".pf-shell:not([data-wide]) .ps-row:has(.ps-slot-practice) .pc-head-pill");
+    expect(selectors).toContain(".pf-shell:not([data-wide]) .ps-slot-end[data-empty]");
+    expect(selectors).not.toContain(".ps-row:has(.ps-slot-practice) .pc-head-pill");
+    expect(selectors).not.toContain(".ps-slot-end[data-empty]");
   });
 });
