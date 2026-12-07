@@ -181,13 +181,14 @@
   /* the conversation's column and its box: the Chat board's (`.col` less its padding, and `.ask`), so no line of an
      answer is ever wider than 696px */
   --thread-w: 696px;
-  /* The interface stack of the tokens, with the CJK families the Korean, Japanese and Chinese translations need put
-     before the last generic name: Simplified Chinese (PingFang SC on macOS, Microsoft YaHei on Windows, Noto on
-     Linux), Japanese and Korean. `<html lang>` (zh-CN / ja / ko) picks the right glyphs for the shared Han
-     characters. Geist and IBM Plex Sans Thai are bundled (fonts.css). */
-  --font: "Geist", "IBM Plex Sans Thai", -apple-system, BlinkMacSystemFont, system-ui, "PingFang SC", "Hiragino Sans GB",
-    "Microsoft YaHei", "Noto Sans CJK SC", "Hiragino Sans", "Hiragino Kaku Gothic ProN", "Yu Gothic UI", "Meiryo",
-    "Noto Sans CJK JP", "Apple SD Gothic Neo", "Malgun Gothic", "Noto Sans CJK KR", sans-serif;
+  /* The interface font is the computer's own by default (item 99e, the owner's choice of 6 Dec 2026); Settings › Appearance
+     › Font swaps it through `data-font` below. The CJK families the Korean, Japanese and Chinese translations need are
+     one list, --font-cjk, shared by every choice: Simplified Chinese (PingFang SC on macOS, Microsoft YaHei on Windows,
+     Noto on Linux), Japanese and Korean. `<html lang>` (zh-CN / ja / ko) picks the right glyphs for the shared Han
+     characters. */
+  --font-cjk: "PingFang SC", "Hiragino Sans GB", "Microsoft YaHei", "Noto Sans CJK SC", "Hiragino Sans", "Hiragino Kaku Gothic ProN",
+    "Yu Gothic UI", "Meiryo", "Noto Sans CJK JP", "Apple SD Gothic Neo", "Malgun Gothic", "Noto Sans CJK KR";
+  --font: -apple-system, BlinkMacSystemFont, system-ui, var(--font-cjk), sans-serif;
   --mono: var(--aui-font-mono);
 
   /* one shadow, for menus, dialogs and the ask box; the hairline ring keeps a popover's edge on a same-colour ground */
@@ -265,4 +266,14 @@
   --fs-read: 20px;
   --fs-read-h: 20px;
   --fs-read-code: 15px;
+}
+
+/* the interface font the person chose (Settings › Appearance › Font, item 99e). "system" is the default above. Geist and
+   Source Serif 4 are bundled (fonts.css), and neither draws Thai: Geist is helped by the bundled IBM Plex Sans Thai, and the
+   serif falls to Noto Serif Thai where installed and then to the computer's own Thai. */
+[data-font="geist"] {
+  --font: "Geist", "IBM Plex Sans Thai", -apple-system, BlinkMacSystemFont, system-ui, var(--font-cjk), sans-serif;
+}
+[data-font="serif"] {
+  --font: "Source Serif 4", "Noto Serif Thai", Georgia, var(--font-cjk), serif;
 }

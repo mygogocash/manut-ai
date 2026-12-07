@@ -1890,7 +1890,7 @@ front) and `localRoad.test.ts` (one device by the relay and by the local door, e
 #### What 278c built (4 Dec 2026)
 
 The client's half of "What is kept where", and "What a person sees and does" on the web page and the desktop's sheet,
-in `packages/machine-client/src/remote.ts` (shared by both), `work.ts`, `apps/web/src/app/mac/MacTab.tsx` and
+in `packages/machine-client/src/remote.ts` (shared by both), `work.ts`, `packages/mobile-ui/src/mac/MacTab.tsx` and
 `apps/desktop/src/machines/MachineChat.tsx`. Sending only `state` events of a chat out of front (point 1) is still
 278b's, and "Still loading" after 3 seconds is 278d's, so a machine that has not got 278b yet still sends every event of
 every chat it watches, and the client takes only the front chat's. The decisions are in
@@ -2209,7 +2209,7 @@ Reading only: no `file_save`, `editor_open` or CodeMirror, which are 278i, 278k 
   the greyed view's clear and Forget; a list or a read still on its way when the chat was opened again or the level fell
   lands nowhere. It reads only a path the list holds, through the one path every passkey request takes, and the sheet
   says "read files on Studio Mac". A list or a read the machine refuses as `no_lane` closes the files.
-- The desktop's Files (`apps/desktop/src/machines/Files.tsx`) and the browser page's (`apps/web/src/app/mac/Files.tsx`)
+- The desktop's Files (`apps/desktop/src/machines/Files.tsx`) and the browser page's (`packages/mobile-ui/src/mac/Files.tsx`)
   are a card under a coding chat's preview: Show files lists on the press, a flat list with Find as item 149's Files has
   it rather than a tree, 200 paths at a time on the desktop and 100 on a phone, and a file read only: text and markdown
   as plain text, a picture as its data, nothing of any other file, and a cut file says so.

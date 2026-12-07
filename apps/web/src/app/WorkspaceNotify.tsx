@@ -2,7 +2,7 @@ import { useEffect, useRef, useState } from "react";
 import type { PilotApi, WebPushSubscription } from "../api";
 import { fromBase64Url } from "@manut/remote-channel";
 import { WORKER } from "./register";
-import type { AppStrings } from "./strings";
+import type { AppStrings } from "@manut/mobile-ui";
 
 /// Workspace notifications (item 349; docs/pilot-api.md, "Workspace notifications"): the row on each workspace in the
 /// app's Shops tab, where a person turns on or off being told, on this phone or computer, that something waits for them

@@ -738,8 +738,24 @@ installed iPhone web app opens the socket, what Android Chrome asks, and how fas
   renewed when an act is done, ended with the channel, forgotten when the switch turns off or the page starts its server
   again. A request goes on only when the page and the shell both say yes, and the stricter passkey of the two is asked;
   a shell that cannot answer refuses. What it does not yet stop is a script in the page that never asks it: the
-  channel's keys and every act are still in the page, and moving them into the shell is the rest of item 206, after
-  which a paired phone's session also survives the page reloading.
+  channel's keys and every act are still in the page, and moving them into the shell is the rest of item 206 (row
+  206c), after which a paired phone's session also survives the page reloading.
+- **The passkey check in the core** (item 206b, `src-tauri/src/remote_passkey.rs`, asked through `shellChallenges` in
+  `src/remote/coreGate.ts`). In the desktop app the shell issues every one-use challenge a phone signs: for Allow, for
+  an answer to a question, and for each Work act that asks for Face ID. It checks each answer against the passkey in
+  that phone's keychain record, never one the page hands in, and stores a counter that moved on before it says yes,
+  reading the stored count again in the same keychain write so two answers carrying one counter cannot both pass (item
+  206b-f). The
+  bytes signed and the rules are `decision.ts` and `webauthn.ts`, ported step for step: 60 seconds, 28 waiting at once
+  and 4 for each phone, and every answer spends its challenge. A shared vector holds both sides to the same bytes. Work's
+  15 minutes now begin only after an answer the shell checked for a Work act on that channel; the page's report of an
+  act only keeps them going. A phone unpaired or narrowed loses its open challenges in the shell as soon as the shell
+  learns the record. The page keeps every check it made before, and an answer the shell accepts still settles its ask
+  once, through approval-core. How far this reaches differs (item 206b-f): only Work's 15 minutes are out of the page's
+  reach, since the shell begins them itself. An Allow and an answer to a question still settle in the page, which asks
+  the shell (`#checkPasskey` in `serve.ts`) and then settles, so a script injected into the page could skip the asking;
+  for them the shell's check is defence in depth until row 206c moves the channel and its acts into the shell. The relying party is the API origin the page names when it builds its server; the web
+  build keeps the page's own `DecisionChallenges`.
 - **A text file with a message, and Seen** (item 343b, `docs/decisions/343b-mac-read-attach.md`). `send_file` carries
   the words and one text file, `{ name, text }`: a name of up to 120 characters on one line with no double quote, and 1
   to 20,000 characters of text (the cloud chat's own limits). It is `send`'s act, so it has `send`'s row in the table:

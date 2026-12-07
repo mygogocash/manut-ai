@@ -220,7 +220,7 @@ type Stage = {
   __drop: (routineId: string) => void;
 };
 
-/** The desktop shell is stood in the page, as the connected runtime reaches the API only through its commands: a person who owns Baan Mali
+/** The desktop shell is stood in the page, as the connected runtime reaches the API only through its commands: a person who owns Northlight Studio
  *  (and, with `shops: "several"`, Baan Suk too) and helps at Noi Photography, and an API that serves each owned shop's own memory and routines
  *  as apps/api's owner routes do, by the shop session the request carries. Every request is recorded on `window.__calls`. */
 async function stubShell(page: Page, shops: "one" | "several" = "one") {
@@ -233,7 +233,7 @@ async function stubShell(page: Page, shops: "one" | "several" = "one") {
     const now = Date.now();
     const iso = (ms: number) => new Date(ms).toISOString();
     const reply = (status: number, json: unknown) => ({ status, body: JSON.stringify(json) });
-    const mali = { id: "pilot:shop-a", name: "Baan Mali", ownerName: "Fon" };
+    const mali = { id: "pilot:shop-a", name: "Northlight Studio", ownerName: "Fon" };
     const suk = { id: "pilot:shop-c", name: "Baan Suk", ownerName: "Fon" };
     const noi = { id: "pilot:shop-b", name: "Noi Photography", ownerName: "Noi" };
     const list = [

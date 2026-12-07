@@ -259,12 +259,18 @@ export async function findProblems(page: Page, screenWidth: number): Promise<str
       }
     });
     for (const button of buttons) {
-      button.scrollIntoView({ block: "center", inline: "nearest" });
+      // A button taller than the screen (a card whose whole text is shown, with Thai at the large size on a Linux font) can
+      // never be wholly in view at once. Then what a thumb needs is its top edge reachable, and the press is judged at the
+      // middle of the part that is on the screen. A button that fits must still come wholly into view.
+      const tall = button.getBoundingClientRect().height > doc.clientHeight;
+      button.scrollIntoView({ block: tall ? "start" : "center", inline: "nearest" });
       const seen = button.getBoundingClientRect();
-      if (seen.top < -SLACK || seen.bottom > doc.clientHeight + SLACK) {
+      if (seen.top < -SLACK || (!tall && seen.bottom > doc.clientHeight + SLACK)) {
         problems.push(`${nameOf(button)} cannot be scrolled fully into view`);
       }
-      const hit = document.elementFromPoint(seen.left + seen.width / 2, seen.top + seen.height / 2);
+      const shownTop = Math.max(seen.top, 0);
+      const shownBottom = Math.min(seen.bottom, doc.clientHeight);
+      const hit = document.elementFromPoint(seen.left + seen.width / 2, (shownTop + shownBottom) / 2);
       if (!hit || !(hit === button || button.contains(hit))) {
         problems.push(`${nameOf(button)} is covered by ${hit ? nameOf(hit) : "nothing"} where a thumb would press it`);
       }

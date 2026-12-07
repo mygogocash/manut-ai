@@ -9,8 +9,8 @@
 import { useRef, useState, type CSSProperties } from "react";
 import { REMOTE_EDITOR_NAMES, type RemoteEditorId } from "@manut/remote-channel";
 import type { MacRemote } from "@manut/machine-client";
-import { OWNER_CARD, OWNER_TAP as TAP } from "../../ui/owner";
-import type { MacStrings } from "../strings";
+import { OWNER_CARD, OWNER_TAP as TAP } from "@manut/ui-kit";
+import type { MacStrings } from "../strings/mac";
 
 const COLUMN: CSSProperties = { display: "flex", flexDirection: "column", gap: 8 };
 

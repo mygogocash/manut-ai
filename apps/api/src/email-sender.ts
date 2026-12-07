@@ -77,7 +77,7 @@ export function senderOf(env: SenderEnv): Sender | null {
 const SPECIALS = /[()<>[\]:;@\\,."]/;
 
 /// The sender as Resend's `from` takes it, "Name <address>". A name holding a special is sent as a quoted string, with
-/// any quote or backslash in it escaped, so no name the owner chooses (a shop's "Baan Mali, Chiang Mai", say) can read
+/// any quote or backslash in it escaped, so no name the owner chooses (a shop's "Northlight Studio, Chiang Mai", say) can read
 /// as a second address or change the first. `senderOf` has already refused a name with a line break.
 export function fromField(from: Sender): string {
   const name = SPECIALS.test(from.name) ? `"${from.name.replace(/[\\"]/g, "\\$&")}"` : from.name;

@@ -41,6 +41,7 @@ const WORDS: FeedWords = {
   "mfeed.kind.team.paused_long": "Everyone has been paused for {hours} hours.",
   "mfeed.kind.device.new": "New sign-in.",
   "mfeed.kind.budget.near": "{percent}% of this month's AI budget is used.",
+  "mfeed.kind.summary.skipped": "Skipped today's summary: the AI budget is used up.",
 };
 
 describe("the client's workspace reads", () => {
@@ -101,7 +102,7 @@ describe("reading the answers", () => {
       ],
       next: null,
     });
-    expect(feed?.posts).toEqual([{ id: "u2", kind: "night.replied", member: "pim", at: Date.parse("2026-12-05T02:00:00Z"), count: 3, hours: null, percent: null }]);
+    expect(feed?.posts).toEqual([{ id: "u2", kind: "night.replied", member: "pim", at: Date.parse("2026-12-05T02:00:00Z"), count: 3, hours: null, percent: null, text: null }]);
     expect(feedSentence(WORDS, feed!.posts[0]!)).toBe("Pim answered 3 order questions overnight.");
   });
 

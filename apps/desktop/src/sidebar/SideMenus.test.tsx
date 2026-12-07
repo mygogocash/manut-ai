@@ -36,9 +36,9 @@ describe("a sidebar menu", () => {
 });
 
 describe("the workspace switcher", () => {
-  const A: ShopRow = { id: "pilot:a", name: "Baan Mali", owner: "Fon", role: "owner" };
+  const A: ShopRow = { id: "pilot:a", name: "Northlight Studio", owner: "Fon", role: "owner" };
   const B: ShopRow = { id: "pilot:b", name: "Ran Pa Noi", owner: "Noi", role: "helper" };
-  const open = (list: ShopRow[], current: string | null, name = "Baan Mali") =>
+  const open = (list: ShopRow[], current: string | null, name = "Northlight Studio") =>
     renderToString(<WorkspaceMenu name={name} list={list} current={current} onSwitch={noop} onNew={noop} startOpen />);
 
   it("lists the person's workspaces with their role and a tick on the one shown, then New workspace…", () => {
@@ -46,7 +46,7 @@ describe("the workspace switcher", () => {
     const html = open([A, B], A.id);
     expect(html).toMatch(/role="menu" aria-label="Your workspaces" data-testid="shop-menu"/);
     expect(items(html)).toEqual(["shop-item", "shop-item", "ws-new"]);
-    expect(words(html)).toMatch(/Baan Mali Owner Ran Pa Noi Helper New workspace…$/);
+    expect(words(html)).toMatch(/Northlight Studio Owner Ran Pa Noi Helper New workspace…$/);
     expect(html).toMatch(/role="menuitemradio" aria-checked="true" class="sb-mi" data-testid="shop-item"><span class="sb-mi-tick" aria-hidden="true"><svg/);
     expect(html).toMatch(/role="menuitemradio" aria-checked="false" class="sb-mi" data-testid="shop-item"><span class="sb-mi-tick" aria-hidden="true"><\/span>/);
     // New workspace… is set apart by a divider

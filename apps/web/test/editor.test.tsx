@@ -5,8 +5,7 @@ import { act, cleanup, fireEvent, render, screen } from "@testing-library/react"
 import { afterEach, expect, it, vi } from "vitest";
 import type { MacRemote } from "@manut/machine-client";
 import type { RemoteEditorId } from "@manut/remote-channel";
-import { MachineEditorPanel } from "../src/app/mac/Editor";
-import { en } from "../src/app/strings";
+import { MachineEditorPanel, appEn as en } from "@manut/mobile-ui";
 
 const m = en.mac;
 afterEach(cleanup);

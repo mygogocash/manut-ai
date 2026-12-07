@@ -108,3 +108,45 @@
   text-align: center;
   overflow-wrap: anywhere;
 }
+/* The morning brief (item 350a): the deck's first card, with the design system's one shadow (tokens.json names the morning
+   brief among the few things that have one), its summary whole, and a dismiss button at its side. The box is the
+   card; inside it the card's own button and the dismiss button sit side by side, so neither is inside or over the other. */
+.hs-dismissable {
+  display: flex;
+  align-items: flex-start;
+  border: 1px solid var(--line);
+  border-radius: var(--rad-lg);
+  background: var(--bg);
+  box-shadow: var(--sh);
+}
+.hs-dismissable > .hs-card-open {
+  flex: 1 1 auto;
+  align-self: stretch;
+  min-width: 0;
+  border: 0;
+  background: transparent;
+}
+/* Whole, never clamped: the API caps a summary at 600 characters, and a clamp cut it at large text sizes. */
+.hs-card-text {
+  color: var(--ink);
+  font-size: var(--fs-15);
+  line-height: 1.5;
+  overflow-wrap: anywhere;
+}
+.hs-dismiss {
+  display: flex;
+  flex: 0 0 44px;
+  align-items: center;
+  justify-content: center;
+  width: 44px;
+  height: 44px;
+  margin: 2px 2px 0 0;
+  border: 0;
+  border-radius: var(--rad-lg);
+  background: transparent;
+  color: var(--mut);
+}
+.hs-dismiss:focus-visible {
+  outline: 2px solid var(--aui-focus);
+  outline-offset: -2px;
+}

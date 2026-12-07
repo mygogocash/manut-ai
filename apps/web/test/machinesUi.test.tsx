@@ -1,10 +1,9 @@
 import { act, cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { importSharedSecret, toBase64Url, type Grant } from "@manut/remote-channel";
 import { expect, it, vi } from "vitest";
-import { MacTab } from "../src/app/mac/MacTab";
+import { MacTab, appEn as s } from "@manut/mobile-ui";
 import { CLEAR_MS, SLOW_MS, type MacBackend, type MacLink, type Message } from "@manut/machine-client";
 import { memoryVault } from "../src/app/mac/vault";
-import { en as s } from "../src/app/strings";
 import { whenText } from "../src/ui/owner";
 import { ManualClock, StandInPasskeys } from "./macKit";
 const m = s.mac;

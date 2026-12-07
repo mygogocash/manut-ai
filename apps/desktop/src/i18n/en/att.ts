@@ -14,6 +14,8 @@ export const att = {
   "att.tooBig": "Over 100 MB",
   "att.failed": "Couldn't attach {name} · {error}",
   "att.readFailed": "could not read the file",
+  "att.heicFailed": "could not turn the picture into a JPEG",
+  "att.maskNote": "Manut reads pictures and PDFs as they are: anything written in them is not hidden.",
   "att.cantRead": "Can't read this file",
   "att.stuck": "{name} can't be read, so the message waits. Remove it to send.",
   "att.many": "{n} files · {size}",

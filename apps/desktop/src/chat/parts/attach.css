@@ -311,6 +311,12 @@
     opacity: 1;
   }
 }
+/* the quiet line under a held picture or PDF on Connected: what is written in them is not hidden */
+.att-note {
+  font-size: var(--fs-12);
+  color: var(--muted);
+  padding: 0 2px;
+}
 .att-err {
   font-size: var(--fs-12);
   color: var(--danger);

@@ -150,11 +150,12 @@ export const simWords = {
   "openFailed": "The simulator's screen could not open. Check that it is on, then try again."
 };
 
-/// A remote lane's files, read only (item 278h, docs/multi-machine.md, part 15): listed with Work, and a file opened with the
-/// session's passkey. Saving one is item 278i's, so nothing here writes.
+/// A remote lane's files (item 278h, docs/multi-machine.md, part 15): listed with Work, and a file opened with the session's
+/// passkey. With Terminal as well a whole text file opens in the editor (item 278j), whose words below are the desktop's own,
+/// letter for letter (`apps/desktop/src/i18n/en/files.ts` and `machines.ts`; `apps/web/test/files.test.tsx` holds them to it).
 export const fileWords = {
   "title": "Files",
-  "help": "This lane's files on the machine, read only. Opening a file may ask for your passkey first.",
+  "help": "This lane's files on the machine. Opening or saving a file may ask for your passkey first.",
   "open": "Show files",
   "close": "Hide files",
   "refresh": "List again",
@@ -168,7 +169,29 @@ export const fileWords = {
   "back": "Back to the files",
   "readOnly": "Read only",
   "fileCut": "This file was cut short. The rest is only on the machine.",
-  "binary": "This file is not text or a picture, so it is not shown here."
+  "binary": "This file is not text or a picture, so it is not shown here.",
+  "editSource": "File source",
+  "save": "Save",
+  "saving": "Saving…",
+  "keepEditing": "Keep editing",
+  "overwrite": "Overwrite",
+  "discard": "Discard changes",
+  "notEditable": "Edit is available for complete, unmasked text files up to 256 KiB. Open other files in your editor.",
+  "loadingEditor": "Loading editor…",
+  "copy": "Copy",
+  "lookAgain": "Look again",
+  "looking": "Looking at the file again...",
+  "draftsHelp": "Your edits stay here until you save, copy or discard them, or forget this machine.",
+  "needsTerminal": (machine: string) => `Saving on ${machine} needs Terminal for this device. Change it at the machine or from a device with Manage.`,
+  "notSaved": (machine: string) => `Not saved on ${machine}`,
+  "load": (machine: string) => `Load from ${machine}`,
+  "unknown": (machine: string) => `Not known whether this was saved on ${machine}. Look again when it is back.`,
+  "foundEdits": (machine: string) => `${machine} has your edits.`,
+  "foundOpened": (machine: string) => `Your edits are not on ${machine}.`,
+  "foundChanged": (machine: string) => `This file changed on ${machine} since you opened it. Your edits are still here. Keep editing, load the file from ${machine} (replacing your edits), or overwrite it.`,
+  "conflict": (machine: string) => `This file changed on ${machine} since you opened it. Your edits are still here. Keep editing, load the file from ${machine} (replacing your edits), or overwrite the version just checked.`,
+  "laneGone": (machine: string) => `That lane is no longer on ${machine}. Your edits are still here to copy.`,
+  "drafts": (machine: string) => `Edits not saved on ${machine}`
 };
 
 /// Open on that machine, in an editor there (item 278o; docs/multi-machine.md, part 15): the page's small card on the shared

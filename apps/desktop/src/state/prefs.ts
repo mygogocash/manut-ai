@@ -7,12 +7,12 @@ import { parseShop, SHOP_KEY } from "../onboarding/shop";
 import type { Bot } from "../lib/protocol";
 import { isThemeId } from "../theme/themes";
 import { parsePick, type FacePick } from "@manut/faces";
-import { BUBBLE_STYLES, CHAT_WIDTHS, PALETTES, type Theme, type Palette, type BubbleStyle, type ChatWidth, type Look, type AppState } from "./types";
+import { BUBBLE_STYLES, CHAT_WIDTHS, PALETTES, type Theme, type Palette, type BubbleStyle, type ChatWidth, type FontChoice, FONT_CHOICES, type Look, type AppState } from "./types";
 
 /** The Chat board's look (item 85f): an answer on the page with only the person's message in a bubble ("open"), at
  *  the board's sizes ("medium": a 17px answer, a 15px message), in the brand's colours and the board's 696px column, with
  *  the team's faces moving (item 322) unless the person or the system's reduced motion stills them. */
-export const DEFAULT_LOOK: Look = { palette: "manut", bubbles: "open", text: "medium", width: "medium", faces: "move" };
+export const DEFAULT_LOOK: Look = { palette: "manut", bubbles: "open", text: "medium", width: "medium", faces: "move", font: "system" };
 /** Saved looks carry this from item 85f on. A look saved before it held the old defaults (soft bubbles, small text)
  *  whenever the person changed anything else, since the whole look is saved at once: those two values meant "as the
  *  app draws it" and read as today's defaults. A choice made since is kept as it is. */
@@ -22,7 +22,7 @@ export const LOOK_VERSION = 2;
  *  or a theme id of the person's own (whether that theme is still kept is the theme's business: src/theme/apply.ts draws
  *  the brand's for one that is gone); a colour set the old picker saved is neither. The chat width and the faces' moves
  *  were added without a new version: a look saved before either has none and reads as what the app always drew (the
- *  medium column, faces that move). */
+ *  medium column, faces that move); nor was the font (item 99e), which reads as the computer's own. */
 export function parseLook(raw: string | null): Look {
   try {
     const v = raw ? (JSON.parse(raw) as Partial<Look> & { v?: unknown }) : {};
@@ -35,6 +35,7 @@ export function parseLook(raw: string | null): Look {
       text,
       width: CHAT_WIDTHS.includes(v.width as ChatWidth) ? (v.width as ChatWidth) : DEFAULT_LOOK.width,
       faces: v.faces === "still" ? "still" : DEFAULT_LOOK.faces,
+      font: FONT_CHOICES.includes(v.font as FontChoice) ? (v.font as FontChoice) : DEFAULT_LOOK.font,
     };
   } catch {
     return { ...DEFAULT_LOOK };
