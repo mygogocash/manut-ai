@@ -60,7 +60,7 @@ Everything each depends on is done, and nothing waits on the owner.
 | 302b | History search over past Claude Code and Codex conversations and jobs, which are searched by title only (#437), and the time to read 3,000 chats from a real runtime ... | Sonnet |
 | 304b | Buddy's hosted road in the desktop (#441): `pick()` never takes hosted yet (`runtime/ownKey.ts`), so ask `GET /v1/buddy/hosted` in Connected, send Buddy's messages ... | Opus |
 | 308d | One vocabulary, the outposts page (after 308c): the `outposts.*` page still says outposts beside 308c's "Work computers" box, and `vault.*` says vault; rename both in ... | Haiku |
-| 311b | Bring over from ChatGPT, the rest (#467): search inside every message of an imported chat (302's index covers runtime threads only) and remove imported chats through a ... | Sonnet |
+| 311c | An imported chat opens at the message a search found (311b's History row shows the matching line, but the read-only reader opens at the top): scroll the reader to that ... | Sonnet |
 | 324b | The chat column's states the flows draw and the code lacks (#479): the "1 / 2" flip between a regenerated answer and the one before it (the store keeps no earlier ... | Sonnet |
 | 331c | Web link pages, the rest (#474, #570): real routes for a payment's receipt and the hand-off (`apps/api/scripts/one-origin-contract.mjs` extended with them), and the ... | Sonnet |
 | 331d | Share a chat as a read-only link, the rest (#550): the phone's share sheet, and a helper sharing a chat they made (Buddy's chats are all the owner's, so a helper is ... | Sonnet |
@@ -147,7 +147,7 @@ Everything each depends on is done, and nothing waits on the owner.
 | 188 | LINE: the owner cards and the morning brief on `feat/owner-line-cards` (not reviewed or merged), and the dry run on dev with a test LINE Official Account ... |
 | 189 | Payments: the owner's billing page and anything new about payments, slips or refunds. Parked by the owner, 23 Nov |
 
-## Checks left on merged items (30)
+## Checks left on merged items (31)
 
 What a merged row says was not verified or is left, usually a real device, account or signed build.
 
@@ -182,4 +182,5 @@ What a merged row says was not verified or is left, usually a real device, accou
 | 300c | the shop templates' catalog (`packages/shop-templates`), the Rust fixtures, the helper-access labels ("See sales") (`docs/decisions/300c-general-samples.md`) |
 | 310b | the first-launch ChatGPT step of row 311 |
 | 311 | the first-launch ChatGPT import step waits for 310 |
+| 311b | opening a found chat does not scroll to the message that matched (311c) |
 | 348b | wiring debounced results and scope chips into the Search overlay (Screen 6) is not done here and stays with 340 (`docs/decisions/348b-mac-search.md`). |
